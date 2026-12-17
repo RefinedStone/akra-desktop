@@ -169,7 +169,7 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
     remote: { open: () => undefined, close: () => undefined, send: () => undefined, onMessage: () => () => undefined, onConnectionState: () => () => undefined },
     zoom: { get: () => Promise.resolve({}), step: () => undefined, onChanged: () => () => undefined, onCommand: () => () => undefined },
     isAppFocused: () => Promise.resolve(false),
-    settings: { get: () => Promise.resolve(DEFAULT_SETTINGS), set: () => Promise.resolve(DEFAULT_SETTINGS), onChanged: () => () => undefined, onOpen: () => () => undefined, reportWorking: () => undefined, reportAttention: () => undefined },
+    settings: { get: () => Promise.resolve(DEFAULT_SETTINGS), set: () => Promise.resolve(DEFAULT_SETTINGS), onChanged: () => () => undefined, onOpen: () => () => undefined, reportWorking: () => undefined, reportReservations: () => undefined, reportAttention: () => undefined },
     skills: {
       list: () => Promise.resolve([]),
       link: () => Promise.resolve({ ok: true }),
@@ -280,6 +280,24 @@ describe("desktop session over the fake gateway", () => {
     const second = await gateway(endpoint);
     await waitFor(() => second.receivedMethods.includes("thread/list"));
     expect(second.receivedMethods[0]).toBe("initialize");
+  });
+
+  it("never starts a local daemon for a missing named host, even with a launcher", async () => {
+    let daemonStarts = 0;
+    const { connection, states } = connectBridge(uniqueTestEndpoint(), () => { daemonStarts += 1; }, "cloud");
+    connection.start();
+    await waitFor(() => states.some(state => state.phase === "disconnected"));
+    expect(daemonStarts).toBe(0);
+  });
+
+  it("does not infer local Web Host ownership from the control route name", async () => {
+    let daemonStarts = 0;
+    const startDaemon = () => { daemonStarts += 1; };
+    const { connection, states } = connectBridge(uniqueTestEndpoint(), startDaemon, "akra-control");
+    connection.start();
+    await waitFor(() => states.some(state => state.phase === "disconnected"));
+    expect(daemonStarts).toBe(0);
+    connection.close();
   });
 
   it("starts the daemon when nothing is listening and then connects", async () => {

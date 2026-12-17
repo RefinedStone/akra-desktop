@@ -1,7 +1,7 @@
 {
   "name": "@refinedstone/akra",
   "version": "0.0.0-development",
-  "description": "Native-first Rust TUI client for codex app-server.",
+  "description": "Native Akra operator CLI and bundled Gateway for Codex app-server.",
   "bin": {
     "akra": "bin/akra.js"
   },

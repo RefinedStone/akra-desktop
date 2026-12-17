@@ -275,3 +275,152 @@ async fn a_cli_prompt_reaches_a_thread_after_the_kernel_lost_its_session_list() 
     assert_eq!(operation["state"], json!("failed"), "{operation}");
     assert_eq!(second_turns.lock().unwrap().len(), 2);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn control_inspections_never_open_upstream_or_attach_and_only_allow_scoped_handoffs() {
+    use crate::application::port::inbound::issue_handoff_port::{
+        IssueHandoffPort, IssueHandoffRequest,
+    };
+    use crate::domain::issue_work::IssueSharedCopy;
+
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // The control side now reads the real configured push URL. Isolate its
+    // profile and environment without mutating the parent process.
+    const CHILD: &str = "AKRA_TEST_CONTROL_INSPECTION_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let root = KernelTestFolder::new("inspection-profile");
+        let test = format!(
+            "{}::control_inspections_never_open_upstream_or_attach_and_only_allow_scoped_handoffs",
+            module_path!().split_once("::").unwrap().1
+        );
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", &test, "--nocapture", "--test-threads=1"])
+            .env(CHILD, "1")
+            .env("AKRA_HOME", root.path.join("isolated"))
+            .env_remove("AKRA_GITHUB_PUSH_REMOTE");
+        let result = crate::subprocess::command_output_with_timeout(
+            &mut command,
+            "Gateway control fixture",
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+            "{result:?}"
+        );
+        return;
+    }
+
+    struct Handoff(String, Arc<AtomicUsize>);
+    impl IssueHandoffPort for Handoff {
+        fn handoff_copy(&self, request: IssueHandoffRequest) -> anyhow::Result<IssueSharedCopy> {
+            self.1.fetch_add(1, Ordering::Relaxed);
+            assert_eq!(request.workspace_dir.as_ref(), Some(&self.0));
+            assert_eq!(request.locator.owner, "sample");
+            assert_eq!(request.locator.repository, "widgets");
+            assert_eq!(request.locator.number, 42);
+            assert!(request.approved.is_none());
+            Ok(IssueSharedCopy {
+                title: "shared".into(),
+                body: "masked".into(),
+            })
+        }
+    }
+
+    let folder = KernelTestFolder::new("control-inspection");
+    for args in [
+        &["init", "-q"][..],
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/upstream/widgets.git",
+        ],
+        &[
+            "remote",
+            "set-url",
+            "--push",
+            "origin",
+            "https://github.com/sample/widgets.git",
+        ],
+    ] {
+        assert!(
+            crate::test_utils::git_command()
+                .current_dir(&folder.path)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let calls = Arc::new(AtomicUsize::new(0));
+    let workspace = folder.workspace();
+    let runtimes = Arc::new(Mutex::new(Vec::new()));
+    let kernels = kernels_with_fake_app_server(TurnGate::closed(), runtimes.clone());
+    let registry = kernels.clone();
+    let upstream = EchoUpstream::new(false);
+    let hosts = GatewayHosts::new(upstream.clone(), vec![]);
+    let services = super::super::session::GatewayServices {
+        issue_handoff: Some(Arc::new(Handoff(workspace.clone(), calls.clone()))),
+        ..Default::default()
+    };
+    let (client, server) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
+    tokio::spawn(async move {
+        let _ = run_session(server, hosts, registry, services, None).await;
+    });
+    let (mut control, _) =
+        tokio_tungstenite::client_async("ws://localhost/host/akra-control", client)
+            .await
+            .unwrap();
+    for name in [
+        "akra/kernel/command",
+        "akra/kernel/attach",
+        "akra/kernel/query",
+        "akra/issue/open",
+        "akra/issue/publish",
+    ] {
+        let denied = kernel_request(&mut control, "no", name, json!({})).await;
+        assert_eq!(denied["error"]["code"], -32601, "{denied}");
+    }
+    let copy = "akra/issue/handoffCopy";
+    let mut issue = json!({"owner":"sample","repository":"widgets","number":42});
+    let unscoped = kernel_request(&mut control, "bare", copy, issue.clone()).await;
+    assert_eq!(unscoped["error"]["code"], -32602);
+    issue["cwd"] = json!(workspace);
+    let uninitialized = kernel_request(&mut control, "unknown", copy, issue.clone()).await;
+    assert_eq!(uninitialized["error"]["code"], -32602);
+    assert!(!folder.path.join(".git/akra-repository-id").exists());
+    let fleet = "akra/kernel/fleet_attention";
+    let query = json!({"workspace":workspace});
+    let missing = kernel_request(&mut control, "missing", fleet, query.clone()).await;
+    assert_eq!(missing["error"]["code"], -32012, "{missing}");
+    assert!(runtimes.lock().unwrap().is_empty());
+    let mut owner = connect_kernel_client(kernels.clone()).await;
+    let key = attach_transient(&mut owner, &workspace).await;
+    let marker = folder.path.join(".git/akra-repository-id");
+    let before = std::fs::read(&marker).unwrap();
+    for (field, value) in [("owner", "upstream"), ("repository", "other")] {
+        let mut wrong = issue.clone();
+        wrong[field] = json!(value);
+        let refused = kernel_request(&mut control, "wrong", copy, wrong).await;
+        assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    }
+    assert_eq!(std::fs::read(&marker).unwrap(), before);
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    let scoped = kernel_request(&mut control, "copy", copy, issue).await;
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        scoped["result"]["sharedCopy"],
+        json!({"title":"shared","body":"masked"})
+    );
+    let available = kernel_request(&mut control, "ready", fleet, query).await;
+    assert_eq!(available["result"]["kernel"], key, "{available}");
+    assert!(available["result"]["items"].is_array());
+    kernel_request(&mut owner, "detach", "akra/kernel/detach", json!({})).await;
+    wait_until(|| kernels.unload_idle_kernels(std::time::Instant::now()) == [key.clone()]).await;
+    assert_eq!(runtimes.lock().unwrap().len(), 1);
+    assert_eq!(*upstream.attempts.lock().unwrap(), 0);
+}

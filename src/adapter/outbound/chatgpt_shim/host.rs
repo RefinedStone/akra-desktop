@@ -2,6 +2,8 @@
 //! 접속에 알림을 보낸다. 상태는 lock 하나 아래에서 바뀌므로 한 요청의 응답과 알림은 순서대로 나간다.
 
 mod goals;
+#[cfg(test)]
+mod recovery_baseline;
 use crate::application::port::outbound::goal_port::GoalControllerPort;
 use std::sync::Arc;
 
@@ -54,7 +56,14 @@ pub(super) type ConnectionId = u64;
 
 pub(super) struct ChatgptShimState {
     pub(super) goals: Option<Arc<dyn GoalControllerPort>>,
+    pub(super) owner: Option<
+        std::sync::Weak<
+            dyn crate::application::port::outbound::chat_page_driver_port::ChatPageDriverPort,
+        >,
+    >,
+    pending_plan_account: Option<String>,
     activity: HashMap<String, crate::domain::goal::Activity>,
+    observation: std::cell::RefCell<super::observation::ObservationReader>,
     store: ChatgptShimStore,
     /// `model/list` 와 `turn/start` 의 모델 표이다. B1 이 core `models()` 의 목록으로 바꿀 수 있다.
     models: ChatgptModelCatalog,
@@ -172,7 +181,10 @@ impl ChatgptShimState {
             .collect();
         Ok(Self {
             goals: None,
+            owner: None,
+            pending_plan_account: None,
             activity: HashMap::new(),
+            observation: Default::default(),
             store,
             models: ChatgptModelCatalog::default_catalog(),
             home: directory.display().to_string(),
@@ -343,6 +355,9 @@ impl ChatgptShimState {
                 });
                 Ok(Value::Null)
             }
+            "goal/capabilities" => Ok(json!({
+                "version": crate::adapter::goal_protocol::VERSION, "backendId": "chatgpt-poc",
+            })),
             "goal/control" => {
                 let service = self.goals.clone().ok_or_else(|| {
                     RequestError::invalid("목표 실행 저장소를 사용할 수 없습니다.")
@@ -497,6 +512,11 @@ impl ChatgptShimState {
         task_scope: Option<WebTaskScope>,
         initial_model: Option<ChatgptDriverInput>,
     ) -> RequestResult {
+        // A direct empty-room selection is covered by the input hash, unlike a
+        // handoff's inherited model. Replay it before looking up mutable tool settings.
+        let selected = task_scope.is_none()
+            && initial_model.is_none()
+            && (!params["model"].is_null() || !params["effort"].is_null());
         let binding = client_request(params)?;
         if let Some(request) = &binding
             && let Some(thread) = self.store.threads().iter().find(|thread| {
@@ -509,7 +529,11 @@ impl ChatgptShimState {
         {
             if thread.record.client_request.as_ref() != Some(request)
                 || thread.record.task_scope != task_scope
-                || thread.record.initial_model != initial_model
+                || if selected {
+                    thread.record.initial_model.is_none()
+                } else {
+                    thread.record.initial_model != initial_model
+                }
             {
                 return Err(RequestError::invalid(
                     "requestKey is already bound to different thread input",
@@ -531,6 +555,13 @@ impl ChatgptShimState {
         }
         self.refresh_tools();
         let tool_host = self.chosen_tool_host(params)?;
+        let initial_model = if selected {
+            self.models
+                .resolve(params, tool_host.is_some(), None)
+                .map_err(RequestError::invalid)?
+        } else {
+            initial_model
+        };
         let now = now_seconds();
         // A remote thread has no workspace on this PC (plan 38 §5.6). Its `cwd` is the shim folder.
         let remote = tool_host
@@ -825,13 +856,28 @@ impl ChatgptShimState {
 
     /// Reconcile existing requests before reserving another turn.
     pub(super) fn tick_goals(&mut self) -> Vec<PendingTurn> {
-        if !self.connections.is_empty()
+        if (!self.connections.is_empty() || self.has_web_owner())
             && let Some(service) = self.goals.clone()
             && service.tick(self, now_millis()).is_err()
         {
             tracing::warn!("goal reconciliation deferred");
         }
         std::mem::take(&mut self.started)
+    }
+
+    pub(super) fn has_pending_work(&self) -> bool {
+        !self.connections.is_empty()
+            || !self.started.is_empty()
+            || self.store.threads().iter().any(|thread| {
+                thread
+                    .turns
+                    .iter()
+                    .any(|turn| turn.record.status == "inProgress")
+            })
+            || self
+                .goals
+                .as_ref()
+                .is_some_and(|goals| goals.has_pending_work())
     }
 
     pub(super) fn unfinished_turns(&self) -> Vec<PendingTurn> {

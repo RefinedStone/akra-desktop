@@ -12,6 +12,41 @@ pub(crate) struct Decision {
     pub reason: String,
 }
 
+/// One coordinator request. Saved before the send; a restart reads the same request again.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Coordination {
+    pub key: String,
+    /// The goal revision of the question. An answer applies only to this revision.
+    pub revision: u64,
+    pub state: CoordinationState,
+    pub at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CoordinationState {
+    Sent,
+    Answered,
+    /// The coordinator found the question outside the delegation. A person answers.
+    Escalated,
+    /// No answer can be used. A person answers. The request is never sent again.
+    Failed,
+}
+
+pub(crate) const COORDINATION_LIMIT: u8 = 2;
+
+/// One coordinator AI answer to the question of one step and plan version.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Advice {
+    pub task_id: String,
+    pub plan_version: u64,
+    pub question: String,
+    pub answer: String,
+    pub at: i64,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DeferredStep {
     pub checkpoint: String,
@@ -23,7 +58,33 @@ pub(crate) struct DeferredStep {
 pub(crate) struct Book {
     pub generation: u64,
     pub goals: Vec<Goal>,
+    /// Journal format (#3745). A binary never writes a journal newer than `GOAL_BOOK_SCHEMA`:
+    /// it would drop the fields it does not know. Books before #3745 have no value (0).
+    #[serde(default)]
+    pub schema: u32,
+    /// Applied `goal/control` request keys (#3737). Each is saved in the same write as its change.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub controls: Vec<ControlReceipt>,
 }
+
+/// The key and input digest of one applied control. The oldest go first after `CONTROL_RECEIPTS`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ControlReceipt {
+    pub key: String,
+    pub fingerprint: String,
+}
+
+pub(crate) const CONTROL_RECEIPTS: usize = 256;
+
+impl Book {
+    pub(crate) fn remember_control(&mut self, receipt: ControlReceipt) {
+        self.controls.push(receipt);
+        let excess = self.controls.len().saturating_sub(CONTROL_RECEIPTS);
+        self.controls.drain(..excess);
+    }
+}
+
+pub(crate) const GOAL_BOOK_SCHEMA: u32 = 1;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Event {
@@ -179,6 +240,22 @@ pub(crate) struct Goal {
     pub decisions: Vec<Decision>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guidance: Option<String>,
+    /// Coordinator AI answers (#3743). Kept apart from `guidance`: they never widen the delegation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub advice: Vec<Advice>,
+    /// A blocked question goes to the coordinator role before a person (#3744). Opt-in per goal.
+    #[serde(default)]
+    pub coordinate: bool,
+    /// (auto, coordinate) at creation. Old records do not preserve these facts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_options: Option<(bool, bool)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordination: Option<Coordination>,
+    #[serde(default)]
+    pub coordinations: u8,
+    /// The project that owns this goal across repositories (#3739).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<super::ProjectLink>,
     #[serde(default)]
     pub awaiting_decision: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -230,6 +307,10 @@ impl Goal {
 
     pub(crate) fn holds_slot(&self) -> bool {
         self.active.is_some()
+            || self
+                .coordination
+                .as_ref()
+                .is_some_and(|c| c.state == CoordinationState::Sent)
             || self.process_unconfirmed
             || self.handoff_pending()
             || self.opening_room
@@ -307,6 +388,12 @@ impl Goal {
             checkpoints: vec![],
             decisions: vec![],
             guidance: None,
+            advice: Vec::new(),
+            coordinate: false,
+            initial_options: None,
+            coordination: None,
+            coordinations: 0,
+            project: None,
             awaiting_decision: false,
             deferred: None,
             verified_steps: vec![],
@@ -347,6 +434,9 @@ impl Goal {
         }
     }
     pub(crate) fn reserve(&mut self, now: i64) -> String {
+        // A new worker turn can ask a new question. Settings/revision changes
+        // alone must not resubmit a failed or escalated coordinator request.
+        self.coordination = None;
         self.sequence += 1;
         if let Some(handoff) = &mut self.handoff
             && handoff.stage == RoomHandoffStage::Ready
@@ -418,7 +508,7 @@ impl Goal {
         self.pull_history.push(binding);
     }
     pub(crate) fn finish_step(&mut self, now: i64) {
-        if self.hold_unfinished_goal(now) {
+        if self.human_boundary_pending() || self.hold_unfinished_goal(now) {
             return;
         }
         let next = self.checkpoint_field("nextTaskId");

@@ -9,14 +9,7 @@
 ## 제품 형태
 
 - Akra ADE는 공식 `codex app-server` interface 위에 만든 native-first Rust client입니다.
-- Alternate-screen fullscreen TUI가 기본 화면입니다. 앱이 소유하는 transcript viewport 하나가
-  대화 이력, streaming row, tool card, overlay, status, composer를 함께 담당합니다.
-- Agent text는 app-server state에서 raw Markdown으로 유지하고 TUI projection 경계에서 렌더링합니다.
-  fenced code delimiter와 language label은 대화 본문으로 표시하지 않습니다.
-- 제출된 운영자 prompt는 `›` 표식 하나만 둔 낮은 명도의 full-width compact card로 표시합니다.
-  별도의 `You:` label row를 쓰지 않고 줄바꿈 뒤에도 같은 surface를 유지하며, interaction chrome으로서
-  선택되지 않습니다. `Auto Follow-up`처럼 기본값이 아닌 출처는 card 안의 compact inline badge로
-  유지합니다.
+- 현재 소스에서는 전체 화면 터미널을 제거했습니다. 대화형 작업에는 Desktop을 사용합니다.
 - `src/core`가 headless app command, effect, completion, event, snapshot을 조정합니다.
 - CLI, Admin, Telegram, automation adapter는 planning이나 parallel 정책을 별도로 구현하지 않고
   application service를 공유합니다.
@@ -27,76 +20,77 @@
 
 | 화면 | 진입 | 구현된 동작 |
 | --- | --- | --- |
-| Conversation | 기본 | prompt 작성, turn streaming, approval 검토, 연속 작업 |
-| Diagnostics | `Ctrl+d`, `:diag` | 시작 준비 상태와 blocker 확인 |
-| Sessions | `Ctrl+o`, `:sessions` | 세션 검색·이름 변경·재개 또는 새 draft 시작 |
-| Reviews | `:reviews` | 제한된 review center projection 확인 |
-| Activity | `:activity [all\|diff\|output\|command\|patch\|…]`, `:act` | 보존된 progressive activity 카드 목록·선택 상세 확인; 줄 번호 unified diff를 표시하며 read/explore와 patch 상세는 실제 대화에서도 펼칠 수 있음 |
-| Queue | `:queue`, `:q`, `akra queue` | 승인된 head, proposal, skip, receipt 확인 |
-| Planning | `:planning`, `:planning-init` | planning 변경 staging·검증·승격 |
-| Directions | `:directions` | direction과 queue-idle 지원 자료 관리 |
-| Health | `:doctor`, `:planning doctor`, `akra doctor`, `akra status` | 작성 없이 planning 권한 상태 확인 |
-| Configuration | `akra config` | 유효값과 origin 조회, 전역 또는 Git-worktree TOML 설정의 안전한 변경 |
-| Parallel | `:parallel`, `:pa` | 자동화 활성화/갱신과 supervisor board 열기 |
-| Parallel peek | `:peek` | 활성 병렬 agent 대화 확인 |
+| 대화 | Desktop | 대화와 승인 확인 |
+| 명령 조회 | `akra describe --json` | 입력·출력 명세 및 재시도 조건 확인 |
+| 큐 | `akra queue` | 승인된 작업과 제안 확인 |
+| 상태 | `akra doctor`, `akra status` | planning 진단과 현재 상태 확인 |
+| 설정 | `akra config` | 유효값과 출처 확인 및 전역·워크트리 설정 변경 |
 
-전역 키에는 종료 `Ctrl+q`, 새 draft `Ctrl+t`, 현재 inspection을 닫는 `Esc`/`Ctrl+c`가 있습니다.
-Modal이 focus를 소유할 때는 전역 키보다 우선할 수 있으며, 표시되는 키 안내는 실제 controller
-경로와 일치해야 합니다.
+## CLI 출력과 이전 방법
 
-## Shell 명령 registry
+현재 소스에서 `akra`만 실행하면 Gateway를 시작하거나 설정을 만들지 않고 도움말을 출력한 뒤
+0으로 종료합니다. 유효한 설정 인자만 전달해도 도움말을 표시합니다. 설치된 구버전의 동작과는 다를 수 있습니다.
 
-원본 registry는 `src/adapter/inbound/tui/app/inline_shell_commands.rs`입니다.
+- 터미널과 파이프 모두 명령 결과와 오류를 기본 JSON으로 돌려줍니다. 기존 `--json`도 지원합니다.
+  명령 앞이나 뒤에 `--human`을 하나 붙이면 같은 결과를 사람이 읽는 형태로 표시합니다.
+  MCP 자식 프로세스의 `--` 뒤 인자는 그대로 전달합니다.
+- 커널 명령·조회는 Desktop과 같은 명세를 쓰며 기존 결과를 별도 필드로 감싸지 않습니다.
+  `web watch`는 이벤트마다 JSON 한 줄을 출력합니다. 진단과 확인 문구는 stderr로 보냅니다.
+- 기존 텍스트 보고서(`doctor`, `status`, `config`, `planning-recovery` 등)를 읽는 스크립트는
+  `akra config path --human`처럼 호출하거나 stdout의 `{ok, exit_code, text}`를 사용하세요.
+  보고서 생성 전 실패하면 `error.message`와 종료 코드 1을 반환합니다. 데몬은 보고서가 아닙니다.
+- `akra describe`에서 입출력 명세와 `cli_output`의 종료 코드·재시도 조건을 확인하세요.
+  조회 성공은 작업 성공이 아닙니다. 결과가 불명확한 대화 생성은 자동 재시도하지 않습니다.
+  멱등 키가 있는 요청의 영수증을 잃었다면 상태를 확인한 뒤 같은 요청·키로만 복구하세요.
+  거절이 확정됐다면 같은 키로는 거절만 재생됩니다. 재전송이 허용된 경우에만 조건을 충족하고
+  새 키를 쓰세요. 예를 들어 busy로 거절된 프롬프트는 스레드 활동이 끝난 뒤 다시 보냅니다.
 
-```text
-:diag
-:parallel [off]
-:peek
-:activity [all|diff|output|command|patch|mcp|plan|reason|agent|terminal|token|guardian|moderation|unknown]
-:sessions
-:reviews
-:queue
-:directions
-:turns <positive|infinite|off>
-:stop
-:model [default]
-:view [simple|medium|detail]
-:language [english|korean]
-:think <none|minimal|low|medium|high|xhigh|max|default>
-:planning [doctor]
-:doctor
-:reset <queue|directions|all>
-:new
-:help
-```
+## 어떤 프로세스가 시작되나요?
 
-`:model`은 `모델 → 추론` 순서의 단계형 선택기를 엽니다. 실제 활성 provider만 표시하고,
-선택한 모델이 지원하는 추론 수준과 그 추천값만 보여 줍니다. OpenAI 목록은 GPT-5.6 Sol,
-Terra, Luna로 시작하며 GPT-5.6 행에는 `max`가 있고 `minimal`은 없습니다.
+| 명령 | 동작 |
+| --- | --- |
+| `akra`, `akra --help` | 도움말 출력 후 0으로 종료. 설정을 만들거나 Gateway를 띄우지 않습니다. |
+| `akra tui` | 제거된 명령이므로 오류(1)로 종료. 실행 환경은 시작하지 않습니다. |
+| `akra-gateway` | 포그라운드에서 Gateway 데몬을 실행합니다. |
+| `akra gateway start --json` | 현재 프로필의 데몬을 백그라운드에서 시작하거나 재사용합니다. |
+| `akra gateway stop --json` | 종료를 요청합니다. 작업 또는 복구가 남아 있으면 차단됩니다. |
 
-초기 interactive 기본값은 GPT-5.6 Sol과 `medium` effort입니다. `:model`, `:think`는 현재 선택을
-즉시 바꾸고 다음 새 thread의 기본값을 전역 설정에 저장합니다. 활성 thread에는 선택한 model과
-effort도 독립적으로 남깁니다. Akra 저장 options가 없는 기존 또는 외부 thread를 다시 열 때는 새 전역
-값을 적용하지 않고 app-server에 두 필드를 unset으로 보냅니다. 계층 파일 계약과 CLI는
-[설정 참조](configuration.md)를 참고하세요.
+대화형 작업은 Desktop을 사용합니다. 지원 범위와 복구 예시는
+[R7 이전·운영 안내](../../validation/tui-r7-retired-paths.md)를 참고하세요.
 
-`:turns`는 단일 세션 auto-follow를 제어합니다. Parallel 자동화는 별도의 명시적 opt-in입니다.
-`:stop`은 활성 app-server 세션을 중지하고 parallel epoch를 닫으며 두 continuation 경로를 모두
-해제합니다. 이후 `:parallel`은 parallel continuation만 다시 활성화합니다.
+## 로컬 Gateway 시작과 종료
+
+ADE와 실행이 필요한 CLI 명령은 현재 프로필의 Gateway를 시작하거나 재사용합니다.
+도움말, 단순 조회, 저장 명령은 데몬을 띄우지 않습니다. 원격 대상을 로컬 데몬으로 대신하지 않습니다.
+
+- `akra gateway start --json`: 연결 주소와 재사용 여부(`reused`)를 반환합니다.
+- `akra gateway stop --json`: 잠금을 반환한 뒤 응답합니다. 이미 종료됐다면 `already_stopped: true`입니다.
+  접속, 실행, 승인·재개 대기 또는 복구가 남아 있으면 `gateway_busy`로 거절하며 강제 종료하지 않습니다.
+- 30초 간격으로 유휴 여부를 확인합니다. 완전히 유휴한 상태가 10분간 이어지면 자동 종료합니다.
+  접속이 끊겨도 실제 쓰기가 끝날 때까지 기다립니다. 복구에 실패하거나 활성 기록을 읽을 수 없으면
+  자동 종료와 명시적 종료를 모두 보류합니다. 로컬 Codex가 실행 중이면 스레드를 재개하거나
+  턴을 요청하지 않고 로드된 스레드의 상태만 조회합니다. 모두 유휴로 확인된 경우에만 종료합니다.
+- Web Host가 전달받은 주소가 현재 프로필의 실제 주소와 일치할 때만 Gateway를 다시 시작할 수 있습니다.
+- 확장 목록과 Query는 데몬을 띄우지 않습니다. 등록된 Command와 Job 호출만 시작을 요청할 수 있습니다.
+
+## 같은 저장소에서 상태 확인
+
+`akra gateway --help`는 데몬 시작·종료도 보여 줍니다. `akra describe --json`은 커널 명세입니다.
+작업 디렉터리가 대상 저장소와 다르다면 `akra doctor <workspace> --human`처럼 절대 경로를 지정합니다.
+커널 명령의 이벤트 커서와 작업 ID는 저장소별입니다. 원래 요청에 사용한 같은 저장소를 아래 두 명령에도 지정합니다.
+
+- `akra kernel history --after <sequence> --workspace <workspace> --json`
+- `akra kernel operation <op-id> --workspace <workspace> --wait --json`
+
+빈 대화의 생성 결과가 불명확하면 생성 명령을 반복하지 않습니다. 같은 `--workspace <workspace>`의
+`akra kernel thread list_threads`와 `akra kernel thread read_thread --thread-id <id>`로 확인합니다.
+목표의 진행은 같은 Gateway 프로필에서 `akra kernel goal status <goal-id> --json`으로 따로 조회합니다.
 
 ## Turn과 approval 흐름
 
-1. 시작 진단 중에도 입력을 작성할 수 있지만 제출은 준비 상태를 기다립니다.
-2. Core는 한 번에 하나의 turn submission만 승인합니다. Accepted dispatch는 정확히 하나의 worker
-   effect를 발행하고, TUI가 editor를 비우고 transcript history에 prompt를 추가하도록 허용합니다.
-3. `Tab`으로 정확한 활성 turn에 전달할 내용을 확인할 수 있습니다. Core는 correlation된 steer
-   worker 하나만 승인하고 provider 확인 전까지 draft를 유지하며 stale completion을 버립니다. 이후
-   편집했거나 같은 문구를 다시 입력한 draft는 이전 확인 응답으로 지우지 않습니다.
-4. Streaming assistant 출력은 canonical `item_id` row를 제자리에서 갱신합니다. Tool row는 도착
-   시점에 추가되므로 늦은 최종 assistant event가 transcript 순서를 바꾸지 못합니다.
-5. Typed activity, runtime notice, approval, warning, 펼칠 수 있는 tool card는 같은 fullscreen
-   projection을 갱신합니다.
-6. Post-turn 평가는 승인된 planning 상태에 따라 continuation을 진행·일시정지·종료합니다.
+대화형 UI는 Desktop입니다. Gateway는 대화 스트림, 승인, 제공자가 반환한 결과를 전달합니다. 커널은
+접수한 작업을 조율하고 결과를 기록합니다. 접수와 완료는 다르며, 연결이 끊겼다면 기존 요청을 다시 보내기
+전에 대화와 승인 상태를 확인합니다. CLI에서 지원하는 프롬프트·조향·승인 결정은 커널 명세를 따릅니다.
 
 기본 app-server 실행 profile은 `approval=never`, `reviewer=none`,
 `sandbox=danger-full-access`입니다. Main conversation, 재개 thread, hidden planning worker,
@@ -117,9 +111,9 @@ trust boundary를 복원합니다. 값이 없거나 정확히 `0`이면 permissi
 `AKRA_APP_SERVER_SANDBOX_MODE`로 권한을 낮출 수 있습니다. 이전
 `CODEX_EXEC_LOOP_APP_SERVER_*` 이름이 남아 있으면 이름을 바꾸라는 오류로 시작을 멈춥니다. Approval을 다시 켠 경우에만
 상호작용 가능한 main conversation이 검토 가능한 명령 또는 제한된 추가 권한 요청에 답할 수
-있습니다. `Y`는 한 번 승인하고 `N`/`Esc`는 거부하며 `Enter`는 아무 동작도 하지 않습니다. Timeout,
-interrupt, disconnect, 잘못된 payload, 검토할 수 없는 file-change 요청, unattended worker는 모두
-fail-closed입니다. 세션 전체 grant는 저장하지 않습니다.
+있습니다. Desktop 승인 화면 또는 정확히 일치하는 요청 ID를 사용하는 지원 CLI 명령으로 응답합니다.
+시간 초과, 중단, 연결 끊김, 잘못된 요청, 검토할 수 없는 파일 변경, 무인 worker는 승인하지 않습니다.
+세션 전체에 적용하는 승인은 저장하지 않습니다.
 
 ## Planning 계약
 
@@ -337,15 +331,15 @@ GUI를 사용하는 구성으로 계획한다. WSLg GUI와 GitHub·모델 인증
 
 ## Parallel 계약
 
-- 인자 없는 `:parallel`/`:pa`가 enable-or-refresh 진입점이며 `:parallel on`은 없습니다.
+- Desktop 또는 Admin의 지원되는 병렬 제어를 사용합니다. `akra parallel-tick`은 수동 tick 명령이며 UI 전환이 아닙니다.
 - 처음 off에서 on으로 들어갈 때 readiness 확인, 보호된 3-slot pool reconcile, automation epoch
   생성, idle capacity만큼의 승인된 ready work dispatch를 수행합니다.
 - 이미 활성화된 상태에서 다시 실행하면 readiness와 projection만 갱신합니다. Pool reset이나 두 번째
   epoch 생성은 하지 않습니다.
-- `:parallel off`는 로컬 자동화를 중지하고 늦게 도착한 dispatch 결과를 무효화하지만 worktree는
-  보호된 복구를 위해 남깁니다. Board를 닫는 것만으로 parallel mode가 꺼지지는 않습니다.
+- 자동화를 끄면 늦게 도착한 dispatch 결과를 무효화하지만 복구용 worktree는 보존합니다.
+  화면을 닫는 것만으로 병렬 모드가 꺼지지는 않습니다.
 - Pool, lease, task, session, distributor mutation은 application과 durable cross-process gate를
-  통과합니다. TUI state는 capacity, retry, dispatch 정책을 결정하지 않습니다.
+  통과합니다. 클라이언트의 화면 상태는 용량, 재시도, 배분 정책을 결정하지 않습니다.
 - Worker는 활성 app-server 실행 profile을 상속합니다. 기본값은 approval prompt가 없는 unattended
   `danger-full-access`이고 변경을 commit하지 않습니다. 제한 profile에서 발생한 approval 요청은
   unattended connection이 계속 거부합니다.
@@ -357,14 +351,6 @@ GUI를 사용하는 구성으로 계획한다. WSLg GUI와 GitHub·모델 인증
   전에 고정합니다. Drift가 생기면 mutable checkout 상태로 fallback하지 않고 차단합니다.
 - 기본은 사람 review 필수입니다. Public repository 또는 autonomous delivery는 parent process의
   정확한 opt-in이 필요하며 repository config로 권한을 부여할 수 없습니다.
-
-Board는 readiness, pool slot, active roster, 선택한 lifecycle, distributor head, queue 상태,
-dispatch 보류 사유를 읽기 전용으로 보여줍니다.
-Focused board도 같은 alternate-screen fullscreen frame transaction을 사용합니다. Parallel event는
-앱이 소유하는 하나의 stream model로 렌더링하며 host history insertion이나 durable/live 분할을
-사용하지 않습니다. 높이가 부족하면 title만 숨기고 event 순서와 row는 유지합니다.
-`:peek`은 활성 agent 대화를 읽기 전용으로 미리 보여줍니다. Agent나 overlay를 바꾸면 늦게 도착한
-결과가 최신 preview 또는 interactive conversation을 교체하지 못합니다.
 
 ## Admin 게임 프런트엔드
 
@@ -424,7 +410,7 @@ parallel, Git, GitHub 권위를 바꾸지 않고 재생하며 PR 검증 복구 �
   PID로 해당 `akra-gateway.exe` 를 식별해 종료한다. Desktop 창만 닫으면 daemon이 남을 수 있다.
   그 뒤 원하는 `AKRA_HOME` 으로 업데이트한 Desktop을 시작한다. 같은 프로필 잠금을 쥔 구버전 daemon은
   먼저 종료되어야 한다. 클라이언트가 기존 SID-only pipe로 fallback하거나 실행 중인 Gateway를 자동 종료하지 않는다.
-- upstream: `codex app-server --listen unix://$AKRA_HOME/run/codex-app-server.sock` 를 TUI 와 같은 고정
+- upstream: `codex app-server --listen unix://$AKRA_HOME/run/codex-app-server.sock` 를 고정한
   실행 파일, `-c` 보안 설정, 정리된 환경으로 실행한다. 종료되면 1초~30초 간격으로 다시 시작하고, 그 횟수를
   `akra/gateway/info` 로 알린다.
   upstream pid 는 `$AKRA_HOME/run/gateway-upstream.pid` 에 적는다. unix 에서 새 Gateway 는 비정상 종료한 Gateway
@@ -452,7 +438,7 @@ parallel, Git, GitHub 권위를 바꾸지 않고 재생하며 PR 검증 복구 �
   남은 일이나 확인된 Gated/Auto 자동화가 있으면 클라이언트가 모두 떠나도 유지한다. 그래서 자동 후속과 병렬
   배분을 계속할 수 있다. 한 저장소의 worktree 들은 커널
   하나를 함께 쓰고, 커널은 대표 checkout 에서 일한다. Akra 병렬 slot worktree 에서 붙거나 대표 checkout 이 없는 저장소(bare 저장소)에 붙으면 실패한다. 다른
-  프로세스(TUI)가 그 저장소의 커널을 돌리면 attach 는 `-32012` 로 실패한다. 붙은 뒤에는 `akra/kernel/command`,
+  프로세스(구형 버전 포함)가 저장소 커널 잠금을 쥐고 있으면 attach 는 `-32012` 로 실패한다. 붙은 뒤에는 `akra/kernel/command`,
   `akra/kernel/query` 를 보내고 `akra/kernel/event` 알림을 받는다. 붙기 전 요청은 `-32011` 로, 커널이 시간 안에
   답하지 않으면 `-32013` 으로 실패한다(명령은 그 뒤에 처리될 수 있다). `akra/kernel/detach` 답 뒤에는 이벤트가
   오지 않는다. `akra/kernel/describe` 는 메서드, 명령, 조회, 이벤트 목록을 준다. 조회와 이벤트 `planning`, `parallel` 은
@@ -461,10 +447,10 @@ parallel, Git, GitHub 권위를 바꾸지 않고 재생하며 PR 검증 복구 �
   나누어 읽고 `records` 와 `next_after` 로 답한다. 다음 조회에는 `next_after` 를 `after` 로 보낸다. 새 기록은 같은
   `sequence` 로 `recorded` 이벤트로도 바로 온다. `resync` 뒤에는 마지막으로 본 sequence 뒤를 `history` 로 읽는다.
   클라이언트가 붙어 있는 동안 커널은 병렬 감독 스냅샷을 새로 고친다. 첫 붙기 때 pool 을 바꾸지 않는 감독 점검을
-  한 번 한다(TUI 병렬 화면처럼 push 준비 점검을 한다).
+  한 번 한다(push 준비 점검 포함).
 - 붙은 클라이언트도 남은 일(턴, 승인, 자동 후속, 평가, planning 작업, 켜진 병렬 모드, 도는 병렬 작업,
   확인된 유효 Gated/Auto 자동화)도 없이
-  10분이 지난 커널은 내려간다. 그러면 TUI 가 그 저장소 잠금을 잡을 수 있다. 다음 붙기가 커널을 다시 시작한다.
+  10분이 지난 커널은 내려가고 저장소 잠금을 반환한다. 다음 붙기가 커널을 다시 시작한다.
   Gateway 가 끝날 때는 upstream app-server 보다 커널을 먼저 멈춘다.
 - 커널은 자기 `codex app-server proxy` 연결로 Gateway upstream app-server 를 함께 쓴다. 그래서 클라이언트는
   커널이 돌리는 thread 를 `thread/resume` 해서 그 턴 알림을 실시간으로 받는다.
@@ -472,7 +458,7 @@ parallel, Git, GitHub 권위를 바꾸지 않고 재생하며 PR 검증 복구 �
   자식 프로세스는 Gateway 와 함께 끝난다 (Windows 는 job object).
 - `AKRA_GATEWAY_RECORD=1` 이면 세션마다 텍스트 프레임을 사용자 전용 `$AKRA_HOME/recordings/` 에 JSONL 로
   남긴다. 녹화 파일은 실제 대화를 담으므로 커밋하지 않는다.
-- TUI, Admin, Telegram 경로는 자체 stdio app-server 를 그대로 쓴다 (계획 P-08).
+- 별도 데몬 바이너리가 없다면 CLI는 내장 데몬을 시작한다. CLI 대화 생성·조회는 내부 relay를 쓰며 모델 턴을 보내지 않는다.
 
 ## 복구와 제한
 
@@ -480,18 +466,14 @@ parallel, Git, GitHub 권위를 바꾸지 않고 재생하며 PR 검증 복구 �
 - Store-backed claim으로 재시작 후 공식 refresh와 distributor 복구가 가능하지만 operator 소유
   integration history를 hard reset하지 않습니다.
 - Non-Git workspace는 planning authority를 사용하지만 Git worktree pool은 사용하지 않습니다.
-- Akra TUI 는 저장소(linked worktree 포함)마다 하나만 돕니다. TUI 는 화면을 열기 전에 저장소 커널 잠금
-  `$AKRA_HOME/projects/<namespace>/runtime/kernel.lock` 을 잡습니다. 두 번째 TUI 는 쥔 pid 와 함께
-  `another Akra kernel already runs for repository …` 를 보이고 끝납니다. 잠금 파일을 아예 열지 못하면 경고를 남기고
-  잠금 없이 시작합니다.
+- linked worktree가 있는 저장소도 커널 하나만 잠금을 보유할 수 있습니다. 이미 잠금이 있으면 새
+  쓰기를 차단합니다. 잠금 파일을 지우는 대신 현재 소유 프로세스를 확인하고 정상 종료하세요.
 - Planning 상세 작성은 수동이며 `llm-assisted` editor 경로는 비활성화되어 있습니다.
-- Primitive-sensitive TUI 변경과 관련 restart/distributor/multi-worktree 흐름은 실제 terminal
-  evidence가 필요합니다.
+- 터미널 CLI의 종료·출력·설정 생성 여부는 [R6 검증](../../validation/tui-r6-removal.md)을 따릅니다.
 
 ## 코드 진입점
 
 - Core: `src/core/`
-- TUI: `src/adapter/inbound/tui/`
 - CLI: `src/adapter/inbound/cli.rs`
 - Admin: `src/adapter/inbound/admin_api/`
 - Telegram: `src/adapter/inbound/telegram_bot/`

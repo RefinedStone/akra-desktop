@@ -24,14 +24,8 @@ use crate::application::port::outbound::chat_page_driver_port::{
     ApprovalOutcome, ChatPageApproval,
 };
 use crate::application::port::outbound::delegation_store_port::{DelegationStorePort, Job};
-use crate::application::port::outbound::pr_review_port::PrReviewModelCall;
-use crate::domain::delegation::ISSUE_DRAFT_REVIEW_FEATURE;
-use crate::domain::delegation::policy::{CHAT, CODEX, OPENAI_TEXT};
-use crate::domain::delegation::{
-    Attempt, BackendState, ChatBackendStatus, Circuit, Delivery, EndReason, Evidence,
-    EvidenceSource, Fallback, NextAction, Phase, Recovery, State, can_fall_back, next_action,
-    select_backend,
-};
+use crate::domain::delegation::policy::{CHAT, CODEX, DOT_ROOM};
+use crate::domain::delegation::{ChatBackendStatus, Circuit};
 
 pub(super) const PREFIX: &str = "akra/delegationDriver/";
 const CONTROL_DRIVER_VERSION: u64 = 1;
@@ -51,12 +45,37 @@ const APPROVAL_RPC_TIMEOUT: Duration = Duration::from_secs(70);
 type PendingReplies = HashMap<u64, (u64, oneshot::Sender<Value>)>;
 pub(super) type DelegationStore = Arc<dyn DelegationStorePort>;
 
+/// Compose this tick with the application coordinator without importing its implementation.
+pub(crate) struct DelegationTick<'a> {
+    pub store: &'a DelegationStore,
+    pub job: Job,
+    pub chat: &'a dyn AgentBackendPort,
+    pub codex: &'a dyn AgentBackendPort,
+    pub dot: Option<&'a dyn AgentBackendPort>,
+    pub workspace: &'a str,
+    pub issue_review_profile: TextDispatchProfile,
+    pub account: BoxFuture<'a, Option<(String, [u8; 32])>>,
+}
+
+type RunDelegationTick =
+    dyn for<'a> Fn(DelegationTick<'a>) -> BoxFuture<'a, Result<()>> + Send + Sync;
+
+struct DelegationWorker {
+    handle: tokio::task::AbortHandle,
+    store: DelegationStore,
+}
+
 pub(crate) struct Delegations {
+    // A stop claims its persisted flag before waiting for transport acknowledgement.
+    // Keep that interval observable without serializing independent workers.
+    advancing: tokio::sync::RwLock<()>,
     sequence: AtomicU64,
     driver: Mutex<Option<RegisteredDriver>>,
     pending: Mutex<PendingReplies>,
-    workers: Mutex<BTreeMap<PathBuf, tokio::task::AbortHandle>>,
+    workers: Mutex<BTreeMap<PathBuf, DelegationWorker>>,
+    run_tick: Arc<RunDelegationTick>,
     codex: Arc<dyn AgentBackendPort>,
+    dot: Option<Arc<dyn AgentBackendPort>>,
     read_account: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     issue_review_profile: TextDispatchProfile,
 }
@@ -64,30 +83,46 @@ pub(crate) struct Delegations {
 #[cfg(test)]
 impl Default for Delegations {
     fn default() -> Self {
-        crate::composition::production::build_delegations()
+        crate::composition::production::build_delegations(None)
     }
 }
 
 impl Drop for Delegations {
     fn drop(&mut self) {
         for worker in self.workers.get_mut().unwrap().values() {
-            worker.abort();
+            worker.handle.abort();
         }
     }
 }
 
+/// 붙은 작업공간의 경로에 dot 이 있을 때만 dot 줄을 준다 (plan 43 §13: 이 저장소 하나에서 켠다). dot 백엔드는
+/// Gateway 에 하나이고 사용자 정책이 허용한 작업공간을 따르므로, 다른 작업공간에서는 준비되어 보여도 보낼 수 없다.
+pub(super) fn dot_row(
+    status: Option<crate::domain::delegation::DotBackendStatus>,
+    circuit: Option<Circuit>,
+) -> Option<crate::domain::delegation::DotBackendStatus> {
+    let mut status = status?;
+    status.circuit = Some(circuit?);
+    Some(status)
+}
+
 impl Delegations {
     pub(crate) fn new(
+        run_tick: Arc<RunDelegationTick>,
         codex: Arc<dyn AgentBackendPort>,
+        dot: Option<Arc<dyn AgentBackendPort>>,
         read_account: Arc<dyn Fn() -> Option<String> + Send + Sync>,
         issue_review_profile: TextDispatchProfile,
     ) -> Self {
         Self {
+            advancing: tokio::sync::RwLock::default(),
             sequence: AtomicU64::default(),
             driver: Mutex::default(),
             pending: Mutex::default(),
             workers: Mutex::default(),
+            run_tick,
             codex,
+            dot,
             read_account,
             issue_review_profile,
         }
@@ -113,6 +148,47 @@ impl Delegations {
         }
     }
 
+    // Called on a blocking thread with the listener paused. A poller can live forever after
+    // its last job: consult durable work, including pending stops, not the poller's lifetime.
+    pub(super) fn can_stop_gateway(&self) -> bool {
+        let Ok(_idle) = self.advancing.try_write() else {
+            return false;
+        };
+        if !self.pending.lock().unwrap().is_empty() {
+            return false;
+        }
+        let stores: Vec<_> = self
+            .workers
+            .lock()
+            .unwrap()
+            .values()
+            .map(|worker| worker.store.clone())
+            .collect();
+        stores
+            .iter()
+            .all(|store| store.active().is_ok_and(|jobs| jobs.is_empty()))
+    }
+
+    // Don't register a worker for a submission that failed before creating a ledger.
+    // The blocking lease spans the durable commit *and* registration, even if the
+    // relay disconnects while validation or the transaction is in flight.
+    pub(super) async fn submit<T: Send + 'static>(
+        self: &Arc<Self>,
+        runtime: PathBuf,
+        workspace: String,
+        operation: impl FnOnce(&DelegationStore) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let store = crate::composition::production::delegation_store(runtime.clone(), false)
+            .expect("store creation enabled");
+        let service = self.clone();
+        db(store, move |store| {
+            let value = operation(&store)?;
+            service.track(runtime, store, workspace);
+            Ok(value)
+        })
+        .await
+    }
+
     pub(super) fn track(
         self: &Arc<Self>,
         runtime: PathBuf,
@@ -125,27 +201,31 @@ impl Delegations {
             .entry(runtime)
             .or_insert_with(|| {
                 let service = Arc::downgrade(self);
-                let store = store.clone();
-                tokio::spawn(async move {
-                let mut tick = tokio::time::interval(Duration::from_secs(2));
-                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                loop {
-                    tick.tick().await;
-                    let Some(service) = service.upgrade() else {
-                        break;
-                    };
-                    if let Err(error) = service.reconcile_workspace(&store, &workspace).await {
-                        tracing::warn!(error = %error, "delegation ledger reconciliation failed");
+                let tracked = store.clone();
+                let handle = tokio::spawn(async move {
+                    let mut tick = tokio::time::interval(Duration::from_secs(2));
+                    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    loop {
+                        tick.tick().await;
+                        let Some(service) = service.upgrade() else {
+                            break;
+                        };
+                        if let Err(error) = service.reconcile_workspace(&store, &workspace).await {
+                            tracing::warn!(error = %error, "delegation ledger reconciliation failed");
+                        }
                     }
+                })
+                .abort_handle();
+                DelegationWorker {
+                    handle,
+                    store: tracked,
                 }
-            })
-            .abort_handle()
             });
     }
 
     pub(super) async fn account_id(&self) -> Option<String> {
         let read_account = self.read_account.clone();
-        tokio::task::spawn_blocking(move || read_account())
+        super::lifecycle::spawn_blocking(move || read_account())
             .await
             .ok()
             .flatten()
@@ -165,11 +245,17 @@ impl Delegations {
         &self,
         store: DelegationStore,
         workspace: String,
-    ) -> Result<(Circuit, Circuit)> {
+    ) -> Result<(Circuit, Circuit, Option<Circuit>)> {
         db(store, move |store| {
             let route = crate::composition::production::delegation_route(&workspace, "manual")?;
             let now = chrono::Utc::now().timestamp_millis();
             let (mut chat, mut codex) = (Circuit::Closed, Circuit::Closed);
+            // 이 작업공간의 경로에 dot 이 없으면 dot 회로도 없다.
+            let mut dot = route
+                .backends
+                .iter()
+                .any(|backend| backend.kind == DOT_ROOM)
+                .then_some(Circuit::Closed);
             for backend in route.backends {
                 if store
                     .circuit_until(&backend.name)?
@@ -178,13 +264,24 @@ impl Delegations {
                     match backend.kind.as_str() {
                         CHAT => chat = Circuit::Open,
                         CODEX => codex = Circuit::Open,
+                        DOT_ROOM => dot = Some(Circuit::Open),
                         _ => {}
                     }
                 }
             }
-            Ok((chat, codex))
+            Ok((chat, codex, dot))
         })
         .await
+    }
+
+    /// `dot_room` 의 상태이다 (plan 43 §13 의 dot 줄). dots 클라이언트가 없으면 없다. 작업공간은 [`dot_row`] 가 본다.
+    pub(super) async fn dot_status(&self) -> Option<crate::domain::delegation::DotBackendStatus> {
+        let health = self.dot.as_ref()?.health().await;
+        Some(crate::domain::delegation::DotBackendStatus {
+            status: health.status,
+            name: health.name,
+            circuit: None,
+        })
     }
 
     pub(super) async fn codex_status(&self) -> crate::domain::delegation::CodexBackendStatus {
@@ -336,627 +433,27 @@ impl Delegations {
             return Ok(());
         }
         for job in active {
-            if let Err(error) = self.advance(store, job, None, workspace).await {
+            let _advancing = self.advancing.read().await;
+            let tick = DelegationTick {
+                store,
+                job,
+                chat: self,
+                codex: self.codex.as_ref(),
+                dot: self.dot.as_deref(),
+                workspace,
+                issue_review_profile: self.issue_review_profile,
+                account: Box::pin(async {
+                    let id = self.account_id().await?;
+                    let digest = account_fingerprint(&id);
+                    Some((id, digest))
+                }),
+            };
+            if let Err(error) = (self.run_tick)(tick).await {
                 tracing::warn!(error = %error, "delegation job reconciliation failed");
             }
         }
         Ok(())
     }
-
-    async fn advance(
-        &self,
-        store: &DelegationStore,
-        job: Job,
-        review: Option<&dyn PrReviewModelCall>,
-        workspace: &str,
-    ) -> Result<()> {
-        let now = chrono::Utc::now().timestamp_millis();
-        let mut old = job.view;
-        let action = next_action(&old, job.stop_pending, now);
-        let account_id = if action == NextAction::Select && old.session.selected_url().is_some() {
-            let current = self.account_id().await;
-            if !current.as_ref().is_some_and(|id| {
-                job.account_digest.as_deref() == Some(account_fingerprint(id).as_slice())
-            }) {
-                let mut next = old.clone();
-                next.state = State::AwaitingHuman;
-                next.phase = Phase::Blocked;
-                next.reason = Some(
-                    if current.is_some() {
-                        "chat_account_mismatch"
-                    } else {
-                        "chat_account_unknown"
-                    }
-                    .into(),
-                );
-                save(store, old, next, None).await?;
-                return Ok(());
-            }
-            current
-        } else {
-            None
-        };
-        if action == NextAction::Observe
-            && old.state == State::AwaitingHuman
-            && old.attempts.is_empty()
-            && old.session.selected_url().is_some()
-        {
-            return Ok(());
-        }
-        // Only the repository watcher holds fresh PR data. Background reconciliation
-        // may expire or release these jobs, but must never dispatch or resend them.
-        if job.route.requires_defensive_isolation
-            && job.route.backends.iter().any(|b| b.kind == OPENAI_TEXT)
-            && review.is_none()
-            && !matches!(action, NextAction::Expire | NextAction::Stop)
-        {
-            return Ok(());
-        }
-        let mut rpc_id = old
-            .attempts
-            .last()
-            .map_or_else(|| old.id.clone(), |a| a.id.clone());
-        match action {
-            NextAction::Stop => {
-                let id = old.id;
-                if old
-                    .attempts
-                    .last()
-                    .is_some_and(|a| a.backend_kind == OPENAI_TEXT)
-                {
-                    // The process owning the POST releases capacity when it drops the
-                    // request. A restarted process can release an orphan at the deadline.
-                    if old.deadline.is_some_and(|deadline| now >= deadline) {
-                        store.take_stop(&id)?;
-                    }
-                    return Ok(());
-                }
-                if db(store.clone(), move |store| store.take_stop(&id)).await? {
-                    if old
-                        .attempts
-                        .last()
-                        .is_some_and(|attempt| attempt.backend_kind == CODEX)
-                    {
-                        self.codex.stop(&rpc_id).await?;
-                    } else {
-                        let _ = self.stop(&rpc_id).await;
-                    }
-                }
-                return Ok(());
-            }
-            NextAction::Expire => {
-                let mut next = old.clone();
-                next.state = State::Expired;
-                next.reason = Some("deadline_exceeded".into());
-                let stop = old.state != State::Queued
-                    && old.delivery != Delivery::NotSent
-                    && old
-                        .attempts
-                        .last()
-                        .is_none_or(|a| a.backend_kind != OPENAI_TEXT);
-                db(store.clone(), move |store| {
-                    store.update(&old, &mut next, None, stop)
-                })
-                .await?;
-                return Ok(());
-            }
-            NextAction::None => return Ok(()),
-            _ => {}
-        }
-        let submitting = action == NextAction::Select;
-        if !submitting
-            && old
-                .attempts
-                .last()
-                .is_some_and(|a| a.backend_kind == OPENAI_TEXT)
-        {
-            // A second watcher or restart must never replay an ambiguous HTTP POST.
-            return Ok(());
-        }
-        let observed: Result<Observation> = if submitting {
-            let mut tried = old.clone();
-            let mut selected = None;
-            for backend in &job.route.backends {
-                if old
-                    .attempts
-                    .iter()
-                    .any(|attempt| attempt.backend == backend.name)
-                {
-                    continue;
-                }
-                let name = backend.name.clone();
-                let circuit = db(store.clone(), move |store| store.circuit_until(&name)).await?;
-                let capable = match backend.kind.as_str() {
-                    CODEX => self.codex.capabilities().defensive_isolation,
-                    CHAT => self.capabilities().defensive_isolation,
-                    OPENAI_TEXT => review.is_some() && job.route.requires_defensive_isolation,
-                    _ => false,
-                };
-                let status = if (job.route.requires_defensive_isolation && !capable)
-                    || circuit.is_some_and(|until| now < until)
-                {
-                    None
-                } else if backend.kind == OPENAI_TEXT && capable {
-                    Some(BackendHealth {
-                        status: crate::domain::delegation::BackendStatus {
-                            state: BackendState::Ready,
-                            reason: None,
-                        },
-                        retry_at: None,
-                    })
-                } else if backend.kind == CODEX
-                    && job.route.effect == crate::domain::delegation::Effect::ReadOnly
-                {
-                    Some(self.codex.health().await)
-                } else if backend.kind == CHAT {
-                    Some(self.health().await)
-                } else {
-                    None
-                };
-                let reason = if circuit.is_some_and(|until| now < until) {
-                    EndReason::Unavailable
-                } else {
-                    status
-                        .as_ref()
-                        .and_then(|s| s.status.reason.as_deref())
-                        .map_or(EndReason::Unavailable, |reason| {
-                            match classify_reason(Some(reason), Phase::Unknown) {
-                                EndReason::Unknown => EndReason::Unavailable,
-                                classified => classified,
-                            }
-                        })
-                };
-                let id = if tried.attempts.is_empty() {
-                    old.id.clone()
-                } else {
-                    format!("{}-{}", old.id, tried.attempts.len() + 1)
-                };
-                let ready = status
-                    .as_ref()
-                    .is_some_and(|health| health.status.state == BackendState::Ready);
-                let choice = select_backend([(backend, ready, circuit)], now);
-                if let Some(previous) = tried.attempts.last()
-                    && let Some(reason) = previous.reason
-                {
-                    tried.fallbacks.push(Fallback {
-                        from: previous.backend.clone(),
-                        reason,
-                        to: backend.name.clone(),
-                        at: now,
-                    });
-                }
-                tried.attempts.push(Attempt {
-                    id,
-                    backend: backend.name.clone(),
-                    backend_kind: backend.kind.clone(),
-                    model: backend.model.clone(),
-                    delivery: if choice.is_some() {
-                        Delivery::Uncertain
-                    } else {
-                        Delivery::NotSent
-                    },
-                    phase: Phase::Unknown,
-                    reason: choice.is_none().then_some(reason),
-                    retry_at: status.and_then(|s| s.retry_at),
-                    recovery: None,
-                    resumes: None,
-                    observations: vec![Evidence {
-                        source: EvidenceSource::Coordinator,
-                        at: now,
-                        delivery: if choice.is_some() {
-                            Delivery::Uncertain
-                        } else {
-                            Delivery::NotSent
-                        },
-                        phase: Phase::Unknown,
-                    }],
-                });
-                if choice.is_some() {
-                    selected = choice;
-                    break;
-                }
-                let allow_fallback = job.route.fall_back_on.contains(&reason);
-                if !allow_fallback {
-                    tried.state = State::Failed;
-                    tried.reason = Some("route_exhausted".into());
-                }
-                // Persist each skipped candidate so its metadata and circuit update belong to
-                // the same compare-and-swap as the observation that justified skipping it.
-                if !save(store, old.clone(), tried.clone(), None).await? {
-                    return Ok(());
-                }
-                if !allow_fallback {
-                    return Ok(());
-                }
-                old = db(store.clone(), {
-                    let id = old.id.clone();
-                    move |store| store.find(&id)
-                })
-                .await?
-                .context("delegation disappeared after backend selection")?;
-                if old.state != State::Queued {
-                    return Ok(());
-                }
-                tried = old.clone();
-            }
-            let Some(backend) = selected else {
-                tried.state = State::Failed;
-                tried.reason = Some("route_exhausted".into());
-                save(store, old, tried, None).await?;
-                return Ok(());
-            };
-            rpc_id = tried.attempts.last().unwrap().id.clone();
-            let mut claimed = tried;
-            // A persisted claim is ambiguous after a crash. Future ticks only observe.
-            claimed.state = State::Dispatching;
-            claimed.delivery = Delivery::Uncertain;
-            claimed.outcome_unknown = true;
-            let id = old.id.clone();
-            if !save(store, old, claimed, None).await? {
-                return Ok(());
-            }
-            old = db(store.clone(), move |store| store.find(&id))
-                .await?
-                .context("delegation disappeared after claim")?;
-            if old.state.terminal() {
-                return Ok(());
-            }
-            let mut request = Dispatch {
-                attempt_id: &rpc_id,
-                job_id: &old.id,
-                instruction: &job.instruction,
-                max_resumes: if backend.kind == CHAT {
-                    Some(backend.max_resumes.unwrap_or(2).min(2))
-                } else {
-                    backend.max_resumes
-                },
-                chat_session: account_id.as_deref().map(|id| (&old.session, id)),
-                callback_token: "",
-                callback_workspace: workspace,
-                model: backend.model.as_deref(),
-                profile: (old.caller == ISSUE_DRAFT_REVIEW_FEATURE)
-                    .then_some(self.issue_review_profile),
-                timeout: Duration::from_millis(
-                    old.deadline
-                        .unwrap_or(now)
-                        .saturating_sub(chrono::Utc::now().timestamp_millis())
-                        .max(0) as u64,
-                ),
-            };
-            if backend.kind == CODEX {
-                self.codex.dispatch(request).await
-            } else if backend.kind == OPENAI_TEXT {
-                let answer = {
-                    let post = review.context("review input unavailable")?.complete(
-                        request.model.context("review model missing")?,
-                        request.timeout,
-                    );
-                    tokio::pin!(post);
-                    loop {
-                        tokio::select! {
-                            response = &mut post => break Some(response),
-                            _ = tokio::time::sleep(Duration::from_millis(250)) => {
-                                if store.find(&old.id)?.is_none_or(|job| job.state.terminal()) { break None; }
-                            }
-                        }
-                    }
-                };
-                let Some(answer) = answer else {
-                    store.take_stop(&old.id)?;
-                    return Ok(());
-                };
-                let mut next = old.clone();
-                let mut result = None;
-                let at = chrono::Utc::now().timestamp_millis();
-                let reason = match answer {
-                    Ok(text) => {
-                        next.apply_observation(Delivery::Observed, Phase::Complete);
-                        next.state = State::Succeeded;
-                        result = Some(text);
-                        None
-                    }
-                    Err(reason) => {
-                        let delivery = match reason {
-                            EndReason::Unavailable => Delivery::NotSent,
-                            EndReason::Unknown => Delivery::Uncertain,
-                            _ => Delivery::Observed,
-                        };
-                        next.delivery = delivery;
-                        next.apply_observation(delivery, Phase::Failed);
-                        next.reason = Some(format!(
-                            "review_{}",
-                            serde_json::to_value(reason)?.as_str().unwrap_or("failed")
-                        ));
-                        if job.route.fall_back_on.contains(&reason)
-                            && can_fall_back(job.route.effect, delivery, true, false)
-                        {
-                            next.state = State::Queued;
-                        }
-                        Some(reason)
-                    }
-                };
-                if let Some(a) = next.attempts.last_mut() {
-                    a.reason = reason;
-                    a.record(Evidence {
-                        source: EvidenceSource::Coordinator,
-                        at,
-                        delivery: next.delivery,
-                        phase: next.phase,
-                    });
-                }
-                if next.state == State::Queued {
-                    next.delivery = Delivery::NotSent;
-                    next.phase = Phase::Unknown;
-                }
-                if old.deadline.is_some_and(|d| at >= d) {
-                    next.state = State::Expired;
-                    next.reason = Some("deadline_exceeded".into());
-                    result = None;
-                }
-                let id = old.id.clone();
-                if !save(store, old, next, result).await? {
-                    store.take_stop(&id)?;
-                }
-                return Ok(());
-            } else {
-                let id = old.id.clone();
-                let Some(token) = db(store.clone(), move |store| {
-                    store.issue_callback_capability(&id)
-                })
-                .await?
-                else {
-                    return Ok(());
-                };
-                request.callback_token = &token;
-                self.dispatch(request).await
-            }
-        } else if old
-            .attempts
-            .last()
-            .is_some_and(|attempt| attempt.backend_kind == CODEX)
-        {
-            self.codex.observe(&rpc_id).await
-        } else {
-            self.observe(&rpc_id).await
-        };
-        let codex = old
-            .attempts
-            .last()
-            .is_some_and(|attempt| attempt.backend_kind == CODEX);
-        let mut next = old.clone();
-        let mut result = None;
-        let mut end = None;
-        let mut retry_at = None;
-        let mut restart = false;
-        let (mut recovery, mut resumes) = (None, None);
-        if let Ok(observation) = observed {
-            if codex
-                && observation.delivery == Delivery::Uncertain
-                && observation.phase == Phase::Working
-            {
-                return Ok(());
-            }
-            restart = codex
-                && observation.reason.as_deref() == Some("codex_restart")
-                && observation.delivery == Delivery::Uncertain;
-            // Desktop owns this job once it queues the send. Its page has no delivery
-            // evidence yet. Retain the attempt and observe it, including after restart.
-            let desktop_queued = !codex
-                && observation.delivery == Delivery::NotSent
-                && observation.phase == Phase::Unknown
-                && observation.reason.is_none();
-            let observed_delivery = if desktop_queued {
-                Delivery::Accepted
-            } else if restart && old.delivery == Delivery::Observed {
-                Delivery::Observed
-            } else {
-                observation.delivery
-            };
-            recovery = observation.recovery.or(observation
-                .recovery_exhausted
-                .then_some(Recovery::Exhausted));
-            resumes = observation.resumes.filter(|count| *count <= 2);
-            let recovery_exhausted =
-                recovery == Some(Recovery::Exhausted) || observation.phase == Phase::Stopped;
-            if (submitting || codex || observation.phase == Phase::Blocked)
-                && observed_delivery == Delivery::NotSent
-                && !matches!(old.delivery, Delivery::Accepted | Delivery::Observed)
-            {
-                next.delivery = Delivery::NotSent;
-                next.outcome_unknown = false;
-                next.phase = observation.phase;
-            }
-            next.apply_observation(observed_delivery, observation.phase);
-            if next.phase == Phase::Failed && !recovery_exhausted && !next.outcome_unknown {
-                next.state = State::Interrupted;
-            }
-            next.reason = observation.reason;
-            retry_at = observation.retry_at;
-            if next.reason.as_deref() == Some("chat_job_missing") {
-                next.state = State::AwaitingHuman;
-                next.delivery = Delivery::Uncertain;
-                next.outcome_unknown = true;
-            }
-            if let Some(url) = observation
-                .conversation_url
-                .filter(|url| safe_chat_url(url))
-            {
-                next.conversation_url = Some(url);
-            }
-            if next.phase == Phase::Complete
-                && matches!(next.delivery, Delivery::Accepted | Delivery::Observed)
-            {
-                let collected = if codex {
-                    self.codex.collect(&rpc_id).await
-                } else {
-                    self.collect(&rpc_id).await
-                };
-                if let Ok(text) = collected
-                    && !text.trim().is_empty()
-                    && text.len() <= 1_048_576
-                {
-                    next.state = State::Succeeded;
-                    next.reason = None;
-                    result = Some(text);
-                } else {
-                    next.reason = Some("result_unavailable".to_owned());
-                }
-            }
-            if next.phase == Phase::Working && !next.outcome_unknown {
-                next.last_progress_at = Some(now);
-            }
-            if next.outcome_unknown {
-                next.state = State::AwaitingHuman;
-                end = Some(if restart {
-                    EndReason::Interrupted
-                } else {
-                    EndReason::Unknown
-                });
-            } else if !codex
-                && next.phase == Phase::Failed
-                && next.reason.as_deref() == Some("rate_limited")
-                && matches!(next.delivery, Delivery::Accepted | Delivery::Observed)
-            {
-                // The page already received the request. Record quota and end this
-                // attempt without re-sending it or switching to a fallback backend.
-                next.state = State::Failed;
-                end = Some(EndReason::Quota);
-            } else if !codex && next.phase == Phase::Blocked {
-                next.state = State::AwaitingHuman;
-                end = Some(EndReason::NeedsHuman);
-            } else if next.state != State::Succeeded
-                && (next.delivery == Delivery::NotSent
-                    || recovery_exhausted
-                    || next.phase == Phase::Blocked)
-            {
-                let reason = classify_reason(next.reason.as_deref(), next.phase);
-                end = Some(reason);
-                if reason != EndReason::Unknown
-                    && recovery != Some(Recovery::InProgress)
-                    && (old.session.selected_url().is_none() || next.delivery == Delivery::NotSent)
-                    && job.route.fall_back_on.contains(&reason)
-                    && can_fall_back(
-                        job.route.effect,
-                        next.delivery,
-                        recovery_exhausted,
-                        next.phase == Phase::Stopped,
-                    )
-                {
-                    next.state = State::Queued;
-                } else if next.delivery == Delivery::NotSent
-                    || (codex && reason != EndReason::NeedsHuman)
-                {
-                    next.state = State::Failed;
-                } else if recovery_exhausted
-                    && (job.route.effect == crate::domain::delegation::Effect::SideEffecting
-                        || old.session.selected_url().is_some())
-                {
-                    next.state = State::AwaitingHuman;
-                    if next.reason.is_none() {
-                        next.reason = Some("chat_recovery_exhausted".into());
-                    }
-                }
-            }
-        } else {
-            next.phase = Phase::Unreachable;
-            next.state = if next.outcome_unknown {
-                State::AwaitingHuman
-            } else {
-                State::Interrupted
-            };
-            next.reason = Some("desktop_unreachable".to_owned());
-            if next.outcome_unknown {
-                end = Some(EndReason::Unknown);
-            }
-        }
-        let delivery = next.delivery;
-        let phase = next.phase;
-        if let Some(attempt) = next.attempts.last_mut() {
-            attempt.reason = end;
-            attempt.retry_at = retry_at;
-            if recovery.is_some() {
-                attempt.recovery = recovery;
-            }
-            if resumes.is_some() {
-                attempt.resumes = resumes;
-            }
-            attempt.record(Evidence {
-                source: if codex {
-                    if delivery == Delivery::Observed && !restart {
-                        EvidenceSource::Stream
-                    } else {
-                        EvidenceSource::Coordinator
-                    }
-                } else {
-                    EvidenceSource::Browser
-                },
-                at: now,
-                delivery,
-                phase,
-            });
-        }
-        if next.state == State::Queued {
-            next.delivery = Delivery::NotSent;
-            next.phase = Phase::Unknown;
-            next.conversation_url = None;
-            next.last_progress_at = None;
-        }
-        if matches!(
-            next_action(&old, false, chrono::Utc::now().timestamp_millis()),
-            NextAction::Expire
-        ) {
-            next.state = State::Expired;
-            next.reason = Some("deadline_exceeded".into());
-            let stop = delivery != Delivery::NotSent;
-            db(store.clone(), move |store| {
-                store.update(&old, &mut next, None, stop)
-            })
-            .await?;
-            return Ok(());
-        }
-        let forget_codex = codex && (end.is_some() || result.is_some());
-        if save(store, old, next, result).await? && forget_codex {
-            self.codex.forget(&rpc_id);
-        }
-        Ok(())
-    }
-}
-
-/// Drives only the keyed job submitted by the watcher, never unrelated gateway work.
-pub(crate) async fn advance_pr_review(
-    store: DelegationStore,
-    id: &str,
-    review: &dyn PrReviewModelCall,
-) -> Result<()> {
-    if let Some(job) = store.active()?.into_iter().find(|j| j.view.id == id) {
-        anyhow::ensure!(
-            job.route.requires_defensive_isolation,
-            "invalid review route"
-        );
-        crate::composition::production::build_delegations()
-            .advance(&store, job, Some(review), "")
-            .await?;
-    }
-    Ok(())
-}
-
-/// The watcher can run without a gateway session. Release expired review claims
-/// before admitting work, including claims left behind by a stopped watcher.
-pub(crate) async fn expire_pr_reviews(store: &DelegationStore) -> Result<()> {
-    let now = chrono::Utc::now().timestamp_millis();
-    let coordinator = crate::composition::production::build_delegations();
-    for job in store.active()? {
-        if job.route.requires_defensive_isolation
-            && job.route.backends.iter().any(|b| b.kind == OPENAI_TEXT)
-            && matches!(
-                next_action(&job.view, job.stop_pending, now),
-                NextAction::Expire | NextAction::Stop
-            )
-        {
-            coordinator.advance(store, job, None, "").await?;
-        }
-    }
-    Ok(())
 }
 
 impl AgentBackendPort for Delegations {
@@ -975,6 +472,7 @@ impl AgentBackendPort for Delegations {
                 .unwrap_or(BackendHealth {
                     status: ChatBackendStatus::unavailable("desktop_unavailable").status,
                     retry_at: None,
+                    name: None,
                 })
         })
     }
@@ -1023,49 +521,11 @@ pub(super) fn account_fingerprint(account: &str) -> [u8; 32] {
     Sha256::digest(account.as_bytes()).into()
 }
 
-fn classify_reason(reason: Option<&str>, phase: Phase) -> EndReason {
-    match (reason, phase) {
-        (Some("quota" | "rate_limited" | "usage_limit_exceeded"), _) => EndReason::Quota,
-        (Some("transient" | "chat_queue_full" | "chat_host_busy"), _) => EndReason::Transient,
-        (Some("rejected"), _) => EndReason::Rejected,
-        (Some("result_invalid"), _) => EndReason::ResultInvalid,
-        (Some("desktop_unavailable" | "codex_unavailable" | "unavailable"), _) => {
-            EndReason::Unavailable
-        }
-        (Some("unknown"), _) => EndReason::Unknown,
-        (Some("codex_interrupted" | "codex_restart"), _) => EndReason::Interrupted,
-        (_, Phase::Blocked) => EndReason::NeedsHuman,
-        (_, Phase::Failed | Phase::Stopped | Phase::Disconnected) => EndReason::Interrupted,
-        _ => EndReason::Unknown,
-    }
-}
-
 pub(super) async fn db<T: Send + 'static>(
     store: DelegationStore,
     operation: impl FnOnce(DelegationStore) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    tokio::task::spawn_blocking(move || operation(store)).await?
-}
-
-async fn save(
-    store: &DelegationStore,
-    old: crate::domain::delegation::Delegation,
-    mut next: crate::domain::delegation::Delegation,
-    result: Option<String>,
-) -> Result<bool> {
-    db(store.clone(), move |store| {
-        store.update(&old, &mut next, result.as_deref(), false)
-    })
-    .await
-}
-
-fn safe_chat_url(url: &str) -> bool {
-    url.strip_prefix("https://chatgpt.com/c/")
-        .is_some_and(|id| {
-            !id.is_empty()
-                && id.len() <= 128
-                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        })
+    super::lifecycle::spawn_blocking(move || operation(store)).await?
 }
 
 #[derive(Deserialize)]
@@ -1299,6 +759,10 @@ mod tests {
     use super::*;
 
     #[cfg(unix)]
+    use crate::domain::delegation::{Attempt, ISSUE_DRAFT_REVIEW_FEATURE, Phase};
+    use crate::domain::delegation::{BackendState, Delivery, EndReason, State};
+
+    #[cfg(unix)]
     #[tokio::test]
     async fn codex_thread_review_round_trips_through_ledger_and_never_resends_after_restart() {
         use crate::adapter::outbound::app_server::codex_thread::CodexThreadFixture;
@@ -1501,6 +965,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn gateway_stop_distinguishes_invalid_new_task_from_lost_registered_ledger() {
+        let directory = TestDirectory::new();
+        let service = Arc::new(Delegations::default());
+        let workspace = directory.0.display().to_string();
+        let rejected = service
+            .submit(directory.0.clone(), workspace.clone(), move |_| {
+                crate::composition::task_usage::validate_task(&workspace, "missing-task")
+            })
+            .await;
+        assert!(rejected.is_err());
+        assert!(delegation_store(directory.0.clone(), true).is_none());
+        assert!(service.workers.lock().unwrap().is_empty());
+        assert!(service.can_stop_gateway());
+
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        store.list().unwrap();
+        service.track(directory.0.clone(), store, "/fixture".to_owned());
+        assert!(service.can_stop_gateway());
+        std::fs::rename(
+            directory.0.join("delegations.sqlite3"),
+            directory.0.join("lost"),
+        )
+        .unwrap();
+        assert!(!service.can_stop_gateway());
+        assert!(delegation_store(directory.0.clone(), true).is_none());
+    }
+
+    #[tokio::test]
+    async fn gateway_stop_does_not_abandon_a_durable_delegation_after_disconnect() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let service = Arc::new(Delegations::default());
+        assert!(service.can_stop_gateway());
+        let job = store.submit("held", "text", "test").unwrap();
+        service.track(directory.0.clone(), store.clone(), "/fixture".to_owned());
+        assert!(!service.can_stop_gateway(), "queued");
+        let mut pending = job.clone();
+        pending.state = State::AwaitingHuman;
+        assert!(store.update(&job, &mut pending, None, false).unwrap());
+        assert!(!service.can_stop_gateway(), "waiting for approval");
+        let mut interrupted = pending.clone();
+        interrupted.state = State::Interrupted;
+        assert!(
+            store
+                .update(&pending, &mut interrupted, None, false)
+                .unwrap()
+        );
+        assert!(!service.can_stop_gateway(), "resumable after interruption");
+        let mut done = interrupted.clone();
+        done.state = State::Succeeded;
+        assert!(
+            store
+                .update(&interrupted, &mut done, Some("done"), false)
+                .unwrap()
+        );
+        assert!(
+            service.can_stop_gateway(),
+            "finished job with a live poller"
+        );
+    }
+
+    #[tokio::test]
     async fn delegation_queued_by_desktop_is_observed_until_result() {
         let directory = TestDirectory::new();
         let store = delegation_store(directory.0.clone(), false).unwrap();
@@ -1682,11 +1208,15 @@ mod tests {
         let browser = async {
             let stop = request(&mut messages, "stop").await;
             assert_eq!(stop["params"]["jobId"], job.id);
+            assert!(store.active().unwrap().is_empty(), "stop claimed");
+            assert!(!service.can_stop_gateway(), "stop still pending");
             reply(&driver, &stop, json!({}));
+            assert!(!service.can_stop_gateway(), "response not yet consumed");
         };
         let (result, ()) = tokio::join!(tick, browser);
         result.unwrap();
         assert!(store.active().unwrap().is_empty());
+        assert!(service.can_stop_gateway(), "stop acknowledged");
         service.reconcile(&store).await.unwrap();
         assert!(messages.try_recv().is_err());
     }
@@ -1704,6 +1234,7 @@ mod tests {
             model: None,
             max_concurrent: 1,
             max_resumes: None,
+            dot: None,
         });
         let job = store
             .submit_with_route("quota", "text", "test", Ok(route))
@@ -1742,6 +1273,419 @@ mod tests {
         assert_eq!(persisted.fallbacks[0].to, "second");
     }
 
+    /// 보내기와 관찰을 세는 가짜 dot 백엔드이다. 보내기의 답은 시험이 정한다.
+    type DotAnswer = (
+        Delivery,
+        crate::domain::delegation::Phase,
+        Option<&'static str>,
+    );
+
+    struct FakeDot {
+        dispatched: AtomicU64,
+        observed: AtomicU64,
+        /// 상태 확인의 문제이다. 없으면 준비되었다.
+        health: Option<&'static str>,
+        answer: DotAnswer,
+        observe_answer: Mutex<DotAnswer>,
+        result: Mutex<Option<String>>,
+        /// 받아들인 결과 뒤에 돌려줄 계정 사용량 변화이다.
+        usage: Mutex<crate::domain::delegation::usage::UsageChange>,
+    }
+
+    impl FakeDot {
+        fn answering(
+            delivery: Delivery,
+            phase: crate::domain::delegation::Phase,
+            reason: Option<&'static str>,
+        ) -> Arc<Self> {
+            Arc::new(Self {
+                dispatched: AtomicU64::new(0),
+                observed: AtomicU64::new(0),
+                health: None,
+                answer: (delivery, phase, reason),
+                observe_answer: Mutex::new((
+                    Delivery::Accepted,
+                    crate::domain::delegation::Phase::Working,
+                    None,
+                )),
+                result: Mutex::new(None),
+                usage: Mutex::new(crate::domain::delegation::usage::UsageChange::Unknown),
+            })
+        }
+    }
+
+    fn dot_observation(
+        (delivery, phase, reason): (Delivery, crate::domain::delegation::Phase, Option<&str>),
+    ) -> Observation {
+        use crate::domain::delegation::Phase;
+        Observation {
+            delivery,
+            phase,
+            reason: reason.map(str::to_owned),
+            conversation_url: None,
+            // dot_room adapter 와 같다: 끝난 시도는 되살리지 않는다.
+            recovery_exhausted: matches!(phase, Phase::Complete | Phase::Failed | Phase::Stopped),
+            recovery: None,
+            resumes: None,
+            retry_at: None,
+            approval: None,
+            page_activity: None,
+        }
+    }
+
+    impl AgentBackendPort for FakeDot {
+        fn health(&self) -> BoxFuture<'_, BackendHealth> {
+            Box::pin(async {
+                BackendHealth {
+                    status: crate::domain::delegation::BackendStatus {
+                        state: if self.health.is_none() {
+                            BackendState::Ready
+                        } else {
+                            BackendState::Unavailable
+                        },
+                        reason: self.health.map(str::to_owned),
+                    },
+                    retry_at: None,
+                    name: None,
+                }
+            })
+        }
+        fn dispatch<'a>(&'a self, request: Dispatch<'a>) -> BoxFuture<'a, Result<Observation>> {
+            assert!(
+                request.dot.is_some(),
+                "a dot attempt carries its bound route"
+            );
+            self.dispatched.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Ok(dot_observation(self.answer)) })
+        }
+        fn observe<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Observation>> {
+            self.observed.fetch_add(1, Ordering::SeqCst);
+            let answer = *self.observe_answer.lock().unwrap();
+            Box::pin(async move { Ok(dot_observation(answer)) })
+        }
+        fn collect<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<String>> {
+            let result = self.result.lock().unwrap().clone();
+            Box::pin(async move { result.context("no result") })
+        }
+        fn stop<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn usage_change<'a>(
+            &'a self,
+            _: &'a str,
+        ) -> BoxFuture<'a, crate::domain::delegation::usage::UsageChange> {
+            let usage = *self.usage.lock().unwrap();
+            Box::pin(async move { usage })
+        }
+    }
+
+    fn dot_route() -> crate::domain::delegation::policy::Route {
+        use crate::domain::delegation::policy::{Backend, DOT_ROOM, DotRoute, Route};
+        Route {
+            backends: vec![Backend {
+                name: DOT_ROOM.into(),
+                kind: DOT_ROOM.into(),
+                model: None,
+                max_concurrent: 1,
+                max_resumes: None,
+                dot: Some(DotRoute {
+                    dot_id: "dot-1".into(),
+                    workspace: "/fixture".into(),
+                    subagent_model: "gpt-6.3-astra".into(),
+                    subagent_effort: "high".into(),
+                    account: Some("0".repeat(64)),
+                }),
+            }],
+            max_running: 8,
+            ..Route::default()
+        }
+    }
+
+    /// dot 다음에 Chat 으로 넘어갈 수 있는 경로이다.
+    fn dot_then_chat_route() -> crate::domain::delegation::policy::Route {
+        use crate::domain::delegation::policy::Backend;
+        let mut route = dot_route();
+        route.backends.push(Backend {
+            name: CHAT.into(),
+            kind: CHAT.into(),
+            model: None,
+            max_concurrent: 1,
+            max_resumes: None,
+            dot: None,
+        });
+        route
+    }
+
+    fn with_dot(dot: Arc<FakeDot>) -> Arc<Delegations> {
+        let mut service = Delegations::default();
+        service.dot = Some(dot);
+        Arc::new(service)
+    }
+
+    #[tokio::test]
+    async fn dot_room_sends_one_job_at_a_time_and_the_next_waits_in_line() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let first = store
+            .submit_with_route("dot-1", "text", "test", Ok(dot_route()))
+            .unwrap();
+        let second = store
+            .submit_with_route("dot-2", "text", "test", Ok(dot_route()))
+            .unwrap();
+        let dot = FakeDot::answering(
+            Delivery::Accepted,
+            crate::domain::delegation::Phase::Working,
+            None,
+        );
+        let service = with_dot(dot.clone());
+        service.reconcile(&store).await.unwrap();
+        service.reconcile(&store).await.unwrap();
+        assert_eq!(dot.dispatched.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            store.find(&first.id).unwrap().unwrap().state,
+            State::Running
+        );
+        let waiting = store.find(&second.id).unwrap().unwrap();
+        assert_eq!(waiting.state, State::Queued);
+        assert!(waiting.attempts.is_empty());
+    }
+
+    #[tokio::test]
+    async fn dot_room_has_no_daily_limit() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let dot = FakeDot::answering(
+            Delivery::Accepted,
+            crate::domain::delegation::Phase::Working,
+            None,
+        );
+        let service = with_dot(dot.clone());
+        // 배압은 동시 1건뿐이다 (plan 43 §5.4). 앞의 시도가 끝날 때마다 다음 작업을 보낸다.
+        for index in 0..8 {
+            let job = store
+                .submit_with_route(&format!("dot-{index}"), "text", "test", Ok(dot_route()))
+                .unwrap();
+            service.reconcile(&store).await.unwrap();
+            let sent = store.find(&job.id).unwrap().unwrap();
+            let mut ended = sent.clone();
+            ended.state = State::AwaitingHuman;
+            ended.attempts[0].reason = Some(EndReason::NeedsHuman);
+            assert!(store.update(&sent, &mut ended, None, false).unwrap());
+            store.cancel(&job.id).unwrap();
+        }
+        assert_eq!(dot.dispatched.load(Ordering::SeqCst), 8);
+    }
+
+    #[tokio::test]
+    async fn a_dot_send_blocked_before_sending_awaits_a_person_and_is_not_observed() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let job = store
+            .submit_with_route("dot-off", "text", "test", Ok(dot_route()))
+            .unwrap();
+        let dot = FakeDot::answering(
+            Delivery::NotSent,
+            crate::domain::delegation::Phase::Blocked,
+            Some("dot_backend_disabled"),
+        );
+        let service = with_dot(dot.clone());
+        service.reconcile(&store).await.unwrap();
+        service.reconcile(&store).await.unwrap();
+        let blocked = store.find(&job.id).unwrap().unwrap();
+        assert_eq!(blocked.state, State::AwaitingHuman);
+        assert_eq!(blocked.reason.as_deref(), Some("dot_backend_disabled"));
+        assert_eq!(blocked.delivery, Delivery::NotSent);
+        assert!(!blocked.outcome_unknown);
+        assert_eq!(blocked.attempts[0].reason, Some(EndReason::NeedsHuman));
+        assert_eq!(dot.dispatched.load(Ordering::SeqCst), 1);
+        assert_eq!(dot.observed.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_disabled_dot_awaits_a_person_instead_of_falling_back_to_chat() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let job = store
+            .submit_with_route("dot-disabled", "text", "test", Ok(dot_then_chat_route()))
+            .unwrap();
+        let mut dot = FakeDot::answering(
+            Delivery::NotSent,
+            crate::domain::delegation::Phase::Blocked,
+            Some("dot_backend_disabled"),
+        );
+        Arc::get_mut(&mut dot).unwrap().health = Some("dot_backend_disabled");
+        let service = with_dot(dot.clone());
+        service.reconcile(&store).await.unwrap();
+        service.reconcile(&store).await.unwrap();
+        let blocked = store.find(&job.id).unwrap().unwrap();
+        assert_eq!(blocked.state, State::AwaitingHuman);
+        assert_eq!(blocked.attempts.len(), 1, "no Chat attempt");
+        assert!(blocked.fallbacks.is_empty());
+        assert_eq!(dot.dispatched.load(Ordering::SeqCst), 1);
+    }
+
+    /// 보낸 dot 작업 하나를 만들고 마감을 지나게 한다.
+    async fn dot_job_past_its_deadline(
+        store: &DelegationStore,
+        service: &Arc<Delegations>,
+        key: &str,
+    ) -> String {
+        let job = store
+            .submit_with_route(key, "text", "test", Ok(dot_route()))
+            .unwrap();
+        service.reconcile(store).await.unwrap();
+        let sent = store.find(&job.id).unwrap().unwrap();
+        assert_eq!(sent.state, State::Running);
+        let mut late = sent.clone();
+        late.deadline = Some(sent.created_at - 1);
+        assert!(store.update(&sent, &mut late, None, false).unwrap());
+        job.id
+    }
+
+    #[test]
+    fn the_dot_row_needs_the_backend_and_a_dot_in_this_workspace_route() {
+        use crate::domain::delegation::{BackendStatus, DotBackendStatus};
+
+        let ready = || {
+            Some(DotBackendStatus {
+                status: BackendStatus {
+                    state: BackendState::Ready,
+                    reason: None,
+                },
+                name: Some("worker".into()),
+                circuit: None,
+            })
+        };
+        // 다른 작업공간에서는 dot 이 준비되어 있어도 줄이 없다. 이 작업공간이 dot 을 쓰면 회로를 함께 준다.
+        assert_eq!(dot_row(ready(), None), None);
+        assert_eq!(dot_row(None, Some(Circuit::Closed)), None);
+        let row = dot_row(ready(), Some(Circuit::Open)).unwrap();
+        assert_eq!(row.circuit, Some(Circuit::Open));
+        assert_eq!(row.name.as_deref(), Some("worker"));
+    }
+
+    #[tokio::test]
+    async fn large_dot_usage_changes_are_recorded_and_do_not_hold_the_next_dot_job() {
+        use crate::domain::delegation::Phase;
+        use crate::domain::delegation::usage::UsageChange;
+
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let dot = FakeDot::answering(Delivery::Accepted, Phase::Working, None);
+        *dot.usage.lock().unwrap() = UsageChange::Points(10);
+        *dot.result.lock().unwrap() = Some("결과".into());
+        let service = with_dot(dot.clone());
+        for key in ["dot-1", "dot-2"] {
+            let job = store
+                .submit_with_route(key, "text", "test", Ok(dot_route()))
+                .unwrap();
+            *dot.observe_answer.lock().unwrap() = (Delivery::Accepted, Phase::Working, None);
+            service.reconcile(&store).await.unwrap();
+            *dot.observe_answer.lock().unwrap() = (Delivery::Observed, Phase::Complete, None);
+            service.reconcile(&store).await.unwrap();
+            let done = store.find(&job.id).unwrap().unwrap();
+            assert_eq!(done.state, State::Succeeded, "{key}");
+            assert_eq!(done.dot_usage.and_then(|usage| usage.points), Some(10));
+        }
+        // 사용량 변화는 보여 주기만 한다. 다음 dot 작업을 막지 않는다 (plan 43 §5.5).
+        store
+            .submit_with_route("dot-3", "text", "test", Ok(dot_route()))
+            .unwrap();
+        service.reconcile(&store).await.unwrap();
+        assert_eq!(dot.dispatched.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn a_dot_result_read_at_the_deadline_is_accepted_without_a_resend() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let dot = FakeDot::answering(
+            Delivery::Accepted,
+            crate::domain::delegation::Phase::Working,
+            None,
+        );
+        let service = with_dot(dot.clone());
+        let id = dot_job_past_its_deadline(&store, &service, "dot-late").await;
+        *dot.observe_answer.lock().unwrap() = (
+            Delivery::Observed,
+            crate::domain::delegation::Phase::Complete,
+            None,
+        );
+        *dot.result.lock().unwrap() = Some("결과".into());
+        service.reconcile(&store).await.unwrap();
+        let done = store.find(&id).unwrap().unwrap();
+        assert_eq!(done.state, State::Succeeded);
+        assert_eq!(store.result(&id).unwrap().as_deref(), Some("결과"));
+        assert_eq!(dot.dispatched.load(Ordering::SeqCst), 1);
+        assert_eq!(dot.observed.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn an_unfinished_dot_job_expires_after_one_last_read() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let dot = FakeDot::answering(
+            Delivery::Accepted,
+            crate::domain::delegation::Phase::Working,
+            None,
+        );
+        let service = with_dot(dot.clone());
+        let id = dot_job_past_its_deadline(&store, &service, "dot-expired").await;
+        service.reconcile(&store).await.unwrap();
+        service.reconcile(&store).await.unwrap();
+        assert_eq!(store.find(&id).unwrap().unwrap().state, State::Expired);
+        assert_eq!(dot.observed.load(Ordering::SeqCst), 1);
+        assert_eq!(dot.dispatched.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_dot_job_whose_envelope_is_not_found_yet_still_expires() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let dot = FakeDot::answering(
+            Delivery::Accepted,
+            crate::domain::delegation::Phase::Working,
+            None,
+        );
+        let service = with_dot(dot.clone());
+        let id = dot_job_past_its_deadline(&store, &service, "dot-restarted").await;
+        // 재시작한 adapter 가 방에서 봉투를 아직 찾지 못했다.
+        *dot.observe_answer.lock().unwrap() = (
+            Delivery::Uncertain,
+            crate::domain::delegation::Phase::Working,
+            None,
+        );
+        service.reconcile(&store).await.unwrap();
+        assert_eq!(store.find(&id).unwrap().unwrap().state, State::Expired);
+    }
+
+    #[tokio::test]
+    async fn an_accepted_dot_job_that_fails_ends_without_falling_back() {
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let job = store
+            .submit_with_route("dot-failed", "text", "test", Ok(dot_then_chat_route()))
+            .unwrap();
+        let dot = FakeDot::answering(
+            Delivery::Accepted,
+            crate::domain::delegation::Phase::Working,
+            None,
+        );
+        let service = with_dot(dot.clone());
+        service.reconcile(&store).await.unwrap();
+        *dot.observe_answer.lock().unwrap() = (
+            Delivery::Observed,
+            crate::domain::delegation::Phase::Failed,
+            Some("dot_failed"),
+        );
+        service.reconcile(&store).await.unwrap();
+        service.reconcile(&store).await.unwrap();
+        let failed = store.find(&job.id).unwrap().unwrap();
+        assert_eq!(failed.state, State::Failed);
+        assert_eq!(failed.attempts.len(), 1, "no Chat attempt");
+        assert!(failed.fallbacks.is_empty());
+    }
+
     #[tokio::test]
     async fn delegation_passed_deadline_expires_without_backend_io() {
         let directory = TestDirectory::new();
@@ -1778,5 +1722,71 @@ mod tests {
         let failed = store.find(&job.id).unwrap().unwrap();
         assert_eq!(failed.state, State::Failed);
         assert_eq!(failed.attempts[0].delivery, Delivery::NotSent);
+    }
+
+    #[tokio::test]
+    async fn delegation_bound_account_change_blocks_before_dispatch_across_ticks() {
+        use crate::domain::delegation::{ChatSession, Phase, policy::Route};
+
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let job = store
+            .submit_session(
+                "bound",
+                "fixture",
+                "manual",
+                Ok(Route::default()),
+                ChatSession::Continue {
+                    chat_url: "https://chatgpt.com/c/00000000-0000-0000-0000-000000000123".into(),
+                },
+                Some(&account_fingerprint("original-account")),
+            )
+            .unwrap();
+        let mut service = Delegations::default();
+        service.set_test_account_reader(|| Some("different-account".into()));
+        let service = Arc::new(service);
+        let (outbox, mut messages) = mpsc::channel(4);
+        let driver = service.connection(outbox);
+        driver.request(json!(1), &format!("{PREFIX}register"));
+        service.reconcile(&store).await.unwrap();
+        let waiting = store.find(&job.id).unwrap().unwrap();
+        assert_eq!(waiting.state, State::AwaitingHuman);
+        assert_eq!(waiting.phase, Phase::Blocked);
+        assert_eq!(waiting.reason.as_deref(), Some("chat_account_mismatch"));
+        assert!(waiting.attempts.is_empty());
+        service.reconcile(&store).await.unwrap();
+        assert_eq!(store.find(&job.id).unwrap().unwrap(), waiting);
+        assert!(messages.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn delegation_background_tick_can_expire_but_not_dispatch_a_watcher_job() {
+        use crate::domain::delegation::policy::{OPENAI_TEXT, Route};
+
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let mut route = Route {
+            requires_defensive_isolation: true,
+            ..Route::default()
+        };
+        route.backends[0].kind = OPENAI_TEXT.into();
+        route.backends[0].model = Some("fixture".into());
+        let job = store
+            .submit_with_route("queued-review", "acme/test:1:a", "pr_review", Ok(route))
+            .unwrap();
+        let service = Arc::new(Delegations::default());
+        let (outbox, mut messages) = mpsc::channel(4);
+        let driver = service.connection(outbox);
+        driver.request(json!(1), &format!("{PREFIX}register"));
+        service.reconcile(&store).await.unwrap();
+        assert_eq!(store.find(&job.id).unwrap().unwrap(), job);
+        let mut due = job.clone();
+        due.deadline = Some(job.created_at);
+        assert!(store.update(&job, &mut due, None, false).unwrap());
+        service.reconcile(&store).await.unwrap();
+        let expired = store.find(&job.id).unwrap().unwrap();
+        assert_eq!(expired.state, State::Expired);
+        assert!(expired.attempts.is_empty());
+        assert!(messages.try_recv().is_err());
     }
 }

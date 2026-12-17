@@ -77,6 +77,7 @@ export interface FakeGateway {
   switchChatAccount(account: FakeChatAccount): void;
   /** 서버를 유지한 채 접속만 끊어 재접속을 시험한다. */
   disconnectClients(): void;
+  activeConnectionCount(host?: string): number;
   /** 붙어 있는 local 커널 연결에만 상태 이벤트를 보낸다. */
   sendExtensionChange(kernel: string, change?: Record<string, unknown>): void;
   sendKernelEvent(event: unknown): void;
@@ -554,6 +555,9 @@ export async function startFakeGateway(
     },
     disconnectClients() {
       for (const client of sockets.clients) client.terminate();
+    },
+    activeConnectionCount(host = "local") {
+      return hostSockets.get(host)?.size ?? 0;
     },
     sendExtensionChange(kernel, change = {}) {
       for (const socket of new Set([...kernelClients, ...extensionClients])) {

@@ -153,6 +153,14 @@ try {
   await writeFile(join(evidence, "bounds.json"), JSON.stringify({ ...receipt, error: String(error) }, null, 2));
   throw error;
 } finally {
+  // Hiding the terminal dock deliberately left its synthetic PTY open.
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBoxSync = (...args) => {
+      const { detail, buttons } = args.at(-1);
+      if (detail.includes("내장 터미널")) return buttons.length - 1;
+      throw new Error("Unexpected dialog in top-bar teardown");
+    };
+  });
   await app.close(); await gateway.close();
   await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
 }

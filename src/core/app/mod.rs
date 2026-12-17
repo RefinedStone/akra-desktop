@@ -115,8 +115,6 @@ pub use startup::{
 pub use turn_interrupt::{StopRequestAdmission, StopRequestAttempt, StopRequestCorrelation};
 pub use turn_steer::{TurnSteerAdmission, TurnSteerCorrelation};
 pub(in crate::core) use turn_stream::TurnStreamState;
-#[cfg(test)]
-pub(crate) use turn_stream::TurnStreamTestHarness;
 pub use turn_stream::{
     TurnStreamEvent, TurnStreamProgressiveActivityUpdate, TurnStreamRuntimeEnvelopeRejection,
     TurnStreamSnapshot, TurnStreamStartRejection, TurnStreamTerminalSnapshot, TurnStreamUpdate,

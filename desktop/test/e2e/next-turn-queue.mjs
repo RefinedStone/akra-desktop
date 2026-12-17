@@ -33,6 +33,33 @@ try {
   await page.getByTestId("composer-queue").click();
   const queued = page.getByTestId("queued-inputs");
   await queued.waitFor();
+  const notice = await app.evaluate(({ BrowserWindow, dialog }) => {
+    let detail;
+    dialog.showMessageBoxSync = (...args) => {
+      detail = args.at(-1).detail;
+      return args.at(-1).cancelId;
+    };
+    BrowserWindow.getAllWindows()[0].close();
+    return detail;
+  });
+  if (!notice?.includes("예약 입력 1건") || notice.includes("첫 초안")) throw new Error("missing or unsafe discard notice");
+  if (["win32", "darwin"].includes(process.platform)) {
+    const restored = await app.evaluate(({ BrowserWindow, dialog, Tray }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      let menu, visible = true, hidden = false;
+      const install = Tray.prototype.setContextMenu;
+      Tray.prototype.setContextMenu = function(value) { menu = value; return install.call(this, value); };
+      // Real Tray menu, instrumented visibility and modal choices; no visible test window.
+      win.isVisible = () => visible;
+      win.hide = () => { hidden = true; visible = false; win.emit("hide"); };
+      win.show = () => { visible = true; win.emit("show"); };
+      dialog.showMessageBoxSync = (...args) => args.at(-1).buttons.indexOf("트레이로 최소화");
+      win.close();
+      menu.items[0].click();
+      return hidden && visible;
+    });
+    if (!restored || !(await queued.innerText()).includes("다음 작업의 첫 초안")) throw new Error("tray lost reservation");
+  }
   if (requests.length !== 0) throw new Error("reservation dispatched during the active turn");
   await queued.getByRole("button", { name: "수정", exact: true }).click();
   await queued.getByRole("textbox", { name: "예약 입력 수정" }).fill("수정한 다음 작업");
@@ -50,6 +77,9 @@ try {
   }
   console.log("PASS reservation/edit/delete waits for completion and starts exactly one synthetic turn");
 } finally {
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBoxSync = (...args) => args.at(-1).buttons.length - 1;
+  });
   const exited = new Promise((resolve) => app.process().once("exit", resolve));
   for (const window of app.windows()) await window.close();
   await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000))]);

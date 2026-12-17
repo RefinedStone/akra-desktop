@@ -79,6 +79,7 @@ mod admin_planning;
 mod auxiliary;
 mod chat_routes;
 mod conversation_workspace;
+mod daemon_idle;
 mod describe_only_client;
 // 이슈 게시, 복원, 외부 변경 흐름의 검증이다 (#2429). Vault 파일 저장소는 unix 에서만 동작한다.
 mod human_confirmation;
@@ -97,6 +98,7 @@ struct EchoUpstream {
     generation: watch::Sender<u64>,
     available: bool,
     opened: Mutex<u32>,
+    attempts: Mutex<u32>,
 }
 
 impl EchoUpstream {
@@ -105,6 +107,7 @@ impl EchoUpstream {
             generation: watch::channel(0).0,
             available,
             opened: Mutex::new(0),
+            attempts: Mutex::new(0),
         })
     }
 
@@ -124,6 +127,7 @@ impl GatewayUpstreamPort for EchoUpstream {
     }
 
     fn open_session(&self) -> Result<Box<dyn GatewayUpstreamStream>> {
+        *self.attempts.lock().unwrap() += 1;
         if !self.available {
             bail!("upstream down")
         }
@@ -465,6 +469,30 @@ async fn delegation_selected_chat_crosses_gateway_with_account_and_bounded_recov
         "unknown"
     );
     assert_eq!(status["result"]["chatgpt_chat"]["circuit"], "closed");
+    // dots 클라우드가 꺼진 Gateway 는 dot 줄을 주지 않는다. 대화마다 읽는 가벼운 조회도 같다.
+    assert!(status["result"].get("dot_room").is_none(), "{status}");
+    let dot = kernel_request(
+        &mut client,
+        "dot",
+        "akra/kernel/query",
+        json!({"query":{"type":"dot_backend"}}),
+    )
+    .await;
+    assert_eq!(dot["result"], json!({"type": "dot_backend"}), "{dot}");
+    let to = |backend| {
+        json!({"command":{
+            "type":"submit_delegation","instruction":"Fixture request","idempotency_key":"dot-only",
+            "backend":backend,"source_thread_id":"thread-1"
+        }})
+    };
+    let unknown = kernel_request(&mut client, "unknown", "akra/kernel/command", to("nope")).await;
+    assert_eq!(unknown["error"]["code"], -32602, "{unknown}");
+    // 경로에 dot 이 없으면 다른 백엔드로 보내지 않고 거절한다.
+    let refused = kernel_request(&mut client, "dot", "akra/kernel/command", to("dot_room")).await;
+    assert_eq!(
+        refused["result"]["failure"], "backend_not_in_route",
+        "{refused}"
+    );
     let submit = |url| {
         json!({"command":{
             "type":"submit_delegation","instruction":"Fixture request","idempotency_key":"selected-chat",

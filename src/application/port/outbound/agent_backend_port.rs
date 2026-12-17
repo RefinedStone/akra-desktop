@@ -2,6 +2,8 @@ use anyhow::Result;
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 
+use crate::domain::delegation::policy::DotRoute;
+use crate::domain::delegation::usage::UsageChange;
 use crate::domain::delegation::{BackendStatus, ChatSession, Delivery, Phase, Recovery};
 
 #[derive(Deserialize)]
@@ -46,6 +48,9 @@ pub(crate) struct BackendHealth {
     #[serde(flatten)]
     pub status: BackendStatus,
     pub retry_at: Option<i64>,
+    /// 사람에게 보일 백엔드의 이름이다. `dot_room` 만 정책이 고른 dot 의 이름을 준다.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 pub(crate) struct Dispatch<'a> {
@@ -59,6 +64,8 @@ pub(crate) struct Dispatch<'a> {
     pub model: Option<&'a str>,
     pub profile: Option<TextDispatchProfile>,
     pub timeout: std::time::Duration,
+    /// `dot_room` 시도가 제출 때 묶은 값이다 (plan 43 §5.4.1). 다른 백엔드는 없다.
+    pub dot: Option<&'a DotRoute>,
 }
 
 #[derive(Clone, Copy)]
@@ -81,7 +88,19 @@ pub(crate) trait AgentBackendPort: Send + Sync {
     fn health(&self) -> BoxFuture<'_, BackendHealth>;
     fn dispatch<'a>(&'a self, request: Dispatch<'a>) -> BoxFuture<'a, Result<Observation>>;
     fn observe<'a>(&'a self, attempt_id: &'a str) -> BoxFuture<'a, Result<Observation>>;
+    /// `observe` 에 제출 때 묶은 dot 값을 함께 넘긴다. `dot_room` 은 재시작 뒤 이 값으로 원래 dot 의 방을 읽는다.
+    fn observe_bound<'a>(
+        &'a self,
+        attempt_id: &'a str,
+        _dot: Option<&'a DotRoute>,
+    ) -> BoxFuture<'a, Result<Observation>> {
+        self.observe(attempt_id)
+    }
     fn collect<'a>(&'a self, attempt_id: &'a str) -> BoxFuture<'a, Result<String>>;
     fn stop<'a>(&'a self, attempt_id: &'a str) -> BoxFuture<'a, Result<()>>;
     fn forget(&self, _attempt_id: &str) {}
+    /// plan 43 §5.5: 받아들인 결과 바로 뒤에 그 시도의 계정 사용량 변화를 읽는다. `dot_room` 만 잰다.
+    fn usage_change<'a>(&'a self, _attempt_id: &'a str) -> BoxFuture<'a, UsageChange> {
+        Box::pin(async { UsageChange::Unknown })
+    }
 }

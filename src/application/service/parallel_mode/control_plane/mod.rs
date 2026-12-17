@@ -24,8 +24,6 @@ pub use composition::{
 pub use controller::{
     ParallelModeControlPlanePresentationEvent, ParallelModePostTurnQueueContinuationOutcome,
 };
-#[cfg(test)]
-pub(crate) use effect_runner::parallel_mode_distributor_tick_signature;
 pub use effect_runner::{
     ParallelModeControlPlaneBackgroundEvent, ParallelModeControlPlaneEffectRunner,
     ParallelModeControlPlaneEventSink, ParallelModeControlPlaneLoadingStage,

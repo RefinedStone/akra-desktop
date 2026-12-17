@@ -2,42 +2,34 @@
 
 [English](../../reference/architecture.md)
 
-이 문서는 구현된 런타임의 canonical architecture와 authority reference입니다.
+이 문서는 현재 런타임의 권한과 경계를 설명합니다. 아래의 세부 설계에 남아 있는 전체 화면 TUI
+설명은 R6 이전의 이력입니다. 현재 실행할 수 있는 화면은 Desktop입니다.
 
 아래 화살표는 **컴파일 시점의 소스 의존성**입니다. `A -> B`는 A가 B 소유 계약을 import한다는
 뜻이며 command의 실행 순서를 뜻하지 않습니다.
 
 ```text
-adapter/inbound/tui -> core + application inbound ports + opaque composition bootstrap + domain
-adapter/inbound/{cli,admin_api,telegram_bot} -> application inbound ports + domain
+adapter/inbound/{cli,gateway,admin_api,telegram_bot} -> application inbound port + domain/core 계약
 application services -> inbound ports + outbound ports + domain
 adapter/outbound -> application ports + domain
 composition -> core + application + adapter/outbound
 ```
 
-Production driving adapter는 `application/service`를 import하지 않습니다. Composition이 concrete
-service를 소비해 opaque application object를 만들고 typed inbound boundary 뒤에 구현을 주입합니다.
-TUI는 Core가 소유한 `Box<dyn NativeClientPort>`와 immutable domain truth만 보유합니다. Planning read DTO는
-`PlanningProjectionPort`가 소유하고 queue mapping은 adapter 내부에 남습니다. Concrete
-`NativeClientRuntime`, parallel control-plane handle, event sink, completion mailbox는 composition
-내부에만 남습니다.
-
-Client command loop의 **런타임 실행 흐름**은 의도적으로 왕복합니다.
+클라이언트의 **런타임 실행 흐름**은 다음과 같습니다.
 
 ```text
-TUI intent
-  -> NativeClientPort::dispatch_client_event(NativeClientEvent)
-  -> core reducer/CoreEffect 또는 application parallel control-plane/effect
-  -> application use case / outbound port
-  -> private bounded completion mailbox
-  -> NativeClientPort::run_host_cycle (입력 처리 뒤 Core Tick, parallel tick)
-  -> 해당 authority reducer
-  -> snapshot/presentation event
-  -> TUI projection
+Desktop / CLI 요청 -> Gateway 또는 로컬 command port
+  -> 저장소 커널 -> core reducer / application control plane
+  -> 필요한 effect와 outbound adapter -> 내부 완료 메일박스
+  -> 권한을 가진 reducer -> 상태 스냅샷, 이벤트 기록 또는 명령 결과
 ```
 
-이 왕복은 소스 의존성을 뒤집지 않습니다. Effect/completion 계약은 Core가 소유하고 composition이
-application service로 해석합니다.
+구체 서비스는 composition에서만 조립합니다. 저장 명령은 기존 로컬 실행 경로에서도 같은 저장소
+잠금을 사용합니다. 조회와 도움말은 Gateway를 띄우지 않습니다. 화면의 포커스와 렌더링은
+클라이언트 책임입니다. [이전 후 유지하는 경계](../../validation/tui-r7-retired-paths.md)를 참고하세요.
+
+구조 변경 전 호출부·기록 주체·회귀 시험과 crate 승격 기준은
+[A0 실행 책임 결정 기록](../../validation/execution-ownership-a0.md)에서 비교합니다.
 
 ## 계층 소유권
 
@@ -61,9 +53,8 @@ integration capability는 outbound port로 유지합니다. CLI와 Telegram은 �
 `PlanningAdminPort`, `ParallelModeAdminPort`, `AdminDebugPort`, `ParallelAgentProfilePort`,
 `AppServerPromptLogQueryPort`만 보유하며 Axum state에는 concrete application service나 outbound
 repository capability가 없습니다. Review center, parallel agent profile, app-server prompt-log
-값은 domain 계약이며 repository port는 이를 저장하지만 소유하지 않습니다. Native shell은 Core
-inbound-client `NativeClientPort`를 사용하고 공용 planning read 계약은 `PlanningProjectionPort`가 소유하며 그
-구현은 planning service 계층에 남습니다.
+값은 domain 계약이며 repository port는 이를 저장하지만 소유하지 않습니다. 화면 없는 런타임은 타입이 정해진 core 입력을 사용합니다. 공용 planning 조회 계약은
+`PlanningProjectionPort`가 소유하며 구현은 application 계층에 남습니다.
 
 Driving adapter가 application use case에 진입하는 지점에는 inbound port가 필요합니다. 반대로 내부
 단일 목적 helper는 이름이 service라는 이유만으로 구현과 같은 모양의 interface를 추가하지 않습니다.
@@ -98,7 +89,7 @@ coordinator가 빠른 model/effort 선택도 요청 순서대로 보존하고 �
 `src/core`는 business hexagon 바깥의 inbound client 경계에 놓인 framework 독립 **Client Runtime**입니다.
 Native client의 장기 수명 상태 coordinator이며 별도의 business layer도 아니고 application/domain
 layer를 대체하지도 않습니다. CLI, Admin, Telegram은 inbound port를 통해 같은 application use
-case에 진입하면서도 이 process-local TUI runtime을 채택할 필요가 없습니다.
+case에 진입하면서도 저장소 런타임을 직접 운영하지 않습니다.
 
 - `AppCommand` 또는 `CoreInput`: 사용자·lifecycle·tick·completion intent
 - `Effect`: core 바깥에서 실행할 작업
@@ -106,18 +97,14 @@ case에 진입하면서도 이 process-local TUI runtime을 채택할 필요가 
 - `AppEvent`: 외부에 유용한 전이
 - `AppSnapshot`/projection: adapter가 읽는 view model
 
-Composition만 concrete `NativeClientRuntime`, bounded mailbox, `CoreEffectRunner`, `CoreRuntime`
-driver와 application 소유 parallel control-plane handle을 조립합니다. TUI는
-`NativeClientPort::dispatch_client_event`로 `NativeClientEvent`만 전달하고
-owned snapshot/projection만 읽습니다. TUI는 parallel completion 진입점을 이름 붙이거나 raw
-runtime/handle/service를 직접 호출할 수 없습니다. Core와 parallel worker의
-success/failure/panic completion은 private mailbox를 거쳐 runtime host cycle로 해당
-authority reducer에 재진입합니다.
+Composition에서만 화면 없는 `NativeClientRuntime`, bounded mailbox, `CoreEffectRunner`, `CoreRuntime`
+driver와 application 소유 parallel control-plane handle을 조립합니다. 저장소 호스트는 타입이 정해진
+`NativeClientEvent`를 보내고 상태 스냅샷을 읽습니다. Core와 parallel worker의 성공·실패·panic은
+내부 메일박스로 해당 reducer에 돌아오며, 외부 클라이언트는 driver나 handle을 직접 호출하지 않습니다.
 
 `NativeClientRuntime::run_host_cycle(now, wait, max_inputs)`가 runtime host입니다. 한 cycle은
 blocking mailbox에서 Core input을 최대 `wait`만큼 기다리고, 대기 중인 input을 처리한 뒤
-`CoreInput::Tick`과 parallel tick을 넣습니다. TUI frame loop는 parallel 화면 상태
-(`ParallelViewChanged`)를 알린 뒤 `wait = 0`으로 부릅니다. Kernel host는 다음 시계 마감
+`CoreInput::Tick`과 parallel tick을 넣습니다. Kernel host는 다음 시계 마감
 (`NativeClientRuntime::next_deadline`: GitHub review poll과 parallel control-plane tick 일)까지 기다리고,
 기다린 뒤에 시계를 읽습니다. 마감이 없으면 input이 올 때까지 잡니다 (30초 안전망이 그 잠의 상한입니다). 시계, post-turn
 평가 시작(`EvaluateCompletedTurn`), route 결정, auto-follow 제출(`SubmitAutoFollowTurn`)은 inbound
@@ -572,9 +559,9 @@ Host 소유 Git 작업은 다음을 지킵니다.
 
 저장소 하나의 결정 고리는 프로세스 하나만 돌립니다. composition 이 사용자 전용 planning runtime 디렉터리를
 준비해서 `RepositoryKernelLockAdapter`(`src/adapter/outbound/filesystem/kernel_lock.rs`)에 넘기고, adapter 는 그
-안의 `kernel.lock` 에 OS 파일 잠금을 겁니다. linked worktree 도 같은 디렉터리로 갑니다. TUI 와
-`build_kernel_for_workspace`(`src/composition/repository_kernel.rs`)는 런타임을 조립하기 전에 이 잠금을 잡고,
-커널을 버리면 호스트 스레드가 끝난 뒤 풀립니다.
+안의 `kernel.lock`에 OS 파일 잠금을 겁니다. linked worktree도 같은 디렉터리로 갑니다.
+`build_kernel_for_workspace`는 런타임 조립 전에 잠그고 호스트 종료 뒤 풉니다. 구형 버전이 잠금을
+쥐고 있어도 새 프로세스는 두 번째 쓰기 소유자가 될 수 없습니다.
 
 `akra-gateway` 는 `RepositoryKernelRegistry`(저장소당 커널 하나)를 가집니다. 목록 잠금은 자리를 찾을 때만
 잡고, 저장소마다 자리 잠금이 따로 있습니다. 그래서 커널 만들기가 오래 걸려도 같은 저장소의 붙기만 기다립니다.
@@ -586,15 +573,15 @@ Host 소유 Git 작업은 다음을 지킵니다.
 부르고 시간 상한이 있습니다(붙기 60초, 명령과 조회 10초, 오류 `-32013`). 붙은 접속마다 이벤트 스레드 하나를
 둡니다. 떼어 내기와 다시 붙기는 호스트에서 클라이언트를 떼고 그 스레드가 끝난 뒤 답합니다. 호스트 스레드는
 병렬 제어부 이벤트로 병렬 상태(`ParallelHostView`: 모드, 마지막 감독 스냅샷, 상태 문구)를 갖고, 바뀌면 통째로
-보냅니다. planning 투영은 core 스냅샷에서 바뀌면 보냅니다. 클라이언트가 붙어 있는 동안 `supervisor_view_active` 를
-(`ParallelViewChanged` 로) 켜고, 첫 붙기 때 pool 을 바꾸지 않는 `InspectSupervisor` 를 한 번 합니다. 최근 60초 안에
+보냅니다. planning 투영은 core 스냅샷에서 바뀌면 보냅니다. 클라이언트가 붙어 있는 동안 감독 상태를 갱신하고, 첫 붙기 때 pool을 바꾸지 않는
+`InspectSupervisor`를 한 번 합니다. 최근 60초 안에
 점검했으면 하지 않습니다. 병렬 모드가 꺼지면 마지막 감독 스냅샷을 버리고, 클라이언트가 있으면 다시 점검합니다.
 다른 작업 공간의 병렬 이벤트는 버립니다.
 
 Gateway 는 끝날 때 upstream app-server 를 멈추기 전에 `RepositoryKernelRegistry::shutdown` 을 부릅니다. 접속이
 목록을 아직 쥐고 있어도 커널마다 병렬 자동화 epoch 를 닫고, 호스트 스레드를 기다리고, 잠금을 풉니다. Gateway 는
-30초마다, 붙은 클라이언트도 남은 일도 없이 10분이 지난 커널을 같은 순서로 내립니다. 그러면 TUI 가 그 저장소
-잠금을 잡을 수 있고, 다음 붙기가 커널을 다시 만듭니다. 남은 일은 `NativeClientRuntime::has_remaining_work` 가
+30초마다, 붙은 클라이언트도 남은 일도 없이 10분이 지난 커널을 같은 순서로 내립니다.
+저장소 잠금이 반환되고, 다음 붙기가 커널을 다시 만듭니다. 남은 일은 `NativeClientRuntime::has_remaining_work` 가
 정합니다. core 의 바쁜 thread session 이나 진행 중인 planning 작업, 또는 병렬 제어부의 켜진 병렬 모드, 열린
 epoch, 진행 중인 제어 효과, 도는 배분 작업 스레드입니다.
 
@@ -602,6 +589,10 @@ Gateway 가 만든 커널은 app-server adapter 를 Gateway upstream 에 붙입�
 `codex app-server proxy --sock …` 을 띄우고, `src/adapter/outbound/app_server/proxy_transport.rs` 가 그 stdio
 위에서 WebSocket 으로 말합니다. text 메시지 하나를 JSON 한 줄로 바꾸므로 줄 단위 연결 코드는 그대로입니다. proxy
 핸드셰이크는 10초 상한이 있고, stderr 읽기는 핸드셰이크 전에 시작합니다.
+
+네이티브 CLI의 빈 대화 생성·목록·조회는 `__gateway-app-server-relay`로 stdio와 Gateway 사이를
+중계합니다. 모델 턴을 시작하지 않습니다. 별도 실행 파일이 없을 때 Gateway를 시작하는
+`__gateway-daemon`과는 다른 내부 진입점이며 둘 다 일반 운영 명령이 아닙니다.
 
 `NativeClientRuntime` 을 버리면 먼저 병렬 자동화 epoch 를 모두 닫습니다. 커널은 호스트 스레드에서 런타임을
 버리므로 epoch 가 잠금보다 먼저 닫힙니다. 이전 런타임의 작업 스레드는 다음 epoch 확인에서 멈춥니다.
@@ -618,6 +609,8 @@ containment, Windows는 kill-on-close Job, 그 밖의 Unix는 process-group cont
 같은 OS 사용자 프로세스의 악의적인 race는 filesystem-only threat boundary 밖입니다.
 
 ## TUI 소유권
+
+> 과거 설계: 전체 화면 어댑터는 #3553에서 제거했습니다. 아래는 이전 작업의 이력이며 현재 개발 지침이 아닙니다.
 
 TUI 변경은 state/reducer, controller/effect, projection/copy, theme/chrome, rendering/layout,
 terminal-adapter 책임을 분리합니다. 시각 token은 `AkraTheme` 뒤에 두며 대화와 운영 stream은
@@ -693,7 +686,7 @@ TUI presentation은 adapter 소유 status DTO나 왕복 mapper 없이 label과 c
 - `core`는 inbound UI/transport type이나 concrete outbound adapter를 import하지 않습니다.
 - Production inbound adapter는 `application/service`를 import하지 않고 inbound port, core 계약,
   domain value를 통해 진입합니다.
-- TUI는 planning/parallel mutation의 core/application command gate를 우회하지 않습니다.
+- 클라이언트는 planning/parallel 변경의 core/application 명령 경계를 우회하지 않습니다.
 - Outbound adapter는 domain policy를 구현하지 않습니다.
 
 ```bash
@@ -703,4 +696,4 @@ cargo fmt --all -- --check
 cargo test --locked
 ```
 
-범위가 넓은 native/TUI 변경은 `bash scripts/check_native_pr.sh`를 실행합니다.
+범위가 넓은 네이티브 변경은 `bash scripts/check_native_pr.sh`를 실행합니다.

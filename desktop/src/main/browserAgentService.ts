@@ -43,6 +43,7 @@ interface Registration {
   readonly owner: number;
   /** 새 대화를 만든 창의 보유권. UI claim은 이 창의 browser 권한을 넘기지 않는다. */
   ownerAttached: boolean;
+  lastActive?: boolean;
   readonly descriptor: BrowserRegistration;
   readonly claims: Set<string>;
   readonly bundles: readonly ToolBundle[];
@@ -125,6 +126,44 @@ export class BrowserAgentService {
       }
       if (change === "closed") void this.releaseOwner(owner);
     });
+  }
+
+  // A disconnected Gateway is unknown, not idle. Keep only a bit on the live
+  // registration; no stale thread list survives a released owner or a renderer reload.
+  reportActivity(owner: number, active: ReadonlySet<string> | null): void {
+    if (!active) return;
+    for (const entry of this.registrations.values()) {
+      if (entry.owner === owner && entry.ownerAttached && entry.thread && entry.bundles.includes("browser")) {
+        entry.lastActive = active.has(entry.thread);
+      }
+    }
+  }
+
+  // The focused recipient may differ from the window keeping this UI registration alive.
+  lastUiOwner(owner: number, thread: string): boolean {
+    const entry = this.uiRegistration(thread);
+    if (!entry || entry.phase === "unavailable" || entry.uiDisabled) return false;
+    const holders = new Set<number>();
+    if (entry.ownerAttached) holders.add(entry.owner);
+    for (const id of entry.claims) {
+      const claim = this.uiClaims.get(id);
+      if (claim?.committed) holders.add(claim.owner);
+    }
+    return holders.size === 1 && holders.has(owner);
+  }
+
+  // A bound but idle tab, a UI-only claim and an independently hosted web goal do not
+  // depend on this window. Keep in-flight work visible even during a Gateway disconnect.
+  exitThreads(owner: number, active: ReadonlySet<string> | undefined): string[] {
+    const threads: string[] = [];
+    for (const entry of this.registrations.values()) {
+      if (entry.owner !== owner || !entry.ownerAttached || !entry.thread ||
+          !entry.bundles.includes("browser") || entry.phase === "unavailable") continue;
+      if ((active?.has(entry.thread) ?? entry.lastActive) || (entry.pending && !entry.pending.controller.signal.aborted)) {
+        threads.push(entry.thread);
+      }
+    }
+    return threads;
   }
 
   status(owner: number): BrowserAgentState {

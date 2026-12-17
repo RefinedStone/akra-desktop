@@ -13,6 +13,7 @@ export interface DelegationSummary {
 
 export interface DelegationDetail extends DelegationSummary {
   prompt?: string;
+  hint?: string;
   canCancel: boolean;
   loginRequired?: boolean;
   canRetry?: boolean;
@@ -103,6 +104,7 @@ function DelegationDetailView({
         </>
       )}
       {task.reason && <p className="muted">{task.reason}</p>}
+      {task.hint && <p className="warning" data-testid="delegation-hint">{task.hint}</p>}
       {task.loginRequired && <div className="work-actions">
         <button type="button" disabled={login.busy} onClick={() => void login.run(async () => {
           awaitingLogin.current = true;
@@ -282,7 +284,8 @@ export function DelegationPanel({ actions, ready, message }: { actions: Delegati
               <ul>
                 {list.value.jobs.map((task) => (
                   <li key={task.id} className="work-item">
-                    <button type="button" className="work-link delegation-text" aria-pressed={selected === task.id} onClick={() => setSelected(task.id)}>
+                    <button type="button" className="work-link delegation-text" aria-pressed={selected === task.id} onClick={() => setSelected(task.id)}
+                      data-testid={`delegation-job-${task.id}`}>
                       {task.label}
                     </button>
                     <div className="work-meta muted">{task.status} · {task.backend}</div>

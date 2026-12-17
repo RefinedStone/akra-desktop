@@ -120,6 +120,7 @@ Example: `[the failing check](akra:review?path=src/lib.rs&line=42)`. An unknown 
 - `akra kernel query delegation --json`: Read one text-only delegation by ID.
 - `akra kernel query delegation_result --json`: Read the stored text result for a delegation.
 - `akra kernel query delegation_backends --json`: Check the live Desktop chat backend.
+- `akra kernel query dot_backend --json`: Check only the dot message room backend of the attached repository. It does not start Codex.
 - `akra kernel query delegation_my_turn --json`: List delegations that require human attention.
 - `akra kernel query feature_bindings --json`: Read the attached repository's stored PR review mode.
 - `akra kernel query pr_review_result --json`: Read the latest stored review for a pull request in the attached repository.

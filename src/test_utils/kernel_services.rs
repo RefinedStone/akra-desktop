@@ -10,9 +10,7 @@ use crate::application::port::outbound::github_automation_port::{
 use crate::application::port::outbound::parallel_agent_worker_port::{
     NoopParallelAgentWorkerPort, ParallelAgentWorkerPort,
 };
-use crate::application::port::outbound::planning_authority_port::{
-    NoopPlanningAuthorityPort, PlanningAuthorityPort,
-};
+use crate::application::port::outbound::planning_authority_port::NoopPlanningAuthorityPort;
 use crate::application::port::outbound::planning_task_repository_port::{
     NoopPlanningTaskRepositoryPort, PlanningTaskRepositoryPort,
 };
@@ -334,16 +332,6 @@ impl GithubAutomationPort for TestGithubAutomationPort {
 pub(crate) fn test_parallel_mode_service() -> ParallelModeService {
     // Default service uses the ready fake GitHub port for tests that are not about GitHub failures.
     test_parallel_mode_service_with_github(Arc::new(TestGithubAutomationPort))
-}
-
-pub(crate) fn test_parallel_mode_service_with_authority(
-    planning_authority: Arc<dyn PlanningAuthorityPort>,
-) -> ParallelModeService {
-    ParallelModeService::new(
-        planning_authority,
-        Arc::new(TestGithubAutomationPort),
-        Arc::new(GitParallelModeRuntimeAdapter::new()),
-    )
 }
 
 pub(crate) fn test_parallel_mode_control_plane_composition(

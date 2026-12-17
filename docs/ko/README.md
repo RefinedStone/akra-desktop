@@ -8,7 +8,7 @@ Akra ADE는 `codex app-server`를 사용하는 네이티브 Rust 운영 클라�
 [명명 계약](../reference/naming.md)을 참고하세요.
 
 Akra ADE는 대화, 코드 검토, 작업 완료 기준, 실행 증거와 전달 결과를 하나의 개발 작업공간에서
-확인하게 합니다. Desktop은 소스 개발판이며 TUI, CLI, Admin, Telegram, 자동화 adapter도 같은
+확인하게 합니다. Desktop은 소스 개발판이며 CLI, Admin, Telegram, 자동화 adapter도 같은
 application service를 사용합니다. 코드 구현·UI 연결·실제 OS 검증·게시된 배포판의 차이는
 [제품 상태와 배포 경계](reference/product-status.md)에서 확인하세요.
 
@@ -16,7 +16,6 @@ application service를 사용합니다. 코드 구현·UI 연결·실제 OS 검�
 
 | 화면 | 현재 역할 |
 | --- | --- |
-| 네이티브 TUI | Ratatui/Crossterm alternate-screen fullscreen shell. 앱 소유 transcript viewport, 세션, planning, queue, review, activity, parallel inspection을 제공합니다. |
 | Gateway daemon | `akra-gateway`가 로컬 클라이언트를 Gateway 소유 `codex app-server`에 연결하고 저장소 kernel을 실행합니다. |
 | Akra Desktop | `desktop/`의 Electron 클라이언트로 `akra-gateway`에 연결합니다. 개발판만 있습니다. 소스에서 실행합니다(`npm --prefix desktop ci` 후 `npm --prefix desktop run dev`). 설치 패키지는 아직 없습니다. |
 | Core runtime | 시작, 세션, turn 제출, stream, 완료, post-turn 평가를 위한 headless command/effect/completion/snapshot 흐름입니다. |
@@ -39,12 +38,12 @@ application service를 사용합니다. 코드 구현·UI 연결·실제 OS 검�
 - 대상 workspace 접근 권한
 - Linux에서는 동작하는 Codex sandbox helper(Codex 설치본 또는 시스템의 `bwrap`)
 
-게시된 TUI·CLI npm 패키지 설치(Desktop 설치는 아닙니다):
+게시된 네이티브 npm 패키지 설치(Desktop 설치는 아닙니다):
 
 ```bash
 npm install -g @refinedstone/akra
 cd /path/to/workspace
-akra
+akra --help
 ```
 
 현재 checkout한 소스 빌드:
@@ -52,7 +51,7 @@ akra
 ```bash
 . "$HOME/.cargo/env"
 cargo build --release
-cargo run
+cargo run --bin akra -- --help
 ```
 
 Desktop은 [소스 설치와 Gateway 시작 경로](reference/product-status.md#소스-desktop-설치와-시작)를 따릅니다.
@@ -60,27 +59,15 @@ Desktop은 [소스 설치와 Gateway 시작 경로](reference/product-status.md#
 
 ## 운영 빠른 시작
 
-작업할 저장소에서 `akra`를 실행하세요. 시작 진단은 즉시 실행됩니다. 진단 중에도 입력을 작성할 수
-있지만 실제 제출은 준비 상태가 된 뒤 진행됩니다.
+현재 소스에서 `akra` 또는 `akra --help`를 실행하면 설정을 만들거나 Gateway를 시작하지 않고
+도움말을 보여 준 뒤 종료합니다(코드 0). 전체 화면 터미널 명령은 제거했습니다.
+대화형 작업은 [Desktop](reference/product-status.md#소스-desktop-설치와-시작)을 사용하세요.
+자동화는 `akra describe --json`으로 명령 명세를 확인하고, 사람이 읽을 때는
+`akra config path --human`처럼 출력 형식을 지정하세요. 설치된 구버전의 동작은 다를 수 있습니다.
 
-주요 shell 명령:
-
-| 명령 | 용도 |
-| --- | --- |
-| `:sessions` | Codex 세션 검색과 재개 |
-| `:queue` / `:q` | 승인된 작업과 제안 작업 확인 |
-| `:planning` | planning 작성 시작 또는 재개 |
-| `:directions` | planning 방향과 idle 정책 관리 |
-| `:reviews` | review center 확인 |
-| `:activity [all\|diff\|output\|command\|…]` | progressive activity 카드 목록과 선택 상세 확인 |
-| `:parallel` / `:pa` | parallel board 활성화 또는 갱신 |
-| `:parallel off` | worktree를 삭제하지 않고 로컬 병렬 자동화 중지 |
-| `:turns <positive\|infinite\|off>` | 단일 세션 auto-follow 제어 |
-| `:model`, `:think ...`, `:view`, `:language` | 모델, 추론, transcript 상세도, TUI 언어 선택 |
-| `:doctor`, `:diag`, `:help` | planning 상태, 시작 진단, 명령 도움말 확인 |
-
-전체 명령은 `:help`로 확인할 수 있습니다. 키, planning 규칙, 복구 동작, 병렬 전달 불변식은
-[현재 제품 계약](reference/current-product.md)에 정리되어 있습니다.
+인자 없는 `akra-gateway`는 도움말이 아니라 포그라운드 데몬을 시작합니다.
+`akra gateway start --json`은 백그라운드에서 시작하거나 재사용하고, `akra gateway stop --json`은
+작업이나 복구가 남아 있으면 종료를 거절합니다.
 
 ## CLI
 
@@ -130,7 +117,7 @@ cargo test --locked
 cargo clippy --locked --all-targets --all-features -- -D warnings
 ```
 
-범위가 넓은 native/TUI 변경은 다음을 실행합니다.
+범위가 넓은 native 변경은 다음을 실행합니다.
 
 ```bash
 bash scripts/check_native_pr.sh
@@ -158,7 +145,7 @@ Akra ADE는 소스 공개형(source-available)입니다. 소스는 공개되어 
 - [설정 참조](reference/configuration.md)
 - [런타임 아키텍처](reference/architecture.md)
 - [개발 및 전달 가이드](reference/development.md)
-- [TUI 시각 계약](reference/tui-contract.md)
+- [과거 TUI 시각 계약](reference/tui-contract.md)
 - [검증 가이드](reference/validation.md)
 - [경쟁 앱 조사](competitive/README.md) · [canonical 원문](../competitive/README.md)
 

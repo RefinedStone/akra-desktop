@@ -78,6 +78,7 @@ pub(super) fn websocket_config() -> WebSocketConfig {
 #[derive(Clone)]
 #[cfg_attr(test, derive(Default))]
 pub(super) struct GatewayServices {
+    pub(super) stop: Option<mpsc::Sender<tokio::sync::oneshot::Sender<bool>>>,
     pub(super) auxiliary: Option<AuxiliaryService>,
     pub(super) configured_auxiliary: Option<Arc<OnceLock<Option<AuxiliaryService>>>>,
     pub(super) delegations: Arc<super::delegation::Delegations>,
@@ -173,6 +174,9 @@ where
     )
     .await
     .context("client WebSocket handshake failed")?;
+    if request_path == crate::gateway_endpoint::STOP_PATH {
+        return super::lifecycle::stop_request(client_websocket, services.stop).await;
+    }
     if request_path == CONTROL_PATH {
         return run_local_control(client_websocket, hosts, kernels, services).await;
     }
@@ -390,7 +394,7 @@ where
                                     let tracker = storage_conversation.clone();
                                     let service = services.work_context.clone();
                                     let outbox = outbox.clone();
-                                    context_previews.spawn(async move {
+                                    context_previews.spawn(super::lifecycle::tracked(async move {
                                         let reply = turn_context
                                             .propose(
                                                 id,
@@ -401,7 +405,7 @@ where
                                             )
                                             .await;
                                         let _ = outbox.send(Message::text(reply)).await;
-                                    });
+                                    }));
                                 } else {
                                     let reply = super::turn_context::refusal(id);
                                     if outbox.send(Message::text(reply)).await.is_err() {
@@ -503,14 +507,14 @@ where
                                         storage_conversation.clone(),
                                     ) {
                                         let outbox = outbox.clone();
-                                        auxiliary_jobs.spawn(async move {
+                                        auxiliary_jobs.spawn(super::lifecycle::tracked(async move {
                                             let current = || conversation.current().is_some_and(|scope| check.matches_scope(&scope))
                                                 && sources.context_check_current(&check);
                                             let valid = current()
                                                 && service.evidence_matches(&check.workspace, check.thread_id(), check.evidence).await
                                                 && current();
                                             let _ = outbox.send(Message::text(serde_json::json!({"jsonrpc":"2.0","id":id,"result":valid}).to_string())).await;
-                                        });
+                                        }));
                                         None
                                     } else {
                                         Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":false}).to_string())
@@ -566,7 +570,7 @@ where
                                                 prior_users,
                                                 workspace,
                                             );
-                                            auxiliary_jobs.spawn(async move {
+                                            auxiliary_jobs.spawn(super::lifecycle::tracked(async move {
                                                 let mut result = work.await;
                                                 if result.status == "busy" && source.assistant.is_some()
                                                     && source.kind == crate::application::port::inbound::conversation_auxiliary_port::AuxiliaryKind::Title
@@ -591,7 +595,7 @@ where
                                                     reply["result"]["contextToken"] = serde_json::json!(token);
                                                 }
                                                 let _ = outbox.send(Message::text(reply.to_string())).await;
-                                            });
+                                            }));
                                             None
                                         } else {
                                             let result =
@@ -1010,7 +1014,7 @@ where
                 let service = services.web_conversation.clone();
                 let request_id = id.clone();
                 Some(
-                    tokio::task::spawn_blocking(move || {
+                    super::lifecycle::spawn_blocking(move || {
                         super::web_conversation::handle(
                             service.as_deref(),
                             request_id,
@@ -1023,6 +1027,32 @@ where
                         control_error(id, -32603, "web conversation request failed")
                     }),
                 )
+            }
+            // Passive CLI inspections must not open a Codex connection. Neither
+            // branch permits an attach, arbitrary kernel call or issue mutation.
+            ClientTextRoute::AkraRequest { id, method }
+                if method == crate::adapter::inbound::kernel_protocol::METHOD_FLEET_ATTENTION =>
+            {
+                kernel.submit(id, method, text.to_string()).err()
+            }
+            ClientTextRoute::AkraRequest { id, method }
+                if method == super::issue::ISSUE_HANDOFF_COPY_METHOD =>
+            {
+                if !super::issue::scoped_handoff(&text).await {
+                    Some(control_error(id, -32602, "expected a scoped issue handoff"))
+                } else if let Some(handoff) = &services.issue_handoff {
+                    spawn_issue_request(
+                        handoff.clone(),
+                        id,
+                        method,
+                        text.to_string(),
+                        outbox.clone(),
+                        None,
+                    );
+                    None
+                } else {
+                    Some(control_error(id, -32601, "issue handoff unavailable"))
+                }
             }
             ClientTextRoute::AkraRequest { id, method }
                 if driver.owns_registration() && is_driver_callback(&method, &text) =>

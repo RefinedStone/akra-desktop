@@ -107,7 +107,7 @@ impl KernelRequests {
             confirmation: None,
             delegations,
         };
-        let worker = tokio::spawn(serve_kernel_requests(session, requests, recording));
+        let worker = super::lifecycle::spawn(serve_kernel_requests(session, requests, recording));
         Self {
             sender,
             worker,
@@ -470,10 +470,12 @@ impl KernelSession {
         let runtime = blocking(move || delegation_runtime(&root))
             .await?
             .map_err(|error| unavailable(error.to_string()))?;
-        let store = delegation_store(runtime.clone(), false).expect("store creation enabled");
-        self.delegations
-            .track(runtime, store.clone(), workspace.to_owned());
-        Ok(store)
+        if let Some(store) = delegation_store(runtime.clone(), true) {
+            self.delegations
+                .track(runtime, store.clone(), workspace.to_owned());
+            return Ok(store);
+        }
+        Ok(delegation_store(runtime, false).expect("store creation enabled"))
     }
 
     async fn dispatch_command(
@@ -515,8 +517,13 @@ impl KernelSession {
                 session,
                 task_id,
                 parent_callback,
+                source_thread_id,
+                backend,
             } => {
-                let store = self.delegation_store(&attached.issue_workspace).await?;
+                let root = attached.issue_workspace.clone();
+                let runtime = blocking(move || delegation_runtime(&root))
+                    .await?
+                    .map_err(|error| unavailable(error.to_string()))?;
                 let caller = if attached.client_name
                     == crate::domain::delegation::ISSUE_DRAFT_REVIEW_FEATURE
                 {
@@ -534,7 +541,7 @@ impl KernelSession {
                 } else {
                     None
                 };
-                let outcome = delegation::db(store, move |store| {
+                let outcome = self.delegations.submit(runtime, workspace.clone(), move |store| {
                     let route =
                         crate::composition::production::delegation_route(&workspace, "manual");
                     if let Some(task_id) = &task_id {
@@ -549,6 +556,8 @@ impl KernelSession {
                         crate::application::port::outbound::delegation_store_port::SubmissionContext {
                             account_digest: digest.as_ref().map(|value| value.as_slice()), task_id: task_id.as_deref(),
                             parent_callback: parent_callback.as_ref(),
+                            source_thread_id: source_thread_id.as_deref(),
+                            backend_kind: backend.as_deref(),
                         },
                     )
                 })
@@ -704,18 +713,37 @@ impl KernelSession {
             KernelQuery::DelegationBackends {} => {
                 let workspace = attached.issue_workspace.clone();
                 let store = self.delegation_store(&workspace).await?;
-                let (mut chatgpt_chat, mut codex_thread, circuits) = tokio::join!(
+                let (mut chatgpt_chat, mut codex_thread, dot_room, circuits) = tokio::join!(
                     self.delegations.status(),
                     self.delegations.codex_status(),
+                    self.delegations.dot_status(),
                     self.delegations.circuits(store, workspace),
                 );
-                if let Ok((chat, codex)) = circuits {
-                    chatgpt_chat.circuit = Some(chat);
-                    codex_thread.circuit = Some(codex);
-                }
+                let dot_circuit = match circuits {
+                    Ok((chat, codex, dot)) => {
+                        chatgpt_chat.circuit = Some(chat);
+                        codex_thread.circuit = Some(codex);
+                        dot
+                    }
+                    Err(_) => None,
+                };
                 return to_result(KernelQueryAnswer::DelegationBackends {
                     chatgpt_chat,
                     codex_thread,
+                    dot_room: delegation::dot_row(dot_room, dot_circuit),
+                });
+            }
+            // 대화마다 읽는 dot 줄이다. ChatGPT 와 Codex 의 상태는 읽지 않는다: Codex 확인은 app-server 를 띄운다.
+            KernelQuery::DotBackend {} => {
+                let workspace = attached.issue_workspace.clone();
+                let store = self.delegation_store(&workspace).await?;
+                let (dot_room, circuits) = tokio::join!(
+                    self.delegations.dot_status(),
+                    self.delegations.circuits(store, workspace),
+                );
+                let dot_circuit = circuits.ok().and_then(|(_, _, dot)| dot);
+                return to_result(KernelQueryAnswer::DotBackend {
+                    dot_room: delegation::dot_row(dot_room, dot_circuit),
                 });
             }
             KernelQuery::Delegations {}
@@ -854,7 +882,7 @@ impl KernelSession {
         };
         attached.signal_detach();
         if let Some(events) = attached.events.take() {
-            let _ = tokio::task::spawn_blocking(move || events.join()).await;
+            let _ = super::lifecycle::spawn_blocking(move || events.join()).await;
         }
     }
 
@@ -969,7 +997,7 @@ fn response_text(id: Value, result: Result<Value, KernelProtocolError>) -> Strin
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, KernelProtocolError> {
-    tokio::task::spawn_blocking(work)
+    super::lifecycle::spawn_blocking(work)
         .await
         .map_err(|error| unavailable(format!("kernel call failed: {error}")))
 }

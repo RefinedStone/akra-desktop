@@ -23,6 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
+      transfer_inventory: ${{ steps.plan.outputs.transfer_inventory }}
       rust_required: ${{ steps.plan.outputs.rust_required }}
       node_required: ${{ steps.plan.outputs.node_required }}
       windows_required: ${{ steps.plan.outputs.windows_required }}
@@ -90,7 +91,8 @@ jobs:
       with:
         ref: ${{ needs.plan.outputs.policy_sha }}
         path: policy
-        fetch-depth: 1
+        # Only selected, trusted test transfers need the policy's ancestor history.
+        fetch-depth: ${{ needs.plan.outputs.transfer_inventory == 'true' && '0' || '1' }}
         persist-credentials: false
     - name: Check out source
       uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -242,6 +244,10 @@ jobs:
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
       with:
         node-version: 22
+    - name: Check plan screens and approval
+      shell: bash
+      run: |-
+        node policy/desktop/scripts/check-plan-screens.mjs --root source
     - if: needs.plan.result == 'success'
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:

@@ -38,6 +38,12 @@ export class DesktopAgentPairing {
   private readonly holds = new Set<"locked" | "suspended">();
   private readonly sheets = new Set<number>();
 
+  /** Hiding the window ends the pairing. An idle connection is not active work. */
+  hasPendingWork(owner: number): boolean {
+    const session = this.sessions.get(owner);
+    return Boolean(session?.pending || (session?.confirmation && !session.confirmation.abort.signal.aborted));
+  }
+
   setSheet(owner: number, shown: boolean): void {
     if (shown) this.sheets.add(owner);
     else this.sheets.delete(owner);

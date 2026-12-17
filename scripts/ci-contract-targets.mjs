@@ -55,6 +55,15 @@ export function exactTestExecutable(output, request) {
       && message.target?.kind?.includes(request.target.kind)
       && message.profile?.test === true
       && typeof message.executable === "string" && message.executable) {
+      // Dev integrations carry a checkout-relative source and an enabled-feature
+      // contract. Existing native selectors supply only the Cargo target identity.
+      if (request.workspaceRoot) {
+        if (typeof message.target.src_path !== "string" ||
+          relative(request.workspaceRoot, message.target.src_path).replaceAll("\\", "/") !== request.target.srcPath ||
+          !request.target.requiredFeatures.every(feature => Array.isArray(message.features) && message.features.includes(feature))) {
+          throw new Error("Cargo artifact source or features differ from plan: " + request.package + "/" + request.target.name);
+        }
+      }
       executables.add(message.executable);
     }
   }

@@ -58,6 +58,14 @@ impl GoalCapability {
 }
 
 pub(crate) trait GoalExecutorPort: GoalBackendPort {
+    /// Only a newly validated plan may install a private execution binding.
+    fn plan_room(&mut self, thread: &str) -> Result<Room> {
+        self.room(thread)
+    }
+    /// An owner-only scheduler must not start unrelated, unbound UI work.
+    fn may_dispatch(&self, _thread: &str) -> bool {
+        true
+    }
     /// Advisory only. The host arbitrates the actual tool invocation atomically.
     fn host_evidence(
         &self,
@@ -153,9 +161,24 @@ pub(crate) trait GoalControllerPort: Send + Sync {
         now: i64,
     ) -> Result<Value>;
     fn tick(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<()>;
+    /// Read-only lifetime guard. A durable queue must include work between turns as well.
+    fn has_pending_work(&self) -> bool {
+        !matches!(self.turn_blocker(None), Ok(None))
+    }
     /// A manual turn must wait for this goal. Storage errors must also prevent dispatch.
     fn turn_blocker(&self, manual_thread: Option<&str>) -> Result<Option<Value>>;
     fn publish(&self, params: &Value) -> Result<Value>;
+    /// A coordinator AI answer (#3743). Not a user instruction or approval. Gateway clients cannot call it.
+    // shortcut: only tests call it; the coordinator wake applies answers inside the tick. Remove if no outside caller comes.
+    #[allow(dead_code)]
+    fn advise(
+        &self,
+        _executor: &mut dyn GoalExecutorPort,
+        _request: &Value,
+        _now: i64,
+    ) -> Result<Value> {
+        anyhow::bail!("조정 AI 답변을 받을 수 없습니다.")
+    }
     /// True only for the active request of an approved goal in full automation.
     fn auto_approves_tools(&self, _turn_id: &str) -> bool {
         false

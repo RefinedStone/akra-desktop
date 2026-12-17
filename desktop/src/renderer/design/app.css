@@ -1188,6 +1188,39 @@ kbd {
   opacity: 1;
 }
 
+/* plan 43 시안 A: 대화 위의 dot 줄과 대화 끝의 카드이다. */
+.dot-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-s);
+}
+
+.dot-card {
+  margin: 8px 0 24px;
+  padding: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-l);
+  background: var(--bg-elevated);
+}
+
+.dot-card p {
+  margin: 0 0 8px;
+}
+
+.dot-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.dot-card-meta {
+  margin-left: auto;
+}
+
 .jump-bottom {
   position: absolute;
   right: 50%;

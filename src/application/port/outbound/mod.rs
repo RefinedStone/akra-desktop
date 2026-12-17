@@ -81,8 +81,6 @@ pub(crate) mod pr_creation_offer_port;
 pub(crate) mod pr_review_port;
 // review center repository port는 approval/review inbox와 history truth를 읽고 쓰는 저장소 경계다.
 pub mod review_center_repository_port;
-// clipboard image probe port는 OS 클립보드 이미지를 스테이징 파일로 읽는 경계다.
-pub mod clipboard_image_probe_port;
 // interactive turn runtime port는 app-server와 대화 turn을 실행하는 능력을 분리한다.
 pub mod interactive_turn_runtime_port;
 // thread transcript port 는 스레드 기록에서 글만 읽는 조회 경계다.

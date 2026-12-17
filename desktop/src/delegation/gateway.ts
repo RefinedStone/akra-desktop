@@ -198,6 +198,13 @@ function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unkn
       !request.method.startsWith(PREFIX)) return undefined;
     const method = request.method.slice(PREFIX.length);
     const params = request.params;
+    // The installed Core can enforce a bound stop, but this Web Host does
+    // not negotiate one. Never strip scope from a submit, approval, or
+    // observation (which can start a queued send).
+    if ((method === "submit" || method === "resolveApproval" || method === "observe") && params &&
+      (Object.hasOwn(params, "boundStopScope") || Object.hasOwn(params, "scope"))) {
+      return { id: request.id };
+    }
     if (method === "status" || method === "submit") {
       const expectedAccountId = params?.expectedAccountId;
       if (expectedAccountId !== undefined && (typeof expectedAccountId !== "string" ||
@@ -284,8 +291,11 @@ function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unkn
       }
       return { id: request.id, command: { method, jobId, options } };
     }
+    // The legacy stop has exactly a job ID. Scope and expiry must not be
+    // ignored before dispatch: dispatch can cancel a pending approval.
     if ((method === "observe" || method === "readResult" || method === "stop") &&
-      typeof params?.jobId === "string" && params.jobId.trim() && params.jobId.length <= 256) {
+      typeof params?.jobId === "string" && params.jobId.trim() && params.jobId.length <= 256 &&
+      (method !== "stop" || Object.keys(params).length === 1)) {
       return { id: request.id, command: { method, jobId: params.jobId } };
     }
     return { id: request.id };

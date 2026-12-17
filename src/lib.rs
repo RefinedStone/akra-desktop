@@ -9,7 +9,7 @@ use anyhow::Context;
 use std::io;
 
 /*
- * adapter는 외부 입출력과 framework 의존성을 담는 가장자리다. CLI/TUI/admin API/Telegram은
+ * adapter는 외부 입출력과 framework 의존성을 담는 가장자리다. CLI/admin API/Telegram은
  * 이쪽에서 request를 application service 호출로 바꾸고, outbound adapter는 app-server, DB,
  * filesystem 같은 실제 boundary를 port 뒤에 둔다.
  */
@@ -29,7 +29,7 @@ pub mod core;
 // outside individual adapters prevents each entrypoint from inventing a different precedence
 // rule for the same setting.
 pub mod configuration;
-// diagnostics는 TUI/app-server stdout을 오염시키지 않는 선택적 tracing JSONL 관측 hook이다.
+// diagnostics는 CLI/app-server stdout을 오염시키지 않는 선택적 tracing JSONL 관측 hook이다.
 pub mod diagnostics;
 // domain은 planning/parallel-mode의 상태 전이와 값 객체를 framework 없이 표현하는 가장 안쪽 계층이다.
 pub(crate) mod domain;
@@ -60,13 +60,9 @@ pub(crate) mod subprocess;
 pub(crate) mod test_utils;
 pub(crate) mod trusted_executable;
 
-/*
- * 공용 실행 함수는 native-first UX의 분기점이다. argv가 doctor/init/admin 같은 CLI command로
- * 해석되면 CLI adapter가 완료한 exit code를 돌려주고, 소비할 command가 없으면 기본 TUI
- * app-server shell을 시작한다. 그래서 bin target들은 이름이 달라도 동일한 실행 정책을 공유한다.
- */
+// Embedded Gateway/relay bytes never pass through the operator CLI formatter.
 pub fn run() -> anyhow::Result<i32> {
-    // TUI 의 app-server 연결이 띄우는 relay 자식이다 (plan 18 K6-1). 설정을 읽지 않고 바이트만 나른다.
+    // Gateway 내부 명령은 운영자 설정과 CLI 출력 형식을 거치지 않는다.
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
     if first.as_deref()
@@ -93,8 +89,24 @@ pub fn run() -> anyhow::Result<i32> {
             .map_err(|_| anyhow::anyhow!("the Gateway relay endpoint is not UTF-8"))?;
         return adapter::outbound::app_server::gateway_relay::run_relay(&endpoint);
     }
-    configuration::reject_removed_environment_variables()?;
-    let invocation = configuration::ParsedInvocation::parse(std::env::args_os().skip(1))?;
+    let mut format =
+        adapter::inbound::cli::output::Format::for_startup(std::env::args_os().skip(1));
+    let result = (|| {
+        configuration::reject_removed_environment_variables()?;
+        let mut invocation = configuration::ParsedInvocation::parse(std::env::args_os().skip(1))?;
+        format = adapter::inbound::cli::output::Format::parse(&mut invocation.command_args)?;
+        run_operator(invocation, format)
+    })();
+    match result {
+        Ok(code) => Ok(code),
+        Err(error) => format.error(error, &mut io::stdout()),
+    }
+}
+
+fn run_operator(
+    invocation: configuration::ParsedInvocation,
+    format: adapter::inbound::cli::output::Format,
+) -> anyhow::Result<i32> {
     /*
      * Configuration inspection is explicitly non-mutating.  Dispatch it before
      * startup resolution so `--help` and `akra config path/list/get/doctor`
@@ -109,20 +121,16 @@ pub fn run() -> anyhow::Result<i32> {
             .first()
             .is_some_and(|command| adapter::inbound::cli::is_planning_recovery_command(command))
         || invocation.command_args.first().is_some_and(|command| {
-            command == std::ffi::OsStr::new("describe")
+            // Reject the retired command without initializing a workspace or a Gateway.
+            command == std::ffi::OsStr::new("tui")
+                || command == std::ffi::OsStr::new("describe")
                 || command == std::ffi::OsStr::new("kernel")
                 || command == std::ffi::OsStr::new("evidence")
                 || command == std::ffi::OsStr::new("web")
                 || command == std::ffi::OsStr::new("gateway")
         })
     {
-        let mut stdout = io::stdout();
-        return Ok(adapter::inbound::cli::run_with_args_with_config_overrides(
-            invocation.command_args,
-            &invocation.overrides,
-            &mut stdout,
-        )?
-        .unwrap_or(0));
+        return format.dispatch(invocation, &mut io::stdout());
     }
 
     let cwd = std::env::current_dir().context("failed to resolve working directory")?;
@@ -145,27 +153,5 @@ pub fn run() -> anyhow::Result<i32> {
             "arg_count": std::env::args_os().count(),
         })
     });
-    /*
-     * CLI adapter는 report/doctor/init 결과를 stdout에 직접 쓸 수 있어야 한다. writer를 주입하면
-     * CLI parsing과 output formatting을 TUI startup과 분리해서 테스트할 수 있다.
-     */
-    let mut stdout = io::stdout();
-    /*
-     * Some(exit_code)는 CLI adapter가 요청을 완전히 소비했다는 신호다. None은 오류가 아니라
-     * "interactive shell로 계속 진행"하라는 fallthrough contract라서 TUI startup과 명확히 구분된다.
-     */
-    if let Some(exit_code) = adapter::inbound::cli::run_with_args_with_config_overrides(
-        invocation.command_args,
-        &invocation.overrides,
-        &mut stdout,
-    )? {
-        return Ok(exit_code);
-    }
-
-    /*
-     * 기본 경로는 TUI inbound adapter다. 여기서 app-server runtime, shell state, terminal frontend가
-     * 조립되고, 실패 context는 binary wrapper까지 올라가 stderr 출력 정책을 한곳에서 따른다.
-     */
-    adapter::inbound::tui::app::run()?;
-    Ok(0)
+    format.dispatch(invocation, &mut io::stdout())
 }

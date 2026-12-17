@@ -42,13 +42,9 @@ use crate::composition::kernel_host::{KernelCallError, KernelClientHandle, Kerne
 use crate::composition::native_client_runtime::NativeClientRuntime;
 use crate::composition::production;
 use crate::core::attention::RepositoryAttentionSources;
-use crate::core::native_client_port::{NativeClientEvent, ParallelViewState};
 use crate::domain::issue_automation::IssueAutomationAutonomy;
 use crate::domain::issue_automation::autonomy::IssueAutonomyProjection;
 
-/// 화면 없는 커널의 supervisor 화면 상태이다. supervisor 새로 고침은 화면에 보이기 위한 주기적 점검이고,
-/// TUI 도 병렬 화면이 닫혀 있으면 `false` 를 보낸다. 배분 깨우기와 정리 재시도는 이 값과 관계없이 돈다.
-const HEADLESS_SUPERVISOR_VIEW_ACTIVE: bool = false;
 /// 클라이언트도 남은 일도 없는 커널을 내리기까지 기다리는 시간이다 (10분). 잠깐 떠났다 돌아오는 클라이언트가
 /// 커널을 다시 만들지 않게 한다.
 pub(crate) const KERNEL_IDLE_UNLOAD_AFTER: Duration = Duration::from_secs(10 * 60);
@@ -388,7 +384,12 @@ impl RepositoryKernelRegistry {
                         IssueAutomationAutonomy::from(level) >= IssueAutomationAutonomy::Gated
                     })
                     && state.effective_level >= IssueAutomationAutonomy::Gated => {}
-            _ => return Ok(RepositoryRestartOutcome::Ineligible),
+            IssueAutonomyProjection::Unavailable => {
+                bail!("registered issue autonomy could not be verified")
+            }
+            IssueAutonomyProjection::Ready(_) | IssueAutonomyProjection::PolicyBlocked => {
+                return Ok(RepositoryRestartOutcome::Ineligible);
+            }
         }
         self.ensure_running()?;
         let built =
@@ -590,6 +591,21 @@ impl RepositoryKernelRegistry {
         for entry in self.entries() {
             entry.stop_kernel();
         }
+    }
+
+    /// The accept loop is quiescent and startup recovery is complete. Never block on a kernel
+    /// that is being attached or unloaded, or interpret an unknown idle mark as safe.
+    pub(crate) fn can_stop_gateway(&self, now: Instant) -> bool {
+        self.local_extensions
+            .try_lock()
+            .is_ok_and(|service| service.as_ref().is_none_or(|service| !service.busy()))
+            && self.entries().iter().all(|entry| {
+                entry.kernel.try_lock().is_ok_and(|slot| {
+                    slot.as_ref().is_none_or(|kernel| {
+                        !kernel.extensions.busy() && kernel.host.idle_for(now).is_some()
+                    })
+                })
+            })
     }
 
     /// Unload idle kernels. Durable last clients keep their grace; transient last clients do not.
@@ -807,7 +823,7 @@ fn start_repository_kernel(
     mut runtime: NativeClientRuntime,
     workspace_dir: &str,
 ) -> Result<RepositoryKernel> {
-    show_workspace_to_parallel_control(&mut runtime, workspace_dir);
+    runtime.bind_repository_workspace(workspace_dir)?;
     let host = KernelHost::start(runtime).context("failed to start the kernel host thread")?;
     Ok(RepositoryKernel {
         host,
@@ -817,15 +833,6 @@ fn start_repository_kernel(
         lock,
         workspace_root: workspace_dir.to_string(),
     })
-}
-
-/// 병렬 tick 은 병렬 보기의 작업 공간에서 돈다. 화면이 알리지 않아도 tick 이 돌도록 조립 때 정한다.
-fn show_workspace_to_parallel_control(runtime: &mut NativeClientRuntime, workspace_dir: &str) {
-    let _ =
-        runtime.dispatch_client_event(NativeClientEvent::ParallelViewChanged(ParallelViewState {
-            workspace_directory: workspace_dir.to_string(),
-            supervisor_view_active: HEADLESS_SUPERVISOR_VIEW_ACTIVE,
-        }));
 }
 
 #[cfg(test)]
@@ -884,20 +891,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn assembly_shows_the_folder_to_parallel_control_without_a_screen() {
+    fn assembly_binds_execution_workspace_without_a_view() {
         let (mut runtime, _turns) = recording_runtime_for_test();
+        assert_eq!(runtime.execution_workspace(), None);
         assert_eq!(runtime.parallel_view_for_test(), None);
-
-        show_workspace_to_parallel_control(&mut runtime, "/repo/worktree");
-
-        assert_eq!(
-            runtime.parallel_view_for_test(),
-            Some(&ParallelViewState {
-                workspace_directory: "/repo/worktree".to_string(),
-                supervisor_view_active: false,
-            }),
-            "the parallel tick has a workspace before any client reports one"
-        );
+        assert!(runtime.bind_repository_workspace("").is_err());
+        runtime.bind_repository_workspace("/repo/worktree").unwrap();
+        assert_eq!(runtime.execution_workspace(), Some("/repo/worktree"));
+        assert_eq!(runtime.parallel_view_for_test(), None);
+        assert!(!runtime.supervisor_subscription_for_test());
+        assert!(runtime.bind_repository_workspace("/another/repo").is_err());
+        assert_eq!(runtime.execution_workspace(), Some("/repo/worktree"));
     }
 
     #[test]
@@ -943,6 +947,47 @@ pub(crate) mod tests {
             error.downcast_ref::<RepositoryKernelLockHeld>().is_some(),
             "{error:#}"
         );
+    }
+
+    #[test]
+    fn failed_headless_assembly_releases_ownership_before_a_retry() {
+        let folder = temp_folder("failed-assembly");
+        let error = match build_kernel_for_workspace_with(
+            &folder.path,
+            (None, None),
+            |_lock, issues, admission| {
+                // Inject failure after constructing the real scheduler graph.
+                // Its runtime owner must drop before another kernel can attach.
+                let runtime = production::build_headless_kernel_runtime(
+                    &folder.path,
+                    None,
+                    issues,
+                    admission,
+                    None,
+                );
+                drop(runtime);
+                anyhow::bail!("injected headless assembly failure")
+            },
+        ) {
+            Ok(_) => panic!("injected runtime failure must not create a kernel"),
+            Err(error) => error,
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("injected headless assembly failure")
+        );
+        // Lock release is the invariant that prevents a second running worker.
+        let lock = production::acquire_repository_kernel_lock(&folder.path)
+            .expect("assembly failure must release the repository lock");
+        drop(lock);
+        let kernel = build_kernel_for_workspace(&folder.path, None)
+            .expect("a new headless kernel should start after failure");
+        let client = kernel.attach().expect("new headless client");
+        assert!(client.query().is_some());
+        drop(client);
+        drop(kernel);
+        assert!(production::acquire_repository_kernel_lock(&folder.path).is_ok());
     }
 
     #[test]
@@ -1185,6 +1230,7 @@ pub(crate) mod tests {
         let registry = RepositoryKernelRegistry::default();
         let (client, repository_key) = registry.attach(&folder.path).expect("a client attaches");
         let later = || std::time::Instant::now() + KERNEL_IDLE_UNLOAD_AFTER;
+        assert!(!registry.can_stop_gateway(later()), "attached client");
         assert!(
             registry.unload_idle_kernels(later()).is_empty(),
             "a kernel with a client stays"
@@ -1216,6 +1262,11 @@ pub(crate) mod tests {
             "a kernel stays until the idle time passes"
         );
 
+        assert!(registry.can_stop_gateway(later()), "no pending work");
+        {
+            let _transition = entry.lock();
+            assert!(!registry.can_stop_gateway(later()), "transitioning kernel");
+        }
         assert_eq!(registry.unload_idle_kernels(later()), vec![repository_key]);
         assert!(
             production::acquire_repository_kernel_lock(&folder.path).is_ok(),

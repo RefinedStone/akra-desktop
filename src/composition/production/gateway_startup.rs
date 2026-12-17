@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::io::{self, ErrorKind};
-use std::process::{Command, Stdio};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
@@ -37,9 +37,106 @@ impl fmt::Display for GatewayStartupFailure {
 
 impl std::error::Error for GatewayStartupFailure {}
 
-pub(crate) fn start_local_gateway() -> Result<GatewayStartup, GatewayStartupFailure> {
+/// All CLI routes reject mismatched targets, including reads and stored commands. Unit
+/// tests use a non-listening address and must never spawn the harness as a daemon.
+pub(crate) fn prepare_cli_gateway(launch: bool) -> Result<(), GatewayStartupFailure> {
+    if launch && !cfg!(test) {
+        start_local_gateway()?;
+    } else if std::env::var_os("AKRA_GATEWAY_ENDPOINT").is_some() {
+        local_endpoint()?;
+    }
+    Ok(())
+}
+
+fn local_endpoint() -> Result<String, GatewayStartupFailure> {
     let endpoint = crate::gateway_endpoint::client_endpoint()
         .map_err(|error| GatewayStartupFailure::new("endpoint_unavailable", error))?;
+    if let Some(target) = std::env::var_os("AKRA_GATEWAY_ENDPOINT")
+        && !target.is_empty()
+        && target != std::ffi::OsStr::new(&endpoint)
+    {
+        return Err(GatewayStartupFailure::new(
+            "non_local_target",
+            anyhow!("the selected Gateway endpoint does not belong to the local profile"),
+        ));
+    }
+    Ok(endpoint)
+}
+
+pub(crate) fn stop_local_gateway() -> Result<bool, GatewayStartupFailure> {
+    let endpoint = local_endpoint()?;
+    // Probe without connecting: our own readiness probe must not count as another live client.
+    if !gateway_owner_present()
+        .map_err(|error| GatewayStartupFailure::new("lock_unavailable", error))?
+    {
+        return Ok(false);
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| GatewayStartupFailure::new("runtime_unavailable", error))?;
+    runtime.block_on(async {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        let reply = tokio::time::timeout_at(deadline, request_stop(&endpoint, deadline))
+            .await
+            .map_err(|_| {
+                GatewayStartupFailure::new(
+                    "stop_timeout",
+                    anyhow!("Gateway shutdown was not confirmed"),
+                )
+            })?
+            .map_err(|error| GatewayStartupFailure::new("stop_unconfirmed", error))?;
+        if !reply {
+            return Err(GatewayStartupFailure::new(
+                "gateway_busy",
+                anyhow!("Gateway has connected clients, pending work or an active recovery"),
+            ));
+        }
+        Ok(true)
+    })
+}
+
+fn gateway_owner_present() -> Result<bool> {
+    let path = crate::configuration::akra_home_dir()?
+        .join(crate::gateway_endpoint::RUN_DIRECTORY_NAME)
+        .join(crate::gateway_endpoint::INSTANCE_LOCK_FILE_NAME);
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    match file.try_lock() {
+        Ok(()) => Ok(false),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(true),
+        Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
+async fn request_stop(endpoint: &str, deadline: tokio::time::Instant) -> Result<bool> {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let stream = crate::private_ipc::connect_owner_checked(endpoint, deadline).await?;
+    let url = format!("ws://localhost{}", crate::gateway_endpoint::STOP_PATH);
+    let (mut socket, _) = tokio_tungstenite::client_async(url, stream).await?;
+    socket
+        .send(Message::text(crate::gateway_endpoint::STOP_REQUEST))
+        .await?;
+    let reply = socket
+        .next()
+        .await
+        .context("Gateway stopped without confirming shutdown")??;
+    let value: serde_json::Value = serde_json::from_str(reply.to_text()?)?;
+    anyhow::ensure!(
+        value["jsonrpc"] == "2.0" && value["id"] == 1,
+        "invalid stop response"
+    );
+    value["result"]["stopped"]
+        .as_bool()
+        .context("Gateway does not support confirmed shutdown")
+}
+
+pub(crate) fn start_local_gateway() -> Result<GatewayStartup, GatewayStartupFailure> {
+    let endpoint = local_endpoint()?;
     let reused = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -80,9 +177,9 @@ async fn ensure_gateway(endpoint: &str) -> Result<bool, GatewayStartupFailure> {
         return Ok(true);
     }
 
-    let mut command = gateway_command()
+    let (executable, argument) = gateway_command()
         .map_err(|error| GatewayStartupFailure::new("executable_unavailable", error))?;
-    let mut child = start_gateway(&mut command)
+    let mut child = start_gateway(&executable, argument)
         .map_err(|error| GatewayStartupFailure::new("launch_failed", error))?;
     let startup = tokio::time::timeout(Duration::from_secs(10), async {
         // The winner of a concurrent launch may still be starting when our child exits.
@@ -98,6 +195,7 @@ async fn ensure_gateway(endpoint: &str) -> Result<bool, GatewayStartupFailure> {
             anyhow!(error).context("check the Akra Gateway process"),
         )
     })?;
+    #[cfg(unix)]
     if exit.is_none() {
         // The daemon outlives the client. Reap it if it stops before the client exits.
         super::super::core_effect_worker::try_spawn_worker_with_panic_fallback(
@@ -124,7 +222,7 @@ async fn ensure_gateway(endpoint: &str) -> Result<bool, GatewayStartupFailure> {
     }
 }
 
-fn gateway_command() -> Result<Command> {
+fn gateway_command() -> Result<(PathBuf, Option<&'static str>)> {
     let name = format!("akra-gateway{}", std::env::consts::EXE_SUFFIX);
     let current = std::env::current_exe().context("resolve the Akra executable")?;
     let sibling = current.with_file_name(&name);
@@ -136,24 +234,8 @@ fn gateway_command() -> Result<Command> {
         None if sibling.is_file() => (sibling, false),
         None => (current, true),
     };
-    let mut command = Command::new(&executable);
-    if embedded {
-        command.arg(crate::adapter::inbound::gateway::EMBEDDED_GATEWAY_COMMAND);
-    }
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    Ok(command)
+    Ok((
+        executable,
+        embedded.then_some(crate::adapter::inbound::gateway::EMBEDDED_GATEWAY_COMMAND),
+    ))
 }

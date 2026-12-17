@@ -171,6 +171,11 @@ ChatGPT ─ OpenAI cloud ─▶ tool host (tunnel-win | tunnel-mac | ...)
   로 읽는다. 파일은 다시 쓰지 않는다.
 - 읽지 못하거나 형식이 틀리면 지금처럼 경고하고 도구 턴 없이 시작한다.
 - 파일은 Gateway 시작 때 1번 읽는다 (Q-38-8).
+- (S7, 구현됨) 파일이 없으면 계정의 Akra Tunnel connector 를 목록으로 쓴다. 연결한 connector 중 개인 MCP connector 를
+  고르고, connector 마다 `tunnel_id` 를 확인한다. Akra 는 tunnel 이 어느 기계에서 도는지 모르므로 모두 `remote` 이다.
+  기본 host 는 없다. `local` 이나 관찰 폴더가 필요하면 `tools.json` 을 쓴다. 파일이 있으면 (틀려도) 이 목록을 쓰지
+  않는다. 마지막 목록은 `discovered-tools.json` 에 저장해 다시 시작할 때 바로 쓴다: 기존 thread 와 goal 이 "host
+  제거" 로 막히지 않는다.
 
 ### 5.2 thread 와 tool host 묶기
 
@@ -346,6 +351,7 @@ Desktop 은 thread 의 `cwd` 를 두 가지에 쓴다.
 | S4b | **구현됨 (이 PR).** 원격 thread 의 workspace 분리: `akraExecution`, 이 PC 패널에서 제외. Desktop 은 이미 원격 host 구역에 따로 묶고 `cwd` 를 보내지 않는다. ChatGPT 도구 카드에는 원래 파일 동작이 없다 | Rust shim, Desktop renderer | S4 |
 | S5 | **구현됨.** 원격 thread 의 도구 카드 문구 (이 PR), Tunnel 패널의 tool host 목록 (#3328) | Rust shim, Desktop | S3 |
 | S6 | 실계정 검증: `tunnel-mac` thread 1턴, `tunnel-win` thread 1턴 | - | S1–S5 |
+| S7 | **구현됨.** `tools.json` 이 없으면 ChatGPT 계정의 tunnel connector 를 `remote` host 로 찾는다 (5.1). 실계정에서 `toolHost/list` 와 `thread/start` 로 확인함 (턴 없음) | Rust adapter (`cloud_connectors.rs`), shim composition, Desktop Tunnel 패널 문구 | S3 |
 
 - S1 과 S3 은 서로 독립이다. 함께 시작할 수 있다.
 

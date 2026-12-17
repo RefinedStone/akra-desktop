@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::adapter::outbound::app_server::cloud_chats::CloudChatsRestAdapter;
+use crate::adapter::outbound::app_server::cloud_connectors::CloudConnectorsRestAdapter;
 use crate::adapter::outbound::app_server::cloud_upstream::chats_auth_path;
 use crate::adapter::outbound::chatgpt_shim::{ChatgptShimGatewayUpstream, ChatgptToolSource};
 use crate::application::port::inbound::web_conversation_port::{
@@ -29,6 +30,10 @@ use crate::domain::goal::STALL_MS;
 /// Gateway 의 host id 이다 (`/host/chatgpt-poc`). 사이드바의 "ChatGPT" 칸(`akra/chats`)과 겹치지 않는다.
 pub(crate) const CHATGPT_SHIM_HOST_ID: &str = "chatgpt-poc";
 const ENABLE_ENV: &str = "AKRA_CHATGPT_SHIM";
+/// 계정에서 찾은 tunnel connector 의 마지막 목록이다 (plan 38 S7).
+const DISCOVERED_TOOLS_FILE: &str = "discovered-tools.json";
+/// 저장한 목록이 없을 때 Gateway 시작이 첫 읽기를 기다리는 최대 시간이다. 보통 1초 안에 끝난다.
+const FIRST_DISCOVERY_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 pub(super) fn web_conversation(
     host: Arc<ChatgptShimGatewayUpstream>,
@@ -44,7 +49,10 @@ impl WebConversationPort for TaskWebConversation {
         mut request: WebConversationTurnRequest,
     ) -> anyhow::Result<WebConversationTurnReceipt> {
         if let WebConversationTarget::New {
-            workspace, task_id, ..
+            workspace,
+            task_id,
+            execution_cwd,
+            ..
         } = &mut request.target
         {
             anyhow::ensure!(
@@ -53,6 +61,8 @@ impl WebConversationPort for TaskWebConversation {
             );
             let target = super::production::repository_kernel_target(workspace)?;
             super::task_usage::validate_task(&target.workspace_root, task_id)?;
+            // The kernel owns the task; the requested worktree stays the execution location.
+            *execution_cwd = Some(target.execution_root);
             *workspace = target.workspace_root;
         }
         self.0.submit_web_turn(request)
@@ -76,13 +86,41 @@ impl WebConversationPort for TaskWebConversation {
 pub(crate) fn build_host(
     driver: Arc<dyn ChatPageDriverPort>,
     chats: Option<Arc<dyn ChatsPort>>,
-) -> Option<Arc<ChatgptShimGatewayUpstream>> {
-    let directory = crate::configuration::akra_home_dir()
-        .ok()
-        .map(|home| shim_directory_in(&home))?;
-    if !(env_enabled() || enable_flag_in(&directory).exists()) {
-        return None;
+) -> (Option<Arc<ChatgptShimGatewayUpstream>>, bool) {
+    let Ok(home) = crate::configuration::akra_home_dir() else {
+        return (None, false);
+    };
+    let directory = shim_directory_in(&home);
+    let enabled = if env_enabled() {
+        true
+    } else {
+        let Ok(enabled) = enable_flag_in(&directory).try_exists() else {
+            return (None, false);
+        };
+        enabled
+    };
+    recovered_host(enabled, || build_enabled_host(directory, driver, chats))
+}
+
+// Intentionally disabled is different from enabled but unable to inspect work.
+// A partially initialized host can still serve manual clients.
+fn recovered_host(
+    enabled: bool,
+    open: impl FnOnce() -> Option<Arc<ChatgptShimGatewayUpstream>>,
+) -> (Option<Arc<ChatgptShimGatewayUpstream>>, bool) {
+    if !enabled {
+        return (None, true);
     }
+    let host = open();
+    let ready = host.as_ref().is_some_and(|host| host.has_goal_journal());
+    (host, ready)
+}
+
+fn build_enabled_host(
+    directory: std::path::PathBuf,
+    driver: Arc<dyn ChatPageDriverPort>,
+    chats: Option<Arc<dyn ChatsPort>>,
+) -> Option<Arc<ChatgptShimGatewayUpstream>> {
     let chats = match chats {
         Some(chats) => chats,
         None => match chats_auth_path() {
@@ -93,8 +131,16 @@ pub(crate) fn build_host(
             }
         },
     };
-    let tools = tool_source_in(&directory);
-    let host = host_for(true, &directory, driver, chats, tools)?;
+    let discovered = chats_auth_path().ok().map(|auth_path| {
+        CloudConnectorsRestAdapter::new(auth_path, directory.join(DISCOVERED_TOOLS_FILE))
+    });
+    if let Some(discovered) = &discovered
+        && !tools_file_present(&directory)
+    {
+        discovered.wait_for_first_list(FIRST_DISCOVERY_WAIT);
+    }
+    let tools = tool_source_for(&directory, discovered.as_ref());
+    let host = host_for(true, &directory, driver, chats, tools, discovered)?;
     host.resume_saved_turns();
     Some(host)
 }
@@ -105,6 +151,7 @@ fn host_for(
     driver: Arc<dyn ChatPageDriverPort>,
     chats: Arc<dyn ChatsPort>,
     tools: Option<ChatgptToolSource>,
+    discovered: Option<Arc<CloudConnectorsRestAdapter>>,
 ) -> Option<Arc<ChatgptShimGatewayUpstream>> {
     if !enabled {
         return None;
@@ -112,8 +159,9 @@ fn host_for(
     match ChatgptShimGatewayUpstream::open(directory, driver, chats, tools) {
         Ok(upstream) => {
             let tool_directory = directory.to_owned();
-            let upstream =
-                upstream.with_tool_source_loader(move || tool_source_in(&tool_directory));
+            let upstream = upstream.with_tool_source_loader(move || {
+                tool_source_for(&tool_directory, discovered.as_ref())
+            });
             use crate::adapter::outbound::db::goal_store::SqliteGoals;
             use crate::adapter::outbound::filesystem::goal_verify::WorkspaceVerifier;
             use crate::adapter::outbound::github::goal_publish::GoalPublisher;
@@ -178,6 +226,23 @@ fn enable_flag_in(directory: &Path) -> PathBuf {
     directory.join("enabled")
 }
 
+/// `tools.json` 이 있으면 그 목록이다. 없으면 계정의 tunnel connector 이다 (plan 38 S7, 모두 remote). 목록은
+/// 뒤에서 읽으므로 처음 몇 번은 `None` 일 수 있다.
+fn tool_source_for(
+    directory: &Path,
+    discovered: Option<&Arc<CloudConnectorsRestAdapter>>,
+) -> Option<ChatgptToolSource> {
+    if tools_file_present(directory) {
+        return tool_source_in(directory);
+    }
+    ChatgptToolSource::discovered(discovered?.latest()?)
+}
+
+/// 있는지 알 수 없으면 있다고 본다: 그 파일을 읽다가 실패를 알리고, 계정 목록으로 바꾸지 않는다.
+fn tools_file_present(directory: &Path) -> bool {
+    !matches!(directory.join("tools.json").try_exists(), Ok(false))
+}
+
 /// `tools.json` 이 없으면 도구 턴이 없다. 읽거나 풀지 못하면 알리고 도구 턴 없이 시작한다.
 fn tool_source_in(directory: &Path) -> Option<ChatgptToolSource> {
     let path = directory.join("tools.json");
@@ -211,6 +276,64 @@ mod tests {
     }
 
     #[test]
+    fn a_persisted_dom_goal_result_can_park_without_becoming_an_original() {
+        use crate::adapter::outbound::db::goal_store::SqliteGoals;
+        use crate::adapter::outbound::filesystem::goal_verify::WorkspaceVerifier;
+        use crate::application::port::outbound::goal_port::{GoalControllerPort, GoalStorePort};
+        use crate::application::service::goals::GoalService;
+        use crate::domain::goal::{Book, Goal, Outcome, Phase, Task};
+        use serde_json::json;
+
+        ChatgptShimGatewayUpstream::with_persisted_dom_goal(|host, path, id, key, now| {
+            let mut goal = Goal::create(
+                "parked".into(),
+                "scoped work".into(),
+                host.room(id).unwrap(),
+                now,
+            );
+            goal.approved = true;
+            goal.auto = true;
+            goal.phase = Phase::Running;
+            goal.active = Some(key.into());
+            goal.tasks = vec![Task {
+                id: "T1".into(),
+                title: "test".into(),
+                ..Task::default()
+            }];
+            let store = SqliteGoals::open(path).unwrap();
+            store
+                .save(&mut Book {
+                    goals: vec![goal],
+                    ..Book::default()
+                })
+                .unwrap();
+            let service = GoalService::new(
+                Box::new(SqliteGoals::open(path).unwrap()),
+                Box::new(WorkspaceVerifier::new(
+                    |_, _| panic!("DOM is not local evidence"),
+                    |_, _| panic!("DOM is not GitHub evidence"),
+                )),
+            );
+            service.tick(host, now).unwrap();
+            let goal = store.load().unwrap().goals.pop().unwrap();
+            assert_eq!(goal.phase, Phase::Verify);
+            assert!(goal.human_boundary_pending());
+            assert!(!goal.holds_slot());
+            assert_eq!(
+                goal.checkpoint_field("question").as_deref(),
+                Some("Expand scope?")
+            );
+            let check = json!({"action":"check","id":goal.id,"revision":goal.revision});
+            service.control(host, &check, now + 1).unwrap();
+            assert!(matches!(
+                host.sample(id, key, now + 1).state,
+                Outcome::Complete { exact: false, .. }
+            ));
+            assert_eq!(store.load().unwrap().goals[0].index, 0);
+        });
+    }
+
+    #[test]
     fn the_goal_stall_threshold_accepts_only_positive_seconds() {
         assert_eq!(stall_threshold(None), STALL_MS);
         assert_eq!(stall_threshold(Some("45")), 45_000);
@@ -230,16 +353,30 @@ mod tests {
     }
 
     fn links() -> (Arc<dyn ChatPageDriverPort>, Arc<dyn ChatsPort>) {
-        let delegations = crate::composition::production::build_delegations();
+        let delegations = crate::composition::production::build_delegations(None);
         let chats = CloudChatsRestAdapter::new(PathBuf::from("/nonexistent/auth.json"));
         (Arc::new(delegations), Arc::new(chats))
+    }
+
+    #[test]
+    fn gateway_recovery_distinguishes_disabled_failed_and_missing_journal() {
+        assert!(recovered_host(false, || panic!("must not open")).1);
+        assert!(!recovered_host(true, || None).1);
+        let home = temp_home("unobserved-journal");
+        let (driver, chats) = links();
+        let host = Arc::new(ChatgptShimGatewayUpstream::open(&home, driver, chats, None).unwrap());
+        let (unobserved, ready) = recovered_host(true, || Some(host));
+        assert!(unobserved.is_some());
+        assert!(!ready);
+        drop(unobserved);
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
     fn a_disabled_shim_adds_no_host_and_no_files() {
         let home = temp_home("off");
         let (driver, chats) = links();
-        assert!(host_for(false, &shim_directory_in(&home), driver, chats, None).is_none());
+        assert!(host_for(false, &shim_directory_in(&home), driver, chats, None, None).is_none());
         assert!(!home.exists(), "a disabled shim must not create its folder");
     }
 
@@ -247,8 +384,8 @@ mod tests {
     fn an_enabled_shim_opens_its_store() {
         let home = temp_home("on");
         let (driver, chats) = links();
-        let upstream =
-            host_for(true, &shim_directory_in(&home), driver, chats, None).expect("enabled host");
+        let upstream = host_for(true, &shim_directory_in(&home), driver, chats, None, None)
+            .expect("enabled host");
         assert_eq!(upstream.snapshot().restarts, 0);
         assert!(shim_directory_in(&home).is_dir());
         let _ = std::fs::remove_dir_all(&home);
@@ -297,6 +434,38 @@ mod tests {
         assert!(no_default.connector.is_none());
         assert!(no_default.default_tool_host.is_none());
         assert_eq!(source.tool_hosts[0].location, "local");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_tools_file_wins_over_the_account_tunnel_connectors() {
+        use crate::application::port::outbound::chat_page_driver_port::ChatPageConnector;
+        let home = temp_home("discovered-tools");
+        let directory = shim_directory_in(&home);
+        std::fs::create_dir_all(&directory).unwrap();
+        let discovered = CloudConnectorsRestAdapter::with_connectors(vec![ChatPageConnector {
+            name: "tunnel-win".into(),
+            app_id: "asdk_app_win".into(),
+        }]);
+
+        let source = tool_source_for(&directory, Some(&discovered)).expect("account tunnels");
+        assert_eq!(source.tool_hosts[0].id, "tunnel-win");
+        assert_eq!(source.tool_hosts[0].location, "remote");
+        assert_eq!(tool_source_for(&directory, None), None);
+
+        std::fs::write(directory.join("tools.json"), "{\"connector\": {}}").unwrap();
+        assert_eq!(
+            tool_source_for(&directory, Some(&discovered)),
+            None,
+            "an invalid tools.json fails closed instead of using the account list"
+        );
+        std::fs::write(
+            directory.join("tools.json"),
+            r#"{"connector": {"name": "Akra Tunnel", "appId": "connector_1"}}"#,
+        )
+        .unwrap();
+        let source = tool_source_for(&directory, Some(&discovered)).expect("tools.json");
+        assert_eq!(source.tool_hosts[0].app_id, "connector_1");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

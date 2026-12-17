@@ -134,11 +134,21 @@ impl Report {
             checkpoint = serde_json::Value::Object(fields).to_string();
         }
         (checkpoint.len() <= 8192).then_some(Self {
-            status: r.status,
+            // A contradictory done/incomplete or a proposed reordering cannot
+            // settle a person-only question. Termination is still checked first.
+            status: if super::autonomy::human_checkpoint(&checkpoint) {
+                "blocked".into()
+            } else {
+                r.status
+            },
             checkpoint,
             processes_finished: r.processes_finished,
         })
     }
+    pub(crate) fn needs_user(&self) -> bool {
+        super::autonomy::human_checkpoint(&self.checkpoint)
+    }
+
     pub(crate) fn next(
         &self,
         a: &Activity,

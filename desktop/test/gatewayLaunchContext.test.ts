@@ -4,7 +4,7 @@ const { execute, locate } = vi.hoisted(() => ({ execute: vi.fn(), locate: vi.fn(
 vi.mock("node:child_process", () => ({ execFile: execute }));
 vi.mock("../src/main/gatewayExecutablePath", () => ({ resolveGatewayExecutablePath: locate }));
 
-import { resolveGatewayLaunchContext } from "../src/main/gatewayEndpoint";
+import { resolveGatewayLaunchContext, webHostGatewayOptions } from "../src/main/gatewayEndpoint";
 
 type Done = (error: Error | null, stdout: string, stderr: string) => void;
 const endpoint = "\\\\.\\pipe\\akra-gateway-S-1-5-21-1-2-3-1000-" + "a".repeat(64);
@@ -15,6 +15,43 @@ beforeEach(() => {
   execute.mockReset().mockImplementation((_command: string, _args: string[], _options: unknown, done: Done) => {
     queueMicrotask(() => done(null, endpoint + "\n", ""));
     return {};
+  });
+});
+
+describe("supervised Web Host startup", () => {
+  async function forwarded(target: string, owner = "1") {
+    const launch = await resolveGatewayLaunchContext("C:/repo", {
+      platform: "win32", cwd: "C:/launch",
+      env: { ...env(), AKRA_WEB_HOST_RUNTIME_OWNER: owner, akra_gateway_endpoint: target },
+    });
+    return webHostGatewayOptions(launch, "win32");
+  }
+
+  it("only gives the owner a launcher for the native profile, not another private pipe", async () => {
+    const other = endpoint.slice(0, -1) + "b";
+    expect(await forwarded(endpoint, "0")).toEqual({ endpoint, localControl: true });
+    expect(execute).not.toHaveBeenCalled();
+    expect(await forwarded(other)).toEqual({ endpoint: other, localControl: true });
+    expect(await forwarded(endpoint)).toEqual({ endpoint, localControl: true, startDaemon: expect.any(Function) });
+    expect(execute).toHaveBeenCalledTimes(2);
+    for (const [command, args, options] of execute.mock.calls) {
+      expect(command).toBe(binary);
+      expect(args).toEqual(["--print-endpoint"]);
+      expect(options.env).not.toHaveProperty("AKRA_GATEWAY_ENDPOINT");
+      expect(options.env.AKRA_HOME).toBe("C:/profiles/one");
+    }
+  });
+
+  it("never starts a daemon if native discovery fails or a different Unix profile is forwarded", async () => {
+    execute.mockImplementationOnce((_cmd: string, _args: string[], _options: unknown, done: Done) => {
+      done(new Error("lookup failed"), "", "");
+    });
+    expect((await forwarded(endpoint)).startDaemon).toBeUndefined();
+    const launch = await resolveGatewayLaunchContext("/repo", {
+      platform: "linux", env: { AKRA_HOME: "/profiles/one", AKRA_WEB_HOST_RUNTIME_OWNER: "1",
+        AKRA_GATEWAY_ENDPOINT: "/profiles/two/run/gateway.sock" },
+    });
+    expect((await webHostGatewayOptions(launch, "linux")).startDaemon).toBeUndefined();
   });
 });
 

@@ -28,7 +28,7 @@ TOML table은 통째로 바꾸지 않고 leaf별로 병합합니다. unset은 �
 | 그룹 | 키와 내장값 | 프로젝트 |
 | --- | --- | --- |
 | conversation | model = "gpt-5.6-sol"; reasoning_effort = "medium" | 예 |
-| tui | show_startup_visual = true; planning_worker_visibility = "normal" | 예 |
+| tui (구형 설정 호환) | show_startup_visual = true; planning_worker_visibility = "normal" | 예 |
 | github | auto_discover_pull_request = true; review_poll_interval_secs = 60; push_remote = "origin"; pull_request_mode = "required" | 예 |
 | parallel | integration_branch = "prerelease"; evidence_mode = "observe" | 예 |
 | app_server | response_timeout_secs = 15; prompt_log = false | timeout만 |

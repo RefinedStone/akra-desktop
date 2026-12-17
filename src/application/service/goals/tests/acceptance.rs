@@ -169,6 +169,7 @@ fn plan40_acceptance_long_running_tools_hold_one_slot_after_observations_expire(
             state: ToolReceiptState::LocalAdvisory,
             observed_at: Some(13),
             expires_at: Some(13 + 30 * 60_000),
+            limit: None,
         },
         delivery: Some(Delivery::Observed),
         ..Activity::default()
@@ -261,4 +262,5 @@ fn goal_delayed_exit_after_page_completion_recovers_without_replaying() {
     assert_eq!(d.sends.len(), 2);
 }
 
+mod policy_contract;
 mod replay;

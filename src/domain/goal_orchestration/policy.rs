@@ -81,19 +81,33 @@ fn end_action(input: &PolicyInput<'_>, observation: &ExecutionObservation) -> Go
         return GoalAction::Verify;
     };
 
-    match verification.result {
+    let action = verified_action(
+        verification.result,
+        input.automatic_resume_used,
+        input.repair_authorized,
+    );
+    match action {
+        GoalAction::RecordIntent(_) => when_page_ready(input, observation, action),
+        _ => action,
+    }
+}
+
+/// Only the disposition of already-bound evidence. The caller still owns identity,
+/// freshness, page recovery and dispatch; an intent is never a permission to send.
+pub(crate) fn verified_action(
+    result: VerificationResult,
+    automatic_resume_used: bool,
+    repair_authorized: bool,
+) -> GoalAction {
+    match result {
         VerificationResult::Passed => GoalAction::Complete,
-        VerificationResult::Incomplete if !input.automatic_resume_used => when_page_ready(
-            input,
-            observation,
-            GoalAction::RecordIntent(IntentKind::Resume),
-        ),
+        VerificationResult::Incomplete if !automatic_resume_used => {
+            GoalAction::RecordIntent(IntentKind::Resume)
+        }
         VerificationResult::Incomplete => GoalAction::AskUser(UserAttention::ResumeExhausted),
-        VerificationResult::Failed if input.repair_authorized => when_page_ready(
-            input,
-            observation,
-            GoalAction::RecordIntent(IntentKind::Repair),
-        ),
+        VerificationResult::Failed if repair_authorized => {
+            GoalAction::RecordIntent(IntentKind::Repair)
+        }
         VerificationResult::Failed => GoalAction::AskUser(UserAttention::RepairApproval),
         VerificationResult::Unavailable => {
             GoalAction::AskUser(UserAttention::VerificationUnavailable)

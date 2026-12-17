@@ -2,11 +2,13 @@
 mod advance;
 mod handoff;
 mod pull;
+mod wire;
 use crate::application::port::outbound::goal_port::GoalPullReaderPort;
 mod reconciliation;
 use crate::application::port::outbound::goal_port::PublishGoalPort;
 use std::sync::Mutex;
 mod commands;
+mod coordinate;
 use crate::application::port::outbound::goal_port::{
     GoalControllerPort, GoalExecutorPort, GoalStorePort, GoalVerifierPort, StaleGoalBook,
 };
@@ -48,7 +50,12 @@ impl GoalService {
         self
     }
 
-    fn register_plan(&self, executor: &dyn GoalExecutorPort, p: &Value, now: i64) -> Result<Value> {
+    fn register_plan(
+        &self,
+        executor: &mut dyn GoalExecutorPort,
+        p: &Value,
+        now: i64,
+    ) -> Result<Value> {
         let mut retries = 2;
         loop {
             let mut book = self.store.load()?;
@@ -91,73 +98,39 @@ impl GoalService {
             "canRetryNotSent": commands::can_retry_not_sent(goal),
         }))
     }
+}
 
-    fn snapshot(book: &Book) -> Value {
-        let mut value = json!({"goals":book.goals.iter().rev().collect::<Vec<_>>()});
-        for (g, goal) in value["goals"]
-            .as_array_mut()
-            .into_iter()
-            .flatten()
-            .zip(book.goals.iter().rev())
-        {
-            if let Some(m) = g.as_object_mut() {
-                let active = m.get("active").is_some_and(|v| v.is_string());
-                m.insert("hasActive".into(), Value::Bool(active));
-                if let Some(block) = Self::turn_block(goal) {
-                    m.insert("turnBlock".into(), block);
-                }
-                m.insert("canEditPlan".into(), Value::Bool(plan::can_edit(goal)));
-                if let Some(question) = commands::decision_question(goal) {
-                    m.insert("decisionQuestion".into(), json!(question));
-                }
-                m.insert(
-                    "canRetryNotSent".into(),
-                    Value::Bool(commands::can_retry_not_sent(goal)),
-                );
-                // Give only the current, bound ChatGPT conversation to the manual recovery UI.
-                if commands::can_retry_not_sent(goal)
-                    && goal.backend.starts_with("chatgpt-poc · ")
-                    && let Some(url) = goal
-                        .target
-                        .as_ref()
-                        .and_then(|target| target.conversation_id.as_deref())
-                    && url
-                        .strip_prefix("https://chatgpt.com/c/")
-                        .is_some_and(|id| {
-                            !id.is_empty()
-                                && id.len() <= 64
-                                && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
-                        })
-                {
-                    m.insert("manualConversationUrl".into(), json!(url));
-                }
-                for field in [
-                    "deferred",
-                    "guidance",
-                    "execution",
-                    "scope",
-                    "active",
-                    "last",
-                    "target",
-                    "artifactBaseline",
-                    "sendRecorded",
-                    "receiptRecorded",
-                    "responseRecorded",
-                    "verifiedSteps",
-                    "terminalEvidenceKey",
-                ] {
-                    m.remove(field);
-                }
-                if let Some(attempts) = m.get_mut("continuations").and_then(Value::as_array_mut) {
-                    for attempt in attempts.iter_mut().filter_map(Value::as_object_mut) {
-                        attempt.remove("remaining");
-                        attempt.remove("sequence");
-                    }
-                }
-            }
-        }
-        value
+/// The receipt of a keyed change (#3737). `list` reads and `plan` uses its own `requestId`.
+fn control_receipt(p: &Value) -> Result<Option<ControlReceipt>> {
+    use sha2::{Digest, Sha256};
+    let Some(key) = p.get("requestKey") else {
+        return Ok(None);
+    };
+    // The same key rule as the web host's `requestKey`.
+    let key = key.as_str().filter(|key| {
+        (16..=128).contains(&key.len())
+            && key
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte))
+    });
+    let key = key.ok_or_else(|| anyhow!("요청 키 형식을 확인하세요."))?;
+    if p["action"] == "list" {
+        return Ok(None);
     }
+    // Capacity changes the host store, not the journal. Its own `hostRevision` check guards a resend.
+    ensure!(
+        p["action"] != "capacity",
+        "capacity 변경은 requestKey 대신 hostRevision으로 재전송을 검사합니다."
+    );
+    let mut input = p.clone();
+    if let Some(fields) = input.as_object_mut() {
+        fields.remove("requestKey");
+    }
+    let digest = Sha256::digest(input.to_string().as_bytes());
+    Ok(Some(ControlReceipt {
+        key: key.to_owned(),
+        fingerprint: format!("{digest:x}"),
+    }))
 }
 
 impl GoalControllerPort for GoalService {
@@ -177,14 +150,29 @@ impl GoalControllerPort for GoalService {
             .publishing
             .lock()
             .map_err(|_| anyhow!("게시 상태 확인 실패"))?;
-        if p["action"] != "list" && sending.as_ref().is_some_and(|s| p["id"] == *s) {
+        // A stop, pause or cancel blocks new work at once (#3742). The publish in flight ends on its own.
+        let urgent = matches!(
+            p["action"].as_str(),
+            Some("list" | "pause" | "stop" | "cancel")
+        );
+        if !urgent && sending.as_ref().is_some_and(|s| p["id"] == *s) {
             anyhow::bail!("GitHub 게시를 마친 뒤 다시 시도하세요.");
         }
         if p["action"] == "plan" {
             return self.register_plan(executor, p, now);
         }
+        let receipt = control_receipt(p)?;
         let mut book = self.store.load()?;
-        if p["action"] != "list" {
+        let replayed = receipt
+            .as_ref()
+            .is_some_and(|receipt| book.controls.iter().any(|old| old.key == receipt.key));
+        if let Some(receipt) = receipt.as_ref().filter(|_| replayed) {
+            ensure!(
+                book.controls.contains(receipt),
+                "다른 목표 명령이 이 요청 키를 이미 사용했습니다."
+            );
+        }
+        if p["action"] != "list" && !replayed {
             let before = book.clone();
             commands::apply(self, &mut book, executor, p, now)?;
             if p["action"] == "check"
@@ -218,14 +206,21 @@ impl GoalControllerPort for GoalService {
                 // A changed room keeps the step in review, as a manual check would.
                 let _ = self.recheck_pending_evidence(executor, g, now);
             }
+            // A keyed control is remembered even when it changed nothing, so a resend replays it.
+            if let Some(receipt) = receipt.clone() {
+                book.remember_control(receipt);
+            }
             if book != before {
                 self.store.save(&mut book)?;
             }
         }
         let mut view = Self::snapshot(&book);
+        if receipt.is_some() {
+            view["replayed"] = Value::Bool(replayed);
+        }
         if let Some(items) = view["goals"].as_array_mut() {
             for (goal, item) in book.goals.iter().rev().zip(items) {
-                item["capacity"] = executor.capacity(&goal.thread_id, now);
+                item["capacity"] = wire::capacity(executor.capacity(&goal.thread_id, now));
                 item["remaining"] = json!({"probes":256u16.saturating_sub(goal.probes),
                     "reconnects":12u8.saturating_sub(goal.reconnects),
                     "resumes":goal.followup_limit().saturating_sub(goal.resumes),
@@ -238,6 +233,12 @@ impl GoalControllerPort for GoalService {
             }
         }
         Ok(view)
+    }
+    fn advise(&self, executor: &mut dyn GoalExecutorPort, p: &Value, now: i64) -> Result<Value> {
+        let mut book = self.store.load()?;
+        commands::advise(&mut book, executor, p, now)?;
+        self.store.save(&mut book)?;
+        Ok(Self::snapshot(&book))
     }
     fn publish(&self, p: &Value) -> Result<Value> {
         let publisher = self
@@ -300,6 +301,34 @@ impl GoalControllerPort for GoalService {
             })
         })
     }
+    fn has_pending_work(&self) -> bool {
+        // Do not run a tick, dispatch a turn or inspect the external PR during shutdown.
+        // A queued continuation or a pending review may currently have no active turn.
+        if !self
+            .publishing
+            .try_lock()
+            .is_ok_and(|owner| owner.is_none())
+        {
+            return true;
+        }
+        let Ok(book) = self.store.load() else {
+            return true;
+        };
+        book.goals.iter().any(|goal| {
+            goal.holds_slot()
+                || match goal.phase {
+                    Phase::Done | Phase::Stopped | Phase::Cancelled => false,
+                    Phase::Paused | Phase::Blocked => {
+                        (goal.phase == Phase::Blocked && goal.pull.is_some())
+                            || goal.awaiting_decision
+                            || goal.deferred.is_some()
+                            || goal.pending_continuation().is_some()
+                    }
+                    _ => true,
+                }
+        })
+    }
+
     fn turn_blocker(&self, manual_thread: Option<&str>) -> Result<Option<Value>> {
         let book = self.store.load()?;
         Ok(book
@@ -312,6 +341,9 @@ impl GoalControllerPort for GoalService {
         let mut book = self.store.load()?;
         if let Some(index) = book.goals.iter().position(|g| g.opening_room) {
             let goal = &mut book.goals[index];
+            if !executor.may_dispatch(&goal.thread_id) {
+                return Ok(());
+            }
             goal.opening_room = false;
             if handoff::open(executor, self.verifier.as_ref(), goal, now).is_err() {
                 goal.change(
@@ -324,6 +356,9 @@ impl GoalControllerPort for GoalService {
         }
         if let Some(index) = book.goals.iter().position(Goal::handoff_pending) {
             let g = &mut book.goals[index];
+            if !executor.may_dispatch(&g.thread_id) {
+                return Ok(());
+            }
             let handoff = g.handoff.as_ref().expect("pending handoff").clone();
             match handoff.stage {
                 RoomHandoffStage::Prepared => {
@@ -365,6 +400,16 @@ impl GoalControllerPort for GoalService {
         {
             pull::reconcile(self, executor, g, now);
             self.store.save(&mut book)?;
+        }
+        if let Some(index) = book.goals.iter().position(|g| {
+            g.coordination
+                .as_ref()
+                .is_some_and(|c| c.state == CoordinationState::Sent)
+        }) {
+            if coordinate::observe(&mut book, index, executor, now) {
+                self.store.save(&mut book)?;
+            }
+            return Ok(());
         }
         if let Some(g) = book.goals.iter_mut().find(|g| g.active.is_some()) {
             if !g.stop_requested && g.probe_after.is_some_and(|at| now < at) {
@@ -422,6 +467,7 @@ impl GoalControllerPort for GoalService {
                 && g.phase == Phase::Verify
                 && g.active.is_none()
                 && !g.process_unconfirmed
+                && !g.human_boundary_pending()
                 && !g.pending_evidence
                 && !g.stop_requested
                 && !g.handoff_pending()
@@ -477,8 +523,44 @@ impl GoalControllerPort for GoalService {
         if book.goals.iter().any(Goal::holds_slot) {
             return Ok(());
         }
-        let Some(idx) = book.goals.iter().position(|g| {
-            g.phase == Phase::Queued
+        // A blocked question goes to the coordinator before a person (#3744). Saved before the send.
+        if let Some((index, text)) = book.goals.iter_mut().enumerate().find_map(|(index, g)| {
+            if !executor.may_dispatch(&g.thread_id) {
+                return None;
+            }
+            coordinate::start(executor, g, now).map(|text| (index, text))
+        }) {
+            self.store.save(&mut book)?;
+            let g = &book.goals[index];
+            let key = g
+                .coordination
+                .as_ref()
+                .map(|c| c.key.clone())
+                .unwrap_or_default();
+            // A failed send leaves the request open. The next tick reads it; it is never sent twice.
+            let _ = executor.submit(&g.thread_id, &key, &text, true);
+            return Ok(());
+        }
+        // A project goal runs only after its prerequisites in other repositories are done (#3739).
+        let gates: Vec<ProjectGate> = book
+            .goals
+            .iter()
+            .map(|g| project_gate(&book.goals, g))
+            .collect();
+        if let Some(g) = book.goals.iter_mut().zip(&gates).find_map(|(g, gate)| {
+            (g.phase == Phase::Queued && g.approved && *gate == ProjectGate::Broken).then_some(g)
+        }) {
+            g.change(
+                Phase::Blocked,
+                "선행 목표가 취소되었거나 없습니다 · 프로젝트 확인 필요",
+                now,
+            );
+            return self.store.save(&mut book);
+        }
+        let Some(idx) = book.goals.iter().zip(&gates).position(|(g, gate)| {
+            (!g.approved || *gate == ProjectGate::Open)
+                && g.phase == Phase::Queued
+                && executor.may_dispatch(&g.thread_id)
                 && (!g.approved
                     || executor.allocation_ready(
                         &g.thread_id,
@@ -489,7 +571,13 @@ impl GoalControllerPort for GoalService {
                                     .is_some_and(|task| task.id == intent.task)
                         }),
                     ))
-                && !executor.room(&g.thread_id).is_ok_and(|room| room.busy)
+                && !executor.room(&g.thread_id).is_ok_and(|room| {
+                    room.busy
+                        // A settled coordinator's room cursor can show up before its
+                        // terminal receipt. Recheck it without taking another goal's turn.
+                        || (room.last != g.last
+                            && coordinate::pending_cursor(executor, g, &room, now))
+                })
         }) else {
             return Ok(());
         };
@@ -509,7 +597,7 @@ impl GoalControllerPort for GoalService {
         let room = match executor.room(&g.thread_id) {
             Ok(r) if r.busy => return Ok(()),
             Ok(r)
-                if r.last == g.last
+                if (r.last == g.last || coordinate::terminal_cursor(executor, g, &r, now))
                     && r.host == g.host
                     && r.cwd == g.scope
                     && (r.backend == g.backend
@@ -518,6 +606,9 @@ impl GoalControllerPort for GoalService {
             {
                 r
             }
+            // After the user answered, this known stopped coordinator might
+            // appear in the room before its terminal receipt. Wait, don't send.
+            Ok(r) if coordinate::pending_cursor(executor, g, &r, now) => return Ok(()),
             Err(error) if error.is::<GoalConflict>() => {
                 g.change(Phase::Blocked, &error.to_string(), now);
                 return self.store.save(&mut book);
@@ -538,6 +629,8 @@ impl GoalControllerPort for GoalService {
             reconciliation::recheck_queue(executor, g, now);
             return self.store.save(&mut book);
         }
+        // The validated late cursor is saved atomically with the next turn.
+        g.last = room.last.clone();
         let continuing = g.pending_continuation().is_some();
         if (continuing || g.repairs > 0)
             && let Some(source) = g

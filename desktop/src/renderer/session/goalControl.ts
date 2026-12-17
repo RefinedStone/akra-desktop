@@ -5,7 +5,7 @@ export const goalReadinessLabels = {
   ready: "ChatGPT 계정 확인 완료",
   loginRequired: "ChatGPT 로그인 필요",
   accountMismatch: "기존 실행 계정과 불일치",
-  accountUnverified: "ChatGPT 계정 확인 불가",
+  accountUnverified: "ChatGPT 계정 확인 불가 · 로그인 후 기존 대화의 계정을 확인할 수 없으면 새 대화에서 목표를 시작하세요.",
   driverUnavailable: "ChatGPT 웹 실행기 연결 필요",
   manual: "ChatGPT 수동 창을 닫아 주세요",
   challenge: "ChatGPT 브라우저 확인 필요",
@@ -65,6 +65,11 @@ export interface GoalTask {
   acceptanceCriteria: string[];
 }
 
+export const toolReceiptLimitLabels = {
+  legacyReader: "읽기 버전 미확인 · 256 KiB 제한",
+  unknownWriter: "호스트 관측 한도 미확인",
+};
+
 export const toolReceiptLabels = {
   unobserved: "도구 관측 대기",
   noToolHost: "지정된 도구 호스트 없음",
@@ -114,6 +119,11 @@ export const toolDenialLabels = {
   duplicate: "이미 요청한 변경입니다. 기존 결과를 확인하세요",
   unsupported: "호스트에서 지원하지 않는 도구입니다",
 };
+
+export function toolReceiptLabel(receipt: NonNullable<Goal["toolReceipt"]>) {
+  const reason = receipt.limit && toolReceiptLimitLabels[receipt.limit];
+  return reason ? toolReceiptLabels[receipt.state] + " · " + reason : toolReceiptLabels[receipt.state];
+}
 
 export function toolPolicyLabel(goal: Goal) {
   if (!goal.approved) return "계획 작성 · 도구 사용 안 함";
@@ -190,7 +200,7 @@ export interface Goal extends GoalKey {
     nextCheckAt?: number | null;
     criteria: { index: number; source: keyof typeof criterionSourceLabels; status: keyof typeof criterionStatusLabels }[];
   } | null;
-  toolReceipt?: { state: keyof typeof toolReceiptLabels; observedAt?: number | null; expiresAt?: number | null };
+  toolReceipt?: { state: keyof typeof toolReceiptLabels; limit?: keyof typeof toolReceiptLimitLabels; observedAt?: number | null; expiresAt?: number | null };
   toolPending?: boolean;
   toolRunning?: boolean;
   answerProgressAt?: number | null;

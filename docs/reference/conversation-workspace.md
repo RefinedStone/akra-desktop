@@ -4,6 +4,31 @@ Gateway의 로컬 연결에서 새 대화용 Git worktree를 먼저 준비하고
 이 API의 소유자는 **사용자의 준비 요청**이다. `Prepared`는 Git 공간의 준비가 확인됐다는 뜻이며,
 대화 생성이나 `thread/start` 성공, thread 소유권 확정을 뜻하지 않는다.
 
+## CLI에서 같은 작업 공간 사용하기 (#3723)
+
+```sh
+akra kernel workspace get --workspace . --request-id review-1
+akra kernel workspace prepare --workspace . --request-id review-1 --base-commit "$(git rev-parse HEAD)"
+akra kernel workspace inventory --workspace .
+```
+
+위 예시의 `prepare`는 **새 Git 브랜치와 worktree를 만든다.** 첫 시도에 사용한 전체 SHA를 보관한다.
+실패·응답 유실 뒤에는 먼저 같은 저장소에서 `get`을 호출하고, 재시도가 필요하면 현재 HEAD가 아닌
+**처음의 SHA와 같은 요청 ID**를 사용한다. `prepared`로 확인될 때만 준비 명령의 종료 코드가 0이다.
+`preserved`면 종료 코드 1과 함께 보존 기록을 돌려준다. `get`은 상태를 변경하지 않으며, 기록이 없으면
+종료 코드 0과 `null`을 돌려준다. 단, Git 작업 트리를 확인할 수 없으면 `get`과 `inventory` 모두
+빈 결과가 아니라 오류를 돌려준다. Git 저장소에 준비 기록이 없을 때와 구분하기 위해서다.
+
+`inventory`의 다음 페이지는 `--after=<nextAfter>`로 읽는다. `--review`, `--human`, `-c`처럼 옵션으로
+해석될 수 있는 ID는 준비·조회 시 `--request-id=--review`, 다음 페이지 조회 시 `--after=--review`처럼
+반드시 붙여 쓴다. 일반 ID는 기존처럼 옵션과 값을 띄어 써도 된다.
+
+세 명령은 Gateway를 기동하지 않고 ADE의 로컬 `ConversationWorkspacePort`와 같은 저장소별 잠금을
+사용한다. 대화·모델 턴을 시작하거나 공간을 삭제하지 않는다. 기본 출력은 ADE 응답의 `result`에
+해당하는 JSON이다. `--json`과 `--human`도 쓸 수 있다. 원격 공유 전에는 저장소·작업 경로와 요청 ID를
+가린다. 명세는 `akra describe`의 `conversation_cli.workspace`, 다른 운영 명령의 범위는
+[CLI 운영 기능 대조표](cli-operations.md)에 있다.
+
 ## 준비와 조회
 
 `akra/conversationWorkspace/prepare`의 params는 다음 세 값이다.
@@ -73,11 +98,13 @@ Desktop Home에서 저장소를 선택하고 **격리 공간 복구 목록**을 
 ## 검증
 
 ```text
+cargo test --locked --test conversation_workspace_cli
 cargo test --locked --all-features --lib conversation_workspace
 node scripts/agent-plan.mjs
 ```
 
-첫 명령은 실제 임시 Git 저장소와 private SQLite를 사용해 재시도, 동시 중복 요청, 준비 기록 재시작 복구,
+첫 명령은 매번 새 CLI 프로세스로 격리 저장소의 준비·조회·충돌·보존·재접속을 확인한다.
+두 번째 명령은 실제 임시 Git 저장소와 private SQLite를 사용해 재시도, 동시 중복 요청, 준비 기록 재시작 복구,
 dirty 파일·새 커밋 보존, 누락된 경로의 목록 조회, 미소유 목적지, 스키마 오류, 기존 쓰기 guard와 로컬
 Gateway 경계를 확인한다. Desktop의 `desktop/test/e2e/workspace-recovery.mjs`는 보존 사유, 페이지
 이동, 잘못된 정리 허가 응답 거부, 화면을 다시 연 뒤 재조회를 확인한다.

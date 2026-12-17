@@ -302,19 +302,35 @@ fn kernel_simulation_off_makes_no_source_calls_and_mode_answers_bypass_planning(
     sim.host
         .run_cycle(now + Duration::from_secs(86_400), Duration::ZERO);
     assert_eq!(collector.calls.load(Ordering::SeqCst), 0);
+    use crate::adapter::inbound::kernel_protocol::CommandResponse;
+    use serde_json::json;
+
     let answer = mode_command(&mut sim, IssueCollectionMode::Observe);
     let KernelCommandOutcome::Handled {
         events,
-        stored:
-            Some(StoredCommandEnd::Finished(StoredCommandOutcome::Done(
-                StoredCommandResult::IssueAutomationModeChanged { changed, .. },
-            ))),
-        ..
+        operation: Some(operation),
+        stored: Some(StoredCommandEnd::Finished(outcome)),
     } = answer
     else {
-        panic!("stored mode result")
+        panic!("stored mode result and receipt")
     };
-    assert!(changed);
+    let op_id = operation.op_id;
+    assert_eq!(
+        serde_json::to_value(
+            CommandResponse::from_core(Some(&events))
+                .with_operation(Some(operation))
+                .with_stored(Some(outcome))
+        )
+        .unwrap(),
+        json!({
+            "processed": true,
+            "operation": {"op_id": op_id, "state": "accepted", "next": {"query": "history", "after": op_id}},
+            "result": {
+                "type": "issue_automation_mode_changed", "previous": "off", "mode": "observe",
+                "epoch": 2, "revision": 2, "changed": true
+            }
+        })
+    );
     assert!(
         !events
             .iter()
@@ -333,6 +349,20 @@ fn kernel_simulation_off_makes_no_source_calls_and_mode_answers_bypass_planning(
     ));
     drop(sim);
     let records = log.0.lock().expect("flushed log");
+    assert_eq!(
+        records
+            .iter()
+            .filter(|record| (op_id..=op_id + 3).contains(&record.sequence))
+            .map(|record| (record.sequence, record.event.kind()))
+            .collect::<Vec<_>>(),
+        [
+            (op_id, "command_received"),
+            (op_id + 1, "issue_automation_mode_changed"),
+            (op_id + 2, "command_completed"),
+            (op_id + 3, "command_received"),
+        ],
+        "live publishes the projected mode before closing the operation"
+    );
     let modes: Vec<_> = records
         .iter()
         .filter(|record| record.event.kind() == "issue_automation_mode_changed")

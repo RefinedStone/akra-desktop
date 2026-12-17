@@ -10,6 +10,41 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { connectDelegatedChat } from "../src/delegation/gateway";
 import type { ChatDispatchOptions, ChatReport } from "../src/delegation/messages";
 
+test("a standalone Web Host owner starts a missing Gateway and registers on local control", async () => {
+  const temp = await mkdtemp(join(tmpdir(), "akra-owner-"));
+  const endpoint = process.platform === "win32" ? "\\\\.\\pipe\\akra-owner-test-" + process.pid : join(temp, "g.sock");
+  const server = createServer();
+  const gateway = new WebSocketServer({ server });
+  const startDaemon = vi.fn(() => { server.listen(endpoint); });
+  const dispatch = vi.fn();
+  const observed: unknown[] = [];
+  gateway.on("connection", (ws, request) => {
+    ws.once("message", (data) => {
+      const message = JSON.parse(data.toString());
+      observed.push({ route: request.url, ...message });
+      ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: 1, generation: "fixture" } }));
+    });
+  });
+  const owner = connectDelegatedChat({ endpoint, localControl: true, startDaemon }, dispatch);
+  try {
+    await vi.waitFor(() => expect(owner.isRegistered()).toBe(true), { timeout: 4_000 });
+    expect(startDaemon).toHaveBeenCalledTimes(1);
+    expect(observed).toMatchObject([{
+      route: "/host/akra-control", method: "akra/delegationDriver/register",
+      params: { role: "webHost", protocolVersion: 1, accountBoundSubmit: true },
+    }]);
+    // Installing a Core that supports scoped Stop is not Web Host authorization to use it.
+    expect(observed[0]).not.toHaveProperty("params.boundStop");
+    expect(dispatch).not.toHaveBeenCalled();
+  } finally {
+    owner.close();
+    gateway.clients.forEach((ws) => ws.terminate());
+    gateway.close();
+    server.close();
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
 test("the dedicated local socket registers, handles only chat callbacks, and unregisters", async () => {
   const temp = await mkdtemp(join(tmpdir(), "akra-chat-gateway-"));
   const endpoint = process.platform === "win32" ? `\\\\.\\pipe\\akra-chat-test-${process.pid}-${Date.now()}` : join(temp, "gateway.sock");
@@ -83,6 +118,45 @@ test("the dedicated local socket registers, handles only chat callbacks, and unr
     expect(dispatch).toHaveBeenLastCalledWith("resolveApproval", "attempt-A", undefined, {
       expectedAccountId: "fixture-account", approval: { cardId: "card-1", decision: "allow_once" },
     }, expect.any(Function));
+    const scope = { version: 1, webHostId: "fixture-host", accountFingerprint: "a".repeat(64),
+      threadId: "thread-A", turnId: "attempt-A" };
+    const call = (id: string, method: string, params: object) => {
+      const response = once(ws, "message");
+      ws.send(JSON.stringify({ jsonrpc: "2.0", id, method: "akra/delegationDriver/" + method, params }));
+      return response.then(([wire]) => JSON.parse(wire.toString()));
+    };
+    // A mixed-version Gateway must not turn an account-bound mutation into an
+    // old unbound one by dropping unsupported fields.
+    expect(await submit("bound-submit", { ...options, boundStopScope: scope }))
+      .toMatchObject({ id: "bound-submit", error: { code: -32602 } });
+    expect(await submit("scoped-submit", { ...options, scope }))
+      .toMatchObject({ id: "scoped-submit", error: { code: -32602 } });
+    expect(await choose("scoped-approval", { ...choice, scope }))
+      .toMatchObject({ id: "scoped-approval", error: { code: -32602 } });
+    expect(await choose("bound-approval", { ...choice, boundStopScope: scope }))
+      .toMatchObject({ id: "bound-approval", error: { code: -32602 } });
+    expect(await choose("null-approval-scope", { ...choice, scope: null }))
+      .toMatchObject({ id: "null-approval-scope", error: { code: -32602 } });
+    const stop = { jobId: "attempt-A", scope, expiresAtMs: Date.now() + 5000 };
+    expect(await call("scoped-stop", "stopBound", stop))
+      .toMatchObject({ id: "scoped-stop", error: { code: -32602 } });
+    expect(await call("no-downgrade", "stop", stop))
+      .toMatchObject({ id: "no-downgrade", error: { code: -32602 } });
+    expect(await call("no-expiry-drop", "stop", { jobId: stop.jobId, expiresAtMs: stop.expiresAtMs }))
+      .toMatchObject({ id: "no-expiry-drop", error: { code: -32602 } });
+    // Observation can start a queued send, so it must not downgrade scope either.
+    expect(await call("scoped-observe", "observe", { jobId: "attempt-A", scope }))
+      .toMatchObject({ id: "scoped-observe", error: { code: -32602 } });
+    expect(await call("bound-observe", "observe", { jobId: "attempt-A", boundStopScope: scope }))
+      .toMatchObject({ id: "bound-observe", error: { code: -32602 } });
+    expect(dispatch).toHaveBeenCalledTimes(6);
+    // The old wire still targets only the named job. Keep tolerance for
+    // non-scope metadata on observation even though the driver uses only jobId.
+    expect(await call("legacy-observe", "observe", { jobId: "attempt-B", waitMs: 100, _meta: {} })).toHaveProperty("result");
+    expect(dispatch).toHaveBeenLastCalledWith("observe", "attempt-B", undefined, undefined, expect.any(Function));
+    expect(await call("legacy-stop", "stop", { jobId: "attempt-A" })).toHaveProperty("result");
+    expect(dispatch).toHaveBeenLastCalledWith("stop", "attempt-A", undefined, undefined, expect.any(Function));
+    expect(dispatch).toHaveBeenCalledTimes(8);
     const unregister = once(ws, "message");
     connection.close();
     expect(JSON.parse((await unregister)[0].toString())).toMatchObject({ method: "akra/delegationDriver/unregister", params: {} });

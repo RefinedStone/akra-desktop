@@ -68,15 +68,9 @@ fn delayed_gateway_start_keeps_the_newer_selection_and_remains_in_scoped_history
     client.commands = Some(GatewayCommands::new(Arc::new(NoKernelWrites), None, updates).unwrap());
     client.apply_kernel(KernelValueUpdate::Synchronized);
 
-    let dispatch = client.dispatch_client_event(NativeClientEvent::core(CoreInput::Command(
-        AppCommand::CreateGatewayConversation,
-    )));
-    let crate::core::native_client_port::NativeClientDispatchOutcome::Core(dispatched) = dispatch
-    else {
-        panic!("the start command must be dispatched to the core");
-    };
+    let events = client.request_empty_conversation();
     assert!(matches!(
-        &dispatched.events[..],
+        &events[..],
         [AppEvent::GatewayCommandStatus(message)] if message.contains("Waiting")
     ));
     // The fixture has no relay; take its refusal off the channel without

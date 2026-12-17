@@ -1,7 +1,8 @@
+#[cfg(test)]
+use super::super::RevisionedPlanningParallelProjection;
 use super::super::{
     AppSnapshot, ConversationReadySnapshot, ConversationRuntimeSnapshot, ConversationSnapshot,
-    ParallelModeProjection, RevisionedPlanningParallelProjection, SessionCatalogReadySnapshot,
-    SessionCatalogSnapshot, StartupReadySnapshot, StartupSnapshot,
+    SessionCatalogReadySnapshot, SessionCatalogSnapshot, StartupReadySnapshot, StartupSnapshot,
 };
 use crate::domain::parallel_mode::{ParallelModeReadinessSnapshot, ParallelModeSupervisorSnapshot};
 use crate::domain::planning::RuntimeProjection;
@@ -31,6 +32,7 @@ impl AppState {
         Arc::clone(&self.current)
     }
 
+    #[cfg(test)]
     pub(super) fn revisioned_planning_parallel_projection(
         &self,
     ) -> RevisionedPlanningParallelProjection {
@@ -38,10 +40,6 @@ impl AppState {
             revision: self.current.revision,
             planning_parallel: self.current.planning_parallel.clone(),
         }
-    }
-
-    pub(super) fn parallel_mode_projection(&self) -> ParallelModeProjection {
-        self.current.planning_parallel.parallel_mode.clone()
     }
 
     pub(super) fn mark_startup_loading(&mut self) {
@@ -243,8 +241,8 @@ impl Default for AppState {
 mod tests {
     use super::*;
     use crate::core::app::{
-        AppEvent, ConversationSnapshot, CoreDispatchOutcome, PlanningParallelProjection,
-        SessionCatalogSnapshot, StartupSnapshot,
+        AppEvent, ConversationSnapshot, CoreDispatchOutcome, ParallelModeProjection,
+        PlanningParallelProjection, SessionCatalogSnapshot, StartupSnapshot,
     };
 
     #[test]

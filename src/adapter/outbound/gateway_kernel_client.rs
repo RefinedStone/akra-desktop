@@ -68,7 +68,9 @@ impl GatewayKernelClientAdapter {
                 wait && params.pointer("/query/type").and_then(Value::as_str) == Some("delegation");
             let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
             let connected = tokio::time::timeout(CONNECT_TIMEOUT, async {
-                let stream = connect(&endpoint).await.ok()?;
+                let stream = super::app_server::gateway_relay::connect_with_retry(&endpoint)
+                    .await
+                    .ok()?;
                 tokio_tungstenite::client_async("ws://localhost/rpc", stream)
                     .await
                     .ok()
@@ -197,8 +199,11 @@ pub(crate) async fn request_over_socket<S: AsyncRead + AsyncWrite + Unpin>(
     }
 }
 
+pub(crate) mod goals;
+#[cfg(test)]
 mod watcher;
-pub(crate) use watcher::{KernelValueUpdate, spawn_kernel_value_watcher};
+#[cfg(test)]
+pub(crate) use watcher::KernelValueUpdate;
 #[cfg(test)]
 use watcher::{WATCHED_VALUES, watch_kernel_values};
 
@@ -222,7 +227,8 @@ pub(crate) fn request_context(method: &str, params: Value) -> Result<Value> {
         .build()?
         .block_on(async {
             let (mut socket, _) = tokio::time::timeout(CONNECT_TIMEOUT, async {
-                let stream = connect(&endpoint).await?;
+                let stream =
+                    super::app_server::gateway_relay::connect_with_retry(&endpoint).await?;
                 Ok::<_, anyhow::Error>(
                     tokio_tungstenite::client_async("ws://localhost/rpc", stream).await?,
                 )
@@ -280,6 +286,48 @@ pub(crate) fn request_local_web(method: &str, params: Value, timeout: Duration) 
             )
             .await
             .context("Web Runtime response timed out")?
+        })
+}
+
+/// Only inspect an existing, local owner-checked Gateway. Unlike a kernel query,
+/// these methods never attach, launch a worker, retry a request or fall back to a store.
+pub(crate) fn request_inspection(method: &str, params: Value) -> Result<Value> {
+    if !matches!(
+        method,
+        "akra/kernel/fleet_attention" | "akra/issue/handoffCopy"
+    ) {
+        bail!("unsupported inspection");
+    }
+    let endpoint = crate::gateway_endpoint::client_endpoint()?;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let expires = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+            let (mut socket, _) = tokio::time::timeout_at(expires, async {
+                let stream = crate::private_ipc::connect_owner_checked(&endpoint, expires).await?;
+                Ok::<_, anyhow::Error>(
+                    tokio_tungstenite::client_async("ws://localhost/host/akra-control", stream)
+                        .await?,
+                )
+            })
+            .await??;
+            tokio::time::timeout(Duration::from_secs(30), async {
+                send(&mut socket, 1, method, params).await?;
+                let reply = response(&mut socket, 1, &mut false).await?;
+                // A malformed diagnostic is not a kernel error with code zero.
+                if reply.get("error").is_some()
+                    && (reply
+                        .pointer("/error/code")
+                        .and_then(Value::as_i64)
+                        .is_none()
+                        || reply.get("result").is_some())
+                {
+                    bail!("invalid Gateway inspection reply");
+                }
+                answer(reply)
+            })
+            .await?
         })
 }
 

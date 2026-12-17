@@ -19,6 +19,9 @@ test('small dev PR runs cancel only the same PR and always create the required g
   assert.match(header(pr), /cancel-in-progress: true/);
   assert.match(job(pr, 'gate'), /name: Dev Gate\n    if: always\(\)/);
   assert.match(job(pr, 'gate'), /ci-dev-control\.mjs seal --stage pre/);
+  // 기획 승인 조건 (plan 44 §5.7): base 의 검사가 PR 의 파일을 본다. 실패하면 Dev Gate 가 실패한다.
+  assert.match(job(pr, 'gate'), /node policy\/desktop\/scripts\/check-plan-screens\.mjs --root source\n/);
+  assert.doesNotMatch(job(pr, 'gate'), /Check plan screens and approval\n\s+if:|continue-on-error/);
   assert.doesNotMatch(header(pr), /contents: write|pull_request_target/);
 });
 
@@ -147,4 +150,15 @@ test('prerelease warmers do not repeat tests and promotion freezes one explicitl
   assert.doesNotMatch(events(promote), /push:|workflow_run:/);
   assert.match(promote, /ci-dev-control\.mjs promote --policy-path policy --sha "\$CANDIDATE_SHA"/);
   assert.match(header(promote), /cancel-in-progress: false/);
+});
+
+test('only a planned transfer requests full policy history in the Rust lane',()=>{
+  for(const workflow of [pr,after]) {
+    assert.ok(job(workflow,'plan').includes('transfer_inventory: ${{ steps.plan.outputs.transfer_inventory }}'));
+    const rust=job(workflow,'rust');
+    assert.match(rust,/ref: \$\{\{ needs\.plan\.outputs\.policy_sha \}\}\s+path: policy/);
+    const conditional="fetch-depth: ${{ needs.plan.outputs.transfer_inventory == 'true' && '0' || '1' }}";
+    assert.ok(rust.includes(conditional+'\n        persist-credentials: false'));
+    assert.equal(workflow.split(conditional).length,2);
+  }
 });

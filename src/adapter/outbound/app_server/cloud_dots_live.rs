@@ -125,6 +125,11 @@ async fn watch_once(
         tokio::select! {
             frame = socket.next() => match frame {
                 Some(Ok(Message::Text(text))) => {
+                    // plan 43 M0 조사: 숨은 subagent 의 thread 가 live 상태에 나오는지 원래 프레임을 본다.
+                    #[cfg(test)]
+                    if std::env::var("AKRA_M0_LIVE_RAW").is_ok() {
+                        eprintln!("m0 live {} {}", chrono::Utc::now().format("%H:%M:%S"), text.as_str());
+                    }
                     for state in parse_live_states(text.as_str(), room_id) {
                         on_state(state);
                     }
@@ -199,6 +204,8 @@ struct LiveThread {
     #[serde(default)]
     stream_state: Option<String>,
     #[serde(default)]
+    turn_id: Option<String>,
+    #[serde(default)]
     turn_status: Option<String>,
     #[serde(default)]
     is_active: Option<bool>,
@@ -258,9 +265,24 @@ fn parse_live_states(text: &str, room_id: &str) -> Vec<DotLiveState> {
                 using_computer: threads
                     .iter()
                     .any(|thread| thread.computer_status.as_deref() == Some("using_computer")),
+                finished_turn_started_at: threads
+                    .iter()
+                    .filter(|_| !working)
+                    .filter(|thread| thread.turn_status.as_deref() == Some("completed"))
+                    .filter_map(|thread| uuid_v7_millis(thread.turn_id.as_deref()?))
+                    .max(),
             })
         })
         .collect()
+}
+
+/// UUIDv7 의 앞 48 비트는 만든 시각(ms)이다. turn id 는 이 모양이다 (2026-12-17 측정: 턴 시작과 맞았다). 다른 판이면 없다.
+fn uuid_v7_millis(id: &str) -> Option<i64> {
+    let hex: String = id.chars().filter(|char| *char != '-').collect();
+    if hex.len() != 32 || !hex.is_ascii() || hex.as_bytes()[12] != b'7' {
+        return None;
+    }
+    i64::from_str_radix(&hex[..12], 16).ok()
 }
 
 /// SSE 를 curl 로 연다. 토큰은 stdin 의 config 로만 넘긴다. 본문(ready, ping)은 쓰지 않으므로 버린다. 자식은 값을
@@ -368,6 +390,7 @@ mod tests {
                 working: true,
                 activity_label: Some("Thinking".to_string()),
                 using_computer: false,
+                finished_turn_started_at: None,
             }]
         );
     }
@@ -387,6 +410,40 @@ mod tests {
         assert!(!states[0].working);
         assert_eq!(states[0].activity_label, None);
         assert!(states[0].using_computer);
+        // turn id 가 UUIDv7 이 아니면 끝난 턴의 시각을 모른다.
+        assert_eq!(states[0].finished_turn_started_at, None);
+    }
+
+    #[test]
+    fn a_completed_turn_gives_its_start_time_and_an_interrupted_turn_does_not() {
+        // 측정 3 의 마지막 턴이다: 05:23:38.687 에 시작했다.
+        let turn = |status: &str| {
+            state_frame(
+                ROOM,
+                serde_json::json!([{
+                    "thread_id": "t1", "stream_state": "attached",
+                    "turn_id": "01a28274-be3f-7587-9677-3326658911b6",
+                    "turn_status": status, "is_active": false,
+                }]),
+            )
+        };
+        let started = chrono::DateTime::parse_from_rfc3339("2026-12-17T05:23:38.687Z")
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(
+            parse_live_states(&turn("completed"), ROOM)[0].finished_turn_started_at,
+            Some(started)
+        );
+        // `interrupted` 는 dot 이 subagent 를 기다리는 중이다. 끝이 아니다.
+        for status in ["interrupted", "in_progress"] {
+            assert_eq!(
+                parse_live_states(&turn(status), ROOM)[0].finished_turn_started_at,
+                None,
+                "{status}"
+            );
+        }
+        assert_eq!(uuid_v7_millis("01a28274-be3f-4587-9677-3326658911b6"), None);
+        assert_eq!(uuid_v7_millis("turn-1"), None);
     }
 
     #[test]

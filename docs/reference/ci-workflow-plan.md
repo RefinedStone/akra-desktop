@@ -13,7 +13,7 @@
 | 단계 | 실행 범위 | 성공 기준 |
 | --- | --- | --- |
 | dev 대상 작은 PR | `ci-dev-plan.mjs`가 정한 pre 범위 | `Dev Gate` |
-| dev push | 마지막 호환 성공 조상부터 고정 source까지의 누적 after 범위 | 같은 run/attempt의 `Post-Merge Gate`와 봉인된 증거 |
+| dev push | 마지막 호환 성공 조상부터 고정 source까지의 누적 after 범위 | 현재 attempt의 `Post-Merge Gate`와 검증된 같은 run의 증거 |
 | main 확인 | 성공한 after 증거의 exact SHA를 검증해 게시 | 별도 제품 재시험 없이 source·정책·이력 검증 |
 | prerelease 승격 PR | 고정 후보의 전체 Rust/플랫폼/Node/Desktop/Linux validator 검사 | 전체 `CI Gate` |
 | prerelease push | build-only cache warm | 캐시는 검증 성공 증거로 사용하지 않음 |
@@ -24,9 +24,12 @@
 현재 실행 방법이 아니다. dev의 선택 범위는 `ci-dev-policy.json`에 따른 lane 계획이며,
 여기서 말하는 단계 전체 범위는 prerelease의 전체 제품 검사와 구분한다.
 
-재검증은 **Re-run all jobs** 또는 새 dispatch로 수행한다. 서로 다른 attempt의 성공
-행이나 artifact를 합쳐 새 성공으로 처리하지 않는다. 게시 장애는 원본 검증 run을
-유지한 채 게시만 재시도한다. 실패한 행만 재사용하는 과거 절차는 아래 역사 기록에만 남긴다.
+Dev After-Merge의 **부분 재실행**은 [브랜치·CI 계약](ci-branch-strategy.md)에 따른다.
+해당 정책이 기본 브랜치에 적용됐고 원래 계획과 보고서가 남아 있어야 한다.
+같은 run 안에서 각 작업의 가장 최근 실행이 성공하고, 원래 SHA·트리·정책·계획 해시와 일치해야 하며
+현재 attempt의 Gate도 통과해야 한다. 이 조건을 증명할 수 없거나 소스·계획이 바뀌면
+**Re-run all jobs** 또는 새 dispatch로 검증한다. 게시만 실패했다면 검증을 반복하지 않고
+원본 run의 게시만 재시도한다. 이는 아래 역사 기록의 selected matrix 재실행과 다르다.
 
 ## 실제 확인 범위와 남은 인수
 
@@ -40,8 +43,10 @@ source/checkout·harness·run/attempt·계획·artifact를 구분해 연결한�
   동일성, 같은 source의 full/selected 성능 비교를 증명하지 않는다.
 
 #2907은 이 승인된 대체 정책과 실제 연결 증거에 맞춰 문서상 해결한다. 옛 selected
-matrix의 모든 인수 조건을 통과했다는 뜻은 아니다. #2906의 실제 Windows/POSIX dirty
-worktree·Cargo 선택 실행 검증과 #2911의 조건을 맞춘 성능·범위 인수는 계속 남아 있다.
+matrix의 모든 인수 조건을 통과했다는 뜻은 아니다.
+#2906의 [Windows/POSIX 로컬 선택 실행 증거](../validation/ci-local-cargo-2906-receipt.md)는
+독립 fixture에서 확인했다. [#2911의 같은 트리 대조](../validation/ci-paired-trees-2911.md)는
+실제 Linux 선택 시험의 포함 관계를 확인했지만 통제된 성능 비교나 모든 OS의 전수 인수는 아니다.
 로컬 실행은 [local validation](ci-local-validation.md)을 따르며 현재 기본 base는 `origin/dev`다.
 
 ## 역사 기록: 2026-11-27 selected matrix 설계

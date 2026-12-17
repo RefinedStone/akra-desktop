@@ -44,6 +44,7 @@ struct FakeDriver {
     status: Mutex<ChatBackendStatus>,
     identity_queries: Mutex<usize>,
     account: Option<String>,
+    has_owner: bool,
     submit_fails: Mutex<bool>,
     observe_fails: Mutex<bool>,
     stop_fails: Mutex<bool>,
@@ -77,6 +78,7 @@ impl FakeDriver {
             status: Mutex::new(status),
             identity_queries: Mutex::new(0),
             account: Some("account-1".into()),
+            has_owner: true,
             submit_fails: Mutex::new(false),
             observe_fails: Mutex::new(false),
             stop_fails: Mutex::new(false),
@@ -110,7 +112,7 @@ fn observation(value: Value) -> Result<Observation> {
 
 impl ChatPageDriverPort for FakeDriver {
     fn web_host_id(&self) -> Option<String> {
-        Some("test-web-host".into())
+        self.has_owner.then(|| "test-web-host".into())
     }
 
     fn account_id(&self) -> BoxFuture<'_, Option<String>> {
