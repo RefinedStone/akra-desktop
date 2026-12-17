@@ -215,3 +215,90 @@ fn poc_fault_oracle_rejects_duplicates_and_foreign_results() {
         "wrong attribution"
     );
 }
+
+#[test]
+fn i0_measure_the_existing_fault_oracle_not_the_model_report() {
+    use crate::test_utils::instant_replay::{Event, Model, Role, Sample, Ticket, Work, measure};
+    use FaultEvent::*;
+    // IDs are local ordinals for the single A0 goal/plan/task/request.
+    let work = Work {
+        goal: 1,
+        plan: 1,
+        task: 1,
+    };
+    let ticket = Ticket {
+        work,
+        attempt: 1,
+        request: 1,
+        room: 1,
+    };
+    let run = |events: &[FaultEvent]| {
+        let frames = replay(events);
+        let mut rows = Vec::new();
+        let mut record = |ms, room, event| {
+            rows.push(Sample {
+                ticket: Ticket { room, ..ticket },
+                seq: rows.len() as u64,
+                ms,
+                event,
+            })
+        };
+        record(12, 1, Event::Assigned);
+        record(12, 1, Event::Accepted);
+        record(
+            12,
+            1,
+            Event::Turn {
+                role: Role::Implement,
+                requested: Model::Instant,
+                observed: None,
+                usage: None,
+            },
+        );
+        for (event, frame) in events.iter().zip(&frames) {
+            let ms = frame.now as u64;
+            let room = |id: &str| if id == "t" { 1 } else { 2 };
+            match *event {
+                Start(id) => record(ms, room(id), Event::Started),
+                End(id) => record(ms, room(id), Event::Exited),
+                Change(id) => record(ms, room(id), Event::Changed(1)),
+                Result | CutSave => record(ms, 1, Event::Answer),
+                _ => {}
+            }
+            // The verifier fixture accepts "ready" even for the wrong room.
+            // Require the independent host truth check before crediting it.
+            if matches!(event, Result)
+                && frame.checkpoint.as_deref() == Some("ready")
+                && frame.check().is_ok()
+            {
+                record(
+                    ms,
+                    1,
+                    Event::Verified {
+                        revision: 1,
+                        passed: true,
+                    },
+                );
+            }
+        }
+        measure(work, &rows)
+    };
+    let late = run(&[Start("t"), Change("t"), Result, End("t")]);
+    assert_eq!(
+        (late.starts, late.changes, late.first_success_ms),
+        (1, 1, None)
+    );
+    let foreign = run(&[Start("other"), Change("other"), End("other"), Result]);
+    assert_eq!(
+        (foreign.starts, foreign.changes, foreign.first_success_ms),
+        (0, 0, None)
+    );
+    let cut = [Start("t"), Change("t"), End("t"), CutSave, Result];
+    let recovered = run(&cut);
+    assert_eq!(recovered, run(&cut));
+    assert_eq!(
+        (recovered.changes, recovered.first_success_ms),
+        (1, Some(5))
+    );
+    assert!(!recovered.autonomous(), "fixture lacks routing evidence");
+}

@@ -150,3 +150,59 @@ fn kernel_simulation_replay_rejects_clock_overflow_and_io_failures() {
             .is_err()
     );
 }
+
+#[test]
+fn i0_kernel_replay_answer_alone_is_not_a_verified_change() {
+    use crate::domain::kernel_event::KernelEvent;
+    use crate::test_utils::instant_replay::{Event, Model, Role, Sample, Ticket, Work, measure};
+    let result = replay(&fixture()).expect("existing manual-turn fixture");
+    // One submitted turn in this fixture. The host observes no provider token
+    // receipt, host process, change or verification; do not invent any of them.
+    let work = Work {
+        goal: 1,
+        plan: 1,
+        task: 1,
+    };
+    let mut rows = Vec::new();
+    let mut request = None;
+    for (index, event) in result.events.iter().enumerate() {
+        let event = match event {
+            KernelEvent::TurnSubmitted { submission, .. } => {
+                assert!(request.replace(*submission).is_none());
+                Event::Assigned
+            }
+            KernelEvent::TurnStarted { .. } => Event::Turn {
+                role: Role::Implement,
+                requested: Model::Codex,
+                observed: None,
+                usage: None,
+            },
+            KernelEvent::TurnEnded { .. } => Event::Answer,
+            _ => continue,
+        };
+        let ticket = Ticket {
+            work,
+            attempt: 1,
+            request: request.unwrap(),
+            room: 1,
+        };
+        rows.push(Sample {
+            ticket,
+            seq: index as u64,
+            ms: if event == Event::Answer {
+                result.elapsed_ms
+            } else {
+                0
+            },
+            event,
+        });
+    }
+    let metrics = measure(work, &rows);
+    assert_eq!(
+        metrics.turns[&(Role::Implement, Model::Codex, None)],
+        [None]
+    );
+    assert_eq!(metrics.first_success_ms, None);
+    assert_eq!(metrics.starts, 0);
+    assert!(!metrics.autonomous());
+}
