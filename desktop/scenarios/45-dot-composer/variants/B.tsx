@@ -24,6 +24,7 @@ function SendPop({ stage, goTo, close }: VariantProps & { close: () => void }) {
       border: "1px solid var(--line-strong)", borderRadius: "var(--radius-l)", background: "var(--bg-elevated)", boxShadow: "0 6px 24px rgba(0,0,0,.14)" }}>
       <strong>dot 에 보내기 · {core.dot.name}</strong>
       <p className="muted" style={{ margin: "4px 0 10px", fontSize: "var(--text-s)" }}>dot 은 입력창의 글만 받습니다. 앞 대화는 가지 않습니다.</p>
+      <p className="muted" style={{ margin: "0 0 10px", fontSize: "var(--text-s)" }}>(시나리오: 보낸 뒤의 일은 정해 둔 글과 값으로 보입니다)</p>
       <label className="muted" style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 8 }}>모델
         <select data-testid="dot-model-b" value={picked.model} onChange={(event) => setPicked({ ...picked, model: event.target.value })}>
           {core.choices.models.map((model) => <option key={model}>{model}</option>)}
@@ -90,8 +91,10 @@ function LaneJob({ job, goTo }: { job: ProposedDotJob; goTo: VariantProps["goTo"
       {done && <p data-testid="dot-lane-result" style={{ margin: "0 0 8px", padding: 10, whiteSpace: "pre-wrap", borderRadius: "var(--radius-m)", background: "var(--bg-active)" }}>{job.result}</p>}
       <div style={{ display: "flex", gap: 8 }}>
         {done && <button type="button" className="button primary" data-testid="dot-handoff" onClick={() => goTo?.("handoff")}>Codex 에 넘기기</button>}
-        {done && <button type="button" className="button">복사</button>}
-        {job.delegation.state === "queued" && <button type="button" className="button">취소 (보내지 않음)</button>}
+        {done && <button type="button" className="button" onClick={() => void navigator.clipboard.writeText(job.result ?? "")}>복사</button>}
+        {job.delegation.delivery === "not_sent" && (
+          <button type="button" className="button" data-testid="dot-cancel" disabled title="시나리오는 취소하지 않습니다">취소 (보내지 않음)</button>
+        )}
       </div>
     </li>
   );

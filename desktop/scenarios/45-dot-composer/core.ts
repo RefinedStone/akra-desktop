@@ -20,7 +20,11 @@ export interface ProposedDotChoices {
   readonly defaultEffort: string;
 }
 
-/** Proposed: dot 일 하나가 보낸 글과 고른 값이다 (위임의 새 칸 `instruction`, `dot_settings`). */
+/**
+ * Proposed: dot 일 하나가 보낸 글과 고른 값이다 (위임의 새 칸 `instruction_preview`, `dot_settings`). 대화의 일은 접수 때
+ * 정한 `requested_backend` 와 `source_thread_id` 로 core 가 거른다 (plan 45 §5.4). 보내기 전의 일은 시도가 없으므로
+ * `current_backend` 가 null 이다.
+ */
 export interface ProposedDotJob {
   readonly delegation: Delegation;
   readonly instruction: string;
@@ -61,7 +65,7 @@ const job = (id: string, created: number, rest: Partial<Delegation>): Delegation
 
 const RUNNING_1 = job("dlg_one", 60, { state: "running", delivery: "observed", phase: "working" });
 const DONE_1 = job("dlg_one", 60, { state: "succeeded", delivery: "observed", phase: "complete", updated_at: at(150), dot_usage: { points: 0 } });
-const QUEUED_2 = job("dlg_two", 90, { state: "queued", delivery: "not_sent", phase: "working" });
+const QUEUED_2 = job("dlg_two", 90, { state: "queued", delivery: "not_sent", phase: "working", current_backend: null });
 const RUNNING_2 = job("dlg_two", 90, { state: "running", delivery: "accepted", phase: "working", updated_at: at(152) });
 
 export const FIRST = { instruction: REQUEST_1, model: "gpt-6.3-astra", effort: "xhigh" } as const;
