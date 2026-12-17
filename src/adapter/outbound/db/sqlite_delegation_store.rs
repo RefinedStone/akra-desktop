@@ -602,15 +602,21 @@ impl DelegationStorePort for DelegationStore {
             at,
             serde_json::json!({ "backend": backend, "points": points }),
         )?;
-        // 모름은 넘음으로도, 넘지 않음으로도 세지 않는다: 숫자로 적은 것만 본다.
-        let last_two: Vec<i32> = tx
-            .prepare(
+        // 모름은 넘음으로도, 넘지 않음으로도 세지 않는다: 판정하지 않는다. 숫자는 마지막 회로 뒤의 것만 센다. 회로를 연
+        // 두 시도로 다시 열지 않는다.
+        let last_two: Vec<i32> = if points.is_some() {
+            tx.prepare(
                 "SELECT json_extract(detail, '$.points') FROM delegation_event
                  WHERE event = 'dot_usage' AND json_extract(detail, '$.points') IS NOT NULL
+                 AND sequence > coalesce(
+                   (SELECT max(sequence) FROM delegation_event WHERE event = 'dot_usage_ceiling'), 0)
                  ORDER BY sequence DESC LIMIT 2",
             )?
             .query_map([], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
+            .collect::<rusqlite::Result<_>>()?
+        } else {
+            Vec::new()
+        };
         let until = over_usage_ceiling(&last_two).then_some(at + DOT_USAGE_HOLD_MS);
         if let Some(until) = until {
             tx.execute(
@@ -1103,20 +1109,36 @@ mod tests {
             store.dot_usage_hold_until().unwrap(),
             Some(5 + DOT_USAGE_HOLD_MS)
         );
-        // 모든 기록이 사건으로 남는다. 계정 지문이나 사용량 원값은 남기지 않는다.
-        let events: Vec<String> = store
+        // 회로 뒤의 모름은 판정하지 않는다. 회로를 연 두 시도는 다시 세지 않는다: 새 숫자 두 개가 필요하다.
+        let later = 5 + DOT_USAGE_HOLD_MS + 1;
+        assert_eq!(record(Unknown, later), None);
+        assert_eq!(record(over, later + 1), None);
+        assert_eq!(
+            store.dot_usage_hold_until().unwrap(),
+            Some(5 + DOT_USAGE_HOLD_MS)
+        );
+        assert_eq!(record(over, later + 2), Some(later + 2 + DOT_USAGE_HOLD_MS));
+        // 사건에는 백엔드 이름과 차이(또는 모름)만 남는다. 계정 지문이나 사용량 원값은 남기지 않는다.
+        let events: Vec<serde_json::Value> = store
             .open()
             .unwrap()
             .prepare(
                 "SELECT detail FROM delegation_event WHERE event = 'dot_usage' ORDER BY sequence",
             )
             .unwrap()
-            .query_map([], |row| row.get(0))
+            .query_map([], |row| row.get::<_, String>(0))
             .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap();
-        assert_eq!(events.len(), 5);
-        assert_eq!(events[1], r#"{"backend":"dot_room","points":null}"#);
+            .map(|detail| serde_json::from_str(&detail.unwrap()).unwrap())
+            .collect();
+        assert_eq!(events.len(), 8);
+        assert_eq!(
+            events[1],
+            serde_json::json!({"backend": "dot_room", "points": null})
+        );
+        for event in &events {
+            let keys: Vec<&String> = event.as_object().unwrap().keys().collect();
+            assert_eq!(keys, ["backend", "points"]);
+        }
     }
 
     #[test]
