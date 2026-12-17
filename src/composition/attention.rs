@@ -1,11 +1,12 @@
 use crate::adapter::inbound::kernel_protocol::{
-    AttentionItem, delivery_wait_items, terminal_turn_item,
+    AttentionItem, delivery_wait_items, dot_usage_hold_item, terminal_turn_item,
 };
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::domain::issue_automation::decision::StoredIssueDecision;
 use crate::domain::kernel_event::RecordedKernelEvent;
 use anyhow::Result;
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 pub(crate) struct LiveAttentionSources {
     pub decisions: Vec<StoredIssueDecision>,
@@ -52,12 +53,38 @@ pub(crate) fn stored_items(
         .filter_map(terminal_turn_item)
         .chain(sources.waits.into_iter().flat_map(delivery_wait_items))
         .collect();
-    // 제안 저장소를 읽지 못해도 다른 항목은 보인다.
-    match super::pr_creation_offer::attention_items(workspace) {
-        Ok(offers) => items.extend(offers),
-        Err(error) => tracing::debug!(error = %error, "PR creation offers could not be read"),
+    // 제안 저장소와 위임 장부를 읽지 못해도 다른 항목은 보인다. 저장소 자리는 한 번만 찾는다 (git 을 부른다).
+    match SqlitePlanningAuthorityAdapter::resolve_authority_location_for_read(workspace) {
+        Ok(Some(location)) => {
+            let runtime = PathBuf::from(location.runtime_dir);
+            match super::pr_creation_offer::attention_items(runtime.clone()) {
+                Ok(offers) => items.extend(offers),
+                Err(error) => {
+                    tracing::debug!(error = %error, "PR creation offers could not be read")
+                }
+            }
+            match dot_usage_hold(runtime, chrono::Utc::now().timestamp_millis()) {
+                Ok(hold) => items.extend(hold),
+                Err(error) => {
+                    tracing::debug!(error = %error, "the delegation ledger could not be read")
+                }
+            }
+        }
+        Ok(None) => {}
+        Err(error) => tracing::debug!(error = %error, "the runtime directory could not be found"),
     }
     Ok(items)
+}
+
+/// 사용량 상한으로 연 `dot_room` 회로가 아직 열려 있으면 그 항목이다 (plan 43 §5.5). 위임 장부가 없으면 없다.
+fn dot_usage_hold(runtime: PathBuf, now: i64) -> Result<Option<AttentionItem>> {
+    let Some(store) = super::production::delegation_store(runtime, true) else {
+        return Ok(None);
+    };
+    Ok(store
+        .dot_usage_hold_until()?
+        .filter(|until| *until > now)
+        .map(dot_usage_hold_item))
 }
 
 /*
@@ -154,5 +181,36 @@ impl crate::application::port::outbound::observed_turn_port::ObservedTurnPort
         {
             tracing::debug!("context path observation queue was unavailable");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapter::inbound::kernel_protocol::AttentionCause;
+    use crate::domain::delegation::usage::{
+        DOT_USAGE_CEILING_PERCENT, DOT_USAGE_HOLD_MS, UsageChange,
+    };
+
+    #[test]
+    fn an_open_dot_usage_circuit_is_one_repository_item_until_it_ends() {
+        let runtime = crate::test_utils::platform_safe_temp_dir()
+            .join(format!("dot-usage-hold-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir(&runtime).unwrap();
+        // 장부가 없으면 만들지 않고 항목도 없다.
+        assert!(dot_usage_hold(runtime.clone(), 0).unwrap().is_none());
+        assert!(!runtime.join("delegations.sqlite3").exists());
+        let store = super::super::production::delegation_store(runtime.clone(), false).unwrap();
+        let over = UsageChange::Points(DOT_USAGE_CEILING_PERCENT + 1);
+        store.record_dot_usage("a", "dot_room", over, 1).unwrap();
+        assert!(dot_usage_hold(runtime.clone(), 2).unwrap().is_none());
+        store.record_dot_usage("b", "dot_room", over, 2).unwrap();
+        let until = 2 + DOT_USAGE_HOLD_MS;
+        let item = dot_usage_hold(runtime.clone(), 3).unwrap().unwrap();
+        assert_eq!(item.cause, AttentionCause::DotUsageCeiling);
+        assert_eq!(item.id, format!("repository:dot_room:{until}"));
+        assert!(item.expires_at.is_some());
+        assert!(dot_usage_hold(runtime.clone(), until).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&runtime);
     }
 }

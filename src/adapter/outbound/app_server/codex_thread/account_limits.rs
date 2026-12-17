@@ -1,8 +1,10 @@
 //! A full read from the *same* authenticated app-server that will receive the turn. No cache,
 //! notification, token count or reset timestamp is a substitute for backend permission.
 use crate::application::port::outbound::issue_account_quota_port::IssueAccountQuota;
+use crate::domain::delegation::usage::{UsageReading, UsageWindow};
 use serde::Deserialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,6 +30,8 @@ struct Bucket {
 #[serde(rename_all = "camelCase")]
 struct Window {
     used_percent: u16,
+    window_duration_mins: Option<i64>,
+    resets_at: Option<i64>,
 }
 
 pub(in super::super) fn admission(reply: Value) -> IssueAccountQuota {
@@ -35,6 +39,39 @@ pub(in super::super) fn admission(reply: Value) -> IssueAccountQuota {
         Ok(()) => IssueAccountQuota::Allowed,
         Err(reason) => reason,
     }
+}
+
+/// plan 43 §5.5 계량 가드가 견줄 사용량이다. `admission` 과 같은 버킷을 고른다. ChatGPT 계정을 모르면 없다.
+pub(in super::super) fn usage_reading(account: &Value, reply: Value) -> Option<UsageReading> {
+    let account = &account["account"];
+    let (Some(email), Some(plan)) = (account["email"].as_str(), account["planType"].as_str())
+    else {
+        return None;
+    };
+    if account["type"] != "chatgpt" {
+        return None;
+    }
+    let limits: Limits = serde_json::from_value(reply).ok()?;
+    let (bucket, _) = select_bucket(&limits)?;
+    let windows = [
+        ("primary", &bucket.primary),
+        ("secondary", &bucket.secondary),
+    ]
+    .into_iter()
+    .filter_map(|(slot, window)| {
+        window.as_ref().map(|window| UsageWindow {
+            slot,
+            minutes: window.window_duration_mins,
+            resets_at: window.resets_at,
+            used_percent: window.used_percent.into(),
+        })
+    })
+    .collect();
+    Some(UsageReading {
+        account: format!("{:x}", Sha256::digest(format!("{email}\n{plan}"))),
+        limit_id: bucket.limit_id.clone().unwrap_or_else(|| "codex".into()),
+        windows,
+    })
 }
 
 // The evaluator's reported windows and admission must select exactly the
@@ -128,5 +165,56 @@ mod tests {
                 result
             );
         }
+    }
+
+    #[test]
+    fn a_usage_reading_uses_the_admission_bucket_and_needs_a_chatgpt_account() {
+        let account =
+            json!({"account": {"type": "chatgpt", "email": "a@example.com", "planType": "pro"}});
+        let reply = json!({
+            "rateLimits": {"limitId": "other", "primary": {"usedPercent": 90}},
+            "rateLimitsByLimitId": {"codex": {
+                "primary": {"usedPercent": 12, "windowDurationMins": 300, "resetsAt": 100},
+                "secondary": {"usedPercent": 40, "windowDurationMins": 10080, "resetsAt": 900}
+            }}
+        });
+        let reading = usage_reading(&account, reply.clone()).unwrap();
+        assert_eq!(reading.limit_id, "codex");
+        assert_eq!(
+            reading.windows,
+            vec![
+                UsageWindow {
+                    slot: "primary",
+                    minutes: Some(300),
+                    resets_at: Some(100),
+                    used_percent: 12
+                },
+                UsageWindow {
+                    slot: "secondary",
+                    minutes: Some(10080),
+                    resets_at: Some(900),
+                    used_percent: 40
+                },
+            ]
+        );
+        // 지문은 계정만 가린다. 글자를 담지 않는다.
+        assert!(!reading.account.contains("example"));
+        let other =
+            json!({"account": {"type": "chatgpt", "email": "b@example.com", "planType": "pro"}});
+        assert_ne!(
+            usage_reading(&other, reply.clone()).unwrap().account,
+            reading.account
+        );
+        for account in [
+            json!({"account": {"type": "apiKey"}}),
+            json!({"account": {"type": "chatgpt", "email": null, "planType": "pro"}}),
+            json!({"account": null}),
+        ] {
+            assert_eq!(usage_reading(&account, reply.clone()), None);
+        }
+        assert_eq!(
+            usage_reading(&account, json!({"rateLimits": {"limitId": "other"}})),
+            None
+        );
     }
 }

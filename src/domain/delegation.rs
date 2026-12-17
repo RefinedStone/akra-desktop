@@ -1,6 +1,7 @@
 //! Durable delegation state and routing decisions.
 
 pub(crate) mod policy;
+pub(crate) mod usage;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

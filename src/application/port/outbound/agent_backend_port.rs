@@ -3,6 +3,7 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 
 use crate::domain::delegation::policy::DotRoute;
+use crate::domain::delegation::usage::UsageChange;
 use crate::domain::delegation::{BackendStatus, ChatSession, Delivery, Phase, Recovery};
 
 #[derive(Deserialize)]
@@ -95,4 +96,8 @@ pub(crate) trait AgentBackendPort: Send + Sync {
     fn collect<'a>(&'a self, attempt_id: &'a str) -> BoxFuture<'a, Result<String>>;
     fn stop<'a>(&'a self, attempt_id: &'a str) -> BoxFuture<'a, Result<()>>;
     fn forget(&self, _attempt_id: &str) {}
+    /// plan 43 §5.5: 받아들인 결과 바로 뒤에 그 시도의 계정 사용량 변화를 읽는다. `dot_room` 만 잰다.
+    fn usage_change<'a>(&'a self, _attempt_id: &'a str) -> BoxFuture<'a, UsageChange> {
+        Box::pin(async { UsageChange::Unknown })
+    }
 }

@@ -20,6 +20,7 @@ use crate::application::port::outbound::dots_port::{
     DotAccountMismatch, DotActivityItem, DotLiveListener, DotMessage, DotSummary, DotsPort,
 };
 use crate::domain::delegation::policy::{DOT_BACKEND_DISABLED, DotRoute};
+use crate::domain::delegation::usage::{UsageChange, UsageReading, usage_change};
 use crate::domain::delegation::{BackendState, BackendStatus, Delivery, Phase};
 
 /// 방과 activity 를 다시 읽는 가장 짧은 간격이다. kernel 은 2초마다 `observe` 를 부른다. dot 이 일을 마쳤다는 실시간
@@ -33,10 +34,13 @@ const MAX_TOPIC_PAGES: usize = 5;
 
 /// 지금 정책의 `dot_room` 경로 값이다. 꺼졌거나 확인하지 못하면 없다. 정책 파일과 자격 증명을 읽는다.
 pub(crate) type CurrentDotRoute = Arc<dyn Fn() -> Option<DotRoute> + Send + Sync>;
+/// 로컬 app-server 의 계정 사용량 읽기이다 (§5.5). 읽지 못하면 없다.
+pub(crate) type UsageReader = Arc<dyn Fn() -> Option<UsageReading> + Send + Sync>;
 
 pub(crate) struct DotRoomBackend {
     dots: Arc<dyn DotsPort>,
     current: CurrentDotRoute,
+    usage: UsageReader,
     /// 관찰 마감이다 (ms, §5.2.1 `attention_grace`).
     attention_grace_ms: i64,
     now: Arc<dyn Fn() -> i64 + Send + Sync>,
@@ -73,6 +77,8 @@ struct AttemptRecord {
     messages: Vec<DotMessage>,
     after: Option<String>,
     result: Option<String>,
+    /// 보내기 바로 전에 읽은 계정 사용량이다 (§5.5). 재시작하면 잃는다: 그 시도의 변화는 모름이다.
+    usage_before: Option<UsageReading>,
 }
 
 impl AttemptRecord {
@@ -91,6 +97,7 @@ impl AttemptRecord {
             messages: Vec::new(),
             after: None,
             result: None,
+            usage_before: None,
         }
     }
 
@@ -115,12 +122,14 @@ impl DotRoomBackend {
     pub(crate) fn new(
         dots: Arc<dyn DotsPort>,
         current: CurrentDotRoute,
+        usage: UsageReader,
         attention_grace_ms: i64,
         now: Arc<dyn Fn() -> i64 + Send + Sync>,
     ) -> Self {
         Self {
             dots,
             current,
+            usage,
             attention_grace_ms,
             now,
             attempts: Mutex::new(HashMap::new()),
@@ -154,6 +163,14 @@ impl DotRoomBackend {
             .flatten()
     }
 
+    async fn read_usage(&self) -> Option<UsageReading> {
+        let usage = self.usage.clone();
+        tokio::task::spawn_blocking(move || usage())
+            .await
+            .ok()
+            .flatten()
+    }
+
     async fn send(
         &self,
         attempt_id: &str,
@@ -182,6 +199,8 @@ impl DotRoomBackend {
             },
             Err(_) => return observation(Delivery::NotSent, Phase::Failed, Some("unavailable")),
         };
+        // 계량 가드의 앞 읽기이다 (§5.5). 결속 확인이 마지막 외부 조회로 남도록 그 앞에서 읽는다.
+        let usage_before = self.read_usage().await;
         // 마지막 외부 조회 뒤, 보내기 바로 전에 지금 정책과 마감을 본다. 다르면 보내지 않는다 (§5.4.1).
         if let Some(reason) = self.binding_problem(bound).await {
             return observation(Delivery::NotSent, Phase::Blocked, Some(reason));
@@ -192,6 +211,7 @@ impl DotRoomBackend {
         // 보내기 전에 기록을 남긴다. 응답을 잃거나 같은 시도가 다시 와도 다시 보내지 않고 방을 읽는다 (plan 29 원칙 5).
         let mut record = AttemptRecord::new(bound.dot_id.clone(), room_id.clone(), (self.now)());
         record.deadline_ms = Some(deadline_ms);
+        record.usage_before = usage_before;
         self.attempts
             .lock()
             .unwrap()
@@ -499,6 +519,23 @@ impl AgentBackendPort for DotRoomBackend {
             self.watches.lock().unwrap().remove(&record.room_id);
         }
     }
+
+    fn usage_change<'a>(&'a self, attempt_id: &'a str) -> BoxFuture<'a, UsageChange> {
+        Box::pin(async move {
+            let before = self
+                .attempts
+                .lock()
+                .unwrap()
+                .get(attempt_id)
+                .and_then(|record| record.usage_before.clone());
+            // 앞 읽기가 없으면 (재시작, 읽기 실패) 뒤를 읽어도 모름이다.
+            if before.is_none() {
+                return UsageChange::Unknown;
+            }
+            let after = self.read_usage().await;
+            usage_change(before.as_ref(), after.as_ref())
+        })
+    }
 }
 
 fn observation(delivery: Delivery, phase: Phase, reason: Option<&str>) -> Observation {
@@ -702,6 +739,8 @@ mod tests {
         items: Mutex<Vec<DotActivityItem>>,
         reads: AtomicUsize,
         page_size: usize,
+        /// 차례로 돌려줄 계정 사용량 읽기이다. 비면 읽지 못한다.
+        usage: Mutex<Vec<Option<UsageReading>>>,
     }
 
     impl FakeDots {
@@ -730,6 +769,7 @@ mod tests {
                 items: Mutex::new(Vec::new()),
                 reads: AtomicUsize::new(0),
                 page_size: 30,
+                usage: Mutex::new(Vec::new()),
             }
         }
     }
@@ -867,9 +907,14 @@ mod tests {
 
     fn backend(dots: Arc<FakeDots>, clock: Arc<AtomicI64>) -> DotRoomBackend {
         let current = dots.clone();
+        let usage = dots.clone();
         DotRoomBackend::new(
             dots,
             Arc::new(move || current.current.lock().unwrap().clone()),
+            Arc::new(move || {
+                let mut readings = usage.usage.lock().unwrap();
+                (!readings.is_empty()).then(|| readings.remove(0)).flatten()
+            }),
             600_000,
             Arc::new(move || clock.load(Ordering::SeqCst)),
         )
@@ -1140,6 +1185,52 @@ mod tests {
         assert_eq!(dots.sent.lock().unwrap().len(), 1);
         backend.forget("attempt-1");
         assert!(backend.collect("attempt-1").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_account_usage_is_read_before_the_send_and_after_the_result() {
+        use crate::domain::delegation::usage::UsageWindow;
+        let reading = |used| UsageReading {
+            account: "acc".into(),
+            limit_id: "codex".into(),
+            windows: vec![UsageWindow {
+                slot: "primary",
+                minutes: Some(300),
+                resets_at: Some(100),
+                used_percent: used,
+            }],
+        };
+        let dots = Arc::new(FakeDots::new());
+        *dots.usage.lock().unwrap() = vec![Some(reading(10)), Some(reading(14))];
+        let clock = Arc::new(AtomicI64::new(START));
+        let backend = backend(dots.clone(), clock.clone());
+        backend
+            .dispatch(dispatch_request("attempt-1", "조사해 주세요"))
+            .await
+            .unwrap();
+        assert_eq!(
+            dots.usage.lock().unwrap().len(),
+            1,
+            "read once before the send"
+        );
+        *dots.after.lock().unwrap() = vec![reply("r1", "결과 1")];
+        *dots.items.lock().unwrap() = vec![item("complete", &[ENVELOPE, "r1"])];
+        clock.fetch_add(READ_EVERY_MS, Ordering::SeqCst);
+        assert_eq!(
+            backend.observe("attempt-1").await.unwrap().phase,
+            Phase::Complete
+        );
+        assert_eq!(
+            backend.usage_change("attempt-1").await,
+            UsageChange::Points(4)
+        );
+        // 앞 읽기가 없는 시도(재시작 뒤)는 뒤를 읽지 않고 모름이다.
+        *dots.usage.lock().unwrap() = vec![Some(reading(20))];
+        assert_eq!(
+            backend.usage_change("restarted").await,
+            UsageChange::Unknown
+        );
+        assert_eq!(dots.usage.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
