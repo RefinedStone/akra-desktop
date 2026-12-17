@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import type { Delegation, DotBackendStatus } from "../../shared/kernel-protocol/generated";
-import { type DotActions, type DotBarView, type DotCardView, dotBarView, dotCardView, lastRequest, settled } from "./dotDelegationView";
+import { type DotActions, type DotBarView, type DotCardView, dotBarView, dotCardView, failureText, lastRequest, settled } from "./dotDelegationView";
 import type { TurnView } from "./transcript";
 
 /** 맡긴 일이 끝나지 않았을 때 그 위임을 다시 읽는 간격이다. 원장 읽기 하나이다. */
@@ -20,8 +20,8 @@ export function DotBar({ view, busy, error, onSend }: { view: DotBarView; busy: 
   );
 }
 
-export function DotCard({ view, result, busy, onRetry, onContinue }: {
-  view: DotCardView; result: string | null; busy: boolean; onRetry(): void; onContinue?(text: string): void;
+export function DotCard({ view, result, busy, error, onRetry, onCancel, onContinue }: {
+  view: DotCardView; result: string | null; busy: boolean; error: string | null; onRetry(): void; onCancel(): void; onContinue?(text: string): void;
 }) {
   const badge = view.tone === "result" ? "badge badge-ok" : view.tone === "working" ? "badge" : "badge badge-bad";
   return (
@@ -34,7 +34,7 @@ export function DotCard({ view, result, busy, onRetry, onContinue }: {
       {view.message && <p>{view.message}</p>}
       {view.tone === "result" && (
         <>
-          <p data-testid="dot-result">{result ?? "결과를 읽는 중…"}</p>
+          <p className="delegation-text" data-testid="dot-result">{result ?? "결과를 읽는 중…"}</p>
           {view.usage && <p className="muted">{view.usage}</p>}
           {onContinue && result && (
             <button type="button" className="button primary" data-testid="dot-continue" onClick={() => onContinue(result)}>
@@ -43,9 +43,13 @@ export function DotCard({ view, result, busy, onRetry, onContinue }: {
           )}
         </>
       )}
+      {view.canCancel && (
+        <button type="button" className="button" data-testid="dot-cancel" disabled={busy} onClick={onCancel}>취소</button>
+      )}
       {view.canRetry && (
         <button type="button" className="button" data-testid="dot-retry" disabled={busy} onClick={onRetry}>다시 맡기기</button>
       )}
+      {error && <p className="error">{error}</p>}
     </div>
   );
 }
@@ -56,7 +60,8 @@ export function useThreadDot(actions: DotActions | undefined, threadId: string, 
   const [delegation, setDelegation] = useState<Delegation | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  /** 마지막 동작의 실패이다. 그 동작의 단추 옆 (dot 줄이나 카드) 에 보인다. */
+  const [error, setError] = useState<{ at: "bar" | "card"; text: string } | null>(null);
   const [load, setLoad] = useState(0);
   const [tick, setTick] = useState(0);
 
@@ -101,16 +106,17 @@ export function useThreadDot(actions: DotActions | undefined, threadId: string, 
     return () => { live = false; };
   }, [actions, id, succeeded]);
 
-  const act = useCallback(async (work: () => Promise<Delegation>) => {
+  const act = useCallback(async (at: "bar" | "card", work: () => Promise<Delegation>) => {
     setBusy(true);
     setError(null);
     try {
       setDelegation(await work());
-      setLoad((value) => value + 1);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError({ at, text: failureText(failure instanceof Error ? failure.message : String(failure)) });
     } finally {
       setBusy(false);
+      // 응답을 잃었어도 kernel 이 받은 일이 보이게 다시 읽는다.
+      setLoad((value) => value + 1);
     }
   }, []);
 
@@ -118,8 +124,11 @@ export function useThreadDot(actions: DotActions | undefined, threadId: string, 
   const bar = dotBarView(status, delegation, request);
   const card = delegation ? dotCardView(delegation, status?.name ?? "dot") : null;
   return {
-    bar, card, result, busy, error,
-    send: () => { if (actions && request) void act(() => actions.send(threadId, request)); },
-    retry: () => { if (actions && delegation) void act(() => actions.retry(delegation.id)); },
+    bar, card, result, busy,
+    barError: error?.at === "bar" ? error.text : null,
+    cardError: error?.at === "card" ? error.text : null,
+    send: () => { if (actions && request) void act("bar", () => actions.send(threadId, request)); },
+    retry: () => { if (actions && delegation) void act("card", () => actions.retry(delegation.id)); },
+    cancel: () => { if (actions && delegation) void act("card", () => actions.cancel(delegation.id)); },
   };
 }

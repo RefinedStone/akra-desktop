@@ -42,7 +42,7 @@ const RECORDS: Record<string, Delegation> = {
   },
   "account-mismatch": {
     ...base, state: "awaiting_human", reason: "dot_account_mismatch", delivery: "not_sent", phase: "blocked", updated_at: at(1),
-    attempts: [], can_retry: true,
+    attempts: [], can_cancel: true,
   },
 };
 
