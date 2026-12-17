@@ -741,6 +741,8 @@ mod tests {
         page_size: usize,
         /// 차례로 돌려줄 계정 사용량 읽기이다. 비면 읽지 못한다.
         usage: Mutex<Vec<Option<UsageReading>>>,
+        /// 읽을 때마다 그때까지 보낸 수를 남긴다. 읽기가 보내기 앞인지 뒤인지 본다.
+        usage_reads: Mutex<Vec<usize>>,
     }
 
     impl FakeDots {
@@ -770,6 +772,7 @@ mod tests {
                 reads: AtomicUsize::new(0),
                 page_size: 30,
                 usage: Mutex::new(Vec::new()),
+                usage_reads: Mutex::new(Vec::new()),
             }
         }
     }
@@ -912,6 +915,8 @@ mod tests {
             dots,
             Arc::new(move || current.current.lock().unwrap().clone()),
             Arc::new(move || {
+                let sent = usage.sent.lock().unwrap().len();
+                usage.usage_reads.lock().unwrap().push(sent);
                 let mut readings = usage.usage.lock().unwrap();
                 (!readings.is_empty()).then(|| readings.remove(0)).flatten()
             }),
@@ -1209,8 +1214,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            dots.usage.lock().unwrap().len(),
-            1,
+            *dots.usage_reads.lock().unwrap(),
+            [0],
             "read once before the send"
         );
         *dots.after.lock().unwrap() = vec![reply("r1", "결과 1")];
@@ -1224,13 +1229,14 @@ mod tests {
             backend.usage_change("attempt-1").await,
             UsageChange::Points(4)
         );
+        assert_eq!(*dots.usage_reads.lock().unwrap(), [0, 1]);
         // 앞 읽기가 없는 시도(재시작 뒤)는 뒤를 읽지 않고 모름이다.
         *dots.usage.lock().unwrap() = vec![Some(reading(20))];
         assert_eq!(
             backend.usage_change("restarted").await,
             UsageChange::Unknown
         );
-        assert_eq!(dots.usage.lock().unwrap().len(), 1);
+        assert_eq!(dots.usage_reads.lock().unwrap().len(), 2);
     }
 
     #[tokio::test]
