@@ -122,3 +122,32 @@ node --test scripts/ci-cache.test.mjs scripts/sonar-quality.test.mjs scripts/son
 
 86 passed, 0 failed, 8 Linux-only receipt cases skipped. Neither these tests
 nor the sampled runs exercise a live external fork.
+
+## Follow-up: cache evidence on ordinary pushes
+
+Three additional successful dev runs reported registry restoration and no
+Clippy target match with the same lint prefix. The Clippy job took
+[159 s](https://github.com/RefinedStone/akra-desktop/actions/runs/50015321763/job/154174915930),
+[183 s](https://github.com/RefinedStone/akra-desktop/actions/runs/50000920582/job/154126748445),
+and [235 s](https://github.com/RefinedStone/akra-desktop/actions/runs/49994862993/job/154106962980).
+These are miss-only samples, not a new hit/miss comparison. The latest
+listed prerelease push with a lint warmer was still the December 9 run
+above. A December 17, 12:51 UTC follow-up query found no live Linux X64
+lint entry and 11,434,957,224 bytes of total cache use. These are separate
+observations and do not identify why a particular entry disappeared.
+
+The Clippy push job now records the registry and target restore outcomes
+and keys with the SHA, run ID and attempt in its summary and log. Read
+**exact** or **fallback** as observed restores, **error** as a failed
+restore action, and **no-match-reported** as no restored key reported by
+a successful action. The last case can also include warnings handled by
+the cache client; check the full restore log before attributing a miss to
+compatibility, ref visibility or eviction. Skipped or ambiguous results
+are separate. A cancelled workflow may have no summary.
+
+This step does not write a cache or change Clippy, the sealed report,
+advisory scan eligibility, or gates. Compare completion and runner time
+through the jobs API as above; the summary isn't speedup or report
+provenance evidence. The KEEP restore-only decision still stands. Do not
+mark controlled like-for-like runtime acceptance complete based on these
+miss-only runs.
