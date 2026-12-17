@@ -1469,6 +1469,20 @@ The Gateway records the external documents that a thread mentions, without a mod
   may maintain its shared authentication state. Concurrent refresh with the Codex app is not
   guaranteed by Akra.
   For opt-in PR review, see [Configure defensive pull request review](pr-review-backend.md).
+- dot delegation (`dot_room`, plan 43) sends a job to the user's dot instead of a Codex thread. Both policies must
+  enable it: the repository's `.akra/delegation.toml` (`[backend.dot_room] enabled = true`) and the user's
+  `$AKRA_HOME/delegation.toml`, which also names the dot id, the one allowed workspace, and the subagent model and
+  effort. The cloud dots client must be on (`$AKRA_HOME/dots/cloud-enabled` or `AKRA_DOTS_CLOUD=1`).
+  In a Desktop conversation of that workspace, the dot bar above the conversation shows the dot state.
+  **이 대화의 일을 dot 에 맡기기** sends the conversation's last request as a job envelope to the dot's message room.
+  The envelope asks the dot to split the work across its own parallel subagents and to reply to the envelope.
+  One dot job runs at a time; there is no daily limit. The job finishes on its own when the dot room thread's
+  live turn ends as `completed`, if that turn started after the envelope and replied to it. The result is every
+  dot reply to the envelope, in order, including the short acknowledgement. A message from anyone else after
+  the envelope holds the job for a person (`dot_other_message`). A dot that opens a Codex cloud session holds it
+  (`dot_opened_codex`). Without a finished turn the job expires at its deadline (30 minutes) and can be sent again;
+  Akra never resends on its own. The card at the end of the conversation shows the state, the result, and the
+  account usage change, which is display only.
 - Attention has two independent authorities. The repository kernel owns unresolved demands and
   their revisions. A local Desktop profile owns explicit read/unread, snooze and pin choices for
   `(kernel, item ID, revision)`. A new revision starts unread. Viewing a hidden window, losing a
