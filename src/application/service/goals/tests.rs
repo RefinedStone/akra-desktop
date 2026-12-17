@@ -1,5 +1,145 @@
 //! End-to-end orchestration with an injected clock, no external account and no real turns.
 mod acceptance;
+mod autonomy;
+mod projection;
+
+#[test]
+fn gateway_lifetime_covers_review_queue_and_recovery_without_dispatch() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    let host = service(&journal);
+    assert!(!host.has_pending_work());
+    proposed(&journal, &mut driver, &proposed_tasks().to_string());
+    assert!(host.has_pending_work(), "waiting for approval");
+    action(&host, &mut driver, &journal, "approve");
+    assert!(host.has_pending_work(), "queued before the next tick");
+    let mut book = journal.load().unwrap();
+    book.goals[0].phase = Phase::Paused;
+    book.goals[0].process_unconfirmed = true;
+    journal.save(&mut book).unwrap();
+    assert!(host.has_pending_work(), "termination unconfirmed");
+    book.goals[0].process_unconfirmed = false;
+    book.goals[0].phase = Phase::Stopped;
+    journal.save(&mut book).unwrap();
+    assert!(!host.has_pending_work());
+    assert_eq!(driver.sends.len(), 1, "only the original planning turn");
+}
+
+#[test]
+fn goal_pull_does_not_delay_a_stop_in_another_room() {
+    let j = Journal::default();
+    let mut driver = Driver::default();
+    ready(&j, &mut driver);
+    let host = service(&j);
+    let mut waiting = item(&j);
+    waiting.id = "pr".into();
+    waiting.thread_id = "other".into();
+    waiting.phase = Phase::Blocked;
+    waiting.pull = Some(GoalPull {
+        link: PullLink {
+            repository: "o/r".into(),
+            base: "dev".into(),
+            number: 6,
+            head: "a".repeat(40),
+            merge_index: 0,
+            review_index: None,
+        },
+        task_id: "T1".into(),
+        plan_version: waiting.plan_version,
+        attempt: waiting.sequence,
+        linked_at: 11,
+        next_check_at: 13,
+        receipt: None,
+    });
+    host.tick(&mut driver, 12).unwrap();
+    let mut book = j.load().unwrap();
+    book.goals.push(waiting);
+    j.save(&mut book).unwrap();
+    action(&host, &mut driver, &j, "stop");
+    host.tick(&mut driver, 13).unwrap();
+    assert!(driver.stopped);
+    assert_eq!(
+        j.load().unwrap().goals[1]
+            .pull
+            .as_ref()
+            .unwrap()
+            .next_check_at,
+        13
+    );
+}
+
+#[test]
+fn goal_pull_restart_only_reads_and_never_repeats_a_merge() {
+    struct Source(i64);
+    impl GoalPullReaderPort for Source {
+        fn observe(&self, _: &Room, _: &GoalPull, _: &str) -> PullObservation {
+            if self.0 == 0 {
+                return PullObservation::Unavailable;
+            }
+            PullObservation::Merged(PullReceipt {
+                merge_commit: "b".repeat(40),
+                merged_at: 10,
+                merged_by: "tester".into(),
+                reviewer: None,
+                reviewed_at: None,
+                checks: vec!["Tests".into()],
+                failed_checks: vec![],
+                observed_at: self.0,
+            })
+        }
+    }
+    for auto in [false, true] {
+        for review in [false, true] {
+            let j = Journal::default();
+            let mut d = Driver::default();
+            ready(&j, &mut d);
+            let mut book = j.load().unwrap();
+            let g = &mut book.goals[0];
+            g.auto = auto;
+            g.tasks.truncate(1);
+            g.tasks[0]
+                .acceptance_criteria
+                .push("ci-check:6:Tests".into());
+            if review {
+                g.tasks[0].acceptance_criteria.push("pr-review:6".into())
+            }
+            j.save(&mut book).unwrap();
+            let link = json!({"action":"linkPr","id":"one","confirmed":true,"revision":item(&j).revision,
+            "link":{"repository":"o/r","base":"dev","number":6,"head":"a".repeat(40),"mergeIndex":0,"reviewIndex":review.then_some(2)}});
+            service(&j).control(&mut d, &link, 12).unwrap();
+            for (source, now) in [(0, 13), (11, 31000), (32000, 63000)] {
+                assert_eq!(item(&j).phase, Phase::Blocked);
+                assert!(service(&j).has_pending_work(), "awaiting a PR observation");
+                service(&j)
+                    .with_pulls(Box::new(Source(source)))
+                    .tick(&mut d, now)
+                    .unwrap();
+            }
+            let g = item(&j);
+            if review {
+                assert_eq!(g.phase, Phase::Blocked);
+                let rows = &g.verification.unwrap().criteria;
+                assert_eq!(rows[0].status, CriterionStatus::Passed);
+                assert_eq!(rows[1].status, CriterionStatus::Passed);
+                assert_eq!(rows[2].status, CriterionStatus::Unavailable);
+                assert!(
+                    service(&j)
+                        .control(
+                            &mut d,
+                            &json!({"id":"one","revision":g.revision,"action":"rework"}),
+                            64000
+                        )
+                        .is_err()
+                );
+            } else {
+                assert_eq!(g.phase, Phase::Done);
+                assert_eq!(g.pull_history.len(), 1);
+            }
+            service(&j).tick(&mut d, 65000).unwrap();
+            assert_eq!(d.sends.len(), 1);
+        }
+    }
+}
 
 use super::*;
 use crate::application::port::outbound::goal_port::VerifyGoalAttempt;
@@ -49,7 +189,13 @@ fn test_evidence(result: Evidence) -> VerificationEvidence {
 }
 #[derive(Default)]
 struct Driver {
+    length_limit: bool,
+    opened: Option<String>,
+    host_evidence: HostEvidence,
+    delayed: Option<String>,
     screen_answer: bool,
+    remote: bool,
+    stop_unconfirmed: bool,
     sends: Vec<(String, String)>,
     send_rooms: Vec<String>,
     handoff_calls: usize,
@@ -64,6 +210,7 @@ struct Driver {
     /// The backend the next turn falls back to after a refused model choice.
     fallback: Option<String>,
     room_backend: Option<String>,
+    room_cwd: Option<&'static str>,
 }
 impl crate::application::port::outbound::goal_port::GoalBackendPort for Driver {
     fn goal_backend(&self) -> crate::application::port::outbound::goal_port::GoalBackend {
@@ -75,6 +222,20 @@ impl crate::application::port::outbound::goal_port::GoalBackendPort for Driver {
 }
 
 impl GoalExecutorPort for Driver {
+    fn room_exhausted(&self, _: &str, _: &str) -> bool {
+        self.length_limit && self.unsent
+    }
+    fn open_successor(&mut self, from: &str, key: &str) -> Result<String> {
+        ensure!(from == "t", "foreign");
+        assert_eq!(self.opened.get_or_insert(key.into()), key);
+        Ok("fresh".into())
+    }
+    fn host_evidence(&self, _: &ExecutionIntent) -> HostEvidence {
+        self.host_evidence
+    }
+    fn allocation_ready(&self, thread: &str, _: bool) -> bool {
+        self.delayed.as_deref() != Some(thread)
+    }
     fn transfer(&mut self, from: &str, to: &str) -> Result<()> {
         ensure!(from == "t" && to == "fresh", "target");
         self.handoff_calls += 1;
@@ -107,8 +268,8 @@ impl GoalExecutorPort for Driver {
             thread_id: id.into(),
             host: "local".into(),
             backend: self.room_backend.clone().unwrap_or_else(|| "test".into()),
-            cwd: "workspace".into(),
-            remote: false,
+            cwd: self.room_cwd.unwrap_or("workspace").into(),
+            remote: self.remote,
             last,
             busy: false,
         })
@@ -116,7 +277,9 @@ impl GoalExecutorPort for Driver {
     fn submit(&mut self, room: &str, key: &str, text: &str, planning: bool) -> Result<()> {
         assert_eq!(
             planning,
-            self.sends.is_empty() || (self.unsent && self.sends.len() == 1)
+            self.sends.is_empty()
+                || (self.unsent && self.sends.len() == 1)
+                || text.starts_with("프로젝트 조정 역할")
         );
         assert!(!self.sends.iter().any(|s| s.0 == key));
         self.sends.push((key.into(), text.into()));
@@ -144,7 +307,11 @@ impl GoalExecutorPort for Driver {
         let state = if self.unsent {
             Outcome::NotSent
         } else if self.stopped {
-            Outcome::Stopped
+            if self.stop_unconfirmed {
+                Outcome::StopUnknown
+            } else {
+                Outcome::Stopped
+            }
         } else if let Some(answer) = &self.answer {
             Outcome::Complete {
                 answer: answer.clone(),
@@ -421,6 +588,107 @@ fn plan40_registration_reuses_the_committed_request_after_a_competing_writer() {
     }
 }
 
+#[test]
+fn managed_tool_approval_is_independent_from_automation() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let mut book = journal.load().unwrap();
+    book.goals[0].auto = true;
+    journal.save(&mut book).unwrap();
+    driver.host_evidence = HostEvidence::Unknown;
+    let service = service(&journal);
+    service.tick(&mut driver, 12).unwrap();
+    assert!(!service.auto_approves_tools(item(&journal).active.as_deref().unwrap()));
+}
+#[test]
+fn managed_recovery_holds_live_or_unknown_host_across_restarts() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    driver.host_evidence = HostEvidence::Active;
+    service(&journal).tick(&mut driver, 12).unwrap();
+    driver.lost = true;
+    service(&journal).tick(&mut driver, 13).unwrap();
+    let first = item(&journal);
+    assert_eq!(first.probes, 1);
+    assert_eq!(first.probe_after, Some(2013));
+    assert!(first.process_unconfirmed);
+    service(&journal).tick(&mut driver, 14).unwrap();
+    assert_eq!(item(&journal), first);
+    driver.lost = false;
+    report(&mut driver, "T1", "done", "ready");
+    service(&journal).tick(&mut driver, 2013).unwrap();
+    assert_eq!(item(&journal).index, 0);
+    driver.host_evidence = HostEvidence::Unknown;
+    service(&journal).tick(&mut driver, 6013).unwrap();
+    assert!(item(&journal).active.is_some());
+    driver.host_evidence = HostEvidence::Settled;
+    service(&journal).tick(&mut driver, 14013).unwrap();
+    assert_eq!(item(&journal).index, 1);
+    assert_eq!(driver.sends.len(), 2);
+}
+
+#[test]
+fn managed_recovery_rechecks_a_queued_continuation_after_transient_loss() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    service(&journal).tick(&mut driver, 12).unwrap();
+    driver.host_evidence = HostEvidence::Settled;
+    report(&mut driver, "T1", "incomplete", "partial");
+    service(&journal).tick(&mut driver, 13).unwrap();
+    driver.host_evidence = HostEvidence::Unknown;
+    service(&journal).tick(&mut driver, 14).unwrap();
+    assert!(item(&journal).process_unconfirmed);
+    driver.host_evidence = HostEvidence::Settled;
+    action(&service(&journal), &mut driver, &journal, "check");
+    assert!(!item(&journal).process_unconfirmed);
+    assert_eq!(driver.sends.len(), 2);
+    service(&journal).tick(&mut driver, 15).unwrap();
+    assert_eq!(driver.sends.len(), 3);
+}
+#[test]
+fn managed_recovery_exhaustion_never_replays_a_lost_turn() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    driver.host_evidence = HostEvidence::Unknown;
+    service(&journal).tick(&mut driver, 12).unwrap();
+    driver.lost = true;
+    for index in 1..=20 {
+        service(&journal).tick(&mut driver, index * 61_000).unwrap();
+    }
+    let held = item(&journal);
+    assert_eq!(held.reconnects, 12);
+    assert_eq!(held.recovery.unwrap().next_action, RecoveryAction::Confirm);
+    assert_eq!(held.phase, Phase::Uncertain);
+    assert_eq!(driver.sends.len(), 2);
+}
+#[test]
+fn plan40_preflight_skips_delayed_allocation_without_consuming_a_send() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let mut book = journal.load().unwrap();
+    let mut next = Goal::create(
+        "two".into(),
+        "another".into(),
+        driver.room("fresh").unwrap(),
+        11,
+    );
+    next.tasks.clone_from(&book.goals[0].tasks);
+    next.plan_version = 1;
+    next.approved = true;
+    book.goals.push(next);
+    journal.save(&mut book).unwrap();
+    driver.delayed = Some("t".into());
+    service(&journal).tick(&mut driver, 12).unwrap();
+    let b = journal.load().unwrap();
+    assert_eq!(b.goals[0].phase, Phase::Queued);
+    assert_eq!(b.goals[1].phase, Phase::Running);
+    assert_eq!(driver.send_rooms, ["t", "fresh"]);
+}
 #[test]
 fn plan40_restart_holds_other_queued_work_until_the_owned_attempt_is_reconciled() {
     let journal = Journal::default();
@@ -779,6 +1047,42 @@ fn plan40_pause_stop_and_no_progress_block_further_sends() {
 }
 
 #[test]
+fn plan40_auto_handoff_requires_opt_in_and_deduplicates_room_creation() {
+    for approved in [false, true] {
+        let journal = Journal::default();
+        let mut d = Driver::default();
+        ready(&journal, &mut d);
+        let mut book = journal.load().unwrap();
+        book.goals[0].auto = true;
+        book.goals[0].auto_handoff = approved;
+        journal.save(&mut book).unwrap();
+        service(&journal).tick(&mut d, 12).unwrap();
+        d.unsent = true;
+        d.length_limit = true;
+        service(&journal).tick(&mut d, 13).unwrap();
+        let before = journal.load().unwrap();
+        assert_eq!(before.goals[0].opening_room, approved);
+        service(&journal).tick(&mut d, 14).unwrap();
+        if !approved {
+            assert!(d.opened.is_none());
+            continue;
+        }
+        assert!(d.opened.is_some());
+        // Lost commit after room creation. The same source key retrieves the room.
+        *journal.0.lock().unwrap() = before;
+        service(&journal).tick(&mut d, 15).unwrap();
+        service(&journal).tick(&mut d, 16).unwrap();
+        assert_eq!(item(&journal).previous_rooms, ["t"]);
+        assert_eq!(d.handoff_calls, 1);
+        d.unsent = false;
+        service(&journal).tick(&mut d, 17).unwrap();
+        service(&journal).tick(&mut d, 18).unwrap();
+        assert_eq!(d.send_rooms, ["t", "t", "fresh"]);
+        assert!(item(&journal).handoff.unwrap().verified_at.is_none());
+    }
+}
+
+#[test]
 fn plan40_handoff_is_explicit_single_and_retains_recovery_budget() {
     let j = Journal::default();
     let mut d = Driver::default();
@@ -1011,9 +1315,12 @@ fn plan40_unverified_incomplete_cannot_trigger_a_followup() {
 
 #[test]
 fn plan40_pending_file_verification_reloads_the_ended_attempt_after_page_expiry() {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    struct PendingVerifier(Arc<AtomicBool>);
+    struct PendingVerifier {
+        readable: Arc<AtomicBool>,
+        checks: Arc<AtomicUsize>,
+    }
     impl GoalVerifierPort for PendingVerifier {
         fn verify(
             &self,
@@ -1022,7 +1329,8 @@ fn plan40_pending_file_verification_reloads_the_ended_attempt_after_page_expiry(
             _: VerifyGoalAttempt<'_>,
             _: &str,
         ) -> VerificationEvidence {
-            test_evidence(if self.0.load(Ordering::Relaxed) {
+            self.checks.fetch_add(1, Ordering::Relaxed);
+            test_evidence(if self.readable.load(Ordering::Relaxed) {
                 Evidence::Pass
             } else {
                 Evidence::Pending
@@ -1034,9 +1342,13 @@ fn plan40_pending_file_verification_reloads_the_ended_attempt_after_page_expiry(
     let mut driver = Driver::default();
     ready(&journal, &mut driver);
     let readable = Arc::new(AtomicBool::new(false));
+    let checks = Arc::new(AtomicUsize::new(0));
     let service = GoalService::new(
         Box::new(journal.clone()),
-        Box::new(PendingVerifier(readable.clone())),
+        Box::new(PendingVerifier {
+            readable: readable.clone(),
+            checks: checks.clone(),
+        }),
     );
     service.tick(&mut driver, 12).unwrap();
     report(&mut driver, "T1", "done", "ready");
@@ -1053,24 +1365,37 @@ fn plan40_pending_file_verification_reloads_the_ended_attempt_after_page_expiry(
         ..Activity::default()
     };
     readable.store(true, Ordering::Relaxed);
-    driver.observed = Some(receipt.clone());
     let check = |driver: &mut Driver, now| {
         let goal = item(&journal);
-        service
-            .control(
-                driver,
-                &json!({"id":goal.id,"revision":goal.revision,"action":"check"}),
-                now,
-            )
-            .unwrap();
+        service.control(
+            driver,
+            &json!({"id":goal.id,"revision":goal.revision,"action":"check"}),
+            now,
+        )
     };
-    check(&mut driver, 31_000);
+    let before = journal.load().unwrap();
+    let attempts = checks.load(Ordering::Relaxed);
+    // The conversation and request still match, but the observation must refer
+    // to the saved workspace and backend before it can reach the verifier.
+    for (cwd, backend) in [(Some("foreign"), None), (None, Some("foreign".into()))] {
+        driver.room_cwd = cwd;
+        driver.room_backend = backend;
+        let error = check(&mut driver, 14).unwrap_err();
+        assert_eq!(error.to_string(), "실행 대상 변경");
+        assert_eq!(journal.load().unwrap(), before);
+        assert_eq!(checks.load(Ordering::Relaxed), attempts);
+        assert_eq!(driver.sends.len(), 2);
+    }
+    driver.room_cwd = None;
+    driver.room_backend = None;
+    driver.observed = Some(receipt.clone());
+    check(&mut driver, 31_000).unwrap();
     assert!(item(&journal).pending_evidence);
     assert_eq!(item(&journal).index, 0);
 
     receipt.available = true;
     driver.observed = Some(receipt);
-    check(&mut driver, 31_001);
+    check(&mut driver, 31_001).unwrap();
     let verified = item(&journal);
     assert_eq!(verified.index, 1);
     assert_eq!(verified.verified_checkpoint_at, Some(31_001));
@@ -1257,7 +1582,7 @@ https://example.org"},"processesFinished":true}"#
 }
 
 #[test]
-fn auto_after_blocked_answer_waits_for_matching_termination_then_continues_once() {
+fn auto_after_blocked_answer_waits_for_matching_termination_then_holds() {
     let j = Journal::default();
     let mut d = Driver::default();
     ready(&j, &mut d);
@@ -1305,16 +1630,12 @@ fn auto_after_blocked_answer_waits_for_matching_termination_then_continues_once(
     let resumed = item(&j);
     assert_eq!(
         (resumed.phase, resumed.index, resumed.resumes),
-        (Phase::Queued, 0, 1),
-        "{}",
-        resumed.reason
+        (Phase::Blocked, 0, 0)
     );
     assert!(!resumed.process_unconfirmed);
     s.tick(&mut d, 20).unwrap();
-    assert_eq!(item(&j).phase, Phase::Running, "{}", item(&j).reason);
-    assert_eq!(d.sends.len(), 3);
-    s.tick(&mut d, 21).unwrap();
-    assert_eq!(d.sends.len(), 3);
+    assert_eq!(item(&j).phase, Phase::Blocked);
+    assert_eq!(d.sends.len(), 2);
 }
 
 #[test]
@@ -1391,7 +1712,7 @@ fn plan40_full_automation_resumes_an_incomplete_step_without_a_tool_record() {
 }
 
 #[test]
-fn plan40_full_automation_resumes_a_blocked_or_unfinished_step_with_person_checked_criteria() {
+fn plan40_only_unfinished_work_resumes_without_a_decision() {
     for (auto, status) in [(true, "blocked"), (true, "incomplete"), (false, "blocked")] {
         let j = Journal::default();
         let mut d = Driver::default();
@@ -1410,7 +1731,10 @@ fn plan40_full_automation_resumes_a_blocked_or_unfinished_step_with_person_check
         s.tick(&mut d, 13).unwrap();
         s.tick(&mut d, 14).unwrap();
         let g = item(&j);
-        if auto {
+        if auto && status == "blocked" {
+            assert_eq!((g.phase, g.resumes, g.index), (Phase::Blocked, 0, 0));
+            assert_eq!(d.sends.len(), 2);
+        } else if auto {
             assert_eq!(
                 (g.phase, g.resumes, g.index),
                 (Phase::Queued, 1, 0),
@@ -1471,6 +1795,12 @@ fn plan40_full_automation_waits_for_a_fresh_page_before_the_followup() {
     s.tick(&mut d, 17 + 3_600_000).unwrap();
     let g = item(&j);
     assert_eq!(g.phase, Phase::Blocked, "{}", g.reason);
+    assert!(g.pending_continuation().is_some());
+    assert!(
+        s.has_pending_work(),
+        "a blocked continuation must keep its owner alive"
+    );
+    assert_eq!(d.sends.len(), sends, "idle probes must not dispatch");
     // Resume puts the follow-up back on the queue. It is checked again before it is sent.
     d.observed = None;
     s.control(
@@ -1486,7 +1816,7 @@ fn plan40_full_automation_waits_for_a_fresh_page_before_the_followup() {
 }
 
 #[test]
-fn plan40_full_automation_does_not_pass_a_blocked_step_after_auto_is_switched() {
+fn plan40_full_automation_does_not_pass_an_unfinished_step_after_auto_is_switched() {
     let j = Journal::default();
     let mut d = Driver::default();
     ready(&j, &mut d);
@@ -1503,7 +1833,7 @@ fn plan40_full_automation_does_not_pass_a_blocked_step_after_auto_is_switched() 
     auto(&s, &mut d, true, 11);
     s.tick(&mut d, 12).unwrap();
     d.no_receipt = true;
-    report(&mut d, "T1", "blocked", "manual");
+    report(&mut d, "T1", "incomplete", "manual");
     s.tick(&mut d, 13).unwrap();
     s.tick(&mut d, 14).unwrap();
     let g = item(&j);
@@ -1945,4 +2275,166 @@ fn plan40_recheck_releases_only_the_process_slot_for_the_same_completed_request(
         assert_eq!(g.report.as_deref(), Some(r#"{"branch":"test"}"#));
         assert_eq!(d.sends.len(), 2);
     }
+}
+
+#[test]
+fn a_slow_publish_does_not_delay_a_pause_or_cancel() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let s = service(&journal);
+    let g = item(&journal);
+    *s.publishing.lock().unwrap() = Some(g.id.clone());
+
+    let edit = json!({"action":"auto","id":g.id,"revision":g.revision,"enabled":true});
+    let held = s.control(&mut driver, &edit, 20).unwrap_err();
+    assert!(held.to_string().contains("GitHub 게시"));
+
+    action(&s, &mut driver, &journal, "pause");
+    assert_eq!(item(&journal).phase, Phase::Paused);
+    action(&s, &mut driver, &journal, "cancel");
+    assert_eq!(item(&journal).phase, Phase::Cancelled);
+}
+
+#[test]
+fn a_project_goal_waits_for_its_prerequisite_in_another_repository() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let s = service(&journal);
+    let mut book = journal.load().unwrap();
+    let mut core = book.goals[0].clone();
+    core.id = "core".into();
+    core.thread_id = "core-room".into();
+    core.phase = Phase::Blocked;
+    core.project = Some(ProjectLink {
+        id: "akra".into(),
+        after: vec![],
+    });
+    book.goals[0].project = Some(ProjectLink {
+        id: "akra".into(),
+        after: vec!["core".into()],
+    });
+    book.goals.insert(0, core);
+    journal.save(&mut book).unwrap();
+    let sends = driver.sends.len();
+
+    // The core goal is not done, so the desktop goal does not start.
+    s.tick(&mut driver, 30).unwrap();
+    assert_eq!(driver.sends.len(), sends);
+    let view = s
+        .control(&mut driver, &json!({"action":"list"}), 31)
+        .unwrap();
+    assert_eq!(view["projects"][0]["complete"], false);
+    assert_eq!(view["projects"][0]["goals"].as_array().unwrap().len(), 2);
+
+    // A cancelled prerequisite blocks the dependent goal instead of running it alone.
+    let mut book = journal.load().unwrap();
+    book.goals[0].phase = Phase::Cancelled;
+    journal.save(&mut book).unwrap();
+    s.tick(&mut driver, 32).unwrap();
+    let desktop = journal.load().unwrap().goals[1].clone();
+    assert_eq!(desktop.phase, Phase::Blocked);
+    assert!(desktop.reason.contains("선행 목표"));
+    assert_eq!(driver.sends.len(), sends);
+}
+
+#[test]
+fn a_done_prerequisite_opens_the_gate_and_a_missing_one_breaks_it() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let mut goals = journal.load().unwrap().goals;
+    let mut core = goals[0].clone();
+    core.id = "core".into();
+    core.project = Some(ProjectLink {
+        id: "akra".into(),
+        after: vec![],
+    });
+    goals[0].project = Some(ProjectLink {
+        id: "akra".into(),
+        after: vec!["core".into()],
+    });
+    goals.push(core);
+    assert_eq!(project_gate(&goals, &goals[0]), ProjectGate::Wait);
+    goals[1].phase = Phase::Done;
+    assert_eq!(project_gate(&goals, &goals[0]), ProjectGate::Open);
+    goals[1].project.as_mut().unwrap().id = "other".into();
+    assert_eq!(project_gate(&goals, &goals[0]), ProjectGate::Broken);
+    assert_eq!(project_gate(&goals, &goals[1]), ProjectGate::Open);
+}
+
+#[test]
+fn a_project_plan_needs_an_existing_prerequisite_of_the_same_project() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    let s = service(&journal);
+    let plan = json!({"action":"plan","threadId":"t","requestId":"desk","goal":"g",
+        "project":{"id":"akra","after":["core"]}});
+    assert!(s.control(&mut driver, &plan, 1).is_err());
+    assert!(journal.load().unwrap().goals.is_empty());
+}
+
+#[test]
+fn a_keyed_goal_control_replays_its_first_result_and_rejects_reuse() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let s = service(&journal);
+    let g = item(&journal);
+    let pause =
+        json!({"action":"pause","id":g.id,"revision":g.revision,"requestKey":"goal-control-key-1"});
+
+    let first = s.control(&mut driver, &pause, 20).unwrap();
+    assert_eq!(first["replayed"], false);
+    let paused = journal.load().unwrap();
+    assert_eq!(paused.goals[0].phase, Phase::Paused);
+    assert_eq!(paused.controls.len(), 1);
+
+    // The response was lost. The same key and input return the state, not a revision conflict.
+    let again = s.control(&mut driver, &pause, 21).unwrap();
+    assert_eq!(again["replayed"], true);
+    assert_eq!(journal.load().unwrap(), paused);
+
+    let other = json!({"action":"resume","id":g.id,"revision":paused.goals[0].revision,"requestKey":"goal-control-key-1"});
+    let reused = s.control(&mut driver, &other, 22).unwrap_err();
+    assert!(reused.to_string().contains("요청 키"));
+    assert_eq!(journal.load().unwrap(), paused);
+}
+
+#[test]
+fn a_keyed_control_that_changes_nothing_is_still_replayed() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let s = service(&journal);
+    let g = item(&journal);
+    let check =
+        json!({"action":"check","id":g.id,"revision":g.revision,"requestKey":"goal-check-key-01"});
+    assert_eq!(
+        s.control(&mut driver, &check, 20).unwrap()["replayed"],
+        false
+    );
+    assert_eq!(journal.load().unwrap().controls.len(), 1);
+    assert_eq!(
+        s.control(&mut driver, &check, 21).unwrap()["replayed"],
+        true
+    );
+
+    let capacity = json!({"action":"capacity","id":g.id,"revision":g.revision,"requestKey":"goal-capacity-key-1"});
+    let refused = s.control(&mut driver, &capacity, 22).unwrap_err();
+    assert!(refused.to_string().contains("hostRevision"));
+}
+
+#[test]
+fn control_receipts_keep_only_the_newest_keys() {
+    let mut book = Book::default();
+    for n in 0..CONTROL_RECEIPTS + 3 {
+        book.remember_control(ControlReceipt {
+            key: n.to_string(),
+            fingerprint: String::new(),
+        });
+    }
+    assert_eq!(book.controls.len(), CONTROL_RECEIPTS);
+    assert_eq!(book.controls[0].key, "3");
 }

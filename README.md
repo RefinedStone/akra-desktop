@@ -7,7 +7,7 @@ binary are `akra-ade`, the operator command is `akra`, and the GitHub repository
 `RefinedStone/akra-desktop`. See [Naming](docs/reference/naming.md).
 
 Akra ADE brings conversations, code review, task criteria, execution evidence, and delivery results
-into one development workspace. Desktop is a source development build; the TUI, CLI, Admin,
+into one development workspace. Desktop is a source development build; the CLI, Admin,
 Telegram, and automation adapters reuse the same application services. See
 [product status and release boundaries](docs/reference/product-status.md) for the difference between
 implemented paths, UI coverage, real OS verification, and published releases.
@@ -16,7 +16,6 @@ implemented paths, UI coverage, real OS verification, and published releases.
 
 | Surface | Current role |
 | --- | --- |
-| Native TUI | Ratatui/Crossterm alternate-screen fullscreen shell with an app-owned transcript viewport, sessions, planning, queue, review, activity, and parallel inspection |
 | Gateway daemon | `akra-gateway` relays local clients to a Gateway-owned `codex app-server` and hosts the repository kernel |
 | Akra Desktop | Electron client in `desktop/` over `akra-gateway`. Development build only: run it from source (`npm --prefix desktop ci`, then `npm --prefix desktop run dev`); no packaged release yet |
 | Core runtime | Headless command/effect/completion/snapshot flow for startup, sessions, turns, streams, and post-turn evaluation |
@@ -38,12 +37,12 @@ Prerequisites:
 - access to the target workspace
 - on Linux, a working Codex sandbox helper (`bwrap` from the Codex installation or the system)
 
-Install the published TUI/CLI package (this does not install Desktop):
+Install the published native package (this does not install Desktop):
 
 ```bash
 npm install -g @refinedstone/akra
 cd /path/to/workspace
-akra
+akra --help
 ```
 
 Build the checked-out source revision:
@@ -51,7 +50,7 @@ Build the checked-out source revision:
 ```bash
 . "$HOME/.cargo/env"
 cargo build --release
-cargo run
+cargo run --bin akra -- --help
 ```
 
 For Desktop, follow the [source installation and Gateway start path](docs/reference/product-status.md#install-and-start-the-source-desktop).
@@ -60,28 +59,13 @@ The native packaging and release contract is in
 
 ## Operator Quick Start
 
-Start `akra` from the repository you want to operate. Startup diagnostics run immediately; input
-may be drafted while they finish, but submission waits for readiness.
-
-Common shell commands:
-
-| Command | Purpose |
-| --- | --- |
-| `:sessions` | search and resume Codex sessions |
-| `:queue` / `:q` | inspect accepted and proposed work |
-| `:planning` | stage or reopen planning authoring |
-| `:directions` | maintain planning directions and idle policy |
-| `:reviews` | inspect the review center |
-| `:activity [diff\|output]` | inspect retained typed activity for the active turn |
-| `:parallel` / `:pa` | enable or refresh the parallel board |
-| `:parallel off` | stop local parallel automation without deleting worktrees |
-| `:turns <positive\|infinite\|off>` | control single-session auto-follow |
-| `:model`, `:think ...`, `:view`, `:language` | choose model, reasoning, transcript detail, and TUI language |
-| `:doctor`, `:diag`, `:help` | inspect planning health, startup diagnostics, and command help |
-
-Run `:help` for the complete in-shell registry. See
-[Current Product](docs/reference/current-product.md) for keys, planning rules, recovery behavior,
-and parallel delivery invariants.
+In this checkout, `akra` and `akra --help` print usage and exit 0 without creating settings or
+starting a Gateway. The fullscreen terminal command has been removed. `akra-gateway` with no
+arguments starts the foreground daemon; use `akra gateway start --json` for background
+start/reuse or `akra gateway stop --json` for guarded stop. Use
+[Desktop](docs/reference/product-status.md#install-and-start-the-source-desktop) for interactive
+work. For automation, inspect `akra describe --json`; for readable reports, use a command such as
+`akra config path --human`. An already installed release may behave differently.
 
 ## CLI
 
@@ -138,7 +122,7 @@ git diff --check
 ```
 
 Run `cargo fmt --all` before committing Rust changes. For documentation, workflow, or configuration
-changes, use `git diff --check` and the applicable CI gate. Run the broad native/TUI validation only
+changes, use `git diff --check` and the applicable CI gate. Run the broad native validation only
 when the planner requests it or the user asks:
 
 ```bash
@@ -167,7 +151,7 @@ permission requests.
 - [Implementation, UI, verification, and release status](docs/reference/product-status.md)
 - [Runtime architecture](docs/reference/architecture.md)
 - [Development and delivery guide](docs/reference/development.md)
-- [TUI visual contract](docs/design/07-tui-layered-architecture-and-aesthetic-contract.md)
+- [Historical TUI visual contract](docs/design/07-tui-layered-architecture-and-aesthetic-contract.md)
 - [Validation records and gates](docs/validation/README.md)
 - [Competitive research](docs/competitive/README.md) ([한국어](docs/ko/competitive/README.md))
 

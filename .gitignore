@@ -12,6 +12,8 @@ dist/
 node_modules/
 # electron-vite build output for Akra Desktop
 desktop/out/
+# Screen scenario build and captures (plan 44). Outside out/: packaging includes out/**.
+desktop/scenario-out/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

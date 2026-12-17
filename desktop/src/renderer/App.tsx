@@ -74,6 +74,7 @@ import { TunnelMonitor } from "./work/TunnelMonitor";
 import { DelegationPanel } from "./work/DelegationPanel";
 import { PrReviewResult, type PrReviewMode, type StoredPrReview } from "./work/PrReviewResult";
 import { delegationActions } from "./work/delegationGateway";
+import { dotActions } from "./conversation/dotDelegationView";
 import { DocumentsPanel } from "./work/DocumentsPanel";
 import { WorkTab } from "./work/WorkTab";
 import { openIssueAutomationUrl } from "./kernel/issueAutomationLinks";
@@ -81,6 +82,7 @@ import type { GatewayRequest } from "./work/notionHub";
 
 import { GitGraphPanel } from "./git/GitGraphPanel";
 import { changedCount, fetchThreadDocuments, markThreadDocumentRead, refreshThreadDocuments, type ThreadDocument, type ThreadDocumentsState } from "./work/threadDocuments";
+import { Slot } from "./slots";
 
 export const CLIENT_VERSION = "0.0.0-development";
 
@@ -463,8 +465,8 @@ export function App() {
   useEffect(() => window.akra.settings.onOpen(() => useUiStore.setState({ overlay: "settings" })), []);
   // 실행 중인 턴이 있는지 main 에 알린다. main 이 "일할 때만 잠자기 방지"에 쓴다 (plan 26 W5).
   // 접속이 끊기면 턴의 상태를 알 수 없다. 그때는 일하는 중으로 치지 않는다: 잠자기 방지가 켜진 채로 남지 않는다.
-  const working = useDesktopStore((state) => state.connection?.phase === "connected" && state.activeThreadIds.length > 0);
-  useEffect(() => window.akra.settings.reportWorking(working), [working]);
+  const activeThreads = useDesktopStore((state) => state.connection?.phase === "connected" ? state.activeThreadIds : null);
+  useEffect(() => window.akra.settings.reportWorking(Boolean(activeThreads?.length), activeThreads), [activeThreads]);
   useAttentionSignals();
   // 프로젝트(열린 스레드의 폴더)가 바뀌면 이 창이 연 로컬 복원본을 다시 잠근다 (#2427).
   useEffect(() => () => window.akra.vaultRestore.projectChanged(), [openCwd]);
@@ -479,7 +481,12 @@ export function App() {
     const unsubscribe = created.onVersionProviderReady(() => setDocumentsRefresh((value) => value + 1));
     created.start();
     session.current = created;
+    // Only this local composer offers a memory-only queue. No prompt content crosses IPC.
+    const queue = created.nextTurnQueue;
+    const unqueue = queue.subscribe(() => window.akra.settings.reportReservations(queue.reservationCount()));
     return () => {
+      unqueue();
+      window.akra.settings.reportReservations(0);
       unsubscribe();
       created.stop();
     };
@@ -1032,6 +1039,10 @@ export function App() {
     window.akra.delegatedChat.open,
     window.akra.delegatedChat.onManualClosed,
   ), []);
+  const dot = useMemo(() => dotActions(
+    (method, params) => session.current?.requestDelegation(method, params) ?? Promise.reject(new Error("Gateway 세션이 시작되지 않았습니다.")),
+  ), []);
+  const refreshAttention = useCallback(() => session.current?.refreshAttention(), []);
   const readPrReview = useCallback(async (number: number) => {
     const current = session.current;
     if (!current) throw new Error("Gateway 세션이 시작되지 않았습니다.");
@@ -1207,14 +1218,15 @@ export function App() {
 
   return (
     <div className="shell">
-      {sidebarOpen && <AreaBoundary area="사이드바"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onLoadToolHosts={loadToolHosts} onReloadChats={reloadChats} threadActions={threadActions} /></AreaBoundary>}
+      {sidebarOpen && <AreaBoundary area="사이드바"><Slot name="sidebar"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onLoadToolHosts={loadToolHosts} onReloadChats={reloadChats} threadActions={threadActions} /></Slot></AreaBoundary>}
       <div className="workspace">
-        <TopBar onNavigate={navigate} onFork={forkOpenThread} tree={tree} documentCount={documents.phase === "loaded" ? documents.documents.length : null} changedDocumentCount={documents.phase === "loaded" ? changedCount(documents.documents) : 0} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions} blog={blog} />
+        <Slot name="top-bar"><TopBar onNavigate={navigate} onFork={forkOpenThread} tree={tree} documentCount={documents.phase === "loaded" ? documents.documents.length : null} changedDocumentCount={documents.phase === "loaded" ? changedCount(documents.documents) : 0} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions} blog={blog} /></Slot>
         <SessionBanner />
         <div className={panelMaximized ? "workspace-body with-maximized-panel" : "workspace-body"}>
           <main className="main">
             {/* 본문 보기만 확대한다. 터미널은 자기 배율을 글자 크기로 쓰므로 이 칸 밖에 둔다. */}
             <div className="main-view" style={zoomStyle(bodyZoom)} data-zoom-scope={view}>
+            <Slot name="main">
             {view === "home" && <Home startChat={startChat} actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={openThread}
               onStartIsolated={async (cwd, baseCommit, text, isCurrent) => {
                 const active = session.current;
@@ -1265,6 +1277,8 @@ export function App() {
                   <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()}
                     onDraftTask={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? openTaskEditor : undefined}
                     onQuote={quoteIntoDraft} onFork={() => void forkOpenThread()}
+                    dot={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? dot : undefined}
+                    onDotSettled={refreshAttention}
                     onAnswer={(text) => {
                       const sender = session.current;
                       return submitAgentAnswer(window.akra.agentUi, openThreadId, text,
@@ -1307,9 +1321,11 @@ export function App() {
                 {remoteWritable && <RemoteComposer newGoal={newGoal} openThread={openRemoteThread} host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} />}
               </ConversationStoreContext.Provider>
             )}
+            </Slot>
             </div>
             <TerminalDock bridge={window.akra.terminal} />
           </main>
+          <Slot name="right-panel">
           {panel && (
             <RightPanel panel={panel} maximized={panelMaximized} allowReviewSplit={canExpandReview} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions}>
               {panel === "tunnel" && <TunnelMonitor key={delegationWorkspace} bridge={window.akra.tunnel} delegationSettings={delegationSettings}
@@ -1394,6 +1410,7 @@ export function App() {
               {panel === "docs" && <DocumentsPanel state={documents} onRefresh={() => setDocumentsRefresh((count) => count + 1)} onOpenChanged={markDocumentRead} />}
             </RightPanel>
           )}
+          </Slot>
           {dotDock !== null && dotDockVisible && <DotDock host={dotDock.host} dotId={dotDock.dotId} request={dotGatewayRequest} visible={!panelMaximized} />}
           {chatDock !== null && chatDockVisible && <ChatDock key={JSON.stringify([chatDock.host, chatDock.chatId])} host={chatDock.host} chatId={chatDock.chatId} readChat={readChat} />}
         </div>

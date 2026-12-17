@@ -34,11 +34,15 @@ Target의 키 끝에는 source SHA를 붙인다. 같은 컴파일 조건에서 s
 저장할 수 있다. 동일한 immutable key의 오래된 결과만 계속 복원하는 구조를 피한다.
 같은 source의 변경 없는 재실행은 exact snapshot을 재사용한다.
 
-저장은 성공한 `main`·`prerelease` **push job**에서만 한다. PR·수동 실행·그 외
-branch push는 restore-only이다. 따라서 PR merge ref마다 큰 target archive를 만들지
-않으며, PR 대상이 기본 브랜치 main이 아닌 prerelease일 때도 해당 base branch push가
-캐시를 공급한다. 임시 integration branch에 PR들을 모으는 작업은 캐시 저장 주체가
-아니다. GitHub의 branch scope를 우회하거나 PR 캐시를 base branch에 승격하지 않는다.
+[저장 허용 조건](../../scripts/ci-cache.mjs)은 `prerelease` push 또는
+`dev` 브랜치의 `dev-after-merge.yml` push·복구용 수동 실행이다.
+`main` push, PR, 그 밖의 수동 실행에는 저장을 허용하지 않는다.
+허용 조건만으로 캐시가 생기지는 않는다. 각 job에 저장 단계가 있어야 하며,
+검증 성공과 target 입력 봉인 등 해당 단계의 조건을 만족해야 한다.
+Sonar push Clippy는 `prerelease`에서도 복원만 한다.
+[실제 lint 캐시 사용 기록](../validation/sonar-clippy-cache-3655.md)에서
+기본 브랜치인 `prerelease`의 캐시를 `dev`가 복원한 사례와
+같은 `dev` 브랜치의 빌드 캐시를 lint에 쓸 수 없는 이유를 확인할 수 있다.
 
 Source가 바뀐 성공 push마다 lane별 target 키가 생길 수 있다. 키 수·압축 용량은
 최종 Actions 자료와 서비스의 캐시 사용량으로 관찰해야 하며 이번 구현에서는 삭제 API,

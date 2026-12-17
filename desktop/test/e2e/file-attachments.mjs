@@ -80,7 +80,7 @@ try {
     await windowScenario(async page => {
       await page.getByTestId("composer-input").fill("review this");
       await page.getByText("파일·행 첨부", { exact: true }).click();
-      await page.getByLabel("저장소 상대 경로").fill("sample.txt");
+      await page.locator("details").filter({ has: page.getByText("파일·행 첨부", { exact: true }) }).getByLabel("저장소 상대 경로").fill("sample.txt");
       await page.getByLabel("시작 줄").fill("2");
       await page.getByLabel("끝 줄").fill("2");
       await page.getByRole("button", { name: "선택 첨부" }).click();

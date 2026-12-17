@@ -129,7 +129,7 @@ impl TurnContext {
             paths: params.paths,
         };
         let manifest_scope = scope.clone();
-        let manifest = tokio::task::spawn_blocking(move || {
+        let manifest = super::lifecycle::spawn_blocking(move || {
             service.capture_turn_manifest(&manifest_scope, None)
         })
         .await??
@@ -257,7 +257,7 @@ impl TurnContext {
         };
         let saved = delivery.clone();
         let scope = proposal.scope;
-        let (cwd, payload) = tokio::task::spawn_blocking(move || {
+        let (cwd, payload) = super::lifecycle::spawn_blocking(move || {
             let comparison = service.capture_turn_manifest(&scope, Some(&saved.manifest_id))?;
             ensure!(
                 !comparison.changed && comparison.manifest.id == saved.manifest_id,
@@ -319,7 +319,7 @@ impl TurnContext {
         {
             let turn_id = turn_id.to_owned();
             let service = service.clone();
-            let saved = tokio::task::spawn_blocking(move || {
+            let saved = super::lifecycle::spawn_blocking(move || {
                 service.accept_turn_context(&pending.cwd, &pending.delivery, &turn_id)
             })
             .await;

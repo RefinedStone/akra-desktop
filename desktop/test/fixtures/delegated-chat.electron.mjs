@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { app, BaseWindow, powerMonitor, session } from "electron";
 
 import { DELEGATED_CHAT_PARTITION, DelegatedChatWindow } from "../../src/main/delegatedChatWindow.ts";
+import { sampleGoalPage } from "../../src/main/goalPageActivity.ts";
 import { createDelegatedChatPage } from "../../src/main/delegatedChatPage.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "akra-chat-window-"));
@@ -44,6 +45,18 @@ void app.whenReady().then(async () => {
       await contents.executeJavaScript(`document.getElementById("escape").click()`);
       await blocked;
       assert.equal(await page.url(), url);
+      await page.evaluate(() => {
+        document.body.insertAdjacentHTML("beforeend", `<article data-message-author-role="user">[fixture]</article>
+          <div id="prompt-textarea" class="ProseMirror" contenteditable="true">
+            <p data-empty-paragraph data-placeholder="hint"><span class="ProseMirror-widget" data-cumberbatch
+              inert aria-hidden="true" contenteditable="false"><span>suggestion</span></span><br></p>
+          </div>`);
+      });
+      const probe = () => page.evaluate(sampleGoalPage, { marker: "[fixture]", url });
+      assert.equal((await probe()).draft, false);
+      await page.evaluate(() => document.querySelector("#prompt-textarea p").prepend("typed"));
+      assert.equal((await probe()).draft, true);
+      assert.equal(await page.evaluate(() => document.querySelector("#prompt-textarea p").textContent), "typedsuggestion");
       await page.evaluate(() => document.querySelector("#fixture-input").focus());
       await page.insertText("first generation");
       powerMonitor.emit("lock-screen");

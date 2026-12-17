@@ -25,6 +25,8 @@ export interface GatewayConnectionOptions {
   endpoint: string;
   /** Gateway 가 중계할 app-server 호스트이다 (plan 25). 없으면 `local` 이다. */
   host?: string;
+  /** Only the local Web Host owner supplies both control mode and its launcher. */
+  localControl?: boolean;
   onMessage(text: string): void;
   onState(state: ConnectionState): void;
   /** 접속이 실패했을 때 데몬을 시작한다. 없으면 시작하지 않는다. */
@@ -38,18 +40,42 @@ export function nextReconnectDelay(currentMs: number, maxMs = RECONNECT_MAX_MS):
   return Math.min(currentMs * 2, maxMs);
 }
 
+type GatewaySocket = Pick<WebSocket, "close" | "send" | "readyState"> & {
+  on(event: "open", listener: () => void): void;
+  on(event: "message", listener: (data: WebSocket.RawData, binary: boolean) => void): void;
+  on(event: "error", listener: (error: NodeJS.ErrnoException) => void): void;
+  on(event: "close", listener: (code: number, reason: Buffer) => void): void;
+};
+type OpenSocket = (endpoint: string, host?: string) => GatewaySocket;
+
+function openGatewaySocket(endpoint: string, host?: string): GatewaySocket {
+  // The URL names the route; the physical transport is the unix socket or named pipe.
+  const url = host ? "ws://localhost/host/" + encodeURIComponent(host) : "ws://localhost/";
+  return new WebSocket(url, {
+    createConnection: () => connect(endpoint),
+    perMessageDeflate: false,
+    maxPayload: MAX_MESSAGE_BYTES,
+  });
+}
+
 export class GatewayConnection {
-  private socket: WebSocket | undefined;
+  private socket: GatewaySocket | undefined;
   private retryTimer: NodeJS.Timeout | undefined;
   private retryDelayMs: number;
   private lastDaemonStartAt = Number.NEGATIVE_INFINITY;
   private closed = false;
+  private started = false;
 
-  constructor(private readonly options: GatewayConnectionOptions) {
+  constructor(
+    private readonly options: GatewayConnectionOptions,
+    private readonly openSocket: OpenSocket = openGatewaySocket,
+  ) {
     this.retryDelayMs = options.reconnectInitialMs ?? RECONNECT_INITIAL_MS;
   }
 
   start(): void {
+    if (this.started || this.closed) return;
+    this.started = true;
     this.connect();
   }
 
@@ -63,10 +89,13 @@ export class GatewayConnection {
   }
 
   close(): void {
+    if (this.closed) return;
     this.closed = true;
     clearTimeout(this.retryTimer);
-    this.socket?.close();
+    this.retryTimer = undefined;
+    const socket = this.socket;
     this.socket = undefined;
+    socket?.close();
   }
 
   private connect(): void {
@@ -75,37 +104,31 @@ export class GatewayConnection {
     }
     const { endpoint, host } = this.options;
     this.options.onState({ phase: "connecting", endpoint });
-    // 호스트 이름은 의미가 없다. 실제 통로는 unix 소켓이나 named pipe 이다.
-    const socket = new WebSocket(host ? `ws://localhost/host/${encodeURIComponent(host)}` : "ws://localhost/", {
-      createConnection: () => connect(endpoint),
-      perMessageDeflate: false,
-      maxPayload: MAX_MESSAGE_BYTES,
-    });
+    if (this.closed) return;
+    const socket = this.openSocket(endpoint, host);
     this.socket = socket;
+    const isCurrent = () => this.socket === socket && !this.closed;
     let opened = false;
     let failure: string | undefined;
 
     socket.on("open", () => {
+      if (!isCurrent()) return;
       opened = true;
       this.retryDelayMs = this.options.reconnectInitialMs ?? RECONNECT_INITIAL_MS;
       this.options.onState({ phase: "connected", endpoint });
     });
     socket.on("message", (data, isBinary) => {
-      if (!isBinary) {
+      if (isCurrent() && !isBinary) {
         this.options.onMessage(data.toString());
       }
     });
     socket.on("error", (error: NodeJS.ErrnoException) => {
-      failure = error.code ?? error.message;
+      if (isCurrent()) failure = error.code ?? error.message;
     });
     socket.on("close", (code, reason) => {
-      if (this.socket === socket) {
-        this.socket = undefined;
-      }
-      // An intentional close during the WebSocket handshake must not spawn a daemon.
-      if (this.closed) {
-        return;
-      }
+      // A stale or deliberately retired socket cannot change state, launch a daemon, or retry.
+      if (!isCurrent()) return;
+      this.socket = undefined;
       if (code === CLOSE_UNKNOWN_HOST) {
         const detail =
           reason.toString() === LOGIN_REJECTED_REASON
@@ -123,7 +146,9 @@ export class GatewayConnection {
 
   private maybeStartDaemon(): void {
     const now = this.options.now?.() ?? Date.now();
-    if (!this.options.startDaemon || now - this.lastDaemonStartAt < DAEMON_START_COOLDOWN_MS) {
+    const { host, localControl } = this.options;
+    const ownerControl = host === "akra-control" && localControl === true;
+    if ((host && !ownerControl) || !this.options.startDaemon || now - this.lastDaemonStartAt < DAEMON_START_COOLDOWN_MS) {
       return;
     }
     this.lastDaemonStartAt = now;
@@ -141,7 +166,11 @@ export class GatewayConnection {
       retryInMs: delay,
       ...(detail ? { detail } : {}),
     });
+    if (this.closed) return;
     this.retryDelayMs = nextReconnectDelay(delay, this.options.reconnectMaxMs ?? RECONNECT_MAX_MS);
-    this.retryTimer = setTimeout(() => this.connect(), delay);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      this.connect();
+    }, delay);
   }
 }

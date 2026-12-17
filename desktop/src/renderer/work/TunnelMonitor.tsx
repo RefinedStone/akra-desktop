@@ -198,7 +198,7 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationS
       <section className="work-section" aria-label="ChatGPT 도구 실행 위치">
         <h3>ChatGPT 도구 실행 위치</h3>
         {!toolHosts ? <p role="status">도구 host 설정 읽는 중…</p>
-          : toolHosts.status === "missing" ? <p className="muted">도구 host 설정이 없습니다. 도구 없는 대화는 계속 사용할 수 있습니다.</p>
+          : toolHosts.status === "missing" ? <p className="muted">tools.json이 없습니다. Gateway가 ChatGPT 계정에 연결된 Tunnel connector를 원격 host로 찾아 새 대화의 선택지에 보입니다.</p>
           : toolHosts.status === "invalid" ? <p className="warning" role="status">도구 host 설정을 읽을 수 없습니다. Gateway의 tools.json을 확인하세요. 안전을 위해 목록을 표시하지 않습니다.</p>
           : toolHosts.hosts.length === 0 ? <p className="muted">등록된 도구 host가 없습니다. 새 대화는 도구 없이 시작합니다.</p>
           : <ul>{toolHosts.hosts.map(host => <li className="work-item" key={host.id}>

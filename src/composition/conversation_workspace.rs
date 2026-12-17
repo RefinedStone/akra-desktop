@@ -17,7 +17,7 @@ pub(crate) fn build() -> Arc<dyn ConversationWorkspacePort> {
             let location = if create {
                 Some(SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(cwd)?)
             } else {
-                SqlitePlanningAuthorityAdapter::resolve_authority_location_for_read(cwd)?
+                SqlitePlanningAuthorityAdapter::resolve_worktree_location_for_read(cwd)?
             };
             Ok(location.map(|location| ConversationWorkspaceStoreLocation {
                 repository_dir: location.canonical_repo_root,

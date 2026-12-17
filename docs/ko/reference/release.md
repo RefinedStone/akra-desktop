@@ -74,7 +74,9 @@ akra
 ```
 
 Windows PowerShell에서도 workspace로 이동해 `akra`를 실행합니다. Bundle launcher는 `akra.cmd`이며
-native binary를 직접 실행할 수도 있습니다.
+native binary를 직접 실행할 수도 있습니다. 전체 화면 제거 이후 후보에서 무인자 `akra`는 Gateway를
+띄우지 않고 도움말 출력 후 0으로 끝납니다. 대화형 작업은 Desktop에서 하고 시작·종료 명령은
+`akra gateway --help`에서 확인합니다. 이미 배포된 구형 버전은 다르게 동작할 수 있습니다.
 
 주요 설정:
 
@@ -87,16 +89,28 @@ GitHub 쓰기 전 `bash scripts/gh-akra.sh auth write-status`를 실행합니다
 scan은 지원하지 않으며 GitHub API helper는 repository credential helper나 credential file을 직접
 읽지 않습니다.
 
-## Smoke check
+## 빠른 인수 검사
 
-1. Linux에서는 `codex sandbox -C "$PWD" -P :read-only /usr/bin/true` 통과를 확인합니다.
-2. 실제 workspace에서 Akra를 실행하고 시작 진단을 확인합니다.
-3. 이전 session 또는 새 draft를 열고 prompt 하나를 streaming합니다.
-4. Planning이 범위에 있으면 `:planning`, `:queue`를 엽니다.
-5. GitHub polling을 설정했다면 기대한 review 상태를 확인합니다.
-6. 종료 후 terminal restore를 확인합니다.
+아래는 배포 후보를 확인할 때 따를 절차이며 설치 검증 완료 기록이 아닙니다. 별도 테스트 Git 저장소와 새
+`AKRA_HOME`·`CODEX_HOME`을 사용하세요. 상속된 `AKRA_GATEWAY_ENDPOINT`를 해제하고 실계정과
+자격 증명은 사용하지 않습니다. 내장 데몬을 확인할 때는 별도 데몬을 두거나 `AKRA_GATEWAY_BIN`을 지정하지 않습니다.
 
-Platform 변경은 [검증 가이드](validation.md)에 따라 evidence를 기록합니다.
+1. Linux에서 필요하다면 테스트 저장소에서 `codex sandbox -C "$PWD" -P :read-only /usr/bin/true`로
+   Codex sandbox를 확인합니다.
+2. 후보의 `akra`, `akra --help`를 입력 없이 실행해 도움말·종료 코드 0·터미널 모드 유지와 설정·데몬 미생성을
+   확인합니다. `akra describe --json`은 커널 명세, `akra gateway --help`는 데몬 명령을 표시합니다.
+3. 격리된 로컬 테스트 제공자로 `akra gateway start --json`을 실행해 주소가 테스트 프로필 소유인지
+   확인합니다. 다시 실행하면 `reused: true`여야 합니다. `akra-gateway`가 별도 바이너리로 제공된다면
+   무인자 실행은 도움말이 아니라 포그라운드 데몬 시작입니다.
+4. `akra doctor <workspace> --human`, `akra queue <workspace> --json`,
+   `akra kernel query planning --workspace <workspace> --json`으로 같은 테스트 저장소만 조회합니다.
+   `<workspace>`는 실제 절대 경로로 바꿉니다. 빈 저장소에 planning 기록이 없어도 되며,
+   이 검사에서 초기화, 실제 대화 재개, 모델 턴, 게시를 하지 않습니다.
+5. 같은 프로필에서 `akra gateway stop --json`으로 데몬이 종료됐는지 확인합니다. `gateway_busy`라면
+   남아 있는 의존 작업을 기록하고 강제 종료하지 않습니다.
+
+후보 SHA, 운영체제, 사용한 런처·바이너리, 관측 결과를 기록합니다. 소스·모의 시험을 설치본 업그레이드
+검증으로 간주하지 않습니다. [터미널 CLI 검증](../../validation/tui-r6-removal.md)을 참고하세요.
 
 ## Publication 계약
 

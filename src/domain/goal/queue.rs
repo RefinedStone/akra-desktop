@@ -4,11 +4,87 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Decision {
+    pub task_id: String,
+    pub choice: String,
+    pub reason: String,
+}
+
+/// One coordinator request. Saved before the send; a restart reads the same request again.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Coordination {
+    pub key: String,
+    /// The goal revision of the question. An answer applies only to this revision.
+    pub revision: u64,
+    pub state: CoordinationState,
+    pub at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CoordinationState {
+    Sent,
+    Answered,
+    /// The coordinator found the question outside the delegation. A person answers.
+    Escalated,
+    /// No answer can be used. A person answers. The request is never sent again.
+    Failed,
+}
+
+pub(crate) const COORDINATION_LIMIT: u8 = 2;
+
+/// One coordinator AI answer to the question of one step and plan version.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Advice {
+    pub task_id: String,
+    pub plan_version: u64,
+    pub question: String,
+    pub answer: String,
+    pub at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DeferredStep {
+    pub checkpoint: String,
+    pub resumes: u8,
+    pub repairs: u8,
+}
+
 #[derive(Default, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Book {
     pub generation: u64,
     pub goals: Vec<Goal>,
+    /// Journal format (#3745). A binary never writes a journal newer than `GOAL_BOOK_SCHEMA`:
+    /// it would drop the fields it does not know. Books before #3745 have no value (0).
+    #[serde(default)]
+    pub schema: u32,
+    /// Applied `goal/control` request keys (#3737). Each is saved in the same write as its change.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub controls: Vec<ControlReceipt>,
 }
+
+/// The key and input digest of one applied control. The oldest go first after `CONTROL_RECEIPTS`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ControlReceipt {
+    pub key: String,
+    pub fingerprint: String,
+}
+
+pub(crate) const CONTROL_RECEIPTS: usize = 256;
+
+impl Book {
+    pub(crate) fn remember_control(&mut self, receipt: ControlReceipt) {
+        self.controls.push(receipt);
+        let excess = self.controls.len().saturating_sub(CONTROL_RECEIPTS);
+        self.controls.drain(..excess);
+    }
+}
+
+pub(crate) const GOAL_BOOK_SCHEMA: u32 = 1;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Event {
@@ -71,6 +147,22 @@ pub(crate) enum ArtifactChange {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Goal {
+    #[serde(default)]
+    pub host_evidence: HostEvidence,
+    #[serde(default)]
+    pub auto_handoff: bool,
+    #[serde(default)]
+    pub handoff_used: bool,
+    #[serde(default)]
+    pub opening_room: bool,
+    #[serde(default)]
+    pub probes: u16,
+    #[serde(default)]
+    pub reconnects: u8,
+    #[serde(default)]
+    pub probe_after: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<ExecutionIntent>,
     pub id: String,
     pub goal: String,
     pub revision: u64,
@@ -105,6 +197,10 @@ pub(crate) struct Goal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_evidence_key: Option<String>,
     pub sequence: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<super::GoalPull>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pull_history: Vec<super::GoalPull>,
     pub resumes: u8,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub continuations: Vec<Continuation>,
@@ -141,6 +237,30 @@ pub(crate) struct Goal {
     pub report: Option<String>,
     pub checkpoints: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decisions: Vec<Decision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guidance: Option<String>,
+    /// Coordinator AI answers (#3743). Kept apart from `guidance`: they never widen the delegation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub advice: Vec<Advice>,
+    /// A blocked question goes to the coordinator role before a person (#3744). Opt-in per goal.
+    #[serde(default)]
+    pub coordinate: bool,
+    /// (auto, coordinate) at creation. Old records do not preserve these facts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_options: Option<(bool, bool)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordination: Option<Coordination>,
+    #[serde(default)]
+    pub coordinations: u8,
+    /// The project that owns this goal across repositories (#3739).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<super::ProjectLink>,
+    #[serde(default)]
+    pub awaiting_decision: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred: Option<DeferredStep>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verified_steps: Vec<VerifiedStepEvidence>,
     pub approved: bool,
     /// Full automation: plan approval, user-review criteria, follow-ups and tool cards need no person.
@@ -149,6 +269,31 @@ pub(crate) struct Goal {
     pub previous_rooms: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff: Option<RoomHandoff>,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum HostEvidence {
+    #[default]
+    Legacy,
+    Active,
+    Unknown,
+    Settled,
+}
+
+/// Immutable snapshot committed with the send intent. Never derive an old
+/// attempt's owner from the room currently selected in the client.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExecutionIntent {
+    pub goal: String,
+    pub plan_version: u64,
+    pub task: String,
+    pub generation: u64,
+    pub request: String,
+    pub thread: String,
+    pub scope: String,
+    pub target: Option<crate::domain::goal_orchestration::model::ExecutionTarget>,
 }
 
 /// Automatic follow-ups per step in full automation. A manual goal keeps one of each.
@@ -161,7 +306,14 @@ impl Goal {
     }
 
     pub(crate) fn holds_slot(&self) -> bool {
-        self.active.is_some() || self.process_unconfirmed || self.handoff_pending()
+        self.active.is_some()
+            || self
+                .coordination
+                .as_ref()
+                .is_some_and(|c| c.state == CoordinationState::Sent)
+            || self.process_unconfirmed
+            || self.handoff_pending()
+            || self.opening_room
     }
 
     pub(crate) fn handoff_pending(&self) -> bool {
@@ -176,6 +328,14 @@ impl Goal {
             id,
             goal,
             revision: 1,
+            auto_handoff: false,
+            handoff_used: false,
+            opening_room: false,
+            host_evidence: HostEvidence::Legacy,
+            probes: 0,
+            reconnects: 0,
+            probe_after: None,
+            execution: None,
             thread_id: r.thread_id,
             host: r.host,
             backend: r.backend,
@@ -197,6 +357,8 @@ impl Goal {
             last: r.last,
             terminal_evidence_key: None,
             sequence: 0,
+            pull: None,
+            pull_history: Vec::new(),
             resumes: 0,
             continuations: vec![],
             repairs: 0,
@@ -224,6 +386,16 @@ impl Goal {
             }],
             report: None,
             checkpoints: vec![],
+            decisions: vec![],
+            guidance: None,
+            advice: Vec::new(),
+            coordinate: false,
+            initial_options: None,
+            coordination: None,
+            coordinations: 0,
+            project: None,
+            awaiting_decision: false,
+            deferred: None,
             verified_steps: vec![],
             approved: false,
             auto: false,
@@ -262,6 +434,9 @@ impl Goal {
         }
     }
     pub(crate) fn reserve(&mut self, now: i64) -> String {
+        // A new worker turn can ask a new question. Settings/revision changes
+        // alone must not resubmit a failed or escalated coordinator request.
+        self.coordination = None;
         self.sequence += 1;
         if let Some(handoff) = &mut self.handoff
             && handoff.stage == RoomHandoffStage::Ready
@@ -270,6 +445,21 @@ impl Goal {
             handoff.first_attempt = Some(self.sequence);
         }
         let key = format!("goal-{}-{}", self.id, self.sequence);
+        self.execution = if self.approved {
+            self.tasks.get(self.index).map(|task| ExecutionIntent {
+                goal: self.id.clone(),
+                plan_version: self.plan_version,
+                task: task.id.clone(),
+                generation: self.sequence,
+                request: key.clone(),
+                thread: self.thread_id.clone(),
+                scope: self.scope.clone(),
+                target: self.target.clone(),
+            })
+        } else {
+            None
+        };
+        self.probe_after = None;
         self.active = Some(key.clone());
         self.terminal_evidence_key = None;
         self.recovery = None;
@@ -311,7 +501,21 @@ impl Goal {
             attempt.sequence.is_none() && attempt.remaining.is_some() && attempt.task_id == task.id
         })
     }
+    pub(crate) fn push_pull_history(&mut self, binding: super::GoalPull) {
+        if self.pull_history.len() >= 32 {
+            self.pull_history.remove(0);
+        }
+        self.pull_history.push(binding);
+    }
     pub(crate) fn finish_step(&mut self, now: i64) {
+        if self.human_boundary_pending() || self.hold_unfinished_goal(now) {
+            return;
+        }
+        let next = self.checkpoint_field("nextTaskId");
+        if let Some(binding) = self.pull.take() {
+            self.push_pull_history(binding);
+        }
+        self.awaiting_decision = false;
         self.verified_checkpoint_at = Some(now);
         if let Some(record) = self.verification.as_ref()
             && self
@@ -342,9 +546,31 @@ impl Goal {
             .push(self.report.take().unwrap_or_default());
         self.index += 1;
         self.pending_evidence = false;
+        self.probes = 0;
+        self.reconnects = 0;
+        self.probe_after = None;
+        self.host_evidence = HostEvidence::Legacy;
         self.resumes = 0;
         self.repairs = 0;
         self.progress_at = now;
+        if let Some(saved) = self.deferred.take() {
+            self.verification = None;
+            self.awaiting_decision = true;
+            self.report = Some(saved.checkpoint);
+            self.repairs = saved.repairs;
+            self.resumes = saved.resumes;
+            self.change(
+                Phase::Blocked,
+                "독립 단계 완료 · 보류한 단계의 결정 필요",
+                now,
+            );
+            return;
+        }
+        if self.auto
+            && let Some(id) = next
+        {
+            self.prioritize_ready(&id, now);
+        }
         if self.index == self.tasks.len() {
             self.report = Some(
                 self.tasks

@@ -474,7 +474,7 @@ export class DelegatedChatDriver {
     const prior = submission?.previousMarker;
     const expectedUrl = submission?.session.mode === "continue" ? submission.session.chatUrl : undefined;
     const activity = this.activity;
-    const denyPreviousTurn = (reason: "chat_previous_turn_changed" | "chat_previous_turn_unknown" | "chat_previous_draft_present", action?: string) => {
+    const denyPreviousTurn = (reason: "chat_previous_turn_changed" | "chat_previous_turn_unknown" | "chat_previous_draft_present" | "chat_conversation_length", action?: string) => {
       // The core can ask for confirmation after pressing the button. Its journal owns delivery then.
       if (action !== "confirm") this.deny(id, { delivery: "not_sent", phase: "blocked", reason });
       throw Object.assign(new Error(reason), { chatObservation: { phase: "blocked", reason } });
@@ -504,6 +504,7 @@ export class DelegatedChatDriver {
     };
     return {
       assertActive,
+      pickerFailure: (stage, reason) => page.pickerFailure?.(stage, reason),
       async evaluate<A, R>(fn: (args: A) => R, args: A): Promise<Awaited<R>> {
         assertActive();
         const input = args as { action?: string; marker?: string; expectedUrl?: string };
@@ -518,6 +519,9 @@ export class DelegatedChatDriver {
           const sample = await page.evaluate(sampleGoalPage, { marker: prior, url: expectedUrl });
           assertActive();
           if (!isGoalPageReadFresh(startedAt)) denyPreviousTurn("chat_previous_turn_unknown", input.action);
+          if (sample?.roomMatch && sample.roomLimit && sample.draft !== true && input.action === "focus") {
+            denyPreviousTurn("chat_conversation_length", input.action);
+          }
           if (sample?.roomMatch && input.action === "focus" && sample.draft === true) {
             denyPreviousTurn("chat_previous_draft_present", input.action);
           }

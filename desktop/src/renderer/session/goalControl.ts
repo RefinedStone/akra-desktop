@@ -5,7 +5,7 @@ export const goalReadinessLabels = {
   ready: "ChatGPT 계정 확인 완료",
   loginRequired: "ChatGPT 로그인 필요",
   accountMismatch: "기존 실행 계정과 불일치",
-  accountUnverified: "ChatGPT 계정 확인 불가",
+  accountUnverified: "ChatGPT 계정 확인 불가 · 로그인 후 기존 대화의 계정을 확인할 수 없으면 새 대화에서 목표를 시작하세요.",
   driverUnavailable: "ChatGPT 웹 실행기 연결 필요",
   manual: "ChatGPT 수동 창을 닫아 주세요",
   challenge: "ChatGPT 브라우저 확인 필요",
@@ -65,6 +65,11 @@ export interface GoalTask {
   acceptanceCriteria: string[];
 }
 
+export const toolReceiptLimitLabels = {
+  legacyReader: "읽기 버전 미확인 · 256 KiB 제한",
+  unknownWriter: "호스트 관측 한도 미확인",
+};
+
 export const toolReceiptLabels = {
   unobserved: "도구 관측 대기",
   noToolHost: "지정된 도구 호스트 없음",
@@ -107,8 +112,46 @@ export const criterionStatusLabels = {
   passed: "통과", failed: "미충족", pending: "대기 중", unavailable: "미확인",
 };
 
+export const toolDenialLabels = {
+  workspace: "승인된 작업공간과 경로를 확인하세요",
+  role: "현재 역할에 허용되지 않은 도구입니다",
+  command: "호스트에 등록한 빌드·검증 명령만 실행할 수 있습니다",
+  duplicate: "이미 요청한 변경입니다. 기존 결과를 확인하세요",
+  unsupported: "호스트에서 지원하지 않는 도구입니다",
+};
+
+export function toolReceiptLabel(receipt: NonNullable<Goal["toolReceipt"]>) {
+  const reason = receipt.limit && toolReceiptLimitLabels[receipt.limit];
+  return reason ? toolReceiptLabels[receipt.state] + " · " + reason : toolReceiptLabels[receipt.state];
+}
+
+export function toolPolicyLabel(goal: Goal) {
+  if (!goal.approved) return "계획 작성 · 도구 사용 안 함";
+  if (goal.recovery?.state === "awaitingApproval") return "웹 도구 승인 대기 · 요청 내용을 확인하세요";
+  if (goal.toolDenial) return toolDenialLabels[goal.toolDenial];
+  if (!goal.host || goal.toolReceipt?.state === "noToolHost") return "도구 호스트 미지정";
+  if (goal.toolReceipt?.state === "remoteUnsupported") return "원격 호스트 기능 확인 불가";
+  if (goal.hostEvidence && goal.hostEvidence !== "legacy") return "구현 · 작업공간 파일과 등록 명령 허용 · 외부 게시 제외";
+  return "기존 연결 · 모델과 커넥터의 도구 노출 여부 미확인";
+}
+
 export interface GoalKey { id: string; revision: number }
+export interface HostCapacity {
+  token?: string; revision?: number; stopped?: boolean; override?: boolean; meter?: boolean;
+  reason: "legacy" | "unsupported" | "unavailable" | "stopped" | "stale" | "external" | "full" | "room" | "managed" | "waiting" | "available";
+  room?: number; managed?: number; total?: number; local?: number; ade?: number; used?: number | null; external?: number | null; meterStale?: boolean; waiting?: number;
+}
+export interface PullLink { repository: string; number: number; base: string; head: string; mergeIndex: number; reviewIndex?: number }
+interface GoalPull {
+  link: PullLink; nextCheckAt: number; taskId: string;
+  receipt?: { mergeCommit: string; mergedAt: number; mergedBy: string; reviewer?: string | null; observedAt: number } | null;
+}
 export interface Goal extends GoalKey {
+  pull?: GoalPull;
+  pullHistory?: GoalPull[];
+  capacity?: HostCapacity;
+  remaining?: { probes: number; reconnects: number; resumes: number; repairs: number };
+  probeAfter?: number | null;
   threadId: string;
   goal: string;
   phase: keyof typeof goalPhases;
@@ -124,6 +167,8 @@ export interface Goal extends GoalKey {
   } | null;
   backend: string;
   host: string;
+  hostEvidence?: "legacy" | "unknown" | "active" | "settled";
+  toolDenial?: keyof typeof toolDenialLabels | null;
   tasks: GoalTask[];
   planBeforeEdit?: GoalTask[] | null;
   planChangeReason?: string | null;
@@ -132,8 +177,11 @@ export interface Goal extends GoalKey {
   turnBlock?: TurnBlock;
   manualConversationUrl?: string;
   approved?: boolean;
-  /** Full automation: plan approval, user-review criteria, follow-ups and tool cards need no person. */
+  /** Managed connections require separate tool approval. */
   auto?: boolean;
+  autoHandoff?: boolean;
+  handoffUsed?: boolean;
+  openingRoom?: boolean;
   index: number;
   resumes: number;
   startedAt: number;
@@ -152,7 +200,7 @@ export interface Goal extends GoalKey {
     nextCheckAt?: number | null;
     criteria: { index: number; source: keyof typeof criterionSourceLabels; status: keyof typeof criterionStatusLabels }[];
   } | null;
-  toolReceipt?: { state: keyof typeof toolReceiptLabels; observedAt?: number | null; expiresAt?: number | null };
+  toolReceipt?: { state: keyof typeof toolReceiptLabels; limit?: keyof typeof toolReceiptLimitLabels; observedAt?: number | null; expiresAt?: number | null };
   toolPending?: boolean;
   toolRunning?: boolean;
   answerProgressAt?: number | null;
@@ -161,6 +209,8 @@ export interface Goal extends GoalKey {
   calls: number;
   report?: string | null;
   checkpoints?: string[];
+  decisionQuestion?: string;
+  decisions?: Array<{ taskId: string; choice: string; reason: string }>;
   previousRooms?: string[];
   handoff?: {
     to: string;
@@ -174,9 +224,12 @@ export interface Goal extends GoalKey {
 
 export type GoalAction = "approve" | "pause" | "resume" | "stop" | "check" | "confirm" | "rework" | "cancel" | "retryNotSent" | "confirmProcesses";
 export type GoalCommand =
+  | (GoalKey & { action: "answer"; answer: string; confirmed: true })
+  | (GoalKey & { action: "linkPr"; confirmed: true; link: PullLink })
+  | (GoalKey & { action: "capacity"; confirmed: true; token: string; hostRevision: number; operation: "stop" | "resume" | "limits" | "reset"; room?: number; managed?: number; total?: number })
   | { action: "list" }
   | { action: "plan"; threadId: string; goal: string; requestId: string; backendId?: string; auto?: boolean }
-  | (GoalKey & ({ action: "edit"; tasks: GoalTask[]; reason?: string } | { action: "auto"; enabled: boolean } | { action: "handoff"; threadId: string; confirmed: true } | { action: GoalAction; confirmed?: boolean }));
+  | (GoalKey & ({ action: "edit"; tasks: GoalTask[]; reason?: string } | { action: "auto" | "autoHandoff"; enabled: boolean } | { action: "handoff"; threadId: string; confirmed: true } | { action: GoalAction; confirmed?: boolean }));
 export type GoalPublish = GoalKey & {
   repository: string;
   confirmed: boolean;

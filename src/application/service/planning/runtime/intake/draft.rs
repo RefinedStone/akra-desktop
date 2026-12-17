@@ -118,14 +118,14 @@ fn map_direction_selection_error(
             PlanningTaskIntakeValidationError::new(
                 "inactive_direction",
                 format!(
-                    "Requested direction `{direction_id}` is not active; use :directions or :planning first."
+                    "Requested direction `{direction_id}` is not active; select an active direction or configure one in the planning controls first."
                 ),
             )
         }
         PlanningActiveDirectionSelectionError::NoActiveDirection => {
             PlanningTaskIntakeValidationError::new(
                 "no_active_direction",
-                "Task intake requires an active planning direction; use :directions or :planning first.",
+                "Task intake requires an active planning direction; select an active direction or configure one in the planning controls first.",
             )
         }
     }

@@ -28,7 +28,7 @@ The first generated global file contains these canonical built-ins. Project file
 | Group | Keys and built-ins | Project |
 | --- | --- | --- |
 | conversation | model = "gpt-5.6-sol"; reasoning_effort = "medium" | yes |
-| tui | show_startup_visual = true; planning_worker_visibility = "normal" | yes |
+| tui (legacy compatibility) | show_startup_visual = true; planning_worker_visibility = "normal" | yes |
 | github | auto_discover_pull_request = true; review_poll_interval_secs = 60; push_remote = "origin"; pull_request_mode = "required" | yes |
 | parallel | integration_branch = "prerelease"; evidence_mode = "observe" | yes |
 | app_server | response_timeout_secs = 15; prompt_log = false | timeout only |

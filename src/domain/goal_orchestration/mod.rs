@@ -4,6 +4,7 @@ pub mod model;
 mod policy;
 
 pub use policy::next_action;
+pub(crate) use policy::verified_action;
 
 #[cfg(test)]
 mod tests;

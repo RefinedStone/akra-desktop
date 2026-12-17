@@ -1,9 +1,15 @@
 use super::*;
+use serde::Deserialize;
 use std::collections::HashSet;
 
-pub(super) fn prompt(goal: &str) -> String {
+pub(super) fn prompt(goal: &str, auto: bool) -> String {
+    let policy = if auto {
+        "목표에 명시된 작업과 전달 방식은 이미 위임됐다. 승인 재확인만을 위한 단계를 만들지 않는다. 기존 결과와 신규 작업의 완료 조건을 구분한다. 기존 결과는 현재 대상에서 실질 요건과 필수 검증을 확인한다. 과거에도 적용하라는 명시가 없는 절차와 방식은 신규 작업에만 요구한다. 예를 들어 기존 머지는 반영 근거로 확인하고 새 PR에 지정한 머지 방식을 적용한다. 실패 시 대안을 포함한다. 반복 대상은 단계 수 한도 안에서 대상별 또는 묶음별로 완료 조건을 명시하고 이미 끝난 단계로 돌아가는 계획을 만들지 않는다. 실제 선행 관계만 dependsOn에 넣고 독립 작업은 분리한다. 단계 외부의 권한은 추정하지 않는다."
+    } else {
+        ""
+    };
     format!(
-        r#"기획만 수행한다. 명령, 도구 실행, 파일 변경, 외부 게시는 금지한다. 아래 목표를 승인 전에 검토할 순차 작업으로 나눈다. 최대 32단계다. 각 작업에 고유 ID와 작업 범위, 산출물, 검증 가능한 완료 기준을 쓴다. 선행 작업은 앞에 있는 ID만 참조한다. 승인 범위나 실행 권한을 확대하지 않는다. 완료 기준은 로컬 파일 존재라면 file:상대경로, 내용은 contains:상대경로:문자열을 쓴다. 다른 기준은 사용자가 확인할 수 있게 명시한다. 마지막 답은 JSON 배열로만 작성한다.
+        r#"기획만 수행한다. 명령, 도구 실행, 파일 변경, 외부 게시는 금지한다. 아래 목표를 승인 전에 검토할 순차 작업으로 나눈다. 최대 32단계다. 각 작업에 고유 ID와 작업 범위, 산출물, 검증 가능한 완료 기준을 쓴다. 선행 작업은 앞에 있는 ID만 참조한다. 승인 범위나 실행 권한을 확대하지 않는다. 완료 기준은 로컬 파일 존재라면 file:상대경로, 내용은 contains:상대경로:문자열을 쓴다. 다른 기준은 사용자가 확인할 수 있게 명시한다. {policy} 마지막 답은 JSON 배열로만 작성한다.
 [{{"id":"T1","title":"작업명","dependsOn":[],"scope":"작업할 범위","deliverables":["확인할 산출물"],"acceptanceCriteria":["완료 조건"]}}]
 목표 데이터 {}"#,
         json!(goal)
@@ -11,7 +17,7 @@ pub(super) fn prompt(goal: &str) -> String {
 }
 pub(super) fn create(
     book: &mut Book,
-    executor: &dyn GoalExecutorPort,
+    executor: &mut dyn GoalExecutorPort,
     p: &Value,
     now: i64,
 ) -> Result<bool> {
@@ -28,9 +34,15 @@ pub(super) fn create(
         valid_id(id) && !goal.is_empty() && goal.len() <= 16000,
         "요청 ID 또는 목표를 확인하세요."
     );
+    let project = project_link(book, id, p)?;
+    let options = (p["auto"] == true, p["coordinate"] == true);
     if let Some(old) = book.goals.iter().find(|g| g.id == id) {
         ensure!(
             old.goal == goal
+                && old.project == project
+                && old
+                    .initial_options
+                    .is_none_or(|original| original == options)
                 && old.backend_id.as_deref().is_none_or(|id| id == backend.id)
                 && (old.thread_id == thread || old.previous_rooms.iter().any(|r| r == thread)),
             "다른 목표가 이 요청 키를 이미 사용했습니다."
@@ -45,12 +57,37 @@ pub(super) fn create(
         "이 방에는 이미 진행 중인 목표가 있습니다."
     );
     executor.goal_support()?;
-    let room = executor.room(thread)?;
+    let room = executor.plan_room(thread)?;
     let mut goal = Goal::create(id.into(), goal.into(), room, now);
     goal.backend_id = Some(backend.id.into());
-    goal.auto = p["auto"] == true;
+    goal.initial_options = Some(options);
+    (goal.auto, goal.coordinate) = options;
+    goal.project = project;
     book.goals.push(goal);
     Ok(true)
+}
+
+/// `project: {id, after}`. A prerequisite must be an existing goal of the same project.
+fn project_link(book: &Book, id: &str, p: &Value) -> Result<Option<ProjectLink>> {
+    let Some(project) = p.get("project") else {
+        return Ok(None);
+    };
+    let link =
+        ProjectLink::deserialize(project).map_err(|_| anyhow!("프로젝트 정보를 확인하세요."))?;
+    ensure!(
+        valid_id(&link.id) && link.after.len() <= 32,
+        "프로젝트 정보를 확인하세요."
+    );
+    for prerequisite in &link.after {
+        ensure!(
+            prerequisite != id
+                && book.goals.iter().any(|g| {
+                    &g.id == prerequisite && g.project.as_ref().is_some_and(|p| p.id == link.id)
+                }),
+            "같은 프로젝트의 선행 목표를 찾을 수 없습니다."
+        );
+    }
+    Ok(Some(link))
 }
 
 fn valid_id(s: &str) -> bool {
@@ -113,6 +150,7 @@ fn validate_review_plan(tasks: &[Task], completed: usize) -> Result<()> {
 pub(super) fn can_edit(goal: &Goal) -> bool {
     goal.phase == Phase::Review
         || (goal.approved
+            && goal.deferred.is_none()
             && goal.phase == Phase::Paused
             && !goal.holds_slot()
             && !goal.stop_requested
@@ -210,6 +248,7 @@ pub(super) fn edit(goal: &mut Goal, p: &Value, now: i64) -> Result<()> {
         goal.plan_before_edit = Some(goal.tasks.clone());
     }
     goal.tasks = tasks;
+    goal.guidance = None;
     goal.plan_change_reason = Some(reason.to_owned());
     goal.report = None;
     goal.verification = None;

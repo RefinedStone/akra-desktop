@@ -70,7 +70,12 @@ pub(crate) enum ContinuationVerification {
 
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Report {
+struct WireReport {
+    next_task_id: Option<String>,
+    block_scope: Option<String>,
+    question: Option<String>,
+    decision: Option<String>,
+    decision_reason: Option<String>,
     pub task_id: String,
     pub status: String,
     #[serde(deserialize_with = "checkpoint_text")]
@@ -90,12 +95,60 @@ fn checkpoint_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct Report {
+    pub status: String,
+    pub checkpoint: String,
+    pub processes_finished: bool,
+}
+
 impl Report {
     pub(crate) fn parse(answer: &str, expected: &str) -> Option<Self> {
-        let r: Self = serde_json::from_str(strip_fence(answer)).ok()?;
-        (r.task_id == expected && !r.checkpoint.trim().is_empty() && r.checkpoint.len() <= 8192)
-            .then_some(r)
+        let r: WireReport = serde_json::from_str(strip_fence(answer)).ok()?;
+        if r.task_id != expected || r.checkpoint.trim().is_empty() || r.checkpoint.len() > 8192 {
+            return None;
+        }
+        let mut checkpoint = r.checkpoint;
+        let hints = [
+            ("nextTaskId", r.next_task_id),
+            ("blockScope", r.block_scope),
+            ("question", r.question),
+            ("decision", r.decision),
+            ("decisionReason", r.decision_reason),
+        ];
+        // Some replies put optional checkpoint fields alongside processesFinished.
+        if hints.iter().any(|(_, hint)| hint.is_some()) {
+            let mut fields =
+                serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&checkpoint)
+                    .unwrap_or_else(|_| {
+                        serde_json::Map::from_iter([("confirmed".into(), checkpoint.into())])
+                    });
+            for (key, hint) in hints {
+                if let Some(value) = hint
+                    && let Some(previous) = fields.insert(key.into(), value.clone().into())
+                    && previous != value
+                {
+                    return None;
+                }
+            }
+            checkpoint = serde_json::Value::Object(fields).to_string();
+        }
+        (checkpoint.len() <= 8192).then_some(Self {
+            // A contradictory done/incomplete or a proposed reordering cannot
+            // settle a person-only question. Termination is still checked first.
+            status: if super::autonomy::human_checkpoint(&checkpoint) {
+                "blocked".into()
+            } else {
+                r.status
+            },
+            checkpoint,
+            processes_finished: r.processes_finished,
+        })
     }
+    pub(crate) fn needs_user(&self) -> bool {
+        super::autonomy::human_checkpoint(&self.checkpoint)
+    }
+
     pub(crate) fn next(
         &self,
         a: &Activity,
@@ -122,14 +175,9 @@ impl Report {
 }
 
 impl Goal {
-    /// The current step's report. Full automation retries a blocked step as unfinished work,
-    /// within its follow-up limit. A manual goal holds a blocked step for a person.
+    /// A decision is not retryable work, even under full automation.
     pub(crate) fn current_report(&self, answer: &str) -> Option<Report> {
-        let mut report = Report::parse(answer, &self.tasks.get(self.index)?.id)?;
-        if self.auto && report.status == "blocked" {
-            report.status = "incomplete".to_owned();
-        }
-        Some(report)
+        Report::parse(answer, &self.tasks.get(self.index)?.id)
     }
 }
 
@@ -140,6 +188,27 @@ pub(crate) fn strip_fence(text: &str) -> &str {
         .and_then(|s| s.strip_suffix("```"))
         .unwrap_or(s)
         .trim()
+}
+
+#[test]
+fn goal_normalizes_only_unambiguous_report_hints() {
+    let mut reply = serde_json::json!({"taskId":"T2","status":"done","processesFinished":true,
+        "checkpoint":{"confirmed":"checked"},"nextTaskId":"T3"});
+    let parse = |v: &serde_json::Value| Report::parse(&v.to_string(), "T2");
+    let expected = serde_json::json!({"confirmed":"checked","nextTaskId":"T3"});
+    assert_eq!(parse(&reply).unwrap().checkpoint, expected.to_string());
+    reply["checkpoint"] = "checked".into();
+    assert_eq!(parse(&reply).unwrap().checkpoint, expected.to_string());
+    reply["checkpoint"] = expected;
+    assert!(parse(&reply).is_some());
+    reply["nextTaskId"] = "T4".into();
+    assert!(parse(&reply).is_none());
+    reply["nextTaskId"] = "T3".into();
+    reply["decision"] = "x".repeat(8192).into();
+    assert!(parse(&reply).is_none());
+    reply["decision"] = "choice".into();
+    reply["unknown"] = true.into();
+    assert!(parse(&reply).is_none());
 }
 
 #[test]

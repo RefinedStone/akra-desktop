@@ -8,7 +8,7 @@ import { delegatedChatHome } from "../main/delegatedChatDriver";
 import { DelegatedChatWindow } from "../main/delegatedChatWindow";
 import { createDelegatedWebDriver } from "../main/delegatedWebDriver";
 import { delegatedTunnelStatus } from "../main/delegatedTunnelStatus";
-import { resolveGatewayLaunchContext, startGatewayDaemon } from "../main/gatewayEndpoint";
+import { resolveGatewayLaunchContext, webHostGatewayOptions } from "../main/gatewayEndpoint";
 import { ManagedTunnelBundle } from "../main/managedTunnelBundle";
 import { keepCredentialIdentity } from "../main/userDataMigration";
 import { CHAT_CONVERSATION } from "../shared/delegatedChat";
@@ -64,8 +64,7 @@ async function main(): Promise<void> {
   let retired = Promise.resolve();
   let closing = false;
   const connection = connectDelegatedChat(
-    { endpoint: launch.endpoint, localControl: true,
-      ...(process.env.AKRA_WEB_HOST_RUNTIME_OWNER === "1" && { startDaemon: () => startGatewayDaemon(launch) }) },
+    await webHostGatewayOptions(launch),
     async (...args) => (await registeredDriver()).dispatch(...args),
   );
 

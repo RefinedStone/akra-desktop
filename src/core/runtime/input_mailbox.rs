@@ -6,6 +6,9 @@ use std::sync::mpsc::{SendError, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+use super::MailboxWaitReason;
+
 use crate::core::app::{CoreInput, TurnStreamEvent};
 use crate::domain::conversation_progressive_activity::MAX_RETAINED_PROGRESSIVE_ACTIVITY_DYNAMIC_BYTES;
 
@@ -36,6 +39,8 @@ struct CoreInputMailbox {
 }
 
 struct CoreInputMailboxState {
+    #[cfg(test)]
+    last_wait_reason: Option<MailboxWaitReason>,
     pending_inputs: VecDeque<CoreInput>,
     control_input_count: usize,
     progressive_segment_count: usize,
@@ -49,6 +54,8 @@ struct CoreInputMailboxState {
 impl CoreInputMailboxState {
     fn new() -> Self {
         Self {
+            #[cfg(test)]
+            last_wait_reason: None,
             pending_inputs: VecDeque::with_capacity(
                 CORE_INPUT_CHANNEL_CAPACITY + CORE_PROGRESSIVE_SEGMENT_CAPACITY,
             ),
@@ -254,6 +261,11 @@ impl fmt::Debug for CoreInputSender {
 }
 
 impl CoreInputWaker {
+    #[cfg(test)]
+    pub(crate) fn last_wait_reason(&self) -> Option<MailboxWaitReason> {
+        self.shared.lock_state().last_wait_reason
+    }
+
     pub(crate) fn wake(&self) {
         let mut state = self.shared.lock_state();
         state.wake_requested = true;
@@ -288,19 +300,35 @@ impl CoreInputReceiver {
         let mut state = self.shared.lock_state();
         loop {
             if let Some(input) = state.pop_next() {
+                #[cfg(test)]
+                {
+                    state.last_wait_reason = Some(MailboxWaitReason::Input);
+                }
                 drop(state);
                 self.shared.changed.notify_one();
                 return Ok(input);
             }
             if state.wake_requested {
                 state.wake_requested = false;
+                #[cfg(test)]
+                {
+                    state.last_wait_reason = Some(MailboxWaitReason::Wake);
+                }
                 return Err(TryRecvError::Empty);
             }
             if state.sender_count == 0 {
+                #[cfg(test)]
+                {
+                    state.last_wait_reason = Some(MailboxWaitReason::Disconnected);
+                }
                 return Err(TryRecvError::Disconnected);
             }
             let now = Instant::now();
             if now >= deadline {
+                #[cfg(test)]
+                {
+                    state.last_wait_reason = Some(MailboxWaitReason::Timeout);
+                }
                 return Err(TryRecvError::Empty);
             }
             state = match self.shared.changed.wait_timeout(state, deadline - now) {

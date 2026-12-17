@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 import { _electron as electron } from "playwright-core";
 import * as fake from "../fake-gateway/fakeGateway.ts";
 
@@ -14,6 +15,19 @@ const host = "chatgpt-poc";
 const userData = mkdtempSync(join(tmpdir(), "akra-e2e-goals-"));
 const writes = [];
 let listUnavailable = false;
+const waitingLists = [];
+function holdGoalList() {
+  const requested = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  waitingLists.push({ requested, release });
+  return {
+    captured: () => Promise.race([
+      requested.promise,
+      delay(12_000, undefined, { ref: false }).then(() => { throw new Error("Goal list was not requested"); }),
+    ]),
+    release: release.resolve,
+  };
+}
 const publications = [];
 const tasks = Array.from({ length: 8 }, (_, i) => ({
   id: "T" + (i + 1), title: ["Diff 구조 분석", "Diff 표시 개선", "회귀 시험"][i] ?? "작업 " + (i + 1),
@@ -21,11 +35,10 @@ const tasks = Array.from({ length: 8 }, (_, i) => ({
   acceptanceCriteria: [i === 3 ? "ci-check:17:Dev Gate" : "회귀 검증"],
 }));
 let authState = "loginRequired";
-let goals = ["A", "B"].map(key => ({
-  id: "other-" + key, threadId: "conversation-" + key, host: "device-" + key, backend: host,
-  revision: 1, phase: "review", goal: "같은 제목", reason: "계획 확인", tasks, index: 0,
-  resumes: 0, calls: 0, available: false, startedAt: Date.now(), progressAt: Date.now(), events: [],
-}));
+// The first real preload/IPC round-trip uses the same synthetic list as the Rust service test.
+// The Gateway is still fake; subsequent state transitions are scripted below.
+const initial = JSON.parse(readFileSync(join(desktop, "../tests/fixtures/goal_contract_v1.json"), "utf8")).snapshot;
+let goals = initial.goals;
 function record(kind, message) {
   goals[0].events.push({ at: Date.now(), kind, message });
 }
@@ -71,9 +84,28 @@ const gatewayOptions = {
           { taskId: "T2", number: 25, url: "https://github.com/example/app/issues/25" },
         ] : [] } };
     }
-    if (method !== "goal/control") return;
+    if (method !== "goal/control" && method !== "goal/plan") return;
+    assert.equal(method, params.action === "plan" ? "goal/plan" : "goal/control");
     if (params.action === "list" && listUnavailable) return { error: { code: -32000, message: "모의 연결 끊김" } };
+    if (params.action === "list" && waitingLists.length) {
+      const { requested, release } = waitingLists.shift();
+      const captured = structuredClone({ goals });
+      requested.resolve(captured);
+      return { result: captured, replyAfter: release.promise };
+    }
     if (params.action !== "list") writes.push(params);
+    if (params.action === "answer") delete goals[0].decisionQuestion;
+    if (params.action === "capacity") {
+      const c = goals[0].capacity;
+      assert.equal(params.hostRevision, c.revision);
+      assert.equal(params.token, c.token);
+      c.revision++;
+      c.stopped = params.operation === "stop";
+      c.reason = c.stopped ? "stopped" : "available";
+      c.meterStale = c.stopped;
+      c.external = 0;
+      c.used = 1;
+    }
     if (params.action === "plan") {
       goals = [{
         id: params.requestId, revision: 1, threadId: params.threadId, goal: params.goal, phase: "review", backend: host,
@@ -114,7 +146,7 @@ const gatewayOptions = {
       revision: goals[0].revision + 1, phase: "stopped", reason: "직접 중지한 작업", hasActive: false,
       recovery: { state: "stopped", nextAction: "none", canStop: false },
     });
-    return { result: { goals } };
+    return { result: goals === initial.goals ? initial : { goals } };
   },
 };
 const startGateway = () => fake.startFakeGateway(endpoint,
@@ -279,6 +311,7 @@ try {
     writeFileSync(process.env.AKRA_QA_COMPACT_SCREENSHOT, Buffer.from(png, "base64"));
   }
   await click("실행 정보");
+  await panel.getByTestId("goal-tool-policy").waitFor();
   await panel.getByTestId("goal-tool-receipt").filter({ hasText: "로컬 Tunnel 도구 기록 · 참고용" }).waitFor();
   await panel.getByText("이 PC Tunnel 연결 미확인").waitFor();
   await panel.getByText("외부 명령 실행 관측").waitFor();
@@ -291,12 +324,27 @@ try {
   assert.equal(await summary.count(), 0);
   assert.equal(writes[1].tasks[0].scope, "Diff 렌더링 조사");
   assert.ok(writes[0].requestId && writes[0].threadId);
+  assert.ok(!gateway.receivedMethods.includes("goal/plan"));
+  assert.equal(gateway.remoteReceivedMethods.filter(method => method === "goal/plan").length, 1);
   assert.equal(writes[0].backendId, host);
   if (process.env.AKRA_QA_SCREENSHOT) {
     await panel.evaluate(element => { element.scrollTop = 0; });
     await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT });
   }
+  // Take an old listing while the goal is running, then deliver it AFTER Pause.
+  // The following poll starts only after the old promise was processed; keep it
+  // held too so it cannot hide a regression by immediately repainting Pause.
+  const oldList = holdGoalList();
+  assert.equal((await oldList.captured()).goals[0].phase, "running");
+  const nextList = holdGoalList();
   await click("일시정지");
+  const resumeAction = panel.getByRole("button", { name: "재개", exact: true });
+  await resumeAction.waitFor();
+  oldList.release();
+  assert.equal((await nextList.captured()).goals[0].phase, "paused");
+  assert.equal(await resumeAction.isVisible(), true, "late list cannot undo the pause response");
+  assert.equal(await panel.getByRole("button", { name: "일시정지", exact: true }).count(), 0);
+  nextList.release();
   await panel.getByRole("button", { name: "작업 중단", exact: true }).waitFor();
   assert.equal(await panel.getByRole("button", { name: "목표 취소", exact: true }).count(), 0);
   await panel.getByText("GitHub 이슈 발행 · 선택 사항").click();
@@ -337,6 +385,7 @@ try {
     recovery: { state: "stalled", nextAction: "observe", canStop: true },
   });
   await panel.getByText("이어가기 후 진척 미확인", { exact: true }).waitFor();
+  if (process.env.AKRA_QA_CAPACITY_DIR) await panel.screenshot({ path: join(process.env.AKRA_QA_CAPACITY_DIR, "unknown.png") });
   assert.match(await panel.getByTestId("goal-progress").innerText(), /37\.5%/);
   await panel.getByRole("button", { name: /^실행 기록/ }).click();
   await panel.getByTestId("goal-timeline").getByText("재연결", { exact: true }).waitFor();
@@ -403,6 +452,11 @@ try {
   gateway = await startGateway();
   app = await launch();
   const restarted = await app.firstWindow();
+  if (process.env.AKRA_QA_CAPACITY_DIR) {
+    const windowHandle = await app.browserWindow(restarted);
+    await windowHandle.evaluate(win => win.webContents.setBackgroundThrottling(false));
+    await windowHandle.dispose();
+  }
   await restarted.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await restarted.getByTestId("remote-thread-entry").first().click();
   const restored = restarted.getByTestId("goal-panel");
@@ -423,7 +477,64 @@ try {
   assert.deepEqual(writes.map(item => item.action), ["plan", "edit", "approve", "pause", "resume", "confirmProcesses", "stop"]);
   assert.deepEqual(publications.map(item => item.confirmed), [false, false, true]);
   assert.ok(!gateway.receivedMethods.includes("goal/control") && !gateway.remoteReceivedMethods.includes("turn/start"));
-  Object.assign(goals[0], { phase: "review", revision: 12, approved: false, handoff: null, index: 0 });
+  const captureHost = async name => {
+    if (!process.env.AKRA_QA_CAPACITY_DIR) return;
+    const bounds = await restored.boundingBox();
+    assert.ok(bounds);
+    const handle = await app.browserWindow(restarted);
+    try {
+      const rect = Object.fromEntries(Object.entries(bounds).map(([key, value]) => [key, Math.round(value)]));
+      const png = await handle.evaluate(async (win, region) => {
+        // A hidden window can still hold the previous frame after a DOM update.
+        win.webContents.invalidate();
+        await win.webContents.capturePage(region, { stayHidden: true });
+        await new Promise(resolve => setTimeout(resolve, 200));
+        const image = await win.webContents.capturePage(region, { stayHidden: true });
+        return image.toPNG().toString("base64");
+      }, rect);
+      assert.ok(png.length);
+      writeFileSync(join(process.env.AKRA_QA_CAPACITY_DIR, name + ".png"), Buffer.from(png, "base64"));
+    } finally { await handle.dispose(); }
+  };
+  await captureHost("handoff");
+  Object.assign(goals[0], { capacity: { token: "host-token", revision: 0, stopped: false, reason: "external", room: 1, managed: 2,
+    total: 3, local: 1, ade: 1, external: 5, used: 6, waiting: 2, meter: true } });
+  const capacity = restored.getByTestId("goal-capacity");
+  await capacity.getByText(/외부 부하로 배정 대기/).waitFor();
+  await restored.evaluate(el => { el.scrollTop = 0; });
+  await captureHost("external");
+  restarted.once("dialog", dialog => void dialog.accept());
+  await capacity.getByRole("button", { name: "새 배정 전체 중지" }).click();
+  await capacity.getByText(/새 배정 중지됨/).waitFor();
+  assert.match(await capacity.innerText(), /ADE 1\/2/);
+  assert.match(await capacity.innerText(), /외부 미확인/);
+  assert.match(await capacity.innerText(), /전체 \?\/3/);
+  await captureHost("stopped");
+  restarted.once("dialog", dialog => void dialog.accept());
+  await capacity.getByRole("button", { name: "새 배정 재개" }).click();
+  await capacity.getByText(/한도 여유/).waitFor();
+  assert.deepEqual(writes.slice(-2).map(item => item.operation), ["stop", "resume"]);
+  await captureHost("resumed");
+  Object.assign(goals[0], { capacity: null, handoff: null, reason: "머지 확인 · 같은 변경의 독립 승인 미확인",
+    pull: { taskId: "T4", link: { repository: "example/app", number: 17, base: "dev", head: "a".repeat(40), mergeIndex: 0, reviewIndex: 1 },
+      nextCheckAt: Date.now() + 10000, receipt: { mergeCommit: "b".repeat(40), mergedBy: "tester", mergedAt: Date.now(), observedAt: Date.now() } } });
+  await restored.getByText(/머지 확인 · bbbbbbbbbbbb/).waitFor();
+  assert.equal(await restored.getByRole("button", { name: "재개", exact: true }).count(), 0);
+  await captureHost("missing-review");
+  Object.assign(goals[0], { pull: null, decisionQuestion: "어떤 배포 대상을 사용할까요?",
+    decisions: [{ taskId: "T1", choice: "기존 PR 검증", reason: "중복 구현 방지" }] });
+  const reply = restored.getByRole("textbox", { name: "목표 결정 답변" });
+  await reply.waitFor();
+  assert.equal(await restored.getByRole("button", { name: "재개", exact: true }).count(), 0);
+  await restored.getByText("주요 결정사항 1").click();
+  await restored.getByText("중복 구현 방지").waitFor();
+  const proceed = restored.getByRole("button", { name: "답변하고 계속" });
+  assert.ok(await proceed.isDisabled());
+  await reply.fill("기존 대상만");
+  await proceed.click();
+  await reply.waitFor({ state: "detached" });
+  assert.deepEqual(writes.at(-1), { action: "answer", id: goals[0].id, revision: goals[0].revision, answer: "기존 대상만", confirmed: true });
+  Object.assign(goals[0], { pull: null, phase: "review", revision: 12, approved: false, handoff: null, index: 0 });
   await restored.getByRole("button", { name: "계획 승인 및 실행" }).waitFor();
   const toggleAutomation = restored.getByTestId("goal-auto-toggle");
   await toggleAutomation.click();

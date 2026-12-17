@@ -369,7 +369,7 @@ pub(super) fn inspect_planning_projection(
             ParallelModeCapabilityState::Blocked,
             "planning workspace is not initialized",
             Some(
-                "open `:planning` and initialize the workspace before enabling parallel mode"
+                "run `akra doctor <workspace>` to inspect the workspace; initialize planning before enabling parallel mode"
                     .to_string(),
             ),
         );
@@ -380,7 +380,7 @@ pub(super) fn inspect_planning_projection(
             ParallelModeCapabilityState::Blocked,
             "planning workspace is not initialized",
             Some(
-                "open `:planning` and initialize the workspace before enabling parallel mode"
+                "run `akra doctor <workspace>` to inspect the workspace; initialize planning before enabling parallel mode"
                     .to_string(),
             ),
         ),

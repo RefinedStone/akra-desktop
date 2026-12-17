@@ -12,6 +12,7 @@ fn new_target(workspace: &std::path::Path, host: Option<&str>) -> WebConversatio
         workspace: workspace.display().to_string(),
         task_id: "task-test-42".into(),
         tool_host_id: host.map(str::to_owned),
+        execution_cwd: None,
     }
 }
 
@@ -237,6 +238,28 @@ async fn common_web_conversation_port_keeps_repository_and_remote_execution_dist
 }
 
 #[tokio::test]
+async fn a_linked_worktree_runs_in_its_own_folder_but_keeps_the_kernel_task_scope() {
+    let directory = temp_directory("common-web-worktree");
+    let worktree = directory.join("linked-worktree");
+    std::fs::create_dir_all(&worktree).unwrap();
+    let shim = open_shim(&directory);
+    let service = ConversationService::new(Arc::new(shim.upstream));
+    let mut target = new_target(&directory, None);
+    if let WebConversationTarget::New { execution_cwd, .. } = &mut target {
+        *execution_cwd = Some(worktree.display().to_string());
+    }
+
+    let receipt = service
+        .submit_web_turn(request_for("linked-worktree-cwd-1", target))
+        .expect("worktree turn");
+    let thread = settled(&service, &receipt.thread_id).await;
+
+    assert_eq!(thread.snapshot.cwd, worktree.display().to_string());
+    assert_eq!(thread.repository_workspace.as_deref(), directory.to_str());
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
 async fn common_web_conversation_port_reports_pending_poc_approval_and_resumes_after_choice() {
     let directory = temp_directory("common-web-poc-approval");
     let shim = open_shim_links(&directory, FakeDriver::new(), |links| {
@@ -270,6 +293,10 @@ async fn common_web_conversation_port_reports_pending_poc_approval_and_resumes_a
     })
     .await
     .expect("pending approval");
+    assert!(
+        upstream.has_pending_work(),
+        "approval outlives the submitting client"
+    );
     *shim.driver.manual.lock().unwrap() = true;
     tokio::time::timeout(Duration::from_secs(5), async {
         while service

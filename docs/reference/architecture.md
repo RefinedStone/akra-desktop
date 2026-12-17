@@ -2,42 +2,35 @@
 
 [한국어](../ko/reference/architecture.md)
 
-This is the canonical architecture and authority reference for the shipped runtime.
+This is the canonical architecture and authority reference for the shipped runtime. The Desktop and
+CLI use the Gateway and storage boundaries below. References to the retired fullscreen adapter in
+the detailed contracts describe the pre-R6 implementation, not an available client.
 
 The arrows below are **compile-time source dependencies** (`A -> B` means A imports contracts
 owned by B). They are not the order in which a command executes:
 
 ```text
-adapter/inbound/tui -> core + application inbound ports + opaque composition bootstrap + domain
-adapter/inbound/{cli,admin_api,telegram_bot} -> application inbound ports + domain
+adapter/inbound/{cli,gateway,admin_api,telegram_bot} -> application inbound ports and domain/core contracts
 application services -> inbound ports + outbound ports + domain
 adapter/outbound -> application ports + domain
 composition -> core + application + adapter/outbound
 ```
 
-Production driving adapters do not import `application/service`. Composition consumes concrete
-services while constructing opaque application objects and injects implementations behind typed
-inbound boundaries. The TUI stores the Core-owned `Box<dyn NativeClientPort>` plus immutable domain truth; its planning
-read DTOs come from `PlanningProjectionPort`, while queue mapping remains adapter-local. The
-concrete `NativeClientRuntime`, parallel control-plane handle, event sink, and completion mailbox
-remain private composition details.
-
-The client command loop has a different, intentionally round-trip **runtime flow**:
+The normal client **runtime flow** is:
 
 ```text
-TUI intent
-  -> NativeClientPort::dispatch_client_event(NativeClientEvent)
-  -> core reducer/CoreEffect or application parallel control plane/effect
-  -> application use case / outbound port
-  -> private bounded completion mailbox
-  -> NativeClientPort::run_host_cycle (drain inputs, then Core Tick and parallel tick)
-  -> owning reducer
-  -> snapshot/presentation event
-  -> TUI projection
+Desktop / CLI request -> Gateway or local command port
+  -> repository kernel -> core reducer / application control plane
+  -> scoped effect + outbound adapter -> bounded completion mailbox
+  -> owning reducer -> snapshot, recorded event or typed result
 ```
 
-That round trip does not invert the source dependency. Core owns the effect/completion contract,
-while composition interprets it with application services.
+Only composition instantiates concrete services. Stored CLI operations may use the existing local
+command port with the same repository lock; queries and help do not start the Gateway. UI focus and
+rendering are client concerns. See [preserved runtime boundaries](../validation/tui-r7-retired-paths.md).
+
+See the [A0 execution ownership baseline (Korean)](../validation/execution-ownership-a0.md) for the
+pre-refactor call sites, writers, test obligations and criteria for extracting a crate.
 
 ## Layer Ownership
 
@@ -62,8 +55,8 @@ than full service graphs. Admin uses `PlanningAdminPort`, `ParallelModeAdminPort
 `AdminDebugPort`, `ParallelAgentProfilePort`, and `AppServerPromptLogQueryPort`; its Axum state has
 no concrete application service or outbound repository capability. Review-center, parallel-agent
 profile, and app-server prompt-log values are domain-owned contracts; repository ports persist
-them but do not own them. The native shell uses the Core inbound-client `NativeClientPort`; shared planning read contracts
-are owned by `PlanningProjectionPort`, whose implementation remains in the planning service layer.
+them but do not own them. The headless runtime uses typed core input; shared planning reads remain owned by
+`PlanningProjectionPort` in the application boundary.
 
 An inbound port is required where a driving adapter enters an application use case. Internal
 single-purpose helpers do not gain mirror-image interfaces merely because they are named services;
@@ -103,7 +96,7 @@ model/effort selections in request order while reporting global and thread-store
 `src/core` is the framework-free **Client Runtime** outside the business hexagon, at its inbound
 client boundary. It is a long-lived state coordinator for the native client, not another business
 layer and not a replacement for application or domain. CLI, Admin, and Telegram may enter the same
-application use cases through inbound ports without adopting this process-local TUI runtime. Its
+application use cases through inbound ports without hosting the repository runtime themselves. Its
 explicit contracts are:
 
 - `AppCommand` or `CoreInput`: user, lifecycle, tick, or completion intent
@@ -111,22 +104,16 @@ explicit contracts are:
 - `Completion`: an effect result returning through the same input queue
 - `AppEvent`: externally useful transition
 - `AppSnapshot` and projections: adapter-facing read models
-- `RevisionedPlanningParallelProjection`: revision plus planning/parallel state for the TUI frame
-  hot path
 
-Composition owns the concrete `NativeClientRuntime` used behind the native shell's
-`NativeClientPort`. It alone assembles the
-bounded mailboxes, `CoreEffectRunner`, `CoreRuntime` driver, and application-owned parallel
-control-plane handle. The TUI dispatches only `NativeClientEvent` through the port
-and reads owned snapshots or projections; it cannot name the parallel completion ingress or call a
-raw driver/handle. UI-originated inputs remain synchronous so an adapter can bind an accepted
-admission before applying an immediate outcome. Core and parallel worker completions return through
-private mailboxes and re-enter their owning reducer through the runtime host cycle.
+Composition owns the headless `NativeClientRuntime`. It alone assembles the bounded mailboxes,
+`CoreEffectRunner`, `CoreRuntime` driver and application-owned parallel control-plane handle.
+The repository host sends typed `NativeClientEvent` values and reads owned snapshots. Core and
+parallel workers send completions back to the owning reducer through private mailboxes; outside
+clients cannot operate the raw driver or handle.
 
 `NativeClientRuntime::run_host_cycle(now, wait, max_inputs)` is the runtime host. One cycle waits up
 to `wait` for a Core input on the blocking mailbox, drains pending inputs, then feeds
-`CoreInput::Tick` and the parallel tick. The TUI frame loop runs it with zero wait after it reports
-its parallel view state (`ParallelViewChanged`). The kernel host waits until the next clock deadline
+`CoreInput::Tick` and the parallel tick. The kernel host waits until the next clock deadline
 (`NativeClientRuntime::next_deadline`: the GitHub review poll and the parallel control-plane tick
 work), reads the clock after the wait, and sleeps until an input when no deadline exists (a 30 s
 safety net bounds that sleep). The host, not an
@@ -752,9 +739,9 @@ Host-owned Git operations:
 One process runs the decision loop of a repository. Composition prepares the private planning
 runtime directory and passes it to `RepositoryKernelLockAdapter`
 (`src/adapter/outbound/filesystem/kernel_lock.rs`), which holds an OS file lock on `kernel.lock`
-there; linked worktrees resolve to the same directory. The TUI and `build_kernel_for_workspace`
-(`src/composition/repository_kernel.rs`) take it before they assemble the runtime, and dropping the
-kernel releases it after the host thread ends.
+there; linked worktrees resolve to the same directory. `build_kernel_for_workspace`
+(`src/composition/repository_kernel.rs`) takes it before assembling the runtime. Dropping the
+kernel releases it after the host thread ends; a legacy owner still blocks a second writer.
 
 `akra-gateway` holds a `RepositoryKernelRegistry` (one kernel per repository). The registry lock
 covers only the map lookup; each repository entry has its own lock, so a slow kernel start blocks
@@ -769,7 +756,7 @@ One event thread per attached connection forwards events; detach and re-attach d
 the host and join that thread before they answer. The host thread keeps the parallel state
 (`ParallelHostView`: mode, last supervisor snapshot, status text) from parallel control events and sends
 it whole when it changes; it sends the planning projection when the core snapshot changes it. While a
-client is attached it sets `supervisor_view_active` (through `ParallelViewChanged`), and the first
+client is attached the host refreshes the supervisor view, and the first
 attach runs one `InspectSupervisor` that does not change the pool, unless one ran in the last 60 s.
 When parallel mode turns off it drops the last supervisor snapshot and, with a client attached,
 inspects again. Parallel events of another workspace are ignored.
@@ -785,7 +772,7 @@ On shutdown the Gateway calls `RepositoryKernelRegistry::shutdown` before it sto
 app-server: each kernel closes its parallel automation epochs, joins its host thread, and releases
 its lock, even while sessions still hold the registry. Every 30 s the Gateway also unloads kernels
 that had no attached client and no remaining work for 10 minutes, in the same order, so the
-repository lock is free for a TUI; the next attach builds the kernel again.
+repository lock is free for the next owner; the next attach builds the kernel again.
 `NativeClientRuntime::has_remaining_work` defines remaining work: a busy thread session or planning
 work in flight in core, or parallel mode on, an open epoch, a control effect in flight, or a running
 dispatch worker thread in the parallel control plane. Kernels built by
@@ -794,23 +781,11 @@ spawns `codex app-server proxy --sock …` and `src/adapter/outbound/app_server/
 speaks WebSocket over its stdio, mapping one text message to one JSON line, so the line-based
 connection code stays the same. The proxy handshake has a 10 s deadline, and the stderr reader starts
 before it.
-The TUI uses the Gateway relay instead of its own app-server when a Gateway accepts a connection at
-TUI start (plan 18 K6-1): `AppServerTransport::GatewayRelay` spawns the `akra` executable itself as
-`akra __gateway-app-server-relay <endpoint>`, a child that copies bytes between its stdio and the
-Gateway client endpoint (`src/adapter/outbound/app_server/gateway_relay.rs`). The connection speaks the
-same WebSocket transport over that child, so the Gateway session relays the TUI like a Desktop client.
-The kernel protocol carries no conversation stream.
-When the repository lock is held by a kernel that the Gateway runs, the TUI does not stop (plan 18
-K6-2a): `production::attach_native_tui_to_gateway_kernel` checks that the holder is not a TUI and that the
-Gateway answers a `sessions` query for the workspace, then the TUI runs on
-`composition::gateway_kernel_client_runtime::GatewayKernelClientRuntime`, a `NativeClientPort` that
-holds no kernel. Its thread stays attached (`gateway_kernel_client::watch_kernel_values`), sends
-the read-only `load_sessions` command on attach and catalog requests, reads `sessions`, `auto_follow`,
-and `thread_activity`, follows their events, and reads them again after `resync`. Initial and subsequent
-synchronization waits are bounded; healthy idle listening is not. The runtime projects connection
-readiness only after synchronization, and disconnect invalidates the ready state. Core inputs other than the
-startup check and the session list read do nothing in this slice; the TUI locks those screens and actions
-(`InlineShellCommandAvailabilityReason::KernelProtocolMissing`, `KernelClientReadsOnly`).
+The native CLI still uses `AppServerTransport::GatewayRelay` for blank conversation creation,
+listing and reading. Its child `akra __gateway-app-server-relay <endpoint>` copies bytes between
+stdio and the profile's Gateway endpoint; the Gateway app-server session carries the conversation
+traffic. The kernel protocol does not carry that stream. The separate `__gateway-daemon` child
+starts the bundled Gateway when there is no companion executable. Neither is an operator command.
 
 Dropping `NativeClientRuntime` closes every parallel automation epoch first. The kernel drops the
 runtime on its host thread, so the epochs close before the lock is released. Worker threads of the
@@ -830,6 +805,9 @@ containment, Windows uses a kill-on-close Job, and other Unix targets guarantee 
 containment. Same-user hostile racing remains outside the filesystem-only threat boundary.
 
 ## TUI Ownership
+
+> Historical: the fullscreen adapter was removed in #3553. This section describes the
+> old design for migration and does not prescribe current development.
 
 TUI changes must keep state/reducer, controller/effect, projection/copy, theme/chrome,
 rendering/layout, and terminal-adapter responsibilities separate. Visual tokens belong behind
@@ -969,7 +947,7 @@ strategy in the production TUI.
 - `core` must not import inbound UI/transport types or concrete outbound adapters.
 - Production inbound adapters must not import `application/service`; they enter through inbound
   ports, core contracts, or domain values.
-- TUI must not bypass core/application command gates for planning or parallel mutation.
+- Clients must not bypass core/application command gates for planning or parallel mutation.
 - Outbound adapters must not encode domain policy.
 - General Kernel events, the kernel protocol, Gateway code, and the Issue Core contract
   (`issue_core_port`: read shared copy, publish) must not reference the Evidence Vault restore

@@ -448,6 +448,11 @@ export class KernelConnection {
     void this.attach();
   }
 
+  /** 확인 목록을 다시 읽는다. 이벤트 없이 바뀐 항목 (dot 계량 가드의 멈춤) 을 보인다. */
+  refreshAttention(): void {
+    this.scheduleAttentionRead();
+  }
+
   /** 개요를 요청한 패널에서만 planning 큐를 다시 읽게 한다. */
   async refresh(): Promise<void> {
     if (!this.interests.has("overview")) return;

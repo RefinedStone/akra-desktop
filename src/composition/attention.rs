@@ -6,6 +6,7 @@ use crate::domain::issue_automation::decision::StoredIssueDecision;
 use crate::domain::kernel_event::RecordedKernelEvent;
 use anyhow::Result;
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 pub(crate) struct LiveAttentionSources {
     pub decisions: Vec<StoredIssueDecision>,
@@ -52,10 +53,19 @@ pub(crate) fn stored_items(
         .filter_map(terminal_turn_item)
         .chain(sources.waits.into_iter().flat_map(delivery_wait_items))
         .collect();
-    // 제안 저장소를 읽지 못해도 다른 항목은 보인다.
-    match super::pr_creation_offer::attention_items(workspace) {
-        Ok(offers) => items.extend(offers),
-        Err(error) => tracing::debug!(error = %error, "PR creation offers could not be read"),
+    // 제안 저장소와 위임 장부를 읽지 못해도 다른 항목은 보인다. 저장소 자리는 한 번만 찾는다 (git 을 부른다).
+    match SqlitePlanningAuthorityAdapter::resolve_authority_location_for_read(workspace) {
+        Ok(Some(location)) => {
+            let runtime = PathBuf::from(location.runtime_dir);
+            match super::pr_creation_offer::attention_items(runtime) {
+                Ok(offers) => items.extend(offers),
+                Err(error) => {
+                    tracing::debug!(error = %error, "PR creation offers could not be read")
+                }
+            }
+        }
+        Ok(None) => {}
+        Err(error) => tracing::debug!(error = %error, "the runtime directory could not be found"),
     }
     Ok(items)
 }

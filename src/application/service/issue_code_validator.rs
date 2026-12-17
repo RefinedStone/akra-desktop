@@ -114,6 +114,18 @@ pub fn gate_issue_publish_with_code_validators(
     cancellation: &IssueCodeValidatorCancellation,
 ) -> std::result::Result<IssueValidationPassed, IssuePublishBlocked> {
     let passed = gate_issue_publish(shared_copy, requirements)?;
+
+    run_publish_gate(passed, policy, runner, cancellation)
+}
+
+/// Run only against a copy that already passed the required fields gate.
+/// Creation compares that copy's binding before invoking any executable validator.
+pub(super) fn run_publish_gate(
+    passed: IssueValidationPassed,
+    policy: &IssuePolicy,
+    runner: &dyn IssueCodeValidatorRunnerPort,
+    cancellation: &IssueCodeValidatorCancellation,
+) -> std::result::Result<IssueValidationPassed, IssuePublishBlocked> {
     let results = run_issue_code_validators(
         &passed,
         policy,

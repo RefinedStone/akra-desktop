@@ -71,6 +71,7 @@ async fn plan40_reused_codex_attempt_key_rejects_a_different_request() {
         model: Some("fixture-model"),
         profile: None,
         timeout: Duration::ZERO,
+        dot: None,
     };
 
     driver.dispatch(request()).await.unwrap();
@@ -150,6 +151,7 @@ async fn plan40_ephemeral_text_deduplicates_only_in_process_and_cannot_continue(
             accepts_reply: |_| true,
         }),
         timeout: Duration::from_secs(20),
+        dot: None,
     };
     driver.dispatch(request()).await.unwrap();
     driver.dispatch(request()).await.unwrap();

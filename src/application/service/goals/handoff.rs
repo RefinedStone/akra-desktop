@@ -2,6 +2,70 @@ use super::*;
 use crate::domain::delegation::AccountMatch;
 use crate::domain::goal_orchestration::model::ExecutionTarget;
 
+pub(super) fn open(
+    executor: &mut dyn GoalExecutorPort,
+    verifier: &dyn GoalVerifierPort,
+    g: &mut Goal,
+    now: i64,
+) -> Result<()> {
+    ensure!(
+        g.approved
+            && g.auto
+            && g.auto_handoff
+            && g.handoff_used
+            && g.phase == Phase::Blocked
+            && !g.stop_requested
+            && g.active.is_none()
+            && !g.process_unconfirmed
+            && !g.human_boundary_pending()
+            && !g.handoff_pending(),
+        "자동 인계 권한 없음"
+    );
+    backend_matches(executor, g)?;
+    let room = executor.room(&g.thread_id)?;
+    ensure!(
+        !room.busy
+            && room.last == g.last
+            && room.target == g.target
+            && g.target.is_some()
+            && room.cwd == g.scope
+            && room.host == g.host
+            && room.backend == g.backend,
+        "기존 실행 환경 변경"
+    );
+    validate_termination(executor, g, now)?;
+    validate_artifacts(verifier, g, &room)?;
+    let key = g.last.as_deref().ok_or_else(|| anyhow!("기존 요청 없음"))?;
+    ensure!(
+        executor.room_exhausted(&g.thread_id, key),
+        "대화 한도 미확인"
+    );
+    // Creation is idempotent by source request. A crash before the following
+    // save repeats the lookup against the same durable client request binding.
+    let to = executor.open_successor(&g.thread_id, key)?;
+    ensure!(
+        to != g.thread_id && !g.previous_rooms.contains(&to),
+        "기존 대화 재사용 불가"
+    );
+    validate_rooms(executor, g, &to)?;
+    g.handoff = Some(RoomHandoff {
+        from: g.thread_id.clone(),
+        to,
+        stage: RoomHandoffStage::Prepared,
+        requested_at: now,
+        first_attempt: None,
+        received_at: None,
+        verified_at: None,
+    });
+    g.change_with_event(
+        Phase::Blocked,
+        "새 대화 생성 확인 · 계정 연결 대기",
+        now,
+        EventKind::Followup,
+    );
+    Ok(())
+}
+
 pub(super) fn prepare(
     book: &mut Book,
     executor: &dyn GoalExecutorPort,
@@ -28,8 +92,12 @@ pub(super) fn prepare(
         .ok_or_else(|| anyhow!("목표나 버전이 변경됐습니다."))?;
     ensure!(
         g.approved
+            && commands::decision_question(g).is_none()
+            && !g.human_boundary_pending()
+            && !g.opening_room
             && !g.handoff_pending()
             && g.active.is_none()
+            && g.pull.is_none()
             && matches!(g.phase, Phase::Stopped | Phase::Blocked),
         "인계할 수 없는 상태입니다."
     );
@@ -90,8 +158,17 @@ fn validate_termination(executor: &dyn GoalExecutorPort, g: &Goal, now: i64) -> 
         .last
         .as_deref()
         .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
+    ensure!(
+        super::reconciliation::may_continue(executor, g),
+        "기존 호스트 실행 확인 필요"
+    );
     let prior = executor.sample(&g.thread_id, key, now);
     let a = prior.activity;
+    let refused = prior.state == Outcome::NotSent
+        && executor.room_exhausted(&g.thread_id, key)
+        && !a.terminal_write_failed
+        && a.retry_at.is_none()
+        && !a.identity_unconfirmed;
     let host_terminated = if a.available {
         a.calls == 0 || a.terminal
     } else {
@@ -99,13 +176,14 @@ fn validate_termination(executor: &dyn GoalExecutorPort, g: &Goal, now: i64) -> 
         g.terminal_evidence_key.as_deref() == Some(key)
     };
     ensure!(
-        matches!(
-            prior.state,
-            Outcome::Stopped | Outcome::Complete { exact: true, .. }
-        ) && !a.running
+        (refused
+            || matches!(
+                prior.state,
+                Outcome::Stopped | Outcome::Complete { exact: true, .. }
+            ) && host_terminated)
+            && !a.running
             && !a.pending
             && !a.approval
-            && host_terminated
             && a.account_match != AccountMatch::Mismatch
             && a.room_match != Some(false),
         "이전 실행의 종료를 확인하지 못했습니다."
@@ -216,6 +294,8 @@ pub(super) fn summary(g: &Goal) -> Option<Value> {
     Some(json!({
         "planVersion": g.plan_version,
         "completed": done, "verification": g.verification, "resumesUsed": g.resumes,
+        "probesUsed":g.probes,"reconnectsUsed":g.reconnects,
+        "taskId":g.tasks.get(g.index).map(|t|&t.id),
         "repairsUsed": g.repairs, "approved": g.approved, "publicationAllowed": false,
     }))
 }

@@ -30,9 +30,9 @@
 ## Product and Architecture
 
 - Product: Akra, a native-first Rust operator on `codex app-server`; operator command: `akra`.
-- Direction: one kernel per repository owns conversation state and decisions (plan 18). TUI,
-  Desktop (`desktop/`, Electron), CLI, and the Gateway daemon are its clients; behavior goes into the
-  kernel and application services, and clients stay thin.
+- Direction: one kernel per repository owns conversation state and decisions (plan 18). The Gateway
+  daemon hosts it; Desktop (`desktop/`, Electron) and CLI are clients. Behavior goes into the kernel
+  and application services. The fullscreen TUI is retired.
 - Kernel and core changes move the existing kernel one property at a time (plan 19) and keep the
   kernel simulation test (`src/composition/kernel_host/simulation.rs`) green.
 - Dependency direction is `adapter/inbound -> core or application -> domain`. Define ports only for
@@ -49,8 +49,11 @@
 - Broad Windows validation: `powershell -File scripts/check_native_pr.ps1 -Mode Full`.
 - Validate app-server behavior without model turns (build, `initialize`, `thread/list`,
   `thread/start`, the fake Gateway). Send `turn/start` or `turn/steer` only after the user allows it.
-- For meaningful TUI changes, follow the terminal validation contract and include a capture when
-  practical.
+- Terminal CLI changes must be checked through the real binary with isolated settings and Gateway.
+  See [the CLI launch contract](docs/validation/tui-r6-removal.md).
+- New plans (`docs/plan/45-*` on) carry a `## 사용자 화면` section: `화면 없음: <reason>`, or a screen
+  scenario under `desktop/scenarios/` with UI variants that a person picks (`고른 시안`, `고른 근거`) and a
+  `### core 범위` table. `Dev Gate` fails until then ([screen scenarios](docs/reference/development.md#desktop-screen-scenarios)).
 - Use official Codex interfaces first. Review feedback is written in Korean except code blocks.
 - GitHub writes use the repo-local `RefinedStone` identity described in the development guide.
   Never print credentials or stop only because a global token/account differs.
@@ -69,5 +72,5 @@
   [`docs/plan/19-akra-kernel-quality-goals.md`](./docs/plan/19-akra-kernel-quality-goals.md)
 - Desktop and observe-and-offer: [`docs/plan/17-akra-desktop/`](./docs/plan/17-akra-desktop/),
   [`docs/plan/20-akra-observe-and-offer.md`](./docs/plan/20-akra-observe-and-offer.md)
-- [`docs/design/07-tui-layered-architecture-and-aesthetic-contract.md`](./docs/design/07-tui-layered-architecture-and-aesthetic-contract.md)
+- [Retired TUI migration and preserved paths](./docs/validation/tui-r7-retired-paths.md)
 - [`docs/validation/terminal-ui-testing-methodology.md`](./docs/validation/terminal-ui-testing-methodology.md)

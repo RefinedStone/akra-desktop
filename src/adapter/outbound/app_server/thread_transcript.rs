@@ -105,6 +105,65 @@ async fn connect(upstream: &dyn GatewayUpstreamPort) -> Result<Upstream> {
     Ok(websocket)
 }
 
+/// A relay disconnect is not a terminal turn receipt. Inspect only the live
+/// local process, without subscribing, resuming, reading turns or calling a model.
+/// Called from the listener's blocking worker, with admission already suspended.
+pub(crate) fn confirmed_idle(upstream: &dyn GatewayUpstreamPort) -> bool {
+    let generation = upstream.generation();
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return false;
+    };
+    let observation = runtime.block_on(async {
+        tokio::time::timeout(Duration::from_millis(1500), loaded_threads_idle(upstream)).await
+    });
+    matches!(observation, Ok(Ok(true))) && matches!(generation.has_changed(), Ok(false))
+}
+
+async fn loaded_threads_idle(upstream: &dyn GatewayUpstreamPort) -> Result<bool> {
+    let mut ws = connect(upstream).await?;
+    let mut cursor = None;
+    let mut id = 1;
+    for _ in 0..MAX_PAGES {
+        let mut params = json!({"limit": PAGE_LIMIT});
+        if let Some(next) = cursor.take() {
+            params["cursor"] = next;
+        }
+        id += 1;
+        let page = request(&mut ws, id, "thread/loaded/list", params).await?;
+        let threads = page["data"].as_array().context("missing loaded threads")?;
+        for entry in threads {
+            let key = entry
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .context("missing thread id")?;
+            id += 1;
+            let state = request(
+                &mut ws,
+                id,
+                "thread/read",
+                json!({"threadId": key, "includeTurns": false}),
+            )
+            .await?;
+            let thread = &state["thread"];
+            if thread["id"].as_str() != Some(key)
+                || thread["status"]["type"].as_str() != Some("idle")
+            {
+                return Ok(false);
+            }
+        }
+        match page.get("nextCursor") {
+            Some(Value::Null) => return Ok(true),
+            None if threads.len() < PAGE_LIMIT as usize => return Ok(true),
+            Some(Value::String(next)) if !next.is_empty() => cursor = Some(json!(next)),
+            _ => return Ok(false),
+        }
+    }
+    Ok(false)
+}
+
 async fn read_text_after(
     upstream: &dyn GatewayUpstreamPort,
     thread_id: &str,

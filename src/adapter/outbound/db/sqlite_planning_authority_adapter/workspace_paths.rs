@@ -140,6 +140,21 @@ impl SqlitePlanningAuthorityAdapter {
     pub(crate) fn resolve_authority_location_for_read(
         workspace_dir: &str,
     ) -> Result<Option<PlanningAuthorityLocation>> {
+        Self::read_location(workspace_dir, false)
+    }
+
+    /// A conversation allocation always belongs to a Git repository. Do not mistake an
+    /// unavailable Git identity for an empty directory-scoped store.
+    pub(crate) fn resolve_worktree_location_for_read(
+        workspace_dir: &str,
+    ) -> Result<Option<PlanningAuthorityLocation>> {
+        Self::read_location(workspace_dir, true)
+    }
+
+    fn read_location(
+        workspace_dir: &str,
+        require_worktree: bool,
+    ) -> Result<Option<PlanningAuthorityLocation>> {
         let workspace_root = canonicalize_best_effort(Path::new(workspace_dir));
         let (canonical_repo_root, repository_identity, project_root) =
             if let Some(toplevel) = git_stdout(workspace_dir, &["rev-parse", "--show-toplevel"]) {
@@ -176,6 +191,8 @@ impl SqlitePlanningAuthorityAdapter {
                     format!("{REPOSITORY_INCARNATION_MARKER_HEADER}:{}", incarnation.id),
                     project_root,
                 )
+            } else if require_worktree {
+                bail!("Git worktree could not be resolved")
             } else {
                 (
                     workspace_root.clone(),

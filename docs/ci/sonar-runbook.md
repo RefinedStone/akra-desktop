@@ -319,6 +319,12 @@ appear as Sonar issues; native CI keeps `-D warnings` as the merge rule. If
 only the scan job is re-run, its run attempt no longer matches the report and
 the scan runs without Clippy; re-run the whole workflow instead.
 
+For target misses, compare the lint prefix and the previous prerelease
+warmer's save time before attributing the miss to eviction. The
+[Clippy cache study for #3655 and #3091](../validation/sonar-clippy-cache-3655.md)
+records a real fallback, misses and cancellation evidence. Keep the push
+job restore-only; the coverage cache in #3116 is a different workload.
+
 ### Exact report import procedure (coverage, manual Clippy)
 
 After the report producer and scanner changes merge, dispatch coverage on the

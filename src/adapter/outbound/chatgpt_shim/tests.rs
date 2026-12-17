@@ -44,6 +44,7 @@ struct FakeDriver {
     status: Mutex<ChatBackendStatus>,
     identity_queries: Mutex<usize>,
     account: Option<String>,
+    has_owner: bool,
     submit_fails: Mutex<bool>,
     observe_fails: Mutex<bool>,
     stop_fails: Mutex<bool>,
@@ -77,6 +78,7 @@ impl FakeDriver {
             status: Mutex::new(status),
             identity_queries: Mutex::new(0),
             account: Some("account-1".into()),
+            has_owner: true,
             submit_fails: Mutex::new(false),
             observe_fails: Mutex::new(false),
             stop_fails: Mutex::new(false),
@@ -110,7 +112,7 @@ fn observation(value: Value) -> Result<Observation> {
 
 impl ChatPageDriverPort for FakeDriver {
     fn web_host_id(&self) -> Option<String> {
-        Some("test-web-host".into())
+        self.has_owner.then(|| "test-web-host".into())
     }
 
     fn account_id(&self) -> BoxFuture<'_, Option<String>> {
@@ -472,6 +474,7 @@ fn a_thread_without_a_recorded_tool_host_refuses_new_turns_but_stays_readable() 
     let mut store = ChatgptShimStore::open(&directory).unwrap();
     store
         .append(StoreRecord::Thread(ThreadRecord {
+            initial_model: None,
             account_binding: None,
             task_scope: None,
             client_request: None,
@@ -749,7 +752,7 @@ async fn start_thread(client: &mut Client, id: u64) -> String {
     assert_notification_schema(&notification);
     assert_eq!(
         notification["params"]["thread"]["model"],
-        json!("chatgpt-thinking")
+        json!("chatgpt-legacy-gpt-6")
     );
     assert_eq!(
         notification["params"]["thread"]["reasoningEffort"],
@@ -836,7 +839,15 @@ async fn a_new_chat_turn_sends_once_and_stores_the_record_answer() {
         .iter()
         .map(|model| model["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["chatgpt-thinking", "chatgpt-pro", "chatgpt-page"]);
+    assert_eq!(
+        ids,
+        [
+            "chatgpt-legacy-gpt-6",
+            "chatgpt-thinking",
+            "chatgpt-pro",
+            "chatgpt-page"
+        ]
+    );
     assert_eq!(data[0]["isDefault"], json!(true));
     assert_eq!(data[0]["defaultReasoningEffort"], json!("high"));
 
@@ -1368,6 +1379,7 @@ fn a_record_after_a_failed_partial_write_is_kept() {
     let directory = temp_directory("partial-write");
     let thread = |id: &str| {
         StoreRecord::Thread(ThreadRecord {
+            initial_model: None,
             account_binding: None,
             task_scope: None,
             client_request: None,
@@ -1407,6 +1419,7 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
     let mut store = ChatgptShimStore::open(&directory).unwrap();
     store
         .append(StoreRecord::Thread(ThreadRecord {
+            initial_model: None,
             account_binding: None,
             task_scope: None,
             client_request: None,
@@ -1513,6 +1526,7 @@ fn a_line_cut_inside_a_utf8_character_drops_only_that_line() {
     let mut store = ChatgptShimStore::open(&directory).unwrap();
     store
         .append(StoreRecord::Thread(ThreadRecord {
+            initial_model: None,
             account_binding: None,
             task_scope: None,
             client_request: None,
@@ -2080,6 +2094,36 @@ async fn a_send_the_page_did_not_click_ends_failed_without_waiting() {
 }
 
 #[tokio::test]
+async fn refused_legacy_default_retries_the_same_model_and_effort() {
+    use crate::application::port::outbound::goal_port::GoalExecutorPort;
+    let directory = temp_directory("legacy-retry");
+    let shim = open_shim(&directory);
+    shim.driver.script([json!({
+        "delivery": "not_sent", "phase": "unknown", "reason": "chat_model_unconfirmed",
+        "recovery": "none", "resumes": 0
+    })]);
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    assert_eq!(
+        turn_end(&mut client, 2, &thread_id, "first").await["status"],
+        "failed"
+    );
+    assert_eq!(
+        super::lock(&shim.upstream.state).model_fallback(&thread_id),
+        None
+    );
+    assert_eq!(
+        turn_end(&mut client, 3, &thread_id, "retry").await["status"],
+        "completed"
+    );
+    assert_eq!(
+        shim.driver.model_choices.lock().unwrap().as_slice(),
+        vec![(Some("legacy:gpt-6".into()), Some(2)); 2]
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
 async fn a_refused_model_choice_falls_back_to_the_page_model_on_the_next_turn() {
     let directory = temp_directory("model-fallback");
     let shim = open_shim(&directory);
@@ -2090,7 +2134,18 @@ async fn a_refused_model_choice_falls_back_to_the_page_model_on_the_next_turn() 
     })]);
     let mut client = connect(&shim.upstream).await;
     let thread_id = start_thread(&mut client, 1).await;
-    let refused = turn_end(&mut client, 2, &thread_id, "first").await;
+    let params = json!({
+        "threadId": thread_id, "model": "chatgpt-thinking",
+        "input": [{ "type": "text", "text": "first", "text_elements": [] }]
+    });
+    request(&mut client, 2, "turn/start", params).await;
+    let refused = loop {
+        let event = next_frame(&mut client).await;
+        if event["method"] == json!("turn/completed") {
+            assert_status_after(&mut client, &event).await;
+            break event["params"]["turn"].clone();
+        }
+    };
     assert_eq!(refused["status"], json!("failed"));
     {
         use crate::application::port::outbound::goal_port::GoalExecutorPort;
@@ -2409,6 +2464,7 @@ async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
         };
         store
             .append(StoreRecord::Thread(ThreadRecord {
+                initial_model: None,
                 account_binding: None,
                 task_scope: None,
                 client_request: None,

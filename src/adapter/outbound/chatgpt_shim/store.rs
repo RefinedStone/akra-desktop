@@ -20,6 +20,8 @@ const STORE_FILE_NAME: &str = "store.jsonl";
 #[serde(rename_all = "camelCase")]
 pub(super) struct ThreadRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) initial_model: Option<ChatgptDriverInput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) client_request: Option<ClientRequestBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) account_binding: Option<String>,
@@ -155,16 +157,18 @@ pub(super) struct StoredThread {
 
 impl StoredThread {
     /// The last turn was refused before sending because the page could not apply its model
-    /// choice, as on a plan without the picker. The next turn then keeps the page's model.
+    /// choice, as on a plan without the picker. Pinned legacy requests must never fall back to the page.
     pub(super) fn refused_model_choice(&self) -> bool {
         self.turns.last().is_some_and(|turn| {
             let record = &turn.record;
             record.status == "failed"
                 && !record.send_started
-                && record
-                    .driver_input
-                    .as_ref()
-                    .is_some_and(|input| input.model != super::model::PAGE_ROW)
+                && record.driver_input.as_ref().is_some_and(|input| {
+                    !matches!(
+                        input.model.as_str(),
+                        super::model::PAGE_ROW | super::model::LEGACY_ROW
+                    )
+                })
                 && record.error.as_deref().is_some_and(|error| {
                     ["model_unavailable)", "model_unconfirmed)"]
                         .iter()

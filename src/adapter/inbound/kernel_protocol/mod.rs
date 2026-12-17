@@ -1245,6 +1245,12 @@ pub enum KernelCommand {
         task_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent_callback: Option<crate::domain::delegation::DelegationParentCallback>,
+        /// The Codex thread this request came from. Desktop shows the delegation at the end of that thread.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_thread_id: Option<String>,
+        /// Send only to backends of this kind (for example `dot_room`). Fails when the route has none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backend: Option<String>,
     },
     CancelDelegation {
         id: String,
@@ -1427,6 +1433,8 @@ pub enum KernelCommandInput {
         session: crate::domain::delegation::ChatSession,
         task_id: Option<String>,
         parent_callback: Option<crate::domain::delegation::DelegationParentCallback>,
+        source_thread_id: Option<String>,
+        backend: Option<String>,
     },
     CancelDelegation {
         id: String,
@@ -1909,7 +1917,16 @@ impl KernelCommand {
                 session,
                 task_id,
                 parent_callback,
+                source_thread_id,
+                backend,
             } => {
+                if let Some(kind) = &backend
+                    && !crate::domain::delegation::policy::is_backend_kind(kind)
+                {
+                    return Err(KernelProtocolError::invalid_params(
+                        "unknown delegation backend",
+                    ));
+                }
                 if let Some(callback) = &parent_callback
                     && (callback.id.trim().is_empty()
                         || callback.id.len() > 128
@@ -1937,6 +1954,8 @@ impl KernelCommand {
                     session,
                     task_id,
                     parent_callback,
+                    source_thread_id,
+                    backend,
                 });
             }
             Self::CancelDelegation { id } => {
@@ -2242,6 +2261,7 @@ pub enum KernelQuery {
         id: String,
     },
     DelegationBackends {},
+    DotBackend {},
     DelegationMyTurn {},
     FeatureBindings {},
     PrReviewResult {
@@ -2428,6 +2448,7 @@ impl KernelQuery {
                     records: Vec::new(),
                     next_after: after.unwrap_or(0),
                     recorder: None,
+                    stream: None,
                 }))
             }
             Self::Operation { op_id } => {
@@ -2465,7 +2486,9 @@ impl KernelQuery {
                     "gateway_unavailable",
                 ),
                 codex_thread: crate::domain::delegation::CodexBackendStatus::gateway_unavailable(),
+                dot_room: None,
             },
+            Self::DotBackend {} => KernelQueryAnswer::DotBackend { dot_room: None },
         }
     }
 }
@@ -2477,6 +2500,7 @@ spec_names! {
         Delegation => "delegation", "Read one text-only delegation by ID.";
         DelegationResult => "delegation_result", "Read the stored text result for a delegation.";
         DelegationBackends => "delegation_backends", "Check the live Desktop chat backend.";
+        DotBackend => "dot_backend", "Check only the dot message room backend of the attached repository. It does not start Codex.";
         DelegationMyTurn => "delegation_my_turn", "List delegations that require human attention.";
         FeatureBindings => "feature_bindings", "Read the attached repository's stored PR review mode.";
         PrReviewResult => "pr_review_result", "Read the latest stored review for a pull request in the attached repository.";
@@ -2535,6 +2559,14 @@ pub enum KernelQueryAnswer {
         chatgpt_chat: crate::domain::delegation::ChatBackendStatus,
         #[serde(default = "crate::domain::delegation::CodexBackendStatus::gateway_unavailable")]
         codex_thread: crate::domain::delegation::CodexBackendStatus,
+        /// The dot message room backend (plan 43). Absent while the dots cloud is off.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dot_room: Option<crate::domain::delegation::DotBackendStatus>,
+    },
+    /// The dot row of a conversation (plan 43). Absent while the dots client is off or this repository's route has no dot.
+    DotBackend {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dot_room: Option<crate::domain::delegation::DotBackendStatus>,
     },
     DelegationMyTurn {
         items: Vec<crate::domain::delegation::MyTurn>,

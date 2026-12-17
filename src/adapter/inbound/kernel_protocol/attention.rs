@@ -23,7 +23,7 @@ pub(crate) struct FleetAttentionRequest {
     pub workspace: String,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct FleetAttention {
     pub kernel: String,
     pub items: Vec<AttentionItem>,

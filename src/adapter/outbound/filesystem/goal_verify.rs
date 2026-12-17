@@ -130,7 +130,10 @@ impl GoalVerifierPort for WorkspaceVerifier {
                         Evidence::NeedsReview
                     };
                     (CriterionSource::GithubCheck, result)
-                } else if criterion.starts_with("ci-check:") {
+                } else if ["ci-check:", "pr-merge:", "pr-review:"]
+                    .iter()
+                    .any(|prefix| criterion.starts_with(prefix))
+                {
                     (CriterionSource::GithubCheck, Evidence::NeedsReview)
                 } else if criterion.starts_with("host-check:") {
                     (CriterionSource::HostVerification, Evidence::NeedsReview)

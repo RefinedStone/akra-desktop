@@ -43,11 +43,11 @@ use super::approval::{
 };
 use super::protocol::{
     AccountReadResponse, ActiveTurnNotificationState, AppServerNotification, InitializeResponse,
-    ModelListResponse, ThreadListParams, ThreadListResponse, ThreadReadResponse,
-    ThreadResumeParams, ThreadResumeResponse, ThreadSetNameParams, ThreadSetNameResponse,
-    ThreadStartParams, ThreadStartResponse, TurnInterruptParams, TurnInterruptResponse,
-    TurnNotificationHandling, TurnStartParams, TurnStartResponse, TurnSteerParams,
-    TurnSteerResponse, handle_turn_notification,
+    LoadedThreadListResponse, ModelListResponse, ThreadListParams, ThreadListResponse,
+    ThreadReadResponse, ThreadResumeParams, ThreadResumeResponse, ThreadSetNameParams,
+    ThreadSetNameResponse, ThreadStartParams, ThreadStartResponse, TurnInterruptParams,
+    TurnInterruptResponse, TurnNotificationHandling, TurnStartParams, TurnStartResponse,
+    TurnSteerParams, TurnSteerResponse, handle_turn_notification,
 };
 use super::steering::{AppServerTurnSteerBinding, AppServerTurnSteerBroker};
 use super::{AppServerEventSender, AppServerEventTrySendError, bounded_terminal_receipt};
@@ -159,6 +159,7 @@ pub(crate) const LOCALLY_SUPPORTED_SERVER_REQUEST_METHODS: &[&str] = &["currentT
 
 mod diagnostics;
 mod history_error;
+#[cfg(test)]
 pub(crate) use history_error::ThreadHistoryUnmaterialized;
 
 use self::diagnostics::{
@@ -521,6 +522,13 @@ impl AppServerConnectionConfig {
 
     pub(super) fn uses_gateway_relay(&self) -> bool {
         matches!(self.transport, AppServerTransport::GatewayRelay { .. })
+    }
+
+    pub(super) fn uses_shared_gateway(&self) -> bool {
+        matches!(
+            self.transport,
+            AppServerTransport::GatewayProxy { .. } | AppServerTransport::GatewayRelay { .. }
+        )
     }
 
     pub(super) fn set_transport(&mut self, transport: AppServerTransport) {
@@ -1553,6 +1561,16 @@ impl AppServerConnection {
         }
     }
 
+    /// plan 43 §5.5 계량 가드의 읽기이다. 계정과 사용량을 같은 연결에서 읽는다. 하나라도 읽지 못하면 없다.
+    pub(super) fn read_usage(&mut self) -> Option<crate::domain::delegation::usage::UsageReading> {
+        self.ensure_initialized().ok()?;
+        let account: Value = self.send_request("account/read", json!({})).ok()?;
+        let reply: Value = self
+            .send_request("account/rateLimits/read", json!({}))
+            .ok()?;
+        super::codex_thread::account_limits::usage_reading(&account, reply)
+    }
+
     pub(super) fn isolated_request(&mut self, method: &str, params: Value) -> Result<Value> {
         self.ensure_initialized()?;
         anyhow::ensure!(
@@ -1600,6 +1618,11 @@ impl AppServerConnection {
         self.send_request("thread/list", serde_json::to_value(params)?)
     }
 
+    pub(super) fn list_loaded_threads(&mut self, limit: usize) -> Result<LoadedThreadListResponse> {
+        self.ensure_initialized()?;
+        self.send_request("thread/loaded/list", json!({ "limit": limit }))
+    }
+
     pub(super) fn set_thread_name(&mut self, params: ThreadSetNameParams) -> Result<()> {
         self.ensure_initialized()?;
         let _: ThreadSetNameResponse =
@@ -1627,11 +1650,15 @@ impl AppServerConnection {
         )
     }
 
-    pub(super) fn list_models(&mut self, cursor: Option<&str>) -> Result<ModelListResponse> {
+    pub(super) fn list_models(
+        &mut self,
+        cursor: Option<&str>,
+        include_hidden: bool,
+    ) -> Result<ModelListResponse> {
         self.ensure_initialized()?;
         self.send_request(
             "model/list",
-            json!({ "cursor": cursor, "limit": 100, "includeHidden": true }),
+            json!({ "cursor": cursor, "limit": 100, "includeHidden": include_hidden }),
         )
     }
 

@@ -50,6 +50,10 @@ fn plan40_acceptance_recovers_on_both_sides_of_intent_and_result_commit() {
     service(&journal).tick(&mut driver, 13).unwrap();
     assert_eq!(driver.sends.len(), 2);
     let request = item(&journal).active;
+    let key = request.as_deref().unwrap();
+    let intent = service(&journal).active_execution("t", key).unwrap();
+    assert_eq!(intent.task, "T1");
+    assert!(service(&journal).active_execution("other", key).is_none());
     report(&mut driver, "T1", "done", "ready");
     cut_tick(&journal, &mut driver, 14, Cut::BeforeCommit);
     assert_eq!(item(&journal).active, request);
@@ -58,6 +62,7 @@ fn plan40_acceptance_recovers_on_both_sides_of_intent_and_result_commit() {
 
     cut_tick(&journal, &mut driver, 15, Cut::AfterCommit);
     assert_eq!(item(&journal).index, 1);
+    assert!(service(&journal).active_execution("t", key).is_none());
     assert_eq!(item(&journal).checkpoints, ["ready"]);
     assert_eq!(item(&journal).phase, Phase::Queued);
     assert_eq!(driver.sends.len(), 2);
@@ -164,6 +169,7 @@ fn plan40_acceptance_long_running_tools_hold_one_slot_after_observations_expire(
             state: ToolReceiptState::LocalAdvisory,
             observed_at: Some(13),
             expires_at: Some(13 + 30 * 60_000),
+            limit: None,
         },
         delivery: Some(Delivery::Observed),
         ..Activity::default()
@@ -202,4 +208,59 @@ fn plan40_acceptance_long_running_tools_hold_one_slot_after_observations_expire(
     assert_eq!(goal.active, request);
     assert_eq!(goal.index, 0);
     assert_eq!(driver.sends.len(), 2);
+    let host = service(&journal);
+    let mut cmd = json!({"action":"confirmProcesses","id":goal.id,"revision":goal.revision});
+    assert!(host.control(&mut driver, &cmd, expired + 1).is_err());
+    cmd["confirmed"] = json!(true);
+    driver.observed.as_mut().unwrap().running = true;
+    assert!(host.control(&mut driver, &cmd, expired + 2).is_err());
+    driver.observed.as_mut().unwrap().running = false;
+    driver.room_backend = Some("other".into());
+    assert!(host.control(&mut driver, &cmd, expired + 3).is_err());
+    driver.room_backend = None;
+    host.control(&mut driver, &cmd, expired + 4).unwrap();
+    let g = item(&journal);
+    assert_eq!(g.phase, Phase::Verify);
+    assert_eq!(g.last, request);
+    assert!(!g.process_unconfirmed);
+    assert_eq!(g.index, 0);
+    assert_eq!(driver.sends.len(), 2);
 }
+
+#[test]
+fn goal_delayed_exit_after_page_completion_recovers_without_replaying() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let host = service(&j);
+    host.control(
+        &mut d,
+        &json!({"action":"auto","id":"one","revision":item(&j).revision,"enabled":true}),
+        10,
+    )
+    .unwrap();
+    host.tick(&mut d, 12).unwrap();
+    d.observed = Some(Activity {
+        available: true,
+        calls: 1,
+        running: true,
+        account_match: AccountMatch::Match,
+        room_match: Some(true),
+        observed_at: 13,
+        marker_observed_at: Some(13),
+        ..Default::default()
+    });
+    report(&mut d, "T1", "done", "ready");
+    host.tick(&mut d, 13).unwrap();
+    assert_eq!(item(&j).phase, Phase::Uncertain);
+    let a = d.observed.as_mut().unwrap();
+    a.running = false;
+    a.terminal = true;
+    host.tick(&mut d, 90_000).unwrap();
+    host.tick(&mut d, 90_001).unwrap();
+    assert_eq!(item(&j).index, 1);
+    assert_eq!(d.sends.len(), 2);
+}
+
+mod policy_contract;
+mod replay;

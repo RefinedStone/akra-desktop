@@ -26,6 +26,47 @@ pub(super) fn apply(
         p["revision"].as_u64() == Some(g.revision),
         "다른 창에서 변경됐습니다. 최신 상태를 확인하세요."
     );
+    if action == "capacity" {
+        backend_matches(executor, g)?;
+        let room = executor.room(&g.thread_id)?;
+        ensure!(
+            !room.remote && room.host == g.host && room.cwd == g.scope && room.target == g.target,
+            "기존 방과 호스트를 확인하세요"
+        );
+        return executor.configure_capacity(&g.thread_id, p);
+    }
+    if action == "linkPr" {
+        return super::pull::link(executor, g, p, now);
+    }
+    // A coordinator request is not `active`, so the stop below cannot reach it (#3744).
+    if matches!(action, "stop" | "cancel") && super::coordinate::sent(g) {
+        super::coordinate::withdraw(executor, g, now);
+        if action == "stop" {
+            return Ok(());
+        }
+    }
+    let human_answer = action == "answer" && g.human_boundary_pending();
+    ensure!(
+        !g.human_boundary_pending() || !matches!(action, "confirm" | "rework" | "resume"),
+        "원본 응답과 외부 실행 종료 확인 뒤 질문에 직접 답하세요."
+    );
+    if matches!(action, "confirm" | "rework" | "resume" | "answer")
+        && matches!(g.phase, Phase::Blocked | Phase::Verify)
+        && pr_evidence_required(g)
+        && !human_answer
+    {
+        anyhow::bail!("먼저 PR을 연결해 확인하세요");
+    }
+    if g.pull.is_some() {
+        if action == "check" && g.phase == Phase::Blocked {
+            super::pull::reconcile(service, executor, g, now);
+            return Ok(());
+        }
+        ensure!(
+            human_answer || matches!(action, "cancel" | "auto"),
+            "연결된 PR 검증 중 · 전송 중단"
+        );
+    }
     ensure!(
         !g.handoff_pending() || matches!(action, "check" | "cancel"),
         "새 대화의 실행권을 먼저 확인하세요."
@@ -39,6 +80,16 @@ pub(super) fn apply(
         "대상 대화의 연결 확인이 진행 중입니다."
     );
     use Phase::*;
+    ensure!(
+        !g.opening_room || matches!(action, "check" | "cancel" | "auto" | "autoHandoff"),
+        "새 대화 생성 확인 중"
+    );
+    if matches!(action, "confirm" | "rework" | "cancel") && g.execution.is_some() {
+        ensure!(
+            super::reconciliation::may_continue(executor, g),
+            "기존 호스트 실행 확인 필요"
+        );
+    }
     if g.process_unconfirmed
         && g.active.is_none()
         && matches!(action, "confirm" | "rework" | "cancel")
@@ -51,10 +102,88 @@ pub(super) fn apply(
         g.process_unconfirmed = false;
     }
     match action {
+        "answer" => {
+            let reply = p["answer"].as_str().unwrap_or_default().trim();
+            ensure!(
+                decision_question(g).is_some()
+                    && p["confirmed"] == true
+                    && !reply.is_empty()
+                    && reply.chars().count() <= 1000,
+                "현재 단계의 질문과 답변을 확인하세요."
+            );
+            // A stopped coordinator may have finished after the stop. Pin
+            // the validated room cursor so the next dispatch sees that turn.
+            g.last = answer_room_ready(executor, g, now)?;
+            g.awaiting_decision = false;
+            let guidance = match &g.guidance {
+                Some(prior) => format!("{prior}\n{reply}"),
+                None => reply.to_owned(),
+            };
+            ensure!(
+                guidance.len() <= 16000,
+                "이 목표의 답변 기록 한도를 초과했습니다."
+            );
+            g.guidance = Some(guidance);
+            g.resumes = 0;
+            g.repairs = 0;
+            g.verification = None;
+            if human_answer && (pr_evidence_required(g) || g.pull.is_some()) {
+                if let Some(binding) = g.pull.as_mut() {
+                    binding.next_check_at = now;
+                }
+                g.change(Blocked, "사용자 답변 반영 · PR 완료 증거 확인 대기", now);
+            } else {
+                g.change(Queued, "사용자 답변 반영 · 현재 단계 재개 대기", now);
+            }
+        }
         "retryNotSent" => retry_not_sent(g, executor, p, now)?,
+        "confirmProcesses"
+            if g.phase == Uncertain && g.process_unconfirmed && g.active.is_some() =>
+        {
+            ensure!(
+                p["confirmed"] == true
+                    && g.approved
+                    && !g.stop_requested
+                    && !g.pending_evidence
+                    && g.verification.is_none()
+                    && g.host_evidence == HostEvidence::Legacy
+                    && g.recovery.is_some_and(|s| s.state == RecoveryState::Ended),
+                "종료된 요청의 외부 실행을 먼저 확인하세요."
+            );
+            let key = g.active.as_deref().expect("active request");
+            let sample = executor.sample(&g.thread_id, key, now);
+            let Outcome::Complete {
+                answer,
+                exact: true,
+            } = sample.state
+            else {
+                anyhow::bail!("원본 종료 응답이 필요합니다.");
+            };
+            ensure!(
+                !sample.activity.available
+                    && !sample.activity.running
+                    && !sample.activity.pending
+                    && !sample.activity.approval
+                    && !sample.activity.terminal_write_failed
+                    && g.current_report(&answer)
+                        .is_some_and(|r| r.processes_finished),
+                "기존 실행과 종료 기록을 다시 확인하세요."
+            );
+            // Work on a copy until all target, last-turn and host checks succeed.
+            let mut candidate = g.clone();
+            candidate.last = candidate.active.take();
+            candidate.report = Some(answer.chars().take(2048).collect());
+            service.recheck_processes(
+                executor,
+                &mut candidate,
+                now,
+                verify::ProcessCheck::Manual,
+            )?;
+            *g = candidate;
+        }
         "confirmProcesses" | "check"
             if g.phase == Verify
-                && g.process_unconfirmed
+                && (g.process_unconfirmed || g.human_boundary_pending())
                 && g.active.is_none()
                 && !g.pending_evidence
                 && g.verification.is_none() =>
@@ -77,10 +206,24 @@ pub(super) fn apply(
         }
         "check" => {
             let _ = executor.room(&g.thread_id)?;
+            g.recheck_completion(now);
         }
         "edit" if super::plan::can_edit(g) => super::plan::edit(g, p, now)?,
         "approve" if g.phase == Review => {
             super::plan::approve(g, now, "계획 승인 · 실행 순서 대기")?
+        }
+        "autoHandoff" if !matches!(g.phase, Done | Cancelled) && !g.handoff_used => {
+            g.auto_handoff = p["enabled"] == true;
+            g.revision += 1;
+            g.record_event(
+                EventKind::Status,
+                if g.auto_handoff {
+                    "새 대화 자동 인계 1회 허용"
+                } else {
+                    "새 대화 자동 인계 해제"
+                },
+                now,
+            );
         }
         "auto" if !matches!(g.phase, Done | Cancelled) => {
             g.auto = p["enabled"] == true;
@@ -114,7 +257,7 @@ pub(super) fn apply(
             };
             g.change(phase, "사용자 재개", now);
         }
-        "resume" if g.phase == Blocked && g.active.is_none() => {
+        "resume" if g.phase == Blocked && g.active.is_none() && decision_question(g).is_none() => {
             let fallback = executor
                 .model_fallback(&g.thread_id)
                 .filter(|backend| g.approved && *backend != g.backend);
@@ -192,12 +335,125 @@ pub(super) fn apply(
                 );
             }
             g.active = None;
+            g.opening_room = false;
             g.recovery = None;
             g.change(Cancelled, "사용자 취소", now);
         }
         _ => anyhow::bail!("현재 상태에서는 이 작업을 수행할 수 없습니다."),
     }
     Ok(())
+}
+
+/// The step ended and the same room, account, host and backend can continue it.
+fn answer_room_ready(
+    executor: &dyn GoalExecutorPort,
+    g: &Goal,
+    now: i64,
+) -> Result<Option<String>> {
+    backend_matches(executor, g)?;
+    let room = executor.room(&g.thread_id)?;
+    ensure!(
+        !room.busy
+            && (room.last == g.last || super::coordinate::terminal_cursor(executor, g, &room, now))
+            && room.target == g.target
+            && room.host == g.host
+            && room.cwd == g.scope
+            && room.backend == g.backend
+            && super::reconciliation::may_continue(executor, g),
+        "기존 실행 종료와 대화, 계정, 호스트를 확인하세요."
+    );
+    Ok(room.last)
+}
+
+fn pr_evidence_required(g: &Goal) -> bool {
+    g.tasks.get(g.index).is_some_and(|task| {
+        task.acceptance_criteria
+            .iter()
+            .any(|s| s.starts_with("pr-merge:") || s.starts_with("pr-review:"))
+    })
+}
+
+/// Applies the first valid coordinator answer to the current question (#3743). The question is
+/// pinned by revision, plan version and step; a later or stale answer finds no question.
+pub(super) fn advise(
+    book: &mut Book,
+    executor: &mut dyn GoalExecutorPort,
+    p: &Value,
+    now: i64,
+) -> Result<()> {
+    let g = book
+        .goals
+        .iter_mut()
+        .find(|g| p["id"] == g.id)
+        .ok_or_else(|| anyhow!("목표를 찾을 수 없습니다."))?;
+    let answer = p["answer"].as_str().unwrap_or_default().trim();
+    let question = decision_question(g);
+    let task_id = g.tasks.get(g.index).map(|task| task.id.clone());
+    ensure!(
+        question.is_some()
+            && g.auto
+            && !g.needs_user()
+            && super::coordinate::current(g).is_none_or(|c| {
+                c.state == CoordinationState::Answered && c.revision == g.revision
+            })
+            && p["revision"].as_u64() == Some(g.revision)
+            && p["planVersion"].as_u64() == Some(g.plan_version)
+            && p["taskId"].as_str() == task_id.as_deref()
+            && !answer.is_empty()
+            && answer.chars().count() <= 1000,
+        "현재 질문의 목표 버전과 단계가 아닙니다."
+    );
+    g.last = answer_room_ready(executor, g, now)?;
+    ensure!(
+        g.advice.len() < 32,
+        "이 목표의 조정 AI 답변 한도를 초과했습니다."
+    );
+    g.advice.push(Advice {
+        task_id: task_id.unwrap_or_default(),
+        plan_version: g.plan_version,
+        question: question.unwrap_or_default(),
+        answer: answer.to_owned(),
+        at: now,
+    });
+    g.awaiting_decision = false;
+    g.resumes = 0;
+    g.repairs = 0;
+    g.verification = None;
+    g.change(
+        Phase::Queued,
+        "조정 AI 판단 반영 · 현재 단계 재개 대기",
+        now,
+    );
+    Ok(())
+}
+
+pub(super) fn decision_question(g: &Goal) -> Option<String> {
+    if g.phase != Phase::Blocked
+        || !g.approved
+        || g.holds_slot()
+        || g.stop_requested
+        || g.pending_evidence
+        || g.last.is_none()
+        || g.process_unconfirmed
+        || g.pending_continuation().is_some()
+        || ((g.pull.is_some() || pr_evidence_required(g)) && !g.human_boundary_pending())
+    {
+        return None;
+    }
+    // Older goals kept the question only in the exhausted continuation checkpoint.
+    if !g.awaiting_decision
+        && !matches!(
+            g.reason.as_str(),
+            "자동 이어가기 후 미완료 · 사용자 확인 필요"
+                | "자동 이어가기 한도 도달 · 미완료 조건을 확인하세요"
+        )
+    {
+        return None;
+    }
+    g.checkpoint_field("question")
+        .or_else(|| g.checkpoint_field("remainingCondition"))
+        .or_else(|| g.report.clone())
+        .map(|s| s.chars().take(1000).collect())
 }
 
 // A positive no-send receipt is not an uncertain delivery. Keep the approved
@@ -278,6 +534,9 @@ pub(super) fn retry_unsent(g: &mut Goal, executor: &dyn GoalExecutorPort, now: i
     let receipt = executor.sample(&g.thread_id, active, now);
     ensure!(
         receipt.state == Outcome::NotSent
+            && g.execution
+                .as_ref()
+                .is_none_or(|intent| executor.host_evidence(intent) != HostEvidence::Active)
             && !receipt.activity.pending
             && !receipt.activity.running
             && !receipt.activity.approval
@@ -285,6 +544,10 @@ pub(super) fn retry_unsent(g: &mut Goal, executor: &dyn GoalExecutorPort, now: i
         "기존 요청의 미전송을 확정할 수 없습니다."
     );
     g.last = g.active.take();
+    // A positive no-send receipt has no submitted work to reconcile.
+    g.execution = None;
+    g.host_evidence = HostEvidence::Legacy;
+    g.process_unconfirmed = false;
     g.recovery = None;
     g.change(
         Phase::Queued,

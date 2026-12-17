@@ -22,7 +22,7 @@ pub(crate) fn request(
     runtime.block_on(async {
         let connected = tokio::time::timeout(
             Duration::from_secs(5),
-            crate::adapter::outbound::gateway_kernel_client::connect(&endpoint),
+            super::app_server::gateway_relay::connect_with_retry(&endpoint),
         )
         .await
         .context("extension Gateway connection timed out")?

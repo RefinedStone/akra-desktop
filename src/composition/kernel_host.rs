@@ -21,7 +21,7 @@ use crate::composition::native_client_runtime::{
 use crate::core::app::{AppCommand, AppEvent, AppSnapshot, CoreInput, ThreadActivitySummary};
 use crate::core::native_client_port::{
     NativeClientDispatchOutcome, NativeClientEvent, ParallelModeControlPlaneCommand,
-    ParallelModeControlPlanePresentationEvent, ParallelViewState,
+    ParallelModeControlPlanePresentationEvent,
 };
 use crate::core::runtime::CoreInputWaker;
 use crate::domain::issue_automation::collection::{
@@ -653,6 +653,7 @@ struct ClientSink {
 }
 
 struct KernelHostLoop {
+    clock: Box<dyn Fn() -> Instant + Send>,
     runtime: NativeClientRuntime,
     inputs: Receiver<KernelHostInput>,
     clients: BTreeMap<KernelClientId, ClientSink>,
@@ -773,6 +774,7 @@ impl KernelHostLoop {
         };
         let planning = runtime.snapshot().planning_parallel.planning_runtime;
         Self {
+            clock: Box::new(Instant::now),
             runtime,
             inputs,
             clients: BTreeMap::new(),
@@ -790,13 +792,20 @@ impl KernelHostLoop {
     }
 
     fn run(mut self) {
-        while self.handle_pending_inputs() {
-            // 자기 전에 기록한다. 주기 끝에 기록하면 오래 자는 동안 한가해진 시각이 정해지지 않는다 (Q3-4).
-            let now = Instant::now();
-            self.record_idle(now);
-            let wait = self.next_wait(now);
-            self.run_cycle_with_clock(&Instant::now, wait);
+        while self.run_once() {}
+    }
+
+    /// One owner for client draining, idle accounting and the wait budget. A shutdown
+    /// queued during the wait is eligible for the next client drain. The step that
+    /// dequeues it stops before any tick.
+    fn run_once(&mut self) -> bool {
+        if !self.handle_pending_inputs() {
+            return false;
         }
+        let now = (self.clock)();
+        self.record_idle(now);
+        self.run_cycle_with_clock(self.next_wait(now));
+        true
     }
 
     /*
@@ -849,35 +858,25 @@ impl KernelHostLoop {
         true
     }
 
-    /*
-     * 커널 한 주기이다. `now` 는 core 와 병렬 제어부의 시계이고, `wait` 는 core 입력을 기다리는 최대 시간이다.
-     * 시뮬레이션 시험이 가짜 시각과 0 을 준다 (plan 19 Q1). 실행 중인 커널은 `run_cycle_with_clock` 을 쓴다.
-     * shortcut: 호스트 자신의 시계(붙기 때 한가한 시각 기록, 감독 점검 재사용)는 아직 실제 시각을 읽는다.
-     */
+    /// The seeded simulator supplies a fixed instant for a cycle, without sleeping.
     #[cfg(test)]
     fn run_cycle(&mut self, now: Instant, wait: Duration) {
-        self.run_cycle_with_clock(&|| now, wait);
+        let clock = std::mem::replace(&mut self.clock, Box::new(move || now));
+        self.run_cycle_with_clock(wait);
+        self.clock = clock;
     }
 
-    /// 커널 한 주기이다. 입력을 최대 `wait` 만큼 기다린 뒤에 `clock` 을 읽는다. 오래 잔 뒤에도 시각이 맞다.
-    fn run_cycle_with_clock(&mut self, clock: &dyn Fn() -> Instant, wait: Duration) {
-        let cycle_now = std::cell::Cell::new(None);
-        let read_clock = || {
-            let now = clock();
-            cycle_now.set(Some(now));
-            now
-        };
-        let outcomes =
+    fn run_cycle_with_clock(&mut self, wait: Duration) {
+        let (now, outcomes) =
             self.runtime
-                .run_host_cycle_with_clock(&read_clock, wait, HOST_MAX_INPUTS_PER_CYCLE);
-        let now = cycle_now.get().expect("the host cycle reads its clock");
+                .run_host_cycle_with_clock(&self.clock, wait, HOST_MAX_INPUTS_PER_CYCLE);
         for outcome in outcomes {
             self.publish_at(outcome, now);
         }
         self.sync_parallel_mode();
         self.finish_pr_creation_work();
         self.flush_pending_resyncs();
-        self.send_due_stored_answers(Instant::now());
+        self.send_due_stored_answers((self.clock)());
     }
 
     /// worker 가 증거를 읽은 등록 결정을 실행하고 들고 있던 답을 보낸다 (#2819).
@@ -917,7 +916,7 @@ impl KernelHostLoop {
                     self.start_supervisor_view();
                 }
                 // 답하기 전에 지운다. 붙기가 끝난 뒤 커널 목록이 이 커널을 한가하다고 보지 않는다.
-                self.idle.record(true, Instant::now());
+                self.idle.record(true, (self.clock)());
                 if reply.send((client_id, receiver)).is_err() {
                     self.remove_client(client_id);
                 }
@@ -979,7 +978,7 @@ impl KernelHostLoop {
             KernelHostInput::IssueAutomation { reply } => {
                 let state = self
                     .runtime
-                    .issue_collection_view(Instant::now())
+                    .issue_collection_view((self.clock)())
                     .map_err(|_| "issue collection local state could not be read".to_string());
                 let _ = reply.send(state);
             }
@@ -1100,9 +1099,9 @@ impl KernelHostLoop {
             reply,
             outcome,
             planning_revision,
-            deadline: Instant::now() + STORED_COMMAND_REFRESH_WAIT,
+            deadline: (self.clock)() + STORED_COMMAND_REFRESH_WAIT,
         });
-        self.send_due_stored_answers(Instant::now());
+        self.send_due_stored_answers((self.clock)());
     }
 
     /// 커널의 planning 이 그 변경에 닿았거나 마감이 지난 답을 보낸다.
@@ -1123,7 +1122,7 @@ impl KernelHostLoop {
     /// core 이벤트와 병렬 제어부 이벤트를 모든 클라이언트에 나눈다. 원격 클라이언트는 보는 자리가 없고 thread 를
     /// 지정하므로(§3.2) 이벤트는 thread id 를 담고 모두에게 간다. 클라이언트별 대상은 K6 의 클라이언트별 보기와 함께 정한다.
     fn publish(&mut self, outcome: NativeClientDispatchOutcome) {
-        self.publish_at(outcome, Instant::now());
+        self.publish_at(outcome, (self.clock)());
     }
 
     fn publish_at(&mut self, outcome: NativeClientDispatchOutcome, now: Instant) {
@@ -1154,7 +1153,7 @@ impl KernelHostLoop {
             return;
         }
         let before = self.parallel.clone();
-        let workspace = self.runtime.parallel_view_workspace();
+        let workspace = self.runtime.execution_workspace().map(str::to_string);
         let mut planning_refresh = false;
         for event in &parallel_events {
             self.parallel.apply(workspace.as_deref(), event);
@@ -1203,13 +1202,14 @@ impl KernelHostLoop {
             ParallelModeControlPlanePresentationEvent::PlanningRuntimeRefreshRequested {
                 workspace_directory,
             } if !self.clients.is_empty()
-                && self.runtime.parallel_view_workspace().as_deref()
+                && self.runtime.execution_workspace()
                     == Some(workspace_directory.as_str())
         )
     }
 
     fn refresh_planning(&mut self) {
-        let Some(workspace_directory) = self.runtime.parallel_view_workspace() else {
+        let Some(workspace_directory) = self.runtime.execution_workspace().map(str::to_string)
+        else {
             return;
         };
         let command = AppCommand::RefreshPlanningRuntime {
@@ -1295,14 +1295,15 @@ impl KernelHostLoop {
 
     /// pool 을 바꾸지 않는 감독 점검을 한다. `force` 가 아니면 최근 점검이 있을 때 건너뛴다.
     fn inspect_supervisor(&mut self, force: bool) {
-        let now = Instant::now();
+        let now = (self.clock)();
         let recent = self
             .last_supervisor_inspection
             .is_some_and(|last| now.saturating_duration_since(last) < SUPERVISOR_INSPECTION_REUSE);
         if recent && !force {
             return;
         }
-        let Some(workspace_directory) = self.runtime.parallel_view_workspace() else {
+        let Some(workspace_directory) = self.runtime.execution_workspace().map(str::to_string)
+        else {
             return;
         };
         self.last_supervisor_inspection = Some(now);
@@ -1329,16 +1330,11 @@ impl KernelHostLoop {
         if self.supervisor_view_active == active {
             return;
         }
-        let Some(workspace_directory) = self.runtime.parallel_view_workspace() else {
+        if self.runtime.execution_workspace().is_none() {
             return;
-        };
+        }
         self.supervisor_view_active = active;
-        let _ = self
-            .runtime
-            .dispatch_client_event(NativeClientEvent::ParallelViewChanged(ParallelViewState {
-                workspace_directory,
-                supervisor_view_active: active,
-            }));
+        self.runtime.set_supervisor_subscription(active);
     }
 
     /// 이벤트를 버린 클라이언트에 `Resync` 를 보낸다. 새 이벤트가 없어도 다음 주기에 알린다.
@@ -1401,7 +1397,7 @@ mod tests {
         post_turn_correlation, post_turn_execution, recording_runtime_for_test,
     };
     use crate::core::app::{CoreEffectCompletion, TurnStreamEvent};
-    use crate::core::native_client_port::NativeParallelDispatchOutcome;
+    use crate::core::native_client_port::{NativeParallelDispatchOutcome, ParallelViewState};
     use crate::domain::conversation_runtime_envelope::{
         ConversationRuntimeConfigurationRequest, ConversationRuntimeEnvelope,
     };
@@ -1651,16 +1647,15 @@ mod tests {
         let (mut host, _events) = host_loop_with_client();
         let wait = Duration::from_millis(40);
         let started = Instant::now();
-        let read_at = std::cell::Cell::new(None);
-        host.run_cycle_with_clock(
-            &|| {
-                let now = Instant::now();
-                read_at.set(Some(now));
-                now
-            },
-            wait,
-        );
-        let read_at = read_at.get().expect("the cycle reads the clock once");
+        let read_at = std::sync::Arc::new(std::sync::OnceLock::new());
+        let first_read = read_at.clone();
+        host.clock = Box::new(move || {
+            let now = Instant::now();
+            first_read.get_or_init(|| now);
+            now
+        });
+        host.run_cycle_with_clock(wait);
+        let read_at = read_at.get().expect("the cycle reads the clock");
         assert!(
             read_at.duration_since(started) >= wait,
             "the clock was read {:?} after the cycle started; the wait is {wait:?}",
@@ -1865,6 +1860,7 @@ mod tests {
                 records,
                 next_after,
                 recorder: None,
+                stream: None,
             })
         }
     }

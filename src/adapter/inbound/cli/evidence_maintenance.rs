@@ -75,7 +75,7 @@ impl Request {
 
 pub(super) fn run(args: &[OsString], output: &mut impl Write) -> Result<i32> {
     let input = io::stdin();
-    let is_terminal = input.is_terminal();
+    let is_terminal = input.is_terminal() && io::stderr().is_terminal();
     run_with_factory(args, is_terminal, &mut input.lock(), output, |workspace| {
         Ok(crate::composition::task_evidence::maintenance(workspace))
     })
@@ -94,7 +94,13 @@ fn run_with_factory(
         bail!("evidence cleanup apply requires interactive confirmation");
     }
     let maintenance = factory(&request.workspace)?;
-    execute(maintenance.as_ref(), request.operation, input, output)
+    execute(
+        maintenance.as_ref(),
+        request.operation,
+        input,
+        output,
+        &mut io::stderr(),
+    )
 }
 
 fn execute(
@@ -102,6 +108,7 @@ fn execute(
     operation: Operation,
     input: &mut impl BufRead,
     output: &mut impl Write,
+    prompts: &mut impl Write,
 ) -> Result<i32> {
     match operation {
         Operation::Preview { previous } => {
@@ -124,9 +131,13 @@ fn execute(
         }
         Operation::Apply { plan_file } => {
             let plan = read_plan(&plan_file)?;
-            let report = maintenance.apply(plan, &mut |plan| confirm(plan, input, output))?;
+            let report = maintenance.apply(plan, &mut |plan| confirm(plan, input, prompts))?;
             let Some(report) = report else {
-                writeln!(output, "Cancelled; no evidence cleanup was started.")?;
+                writeln!(
+                    output,
+                    "{}",
+                    serde_json::json!({"error":{"message":"Cancelled; no evidence cleanup was started."}})
+                )?;
                 return Ok(1);
             };
             let incomplete = report.interrupted.is_some()

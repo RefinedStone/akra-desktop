@@ -58,9 +58,49 @@ impl GoalCapability {
 }
 
 pub(crate) trait GoalExecutorPort: GoalBackendPort {
+    /// Only a newly validated plan may install a private execution binding.
+    fn plan_room(&mut self, thread: &str) -> Result<Room> {
+        self.room(thread)
+    }
+    /// An owner-only scheduler must not start unrelated, unbound UI work.
+    fn may_dispatch(&self, _thread: &str) -> bool {
+        true
+    }
+    /// Advisory only. The host arbitrates the actual tool invocation atomically.
+    fn host_evidence(
+        &self,
+        _: &crate::domain::goal::ExecutionIntent,
+    ) -> crate::domain::goal::HostEvidence {
+        crate::domain::goal::HostEvidence::Legacy
+    }
+    fn tool_denial(&self, _: &crate::domain::goal::ExecutionIntent) -> Option<&'static str> {
+        None
+    }
+    fn capacity(&self, _thread: &str, _now: i64) -> Value {
+        Value::Null
+    }
+    fn configure_capacity(&self, _thread: &str, _command: &Value) -> Result<()> {
+        anyhow::bail!("호스트 제어 미지원")
+    }
+    fn allocation_ready(&self, _thread: &str, _recovery: bool) -> bool {
+        true
+    }
+    fn room_exhausted(&self, _thread: &str, _key: &str) -> bool {
+        false
+    }
+    fn open_successor(&mut self, _from: &str, _key: &str) -> Result<String> {
+        anyhow::bail!("새 방 생성 미지원")
+    }
     fn transfer(&mut self, from: &str, to: &str) -> Result<()>;
     fn room(&self, thread: &str) -> Result<Room>;
     fn submit(&mut self, thread: &str, key: &str, instruction: &str, planning: bool) -> Result<()>;
+    fn submit_execution(
+        &mut self,
+        intent: &crate::domain::goal::ExecutionIntent,
+        text: &str,
+    ) -> Result<()> {
+        self.submit(&intent.thread, &intent.request, text, false)
+    }
     fn sample(&self, thread: &str, key: &str, now: i64) -> Sample;
     fn stop(&mut self, thread: &str, key: &str) -> Result<()>;
     /// The backend the next turn falls back to, when the page refused the room's model choice
@@ -78,6 +118,15 @@ pub(crate) struct VerifyGoalAttempt<'a> {
     pub now: i64,
     /// Full automation passes criteria that only a person can check.
     pub accept_user_review: bool,
+}
+
+pub(crate) trait GoalPullReaderPort: Send + Sync {
+    fn observe(
+        &self,
+        room: &Room,
+        binding: &crate::domain::goal::GoalPull,
+        goal: &str,
+    ) -> crate::domain::goal::PullObservation;
 }
 
 pub(crate) trait GoalVerifierPort: Send + Sync {
@@ -98,6 +147,13 @@ pub(crate) trait GoalVerifierPort: Send + Sync {
 }
 
 pub(crate) trait GoalControllerPort: Send + Sync {
+    fn active_execution(
+        &self,
+        _thread: &str,
+        _request: &str,
+    ) -> Option<crate::domain::goal::ExecutionIntent> {
+        None
+    }
     fn control(
         &self,
         executor: &mut dyn GoalExecutorPort,
@@ -105,9 +161,24 @@ pub(crate) trait GoalControllerPort: Send + Sync {
         now: i64,
     ) -> Result<Value>;
     fn tick(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<()>;
+    /// Read-only lifetime guard. A durable queue must include work between turns as well.
+    fn has_pending_work(&self) -> bool {
+        !matches!(self.turn_blocker(None), Ok(None))
+    }
     /// A manual turn must wait for this goal. Storage errors must also prevent dispatch.
     fn turn_blocker(&self, manual_thread: Option<&str>) -> Result<Option<Value>>;
     fn publish(&self, params: &Value) -> Result<Value>;
+    /// A coordinator AI answer (#3743). Not a user instruction or approval. Gateway clients cannot call it.
+    // shortcut: only tests call it; the coordinator wake applies answers inside the tick. Remove if no outside caller comes.
+    #[allow(dead_code)]
+    fn advise(
+        &self,
+        _executor: &mut dyn GoalExecutorPort,
+        _request: &Value,
+        _now: i64,
+    ) -> Result<Value> {
+        anyhow::bail!("조정 AI 답변을 받을 수 없습니다.")
+    }
     /// True only for the active request of an approved goal in full automation.
     fn auto_approves_tools(&self, _turn_id: &str) -> bool {
         false

@@ -1,3 +1,13 @@
+.goal-host { padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-s); }
+.goal-host summary { cursor: pointer; padding-block: var(--space-2); }
+.goal-host .goal-actions > label { min-width: 0; max-width: 100%; }
+.goal-host input[type="number"] { width: 7em; }
+.goal-host .goal-actions button { margin-inline-start: auto; }
+.goal-decision, .goal-decisions { margin-block: var(--space-2); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-s); }
+.goal-decision textarea { display: block; width: 100%; margin-block: var(--space-2); resize: vertical; }
+.goal-decision .goal-actions span { flex: 1 1 18em; }
+.goal-decisions summary { cursor: pointer; }
+.goal-decisions li { margin-block: var(--space-2); }
 .goal-panel {
   flex: none;
   max-height: min(48%, 45vh);

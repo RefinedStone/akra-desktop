@@ -8,6 +8,7 @@
 //! - From the record it also stores the user-visible reasoning recap before the answer (D2).
 //!   Hidden messages and raw thoughts are never published. The DOM fallback has no reasoning.
 
+mod execution;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -40,6 +41,9 @@ pub(super) struct TurnLinks {
     pub(super) poll: Duration,
     /// From the turn start. Long thinking answers take minutes; a lost page must still end the turn.
     pub(super) deadline: Duration,
+    /// From the start of a goal step. A step can run host tools for hours; this matches the Tunnel's
+    /// 12 h goal observation binding (RefinedStone/akra-desktop#3727).
+    pub(super) goal_deadline: Duration,
     /// The configured tool host list (C2, plan 38). Each turn sends with its thread's host only.
     pub(super) tools: Option<ChatgptToolSource>,
     /// From the first sight of a tool approval card. The driver refuses a choice 60 s after its own first
@@ -54,6 +58,7 @@ impl TurnLinks {
             chats,
             poll: Duration::from_secs(2),
             deadline: Duration::from_secs(60 * 60),
+            goal_deadline: Duration::from_secs(12 * 60 * 60),
             tools: None,
             approval_window: Duration::from_secs(50),
         }
@@ -80,6 +85,7 @@ pub(super) async fn run(
     turn: PendingTurn,
 ) {
     let ending = drive(&state, &links, &turn).await;
+    execution::retire(&turn);
     // The stop acknowledgement and answer publication use the same state lock.
     // Never publish an item in one lock acquisition and finish in another.
     let mut state = lock(&state);
@@ -209,14 +215,20 @@ async fn send(
     turn: &PendingTurn,
     account_match: &mut AccountMatch,
 ) -> Result<Option<(Observation, i64)>, Ending> {
-    let bound = lock(state).needs_account_binding(turn);
+    // ADE can begin with an ordinary chat and add a goal later. Establish the
+    // first authenticated owner *before* creating its URL; never retrofit a
+    // prior conversation from whichever account happens to be signed in now.
+    let host_id = links.driver.web_host_id();
+    let bound = {
+        let host = lock(state);
+        host.needs_account_binding(turn)
+            || (host.goals.is_some()
+                && host_id.is_some()
+                && matches!(turn.session, ChatSession::New)
+                && !turn.turn_id.starts_with("goal-"))
+    };
     let web_host_id = if bound {
-        Some(
-            links
-                .driver
-                .web_host_id()
-                .ok_or_else(|| Ending::Failed("web_host_unavailable".into()))?,
-        )
+        Some(host_id.ok_or_else(|| Ending::Failed("web_host_unavailable".into()))?)
     } else {
         None
     };
@@ -289,6 +301,11 @@ async fn send(
             )));
         }
     }
+    // Issuance can fail locally. Persist send_started only after it succeeds,
+    // so retry_unsent still has durable proof that no driver request ran.
+    let prepared = execution::prepare(turn, turn.instruction.clone(), wall_ms()).map_err(|_| {
+        Ending::Failed("Tunnel 실행권을 확인하지 못했습니다. Nothing was sent.".into())
+    })?;
     {
         let mut state = lock(state);
         if state.stop_requested(&turn.turn_id) {
@@ -309,7 +326,7 @@ async fn send(
     }
     // The bind line must keep the message within the driver's limit; otherwise this send asks for none.
     let room = MAX_INSTRUCTION_CHARS
-        .saturating_sub(turn.instruction.encode_utf16().count())
+        .saturating_sub(prepared.encode_utf16().count())
         .saturating_sub(2);
     let instruction = match observation_directory(turn).and_then(|directory| {
         observation::bind_request(
@@ -317,10 +334,11 @@ async fn send(
             &turn.thread_id,
             chrono::Utc::now().timestamp_millis(),
             room,
+            turn.turn_id.starts_with("goal-"),
         )
     }) {
-        Some(bind) => format!("{}\n\n{bind}", turn.instruction),
-        None => turn.instruction.clone(),
+        Some(bind) => format!("{prepared}\n\n{bind}"),
+        None => prepared,
     };
     let observed_at = wall_ms();
     let submitted = links
@@ -372,8 +390,13 @@ async fn watch(
     } else {
         chrono::Utc::now().timestamp_millis() + 60_000
     };
-    let deadline = turn.started_ms + links.deadline.as_millis() as i64;
     let managed = turn.turn_id.starts_with("goal-");
+    let limit = if managed {
+        links.goal_deadline
+    } else {
+        links.deadline
+    };
+    let deadline = turn.started_ms + limit.as_millis() as i64;
     let timeout_unknown =
         || Ending::Failed("관찰 시간 초과 · 기존 요청의 외부 실행 종료 미확인".into());
     let mut shown = None;
@@ -770,6 +793,7 @@ async fn answer(
                                 directory,
                                 &turn.thread_id,
                                 turn.started_ms,
+                                &turn.turn_id,
                             );
                         }
                         items.extend(requests.into_iter().map(|(request, _)| request));

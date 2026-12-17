@@ -49,7 +49,7 @@ fn run_with(
         return Ok(0);
     }
     if args.first().is_some_and(|arg| arg == "watch") {
-        return watch(&args[1..], request, stdout);
+        return watch(&args[1..], request, stdout, emit);
     }
     let result = parse(args, input).and_then(|(method, params)| {
         let mut value = request(method, params, Duration::from_secs(20))?;
@@ -76,10 +76,24 @@ fn run_with(
     Ok(code)
 }
 
-fn watch(
+pub(super) fn human_watch(args: &[OsString], stdout: &mut impl Write) -> Result<i32> {
+    watch(
+        args,
+        crate::composition::production::web_conversation_cli_request,
+        stdout,
+        |out, value| {
+            super::output::human_value(out, value)?;
+            out.flush()?;
+            Ok(())
+        },
+    )
+}
+
+fn watch<W: Write>(
     args: &[OsString],
     request: impl Fn(&str, Value, Duration) -> Result<Value>,
-    stdout: &mut impl Write,
+    stdout: &mut W,
+    emit: impl Fn(&mut W, &Value) -> Result<()>,
 ) -> Result<i32> {
     let (thread_id, turn_id, seconds) = match args {
         [thread, turn] => (identifier(thread)?, identifier(turn)?, 30),
@@ -297,7 +311,7 @@ mod tests {
             Ok(json!({"taskId":"task-fixture","turns":[{
                 "threadId":"T","turnId":"U","state": if request == 0 { "running" } else { "completed" },
             }]}))
-        }, &mut output).unwrap();
+        }, &mut output, emit).unwrap();
         assert_eq!(result, 0);
         let values: Vec<Value> = String::from_utf8(output)
             .unwrap()
