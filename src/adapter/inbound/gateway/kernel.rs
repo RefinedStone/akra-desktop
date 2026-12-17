@@ -733,6 +733,19 @@ impl KernelSession {
                     dot_room: delegation::dot_row(dot_room, dot_circuit),
                 });
             }
+            // 대화마다 읽는 dot 줄이다. ChatGPT 와 Codex 의 상태는 읽지 않는다: Codex 확인은 app-server 를 띄운다.
+            KernelQuery::DotBackend {} => {
+                let workspace = attached.issue_workspace.clone();
+                let store = self.delegation_store(&workspace).await?;
+                let (dot_room, circuits) = tokio::join!(
+                    self.delegations.dot_status(),
+                    self.delegations.circuits(store, workspace),
+                );
+                let dot_circuit = circuits.ok().and_then(|(_, _, dot)| dot);
+                return to_result(KernelQueryAnswer::DotBackend {
+                    dot_room: delegation::dot_row(dot_room, dot_circuit),
+                });
+            }
             KernelQuery::Delegations {}
             | KernelQuery::DelegationMyTurn {}
             | KernelQuery::Delegation { .. }

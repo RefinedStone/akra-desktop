@@ -82,6 +82,8 @@ function query(query: KernelQuery, stage: string): GatewayAnswer | undefined {
       return { result: { type: "delegation", delegation: query.id === JOB ? core.delegation : null } };
     case "delegation_result":
       return { result: { type: "delegation_result", text: query.id === JOB ? core.result : null } };
+    case "dot_backend":
+      return { result: { type: "dot_backend", dot_room: core.dot } };
     case "delegation_backends":
       return { result: { type: "delegation_backends", chatgpt_chat: CHAT_OFF, dot_room: core.dot } };
     case "delegation_my_turn":

@@ -45,9 +45,23 @@ export function failureText(message: string): string {
   return message;
 }
 
-/** 끝난 위임인가이다. 끝나지 않은 위임만 다시 읽는다. */
+/** 끝난 위임인가이다. */
 export function settled(delegation: Delegation): boolean {
   return TERMINAL.has(delegation.state);
+}
+
+/** 성공을 저장한 뒤 kernel 이 사용량 변화를 따로 적는다 (plan 43 §5.5). 그 기록을 이만큼 기다린다. */
+const USAGE_WAIT_MS = 60_000;
+
+/** 다시 읽을 위임인가이다: 끝나지 않았거나, 성공한 뒤 사용량 기록을 아직 기다린다. */
+export function watching(delegation: Delegation, now: number): boolean {
+  if (!settled(delegation)) return true;
+  return delegation.state === "succeeded" && delegation.dot_usage == null && now - delegation.updated_at < USAGE_WAIT_MS;
+}
+
+/** dot 을 지금 쓸 수 없는가이다. 켜지거나 회로가 끝나면 단추가 다시 켜지도록 상태를 다시 읽는다. */
+export function unusable(status: DotBackendStatus | null): boolean {
+  return status !== null && (status.state !== "ready" || status.circuit === "open");
 }
 
 /** 이 대화에서 맡긴 위임 중 마지막 것이다. */
@@ -139,7 +153,7 @@ type KernelRequest = <T>(method: typeof KERNEL_METHOD.query | typeof KERNEL_METH
 
 /** 대화의 dot 위임이 kernel 에 하는 일이다. 붙은 kernel 이 이 대화의 작업공간일 때만 준다. */
 export interface DotActions {
-  /** `dot_room` 상태이다. Gateway 가 주지 않으면 null 이다. */
+  /** `dot_room` 상태이다 (`dot_backend`: Codex 를 띄우지 않는다). Gateway 가 주지 않으면 null 이다. */
   status(): Promise<DotBackendStatus | null>;
   find(threadId: string): Promise<Delegation | null>;
   read(id: string): Promise<Delegation | null>;
@@ -167,7 +181,7 @@ export function dotActions(request: KernelRequest): DotActions {
   };
   return {
     async status() {
-      return (await read<{ dot_room?: DotBackendStatus | null }>({ type: "delegation_backends" })).dot_room ?? null;
+      return (await read<{ dot_room?: DotBackendStatus | null }>({ type: "dot_backend" })).dot_room ?? null;
     },
     async find(threadId) {
       return threadDelegation((await read<{ delegations: Delegation[] }>({ type: "delegations" })).delegations, threadId);
