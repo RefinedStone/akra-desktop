@@ -1,4 +1,4 @@
-// 두 시안이 같이 쓰는 것이다: 입력창의 모양, 흐름의 시간, 일의 상태 글. 시안마다 다른 것은 variants/ 에 있다.
+// 시안 밖의 것이다: 입력창의 모양, 흐름의 시간, 일의 상태 글. 시안의 화면은 variants/ 에 있다.
 // 입력창은 기존 입력창의 class 를 쓰는 모형이다. 시나리오는 Codex 에 보내지 않는다.
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -57,12 +57,12 @@ export function countText(core: DotComposerCore): string | null {
   return `dot 일 ${core.jobs.length} · ${parts.join(" · ")}`;
 }
 
-/** 대화 위의 dot 줄을 지운다: 두 시안 모두 입력창에서 dot 에 보낸다. */
+/** 대화 위의 dot 줄을 지운다: 입력창에서 dot 에 보낸다. */
 export function NoDotBar() {
   return null;
 }
 
-/** 시안이 기존 카드 대신 그린다 (A) 또는 대화에 아무것도 더하지 않는다 (B). */
+/** 대화 끝의 카드를 지운다: dot 일은 옆 패널에 보인다. */
 export function NoProductCard() {
   return null;
 }
@@ -73,28 +73,24 @@ interface MockComposerProps {
   above?: ReactNode;
   /** 입력창 위에 뜨는 창이다 (B 의 "dot 에 보내기"). */
   pop?: ReactNode;
-  /** 보내기 단추 앞에 놓을 것이다. */
-  bar?: ReactNode;
   /** 보내기 단추 뒤에 놓을 것이다. */
   after?: ReactNode;
-  accent?: boolean;
   sendLabel: string;
   sendTestId: string;
   /** 없으면 Codex 로 보내는 단추이다. 시나리오는 Codex 에 보내지 않는다. */
   onSend?: () => void;
 }
 
-export function MockComposer({ stage, above, pop, bar, after, accent, sendLabel, sendTestId, onSend }: MockComposerProps) {
+export function MockComposer({ stage, above, pop, after, sendLabel, sendTestId, onSend }: MockComposerProps) {
   const [text, setText] = useState(coreAt(stage).draft);
   return (
     <div className="composer-area">
       <div className="column">
         {above}
-        <div className="composer" style={accent ? { borderColor: "var(--accent)", boxShadow: "0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent)" } : undefined}>
+        <div className="composer">
           {pop}
           <textarea data-testid="composer-input" value={text} rows={3} placeholder="무엇을 할까요?" onChange={(event) => setText(event.target.value)} />
           <div className="composer-bar">
-            {bar}
             <span className="bar-spacer" />
             <button type="button" className={onSend ? "button primary" : "button"} data-testid={sendTestId}
               disabled={!text.trim()} title={onSend ? undefined : "시나리오는 Codex 에 보내지 않습니다"}
