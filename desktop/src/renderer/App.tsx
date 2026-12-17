@@ -74,6 +74,7 @@ import { TunnelMonitor } from "./work/TunnelMonitor";
 import { DelegationPanel } from "./work/DelegationPanel";
 import { PrReviewResult, type PrReviewMode, type StoredPrReview } from "./work/PrReviewResult";
 import { delegationActions } from "./work/delegationGateway";
+import { dotActions } from "./conversation/dotDelegationView";
 import { DocumentsPanel } from "./work/DocumentsPanel";
 import { WorkTab } from "./work/WorkTab";
 import { openIssueAutomationUrl } from "./kernel/issueAutomationLinks";
@@ -1038,6 +1039,10 @@ export function App() {
     window.akra.delegatedChat.open,
     window.akra.delegatedChat.onManualClosed,
   ), []);
+  const dot = useMemo(() => dotActions(
+    (method, params) => session.current?.requestDelegation(method, params) ?? Promise.reject(new Error("Gateway 세션이 시작되지 않았습니다.")),
+  ), []);
+  const refreshAttention = useCallback(() => session.current?.refreshAttention(), []);
   const readPrReview = useCallback(async (number: number) => {
     const current = session.current;
     if (!current) throw new Error("Gateway 세션이 시작되지 않았습니다.");
@@ -1272,6 +1277,8 @@ export function App() {
                   <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()}
                     onDraftTask={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? openTaskEditor : undefined}
                     onQuote={quoteIntoDraft} onFork={() => void forkOpenThread()}
+                    dot={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? dot : undefined}
+                    onDotSettled={refreshAttention}
                     onAnswer={(text) => {
                       const sender = session.current;
                       return submitAgentAnswer(window.akra.agentUi, openThreadId, text,

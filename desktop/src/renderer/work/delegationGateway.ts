@@ -1,9 +1,7 @@
 import { CHAT_CONVERSATION, type DelegatedChatSession } from "../../shared/delegatedChat";
-import type { DotRoomDelegation } from "../../shared/dotDelegation";
 import { KERNEL_METHOD } from "../kernel/protocol";
 import type { DelegationActions, DelegationSummary } from "./DelegationPanel";
 import { backendHint, delegationReasonHint } from "./delegationHints";
-import { dotView } from "./dotDelegationView";
 
 function hintField(hint: string | undefined) {
   return hint ? { hint } : {};
@@ -48,8 +46,6 @@ interface DelegationRecord {
   can_retry?: boolean;
   attempts?: Attempt[];
   fallbacks?: { from: string; to: string; reason: string; at: number }[];
-  /** plan 43 (Proposed): `dot_room` 으로 간 위임만 가진다. */
-  dot_room?: DotRoomDelegation | null;
 }
 
 interface BackendStatus {
@@ -148,7 +144,6 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
         reason: [delegation.outcome_unknown ? "전달 여부를 확인하지 못했습니다." : null, delegation.reason].filter(Boolean).join(" "),
         ...hintField(delegationReasonHint(delegation.reason)),
         result: text ?? undefined,
-        dot: delegation.dot_room ? dotView(delegation.dot_room) : undefined,
         attempts: delegation.attempts?.map((item) => [
           backendName(item.backend), item.delivery, item.phase, item.reason,
           item.recovery && `복구 ${item.recovery}${item.resumes === undefined ? "" : ` (${item.resumes}회)`}`,

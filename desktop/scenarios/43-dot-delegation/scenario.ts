@@ -1,33 +1,30 @@
-// plan 43 dot 위임의 고른 시안 A 이다 (plan 44 §5.4, §7.2). 시작 상태: ChatGPT 위임 꺼짐, dot 준비. 사용자가 열린 대화에서 일을 맡긴다.
+// plan 43 dot 위임의 고른 시안 A 이다 (plan 44 §5.4, §7.2). 시안은 제품으로 옮겼다 (plan 43 P3): 시안 칸을 채우지 않고,
+// 제품의 dot 줄과 대화 끝 카드가 `core.ts` 의 답을 읽는다. 시작 상태: ChatGPT 위임 꺼짐, dot 준비.
 // 열기: `npm run scenario -- 43-dot-delegation` · 찍기: `npm run scenario:capture -- 43-dot-delegation`
 import type { Scenario, ScenarioStep } from "../../src/renderer/scenario/scenarioBridge";
 import { answer, WORKSPACE } from "./core";
-import { ConversationCard, TopBarA } from "./variants/A";
 
 const STAGES = ["start", "sent", "parallel", "result", "account-mismatch"] as const;
-const open: readonly ScenarioStep[] = [{ click: "thread-entry" }];
-/** 단계의 공통 기대이다: 대화가 열리고 dot 줄이 보인다. */
-function stage(name: (typeof STAGES)[number]) {
-  return { name, steps: open, expect: { testIds: ["dot-entry"], text: ["이 변경에서 고칠 시험을 찾아 줘."] } };
-}
+type StageName = (typeof STAGES)[number];
 const CONVERSATION = "이 변경에서 고칠 시험을 찾아 줘.";
 const RESULT_BODY = "변경 파일 3개를 분석했고, 고칠 시험 2개를 찾았습니다.";
-type StageName = (typeof STAGES)[number];
-type Own = { testIds?: string[]; text?: string[] };
+const open: readonly ScenarioStep[] = [{ click: "thread-entry" }];
+const toEnd: readonly ScenarioStep[] = [...open, { scroll: "conversation" }];
 
-/**
- * 시안의 단계마다 기대 화면이다. 시안의 값은 단계의 기대를 덮으므로 공통 기대를 여기서 다시 넣는다: dot 줄과 그 상태 글,
- * 대화 글, 결과 단계의 결과 글.
- */
-function each(own: Record<StageName, Own>, steps: readonly ScenarioStep[]) {
-  return Object.fromEntries(STAGES.map((stage) => {
-    const common = [
-      stage === "account-mismatch" ? "dot · 계정이 다름" : "dot · akra-worker 준비됨",
-      CONVERSATION,
-      ...(stage === "result" ? [RESULT_BODY] : []),
-    ];
-    return [stage, { steps, expect: { testIds: ["dot-entry", ...(own[stage].testIds ?? [])], text: [...common, ...(own[stage].text ?? [])] } }];
-  }));
+/** 단계마다 기대 화면이다. 모든 단계에서 대화가 열리고 dot 줄이 보인다. */
+const OWN: Record<StageName, { steps: readonly ScenarioStep[]; testIds?: string[]; text: string[] }> = {
+  start: { steps: open, text: ["dot · akra-worker 준비됨", "대화의 마지막 요청을 dot 에 보냅니다."] },
+  sent: { steps: toEnd, testIds: ["dot-card-a"], text: ["dot · akra-worker 준비됨", "dot 이 일하는 중"] },
+  parallel: { steps: toEnd, testIds: ["dot-card-a"], text: ["끝나면 결과가 이 자리에 옵니다."] },
+  result: { steps: toEnd, testIds: ["dot-card-a", "dot-continue"], text: ["결과 도착", RESULT_BODY, "계정 사용량 +3%p"] },
+  "account-mismatch": {
+    steps: toEnd, testIds: ["dot-card-a", "dot-retry"], text: ["dot · 계정이 다름", "확인 필요", "맡김 · 보내지 않음", "다시 맡기기"],
+  },
+};
+
+function stage(name: StageName) {
+  const own = OWN[name];
+  return { name, steps: own.steps, expect: { testIds: ["dot-entry", ...(own.testIds ?? [])], text: [CONVERSATION, ...own.text] } };
 }
 
 export const scenario: Scenario = {
@@ -35,18 +32,4 @@ export const scenario: Scenario = {
   ui: { homeCwd: WORKSPACE },
   stages: [stage("start"), stage("sent"), stage("parallel"), stage("result"), stage("account-mismatch")],
   answer,
-  variants: [
-    {
-      id: "A",
-      label: "A · 대화 카드",
-      slots: { "top-bar": TopBarA, "conversation-end": ConversationCard },
-      stages: each({
-        start: { text: ["대화의 마지막 요청을 dot 에 보냅니다."] },
-        sent: { testIds: ["dot-card-a"], text: ["dot 이 일하는 중"] },
-        parallel: { testIds: ["dot-card-a"], text: ["끝나면 결과가 이 자리에 옵니다."] },
-        result: { testIds: ["dot-card-a"], text: ["결과 도착", "계정 사용량 +3%p"] },
-        "account-mismatch": { testIds: ["dot-card-a"], text: ["보내지 않았습니다.", "다시 맡기기", "맡김 · 보내지 않음"] },
-      }, [...open, { scroll: "conversation" }]),
-    },
-  ],
 };

@@ -475,6 +475,11 @@ export class DesktopSession {
     return this.kernel.refresh();
   }
 
+  /** 확인 목록을 다시 읽는다 (plan 43: 맡긴 dot 일이 끝난 뒤). */
+  refreshAttention(): void {
+    this.kernel.refreshAttention();
+  }
+
   reviewKernelEvidence(confirm: () => Promise<void>): Promise<void> {
     return this.kernel.reviewEvidence(confirm);
   }

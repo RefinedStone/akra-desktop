@@ -2,7 +2,7 @@
 // 시나리오 진입점만 표를 채운다. 그래서 제품 번들에 시안 코드가 없다. JSX 를 쓰지 않는다: node 쪽 시험도 이 타입을 읽는다.
 import { createContext, createElement, Fragment, useContext, type ComponentType, type ReactNode } from "react";
 
-// `conversation-end` 는 대화의 마지막 턴 뒤이다. 제품에서는 아무것도 그리지 않는다 (plan 43 시안 A).
+// `conversation-end` 는 대화의 마지막 턴 뒤이다. 제품은 그 대화에서 맡긴 dot 일의 카드를 그린다 (plan 43 시안 A).
 export const SLOT_NAMES = ["sidebar", "top-bar", "main", "right-panel", "conversation-end"] as const;
 export type SlotName = (typeof SLOT_NAMES)[number];
 
