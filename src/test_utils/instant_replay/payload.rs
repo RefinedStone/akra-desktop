@@ -2,24 +2,56 @@
 //! The receipt join is explicit: a shared time window is not ownership.
 use super::Ticket;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Bytes {
+    observed_sum: u64,
+    missing: usize,
+}
+
+impl Bytes {
+    fn observe(&mut self, sample: Option<u64>) {
+        match sample {
+            Some(bytes) => self.observed_sum += bytes,
+            None => self.missing += 1,
+        }
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Group {
+    responses: usize,
+    json: Bytes,
+}
+
+impl Group {
+    fn observe(&mut self, json: Option<u64>) {
+        self.responses += 1;
+        self.json.observe(json);
+    }
+}
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Traffic {
-    exec: (usize, u64),
-    polls: (usize, u64),
-    empty_polls: (usize, u64),
+    exec: Group,
+    polls: Group,
+    empty_polls: Group,
     terminal_empty_polls: usize,
-    details: (usize, u64),
-    json_bytes: u64,
-    text_bytes: u64,
-    structured_bytes: u64,
-    meta_bytes: u64,
-    output_bytes: u64,
-    missing_json: usize,
-    missing_output: usize,
-    missing_response: usize,
+    missing_empty_poll_running: usize,
+    details: Group,
+    // Denominator for each Bytes field is responses. Missing is not zero.
+    responses: usize,
+    json: Bytes,
+    text: Bytes,
+    structured: Bytes,
+    meta: Bytes,
+    output: Bytes,
+    dropped: Bytes,
     truncated: usize,
+    ambiguous_receipts: usize,
+    conflicting_responses: usize,
+    missing_response: usize,
 }
 
 // tools/list, instructions and model usage are independently sampled once.
@@ -47,62 +79,90 @@ struct Receipt {
     trace: u64,
 }
 
+// Exact duplicates are replay. A reused sequence with different content or
+// an absent sequence leaves selection untrusted, rather than order-dependent.
+fn select_response(audit: &[Value], run: u64, trace: u64) -> Result<Option<&Value>, ()> {
+    let mut rows = BTreeMap::new();
+    for row in audit.iter().filter(|row| {
+        row["runId"] == run
+            && row["traceId"] == trace
+            && row["event"] == "response.written"
+            && row["method"] == "tools/call"
+    }) {
+        let seq = row["seq"].as_u64().ok_or(())?;
+        if rows.insert(seq, row).is_some_and(|prior| prior != row) {
+            return Err(());
+        }
+    }
+    Ok(rows.into_values().next_back())
+}
+
 fn traffic(ticket: Ticket, route: Route, receipts: &[Receipt], audit: &[Value]) -> Traffic {
     let mut totals = Traffic::default();
-    let mut seen = BTreeSet::new();
-    for receipt in receipts
-        .iter()
-        .filter(|r| r.ticket == ticket && r.route == route)
-    {
-        if !seen.insert((receipt.run, receipt.trace)) {
+    let mut owners = BTreeMap::<_, BTreeSet<_>>::new();
+    for r in receipts {
+        owners
+            .entry((r.run, r.trace))
+            .or_default()
+            .insert((r.ticket, r.route));
+    }
+    for ((run, trace), owners) in owners {
+        if !owners.contains(&(ticket, route)) {
             continue;
         }
-        let response = audit
-            .iter()
-            .filter(|row| {
-                row["runId"] == receipt.run
-                    && row["traceId"] == receipt.trace
-                    && row["event"] == "response.written"
-                    && row["method"] == "tools/call"
-            })
-            .max_by_key(|row| row["seq"].as_u64());
-        let Some(row) = response else {
-            totals.missing_response += 1;
+        if owners.len() != 1 {
+            totals.ambiguous_receipts += 1;
             continue;
+        }
+        let row = match select_response(audit, run, trace) {
+            Ok(Some(row)) => row,
+            Ok(None) => {
+                totals.missing_response += 1;
+                continue;
+            }
+            Err(()) => {
+                totals.conflicting_responses += 1;
+                continue;
+            }
         };
-        let Some(bytes) = row["resultJsonBytes"].as_u64() else {
-            totals.missing_json += 1;
-            continue;
-        };
-        // These fields overlap. Only the envelope contributes to json_bytes.
-        totals.json_bytes += bytes;
-        totals.text_bytes += row["contentTextBytes"].as_u64().unwrap_or_default();
-        totals.structured_bytes += row["structuredContentBytes"].as_u64().unwrap_or_default();
-        totals.meta_bytes += row["uiMetaBytes"].as_u64().unwrap_or_default();
-        totals.truncated += usize::from(row["droppedOutputBytes"].as_u64().is_some_and(|n| n > 0));
+        // These fields overlap. Only the envelope contributes to JSON bytes.
+        let json = row["resultJsonBytes"].as_u64();
         let output = row["returnedOutputBytes"].as_u64();
-        if let Some(n) = output {
-            totals.output_bytes += n;
-        } else {
-            totals.missing_output += 1;
-        }
+        let dropped = row["droppedOutputBytes"].as_u64();
+        totals.responses += 1;
+        totals.json.observe(json);
+        totals.text.observe(row["contentTextBytes"].as_u64());
+        totals
+            .structured
+            .observe(row["structuredContentBytes"].as_u64());
+        totals.meta.observe(row["uiMetaBytes"].as_u64());
+        totals.output.observe(output);
+        totals.dropped.observe(dropped);
+        totals.truncated += usize::from(dropped.is_some_and(|n| n > 0));
+
         let group = match row["tool"].as_str() {
             Some("exec_command" | "task_submit") => &mut totals.exec,
             Some("read_process_tail") => &mut totals.details,
             Some("read_process" | "task_wait") => {
                 if output == Some(0) {
-                    totals.empty_polls.0 += 1;
-                    totals.empty_polls.1 += bytes;
-                    totals.terminal_empty_polls += usize::from(row["running"] == false);
+                    totals.empty_polls.observe(json);
+                    match row["running"].as_bool() {
+                        Some(false) => totals.terminal_empty_polls += 1,
+                        None => totals.missing_empty_poll_running += 1,
+                        Some(true) => {}
+                    }
                 }
                 &mut totals.polls
             }
             _ => continue,
         };
-        group.0 += 1;
-        group.1 += bytes;
+        group.observe(json);
     }
     totals
+}
+
+fn group_summary(group: &Group) -> (usize, u64, usize) {
+    (group.responses, group.json.observed_sum, group.json.missing)
 }
 
 #[test]
@@ -154,17 +214,20 @@ fn i0_tunnel_response_envelopes_are_neither_progress_nor_tokens() {
         "method":"tools/call","tool":"task_wait","resultJsonBytes":99}),
     );
     let t = traffic(FIRST, Ordinary, &receipts, &audit);
-    assert_eq!(t.exec, (5, 93039));
-    assert_eq!(t.polls, (13, 112672));
-    assert_eq!(t.json_bytes, 205711);
-    assert_eq!(t.empty_polls, (9, 29630));
+    assert_eq!(group_summary(&t.exec), (5, 93039, 0));
+    assert_eq!(group_summary(&t.polls), (13, 112672, 0));
+    assert_eq!(
+        (t.responses, t.json.observed_sum, t.json.missing),
+        (18, 205711, 0)
+    );
+    assert_eq!(group_summary(&t.empty_polls), (9, 29630, 0));
     assert_eq!(t.terminal_empty_polls, 1); // not all removable
     assert_eq!(
         (
-            t.text_bytes,
-            t.structured_bytes,
-            t.meta_bytes,
-            t.output_bytes
+            t.text.observed_sum,
+            t.structured.observed_sum,
+            t.meta.observed_sum,
+            t.output.observed_sum
         ),
         (18000, 21600, 180, 4608)
     );
@@ -174,9 +237,9 @@ fn i0_tunnel_response_envelopes_are_neither_progress_nor_tokens() {
     let managed = traffic(FIRST, Managed, &receipts, &audit);
     assert_eq!(
         (
-            managed.json_bytes,
-            managed.missing_output,
-            managed.empty_polls.0
+            managed.json.observed_sum,
+            managed.output.missing,
+            managed.empty_polls.responses
         ),
         (99, 1, 0)
     );
@@ -194,7 +257,7 @@ fn i0_tunnel_response_envelopes_are_neither_progress_nor_tokens() {
 }
 
 #[test]
-fn i0_detail_reads_and_gaps_are_not_empty_polls() {
+fn i0_field_coverage_does_not_treat_missing_as_zero() {
     use super::tests::FIRST;
     let receipts = (1..=3)
         .map(|trace| Receipt {
@@ -208,11 +271,90 @@ fn i0_detail_reads_and_gaps_are_not_empty_polls() {
         json!({"runId":1,"traceId":1,"seq":1,"method":"tools/call","event":"response.written",
             "tool":"read_process_tail","resultJsonBytes":41,"returnedOutputBytes":4,"droppedOutputBytes":9}),
         json!({"runId":1,"traceId":2,"seq":2,"method":"tools/call","event":"response.written",
-            "tool":"read_process","returnedOutputBytes":0}),
+            "tool":"read_process","returnedOutputBytes":0,"contentTextBytes":0,"droppedOutputBytes":5}),
         json!({"runId":1,"traceId":3,"seq":3,"method":"tools/call","event":"response.failed",
             "tool":"read_process","resultJsonBytes":100}),
     ];
     let t = traffic(FIRST, Route::Ordinary, &receipts, &audit);
-    assert_eq!((t.missing_response, t.missing_json, t.truncated), (1, 1, 1));
-    assert_eq!((t.details, t.json_bytes, t.empty_polls.0), ((1, 41), 41, 0));
+    assert_eq!((t.responses, t.missing_response, t.truncated), (2, 1, 2));
+    assert_eq!(group_summary(&t.details), (1, 41, 0));
+    assert_eq!(group_summary(&t.polls), (1, 0, 1));
+    assert_eq!(group_summary(&t.empty_polls), (1, 0, 1));
+    assert_eq!(
+        (t.terminal_empty_polls, t.missing_empty_poll_running),
+        (0, 1)
+    );
+    assert_eq!((t.json.observed_sum, t.json.missing), (41, 1));
+    assert_eq!((t.text.observed_sum, t.text.missing), (0, 1));
+    assert_eq!((t.structured.observed_sum, t.structured.missing), (0, 2));
+    assert_eq!((t.meta.observed_sum, t.meta.missing), (0, 2));
+    assert_eq!((t.output.observed_sum, t.output.missing), (4, 0));
+    assert_eq!((t.dropped.observed_sum, t.dropped.missing), (14, 0));
+}
+
+#[test]
+fn i0_ambiguous_receipts_and_conflicting_responses_are_order_independent() {
+    use super::tests::FIRST;
+    let first = Receipt {
+        ticket: FIRST,
+        route: Route::Ordinary,
+        run: 1,
+        trace: 1,
+    };
+    let other = Ticket {
+        attempt: 2,
+        request: 2,
+        ..FIRST
+    };
+    let mut receipts = [
+        first,
+        Receipt {
+            ticket: other,
+            ..first
+        },
+        Receipt { trace: 2, ..first },
+        Receipt {
+            route: Route::Managed,
+            trace: 2,
+            ..first
+        },
+        Receipt { trace: 3, ..first },
+        Receipt { trace: 4, ..first },
+        Receipt { trace: 5, ..first },
+        Receipt { trace: 5, ..first },
+    ];
+    let response = |trace, seq, bytes| {
+        json!({
+            "runId":1,"traceId":trace,"seq":seq,"event":"response.written",
+            "method":"tools/call","tool":"read_process","resultJsonBytes":bytes,"returnedOutputBytes":1,
+        })
+    };
+    let mut audit = [
+        response(1, Some(1), 10),
+        response(2, Some(1), 20),
+        response(3, Some(2), 30),
+        response(3, Some(2), 31), // conflicting terminal measurements
+        response(4, None, 40),    // sequence cannot order this row
+        response(5, Some(1), 50),
+        response(5, Some(2), 99),
+        response(5, Some(2), 99), // exact replay counts once
+    ];
+    let ordinary = traffic(FIRST, Route::Ordinary, &receipts, &audit);
+    assert_eq!(ordinary.ambiguous_receipts, 2);
+    assert_eq!(ordinary.conflicting_responses, 2);
+    assert_eq!(ordinary.missing_response, 0);
+    assert_eq!(ordinary.responses, 1);
+    assert_eq!(group_summary(&ordinary.polls), (1, 99, 0));
+    let other = traffic(other, Route::Ordinary, &receipts, &audit);
+    let managed = traffic(FIRST, Route::Managed, &receipts, &audit);
+    let unowned = Traffic {
+        ambiguous_receipts: 1,
+        ..Traffic::default()
+    };
+    assert_eq!(other, unowned);
+    assert_eq!(managed, unowned);
+    receipts.reverse();
+    audit.reverse();
+    assert_eq!(traffic(FIRST, Route::Ordinary, &receipts, &audit), ordinary);
+    assert_eq!(traffic(FIRST, Route::Managed, &receipts, &audit), managed);
 }

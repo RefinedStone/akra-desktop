@@ -99,6 +99,7 @@ pub(crate) struct Measures {
     // None means routing or usage was not measured; never infer it from a request.
     pub turns: BTreeMap<(Role, Model, Option<Model>), Vec<Option<Usage>>>,
     verified: bool,
+    verified_attempt_has_instant_turn: bool,
 }
 
 impl Measures {
@@ -110,7 +111,7 @@ impl Measures {
         self.successful()
             && self.rejected == 0
             && self.followups == 0
-            && !self.turns.is_empty()
+            && self.verified_attempt_has_instant_turn
             && self.turns.keys().all(|(_, request, actual)| {
                 *request == Model::Instant && *actual == Some(Model::Instant)
             })
@@ -124,6 +125,7 @@ struct Attempt {
     active: u64,
     started: bool,
     revision: Option<u64>,
+    has_instant_turn: bool,
 }
 
 /// One fold per planned task, including tasks still on hold. Source sequence is
@@ -179,6 +181,9 @@ pub(crate) fn measure(work: Work, samples: &[Sample]) -> Measures {
                 if current.started && current.active == 0 && current.revision == Some(revision) =>
             {
                 metrics.verified = passed;
+                // Earlier attempts can veto autonomy, but cannot prove this
+                // attempt used Instant. Evidence after verification is too late.
+                metrics.verified_attempt_has_instant_turn = passed && current.has_instant_turn;
                 if passed {
                     if let Some(failed_revision) = repair.take()
                         && failed_revision != revision
@@ -203,6 +208,8 @@ pub(crate) fn measure(work: Work, samples: &[Sample]) -> Measures {
                 observed,
                 usage,
             } => {
+                current.has_instant_turn |=
+                    requested == Model::Instant && observed == Some(Model::Instant);
                 metrics
                     .turns
                     .entry((role, requested, observed))

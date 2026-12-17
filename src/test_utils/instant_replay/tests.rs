@@ -266,3 +266,67 @@ fn i0_foreign_stale_and_early_evidence_cannot_settle() {
     assert_eq!((m.changes, m.rejected, m.first_success_ms), (1, 5, None));
     assert_eq!(m.hold, Some(Hold::Identity));
 }
+
+#[test]
+fn i0_autonomy_and_recovery_require_turn_evidence_from_the_verified_attempt() {
+    let initial = [
+        Assigned,
+        Accepted,
+        turn(Role::Implement),
+        Started,
+        Changed(1),
+        Exited,
+        Verified {
+            revision: 1,
+            passed: false,
+        },
+    ];
+    let second = Ticket {
+        attempt: 2,
+        request: 2,
+        room: 2,
+        ..FIRST
+    };
+    let retry = [Assigned, Accepted, Started, Changed(2), Exited];
+    let pass = Verified {
+        revision: 2,
+        passed: true,
+    };
+
+    for (prior_intervention, retry_turn_before_pass, late_turn, expected_autonomy) in [
+        (None, false, false, false),
+        (None, false, true, false),
+        (None, true, false, true),
+        (Some(Followup), true, false, false),
+        (
+            Some(Turn {
+                role: Role::Review,
+                requested: Model::Instant,
+                observed: Some(Model::Codex),
+                usage: None,
+            }),
+            true,
+            false,
+            false,
+        ),
+    ] {
+        let mut rows = samples(FIRST, &initial, 0);
+        if let Some(event) = prior_intervention {
+            rows.extend(samples(FIRST, &[event], 7));
+        }
+        rows.extend(samples(second, &retry, 8));
+        if retry_turn_before_pass {
+            rows.extend(samples(second, &[turn(Role::Recover)], 13));
+        }
+        rows.extend(samples(second, &[pass], 14));
+        if late_turn {
+            rows.extend(samples(second, &[turn(Role::Recover)], 15));
+        }
+        let m = measure(WORK, &rows);
+        assert!(m.successful(), "routing does not affect verification");
+        assert_eq!(m.rejected, 0);
+        assert_eq!(m.first_success_ms, Some(140));
+        assert_eq!(m.autonomous(), expected_autonomy);
+        assert_eq!(m.recoveries, u64::from(expected_autonomy));
+    }
+}
