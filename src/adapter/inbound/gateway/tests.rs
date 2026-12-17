@@ -469,8 +469,16 @@ async fn delegation_selected_chat_crosses_gateway_with_account_and_bounded_recov
         "unknown"
     );
     assert_eq!(status["result"]["chatgpt_chat"]["circuit"], "closed");
-    // dots 클라우드가 꺼진 Gateway 는 dot 줄을 주지 않는다.
+    // dots 클라우드가 꺼진 Gateway 는 dot 줄을 주지 않는다. 대화마다 읽는 가벼운 조회도 같다.
     assert!(status["result"].get("dot_room").is_none(), "{status}");
+    let dot = kernel_request(
+        &mut client,
+        "dot",
+        "akra/kernel/query",
+        json!({"query":{"type":"dot_backend"}}),
+    )
+    .await;
+    assert_eq!(dot["result"], json!({"type": "dot_backend"}), "{dot}");
     let to = |backend| {
         json!({"command":{
             "type":"submit_delegation","instruction":"Fixture request","idempotency_key":"dot-only",

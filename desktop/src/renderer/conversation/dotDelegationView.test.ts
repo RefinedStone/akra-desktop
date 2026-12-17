@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Delegation, DotBackendStatus } from "../../shared/kernel-protocol/generated";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
-import { dotActions, dotBarView, dotCardView, failureText, lastRequest, threadDelegation, usageText } from "./dotDelegationView";
+import { dotActions, dotBarView, dotCardView, failureText, lastRequest, threadDelegation, unusable, usageText, watching } from "./dotDelegationView";
 import type { TurnView } from "./transcript";
 
 const READY: DotBackendStatus = { state: "ready", reason: null, name: "worker", circuit: "closed" };
@@ -55,10 +55,24 @@ describe("dot delegation in the conversation (plan 43 variant A)", () => {
     expect(usageText({ points: null })).toBe("계정 사용량 변화를 잴 수 없었습니다");
   });
 
+  it("keeps reading a success until its usage is recorded and an unusable dot until it recovers", () => {
+    const done = job({ state: "succeeded", updated_at: 1_000 });
+    expect(watching(job(), 0)).toBe(true);
+    // kernel 은 성공을 저장한 뒤 사용량을 적는다. 1 분까지 그 기록을 기다린다.
+    expect(watching(done, 1_000 + 59_000)).toBe(true);
+    expect(watching(done, 1_000 + 60_000)).toBe(false);
+    expect(watching({ ...done, dot_usage: { points: null } }, 1_000)).toBe(false);
+    expect(watching(job({ state: "failed" }), 0)).toBe(false);
+    expect(unusable(null)).toBe(false);
+    expect(unusable(READY)).toBe(false);
+    expect(unusable({ ...READY, circuit: "open" })).toBe(true);
+    expect(unusable({ ...READY, state: "unavailable", reason: "dot_paused" })).toBe(true);
+  });
+
   it("asks the kernel for a dot-only job linked to this thread", async () => {
     const calls: { method: string; params: { command?: Record<string, unknown>; idempotency_key?: string } }[] = [];
     const answers: unknown[] = [
-      { type: "delegation_backends", chatgpt_chat: { state: "unavailable" } },
+      { type: "dot_backend" },
       { processed: true, result: { type: "delegation_submitted", delegation: job() } },
       { processed: true, failure: "backend_not_in_route" },
     ];
@@ -67,6 +81,8 @@ describe("dot delegation in the conversation (plan 43 variant A)", () => {
       return answers.shift() as T;
     });
     expect(await actions.status()).toBeNull();
+    // 대화마다 읽으므로 Codex 를 띄우는 `delegation_backends` 가 아니라 가벼운 `dot_backend` 를 묻는다.
+    expect(calls[0]!.params).toEqual({ query: { type: "dot_backend" } });
     expect((await actions.send("thr-1", "요청")).id).toBe("job-1");
     const submit = calls[1]!.params;
     expect(submit.command).toMatchObject({ type: "submit_delegation", instruction: "요청", source_thread_id: "thr-1", backend: "dot_room", session: { mode: "new" } });

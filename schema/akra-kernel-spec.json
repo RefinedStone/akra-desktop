@@ -3360,6 +3360,45 @@
       }
     },
     {
+      "name": "dot_backend",
+      "summary": "Check only the dot message room backend of the attached repository. It does not start Codex.",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "dot_backend",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "dot_room": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DotBackendStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": {
+            "const": "dot_backend",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      }
+    },
+    {
       "name": "delegation_my_turn",
       "summary": "List delegations that require human attention.",
       "input": {
@@ -13994,6 +14033,19 @@
           "additionalProperties": false,
           "properties": {
             "type": {
+              "const": "dot_backend",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
               "const": "delegation_my_turn",
               "type": "string"
             }
@@ -14425,6 +14477,28 @@
           "required": [
             "type",
             "chatgpt_chat"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "dot_room": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DotBackendStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "const": "dot_backend",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
           ],
           "type": "object"
         },

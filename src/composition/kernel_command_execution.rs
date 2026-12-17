@@ -496,6 +496,11 @@ impl CommandOnlyKernel {
                 _ => unreachable!(),
             })?);
         }
+        if matches!(query, KernelQuery::DotBackend {}) {
+            return Ok(serde_json::to_value(KernelQueryAnswer::DotBackend {
+                dot_room: None,
+            })?);
+        }
         if matches!(query, KernelQuery::DelegationBackends {}) {
             return Ok(serde_json::to_value(
                 KernelQueryAnswer::DelegationBackends {

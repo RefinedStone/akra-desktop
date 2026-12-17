@@ -2,11 +2,13 @@
 import { useCallback, useEffect, useState } from "react";
 
 import type { Delegation, DotBackendStatus } from "../../shared/kernel-protocol/generated";
-import { type DotActions, type DotBarView, type DotCardView, dotBarView, dotCardView, failureText, lastRequest, settled } from "./dotDelegationView";
+import { type DotActions, type DotBarView, type DotCardView, dotBarView, dotCardView, failureText, lastRequest, unusable, watching } from "./dotDelegationView";
 import type { TurnView } from "./transcript";
 
 /** 맡긴 일이 끝나지 않았을 때 그 위임을 다시 읽는 간격이다. 원장 읽기 하나이다. */
 const POLL_MS = 5000;
+/** dot 을 쓸 수 없을 때 (멈춤, 회로) 상태를 다시 읽는 간격이다. */
+const STATUS_POLL_MS = 30_000;
 
 export function DotBar({ view, busy, error, onSend }: { view: DotBarView; busy: boolean; error: string | null; onSend(): void }) {
   return (
@@ -64,6 +66,7 @@ export function useThreadDot(actions: DotActions | undefined, threadId: string, 
   const [error, setError] = useState<{ at: "bar" | "card"; text: string } | null>(null);
   const [load, setLoad] = useState(0);
   const [tick, setTick] = useState(0);
+  const [statusTick, setStatusTick] = useState(0);
 
   useEffect(() => {
     setStatus(null);
@@ -82,7 +85,7 @@ export function useThreadDot(actions: DotActions | undefined, threadId: string, 
   }, [actions, threadId, load]);
 
   const id = delegation?.id;
-  const running = delegation !== null && !settled(delegation);
+  const running = delegation !== null && watching(delegation, Date.now());
   useEffect(() => {
     if (!actions || !id || !running) return;
     let live = true;
@@ -90,12 +93,24 @@ export function useThreadDot(actions: DotActions | undefined, threadId: string, 
       void actions.read(id).then((next) => {
         if (!live) return;
         if (next) setDelegation(next);
-        if (next && settled(next)) onSettled?.();
+        // 사용량 기록까지 본 뒤에 주의 목록을 읽는다: 사용량 멈춤은 그 기록과 함께 생긴다.
+        if (next && !watching(next, Date.now())) onSettled?.();
         setTick((value) => value + 1);
       }, () => { if (live) setTick((value) => value + 1); });
     }, POLL_MS);
     return () => { live = false; window.clearTimeout(timer); };
   }, [actions, id, running, tick, onSettled]);
+
+  const stale = unusable(status);
+  useEffect(() => {
+    if (!actions || !stale) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void actions.status().then((next) => { if (live) setStatus(next); }, () => undefined)
+        .finally(() => { if (live) setStatusTick((value) => value + 1); });
+    }, STATUS_POLL_MS);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [actions, stale, statusTick]);
 
   const succeeded = delegation?.state === "succeeded";
   useEffect(() => {
