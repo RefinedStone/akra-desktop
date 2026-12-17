@@ -300,6 +300,18 @@ impl DotRoomBackend {
                 }
             }
         }
+        if record.envelope_at.is_none() {
+            // 영수증에 시각이 없었다. 방에서 같은 봉투를 찾아 시각만 채운다. 못 찾으면 다음 읽기에서 다시 본다.
+            let room_id = record.room_id.clone();
+            let request_id = request_id_for(attempt_id);
+            if let Ok(Ok((found, at))) = self
+                .run(move |dots| find_envelope(dots, &room_id, &request_id))
+                .await
+                && record.envelope_id.as_ref() == Some(&found)
+            {
+                record.envelope_at = at;
+            }
+        }
         let envelope_id = record.envelope_id.clone().unwrap_or_default();
         // 끝난 턴은 방을 읽기 전에 본다. 그 턴이 보낸 결과는 이 읽기에 모두 보인다: 턴은 결과를 보낸 뒤에 끝난다.
         let finished_turn_started_at = self
@@ -781,6 +793,8 @@ mod tests {
         /// 다음 dots 목록 조회 때 정책을 끈다. 마지막 확인과 보내기 사이의 변화를 흉내 낸다.
         disable_on_list: std::sync::atomic::AtomicBool,
         echo: bool,
+        /// 보내기 영수증의 시각이다.
+        receipt_at: Option<String>,
         send_fails: bool,
         sent: Mutex<Vec<(String, String, String)>>,
         latest: Mutex<Vec<DotMessage>>,
@@ -813,6 +827,7 @@ mod tests {
                 finish_during_read: std::sync::atomic::AtomicBool::new(false),
                 disable_on_list: std::sync::atomic::AtomicBool::new(false),
                 echo: true,
+                receipt_at: Some("2026-12-16T12:00:00Z".into()),
                 send_fails: false,
                 sent: Mutex::new(Vec::new()),
                 latest: Mutex::new(Vec::new()),
@@ -874,7 +889,7 @@ mod tests {
             Ok(DotSendReceipt {
                 message_id: ENVELOPE.into(),
                 request_id_echoed: self.echo,
-                created_at: Some("2026-12-16T12:00:00Z".into()),
+                created_at: self.receipt_at.clone(),
             })
         }
 
@@ -1366,6 +1381,42 @@ mod tests {
             (found.delivery, found.phase),
             (Delivery::Observed, Phase::Working)
         );
+        assert_eq!(dots.sent.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_receipt_without_a_time_takes_the_envelope_time_from_the_room() {
+        let dots = Arc::new(FakeDots {
+            receipt_at: None,
+            ..FakeDots::new()
+        });
+        let backend = backend(dots.clone(), Arc::new(AtomicI64::new(START)));
+        let sent = backend
+            .dispatch(dispatch_request("attempt-1", "일"))
+            .await
+            .unwrap();
+        assert_eq!(sent.delivery, Delivery::Accepted);
+        *dots.after.lock().unwrap() = vec![reply("r1", "결과")];
+        finish_turn(&dots, START + 2_000);
+        // 방에 봉투가 아직 보이지 않는다: 끝을 정하지 않는다.
+        assert_eq!(
+            backend.observe("attempt-1").await.unwrap().phase,
+            Phase::Working
+        );
+        let mut envelope = reply(ENVELOPE, "봉투");
+        envelope.from_dot = false;
+        envelope.sender_id = "user-1".into();
+        envelope.reply_to = None;
+        envelope.created_at = "2026-12-16T12:00:00Z".into();
+        envelope.request_id = Some(request_id_for("attempt-1"));
+        *dots.latest.lock().unwrap() = vec![envelope];
+        finish_turn(&dots, START + 2_000);
+        let done = backend.observe("attempt-1").await.unwrap();
+        assert_eq!(
+            (done.delivery, done.phase),
+            (Delivery::Observed, Phase::Complete)
+        );
+        assert_eq!(backend.collect("attempt-1").await.unwrap(), "결과");
         assert_eq!(dots.sent.lock().unwrap().len(), 1);
     }
 
