@@ -330,3 +330,51 @@ fn i0_autonomy_and_recovery_require_turn_evidence_from_the_verified_attempt() {
         assert_eq!(m.recoveries, u64::from(expected_autonomy));
     }
 }
+
+#[test]
+fn i0_unproven_prior_execution_is_not_erased_by_a_verified_instant_retry() {
+    let mut rows = samples(
+        FIRST,
+        &[
+            Assigned,
+            Accepted,
+            Started,
+            Changed(1),
+            Exited,
+            Verified {
+                revision: 1,
+                passed: false,
+            },
+        ],
+        0,
+    );
+    rows.extend(samples(
+        Ticket {
+            attempt: 2,
+            request: 2,
+            room: 2,
+            ..FIRST
+        },
+        &[
+            Assigned,
+            Accepted,
+            turn(Role::Recover),
+            Started,
+            Changed(2),
+            Exited,
+            Verified {
+                revision: 2,
+                passed: true,
+            },
+        ],
+        6,
+    ));
+
+    let m = measure(WORK, &rows);
+    assert!(m.successful());
+    assert_eq!((m.attempts, m.starts, m.failed_checks), (2, 2, 1));
+    assert_eq!(m.first_success_ms, Some(120));
+    assert_eq!(m.unproven_prior_executions, 1);
+    assert_eq!(m.recoveries, 0);
+    assert!(!m.autonomous());
+}
