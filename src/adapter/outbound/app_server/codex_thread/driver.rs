@@ -194,6 +194,7 @@ impl AgentBackendPort for CodexThreadDriver {
                 retry_at: None,
                 name: None,
                 dot_choices: None,
+                dot_target_version: None,
             }
         })
     }

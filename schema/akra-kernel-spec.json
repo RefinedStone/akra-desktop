@@ -2825,6 +2825,12 @@
               }
             ]
           },
+          "expected_dot_target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "idempotency_key": {
             "type": "string"
           },
@@ -2908,6 +2914,9 @@
           "id": {
             "type": "string"
           },
+          "only_if_not_sent": {
+            "type": "boolean"
+          },
           "type": {
             "const": "cancel_delegation",
             "type": "string"
@@ -2926,6 +2935,12 @@
         "properties": {
           "delegation": {
             "$ref": "#/$defs/Delegation"
+          },
+          "refused": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "type": {
             "const": "delegation_cancelled",
@@ -7682,6 +7697,12 @@
             "delegation": {
               "$ref": "#/$defs/Delegation"
             },
+            "refused": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "type": {
               "const": "delegation_cancelled",
               "type": "string"
@@ -8582,6 +8603,12 @@
         },
         "state": {
           "$ref": "#/$defs/BackendState"
+        },
+        "target_version": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -13572,6 +13599,12 @@
                 }
               ]
             },
+            "expected_dot_target": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "idempotency_key": {
               "type": "string"
             },
@@ -13623,6 +13656,9 @@
           "properties": {
             "id": {
               "type": "string"
+            },
+            "only_if_not_sent": {
+              "type": "boolean"
             },
             "type": {
               "const": "cancel_delegation",

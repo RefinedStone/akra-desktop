@@ -477,6 +477,9 @@ pub struct DotBackendStatus {
     /// 보낼 때 고를 수 있는 값이다 (plan 45 §5.4). 정책이 꺼졌으면 없다. 옛 Gateway 도 주지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choices: Option<DotChoices>,
+    /// 지금 정책이 정하는 dot 경로의 판이다 (plan 45 §5.2). 뜻 없는 값이다. 보낼 때 `expected_dot_target` 으로 돌려준다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_version: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

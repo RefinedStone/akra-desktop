@@ -1506,6 +1506,11 @@ The Gateway records the external documents that a thread mentions, without a mod
   submit (`requested_backend`, present before the first attempt). The `delegations` query takes optional
   `source_thread_id`, `backend`, and `before_id` (the id of the last job of the previous page; pages follow the
   ledger order, not the clock); the ledger filters first and then returns the newest 100.
+  `dot_backend` also gives `dot_room.target_version`, an opaque version of the dot route that the policy binds now.
+  A sender may return it as `expected_dot_target`; when the route changed, nothing is stored and the submit fails
+  with `dot_target_changed`. `cancel_delegation` with `only_if_not_sent: true` cancels only a job that was not sent
+  (in line, or held before sending). When the sending started first, the job is not cancelled and the answer carries
+  it with `refused: already_sent`.
 - Attention has two independent authorities. The repository kernel owns unresolved demands and
   their revisions. A local Desktop profile owns explicit read/unread, snooze and pin choices for
   `(kernel, item ID, revision)`. A new revision starts unread. Viewing a hidden window, losing a
