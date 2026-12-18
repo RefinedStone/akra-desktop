@@ -1,6 +1,6 @@
 # 42-S2. 기본 동작: click, type, key, scroll
 
-상태: **Proposed** · 상위: [plan 42](42-akra-computer-use.md) · 선행: S1 · 후속: S3
+상태: **제안** · 상위: [plan 42](42-akra-computer-use.md) · 선행: S1 · 후속: S3
 
 ## 목표
 

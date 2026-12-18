@@ -1,6 +1,6 @@
 # 42-S1. 엔진 crate 와 읽기 도구
 
-상태: **Proposed** · 상위: [plan 42](42-akra-computer-use.md) · 선행: S0 · 후속: S2
+상태: **제안** · 상위: [plan 42](42-akra-computer-use.md) · 선행: S0 · 후속: S2
 
 ## 목표
 

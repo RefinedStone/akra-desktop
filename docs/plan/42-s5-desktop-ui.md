@@ -1,6 +1,6 @@
 # 42-S5. Desktop 화면과 문서
 
-상태: **Proposed** · 상위: [plan 42](42-akra-computer-use.md) · 선행: S4 · 후속: S6
+상태: **제안** · 상위: [plan 42](42-akra-computer-use.md) · 선행: S4 · 후속: S6
 
 ## 목표
 

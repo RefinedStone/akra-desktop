@@ -1,6 +1,6 @@
 # 42-S0. 권한 실측 (개발·패키지 실행 비교)
 
-상태: **Proposed** · 상위: [plan 42](42-akra-computer-use.md) · 선행: 없음 · 후속: S1
+상태: **제안** · 상위: [plan 42](42-akra-computer-use.md) · 선행: 없음 · 후속: S1
 
 ## 목표
 

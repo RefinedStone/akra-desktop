@@ -1,6 +1,6 @@
 # 29-D7. 위임 실행: akra-tunnel 을 akra-tunnel-core 와 frontend 로 나누기
 
-상태: **구현과 실제 계정 인수 검증 완료**. · 기획 기준일: 2026-11-21 · 기준 커밋: akra-tunnel `7cd0de6` (`master`),
+상태: **완료**. 구현과 실제 계정 인수 검증을 마쳤다. · 기획 기준일: 2026-11-21 · 기준 커밋: akra-tunnel `7cd0de6` (`master`),
 `33a12b72` (`origin/prerelease`) · 상위: [plan 29 위임 실행](29-akra-delegated-execution.md) (§8.2, §8.4)
 
 이 조각의 일은 두 저장소에서 한다: 새 저장소 `RefinedStone/akra-tunnel-core` (public. 사용자의 결정, 2026-11-21) 와

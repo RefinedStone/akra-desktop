@@ -1,6 +1,6 @@
 # 37. ChatGPT 대화를 Akra thread 로 보이기 (임시 PoC)
 
-상태: **Proposed (부분 구현)**. 임시 PoC 이며 정식 제품 기능이 아니다. 구현된 조각과 남은 조건은 §5.4, §6, §11, §13 에 구분한다. · 기준일: 2026-12-04 (Asia/Seoul) ·
+상태: **부분 구현**. 임시 PoC 이며 정식 제품 기능이 아니다. 구현된 조각과 남은 조건은 §5.4, §6, §11, §13 에 구분한다. · 기준일: 2026-12-04 (Asia/Seoul) ·
 기준 커밋: `18853ecc9` (`origin/dev`) · 결정: CDP(`webContents.debugger`)와 bearer 대화 기록 읽기를 허용한다
 (사용자 승인 2026-12-04) · A0: 나머지 질문은 위임으로 권장안을 수용했다 (2026-12-04, §13) ·
 관련: [plan 29 위임 실행](29-akra-delegated-execution.md), [D3 ChatGPT 채팅 백엔드](29-d3-chatgpt-chat-backend.md),

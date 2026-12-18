@@ -1,6 +1,6 @@
 # 42-ref. 공개 근거와 사용 경계
 
-상태: **Proposed** · 상위: [plan 42](42-akra-computer-use.md)
+상태: **제안** · 상위: [plan 42](42-akra-computer-use.md)
 
 - [Apple: 손쉬운 사용 권한](https://support.apple.com/guide/mac-help/mh43185/mac), [AXIsProcessTrusted](https://developer.apple.com/documentation/applicationservices/1460720-axisprocesstrusted)
 - [Apple: 화면·오디오 기록 권한](https://support.apple.com/guide/mac-help/mchld6aa7d23/mac), [ScreenCaptureKit](https://developer.apple.com/documentation/screencapturekit)

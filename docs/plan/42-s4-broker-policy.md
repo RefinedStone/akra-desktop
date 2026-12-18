@@ -1,6 +1,6 @@
 # 42-S4. broker, MCP 묶음, 앱 정책, 사용자 통제
 
-상태: **Proposed** · 상위: [plan 42](42-akra-computer-use.md) · 선행: S1(읽기), S2(동작) · 후속: S5 ·
+상태: **제안** · 상위: [plan 42](42-akra-computer-use.md) · 선행: S1(읽기), S2(동작) · 후속: S5 ·
 기존 구조: plan 36 §5, `desktop/src/browser-mcp/`, `desktop/src/main/browserAgentService.ts`
 
 ## 목표

@@ -12,7 +12,7 @@ Electron) and the CLI are its clients. The fullscreen TUI is retired.
 | Layers, state authority, security boundaries | [architecture](docs/reference/architecture.md) |
 | Repository map, code rules, tests, worktrees, GitHub delivery, cleanup | [development guide](docs/reference/development.md) |
 | Branches and CI gates | [branch and CI strategy](docs/reference/ci-branch-strategy.md), [local validation](docs/reference/ci-local-validation.md) |
-| Every other document | [documentation map](docs/README.md) |
+| Every other document | [documentation map](docs/README.md), [plan list](docs/plan/README.md) |
 | Kernel direction and slice order | [plan 18](docs/plan/18-akra-kernel-architecture.md), [plan 19](docs/plan/19-akra-kernel-quality-goals.md) |
 | Desktop and observe-and-offer | [plan 17](docs/plan/17-akra-desktop/README.md), [plan 20](docs/plan/20-akra-observe-and-offer.md) |
 | Terminal CLI proof | [CLI launch contract](docs/validation/tui-r6-removal.md), [retired TUI paths](docs/validation/tui-r7-retired-paths.md), [method](docs/validation/terminal-ui-testing-methodology.md) |

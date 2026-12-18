@@ -1,6 +1,6 @@
 # 42-S3. 나머지 동작과 딸린 창
 
-상태: **Proposed** · 상위: [plan 42](42-akra-computer-use.md) · 선행: S2 · 후속: S4
+상태: **제안** · 상위: [plan 42](42-akra-computer-use.md) · 선행: S2 · 후속: S4
 
 ## 목표
 

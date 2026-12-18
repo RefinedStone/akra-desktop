@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkAgentDocs, frontMatter, indexedSkills, MAX_ROOT_LINES } from "./check-agent-docs.mjs";
+import { checkAgentDocs, frontMatter, indexedSkills, MAX_ROOT_LINES, planHead, planIndex, writePlanIndex } from "./check-agent-docs.mjs";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const temporaryRoots = [];
@@ -145,10 +145,42 @@ test("the command prints one JSON object and exits 0, 2, or 1", () => {
   assert.match(JSON.parse(failed.stdout).error, /no such file or directory/);
 });
 
+// The generated plan list links the plan writing guide.
+const PLAN_GUIDE = { "docs/plan/AGENTS.md": "# Plan Writing Guide\n", "docs/plan/CLAUDE.md": "@AGENTS.md\n" };
+
+test("D7 needs a status from the closed set near the top of each plan", () => {
+  const base = { "AGENTS.md": MAP, "CLAUDE.md": "@AGENTS.md\n", ...PLAN_GUIDE };
+  const withIndex = (files) => {
+    const root = repository({ ...base, ...files });
+    writePlanIndex(root);
+    return checkAgentDocs(root);
+  };
+  assert.deepEqual(withIndex({ "docs/plan/7-a.md": "# 7. A\n\n상태: **부분 구현**. A1 을 구현했다. · 기준일: 2026-12-01\n",
+    "docs/plan/8-b/README.md": "# B\n\n- 상태: **제안**.\n", "docs/plan/notes.md": "no status\n" }), []);
+  assertOnly(withIndex({ "docs/plan/7-a.md": "# 7. A\n\n상태: **Proposed**.\n" }), /docs\/plan\/7-a\.md has status Proposed\. Fix: use one of 제안/);
+  assertOnly(withIndex({ "docs/plan/7-a.md": "# 7. A\n\n**설계 제안**\n" }), /docs\/plan\/7-a\.md has no status line in its first 20 lines/);
+});
+
+test("D8 keeps docs/plan/README.md equal to the generated list", () => {
+  const files = { "AGENTS.md": MAP, "CLAUDE.md": "@AGENTS.md\n", ...PLAN_GUIDE,
+    "docs/plan/10-b.md": "# 10. B | C\n\n상태: **완료** (2026-12-02). · 기준일: 2026-12-01 (Asia/Seoul)\n",
+    "docs/plan/9-a.md": "# 9. A\n\n상태: **제안**.\n" };
+  const root = repository(files);
+  assertOnly(checkAgentDocs(root), /docs\/plan\/README\.md is stale\. Fix: run node scripts\/agent\/check-agent-docs\.mjs --write/);
+  writePlanIndex(root);
+  assert.deepEqual(checkAgentDocs(root), []);
+  const index = planIndex(root, ["docs/plan/10-b.md", "docs/plan/9-a.md"]);
+  assert.match(index, /\| 9 \| \[9\. A\]\(9-a\.md\) \| 제안 \| - \|\n\| 10 \| \[10\. B \\\| C\]\(10-b\.md\) \| 완료 \| 2026-12-01 \|/);
+  writeFileSync(join(root, "docs/plan/9-a.md"), "# 9. A\n\n상태: **완료**.\n");
+  assertOnly(checkAgentDocs(root), /is stale/);
+});
+
 test("front matter and the skill index parse the forms the skills use", () => {
   assert.deepEqual(frontMatter("---\nname: a\ndescription: >\n  first\n  second\n---\nbody\n").fields,
     { name: "a", description: "first second" });
   assert.equal(frontMatter("no front matter\n"), null);
   assert.deepEqual(indexedSkills("# A\n## Skills (.agents/skills)\n- `b-x`: one\n- a-y: two\n## Commands\n- `c`: no\n"), ["a-y", "b-x"]);
   assert.equal(indexedSkills("# A\n"), null);
+  assert.deepEqual(planHead("# 46. Plan\n\n- 상태: **구현 중**. H1. · 기준일: 2026-12-18 (Asia/Seoul)\n"),
+    { title: "46. Plan", status: "구현 중", date: "2026-12-18" });
 });

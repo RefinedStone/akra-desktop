@@ -1,6 +1,6 @@
 # 27. Akra git 그래프 (커밋 그래프 보기와 git 작업 엔진)
 
-상태: **Proposed**. G1, G2, G3 를 구현했다 (§9.1 – §9.3). 나머지는 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-11-18 (Asia/Seoul) ·
+상태: **부분 구현**. G1, G2, G3 를 구현했다 (§9.1 – §9.3). 나머지는 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-11-18 (Asia/Seoul) ·
 기준 커밋: `facaf9ed` (`origin/prerelease`) ·
 관련: [plan 17 Akra Desktop](17-akra-desktop/README.md), [plan 18 kernel](18-akra-kernel-architecture.md),
 [plan 20 관찰과 제안](20-akra-observe-and-offer.md), [plan 26 Desktop 사용성](26-akra-desktop-usability.md)

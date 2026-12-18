@@ -1,6 +1,6 @@
 # 26. Akra Desktop 사용성 (데스크톱 앱의 기본 동작과 일상 흐름)
 
-상태: **Proposed**. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-11-18 (Asia/Seoul) ·
+상태: **제안**. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-11-18 (Asia/Seoul) ·
 기준 커밋: `3ac91446` (`origin/prerelease`) ·
 관련: [plan 17 Akra Desktop](17-akra-desktop/README.md) ([R10 블루프린트](17-akra-desktop/roadmap/R10-blueprint-port.md)),
 [plan 18 kernel](18-akra-kernel-architecture.md), [plan 23 주의 항목](23-akra-attention-items.md),

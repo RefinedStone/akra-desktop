@@ -1,5 +1,7 @@
 # Native Packaging and Release
 
+상태: **완료**. 현재 배포 계약이다.
+
 [한국어](../ko/reference/release.md)
 
 This is the current operator, bundle, and publication contract for the Rust client.

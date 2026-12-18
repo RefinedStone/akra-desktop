@@ -1,6 +1,6 @@
 # 34. Akra 확장 통합 규약과 AI 양방향 조작
 
-상태: **Proposed**. 현재 제품 동작을 설명하지 않는다. 현재 동작은 [커널 확장 호스트](../reference/kernel-extensions.md)와
+상태: **제안**. 현재 제품 동작을 설명하지 않는다. 현재 동작은 [커널 확장 호스트](../reference/kernel-extensions.md)와
 [저장 공간 분석기](../reference/storage-analysis.md)가 설명한다. · 기준일: 2026-11-28 (Asia/Seoul) ·
 기준 커밋: `d2e44576` (`origin/prerelease`) ·
 관련: [plan 30 커널 확장 구조](30-kernel-extensions-and-storage-analysis.md), [plan 30 기술 블로그 확장](30-tech-blog-extension.md),

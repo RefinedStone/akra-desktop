@@ -1,6 +1,6 @@
 # 42. Akra 자체 컴퓨터 조작 (akra-computer-use)
 
-상태: **Proposed**. 문서 검토 및 머지는 구현·배포·권한 부여 승인이 아니다. · 기준일: 2026-12-17
+상태: **제안**. 문서 검토 및 머지는 구현·배포·권한 부여 승인이 아니다. · 기준일: 2026-12-17
 
 관련: [plan 36 양방향 화면 조작](36-akra-agent-interactive-desktop.md),
 [R9 에이전트 브라우저](17-akra-desktop/roadmap/R9-agent-browser-and-screenshots.md),
