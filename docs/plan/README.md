@@ -13,7 +13,7 @@ Plans are not implementation truth. Read each plan's status line and evidence da
 | 15 | [비동기 병합 후 검증·복구 Queue·Akra Admin 대응 계획](15-async-pr-ci-remediation-admin-rollout.md) | 완료 | 2026-08-09 |
 | 16 | [Admin PR validation 실행 선택·evidence 정합성 계획](16-admin-pr-validation-evidence-alignment.md) | 완료 | - |
 | 17 | [Akra Desktop 계획](17-akra-desktop/README.md) | 부분 구현 | 2026-11-05 |
-| 18 | [Akra 커널 아키텍처 수정안](18-akra-kernel-architecture.md) | 구현 중 | - |
+| 18 | [Akra 커널 아키텍처 수정안](18-akra-kernel-architecture.md) | 구현 중 | 2026-11-10 |
 | 18 | [K1 상세 설계: 결정 규칙과 타이머를 TUI 밖으로](18-k1-headless-decision-loop.md) | 완료 | 2026-11-07 |
 | 18 | [K2 상세 설계: thread 별 세션 상태와 클라이언트 상태 분리](18-k2-thread-sessions.md) | 완료 | 2026-11-08 |
 | 18 | [K3 상세 설계: 커널 데몬과 응용 프로토콜](18-k3-kernel-daemon-protocol.md) | 완료 | 2026-11-08 |
@@ -51,7 +51,7 @@ Plans are not implementation truth. Read each plan's status line and evidence da
 | 37 | [37. ChatGPT 대화를 Akra thread 로 보이기 (임시 PoC)](37-chatgpt-thread-mirror-poc.md) | 부분 구현 | 2026-12-04 |
 | 38 | [38. 원격 tool host: tunnel 을 다른 기계에 두고 쓰기](38-remote-tool-host.md) | 설계 중 | 2026-12-09 |
 | 39 | [39. 외부 에이전트와 Desktop 연결](39-desktop-external-agent.md) | 제안 | 2026-12-10 |
-| 40 | [40. 목표 실행과 복구](40-goal-orchestration.md) | 완료 | - |
+| 40 | [40. 목표 실행과 복구](40-goal-orchestration.md) | 부분 구현 | - |
 | 41 | [41. 목표 상태 재평가와 실행 계획 조정](41-goal-reconciliation.md) | 제안 | - |
 | 42 | [42. Akra 자체 컴퓨터 조작 (akra-computer-use)](42-akra-computer-use.md) | 제안 | 2026-12-17 |
 | 42 | [42-ref. 공개 근거와 사용 경계](42-ref-official-engine.md) | 제안 | - |

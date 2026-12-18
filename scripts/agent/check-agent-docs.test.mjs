@@ -183,4 +183,5 @@ test("front matter and the skill index parse the forms the skills use", () => {
   assert.equal(indexedSkills("# A\n"), null);
   assert.deepEqual(planHead("# 46. Plan\n\n- 상태: **구현 중**. H1. · 기준일: 2026-12-18 (Asia/Seoul)\n"),
     { title: "46. Plan", status: "구현 중", date: "2026-12-18" });
+  assert.equal(planHead("# 18. Plan\n\n- 기준일: 진단(§3)은 2026-11-06, 진행(§6)은 2026-11-10\n").date, "2026-11-06");
 });

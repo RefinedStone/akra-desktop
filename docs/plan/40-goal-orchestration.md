@@ -1,6 +1,6 @@
 # 40. 목표 실행과 복구
 
-상태: **완료**. S0 판단 계약과 S1–S13 실행 경로를 통합했다. 설치본별 인수 현황은 [검증표](../validation/plan40-goals.md)를 참고한다.
+상태: **부분 구현**. S0 판단 계약과 S1–S13 실행 경로를 통합했다. [검증표](../validation/plan40-goals.md#실제-설치본-인수표)의 실제 설치본 인수 네 건이 미확인이다. 네 건을 확인하고 [Epic #3563](https://github.com/RefinedStone/akra-desktop/issues/3563)을 닫으면 `완료`로 바꾼다.
 
 기준 · [Epic #3563](https://github.com/RefinedStone/akra-desktop/issues/3563) · [S0 #3564](https://github.com/RefinedStone/akra-desktop/issues/3564)
 
