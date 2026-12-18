@@ -15,7 +15,8 @@ function fakeGh(threads) {
         { user: { login: "chatgpt-codex-connector[bot]" }, created_at: "2026-12-18T01:00:00Z", html_url: "c1",
           body: "<!-- codex-review-state:v1 {} -->\nCodex Review Summary" },
       ], [
-        { user: { login: "RefinedStone" }, created_at: "2026-12-18T03:00:00Z", html_url: "c2", body: "**[P2]** deep review" },
+        { user: { login: "RefinedStone" }, created_at: "2026-12-18T00:30:00Z", updated_at: "2026-12-18T03:00:00Z",
+          html_url: "c2", body: "**[P2]** deep review" },
       ]];
     }
     if (path.includes("/pulls/7/reviews")) {
@@ -25,15 +26,16 @@ function fakeGh(threads) {
       return [[{ id: 9, user: { login: "bot" }, path: "a.rs", line: null, original_line: 4, created_at: "2026-12-18T02:00:00Z",
         html_url: "l1", body: "x".repeat(BODY_LIMIT + 5) }]];
     }
-    if (args[1] === "graphql") return { data: { repository: { pullRequest: { reviewThreads: { nodes: threads } } } } };
+    // One thread per page, so a test sees every page read.
+    if (args[1] === "graphql") return threads.map((thread) => ({ data: { repository: { pullRequest: { reviewThreads: { nodes: [thread] } } } } }));
     throw new Error(`unexpected gh ${path}`);
   };
 }
 
 const threads = [
+  { id: "T2", isResolved: true, isOutdated: false, path: "b.rs", line: 1, comments: { nodes: [] } },
   { id: "T1", isResolved: false, isOutdated: false, path: "a.rs", line: 4,
     comments: { nodes: [{ author: { login: "bot" }, body: "fix", url: "t1" }] } },
-  { id: "T2", isResolved: true, isOutdated: false, path: "b.rs", line: 1, comments: { nodes: [] } },
 ];
 
 test("collects every author and keeps only unresolved threads", () => {
@@ -46,7 +48,7 @@ test("collects every author and keeps only unresolved threads", () => {
   assert.equal(state.pr.head, "abc");
 });
 
-test("--since keeps only later items, but every unresolved thread stays", () => {
+test("--since keeps items written or edited later; unresolved threads on every page stay", () => {
   const state = collectReviewState({ repo: "o/n", number: 7, since: "2026-12-18T02:30:00Z", gh: fakeGh(threads) });
   assert.deepEqual(state.counts, { conversation: 1, reviews: 0, line_comments: 0, unresolved_threads: 1 });
 });

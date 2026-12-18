@@ -9,9 +9,10 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const BODY_LIMIT = 1200;
-// shortcut: reads the first 100 review threads, enough for one small PR; page when a PR needs more.
-const THREADS = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
-  reviewThreads(first:100){nodes{id isResolved isOutdated path line comments(first:1){nodes{author{login} body url createdAt}}}}}}}`;
+// Every page of review threads: `gh api graphql --paginate` follows pageInfo through $endCursor.
+const THREADS = `query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){
+  pullRequest(number:$number){reviewThreads(first:100,after:$endCursor){nodes{id isResolved isOutdated path line
+  comments(first:1){nodes{author{login} body url createdAt}}} pageInfo{hasNextPage endCursor}}}}}`;
 
 function ghJson(args) {
   return JSON.parse(execFileSync("gh", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }));
@@ -23,7 +24,7 @@ export function shortBody(body) {
   return text.length <= BODY_LIMIT ? text : `${text.slice(0, BODY_LIMIT)}… (${text.length} characters; open the url)`;
 }
 
-/** Items after `since`, compared as times: GitHub writes UTC, a caller may pass a local offset. */
+/** Items written or edited after `since`, compared as times: GitHub writes UTC, a caller may pass a local offset. */
 const after = (since) => (item) => since === null || Date.parse(item.at) > since;
 
 export function collectReviewState({ repo, number, since: sinceText = null, gh = ghJson }) {
@@ -34,17 +35,17 @@ export function collectReviewState({ repo, number, since: sinceText = null, gh =
     "number,url,state,headRefOid,headRefName,baseRefName,mergeStateStatus,mergeable"]);
   const pages = (path) => gh(["api", "--paginate", "--slurp", path]).flat();
   const conversation = pages(`repos/${repo}/issues/${number}/comments`)
-    .map((c) => ({ author: c.user?.login, at: c.created_at, url: c.html_url, body: shortBody(c.body) }))
+    .map((c) => ({ author: c.user?.login, at: c.updated_at ?? c.created_at, url: c.html_url, body: shortBody(c.body) }))
     .filter(after(since));
   const reviews = pages(`repos/${repo}/pulls/${number}/reviews`)
     .map((r) => ({ author: r.user?.login, state: r.state, at: r.submitted_at, url: r.html_url, body: shortBody(r.body) }))
     .filter(after(since));
   const lineComments = pages(`repos/${repo}/pulls/${number}/comments`)
-    .map((c) => ({ id: c.id, author: c.user?.login, path: c.path, line: c.line ?? c.original_line, at: c.created_at,
+    .map((c) => ({ id: c.id, author: c.user?.login, path: c.path, line: c.line ?? c.original_line, at: c.updated_at ?? c.created_at,
       reply_to: c.in_reply_to_id ?? null, url: c.html_url, body: shortBody(c.body) }))
     .filter(after(since));
-  const threads = gh(["api", "graphql", "-f", `query=${THREADS}`, "-F", `owner=${owner}`, "-F", `name=${name}`,
-    "-F", `number=${number}`]).data.repository.pullRequest.reviewThreads.nodes;
+  const threads = gh(["api", "graphql", "--paginate", "--slurp", "-f", `query=${THREADS}`, "-F", `owner=${owner}`,
+    "-F", `name=${name}`, "-F", `number=${number}`]).flatMap((page) => page.data.repository.pullRequest.reviewThreads.nodes);
   const unresolved = threads.filter((t) => !t.isResolved).map((t) => {
     const first = t.comments.nodes[0] ?? {};
     return { id: t.id, path: t.path, line: t.line, outdated: t.isOutdated, author: first.author?.login,
