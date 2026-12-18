@@ -1,0 +1,154 @@
+#!/usr/bin/env node
+// PreToolUse guard for Claude Code (.claude/settings.json) and Codex (.codex/hooks.json) (plan 46 §7.3).
+// It reads the hook JSON on stdin and blocks three mistakes with exit 2 and a fix on stderr:
+// a GitHub write from a gh login that is not the repo-local login, a push to main, prerelease, or dev,
+// and an edit of a generated file. It prevents mistakes; it is not a security boundary.
+// Usage: node scripts/agent/guard-tool-use.mjs < hook-input.json. Exit 0 allow, 2 block.
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { fixedSystemGit } from "../ci-quality-bench.mjs";
+
+const PROTECTED_BRANCHES = new Set(["main", "prerelease", "dev"]);
+const GENERATED = [
+  { prefix: "desktop/src/shared/protocol/generated/", fix: "run cd desktop && npm run generate:protocol after a Codex upgrade" },
+  { prefix: "desktop/src/shared/kernel-protocol/generated/", fix: "run cd desktop && npm run generate:kernel-protocol" },
+  { prefix: "assets/app-server/hub-skills/akra-kernel/SKILL.md", fix: "change scripts/generate-kernel-skill.mjs or the kernel spec, then run node scripts/generate-kernel-skill.mjs" },
+  { prefix: "schema/akra-kernel-spec.json", fix: "change the kernel protocol, then run bash scripts/refresh_akra_kernel_spec.sh" },
+  { prefix: "docs/plan/README.md", fix: "change the plans, then run node scripts/agent/check-agent-docs.mjs --write" },
+];
+const GH_WRITE_SUBCOMMANDS = {
+  pr: ["create", "merge", "comment", "review", "edit", "close", "reopen", "ready", "lock", "unlock"],
+  issue: ["create", "comment", "edit", "close", "reopen", "delete", "lock", "unlock", "transfer", "pin", "unpin"],
+  release: ["create", "edit", "delete", "upload"],
+  label: ["create", "edit", "delete", "clone"],
+  repo: ["edit", "delete", "rename", "archive"],
+};
+// Known install places, so the guard does not resolve gh through PATH (S4036).
+const GH_PATHS = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh", "C:/Program Files/GitHub CLI/gh.exe"];
+
+/** Shell words of one command segment; quotes are removed. Enough for the patterns below, not a shell parser. */
+function words(segment) {
+  return [...segment.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((match) => match[1] ?? match[2] ?? match[3]);
+}
+
+/** Simple commands of a shell line: split on ;, &&, ||, |, and new lines. */
+function segments(command) {
+  return command.split(/;|&&|\|\||\||\n/).map((segment) => words(segment.trim())).filter((list) => list.length);
+}
+
+/** The words after leading VAR=value assignments and `env`. */
+function program(list) {
+  let index = 0;
+  while (index < list.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(list[index]) || list[index] === "env")) index += 1;
+  return { assignments: list.slice(0, index), rest: list.slice(index) };
+}
+
+export function protectedPush(command) {
+  for (const list of segments(command)) {
+    const { rest } = program(list);
+    const pushAt = rest[0] === "git" ? rest.indexOf("push") : -1;
+    if (pushAt < 0) continue;
+    const refspecs = rest.slice(pushAt + 1).filter((word) => !word.startsWith("-")).slice(1);
+    for (const refspec of refspecs) {
+      const target = refspec.replace(/^\+/, "").split(":").pop().replace(/^refs\/heads\//, "");
+      if (PROTECTED_BRANCHES.has(target)) return target;
+    }
+  }
+  return null;
+}
+
+/** A gh call that writes to GitHub, or null. */
+export function ghWrite(command) {
+  for (const list of segments(command)) {
+    const { assignments, rest } = program(list);
+    if (rest[0] !== "gh" && !/[\\/]gh(?:\.exe)?$/.test(rest[0] ?? "")) continue;
+    const [group, action] = rest.slice(1);
+    const tokenOverride = assignments.some((word) => /^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN)=/.test(word));
+    if (GH_WRITE_SUBCOMMANDS[group]?.includes(action)) return { call: `gh ${group} ${action}`, tokenOverride };
+    if (group !== "api") continue;
+    const args = rest.slice(2);
+    if (args.includes("graphql")) {
+      if (/\bmutation\b/.test(args.join(" "))) return { call: "gh api graphql mutation", tokenOverride };
+      continue;
+    }
+    const methodAt = args.findIndex((word) => word === "-X" || word === "--method");
+    const method = (methodAt >= 0 ? args[methodAt + 1] : args.find((word) => /^(-X|--method=)/.test(word))?.replace(/^(-X|--method=)/, ""))?.toUpperCase();
+    const hasFields = args.some((word) => /^(-f|-F|--field|--raw-field|--input)(=|$)/.test(word) || /^-[fF]\S/.test(word));
+    if ((method && method !== "GET") || (!method && hasFields)) return { call: `gh api ${method ?? "POST"}`, tokenOverride };
+  }
+  return null;
+}
+
+/** Repository-relative paths that an edit tool or an apply_patch text changes. */
+export function editedPaths(input, root) {
+  const toolInput = input.tool_input ?? {};
+  const paths = [toolInput.file_path, toolInput.notebook_path].filter(Boolean);
+  const command = typeof toolInput.command === "string" ? toolInput.command : "";
+  if (input.tool_name === "apply_patch" || command.includes("*** Begin Patch")) {
+    for (const [, path] of command.matchAll(/^\*\*\* (?:Update File|Add File|Delete File|Move to): (.+)$/gm)) paths.push(path.trim());
+  }
+  const base = input.cwd ?? root;
+  return paths.map((path) => relative(root, isAbsolute(path) ? path : resolve(base, path)).replaceAll("\\", "/"));
+}
+
+/** The decision for one hook input. `identity()` gives { active, expected } GitHub logins. */
+export function decide(input, { root, identity }) {
+  const toolInput = input.tool_input ?? {};
+  for (const path of editedPaths(input, root)) {
+    const generated = GENERATED.find(({ prefix }) => path === prefix || path.startsWith(prefix));
+    if (generated) return { block: true, reason: `${path} is generated. Do not edit it by hand. Fix: ${generated.fix}.` };
+  }
+  if (input.tool_name !== "Bash" || typeof toolInput.command !== "string") return { block: false };
+  const command = toolInput.command;
+  const branch = protectedPush(command);
+  if (branch) {
+    return { block: true, reason: `git push to ${branch} is not allowed. Fix: push a branch and open a PR to dev (skill akra-deliver).` };
+  }
+  const write = ghWrite(command);
+  if (!write) return { block: false };
+  const fix = "Fix: run it through bash .agents/skills/akra-deliver/scripts/gh-write.sh (it calls scripts/gh-akra.sh with the repo-local login).";
+  if (write.tokenOverride) return { block: true, reason: `${write.call} sets its own token, so the guard cannot check the login. ${fix}` };
+  const { active, expected } = identity();
+  if (!expected) return { block: true, reason: `${write.call}: git config akra.githubLogin is not set. ${fix}` };
+  if (active !== expected) {
+    return { block: true, reason: `${write.call} would post as ${active ?? "an unknown gh login"}, not ${expected}. ${fix}` };
+  }
+  return { block: false };
+}
+
+function run(file, args, cwd) {
+  try {
+    return execFileSync(file, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function systemIdentity(root) {
+  const gh = GH_PATHS.find((path) => existsSync(path));
+  return {
+    active: gh ? run(gh, ["api", "user", "--jq", ".login"], root) : null,
+    expected: run(fixedSystemGit(), ["-C", root, "config", "--get", "akra.githubLogin"], root),
+  };
+}
+
+function main() {
+  const input = JSON.parse(readFileSync(0, "utf8") || "{}");
+  const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+  const decision = decide(input, { root, identity: () => systemIdentity(root) });
+  if (!decision.block) return 0;
+  console.error(decision.reason);
+  return 2;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    process.exitCode = main();
+  } catch (error) {
+    // A broken guard must not stop all work: allow, and say why.
+    console.error(`guard-tool-use: ${error.message}; allowed without a check.`);
+    process.exitCode = 0;
+  }
+}

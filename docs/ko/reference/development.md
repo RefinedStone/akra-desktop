@@ -148,6 +148,13 @@ Integration checkout은 `dev`를 따릅니다. Feature worktree는 `origin/dev`�
 의존성이 없는 한 진행 중인 feature branch에서 새 branch를 만들지 않습니다. `main`은 자동 확인
 지점이고 `prerelease`는 고정 승격 PR을 받는 곳이므로 일반 기능 개발의 기준 branch로 쓰지 않습니다.
 
+## 에이전트 hook
+
+`scripts/agent/guard-tool-use.mjs` 는 Claude Code (`.claude/settings.json`) 와 Codex (`.codex/hooks.json`) 의 셸 명령과 파일
+편집 전에 돈다. `git config --get akra.githubLogin` 과 다른 `gh` 로그인의 GitHub 쓰기, `main`·`prerelease`·`dev` 로의 push,
+생성 파일의 편집을 막고, 고치는 방법을 말한다. 실수를 막는 장치이고 보안 경계가 아니다. Codex 는 프로젝트 hook 을 `/hooks` 에서
+한 번 승인해야 돌리고, 파일이 바뀌면 다시 승인해야 한다.
+
 ## GitHub identity
 
 이 저장소는 repo-local `RefinedStone` 전달 identity를 사용합니다. 첫 remote write 전:

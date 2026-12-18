@@ -1,0 +1,17 @@
+{
+  "description": "Akra repository guard (plan 46 §7.3): repo-local GitHub login for writes, no push to main, prerelease, or dev, no edits of generated files.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel)/scripts/agent/guard-tool-use.mjs\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
