@@ -50,8 +50,10 @@ Local checks are a quick pre-flight. Small development PRs require `Dev Gate`; f
 promotions require the full `CI Gate`. See [branch and CI strategy](ci-branch-strategy.md). Before each commit, run
 `git diff --check`, and `cargo fmt --all` when Rust changed.
 
-When Rust or Node source changed, run the deterministic change planner and executor. It uses the
-shared base/head Cargo graph and ownership policy, includes staged, unstaged, untracked, renamed
+When Rust or Node source changed, first run the tests related to the change: the changed module, the
+boundary checks when layers or public APIs move, and `node --test` for a changed script. Run the
+deterministic change planner and executor (the full local gate) when the user asks for it; `Dev Gate`
+checks every PR. The planner uses the shared base/head Cargo graph and ownership policy, includes staged, unstaged, untracked, renamed
 and deleted inputs, and recollects their content identity immediately before execution. Unknown
 inputs and root consumers retain the existing full gate. Skip it for docs, CI workflow, or
 config-only changes: use the diff check, and let `CI Gate` prove the workflow.

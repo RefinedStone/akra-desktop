@@ -49,7 +49,9 @@
 `prerelease`의 고정 승격 PR에는 전체 `CI Gate`가 필요합니다. 단계별 검사와 브랜치 역할은
 [브랜치 및 CI 운영 계약](../../reference/ci-branch-strategy.md)을 따릅니다.
 
-Rust 또는 Node 소스를 바꿨다면 변경 계획기가 선택한 검사만 실행합니다. 문서·workflow·설정만
+Rust 또는 Node 소스를 바꿨다면 먼저 변경과 관련된 시험 (바뀐 모듈, 층이나 공개 API 가 움직이면 경계 검사, 바뀐 스크립트의
+`node --test`) 을 실행합니다. 변경 계획기가 선택한 전체 로컬 검사는 사용자가 원할 때 실행하고, 모든 PR 은 `Dev Gate` 가
+검사합니다. 문서·workflow·설정만
 바꿨다면 `git diff --check`를 실행하고 해당 단계의 CI로 검증합니다. 커밋 전에는 항상 diff를
 점검하고 Rust를 수정한 경우 `cargo fmt --all`도 실행합니다.
 
