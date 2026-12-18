@@ -304,7 +304,8 @@ export function planHead(text) {
   const head = text.split("\n").slice(0, PLAN_HEAD_LINES);
   const title = (head.find((line) => line.startsWith("# ")) ?? "").slice(2).trim();
   const status = head.map((line) => STATUS_LINE.exec(line)).find(Boolean)?.[1] ?? null;
-  const date = /기준일[^\d\n]*(\d{4}-\d{2}-\d{2})/.exec(head.join("\n"))?.[1] ?? null;
+  // The first date on the 기준일 line; a section number such as §3 may come before it.
+  const date = /기준일[^\n]*?(\d{4}-\d{2}-\d{2})/.exec(head.join("\n"))?.[1] ?? null;
   return { title, status, date };
 }
 
