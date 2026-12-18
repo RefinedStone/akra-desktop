@@ -5040,6 +5040,59 @@ mod tests {
         );
     }
 
+    /// `-c` 값이 `AKRA_HOME` 덮어쓰기이면 그 값이다. TOML 로 읽는다: 인코더는 경로에 따라 따옴표를 고른다.
+    fn akra_home_override(arg: &str) -> Option<String> {
+        let table: toml::Table = toml::from_str(arg).ok()?;
+        table
+            .get("shell_environment_policy")?
+            .get("set")?
+            .get("AKRA_HOME")?
+            .as_str()
+            .map(str::to_owned)
+    }
+
+    /// 실제 자식 프로세스가 옆의 `akra` 를 PATH 에서 찾는다. 공백이 있는 폴더도 된다. 모델 턴은 없다: 가짜 app-server 가
+    /// 찾은 CLI 와 받은 `AKRA_HOME` 덮어쓰기를 적고 끝난다.
+    #[cfg(unix)]
+    #[test]
+    fn the_app_server_child_finds_the_akra_cli_beside_this_process() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let folder = unique_log_path().with_extension("child");
+        let bin = folder.join("akra bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let script = |path: &Path, body: &str| {
+            std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        script(&bin.join("akra"), "echo akra");
+        let fake = folder.join("fake-codex");
+        script(
+            &fake,
+            r#"command -v akra
+for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; done"#,
+        );
+        let home = folder.join("akra home");
+        let mut config = AppServerConnectionConfig::default().with_test_process(&fake, []);
+        config.add_akra_cli_environment(
+            Some(bin.join("akra-gateway")),
+            Some(home.clone()),
+            Some(std::env::join_paths(["/usr/bin", "/bin"]).unwrap()),
+        );
+        let output = super::app_server_command(&config)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let mut lines = stdout.lines();
+        assert_eq!(lines.next(), bin.join("akra").to_str(), "{stdout}");
+        assert_eq!(
+            lines.next().and_then(akra_home_override).as_deref(),
+            home.to_str()
+        );
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     #[test]
     fn a_turn_finds_the_akra_cli_beside_this_process_and_its_home() {
         let folder = unique_log_path().with_extension("d");
@@ -5078,14 +5131,11 @@ mod tests {
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
-        let expected = format!(
-            "shell_environment_policy.set.AKRA_HOME=\"{}\"",
-            home.to_str().unwrap().replace('\\', "\\\\")
-        );
         let at = args
             .iter()
-            .position(|arg| *arg == expected)
+            .position(|arg| akra_home_override(arg).is_some())
             .expect("AKRA_HOME override");
+        assert_eq!(akra_home_override(&args[at]).as_deref(), home.to_str());
         assert_eq!(args[at - 1], "-c");
         assert!(at < args.iter().position(|arg| arg == "app-server").unwrap());
         std::fs::remove_dir_all(folder).unwrap();
