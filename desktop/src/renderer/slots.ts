@@ -2,8 +2,8 @@
 // 시나리오 진입점만 표를 채운다. 그래서 제품 번들에 시안 코드가 없다. JSX 를 쓰지 않는다: node 쪽 시험도 이 타입을 읽는다.
 import { createContext, createElement, Fragment, useContext, type ComponentType, type ReactNode } from "react";
 
-// `conversation-end` 는 대화의 마지막 턴 뒤이다. 제품은 그 대화에서 맡긴 dot 일의 카드를 그린다 (plan 43 시안 A).
-// `conversation-top` 은 대화 위의 줄(dot 줄)이고, `composer` 는 열린 대화의 입력창이다 (plan 45).
+// `conversation-end` 는 대화의 마지막 턴 뒤이고 `conversation-top` 은 대화 위의 줄이다. 제품은 두 자리를 비워 둔다:
+// dot 일은 옆 패널에 있다 (plan 45 시안 B). `composer` 는 열린 대화의 입력창이다.
 export const SLOT_NAMES = ["sidebar", "top-bar", "main", "right-panel", "conversation-end", "conversation-top", "composer"] as const;
 export type SlotName = (typeof SLOT_NAMES)[number];
 

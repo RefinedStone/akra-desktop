@@ -16,8 +16,6 @@ import { answeredAgentIds, answeredAskIds } from "./agentAsk";
 import { AgentViewCard } from "./AgentViewCard";
 import { latestViewId } from "./agentView";
 import { ConversationMenu, conversationMenuTarget, type ConversationMenuTarget } from "./ConversationMenu";
-import { DotBar, DotCard, useThreadDot } from "./DotDelegation";
-import type { DotActions } from "./dotDelegationView";
 import { copyText } from "./copyText";
 import { memoryOnLeave, newContentTurnId, restoreStep } from "./newContent";
 import { diffFileFromChange } from "./diff";
@@ -309,17 +307,13 @@ interface ConversationViewProps {
   onFork?(): void;
   /** 모델의 묻기에 답을 보낸다 (plan 36 §5.7). 보낼 수 없는 대화(원격)에는 주지 않는다. */
   onAnswer?(text: string): Promise<void>;
-  /** 이 대화의 일을 dot 에 맡긴다 (plan 43 시안 A). 붙은 kernel 이 이 대화의 작업공간일 때만 준다. */
-  dot?: DotActions;
-  /** 맡긴 dot 일이 끝났다. 확인 목록을 다시 읽는다 (계량 가드의 멈춤). */
-  onDotSettled?(): void;
 }
-export function ConversationView({ onLoadOlder, onDraftTask, onQuote, onFork, onAnswer, dot, onDotSettled }: ConversationViewProps) {
+export function ConversationView({ onLoadOlder, onDraftTask, onQuote, onFork, onAnswer }: ConversationViewProps) {
   const openThreadId = useConversationStore((state) => state.openThreadId);
   if (!openThreadId) {
     return <p className="muted empty">왼쪽에서 스레드를 고르세요.</p>;
   }
-  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onDraftTask={onDraftTask} onQuote={onQuote} onFork={onFork} onAnswer={onAnswer} dot={dot} onDotSettled={onDotSettled} />;
+  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onDraftTask={onDraftTask} onQuote={onQuote} onFork={onFork} onAnswer={onAnswer} />;
 }
 
 // Only message bodies contribute to a task. A DOM selection can span controls,
@@ -365,7 +359,7 @@ function selectedTaskSource(root: HTMLElement, threadId: string, selection: Sele
   return pieces.length ? { text: pieces.join("\n\n"), threadId, turnIds: [...turnIds] } : null;
 }
 
-function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFork, onAnswer, dot, onDotSettled }: ConversationViewProps & { threadId: string }) {
+function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFork, onAnswer }: ConversationViewProps & { threadId: string }) {
   const [menu, setMenu] = useState<(ConversationMenuTarget & { taskEpoch?: number }) | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const transcript = useConversationStore((state) => state.transcript);
@@ -405,7 +399,6 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
   /** 이전 턴을 붙이기 전의 첫 턴 id 이다. 붙인 뒤 그 턴이 보던 자리에 오도록 스크롤한다. */
   const anchorTurnId = useRef<string | null>(null);
   const turns = transcript?.turns ?? [];
-  const dotState = useThreadDot(dot, threadId, turns, onDotSettled);
   const answerChannel = useMemo(() => ({
     answered: answeredAskIds(turns), answeredViews: answeredAgentIds(turns, "view"), latestView: latestViewId(turns), send: onAnswer ?? null,
   }), [turns, onAnswer]);
@@ -480,13 +473,6 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
       virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
     }
   }, [transcript, turns, virtualizer]);
-
-  // dot 카드는 턴 뒤에 붙고 늦게 커진다 (결과 도착). 맨 아래를 보던 사람에게는 카드의 끝까지 보인다.
-  const dotCardKey = dotState.card ? `${dotState.card.tone}:${dotState.result !== null}` : "";
-  useEffect(() => {
-    const element = scrollRef.current;
-    if (dotCardKey && element && followBottom.current) element.scrollTop = element.scrollHeight;
-  }, [dotCardKey]);
 
   // 대화 안 찾기이다 (plan 26 R1). 기록에서 찾은 턴으로 스크롤하고, 화면에 그린 턴 안의 글에 표시한다.
   const findOpen = useUiStore((state) => state.findOpen);
@@ -586,10 +572,8 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
 
   return (
     <>
-    {/* 대화 위의 줄이다. 다른 배너처럼 대화 상자 밖에 두어 찾기 막대와 겹치지 않는다. */}
-    <Slot name="conversation-top">
-      {dotState.bar && <DotBar view={dotState.bar} busy={dotState.busy} error={dotState.barError} onSend={dotState.send} />}
-    </Slot>
+    {/* 대화 위의 자리이다. 다른 배너처럼 대화 상자 밖에 두어 찾기 막대와 겹치지 않는다. 제품은 비워 둔다 (plan 45). */}
+    <Slot name="conversation-top" />
     <div className="conversation-wrap">
       {findOpen && (
         <div className="find-bar" role="search" data-testid="find-bar">
@@ -673,10 +657,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
             })}
           </div>
           </AgentAnswerContext.Provider>
-          <Slot name="conversation-end">
-            {dotState.card && <DotCard view={dotState.card} result={dotState.result} busy={dotState.busy} error={dotState.cardError}
-              onRetry={dotState.retry} onCancel={dotState.cancel} onContinue={onQuote} />}
-          </Slot>
+          <Slot name="conversation-end" />
         </div>
       </section>
       {!atBottom && (
