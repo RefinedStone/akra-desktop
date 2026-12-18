@@ -107,6 +107,7 @@ export function writeDesktopPackageSbom({ installer, resources, platform, archit
   }
 
   const gatewayName = platform === "win32" ? "akra-gateway.exe" : "akra-gateway";
+  const cliName = platform === "win32" ? "akra.exe" : "akra";
   const receiptName = "tunnel-runtime.json";
   const receipt = JSON.parse(readBoundedRegularFile(join(resources, receiptName), "packaged Tunnel receipt", 64 * 1024));
   if (receipt.schemaVersion !== 1 || receipt.platform !== platform || receipt.architecture !== architecture ||
@@ -122,6 +123,7 @@ export function writeDesktopPackageSbom({ installer, resources, platform, archit
   const runtime = [
     manifestComponent({ name: "electron", version: electronVersion }, "electron:framework", "framework"),
     fileComponent(archive, "app.asar"), fileComponent(join(resources, "bin", gatewayName), `bin/${gatewayName}`),
+    fileComponent(join(resources, "bin", cliName), `bin/${cliName}`),
     fileComponent(join(resources, receiptName), receiptName), tunnel,
   ];
   const addons = files.filter((name) => nativeFile.test(name)).map((name) =>

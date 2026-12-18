@@ -1493,8 +1493,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   state, the result, and the change that Akra saw in the selected Codex usage bucket, which is display only.
   A Codex turn that Akra runs gets `AKRA_HOME` in its shell (`shell_environment_policy.set`), and, when an `akra`
   executable sits beside the running Akra process (for example `target/debug` after `npm run dev`, which now builds
-  both `akra-gateway` and `akra`), that folder comes first on `PATH`. The installed Desktop package does not ship
-  `akra` yet (plan 45 P1b).
+  both `akra-gateway` and `akra`), that folder comes first on `PATH`. The installed Desktop package ships `akra`
+  beside `akra-gateway` in its `resources/bin` folder, so the bundled Gateway does the same.
   The user policy may also list the values a sender can choose (plan 45 §5.1): `subagent_models` and
   `subagent_efforts` under `[backend.dot_room]`. Each list must contain the default. `submit_delegation` with
   `backend: dot_room` accepts `dot_settings: {model?, effort?}`; an empty field is the default, and a value that is
