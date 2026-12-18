@@ -80,19 +80,38 @@ function program(list) {
   return { assignments: list.slice(0, index), rest: list.slice(index) };
 }
 
-/** The protected branch a git push would update, or null. `branch()` gives the checked-out branch. */
-export function protectedPush(command, branch) {
+/** The git subcommand, its arguments, and the directory after the global options (-C moves it, -c is skipped). */
+function gitCall(rest, dir) {
+  let index = 1;
+  while (index < rest.length && rest[index].startsWith("-")) {
+    if (rest[index] === "-C") dir = resolve(dir, rest[index + 1] ?? ".");
+    index += rest[index] === "-C" || rest[index] === "-c" ? 2 : 1;
+  }
+  return { subcommand: rest[index], args: rest.slice(index + 1), dir };
+}
+
+/**
+ * The protected branch a git push would update, or null. `branch(dir)` gives the branch checked out in dir.
+ * A push runs in the checkout that a leading `cd` or `git -C` names, not always in the hook's `cwd`.
+ */
+export function protectedPush(command, branch, cwd) {
+  let dir = cwd;
   for (const list of segments(command)) {
     const { rest } = program(list);
-    const pushAt = rest[0] === "git" ? rest.indexOf("push") : -1;
-    if (pushAt < 0) continue;
-    const args = rest.slice(pushAt + 1);
+    if (rest[0] === "cd" && rest[1]) dir = resolve(dir, rest[1]);
+    if (rest[0] !== "git") continue;
+    const git = gitCall(rest, dir);
+    if (git.subcommand !== "push") continue;
+    const { args } = git;
+    // These push every local branch, so main, prerelease, or dev may go with them.
+    const every = args.find((word) => word === "--all" || word === "--mirror" || word === "--branches");
+    if (every) return `every branch (${every})`;
     const refspecs = args.filter((word) => !word.startsWith("-")).slice(1);
     // No refspec pushes the current branch; --tags pushes tags only.
     if (!refspecs.length && !args.includes("--tags")) refspecs.push("HEAD");
     for (const refspec of refspecs) {
       let target = refspec.replace(/^\+/, "").split(":").pop().replace(/^refs\/heads\//, "");
-      if (target === "HEAD" || target === "@" || /\$\(|`/.test(target)) target = branch();
+      if (target === "HEAD" || target === "@" || /\$\(|`/.test(target)) target = branch(git.dir);
       if (PROTECTED_BRANCHES.has(target)) return target;
     }
   }
@@ -126,7 +145,9 @@ export function editedPaths(input, root) {
   const toolInput = input.tool_input ?? {};
   const paths = [toolInput.file_path, toolInput.notebook_path].filter(Boolean);
   const command = typeof toolInput.command === "string" ? toolInput.command : "";
-  if (input.tool_name === "apply_patch" || command.includes("*** Begin Patch")) {
+  // A shell command applies a patch only when it runs apply_patch; patch text quoted in a comment body is data.
+  const runsApplyPatch = () => segments(command).some((list) => /^(apply_patch|applypatch)$/.test(program(list).rest[0] ?? ""));
+  if (input.tool_name === "apply_patch" || (command.includes("*** Begin Patch") && runsApplyPatch())) {
     for (const [, path] of command.matchAll(/^\*\*\* (?:Update File|Add File|Delete File|Move to): (.+)$/gm)) paths.push(path.trim());
   }
   const base = input.cwd ?? root;
@@ -145,7 +166,7 @@ function checkoutOf(path, fallback) {
   return fallback;
 }
 
-/** The decision for one hook input. `identity()` gives { active, expected } GitHub logins; `branch()` the checked-out branch. */
+/** The decision for one hook input. `identity()` gives { active, expected } GitHub logins; `branch(dir)` the branch in dir. */
 export function decide(input, { root, identity, branch }) {
   const toolInput = input.tool_input ?? {};
   for (const path of editedPaths(input, root)) {
@@ -154,7 +175,7 @@ export function decide(input, { root, identity, branch }) {
   }
   if (input.tool_name !== "Bash" || typeof toolInput.command !== "string") return { block: false };
   const command = toolInput.command;
-  const pushed = protectedPush(command, branch);
+  const pushed = protectedPush(command, branch, input.cwd ?? root);
   if (pushed) {
     return { block: true, reason: `git push to ${pushed} is not allowed. Fix: push a branch and open a PR to dev (skill akra-deliver).` };
   }
@@ -189,7 +210,7 @@ function systemIdentity(root) {
 function main() {
   const input = JSON.parse(readFileSync(0, "utf8") || "{}");
   const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
-  const branch = () => run(fixedSystemGit(), ["-C", input.cwd ?? root, "branch", "--show-current"], root);
+  const branch = (dir) => run(fixedSystemGit(), ["-C", dir, "branch", "--show-current"], root);
   const decision = decide(input, { root, identity: () => systemIdentity(root), branch });
   if (!decision.block) return 0;
   console.error(decision.reason);

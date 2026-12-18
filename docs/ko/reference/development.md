@@ -151,8 +151,8 @@ Integration checkout은 `dev`를 따릅니다. Feature worktree는 `origin/dev`�
 ## 에이전트 hook
 
 `scripts/agent/guard-tool-use.mjs` 는 Claude Code (`.claude/settings.json`) 와 Codex (`.codex/hooks.json`) 의 셸 명령과 파일
-편집 전에 돈다. `git config --get akra.githubLogin` 과 다른 `gh` 로그인의 GitHub 쓰기, `main`·`prerelease`·`dev` 로의 push,
-생성 파일의 편집을 막고, 고치는 방법을 말한다. 실수를 막는 장치이고 보안 경계가 아니다. Codex 는 프로젝트 hook 을 `/hooks` 에서
+편집 전에 돈다. `git config --get akra.githubLogin` 과 다른 `gh` 로그인의 GitHub 쓰기, `main`·`prerelease`·`dev` 로의 push
+(`git push --all`·`--mirror` 포함), 생성 파일의 편집을 막고, 고치는 방법을 말한다. 실수를 막는 장치이고 보안 경계가 아니다. Codex 는 프로젝트 hook 을 `/hooks` 에서
 한 번 승인해야 돌리고, 파일이 바뀌면 다시 승인해야 한다.
 
 ## GitHub identity

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -15,6 +15,8 @@ const bash = (command) => ({ tool_name: "Bash", tool_input: { command }, cwd: ro
 
 const onFeature = () => "feat/x";
 const onDev = () => "dev";
+// The session runs on dev in /repo; /wt/main has main and every other checkout a feature branch.
+const byCheckout = (dir = root) => ({ "/repo": "dev", "/wt/main": "main" })[dir.replaceAll("\\", "/").replace(/^[A-Za-z]:/, "")] ?? "feat/x";
 
 const table = [
   // [command, identity, blocked?, reason pattern, checked-out branch]
@@ -49,6 +51,15 @@ const table = [
   ["git push -u origin \"$(git branch --show-current)\"", repoAccount, true, /git push to dev/, onDev],
   ["git push -u origin \"$(git branch --show-current)\"", repoAccount, false, null, onFeature],
   ["git push origin --tags", repoAccount, false, null, onDev],
+  // Pushes of every branch can carry a protected one.
+  ["git push --all origin", repoAccount, true, /every branch \(--all\)/],
+  ["git push --mirror origin", repoAccount, true, /every branch \(--mirror\)/],
+  // The branch is read in the checkout that the push uses.
+  ["git -C /wt/feat push origin HEAD", repoAccount, false, null, byCheckout],
+  ["git -C /wt/main push origin HEAD", repoAccount, true, /git push to main/, byCheckout],
+  ["cd /wt/main && git push", repoAccount, true, /git push to main/, byCheckout],
+  ["cd /wt/feat && git push -u origin HEAD", repoAccount, false, null, byCheckout],
+  ["git push", repoAccount, true, /git push to dev/, byCheckout],
   // Heredoc bodies and quoted text are data, not commands.
   ["git commit -q -F - <<'EOF'\nfix: stop\n\ngh pr merge 12 --rebase\ngit push origin dev\nEOF", otherAccount, false],
   ["cat > notes.md <<-EOF\n\tgh pr comment 3 --body x\n\tEOF\ngit status", otherAccount, false],
@@ -81,6 +92,21 @@ test("edits of generated files are blocked for Claude and Codex", () => {
   assert.match(decide({ ...codexPatch, cwd: root }, { root, identity: repoAccount }).reason, /generate:kernel-protocol/);
   const ordinary = { tool_name: "Edit", tool_input: { file_path: "/repo/src/lib.rs" }, cwd: root };
   assert.equal(decide(ordinary, { root, identity: repoAccount }).block, false);
+  const shellPatch = bash(`apply_patch <<'EOF'\n${patch}EOF`);
+  assert.match(decide(shellPatch, { root, identity: repoAccount }).reason, /generate:kernel-protocol/);
+  // A patch quoted in a review comment is data, not an edit.
+  const quoted = bash(`gh pr comment 1 --body "${patch}"`);
+  assert.deepEqual(editedPaths(quoted, root), []);
+  assert.equal(decide(quoted, { root, identity: repoAccount }).block, false);
+});
+
+test("the hook matchers send every edit tool to the guard", () => {
+  const repo = fileURLToPath(new URL("../..", import.meta.url));
+  const matcher = (file, read) => new RegExp(`^(?:${read(JSON.parse(readFileSync(join(repo, file), "utf8")))})$`);
+  const codex = matcher(".codex/hooks.json", (config) => config.hooks.PreToolUse[0].matcher);
+  for (const tool of ["Bash", "Edit", "Write", "apply_patch"]) assert.match(tool, codex);
+  const claude = matcher(".claude/settings.json", (config) => config.hooks.PreToolUse[0].matcher);
+  for (const tool of ["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit"]) assert.match(tool, claude);
 });
 
 test("a generated file in a linked worktree is blocked when the session runs in the main checkout", () => {
