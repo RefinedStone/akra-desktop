@@ -105,6 +105,25 @@ export function dotCountText(jobs: readonly Delegation[]): string | null {
   return `dot 일 ${jobs.length}${parts.join("")}`;
 }
 
+/** 읽은 일의 목록이다. 새것부터이다. */
+export interface DotJobPages {
+  readonly page: readonly Delegation[];
+  readonly older: readonly Delegation[];
+  /** 앞 페이지가 더 있을 수 있다. */
+  readonly more: boolean;
+}
+
+/**
+ * 새 첫 페이지를 받는다. 앞 페이지를 이미 읽었으면, 새 일 때문에 첫 페이지 끝에서 밀려난 일을 앞 페이지 쪽에 남긴다:
+ * 그 일은 새 첫 페이지에도, 읽은 앞 페이지에도 없으므로 남기지 않으면 목록 가운데가 빈다.
+ */
+export function nextPage(pages: DotJobPages, page: readonly Delegation[], size: number): DotJobPages {
+  if (pages.older.length === 0) return { page, older: [], more: page.length >= size };
+  const shown = new Set(page.map((job) => job.id));
+  const pushed = pages.page.filter((job) => !shown.has(job.id));
+  return { page, older: [...pushed, ...pages.older.filter((job) => !shown.has(job.id))], more: pages.more };
+}
+
 /** 화면의 시각이다. 시험은 시간대를 정한다. */
 export function clock(ms: number, timeZone?: string): string {
   return new Date(ms).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone });
