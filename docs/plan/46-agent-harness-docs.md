@@ -1,6 +1,6 @@
 # 46. 에이전트 하네스 문서 구조: 짧은 지도, 저장소 스킬, 결정적 검사
 
-상태: **구현 중**. 사람이 Q-46-1 – Q-46-5 를 모두 권장안으로 골랐다 (2026-12-18, §13). H1 (문서 검사기 `scripts/agent/check-agent-docs.mjs`, `desktop/CLAUDE.md`) 을 구현했다. 나머지 조각 (§11) 은 아직 현재 저장소 구조가 아니다. · 기준일: 2026-12-18 (Asia/Seoul) · 기준 커밋: `bbbea2804` (`origin/dev`) ·
+상태: **구현 중**. 사람이 Q-46-1 – Q-46-5 를 모두 권장안으로 골랐다 (2026-12-18, §13). H1 (문서 검사기 `scripts/agent/check-agent-docs.mjs`, `desktop/CLAUDE.md`) 과 H2 (지도 `AGENTS.md`, `docs/plan/AGENTS.md`, `Dev Gate` 의 검사기 단계) 를 구현했다. 나머지 조각 (§11) 은 아직 현재 저장소 구조가 아니다. · 기준일: 2026-12-18 (Asia/Seoul) · 기준 커밋: `bbbea2804` (`origin/dev`) ·
 관련: [개발 안내](../reference/development.md), [문서 지도](../README.md), [plan 44 기획 화면](44-plan-screen-scenarios.md)
 
 ## 한 줄 요약
@@ -362,7 +362,7 @@ Node 기본 모듈만 쓴다. `Dev Gate` 가 base 의 사본으로 PR 의 파일
 | --- | --- | --- | --- |
 | H0 | 이 기획 | 끝 | `git diff --check`, `check-plan-screens.mjs` |
 | H1 | 문서 검사기 D1–D6 과 시험 (저장소 자신이 통과하는가 포함), 지금 파일이 D2 를 통과하도록 `desktop/CLAUDE.md`. `Dev Gate` 에는 아직 연결하지 않는다 (base 에 검사기가 없다) | 0.5 일 | `node --test` |
-| H2 | 루트 `AGENTS.md` 를 지도로 (§5, Q-46-5 의 검사 범위), `docs/plan/AGENTS.md` 와 `CLAUDE.md`, `docs/agent/README.md` 지움, `.gemini/styleguide.md` 와 그 시험 줄임, `development.md` 의 두 줄 (§10), `Dev Gate` 에 검사기 단계 (이제 base 에 있다) | 0.5 일 | base 의 H1 검사기. Claude `/context` 로 하위 지시가 읽히는지 본다 |
+| H2 | 루트 `AGENTS.md` 를 지도로 (§5, Q-46-5 의 검사 범위), `docs/plan/AGENTS.md` 와 `CLAUDE.md`, `docs/agent/README.md` 지움, `.gemini/styleguide.md` 와 그 시험 줄임, `development.md` 의 `node_modules` 줄 (§10; `TMPDIR` 줄은 지금도 맞는지 확인하지 못해 넣지 않았다), `Dev Gate` 에 검사기 단계 (이제 base 에 있다) | 0.5 일 | base 의 H1 검사기. Claude `/context` 로 하위 지시가 읽히는지 본다 |
 | H3 | `akra-deliver` 스킬, `.claude/skills` 연결, 지도의 스킬 색인 한 줄, `pr-review-state.mjs` 와 시험 | 1 일 | base 검사기의 D4–D6. 열린 PR 하나에 읽기만으로 돌린다 |
 | H4 | `akra-boundaries` 스킬과 연결과 색인, `check-boundaries.sh`, 경계 시험 메시지의 `fix` (규칙 20 개) | 0.5–1 일 | `cargo test --locked --test architecture_boundaries` |
 | H5 | `akra-gateway-probe` 스킬과 연결과 색인, `gateway-probe.mjs` | 1 일 | 실제 Gateway, 모델 턴 없음 |

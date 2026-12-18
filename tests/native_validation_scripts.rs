@@ -1856,15 +1856,10 @@ fn gemini_guidance_delegates_to_the_authoritative_delivery_contract() {
     let root = repo_root();
     let guidance = fs::read_to_string(root.join(".gemini/styleguide.md"))
         .expect("Gemini repository guidance should be readable");
+    // Delivery rules live only in AGENTS.md (plan 46); this file keeps what Gemini review needs.
     for contract in [
         "`AGENTS.md` is the authoritative instruction entrypoint",
-        "origin/dev",
-        "PR-to-`dev`",
-        "Dev Gate",
-        "after-merge",
-        "confirmed `main`",
-        "frozen promotion PR",
-        "worktree-cleanup",
+        "Write review comments, implementation explanations, and rebuttals in Korean",
         "Rust edition 2024",
         "pinned Rust 1.95.0 toolchain used by CI",
     ] {
