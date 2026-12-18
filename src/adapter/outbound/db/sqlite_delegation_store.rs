@@ -687,10 +687,18 @@ impl DelegationStorePort for DelegationStore {
     }
 
     fn take_stop(&self, id: &str) -> Result<bool> {
-        Ok(self.open()?.execute(
+        let mut db = self.open()?;
+        let tx = db.transaction()?;
+        let taken = tx.execute(
             "UPDATE delegation SET stop_pending = 0 WHERE id = ?1 AND stop_pending = 1",
             [id],
-        )? == 1)
+        )? == 1;
+        // 목록의 `can_retry` 가 바뀐다. 기록을 남겨 장부의 판 (`revision`) 이 움직이게 한다.
+        if taken {
+            record(&tx, id, "stop_taken", now_ms(), serde_json::json!({}))?;
+        }
+        tx.commit()?;
+        Ok(taken)
     }
 
     fn circuit_until(&self, backend: &str) -> Result<Option<i64>> {
@@ -1383,6 +1391,41 @@ mod tests {
         store.cancel(&chosen.id).unwrap();
         let retried = store.retry(&chosen.id, "retry-chosen").unwrap().unwrap();
         assert_eq!(retried.dot_settings, Some(expected));
+    }
+
+    #[test]
+    fn the_revision_moves_when_a_stop_is_taken_and_is_zero_without_a_ledger() {
+        let (directory, store) = ledger();
+        let empty = directory.0.join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        let missing = DelegationStore::new(empty.clone());
+        assert_eq!(missing.revision().unwrap(), 0);
+        assert_eq!(std::fs::read_dir(&empty).unwrap().count(), 0);
+        let job = store
+            .submit_task_session(
+                "stop",
+                "explain",
+                "cli",
+                Ok(Route::default()),
+                ChatSession::New,
+                SubmissionContext::default(),
+            )
+            .unwrap();
+        store
+            .open()
+            .unwrap()
+            .execute(
+                "UPDATE delegation SET stop_pending = 1 WHERE id = ?1",
+                [&job.id],
+            )
+            .unwrap();
+        let before = store.revision().unwrap();
+        assert!(store.take_stop(&job.id).unwrap());
+        assert!(store.revision().unwrap() > before);
+        // 가져갈 멈춤이 없으면 판도 그대로이다.
+        let after = store.revision().unwrap();
+        assert!(!store.take_stop(&job.id).unwrap());
+        assert_eq!(store.revision().unwrap(), after);
     }
 
     #[test]
