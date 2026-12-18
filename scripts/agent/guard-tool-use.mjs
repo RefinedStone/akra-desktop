@@ -114,7 +114,8 @@ export function protectedPush(command, branch, cwd) {
     // These push every local branch, so main, prerelease, or dev may go with them.
     const every = args.find((word) => word === "--all" || word === "--mirror" || word === "--branches");
     if (every) return `every branch (${every})`;
-    const refspecs = args.filter((word) => !word.startsWith("-")).slice(1);
+    // The first word is the remote, unless --repo=<remote> names it.
+    const refspecs = args.filter((word) => !word.startsWith("-")).slice(args.some((word) => word.startsWith("--repo=")) ? 0 : 1);
     // No refspec pushes the current branch; --tags pushes tags only.
     if (!refspecs.length && !args.includes("--tags")) refspecs.push("HEAD");
     for (const refspec of refspecs) {
@@ -129,13 +130,17 @@ export function protectedPush(command, branch, cwd) {
 /** Every gh call in the command that writes to GitHub; a later call may set its own token. */
 export function ghWrites(command) {
   const writes = [];
+  const isToken = (word) => /^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN)=/.test(word);
+  // An earlier `export GH_TOKEN=...` or `GH_TOKEN=...` line applies to the gh calls after it.
+  let tokenSet = false;
   for (const list of segments(command)) {
     const { assignments, rest } = program(list);
+    if ((rest[0] === "export" && rest.slice(1).some(isToken)) || (!rest.length && assignments.some(isToken))) tokenSet = true;
     if (rest[0] !== "gh" && !/[\\/]gh(?:\.exe)?$/.test(rest[0] ?? "")) continue;
     // -R or --repo may come before the subcommand: gh -R owner/name pr comment 1.
     const ghWords = rest.slice(1).filter((word, index, all) => !/^(-R|--repo)$/.test(all[index - 1]) && !/^(-R|--repo)(=|$)/.test(word));
     const [group, action] = ghWords;
-    const tokenOverride = assignments.some((word) => /^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN)=/.test(word));
+    const tokenOverride = tokenSet || assignments.some(isToken);
     if (GH_WRITE_SUBCOMMANDS[group]?.includes(action)) {
       writes.push({ call: `gh ${group} ${action}`, tokenOverride });
       continue;

@@ -29,6 +29,8 @@ const table = [
   ["gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:\"T\"}){thread{id}}}'", otherAccount, true, /mutation/],
   ["GH_TOKEN=abc gh pr comment 1 --body x", repoAccount, true, /sets its own token/],
   ["gh pr comment 1 --body ok && GH_TOKEN=other gh pr merge 1 --rebase", repoAccount, true, /gh pr merge sets its own token/],
+  ["export GH_TOKEN=other; gh pr comment 1 --body ok", repoAccount, true, /sets its own token/],
+  ["GITHUB_TOKEN=other\ngh pr comment 1 --body ok", repoAccount, true, /sets its own token/],
   // The repository option may come before the subcommand.
   ["gh -R RefinedStone/akra-desktop pr comment 1 --body-file r", otherAccount, true, /gh pr comment/],
   ["gh --repo=o/n issue comment 5 --body x", otherAccount, true, /gh issue comment/],
@@ -49,6 +51,8 @@ const table = [
   ["git push --force origin +feat/x:refs/heads/prerelease", repoAccount, true, /git push to prerelease/],
   ["git -c core.fsmonitor=false push origin dev", repoAccount, true, /git push to dev/],
   ["git push origin feat/dev-tools", repoAccount, false],
+  ["git push --repo=origin HEAD:main", repoAccount, true, /git push to main/],
+  ["git push --repo origin HEAD:main", repoAccount, true, /git push to main/],
   // A push without a branch name pushes the checked-out branch.
   ["git push", repoAccount, false, null, onFeature],
   ["git push", repoAccount, true, /git push to dev/, onDev],
