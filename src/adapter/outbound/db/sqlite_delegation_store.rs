@@ -9,7 +9,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, pa
 use sha2::{Digest, Sha256};
 
 use crate::application::port::outbound::delegation_store_port::{
-    DelegationStorePort, DelegationUsageProjection, Job, SubmissionContext,
+    DelegationStorePort, DelegationUsageProjection, Job, SubmissionContext, UnsentCancel,
 };
 use crate::domain::delegation::policy::{DEFAULT_DEADLINE_MS, DOT_ROOM, Route};
 use crate::domain::delegation::usage::UsageChange;
@@ -183,9 +183,11 @@ impl DelegationStorePort for DelegationStore {
             source_thread_id,
             backend_kind,
             dot_settings,
+            expected_dot_target,
         } = context;
         ensure!(
-            dot_settings.is_none() || backend_kind == Some(DOT_ROOM),
+            (dot_settings.is_none() && expected_dot_target.is_none())
+                || backend_kind == Some(DOT_ROOM),
             "dot_settings needs the dot_room backend"
         );
         if let Some(task_id) = task_id {
@@ -266,11 +268,18 @@ impl DelegationStorePort for DelegationStore {
             route.requires_defensive_isolation || instruction.len() <= 65_536,
             "instruction must contain 1 to 65536 bytes"
         );
-        // dot 경로에는 늘 고른 값을 남긴다: 빈 칸은 접수 때의 기본값이다 (plan 45 §5.4).
-        let dot_settings = route
+        let dot = route
             .backends
             .iter()
-            .find_map(|backend| backend.dot.as_ref())
+            .find_map(|backend| backend.dot.as_ref());
+        // 사람이 본 dot 과 접수 때의 dot 이 다르면 아무것도 넣지 않는다 (plan 45 §5.2).
+        ensure!(
+            expected_dot_target
+                .is_none_or(|expected| dot.is_some_and(|dot| dot.target_version() == expected)),
+            "dot_target_changed"
+        );
+        // dot 경로에는 늘 고른 값을 남긴다: 빈 칸은 접수 때의 기본값이다 (plan 45 §5.4).
+        let dot_settings = dot
             .map(|dot| dot.resolve(dot_settings.unwrap_or(&DotSettings::default())))
             .transpose()?;
         let view = insert(
@@ -635,6 +644,26 @@ impl DelegationStorePort for DelegationStore {
             next.reason = None;
             if self.update(&old, &mut next, None, old.state != State::Queued)? {
                 return Ok(Some(next));
+            }
+        }
+    }
+
+    fn cancel_unsent(&self, id: &str) -> Result<Option<UnsentCancel>> {
+        // 보내기의 예약 (`queued` 에서 `dispatching`) 과 같은 비교 교체이다. 예약이 먼저 쓰이면 다시 읽고 거절한다.
+        loop {
+            let Some(old) = self.find(id)? else {
+                return Ok(None);
+            };
+            let unsent = old.delivery == Delivery::NotSent
+                && matches!(old.state, State::Queued | State::AwaitingHuman);
+            if !unsent {
+                return Ok(Some(UnsentCancel::AlreadySent(old)));
+            }
+            let mut next = old.clone();
+            next.state = State::Cancelled;
+            next.reason = None;
+            if self.update(&old, &mut next, None, false)? {
+                return Ok(Some(UnsentCancel::Cancelled(next)));
             }
         }
     }
@@ -1476,6 +1505,76 @@ mod tests {
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].requested_backend.as_deref(), Some(CHAT));
         assert_eq!(store.list().unwrap().len(), 100);
+    }
+
+    #[test]
+    fn a_seen_dot_target_binds_the_submit_and_only_unsent_jobs_cancel() {
+        use crate::domain::delegation::policy::{Backend, DotRoute};
+
+        let (_directory, store) = ledger();
+        let dot = DotRoute {
+            dot_id: "dot-1".into(),
+            workspace: "/work/repo".into(),
+            subagent_model: "gpt-6.3-astra".into(),
+            subagent_effort: "high".into(),
+            account: Some("0".repeat(64)),
+            subagent_models: Vec::new(),
+            subagent_efforts: Vec::new(),
+        };
+        let route = Route {
+            backends: vec![Backend {
+                name: DOT_ROOM.into(),
+                kind: DOT_ROOM.into(),
+                model: None,
+                max_concurrent: 1,
+                max_resumes: None,
+                dot: Some(dot.clone()),
+            }],
+            max_running: 16,
+            max_started_per_day: 64,
+            ..Route::default()
+        };
+        let submit = |key: &str, expected: &str| {
+            store.submit_task_session(
+                key,
+                "explain",
+                "Desktop",
+                Ok(route.clone()),
+                ChatSession::New,
+                SubmissionContext {
+                    backend_kind: Some(DOT_ROOM),
+                    expected_dot_target: Some(expected),
+                    ..SubmissionContext::default()
+                },
+            )
+        };
+        let seen = dot.target_version();
+        assert_eq!(seen.len(), 16);
+        let other = DotRoute {
+            dot_id: "dot-2".into(),
+            ..dot.clone()
+        };
+        assert_ne!(other.target_version(), seen);
+        let refused = submit("stale", &other.target_version()).unwrap_err();
+        assert_eq!(refused.to_string(), "dot_target_changed");
+        assert!(store.list().unwrap().is_empty(), "nothing is stored");
+        let queued = submit("seen", &seen).unwrap();
+        // 줄의 일은 보내지 않고 취소한다.
+        let UnsentCancel::Cancelled(cancelled) = store.cancel_unsent(&queued.id).unwrap().unwrap()
+        else {
+            panic!("a queued job is cancelled");
+        };
+        assert_eq!(cancelled.state, State::Cancelled);
+        // 보내기를 예약한 일은 취소하지 않고 지금 값을 돌려준다.
+        let job = submit("reserved", &seen).unwrap();
+        let mut next = job.clone();
+        next.state = State::Dispatching;
+        assert!(store.update(&job, &mut next, None, false).unwrap());
+        let UnsentCancel::AlreadySent(kept) = store.cancel_unsent(&job.id).unwrap().unwrap() else {
+            panic!("a reserved job is not cancelled");
+        };
+        assert_eq!(kept.state, State::Dispatching);
+        assert!(store.cancel_unsent("missing").unwrap().is_none());
     }
 
     #[test]

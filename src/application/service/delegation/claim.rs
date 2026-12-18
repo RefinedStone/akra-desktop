@@ -49,6 +49,7 @@ pub(super) async fn select_and_claim<'a>(
                 retry_at: None,
                 name: None,
                 dot_choices: None,
+                dot_target_version: None,
             })
         } else if backend.kind == CODEX
             && route.effect == crate::domain::delegation::Effect::ReadOnly
@@ -84,6 +85,7 @@ pub(super) async fn select_and_claim<'a>(
                     retry_at: None,
                     name: None,
                     dot_choices: None,
+                    dot_target_version: None,
                 })
             } else {
                 Some(health)

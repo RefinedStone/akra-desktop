@@ -56,6 +56,9 @@ pub(crate) struct BackendHealth {
     /// `dot_room` 만 지금 정책의 고를 값을 준다 (plan 45 §5.4).
     #[serde(default)]
     pub dot_choices: Option<DotChoices>,
+    /// `dot_room` 만 지금 정책의 경로 판을 준다 (plan 45 §5.2).
+    #[serde(default)]
+    pub dot_target_version: Option<String>,
 }
 
 pub(crate) struct Dispatch<'a> {

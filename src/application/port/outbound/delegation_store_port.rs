@@ -17,6 +17,15 @@ pub(crate) struct SubmissionContext<'a> {
     pub backend_kind: Option<&'a str>,
     /// dot subagent 의 모델과 effort 이다 (plan 45 §5.2). `backend_kind` 가 `dot_room` 일 때만 받는다.
     pub dot_settings: Option<&'a DotSettings>,
+    /// 사람이 본 dot 경로의 판이다 (plan 45 §5.2). 접수 때의 경로와 다르면 장부에 넣지 않고 거절한다.
+    pub expected_dot_target: Option<&'a str>,
+}
+
+/// 보내기 전의 일만 취소한 결과이다 (plan 45 §5.5).
+pub(crate) enum UnsentCancel {
+    Cancelled(Delegation),
+    /// 보내기가 먼저 시작되었다. 지금의 위임 값이다.
+    AlreadySent(Delegation),
 }
 
 pub(crate) struct DelegationUsageProjection {
@@ -96,6 +105,7 @@ pub(crate) trait DelegationStorePort: Send + Sync {
         stop_pending: bool,
     ) -> Result<bool>;
     fn cancel(&self, id: &str) -> Result<Option<Delegation>>;
+    fn cancel_unsent(&self, id: &str) -> Result<Option<UnsentCancel>>;
     fn take_stop(&self, id: &str) -> Result<bool>;
     fn circuit_until(&self, backend: &str) -> Result<Option<i64>>;
     /// plan 43 §5.5: dot 시도 하나의 계정 사용량 변화를 적는다. 보여 주기만 한다: 다음 작업을 막지 않는다.

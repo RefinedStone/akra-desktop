@@ -111,6 +111,16 @@ impl DotRoute {
                 .is_none_or(|effort| choices.efforts.contains(effort))
     }
 
+    /// 이 경로 값 (계정의 지문, dot, 작업공간, 기본값, 목록) 의 판이다 (plan 45 §5.2). 식별자를 드러내지 않는다.
+    pub(crate) fn target_version(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(serde_json::to_vec(self).unwrap_or_default());
+        digest[..8]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
     /// 목록을 뺀 결속 값이 같다 (plan 43 §5.4.1).
     pub(crate) fn same_binding(&self, other: &Self) -> bool {
         let bound = |route: &Self| Self {

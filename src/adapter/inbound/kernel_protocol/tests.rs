@@ -186,8 +186,12 @@ fn sample_commands() -> Vec<KernelCommand> {
             source_thread_id: None,
             backend: None,
             dot_settings: None,
+            expected_dot_target: None,
         },
-        KernelCommand::CancelDelegation { id: "job-1".into() },
+        KernelCommand::CancelDelegation {
+            id: "job-1".into(),
+            only_if_not_sent: true,
+        },
         KernelCommand::CheckpointDelegation {
             id: "job-1".into(),
             token: "fixture".into(),

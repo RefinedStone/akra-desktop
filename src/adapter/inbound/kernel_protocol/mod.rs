@@ -504,6 +504,9 @@ pub enum CommandResult {
     },
     DelegationCancelled {
         delegation: crate::domain::delegation::Delegation,
+        /// Why the job was not cancelled (`already_sent`). Absent when it was cancelled.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refused: Option<String>,
     },
     DelegationCheckpointed {
         delegation: crate::domain::delegation::Delegation,
@@ -1255,9 +1258,17 @@ pub enum KernelCommand {
         /// values outside the user policy lists are rejected.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         dot_settings: Option<crate::domain::delegation::DotSettings>,
+        /// The `target_version` of `dot_backend` that the sender saw. Only with `backend: dot_room`. When the policy now
+        /// binds another dot route, nothing is stored and the command fails with `dot_target_changed`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_dot_target: Option<String>,
     },
     CancelDelegation {
         id: String,
+        /// Cancel only a job that was not sent yet (in line or held before sending). A job whose sending started is not
+        /// cancelled; the answer carries it with `refused: already_sent`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        only_if_not_sent: bool,
     },
     CheckpointDelegation {
         id: String,
@@ -1440,9 +1451,11 @@ pub enum KernelCommandInput {
         source_thread_id: Option<String>,
         backend: Option<String>,
         dot_settings: Option<crate::domain::delegation::DotSettings>,
+        expected_dot_target: Option<String>,
     },
     CancelDelegation {
         id: String,
+        only_if_not_sent: bool,
     },
     CheckpointDelegation {
         id: String,
@@ -1925,6 +1938,7 @@ impl KernelCommand {
                 source_thread_id,
                 backend,
                 dot_settings,
+                expected_dot_target,
             } => {
                 if let Some(kind) = &backend
                     && !crate::domain::delegation::policy::is_backend_kind(kind)
@@ -1933,7 +1947,7 @@ impl KernelCommand {
                         "unknown delegation backend",
                     ));
                 }
-                if dot_settings.is_some()
+                if (dot_settings.is_some() || expected_dot_target.is_some())
                     && backend.as_deref() != Some(crate::domain::delegation::policy::DOT_ROOM)
                 {
                     return Err(KernelProtocolError::invalid_params(
@@ -1970,10 +1984,17 @@ impl KernelCommand {
                     source_thread_id,
                     backend,
                     dot_settings,
+                    expected_dot_target,
                 });
             }
-            Self::CancelDelegation { id } => {
-                return Ok(KernelCommandInput::CancelDelegation { id });
+            Self::CancelDelegation {
+                id,
+                only_if_not_sent,
+            } => {
+                return Ok(KernelCommandInput::CancelDelegation {
+                    id,
+                    only_if_not_sent,
+                });
             }
             Self::CheckpointDelegation { id, token, message } => {
                 return Ok(KernelCommandInput::CheckpointDelegation { id, token, message });

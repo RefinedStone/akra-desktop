@@ -525,6 +525,7 @@ impl AgentBackendPort for DotRoomBackend {
             let now = (self.now)();
             let route = self.current_route().await;
             let dot_choices = route.as_ref().map(DotRoute::choices);
+            let dot_target_version = route.as_ref().map(DotRoute::target_version);
             let (problem, name) = match route {
                 None => (Some(DOT_BACKEND_DISABLED), None),
                 Some(route) => {
@@ -568,6 +569,7 @@ impl AgentBackendPort for DotRoomBackend {
                 retry_at: None,
                 name,
                 dot_choices,
+                dot_target_version,
             }
         })
     }

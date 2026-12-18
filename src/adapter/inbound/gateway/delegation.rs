@@ -282,6 +282,7 @@ impl Delegations {
             name: health.name,
             circuit: None,
             choices: health.dot_choices,
+            target_version: health.dot_target_version,
         })
     }
 
@@ -475,6 +476,7 @@ impl AgentBackendPort for Delegations {
                     retry_at: None,
                     name: None,
                     dot_choices: None,
+                    dot_target_version: None,
                 })
         })
     }
@@ -1350,6 +1352,7 @@ mod tests {
                     retry_at: None,
                     name: None,
                     dot_choices: None,
+                    dot_target_version: None,
                 }
             })
         }
@@ -1560,6 +1563,7 @@ mod tests {
                 name: Some("worker".into()),
                 circuit: None,
                 choices: None,
+                target_version: None,
             })
         };
         // 다른 작업공간에서는 dot 이 준비되어 있어도 줄이 없다. 이 작업공간이 dot 을 쓰면 회로를 함께 준다.

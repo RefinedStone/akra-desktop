@@ -520,6 +520,7 @@ impl KernelSession {
                 source_thread_id,
                 backend,
                 dot_settings,
+                expected_dot_target,
             } => {
                 let root = attached.issue_workspace.clone();
                 let runtime = blocking(move || delegation_runtime(&root))
@@ -560,6 +561,7 @@ impl KernelSession {
                             source_thread_id: source_thread_id.as_deref(),
                             backend_kind: backend.as_deref(),
                             dot_settings: dot_settings.as_ref(),
+                            expected_dot_target: expected_dot_target.as_deref(),
                         },
                     )
                 })
@@ -573,13 +575,32 @@ impl KernelSession {
                 }
                 return to_result(response);
             }
-            KernelCommandInput::CancelDelegation { id } => {
+            KernelCommandInput::CancelDelegation {
+                id,
+                only_if_not_sent,
+            } => {
+                use crate::application::port::outbound::delegation_store_port::UnsentCancel;
                 let store = self.delegation_store(&attached.issue_workspace).await?;
-                let outcome = delegation::db(store, move |store| store.cancel(&id)).await;
+                let outcome = delegation::db(store, move |store| {
+                    if !only_if_not_sent {
+                        return Ok(store.cancel(&id)?.map(UnsentCancel::Cancelled));
+                    }
+                    store.cancel_unsent(&id)
+                })
+                .await;
                 let mut response = CommandResponse::from_core(Some(&[]));
                 match outcome {
-                    Ok(Some(delegation)) => {
-                        response.result = Some(CommandResult::DelegationCancelled { delegation })
+                    Ok(Some(UnsentCancel::Cancelled(delegation))) => {
+                        response.result = Some(CommandResult::DelegationCancelled {
+                            delegation,
+                            refused: None,
+                        })
+                    }
+                    Ok(Some(UnsentCancel::AlreadySent(delegation))) => {
+                        response.result = Some(CommandResult::DelegationCancelled {
+                            delegation,
+                            refused: Some("already_sent".to_owned()),
+                        })
                     }
                     Ok(None) => response.failure = Some("delegation not found".to_owned()),
                     Err(error) => response.failure = Some(error.to_string()),
