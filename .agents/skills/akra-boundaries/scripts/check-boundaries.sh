@@ -17,20 +17,26 @@ checks=(
 )
 
 ok=true
-entries=()
+results=()
 for check in "${checks[@]}"; do
   name="${check%%|*}"
   command="${check#*|}"
   log="${logs}/${name}.log"
   if ${command} >"${log}" 2>&1; then
-    entries+=("{\"name\":\"${name}\",\"ok\":true,\"log\":\"${log}\"}")
+    results+=("${name}" true "${log}")
   else
     ok=false
-    entries+=("{\"name\":\"${name}\",\"ok\":false,\"log\":\"${log}\"}")
+    results+=("${name}" false "${log}")
     printf '\n==> %s failed (%s). Last lines:\n' "${name}" "${command}" >&2
     tail -n 40 "${log}" >&2
   fi
 done
 
-printf '{"ok":%s,"checks":[%s]}\n' "${ok}" "$(IFS=,; echo "${entries[*]}")"
+# The log path comes from TMPDIR and may hold quotes or backslashes, so a JSON serializer writes the line.
+node -e '
+const args = process.argv.slice(1);
+const checks = [];
+for (let i = 0; i < args.length; i += 3) checks.push({ name: args[i], ok: args[i + 1] === "true", log: args[i + 2] });
+console.log(JSON.stringify({ ok: checks.every((check) => check.ok), checks }));
+' "${results[@]}"
 [[ "${ok}" == true ]] || exit 2
