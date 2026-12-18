@@ -443,7 +443,47 @@ impl AppServerConnectionConfig {
                 config.executable_resolution_error = Some(format!("{error:#}"));
             }
         }
+        // 고정한 codex 의 앞 인자 뒤에 붙인다.
+        config.add_akra_cli_environment(
+            std::env::current_exe().ok(),
+            crate::configuration::akra_home_dir().ok(),
+            std::env::var_os("PATH"),
+        );
         config
+    }
+
+    /// plan 45 §5.7: Akra 가 실행한 Codex 턴이 kernel skill 의 `akra` CLI 를 쓰게 한다. 이 프로세스 옆에 `akra` 가 있으면
+    /// 그 폴더를 PATH 앞에 둔다. 턴의 셸에는 `AKRA_HOME` 을 넘긴다: 셸 환경 정책은 core 변수만 물려주므로 `set` 으로
+    /// 적는다. 그래서 턴의 CLI 가 그 턴을 띄운 쪽과 같은 home 을 본다. 두 값은 비밀이 아니다.
+    fn add_akra_cli_environment(
+        &mut self,
+        executable: Option<PathBuf>,
+        akra_home: Option<PathBuf>,
+        path: Option<OsString>,
+    ) {
+        let cli = if cfg!(windows) { "akra.exe" } else { "akra" };
+        if let Some(directory) = executable
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|directory| directory.join(cli).is_file())
+            && let Ok(joined) = std::env::join_paths(
+                std::iter::once(directory.to_path_buf())
+                    .chain(path.iter().flat_map(std::env::split_paths)),
+            )
+        {
+            self.command_environment.retain(|(name, _)| name != "PATH");
+            self.command_environment.push(("PATH".into(), joined));
+        }
+        if let Some(home) = akra_home.as_deref().and_then(Path::to_str) {
+            self.executable_prefix_args.push("-c".into());
+            self.executable_prefix_args.push(
+                format!(
+                    "shell_environment_policy.set.AKRA_HOME={}",
+                    toml::Value::String(home.to_owned())
+                )
+                .into(),
+            );
+        }
     }
 
     fn from_response_timeout_secs_value(value: Option<&str>) -> Self {
@@ -4998,6 +5038,57 @@ mod tests {
             canonical_proxy_environment_key(&std::ffi::OsString::from("NO_PROXY")),
             None
         );
+    }
+
+    #[test]
+    fn a_turn_finds_the_akra_cli_beside_this_process_and_its_home() {
+        let folder = unique_log_path().with_extension("d");
+        let bin = folder.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let executable = bin.join("akra-gateway");
+        let mut config = AppServerConnectionConfig::default();
+        let home = folder.join("akra home");
+        // 옆에 `akra` 가 없으면 PATH 를 바꾸지 않는다. home 은 늘 넘긴다.
+        config.add_akra_cli_environment(Some(executable.clone()), Some(home.clone()), None);
+        assert!(config.command_environment.is_empty());
+        std::fs::write(
+            bin.join(if cfg!(windows) { "akra.exe" } else { "akra" }),
+            "",
+        )
+        .unwrap();
+        let mut config = AppServerConnectionConfig::default();
+        config.add_akra_cli_environment(
+            Some(executable),
+            Some(home.clone()),
+            Some(std::env::join_paths(["/usr/bin", "/bin"]).unwrap()),
+        );
+        let path = config
+            .command_environment
+            .iter()
+            .find(|(name, _)| name == "PATH")
+            .map(|(_, value)| std::env::split_paths(value).collect::<Vec<_>>())
+            .unwrap();
+        assert_eq!(path[0], bin);
+        assert_eq!(
+            path[1..],
+            [PathBuf::from("/usr/bin"), PathBuf::from("/bin")]
+        );
+        let command = super::app_server_command(&config);
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        let expected = format!(
+            "shell_environment_policy.set.AKRA_HOME=\"{}\"",
+            home.to_str().unwrap().replace('\\', "\\\\")
+        );
+        let at = args
+            .iter()
+            .position(|arg| *arg == expected)
+            .expect("AKRA_HOME override");
+        assert_eq!(args[at - 1], "-c");
+        assert!(at < args.iter().position(|arg| arg == "app-server").unwrap());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

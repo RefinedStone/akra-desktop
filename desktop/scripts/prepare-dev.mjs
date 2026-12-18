@@ -1,7 +1,8 @@
 // `npm run dev` 전에(predev) 개발 실행에 필요한 두 가지를 준비한다.
 // 1. Electron 바이너리: 저장소 검사(check_node_surfaces.sh)는 `ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci` 로
 //    node_modules 를 다시 설치하므로, 검사 뒤에는 바이너리가 없어 `Electron uninstall` 오류가 난다.
-// 2. akra-gateway: 앱은 ../target 의 빌드를 띄운다. cargo 로 빌드해서 Rust 변경이 바로 반영되게 한다.
+// 2. akra-gateway: 앱은 ../target 의 빌드를 띄운다. cargo 로 빌드해서 Rust 변경이 바로 반영되게 한다. 옆의 `akra` CLI 도
+//    빌드한다: Gateway 가 띄우는 Codex 턴이 kernel skill 로 이 CLI 를 부른다 (plan 45 §5.7).
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -55,8 +56,11 @@ function buildGateway(repositoryRoot) {
     console.log(`prepare-dev: skip akra-gateway build (${skipReason})`);
     return;
   }
-  console.log("prepare-dev: cargo build --bin akra-gateway");
-  const result = spawnSync("cargo", ["build", "--bin", "akra-gateway"], { cwd: repositoryRoot, stdio: "inherit" });
+  console.log("prepare-dev: cargo build --bin akra-gateway --bin akra");
+  const result = spawnSync("cargo", ["build", "--bin", "akra-gateway", "--bin", "akra"], {
+    cwd: repositoryRoot,
+    stdio: "inherit",
+  });
   if (result.error) {
     // cargo 가 없어도 이미 빌드된 Gateway 나 PATH 의 Gateway 로 앱을 열 수 있다.
     console.warn(`prepare-dev: could not run cargo (${result.error.message}); using an existing akra-gateway`);
