@@ -14,8 +14,9 @@ use crate::application::port::outbound::delegation_store_port::{
 use crate::domain::delegation::policy::{DEFAULT_DEADLINE_MS, DOT_ROOM, Route};
 use crate::domain::delegation::usage::UsageChange;
 use crate::domain::delegation::{
-    ChatSession, Delegation, DelegationParentCallback, Delivery, DotSettings, EndReason, Evidence,
-    EvidenceSource, MAX_DELEGATION_DEPTH, MyTurn, Phase, State, can_fall_back,
+    ChatSession, Delegation, DelegationListFilter, DelegationParentCallback, Delivery, DotSettings,
+    EndReason, Evidence, EvidenceSource, MAX_DELEGATION_DEPTH, MyTurn, Phase, State, can_fall_back,
+    instruction_preview,
 };
 
 const DAY_MS: i64 = 86_400_000;
@@ -80,7 +81,9 @@ impl DelegationStore {
                 event TEXT NOT NULL,
                 at INTEGER NOT NULL,
                 detail TEXT NOT NULL
-            );",
+            );
+            CREATE INDEX IF NOT EXISTS delegation_source_thread
+                ON delegation(json_extract(view, '$.source_thread_id'));",
         )?;
         Ok(db)
     }
@@ -345,15 +348,39 @@ impl DelegationStorePort for DelegationStore {
             .flatten())
     }
 
-    fn list(&self) -> Result<Vec<Delegation>> {
+    fn list_filtered(&self, filter: &DelegationListFilter) -> Result<Vec<Delegation>> {
         let db = self.open()?;
-        let mut query =
-            db.prepare("SELECT view, stop_pending FROM delegation ORDER BY rowid DESC LIMIT 100")?;
+        // 옛 일은 위임 값에 접수 백엔드가 없다. 그때는 묶은 경로의 첫 백엔드 종류이다.
+        let mut query = db.prepare(
+            "SELECT view, stop_pending, substr(instruction, 1, ?4) FROM delegation
+             WHERE (?1 IS NULL OR json_extract(view, '$.source_thread_id') = ?1)
+               AND (?2 IS NULL OR coalesce(json_extract(view, '$.requested_backend'),
+                    (SELECT json_extract(r.route, '$.backends[0].kind') FROM delegation_route r
+                     WHERE r.id = delegation.id)) = ?2)
+               AND (?3 IS NULL OR json_extract(view, '$.created_at') < ?3)
+             ORDER BY rowid DESC LIMIT 100",
+        )?;
         query
-            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?
+            .query_map(
+                params![
+                    filter.source_thread_id,
+                    filter.backend,
+                    filter.before,
+                    crate::domain::delegation::INSTRUCTION_PREVIEW_CHARS as i64
+                ],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )?
             .map(|row| {
-                let (view, stop_pending) = row?;
-                project(&db, &view, stop_pending)
+                let (view, stop_pending, preview) = row?;
+                let mut view = project(&db, &view, stop_pending)?;
+                view.instruction_preview.get_or_insert(preview);
+                Ok(view)
             })
             .collect()
     }
@@ -766,8 +793,14 @@ fn project(db: &Connection, value: &str, stop_pending: bool) -> Result<Delegatio
     let mut view: Delegation = serde_json::from_str(value)?;
     view.can_cancel = !view.state.terminal();
     view.current_backend = view.attempts.last().map(|attempt| attempt.backend.clone());
-    if view.state.terminal() {
-        view.can_retry = can_retry(&view, &load_route(db, &view.id)?, stop_pending);
+    if view.state.terminal() || view.requested_backend.is_none() {
+        let route = load_route(db, &view.id)?;
+        if view.state.terminal() {
+            view.can_retry = can_retry(&view, &route, stop_pending);
+        }
+        if view.requested_backend.is_none() {
+            view.requested_backend = route.backends.first().map(|backend| backend.kind.clone());
+        }
     }
     Ok(view)
 }
@@ -951,6 +984,8 @@ fn insert(
         source_thread_id: source_thread_id.map(str::to_owned),
         dot_usage: None,
         dot_settings,
+        instruction_preview: Some(instruction_preview(instruction)),
+        requested_backend: route.backends.first().map(|backend| backend.kind.clone()),
     };
     db.execute(
         "INSERT INTO delegation(id, request_key, instruction, view, active) VALUES (?1, ?2, ?3, ?4, 1)",
@@ -1291,6 +1326,108 @@ mod tests {
         store.cancel(&chosen.id).unwrap();
         let retried = store.retry(&chosen.id, "retry-chosen").unwrap().unwrap();
         assert_eq!(retried.dot_settings, Some(expected));
+    }
+
+    #[test]
+    fn a_conversation_lists_its_own_jobs_by_backend_with_a_preview_and_pages() {
+        use crate::domain::delegation::policy::{Backend, CHAT};
+
+        let (_directory, store) = ledger();
+        let backend = |kind: &str| Backend {
+            name: kind.into(),
+            kind: kind.into(),
+            model: None,
+            max_concurrent: 1,
+            max_resumes: None,
+            dot: None,
+        };
+        let route = Route {
+            backends: vec![backend(CHAT), backend(DOT_ROOM)],
+            max_running: 400,
+            max_started_per_day: 400,
+            ..Route::default()
+        };
+        let submit = |key: &str, text: &str, thread: &str, kind: Option<&str>| {
+            store
+                .submit_task_session(
+                    key,
+                    text,
+                    "Desktop",
+                    Ok(route.clone()),
+                    ChatSession::New,
+                    SubmissionContext {
+                        source_thread_id: Some(thread),
+                        backend_kind: kind,
+                        ..SubmissionContext::default()
+                    },
+                )
+                .unwrap()
+        };
+        let long = "가".repeat(300);
+        let first = submit("first", &long, "thread-1", Some(DOT_ROOM));
+        assert_eq!(first.requested_backend.as_deref(), Some(DOT_ROOM));
+        assert_eq!(first.instruction_preview.unwrap().chars().count(), 200);
+        // 줄의 일은 시도가 없어도 접수 백엔드로 걸러진다. 다른 대화와 다른 백엔드의 일은 빠진다.
+        submit("chat", "chat", "thread-1", None);
+        submit("other", "other", "thread-2", Some(DOT_ROOM));
+        for index in 0..120 {
+            submit(
+                &format!("filler-{index}"),
+                "filler",
+                "thread-3",
+                Some(DOT_ROOM),
+            );
+        }
+        let filter = |before| DelegationListFilter {
+            source_thread_id: Some("thread-1".into()),
+            backend: Some(DOT_ROOM.into()),
+            before,
+        };
+        let jobs = store.list_filtered(&filter(None)).unwrap();
+        assert_eq!(
+            jobs.len(),
+            1,
+            "older jobs of other threads do not push it out"
+        );
+        assert_eq!(jobs[0].id, first.id);
+        assert!(jobs[0].current_backend.is_none());
+        assert!(
+            store
+                .list_filtered(&filter(Some(first.created_at)))
+                .unwrap()
+                .is_empty()
+        );
+        // 옛 일은 위임 값에 앞부분과 접수 백엔드가 없다. 목록이 장부에서 채운다.
+        let db = store.open().unwrap();
+        let mut old: serde_json::Value = serde_json::from_str(
+            &db.query_row(
+                "SELECT view FROM delegation WHERE id = ?1",
+                [&first.id],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let object = old.as_object_mut().unwrap();
+        object.remove("instruction_preview");
+        object.remove("requested_backend");
+        db.execute(
+            "UPDATE delegation SET view = ?2 WHERE id = ?1",
+            params![first.id, old.to_string()],
+        )
+        .unwrap();
+        let jobs = store.list_filtered(&filter(None)).unwrap();
+        assert_eq!(jobs[0].requested_backend.as_deref(), Some(DOT_ROOM));
+        assert_eq!(
+            jobs[0]
+                .instruction_preview
+                .as_ref()
+                .unwrap()
+                .chars()
+                .count(),
+            200
+        );
+        assert_eq!(store.list().unwrap().len(), 100);
     }
 
     #[test]
