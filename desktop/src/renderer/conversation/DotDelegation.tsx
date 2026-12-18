@@ -5,7 +5,8 @@ import { create } from "zustand";
 
 import type { Delegation, DotBackendStatus, DotSettings } from "../../shared/kernel-protocol/generated";
 import { openPanel } from "../session/uiStore";
-import { type DotActions, dotCardView, dotCountText, dotSendView, failureText, unusable, watching } from "./dotDelegationView";
+import type { ComposerDraft } from "./Composer";
+import { type DotActions, dotCardView, nextPage, dotCountText, dotSendView, failureText, unusable, watching } from "./dotDelegationView";
 
 /** 끝나지 않은 일이 있을 때 목록을 다시 읽는 간격이다. 위임 변경 이벤트가 없는 옛 Gateway 를 위한 것이다. */
 const POLL_MS = 5000;
@@ -49,7 +50,7 @@ export function useDotJobsFeed(actions: DotActions | undefined, threadId: string
     let live = true;
     // 이전 Gateway 의 "없는 method" 나 읽기 오류에서는 아무것도 그리지 않는다 (plan 44 R4).
     void Promise.all([actions.status(), actions.list(threadId)]).then(([status, page]) => {
-      if (live) useDotJobs.setState((state) => ({ status, page, more: state.older.length > 0 ? state.more : page.length >= PAGE }));
+      if (live) useDotJobs.setState((state) => ({ status, ...nextPage(state, page, PAGE) }));
     }, () => undefined);
     return () => { live = false; };
   }, [actions, threadId, revision, version]);
@@ -73,7 +74,7 @@ async function loadOlder() {
 }
 
 /** 입력창 옆의 "dot 에 보내기 ▾" 와 고르기 창이다. dot 은 입력창의 글만 받는다. */
-export function DotSendButton({ draft, clear }: { draft: string; clear(): void }) {
+export function DotSendButton({ draft }: { draft: ComposerDraft }) {
   const actions = useDotJobs((state) => state.actions);
   const threadId = useDotJobs((state) => state.threadId);
   const status = useDotJobs((state) => state.status);
@@ -85,12 +86,15 @@ export function DotSendButton({ draft, clear }: { draft: string; clear(): void }
   const [error, setError] = useState<string | null>(null);
   if (!actions || !threadId || !view) return null;
   const settings = picked ?? view.initial;
-  const text = draft.trim();
+  const text = draft.text.trim();
+  const blocked = draft.attached ? "dot 에는 글만 보냅니다. 첨부를 빼고 보내세요." : view.blocked;
 
   const send = async () => {
     setBusy(true);
     setError(null);
     const first = allJobs(useDotJobs.getState()).length === 0;
+    // 응답을 기다리는 동안 새로 쓴 글은 지우지 않는다.
+    const clear = draft.hold();
     try {
       await actions.send(threadId, text, settings, status?.target_version ?? null);
       clear();
@@ -127,11 +131,11 @@ export function DotSendButton({ draft, clear }: { draft: string; clear(): void }
               ))}
             </div>
           )}
-          {view.blocked && <p className="warning">{view.blocked}</p>}
+          {blocked && <p className="warning" data-testid="dot-send-blocked">{blocked}</p>}
           {error && <p className="error" data-testid="dot-send-error">{error}</p>}
           <div className="dot-send-actions">
             <button type="button" className="button" onClick={() => setOpen(false)}>닫기</button>
-            <button type="button" className="button primary" data-testid="dot-send-confirm" disabled={busy || !text || view.blocked !== null}
+            <button type="button" className="button primary" data-testid="dot-send-confirm" disabled={busy || !text || blocked !== null}
               onClick={() => void send()}>
               {view.queues ? "줄에 세우기" : "보내기"}
             </button>
@@ -139,7 +143,7 @@ export function DotSendButton({ draft, clear }: { draft: string; clear(): void }
         </div>
       )}
       <button type="button" className="button" data-testid="dot-send-menu" aria-expanded={open}
-        title={view.blocked ?? undefined} onClick={() => { setOpen(!open); setError(null); }}>
+        title={blocked ?? undefined} onClick={() => { setOpen(!open); setError(null); }}>
         dot 에 보내기 ▾
       </button>
     </span>

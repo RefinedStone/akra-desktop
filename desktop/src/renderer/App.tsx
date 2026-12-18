@@ -1294,7 +1294,7 @@ export function App() {
                 {/* 스레드마다 새로 만든다. 전송 중 표시와 오류가 다른 스레드의 입력창으로 넘어가지 않는다. 초안은 `uiStore` 에 남는다. */}
                 <Slot name="composer">
                 <Composer key={openThreadId ?? ""} actions={composerActions}
-                  after={(draft, clear) => <DotSendButton draft={draft} clear={clear} />} above={<>
+                  after={(draft) => <DotSendButton draft={draft} />} above={<>
                   <DotJobsLine />
                   {mergedPr && cleanupIdentity && openThreadId && tree.cwd && <MergedThreadOffer
                     key={cleanupIdentity} identity={cleanupIdentity}
