@@ -1386,6 +1386,56 @@ mod tests {
     }
 
     #[test]
+    fn a_job_keeps_its_origin_through_a_read_and_a_retry() {
+        use crate::domain::delegation::DelegationOrigin;
+
+        let (_directory, store) = ledger();
+        let submit = |key: &str, origin: Option<DelegationOrigin>| {
+            store
+                .submit_task_session(
+                    key,
+                    "explain",
+                    "cli",
+                    Ok(Route::default()),
+                    ChatSession::New,
+                    SubmissionContext {
+                        origin,
+                        ..SubmissionContext::default()
+                    },
+                )
+                .unwrap()
+        };
+        // 다른 백엔드 (기본 경로의 Chat) 의 일도 보낸 쪽을 남긴다.
+        let turn = submit("turn", Some(DelegationOrigin::AgentTurn));
+        let plain = submit("plain", None);
+        assert_eq!(
+            store.find(&turn.id).unwrap().unwrap().origin,
+            Some(DelegationOrigin::AgentTurn)
+        );
+        assert_eq!(store.find(&plain.id).unwrap().unwrap().origin, None);
+        store.cancel(&turn.id).unwrap();
+        let retried = store.retry(&turn.id, "retry-turn").unwrap().unwrap();
+        assert_eq!(retried.origin, Some(DelegationOrigin::AgentTurn));
+        // 옛 기록에는 칸이 없다. 그대로 읽힌다.
+        let db = store.open().unwrap();
+        let view: String = db
+            .query_row(
+                "SELECT view FROM delegation WHERE id = ?1",
+                [&turn.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let mut old: serde_json::Value = serde_json::from_str(&view).unwrap();
+        old.as_object_mut().unwrap().remove("origin");
+        db.execute(
+            "UPDATE delegation SET view = ?2 WHERE id = ?1",
+            params![turn.id, old.to_string()],
+        )
+        .unwrap();
+        assert_eq!(store.find(&turn.id).unwrap().unwrap().origin, None);
+    }
+
+    #[test]
     fn a_conversation_lists_its_own_jobs_by_backend_with_a_preview_and_pages() {
         use crate::domain::delegation::policy::{Backend, CHAT};
 
