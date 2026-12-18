@@ -2815,6 +2815,16 @@
               "null"
             ]
           },
+          "dot_settings": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DotSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "idempotency_key": {
             "type": "string"
           },
@@ -8333,6 +8343,16 @@
           "minimum": 0,
           "type": "integer"
         },
+        "dot_settings": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DotSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "dot_usage": {
           "anyOf": [
             {
@@ -8498,6 +8518,16 @@
     },
     "DotBackendStatus": {
       "properties": {
+        "choices": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DotChoices"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "circuit": {
           "anyOf": [
             {
@@ -8527,6 +8557,53 @@
       "required": [
         "state"
       ],
+      "type": "object"
+    },
+    "DotChoices": {
+      "properties": {
+        "default_effort": {
+          "type": "string"
+        },
+        "default_model": {
+          "type": "string"
+        },
+        "efforts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "models": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "models",
+        "efforts",
+        "default_model",
+        "default_effort"
+      ],
+      "type": "object"
+    },
+    "DotSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "DotUsage": {
@@ -13453,6 +13530,16 @@
               "type": [
                 "string",
                 "null"
+              ]
+            },
+            "dot_settings": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DotSettings"
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "idempotency_key": {

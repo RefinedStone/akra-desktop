@@ -281,6 +281,7 @@ impl Delegations {
             status: health.status,
             name: health.name,
             circuit: None,
+            choices: health.dot_choices,
         })
     }
 
@@ -473,6 +474,7 @@ impl AgentBackendPort for Delegations {
                     status: ChatBackendStatus::unavailable("desktop_unavailable").status,
                     retry_at: None,
                     name: None,
+                    dot_choices: None,
                 })
         })
     }
@@ -1347,6 +1349,7 @@ mod tests {
                     },
                     retry_at: None,
                     name: None,
+                    dot_choices: None,
                 }
             })
         }
@@ -1394,6 +1397,8 @@ mod tests {
                     subagent_model: "gpt-6.3-astra".into(),
                     subagent_effort: "high".into(),
                     account: Some("0".repeat(64)),
+                    subagent_models: Vec::new(),
+                    subagent_efforts: Vec::new(),
                 }),
             }],
             max_running: 8,
@@ -1554,6 +1559,7 @@ mod tests {
                 },
                 name: Some("worker".into()),
                 circuit: None,
+                choices: None,
             })
         };
         // 다른 작업공간에서는 dot 이 준비되어 있어도 줄이 없다. 이 작업공간이 dot 을 쓰면 회로를 함께 준다.

@@ -257,6 +257,7 @@ impl DelegationCoordinator {
                     .then_some(ports.issue_review_profile),
                 timeout,
                 dot: backend.dot.as_ref(),
+                dot_settings: old.dot_settings.as_ref(),
             };
             if backend.kind == CODEX {
                 ports.codex.dispatch(request).await

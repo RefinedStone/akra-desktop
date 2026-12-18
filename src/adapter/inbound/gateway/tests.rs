@@ -487,6 +487,16 @@ async fn delegation_selected_chat_crosses_gateway_with_account_and_bounded_recov
     };
     let unknown = kernel_request(&mut client, "unknown", "akra/kernel/command", to("nope")).await;
     assert_eq!(unknown["error"]["code"], -32602, "{unknown}");
+    // dot 설정은 dot 에 보낼 때만 받는다. 모르는 칸도 거절한다 (plan 45 §5.2).
+    for settings in [
+        json!({"effort": "high"}),
+        json!({"effort": "high", "temperature": 1}),
+    ] {
+        let mut request = to("chatgpt_chat");
+        request["command"]["dot_settings"] = settings;
+        let refused = kernel_request(&mut client, "settings", "akra/kernel/command", request).await;
+        assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    }
     // 경로에 dot 이 없으면 다른 백엔드로 보내지 않고 거절한다.
     let refused = kernel_request(&mut client, "dot", "akra/kernel/command", to("dot_room")).await;
     assert_eq!(

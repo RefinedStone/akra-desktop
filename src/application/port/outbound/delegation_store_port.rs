@@ -2,7 +2,9 @@ use anyhow::Result;
 
 use crate::domain::delegation::policy::Route;
 use crate::domain::delegation::usage::UsageChange;
-use crate::domain::delegation::{ChatSession, Delegation, DelegationParentCallback, MyTurn};
+use crate::domain::delegation::{
+    ChatSession, Delegation, DelegationParentCallback, DotSettings, MyTurn,
+};
 
 #[derive(Default)]
 pub(crate) struct SubmissionContext<'a> {
@@ -13,6 +15,8 @@ pub(crate) struct SubmissionContext<'a> {
     pub source_thread_id: Option<&'a str>,
     /// 이 종류의 백엔드에만 보낸다 (예: Desktop 의 "dot 에 맡기기"). 경로에 없으면 제출을 거절한다.
     pub backend_kind: Option<&'a str>,
+    /// dot subagent 의 모델과 effort 이다 (plan 45 §5.2). `backend_kind` 가 `dot_room` 일 때만 받는다.
+    pub dot_settings: Option<&'a DotSettings>,
 }
 
 pub(crate) struct DelegationUsageProjection {

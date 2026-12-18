@@ -519,6 +519,7 @@ impl KernelSession {
                 parent_callback,
                 source_thread_id,
                 backend,
+                dot_settings,
             } => {
                 let root = attached.issue_workspace.clone();
                 let runtime = blocking(move || delegation_runtime(&root))
@@ -558,6 +559,7 @@ impl KernelSession {
                             parent_callback: parent_callback.as_ref(),
                             source_thread_id: source_thread_id.as_deref(),
                             backend_kind: backend.as_deref(),
+                            dot_settings: dot_settings.as_ref(),
                         },
                     )
                 })
