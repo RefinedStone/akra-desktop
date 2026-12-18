@@ -105,23 +105,23 @@ export function dotCountText(jobs: readonly Delegation[]): string | null {
   return `dot 일 ${jobs.length}${parts.join("")}`;
 }
 
-/** 읽은 일의 목록이다. 새것부터이다. */
-export interface DotJobPages {
-  readonly page: readonly Delegation[];
-  readonly older: readonly Delegation[];
-  /** 앞 페이지가 더 있을 수 있다. */
-  readonly more: boolean;
-}
+/** kernel 이 한 번에 주는 일의 수이다. 이만큼 오면 앞 페이지가 더 있을 수 있다. */
+export const DOT_JOBS_PAGE = 100;
 
 /**
- * 새 첫 페이지를 받는다. 앞 페이지를 이미 읽었으면, 새 일 때문에 첫 페이지 끝에서 밀려난 일을 앞 페이지 쪽에 남긴다:
- * 그 일은 새 첫 페이지에도, 읽은 앞 페이지에도 없으므로 남기지 않으면 목록 가운데가 빈다.
+ * 이 대화의 일을 `pages` 페이지만큼 처음부터 읽는다. 늘 통째로 읽으므로, 새 일이 앞 페이지로 밀어낸 일이나 앞 페이지에서
+ * 바뀐 일도 그대로 보인다. 같은 일은 한 번만 둔다.
  */
-export function nextPage(pages: DotJobPages, page: readonly Delegation[], size: number): DotJobPages {
-  if (pages.older.length === 0) return { page, older: [], more: page.length >= size };
-  const shown = new Set(page.map((job) => job.id));
-  const pushed = pages.page.filter((job) => !shown.has(job.id));
-  return { page, older: [...pushed, ...pages.older.filter((job) => !shown.has(job.id))], more: pages.more };
+export async function readJobs(actions: Pick<DotActions, "list">, threadId: string, pages: number, size = DOT_JOBS_PAGE)
+  : Promise<{ jobs: Delegation[]; more: boolean }> {
+  let page = await actions.list(threadId);
+  const jobs = [...page];
+  for (let read = 1; read < pages && page.length >= size; read += 1) {
+    page = await actions.list(threadId, jobs.at(-1)!.id);
+    jobs.push(...page);
+  }
+  const seen = new Set<string>();
+  return { jobs: jobs.filter((job) => !seen.has(job.id) && seen.add(job.id)), more: page.length >= size };
 }
 
 /** 화면의 시각이다. 시험은 시간대를 정한다. */
