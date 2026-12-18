@@ -40,6 +40,8 @@ const table = [
   ["gh pr checks 1 --watch", otherAccount, false],
   ["gh api repos/o/n/pulls/1/comments", otherAccount, false],
   ["gh api graphql -f query='query{viewer{login}}'", otherAccount, false],
+  ["gh api graphql -F query=@request.graphql", otherAccount, true, /query from a file/],
+  ["gh api graphql --input request.json", otherAccount, true, /query from a file/],
   ["gh api -X GET search/code -f q=x", otherAccount, false],
   ["bash scripts/gh-akra.sh pr create --base dev", otherAccount, false],
   ["bash .agents/skills/akra-deliver/scripts/gh-write.sh pr merge 1 --rebase", otherAccount, false],
