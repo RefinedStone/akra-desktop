@@ -28,6 +28,10 @@ const table = [
   ["gh api -X PATCH repos/o/n/pulls/1", otherAccount, true, /gh api PATCH/],
   ["gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:\"T\"}){thread{id}}}'", otherAccount, true, /mutation/],
   ["GH_TOKEN=abc gh pr comment 1 --body x", repoAccount, true, /sets its own token/],
+  // The repository option may come before the subcommand.
+  ["gh -R RefinedStone/akra-desktop pr comment 1 --body-file r", otherAccount, true, /gh pr comment/],
+  ["gh --repo=o/n issue comment 5 --body x", otherAccount, true, /gh issue comment/],
+  ["gh -R o/n pr view 1", otherAccount, false],
   // Reads and the wrappers pass.
   ["gh pr view 1 --json headRefOid", otherAccount, false],
   ["gh pr checks 1 --watch", otherAccount, false],
@@ -94,6 +98,11 @@ test("edits of generated files are blocked for Claude and Codex", () => {
   assert.equal(decide(ordinary, { root, identity: repoAccount }).block, false);
   const shellPatch = bash(`apply_patch <<'EOF'\n${patch}EOF`);
   assert.match(decide(shellPatch, { root, identity: repoAccount }).reason, /generate:kernel-protocol/);
+  // A shell patch path is relative to the directory that a cd before apply_patch names.
+  const fromDesktop = "*** Begin Patch\n*** Update File: src/shared/protocol/generated/Thread.ts\n@@\n-a\n+b\n*** End Patch\n";
+  const cdPatch = bash(`cd desktop && apply_patch <<'PATCH'\n${fromDesktop}PATCH`);
+  assert.deepEqual(editedPaths(cdPatch, root), ["desktop/src/shared/protocol/generated/Thread.ts"]);
+  assert.match(decide(cdPatch, { root, identity: repoAccount }).reason, /generate:protocol/);
   // A patch quoted in a review comment is data, not an edit.
   const quoted = bash(`gh pr comment 1 --body "${patch}"`);
   assert.deepEqual(editedPaths(quoted, root), []);
