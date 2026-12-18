@@ -876,7 +876,7 @@ fn events_and_description_have_stable_wire_shapes() {
         KernelQuery::Delegations {
             source_thread_id: None,
             backend: None,
-            before: None,
+            before_id: None,
         },
         KernelQuery::Delegation { id: "job-1".into() },
         KernelQuery::DelegationResult { id: "job-1".into() },
@@ -2702,7 +2702,7 @@ fn real_wire_values_match_the_schemas_of_the_spec() {
         KernelQuery::Delegations {
             source_thread_id: None,
             backend: None,
-            before: None,
+            before_id: None,
         },
         KernelQuery::Delegation { id: "job-1".into() },
         KernelQuery::DelegationResult { id: "job-1".into() },

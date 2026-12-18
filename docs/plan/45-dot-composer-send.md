@@ -124,8 +124,8 @@ Codex 턴도 kernel skill 의 `akra` CLI 로 같은 명령을 보낸다. 그 일
   - `instruction_preview`: 보낸 글의 앞 200 자이다. 한 대화에 일이 여럿이면 사용자는 일을 글로 구별한다.
   - `requested_backend`: 접수 때 정한 백엔드이다. 시도가 생기기 전 (줄의 일) 에도 있다. `current_backend` 는 그대로
     마지막 시도의 값이다.
-- 대화의 일 목록: `delegations` query 에 선택 입력 `source_thread_id`, `backend`, `before` (앞 페이지의 마지막 `created_at`)
-  를 더한다. 장부는 이 값으로 먼저 거르고 100 건씩 나눈다. 그래서 장부의 다른 일이 많아도 그 대화의 일이 빠지지 않는다.
+- 대화의 일 목록: `delegations` query 에 선택 입력 `source_thread_id`, `backend`, `before_id` (앞 페이지의 마지막 일의 id.
+  장부의 순서로 자른다: 같은 시각의 일과 시계 조정에도 빠지거나 겹치지 않는다. 처음 계획은 `created_at` 이었다) 를 더한다. 장부는 이 값으로 먼저 거르고 100 건씩 나눈다. 그래서 장부의 다른 일이 많아도 그 대화의 일이 빠지지 않는다.
   장부에 두 열 (`source_thread_id`, `requested_backend`) 과 index 를 둔다. 입력이 없으면 지금처럼 새 100 건이다.
 - 전체 글은 장부에 있다. 화면은 앞부분만 쓴다. 전체 글을 읽는 query 는 제안이다.
 - `dot_backend` 와 `delegation_backends` 의 `dot_room` 에 `choices: { models, efforts, default_model, default_effort }` 를
@@ -184,7 +184,7 @@ Codex 턴도 kernel skill 의 `akra` CLI 로 같은 명령을 보낸다. 그 일
 - 옆 패널 "dot 일" (새 패널 종류): 이 대화의 일 목록, 오래된 것부터. 일마다 상태, 고른 값, 보낸 글, 시각, 결과,
   "Codex 에 넘기기", "복사", 보내기 전의 일에는 "취소 (보내지 않음)". 일을 처음 보내면 패널이 열린다.
 - 대화의 dot 일: `delegations` 를 `source_thread_id` (이 대화) 와 `backend: dot_room` 으로 거른 답이다 (§5.4). 앞 페이지는
-  `before` 로 읽는다.
+  `before_id` 로 읽는다.
 - 보낼 때 `expected_dot_target` 을 같이 보낸다. `dot_target_changed` 이면 글을 남기고 새 dot 을 보인다 (§5.2).
 - "취소 (보내지 않음)" 는 `only_if_not_sent` 로 보낸다. `already_sent` 이면 그 일을 보낸 일로 다시 그린다 (§5.5).
 - 보내기는 새 요청 키의 `submit_delegation` 이다. 접수되면 입력창을 비운다. 거절되면 글을 남기고 이유를 보인다.
@@ -284,7 +284,7 @@ core 칸이다. 시안은 눌러서 흐름을 걷는다: `pick` 에서 보내면
 | 고르기 창의 모델과 effort | `dot_room.choices` (§5.4). 없으면 고르기를 숨기고 기본값으로 보낸다 | P1 |
 | 창의 "보내기", "줄에 세우기" | `submit_delegation` 의 `backend: "dot_room"`, `source_thread_id`, `dot_settings` (§5.2) | P1 |
 | 패널의 일: 보낸 글과 고른 값 | `Delegation.instruction_preview`, `Delegation.dot_settings` (§5.4) | P1 |
-| 패널의 일 목록 (줄의 일, 앞 페이지 포함) | `delegations` 의 `source_thread_id`, `backend`, `before` 와 `Delegation.requested_backend` (§5.4) | P1 |
+| 패널의 일 목록 (줄의 일, 앞 페이지 포함) | `delegations` 의 `source_thread_id`, `backend`, `before_id` 와 `Delegation.requested_backend` (§5.4) | P1 |
 | "줄에 섬", "dot 이 일하는 중", "결과 도착" | `state` (`queued`, `running`, `succeeded`) 와 `reason`. 지금 값 그대로이다 | - |
 | 입력창 위의 줄: 일의 수 | `delegations` 를 이 대화로 거른 수. Desktop 이 센다 | P2 |
 | 결과 글 | `delegation_result`. 지금 값 그대로이다 | - |
