@@ -221,13 +221,17 @@ impl DelegationStorePort for DelegationStore {
             .optional()?;
         if let Some((original, view)) = existing {
             let existing: Delegation = serde_json::from_str(&view)?;
-            let other_backend = match backend_kind {
-                Some(kind) => load_route(&tx, &existing.id)?
+            let stored_route = load_route(&tx, &existing.id)?;
+            let other_backend = backend_kind.is_some_and(|kind| {
+                stored_route
                     .backends
                     .iter()
-                    .any(|backend| backend.kind != kind),
-                None => false,
-            };
+                    .any(|backend| backend.kind != kind)
+            });
+            let stored_dot = stored_route
+                .backends
+                .iter()
+                .find_map(|backend| backend.dot.as_ref());
             if original != instruction
                 || existing.session != session
                 || existing.task_id.as_deref() != task_id
@@ -235,9 +239,7 @@ impl DelegationStorePort for DelegationStore {
                 || existing.parent_id != lineage.parent_id
                 || existing.depth != lineage.depth
                 || other_backend
-                || dot_settings.is_some_and(|requested| {
-                    !same_dot_settings(requested, existing.dot_settings.as_ref())
-                })
+                || !same_dot_settings(dot_settings, stored_dot, existing.dot_settings.as_ref())
             {
                 bail!("idempotency_key already belongs to another delegation request");
             }
@@ -832,18 +834,19 @@ struct InsertContext<'a> {
     dot_settings: Option<DotSettings>,
 }
 
-/// 같은 요청 키로 다시 낸 값이 장부의 값과 같다. 빈 칸은 접수 때 채운 기본값과 같다고 본다.
-fn same_dot_settings(requested: &DotSettings, existing: Option<&DotSettings>) -> bool {
-    existing.is_some_and(|existing| {
-        requested
-            .model
-            .as_ref()
-            .is_none_or(|model| existing.model.as_ref() == Some(model))
-            && requested
-                .effort
-                .as_ref()
-                .is_none_or(|effort| existing.effort.as_ref() == Some(effort))
-    })
+/// 같은 요청 키로 다시 낸 값이 장부의 값과 같다. 빈 칸은 접수 때 묶은 경로의 기본값으로 채워 견준다. 고른 값이 없는
+/// 옛 일은 값을 보내지 않은 요청만 같다.
+fn same_dot_settings(
+    requested: Option<&DotSettings>,
+    stored_dot: Option<&crate::domain::delegation::policy::DotRoute>,
+    existing: Option<&DotSettings>,
+) -> bool {
+    match (stored_dot, existing) {
+        (Some(dot), Some(existing)) => dot
+            .resolve(requested.unwrap_or(&DotSettings::default()))
+            .is_ok_and(|resolved| resolved == *existing),
+        _ => requested.is_none(),
+    }
 }
 
 fn callback_matches(token: &str, expected: &[u8]) -> bool {
@@ -1261,13 +1264,22 @@ mod tests {
         };
         assert_eq!(chosen.dot_settings.as_ref(), Some(&expected));
         let plain = submit("plain", Some(DOT_ROOM), None).unwrap();
-        assert_eq!(plain.dot_settings.unwrap().effort.as_deref(), Some("high"));
+        assert_eq!(
+            plain.dot_settings.as_ref().unwrap().effort.as_deref(),
+            Some("high")
+        );
         // 같은 키는 같은 값이어야 한다. 목록 밖의 값과 dot 밖의 백엔드는 거절한다.
         assert_eq!(
             submit("chosen", Some(DOT_ROOM), Some("xhigh")).unwrap().id,
             chosen.id
         );
         assert!(submit("chosen", Some(DOT_ROOM), Some("high")).is_err());
+        // 빈 칸은 기본값 (high) 이므로 xhigh 의 일과 다르다. 기본값으로 낸 일은 빈 칸으로 다시 내도 같다.
+        assert!(submit("chosen", Some(DOT_ROOM), None).is_err());
+        assert_eq!(
+            submit("plain", Some(DOT_ROOM), Some("high")).unwrap().id,
+            plain.id
+        );
         assert_eq!(
             submit("low", Some(DOT_ROOM), Some("low"))
                 .unwrap_err()
