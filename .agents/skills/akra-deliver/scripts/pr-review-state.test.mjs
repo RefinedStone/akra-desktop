@@ -51,6 +51,12 @@ test("--since keeps only later items, but every unresolved thread stays", () => 
   assert.deepEqual(state.counts, { conversation: 1, reviews: 0, line_comments: 0, unresolved_threads: 1 });
 });
 
+test("--since compares times, so a local offset works, and a bad time is refused", () => {
+  const local = collectReviewState({ repo: "o/n", number: 7, since: "2026-12-18T11:30:00+09:00", gh: fakeGh(threads) });
+  assert.deepEqual(local.counts, { conversation: 1, reviews: 0, line_comments: 0, unresolved_threads: 1 });
+  assert.throws(() => collectReviewState({ repo: "o/n", number: 7, since: "yesterday", gh: fakeGh(threads) }), /not an ISO time/);
+});
+
 test("long bodies are cut with their length", () => {
   assert.match(shortBody("y".repeat(BODY_LIMIT + 1)), new RegExp(`… \\(${BODY_LIMIT + 1} characters; open the url\\)$`));
   assert.equal(shortBody(null), "");

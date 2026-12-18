@@ -23,9 +23,12 @@ export function shortBody(body) {
   return text.length <= BODY_LIMIT ? text : `${text.slice(0, BODY_LIMIT)}… (${text.length} characters; open the url)`;
 }
 
-const after = (since) => (item) => !since || item.at > since;
+/** Items after `since`, compared as times: GitHub writes UTC, a caller may pass a local offset. */
+const after = (since) => (item) => since === null || Date.parse(item.at) > since;
 
-export function collectReviewState({ repo, number, since = null, gh = ghJson }) {
+export function collectReviewState({ repo, number, since: sinceText = null, gh = ghJson }) {
+  const since = sinceText === null ? null : Date.parse(sinceText);
+  if (Number.isNaN(since)) throw new Error(`--since ${sinceText} is not an ISO time`);
   const [owner, name] = repo.split("/");
   const pr = gh(["pr", "view", String(number), "--repo", repo, "--json",
     "number,url,state,headRefOid,headRefName,baseRefName,mergeStateStatus,mergeable"]);
@@ -50,7 +53,7 @@ export function collectReviewState({ repo, number, since = null, gh = ghJson }) 
   return {
     pr: { number: pr.number, url: pr.url, state: pr.state, head: pr.headRefOid, branch: pr.headRefName,
       base: pr.baseRefName, merge_state: pr.mergeStateStatus, mergeable: pr.mergeable },
-    since,
+    since: sinceText,
     counts: { conversation: conversation.length, reviews: reviews.length, line_comments: lineComments.length,
       unresolved_threads: unresolved.length },
     unresolved_threads: unresolved,

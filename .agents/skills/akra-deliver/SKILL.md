@@ -27,7 +27,7 @@ Write the title and the body to new files from `mktemp`. The body uses the secti
 `.github/PULL_REQUEST_TEMPLATE.md`. Open the PR ready for review with its final title, never as Draft or `WIP`.
 
 ```bash
-bash $S/gh-write.sh pr create --base dev --head "$(git branch --show-current)" --title-file "$T" --body-file "$B"
+N=$(bash $S/gh-write.sh pr create --base dev --head "$(git branch --show-current)" --title-file "$T" --body-file "$B" | sed 's#.*/##')
 test "$(git rev-parse HEAD)" = "$(gh pr view "$N" --json headRefOid --jq .headRefOid)"   # the push arrived
 ```
 
