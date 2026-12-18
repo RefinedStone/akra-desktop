@@ -30,6 +30,7 @@ Skills live in `.agents/skills/`; `.claude/skills/` links to them. Open a skill 
 
 - `akra-boundaries`: run the architecture boundary checks after moving code between layers or changing a public API.
 - `akra-deliver`: commit, open the PR to `dev`, read and answer every review, merge, and clean up.
+- `akra-gateway-probe`: check a change against a real Gateway and repository kernel without a model turn.
 
 ## Code
 
@@ -54,7 +55,7 @@ Skills live in `.agents/skills/`; `.claude/skills/` links to them. Open a skill 
 - Before each commit, run `git diff --check`, and `cargo fmt --all` when Rust changed (again after any scripted edit).
 - Agent documents and skills: `node scripts/agent/check-agent-docs.mjs`. Desktop UI changes: `cd desktop && npm run e2e`.
 - Validate app-server behavior without model turns (build, `initialize`, `thread/list`, `thread/start`, the fake
-  Gateway). Send `turn/start` or `turn/steer` only after the user allows it.
+  Gateway, skill `akra-gateway-probe`). Send `turn/start` or `turn/steer` only after the user allows it.
 - Check terminal CLI changes through the real binary with isolated settings and Gateway.
 
 ## Deliver

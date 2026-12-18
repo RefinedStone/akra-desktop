@@ -101,6 +101,9 @@ printf '\n==> desktop dependencies\n'
 # Type checks, unit tests, and bundling do not need the Electron runtime binary.
 ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm --prefix desktop ci
 
+printf '\n==> agent skill tests that need desktop dependencies\n'
+node --test .agents/skills/akra-gateway-probe/scripts/gateway-probe.test.mjs
+
 printf '\n==> desktop dependency audit\n'
 # High and critical advisories fail, except the dated exceptions in scripts/npm-audit-exceptions.json.
 node scripts/npm-audit-gate.mjs desktop
