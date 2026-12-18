@@ -9,15 +9,17 @@ import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
+import { constants } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const DEFAULT_QUERIES = ["parallel", "planning"];
 const START_TIMEOUT_MS = 60_000;
-const REQUEST_TIMEOUT_MS = 15_000;
 
 export function parseArgs(argv, root) {
   const options = { workspace: root, gateway: join(root, "target/debug/akra-gateway"), queries: [], waitMs: 2_000, keep: false };
+  // Attach waits for the app-server upstream (up to 30 s in the Gateway session) and then the kernel, so it gets more time.
+  Object.assign(options, { openTimeoutMs: 10_000, attachTimeoutMs: 90_000, requestTimeoutMs: 15_000 });
   for (let index = 0; index < argv.length; index += 1) {
     const value = () => {
       if (argv[index + 1] === undefined) throw new Error(`${argv[index]} needs a value`);
@@ -26,7 +28,13 @@ export function parseArgs(argv, root) {
     switch (argv[index]) {
       case "--workspace": options.workspace = resolve(value()); break;
       case "--gateway": options.gateway = resolve(value()); break;
-      case "--query": options.queries.push(value()); break;
+      case "--query": {
+        const type = value();
+        // Results are keyed by type, so a repeated type would hide the earlier answer.
+        if (options.queries.includes(type)) throw new Error(`--query ${type} is given twice`);
+        options.queries.push(type);
+        break;
+      }
       case "--wait-ms": options.waitMs = Number(value()); break;
       case "--keep": options.keep = true; break;
       case "--help": options.help = true; break;
@@ -77,7 +85,7 @@ function startGateway(gateway, home) {
   return { child, listening, log: () => log };
 }
 
-function openRpc(WebSocket, endpoint) {
+function openRpc(WebSocket, endpoint, openTimeoutMs) {
   const socket = new WebSocket("ws://localhost/", { createConnection: () => connect(endpoint), perMessageDeflate: false });
   const pending = new Map();
   let sequence = 0;
@@ -86,10 +94,17 @@ function openRpc(WebSocket, endpoint) {
     const finish = pending.get(message.id);
     if (finish) { pending.delete(message.id); finish(message); }
   });
-  const opened = new Promise((resolveOpen, rejectOpen) => { socket.once("open", resolveOpen); socket.once("error", rejectOpen); });
-  const request = (method, params) => new Promise((resolveRequest) => {
+  const opened = new Promise((resolveOpen, rejectOpen) => {
+    const timer = setTimeout(() => {
+      rejectOpen(new Error(`the Gateway did not accept the WebSocket in ${openTimeoutMs} ms`));
+      socket.terminate();
+    }, openTimeoutMs);
+    socket.once("open", () => { clearTimeout(timer); resolveOpen(); });
+    socket.on("error", (error) => { clearTimeout(timer); rejectOpen(error); });
+  });
+  const request = (method, params, timeoutMs) => new Promise((resolveRequest) => {
     const id = `gateway-probe-${++sequence}`;
-    const timer = setTimeout(() => { pending.delete(id); resolveRequest({ error: { message: `no answer in ${REQUEST_TIMEOUT_MS} ms` } }); }, REQUEST_TIMEOUT_MS);
+    const timer = setTimeout(() => { pending.delete(id); resolveRequest({ error: { message: `no answer in ${timeoutMs} ms` } }); }, timeoutMs);
     pending.set(id, (message) => { clearTimeout(timer); resolveRequest(message); });
     socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
   });
@@ -113,15 +128,29 @@ export async function probe(options, root) {
   const home = shortHome();
   const gateway = startGateway(options.gateway, home);
   let rpc;
+  let cleaning;
+  // Runs once, from the finally block or from a signal: stop the Gateway, then remove the home.
+  const cleanup = () => (cleaning ??= (async () => {
+    rpc?.close();
+    await stop(gateway.child);
+    if (!options.keep) rmSync(home, { recursive: true, force: true });
+  })());
+  // Node exits on SIGINT or SIGTERM without the finally block, so an agent cancel or a time limit would leave both behind.
+  const onSignal = (signal) => { cleanup().finally(() => process.exit(128 + constants.signals[signal])); };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
   try {
     await gateway.listening;
-    rpc = openRpc(WebSocket, join(home, "run/gateway.sock"));
+    rpc = openRpc(WebSocket, join(home, "run/gateway.sock"), options.openTimeoutMs);
     await rpc.opened;
-    const attach = answer(await rpc.request("akra/kernel/attach", { workspace: options.workspace, client_name: "akra-gateway-probe" }));
+    const attachParams = { workspace: options.workspace, client_name: "akra-gateway-probe" };
+    const attach = answer(await rpc.request("akra/kernel/attach", attachParams, options.attachTimeoutMs));
     const queries = {};
     if (attach.ok) {
       await new Promise((wait) => setTimeout(wait, options.waitMs));
-      for (const type of options.queries) queries[type] = answer(await rpc.request("akra/kernel/query", { query: { type } }));
+      for (const type of options.queries) {
+        queries[type] = answer(await rpc.request("akra/kernel/query", { query: { type } }, options.requestTimeoutMs));
+      }
     }
     const ok = attach.ok && Object.values(queries).every((query) => query.ok);
     return { ok, home: options.keep ? home : null, workspace: options.workspace, attach, queries };
@@ -129,9 +158,9 @@ export async function probe(options, root) {
     error.message += `\nGateway log:\n${gateway.log().slice(-2000)}`;
     throw error;
   } finally {
-    rpc?.close();
-    await stop(gateway.child);
-    if (!options.keep) rmSync(home, { recursive: true, force: true });
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+    await cleanup();
   }
 }
 
