@@ -10,6 +10,7 @@ Most important rules:
 - Use the script, not the user's Gateway or `~/.akra`. It makes a short temporary `AKRA_HOME` and removes it.
 - It only attaches and queries. Send `akra/kernel/command`, `turn/start`, or `turn/steer` only after the user allows it.
 - Build the Gateway from the change first; the script uses `target/debug/akra-gateway`.
+- macOS and Linux only. On Windows the Gateway uses a named pipe; the script stops with a message.
 
 ```bash
 cargo build --bin akra-gateway

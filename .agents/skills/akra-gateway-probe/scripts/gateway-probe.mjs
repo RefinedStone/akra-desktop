@@ -42,7 +42,7 @@ export function parseArgs(argv, root) {
  * and the Gateway refuses a home behind a symbolic link ("provider profile owner is unavailable").
  */
 export function shortHome() {
-  return realpathSync(mkdtempSync(process.platform === "win32" ? join(process.env.TEMP ?? ".", "ak.") : "/tmp/ak."));
+  return realpathSync(mkdtempSync("/tmp/ak."));
 }
 
 function loadWebSocket(root) {
@@ -108,6 +108,7 @@ function stop(child) {
 const answer = (message) => (message.error ? { ok: false, error: message.error } : { ok: true, result: message.result });
 
 export async function probe(options, root) {
+  if (process.platform === "win32") throw new Error("POSIX only: on Windows the Gateway listens on a named pipe, not run/gateway.sock");
   const WebSocket = loadWebSocket(root);
   const home = shortHome();
   const gateway = startGateway(options.gateway, home);
