@@ -28,6 +28,7 @@ const table = [
   ["gh api -X PATCH repos/o/n/pulls/1", otherAccount, true, /gh api PATCH/],
   ["gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:\"T\"}){thread{id}}}'", otherAccount, true, /mutation/],
   ["GH_TOKEN=abc gh pr comment 1 --body x", repoAccount, true, /sets its own token/],
+  ["gh pr comment 1 --body ok && GH_TOKEN=other gh pr merge 1 --rebase", repoAccount, true, /gh pr merge sets its own token/],
   // The repository option may come before the subcommand.
   ["gh -R RefinedStone/akra-desktop pr comment 1 --body-file r", otherAccount, true, /gh pr comment/],
   ["gh --repo=o/n issue comment 5 --body x", otherAccount, true, /gh issue comment/],
