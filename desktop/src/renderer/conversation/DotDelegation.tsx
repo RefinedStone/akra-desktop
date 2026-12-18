@@ -6,42 +6,35 @@ import { create } from "zustand";
 import type { Delegation, DotBackendStatus, DotSettings } from "../../shared/kernel-protocol/generated";
 import { openPanel } from "../session/uiStore";
 import type { ComposerDraft } from "./Composer";
-import { type DotActions, dotCardView, nextPage, dotCountText, dotSendView, failureText, unusable, watching } from "./dotDelegationView";
+import { type DotActions, DOT_JOBS_PAGE, dotCardView, readJobs, dotCountText, dotSendView, failureText, unusable, watching } from "./dotDelegationView";
 
 /** 끝나지 않은 일이 있을 때 목록을 다시 읽는 간격이다. 위임 변경 이벤트가 없는 옛 Gateway 를 위한 것이다. */
 const POLL_MS = 5000;
 /** dot 을 쓸 수 없을 때 (멈춤, 회로) 상태를 다시 읽는 간격이다. */
 const STATUS_POLL_MS = 30_000;
-/** kernel 이 한 번에 주는 일의 수이다. 이만큼 오면 앞 페이지가 더 있을 수 있다. */
-const PAGE = 100;
-
 interface DotJobsState {
   /** 붙은 kernel 이 열린 대화의 작업공간일 때만 있다. */
   readonly actions: DotActions | undefined;
   readonly threadId: string | null;
   readonly status: DotBackendStatus | null;
-  /** 새것부터이다. 첫 페이지는 다시 읽고, 앞 페이지는 사람이 더 볼 때 붙인다. */
-  readonly page: readonly Delegation[];
-  readonly older: readonly Delegation[];
+  /** 이 대화의 일, 새것부터이다. 읽을 때마다 `pages` 만큼 처음부터 통째로 바꾼다. */
+  readonly jobs: readonly Delegation[];
+  /** 사람이 펼친 페이지 수이다. */
+  readonly pages: number;
   readonly more: boolean;
-  /** 늘리면 상태와 첫 페이지를 다시 읽는다. */
+  /** 늘리면 상태와 목록을 다시 읽는다. */
   readonly version: number;
 }
 
-const EMPTY = { status: null, page: [], older: [], more: false } as const;
+const EMPTY = { status: null, jobs: [], pages: 1, more: false } as const;
 export const useDotJobs = create<DotJobsState>(() => ({ actions: undefined, threadId: null, version: 0, ...EMPTY }));
 
 const refresh = () => useDotJobs.setState((state) => ({ version: state.version + 1 }));
 
-/** 이 대화의 dot 일이다. 새것부터이다. */
-function allJobs({ page, older }: Pick<DotJobsState, "page" | "older">): Delegation[] {
-  const seen = new Set(page.map((job) => job.id));
-  return [...page, ...older.filter((job) => !seen.has(job.id))];
-}
-
-/** 열린 대화의 dot 상태와 일 목록을 읽는다. 대화를 열 때, 위임이 바뀔 때 (`revision`), 동작한 뒤에 읽는다. */
+/** 열린 대화의 dot 상태와 일 목록을 읽는다. 대화를 열 때, 위임이 바뀔 때 (`revision`), 동작한 뒤에, 더 펼칠 때 읽는다. */
 export function useDotJobsFeed(actions: DotActions | undefined, threadId: string | null, revision: number) {
   const version = useDotJobs((state) => state.version);
+  const pages = useDotJobs((state) => state.pages);
   useEffect(() => {
     useDotJobs.setState({ actions: threadId ? actions : undefined, threadId, ...EMPTY });
   }, [actions, threadId]);
@@ -49,13 +42,13 @@ export function useDotJobsFeed(actions: DotActions | undefined, threadId: string
     if (!actions || !threadId) return;
     let live = true;
     // 이전 Gateway 의 "없는 method" 나 읽기 오류에서는 아무것도 그리지 않는다 (plan 44 R4).
-    void Promise.all([actions.status(), actions.list(threadId)]).then(([status, page]) => {
-      if (live) useDotJobs.setState((state) => ({ status, ...nextPage(state, page, PAGE) }));
+    void Promise.all([actions.status(), readJobs(actions, threadId, pages)]).then(([status, read]) => {
+      if (live) useDotJobs.setState({ status, ...read });
     }, () => undefined);
     return () => { live = false; };
-  }, [actions, threadId, revision, version]);
+  }, [actions, threadId, revision, version, pages]);
 
-  const waiting = useDotJobs((state) => state.page.some((job) => watching(job, Date.now())));
+  const waiting = useDotJobs((state) => state.jobs.some((job) => watching(job, Date.now())));
   const stale = useDotJobs((state) => unusable(state.status));
   useEffect(() => {
     if (!waiting && !stale) return;
@@ -64,13 +57,9 @@ export function useDotJobsFeed(actions: DotActions | undefined, threadId: string
   }, [waiting, stale, version, revision]);
 }
 
-async function loadOlder() {
-  const state = useDotJobs.getState();
-  const last = allJobs(state).at(-1);
-  if (!state.actions || !state.threadId || !last) return;
-  const older = await state.actions.list(state.threadId, last.id);
-  if (useDotJobs.getState().threadId !== state.threadId) return;
-  useDotJobs.setState((current) => ({ older: [...current.older, ...older], more: older.length >= PAGE }));
+/** 한 페이지 더 펼친다. 지금 보이는 일의 수에서 정하므로 응답 전에 두 번 눌러도 한 페이지이다. */
+function loadOlder() {
+  useDotJobs.setState((state) => ({ pages: Math.ceil(state.jobs.length / DOT_JOBS_PAGE) + 1 }));
 }
 
 /** 입력창 옆의 "dot 에 보내기 ▾" 와 고르기 창이다. dot 은 입력창의 글만 받는다. */
@@ -78,8 +67,8 @@ export function DotSendButton({ draft }: { draft: ComposerDraft }) {
   const actions = useDotJobs((state) => state.actions);
   const threadId = useDotJobs((state) => state.threadId);
   const status = useDotJobs((state) => state.status);
-  const page = useDotJobs((state) => state.page);
-  const view = dotSendView(status, page);
+  const jobs = useDotJobs((state) => state.jobs);
+  const view = dotSendView(status, jobs);
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<DotSettings | null>(null);
   const [busy, setBusy] = useState(false);
@@ -92,7 +81,7 @@ export function DotSendButton({ draft }: { draft: ComposerDraft }) {
   const send = async () => {
     setBusy(true);
     setError(null);
-    const first = allJobs(useDotJobs.getState()).length === 0;
+    const first = useDotJobs.getState().jobs.length === 0;
     // 응답을 기다리는 동안 새로 쓴 글은 지우지 않는다.
     const clear = draft.hold();
     try {
@@ -152,7 +141,7 @@ export function DotSendButton({ draft }: { draft: ComposerDraft }) {
 
 /** 입력창 위의 줄이다: 이 대화의 dot 일의 수와 "dot 일 보기". 일이 없으면 줄이 없다. */
 export function DotJobsLine() {
-  const count = useDotJobs((state) => (state.actions ? dotCountText(allJobs(state)) : null));
+  const count = useDotJobs((state) => (state.actions ? dotCountText(state.jobs) : null));
   if (!count) return null;
   return (
     <div className="dot-jobs-line" data-testid="dot-jobs-line">
@@ -226,15 +215,13 @@ function DotJob({ job, name, actions, onQuote }: { job: Delegation; name: string
 export function DotJobsPanel({ onQuote }: { onQuote(text: string): void }) {
   const actions = useDotJobs((state) => state.actions);
   const name = useDotJobs((state) => state.status?.name ?? "dot");
-  const page = useDotJobs((state) => state.page);
-  const older = useDotJobs((state) => state.older);
-  const jobs = allJobs({ page, older });
+  const jobs = useDotJobs((state) => state.jobs);
   const more = useDotJobs((state) => state.more);
   if (!actions) return <p className="muted panel-empty">대화를 열고 저장소 커널에 연결하면 그 대화의 dot 일이 보입니다.</p>;
   return (
     <div className="dot-jobs" data-testid="dot-jobs-panel">
       <p className="muted">{name} · 한 번에 일 하나. 뒤 일은 줄에서 기다립니다.</p>
-      {more && <button type="button" className="subtle-button" data-testid="dot-jobs-older" onClick={() => void loadOlder().catch(() => undefined)}>앞 일 더 보기</button>}
+      {more && <button type="button" className="subtle-button" data-testid="dot-jobs-older" onClick={loadOlder}>앞 일 더 보기</button>}
       {jobs.length === 0 && <p className="muted">이 대화에서 dot 에 보낸 일이 없습니다.</p>}
       <ol className="dot-jobs-list">
         {[...jobs].reverse().map((job) => <DotJob key={job.id} job={job} name={name} actions={actions} onQuote={onQuote} />)}

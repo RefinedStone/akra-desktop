@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Delegation, DotBackendStatus } from "../../shared/kernel-protocol/generated";
-import { dotActions, dotCardView, dotCountText, dotSendView, failureText, nextPage, unusable, usageText, watching } from "./dotDelegationView";
+import { dotActions, dotCardView, dotCountText, dotSendView, failureText, readJobs, unusable, usageText, watching } from "./dotDelegationView";
 
 const READY: DotBackendStatus = { state: "ready", reason: null, name: "worker", circuit: "closed" };
 const SENT_AT = Date.UTC(2026, 11, 16, 3, 0, 0);
@@ -30,16 +30,29 @@ describe("dot jobs of a conversation (plan 45 variant B)", () => {
     expect(dotSendView({ ...READY, state: "unavailable", reason: "dot_paused" }, [])?.blocked).toBe("dot 이 멈춰 있습니다. dot 앱에서 다시 켜세요.");
   });
 
-  it("keeps a job that a new job pushes off the first page after older pages were read", () => {
-    const jobs = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_, index) => job({ id: `j${from - index}` }));
-    const ids = (pages: { page: readonly Delegation[]; older: readonly Delegation[] }) => [...pages.page, ...pages.older].map((item) => item.id);
-    // 101 건: 첫 페이지 2 건과 앞 페이지 1 건을 다 읽었다 (페이지 크기 2).
-    const read = { page: jobs(101, 100), older: jobs(99, 99), more: false };
-    const next = nextPage(read, jobs(102, 101), 2);
-    expect(ids(next)).toEqual(["j102", "j101", "j100", "j99"]);
-    expect(next.more).toBe(false);
-    // 앞 페이지를 읽지 않았으면 첫 페이지만 바꾸고, 앞 페이지는 "더 보기" 로 읽는다.
-    expect(nextPage({ page: jobs(101, 100), older: [], more: true }, jobs(102, 101), 2)).toMatchObject({ older: [], more: true });
+  it("reads the pages a person opened from the top each time, once per job", async () => {
+    // 장부: j1..j5, 새것부터. 페이지 크기 2.
+    let ledger = ["j5", "j4", "j3", "j2", "j1"];
+    const calls: (string | undefined)[] = [];
+    const actions = {
+      async list(_thread: string, beforeId?: string) {
+        calls.push(beforeId);
+        const from = beforeId ? ledger.indexOf(beforeId) + 1 : 0;
+        return ledger.slice(from, from + 2).map((id) => job({ id }));
+      },
+    };
+    const ids = (read: { jobs: Delegation[] }) => read.jobs.map((item) => item.id);
+    expect(await readJobs(actions, "thr-1", 1, 2)).toMatchObject({ more: true });
+    expect(ids(await readJobs(actions, "thr-1", 2, 2))).toEqual(["j5", "j4", "j3", "j2"]);
+    // 새 일 j6 이 j4 를 앞 페이지로 밀어도, 다시 읽으면 빠지지 않는다.
+    ledger = ["j6", ...ledger];
+    calls.length = 0;
+    const read = await readJobs(actions, "thr-1", 2, 2);
+    expect(ids(read)).toEqual(["j6", "j5", "j4", "j3"]);
+    expect(read.more).toBe(true);
+    expect(calls).toEqual([undefined, "j5"]);
+    // 끝까지 펼치면 더 볼 것이 없다.
+    expect(await readJobs(actions, "thr-1", 9, 2)).toMatchObject({ more: false });
   });
 
   it("counts the jobs for the line above the composer", () => {
