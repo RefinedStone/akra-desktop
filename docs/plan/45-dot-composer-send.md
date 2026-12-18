@@ -1,6 +1,6 @@
 # 45. 입력창과 Akra 턴의 Codex 에서 dot 에 보내기: 모델과 effort, 대화 안의 dot 일
 
-상태: **제안**. 사람이 시안 B 를 골랐다 (2026-12-17). 구현 전이다. · 기준일: 2026-12-17 (Asia/Seoul) · 기준 커밋: `383460e0e` (`origin/dev`) ·
+상태: **부분 구현**. 사람이 시안 B 를 골랐다 (2026-12-17). P1 의 첫 조각 (정책 목록과 `dot_settings`) 을 구현했다. · 기준일: 2026-12-17 (Asia/Seoul) · 기준 커밋: `383460e0e` (`origin/dev`) ·
 관련: [plan 43 dot 위임 백엔드](43-dot-delegation-backend.md), [plan 44 기획 화면 시나리오](44-plan-screen-scenarios.md),
 [현재 제품의 dot 위임](../reference/current-product.md)
 

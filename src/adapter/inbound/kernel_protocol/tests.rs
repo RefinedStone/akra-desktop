@@ -185,6 +185,7 @@ fn sample_commands() -> Vec<KernelCommand> {
             parent_callback: None,
             source_thread_id: None,
             backend: None,
+            dot_settings: None,
         },
         KernelCommand::CancelDelegation { id: "job-1".into() },
         KernelCommand::CheckpointDelegation {

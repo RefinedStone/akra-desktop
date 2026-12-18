@@ -1491,6 +1491,13 @@ The Gateway records the external documents that a thread mentions, without a mod
   check in the dot room whether the dot finished it; send it again only when the card offers **다시 맡기기**
   (a job with an unknown delivery outcome cannot be retried). The card at the end of the conversation shows the
   state, the result, and the change that Akra saw in the selected Codex usage bucket, which is display only.
+  The user policy may also list the values a sender can choose (plan 45 §5.1): `subagent_models` and
+  `subagent_efforts` under `[backend.dot_room]`. Each list must contain the default. `submit_delegation` with
+  `backend: dot_room` accepts `dot_settings: {model?, effort?}`; an empty field is the default, and a value that is
+  not in the list is refused (`dot_settings_not_allowed`). The job records the values it uses
+  (`Delegation.dot_settings`) and a retry keeps them. A change of the lists does not hold jobs in line; a job whose
+  value was removed from the list waits for a person (`dot_binding_changed`) and is not sent. `dot_backend` and
+  `delegation_backends` give the lists as `dot_room.choices`. Desktop does not choose values yet.
 - Attention has two independent authorities. The repository kernel owns unresolved demands and
   their revisions. A local Desktop profile owns explicit read/unread, snooze and pin choices for
   `(kernel, item ID, revision)`. A new revision starts unread. Viewing a hidden window, losing a

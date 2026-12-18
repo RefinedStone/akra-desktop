@@ -72,6 +72,7 @@ async fn plan40_reused_codex_attempt_key_rejects_a_different_request() {
         profile: None,
         timeout: Duration::ZERO,
         dot: None,
+        dot_settings: None,
     };
 
     driver.dispatch(request()).await.unwrap();
@@ -152,6 +153,7 @@ async fn plan40_ephemeral_text_deduplicates_only_in_process_and_cannot_continue(
         }),
         timeout: Duration::from_secs(20),
         dot: None,
+        dot_settings: None,
     };
     driver.dispatch(request()).await.unwrap();
     driver.dispatch(request()).await.unwrap();

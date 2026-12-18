@@ -11,10 +11,10 @@ use sha2::{Digest, Sha256};
 use crate::application::port::outbound::delegation_store_port::{
     DelegationStorePort, DelegationUsageProjection, Job, SubmissionContext,
 };
-use crate::domain::delegation::policy::{DEFAULT_DEADLINE_MS, Route};
+use crate::domain::delegation::policy::{DEFAULT_DEADLINE_MS, DOT_ROOM, Route};
 use crate::domain::delegation::usage::UsageChange;
 use crate::domain::delegation::{
-    ChatSession, Delegation, DelegationParentCallback, Delivery, EndReason, Evidence,
+    ChatSession, Delegation, DelegationParentCallback, Delivery, DotSettings, EndReason, Evidence,
     EvidenceSource, MAX_DELEGATION_DEPTH, MyTurn, Phase, State, can_fall_back,
 };
 
@@ -179,7 +179,12 @@ impl DelegationStorePort for DelegationStore {
             parent_callback,
             source_thread_id,
             backend_kind,
+            dot_settings,
         } = context;
+        ensure!(
+            dot_settings.is_none() || backend_kind == Some(DOT_ROOM),
+            "dot_settings needs the dot_room backend"
+        );
         if let Some(task_id) = task_id {
             crate::domain::planning::evidence::validate_evidence_identifier(task_id)
                 .map_err(anyhow::Error::msg)?;
@@ -230,6 +235,9 @@ impl DelegationStorePort for DelegationStore {
                 || existing.parent_id != lineage.parent_id
                 || existing.depth != lineage.depth
                 || other_backend
+                || dot_settings.is_some_and(|requested| {
+                    !same_dot_settings(requested, existing.dot_settings.as_ref())
+                })
             {
                 bail!("idempotency_key already belongs to another delegation request");
             }
@@ -253,6 +261,13 @@ impl DelegationStorePort for DelegationStore {
             route.requires_defensive_isolation || instruction.len() <= 65_536,
             "instruction must contain 1 to 65536 bytes"
         );
+        // dot 경로에는 늘 고른 값을 남긴다: 빈 칸은 접수 때의 기본값이다 (plan 45 §5.4).
+        let dot_settings = route
+            .backends
+            .iter()
+            .find_map(|backend| backend.dot.as_ref())
+            .map(|dot| dot.resolve(dot_settings.unwrap_or(&DotSettings::default())))
+            .transpose()?;
         let view = insert(
             &tx,
             key,
@@ -265,6 +280,7 @@ impl DelegationStorePort for DelegationStore {
                 task_id,
                 lineage,
                 source_thread_id,
+                dot_settings,
             },
         )?;
         tx.commit()?;
@@ -712,6 +728,7 @@ impl DelegationStorePort for DelegationStore {
                     depth: view.depth,
                 },
                 source_thread_id: view.source_thread_id.as_deref(),
+                dot_settings: view.dot_settings,
             },
         )?;
         tx.execute(
@@ -812,6 +829,21 @@ struct InsertContext<'a> {
     task_id: Option<&'a str>,
     lineage: Lineage,
     source_thread_id: Option<&'a str>,
+    dot_settings: Option<DotSettings>,
+}
+
+/// 같은 요청 키로 다시 낸 값이 장부의 값과 같다. 빈 칸은 접수 때 채운 기본값과 같다고 본다.
+fn same_dot_settings(requested: &DotSettings, existing: Option<&DotSettings>) -> bool {
+    existing.is_some_and(|existing| {
+        requested
+            .model
+            .as_ref()
+            .is_none_or(|model| existing.model.as_ref() == Some(model))
+            && requested
+                .effort
+                .as_ref()
+                .is_none_or(|effort| existing.effort.as_ref() == Some(effort))
+    })
 }
 
 fn callback_matches(token: &str, expected: &[u8]) -> bool {
@@ -872,6 +904,7 @@ fn insert(
         task_id,
         lineage,
         source_thread_id,
+        dot_settings,
     } = context;
     let now = now_ms();
     let (running, started): (u32, u32) = db.query_row(
@@ -914,6 +947,7 @@ fn insert(
         can_retry: false,
         source_thread_id: source_thread_id.map(str::to_owned),
         dot_usage: None,
+        dot_settings,
     };
     db.execute(
         "INSERT INTO delegation(id, request_key, instruction, view, active) VALUES (?1, ?2, ?3, ?4, 1)",
@@ -1172,6 +1206,79 @@ mod tests {
         let retried = store.retry(&job.id, "retry-dot").unwrap().unwrap();
         assert_eq!(retried.source_thread_id.as_deref(), Some("thread-1"));
         assert_eq!(retried.dot_usage, None);
+    }
+
+    #[test]
+    fn a_dot_request_keeps_its_chosen_settings_through_a_retry() {
+        use crate::domain::delegation::policy::{Backend, CHAT, DotRoute};
+
+        let (_directory, store) = ledger();
+        let dot = DotRoute {
+            dot_id: "dot-1".into(),
+            workspace: "/work/repo".into(),
+            subagent_model: "gpt-6.3-astra".into(),
+            subagent_effort: "high".into(),
+            account: Some("0".repeat(64)),
+            subagent_models: Vec::new(),
+            subagent_efforts: vec!["high".into(), "xhigh".into()],
+        };
+        let route = Route {
+            backends: vec![Backend {
+                name: DOT_ROOM.into(),
+                kind: DOT_ROOM.into(),
+                model: None,
+                max_concurrent: 1,
+                max_resumes: None,
+                dot: Some(dot),
+            }],
+            max_running: 16,
+            max_started_per_day: 64,
+            ..Route::default()
+        };
+        let submit = |key: &str, kind: Option<&str>, effort: Option<&str>| {
+            let settings = effort.map(|effort| DotSettings {
+                model: None,
+                effort: Some(effort.into()),
+            });
+            store.submit_task_session(
+                key,
+                "explain",
+                "Desktop",
+                Ok(route.clone()),
+                ChatSession::New,
+                SubmissionContext {
+                    backend_kind: kind,
+                    dot_settings: settings.as_ref(),
+                    ..SubmissionContext::default()
+                },
+            )
+        };
+        // 빈 칸은 접수 때의 기본값으로 채운다. 설정 없이 낸 dot 일도 기본값을 남긴다.
+        let chosen = submit("chosen", Some(DOT_ROOM), Some("xhigh")).unwrap();
+        let expected = DotSettings {
+            model: Some("gpt-6.3-astra".into()),
+            effort: Some("xhigh".into()),
+        };
+        assert_eq!(chosen.dot_settings.as_ref(), Some(&expected));
+        let plain = submit("plain", Some(DOT_ROOM), None).unwrap();
+        assert_eq!(plain.dot_settings.unwrap().effort.as_deref(), Some("high"));
+        // 같은 키는 같은 값이어야 한다. 목록 밖의 값과 dot 밖의 백엔드는 거절한다.
+        assert_eq!(
+            submit("chosen", Some(DOT_ROOM), Some("xhigh")).unwrap().id,
+            chosen.id
+        );
+        assert!(submit("chosen", Some(DOT_ROOM), Some("high")).is_err());
+        assert_eq!(
+            submit("low", Some(DOT_ROOM), Some("low"))
+                .unwrap_err()
+                .to_string(),
+            "dot_settings_not_allowed"
+        );
+        assert!(submit("chat", Some(CHAT), Some("high")).is_err());
+        assert!(store.find("low").unwrap().is_none());
+        store.cancel(&chosen.id).unwrap();
+        let retried = store.retry(&chosen.id, "retry-chosen").unwrap().unwrap();
+        assert_eq!(retried.dot_settings, Some(expected));
     }
 
     #[test]

@@ -21,7 +21,7 @@ use crate::application::port::outbound::dots_port::{
 };
 use crate::domain::delegation::policy::{DOT_BACKEND_DISABLED, DotRoute};
 use crate::domain::delegation::usage::{UsageChange, UsageReading, usage_change};
-use crate::domain::delegation::{BackendState, BackendStatus, Delivery, Phase};
+use crate::domain::delegation::{BackendState, BackendStatus, Delivery, DotSettings, Phase};
 
 /// 방과 activity 를 다시 읽는 가장 짧은 간격이다. kernel 은 2초마다 `observe` 를 부른다. dot 이 턴을 마쳤다는 실시간
 /// 상태가 오면 간격을 기다리지 않는다 (`watch`).
@@ -195,6 +195,7 @@ impl DotRoomBackend {
         attempt_id: &str,
         instruction: &str,
         bound: Option<&DotRoute>,
+        settings: Option<&DotSettings>,
         deadline_ms: i64,
     ) -> Observation {
         let _serial = self.serial.lock().await;
@@ -205,7 +206,13 @@ impl DotRoomBackend {
         let Some(bound) = bound else {
             return observation(Delivery::NotSent, Phase::Failed, Some("rejected"));
         };
-        let envelope = envelope(instruction, bound);
+        let model = settings
+            .and_then(|settings| settings.model.as_deref())
+            .unwrap_or(&bound.subagent_model);
+        let effort = settings
+            .and_then(|settings| settings.effort.as_deref())
+            .unwrap_or(&bound.subagent_effort);
+        let envelope = envelope(instruction, model, effort);
         if envelope.chars().count() > MAX_MESSAGE_CHARS {
             return observation(Delivery::NotSent, Phase::Failed, Some("rejected"));
         }
@@ -221,7 +228,7 @@ impl DotRoomBackend {
         // 계량 가드의 앞 읽기이다 (§5.5). 결속 확인이 마지막 외부 조회로 남도록 그 앞에서 읽는다.
         let usage_before = self.read_usage().await;
         // 마지막 외부 조회 뒤, 보내기 바로 전에 지금 정책과 마감을 본다. 다르면 보내지 않는다 (§5.4.1).
-        if let Some(reason) = self.binding_problem(bound).await {
+        if let Some(reason) = self.binding_problem(bound, settings).await {
             return observation(Delivery::NotSent, Phase::Blocked, Some(reason));
         }
         if (self.now)() >= deadline_ms {
@@ -404,14 +411,20 @@ impl DotRoomBackend {
         }
     }
 
-    /// 묶은 값이 지금 정책과 다르면 그 이유이다.
-    async fn binding_problem(&self, bound: &DotRoute) -> Option<&'static str> {
+    /// 묶은 값이 지금 정책과 다르면 그 이유이다. 고른 값은 지금 목록에 아직 있는지만 본다 (plan 45 §5.3).
+    async fn binding_problem(
+        &self,
+        bound: &DotRoute,
+        settings: Option<&DotSettings>,
+    ) -> Option<&'static str> {
         let Some(current) = self.current_route().await else {
             return Some(DOT_BACKEND_DISABLED);
         };
         if bound.account.is_none() || current.account != bound.account {
             Some("dot_account_mismatch")
-        } else if current != *bound {
+        } else if !current.same_binding(bound)
+            || settings.is_some_and(|settings| !current.allows(settings))
+        {
             Some("dot_binding_changed")
         } else {
             None
@@ -510,7 +523,9 @@ impl AgentBackendPort for DotRoomBackend {
     fn health(&self) -> BoxFuture<'_, BackendHealth> {
         Box::pin(async move {
             let now = (self.now)();
-            let (problem, name) = match self.current_route().await {
+            let route = self.current_route().await;
+            let dot_choices = route.as_ref().map(DotRoute::choices);
+            let (problem, name) = match route {
                 None => (Some(DOT_BACKEND_DISABLED), None),
                 Some(route) => {
                     let cached = self.health.lock().unwrap().clone().filter(|check| {
@@ -552,6 +567,7 @@ impl AgentBackendPort for DotRoomBackend {
                 },
                 retry_at: None,
                 name,
+                dot_choices,
             }
         })
     }
@@ -565,6 +581,7 @@ impl AgentBackendPort for DotRoomBackend {
                     request.attempt_id,
                     request.instruction,
                     request.dot,
+                    request.dot_settings,
                     deadline_ms,
                 )
                 .await)
@@ -662,7 +679,7 @@ fn ready_room(dots: &[DotSummary], dot_id: &str) -> Result<String, &'static str>
 }
 
 /// 작업 봉투이다 (§5.3). 작업 id 같은 표식은 넣지 않는다. 시도와 결과는 `request_id` 와 `reply_to` 로 잇는다.
-fn envelope(instruction: &str, settings: &DotRoute) -> String {
+fn envelope(instruction: &str, model: &str, effort: &str) -> String {
     format!(
         "이 일은 앞의 대화와 상관없는 새 작업입니다. 앞의 맥락이나 앞의 결과를 쓰지 마세요.\n\n\
          할 일: {}\n\n\
@@ -673,8 +690,8 @@ fn envelope(instruction: &str, settings: &DotRoute) -> String {
          결과 보내는 방법: 결과는 새 메시지가 아니라 이 메시지에 대한 답장(reply)으로 보내 주세요. 결과가 길어 여러 \
          메시지로 나누면 모두 이 메시지에 대한 답장으로 보내 주세요.",
         instruction.trim(),
-        settings.subagent_model,
-        settings.subagent_effort,
+        model,
+        effort,
     )
 }
 
@@ -1019,6 +1036,8 @@ mod tests {
             subagent_model: "gpt-6.3-astra".into(),
             subagent_effort: "high".into(),
             account: Some(account_fingerprint("acc-1")),
+            subagent_models: Vec::new(),
+            subagent_efforts: Vec::new(),
         }
     }
 
@@ -1054,12 +1073,13 @@ mod tests {
             profile: None,
             timeout: std::time::Duration::from_secs(60),
             dot: Some(&ROUTE),
+            dot_settings: None,
         }
     }
 
     #[test]
     fn the_envelope_forbids_codex_and_asks_for_replies() {
-        let text = envelope("  조사해 주세요  ", &route());
+        let text = envelope("  조사해 주세요  ", "gpt-6.3-astra", "high");
         assert!(text.contains("할 일: 조사해 주세요\n"));
         assert!(text.contains("Codex 를 호출하지 마세요"));
         assert!(text.contains("자체 dots 서브에이전트로 진행하세요"));
@@ -1125,6 +1145,47 @@ mod tests {
             backend.health().await.status.reason.as_deref(),
             Some("dot_backend_disabled")
         );
+    }
+
+    #[tokio::test]
+    async fn a_chosen_setting_goes_into_the_envelope_while_the_policy_still_lists_it() {
+        let dots = Arc::new(FakeDots::new());
+        let backend = backend(dots.clone(), Arc::new(AtomicI64::new(START)));
+        let listed = || DotRoute {
+            subagent_models: vec!["gpt-6.3-astra".into(), "gpt-6.3-luna".into()],
+            subagent_efforts: vec!["high".into(), "xhigh".into()],
+            ..route()
+        };
+        let chosen = DotSettings {
+            model: Some("gpt-6.3-luna".into()),
+            effort: Some("xhigh".into()),
+        };
+        let request = |attempt| Dispatch {
+            dot_settings: Some(&chosen),
+            ..dispatch_request(attempt, "일")
+        };
+        // 목록에서 고른 값이 빠졌다. 결속은 그대로이지만 보내지 않는다 (plan 45 §5.3).
+        *dots.current.lock().unwrap() = Some(DotRoute {
+            subagent_efforts: vec!["high".into()],
+            ..listed()
+        });
+        let sent = backend.dispatch(request("dropped")).await.unwrap();
+        assert_eq!(
+            (sent.delivery, sent.phase, sent.reason.as_deref()),
+            (
+                Delivery::NotSent,
+                Phase::Blocked,
+                Some("dot_binding_changed")
+            )
+        );
+        // 목록만 바뀐 것은 결속 변경이 아니다. 고른 값이 봉투에 들어간다.
+        *dots.current.lock().unwrap() = Some(listed());
+        let sent = backend.dispatch(request("listed")).await.unwrap();
+        assert_eq!(sent.delivery, Delivery::Accepted);
+        let sent = dots.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].1.contains("모델 gpt-6.3-luna, effort xhigh"));
+        assert_eq!(listed().choices().default_effort, "high");
     }
 
     #[tokio::test]

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use super::{Effect, EndReason};
+use super::{DotChoices, DotSettings, Effect, EndReason};
 
 pub(crate) const CHAT: &str = "chatgpt_chat";
 pub(crate) const CODEX: &str = "codex_thread";
@@ -53,6 +53,73 @@ pub(crate) struct DotRoute {
     /// dots 가 보낼 때 쓰는 자격 증명의 계정 지문(hex)이다. 정책 파일에는 없고, 제출할 때 composition 이 채운다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// 보낼 때 고를 수 있는 모델과 effort 이다 (plan 45 §5.1). 비었으면 기본값 하나이다. 결속 비교에는 들지 않는다:
+    /// 줄의 일은 고른 값이 아직 목록에 있는지만 본다 (§5.3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subagent_models: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subagent_efforts: Vec<String>,
+}
+
+impl DotRoute {
+    pub(crate) fn choices(&self) -> DotChoices {
+        let or_default = |list: &[String], default: &str| {
+            if list.is_empty() {
+                vec![default.to_owned()]
+            } else {
+                list.to_vec()
+            }
+        };
+        DotChoices {
+            models: or_default(&self.subagent_models, &self.subagent_model),
+            efforts: or_default(&self.subagent_efforts, &self.subagent_effort),
+            default_model: self.subagent_model.clone(),
+            default_effort: self.subagent_effort.clone(),
+        }
+    }
+
+    /// 빈 칸을 기본값으로 채운다. 목록에 없는 값은 거절한다: 다른 값으로 바꾸어 보내지 않는다 (§5.2).
+    pub(crate) fn resolve(&self, requested: &DotSettings) -> Result<DotSettings> {
+        let resolved = DotSettings {
+            model: Some(
+                requested
+                    .model
+                    .clone()
+                    .unwrap_or_else(|| self.subagent_model.clone()),
+            ),
+            effort: Some(
+                requested
+                    .effort
+                    .clone()
+                    .unwrap_or_else(|| self.subagent_effort.clone()),
+            ),
+        };
+        ensure!(self.allows(&resolved), "dot_settings_not_allowed");
+        Ok(resolved)
+    }
+
+    /// 값이 지금 목록에 있다. 빈 칸은 기본값이므로 늘 있다.
+    pub(crate) fn allows(&self, settings: &DotSettings) -> bool {
+        let choices = self.choices();
+        settings
+            .model
+            .as_ref()
+            .is_none_or(|model| choices.models.contains(model))
+            && settings
+                .effort
+                .as_ref()
+                .is_none_or(|effort| choices.efforts.contains(effort))
+    }
+
+    /// 목록을 뺀 결속 값이 같다 (plan 43 §5.4.1).
+    pub(crate) fn same_binding(&self, other: &Self) -> bool {
+        let bound = |route: &Self| Self {
+            subagent_models: Vec::new(),
+            subagent_efforts: Vec::new(),
+            ..route.clone()
+        };
+        bound(self) == bound(other)
+    }
 }
 
 impl Default for Route {
@@ -111,6 +178,9 @@ pub(crate) struct BackendFile {
     pub workspace: Option<String>,
     pub subagent_model: Option<String>,
     pub subagent_effort: Option<String>,
+    /// 보낼 때 고를 수 있는 값이다 (plan 45 §5.1). 기본값을 담아야 한다.
+    pub subagent_models: Option<Vec<String>>,
+    pub subagent_efforts: Option<Vec<String>>,
 }
 
 impl BackendFile {
@@ -119,6 +189,8 @@ impl BackendFile {
             || self.workspace.is_some()
             || self.subagent_model.is_some()
             || self.subagent_effort.is_some()
+            || self.subagent_models.is_some()
+            || self.subagent_efforts.is_some()
     }
 }
 
@@ -436,18 +508,26 @@ pub(crate) fn resolve_for(
     Ok(route)
 }
 
-/// 사용자 정책의 `dot_room` 값을 읽는다. dot, 작업공간, subagent 모델과 effort 가 모두 있어야 한다.
+/// 사용자 정책의 `dot_room` 값을 읽는다. dot, 작업공간, subagent 모델과 effort 가 모두 있어야 한다. 고를 값의 목록은
+/// 없어도 된다. 있으면 기본값을 담아야 한다 (plan 45 §5.1).
 fn dot_route(backend: Option<&BackendFile>) -> Result<DotRoute> {
-    let setting = |value: Option<&String>| {
-        value
-            .filter(|value| {
-                !value.is_empty()
-                    && value.len() <= 128
-                    && value.bytes().all(|b| {
-                        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~')
-                    })
-            })
-            .cloned()
+    let valid = |value: &String| {
+        !value.is_empty()
+            && value.len() <= 128
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~'))
+    };
+    let setting = |value: Option<&String>| value.filter(|value| valid(value)).cloned();
+    let list = |values: Option<&Vec<String>>, default: &str| -> Result<Vec<String>> {
+        let Some(values) = values else {
+            return Ok(Vec::new());
+        };
+        ensure!(
+            values.len() <= 32 && values.iter().all(valid) && values.iter().any(|v| v == default),
+            "dot_room choices need valid values and the default"
+        );
+        Ok(values.clone())
     };
     let backend = backend.ok_or_else(|| anyhow::anyhow!("dot_room needs user settings"))?;
     let workspace = backend
@@ -462,6 +542,8 @@ fn dot_route(backend: Option<&BackendFile>) -> Result<DotRoute> {
     ) {
         (Some(dot_id), Some(workspace), Some(subagent_model), Some(subagent_effort)) => {
             Ok(DotRoute {
+                subagent_models: list(backend.subagent_models.as_ref(), &subagent_model)?,
+                subagent_efforts: list(backend.subagent_efforts.as_ref(), &subagent_effort)?,
                 dot_id,
                 workspace,
                 subagent_model,
@@ -577,6 +659,54 @@ mod tests {
     }
 
     #[test]
+    fn dot_room_choices_hold_the_default_and_reject_other_values() {
+        let dot = |extra: &str| {
+            manual(
+                &DOT_USER.replace("[feature.manual]", &format!("{extra}\n[feature.manual]")),
+                DOT_REPO,
+                "/work/repo",
+            )
+            .map(|route| route.backends[0].dot.clone().unwrap())
+        };
+        // 목록이 없으면 기본값 하나이다.
+        let plain = dot("").unwrap();
+        assert_eq!(plain.choices().efforts, ["high"]);
+        let listed = dot("subagent_efforts = [\"medium\", \"high\", \"xhigh\"]").unwrap();
+        let choices = listed.choices();
+        assert_eq!(choices.models, ["gpt-6.3-astra"]);
+        assert_eq!(choices.efforts, ["medium", "high", "xhigh"]);
+        assert_eq!(choices.default_effort, "high");
+        assert!(
+            listed.same_binding(&plain),
+            "lists are not part of the binding"
+        );
+        let resolved = listed
+            .resolve(&DotSettings {
+                model: None,
+                effort: Some("xhigh".into()),
+            })
+            .unwrap();
+        assert_eq!(resolved.model.as_deref(), Some("gpt-6.3-astra"));
+        assert_eq!(resolved.effort.as_deref(), Some("xhigh"));
+        let refused = listed.resolve(&DotSettings {
+            model: Some("gpt-6.3-luna".into()),
+            effort: None,
+        });
+        assert_eq!(refused.unwrap_err().to_string(), "dot_settings_not_allowed");
+        // 목록은 기본값을 담고 값의 규칙을 따른다. 저장소는 목록을 적지 못한다.
+        assert!(dot("subagent_efforts = [\"xhigh\"]").is_err());
+        assert!(dot("subagent_models = [\"gpt-6.3-astra\", \"a b\"]").is_err());
+        assert!(
+            manual(
+                DOT_USER,
+                "[backend.dot_room]\nenabled = true\nsubagent_efforts = [\"high\"]",
+                "/work/repo"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn dot_room_needs_the_user_the_repository_and_the_one_workspace() {
         let route = manual(DOT_USER, DOT_REPO, "/work/repo").unwrap();
         assert_eq!(route.backends[0].kind, DOT_ROOM);
@@ -588,6 +718,8 @@ mod tests {
                 subagent_model: "gpt-6.3-astra".into(),
                 subagent_effort: "high".into(),
                 account: None,
+                subagent_models: Vec::new(),
+                subagent_efforts: Vec::new(),
             })
         );
         assert_eq!(route.backends[1].dot, None);

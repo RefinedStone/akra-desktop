@@ -4,7 +4,9 @@ use serde::Deserialize;
 
 use crate::domain::delegation::policy::DotRoute;
 use crate::domain::delegation::usage::UsageChange;
-use crate::domain::delegation::{BackendStatus, ChatSession, Delivery, Phase, Recovery};
+use crate::domain::delegation::{
+    BackendStatus, ChatSession, Delivery, DotChoices, DotSettings, Phase, Recovery,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,6 +53,9 @@ pub(crate) struct BackendHealth {
     /// 사람에게 보일 백엔드의 이름이다. `dot_room` 만 정책이 고른 dot 의 이름을 준다.
     #[serde(default)]
     pub name: Option<String>,
+    /// `dot_room` 만 지금 정책의 고를 값을 준다 (plan 45 §5.4).
+    #[serde(default)]
+    pub dot_choices: Option<DotChoices>,
 }
 
 pub(crate) struct Dispatch<'a> {
@@ -66,6 +71,8 @@ pub(crate) struct Dispatch<'a> {
     pub timeout: std::time::Duration,
     /// `dot_room` 시도가 제출 때 묶은 값이다 (plan 43 §5.4.1). 다른 백엔드는 없다.
     pub dot: Option<&'a DotRoute>,
+    /// `dot_room` 시도의 봉투에 쓰는 모델과 effort 이다 (plan 45 §5.3). 없으면 `dot` 의 기본값이다.
+    pub dot_settings: Option<&'a DotSettings>,
 }
 
 #[derive(Clone, Copy)]

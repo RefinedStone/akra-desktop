@@ -115,6 +115,28 @@ pub struct Delegation {
     /// `dot_room` 이 받아들인 결과 뒤에 잰 계정 사용량 변화이다 (plan 43 §5.5). 재지 않았으면 없다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dot_usage: Option<DotUsage>,
+    /// 봉투에 쓰는 dot subagent 의 모델과 effort 이다 (plan 45 §5.4). `dot_room` 위임에만 있다. 접수 때 기본값을 채운다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dot_settings: Option<DotSettings>,
+}
+
+/// dot subagent 에 요청하는 모델과 effort 이다 (plan 45 §5.2). 접수 요청에서는 빈 칸이 정책의 기본값이다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DotSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
+/// 사용자 정책이 허락한 dot subagent 의 모델과 effort 이다 (plan 45 §5.4). 목록은 기본값을 담는다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DotChoices {
+    pub models: Vec<String>,
+    pub efforts: Vec<String>,
+    pub default_model: String,
+    pub default_effort: String,
 }
 
 /// 계정 사용량 변화 신호이다 (plan 43 §5.5). 같은 계정, 버킷, 창일 때만 숫자이다.
@@ -427,6 +449,9 @@ pub struct DotBackendStatus {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub circuit: Option<Circuit>,
+    /// 보낼 때 고를 수 있는 값이다 (plan 45 §5.4). 정책이 꺼졌으면 없다. 옛 Gateway 도 주지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choices: Option<DotChoices>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -1251,6 +1251,10 @@ pub enum KernelCommand {
         /// Send only to backends of this kind (for example `dot_room`). Fails when the route has none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         backend: Option<String>,
+        /// The dot subagent model and effort. Only with `backend: dot_room`. Empty fields use the policy defaults;
+        /// values outside the user policy lists are rejected.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dot_settings: Option<crate::domain::delegation::DotSettings>,
     },
     CancelDelegation {
         id: String,
@@ -1435,6 +1439,7 @@ pub enum KernelCommandInput {
         parent_callback: Option<crate::domain::delegation::DelegationParentCallback>,
         source_thread_id: Option<String>,
         backend: Option<String>,
+        dot_settings: Option<crate::domain::delegation::DotSettings>,
     },
     CancelDelegation {
         id: String,
@@ -1919,12 +1924,20 @@ impl KernelCommand {
                 parent_callback,
                 source_thread_id,
                 backend,
+                dot_settings,
             } => {
                 if let Some(kind) = &backend
                     && !crate::domain::delegation::policy::is_backend_kind(kind)
                 {
                     return Err(KernelProtocolError::invalid_params(
                         "unknown delegation backend",
+                    ));
+                }
+                if dot_settings.is_some()
+                    && backend.as_deref() != Some(crate::domain::delegation::policy::DOT_ROOM)
+                {
+                    return Err(KernelProtocolError::invalid_params(
+                        "dot_settings needs backend dot_room",
                     ));
                 }
                 if let Some(callback) = &parent_callback
@@ -1956,6 +1969,7 @@ impl KernelCommand {
                     parent_callback,
                     source_thread_id,
                     backend,
+                    dot_settings,
                 });
             }
             Self::CancelDelegation { id } => {
