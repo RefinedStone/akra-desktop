@@ -1511,6 +1511,11 @@ The Gateway records the external documents that a thread mentions, without a mod
   with `dot_target_changed`. `cancel_delegation` with `only_if_not_sent: true` cancels only a job that was not sent
   (in line, or held before sending). When the sending started first, the job is not cancelled and the answer carries
   it with `refused: already_sent`.
+  A Codex turn that Akra runs can send a dot job with `akra kernel delegation submit_delegation --backend dot_room`.
+  When the command has no `source_thread_id` and the environment has `CODEX_THREAD_ID`, the CLI binds the job to that
+  thread and marks it `origin: agent_turn`; the generated kernel skill tells the turn to report the accepted job and
+  end the turn. `origin` is display only. Akra does not yet put the `akra` CLI on the PATH of the turn or pass
+  `AKRA_HOME` (plan 45 P1b), and a sandbox that blocks the Gateway socket makes the command fail as unavailable.
 - Attention has two independent authorities. The repository kernel owns unresolved demands and
   their revisions. A local Desktop profile owns explicit read/unread, snooze and pin choices for
   `(kernel, item ID, revision)`. A new revision starts unread. Viewing a hidden window, losing a

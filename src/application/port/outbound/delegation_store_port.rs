@@ -3,7 +3,8 @@ use anyhow::Result;
 use crate::domain::delegation::policy::Route;
 use crate::domain::delegation::usage::UsageChange;
 use crate::domain::delegation::{
-    ChatSession, Delegation, DelegationListFilter, DelegationParentCallback, DotSettings, MyTurn,
+    ChatSession, Delegation, DelegationListFilter, DelegationOrigin, DelegationParentCallback,
+    DotSettings, MyTurn,
 };
 
 #[derive(Default)]
@@ -19,6 +20,8 @@ pub(crate) struct SubmissionContext<'a> {
     pub dot_settings: Option<&'a DotSettings>,
     /// 사람이 본 dot 경로의 판이다 (plan 45 §5.2). 접수 때의 경로와 다르면 장부에 넣지 않고 거절한다.
     pub expected_dot_target: Option<&'a str>,
+    /// 보낸 쪽이다 (plan 45 §5.7). 표시에만 쓴다.
+    pub origin: Option<DelegationOrigin>,
 }
 
 /// 보내기 전의 일만 취소한 결과이다 (plan 45 §5.5).
