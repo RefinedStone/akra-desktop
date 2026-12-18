@@ -758,13 +758,13 @@ impl KernelSession {
                         KernelQuery::Delegations {
                             source_thread_id,
                             backend,
-                            before,
+                            before_id,
                         } => KernelQueryAnswer::Delegations {
                             delegations: store.list_filtered(
                                 &crate::domain::delegation::DelegationListFilter {
                                     source_thread_id,
                                     backend,
-                                    before,
+                                    before_id,
                                 },
                             )?,
                         },

@@ -131,8 +131,9 @@ pub struct Delegation {
 pub struct DelegationListFilter {
     pub source_thread_id: Option<String>,
     pub backend: Option<String>,
-    /// 앞 페이지의 마지막 `created_at` 이다. 이보다 먼저 만든 일만 준다.
-    pub before: Option<i64>,
+    /// 앞 페이지의 마지막 일의 id 이다. 그 일보다 먼저 장부에 들어온 일만 준다. 시각이 아니라 장부의 순서로 자르므로
+    /// 같은 시각의 일이나 시계가 뒤로 간 일도 빠지거나 겹치지 않는다.
+    pub before_id: Option<String>,
 }
 
 pub(crate) const INSTRUCTION_PREVIEW_CHARS: usize = 200;

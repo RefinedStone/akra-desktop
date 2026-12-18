@@ -3211,10 +3211,9 @@
               "null"
             ]
           },
-          "before": {
-            "format": "int64",
+          "before_id": {
             "type": [
-              "integer",
+              "string",
               "null"
             ]
           },
@@ -14092,10 +14091,9 @@
                 "null"
               ]
             },
-            "before": {
-              "format": "int64",
+            "before_id": {
               "type": [
-                "integer",
+                "string",
                 "null"
               ]
             },

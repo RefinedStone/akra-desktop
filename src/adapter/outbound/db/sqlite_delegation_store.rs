@@ -350,23 +350,29 @@ impl DelegationStorePort for DelegationStore {
 
     fn list_filtered(&self, filter: &DelegationListFilter) -> Result<Vec<Delegation>> {
         let db = self.open()?;
-        // 옛 일은 위임 값에 접수 백엔드가 없다. 그때는 묶은 경로의 첫 백엔드 종류이다.
+        // 옛 일은 위임 값에 접수 백엔드가 없다. 그때는 묶은 경로의 첫 백엔드 종류이고, 경로 행도 없으면 기본 경로의 첫
+        // 종류이다: 목록이 보이는 값 (`project`) 과 같다.
         let mut query = db.prepare(
             "SELECT view, stop_pending, substr(instruction, 1, ?4) FROM delegation
              WHERE (?1 IS NULL OR json_extract(view, '$.source_thread_id') = ?1)
                AND (?2 IS NULL OR coalesce(json_extract(view, '$.requested_backend'),
                     (SELECT json_extract(r.route, '$.backends[0].kind') FROM delegation_route r
-                     WHERE r.id = delegation.id)) = ?2)
-               AND (?3 IS NULL OR json_extract(view, '$.created_at') < ?3)
+                     WHERE r.id = delegation.id), ?5) = ?2)
+               AND (?3 IS NULL OR rowid < (SELECT p.rowid FROM delegation p WHERE p.id = ?3))
              ORDER BY rowid DESC LIMIT 100",
         )?;
+        let default_backend = Route::default()
+            .backends
+            .first()
+            .map(|backend| backend.kind.clone());
         query
             .query_map(
                 params![
                     filter.source_thread_id,
                     filter.backend,
-                    filter.before,
-                    crate::domain::delegation::INSTRUCTION_PREVIEW_CHARS as i64
+                    filter.before_id,
+                    crate::domain::delegation::INSTRUCTION_PREVIEW_CHARS as i64,
+                    default_backend
                 ],
                 |row| {
                     Ok((
@@ -1378,10 +1384,10 @@ mod tests {
                 Some(DOT_ROOM),
             );
         }
-        let filter = |before| DelegationListFilter {
+        let filter = |before_id: Option<&str>| DelegationListFilter {
             source_thread_id: Some("thread-1".into()),
             backend: Some(DOT_ROOM.into()),
-            before,
+            before_id: before_id.map(str::to_owned),
         };
         let jobs = store.list_filtered(&filter(None)).unwrap();
         assert_eq!(
@@ -1393,29 +1399,55 @@ mod tests {
         assert!(jobs[0].current_backend.is_none());
         assert!(
             store
-                .list_filtered(&filter(Some(first.created_at)))
+                .list_filtered(&filter(Some(&first.id)))
                 .unwrap()
                 .is_empty()
         );
-        // 옛 일은 위임 값에 앞부분과 접수 백엔드가 없다. 목록이 장부에서 채운다.
+        // 한 대화에 100 건이 넘으면 장부의 순서로 나눈다. 같은 시각의 일도 빠지거나 겹치지 않는다.
+        let pages = |thread: &str| {
+            let mut seen = Vec::new();
+            let mut before_id: Option<String> = None;
+            loop {
+                let page = store
+                    .list_filtered(&DelegationListFilter {
+                        source_thread_id: Some(thread.into()),
+                        backend: Some(DOT_ROOM.into()),
+                        before_id: before_id.clone(),
+                    })
+                    .unwrap();
+                let Some(last) = page.last() else {
+                    return seen;
+                };
+                before_id = Some(last.id.clone());
+                seen.extend(page.into_iter().map(|job| job.id));
+            }
+        };
+        let many = pages("thread-3");
+        assert_eq!(many.len(), 120);
+        assert_eq!(
+            many.iter().collect::<std::collections::BTreeSet<_>>().len(),
+            120
+        );
+        // 옛 일은 위임 값에 앞부분과 접수 백엔드가 없다. 목록이 장부에서 채운다. 경로 행도 없으면 기본 경로이다.
         let db = store.open().unwrap();
-        let mut old: serde_json::Value = serde_json::from_str(
-            &db.query_row(
-                "SELECT view FROM delegation WHERE id = ?1",
-                [&first.id],
-                |row| row.get::<_, String>(0),
+        let strip = |id: &str| {
+            let mut old: serde_json::Value = serde_json::from_str(
+                &db.query_row("SELECT view FROM delegation WHERE id = ?1", [id], |row| {
+                    row.get::<_, String>(0)
+                })
+                .unwrap(),
             )
-            .unwrap(),
-        )
-        .unwrap();
-        let object = old.as_object_mut().unwrap();
-        object.remove("instruction_preview");
-        object.remove("requested_backend");
-        db.execute(
-            "UPDATE delegation SET view = ?2 WHERE id = ?1",
-            params![first.id, old.to_string()],
-        )
-        .unwrap();
+            .unwrap();
+            let object = old.as_object_mut().unwrap();
+            object.remove("instruction_preview");
+            object.remove("requested_backend");
+            db.execute(
+                "UPDATE delegation SET view = ?2 WHERE id = ?1",
+                params![id, old.to_string()],
+            )
+            .unwrap();
+        };
+        strip(&first.id);
         let jobs = store.list_filtered(&filter(None)).unwrap();
         assert_eq!(jobs[0].requested_backend.as_deref(), Some(DOT_ROOM));
         assert_eq!(
@@ -1427,6 +1459,22 @@ mod tests {
                 .count(),
             200
         );
+        let routeless = submit("routeless", "old", "thread-4", Some(CHAT));
+        strip(&routeless.id);
+        db.execute(
+            "DELETE FROM delegation_route WHERE id = ?1",
+            [&routeless.id],
+        )
+        .unwrap();
+        let shown = store
+            .list_filtered(&DelegationListFilter {
+                source_thread_id: Some("thread-4".into()),
+                backend: Some(CHAT.into()),
+                before_id: None,
+            })
+            .unwrap();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].requested_backend.as_deref(), Some(CHAT));
         assert_eq!(store.list().unwrap().len(), 100);
     }
 

@@ -2268,14 +2268,14 @@ fn non_blank(field: &str, value: String) -> Result<String, KernelProtocolError> 
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KernelQuery {
     /// Newest first, at most 100. Each given field narrows the list: the Codex thread that sent the job, the backend
-    /// kind chosen at submit, and `before` (the `created_at` of the last job of the previous page).
+    /// kind chosen at submit, and `before_id` (the id of the last job of the previous page; pages follow ledger order).
     Delegations {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source_thread_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         backend: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        before: Option<i64>,
+        before_id: Option<String>,
     },
     Delegation {
         id: String,
