@@ -6,7 +6,7 @@
 // Usage: node scripts/agent/guard-tool-use.mjs < hook-input.json. Exit 0 allow, 2 block.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixedSystemGit } from "../ci-quality-bench.mjs";
 
@@ -33,9 +33,44 @@ function words(segment) {
   return [...segment.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((match) => match[1] ?? match[2] ?? match[3]);
 }
 
-/** Simple commands of a shell line: split on ;, &&, ||, |, and new lines. */
+/** The command without heredoc bodies: their lines are data, such as a commit message, not commands. */
+function withoutHeredocs(command) {
+  const lines = command.split("\n"), kept = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    kept.push(lines[index]);
+    for (const [, dash, word] of lines[index].matchAll(/(?<!<)<<(?!<)(-?)\s*['"]?([A-Za-z_]\w*)['"]?/g)) {
+      while (index + 1 < lines.length && (dash ? lines[index + 1].trim() : lines[index + 1]) !== word) index += 1;
+      index += 1;
+    }
+  }
+  return kept.join("\n");
+}
+
+/** Simple commands of a shell line: split on ;, &&, ||, |, and new lines outside quotes and heredocs. */
 function segments(command) {
-  return command.split(/;|&&|\|\||\||\n/).map((segment) => words(segment.trim())).filter((list) => list.length);
+  const text = withoutHeredocs(command), parts = [];
+  let current = "", quote = null;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === "\\" && quote !== "'") {
+      current += char + (text[index + 1] ?? "");
+      index += 1;
+    } else if (quote) {
+      if (char === quote) quote = null;
+      current += char;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      current += char;
+    } else if (char === ";" || char === "\n" || char === "|" || (char === "&" && text[index + 1] === "&")) {
+      parts.push(current);
+      current = "";
+      if (char !== ";" && char !== "\n" && text[index + 1] === char) index += 1;
+    } else {
+      current += char;
+    }
+  }
+  parts.push(current);
+  return parts.map((part) => words(part.trim())).filter((list) => list.length);
 }
 
 /** The words after leading VAR=value assignments and `env`. */
@@ -45,14 +80,19 @@ function program(list) {
   return { assignments: list.slice(0, index), rest: list.slice(index) };
 }
 
-export function protectedPush(command) {
+/** The protected branch a git push would update, or null. `branch()` gives the checked-out branch. */
+export function protectedPush(command, branch) {
   for (const list of segments(command)) {
     const { rest } = program(list);
     const pushAt = rest[0] === "git" ? rest.indexOf("push") : -1;
     if (pushAt < 0) continue;
-    const refspecs = rest.slice(pushAt + 1).filter((word) => !word.startsWith("-")).slice(1);
+    const args = rest.slice(pushAt + 1);
+    const refspecs = args.filter((word) => !word.startsWith("-")).slice(1);
+    // No refspec pushes the current branch; --tags pushes tags only.
+    if (!refspecs.length && !args.includes("--tags")) refspecs.push("HEAD");
     for (const refspec of refspecs) {
-      const target = refspec.replace(/^\+/, "").split(":").pop().replace(/^refs\/heads\//, "");
+      let target = refspec.replace(/^\+/, "").split(":").pop().replace(/^refs\/heads\//, "");
+      if (target === "HEAD" || target === "@" || /\$\(|`/.test(target)) target = branch();
       if (PROTECTED_BRANCHES.has(target)) return target;
     }
   }
@@ -90,11 +130,23 @@ export function editedPaths(input, root) {
     for (const [, path] of command.matchAll(/^\*\*\* (?:Update File|Add File|Delete File|Move to): (.+)$/gm)) paths.push(path.trim());
   }
   const base = input.cwd ?? root;
-  return paths.map((path) => relative(root, isAbsolute(path) ? path : resolve(base, path)).replaceAll("\\", "/"));
+  return paths.map((path) => {
+    const absolute = isAbsolute(path) ? path : resolve(base, path);
+    const top = /^\.\.(?:[\\/]|$)/.test(relative(root, absolute)) ? checkoutOf(absolute, root) : root;
+    return relative(top, absolute).replaceAll("\\", "/");
+  });
 }
 
-/** The decision for one hook input. `identity()` gives { active, expected } GitHub logins. */
-export function decide(input, { root, identity }) {
+/** The checkout that holds a path outside the hook's root, such as a linked worktree edited from the main checkout. */
+function checkoutOf(path, fallback) {
+  for (let dir = dirname(path); dirname(dir) !== dir; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) return dir;
+  }
+  return fallback;
+}
+
+/** The decision for one hook input. `identity()` gives { active, expected } GitHub logins; `branch()` the checked-out branch. */
+export function decide(input, { root, identity, branch }) {
   const toolInput = input.tool_input ?? {};
   for (const path of editedPaths(input, root)) {
     const generated = GENERATED.find(({ prefix }) => path === prefix || path.startsWith(prefix));
@@ -102,9 +154,9 @@ export function decide(input, { root, identity }) {
   }
   if (input.tool_name !== "Bash" || typeof toolInput.command !== "string") return { block: false };
   const command = toolInput.command;
-  const branch = protectedPush(command);
-  if (branch) {
-    return { block: true, reason: `git push to ${branch} is not allowed. Fix: push a branch and open a PR to dev (skill akra-deliver).` };
+  const pushed = protectedPush(command, branch);
+  if (pushed) {
+    return { block: true, reason: `git push to ${pushed} is not allowed. Fix: push a branch and open a PR to dev (skill akra-deliver).` };
   }
   const write = ghWrite(command);
   if (!write) return { block: false };
@@ -137,7 +189,8 @@ function systemIdentity(root) {
 function main() {
   const input = JSON.parse(readFileSync(0, "utf8") || "{}");
   const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
-  const decision = decide(input, { root, identity: () => systemIdentity(root) });
+  const branch = () => run(fixedSystemGit(), ["-C", input.cwd ?? root, "branch", "--show-current"], root);
+  const decision = decide(input, { root, identity: () => systemIdentity(root), branch });
   if (!decision.block) return 0;
   console.error(decision.reason);
   return 2;

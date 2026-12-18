@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { decide, editedPaths } from "./guard-tool-use.mjs";
@@ -10,8 +13,11 @@ const otherAccount = () => ({ active: "someone-else", expected: "RefinedStone" }
 const repoAccount = () => ({ active: "RefinedStone", expected: "RefinedStone" });
 const bash = (command) => ({ tool_name: "Bash", tool_input: { command }, cwd: root });
 
+const onFeature = () => "feat/x";
+const onDev = () => "dev";
+
 const table = [
-  // [command, identity, blocked?, reason pattern]
+  // [command, identity, blocked?, reason pattern, checked-out branch]
   ["gh pr create --base dev --title-file t --body-file b", otherAccount, true, /would post as someone-else, not RefinedStone/],
   ["gh pr create --base dev --title-file t --body-file b", repoAccount, false],
   ["cd x && gh pr merge 1 --rebase", otherAccount, true, /gh pr merge/],
@@ -36,11 +42,24 @@ const table = [
   ["git push --force origin +feat/x:refs/heads/prerelease", repoAccount, true, /git push to prerelease/],
   ["git -c core.fsmonitor=false push origin dev", repoAccount, true, /git push to dev/],
   ["git push origin feat/dev-tools", repoAccount, false],
+  // A push without a branch name pushes the checked-out branch.
+  ["git push", repoAccount, false, null, onFeature],
+  ["git push", repoAccount, true, /git push to dev/, onDev],
+  ["git push origin HEAD", repoAccount, true, /git push to dev/, onDev],
+  ["git push -u origin \"$(git branch --show-current)\"", repoAccount, true, /git push to dev/, onDev],
+  ["git push -u origin \"$(git branch --show-current)\"", repoAccount, false, null, onFeature],
+  ["git push origin --tags", repoAccount, false, null, onDev],
+  // Heredoc bodies and quoted text are data, not commands.
+  ["git commit -q -F - <<'EOF'\nfix: stop\n\ngh pr merge 12 --rebase\ngit push origin dev\nEOF", otherAccount, false],
+  ["cat > notes.md <<-EOF\n\tgh pr comment 3 --body x\n\tEOF\ngit status", otherAccount, false],
+  ["git commit -m \"fix; gh pr merge 1\ngit push origin main\"", otherAccount, false],
+  ["git commit -q -F - <<'EOF'\nmsg\nEOF\ngh pr merge 1 --rebase", otherAccount, true, /gh pr merge/],
+  ["gh api graphql -f query='\nmutation {\n  resolveReviewThread(input:{threadId:\"T\"}) { thread { id } }\n}'", otherAccount, true, /mutation/],
 ];
 
-for (const [command, identity, blocked, pattern] of table) {
-  test(`${blocked ? "blocks" : "allows"}: ${command} (${identity === repoAccount ? "repo login" : "other login"})`, () => {
-    const decision = decide(bash(command), { root, identity });
+for (const [command, identity, blocked, pattern, branch = onFeature] of table) {
+  test(`${blocked ? "blocks" : "allows"}: ${JSON.stringify(command)} (${identity === repoAccount ? "repo login" : "other login"}, on ${branch()})`, () => {
+    const decision = decide(bash(command), { root, identity, branch });
     assert.equal(decision.block, blocked, decision.reason);
     if (pattern) assert.match(decision.reason, pattern);
   });
@@ -62,6 +81,22 @@ test("edits of generated files are blocked for Claude and Codex", () => {
   assert.match(decide({ ...codexPatch, cwd: root }, { root, identity: repoAccount }).reason, /generate:kernel-protocol/);
   const ordinary = { tool_name: "Edit", tool_input: { file_path: "/repo/src/lib.rs" }, cwd: root };
   assert.equal(decide(ordinary, { root, identity: repoAccount }).block, false);
+});
+
+test("a generated file in a linked worktree is blocked when the session runs in the main checkout", () => {
+  const place = realpathSync(mkdtempSync(join(tmpdir(), "akra-guard-")));
+  try {
+    const main = join(place, "main"), worktree = join(place, "worktrees", "slot");
+    mkdirSync(join(main, ".git"), { recursive: true });
+    mkdirSync(join(worktree, "schema"), { recursive: true });
+    writeFileSync(join(worktree, ".git"), "gitdir: ../../main/.git/worktrees/slot\n");
+    const edit = { tool_name: "Edit", tool_input: { file_path: join(worktree, "schema/akra-kernel-spec.json") }, cwd: main };
+    assert.match(decide(edit, { root: main, identity: repoAccount }).reason, /schema\/akra-kernel-spec\.json is generated/);
+    const outside = { tool_name: "Edit", tool_input: { file_path: join(place, "loose/schema/akra-kernel-spec.json") }, cwd: main };
+    assert.equal(decide(outside, { root: main, identity: repoAccount }).block, false);
+  } finally {
+    rmSync(place, { recursive: true, force: true });
+  }
 });
 
 test("the command blocks with exit 2 and a reason, and allows with exit 0", () => {
