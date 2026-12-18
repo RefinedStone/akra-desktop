@@ -1,6 +1,6 @@
 # 46. 에이전트 하네스 문서 구조: 짧은 지도, 저장소 스킬, 결정적 검사
 
-상태: **제안**. 현재 저장소 구조를 설명하지 않는다. · 기준일: 2026-12-18 (Asia/Seoul) · 기준 커밋: `bbbea2804` (`origin/dev`) ·
+상태: **결정됨**. 사람이 Q-46-1 – Q-46-5 를 모두 권장안으로 골랐다 (2026-12-18, §13). 구현은 조각 H1 – H9 (§11) 로 한다. 현재 저장소 구조는 아직 바뀌지 않았다. · 기준일: 2026-12-18 (Asia/Seoul) · 기준 커밋: `bbbea2804` (`origin/dev`) ·
 관련: [개발 안내](../reference/development.md), [문서 지도](../README.md), [plan 44 기획 화면](44-plan-screen-scenarios.md)
 
 ## 한 줄 요약
@@ -46,7 +46,9 @@
 | 2026-09-11 | OpenAI: 지시를 자주 다시 보고, 필요 없으면 지운다. 편집마다 문서 묶음이나 저장소 지도를 요구하는 것은 과하다. `SKILL.md` 는 문서와 스크립트를 가리키는 최소 라우터이다 | [S5] |
 | 2026-09-18 무렵 | Claude Code v2.1.277 부터 `AGENTS.md` 를 직접 읽는다. 기본 모드에서는 `CLAUDE.md` 가 있으면 `AGENTS.md` 를 읽지 않는다 | [S9] |
 | 2026-09-30 | `openai/codex` 가 루트 `AGENTS.md` (320 줄) 와 저장소 스킬 전부를 지웠다 (PR #49713, 19 파일, 2,310 줄 삭제). 이유는 PR 에 없다. 중첩 `AGENTS.md` 는 남았다 | [S6] |
+| 2026-10-14 | 지시 하나를 실측으로 고른다: 그 지시가 잘못 이끈 지난 세션의 프롬프트를 같은 스냅샷에서 지시가 있을 때와 없을 때 두 번 다시 돌리고, 품질, 도구 호출, 토큰, 시간을 비교한다 | [S21] |
 | 2026-10-22 | Agent Skills 표준이 Agentic AI Foundation 으로 갔다. `AGENTS.md` 는 2025-12-09 에 갔다 | [S12], [S13] |
+| 2026-11-24 | 운영 runbook 은 스킬로 만든다. 에이전트의 자료 접근은 읽기 전용의 작은 범위에서 시작하고 필요할 때 넓힌다 | [S22] |
 | 2026-12 | Codex 문서는 `learn.chatgpt.com` 으로 옮겼다. 저장소 스킬은 `.agents/skills/`, hooks 는 기본으로 켜짐 (`.codex/hooks.json`), rules 는 실험 (`.codex/rules/*.rules`). 프로젝트 `.codex/` 는 신뢰한 프로젝트에서만 읽는다. CLI 0.176.0 부터 스킬 목록에 설명이 없다 (이름과 위치만) | [S7] |
 
 ### 2.3 도구별 지금 동작
@@ -131,6 +133,8 @@
 - 큰 참조 문서를 나누지 않는다. 에이전트는 `rg` 로 절을 찾는다. 나누면 링크 비용이 크다. 문서 검사기가 생긴 뒤 다시 본다.
 - `tests/architecture_boundaries.rs` 를 나누지 않는다. 메시지만 고친다.
 - Claude subagent (`.claude/agents/`), plugin, Codex `.codex/rules` 는 쓰지 않는다.
+- 지시를 바꿀 때 지난 세션을 다시 돌려 비교하는 실측 [S21] 은 기본 절차로 두지 않는다. 모델 턴이 든다 (Codex 토큰 최소화
+  규칙). 사람이 허락할 때만 한다.
 
 ### 4.2 파일 배치
 
@@ -292,18 +296,27 @@ Node 기본 모듈만 쓴다. `Dev Gate` 가 base 의 사본으로 PR 의 파일
 ### 7.3 hooks 가드 (Q-46-3)
 
 - 스크립트 하나 (`scripts/agent/guard-tool-use.mjs`) 가 stdin 의 JSON 을 읽고, 막을 때 종료 코드 2 와 stderr 의 고치는 방법을
-  낸다. Claude 는 `.claude/settings.json` 의 `PreToolUse`, Codex 는 `.codex/hooks.json` 의 `PreToolUse` 가 부른다.
+  낸다. Claude 는 `.claude/settings.json` 의 `PreToolUse` (`"$CLAUDE_PROJECT_DIR"` 기준 경로), Codex 는 `.codex/hooks.json` 의
+  `PreToolUse` 가 부른다. Codex 는 명령을 세션의 cwd 에서 돌리므로 git root 기준 경로로 부른다 [S7].
+- 입력: 셸 명령은 두 도구 모두 `tool_input.command` 이다. 파일 편집은 Claude 가 `Edit`, `Write` 의 `tool_input.file_path`, Codex 가
+  `apply_patch` 의 `tool_input.command` (patch 글의 `*** Update File:` 등 줄) 이다.
 - 막는 것:
-  - `scripts/gh-akra.sh` 밖의 GitHub 쓰기: `gh pr create|merge|comment|review|edit`, `gh issue create|comment`, 쓰는 `gh api`
-    (`-X POST|PATCH|PUT|DELETE`, `mutation`). 메시지: `Use bash scripts/gh-akra.sh ... (RefinedStone identity).`
+  - 신원이 맞지 않는 GitHub 쓰기: `gh pr create|merge|comment|review|edit|close`, `gh issue create|comment|edit|close`, 쓰는
+    `gh api` (`-X POST|PATCH|PUT|DELETE`, `-f`·`-F` 가 있는 호출, `graphql` 의 `mutation`). 가드는 실행 경로가 아니라 신원을 본다:
+    활성 `gh` 의 로그인 (`gh api user --jq .login`) 이 `git config --get akra.githubLogin` 과 같으면 허용한다. 다르거나 확인하지
+    못하면 막고 `bash scripts/gh-akra.sh ...` 를 쓰라고 말한다. 그래서 Windows 에서 네이티브 `gh` 가 RefinedStone 이면 지금의
+    Windows 경로 ([개발 안내](../reference/development.md#github-identity)) 가 그대로 돈다. `scripts/gh-akra.sh` 를 거치는 명령과
     읽는 `gh` 는 막지 않는다.
   - `main`, `prerelease`, `dev` 로 가는 `git push`. 메시지: `Push a branch and open a PR to dev.`
   - 생성 파일의 편집: `desktop/src/shared/protocol/generated/`, `desktop/src/shared/kernel-protocol/generated/`,
     `assets/app-server/hub-skills/akra-kernel/SKILL.md`, `schema/akra-kernel-spec.json`. 메시지는 다시 만드는 명령을 말한다.
+- 시험은 허용과 거절의 표이다. 신원 확인은 함수로 바꿔 넣어서 POSIX 와 Windows 의 두 경우 (기본 `gh` 가 다른 계정, 네이티브
+  `gh` 가 RefinedStone) 를 모두 본다.
 - `.gitignore` 의 `.codex` 를 `.codex/*` 와 `!.codex/hooks.json` 으로 바꾼다.
-- Codex 는 hook 마다 해시로 신뢰한다. 사람이 `/hooks` 에서 한 번 승인해야 돈다.
+- Codex 는 hook 마다 해시로 신뢰한다. 사람이 `/hooks` 에서 한 번 승인해야 돈다. linked worktree 에서는 메인 checkout 의 같은 폴더
+  에서도 hook 을 읽는다 [S7].
 - 가드는 실수를 막는 장치이고 보안 경계가 아니다. 셸 문자열 검사이므로 돌아갈 수 있다.
-- Stop hook (작업이 끝날 때 `git diff --check` 등) 은 넣지 않는다. `Dev Gate` 가 이미 본다. 결정이 C 이면 넣는다.
+- Stop hook (작업이 끝날 때 `git diff --check` 등) 은 넣지 않는다. `Dev Gate` 가 이미 본다.
 
 ## 8. 기획 상태와 목록
 
@@ -341,27 +354,30 @@ Node 기본 모듈만 쓴다. `Dev Gate` 가 base 의 사본으로 PR 의 파일
 
 ## 11. 조각과 견적
 
+`Dev Gate` 는 base 사본의 검사기로 PR 의 파일을 본다. 그래서 검사 규칙을 켜는 조각은 그 규칙이 요구하는 파일과 같은 PR 에 둔다.
+검사기의 시험 하나가 저장소 자신이 검사기를 통과하는지 본다. 그래서 head 의 검사기와 head 의 파일이 어긋나면 그 PR 의 Node
+시험이 실패한다.
+
 | 조각 | 내용 | 견적 | 검사 |
 | --- | --- | --- | --- |
 | H0 | 이 기획 | 끝 | `git diff --check`, `check-plan-screens.mjs` |
-| H1 | 문서 검사기 D1–D6 과 시험, `Dev Gate` 단계. `.agents/`, `.claude/`, `.codex/` 경로의 CI 범위 분류를 확인한다 | 0.5 일 | `node --test`. workflow 가 바뀌므로 `Dev Gate` 가 증명한다 |
-| H2 | 루트 `AGENTS.md` 를 지도로 (§5), `desktop/CLAUDE.md`, `docs/plan/AGENTS.md` 와 `CLAUDE.md`, `docs/agent/README.md` 지움, `.gemini/styleguide.md` 와 그 시험 줄임 | 0.5 일 | H1 검사기. Claude `/context` 로 하위 지시가 읽히는지 본다 |
-| H3 | `akra-deliver` 스킬, `.claude/skills` 연결, `pr-review-state.mjs` 와 시험 | 1 일 | 열린 PR 하나에 읽기만으로 돌린다 |
-| H4 | `akra-boundaries` 스킬, `check-boundaries.sh`, 경계 시험 메시지의 `fix` (규칙 20 개) | 0.5–1 일 | `cargo test --locked --test architecture_boundaries` |
-| H5 | `akra-gateway-probe` 스킬과 `gateway-probe.mjs` | 1 일 | 실제 Gateway, 모델 턴 없음 |
-| H6 | 기획 상태 닫힌 목록, 옛 기획 머리말 변환, `docs/plan/README.md` 생성, D7 과 D8 | 0.5–1 일 | 검사기 |
-| H7 | hooks 가드 (Q-46-3 이 B 또는 C 일 때) | 0.5 일 | 막을 명령과 통과할 명령의 표 시험. Codex hook 입력 모양을 실측한다 |
+| H1 | 문서 검사기 D1–D6 과 시험 (저장소 자신이 통과하는가 포함), 지금 파일이 D2 를 통과하도록 `desktop/CLAUDE.md`. `Dev Gate` 에는 아직 연결하지 않는다 (base 에 검사기가 없다) | 0.5 일 | `node --test` |
+| H2 | 루트 `AGENTS.md` 를 지도로 (§5, Q-46-5 의 검사 범위), `docs/plan/AGENTS.md` 와 `CLAUDE.md`, `docs/agent/README.md` 지움, `.gemini/styleguide.md` 와 그 시험 줄임, `development.md` 의 두 줄 (§10), `Dev Gate` 에 검사기 단계 (이제 base 에 있다) | 0.5 일 | base 의 H1 검사기. Claude `/context` 로 하위 지시가 읽히는지 본다 |
+| H3 | `akra-deliver` 스킬, `.claude/skills` 연결, 지도의 스킬 색인 한 줄, `pr-review-state.mjs` 와 시험 | 1 일 | base 검사기의 D4–D6. 열린 PR 하나에 읽기만으로 돌린다 |
+| H4 | `akra-boundaries` 스킬과 연결과 색인, `check-boundaries.sh`, 경계 시험 메시지의 `fix` (규칙 20 개) | 0.5–1 일 | `cargo test --locked --test architecture_boundaries` |
+| H5 | `akra-gateway-probe` 스킬과 연결과 색인, `gateway-probe.mjs` | 1 일 | 실제 Gateway, 모델 턴 없음 |
+| H6 | 기획 상태 닫힌 목록, 옛 기획 머리말 변환, `docs/plan/README.md` 생성, 두 지도의 기획 목록을 링크로, 검사기의 D7 과 D8 | 0.5–1 일 | 검사기 시험 (D7·D8 은 머지 뒤 base 에서 켜진다) |
+| H7 | hooks 가드 (§7.3) | 0.5 일 | 허용과 거절의 표 시험, 두 플랫폼의 신원 경우 |
 | H8 | 낡은 자료 정리 (Q-46-4) | 0.5 일 | 참조하는 시험과 workflow |
 | H9 | 개인 메모리 정리: 옮긴 항목을 저장소 경로로 바꾼다 | 0.1 일 | 저장소 밖 |
 
-순서: H1 → H2 → H3, H4, H5 (서로 독립) → H6 → H7 → H8 → H9. 검사기는 base 사본이 돌므로 H1 이 먼저 머지되어야 H2 부터
-검사된다. Q-46-5 는 H2 의 `AGENTS.md` 글에 들어간다.
+순서: H1 → H2 → H3 → H4 → H5 → H6 → H7 → H8 → H9. H3–H5 는 모두 지도의 스킬 색인을 고치므로 차례로 머지한다.
 
 ## 12. 위험
 
 | 위험 | 대응 |
 | --- | --- |
-| 검사기의 오탐이 모든 PR 을 막는다 | 처음에는 D1–D6 만. 기획 (D7) 은 46 부터. 고친 검사기는 머지 뒤에 효과가 있으므로 오탐을 찾으면 바로 작은 PR 로 고친다 |
+| 검사기의 오탐이 모든 PR 을 막는다 | 처음에는 D1–D6 만. 기획 (D7) 은 H6 부터. 저장소 자신이 통과하는지 시험이 본다. 고친 검사기는 머지 뒤에 효과가 있으므로 오탐을 찾으면 바로 작은 PR 로 고친다 |
 | 지도를 줄이면 Codex 가 전에 따르던 세부를 놓친다 | 지우는 줄은 검사가 강제하거나 다른 곳으로 옮긴 줄만이다. 옮길 곳이 없으면 남긴다 |
 | 스킬의 자동 호출이 불안정하다 (53%, Codex 0.176 의 설명 없는 목록) | 지도의 스킬 색인 (R5). 사람이 이름으로 부를 수 있다 |
 | Windows checkout 에서 symlink 가 글 파일이 된다 | 사람 개발 기계는 macOS 이다. Windows CI 는 스킬을 쓰지 않는다. 문제가 되면 Q-46-1 C (복사 생성) 로 바꾼다 |
@@ -370,13 +386,15 @@ Node 기본 모듈만 쓴다. `Dev Gate` 가 base 의 사본으로 PR 의 파일
 
 ## 13. 결정
 
-| id | 질문 | 고를 것 | 권장 |
+| id | 질문 | 고를 것 | 권장과 결정 |
 | --- | --- | --- | --- |
-| Q-46-1 | 스킬 원본의 위치 | A `.agents/skills` 원본 + `.claude/skills` symlink / B `.claude/skills` 원본 + `.agents/skills` symlink / C 두 곳에 복사 생성 + 같음 검사 | A: Codex, Copilot, Grok Build, Gemini CLI 가 공통으로 읽는다. Claude 는 연결 하나 |
-| Q-46-2 | 결정적 스크립트의 위치 | A 모두 `scripts/agent/` / B 모두 스킬의 `scripts/` / C 섞음: CI 나 다른 스크립트도 쓰면 `scripts/agent/`, 그 스킬만 쓰면 스킬의 `scripts/` | C: 공유하는 검사는 사본이 하나이고, 스킬 전용 조립은 스킬과 같이 움직인다 |
-| Q-46-3 | hooks | A 안 함 / B `PreToolUse` 가드만 (§7.3) / C 가드 + Stop 검사 | B: 실제 사고 (#3156) 를 결정적으로 막는다. Stop 검사는 `Dev Gate` 와 겹친다 |
-| Q-46-4 | 낡은 자료 (§9) | A 참조를 고치고 지움 (git 기록에 남는다) / B `docs/archive/` 로 옮김 / C 그대로 | A |
-| Q-46-5 | 로컬 검사 범위 | A `AGENTS.md` 를 "관련 시험과 경계 검사 먼저, `agent-plan.mjs --run` 은 PR 전에 사람이 원할 때" 로 바꿈 / B 지금대로 (`agent-plan.mjs --run`, Claude 만 전역 규칙) / C `agent-plan.mjs` 에 좁은 모드를 더함 (새 기획) | A: 두 도구가 같은 규칙을 따른다. `Dev Gate` 가 PR 에서 계속 본다 |
+| Q-46-1 | 스킬 원본의 위치 | A `.agents/skills` 원본 + `.claude/skills` symlink / B `.claude/skills` 원본 + `.agents/skills` symlink / C 두 곳에 복사 생성 + 같음 검사 | A: Codex, Copilot, Grok Build, Gemini CLI 가 공통으로 읽는다. Claude 는 연결 하나 **결정: A** (2026-12-18) |
+| Q-46-2 | 결정적 스크립트의 위치 | A 모두 `scripts/agent/` / B 모두 스킬의 `scripts/` / C 섞음: CI 나 다른 스크립트도 쓰면 `scripts/agent/`, 그 스킬만 쓰면 스킬의 `scripts/` | C: 공유하는 검사는 사본이 하나이고, 스킬 전용 조립은 스킬과 같이 움직인다 **결정: C** (2026-12-18) |
+| Q-46-3 | hooks | A 안 함 / B `PreToolUse` 가드만 (§7.3) / C 가드 + Stop 검사 | B: 실제 사고 (#3156) 를 결정적으로 막는다. Stop 검사는 `Dev Gate` 와 겹친다 **결정: B** (2026-12-18) |
+| Q-46-4 | 낡은 자료 (§9) | A 참조를 고치고 지움 (git 기록에 남는다) / B `docs/archive/` 로 옮김 / C 그대로 | A **결정: A** (2026-12-18) |
+| Q-46-5 | 로컬 검사 범위 | A `AGENTS.md` 를 "관련 시험과 경계 검사 먼저, `agent-plan.mjs --run` 은 PR 전에 사람이 원할 때" 로 바꿈 ([S5]: 안전한 로컬 시험에는 미리 허락을 주고, 시험을 재촉하는 지시는 줄인다) / B 지금대로 (`agent-plan.mjs --run`, Claude 만 전역 규칙) / C `agent-plan.mjs` 에 좁은 모드를 더함 (새 기획) | A: 두 도구가 같은 규칙을 따른다. `Dev Gate` 가 PR 에서 계속 본다 **결정: A** (2026-12-18) |
+
+사람이 다섯 결정을 모두 권장안으로 골랐다 (2026-12-18, "결정필요안 전부 당신 권장레벨로 적용").
 
 ## 14. 출처
 
@@ -405,15 +423,18 @@ Node 기본 모듈만 쓴다. `Dev Gate` 가 base 의 사본으로 PR 의 파일
 - [S19] Birgitta Böckeler, "Harness engineering", 2026-04-02, <https://martinfowler.com/articles/harness-engineering.html>
 - [S20] [Copilot skills](https://docs.github.com/en/copilot/concepts/agents/about-agent-skills), [Grok Build skills](https://docs.grok.com/build/agents-window/skills),
   [Gemini CLI skills](https://geminicli.com/docs/cli/skills/)
+- [S21] OpenAI, "Maintaining software with the GPT-6 family", 2026-10-14, <https://developers.openai.com/blog/maintaining-software-with-the-gpt-6-family>
+- [S22] OpenAI, "Production monitoring with Codex", 2026-11-24, <https://developers.openai.com/blog/production-monitoring-with-codex>
 
 확인하지 않은 것:
 
 - Claude Code 2.1.352 가 이 저장소에서 `desktop/AGENTS.md` 를 읽는지. 문서상 읽지 않는다. H2 에서 `/context` 로 본다.
 - Claude Code 가 symlink 한 스킬 폴더를 따르는지. 이슈 댓글이 근거이다. H3 에서 본다.
-- Codex hook 의 `PreToolUse` 입력 모양 (셸 명령의 칸 이름, `apply_patch` 의 경로). H7 에서 실측한다.
+- Codex hook 이 실제 세션에서 위 입력 모양으로 오는지. 문서 [S7] 기준이다. H7 에서 실측한다.
 - Codex 0.176.0 이후 설명이 없는 스킬 목록이 자동 호출에 주는 영향.
 - OpenAI 가 `openai/codex` 의 루트 `AGENTS.md` 와 스킬을 지운 이유.
-- [S5], [S7] 의 내용은 조사 에이전트가 읽었다. 이 문서의 작성자는 [S6], [S8] 만 직접 다시 확인했다.
+- [S5], [S7] 의 대부분은 조사 에이전트가 읽었다. 이 문서의 작성자는 [S6], [S8], [S21], [S22], [S5] 의 `AGENTS.md` 절, [S7] 의
+  hooks 입력 모양을 직접 다시 확인했다. 모든 OpenAI 링크가 열리고 제목이 맞는 것을 확인했다 (2026-12-18).
 - `.agents/`, `.claude/`, `.codex/` 경로를 `Dev Gate` 의 범위 분류가 어떻게 다루는지. H1 에서 본다.
 
 ## 15. 사용자 화면
