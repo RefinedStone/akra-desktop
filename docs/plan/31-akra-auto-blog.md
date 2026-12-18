@@ -1,6 +1,6 @@
 # 31. 자동 기술 블로그 (auto blog) 수정 기획
 
-상태: **구현 중**. B1, B2 를 구현했다 (§17). 나머지는 현재 제품 동작을 설명하지 않는다. 세부 계약은 조각마다 다시 정한다. · 기준일: 2026-11-23 (Asia/Seoul) ·
+상태: **구현 중**. B1, B2 를 구현했다 (§11). 나머지는 현재 제품 동작을 설명하지 않는다. 세부 계약은 조각마다 다시 정한다. · 기준일: 2026-11-23 (Asia/Seoul) ·
 기준 커밋: `70966a27` (`origin/prerelease`) ·
 관련: [현재 기술 블로그 확장](30-tech-blog-extension.md), [커널 확장 구조](30-kernel-extensions-and-storage-analysis.md),
 [plan 20 관찰-제안](20-akra-observe-and-offer.md), [plan 23 주의 항목](23-akra-attention-items.md),

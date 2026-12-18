@@ -37,7 +37,7 @@ Plans are not implementation truth. Read each plan's status line and evidence da
 | 29 | [29-D3. 위임 실행: ChatGPT 채팅 백엔드](29-d3-chatgpt-chat-backend.md) | 부분 구현 | - |
 | 29 | [29-D4. 위임 실행: 경로와 대체](29-d4-routing-and-fallback.md) | 부분 구현 | 2026-11-21 |
 | 29 | [29-D5. 위임 실행: 기능 바인딩과 PR 자동 리뷰](29-d5-feature-binding-and-pr-review.md) | 완료 | 2026-11-21 |
-| 29 | [29-D6. 위임 실행: 에이전트 입구와 Desktop 화면](29-d6-agent-entry-and-desktop.md) | 부분 구현 | 2026-11-21 |
+| 29 | [29-D6. 위임 실행: 에이전트 입구와 Desktop 화면](29-d6-agent-entry-and-desktop.md) | 완료 | 2026-11-21 |
 | 29 | [29-D7. 위임 실행: akra-tunnel 을 akra-tunnel-core 와 frontend 로 나누기](29-d7-akra-tunnel-core.md) | 완료 | 2026-11-21 |
 | 29 | [참고: codex-chatgpt-web 의 숨긴 브라우저 호출 조사](29-ref-codex-chatgpt-web.md) | 조사 기록 | - |
 | 30 | [Akra 커널 확장 구조와 저장 공간 분석기](30-kernel-extensions-and-storage-analysis.md) | 완료 | 2026-11-21 |
