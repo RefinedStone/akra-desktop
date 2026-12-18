@@ -1,4 +1,5 @@
 import { open } from "node:fs/promises";
+import { basename } from "node:path";
 
 const peMachine = { x64: 0x8664, arm64: 0xaa64 };
 const machCpu = { x64: 0x01000007, arm64: 0x0100000c };
@@ -59,7 +60,7 @@ export async function checkGatewayBinary(path, platform, architecture) {
   const file = await open(path, "r");
   try {
     const matches = platform === "win32" ? await matchesWindows(file, architecture) : await matchesMac(file, architecture);
-    if (!matches) throw new Error(`Expected an akra-gateway executable for ${platform}-${architecture}`);
+    if (!matches) throw new Error(`Expected ${basename(path)} to be an executable for ${platform}-${architecture}`);
   } finally {
     await file.close();
   }

@@ -30,6 +30,7 @@ async function fixture(t, platform) {
   const gateway = platform === "win32" ? "akra-gateway.exe" : "akra-gateway";
   const tunnel = "packaged Tunnel bundle";
   write(`resources/bin/${gateway}`, "packaged Gateway");
+  write(`resources/bin/${platform === "win32" ? "akra.exe" : "akra"}`, "packaged akra CLI");
   write("resources/tunnel-runtime.tar.gz", tunnel);
   write("resources/tunnel-runtime.json", { schemaVersion: 1, platform, architecture, source: "tunnel-runtime.tar.gz",
     sourceCommit: "f".repeat(40), bytes: Buffer.byteLength(tunnel), sha256: sha256(tunnel) });
@@ -39,7 +40,7 @@ async function fixture(t, platform) {
   return { directory, installer, resources, platform, architecture, electronVersion: "45.5.0", sourceHead: "8".repeat(40) };
 }
 
-test("installer sidecars describe ASAR dependencies, unpacked native add-ons, Gateway and Tunnel", async (t) => {
+test("installer sidecars describe ASAR dependencies, unpacked native add-ons, Gateway, akra CLI and Tunnel", async (t) => {
   for (const platform of ["win32", "darwin"]) {
     const input = await fixture(t, platform);
     const document = writeDesktopPackageSbom(input);
@@ -56,6 +57,7 @@ test("installer sidecars describe ASAR dependencies, unpacked native add-ons, Ga
       ["npm:node_modules/outer/node_modules/nested/package.json"]);
     assert.ok(document.components.some(component => component.name === "tunnel-runtime.tar.gz" && component.hashes[0].content === sha256("packaged Tunnel bundle")));
     assert.ok(document.components.some(component => component.name.startsWith("bin/akra-gateway") && component.hashes[0].content === sha256("packaged Gateway")));
+    assert.ok(document.components.some(component => component.name === (platform === "win32" ? "bin/akra.exe" : "bin/akra") && component.hashes[0].content === sha256("packaged akra CLI")));
     assert.equal(document.compositions[0].aggregate, "incomplete");
     assert.ok(!JSON.stringify(document).includes(input.directory));
     assert.throws(() => writeDesktopPackageSbom(input), /EEXIST/);
