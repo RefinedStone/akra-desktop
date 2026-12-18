@@ -6,7 +6,7 @@
 // Usage: node scripts/agent/guard-tool-use.mjs < hook-input.json. Exit 0 allow, 2 block.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixedSystemGit } from "../ci-quality-bench.mjs";
 
@@ -80,6 +80,17 @@ function program(list) {
   return { assignments: list.slice(0, index), rest: list.slice(index) };
 }
 
+/** Each simple command with the directory it runs in: a `cd` carries to the commands after it. */
+function commandsIn(command, cwd) {
+  let dir = cwd;
+  return segments(command).map((list) => {
+    const { assignments, rest } = program(list);
+    const at = dir;
+    if (rest[0] === "cd" && rest[1]) dir = resolve(dir, rest[1]);
+    return { assignments, rest, dir: at };
+  });
+}
+
 /** The git subcommand, its arguments, and the directory after the global options (-C moves it, -c is skipped). */
 function gitCall(rest, dir) {
   let index = 1;
@@ -95,10 +106,7 @@ function gitCall(rest, dir) {
  * A push runs in the checkout that a leading `cd` or `git -C` names, not always in the hook's `cwd`.
  */
 export function protectedPush(command, branch, cwd) {
-  let dir = cwd;
-  for (const list of segments(command)) {
-    const { rest } = program(list);
-    if (rest[0] === "cd" && rest[1]) dir = resolve(dir, rest[1]);
+  for (const { rest, dir } of commandsIn(command, cwd)) {
     if (rest[0] !== "git") continue;
     const git = gitCall(rest, dir);
     if (git.subcommand !== "push") continue;
@@ -123,11 +131,13 @@ export function ghWrite(command) {
   for (const list of segments(command)) {
     const { assignments, rest } = program(list);
     if (rest[0] !== "gh" && !/[\\/]gh(?:\.exe)?$/.test(rest[0] ?? "")) continue;
-    const [group, action] = rest.slice(1);
+    // -R or --repo may come before the subcommand: gh -R owner/name pr comment 1.
+    const ghWords = rest.slice(1).filter((word, index, all) => !/^(-R|--repo)$/.test(all[index - 1]) && !/^(-R|--repo)(=|$)/.test(word));
+    const [group, action] = ghWords;
     const tokenOverride = assignments.some((word) => /^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN)=/.test(word));
     if (GH_WRITE_SUBCOMMANDS[group]?.includes(action)) return { call: `gh ${group} ${action}`, tokenOverride };
     if (group !== "api") continue;
-    const args = rest.slice(2);
+    const args = ghWords.slice(1);
     if (args.includes("graphql")) {
       if (/\bmutation\b/.test(args.join(" "))) return { call: "gh api graphql mutation", tokenOverride };
       continue;
@@ -143,16 +153,17 @@ export function ghWrite(command) {
 /** Repository-relative paths that an edit tool or an apply_patch text changes. */
 export function editedPaths(input, root) {
   const toolInput = input.tool_input ?? {};
-  const paths = [toolInput.file_path, toolInput.notebook_path].filter(Boolean);
-  const command = typeof toolInput.command === "string" ? toolInput.command : "";
-  // A shell command applies a patch only when it runs apply_patch; patch text quoted in a comment body is data.
-  const runsApplyPatch = () => segments(command).some((list) => /^(apply_patch|applypatch)$/.test(program(list).rest[0] ?? ""));
-  if (input.tool_name === "apply_patch" || (command.includes("*** Begin Patch") && runsApplyPatch())) {
-    for (const [, path] of command.matchAll(/^\*\*\* (?:Update File|Add File|Delete File|Move to): (.+)$/gm)) paths.push(path.trim());
-  }
   const base = input.cwd ?? root;
-  return paths.map((path) => {
-    const absolute = isAbsolute(path) ? path : resolve(base, path);
+  const paths = [toolInput.file_path, toolInput.notebook_path].filter(Boolean).map((path) => resolve(base, path));
+  const command = typeof toolInput.command === "string" ? toolInput.command : "";
+  // A shell command applies a patch only when it runs apply_patch, in the directory of its `cd`; quoted patch text is data.
+  const patchDir = input.tool_name === "apply_patch"
+    ? base
+    : command.includes("*** Begin Patch") && commandsIn(command, base).find(({ rest }) => /^(apply_patch|applypatch)$/.test(rest[0] ?? ""))?.dir;
+  if (patchDir) {
+    for (const [, path] of command.matchAll(/^\*\*\* (?:Update File|Add File|Delete File|Move to): (.+)$/gm)) paths.push(resolve(patchDir, path.trim()));
+  }
+  return paths.map((absolute) => {
     const top = /^\.\.(?:[\\/]|$)/.test(relative(root, absolute)) ? checkoutOf(absolute, root) : root;
     return relative(top, absolute).replaceAll("\\", "/");
   });
