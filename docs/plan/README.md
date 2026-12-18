@@ -65,4 +65,4 @@ Plans are not implementation truth. Read each plan's status line and evidence da
 | 43 | [43. dot 위임 백엔드: 병렬로 나눈 일을 dot 의 subagent 에 맡기기](43-dot-delegation-backend.md) | 부분 구현 | 2026-12-16 |
 | 44 | [44. 기획에서 화면까지: 기존 앱 위의 UI 시안과 화면 시나리오](44-plan-screen-scenarios.md) | 부분 구현 | 2026-12-16 |
 | 45 | [45. 입력창과 Akra 턴의 Codex 에서 dot 에 보내기: 모델과 effort, 대화 안의 dot 일](45-dot-composer-send.md) | 완료 | 2026-12-17 |
-| 46 | [46. 에이전트 하네스 문서 구조: 짧은 지도, 저장소 스킬, 결정적 검사](46-agent-harness-docs.md) | 구현 중 | 2026-12-18 |
+| 46 | [46. 에이전트 하네스 문서 구조: 짧은 지도, 저장소 스킬, 결정적 검사](46-agent-harness-docs.md) | 완료 | 2026-12-18 |
