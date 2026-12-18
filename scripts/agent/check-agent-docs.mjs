@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Checks the agent-facing documents (plan 46 §7.1): the AGENTS.md map, the CLAUDE.md links,
 // relative links and repository paths in the map files, and the repository skills.
-// Node built-in modules only, so `Dev Gate` can run the base copy without an install.
+// Node built-in modules and repository scripts only, so `Dev Gate` can run the base copy without an install.
 // Usage: node scripts/agent/check-agent-docs.mjs [--root <dir>]
 // Output: one JSON object on stdout, {"ok","problems"} or {"ok":false,"error"}; each problem or the error also on stderr.
 // Exit 0 ok, 1 error, 2 problems.
@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { dirname, join, posix, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fixedSystemGit } from "../ci-quality-bench.mjs";
 
 export const MAX_ROOT_LINES = 100;
 export const MAX_AGENTS_BYTES = 24 * 1024;
@@ -21,12 +22,15 @@ const MAP_FILES = ["docs/README.md", "docs/plan/README.md"];
 const MARKDOWN_LINK = /\[[^\]]*\]\(([^)\s]+)(?:\s[^)]*)?\)/g;
 const BACKTICK = /`([^`\n]+)`/g;
 const REPO_PATH = /^\.{0,2}\/?[\w.-]+(?:\/[\w.-]*)+$/;
+let systemGit;
+/** Git from the fixed system installation, not from PATH (sonar-project.properties, S4036). */
+const git = () => (systemGit ??= fixedSystemGit());
 const byText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 
 /** Tracked and untracked, not ignored files, as repository-relative POSIX paths. */
 export function listFiles(root) {
   const output = execFileSync(
-    "git",
+    git(),
     ["-c", "core.fsmonitor=false", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
     { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
@@ -96,7 +100,7 @@ function proseLines(text) {
 /** A missing path may name a build output such as `target/`; a directory pattern matches only with a trailing slash. */
 function isIgnored(root, path) {
   try {
-    execFileSync("git", ["-c", "core.fsmonitor=false", "-C", root, "check-ignore", "--no-index", path, `${path}/`], { stdio: "ignore" });
+    execFileSync(git(), ["-c", "core.fsmonitor=false", "-C", root, "check-ignore", "--no-index", path, `${path}/`], { stdio: "ignore" });
     return true;
   } catch {
     return false;
