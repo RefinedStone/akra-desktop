@@ -64,6 +64,8 @@ use crate::domain::kernel_event::KernelCommandDescriptor;
 pub(super) const KERNEL_METHOD_PREFIX: &str = "akra/kernel/";
 /// 이벤트 스레드가 멈춤 표시를 확인하는 간격이다. `detach` 는 커널이 이벤트 채널을 닫게 하므로 보통 더 빨리 끝난다.
 const EVENT_POLL: Duration = Duration::from_millis(200);
+/// 위임 장부의 기록 판을 읽는 간격이다. 줄의 일과 결과가 사람에게 1 초 안에 보인다.
+const DELEGATION_REVISION_EVERY: Duration = Duration::from_secs(1);
 /// 보내기 함이 찼을 때 이벤트 스레드가 다시 보내 보는 간격이다. 그 사이에 멈춤 표시를 확인한다.
 const EVENT_SEND_RETRY: Duration = Duration::from_millis(20);
 /// 한 접속에서 처리를 기다릴 수 있는 커널 요청 수이다. 넘으면 바로 오류로 답한다.
@@ -337,7 +339,7 @@ impl KernelSession {
             attached?.map_err(|error| unavailable(format!("{error:#}")))?;
         if let Some(store) = delegation_store(runtime.clone(), true) {
             self.delegations
-                .track(runtime, store, issue_workspace.clone());
+                .track(runtime.clone(), store, issue_workspace.clone());
         }
         tracing::info!(
             client_name = %request.client_name,
@@ -355,9 +357,10 @@ impl KernelSession {
         let commands = client.commands();
         let outbox = self.outbox.clone();
         let stop = stop_events.clone();
+        let ledger = delegation_store(runtime, false);
         let events = std::thread::Builder::new()
             .name("akra-gateway-kernel-events".to_string())
-            .spawn(move || forward_events(client, outbox, stop))
+            .spawn(move || forward_events(client, outbox, stop, ledger))
             .map_err(|error| unavailable(format!("failed to start the event thread: {error}")))?;
         self.attached = Some(AttachedKernel {
             kernel: response.kernel.clone(),
@@ -931,19 +934,41 @@ impl KernelSession {
 
 /// 커널 이벤트를 `akra/kernel/event` 알림으로 접속에 보낸다. 멈춤 표시, 커널 종료(채널 닫힘), 접속 종료 가운데
 /// 하나가 오면 끝나고 핸들을 버린다. 멈춤 표시를 본 뒤에는 이벤트를 보내지 않는다.
+///
+/// 위임 장부는 커널 밖에 있다. 어느 입구 (Desktop, CLI, Codex 턴) 가 바꾸어도 보이도록 장부의 기록 판을 주기마다 읽고,
+/// 바뀌었으면 `delegations` 이벤트를 보낸다 (plan 45 §5.7).
 fn forward_events(
     client: KernelClientHandle,
     outbox: mpsc::Sender<Message>,
     stop: Arc<AtomicBool>,
+    ledger: Option<delegation::DelegationStore>,
 ) {
+    let read_revision = || ledger.as_ref().and_then(|ledger| ledger.revision().ok());
+    let mut revision = read_revision();
+    let mut revision_read_at = std::time::Instant::now();
     while !stop.load(Ordering::SeqCst) {
-        let event = match client.recv_event(EVENT_POLL) {
-            Ok(event) => event,
-            Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => return,
+        let event = if revision_read_at.elapsed() >= DELEGATION_REVISION_EVERY {
+            revision_read_at = std::time::Instant::now();
+            match read_revision() {
+                Some(next) if Some(next) != revision => {
+                    revision = Some(next);
+                    Some(KernelEvent::Delegations { revision: next })
+                }
+                _ => None,
+            }
+        } else {
+            None
         };
-        let Some(event) = protocol_event(event) else {
-            continue;
+        let event = match event {
+            Some(event) => event,
+            None => match client.recv_event(EVENT_POLL) {
+                Ok(event) => match protocol_event(event) {
+                    Some(event) => event,
+                    None => continue,
+                },
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return,
+            },
         };
         let notification = json!({
             "jsonrpc": "2.0",

@@ -4936,6 +4936,27 @@
         ],
         "type": "object"
       }
+    },
+    {
+      "name": "delegations",
+      "summary": "A delegation job was created or changed state, from any sender (Desktop, CLI, or a Codex turn). Read the delegations query again; the event carries only the ledger revision.",
+      "payload": {
+        "properties": {
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "const": "delegations",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "revision"
+        ],
+        "type": "object"
+      }
     }
   ],
   "records": [
@@ -14097,6 +14118,23 @@
           "required": [
             "type",
             "decision",
+            "revision"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "revision": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": {
+              "const": "delegations",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
             "revision"
           ],
           "type": "object"

@@ -402,6 +402,22 @@ impl DelegationStorePort for DelegationStore {
             .collect()
     }
 
+    fn revision(&self) -> Result<i64> {
+        if !self.exists() {
+            return Ok(0);
+        }
+        let db = Connection::open_with_flags(
+            &self.0,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.busy_timeout(Duration::from_secs(2))?;
+        Ok(db.query_row(
+            "SELECT coalesce(max(sequence), 0) FROM delegation_event",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
     fn detail(&self, id: &str) -> Result<Option<Delegation>> {
         let db = self.open()?;
         let row: Option<(String, bool)> = db
