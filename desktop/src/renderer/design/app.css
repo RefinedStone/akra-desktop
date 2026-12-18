@@ -1188,18 +1188,69 @@ kbd {
   opacity: 1;
 }
 
-/* plan 43 시안 A: 대화 위의 dot 줄과 대화 끝의 카드이다. */
-.dot-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 16px;
-  border-bottom: 1px solid var(--line);
+/* plan 45 시안 B: 입력창 옆의 "dot 에 보내기", 입력창 위의 일의 수, 옆 패널 "dot 일". 일 하나는 plan 43 의 카드 모양이다. */
+.dot-send {
+  position: relative;
+}
+
+.dot-send-pop {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  width: 340px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-l);
+  background: var(--bg-elevated);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14);
+}
+
+.dot-send-pop p {
+  margin: 4px 0 10px;
   font-size: var(--text-s);
 }
 
+.dot-send-model {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.dot-send-pop .goal-mode {
+  margin-bottom: 12px;
+}
+
+.dot-send-actions,
+.dot-card-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.dot-send-actions {
+  justify-content: flex-end;
+}
+
+.dot-jobs-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--text-s);
+}
+
+.dot-jobs {
+  padding: 12px 16px;
+}
+
+.dot-jobs-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .dot-card {
-  margin: 8px 0 24px;
+  margin: 8px 0 12px;
   padding: 14px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-l);
@@ -1212,6 +1263,7 @@ kbd {
 
 .dot-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-bottom: 8px;

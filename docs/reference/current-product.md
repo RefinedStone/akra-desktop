@@ -1475,10 +1475,12 @@ The Gateway records the external documents that a thread mentions, without a mod
     (the default route has only the ChatGPT chat backend); the order of that list is the backend order.
   - The repository's `.akra/delegation.toml` also sets `[backend.dot_room] enabled = true`.
   - The cloud dots client is on (`$AKRA_HOME/dots/cloud-enabled` or `AKRA_DOTS_CLOUD=1`).
-  In a Desktop conversation of that workspace, the dot bar above the conversation shows the dot state.
-  **이 대화의 일을 dot 에 맡기기** sends the text of the newest user message that has text as a job envelope to the
-  dot's message room. Attachments are not sent; if the newest message has only an image, the text of an earlier
-  message is sent. The envelope asks the dot to split the work across its own parallel subagents with the
+  In a Desktop conversation of that workspace, **dot 에 보내기 ▾** beside the send button opens a small window
+  (plan 45 variant B). It sends the composer text, and only that text, as a job envelope to the dot's message room:
+  no earlier conversation and no attachments. The window shows the policy's model and effort choices (a list with one
+  value is not shown) and the reason when the dot cannot take work; its button is **줄에 세우기** while another dot job
+  of the conversation is not finished. An accepted job clears the composer; a refused one keeps the text and shows
+  the reason. The send carries the dot route version that Desktop saw (`expected_dot_target`). The envelope asks the dot to split the work across its own parallel subagents with the
   policy's model and effort and to reply to the envelope. Akra cannot see the subagents; it observes only the
   replies. Akra's ledger runs one dot job at a time. There is no dot-only daily limit, but the shared daily
   submit budget of the delegation policy (`max_started_per_day`, default 20 per UTC day) still applies.
@@ -1488,9 +1490,15 @@ The Gateway records the external documents that a thread mentions, without a mod
   (`dot_other_message`). A thread attachment on a dot reply holds it as a Codex cloud session
   (`dot_opened_codex`). Without a finished turn the job expires at its deadline (default 30 minutes, set by the
   feature's `deadline`). Akra cannot stop the dot's work, and it never resends on its own. After an expired job,
-  check in the dot room whether the dot finished it; send it again only when the card offers **다시 맡기기**
-  (a job with an unknown delivery outcome cannot be retried). The card at the end of the conversation shows the
-  state, the result, and the change that Akra saw in the selected Codex usage bucket, which is display only.
+  check in the dot room whether the dot finished it; send it again only when the job offers **다시 맡기기**
+  (a job with an unknown delivery outcome cannot be retried). Dot jobs are not put into the Codex conversation.
+  The line above the composer counts the conversation's dot jobs (for example `dot 일 2 · 진행 1 · 결과 1`), and
+  **dot 일 보기** opens the right panel **dot 일**; the panel also opens when the conversation sends its first job. The
+  panel lists the conversation's jobs, oldest first, with the state, the chosen values, the sent text, the time, the
+  result, and the change that Akra saw in the selected Codex usage bucket, which is display only. A job sent by a
+  Codex turn shows **Codex 가 보냄**. **Codex 에 넘기기** quotes the result into the composer. **취소 (보내지 않음)**
+  shows only on a job that was not sent and cancels with `only_if_not_sent`; when the sending started first, the panel
+  says so and keeps the job. Desktop reads the list again on the `delegations` event.
   A Codex turn that Akra runs gets `AKRA_HOME` in its shell (`shell_environment_policy.set`), and, when an `akra`
   executable sits beside the running Akra process (for example `target/debug` after `npm run dev`, which now builds
   both `akra-gateway` and `akra`), that folder comes first on `PATH`. The installed Desktop package ships `akra`
@@ -1501,7 +1509,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   not in the list is refused (`dot_settings_not_allowed`). The job records the values it uses
   (`Delegation.dot_settings`) and a retry keeps them. A change of the lists does not hold jobs in line; a job whose
   value was removed from the list waits for a person (`dot_binding_changed`) and is not sent. `dot_backend` and
-  `delegation_backends` give the lists as `dot_room.choices`. Desktop does not choose values yet.
+  `delegation_backends` give the lists as `dot_room.choices`, and Desktop's send window shows them.
   Each job also carries the first 200 characters of its text (`instruction_preview`) and the backend kind chosen at
   submit (`requested_backend`, present before the first attempt). The `delegations` query takes optional
   `source_thread_id`, `backend`, and `before_id` (the id of the last job of the previous page; pages follow the

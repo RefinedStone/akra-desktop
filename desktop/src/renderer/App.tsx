@@ -75,6 +75,7 @@ import { DelegationPanel } from "./work/DelegationPanel";
 import { PrReviewResult, type PrReviewMode, type StoredPrReview } from "./work/PrReviewResult";
 import { delegationActions } from "./work/delegationGateway";
 import { dotActions } from "./conversation/dotDelegationView";
+import { DotJobsLine, DotJobsPanel, DotSendButton, useDotJobs, useDotJobsFeed } from "./conversation/DotDelegation";
 import { DocumentsPanel } from "./work/DocumentsPanel";
 import { WorkTab } from "./work/WorkTab";
 import { openIssueAutomationUrl } from "./kernel/issueAutomationLinks";
@@ -244,7 +245,8 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
   const pullRequest = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary.pullRequest : null;
   const paused = useUiStore(state => state.panel === "review" && state.reviewLayout === "conversation");
   const pinned = useToolPins();
-  const tools = PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (!panelForExtension(id) || enabledExtensions.includes(id)));
+  const dotShown = useDotJobs((state) => state.status !== null);
+  const tools = PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (id !== "dot-jobs" || dotShown) && (!panelForExtension(id) || enabledExtensions.includes(id)));
   const visible = ({ id }: typeof PANELS[number]) => id === "review" || id === "tunnel" || id === panel
     || pinned.pins.includes(id) || (id === "docs" && !!documentCount)
     || (id === "akra.tech-blog" && !!(blog.running || blog.unread));
@@ -396,6 +398,7 @@ function RightPanel({ panel, maximized, allowReviewSplit, delegationEnabled, ena
   const maximizeLabel = extension?.label ?? (panel === "delegation" ? "위임 패널" : panel === "graph" ? "커밋 그래프" : "이슈 패널");
   const zoom = useZoomFactor(panelZoomScope(panel));
   const agentOpened = useAgentUi((state) => state.openedPanel === panel);
+  const dotShown = useDotJobs((state) => state.status !== null);
   return (
     <aside className="right-panel" inert={paused} style={paused ? { display: "none" } : maximized ? undefined : { width }} data-testid="right-panel" data-panel={panel} data-maximized={maximized}>
       {!maximized && <div className="resize-handle" onPointerDown={startResize} />}
@@ -409,7 +412,7 @@ function RightPanel({ panel, maximized, allowReviewSplit, delegationEnabled, ena
           {layout === "split" ? "넓게 보기" : "나란히 보기"}
         </button>}
         <nav className="panel-tab-items" aria-label="오른쪽 패널">
-          {PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (!panelForExtension(id) || enabledExtensions.includes(id))).map((item) => (
+          {PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (id !== "dot-jobs" || dotShown || id === panel) && (!panelForExtension(id) || enabledExtensions.includes(id))).map((item) => (
             <button key={item.id} type="button" className={item.id === panel ? "selected" : undefined} aria-pressed={item.id === panel} onClick={() => openPanel(item.id)}>
               <Icon name={item.icon} size={14} />
               {item.label}
@@ -1042,7 +1045,7 @@ export function App() {
   const dot = useMemo(() => dotActions(
     (method, params) => session.current?.requestDelegation(method, params) ?? Promise.reject(new Error("Gateway 세션이 시작되지 않았습니다.")),
   ), []);
-  const refreshAttention = useCallback(() => session.current?.refreshAttention(), []);
+  const delegationsRevision = useDesktopStore((state) => state.kernel.delegationsRevision ?? 0);
   const readPrReview = useCallback(async (number: number) => {
     const current = session.current;
     if (!current) throw new Error("Gateway 세션이 시작되지 않았습니다.");
@@ -1053,6 +1056,9 @@ export function App() {
     return { review, mode };
   }, []);
   const openThreadId = useDesktopStore((state) => state.openThreadId);
+  // 열린 대화의 dot 일이다 (plan 45). 붙은 kernel 이 그 대화의 작업공간일 때만 읽는다.
+  useDotJobsFeed(connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? dot : undefined,
+    view === "thread" ? openThreadId : null, delegationsRevision);
   const browserThreadId = view === "thread" ? openThreadId : null;
   useEffect(() => {
     void window.akra.browser.agent.setActiveThread(browserThreadId).catch((error: unknown) => toast(errorText(error)));
@@ -1277,8 +1283,6 @@ export function App() {
                   <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()}
                     onDraftTask={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? openTaskEditor : undefined}
                     onQuote={quoteIntoDraft} onFork={() => void forkOpenThread()}
-                    dot={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? dot : undefined}
-                    onDotSettled={refreshAttention}
                     onAnswer={(text) => {
                       const sender = session.current;
                       return submitAgentAnswer(window.akra.agentUi, openThreadId, text,
@@ -1289,7 +1293,9 @@ export function App() {
                 {session.current && <ThreadCompactionControl key={openThreadId ?? ""} controller={session.current.compaction} />}
                 {/* 스레드마다 새로 만든다. 전송 중 표시와 오류가 다른 스레드의 입력창으로 넘어가지 않는다. 초안은 `uiStore` 에 남는다. */}
                 <Slot name="composer">
-                <Composer key={openThreadId ?? ""} actions={composerActions} above={<>
+                <Composer key={openThreadId ?? ""} actions={composerActions}
+                  after={(draft, clear) => <DotSendButton draft={draft} clear={clear} />} above={<>
+                  <DotJobsLine />
                   {mergedPr && cleanupIdentity && openThreadId && tree.cwd && <MergedThreadOffer
                     key={cleanupIdentity} identity={cleanupIdentity}
                     number={mergedPr.number}
@@ -1333,6 +1339,7 @@ export function App() {
               {panel === "tunnel" && <TunnelMonitor key={delegationWorkspace} bridge={window.akra.tunnel} delegationSettings={delegationSettings}
                 readAccount={delegationEnabled && delegationWorkspace && connected && kernelPhase === "attached" && attachedWorkspace === delegationWorkspace ? delegation.accountStatus : undefined}
                 openDelegation={delegationEnabled ? () => openPanel("delegation") : undefined} />}
+              {panel === "dot-jobs" && <DotJobsPanel onQuote={quoteIntoDraft} />}
               {panel === "delegation" && delegationEnabled && (
                 <DelegationPanel
                   key={delegationWorkspace}

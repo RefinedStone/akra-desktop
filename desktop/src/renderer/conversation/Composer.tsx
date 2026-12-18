@@ -105,7 +105,8 @@ function ContextRing({ percent }: { percent: number }) {
   );
 }
 
-export function Composer({ actions, home = false, above, remoteDraftKey, mode, editor }: { mode?: ReactNode; editor?: ReactNode; actions: ComposerActions; home?: boolean; above?: ReactNode; remoteDraftKey?: string }) {
+/** `after` 는 보내기 단추 뒤의 것이다 (plan 45 의 "dot 에 보내기"). 초안과 초안을 비우는 함수를 받는다. */
+export function Composer({ actions, home = false, above, remoteDraftKey, mode, editor, after }: { mode?: ReactNode; editor?: ReactNode; actions: ComposerActions; home?: boolean; above?: ReactNode; remoteDraftKey?: string; after?: (draft: string, clear: () => void) => ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   // 원격 보기에서는 그 호스트의 저장소를 읽는다 (plan 37 A2). 로컬에서는 기본값인 로컬 저장소이다.
@@ -710,6 +711,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
               {sending ? "처리 중" : sendTitle}<Icon name="arrowUp" />
             </button>
             {!home && <AgentArmedMark name="composer/send" />}
+            {!home && after?.(draft, () => setDraft(""))}
           </div>
         </div>}
       </div>

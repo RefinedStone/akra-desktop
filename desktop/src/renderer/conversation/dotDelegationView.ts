@@ -1,21 +1,12 @@
-// plan 43 의 고른 시안 A (대화 카드) 를 제품으로 옮긴 값 층이다 (plan 44 R3). 컴포넌트는 이 값만 받는다.
-// 화면은 데이터로 켠다 (R4): Gateway 가 `dot_room` 상태를 주지 않으면 아무것도 그리지 않는다.
-import { KERNEL_METHOD, type Delegation, type DotBackendStatus, type DotUsage, type KernelCommand, type KernelQuery } from "../../shared/kernel-protocol/generated";
+// plan 45 의 고른 시안 B (입력창에서 dot 에 보내기, 옆 패널 "dot 일") 의 값 층이다. 컴포넌트는 이 값만 받는다.
+// 일 하나의 값 (`dotCardView`) 은 plan 43 의 대화 카드에서 왔다. 화면은 데이터로 켠다 (plan 44 R4): Gateway 가
+// `dot_room` 상태를 주지 않으면 아무것도 그리지 않는다.
+import { KERNEL_METHOD, type Delegation, type DotBackendStatus, type DotSettings, type DotUsage, type KernelCommand, type KernelQuery } from "../../shared/kernel-protocol/generated";
 import { delegationReasonHint } from "../work/delegationHints";
-import type { TurnView } from "./transcript";
 
-/** 대화 위의 dot 줄이다. */
-export interface DotBarView {
-  readonly ready: boolean;
-  readonly label: string;
-  /** 줄 옆의 설명이다. 맡길 수 없으면 그 까닭이다. */
-  readonly note: string | null;
-  readonly canSend: boolean;
-}
-
-/** 대화 끝의 카드이다. */
+/** 옆 패널의 일 하나이다. */
 export interface DotCardView {
-  readonly tone: "working" | "result" | "blocked" | "ended";
+  readonly tone: "queued" | "working" | "result" | "blocked" | "ended";
   readonly badge: string;
   /** dot 이름과 보낸 때이다. */
   readonly meta: string;
@@ -23,8 +14,12 @@ export interface DotCardView {
   readonly usage: string | null;
   /** kernel 이 다시 맡길 수 있다고 한 끝난 위임이다 (`can_retry`). */
   readonly canRetry: boolean;
-  /** 보내지 않고 멈춘 위임이다. 취소하면 dot 줄에서 지금 계정으로 새로 맡길 수 있다. */
+  /** 아직 보내지 않은 일이다 (줄의 일, 보내기 전에 멈춘 일). 보낸 일은 Akra 가 멈출 수 없다. */
   readonly canCancel: boolean;
+  /** 고른 모델과 effort 이다. 고르지 않은 옛 일은 null 이다. */
+  readonly settings: string | null;
+  /** 다른 입구가 보낸 일의 표시이다 (Akra 턴의 Codex). */
+  readonly origin: string | null;
 }
 
 const TERMINAL = new Set(["succeeded", "failed", "cancelled", "expired"]);
@@ -42,6 +37,9 @@ const BACKEND_NOTES: Record<string, string> = {
 export function failureText(message: string): string {
   if (message === "budget_exhausted") return "지금은 더 맡길 수 없습니다. 앞의 일을 아직 멈추는 중이거나 오늘 맡길 수 있는 수를 다 썼습니다.";
   if (message === "backend_not_in_route") return "이 저장소의 위임 경로에 dot 이 없습니다.";
+  if (message === "dot_target_changed") return "dot 설정이 바뀌었습니다. 새 dot 을 확인하고 다시 보내세요.";
+  if (message === "dot_settings_not_allowed") return "고른 모델이나 effort 를 지금 정책이 허락하지 않습니다.";
+  if (message === "already_sent") return "이미 dot 에 보냈습니다. Akra 는 보낸 일을 멈출 수 없습니다.";
   return message;
 }
 
@@ -64,52 +62,47 @@ export function unusable(status: DotBackendStatus | null): boolean {
   return status !== null && (status.state !== "ready" || status.circuit === "open");
 }
 
-/** 이 대화에서 맡긴 위임 중 마지막 것이다. */
-export function threadDelegation(delegations: readonly Delegation[], threadId: string): Delegation | null {
-  let last: Delegation | null = null;
-  for (const delegation of delegations) {
-    if (delegation.source_thread_id === threadId && (!last || delegation.created_at > last.created_at)) last = delegation;
-  }
-  return last;
+const accountMismatch = (delegation: Delegation) =>
+  delegation.state === "awaiting_human" && delegation.reason === "dot_account_mismatch";
+
+/** "dot 에 보내기" 의 값이다. 상태가 없거나, 꺼져 있고 이 대화에 맡긴 일도 없으면 단추가 없다. */
+export interface DotSendView {
+  readonly name: string;
+  /** 보낼 수 없는 까닭이다. 보낼 수 있으면 null 이다. */
+  readonly blocked: string | null;
+  /** 끝나지 않은 일이 있다: 새 일은 줄에 선다. */
+  readonly queues: boolean;
+  /** 고를 값이다. 하나뿐인 칸은 보이지 않는다. 정책이 목록을 주지 않으면 null 이다 (기본값으로 보낸다). */
+  readonly models: readonly string[];
+  readonly efforts: readonly string[];
+  readonly initial: DotSettings | null;
 }
 
-/** 대화의 마지막 사용자 요청이다. dot 에 맡기는 글이다. */
-export function lastRequest(turns: readonly TurnView[]): string | null {
-  for (let turn = turns.length - 1; turn >= 0; turn -= 1) {
-    const items = turns[turn]!.items;
-    for (let index = items.length - 1; index >= 0; index -= 1) {
-      const item = items[index]!;
-      if (item.type !== "userMessage") continue;
-      const text = item.content.map((part) => (part.type === "text" ? part.text : "")).join("\n").trim();
-      if (text) return text;
-    }
-  }
-  return null;
-}
-
-const accountMismatch = (delegation: Delegation | null) =>
-  delegation?.state === "awaiting_human" && delegation.reason === "dot_account_mismatch";
-
-/** dot 줄의 값이다. 상태가 없거나, 꺼져 있고 이 대화에 맡긴 일도 없으면 줄이 없다. */
-export function dotBarView(status: DotBackendStatus | null, delegation: Delegation | null, request: string | null): DotBarView | null {
-  if (!status || (status.reason === "dot_backend_disabled" && !delegation)) return null;
-  const name = status.name ?? "dot";
-  if (accountMismatch(delegation)) {
-    return { ready: false, label: "dot · 계정이 다름", note: "맡긴 일을 보내지 않았습니다. 대화 끝의 카드를 보세요.", canSend: false };
-  }
+export function dotSendView(status: DotBackendStatus | null, jobs: readonly Delegation[]): DotSendView | null {
+  if (!status || (status.reason === "dot_backend_disabled" && jobs.length === 0)) return null;
   const held = status.circuit === "open";
-  const ready = status.state === "ready" && !held;
-  const busy = delegation !== null && !settled(delegation);
+  const choices = status.choices ?? null;
   return {
-    ready,
-    label: ready ? `dot · ${name} 준비됨` : held ? `dot · ${name} 멈춤` : `dot · ${name} 쓸 수 없음`,
-    note: held ? "dot 위임을 잠시 멈췄습니다. 확인 목록을 보세요."
-      : !ready ? BACKEND_NOTES[status.reason ?? ""] ?? status.reason ?? null
-      : busy ? null
-      : request ? "대화의 마지막 요청을 dot 에 보냅니다. dot 이 일을 나누어 합니다."
-      : "보낼 요청이 없습니다. 먼저 대화에 요청을 쓰세요.",
-    canSend: ready && !busy && request !== null,
+    name: status.name ?? "dot",
+    blocked: held ? "dot 위임을 잠시 멈췄습니다. 확인 목록을 보세요."
+      : status.state !== "ready" ? BACKEND_NOTES[status.reason ?? ""] ?? status.reason ?? "dot 을 쓸 수 없습니다."
+      : null,
+    queues: jobs.some((job) => !settled(job)),
+    models: choices && choices.models.length > 1 ? choices.models : [],
+    efforts: choices && choices.efforts.length > 1 ? choices.efforts : [],
+    initial: choices ? { model: choices.default_model, effort: choices.default_effort } : null,
   };
+}
+
+/** 입력창 위 줄의 글이다: "dot 일 2 · 진행 1 · 결과 1". 일이 없으면 줄이 없다. */
+export function dotCountText(jobs: readonly Delegation[]): string | null {
+  if (jobs.length === 0) return null;
+  const count = (states: readonly string[]) => jobs.filter((job) => states.includes(job.state)).length;
+  const parts = ([["진행", ["running"]], ["줄", ["queued"]], ["확인", ["awaiting_human"]], ["결과", ["succeeded"]]] as const)
+    .map(([label, states]) => [label, count(states)] as const)
+    .filter(([, n]) => n !== 0)
+    .map(([label, n]) => ` · ${label} ${n}`);
+  return `dot 일 ${jobs.length}${parts.join("")}`;
 }
 
 /** 화면의 시각이다. 시험은 시간대를 정한다. */
@@ -124,18 +117,27 @@ export function usageText(usage: DotUsage | null | undefined): string | null {
   return `계정 사용량 +${usage.points}%p`;
 }
 
-/** 대화 끝 카드의 값이다. 보내지 않은 위임(`not_sent`)은 맡긴 때를 보낸 때로 쓰지 않는다. */
+/** 옆 패널의 일 하나의 값이다. 보내지 않은 위임(`not_sent`)은 맡긴 때를 보낸 때로 쓰지 않는다. */
 export function dotCardView(delegation: Delegation, name: string, timeZone?: string): DotCardView {
   const sent = delegation.delivery === "not_sent" ? `${clock(delegation.created_at, timeZone)} 맡김 · 보내지 않음` : `${clock(delegation.created_at, timeZone)} 보냄`;
-  const card = { meta: `${name} · ${sent}`, usage: null, canRetry: delegation.can_retry === true, canCancel: false };
+  const chosen = delegation.dot_settings;
+  const card = {
+    meta: `${name} · ${sent}`, usage: null, canRetry: delegation.can_retry === true,
+    canCancel: !settled(delegation) && delegation.delivery === "not_sent" && delegation.can_cancel === true,
+    settings: chosen ? [chosen.model, chosen.effort && `effort ${chosen.effort}`].filter(Boolean).join(" · ") || null : null,
+    origin: delegation.origin === "agent_turn" ? "Codex 가 보냄" : null,
+  };
   if (delegation.state === "succeeded") {
     return { ...card, tone: "result", badge: "결과 도착", message: null, usage: usageText(delegation.dot_usage) };
   }
+  if (delegation.state === "queued") {
+    return { ...card, tone: "queued", badge: "줄에 섬", message: "앞 일이 끝나면 dot 에 보냅니다. dot 은 한 번에 일 하나만 합니다." };
+  }
   if (delegation.state === "awaiting_human") {
-    // kernel 은 멈춘 위임을 다시 맡기지 않는다 (`can_retry` 는 끝난 위임만). 취소한 뒤 dot 줄에서 새로 맡긴다.
+    // kernel 은 멈춘 위임을 다시 맡기지 않는다 (`can_retry` 는 끝난 위임만). 취소한 뒤 입력창에서 새로 보낸다.
     const hint = delegationReasonHint(delegation.reason) ?? "dot 위임을 사람이 확인해야 합니다.";
-    const next = accountMismatch(delegation) ? " 취소한 뒤 dot 줄에서 다시 맡기면 지금 계정으로 보냅니다." : "";
-    return { ...card, tone: "blocked", badge: "확인 필요", message: hint + next, canCancel: delegation.can_cancel === true };
+    const next = accountMismatch(delegation) ? " 취소한 뒤 다시 보내면 지금 계정으로 보냅니다." : "";
+    return { ...card, tone: "blocked", badge: "확인 필요", message: hint + next };
   }
   if (settled(delegation) || delegation.state === "interrupted") {
     return { ...card, tone: "ended", badge: ENDED[delegation.state] ?? delegation.state, message: delegation.reason ?? null };
@@ -145,7 +147,8 @@ export function dotCardView(delegation: Delegation, name: string, timeZone?: str
     ...card,
     tone: "working",
     badge: attention ? "확인 필요" : "dot 이 일하는 중",
-    message: attention ? "dot 이 오래 답하지 않습니다. dot 앱에서 확인하세요." : "dot 이 일을 받았습니다. 끝나면 결과가 이 자리에 옵니다.",
+    message: attention ? "dot 이 오래 답하지 않습니다. dot 앱에서 확인하세요."
+      : "dot 이 일을 나누어 하는 중입니다. 끝나면 결과가 여기에 옵니다. Akra 는 보낸 일을 멈출 수 없습니다.",
   };
 }
 
@@ -155,17 +158,19 @@ type KernelRequest = <T>(method: typeof KERNEL_METHOD.query | typeof KERNEL_METH
 export interface DotActions {
   /** `dot_room` 상태이다 (`dot_backend`: Codex 를 띄우지 않는다). Gateway 가 주지 않으면 null 이다. */
   status(): Promise<DotBackendStatus | null>;
-  find(threadId: string): Promise<Delegation | null>;
-  read(id: string): Promise<Delegation | null>;
+  /** 이 대화의 dot 일이다. 새것부터 100 건이고, `beforeId` 를 주면 그 일보다 앞의 것이다. */
+  list(threadId: string, beforeId?: string): Promise<Delegation[]>;
   result(id: string): Promise<string | null>;
-  send(threadId: string, instruction: string): Promise<Delegation>;
+  /** `target` 은 사람이 본 dot 의 판이다. 그 사이에 정책이 dot 을 바꿨으면 kernel 이 받지 않는다. */
+  send(threadId: string, instruction: string, settings: DotSettings | null, target: string | null): Promise<Delegation>;
   retry(id: string): Promise<Delegation>;
-  cancel(id: string): Promise<Delegation>;
+  /** 보내지 않은 일만 취소한다. 보내기가 먼저 시작되었으면 `refused` 가 `already_sent` 이다. */
+  cancel(id: string): Promise<{ delegation: Delegation; refused: string | null }>;
 }
 
 interface CommandResponse {
   processed: boolean;
-  result?: { type: string; delegation: Delegation };
+  result?: { type: string; delegation: Delegation; refused?: string | null };
   rejection?: { message: string };
   failure?: string;
 }
@@ -177,33 +182,33 @@ export function dotActions(request: KernelRequest): DotActions {
     if (response.rejection) throw new Error(response.rejection.message);
     if (response.failure) throw new Error(response.failure);
     if (!response.processed || response.result?.type !== expected) throw new Error("Gateway 에서 위임 요청의 결과를 확인할 수 없습니다.");
-    return response.result.delegation;
+    return response.result;
   };
   return {
     async status() {
       return (await read<{ dot_room?: DotBackendStatus | null }>({ type: "dot_backend" })).dot_room ?? null;
     },
-    async find(threadId) {
-      return threadDelegation((await read<{ delegations: Delegation[] }>({ type: "delegations" })).delegations, threadId);
-    },
-    async read(id) {
-      return (await read<{ delegation: Delegation | null }>({ type: "delegation", id })).delegation;
+    async list(threadId, beforeId) {
+      const query: KernelQuery = { type: "delegations", source_thread_id: threadId, backend: "dot_room", ...(beforeId ? { before_id: beforeId } : {}) };
+      return (await read<{ delegations: Delegation[] }>(query)).delegations;
     },
     async result(id) {
       return (await read<{ text: string | null }>({ type: "delegation_result", id })).text;
     },
-    send(threadId, instruction) {
+    async send(threadId, instruction, settings, target) {
       const key = crypto.randomUUID();
-      return run({
+      return (await run({
         type: "submit_delegation", instruction, idempotency_key: key, session: { mode: "new" },
         source_thread_id: threadId, backend: "dot_room",
-      }, key, "delegation_submitted");
+        ...(settings ? { dot_settings: settings } : {}), ...(target ? { expected_dot_target: target } : {}),
+      }, key, "delegation_submitted")).delegation;
     },
-    retry(id) {
-      return run({ type: "retry_delegation", id }, crypto.randomUUID(), "delegation_retried");
+    async retry(id) {
+      return (await run({ type: "retry_delegation", id }, crypto.randomUUID(), "delegation_retried")).delegation;
     },
-    cancel(id) {
-      return run({ type: "cancel_delegation", id }, crypto.randomUUID(), "delegation_cancelled");
+    async cancel(id) {
+      const result = await run({ type: "cancel_delegation", id, only_if_not_sent: true }, crypto.randomUUID(), "delegation_cancelled");
+      return { delegation: result.delegation, refused: result.refused ?? null };
     },
   };
 }
