@@ -1,6 +1,6 @@
 # 24. 증거로 끝내는 작업 (evidence harness)
 
-상태: **Proposed**. 현재 제품 동작을 설명하지 않는다. 세부 계약은 조각마다 다시 정한다. · 기준일: 2026-11-13 (Asia/Seoul) ·
+상태: **제안**. 현재 제품 동작을 설명하지 않는다. 세부 계약은 조각마다 다시 정한다. · 기준일: 2026-11-13 (Asia/Seoul) ·
 기준 커밋: `7a4e851d` (`origin/prerelease`) ·
 관련: [plan 17 Akra Desktop](17-akra-desktop/README.md) ([R5 하네스 연동](17-akra-desktop/roadmap/R5-harness-integration.md)),
 [plan 18 kernel](18-akra-kernel-architecture.md), [plan 19 kernel 성질 목표](19-akra-kernel-quality-goals.md),

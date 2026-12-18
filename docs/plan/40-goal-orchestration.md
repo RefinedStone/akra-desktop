@@ -1,6 +1,6 @@
 # 40. 목표 실행과 복구
 
-상태 · S0 판단 계약과 S1–S13 실행 경로를 통합했다. 설치본별 인수 현황은 [검증표](../validation/plan40-goals.md)를 참고한다.
+상태: **완료**. S0 판단 계약과 S1–S13 실행 경로를 통합했다. 설치본별 인수 현황은 [검증표](../validation/plan40-goals.md)를 참고한다.
 
 기준 · [Epic #3563](https://github.com/RefinedStone/akra-desktop/issues/3563) · [S0 #3564](https://github.com/RefinedStone/akra-desktop/issues/3564)
 

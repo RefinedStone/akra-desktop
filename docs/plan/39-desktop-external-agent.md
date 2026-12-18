@@ -1,6 +1,6 @@
 # 39. 외부 에이전트와 Desktop 연결
 
-상태 **구현 제안, v1 범위 확정**. 제안 기준일 2026-12-10 (Asia/Seoul). 기준 커밋 `3eb19807f`.
+상태: **제안**. v1 범위를 확정했다. 제안 기준일 2026-12-10 (Asia/Seoul). 기준 커밋 `3eb19807f`.
 [#3381](https://github.com/RefinedStone/akra-desktop/issues/3381) · [plan 36](36-akra-agent-interactive-desktop.md)
 
 ## 1. 사용 사례

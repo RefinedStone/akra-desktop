@@ -1,6 +1,6 @@
 # 42-S6. 인수: 실제 대화 1턴
 
-상태: **Proposed** · 상위: [plan 42](42-akra-computer-use.md) · 선행: S5
+상태: **제안** · 상위: [plan 42](42-akra-computer-use.md) · 선행: S5
 
 ## 목표
 

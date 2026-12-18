@@ -2,7 +2,7 @@
 
 ## 문서 상태
 
-- 상태: **K6 전환 구현**. Q5-1~Q5-3과 K6-1을 구현했다 (§7). K6-2에서 TUI가 Gateway 커널에 연결한다.
+- 상태: **부분 구현**. K6 전환을 구현했다. Q5-1~Q5-3과 K6-1을 구현했다 (§7). K6-2에서 TUI가 Gateway 커널에 연결한다.
   K6-3에서 구형 TUI 소유 시의 무기록 변경 예외를 제거했다. Q5-4~Q5-6은 제안이다 (§3.6).
   현재 동작은 [제품 계약](../reference/current-product.md)을 따른다. [#2799](https://github.com/RefinedStone/akra-desktop/issues/2799) · [#2800](https://github.com/RefinedStone/akra-desktop/issues/2800)
 - 상위 문서: [18 Akra 커널 아키텍처](18-akra-kernel-architecture.md) §5.4, §5.8, §5.9, §6 의 K6. 결정 KP-03, KP-04,
