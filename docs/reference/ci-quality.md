@@ -666,7 +666,7 @@ license, 출처(registry/git), 중복 버전. Dependency Review(#3100)는 PR 의
   실패하면 `failed` 이다. action 은 기본으로 처리 완료를 기다리므로 처리 오류는 analyze step 실패가 된다.
   `pull_request_target`, `workflow_run`, secret 은 쓰지 않는다. checkout 은 `persist-credentials: false` 이다.
 - 범위: query 는 기본 suite 이다. `security-extended` 는 별도 비교 후 결정한다 (제안). 생성 protocol 코드, fixture, `target`,
-  `node_modules`, `graphify-out` 은 `paths-ignore` 로 뺀다. 설정은 workflow 안의 inline `config` 이다.
+  `node_modules` 는 `paths-ignore` 로 뺀다. 설정은 workflow 안의 inline `config` 이다.
 - 결과 해석 (`scripts/ci-quality-codeql.mjs record`):
   - Analyze가 runner에 쓴 SARIF를 제한된 parser로 읽는다. 분석 실패 때도 유효한 진단은 보존하되
     `execution: failed`, `findings: unknown`을 유지한다. 누락을 0 alerts로 표시하지 않는다.

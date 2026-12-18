@@ -1,8 +1,5 @@
 logs/
 artifacts/*
-!artifacts/terminal-bridge-readiness-2026-04-23/
-artifacts/terminal-bridge-readiness-2026-04-23/*
-!artifacts/terminal-bridge-readiness-2026-04-23/README.md
 /tmp/
 .gjc/
 .codex/*
