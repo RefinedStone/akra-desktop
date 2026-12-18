@@ -13,7 +13,7 @@ after(() => temporaryRoots.forEach((root) => rmSync(root, { recursive: true, for
 
 const MAP = "# Guide\n";
 const PLAIN_SKILL = "---\nname: akra-demo\ndescription: Use when the demo runs. Not for other work.\n---\n";
-const SKILL = `${PLAIN_SKILL}\nRun \`bash scripts/run.sh\`.\n`;
+const SKILL = `${PLAIN_SKILL}\nRun \`bash scripts/run.sh\`. Read \`scripts/owners.json\`.\n`;
 
 /** A temporary git repository with the given files. `links` maps a link path to its target. */
 function repository(files, links = {}) {
@@ -78,7 +78,8 @@ test("D3 checks relative links and backtick repository paths in map files", () =
 
 test("D4 checks the skill front matter, size, and scripts", () => {
   const map = "# Guide\n\n## Skills\n\n- `akra-demo`: demo.\n";
-  const base = { "AGENTS.md": map, "CLAUDE.md": "@AGENTS.md\n" };
+  // scripts/owners.json is data, not the script scripts/owners.js.
+  const base = { "AGENTS.md": map, "CLAUDE.md": "@AGENTS.md\n", "scripts/owners.json": "{}" };
   const link = { ".claude/skills/akra-demo": "../../.agents/skills/akra-demo" };
   assert.deepEqual(problems({ ...base, ".agents/skills/akra-demo/SKILL.md": SKILL, "scripts/run.sh": "" }, link), []);
   assert.deepEqual(problems({ ...base, ".agents/skills/akra-demo/SKILL.md": SKILL,

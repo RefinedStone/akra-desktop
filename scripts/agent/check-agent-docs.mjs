@@ -199,7 +199,7 @@ export function checkSkills(root, files) {
     if (lines > MAX_SKILL_BODY_LINES) {
       problems.push(`${file}: body has ${lines} lines (limit ${MAX_SKILL_BODY_LINES}). Fix: keep SKILL.md a router and move detail to references/ or scripts/.`);
     }
-    for (const [script] of body.matchAll(/(?<![\w/.-])(?:scripts\/[\w./-]+\.(?:mjs|js|sh|py|ps1))/g)) {
+    for (const [script] of body.matchAll(/(?<![\w/.-])(?:scripts\/[\w./-]+\.(?:mjs|js|sh|py|ps1))(?![\w.-])/g)) {
       const inSkill = existsSync(join(root, SKILLS_DIR, name, script));
       if (!inSkill && !existsSync(join(root, script))) {
         problems.push(`${file} runs ${script}, which exists neither in the skill nor at the repository root. Fix the path.`);
