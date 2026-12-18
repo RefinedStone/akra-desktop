@@ -126,8 +126,9 @@ export function protectedPush(command, branch, cwd) {
   return null;
 }
 
-/** A gh call that writes to GitHub, or null. */
-export function ghWrite(command) {
+/** Every gh call in the command that writes to GitHub; a later call may set its own token. */
+export function ghWrites(command) {
+  const writes = [];
   for (const list of segments(command)) {
     const { assignments, rest } = program(list);
     if (rest[0] !== "gh" && !/[\\/]gh(?:\.exe)?$/.test(rest[0] ?? "")) continue;
@@ -135,19 +136,22 @@ export function ghWrite(command) {
     const ghWords = rest.slice(1).filter((word, index, all) => !/^(-R|--repo)$/.test(all[index - 1]) && !/^(-R|--repo)(=|$)/.test(word));
     const [group, action] = ghWords;
     const tokenOverride = assignments.some((word) => /^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN)=/.test(word));
-    if (GH_WRITE_SUBCOMMANDS[group]?.includes(action)) return { call: `gh ${group} ${action}`, tokenOverride };
+    if (GH_WRITE_SUBCOMMANDS[group]?.includes(action)) {
+      writes.push({ call: `gh ${group} ${action}`, tokenOverride });
+      continue;
+    }
     if (group !== "api") continue;
     const args = ghWords.slice(1);
     if (args.includes("graphql")) {
-      if (/\bmutation\b/.test(args.join(" "))) return { call: "gh api graphql mutation", tokenOverride };
+      if (/\bmutation\b/.test(args.join(" "))) writes.push({ call: "gh api graphql mutation", tokenOverride });
       continue;
     }
     const methodAt = args.findIndex((word) => word === "-X" || word === "--method");
     const method = (methodAt >= 0 ? args[methodAt + 1] : args.find((word) => /^(-X|--method=)/.test(word))?.replace(/^(-X|--method=)/, ""))?.toUpperCase();
     const hasFields = args.some((word) => /^(-f|-F|--field|--raw-field|--input)(=|$)/.test(word) || /^-[fF]\S/.test(word));
-    if ((method && method !== "GET") || (!method && hasFields)) return { call: `gh api ${method ?? "POST"}`, tokenOverride };
+    if ((method && method !== "GET") || (!method && hasFields)) writes.push({ call: `gh api ${method ?? "POST"}`, tokenOverride });
   }
-  return null;
+  return writes;
 }
 
 /** Repository-relative paths that an edit tool or an apply_patch text changes. */
@@ -190,10 +194,12 @@ export function decide(input, { root, identity, branch }) {
   if (pushed) {
     return { block: true, reason: `git push to ${pushed} is not allowed. Fix: push a branch and open a PR to dev (skill akra-deliver).` };
   }
-  const write = ghWrite(command);
-  if (!write) return { block: false };
+  const writes = ghWrites(command);
+  if (!writes.length) return { block: false };
   const fix = "Fix: run it through bash .agents/skills/akra-deliver/scripts/gh-write.sh (it calls scripts/gh-akra.sh with the repo-local login).";
-  if (write.tokenOverride) return { block: true, reason: `${write.call} sets its own token, so the guard cannot check the login. ${fix}` };
+  const override = writes.find((write) => write.tokenOverride);
+  if (override) return { block: true, reason: `${override.call} sets its own token, so the guard cannot check the login. ${fix}` };
+  const [write] = writes;
   const { active, expected } = identity();
   if (!expected) return { block: true, reason: `${write.call}: git config akra.githubLogin is not set. ${fix}` };
   if (active !== expected) {
