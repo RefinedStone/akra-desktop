@@ -148,7 +148,10 @@ export function ghWrites(command) {
     if (group !== "api") continue;
     const args = ghWords.slice(1);
     if (args.includes("graphql")) {
-      if (/\bmutation\b/.test(args.join(" "))) writes.push({ call: "gh api graphql mutation", tokenOverride });
+      // A query read from a file or stdin cannot be checked here, so it counts as a write.
+      const fromFile = args.some((word) => /^--input(=|$)/.test(word) || /=@/.test(word));
+      if (fromFile) writes.push({ call: "gh api graphql with a query from a file", tokenOverride });
+      else if (/\bmutation\b/.test(args.join(" "))) writes.push({ call: "gh api graphql mutation", tokenOverride });
       continue;
     }
     const methodAt = args.findIndex((word) => word === "-X" || word === "--method");
