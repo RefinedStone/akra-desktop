@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -74,6 +74,12 @@ test("D3 checks relative links and backtick repository paths in map files", () =
   assertOnly(problems({ ...base, "AGENTS.md": "Open `docs/gone.md`.\n" }), /AGENTS\.md:1 names `docs\/gone\.md`, which does not exist/);
   assert.deepEqual(problems({ ...base, "AGENTS.md": MAP, "desktop/AGENTS.md": "`src/main.ts` [up](../AGENTS.md) a `../target` build\n",
     "desktop/CLAUDE.md": "@AGENTS.md\n", "desktop/src/main.ts": "" }), []);
+  // A link opens from its own folder: a root file of the same name does not make it work.
+  const nested = { ...base, "AGENTS.md": MAP };
+  assertOnly(problems({ ...nested, "docs/README.md": "[Guide](AGENTS.md)\n" }), /docs\/README\.md:1 links AGENTS\.md, which does not exist/);
+  assert.deepEqual(problems({ ...nested, "docs/README.md": "[Guide](../AGENTS.md) [root](/AGENTS.md) [title](../AGENTS.md \"Map\")\n" }), []);
+  // A backtick path may name a path from the root.
+  assert.deepEqual(problems({ ...nested, "docs/README.md": "See `docs/reference/a.md`.\n" }), []);
 });
 
 test("D4 checks the skill front matter, size, and scripts", () => {
@@ -110,6 +116,33 @@ test("D6 keeps the root skill index equal to the skill folders", () => {
   assertOnly(problems({ "AGENTS.md": MAP, "CLAUDE.md": "@AGENTS.md\n", ...skill }, link), /has no "## Skills" section/);
   assertOnly(problems({ "AGENTS.md": "## Skills\n\n- `akra-demo`: x.\n- `akra-gone`: y.\n", "CLAUDE.md": "@AGENTS.md\n", ...skill }, link),
     /lists akra-gone, but \.agents\/skills\/akra-gone does not exist/);
+});
+
+test("front matter treats null as no value and drops comments after plain values", () => {
+  const map = "## Skills\n\n- `akra-demo`: demo.\n";
+  const base = { "AGENTS.md": map, "CLAUDE.md": "@AGENTS.md\n" };
+  const link = { ".claude/skills/akra-demo": "../../.agents/skills/akra-demo" };
+  const skill = (head) => ({ ...base, ".agents/skills/akra-demo/SKILL.md": `---\n${head}\n---\nbody\n` });
+  assert.deepEqual(problems(skill("name: akra-demo # the folder name\ndescription: Use it. # short"), link), []);
+  for (const empty of ["null", "~", ""]) {
+    assertOnly(problems(skill(`name: akra-demo\ndescription: ${empty}`), link), /description must have 1 to 1024 characters \(found 0\)/);
+  }
+  assert.deepEqual(frontMatter("---\nname: 'a # b'\ndescription: \"x\"\n---\n").fields, { name: "a # b", description: "x" });
+});
+
+test("the command prints one JSON object and exits 0, 2, or 1", () => {
+  const run = (root) => spawnSync(process.execPath, [fileURLToPath(new URL("./check-agent-docs.mjs", import.meta.url)), "--root", root], { encoding: "utf8" });
+  const ok = run(repository({ "AGENTS.md": MAP, "CLAUDE.md": "@AGENTS.md\n" }));
+  assert.equal(ok.status, 0);
+  assert.deepEqual(JSON.parse(ok.stdout), { ok: true, problems: 0 });
+  const bad = run(repository({ "AGENTS.md": MAP }));
+  assert.equal(bad.status, 2);
+  assert.deepEqual(JSON.parse(bad.stdout), { ok: false, problems: 1 });
+  assert.match(bad.stderr, /AGENTS\.md has no CLAUDE\.md/);
+  const failed = run(join(tmpdir(), "agent-docs-missing-root"));
+  assert.equal(failed.status, 1);
+  assert.equal(JSON.parse(failed.stdout).ok, false);
+  assert.match(JSON.parse(failed.stdout).error, /no such file or directory/);
 });
 
 test("front matter and the skill index parse the forms the skills use", () => {

@@ -3,7 +3,8 @@
 // relative links and repository paths in the map files, and the repository skills.
 // Node built-in modules only, so `Dev Gate` can run the base copy without an install.
 // Usage: node scripts/agent/check-agent-docs.mjs [--root <dir>]
-// Output: one JSON object on stdout; each problem also on stderr. Exit 0 ok, 1 error, 2 problems.
+// Output: one JSON object on stdout, {"ok","problems"} or {"ok":false,"error"}; each problem or the error also on stderr.
+// Exit 0 ok, 1 error, 2 problems.
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { dirname, join, posix, resolve, sep } from "node:path";
@@ -17,9 +18,10 @@ export const CLAUDE_SKILLS_DIR = ".claude/skills";
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const STANDARD_SKILL_KEYS = new Set(["name", "description", "license", "compatibility", "metadata", "allowed-tools"]);
 const MAP_FILES = ["docs/README.md", "docs/plan/README.md"];
-const MARKDOWN_LINK = /\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+const MARKDOWN_LINK = /\[[^\]]*\]\(([^)\s]+)(?:\s[^)]*)?\)/g;
 const BACKTICK = /`([^`\n]+)`/g;
 const REPO_PATH = /^\.{0,2}\/?[\w.-]+(?:\/[\w.-]*)+$/;
+const byText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 
 /** Tracked and untracked, not ignored files, as repository-relative POSIX paths. */
 export function listFiles(root) {
@@ -28,7 +30,7 @@ export function listFiles(root) {
     ["-c", "core.fsmonitor=false", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
     { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
-  return [...new Set(output.split("\0").filter(Boolean))].filter((file) => existsOrLink(join(root, file))).sort();
+  return [...new Set(output.split("\0").filter(Boolean))].filter((file) => existsOrLink(join(root, file))).sort(byText);
 }
 
 function existsOrLink(path) {
@@ -101,12 +103,16 @@ function isIgnored(root, path) {
   }
 }
 
-/** The path exists beside the file or at the root, or it is a build output that .gitignore excludes. */
-function pathExists(root, file, target) {
-  const clean = target.replace(/[#?].*$/, "").replace(/\/$/, "");
+/**
+ * The path exists, or it is a build output that .gitignore excludes. A Markdown link opens from the file's folder
+ * (or from the root when it starts with /); a backtick path may also name a path from the repository root.
+ */
+function pathExists(root, file, target, { fromRoot }) {
+  const clean = target.split(/[#?]/)[0].replace(/\/$/, "");
   if (!clean) return true;
   const top = resolve(root);
-  const candidates = [resolve(top, dirname(file), clean), resolve(top, clean)].filter(
+  const bases = clean.startsWith("/") ? [top] : fromRoot ? [resolve(top, dirname(file)), top] : [resolve(top, dirname(file))];
+  const candidates = bases.map((base) => resolve(base, clean.replace(/^\/+/, ""))).filter(
     (candidate) => candidate === top || candidate.startsWith(top + sep),
   );
   return candidates.some((candidate) => existsSync(candidate) || isIgnored(top, candidate));
@@ -132,14 +138,14 @@ export function checkLinks(root, files) {
     for (const { number, text } of proseLines(read(root, file))) {
       for (const [, target] of text.matchAll(MARKDOWN_LINK)) {
         if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("#")) continue;
-        if (!pathExists(root, file, target)) {
+        if (!pathExists(root, file, target, { fromRoot: false })) {
           problems.push(`${file}:${number} links ${target}, which does not exist. Fix the path or remove the link.`);
         }
       }
       const withoutLinks = text.replace(MARKDOWN_LINK, "");
       for (const [, token] of withoutLinks.matchAll(BACKTICK)) {
         const path = repositoryPath(root, file, token.trim());
-        if (path && !pathExists(root, file, path)) {
+        if (path && !pathExists(root, file, path, { fromRoot: true })) {
           problems.push(`${file}:${number} names \`${path}\`, which does not exist. Fix the path or remove it.`);
         }
       }
@@ -148,26 +154,38 @@ export function checkLinks(root, files) {
   return problems;
 }
 
-/** The YAML front matter of a SKILL.md as flat keys. Folded and literal blocks become one string. */
+/**
+ * The YAML front matter of a SKILL.md as flat keys. Supported YAML: `key: value` with a plain, single-quoted, or
+ * double-quoted scalar, a ` #` comment after a plain scalar, and folded (`>`) or literal (`|`) blocks, which become
+ * one string. `null`, `~`, and an empty value mean no value. Nested keys count as text of their parent key.
+ */
 export function frontMatter(text) {
   const match = /^---\n([\s\S]*?)\n---\n?/.exec(text);
   if (!match) return null;
   const fields = {};
   let key = null;
   for (const line of match[1].split("\n")) {
-    const field = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(line);
+    const field = /^([A-Za-z][\w-]*):(.*)$/.exec(line);
     if (field) {
       key = field[1];
-      fields[key] = /^[>|][-+]?$/.test(field[2]) ? "" : field[2].replace(/^(["'])(.*)\1$/, "$2");
+      fields[key] = scalar(field[2].trim());
     } else if (key && /^\s+\S/.test(line)) {
-      fields[key] = `${fields[key]} ${line.trim()}`.trim();
+      fields[key] = `${fields[key] ?? ""} ${line.trim()}`.trim();
     }
   }
   return { fields, body: text.slice(match[0].length) };
 }
 
+function scalar(value) {
+  if (/^[>|][-+]?$/.test(value)) return "";
+  const quoted = /^(["'])(.*)\1$/.exec(value);
+  if (quoted) return quoted[2];
+  const plain = value.split(/\s#/)[0].trim();
+  return ["", "null", "Null", "NULL", "~"].includes(plain) ? undefined : plain;
+}
+
 function skillNames(files, dir) {
-  return [...new Set(files.filter((file) => file.startsWith(`${dir}/`)).map((file) => file.split("/")[2]))].sort();
+  return [...new Set(files.filter((file) => file.startsWith(`${dir}/`)).map((file) => file.split("/")[2]))].sort(byText);
 }
 
 /** D4: each skill follows the Agent Skills format and names only scripts that exist. */
@@ -240,7 +258,12 @@ export function checkSkillLinks(root, files) {
 export function indexedSkills(text) {
   const section = /^## Skills[^\n]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text);
   if (!section) return null;
-  return [...section[1].matchAll(/^\s*-\s+`?([a-z0-9-]+)`?\s*:/gm)].map((match) => match[1]).sort();
+  return section[1]
+    .split("\n")
+    .map((line) => /^- `?([a-z0-9-]+)`?:/.exec(line.trim().replace(/^-\s+/, "- ")))
+    .filter(Boolean)
+    .map((match) => match[1])
+    .sort(byText);
 }
 
 /** D6: the root map lists exactly the repository skills. */
@@ -289,6 +312,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     process.exitCode = main(process.argv.slice(2));
   } catch (error) {
     console.error(`check-agent-docs: ${error.message}`);
+    console.log(JSON.stringify({ ok: false, error: error.message }));
     process.exitCode = 1;
   }
 }
