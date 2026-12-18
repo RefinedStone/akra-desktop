@@ -139,6 +139,9 @@ git worktree add ../codex-exec-loop-worktrees/docs-native-platform-reference \
 확인하고 Codex 작성 branch는 `codex/<outcome-name>`으로 만듭니다. 서로 다른 파일을 맡고 의도적인
 중복 작업은 충돌 파일을 정확히 기록합니다.
 
+Node 의존성은 worktree 마다 따로 설치합니다 (`cd desktop && npm ci`). `node_modules` 를 다른 checkout 으로
+링크하지 않습니다. `scripts/check_node_surfaces.sh` 의 `npm ci` 가 링크 너머 다른 checkout 의 폴더를 비웁니다.
+
 Integration checkout은 `dev`를 따릅니다. Feature worktree는 `origin/dev`에서 시작하며 명시된
 의존성이 없는 한 진행 중인 feature branch에서 새 branch를 만들지 않습니다. `main`은 자동 확인
 지점이고 `prerelease`는 고정 승격 PR을 받는 곳이므로 일반 기능 개발의 기준 branch로 쓰지 않습니다.

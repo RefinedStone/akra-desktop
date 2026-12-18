@@ -237,6 +237,9 @@ local branches, and open PRs before choosing a lane. Codex-authored branches use
 `codex/<outcome-name>`. Prefer disjoint file ownership and identify exact collision files when
 overlap is intentional.
 
+Install Node dependencies in each worktree (`cd desktop && npm ci`). Do not link `node_modules` to another
+checkout: `npm ci` in `scripts/check_node_surfaces.sh` empties the linked folder in the other checkout.
+
 The integration checkout follows `dev`. Feature worktrees start from `origin/dev`; do not branch
 from another in-flight feature unless the dependency is explicit. `main` is an automatically
 confirmed SHA pointer; `prerelease` accepts frozen promotion PRs. Neither is a feature-work base.
