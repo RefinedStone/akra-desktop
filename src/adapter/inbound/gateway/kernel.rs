@@ -358,9 +358,11 @@ impl KernelSession {
         let outbox = self.outbox.clone();
         let stop = stop_events.clone();
         let ledger = delegation_store(runtime, false);
+        // 기준 판은 attach 가 답하기 전에 읽는다. 답한 뒤 클라이언트가 목록을 읽으므로, 그 뒤의 변경은 모두 이벤트가 된다.
+        let revision = ledger.as_ref().and_then(|ledger| ledger.revision().ok());
         let events = std::thread::Builder::new()
             .name("akra-gateway-kernel-events".to_string())
-            .spawn(move || forward_events(client, outbox, stop, ledger))
+            .spawn(move || forward_events(client, outbox, stop, ledger, revision))
             .map_err(|error| unavailable(format!("failed to start the event thread: {error}")))?;
         self.attached = Some(AttachedKernel {
             kernel: response.kernel.clone(),
@@ -942,9 +944,9 @@ fn forward_events(
     outbox: mpsc::Sender<Message>,
     stop: Arc<AtomicBool>,
     ledger: Option<delegation::DelegationStore>,
+    mut revision: Option<i64>,
 ) {
     let read_revision = || ledger.as_ref().and_then(|ledger| ledger.revision().ok());
-    let mut revision = read_revision();
     let mut revision_read_at = std::time::Instant::now();
     while !stop.load(Ordering::SeqCst) {
         let event = if revision_read_at.elapsed() >= DELEGATION_REVISION_EVERY {
