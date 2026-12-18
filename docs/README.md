@@ -45,7 +45,6 @@ Their own status and evidence dates control how they should be read.
 
 - `docs/validation/*.txt` and [validation/artifacts/](validation/artifacts/) contain reviewable
   validation evidence.
-- [../artifacts/terminal-bridge-readiness-2026-04-23/](../artifacts/terminal-bridge-readiness-2026-04-23/) is historical feasibility evidence, not a current required-row pass.
 
 One-off audits, completed status reports, stale training baselines, and empty coordination plans do
 not belong in this map. Use Git history when their historical reasoning is needed.

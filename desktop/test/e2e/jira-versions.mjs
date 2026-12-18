@@ -22,7 +22,7 @@ const endpoint = fake.uniqueTestEndpoint();
 const server = createServer();
 const sockets = new WebSocketServer({ server });
 const userData = await mkdtemp(join(tmpdir(), "akra-jira-versions-"));
-const evidence = process.env.AKRA_E2E_ARTIFACT_DIR ?? join(desktopDir, "../.omo/evidence/jira-versions");
+const evidence = process.env.AKRA_E2E_ARTIFACT_DIR ?? join(desktopDir, "test-results/e2e/jira-versions");
 const threadId = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0].id;
 await mkdir(evidence, { recursive: true });
 const resource = {

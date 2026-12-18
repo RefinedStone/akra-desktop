@@ -181,52 +181,6 @@ fn admin_font_manifest_pins_bytes_license_and_runtime_routes() {
 }
 
 #[test]
-fn historical_terminal_artifacts_are_manifested_plain_text_and_sanitized() {
-    let root = repo_root().join("artifacts/terminal-bridge-readiness-2026-04-23");
-    let readme = read(&root.join("README.md"));
-    assert!(readme.contains("Historical"));
-    assert!(readme.contains("not evidence for any required row"));
-    assert!(readme.contains("b14949a2bdf265c552654adb3435c7c08053f0ac"));
-
-    for entry in fs::read_dir(&root).expect("historical artifact directory must be readable") {
-        let path = entry.expect("artifact entry must be readable").path();
-        if path.file_name().and_then(|name| name.to_str()) == Some("README.md") {
-            continue;
-        }
-        assert!(
-            path.is_file(),
-            "artifact manifest directory must contain files only"
-        );
-        let file_name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .expect("artifact file name must be UTF-8");
-        assert!(
-            readme.contains(&format!("`{file_name}`")),
-            "historical capture is missing from its manifest: {file_name}"
-        );
-
-        let bytes = fs::read(&path).expect("historical capture must be readable");
-        assert!(
-            !bytes.contains(&0x1b),
-            "historical capture must render terminal escapes as text: {file_name}"
-        );
-        let text = String::from_utf8(bytes).expect("historical capture must be UTF-8 text");
-        for local_identifier in [
-            "/dev/pts/",
-            "akra-evidence",
-            "akra-readiness-20260423",
-            "pid=162",
-        ] {
-            assert!(
-                !text.contains(local_identifier),
-                "historical capture retains local identifier `{local_identifier}`: {file_name}"
-            );
-        }
-    }
-}
-
-#[test]
 fn typed_activity_rail_tmux_capture_is_bounded_sanitized_and_non_approval_grade() {
     let path = repo_root().join(
         "docs/competitive/upstream-codex/captures/typed-activity-rail-e2e-v1-linux-tmux.json",

@@ -12,7 +12,7 @@ const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const require = createRequire(import.meta.url);
 const fake = await import(pathToFileURL(join(desktop, "test/fake-gateway/fakeGateway.ts")).href);
 const userData = await mkdtemp(join(tmpdir(), "akra-linear-"));
-const evidence = process.env.AKRA_E2E_ARTIFACT_DIR ?? join(desktop, "../.omo/evidence/linear");
+const evidence = process.env.AKRA_E2E_ARTIFACT_DIR ?? join(desktop, "test-results/e2e/linear");
 await mkdir(evidence, { recursive: true });
 const profileId = "a".repeat(64);
 const connectionId = "c".repeat(32);
