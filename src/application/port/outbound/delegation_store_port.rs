@@ -3,7 +3,7 @@ use anyhow::Result;
 use crate::domain::delegation::policy::Route;
 use crate::domain::delegation::usage::UsageChange;
 use crate::domain::delegation::{
-    ChatSession, Delegation, DelegationParentCallback, DotSettings, MyTurn,
+    ChatSession, Delegation, DelegationListFilter, DelegationParentCallback, DotSettings, MyTurn,
 };
 
 #[derive(Default)]
@@ -80,7 +80,11 @@ pub(crate) trait DelegationStorePort: Send + Sync {
     fn task_usage(&self, task_id: &str) -> Result<DelegationUsageProjection>;
     fn find(&self, id: &str) -> Result<Option<Delegation>>;
     fn result(&self, id: &str) -> Result<Option<String>>;
-    fn list(&self) -> Result<Vec<Delegation>>;
+    #[cfg(test)]
+    fn list(&self) -> Result<Vec<Delegation>> {
+        self.list_filtered(&DelegationListFilter::default())
+    }
+    fn list_filtered(&self, filter: &DelegationListFilter) -> Result<Vec<Delegation>>;
     fn detail(&self, id: &str) -> Result<Option<Delegation>>;
     fn my_turn(&self) -> Result<Vec<MyTurn>>;
     fn active(&self) -> Result<Vec<Job>>;

@@ -2267,7 +2267,16 @@ fn non_blank(field: &str, value: String) -> Result<String, KernelProtocolError> 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KernelQuery {
-    Delegations {},
+    /// Newest first, at most 100. Each given field narrows the list: the Codex thread that sent the job, the backend
+    /// kind chosen at submit, and `before` (the `created_at` of the last job of the previous page).
+    Delegations {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_thread_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backend: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<i64>,
+    },
     Delegation {
         id: String,
     },
@@ -2481,7 +2490,7 @@ impl KernelQuery {
             }
             Self::Issues { .. } => KernelQueryAnswer::Issues(IssuesState::unavailable()),
             Self::Issue { .. } => KernelQueryAnswer::Issue(IssueState::unavailable()),
-            Self::Delegations {} => KernelQueryAnswer::Delegations {
+            Self::Delegations { .. } => KernelQueryAnswer::Delegations {
                 delegations: Vec::new(),
             },
             Self::Delegation { .. } => KernelQueryAnswer::Delegation { delegation: None },

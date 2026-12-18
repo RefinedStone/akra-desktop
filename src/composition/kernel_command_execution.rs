@@ -470,7 +470,7 @@ impl CommandOnlyKernel {
         }
         if matches!(
             query,
-            KernelQuery::Delegations {}
+            KernelQuery::Delegations { .. }
                 | KernelQuery::DelegationMyTurn {}
                 | KernelQuery::Delegation { .. }
                 | KernelQuery::DelegationResult { .. }
@@ -481,8 +481,18 @@ impl CommandOnlyKernel {
                 location.runtime_dir.into(),
             );
             return Ok(serde_json::to_value(match query {
-                KernelQuery::Delegations {} => KernelQueryAnswer::Delegations {
-                    delegations: store.list()?,
+                KernelQuery::Delegations {
+                    source_thread_id,
+                    backend,
+                    before,
+                } => KernelQueryAnswer::Delegations {
+                    delegations: store.list_filtered(
+                        &crate::domain::delegation::DelegationListFilter {
+                            source_thread_id,
+                            backend,
+                            before,
+                        },
+                    )?,
                 },
                 KernelQuery::Delegation { id } => KernelQueryAnswer::Delegation {
                     delegation: store.detail(&id)?,

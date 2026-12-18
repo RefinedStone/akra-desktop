@@ -3205,6 +3205,25 @@
       "input": {
         "additionalProperties": false,
         "properties": {
+          "backend": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "before": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source_thread_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "type": {
             "const": "delegations",
             "type": "string"
@@ -8372,6 +8391,12 @@
         "id": {
           "type": "string"
         },
+        "instruction_preview": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "last_progress_at": {
           "format": "int64",
           "type": [
@@ -8398,6 +8423,12 @@
           ]
         },
         "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requested_backend": {
           "type": [
             "string",
             "null"
@@ -14055,6 +14086,25 @@
         {
           "additionalProperties": false,
           "properties": {
+            "backend": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "before": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "source_thread_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "type": {
               "const": "delegations",
               "type": "string"

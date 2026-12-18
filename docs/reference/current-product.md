@@ -1498,6 +1498,10 @@ The Gateway records the external documents that a thread mentions, without a mod
   (`Delegation.dot_settings`) and a retry keeps them. A change of the lists does not hold jobs in line; a job whose
   value was removed from the list waits for a person (`dot_binding_changed`) and is not sent. `dot_backend` and
   `delegation_backends` give the lists as `dot_room.choices`. Desktop does not choose values yet.
+  Each job also carries the first 200 characters of its text (`instruction_preview`) and the backend kind chosen at
+  submit (`requested_backend`, present before the first attempt). The `delegations` query takes optional
+  `source_thread_id`, `backend`, and `before` (the `created_at` of the last job of the previous page); the ledger
+  filters first and then returns the newest 100.
 - Attention has two independent authorities. The repository kernel owns unresolved demands and
   their revisions. A local Desktop profile owns explicit read/unread, snooze and pin choices for
   `(kernel, item ID, revision)`. A new revision starts unread. Viewing a hidden window, losing a

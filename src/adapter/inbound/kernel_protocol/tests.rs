@@ -873,7 +873,11 @@ fn events_and_description_have_stable_wire_shapes() {
     let queries = describe().queries;
     assert_eq!(queries.len(), 24);
     for (name, query) in queries.iter().map(|query| query.name).zip([
-        KernelQuery::Delegations {},
+        KernelQuery::Delegations {
+            source_thread_id: None,
+            backend: None,
+            before: None,
+        },
         KernelQuery::Delegation { id: "job-1".into() },
         KernelQuery::DelegationResult { id: "job-1".into() },
         KernelQuery::DelegationBackends {},
@@ -2695,7 +2699,11 @@ fn real_wire_values_match_the_schemas_of_the_spec() {
         spec["records"].as_array().expect("records").len()
     );
     for query in [
-        KernelQuery::Delegations {},
+        KernelQuery::Delegations {
+            source_thread_id: None,
+            backend: None,
+            before: None,
+        },
         KernelQuery::Delegation { id: "job-1".into() },
         KernelQuery::DelegationResult { id: "job-1".into() },
         KernelQuery::DelegationBackends {},

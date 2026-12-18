@@ -118,6 +118,30 @@ pub struct Delegation {
     /// 봉투에 쓰는 dot subagent 의 모델과 effort 이다 (plan 45 §5.4). `dot_room` 위임에만 있다. 접수 때 기본값을 채운다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dot_settings: Option<DotSettings>,
+    /// 보낸 글의 앞 200 자이다 (plan 45 §5.4). 한 대화의 일 여럿을 글로 구별한다. 전체 글은 장부에만 있다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction_preview: Option<String>,
+    /// 접수 때 정한 백엔드 종류이다 (plan 45 §5.4). 시도가 생기기 전 (줄의 일) 에도 있다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_backend: Option<String>,
+}
+
+/// 위임 목록의 거르기이다 (plan 45 §5.4). 빈 칸은 거르지 않는다. 장부가 먼저 거르고 새것부터 100 건을 준다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DelegationListFilter {
+    pub source_thread_id: Option<String>,
+    pub backend: Option<String>,
+    /// 앞 페이지의 마지막 `created_at` 이다. 이보다 먼저 만든 일만 준다.
+    pub before: Option<i64>,
+}
+
+pub(crate) const INSTRUCTION_PREVIEW_CHARS: usize = 200;
+
+pub(crate) fn instruction_preview(instruction: &str) -> String {
+    instruction
+        .chars()
+        .take(INSTRUCTION_PREVIEW_CHARS)
+        .collect()
 }
 
 /// dot subagent 에 요청하는 모델과 effort 이다 (plan 45 §5.2). 접수 요청에서는 빈 칸이 정책의 기본값이다.
