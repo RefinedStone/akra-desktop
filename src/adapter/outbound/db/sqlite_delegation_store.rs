@@ -184,6 +184,7 @@ impl DelegationStorePort for DelegationStore {
             backend_kind,
             dot_settings,
             expected_dot_target,
+            origin,
         } = context;
         ensure!(
             (dot_settings.is_none() && expected_dot_target.is_none())
@@ -295,6 +296,7 @@ impl DelegationStorePort for DelegationStore {
                 lineage,
                 source_thread_id,
                 dot_settings,
+                origin,
             },
         )?;
         tx.commit()?;
@@ -793,6 +795,7 @@ impl DelegationStorePort for DelegationStore {
                 },
                 source_thread_id: view.source_thread_id.as_deref(),
                 dot_settings: view.dot_settings,
+                origin: view.origin,
             },
         )?;
         tx.execute(
@@ -900,6 +903,7 @@ struct InsertContext<'a> {
     lineage: Lineage,
     source_thread_id: Option<&'a str>,
     dot_settings: Option<DotSettings>,
+    origin: Option<crate::domain::delegation::DelegationOrigin>,
 }
 
 /// 같은 요청 키로 다시 낸 값이 장부의 값과 같다. 빈 칸은 접수 때 묶은 경로의 기본값으로 채워 견준다. 고른 값이 없는
@@ -976,6 +980,7 @@ fn insert(
         lineage,
         source_thread_id,
         dot_settings,
+        origin,
     } = context;
     let now = now_ms();
     let (running, started): (u32, u32) = db.query_row(
@@ -1021,6 +1026,7 @@ fn insert(
         dot_settings,
         instruction_preview: Some(instruction_preview(instruction)),
         requested_backend: route.backends.first().map(|backend| backend.kind.clone()),
+        origin,
     };
     db.execute(
         "INSERT INTO delegation(id, request_key, instruction, view, active) VALUES (?1, ?2, ?3, ?4, 1)",

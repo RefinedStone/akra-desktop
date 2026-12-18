@@ -279,6 +279,11 @@ fn render(result: Result<Value>, sent_key: Option<&str>, stdout: &mut impl Write
 }
 
 fn parse(args: &[OsString]) -> Result<Invocation> {
+    parse_in_thread(args, std::env::var("CODEX_THREAD_ID").ok())
+}
+
+/// `codex_thread` 는 이 명령을 실행한 Codex 턴의 thread id 이다 (`CODEX_THREAD_ID`). 없으면 없다.
+fn parse_in_thread(args: &[OsString], codex_thread: Option<String>) -> Result<Invocation> {
     let words = args
         .iter()
         .map(|word| {
@@ -473,6 +478,15 @@ fn parse(args: &[OsString]) -> Result<Invocation> {
             serde_json::from_str(text).with_context(|| format!("{name} requires a JSON value"))?
         };
         input.insert(name, value);
+    }
+    // plan 45 §5.7: Akra 가 실행한 Codex 턴이 보낸 위임은 그 대화에 묶는다. 대화 글에 식별자를 넣지 않는다.
+    if scope == Some("delegation")
+        && name == "submit_delegation"
+        && !input.contains_key("source_thread_id")
+        && let Some(thread) = codex_thread.filter(|thread| !thread.trim().is_empty())
+    {
+        input.insert("source_thread_id".into(), json!(thread));
+        input.entry("origin").or_insert_with(|| json!("agent_turn"));
     }
     let input = Value::Object(input);
     validate(&entry["input"], &input, &spec, name)?;
@@ -1214,6 +1228,58 @@ mod tests {
             *port.requests.lock().unwrap(),
             vec![json!({"query":{"type":"delegation","id":"job-1"},"wait":true})]
         );
+    }
+
+    #[test]
+    fn a_dot_submit_from_a_codex_turn_is_bound_to_that_thread() {
+        use crate::domain::delegation::{DelegationOrigin, DotSettings};
+
+        let submit = |extra: &[&str], thread: Option<&str>| {
+            let mut words = vec![
+                "delegation",
+                "submit",
+                "--instruction",
+                "Survey",
+                "--backend",
+                "dot_room",
+                "--dot-settings",
+                r#"{"effort":"high"}"#,
+            ];
+            words.extend_from_slice(extra);
+            words.push("--json");
+            let Request::Command(request) =
+                parse_in_thread(&arguments(&words), thread.map(str::to_owned))
+                    .unwrap()
+                    .request
+            else {
+                panic!("submit is a command");
+            };
+            let crate::adapter::inbound::kernel_protocol::KernelCommand::SubmitDelegation {
+                source_thread_id,
+                origin,
+                dot_settings,
+                ..
+            } = request.command
+            else {
+                panic!("submit_delegation");
+            };
+            (source_thread_id, origin, dot_settings)
+        };
+        let (thread, origin, settings) = submit(&[], Some("thread-9"));
+        assert_eq!(thread.as_deref(), Some("thread-9"));
+        assert_eq!(origin, Some(DelegationOrigin::AgentTurn));
+        assert_eq!(
+            settings,
+            Some(DotSettings {
+                model: None,
+                effort: Some("high".into()),
+            })
+        );
+        // 적은 대화가 먼저이다. Codex 턴 밖에서는 묶지 않는다.
+        let (thread, origin, _) = submit(&["--source-thread-id", "thread-1"], Some("thread-9"));
+        assert_eq!((thread.as_deref(), origin), (Some("thread-1"), None));
+        assert_eq!(submit(&[], None).0, None);
+        assert_eq!(submit(&[], Some(" ")).0, None);
     }
 
     #[test]

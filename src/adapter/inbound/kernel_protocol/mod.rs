@@ -1262,6 +1262,10 @@ pub enum KernelCommand {
         /// binds another dot route, nothing is stored and the command fails with `dot_target_changed`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_dot_target: Option<String>,
+        /// Who sent the job, as the sender states it: `human` (Desktop) or `agent_turn` (a Codex turn through the CLI).
+        /// Shown to people only; never used for permission.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<crate::domain::delegation::DelegationOrigin>,
     },
     CancelDelegation {
         id: String,
@@ -1452,6 +1456,7 @@ pub enum KernelCommandInput {
         backend: Option<String>,
         dot_settings: Option<crate::domain::delegation::DotSettings>,
         expected_dot_target: Option<String>,
+        origin: Option<crate::domain::delegation::DelegationOrigin>,
     },
     CancelDelegation {
         id: String,
@@ -1939,6 +1944,7 @@ impl KernelCommand {
                 backend,
                 dot_settings,
                 expected_dot_target,
+                origin,
             } => {
                 if let Some(kind) = &backend
                     && !crate::domain::delegation::policy::is_backend_kind(kind)
@@ -1985,6 +1991,7 @@ impl KernelCommand {
                     backend,
                     dot_settings,
                     expected_dot_target,
+                    origin,
                 });
             }
             Self::CancelDelegation {
@@ -2540,7 +2547,7 @@ impl KernelQuery {
 spec_names! {
     /// 조회의 종류이다.
     pub(crate) enum KernelQueryKind {
-        Delegations => "delegations", "List the 100 most recent text-only delegations.";
+        Delegations => "delegations", "List the 100 newest delegation jobs, optionally of one Codex thread, of one backend kind, or created before a time.";
         Delegation => "delegation", "Read one text-only delegation by ID.";
         DelegationResult => "delegation_result", "Read the stored text result for a delegation.";
         DelegationBackends => "delegation_backends", "Check the live Desktop chat backend.";

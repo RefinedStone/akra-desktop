@@ -124,6 +124,19 @@ pub struct Delegation {
     /// 접수 때 정한 백엔드 종류이다 (plan 45 §5.4). 시도가 생기기 전 (줄의 일) 에도 있다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested_backend: Option<String>,
+    /// 보낸 쪽이다 (plan 45 §5.7). 보낸 쪽이 스스로 밝힌 값이므로 화면 표시에만 쓴다. 권한 판단에 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<DelegationOrigin>,
+}
+
+/// 위임을 보낸 쪽이다 (plan 45 §5.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DelegationOrigin {
+    /// 사람이 Desktop 에서 보냈다.
+    Human,
+    /// Akra 가 실행한 Codex 턴이 `akra` CLI 로 보냈다.
+    AgentTurn,
 }
 
 /// 위임 목록의 거르기이다 (plan 45 §5.4). 빈 칸은 거르지 않는다. 장부가 먼저 거르고 새것부터 100 건을 준다.

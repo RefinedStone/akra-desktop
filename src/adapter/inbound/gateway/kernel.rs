@@ -521,6 +521,7 @@ impl KernelSession {
                 backend,
                 dot_settings,
                 expected_dot_target,
+                origin,
             } => {
                 let root = attached.issue_workspace.clone();
                 let runtime = blocking(move || delegation_runtime(&root))
@@ -562,6 +563,7 @@ impl KernelSession {
                             backend_kind: backend.as_deref(),
                             dot_settings: dot_settings.as_ref(),
                             expected_dot_target: expected_dot_target.as_deref(),
+                            origin,
                         },
                     )
                 })

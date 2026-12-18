@@ -187,6 +187,7 @@ fn sample_commands() -> Vec<KernelCommand> {
             backend: None,
             dot_settings: None,
             expected_dot_target: None,
+            origin: None,
         },
         KernelCommand::CancelDelegation {
             id: "job-1".into(),
