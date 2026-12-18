@@ -19,8 +19,9 @@ node .agents/skills/akra-gateway-probe/scripts/gateway-probe.mjs                
 node .agents/skills/akra-gateway-probe/scripts/gateway-probe.mjs --query sessions --query issues
 ```
 
-Options: `--workspace <dir>` (default: the repository root), `--query <type>` (repeat it), `--gateway <binary>`,
-`--wait-ms <ms>` (pause after attach, default 2000), `--keep` (keep the home and print its path).
+Options: `--workspace <dir>` (default: the repository root), `--query <type>` (repeat it for more types; the same type
+twice is an error), `--gateway <binary>`, `--wait-ms <ms>` (pause after attach, default 2000), `--keep` (keep the home
+and print its path).
 
 The query types are the `KernelQuery` variants in `schema/akra-kernel-spec.json`. A query that needs an id takes it in
 the spec's field; for those, extend the script instead of hand-writing a WebSocket client.
@@ -29,7 +30,8 @@ the spec's field; for those, extend the script instead of hand-writing a WebSock
 
 One JSON object: `ok`, `workspace`, `attach` (`kernel`, `client_id`, `protocol_version`), and `queries` with
 `{ok, result}` or `{ok: false, error}` per type. Exit 0 when every request answered, 2 when one failed, 1 when the probe
-could not run (its message ends with the Gateway log).
+could not run (its message ends with the Gateway log). On SIGINT or SIGTERM the probe stops its Gateway and removes the
+home before it exits.
 
 ## When it fails
 
