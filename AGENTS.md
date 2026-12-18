@@ -24,6 +24,12 @@ Plans and competitor research are not implementation truth. Read their status li
 - [`desktop/AGENTS.md`](desktop/AGENTS.md): Electron client rules and commands.
 - [`docs/plan/AGENTS.md`](docs/plan/AGENTS.md): how to write a plan.
 
+## Skills
+
+Skills live in `.agents/skills/`; `.claude/skills/` links to them. Open a skill when its task starts.
+
+- `akra-deliver`: commit, open the PR to `dev`, read and answer every review, merge, and clean up.
+
 ## Code
 
 - Dependency direction is `adapter/inbound -> core or application -> domain`; `tests/architecture_boundaries.rs`
