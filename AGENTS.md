@@ -28,6 +28,7 @@ Plans and competitor research are not implementation truth. Read their status li
 
 Skills live in `.agents/skills/`; `.claude/skills/` links to them. Open a skill when its task starts.
 
+- `akra-boundaries`: run the architecture boundary checks after moving code between layers or changing a public API.
 - `akra-deliver`: commit, open the PR to `dev`, read and answer every review, merge, and clean up.
 
 ## Code
@@ -44,8 +45,7 @@ Skills live in `.agents/skills/`; `.claude/skills/` links to them. Open a skill 
 ## Validate
 
 - Run the tests related to the change first: the changed module (`cargo test --locked --lib <module::path>`),
-  the boundary tests when layers, ownership, or public APIs move
-  (`cargo test --locked --test architecture_boundaries --test kernel_headless_boundaries`), and
+  the boundary checks when layers, ownership, or public APIs move (skill `akra-boundaries`), and
   `node --test <file>` for a changed script. These tests use local fixtures and no production access: run them,
   fix failures caused by the change, and rerun them without asking.
 - Run the full local gate (`node scripts/agent-plan.mjs --run`, which can select every test) or the broad scripts

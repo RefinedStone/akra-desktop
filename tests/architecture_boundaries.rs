@@ -12,6 +12,8 @@ struct BoundaryRule {
     name: &'static str,
     root: &'static str,
     forbidden_patterns: &'static [&'static str],
+    /// What to change when the rule fails. Printed after the violations (plan 46 §7.2).
+    fix: &'static str,
 }
 
 #[derive(Clone, Copy)]
@@ -124,6 +126,7 @@ fn domain_layer_has_no_application_core_or_adapter_dependencies() {
     assert_no_forbidden_references(BoundaryRule {
         name: "domain must stay independent from application, core, and adapters",
         root: "src/domain",
+        fix: "move the code that needs an outer layer into src/application, or pass the value into the domain as a domain type",
         forbidden_patterns: &["crate::application::", "crate::core::", "crate::adapter::"],
     });
 }
@@ -134,6 +137,7 @@ fn domain_layer_has_no_runtime_ui_or_io_dependencies() {
     assert_no_forbidden_references(BoundaryRule {
         name: "domain must stay pure from runtime, UI, and IO infrastructure",
         root: "src/domain",
+        fix: "do the IO or runtime work in an application service or adapter and pass its result into the domain",
         forbidden_patterns: &[
             "std::thread",
             "std::sync::mpsc",
@@ -283,6 +287,7 @@ fn application_layer_has_no_concrete_adapter_dependencies() {
     assert_no_forbidden_references(BoundaryRule {
         name: "application must depend on ports and domain, not concrete adapters",
         root: "src/application",
+        fix: "use a port trait under src/application/port, implement it in src/adapter, and connect the two in src/composition",
         forbidden_patterns: &["crate::adapter::"],
     });
 }
@@ -321,6 +326,7 @@ fn application_services_have_no_direct_infrastructure_io() {
     assert_no_forbidden_references(BoundaryRule {
         name: "application services must express filesystem, process, environment, and Git effects through outbound ports",
         root: "src/application/service",
+        fix: "add or use an outbound port under src/application/port/outbound for the effect and implement it in src/adapter/outbound",
         forbidden_patterns: &[
             "crate::git_execution_guard",
             "crate::git_subprocess",
@@ -369,6 +375,7 @@ fn application_ports_do_not_depend_on_service_implementations_or_outer_layers() 
     assert_no_forbidden_references(BoundaryRule {
         name: "application ports must own contracts without depending on implementations or outer layers",
         root: "src/application/port",
+        fix: "keep only the trait and its request, response, and error types in the port; move the implementation into an adapter",
         forbidden_patterns: &[
             "crate::application::service::",
             "crate::adapter::",
@@ -383,6 +390,7 @@ fn outbound_adapters_implement_outbound_ports_without_service_dependencies() {
     assert_no_forbidden_references(BoundaryRule {
         name: "outbound adapters must implement outbound ports without importing application services",
         root: "src/adapter/outbound",
+        fix: "implement the outbound port trait only; src/composition passes the adapter to the service",
         forbidden_patterns: &[
             "crate::application::service::",
             "crate::application::port::inbound::",
@@ -895,6 +903,7 @@ fn review_center_read_models_are_domain_owned() {
     assert_no_forbidden_references(BoundaryRule {
         name: "inbound adapters must query review center through its inbound port",
         root: "src/adapter/inbound",
+        fix: "call the inbound port in src/application/port/inbound/review_center_query_port.rs instead of the outbound repository port",
         forbidden_patterns: &["crate::application::port::outbound::review_center_repository_port"],
     });
 }
@@ -921,6 +930,7 @@ fn application_layer_has_no_core_runtime_dependencies() {
     assert_no_forbidden_references(BoundaryRule {
         name: "application must not depend on the core app runtime boundary",
         root: "src/application",
+        fix: "move the shared type into src/application or src/domain; core is a client of application, not the reverse",
         forbidden_patterns: &["crate::core::"],
     });
 }
@@ -935,6 +945,7 @@ fn client_runtime_state_mutation_stays_behind_the_runtime_driver() {
     assert_no_forbidden_references(BoundaryRule {
         name: "inbound adapters must not construct or mutate client-runtime internals",
         root: "src/adapter/inbound",
+        fix: "dispatch a typed input through the runtime driver and read its snapshot instead of touching CoreController or AppState",
         forbidden_patterns: &[
             "crate::core::app::CoreController",
             "crate::core::app::AppState",
@@ -1766,6 +1777,7 @@ fn application_layer_has_no_ui_framework_dependencies() {
     assert_no_forbidden_references(BoundaryRule {
         name: "application must not depend on TUI framework details",
         root: "src/application",
+        fix: "keep terminal and transport types in src/adapter/inbound; give the application plain request and response types",
         forbidden_patterns: &[
             "ratatui",
             "crossterm",
@@ -1796,6 +1808,7 @@ fn future_core_layer_is_application_independent() {
     assert_no_forbidden_references(BoundaryRule {
         name: "future core layer must not depend directly on application modules",
         root: "src/core",
+        fix: "define the contract in src/core or src/domain and let src/composition map it to the application service",
         forbidden_patterns: &["crate::application::"],
     });
 }
@@ -1809,6 +1822,7 @@ fn future_core_app_contracts_are_application_dto_free() {
     assert_no_forbidden_references(BoundaryRule {
         name: "future core app contracts must not depend on application DTOs",
         root: "src/core/app",
+        fix: "use a core-owned command, effect, event, or snapshot type and map the application DTO in src/composition",
         forbidden_patterns: &["crate::application::"],
     });
 }
@@ -1847,6 +1861,7 @@ fn core_layer_has_no_ui_transport_or_concrete_adapter_dependencies() {
     assert_no_forbidden_references(BoundaryRule {
         name: "core must stay headless and depend on application contracts instead of adapters",
         root: "src/core",
+        fix: "move the framework, transport, storage, or serialization code into an adapter and give core a plain contract",
         forbidden_patterns: &[
             "ratatui",
             "crossterm",
@@ -1875,6 +1890,7 @@ fn core_app_layer_has_no_effect_execution_dependencies() {
     assert_no_forbidden_references(BoundaryRule {
         name: "core app must stay a pure contract and reducer layer",
         root: "src/core/app",
+        fix: "return an effect from the reducer and execute it in src/core/runtime or src/composition",
         forbidden_patterns: &[
             "std::thread",
             "thread::spawn",
@@ -1910,6 +1926,7 @@ fn future_core_runtime_does_not_hold_raw_application_services() {
     assert_no_forbidden_references(BoundaryRule {
         name: "future core runtime must depend on a narrow application facade instead of raw services",
         root: "src/core/runtime",
+        fix: "hold the effect facade trait instead of the service; src/composition implements the facade with the services",
         forbidden_patterns: &[
             "startup_service: StartupService",
             "session_service: SessionService",
@@ -1931,6 +1948,7 @@ fn future_core_runtime_uses_application_facade_not_service_modules() {
     assert_no_forbidden_references(BoundaryRule {
         name: "future core runtime must call an application facade instead of raw service modules",
         root: "src/core/runtime",
+        fix: "call the effect facade trait; src/composition implements it with the application services",
         forbidden_patterns: CORE_RUNTIME_RAW_APPLICATION_SERVICE_FORBIDDEN_PATTERNS,
     });
 }
@@ -1969,6 +1987,7 @@ fn core_runtime_has_no_concrete_boundary_or_framework_dependencies() {
     assert_no_forbidden_references(BoundaryRule {
         name: "core runtime must execute effects without owning concrete infrastructure boundaries",
         root: "src/core/runtime",
+        fix: "send the effect through the effect facade; the concrete IO, process, and adapter code belongs to src/composition or src/adapter",
         forbidden_patterns: &[
             "crate::adapter::",
             "crate::composition::",
@@ -2364,6 +2383,7 @@ fn core_layer_does_not_bypass_parallel_control_plane_gate() {
     assert_no_forbidden_references(BoundaryRule {
         name: "core must not bypass the parallel control-plane single-writer gate",
         root: "src/core",
+        fix: "read a projection of the parallel state and send commands through the application gate; never hold the parallel services or stores",
         forbidden_patterns: &[
             "ParallelModeService",
             "ParallelModeControlPlaneService",
@@ -4382,6 +4402,7 @@ fn inbound_adapters_do_not_mutate_parallel_durable_state_directly() {
     assert_no_forbidden_references(BoundaryRule {
         name: "inbound adapters must not directly mutate parallel durable/runtime state",
         root: "src/adapter/inbound",
+        fix: "call the parallel mode application service method that owns the change instead of the durable mutation method",
         forbidden_patterns: &[
             "abandon_next_official_refresh_order",
             "acquire_official_refresh_claim",
@@ -4759,6 +4780,7 @@ fn outbound_adapters_do_not_depend_on_inbound_adapters() {
     assert_no_forbidden_references(BoundaryRule {
         name: "outbound adapters must not depend on inbound adapters or core runtime",
         root: "src/adapter/outbound",
+        fix: "move the shared type into src/application or src/domain; outbound adapters depend only on ports and domain types",
         forbidden_patterns: &["crate::adapter::inbound::", "crate::core::"],
     });
 }
@@ -5521,8 +5543,9 @@ fn assert_no_forbidden_references(rule: BoundaryRule) {
 
     assert!(
         violations.is_empty(),
-        "architecture boundary violations:\n{}",
-        format_violations(&violations)
+        "architecture boundary violations:\n{}\nFix: {}",
+        format_violations(&violations),
+        rule.fix
     );
 }
 
@@ -7178,6 +7201,7 @@ fn inbound_outbound_boundary_rule() -> BoundaryRule {
     BoundaryRule {
         name: "inbound adapters must not pull outbound adapters outside explicit composition roots",
         root: "src/adapter/inbound",
+        fix: "take the port from src/composition or src/application instead of constructing the outbound adapter here",
         forbidden_patterns: &["crate::adapter::outbound::"],
     }
 }
