@@ -50,6 +50,7 @@ node --test docs/plan/17-akra-desktop/scripts/client_count_validation.test.mjs
 
 printf '\n==> CI, agent planning, and approval-package tests\n'
 node --test \
+  scripts/agent/check-agent-docs.test.mjs \
   scripts/ci-scope.test.mjs \
   scripts/ci-quality-bench.test.mjs \
   scripts/ci-quality-cargo-deny.test.mjs \
