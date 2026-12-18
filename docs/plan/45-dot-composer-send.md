@@ -1,6 +1,6 @@
 # 45. 입력창과 Akra 턴의 Codex 에서 dot 에 보내기: 모델과 effort, 대화 안의 dot 일
 
-상태: **부분 구현**. 사람이 시안 B 를 골랐다 (2026-12-17). P1 (core 전부), P1b 의 app-server 환경 (`AKRA_HOME`, 옆의 `akra` 를 PATH 앞에), P2 (Desktop 시안 B) 를 구현했다. 남은 것: 설치 패키지에 `akra` 넣기, P3 실계정 확인 (사용자 허락 뒤). · 기준일: 2026-12-17 (Asia/Seoul) · 기준 커밋: `383460e0e` (`origin/dev`) ·
+상태: **완료 (2026-12-18)**. 사람이 시안 B 를 골랐다 (2026-12-17). P1 (core 전부), P1b (app-server 의 `AKRA_HOME` 과 PATH, 설치 패키지의 `akra`), P2 (Desktop 시안 B) 를 구현하고, P3 실계정 확인을 했다 (2026-12-18, 사용자 허락: CLI 로 보낸 일이 그 대화에 보임, effort 를 바꾼 일, 줄, 결과 넘기기). 남은 확인: macOS·Windows 설치본에서 Gateway 의 셸이 번들 `akra` 를 찾는지, 서명 · 기준일: 2026-12-17 (Asia/Seoul) · 기준 커밋: `383460e0e` (`origin/dev`) ·
 관련: [plan 43 dot 위임 백엔드](43-dot-delegation-backend.md), [plan 44 기획 화면 시나리오](44-plan-screen-scenarios.md),
 [현재 제품의 dot 위임](../reference/current-product.md)
 
