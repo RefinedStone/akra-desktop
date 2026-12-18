@@ -2686,6 +2686,10 @@ pub enum KernelEvent {
     Issues(IssueAutomationState),
     /// 결정 요청이나 해소가 같은 catalog 판에 저장되었다. 질문과 메모는 보내지 않는다.
     IssueDecision(IssueDecisionChangedState),
+    /// 위임이 생기거나 상태가 바뀌었다 (plan 45 §5.7). 클라이언트는 `delegations` 를 다시 읽는다. 일의 값은 보내지 않는다.
+    Delegations {
+        revision: i64,
+    },
 }
 
 /// `akra/kernel/event` 알림의 params 이다.
@@ -2717,6 +2721,8 @@ spec_names! {
             "The issue collection state or revision changed. Read issue_automation and issues to recover the local projection after an event gap.";
         IssueDecision => "issue_decision",
             "A decision request was created or resolved in the issue ledger. The event carries committed metadata only; read issue for current open requests.";
+        Delegations => "delegations",
+            "A delegation job was created or changed state, from any sender (Desktop, CLI, or a Codex turn). Read the delegations query again; the event carries only the ledger revision.";
     }
 }
 

@@ -929,7 +929,7 @@ fn events_and_description_have_stable_wire_shapes() {
         );
     }
     let events = describe().events;
-    assert_eq!(events.len(), 10);
+    assert_eq!(events.len(), 11);
     for (name, event) in events.iter().map(|event| event.name).zip([
         KernelEvent::Sessions(SessionsState {
             status: SessionsStatus::Idle,
@@ -963,6 +963,7 @@ fn events_and_description_have_stable_wire_shapes() {
             &sample_issue_decision_fact(),
             5,
         )),
+        KernelEvent::Delegations { revision: 3 },
     ]) {
         assert_eq!(
             serde_json::to_value(event).expect("event should serialize")["type"],
@@ -2789,6 +2790,7 @@ fn real_wire_values_match_the_schemas_of_the_spec() {
         priority: 3,
     };
     let populated = [
+        KernelEvent::Delegations { revision: 3 },
         KernelEvent::IssueDecision(IssueDecisionChangedState::from_fact(
             &sample_issue_decision_fact(),
             5,

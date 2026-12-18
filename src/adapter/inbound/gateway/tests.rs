@@ -521,6 +521,15 @@ async fn delegation_selected_chat_crosses_gateway_with_account_and_bounded_recov
     let job = &accepted["result"]["result"]["delegation"];
     assert_eq!(job["session"]["chat_url"], URL, "{accepted}");
     let id = job["id"].as_str().unwrap();
+    // 장부가 바뀌면 붙은 접속에 `delegations` 이벤트가 온다 (plan 45 §5.7). 일은 관찰로 계속 바뀌므로 하나는 꼭 온다.
+    let changed = next_json_matching(&mut client, |value| {
+        value["method"] == "akra/kernel/event" && value["params"]["event"]["type"] == "delegations"
+    })
+    .await;
+    assert!(
+        changed["params"]["event"]["revision"].as_i64().unwrap() > 0,
+        "{changed}"
+    );
     let changed = kernel_request(
         &mut client,
         "changed",

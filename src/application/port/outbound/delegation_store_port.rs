@@ -97,6 +97,8 @@ pub(crate) trait DelegationStorePort: Send + Sync {
         self.list_filtered(&DelegationListFilter::default())
     }
     fn list_filtered(&self, filter: &DelegationListFilter) -> Result<Vec<Delegation>>;
+    /// 장부의 기록 판이다 (plan 45 §5.7). 위임이 생기거나 상태가 바뀌면 커진다. 장부가 없으면 0 이다.
+    fn revision(&self) -> Result<i64>;
     fn detail(&self, id: &str) -> Result<Option<Delegation>>;
     fn my_turn(&self) -> Result<Vec<MyTurn>>;
     fn active(&self) -> Result<Vec<Job>>;

@@ -1516,6 +1516,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   thread and marks it `origin: agent_turn`; the generated kernel skill tells the turn to report the accepted job and
   end the turn. `origin` is display only. Akra does not yet put the `akra` CLI on the PATH of the turn or pass
   `AKRA_HOME` (plan 45 P1b), and a sandbox that blocks the Gateway socket makes the command fail as unavailable.
+  A client attached to the kernel receives a `delegations` event (`akra/kernel/event`) within about one second after
+  any sender creates a job or changes its state; the event carries only the ledger revision, and the client reads
+  `delegations` again.
 - Attention has two independent authorities. The repository kernel owns unresolved demands and
   their revisions. A local Desktop profile owns explicit read/unread, snooze and pin choices for
   `(kernel, item ID, revision)`. A new revision starts unread. Viewing a hidden window, losing a
