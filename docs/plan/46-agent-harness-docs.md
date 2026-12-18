@@ -1,6 +1,6 @@
 # 46. 에이전트 하네스 문서 구조: 짧은 지도, 저장소 스킬, 결정적 검사
 
-상태: **구현 중**. 사람이 Q-46-1 – Q-46-5 를 모두 권장안으로 골랐다 (2026-12-18, §13). H1 (문서 검사기 `scripts/agent/check-agent-docs.mjs`, `desktop/CLAUDE.md`) , H2 (지도 `AGENTS.md`, `docs/plan/AGENTS.md`, `Dev Gate` 의 검사기 단계), H3 (스킬 `akra-deliver`), H4 (스킬 `akra-boundaries`, 경계 규칙의 `fix`), H5 (스킬 `akra-gateway-probe`), H6 (기획 상태 닫힌 목록, 생성 목록 `docs/plan/README.md`) 를 구현했다. 나머지 조각 (§11) 은 아직 현재 저장소 구조가 아니다. · 기준일: 2026-12-18 (Asia/Seoul) · 기준 커밋: `bbbea2804` (`origin/dev`) ·
+상태: **구현 중**. 사람이 Q-46-1 – Q-46-5 를 모두 권장안으로 골랐다 (2026-12-18, §13). H1 (문서 검사기 `scripts/agent/check-agent-docs.mjs`, `desktop/CLAUDE.md`) , H2 (지도 `AGENTS.md`, `docs/plan/AGENTS.md`, `Dev Gate` 의 검사기 단계), H3 (스킬 `akra-deliver`), H4 (스킬 `akra-boundaries`, 경계 규칙의 `fix`), H5 (스킬 `akra-gateway-probe`), H6 (기획 상태 닫힌 목록, 생성 목록 `docs/plan/README.md`), H7 (hooks 가드 `scripts/agent/guard-tool-use.mjs`) 를 구현했다. 나머지 조각 (§11) 은 아직 현재 저장소 구조가 아니다. · 기준일: 2026-12-18 (Asia/Seoul) · 기준 커밋: `bbbea2804` (`origin/dev`) ·
 관련: [개발 안내](../reference/development.md), [문서 지도](../README.md), [plan 44 기획 화면](44-plan-screen-scenarios.md)
 
 ## 한 줄 요약

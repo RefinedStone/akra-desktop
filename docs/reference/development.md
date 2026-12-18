@@ -250,6 +250,14 @@ Common hotspots include the Gateway/kernel runtime and planning authoring/runtim
 services, `docs/README.md`, and current product/architecture references. Re-check active lanes before
 touching them.
 
+## Agent Hooks
+
+`scripts/agent/guard-tool-use.mjs` runs before each shell command and file edit of Claude Code
+(`.claude/settings.json`) and Codex (`.codex/hooks.json`). It blocks a GitHub write from a `gh` login that is not
+`git config --get akra.githubLogin`, a push to `main`, `prerelease`, or `dev`, and an edit of a generated file. Each
+block says how to fix it. It prevents mistakes; it is not a security boundary. Codex runs a project hook only after
+you approve it once with `/hooks`, and again after the file changes.
+
 ## GitHub Identity
 
 This repository uses the repo-local `RefinedStone` delivery identity. Before the first remote write:

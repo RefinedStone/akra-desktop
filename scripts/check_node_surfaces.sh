@@ -52,6 +52,7 @@ printf '\n==> CI, agent planning, and approval-package tests\n'
 node --test \
   .agents/skills/akra-deliver/scripts/pr-review-state.test.mjs \
   scripts/agent/check-agent-docs.test.mjs \
+  scripts/agent/guard-tool-use.test.mjs \
   scripts/ci-scope.test.mjs \
   scripts/ci-quality-bench.test.mjs \
   scripts/ci-quality-cargo-deny.test.mjs \
