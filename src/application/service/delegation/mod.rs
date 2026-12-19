@@ -86,9 +86,9 @@ impl DelegationCoordinator {
                 Some(account) => account.await,
                 None => None,
             };
-            if !current
+            if current
                 .as_ref()
-                .is_some_and(|(_, digest)| job.account_digest.as_deref() == Some(digest.as_slice()))
+                .is_none_or(|(_, digest)| job.account_digest.as_deref() != Some(digest.as_slice()))
             {
                 let mut next = old.clone();
                 next.state = State::AwaitingHuman;

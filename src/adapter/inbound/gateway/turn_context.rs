@@ -59,6 +59,11 @@ pub(super) enum ForwardedTurn {
     Refused(String),
 }
 
+// Preserve the JSON type in the stored key so that 3 and "3" cannot acknowledge each other.
+fn request_key(id: &Value) -> String {
+    id.to_string()
+}
+
 fn valid_id(id: &Value) -> bool {
     id.as_u64().is_some()
         || id
@@ -176,7 +181,7 @@ impl TurnContext {
             .lock()
             .unwrap()
             .as_ref()
-            .is_some_and(|pending| pending.delivery.request_id == id.to_string())
+            .is_some_and(|pending| pending.delivery.request_id == request_key(&id))
         {
             // Do not send colliding requests or a same-ID error that could be mistaken
             // for the eventual result of the request already in flight.
@@ -253,7 +258,7 @@ impl TurnContext {
             proposal_id: proposal.id,
             manifest_id: proposal.manifest_id,
             thread_id: proposal.thread_id,
-            request_id: id.to_string(),
+            request_id: request_key(id),
         };
         let saved = delivery.clone();
         let scope = proposal.scope;
@@ -305,7 +310,7 @@ impl TurnContext {
             let mut pending = self.pending.lock().unwrap();
             if pending
                 .as_ref()
-                .is_none_or(|entry| entry.delivery.request_id != frame["id"].to_string())
+                .is_none_or(|entry| entry.delivery.request_id != request_key(&frame["id"]))
             {
                 return;
             }

@@ -448,7 +448,7 @@ fn worktree_conflicts_are_scoped_to_the_selected_tree() {
     write("other");
     fixture.git(&["checkout", "--quiet", "fixture"]);
     write("mine");
-    let output = git_command::command(&[
+    let output = git_command::command([
         "-c",
         "user.name=Fixture",
         "-c",

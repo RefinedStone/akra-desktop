@@ -88,7 +88,7 @@ struct Keepalive {
 pub(super) fn ensure_crypto_provider() {
     static INSTALL: Once = Once::new();
     INSTALL.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = crate::adapter::outbound::ring_provider().install_default();
     });
 }
 
