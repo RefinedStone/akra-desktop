@@ -97,7 +97,9 @@ fn run(scenario: &str, choice: Option<(&str, &str)>, expected: &str) -> Vec<Valu
             json!({"threadId":expected_id,"includeTurns":false})
         );
     } else {
-        let err = result.err().expect("unsuccessful creation");
+        let Err(err) = result else {
+            panic!("expected unsuccessful creation");
+        };
         assert_eq!(
             err.is::<GatewayThreadCreationUnknown>(),
             expected == "unknown",

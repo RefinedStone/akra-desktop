@@ -45,3 +45,11 @@ pub(crate) mod native_credential_prompt;
 pub mod provider_key_store;
 
 pub(crate) mod provider_http;
+
+fn ring_provider() -> rustls::crypto::CryptoProvider {
+    #[expect(
+        deprecated,
+        reason = "rustls 0.23.48 deprecates ring for lack of post-quantum support. Keep the pinned backend until a cross-platform migration."
+    )]
+    rustls::crypto::ring::default_provider()
+}

@@ -711,10 +711,10 @@ impl ChatgptShimState {
         let previous_goal_turn = goal_key
             .and_then(|_| {
                 thread.turns.iter().rev().find(|t| {
-                    !(t.record.id.starts_with("goal-")
-                        && t.record.status == "failed"
-                        && !t.record.send_started
-                        && !t.items.iter().any(|item| item["type"] == "agentMessage"))
+                    !t.record.id.starts_with("goal-")
+                        || t.record.status != "failed"
+                        || t.record.send_started
+                        || t.items.iter().any(|item| item["type"] == "agentMessage")
                 })
             })
             .filter(|t| t.record.id.starts_with("goal-"))

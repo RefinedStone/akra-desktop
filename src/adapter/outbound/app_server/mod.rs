@@ -813,7 +813,7 @@ impl CodexAppServerAdapter {
                 }
             }
         }
-        items.sort_by(|left, right| right.updated_at_epoch.cmp(&left.updated_at_epoch));
+        items.sort_by_key(|item| std::cmp::Reverse(item.updated_at_epoch));
         Ok(RecentSessions {
             items,
             warnings,

@@ -278,22 +278,12 @@ async fn concurrent_watchers_share_the_first_reservation_for_the_same_revision()
             if matches!(outcome, ReviewProgress::Pending) {
                 // Losing a CAS for a skipped backend may return Pending while the
                 // same reservation is still Queued, before the winner claims it.
-                let [observed] = store
-                    .list()
-                    .unwrap()
-                    .try_into()
-                    .ok()
-                    .expect("one reservation");
+                let [observed] = store.list().unwrap().try_into().expect("one reservation");
                 assert!(matches!(observed.state, State::Queued | State::Dispatching));
                 // The fake backend cannot complete until this independent handle
                 // has verified that the claim was persisted before backend entry.
                 model.entered.notified().await;
-                let [claim] = store
-                    .list()
-                    .unwrap()
-                    .try_into()
-                    .ok()
-                    .expect("one durable claim");
+                let [claim] = store.list().unwrap().try_into().expect("one durable claim");
                 assert_eq!(claim.id, observed.id);
                 assert_eq!(claim.state, State::Dispatching);
                 assert_eq!(claim.delivery, Delivery::Uncertain);
