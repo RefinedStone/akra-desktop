@@ -7,6 +7,10 @@ pub(crate) mod credential_prompt;
 mod owner;
 #[cfg(test)]
 pub(crate) use owner::PrivateIpcClientConnection;
+#[cfg(all(test, windows))]
+pub(crate) use owner::{
+    PairedOwnerProcess, verify_paired_owner_process, verify_paired_owner_server,
+};
 pub(crate) use owner::{connect_owner_checked, require_inherited_pipes, verify_client_owner};
 
 #[cfg(unix)]

@@ -1,3 +1,4 @@
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -198,8 +199,8 @@ try {
   await panel.getByRole("button",{name:/검수하기/}).click();
   await panel.getByText("검수 통과").waitFor();
   await panel.getByRole("button",{name:"← 글 목록"}).click();
-  await page.getByTestId("tech-blog-toggle").click();
-  await page.getByTestId("tech-blog-toggle").click();
+  await clickTool(page, "tech-blog-toggle");
+  await clickTool(page, "tech-blog-toggle");
   await panel.getByRole("button",{name:/리뷰를 글로 옮기기/}).click();
   await panel.getByTestId("blog-result").waitFor();
   await panel.getByRole("button",{name:"다시 쓰기…"}).click();
@@ -207,7 +208,7 @@ try {
   await page.evaluate(() => { window.blogNotifications = []; });
   hold = true;
   await panel.getByRole("button",{name:"다시 쓰기",exact:true}).click();
-  await page.getByTestId("tech-blog-toggle").click();
+  await clickTool(page, "tech-blog-toggle");
   await page.getByTestId("blog-activity-running").waitFor();
   assert.equal(await page.getByTestId("tech-blog-toggle").getAttribute("title"), "기술 블로그 · 글을 만드는 중");
   hold = false;
@@ -216,7 +217,7 @@ try {
   await page.getByTestId("blog-activity-unread").waitFor();
   assert.equal(await page.getByTestId("tech-blog-toggle").getAttribute("title"), "기술 블로그 · 새 글 1개");
   const seenBefore = seen;
-  await page.getByTestId("tech-blog-toggle").click();
+  await clickTool(page, "tech-blog-toggle");
   await panel.getByTestId("blog-result").waitFor();
   await page.getByTestId("blog-activity-unread").waitFor({state: "detached"});
   assert.equal(seen, seenBefore + 1);
@@ -250,8 +251,8 @@ try {
   assert.equal(requests.filter(request => request.method === "akra/kernel/extensions/call" && request.params.kernel === otherKernel && ["open","seen"].includes(request.params.action)).length, 0);
   await panel.getByRole("button",{name:"← 글 목록"}).click();
   codex = false;
-  await page.getByTestId("tech-blog-toggle").click();
-  await page.getByTestId("tech-blog-toggle").click();
+  await clickTool(page, "tech-blog-toggle");
+  await clickTool(page, "tech-blog-toggle");
   await panel.getByTestId("blog-setup").waitFor();
   await panel.getByRole("button",{name:/리뷰를 글로 옮기기/}).click();
   await panel.getByTestId("blog-result").waitFor();

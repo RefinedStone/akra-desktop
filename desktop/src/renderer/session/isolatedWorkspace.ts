@@ -11,6 +11,12 @@ export interface PreparedWorkspace {
   reason: string | null;
 }
 
+export class UnconfirmedWorkspaceThread extends Error {}
+
+export function isWorkspaceBaseCommit(commit: string | null | undefined): commit is string {
+  return !!commit && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit);
+}
+
 interface Attempt {
   requestId: string;
   baseCommit: string;
@@ -64,20 +70,21 @@ export class IsolatedWorkspaceStarter {
     return workspace && samePath(thread.cwd, workspace.workspaceDir) ? workspace.branch : null;
   }
 
-  async start(cwd: string, open: (workspace: PreparedWorkspace, markStartRequested: () => void) => Promise<string>): Promise<string> {
+  async start(cwd: string, open: (workspace: PreparedWorkspace, markStartRequested: () => void) => Promise<string>, baseCommit?: string): Promise<string> {
     if (this.busy) throw new Error("격리 공간 요청이 진행 중입니다.");
     this.busy = true;
+    let attempt = this.attempts.get(cwd);
     try {
-      let attempt = this.attempts.get(cwd);
       if (attempt?.startRequested) {
-        throw new Error(`스레드 생성 결과가 불명입니다. 자동으로 다시 만들지 않습니다. 작업 공간: ${attempt.prepared?.workspaceDir ?? cwd}`);
+        throw new UnconfirmedWorkspaceThread(`스레드 생성 결과가 불명입니다. 자동으로 다시 만들지 않습니다. 작업 공간: ${attempt.prepared?.workspaceDir ?? cwd}`);
       }
-      if (!attempt) {
-        const graph = await fetchFirstGraphPage(this.request, cwd, 1);
-        if (!graph.repository || !graph.head || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(graph.head)) {
+      if (!attempt || (baseCommit && attempt.baseCommit !== baseCommit)) {
+        const graph = baseCommit === undefined ? await fetchFirstGraphPage(this.request, cwd, 1) : null;
+        const selected = baseCommit ?? (graph?.repository ? graph.head : null);
+        if (!isWorkspaceBaseCommit(selected)) {
           throw new Error("격리 공간에는 커밋된 Git HEAD가 필요합니다.");
         }
-        attempt = { requestId: this.newId(), baseCommit: graph.head, startRequested: false };
+        attempt = { requestId: this.newId(), baseCommit: selected, startRequested: false };
         this.attempts.set(cwd, attempt);
       }
       const coordinates = { cwd, requestId: attempt.requestId };
@@ -99,6 +106,11 @@ export class IsolatedWorkspaceStarter {
       const threadId = await open(record, () => { preparedAttempt.startRequested = true; });
       this.attempts.delete(cwd);
       return threadId;
+    } catch (error) {
+      if (attempt?.startRequested && !(error instanceof UnconfirmedWorkspaceThread)) {
+        throw new UnconfirmedWorkspaceThread(error instanceof Error ? error.message : String(error), { cause: error });
+      }
+      throw error;
     } finally {
       this.busy = false;
     }

@@ -24,7 +24,9 @@ async fn main() -> std::process::ExitCode {
     if matches!(
         args.first().map(String::as_str),
         Some(
-            "provider-credential-prompt"
+            "desktop-chat-home-rename"
+                | "desktop-agent-bridge"
+                | "provider-credential-prompt"
                 | "provider-credential-migration"
                 | "desktop-backup-preview"
                 | "desktop-backup-export"

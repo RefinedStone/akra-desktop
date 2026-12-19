@@ -11,3 +11,8 @@ export function appendQuote(draft: string, text: string): string {
   const kept = draft.replace(/\s+$/, "");
   return kept ? `${kept}\n\n${quote}` : quote;
 }
+
+export function appendDraftQuote(draft: string, text: string): string {
+  const separator = !draft || draft.endsWith("\n\n") ? "" : draft.endsWith("\n") ? "\n" : "\n\n";
+  return draft + separator + quoteText(text) + "\n\n";
+}

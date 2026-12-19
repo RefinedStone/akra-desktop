@@ -4,10 +4,11 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { workspaceFixture } from './ci-dev-workspace.fixture.mjs';
 import { planDev } from './ci-dev-plan.mjs';
 import {
   digest, latestAttempt, validateLaneReports, validateEvidenceShape, publicationDecision, decideRepair,
-  policyDigest, AFTER_GATE, LANE_JOBS, EVIDENCE_AGE_MS,
+  policyDigest, afterRetryProducers, AFTER_PLAN, AFTER_GATE, LANE_JOBS, EVIDENCE_AGE_MS,
 } from './ci-dev-evidence.mjs';
 import { headCheck, parseArguments, readLaneReports, failedUnderOlderPolicy, promotionIdentity, verifyCandidate, selectBaseline } from './ci-dev-control.mjs';
 import { pushArguments, publishRef, publishVerified, GitHub } from './ci-dev-github.mjs';
@@ -17,18 +18,12 @@ const head = sha('b'), tree = sha('c'), main = sha('a'), policySha = sha('d'), f
 const repository = 'test/repository';
 const now = Date.parse('2026-12-01T03:00:00Z');
 const policy = JSON.parse(readFileSync(new URL('./ci-dev-policy.json', import.meta.url), 'utf8'));
-const workspace = { packages: [
-  { name: 'akra-ade', dir: '.', dependencies: ['akra-issue-core', 'akra-native', 'akra-verification', 'akra-verification-native'] },
-  { name: 'akra-issue-core', dir: 'crates/issue-core', dependencies: [] },
-  { name: 'akra-native', dir: 'crates/native', dependencies: [] },
-  { name: 'akra-verification', dir: 'crates/verification', dependencies: [] },
-  { name: 'akra-verification-native', dir: 'crates/verification-native', dependencies: ['akra-native', 'akra-verification'] },
-] };
+const workspace = workspaceFixture(policy);
 
 function fixture({ docsOnly = false } = {}) {
   const input = { schemaVersion: 1, stage: 'after', mode: docsOnly ? 'incremental' : 'bootstrap',
     baseSha: docsOnly ? main : null, sourceSha: head, sourceTreeSha: tree, policyDigest: fingerprint,
-    base: workspace, head: workspace, policy, changes: docsOnly ? [{ status: 'M', path: 'docs/reference/ci.md' }] : [] };
+    base: workspace, head: workspace, bootstrapPolicy: workspace, policy, changes: docsOnly ? [{ status: 'M', path: 'docs/reference/ci.md' }] : [] };
   const plan = planDev(input);
   const reports = plan.requiredLanes.map(lane => {
     const result = { schemaVersion: 1, validationLevel: 'dev-integrated', lane, sourceSha: head,
@@ -62,6 +57,104 @@ test('complete bootstrap evidence binds source, policy, plan, all lanes and API 
   const f = fixture();
   assert.equal(validateEvidenceShape(f.evidence, f.run, f.jobs, f.expected, now), f.evidence);
 });
+
+function partialRerun() {
+  const f = fixture();
+  f.run.run_attempt = 3;
+  f.jobs = f.jobs.map((job, index) => ({ ...job, id: index + 1, run_id: f.run.id }));
+  f.jobs.find(job => job.name === LANE_JOBS.node.name).run_attempt = 2;
+  for (const name of [LANE_JOBS['rust-macos'].name, AFTER_GATE]) {
+    const job = f.jobs.find(job => job.name === name);
+    f.jobs.push({ ...job, id: job.id + 10, conclusion: 'failure' });
+    job.run_attempt = 3;
+  }
+  f.evidence.schemaVersion = 2;
+  f.evidence.runAttempt = 3;
+  f.evidence.producers = afterRetryProducers(f.plan, f.run, f.jobs);
+  return f;
+}
+
+test('partial rerun selects live job origins from the same run and seals with the current gate', () => {
+  const f = partialRerun();
+  assert.equal(f.evidence.producers[AFTER_PLAN].attempt, 1);
+  assert.equal(f.evidence.producers[LANE_JOBS.node.name].attempt, 2);
+  assert.equal(f.evidence.producers[LANE_JOBS['rust-macos'].name].attempt, 3);
+  delete f.evidence.evidenceHash;
+  f.evidence.evidenceHash = digest(f.evidence);
+  assert.equal(validateEvidenceShape(f.evidence, f.run, f.jobs, f.expected, now), f.evidence);
+});
+
+test('partial rerun reads only the attempt-specific artifacts of the verified lane jobs', async () => {
+  const f = partialRerun();
+  const api = new GitHub(repository, { token: 'test-token' });
+  api.workflow = async () => ({ id: f.run.workflow_id });
+  api.pages = async (path, field) => {
+    assert.equal(path, 'actions/runs/100/jobs?filter=all');
+    assert.equal(field, 'jobs');
+    return f.jobs;
+  };
+  const requested = [];
+  api.artifactJson = async (run, name, filename) => {
+    assert.equal(run, f.run);
+    requested.push(name);
+    return f.reports.find(report => filename === `${report.lane}.json`);
+  };
+  const result = await api.retryLaneReports(f.run, f.plan, 1);
+  assert.deepEqual(result.reports, f.reports);
+  assert.deepEqual(result.producers, f.evidence.producers);
+  assert.deepEqual(requested.sort(), [
+    'ci-dev-result-node-100-2', 'ci-dev-result-rust-100-1',
+    'ci-dev-result-rust-macos-100-3', 'ci-dev-result-rust-windows-100-1',
+  ]);
+  await assert.rejects(() => api.retryLaneReports(f.run, f.plan, 2), /plan artifact attempt/);
+  api.artifactJson = async () => f.reports[0];
+  await assert.rejects(() => api.retryLaneReports(f.run, f.plan, 1), /artifact does not match lane/);
+});
+
+test('publisher checks the complete job history only for evidence sealed by a partial rerun', async () => {
+  for (const f of [fixture(), partialRerun()]) {
+    delete f.evidence.evidenceHash;
+    f.evidence.evidenceHash = digest(f.evidence);
+    const api = new GitHub(repository, { token: 'test-token' });
+    api.request = async path => {
+      if (path === 'actions/runs/100') return f.run;
+      assert.equal(path, `contents/.github/workflows/dev-after-merge.yml?ref=${head}`);
+      return { type: 'file', sha: f.expected.sourceWorkflowBlobSha };
+    };
+    api.workflow = async () => ({ id: f.run.workflow_id });
+    api.currentAttempt = async () => f.run;
+    api.commit = async () => ({ tree: { sha: tree } });
+    api.fingerprint = async () => fingerprint;
+    api.artifactJson = async (_run, name) => {
+      assert.equal(name, `dev-after-evidence-100-${f.run.run_attempt}`);
+      return f.evidence;
+    };
+    api.pages = async (path, field) => {
+      const suffix = f.evidence.schemaVersion === 2 ? 'jobs?filter=all' : 'attempts/1/jobs';
+      assert.equal(path, `actions/runs/100/${suffix}`);
+      assert.equal(field, 'jobs');
+      return f.jobs;
+    };
+    assert.equal((await api.proof(100, fingerprint, { nowMs: now })).evidence, f.evidence);
+  }
+});
+
+for (const [title, change, error] of [
+  ['newly cancelled lane', f => f.jobs.push({ ...f.jobs.find(job => job.name === 'Dev Rust'),
+    id: 41, run_attempt: 3, conclusion: 'cancelled' }), /latest GitHub job/],
+  ['old lane with a new plan', f => { f.jobs[0].run_attempt = 2; }, /lane predates the selected plan/],
+  ['unrelated lane source', f => { f.jobs.find(job => job.name === 'Dev Rust').head_sha = sha('a'); }, /job history/],
+  ['unrelated lane run', f => { f.jobs.find(job => job.name === 'Dev Rust').run_id = 99; }, /job history/],
+  ['changed producer identity', f => { f.evidence.producers['Dev Rust'].id = 41; }, /retry job origin mismatch/],
+  ['stale final gate', f => { f.jobs.find(job => job.name === AFTER_GATE && job.run_attempt === 3).run_attempt = 2; }, /job must succeed/],
+  ['mismatched plan in a reused artifact', f => { f.evidence.reports[0].planHash = sha('f'); }, /planHash mismatch/],
+]) {
+  test(`partial rerun rejects ${title}`, () => {
+    const f = partialRerun();
+    change(f);
+    assert.throws(() => validateEvidenceShape(f.evidence, f.run, f.jobs, f.expected, now), error);
+  });
+}
 
 test('documentation evidence may skip all lanes only when the plan explicitly requires none', () => {
   const f = fixture({ docsOnly: true });
@@ -264,7 +357,7 @@ test('combined candidate preserves the confirmed product tree and exact parent o
   assert.equal(await verifyCandidate(api, { ...identity, candidateSha: head }), source);
 });
 
-test('real Git baseline spans the change from a cancelled intermediate commit', async () => {
+test('real Git baseline checks its immediate parent and spans cancelled intermediate commits', async () => {
   const root = mkdtempSync(join(tmpdir(), 'akra-cumulative-baseline-'));
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
   const git = args => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, env, encoding: 'utf8' }).trim();
@@ -275,14 +368,41 @@ test('real Git baseline spans the change from a cancelled intermediate commit', 
     writeFileSync(join(root, 'issue-core.txt'), 'change B'); git(['add', '.']); git(['commit', '-qm', 'current change B']); const current = git(['rev-parse', 'HEAD']);
     let history = [
       { id: 100, run_attempt: 1, head_sha: verified, status: 'completed', conclusion: 'success', run_started_at: '2026-12-01T01:00:00Z' },
-      { id: 101, run_attempt: 1, head_sha: cancelled, status: 'completed', conclusion: 'cancelled', run_started_at: '2026-12-01T02:00:00Z' },
+      { id: 101, run_attempt: 1, head_sha: cancelled, status: 'completed', conclusion: 'success', run_started_at: '2026-12-01T02:00:00Z' },
     ];
-    const api = { branch: async () => current, runs: async () => history, proof: async () => ({ run: history[0] }) };
-    const baseline = await selectBaseline(api, { headSha: current, sourcePath: root, policy: { sha: policySha, digest: fingerprint } });
-    assert.equal(baseline.baseSha, verified); assert.equal(baseline.baselineRunId, '100');
+    const lookups = [];
+    const proofs = [];
+    const api = {
+      branch: async () => current,
+      runs: async sha => {
+        lookups.push(sha);
+        return history.filter(run => !sha || run.head_sha === sha);
+      },
+      proof: async (id, digest) => {
+        assert.equal(digest, fingerprint);
+        proofs.push(id);
+        return { run: history.find(run => run.id === id) };
+      },
+    };
+    const options = { headSha: current, sourcePath: root, policy: { sha: policySha, digest: fingerprint } };
+    const parent = await selectBaseline(api, options);
+    assert.equal(parent.baseSha, cancelled);
+    assert.equal(parent.baselineRunId, '101');
+    assert.deepEqual(lookups.splice(0), [cancelled]);
+    assert.deepEqual(proofs.splice(0), [101]);
+
+    history[1].conclusion = 'cancelled';
+    const baseline = await selectBaseline(api, options);
+    assert.equal(baseline.baseSha, verified);
+    assert.equal(baseline.baselineRunId, '100');
+    assert.deepEqual(lookups.splice(0), [cancelled, undefined]);
+    assert.deepEqual(proofs.splice(0), [100]);
     assert.deepEqual(git(['diff', '--name-only', baseline.baseSha, current]).split('\n').sort(), ['issue-core.txt', 'native.txt']);
+
     history = [...history, { ...history[0], id: 102, conclusion: 'failure', run_started_at: '2026-12-01T02:30:00Z' }];
-    const bootstrap = await selectBaseline(api, { headSha: current, sourcePath: root, policy: { sha: policySha, digest: fingerprint } });
+    const bootstrap = await selectBaseline(api, options);
+    assert.deepEqual(lookups, [cancelled, undefined]);
+    assert.deepEqual(proofs, []);
     assert.equal(bootstrap.mode, 'bootstrap'); assert.equal(bootstrap.baseSha, null);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -300,4 +420,43 @@ test('publication recovers an ambiguous push response by reading main without re
       return '';
     } });
   assert.equal(result.action, 'published-after-uncertain-response'); assert.equal(result.mainSha, head); assert.equal(pushes, 1);
+});
+
+test('an accepted publication rechecks the old ref and still requires proof of the new head', async () => {
+  const { run } = fixture();
+  const unrelated = sha('f');
+  const cases = [
+    { readbacks: [main, main, head], delays: [500, 1_000], published: true },
+    { readbacks: [main], delays: [500, 1_000, 2_000, 4_000, 8_000], published: false },
+    { readbacks: [unrelated], delays: [], published: false },
+  ];
+  for (const { readbacks, delays, published } of cases) {
+    let pushes = 0;
+    let reads = 0;
+    const waits = [];
+    const api = { repository, proof: async () => ({ run }),
+      branch: async name => {
+        if (name === 'dev') return head;
+        if (name === 'prerelease') return policySha;
+        if (pushes === 0) return main;
+        return readbacks[reads++] ?? readbacks.at(-1);
+      },
+      ancestor: async (base, tip) => tip === head && [main, head].includes(base),
+      compare: async () => 'ahead', currentAttempt: async () => run,
+      fingerprint: async () => fingerprint,
+      request: async path => path === '/meta' ? { ssh_keys: ['ssh-ed25519 AAAA'] } : { default_branch: 'prerelease' } };
+    const result = publishVerified(api, '100', fingerprint, {
+      privateKey: '-----BEGIN PRIVATE KEY-----\nTEST',
+      exec: (_file, args) => { if (args[0] === 'push') pushes += 1; return ''; },
+      waitForMainVisibility: async delayMs => { waits.push(delayMs); },
+    });
+    if (published) {
+      assert.deepEqual(await result, { action: 'published', sourceSha: head, mainSha: head });
+    } else {
+      await assert.rejects(result, /main did not reach the verified commit/);
+    }
+    assert.equal(pushes, 1);
+    assert.equal(reads, delays.length + 1);
+    assert.deepEqual(waits, delays);
+  }
 });

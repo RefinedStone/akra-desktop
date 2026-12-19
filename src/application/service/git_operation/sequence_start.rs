@@ -31,6 +31,7 @@ impl GitOperationService {
                     commits,
                     publish,
                 },
+                GitOperation::Rebase { base, .. } => GitOperation::Rebase { base, commits },
                 _ => GitOperation::CherryPick { commits },
             },
             worktree: cwd.to_owned(),
@@ -55,7 +56,7 @@ impl GitOperationService {
         cwd: &str,
         mut r: GitOperationRecord,
     ) -> Result<GitOperationOutcome> {
-        if let GitOperation::Realign { base, .. } = &r.operation
+        if let Some(base) = r.operation.sequence_base()
             && r.pick_index == Some(0)
             && r.after == r.before
         {
@@ -73,7 +74,7 @@ impl GitOperationService {
             }
             let head = self.position(cwd)?;
             if head.branch != r.before.branch
-                || head.commit != *base
+                || head.commit != base
                 || !self
                     .workspace
                     .reset_completed(cwd, &r.before.commit, &receipt)?
@@ -85,8 +86,9 @@ impl GitOperationService {
         }
         loop {
             let index = r.pick_index.context("missing pick checkpoint")?;
-            let (GitOperation::CherryPick { commits } | GitOperation::Realign { commits, .. }) =
-                &r.operation
+            let (GitOperation::CherryPick { commits }
+            | GitOperation::Realign { commits, .. }
+            | GitOperation::Rebase { commits, .. }) = &r.operation
             else {
                 bail!("not a pick record");
             };

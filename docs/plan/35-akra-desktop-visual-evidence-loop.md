@@ -1,6 +1,6 @@
 # 35. Akra Desktop 화면 증거 고리 (수집, 판정, 수정, 재확인)
 
-상태: **Proposed**. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-12-03 (Asia/Seoul) ·
+상태: **제안**. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-12-03 (Asia/Seoul) ·
 기준 커밋: `5b98f566` (`origin/dev`, §2 의 시험 실행) ·
 관련: [plan 24 증거](24-akra-evidence-harness.md), [plan 26 Desktop 사용성](26-akra-desktop-usability.md),
 [plan 33 사용자 흐름](33-akra-desktop-user-flows.md),

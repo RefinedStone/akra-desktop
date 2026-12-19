@@ -41,6 +41,10 @@ impl GatewayHosts {
             .collect()
     }
 
+    pub(super) fn has_pending_work(&self) -> bool {
+        self.hosts.iter().any(|(_, host)| host.has_pending_work())
+    }
+
     pub(super) fn shutdown(&self) {
         for (_, upstream) in &self.hosts {
             upstream.shutdown();

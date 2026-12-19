@@ -34,11 +34,12 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
   initialTaskId?: string;
   controller: TaskAuthoringController;
   onClose(): void;
-  onSaved(): void;
+  onSaved(taskId: string, createdFromSource: boolean): void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const alive = useRef(true);
   const saving = useRef(false);
+  const creatingFromSource = useRef(false);
   const [snapshot, setSnapshot] = useState<TaskListAnswer | null>(null);
   const [taskId, setTaskId] = useState<string | null>(initialTaskId ?? null);
   const [lookupId, setLookupId] = useState("");
@@ -91,7 +92,8 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
       setTaskId(outcome.taskId);
       setNotice("저장했습니다. 작업 ID: " + outcome.taskId);
       setError(null);
-      onSaved();
+      onSaved(outcome.taskId, creatingFromSource.current);
+      creatingFromSource.current = false;
       await readTask(outcome.taskId);
     } else {
       setError(outcome.message);
@@ -104,6 +106,7 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
     setBusy(true);
     setNotice(null);
     setError(null);
+    if (!recover) creatingFromSource.current = Boolean(source && !taskId);
     try {
       const outcome = recover ? await controller.recover(workspace)
         : await controller.save(workspace, taskId, fields, snapshot?.planning_revision ?? null);

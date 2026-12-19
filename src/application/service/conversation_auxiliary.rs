@@ -11,8 +11,8 @@ use tokio::sync::Semaphore;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::application::port::inbound::conversation_auxiliary_port::{
-    AuxiliaryRequest, AuxiliaryResult, ConversationAuxiliaryPort, safe_text, unsafe_format,
-    valid_prior_users,
+    AuxiliaryRequest, AuxiliaryResult, AuxiliaryTaskEvidence, ConversationAuxiliaryPort, safe_text,
+    unsafe_format, valid_prior_users,
 };
 pub(crate) use crate::application::port::outbound::auxiliary_model_port::AuxiliaryModelPort;
 use crate::application::port::outbound::auxiliary_model_port::{
@@ -29,6 +29,7 @@ use observation::{Observations, RequestObservation};
 const MAX_CONTEXT_INPUT_BYTES: usize = 16 * 1024;
 const MAX_ATTEMPTS: usize = 4096;
 const TIMEOUT: Duration = Duration::from_secs(12);
+const EVIDENCE_TIMEOUT: Duration = Duration::from_millis(750);
 const MAX_CALLS_PER_HOUR: usize = 60;
 const BUDGET_WINDOW: Duration = Duration::from_secs(60 * 60);
 
@@ -60,6 +61,7 @@ pub(crate) struct ConversationAuxiliary {
     attempted: Mutex<AttemptBudget>,
     slots: Semaphore,
     observations: Observations,
+    evidence_reader: Option<fn(&str, &str) -> Option<AuxiliaryTaskEvidence>>,
 }
 impl ConversationAuxiliaryPort for ConversationAuxiliary {
     fn capabilities(&self) -> AuxiliaryCapabilities {
@@ -78,8 +80,20 @@ impl ConversationAuxiliaryPort for ConversationAuxiliary {
         self: Arc<Self>,
         request: AuxiliaryRequest,
         prior_users: Vec<String>,
+        workspace: Option<String>,
     ) -> BoxFuture<'static, AuxiliaryResult> {
-        Box::pin(Self::generate_with_context(&self, request, prior_users))
+        Box::pin(self.generate_context_for(request, prior_users, workspace, TIMEOUT))
+    }
+
+    fn evidence_matches<'a>(
+        &'a self,
+        workspace: &'a str,
+        thread_id: &'a str,
+        expected: AuxiliaryTaskEvidence,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(
+            async move { self.read_evidence(Some(workspace), thread_id).await == Some(expected) },
+        )
     }
 }
 
@@ -90,7 +104,16 @@ impl ConversationAuxiliary {
             attempted: Mutex::new(AttemptBudget::default()),
             slots: Semaphore::new(1),
             observations: Observations::default(),
+            evidence_reader: None,
         }
+    }
+
+    pub(crate) fn with_evidence_reader(
+        mut self,
+        reader: fn(&str, &str) -> Option<AuxiliaryTaskEvidence>,
+    ) -> Self {
+        self.evidence_reader = Some(reader);
+        self
     }
     pub(crate) fn capabilities(&self) -> AuxiliaryCapabilities {
         self.model.capabilities()
@@ -123,29 +146,21 @@ impl ConversationAuxiliary {
         request: AuxiliaryRequest,
         timeout: Duration,
     ) -> impl std::future::Future<Output = AuxiliaryResult> + Send + 'static {
-        self.generate_context_for(request, Vec::new(), timeout)
-    }
-
-    /// Context is supplied only by Gateway observation, never by wire params.
-    pub(crate) fn generate_with_context(
-        self: &Arc<Self>,
-        request: AuxiliaryRequest,
-        prior_users: Vec<String>,
-    ) -> impl std::future::Future<Output = AuxiliaryResult> + Send + 'static {
-        self.generate_context_for(request, prior_users, TIMEOUT)
+        self.generate_context_for(request, Vec::new(), None, timeout)
     }
 
     fn generate_context_for(
         self: &Arc<Self>,
         request: AuxiliaryRequest,
         prior_users: Vec<String>,
+        workspace: Option<String>,
         timeout: Duration,
     ) -> impl std::future::Future<Output = AuxiliaryResult> + Send + 'static {
         let mut observation = self.observations.begin(request.kind);
         let service = self.clone();
         async move {
             let mut result = service
-                .generate_inner(request, prior_users, &mut observation, timeout)
+                .generate_inner(request, prior_users, workspace, &mut observation, timeout)
                 .await;
             observation.finish(&mut result);
             result
@@ -156,32 +171,43 @@ impl ConversationAuxiliary {
         &self,
         request: AuxiliaryRequest,
         prior_users: Vec<String>,
+        workspace: Option<String>,
         observation: &mut RequestObservation,
         timeout: Duration,
     ) -> AuxiliaryResult {
         if !self.capabilities().supports(request.kind) {
             return AuxiliaryResult::unavailable("unsupported");
         }
-        let Some(input) = request.safe_input_with_context(&prior_users) else {
+        let Some(mut payload) = request.safe_input_value(&prior_users) else {
             return AuxiliaryResult::unavailable("ineligible");
         };
+        let mut input = payload.to_string();
+        if input.len() > MAX_CONTEXT_INPUT_BYTES {
+            return AuxiliaryResult::unavailable("ineligible");
+        }
         let key = (
             request.kind,
             request.thread_id,
-            match request.kind {
-                AuxiliaryKind::Title => String::new(),
-                AuxiliaryKind::NextPrompt => request.turn_id,
+            // The first title is once per thread; a regeneration is once per completed turn.
+            match (request.kind, request.assistant.is_some()) {
+                (AuxiliaryKind::Title, false) => String::new(),
+                _ => request.turn_id,
             },
         );
+        // A person asked for a regeneration: contention must not use their one try.
+        let regeneration = key.0 == AuxiliaryKind::Title && !key.2.is_empty();
         let _slot = {
             let Ok(mut attempted) = self.attempted.lock() else {
                 return AuxiliaryResult::unavailable("unavailable");
             };
-            // Consume once even after timeout, budget exhaustion or contention.
-            if attempted.keys.len() >= MAX_ATTEMPTS || !attempted.keys.insert(key) {
+            // Automatic requests consume once even after timeout, budget exhaustion or contention.
+            if attempted.keys.len() >= MAX_ATTEMPTS || !attempted.keys.insert(key.clone()) {
                 return AuxiliaryResult::unavailable("alreadyAttempted");
             }
             let Ok(slot) = self.slots.try_acquire() else {
+                if regeneration {
+                    attempted.keys.remove(&key);
+                }
                 return AuxiliaryResult::unavailable("busy");
             };
             if !attempted.reserve_call(Instant::now()) {
@@ -189,6 +215,17 @@ impl ConversationAuxiliary {
             }
             slot
         };
+        let mut evidence = None;
+        if request.kind == AuxiliaryKind::NextPrompt
+            && let Some(current) = self.read_evidence(workspace.as_deref(), &key.1).await
+        {
+            payload["taskEvidence"] = serde_json::json!(current);
+            let encoded = payload.to_string();
+            if encoded.len() <= MAX_CONTEXT_INPUT_BYTES {
+                input = encoded;
+                evidence = Some(current);
+            }
+        }
         observation.enter_provider();
         let result = match tokio::time::timeout(
             timeout,
@@ -212,11 +249,41 @@ impl ConversationAuxiliary {
             AuxiliaryModelOutcome::ProviderError => ("providerError", None),
             AuxiliaryModelOutcome::RateLimited => ("rateLimited", None),
         };
+        if candidate.is_some()
+            && evidence.is_some()
+            && self.read_evidence(workspace.as_deref(), &key.1).await != evidence
+        {
+            return AuxiliaryResult {
+                status: "stale",
+                candidate: None,
+                usage: result.usage,
+                task_evidence: None,
+            };
+        }
+        let task_evidence = candidate.as_ref().and(evidence);
         AuxiliaryResult {
             status,
             candidate,
             usage: result.usage,
+            task_evidence,
         }
+    }
+
+    async fn read_evidence(
+        &self,
+        workspace: Option<&str>,
+        thread_id: &str,
+    ) -> Option<AuxiliaryTaskEvidence> {
+        let reader = self.evidence_reader?;
+        let workspace = workspace?.to_owned();
+        let thread_id = thread_id.to_owned();
+        tokio::time::timeout(
+            EVIDENCE_TIMEOUT,
+            tokio::task::spawn_blocking(move || reader(&workspace, &thread_id)),
+        )
+        .await
+        .ok()?
+        .ok()?
     }
 }
 fn valid_id(id: &str) -> bool {
@@ -227,9 +294,9 @@ fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':'))
 }
 impl AuxiliaryRequest {
-    fn safe_input_with_context(&self, prior_users: &[String]) -> Option<String> {
-        if (!prior_users.is_empty() && self.kind != AuxiliaryKind::NextPrompt)
-            || !valid_prior_users(prior_users)
+    fn safe_input_value(&self, prior_users: &[String]) -> Option<serde_json::Value> {
+        // Context goes only to requests that carry a completed turn (next prompt, title regeneration).
+        if (!prior_users.is_empty() && self.assistant.is_none()) || !valid_prior_users(prior_users)
         {
             return None;
         }
@@ -238,7 +305,7 @@ impl AuxiliaryRequest {
         }
         let assistant = match (self.kind, &self.assistant) {
             (AuxiliaryKind::Title, None) => None,
-            (AuxiliaryKind::NextPrompt, Some(text)) if safe_text(text, 8192) => Some(text),
+            (_, Some(text)) if safe_text(text, 8192) => Some(text),
             _ => return None,
         };
         // IDs, workspace and provider metadata are deliberately not sent.
@@ -246,7 +313,12 @@ impl AuxiliaryRequest {
         if !prior_users.is_empty() {
             input["priorUserMessages"] = serde_json::json!(prior_users);
         }
-        let encoded = input.to_string();
+        Some(input)
+    }
+
+    #[cfg(test)]
+    fn safe_input_with_context(&self, prior_users: &[String]) -> Option<String> {
+        let encoded = self.safe_input_value(prior_users)?.to_string();
         (encoded.len() <= MAX_CONTEXT_INPUT_BYTES).then_some(encoded)
     }
 }
@@ -348,6 +420,87 @@ mod tests {
             turn_id: turn.into(),
             user: "Kafka 수정".into(),
             assistant: (kind == AuxiliaryKind::NextPrompt).then(|| "수정 완료".into()),
+            check_task_evidence: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn next_prompt_uses_versioned_evidence_and_discards_a_stale_candidate() {
+        static REVISION: AtomicUsize = AtomicUsize::new(1);
+        struct EvidenceModel {
+            payload: Mutex<String>,
+            advance: bool,
+        }
+        impl AuxiliaryModelPort for EvidenceModel {
+            fn capabilities(&self) -> AuxiliaryCapabilities {
+                AuxiliaryCapabilities {
+                    next_prompt: true,
+                    ..Default::default()
+                }
+            }
+            fn complete<'a>(
+                &'a self,
+                _: AuxiliaryKind,
+                input: String,
+                _: AuxiliaryUsageProgress,
+            ) -> BoxFuture<'a, Option<AuxiliaryModelResult>> {
+                Box::pin(async move {
+                    *self.payload.lock().unwrap() = input;
+                    if self.advance {
+                        REVISION.fetch_add(1, Ordering::SeqCst);
+                    }
+                    Some(AuxiliaryModelResult {
+                        outcome: AuxiliaryModelOutcome::Text(
+                            r#"{"suggestion":"Check the remaining work"}"#.into(),
+                        ),
+                        usage: None,
+                    })
+                })
+            }
+        }
+        for (workspace, advance, expected) in [
+            (Some("private-workspace".to_owned()), false, "completed"),
+            (Some("private-workspace".to_owned()), true, "stale"),
+            (None, false, "completed"),
+        ] {
+            let model = Arc::new(EvidenceModel {
+                payload: Mutex::new(String::new()),
+                advance,
+            });
+            let service = Arc::new(
+                ConversationAuxiliary::new(model.clone()).with_evidence_reader(
+                    |workspace, thread| {
+                        assert_eq!((workspace, thread), ("private-workspace", "thread-1"));
+                        Some(AuxiliaryTaskEvidence {
+                            planning_revision: 2,
+                            evidence_revision: REVISION.load(Ordering::SeqCst) as u64,
+                            host_passed: 1,
+                            host_failed: 2,
+                        })
+                    },
+                ),
+            );
+            let result = service
+                .generate_context_for(
+                    req(AuxiliaryKind::NextPrompt, "turn"),
+                    Vec::new(),
+                    workspace.clone(),
+                    TIMEOUT,
+                )
+                .await;
+            assert_eq!(result.status, expected);
+            assert_eq!(result.candidate.is_some(), !advance);
+            let payload = model.payload.lock().unwrap();
+            assert!(!payload.contains("private-workspace") && !payload.contains("thread-1"));
+            let input: serde_json::Value = serde_json::from_str(&payload).unwrap();
+            if workspace.is_some() {
+                assert_eq!(
+                    input["taskEvidence"],
+                    serde_json::json!({"planningRevision":2,"evidenceRevision":1,"hostPassed":1,"hostFailed":2})
+                );
+            } else {
+                assert!(input.get("taskEvidence").is_none());
+            }
         }
     }
     #[test]
@@ -583,6 +736,50 @@ mod tests {
             "alreadyAttempted"
         );
         assert_eq!(model.0.load(Ordering::SeqCst), 2);
+    }
+    // #3391: a regeneration carries the completed turn's final answer. It is once per
+    // completed turn and separate from the first title of the thread.
+    #[tokio::test]
+    async fn title_regeneration_is_once_per_completed_turn() {
+        let model = Arc::new(Fake(AtomicUsize::new(0)));
+        let service = Arc::new(ConversationAuxiliary::new(model.clone()));
+        let regenerate = |turn: &str| {
+            let mut request = req(AuxiliaryKind::Title, turn);
+            request.assistant = Some("수정 완료".into());
+            request
+        };
+        assert!(
+            service
+                .generate(req(AuxiliaryKind::Title, "turn-1"))
+                .await
+                .candidate
+                .is_some()
+        );
+        assert!(
+            service
+                .generate(regenerate("turn-1"))
+                .await
+                .candidate
+                .is_some()
+        );
+        assert_eq!(
+            service.generate(regenerate("turn-1")).await.status,
+            "alreadyAttempted"
+        );
+        assert!(
+            service
+                .generate(regenerate("turn-2"))
+                .await
+                .candidate
+                .is_some()
+        );
+        assert_eq!(model.0.load(Ordering::SeqCst), 3);
+        let prior = vec!["리뷰만 해줘".to_owned()];
+        assert!(
+            regenerate("turn-3")
+                .safe_input_with_context(&prior)
+                .is_some()
+        );
     }
     #[tokio::test]
     async fn sensitive_and_structured_inputs_never_reach_model() {

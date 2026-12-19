@@ -1,3 +1,6 @@
+import { parseGoalReadiness, type Goal, type GoalCommand, type GoalPublication, type GoalPublish, type GoalReadiness } from "./goalControl";
+import { displayGoals, parseGoalSnapshot } from "./goalSnapshot";
+import { akraExecution, toolHostList, type AkraExecution, type ToolHostList } from "./akraExecution";
 import { IsolatedWorkspaceStarter, type PreparedWorkspace } from "./isolatedWorkspace";
 import { samePath } from "../git/gitGraph";
 // 접속이 맺어질 때마다 initialize 를 다시 하고 Gateway 정보와 작업 폴더 목록을 읽는다 (P2 §4.5).
@@ -6,7 +9,7 @@ import { samePath } from "../git/gitGraph";
 // 다른 Codex 프로세스가 그 스레드의 쓰기 잠금을 가지고 있으면 resume 이 거절된다. 그때는 thread/read 로 읽기만 한다.
 // 입력(새 턴, steer, 중단, 새 스레드)과 승인 요청 응답도 여기서 보낸다 (P3 §6.2, §6.4). 턴을 만드는 요청은
 // 사용자가 보낸 메시지에서만 나간다.
-import type { AkraBridge, RemoteHostBridge } from "../../shared/bridge";
+import { DOTS_CLOUD_HOST, type AkraBridge, type RemoteHostBridge } from "../../shared/bridge";
 import { AGENT_MCP_SERVER, TOOL_BUNDLES, type BrowserAgentBridge, type BrowserRegistration, type ToolBundle, type UiRegistrationClaim } from "../../shared/browserAgent";
 import type { ListMcpServerStatusResponse } from "../../shared/protocol/generated/v2/ListMcpServerStatusResponse";
 import type { ListMcpServerStatusParams } from "../../shared/protocol/generated/v2/ListMcpServerStatusParams";
@@ -17,6 +20,7 @@ import type { SkillsListResponse } from "../../shared/protocol/generated/v2/Skil
 import type { Thread } from "../../shared/protocol/generated/v2/Thread";
 import type { ThreadForkParams } from "../../shared/protocol/generated/v2/ThreadForkParams";
 import type { ThreadForkResponse } from "../../shared/protocol/generated/v2/ThreadForkResponse";
+import type { ThreadLoadedListResponse } from "../../shared/protocol/generated/v2/ThreadLoadedListResponse";
 import type { ThreadListResponse } from "../../shared/protocol/generated/v2/ThreadListResponse";
 import type { ThreadReadResponse } from "../../shared/protocol/generated/v2/ThreadReadResponse";
 import type { ThreadResumeResponse } from "../../shared/protocol/generated/v2/ThreadResumeResponse";
@@ -27,7 +31,8 @@ import type { ThreadTurnsListResponse } from "../../shared/protocol/generated/v2
 import type { ThreadUnarchiveResponse } from "../../shared/protocol/generated/v2/ThreadUnarchiveResponse";
 import type { UserInput } from "../../shared/protocol/generated/v2/UserInput";
 import { GENERATED_CODEX_VERSION } from "../../shared/protocol/version";
-import { type ApprovalDecision, approvalKey, type PendingApproval, permissionsResponse, toPendingApproval } from "../conversation/approvals";
+import { answersWithDecision, type ApprovalDecision, approvalKey, type PendingApproval, permissionsResponse, toPendingApproval } from "../conversation/approvals";
+import { failedTurnDetails, type AttentionFailure } from "../conversation/attentionFailure";
 import { FrameBatcher, type FrameScheduler } from "../conversation/frameBatcher";
 import {
   applyNotifications,
@@ -48,9 +53,10 @@ import { ACCOUNT_LIMITS_READ, applyAccountLimitsNotification, applyAccountLimits
 import { applyMcpWriteApprovalNotification, clearMcpWriteApprovals, MCP_WRITE_APPROVAL_ANSWER, MCP_WRITE_APPROVAL_SUBSCRIBE, removeMcpWriteApproval } from "./mcpWriteApprovals";
 import { NextTurnQueue, type QueuedAttachment } from "./nextTurnQueue";
 import { NextTurnSettingsController } from "./nextTurnSettings";
+import { parseTurnContextProposal, type TurnContextApproval, type TurnContextProposal, type TurnContextScope } from "./turnContext";
 import { ThreadCompactionController } from "./threadCompaction";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
-import { ProvisionalThreadTitles, threadDisplayTitle } from "./threadTitles";
+import { ProvisionalThreadTitles, threadDisplayTitle, validTitleCandidate } from "./threadTitles";
 import { completedPromptSource, matchesPromptSource, NextPromptController, type PromptSource } from "./nextPrompt";
 import { parseAuxiliaryUsage, type AuxiliaryUsageSnapshot } from "./auxiliaryUsage";
 import { type DotLiveState, type DotSummary, type GatewayInfo, type SessionStore, sortFolders, type WorkspaceFolder, type WorkspaceThread } from "./desktopStore";
@@ -101,6 +107,10 @@ interface QueuedNotification {
  * 클라우드 에이전트(dot)가 만든 스레드인지이다. 2026-11-14 실계정에서 dot 의 작업 스레드는 `aeon_child`, 사용자가
  * 만든 클라우드 스레드는 `user` 였다.
  */
+function isCliEmptyThread(thread: Thread): boolean {
+  return thread.threadSource === "akra-cli" && !thread.ephemeral && !thread.parentThreadId && thread.preview === "";
+}
+
 export function isAgentThreadSource(threadSource: string | null | undefined): boolean {
   return typeof threadSource === "string" && threadSource.startsWith("aeon");
 }
@@ -115,7 +125,13 @@ function workspaceThread(thread: Thread, title: string): WorkspaceThread {
     failed: thread.status?.type === "systemError",
     ...(thread.forkedFromId ? { forkedFromId: thread.forkedFromId } : {}),
     ...(isAgentThreadSource(thread.threadSource) ? { agentThread: true } : {}),
+    ...withExecution(thread),
   };
+}
+
+function withExecution(thread: Thread): { execution?: AkraExecution } {
+  const execution = akraExecution(thread);
+  return execution ? { execution } : {};
 }
 
 /**
@@ -197,13 +213,14 @@ const DOTS_WATCH_METHOD = "akra/dots/watch";
 const DOTS_LIVE_NOTIFICATION = "akra/dots/live";
 /** 세션이 쓰는 메시지 버스이다. `local` 은 `window.akra` 이고, 원격 호스트는 `remoteHostBridge` 이다. */
 export type SessionBridge = Pick<AkraBridge, "send" | "onMessage" | "onConnectionState" | "ready"> & Partial<Pick<AkraBridge, "browser" | "confirmIssueAutomationMode" | "confirmIssueDecision" | "confirmIssueAutonomy" | "confirmIssueBindingResume" | "confirmIssueCommentRequest" | "confirmTaskCriterionWaiver">> & {
+  readonly dotCatalog?: true;
   readonly chatHistory?: true;
 };
 
 /** 원격 호스트 하나의 메시지 버스이다 (plan 25). `ready` 가 그 호스트의 접속을 연다. */
 export function remoteHostBridge(remote: RemoteHostBridge, host: string, role: "main" | "dot-window"): SessionBridge {
   return {
-    ...(role === "main" ? { chatHistory: true } : {}),
+    ...(host === DOTS_CLOUD_HOST ? { dotCatalog: true, ...(role === "main" ? { chatHistory: true } : {}) } : {}),
     send: (text) => remote.send(host, text),
     onMessage: (listener) => remote.onMessage((from, text) => from === host && listener(text)),
     onConnectionState: (listener) => remote.onConnectionState((from, state) => from === host && listener(state)),
@@ -288,6 +305,8 @@ export class DesktopSession {
   private readonly pendingThreadRenames = new Map<string, number>();
   private readonly provisionalTitles = new ProvisionalThreadTitles();
   private auxiliaryCapabilities: GatewayInfo["conversationAuxiliary"];
+  /** #3391: the latest completed turn this window sent, per thread. A title regeneration uses it once. */
+  private readonly titleSources = new Map<string, PromptSource>();
   /** 이 접속에서 생기거나 보관을 푼 스레드이다. 그 전에 읽기 시작한 목록에는 없을 수 있다. */
   private addedThreads = new Map<string, Thread>();
   /** 원본 id → 진행 중인 분기이다. 같은 원본의 두 번째 요청은 같은 결과를 기다린다. */
@@ -318,7 +337,11 @@ export class DesktopSession {
     this.forkOutcomes = forkOutcomes;
     this.client = new JsonRpcClient((text) => bridge.send(text));
     this.nextPrompt = new NextPromptController(({ threadId, turnId, user, assistant }) =>
-      this.client.request("akra/auxiliary/generate", { kind: "nextPrompt", threadId, turnId, user, assistant }));
+      this.client.request("akra/auxiliary/generate", {
+        kind: "nextPrompt", threadId, turnId, user, assistant,
+        ...(this.auxiliaryCapabilities?.checkTaskEvidence === true ? { checkTaskEvidence: true } : {}),
+      }), undefined, async contextToken =>
+      (await this.client.request("akra/auxiliary/checkContext", { contextToken })) === true);
     this.isolatedWorkspace = new IsolatedWorkspaceStarter((method, params) => this.client.request(method, params));
     this.nextTurnSettings = new NextTurnSettingsController((params) => this.client.request("model/list", params));
     this.nextTurnQueue = new NextTurnQueue(async (threadId, text, beforeSend) => {
@@ -386,6 +409,8 @@ export class DesktopSession {
         this.invalidatePrediction();
         this.isolatedWorkspace.beginResume(this.store.getOpenThreadId());
         this.forkConnectionEpoch++;
+        // A new connection has new Gateway sources: a saved title source cannot be authorized again.
+        this.titleSources.clear();
         if (!this.connected) this.provisionalTitles.clear();
         this.compaction.connectionChanged(this.connected);
         if (this.connected) {
@@ -409,6 +434,7 @@ export class DesktopSession {
   stop(): void {
     this.auxiliaryCapabilities = undefined;
     this.provisionalTitles.clear();
+    this.titleSources.clear();
     this.forkConnectionEpoch++;
     this.compaction.dispose();
     this.nextTurnSettings.dispose();
@@ -447,6 +473,11 @@ export class DesktopSession {
   /** 커널 패널의 상태를 다시 읽는다. */
   refreshKernel(): Promise<void> {
     return this.kernel.refresh();
+  }
+
+  /** 확인 목록을 다시 읽는다 (plan 43: 맡긴 dot 일이 끝난 뒤). */
+  refreshAttention(): void {
+    this.kernel.refreshAttention();
   }
 
   reviewKernelEvidence(confirm: () => Promise<void>): Promise<void> {
@@ -576,7 +607,20 @@ export class DesktopSession {
   }
 
   /** 메시지를 보낸다. 진행 중인 턴이 있으면 steer, 없으면 새 턴이다 (P3 §6.2). */
-  async sendMessage(text: string, images: readonly string[] = [], beforeSend?: (id: number) => void): Promise<string | undefined> {
+  async proposeTurnContext(scope: TurnContextScope): Promise<TurnContextProposal> {
+    this.assertWritable("turn/start");
+    this.assertSubscribed(scope.threadId);
+    if (!this.connected || this.store.getOpenThreadId() !== scope.threadId) throw new Error("열린 로컬 대화를 확인하세요.");
+    const generation = this.conversationGeneration;
+    const epoch = this.forkConnectionEpoch;
+    const result = await this.client.requestBounded<unknown>("akra/context/turnProposal", scope, 5_000);
+    if (!this.connected || this.forkConnectionEpoch !== epoch || this.conversationGeneration !== generation
+        || this.store.getOpenThreadId() !== scope.threadId) throw new Error("대화가 변경됐습니다. 자료를 다시 확인하세요.");
+    return parseTurnContextProposal(result);
+  }
+
+  async sendMessage(text: string, images: readonly string[] = [], beforeSend?: (id: number) => void,
+    approval?: TurnContextApproval): Promise<string | undefined> {
     this.assertWritable("turn/start");
     const threadId = this.store.getOpenThreadId();
     this.assertSubscribed(threadId);
@@ -588,8 +632,12 @@ export class DesktopSession {
     const transcript = this.store.getTranscript();
     const activeTurn = isTurnInProgress(transcript) ? transcript?.turns.at(-1) : undefined;
     const expectedTurnId = activeTurn?.id ?? this.acknowledgedTurnStarts.get(threadId);
+    if (approval && (approval.threadId !== threadId || expectedTurnId)) throw new Error("대화 또는 턴 상태가 변경됐습니다. 자료를 다시 확인하세요.");
     this.invalidatePrediction();
-    if (!expectedTurnId) return (await this.startTextTurn(threadId, trimmed, { images, beforeSend, allowPrediction: true })).turn?.id;
+    if (!expectedTurnId) return (await this.startTextTurn(threadId, trimmed, {
+      images, beforeSend, allowPrediction: !approval,
+      ...(approval && { proposalId: approval.proposalId }),
+    })).turn?.id;
     this.assertWritable("turn/steer");
     const response = await this.client.request<{ turnId: string }>("turn/steer",
       { threadId, input: userInput(trimmed, images), expectedTurnId }, beforeSend);
@@ -608,6 +656,24 @@ export class DesktopSession {
   }
 
   titleCandidate(threadId: string): string | undefined { return this.provisionalTitles.candidate(threadId); }
+
+  /** #3391: a person may ask once per completed turn this window sent. The name is not changed here. */
+  canSuggestTitle(threadId: string): boolean {
+    return !this.readOnly && this.connected && this.auxiliaryCapabilities?.title === true && this.titleSources.has(threadId)
+      && this.writerElsewhereThreadId !== threadId;
+  }
+
+  async suggestTitle(threadId: string): Promise<string | null> {
+    const source = this.titleSources.get(threadId);
+    if (!source || !this.canSuggestTitle(threadId)) return null;
+    this.titleSources.delete(threadId);
+    const result = await this.client.request<{ status?: unknown; candidate?: unknown }>("akra/auxiliary/generate", {
+      kind: "title", threadId, turnId: source.turnId, user: source.user, assistant: source.assistant,
+    });
+    // Busy did not use the one try (#3402 review): keep the source unless something newer replaced it.
+    if (result?.status === "busy" && !this.titleSources.has(threadId)) this.titleSources.set(threadId, source);
+    return result?.status === "completed" ? validTitleCandidate(result.candidate) : null;
+  }
 
   private displayAcceptedTitle(threadId: string, text: string, turnId?: string): void {
     const title = this.provisionalTitles.accepted(threadId, text);
@@ -670,7 +736,7 @@ export class DesktopSession {
   }
 
   private async startTextTurn(threadId: string, text: string, options?: Readonly<{
-    images: readonly string[]; beforeSend: ((id: number) => void) | undefined; allowPrediction?: boolean;
+    images: readonly string[]; beforeSend: ((id: number) => void) | undefined; allowPrediction?: boolean; proposalId?: string;
   }>): Promise<TurnStartResponse> {
     this.invalidatePrediction();
     const generation = this.conversationGeneration;
@@ -678,14 +744,18 @@ export class DesktopSession {
     this.pendingTurnStarts.add(threadId);
     try {
       const input = userInput(text, options?.images ?? []);
-      const response = await this.client.request<TurnStartResponse>("turn/start", { threadId, input, ...settings.params }, options?.beforeSend);
+      const response = await this.client.request<TurnStartResponse>("turn/start", {
+        threadId, input, ...settings.params, ...(options?.proposalId && { akraContextProposal: options.proposalId }),
+      }, options?.beforeSend);
       if (typeof response?.turn?.id === "string" && response.turn.id.length > 0) {
         this.nextTurnSettings.accepted(settings);
         this.displayAcceptedTitle(threadId, text, generation === this.conversationGeneration && options?.allowPrediction && !options.images.length && !options.beforeSend ? response.turn.id : undefined);
         this.nextTurnQueue.started(threadId, response.turn.id);
         if (generation === this.conversationGeneration && this.nextTurnQueue.snapshot(threadId).waitingTurnId === response.turn.id) {
           this.acknowledgedTurnStarts.set(threadId, response.turn.id);
-          if (options?.allowPrediction && !this.readOnly && this.auxiliaryCapabilities?.nextPrompt === true
+          this.titleSources.delete(threadId);
+          if (options?.allowPrediction && !this.readOnly
+              && (this.auxiliaryCapabilities?.nextPrompt === true || this.auxiliaryCapabilities?.title === true)
               && !options.images.length && !options.beforeSend && text.length <= 4096 && !/^\s*[\[{]/u.test(text)
               && this.nextTurnQueue.snapshot(threadId).items.length === 0) {
             this.predictionTurn = { threadId, turnId: response.turn.id, user: text, generation };
@@ -713,38 +783,78 @@ export class DesktopSession {
     await this.client.request("turn/interrupt", { threadId, turnId: turn.id });
   }
 
+  private requireGoalAccess(threadId?: string): void {
+    if (!this.limitedWrites || !this.chatgptApprovals) throw new Error("ChatGPT PoC 쓰기를 허용한 대화에서만 사용할 수 있습니다.");
+    if (threadId !== undefined) {
+      if (threadId !== this.store.getOpenThreadId()) throw new Error("대화가 변경되었습니다.");
+      this.assertSubscribed(threadId);
+      if (this.nextTurnQueue.snapshot(threadId).items.length > 0 || this.isTurnSubmissionPending(threadId)) {
+        throw new Error("대화의 전송·예약 내역을 먼저 확인하세요.");
+      }
+    }
+  }
+
+  async goalReadiness(threadId: string): Promise<GoalReadiness> {
+    this.requireGoalAccess();
+    return parseGoalReadiness(await this.client.requestBounded("goal/readiness", { threadId }, 10_000));
+  }
+
+  async goalControl(input: GoalCommand): Promise<Goal[]> {
+    this.requireGoalAccess("threadId" in input ? input.threadId : undefined);
+    const reply = input.action === "list"
+      ? await this.client.requestBounded<unknown>("goal/control", input, 10_000)
+      // Pin the verified Web Host/account at admission, not at the first tick: the
+      // last window may close immediately after this acknowledgement. Never fall back.
+      : await this.client.request<unknown>(input.action === "plan" ? "goal/plan" : "goal/control", input);
+    return displayGoals(parseGoalSnapshot(reply));
+  }
+
+  async publishGoal(input: GoalPublish): Promise<GoalPublication> {
+    this.requireGoalAccess();
+    return this.client.request<GoalPublication>("goal/publish", input);
+  }
+
+  /** ChatGPT PoC host 의 tool host 목록이다 (plan 38 Q-38-6). 다른 host 는 이 메서드를 모른다. */
+  async listToolHosts(): Promise<ToolHostList> {
+    return toolHostList(await this.client.request("toolHost/list", {}));
+  }
+
   /** 작업 폴더에서 새 스레드를 시작하고 연다. 첫 메시지는 열린 스레드에 보낸다 (P3 §6.2). */
-  async startIsolatedThread(cwd: string): Promise<string> {
+  async startIsolatedThread(cwd: string, baseCommit?: string, isCurrent: () => boolean = () => true): Promise<string> {
     if (this.readOnly) throw new Error("격리 공간은 로컬 호스트에서만 만들 수 있습니다.");
     this.assertWritable("thread/start");
     const generation = this.conversationGeneration;
     return this.isolatedWorkspace.start(cwd, async (workspace, markStartRequested) => {
-      if (generation !== this.conversationGeneration) throw new Error("대화 위치가 바뀌었습니다. 준비된 공간은 보존됩니다.");
-      return this.startThread(workspace.workspaceDir, workspace, generation, markStartRequested);
-    });
+      const isActive = () => isCurrent() && generation === this.conversationGeneration;
+      return this.startThread(workspace.workspaceDir, { workspace, isActive, markStartRequested });
+    }, baseCommit);
   }
 
   /** `cwd` 가 null 이면 보내지 않는다: 쓰기를 허용한 원격 host 는 로컬 폴더를 모른다 (plan 37 A2). */
-  async startThread(cwd: string | null, expected?: PreparedWorkspace, generation?: number, markStartRequested?: () => void): Promise<string> {
+  /** `toolHost` 는 ChatGPT PoC host 의 tool host id 이다. null 은 도구 없음, undefined 는 보내지 않는다 (기본값, plan 38 §5.2). */
+  async startThread(cwd: string | null, isolated?: {
+    workspace: PreparedWorkspace; isActive(): boolean; markStartRequested(): void;
+  }, toolHost?: string | null): Promise<string> {
     this.assertWritable("thread/start");
-    markStartRequested?.();
+    const checkScope = () => {
+      if (isolated && !isolated.isActive()) throw new Error("대화 위치가 바뀌었습니다. 준비된 공간은 보존됩니다.");
+    };
+    checkScope();
     const agent = this.bridge.browser?.agent;
     // 꺼져 있으면 기다리지 않고 바로 보낸다.
     const registration = agent && !this.readOnly && this.agentUi?.enabled() ? await this.prepareAgentUi(agent) : null;
     let response: ThreadStartResponse;
     try {
-      response = await this.client.request<ThreadStartResponse>("thread/start", { ...(cwd === null ? {} : { cwd }), ...(registration ? { config: agentToolConfig(registration) } : {}) });
+      checkScope();
+      isolated?.markStartRequested();
+      response = await this.client.request<ThreadStartResponse>("thread/start", { ...(cwd === null ? {} : { cwd }), ...(toolHost === undefined ? {} : { akraToolHost: toolHost }), ...(registration ? { config: agentToolConfig(registration) } : {}) });
     } catch (error) {
       if (registration) await agent!.release(registration.registrationId).catch(() => undefined);
       throw error;
     }
     if (registration) await this.bindAgentUi(agent!, registration, response.thread.id);
-    if (expected) {
-      if (generation !== this.conversationGeneration) {
-        throw new Error("격리 공간과 스레드의 연결을 확인하지 못했습니다. 준비된 공간은 보존됩니다.");
-      }
-      this.isolatedWorkspace.bind(response.thread, expected);
-    }
+    checkScope();
+    if (isolated) this.isolatedWorkspace.bind(response.thread, isolated.workspace);
     this.nextTurnSettings.observeSnapshot(response.thread.id, response.model ?? response.thread.model, response.reasoningEffort ?? response.thread.reasoningEffort,
       undefined, { approvalPolicy: response.approvalPolicy, sandbox: response.sandbox });
     const transcript = transcriptFromThread(response.thread);
@@ -754,7 +864,7 @@ export class DesktopSession {
     this.store.setTranscript(transcript);
     this.store.addThreadToFolder(response.thread.cwd, {
       ...workspaceThread(response.thread, transcript.title),
-      branch: expected?.branch ?? response.thread.gitInfo?.branch ?? null,
+      branch: isolated?.workspace.branch ?? response.thread.gitInfo?.branch ?? null,
     });
     if (!this.readOnly && !response.thread.ephemeral && !response.thread.parentThreadId && !isAgentThreadSource(response.thread.threadSource)
         && !this.renamedThreads.has(response.thread.id)) {
@@ -1022,6 +1132,14 @@ export class DesktopSession {
     this.answerServerRequest(requestId, permissions ? permissionsResponse(permissions, decision) : { decision });
   }
 
+  /** The dashboard can only answer the exact request it displayed on this connection. */
+  answerDashboardApproval(approval: PendingApproval, decision: "accept" | "decline"): boolean {
+    if (this.readOnly || !this.connected || !answersWithDecision(approval.kind)
+      || this.approvalAnswers.get(approvalKey(approval.requestId))?.approval !== approval) return false;
+    this.answerApproval(approval.requestId, decision);
+    return true;
+  }
+
   /** 서버 요청에 그 요청의 응답 형식으로 답한다 (#2836). 이미 닫힌 요청이면 아무것도 하지 않는다. */
   answerServerRequest(requestId: JsonRpcId, result: unknown): void {
     const key = approvalKey(requestId);
@@ -1165,6 +1283,8 @@ export class DesktopSession {
   private leaveOpenThread(nextThreadId: string): void {
     const previousId = this.store.getOpenThreadId();
     const previousSubscribed = previousId !== this.writerElsewhereThreadId;
+    // The Gateway drops an unsubscribed thread's sources, so a saved title source cannot be used again.
+    if (previousId && previousId !== nextThreadId) this.titleSources.delete(previousId);
     if (this.canSend() && previousId && previousSubscribed && previousId !== nextThreadId && !isTurnInProgress(this.store.getTranscript())) {
       void this.client.request("thread/unsubscribe", { threadId: previousId }).catch(() => undefined);
     }
@@ -1193,6 +1313,7 @@ export class DesktopSession {
       this.pendingThreadRenames.clear();
       this.titleRevision += 1;
       this.provisionalTitles.clear();
+      this.titleSources.clear();
       this.addedThreads.clear();
       const titleReadRevision = this.titleRevision;
       const threads = await this.listAllThreads(true).finally(() => {
@@ -1208,9 +1329,10 @@ export class DesktopSession {
       // 원격 호스트는 목록을 한 번만 읽는다 (plan 25 §8).
       if (!this.readOnly) {
         void this.addThreadsFromRolloutScan(generation, titleReadRevision);
+        void this.addLoadedCliThreads(generation, titleReadRevision, new Set(threads.map(thread => thread.id)));
         void this.readAccountLimits();
       } else {
-        void this.loadDots();
+        if (this.bridge.dotCatalog) void this.loadDots();
         this.chatHistory?.connected();
       }
       if (this.store.getOpenThreadId()) {
@@ -1277,6 +1399,29 @@ export class DesktopSession {
       }
     } catch {
       // 상태 DB 목록은 이미 보인다. 접속이 끊겨서 실패했으면 다시 연결할 때 다시 검사한다.
+    }
+  }
+
+  /** Codex omits empty CLI conversations from its saved history listing. */
+  private async addLoadedCliThreads(generation: number, titleReadRevision: number, listed: ReadonlySet<string>): Promise<void> {
+    try {
+      const { data } = await this.client.request<ThreadLoadedListResponse>("thread/loaded/list", { limit: 50 });
+      const ids = [...new Set(data)].slice(0, 50).filter(id => !listed.has(id));
+      for (let offset = 0; offset < ids.length; offset += 8) {
+        if (generation !== this.listGeneration || !this.connected) return;
+        const batch = await Promise.all(ids.slice(offset, offset + 8).map(async id => {
+          const thread = await this.readThread(id).catch(() => null);
+          return thread?.id === id && isCliEmptyThread(thread) ? thread : null;
+        }));
+        if (generation !== this.listGeneration || !this.connected) return;
+        const threads = batch.filter((thread): thread is Thread => thread !== null && !this.removedThreadIds.has(thread.id));
+        for (const thread of threads) {
+          if (!this.addedThreads.has(thread.id)) this.addedThreads.set(thread.id, thread);
+        }
+        if (threads.length) this.store.mergeFolders(groupThreadsByCwd(this.withLifecycleChanges(threads, titleReadRevision)));
+      }
+    } catch {
+      // Older upstreams can omit the loaded-thread API.
     }
   }
 
@@ -1351,6 +1496,13 @@ export class DesktopSession {
         }
       }
       if (!isCurrent()) return;
+      const candidate = !this.readOnly && !alreadyOpened && this.addedThreads.get(threadId);
+      if (candidate && isCliEmptyThread(candidate)) {
+        // Empty CLI threads have no materialized history; only metadata can be read before the first message.
+        const thread = await this.readThread(threadId);
+        if (!isCurrent()) return;
+        if (thread.id !== threadId || thread.cwd !== candidate.cwd) throw new Error("대화의 작업 폴더가 변경되었습니다.");
+      }
       // 긴 스레드의 전체 resume 은 수십 MB 가 된다. 턴 없이 구독만 하고 최근 턴부터 페이지로 읽는다.
       // 허락 전 원격 호스트는 구독하지 않고 thread/read 로 한 번만 읽는다. 허락하면 로컬과 같이 thread/resume 으로
       // 구독해 실시간으로 받는다 (plan 25 "세션 한 번 허용").
@@ -1488,6 +1640,28 @@ export class DesktopSession {
     return response.thread;
   }
 
+  /** Read only the failed turn identified by the kernel item, without opening or subscribing to its thread. */
+  async readAttentionFailure(threadId: string, turnId: string): Promise<AttentionFailure | null> {
+    if (this.readOnly || !this.connected) return null;
+    const epoch = this.forkConnectionEpoch;
+    const current = () => this.connected && epoch === this.forkConnectionEpoch && !this.removedThreadIds.has(threadId);
+    const saved = this.store.getTranscript();
+    const localTurn = saved?.threadId === threadId ? saved.turns.find(turn => turn.id === turnId) : undefined;
+    if (saved && localTurn && current()) return failedTurnDetails(threadId, saved.cwd, localTurn, localTurn.errorMessage);
+    const thread = await this.readThread(threadId);
+    if (!current() || thread.id !== threadId || !thread.cwd) return null;
+    let cursor: string | null = null;
+    for (let pageIndex = 0; pageIndex < 5; pageIndex++) {
+      const page = await this.readTurnPage(threadId, cursor);
+      if (!current()) return null;
+      const turn = page.data.find(candidate => candidate.id === turnId);
+      if (turn) return failedTurnDetails(threadId, thread.cwd, turn, turn.error?.message ?? null);
+      if (!page.nextCursor || page.nextCursor === cursor) return null;
+      cursor = page.nextCursor;
+    }
+    return null;
+  }
+
   /** 열린 스레드의 이전 턴을 한 페이지 더 읽어 앞에 붙인다. */
   async loadOlderTurns(): Promise<void> {
     const transcript = this.store.getTranscript();
@@ -1532,6 +1706,8 @@ export class DesktopSession {
     // the next frame; the controller also rejects any late promise resolution.
     if (method === "akra/auxiliary/sourceInvalidated") {
       const change = params as { all?: unknown; threadId?: unknown } | null;
+      if (change?.all === true) this.titleSources.clear();
+      else if (typeof change?.threadId === "string") this.titleSources.delete(change.threadId);
       if (change?.all === true || change?.threadId === this.store.getOpenThreadId()) this.invalidatePrediction();
       return;
     }
@@ -1566,6 +1742,7 @@ export class DesktopSession {
       return;
     }
     if (method === DOTS_LIVE_NOTIFICATION) {
+      if (!this.bridge.dotCatalog) return;
       const state = params as Partial<DotLiveState> | null;
       if (typeof state?.roomId === "string") {
         this.store.applyDotLive({ roomId: state.roomId, connected: state.connected === true, working: state.working === true, activityLabel: state.activityLabel ?? null, usingComputer: state.usingComputer === true });
@@ -1586,6 +1763,11 @@ export class DesktopSession {
     if (!threadId) {
       return;
     }
+    if (method === "turn/started" && threadId
+      && this.titleSources.get(threadId)?.turnId !== (params as { turn?: { id?: unknown } }).turn?.id) {
+      // A newer turn, from any client, makes the saved source no longer the latest completed turn.
+      this.titleSources.delete(threadId);
+    }
     if (threadId === this.store.getOpenThreadId() && method === "turn/started") {
       this.nextPrompt.invalidate();
       const turn = (params as { turn?: { id?: unknown } }).turn;
@@ -1599,10 +1781,10 @@ export class DesktopSession {
       return;
     }
     if (method === "turn/completed") {
-      const turn = (params as { turn?: { id?: unknown; status?: unknown } }).turn;
+      const { turn, akraGoalManaged } = params as { turn?: { id?: unknown; status?: unknown }; akraGoalManaged?: boolean };
       if (typeof turn?.id === "string" && (turn.status === "completed" || turn.status === "failed" || turn.status === "interrupted")) {
         if (this.acknowledgedTurnStarts.get(threadId) === turn.id) this.acknowledgedTurnStarts.delete(threadId);
-        this.nextTurnQueue.terminal(threadId, turn.id, turn.status);
+        this.nextTurnQueue.terminal(threadId, turn.id, turn.status, akraGoalManaged === true);
       }
     }
     if (method === "thread/name/updated") {
@@ -1657,9 +1839,11 @@ export class DesktopSession {
           if (terminal.status !== "completed" || accepted.generation !== this.conversationGeneration) return;
           this.batcher.drain();
           const last = this.store.getTranscript()?.turns.at(-1);
-          if (last?.id !== accepted.turnId || !this.canPredict(threadId, accepted.turnId)) return;
+          if (last?.id !== accepted.turnId) return;
           const source = completedPromptSource(threadId, last, accepted.user);
-          if (source) this.nextPrompt.offer(source);
+          if (!source) return;
+          if (this.auxiliaryCapabilities?.title === true) this.titleSources.set(threadId, source);
+          if (this.canPredict(threadId, accepted.turnId)) this.nextPrompt.offer(source);
         }
       }
     }

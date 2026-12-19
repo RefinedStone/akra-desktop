@@ -214,6 +214,31 @@ fn gated_without_selection_and_current_policy_downgrade_never_build_a_runtime() 
 }
 
 #[test]
+fn unreadable_registered_autonomy_is_not_a_confirmed_ineligible_repository() {
+    let f = Fixture::new();
+    f.select(IssueAutonomyLevel::Gated);
+    let kernels = f.kernels();
+    let result =
+        kernels.restore_registered_with(&f.candidate, f.registry.as_ref(), |_, admission| {
+            f.recover(admission)?;
+            let service = f.unreadable_service();
+            assert!(matches!(
+                service.autonomy_state(),
+                IssueAutonomyProjection::Unavailable
+            ));
+            Ok(service)
+        });
+    assert!(result.is_err());
+    assert_eq!(
+        f.registry.list().unwrap(),
+        std::slice::from_ref(&f.candidate)
+    );
+    assert_eq!(f.builds.load(Ordering::SeqCst), 0);
+    assert!(production::acquire_repository_kernel_lock(&f.workspace).is_ok());
+    kernels.shutdown();
+}
+
+#[test]
 fn unreadable_policy_and_failed_durable_recovery_do_not_start_any_runtime() {
     let f = Fixture::new();
     f.select(IssueAutonomyLevel::Gated);

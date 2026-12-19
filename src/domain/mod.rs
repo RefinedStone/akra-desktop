@@ -3,7 +3,6 @@
  * service는 이 모델들을 조합하고, adapter는 domain 타입을 화면이나 외부 API 형식으로 변환한다.
  */
 pub(crate) mod app_server_prompt_log;
-pub(crate) mod clipboard_image;
 pub(crate) mod conversation;
 // conversation_runtime_envelope preserves requested, applied, and later-observed app-server
 // execution state without exposing raw provider configuration or credentials.
@@ -12,6 +11,7 @@ pub(crate) mod conversation_progressive_activity;
 pub(crate) mod conversation_runtime_envelope;
 pub(crate) mod conversation_stream;
 pub(crate) mod delegation;
+pub(crate) mod goal_orchestration;
 pub(crate) mod runtime_capabilities;
 // kernel_event 는 커널의 판단 사건이다. 추가 전용 기록에 쓰고 재시작할 때 판단 상태를 되돌린다 (plan 19 Q3).
 pub(crate) mod kernel_event;
@@ -58,8 +58,6 @@ pub(crate) mod recent_sessions;
 pub(crate) mod repository_extension;
 // review_center는 review thread, pending inbox, history가 공유하는 저장·조회 projection을 둔다.
 pub(crate) mod review_center;
-// session_browser는 세션 탐색 UI가 필요한 필터링/선택 상태를 domain 값으로 둔다.
-pub(crate) mod session_browser;
 // session_summary는 app-server 세션을 목록과 상세 화면에 맞는 요약으로 표현한다.
 pub(crate) mod session_summary;
 // startup_diagnostics는 실행 전 점검 결과를 severity와 message가 있는 진단값으로 담는다.
@@ -87,6 +85,8 @@ pub(crate) mod provider_work;
 pub mod conversation_workspace;
 
 pub(crate) mod task_usage;
+
+pub(crate) mod goal;
 
 // PR creation offer correlation and decision state (plan 20 A02-4).
 pub(crate) mod pr_creation_offer;

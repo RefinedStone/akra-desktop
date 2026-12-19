@@ -19,8 +19,8 @@
 //! 요청(성공, 실패, 무효), 턴 시작·종료·실패, 턴 뒤 평가, 자동 후속, 클라이언트 떼기와 다시 붙기, 커널 재시작(기록을
 //! 다 쓴 뒤), 기록을 다 쓰지 못한 강제 종료(#2806: 기록의 끝을 잃음, 마지막 효과를 버림), 승인 요청과 그 끝(app-server
 //! 가 알린 결정, 결정 없이 끝난 턴, 재시작), 멱등 키가 있는 thread 지정 프롬프트의 재전송, 클라이언트의 승인 결정
-//! 명령과 steer(#2805: 효과의 완료는 늦게 올 수 있고, 지난 턴이나 끝난 승인을 가리킬 수 있다), 시계. 병렬 모드는 아직
-//! 모델하지 않는다. 강제 종료 뒤의 기대값은 `docs/reference/kernel-crash-recovery.md` 의 계약 C1~C5 를 따른다.
+//! 명령과 steer(#2805: 효과의 완료는 늦게 올 수 있고, 지난 턴이나 끝난 승인을 가리킬 수 있다), 시계. 무작위 seed 와 별도로
+//! `host_cycle_tests` 는 병렬 모드 전이와 실제 대기 경계를 시험한다. 강제 종료 뒤의 기대값은 `docs/reference/kernel-crash-recovery.md` 의 계약 C1~C5 를 따른다.
 //!
 //! 동시 턴 수: 기본 seed 는 제품 값 1 로 돈다. 값 2 의 seed 는 다른 thread 의 턴 둘을 함께 돌린다 (plan 18 Q5-3).
 //! 그때 자동 후속을 이어 가는 thread 는 하나여야 한다 (I12).
@@ -34,9 +34,6 @@ use std::time::{Duration, Instant};
 use super::{
     KernelClientId, KernelCommandOutcome, KernelHostEvent, KernelHostInput, KernelHostLoop,
     KernelIdleClock,
-};
-use crate::adapter::inbound::tui::app::test_helpers::{
-    test_parallel_mode_control_plane_composition, test_planning_services,
 };
 use crate::adapter::outbound::filesystem::FilesystemPlanningWorkspaceAdapter;
 use crate::application::port::outbound::kernel_event_log_port::KernelEventLogPort;
@@ -75,6 +72,9 @@ use crate::domain::session_summary::SessionSummary;
 use crate::domain::turn_terminal::{
     ConversationTurnApplicationDelivery, ConversationTurnTerminalOutcome,
     ConversationTurnTerminalReceipt,
+};
+use crate::test_utils::kernel_services::{
+    test_parallel_mode_control_plane_composition, test_planning_services,
 };
 
 const WORKSPACE: &str = "/akra-simulation/workspace";
@@ -3756,6 +3756,7 @@ fn kernel_simulation_random_numbers_stay_fixed() {
 
 const FIXED_SEED_7_VALUES: [u64; 3] = [487, 804, 346];
 
+mod host_cycle_tests;
 mod issue_collection;
 mod issue_decision;
 mod issue_triage;

@@ -271,7 +271,7 @@ test("identity fields use UTF-8 byte bounds without truncation or Unicode normal
 test("invalid field types, Unicode and controls omit only that field and mark partial identity", () => {
   const cases = [
     ["version", 12, "type"], ["source_repository_url", {}, "type"], ["package_url", [], "type"],
-    ["name", "bad\uD800", "unicode"], ["manifest", "bad\npath", "control"],
+    ["name", "bad" + String.fromCharCode(0xd800), "unicode"], ["manifest", "bad\npath", "control"],
     ["scope", "run\u0085time", "control"], ["ecosystem", "bad\u2028value", "control"],
   ];
   for (const [field, value, reason] of cases) {

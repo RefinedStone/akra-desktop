@@ -166,6 +166,7 @@ impl KernelEventLogPort for Events {
             records,
             next_after,
             recorder: None,
+            stream: None,
         })
     }
 }

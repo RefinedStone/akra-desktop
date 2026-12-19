@@ -71,6 +71,7 @@ pub(super) use self::cleanup::{
 use self::cleanup::{
     ReconciledPoolCleanupContext, cleanup_clean_baseline_split_brain_leases,
     cleanup_reusable_slots, cleanup_stale_leased_startup_slots,
+    recover_interrupted_completion_slots,
 };
 #[cfg(test)]
 pub(super) use self::lease_store::slot_lease_file_path;
@@ -1169,7 +1170,7 @@ pub(super) fn reconcile_pool_board_and_context_with_target_locked(
             "worktree list inspection failed".to_string(),
         )));
     };
-    let (stale_startup_cleaned_slots, split_brain_cleaned_slots) = {
+    let (stale_startup_cleaned_slots, split_brain_cleaned_slots, interrupted_slots) = {
         let cleanup_context = ReconciledPoolCleanupContext::new(
             &repo_root,
             &canonical_repo_root,
@@ -1192,9 +1193,16 @@ pub(super) fn reconcile_pool_board_and_context_with_target_locked(
                 &cleanup_context,
                 mutation_lock,
             ),
+            recover_interrupted_completion_slots(
+                planning_authority,
+                runtime,
+                &cleanup_context,
+                &runtime_projection,
+                mutation_lock,
+            ),
         )
     };
-    if stale_startup_cleaned_slots + split_brain_cleaned_slots > 0 {
+    if stale_startup_cleaned_slots + split_brain_cleaned_slots + interrupted_slots > 0 {
         runtime_projection = load_runtime_projection_snapshot(planning_authority, &repo_root)
             .map_err(|detail| {
                 Box::new((
@@ -1304,6 +1312,7 @@ pub(super) fn reconcile_pool_board_and_context_with_target_locked(
     };
     let cleaned_slots = stale_startup_cleaned_slots
         + split_brain_cleaned_slots
+        + interrupted_slots
         + cleanup_reusable_slots(
             planning_authority,
             runtime,

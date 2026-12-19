@@ -107,11 +107,14 @@ pub(super) fn spawn_request(
     outbox: mpsc::Sender<Message>,
     recording: Option<Arc<SessionRecording>>,
 ) {
-    tokio::spawn(async move {
+    super::lifecycle::spawn(async move {
         let fallback_id = id.clone();
-        let response = tokio::task::spawn_blocking(move || respond(&ports, id, &method, &text))
-            .await
-            .unwrap_or_else(|_| error_response(fallback_id, GIT_ERROR, "the git request stopped"));
+        let response =
+            super::lifecycle::spawn_blocking(move || respond(&ports, id, &method, &text))
+                .await
+                .unwrap_or_else(|_| {
+                    error_response(fallback_id, GIT_ERROR, "the git request stopped")
+                });
         if let Some(recording) = &recording {
             recording.record(RecordDirection::Gateway, &response);
         }
@@ -286,7 +289,10 @@ mod tests {
     }
 
     /// 받은 요청을 답에 되비추는 가짜 작업 엔진이다. 저장소가 없다.
-    struct EchoOperations;
+    #[derive(Default)]
+    struct EchoOperations {
+        before_execute: Option<Box<dyn Fn() + Send + Sync>>,
+    }
 
     impl GitOperationPort for EchoOperations {
         fn plan(&self, _repository_dir: &str, operation: GitOperation) -> Result<GitOperationPlan> {
@@ -308,6 +314,9 @@ mod tests {
             operation: GitOperation,
             expectation: GitOperationExpectation,
         ) -> Result<GitOperationOutcome> {
+            if let Some(before_execute) = &self.before_execute {
+                before_execute();
+            }
             let mut plan = self.plan(repository_dir, operation)?;
             plan.expectation = expectation;
             Ok(GitOperationOutcome::Stale { plan })
@@ -332,7 +341,7 @@ mod tests {
     fn answer(method: &str, params: Value) -> Value {
         let ports = GitPorts {
             graph: Arc::new(EchoGraph),
-            operations: Some(Arc::new(EchoOperations)),
+            operations: Some(Arc::new(EchoOperations::default())),
         };
         answer_from(&ports, method, params)
     }
@@ -386,6 +395,61 @@ mod tests {
             answer(GIT_COMMIT_METHOD, json!({ "cwd": "/repo" }))["error"]["code"],
             json!(JSON_RPC_INVALID_PARAMS)
         );
+    }
+
+    #[tokio::test]
+    async fn git_execute_survives_a_disconnected_outbox_and_keeps_its_activity_lease() {
+        use super::super::lifecycle::Activity;
+        use std::time::Duration;
+        let deadline = Duration::from_secs(5);
+        let activity = Activity::default();
+        let (entered, mut ready) = mpsc::channel(1);
+        let (release, resume) = std::sync::mpsc::channel();
+        let resume = std::sync::Mutex::new(resume);
+        let ports = GitPorts {
+            graph: Arc::new(EchoGraph),
+            operations: Some(Arc::new(EchoOperations {
+                before_execute: Some(Box::new(move || {
+                    entered.blocking_send(()).unwrap();
+                    resume.lock().unwrap().recv_timeout(deadline).unwrap();
+                })),
+            })),
+        };
+        let (outbox, receiver) = mpsc::channel(1);
+        let request = json!({"params":{
+            "cwd":"/fixture",
+            "operation":{"kind":"move_branch","branch":"topic","target":"abc"},
+            "expectation":{"head":{"commit":"c1","branch":"main"},"branchCommit":"b1"}
+        }});
+        activity
+            .scope(async move {
+                spawn_request(
+                    ports,
+                    json!(1),
+                    GIT_EXECUTE_METHOD.into(),
+                    request.to_string(),
+                    outbox,
+                    None,
+                );
+            })
+            .await;
+        tokio::time::timeout(deadline, ready.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        drop(receiver);
+        assert!(
+            !activity.is_idle(),
+            "disconnect does not finish git/execute"
+        );
+        release.send(()).unwrap();
+        tokio::time::timeout(deadline, async {
+            while !activity.is_idle() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
     }
 
     #[test]

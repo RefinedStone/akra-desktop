@@ -6,6 +6,7 @@ import { setFileList, useUiStore } from "../session/uiStore";
 import { openThreadCwd, useDesktopStore } from "../session/desktopStore";
 import { currentFileTarget, readManifest, type ManifestRequest } from "./attachmentSource";
 import { ATTACHMENT_LIMIT, AttachmentError, captureAttachment, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
+import { splitPhysicalLines } from "./physicalLines";
 import { AgentArmedMark } from "../agentUi/AgentArmedMark";
 import { AgentFillMark } from "../agentUi/AgentFillMark";
 import { useArmedAction } from "../agentUi/invoke";
@@ -15,6 +16,12 @@ type Offer = { readonly snapshot: GitDiffSnapshot; readonly range: Range; readon
   readonly turnId: string | null; readonly diffExcerpt: string };
 // Only the open editor is transient. Committed feedback uses the existing scoped file draft.
 const useEditor = create<{ readonly offer: Offer | null }>(() => ({ offer: null }));
+
+export function useFeedbackOpen() {
+  const offer = useEditor(state => state.offer);
+  const target = currentFileTarget(false);
+  return Boolean(offer && target && targetKey(offer.target) === targetKey(target));
+}
 
 export function DiffFeedbackAction({ cwd, snapshot, selection, coordinates }: {
   readonly cwd: string; readonly snapshot: GitDiffSnapshot; readonly selection: Range;
@@ -51,7 +58,7 @@ async function readQuote(offer: Offer, request: ManifestRequest): Promise<FileAt
     readManifest(request, target, { path: snapshot.path }),
   ]);
   if (result.status !== "available") throw new AttachmentError(`원래 범위를 읽을 수 없습니다: ${result.reason}`);
-  const lines = result.text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const lines = splitPhysicalLines(result.text);
   const selected = lines.slice(range.startLine - first, range.endLine - first + 1).join("");
   return captureAttachment(snapshot, { target, turnId: offer.turnId, manifestId: manifest.manifestLedger.id,
     manifestLedger: manifest.manifestLedger, draftRevision: Date.now() },

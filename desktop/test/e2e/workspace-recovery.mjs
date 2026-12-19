@@ -1,6 +1,6 @@
 // #2834: real Electron UI, synthetic Gateway inventory, isolated userData, no model turns.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -26,28 +26,53 @@ const first = entry("allocation-1", ["tracked_changes", "thread_ownership_unconf
 const second = entry("allocation-2", ["workspace_missing", "thread_ownership_unconfirmed"]);
 const requests = [];
 let malformed = false;
+const head = "a".repeat(40), branchCommit = "b".repeat(40);
+const listResponse = readFileSync(fake.APPROVAL_THREAD_LIST_RECORDING, "utf8").trim().split("\n").map(line => JSON.parse(JSON.parse(line).text)).at(-1);
+const template = listResponse.result.data[0];
+let firstPrepare;
+let prepared;
+let sentMessage;
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.BASIC_RECORDING], {
+  gitGraph: () => ({repository: true, head, rows: [], refs: [
+    {name: "main", kind: "local_branch", target: head, head: true},
+    {name: "origin/feature", kind: "remote_branch", target: branchCommit},
+  ]}),
   appServer(method, params) {
+    if (method === "thread/start" && prepared) return {result:{thread: {
+      ...template, id: "prepared-thread", name: "Isolated fixture", cwd: params.cwd, turns: [],
+      gitInfo: {branch: prepared.branch, sha: prepared.baseCommit}, status:{type:"idle"},
+    }}};
+    if (method === "turn/start") {
+      sentMessage = params;
+      return {result:{turn:{id: "fixture-turn", status:"inProgress", items:[], error:null}}};
+    }
     if (!method.startsWith("akra/conversationWorkspace/")) return undefined;
     requests.push({ method, params });
+    if (method === "akra/conversationWorkspace/get") return {result: null};
+    if (method === "akra/conversationWorkspace/prepare") {
+      if (firstPrepare) return {error:{code:-32000,message:"Synthetic prepare failure"},replyAfter:firstPrepare};
+      prepared = {...entry(params.requestId, []).record, repositoryDir:params.cwd, baseCommit:params.baseCommit};
+      return {result: prepared};
+    }
     if (malformed) return { result: { items: [{ ...first, cleanupAllowed: true }], nextAfter: null } };
     return { result: params.after
       ? { items: [second], nextAfter: null }
       : { items: [first], nextAfter: first.record.requestId } };
   },
 });
-const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData, AKRA_HOME: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [desktopDir], env });
 try {
   const page = await app.firstWindow();
   const { window: targetWindow, assertHidden, captureViewport } = await observeHiddenWindow(app, page);
   page.setDefaultTimeout(15_000);
+  const folderPicker = page.getByTestId("home").locator(".home-pickers .picker");
   const selectRepository = async () => {
     await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
     await page.getByTestId("thread-entry").first().waitFor({ timeout: 15_000 });
-    await page.locator(".home-pickers .picker > button").click();
-    await page.locator(".home-pickers .picker [role=option]").filter({ hasNotText: "폴더 고르기" }).first().click();
+    await folderPicker.locator(":scope > button").click();
+    await folderPicker.getByRole("option").filter({ hasNotText: "폴더 고르기" }).first().click();
     await page.getByRole("button", { name: "격리 공간 복구 목록", exact: true }).click();
   };
   const resize = async (width, height) => {
@@ -55,6 +80,31 @@ try {
     await assertHidden(`content resize ${width}x${height}`);
   };
   await resize(1280, 800);
+  // #3380: the checked placeholder must still reach the native dialog.
+  await app.evaluate(({ BrowserWindow, dialog }) => {
+    const original = dialog.showOpenDialog;
+    globalThis.folderDialogCall = new Promise(resolve => {
+      dialog.showOpenDialog = async (owner, options) => {
+        dialog.showOpenDialog = original;
+        resolve({ owned: owner === BrowserWindow.getAllWindows()[0], properties: options?.properties });
+        return { canceled: true, filePaths: [] };
+      };
+    });
+  });
+  const chooseFolder = folderPicker.getByRole("button", { name: "폴더 고르기…", exact: true });
+  await chooseFolder.click();
+  const chooseOption = folderPicker.getByRole("option", { name: "폴더 고르기…", exact: true });
+  assert.equal(await chooseOption.getAttribute("aria-selected"), "true");
+  await chooseOption.click();
+  const dialogCall = await app.evaluate(() => Promise.race([
+    globalThis.folderDialogCall,
+    new Promise(resolve => setTimeout(resolve, 5_000, null)),
+  ]));
+  assert.deepEqual(dialogCall, { owned: true, properties: ["openDirectory"] });
+  await chooseOption.waitFor({ state: "detached" });
+  await chooseFolder.waitFor({ state: "visible" });
+  console.log("PASS selecting the checked placeholder opens an owned folder dialog and cancel leaves the folder unset");
+
   await selectRepository();
   const rows = page.getByTestId("workspace-recovery-entry");
   await rows.filter({ hasText: first.record.requestId }).waitFor();
@@ -104,6 +154,38 @@ try {
   assert(!gateway.receivedMethods.some(method => method.startsWith("turn/") || method === "thread/start"));
   await assertHidden("workspace recovery complete");
   console.log("PASS reload reads durable allocation inventory without preparing, deleting, or starting turns");
+
+  const branch = page.getByRole("combobox", {name:"기준 브랜치"});
+  assert.equal(await branch.count(),0);
+  await page.getByRole("combobox", {name:"작업 위치"}).selectOption("isolated");
+  await branch.selectOption({label:"origin/feature"});
+  const text = "Prepare the isolated fixture";
+  await page.getByTestId("composer-input").fill(text);
+  let rejectFirst;
+  firstPrepare = new Promise(resolve => { rejectFirst = resolve; });
+  await page.getByTestId("composer-send").click();
+  const pending = page.getByTestId("workspace-start");
+  await pending.getByRole("status").filter({hasText:"origin/feature 기준 격리 공간 준비 중"}).waitFor();
+  await pending.getByText(text,{exact:true}).waitFor();
+  assert(!gateway.receivedMethods.some(method => method === "thread/start" || method === "turn/start"));
+  assert.equal(await page.getByTestId("home").count(),0);
+  rejectFirst();
+  await pending.getByRole("alert").filter({hasText:"Synthetic prepare failure"}).waitFor();
+  firstPrepare = undefined;
+  await pending.getByRole("button",{name:"다시 시도",exact:true}).click();
+  await page.getByTestId("thread-entry").getByText("Isolated fixture",{exact:true}).waitFor();
+  await page.getByTestId("composer-input").waitFor();
+  const prepares = requests.filter(request => request.method === "akra/conversationWorkspace/prepare");
+  assert.equal(prepares.length,2);
+  assert.deepEqual(prepares[1].params,prepares[0].params);
+  assert.equal(prepares[0].params.baseCommit,branchCommit);
+  assert.equal(gateway.receivedMethods.filter(method => method === "thread/start").length,1);
+  await page.getByTestId("new-folder-thread").click();
+  assert.equal(await page.getByTestId("composer-input").inputValue(),"");
+  assert.equal(gateway.receivedMethods.filter(method => method === "turn/start").length,1);
+  assert.equal(sentMessage.threadId,"prepared-thread");
+  assert.equal(sentMessage.input[0].text,text);
+  console.log("PASS selected branch SHA, immediate conversation view, durable prepare retry, and first submission through the fake Gateway");
 } finally {
   await app.close();
   await gateway.close();

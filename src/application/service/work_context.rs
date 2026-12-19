@@ -1,3 +1,7 @@
+mod path_observation;
+
+use crate::domain::work_context::turn_delivery::TurnContextDelivery;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,6 +13,7 @@ use crate::application::port::inbound::work_context_port::{
     AttachContextRequest, ContextResource, ContextScope, ContextScopeRequest,
     ContextSelectionEntry, ContextSelectionRequest, WorkContextPort,
 };
+use crate::application::port::outbound::context_path_evidence_port::ContextPathEvidencePort;
 use crate::application::port::outbound::external_resource_version_port::ExternalResourceVersionPort;
 use crate::application::port::outbound::repository_identity_port::RepositoryIdentityPort;
 use crate::application::port::outbound::thread_transcript_port::ThreadTranscriptPort;
@@ -17,10 +22,11 @@ use crate::application::port::outbound::work_context_store_port::{
     WORK_CONTEXT_SCOPE_PIN, WORK_CONTEXT_SCOPE_REPOSITORY, WORK_CONTEXT_SCOPE_TASK,
     WORK_CONTEXT_SCOPE_THREAD, WorkContextLink, WorkContextStorePort,
 };
+use crate::domain::work_context::path_observation::PathObservationReport;
 use crate::domain::work_context::{
-    ContextManifest, ContextManifestComparison, ContextManifestEntry, ContextPreference,
-    ExternalResourceRecognizer, ExternalResourceRef, external_resource_recognizers,
-    extract_external_resources, normalize_repository_path,
+    ContextManifest, ContextManifestComparison, ContextManifestEntry, ContextMetadataEdit,
+    ContextPreference, ExternalResourceRecognizer, ExternalResourceRef,
+    external_resource_recognizers, extract_external_resources, normalize_repository_path,
 };
 
 /// 스레드 id 와 작업 id 는 장부의 키이다. app-server 의 id 는 짧은 UUID 이다.
@@ -50,6 +56,7 @@ pub struct WorkContextService {
     version_providers: Vec<Arc<dyn ExternalResourceVersionPort>>,
     /// 스레드가 아닌 범위의 저장소를 찾는다. 없으면 그 범위를 쓸 수 없다.
     repository_identity: Option<Arc<dyn RepositoryIdentityPort>>,
+    path_evidence: Option<Arc<dyn ContextPathEvidencePort>>,
     /// 버전 확인은 한 번에 하나만 한다. 같은 문서를 두 요청이 함께 묻지 않는다.
     version_check: Mutex<VersionCheckState>,
     clock: Clock,
@@ -73,6 +80,7 @@ impl WorkContextService {
             recognizers: external_resource_recognizers(),
             version_providers: Vec::new(),
             repository_identity: None,
+            path_evidence: None,
             version_check: Mutex::new(VersionCheckState::default()),
             clock: Arc::new(Utc::now),
         }
@@ -92,6 +100,11 @@ impl WorkContextService {
         repository_identity: Arc<dyn RepositoryIdentityPort>,
     ) -> Self {
         self.repository_identity = Some(repository_identity);
+        self
+    }
+
+    pub fn with_path_evidence(mut self, evidence: Arc<dyn ContextPathEvidencePort>) -> Self {
+        self.path_evidence = Some(evidence);
         self
     }
 
@@ -167,6 +180,201 @@ impl WorkContextService {
                 }
             }
         })
+    }
+
+    fn select(
+        &self,
+        request: &ContextSelectionRequest,
+        query: Option<&str>,
+        wait_for_refresh: bool,
+    ) -> Result<Vec<ContextSelectionEntry>> {
+        let identity = self
+            .repository_identity
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("repository scopes are not available"))?;
+        let repository = identity.repository_identity(&request.cwd)?;
+        if request.paths.len() > 32 {
+            bail!("too many context paths");
+        }
+        let task = request.task_id.as_deref().map(valid_scope_id).transpose()?;
+        if let Some(task) = task
+            && !identity.task_exists(&request.cwd, task)?
+        {
+            bail!("the task does not exist in this repository");
+        }
+        // Match complete ancestors, never a raw string prefix. A rename is an explicit
+        // new path; linked worktrees share the repository ledger.
+        let mut prefixes = BTreeSet::new();
+        for path in &request.paths {
+            let path = normalize_repository_path(path)?;
+            identity.validate_path(&request.cwd, &path)?;
+            let mut prefix = path.as_str();
+            loop {
+                prefixes.insert(prefix.to_owned());
+                if prefixes.len() > 256 {
+                    bail!("too many context path scopes");
+                }
+                let Some((parent, _)) = prefix.rsplit_once('/') else {
+                    break;
+                };
+                prefix = parent;
+            }
+        }
+        let focused = task.is_some() || !prefixes.is_empty();
+        let _guard = if wait_for_refresh {
+            self.version_check
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        } else {
+            match self.version_check.try_lock() {
+                Ok(guard) => guard,
+                Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    bail!("work context versions are being refreshed")
+                }
+            }
+        };
+        let mut selected = BTreeMap::new();
+        let mut add_scope =
+            |kind, id: String, matched_scope: ContextScope, include, reason| -> Result<()> {
+                let links = if let Some(query) = query {
+                    self.store.search_links(kind, &id, &repository, query)?
+                } else {
+                    self.store.links(kind, &id)?
+                };
+                for link in links {
+                    let key = (link.resource.kind.clone(), link.resource.key.clone());
+                    selected
+                        .entry(key)
+                        .or_insert_with(|| ContextSelectionEntry {
+                            resource: context_resource(link),
+                            selected: include,
+                            reason,
+                            matched_scope: Some(matched_scope.clone()),
+                        });
+                }
+                Ok(())
+            };
+        // Task matches beat path matches, and the longest path wins among path matches.
+        if let Some(task) = task {
+            add_scope(
+                WORK_CONTEXT_SCOPE_TASK,
+                repository_scope_id(&repository, task),
+                ContextScope::Task {
+                    task_id: task.to_owned(),
+                },
+                true,
+                "task_link",
+            )?;
+        }
+        let mut prefixes: Vec<_> = prefixes.into_iter().collect();
+        prefixes.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        for path in prefixes {
+            add_scope(
+                WORK_CONTEXT_SCOPE_PATH,
+                repository_scope_id(&repository, &path),
+                ContextScope::Path { path },
+                true,
+                "path_prefix",
+            )?;
+        }
+        add_scope(
+            WORK_CONTEXT_SCOPE_REPOSITORY,
+            repository.clone(),
+            ContextScope::Repository,
+            !focused,
+            if focused {
+                "repository_only"
+            } else {
+                "repository_link"
+            },
+        )?;
+        // The override applies even without another matching link. Exclude is fail-closed.
+        for (kind, include, reason) in [
+            (WORK_CONTEXT_SCOPE_PIN, true, "user_pin"),
+            (WORK_CONTEXT_SCOPE_EXCLUDE, false, "user_exclude"),
+        ] {
+            for link in self.store.links(kind, &repository)? {
+                let key = (link.resource.kind.clone(), link.resource.key.clone());
+                let entry = selected
+                    .entry(key)
+                    .or_insert_with(|| ContextSelectionEntry {
+                        resource: context_resource(link),
+                        selected: include,
+                        reason,
+                        matched_scope: None,
+                    });
+                entry.selected = include;
+                entry.reason = reason;
+            }
+        }
+        let mut entries: Vec<_> = selected
+            .into_values()
+            .filter(|entry| query.is_none() || entry.selected)
+            .collect();
+        entries.sort_by_key(|entry| {
+            if entry.reason == "user_pin" {
+                0
+            } else if entry.selected {
+                1
+            } else {
+                2
+            }
+        });
+        Ok(entries)
+    }
+
+    fn manifest(
+        &self,
+        request: &ContextSelectionRequest,
+        previous_id: Option<&str>,
+        wait_for_refresh: bool,
+    ) -> Result<ContextManifestComparison> {
+        use sha2::{Digest, Sha256};
+        let identity = self
+            .repository_identity
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("repository scopes are not available"))?;
+        let repository = identity.repository_identity(&request.cwd)?;
+        let entries = self.select(request, None, wait_for_refresh)?;
+        let paths: BTreeSet<_> = request
+            .paths
+            .iter()
+            .map(|path| normalize_repository_path(path))
+            .collect::<Result<_>>()?;
+        let task = request.task_id.as_deref().map(valid_scope_id).transpose()?;
+        let scope_id = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(&repository, task, paths))?)
+        );
+        let manifest = ContextManifest::capture(
+            scope_id,
+            entries
+                .into_iter()
+                .map(|entry| ContextManifestEntry {
+                    kind: entry.resource.kind,
+                    key: entry.resource.key,
+                    selected: entry.selected,
+                    reason: entry.reason.to_owned(),
+                    observed_version: entry.resource.current_version,
+                })
+                .collect(),
+        )?;
+        let previous = previous_id
+            .map(|id| {
+                anyhow::ensure!(
+                    id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
+                    "invalid manifest id"
+                );
+                self.store
+                    .load_manifest(&repository, id)?
+                    .ok_or_else(|| anyhow::anyhow!("manifest not found in this repository"))
+            })
+            .transpose()?;
+        let comparison = manifest.compare(previous.as_ref())?;
+        self.store
+            .save_manifest(&repository, &comparison.manifest)?;
+        Ok(comparison)
     }
 
     fn version_provider(&self, kind: &str) -> Option<&dyn ExternalResourceVersionPort> {
@@ -344,179 +552,117 @@ fn attached_resource(
 }
 
 impl WorkContextPort for WorkContextService {
+    fn reserve_turn_context(&self, cwd: &str, delivery: &TurnContextDelivery) -> Result<()> {
+        let identity = self
+            .repository_identity
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("repository scopes are not available"))?;
+        let repository = identity.repository_identity(cwd)?;
+        self.store.reserve_turn_context(&repository, delivery)
+    }
+
+    fn accept_turn_context(
+        &self,
+        cwd: &str,
+        delivery: &TurnContextDelivery,
+        turn_id: &str,
+    ) -> Result<()> {
+        valid_scope_id(turn_id)?;
+        let identity = self
+            .repository_identity
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("repository scopes are not available"))?;
+        let repository = identity.repository_identity(cwd)?;
+        self.store
+            .accept_turn_context(&repository, delivery, turn_id)
+    }
+
+    fn observe_completed_turn(&self, cwd: &str, thread_id: &str, turn_id: &str) -> Result<()> {
+        self.observe_paths(cwd, thread_id, turn_id)
+    }
+
+    fn path_observation(
+        &self,
+        cwd: &str,
+        thread_id: &str,
+        turn_id: &str,
+    ) -> Result<Option<PathObservationReport>> {
+        let identity = self
+            .repository_identity
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("repository scopes are not available"))?;
+        let repository = identity.repository_identity(cwd)?;
+        self.store.path_observation(
+            &repository,
+            valid_scope_id(thread_id)?,
+            valid_scope_id(turn_id)?,
+        )
+    }
+
     fn capture_manifest(
         &self,
         request: &ContextSelectionRequest,
         previous_id: Option<&str>,
     ) -> Result<ContextManifestComparison> {
-        use sha2::{Digest, Sha256};
-        let identity = self
-            .repository_identity
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("repository scopes are not available"))?;
-        let repository = identity.repository_identity(&request.cwd)?;
-        let entries = self.select_resources(request)?;
-        let paths: BTreeSet<_> = request
-            .paths
-            .iter()
-            .map(|path| normalize_repository_path(path))
-            .collect::<Result<_>>()?;
-        let task = request.task_id.as_deref().map(valid_scope_id).transpose()?;
-        let scope_id = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&(&repository, task, paths))?)
-        );
-        let manifest = ContextManifest::capture(
-            scope_id,
-            entries
-                .into_iter()
-                .map(|entry| ContextManifestEntry {
-                    kind: entry.resource.kind,
-                    key: entry.resource.key,
-                    selected: entry.selected,
-                    reason: entry.reason.to_owned(),
-                    observed_version: entry.resource.current_version,
-                })
-                .collect(),
-        )?;
-        let previous = previous_id
-            .map(|id| {
-                anyhow::ensure!(
-                    id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
-                    "invalid manifest id"
-                );
-                self.store
-                    .load_manifest(&repository, id)?
-                    .ok_or_else(|| anyhow::anyhow!("manifest not found in this repository"))
-            })
-            .transpose()?;
-        let comparison = manifest.compare(previous.as_ref())?;
-        self.store
-            .save_manifest(&repository, &comparison.manifest)?;
-        Ok(comparison)
+        self.manifest(request, previous_id, true)
+    }
+
+    fn capture_turn_manifest(
+        &self,
+        request: &ContextSelectionRequest,
+        previous_id: Option<&str>,
+    ) -> Result<ContextManifestComparison> {
+        self.manifest(request, previous_id, false)
     }
 
     fn select_resources(
         &self,
         request: &ContextSelectionRequest,
     ) -> Result<Vec<ContextSelectionEntry>> {
-        let identity = self
-            .repository_identity
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("repository scopes are not available"))?;
-        let repository = identity.repository_identity(&request.cwd)?;
-        if request.paths.len() > 32 {
-            bail!("too many context paths");
+        self.select(request, None, true)
+    }
+
+    fn search_resources(
+        &self,
+        request: &ContextSelectionRequest,
+        query: &str,
+    ) -> Result<Vec<ContextSelectionEntry>> {
+        let query = query.trim();
+        if query.is_empty() || query.chars().count() > 256 || query.chars().any(char::is_control) {
+            bail!("the context search query must contain 1 to 256 printable characters");
         }
-        let task = request.task_id.as_deref().map(valid_scope_id).transpose()?;
-        if let Some(task) = task
-            && !identity.task_exists(&request.cwd, task)?
-        {
-            bail!("the task does not exist in this repository");
-        }
-        // Match complete ancestors, never a raw string prefix. A rename is an explicit
-        // new path; linked worktrees share the repository ledger.
-        let mut prefixes = BTreeSet::new();
-        for path in &request.paths {
-            let path = normalize_repository_path(path)?;
-            identity.validate_path(&request.cwd, &path)?;
-            let mut prefix = path.as_str();
-            loop {
-                prefixes.insert(prefix.to_owned());
-                if prefixes.len() > 256 {
-                    bail!("too many context path scopes");
+        self.select(request, Some(query), true)
+    }
+
+    fn edit_scope_metadata(
+        &self,
+        request: &ContextScopeRequest,
+        url: &str,
+        edit: ContextMetadataEdit,
+    ) -> Result<()> {
+        let edit = match edit {
+            ContextMetadataEdit::Rename { title } => {
+                let title = title.trim();
+                if title.is_empty()
+                    || title.chars().count() > 256
+                    || title.chars().any(char::is_control)
+                {
+                    bail!("the document title must contain 1 to 256 printable characters");
                 }
-                let Some((parent, _)) = prefix.rsplit_once('/') else {
-                    break;
-                };
-                prefix = parent;
+                ContextMetadataEdit::Rename {
+                    title: title.to_owned(),
+                }
             }
-        }
-        let focused = task.is_some() || !prefixes.is_empty();
+            ContextMetadataEdit::Unlink => ContextMetadataEdit::Unlink,
+        };
+        let scope = self.ledger_scope(request)?;
+        let resource = attached_resource(url, &self.recognizers)?;
         let _guard = self
             .version_check
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut selected = BTreeMap::new();
-        let mut add_scope =
-            |kind, id: String, matched_scope: ContextScope, include, reason| -> Result<()> {
-                for link in self.store.links(kind, &id)? {
-                    let key = (link.resource.kind.clone(), link.resource.key.clone());
-                    selected
-                        .entry(key)
-                        .or_insert_with(|| ContextSelectionEntry {
-                            resource: context_resource(link),
-                            selected: include,
-                            reason,
-                            matched_scope: Some(matched_scope.clone()),
-                        });
-                }
-                Ok(())
-            };
-        // Task matches beat path matches, and the longest path wins among path matches.
-        if let Some(task) = task {
-            add_scope(
-                WORK_CONTEXT_SCOPE_TASK,
-                repository_scope_id(&repository, task),
-                ContextScope::Task {
-                    task_id: task.to_owned(),
-                },
-                true,
-                "task_link",
-            )?;
-        }
-        let mut prefixes: Vec<_> = prefixes.into_iter().collect();
-        prefixes.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-        for path in prefixes {
-            add_scope(
-                WORK_CONTEXT_SCOPE_PATH,
-                repository_scope_id(&repository, &path),
-                ContextScope::Path { path },
-                true,
-                "path_prefix",
-            )?;
-        }
-        add_scope(
-            WORK_CONTEXT_SCOPE_REPOSITORY,
-            repository.clone(),
-            ContextScope::Repository,
-            !focused,
-            if focused {
-                "repository_only"
-            } else {
-                "repository_link"
-            },
-        )?;
-        // The override applies even without another matching link. Exclude is fail-closed.
-        for (kind, include, reason) in [
-            (WORK_CONTEXT_SCOPE_PIN, true, "user_pin"),
-            (WORK_CONTEXT_SCOPE_EXCLUDE, false, "user_exclude"),
-        ] {
-            for link in self.store.links(kind, &repository)? {
-                let key = (link.resource.kind.clone(), link.resource.key.clone());
-                let entry = selected
-                    .entry(key)
-                    .or_insert_with(|| ContextSelectionEntry {
-                        resource: context_resource(link),
-                        selected: include,
-                        reason,
-                        matched_scope: None,
-                    });
-                entry.selected = include;
-                entry.reason = reason;
-            }
-        }
-        let mut entries: Vec<_> = selected.into_values().collect();
-        entries.sort_by_key(|entry| {
-            if entry.reason == "user_pin" {
-                0
-            } else if entry.selected {
-                1
-            } else {
-                2
-            }
-        });
-        Ok(entries)
+        self.store
+            .edit_metadata(scope.kind, &scope.id, &resource, edit)
     }
 
     fn set_repository_preference(
@@ -1632,9 +1778,21 @@ mod tests {
     // #2828: deterministic metadata-only baseline, not a model quality or token benchmark.
     #[test]
     fn context_selection_fixed_cases_measure_four_independent_metrics() {
-        let (service, versions, _) = versioned_service("");
-        let service = service.with_repository_identity(Arc::new(FakeRepositories));
-        for n in 1..=7 {
+        use crate::adapter::outbound::db::sqlite_work_context_store::SqliteWorkContextStore;
+        use crate::domain::work_context::turn_delivery::turn_context_items;
+        let directory = crate::test_utils::platform_safe_temp_dir()
+            .join(format!("akra-context-search-eval-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let versions = Arc::new(FakeVersions::default());
+        let (clock, _) = test_clock("2026-11-11T00:00:00Z");
+        let service = WorkContextService::new(
+            Arc::new(FakeTranscript::default()),
+            Arc::new(SqliteWorkContextStore::at(directory.join("ledger.sqlite"))),
+        )
+        .with_repository_identity(Arc::new(FakeRepositories))
+        .with_version_providers(vec![versions.clone()])
+        .with_clock(clock);
+        for n in 1..=10 {
             versions.set(&format!("a/b#{n}"), "v1");
         }
         let attach_at = |scope_kind, n| {
@@ -1663,6 +1821,40 @@ mod tests {
                 ContextPreference::Pin,
             )
             .unwrap();
+        let rename = |request, n, title: &str| {
+            service
+                .edit_scope_metadata(
+                    &request,
+                    &format!("https://github.com/a/b/pull/{n}"),
+                    ContextMetadataEdit::Rename {
+                        title: title.into(),
+                    },
+                )
+                .unwrap();
+        };
+        for (n, title) in [
+            (3, "장애 대응 지침"),
+            (4, "화면 검토 기준"),
+            (6, "장애 대응 초안"),
+        ] {
+            rename(scope("/one/wt", ContextScope::Repository), n, title);
+        }
+        let server_task = ContextScope::Task {
+            task_id: "T-1".into(),
+        };
+        rename(scope("/one/wt", server_task), 7, "장애 대응 기록");
+        attach_at(path("src/server"), 6);
+        service
+            .attach_scope_resource(&attach(
+                scope("/two/wt", path("src/server")),
+                "https://github.com/a/b/pull/10",
+            ))
+            .unwrap();
+        rename(
+            scope("/two/wt", path("src/server")),
+            10,
+            "장애 대응 외부 자료",
+        );
         service
             .set_repository_preference(
                 "/one/main",
@@ -1749,7 +1941,65 @@ mod tests {
             println!(
                 "context-eval-v1 {name}: missing/irrelevant/stale/input_bytes baseline={before:?} selected={after:?}"
             );
+
+            std::thread::scope(|scope| {
+                let guard = service.version_check.lock().unwrap();
+                let (sender, result) = std::sync::mpsc::channel();
+                let (service, request) = (&service, &request);
+                scope.spawn(move || {
+                    sender
+                        .send(service.capture_turn_manifest(request, None))
+                        .unwrap()
+                });
+                let completed = result.recv_timeout(std::time::Duration::from_secs(1));
+                drop(guard);
+                assert!(completed.unwrap().is_err());
+            });
+            let manifest = service
+                .capture_turn_manifest(&request, None)
+                .unwrap()
+                .manifest;
+            let approved = turn_context_items(&manifest);
+            let approved_keys = approved
+                .iter()
+                .map(|item| item.key)
+                .collect::<BTreeSet<_>>();
+            assert_eq!(approved_keys, required.iter().copied().collect());
+            assert!(approved.iter().all(|item| selected.iter().any(|resource| {
+                resource.key == item.key
+                    && resource.current_version.as_deref() == Some(item.observed_version)
+            })));
+            let approved_bytes = serde_json::to_vec(&approved).unwrap().len();
+            assert!(approved_bytes < after.3);
+            println!(
+                "context-turn {name}: selected documents={} approved bytes={approved_bytes}",
+                approved.len()
+            );
+
+            let (query, distractor) = if name == "server" {
+                ("장애 대응", 8)
+            } else {
+                ("화면 검토", 9)
+            };
+            attach_at(path(target), distractor);
+            rename(scope("/one/wt", path(target)), distractor, "배포 일정");
+            let scoped = metrics(&select(), &required);
+            let hits = service.search_resources(&request, query).unwrap();
+            assert!(hits.iter().all(|hit| hit.selected));
+            assert_eq!(hits[0].reason, "user_pin");
+            assert!(hits.iter().all(|hit| hit.resource.source == "agent"));
+            let search = metrics(
+                &hits.into_iter().map(|hit| hit.resource).collect::<Vec<_>>(),
+                &required,
+            );
+            assert_eq!((scoped.0, scoped.1, scoped.2), (0, 1, after.2));
+            assert_eq!(search, after);
+            println!(
+                "context-search {name}: missing/irrelevant/stale/input_bytes scoped={scoped:?} searched={search:?}"
+            );
         }
+        drop(service);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

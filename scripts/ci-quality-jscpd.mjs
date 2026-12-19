@@ -87,6 +87,17 @@ export function newMarkers(head, base) {
   return head.filter((marker) => after.get(marker.file) > (before.get(marker.file) ?? 0));
 }
 
+/** Preserve baseline markers only across exact renames. Copies and edits still need review. */
+function renamedBaselineMarkers(root, base, markers) {
+  const changes = git(root, ["diff", "--name-status", "-z", "--no-ext-diff", "--no-textconv",
+    "--find-renames=100%", "--diff-filter=R", base, "--"]).split("\0");
+  const destinations = new Map();
+  for (let index = 0; index + 2 < changes.length; index += 3) {
+    if (changes[index] === "R100") destinations.set(changes[index + 1], changes[index + 2]);
+  }
+  return markers.map((marker) => ({ ...marker, file: destinations.get(marker.file) ?? marker.file }));
+}
+
 const isLocation = (file) => typeof file?.name === "string" && Number.isInteger(file.start) && Number.isInteger(file.end);
 const isDuplicate = (item) => typeof item?.isNew === "boolean" && isLocation(item.firstFile) && isLocation(item.secondFile)
   && Number.isInteger(item.lines) && Number.isInteger(item.tokens);
@@ -113,6 +124,37 @@ const side = (root, file) => ({
 export function normalize(root, duplicate) {
   return { kind: duplicate.kind, format: duplicate.format, lines: duplicate.lines, tokens: duplicate.tokens,
     isNew: duplicate.isNew, first: side(root, duplicate.firstFile), second: side(root, duplicate.secondFile) };
+}
+
+function changedRanges(root, base, file) {
+  try {
+    git(root, ["cat-file", "-e", `${base}:${file}`]);
+    const patch = git(root, ["--literal-pathspecs", "diff", "--text", "--no-color", "--no-ext-diff",
+      "--no-textconv", "--no-renames", "--word-diff=none", "--unified=0", "--inter-hunk-context=0", base, "--", file]);
+    return [...patch.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)]
+      .map(([, start, count]) => ({ start: Number(start), count: Number(count ?? 1) }));
+  } catch {
+    // Keep the finding when the file is new or its base cannot be verified.
+    return null;
+  }
+}
+
+function newClones(root, base, reported) {
+  const changes = new Map();
+  const unchanged = ({ file, start, end }) => {
+    if (start < 1 || end < start || file === ".." || file.startsWith("../")) return false;
+    if (!changes.has(file)) changes.set(file, changedRanges(root, base, file));
+    const ranges = changes.get(file);
+    return ranges !== null && !ranges.some((range) => {
+      // A deletion with zero new lines is anchored after start in the head.
+      return range.count === 0
+        ? start <= range.start && range.start < end
+        : range.start <= end && range.start + range.count > start;
+    });
+  };
+  // Neighboring edits can split a larger clone. Keep a report unless both
+  // exact ranges can be mapped to unchanged, contiguous text in the base.
+  return reported.filter((clone) => clone.kind !== "exact" || !unchanged(clone.first) || !unchanged(clone.second));
 }
 
 export function annotations(clones, markers) {
@@ -160,10 +202,17 @@ export async function scan(policy, root, binary, { base, runToolImpl = runTool, 
       return failed({ ...record, base }, `jscpd exit code ${record.exitCode} does not match ${report.duplicates.length} clones`);
     }
     const clones = report.duplicates.map((duplicate) => normalize(root, duplicate));
-    const added = clones.filter((clone) => clone.isNew);
+    const reportedAdded = clones.filter((clone) => clone.isNew);
+    const added = newClones(root, base, reportedAdded);
+    const unchangedCloneReports = reportedAdded.length - added.length;
     const total = report.statistics.total;
+    // Scanner line totals cannot be split by finding when some ranges are excluded.
+    let newDuplicatedLines = total.newDuplicatedLines;
+    if (unchangedCloneReports > 0) newDuplicatedLines = added.length ? null : 0;
     const headMarkers = ignoreMarkers(root, paths);
-    const markers = newMarkers(headMarkers, ignoreMarkers(root, paths, base));
+    const baseMarkers = ignoreMarkers(root, paths, base);
+    const markers = newMarkers(headMarkers, headMarkers.length > 0 && baseMarkers.length > 0
+      ? renamedBaselineMarkers(root, base, baseMarkers) : baseMarkers);
     annotations(added, markers).forEach(write);
     return {
       ...record,
@@ -172,8 +221,9 @@ export async function scan(policy, root, binary, { base, runToolImpl = runTool, 
       existingIgnoreMarkers: headMarkers.length - markers.length,
       coverage: "complete",
       base, paths, newClones: added.length, existingClones: clones.length - added.length, ignoreMarkers: markers.length,
+      unchangedCloneReports,
       totals: { sources: total.sources, clones: total.clones, duplicatedLines: total.duplicatedLines,
-        percentage: total.percentage, newDuplicatedLines: total.newDuplicatedLines },
+        percentage: total.percentage, newDuplicatedLines },
       // Locations and sizes only: no snippets of the scanned files.
       results: added.map(({ kind, lines, tokens, first, second }) => ({ kind, lines, tokens, first, second })),
       markers,
@@ -210,6 +260,9 @@ const CASES = {
     expect: { findings: "present", newClones: 1 } },
   "baseline-only": { base: { "src/a.ts": block("alpha"), "src/b.ts": block("beta"), "src/other.ts": OTHER },
     head: { "src/other.ts": "export const version = 2;\n" }, expect: { findings: "none", newClones: 0, existingClones: 1 } },
+  "exact-rename": { base: { "src/a.ts": block("alpha"), "src/b.ts": block("beta") },
+    head: { "src/a.ts": null, "src/renamed.ts": block("alpha") },
+    expect: { findings: "none", newClones: 0, existingClones: 1 } },
   deleted: { base: { "src/a.ts": block("alpha"), "src/b.ts": block("beta") }, head: { "src/b.ts": null },
     expect: { findings: "none", newClones: 0, existingClones: 0 } },
   "generated-and-tests": { base: { "src/a.ts": block("alpha") },
@@ -221,6 +274,14 @@ const CASES = {
   "existing-marker": { base: { "src/a.ts": block("alpha"), "src/b.ts": marked("beta") },
     head: { "src/other.ts": "export const note = \"use /* jscpd:ignore-start */ with a reason\";\n" },
     expect: { findings: "none", ignoreMarkers: 0, existingIgnoreMarkers: 1 } },
+  "renamed-marker": { base: { "src/a.ts": block("alpha"), "src/b.ts": marked("beta") },
+    head: { "src/b.ts": null, "src/new name.ts": marked("beta") },
+    expect: { findings: "none", ignoreMarkers: 0, existingIgnoreMarkers: 1 } },
+  "copied-marker": { base: { "src/a.ts": block("alpha"), "src/b.ts": marked("beta") },
+    head: { "src/new name.ts": marked("beta") }, expect: { findings: "present", ignoreMarkers: 1, existingIgnoreMarkers: 1 } },
+  "marker-moved-into-scope": { base: { "src/a.ts": block("alpha"), "src/fixtures/b.ts": marked("beta") },
+    head: { "src/fixtures/b.ts": null, "src/b.ts": marked("beta") },
+    expect: { findings: "present", ignoreMarkers: 1, existingIgnoreMarkers: 0 } },
   "missing-base": { base: { "src/a.ts": block("alpha") }, head: { "src/b.ts": block("beta") }, missingBase: true, expect: { execution: "failed" } },
   empty: { base: { "src/a.md": "# a\n" }, head: { "src/b.md": "# b\n" }, expect: { execution: "failed" } },
 };

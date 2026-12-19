@@ -316,6 +316,63 @@ async fn an_unknown_click_result_is_reported_and_never_clicked_again() {
         "{error}"
     );
     assert_eq!(shim.driver.approvals.lock().unwrap().len(), 1);
+    assert_eq!(ended["akraApprovalClicks"][0]["state"], "unknown");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn a_saved_click_intent_becomes_unknown_on_restart_and_cannot_be_sent_again() {
+    use super::super::host::ChatgptShimState;
+
+    let directory = temp_directory("approval-click-restart");
+    let mut state = ChatgptShimState::open(&directory).unwrap();
+    let (sender, mut replies) = tokio::sync::mpsc::unbounded_channel();
+    let connection = state.connect(sender);
+    state.handle_text(
+        connection,
+        &json!({
+            "jsonrpc":"2.0", "id":1, "method":"thread/start", "params":{},
+        })
+        .to_string(),
+    );
+    let opened: Value = serde_json::from_str(&replies.try_recv().unwrap()).unwrap();
+    let thread_id = opened["result"]["thread"]["id"].as_str().unwrap();
+    while replies.try_recv().is_ok() {}
+    let pending = state.handle_text(connection, &json!({
+        "jsonrpc":"2.0", "id":2, "method":"turn/start",
+        "params":{"threadId":thread_id, "input":[{"type":"text", "text":"fixture", "text_elements":[]}]},
+    }).to_string());
+    let turn_id = &pending[0].turn_id;
+    state
+        .record_approval_intent(
+            thread_id,
+            turn_id,
+            "fixture-card",
+            ApprovalDecision::AllowOnce,
+        )
+        .unwrap();
+    drop(state);
+
+    let mut recovered = ChatgptShimState::open(&directory).unwrap();
+    assert!(
+        recovered
+            .record_approval_intent(thread_id, turn_id, "fixture-card", ApprovalDecision::Deny)
+            .is_err()
+    );
+    let (result, _) = recovered.handle_runtime_request(
+        "thread/read",
+        &json!({
+            "threadId":thread_id, "includeTurns":true,
+        }),
+        None,
+    );
+    assert_eq!(
+        result.unwrap()["thread"]["turns"][0]["akraApprovalClicks"],
+        json!([{
+            "cardId":"fixture-card", "decision":"allow_once", "state":"unknown",
+        }])
+    );
+    drop(recovered);
     let _ = std::fs::remove_dir_all(&directory);
 }
 
@@ -419,5 +476,86 @@ async fn driver_disconnect_does_not_extend_the_approval_window() {
     answer(&mut client, &shown, "accept").await;
     assert!(shim.driver.approvals.lock().unwrap().is_empty());
     assert_eq!(*shim.driver.stops.lock().unwrap(), vec![turn_id]);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+/// Full automation: a goal controller that owns every turn and allows its tool cards.
+struct AutoGoals(Arc<std::sync::atomic::AtomicBool>);
+impl crate::application::port::outbound::goal_port::GoalControllerPort for AutoGoals {
+    fn control(
+        &self,
+        _: &mut dyn crate::application::port::outbound::goal_port::GoalExecutorPort,
+        _: &Value,
+        _: i64,
+    ) -> anyhow::Result<Value> {
+        Ok(json!({"goals": []}))
+    }
+    fn tick(
+        &self,
+        _: &mut dyn crate::application::port::outbound::goal_port::GoalExecutorPort,
+        _: i64,
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn turn_blocker(&self, _: Option<&str>) -> anyhow::Result<Option<Value>> {
+        Ok(None)
+    }
+    fn publish(&self, _: &Value) -> anyhow::Result<Value> {
+        anyhow::bail!("unused")
+    }
+    fn auto_approves_tools(&self, _: &str) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[tokio::test]
+async fn full_automation_clicks_allow_once_without_an_answer() {
+    let (directory, shim) = approval_shim("approval-auto", Duration::from_secs(30));
+    let shim = Shim {
+        upstream: shim
+            .upstream
+            .with_goals(Arc::new(AutoGoals(Arc::new(true.into())))),
+        ..shim
+    };
+    *shim.driver.card.lock().unwrap() = Some(card("card-1"));
+    let mut writer = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut writer, 1).await;
+    let turn_id = start_turn(&mut writer, 2, &thread_id).await;
+
+    let ended = turn_completed(&mut writer).await;
+    assert_eq!(ended["status"], json!("completed"));
+    assert_eq!(
+        *shim.driver.approvals.lock().unwrap(),
+        vec![(turn_id, "card-1".to_string(), ApprovalDecision::AllowOnce)],
+        "full automation clicks Allow once exactly once and never Always allow"
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn full_automation_switched_on_answers_a_card_that_already_waits() {
+    let (directory, shim) = approval_shim("approval-auto-late", Duration::from_secs(30));
+    let enabled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let shim = Shim {
+        upstream: shim
+            .upstream
+            .with_goals(Arc::new(AutoGoals(enabled.clone()))),
+        ..shim
+    };
+    *shim.driver.card.lock().unwrap() = Some(card("card-1"));
+    let mut writer = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut writer, 1).await;
+    let turn_id = start_turn(&mut writer, 2, &thread_id).await;
+    let shown = next_request(&mut writer).await;
+    assert!(shim.driver.approvals.lock().unwrap().is_empty());
+
+    enabled.store(true, std::sync::atomic::Ordering::SeqCst);
+    resolved(&mut writer, &shown).await;
+    let ended = turn_completed(&mut writer).await;
+    assert_eq!(ended["status"], json!("completed"));
+    assert_eq!(
+        *shim.driver.approvals.lock().unwrap(),
+        vec![(turn_id, "card-1".to_string(), ApprovalDecision::AllowOnce)]
+    );
     let _ = std::fs::remove_dir_all(&directory);
 }

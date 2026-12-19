@@ -504,6 +504,9 @@ pub enum CommandResult {
     },
     DelegationCancelled {
         delegation: crate::domain::delegation::Delegation,
+        /// Why the job was not cancelled (`already_sent`). Absent when it was cancelled.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refused: Option<String>,
     },
     DelegationCheckpointed {
         delegation: crate::domain::delegation::Delegation,
@@ -1245,9 +1248,31 @@ pub enum KernelCommand {
         task_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent_callback: Option<crate::domain::delegation::DelegationParentCallback>,
+        /// The Codex thread this request came from. Desktop shows the delegation at the end of that thread.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_thread_id: Option<String>,
+        /// Send only to backends of this kind (for example `dot_room`). Fails when the route has none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backend: Option<String>,
+        /// The dot subagent model and effort. Only with `backend: dot_room`. Empty fields use the policy defaults;
+        /// values outside the user policy lists are rejected.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dot_settings: Option<crate::domain::delegation::DotSettings>,
+        /// The `target_version` of `dot_backend` that the sender saw. Only with `backend: dot_room`. When the policy now
+        /// binds another dot route, nothing is stored and the command fails with `dot_target_changed`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_dot_target: Option<String>,
+        /// Who sent the job, as the sender states it: `human` (Desktop) or `agent_turn` (a Codex turn through the CLI).
+        /// Shown to people only; never used for permission.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<crate::domain::delegation::DelegationOrigin>,
     },
     CancelDelegation {
         id: String,
+        /// Cancel only a job that was not sent yet (in line or held before sending). A job whose sending started is not
+        /// cancelled; the answer carries it with `refused: already_sent`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        only_if_not_sent: bool,
     },
     CheckpointDelegation {
         id: String,
@@ -1427,9 +1452,15 @@ pub enum KernelCommandInput {
         session: crate::domain::delegation::ChatSession,
         task_id: Option<String>,
         parent_callback: Option<crate::domain::delegation::DelegationParentCallback>,
+        source_thread_id: Option<String>,
+        backend: Option<String>,
+        dot_settings: Option<crate::domain::delegation::DotSettings>,
+        expected_dot_target: Option<String>,
+        origin: Option<crate::domain::delegation::DelegationOrigin>,
     },
     CancelDelegation {
         id: String,
+        only_if_not_sent: bool,
     },
     CheckpointDelegation {
         id: String,
@@ -1909,7 +1940,26 @@ impl KernelCommand {
                 session,
                 task_id,
                 parent_callback,
+                source_thread_id,
+                backend,
+                dot_settings,
+                expected_dot_target,
+                origin,
             } => {
+                if let Some(kind) = &backend
+                    && !crate::domain::delegation::policy::is_backend_kind(kind)
+                {
+                    return Err(KernelProtocolError::invalid_params(
+                        "unknown delegation backend",
+                    ));
+                }
+                if (dot_settings.is_some() || expected_dot_target.is_some())
+                    && backend.as_deref() != Some(crate::domain::delegation::policy::DOT_ROOM)
+                {
+                    return Err(KernelProtocolError::invalid_params(
+                        "dot_settings needs backend dot_room",
+                    ));
+                }
                 if let Some(callback) = &parent_callback
                     && (callback.id.trim().is_empty()
                         || callback.id.len() > 128
@@ -1937,10 +1987,21 @@ impl KernelCommand {
                     session,
                     task_id,
                     parent_callback,
+                    source_thread_id,
+                    backend,
+                    dot_settings,
+                    expected_dot_target,
+                    origin,
                 });
             }
-            Self::CancelDelegation { id } => {
-                return Ok(KernelCommandInput::CancelDelegation { id });
+            Self::CancelDelegation {
+                id,
+                only_if_not_sent,
+            } => {
+                return Ok(KernelCommandInput::CancelDelegation {
+                    id,
+                    only_if_not_sent,
+                });
             }
             Self::CheckpointDelegation { id, token, message } => {
                 return Ok(KernelCommandInput::CheckpointDelegation { id, token, message });
@@ -2234,7 +2295,16 @@ fn non_blank(field: &str, value: String) -> Result<String, KernelProtocolError> 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KernelQuery {
-    Delegations {},
+    /// Newest first, at most 100. Each given field narrows the list: the Codex thread that sent the job, the backend
+    /// kind chosen at submit, and `before_id` (the id of the last job of the previous page; pages follow ledger order).
+    Delegations {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_thread_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backend: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before_id: Option<String>,
+    },
     Delegation {
         id: String,
     },
@@ -2242,6 +2312,7 @@ pub enum KernelQuery {
         id: String,
     },
     DelegationBackends {},
+    DotBackend {},
     DelegationMyTurn {},
     FeatureBindings {},
     PrReviewResult {
@@ -2428,6 +2499,7 @@ impl KernelQuery {
                     records: Vec::new(),
                     next_after: after.unwrap_or(0),
                     recorder: None,
+                    stream: None,
                 }))
             }
             Self::Operation { op_id } => {
@@ -2446,7 +2518,7 @@ impl KernelQuery {
             }
             Self::Issues { .. } => KernelQueryAnswer::Issues(IssuesState::unavailable()),
             Self::Issue { .. } => KernelQueryAnswer::Issue(IssueState::unavailable()),
-            Self::Delegations {} => KernelQueryAnswer::Delegations {
+            Self::Delegations { .. } => KernelQueryAnswer::Delegations {
                 delegations: Vec::new(),
             },
             Self::Delegation { .. } => KernelQueryAnswer::Delegation { delegation: None },
@@ -2465,7 +2537,9 @@ impl KernelQuery {
                     "gateway_unavailable",
                 ),
                 codex_thread: crate::domain::delegation::CodexBackendStatus::gateway_unavailable(),
+                dot_room: None,
             },
+            Self::DotBackend {} => KernelQueryAnswer::DotBackend { dot_room: None },
         }
     }
 }
@@ -2473,10 +2547,11 @@ impl KernelQuery {
 spec_names! {
     /// 조회의 종류이다.
     pub(crate) enum KernelQueryKind {
-        Delegations => "delegations", "List the 100 most recent text-only delegations.";
+        Delegations => "delegations", "List the 100 newest delegation jobs, optionally of one Codex thread, of one backend kind, or created before a time.";
         Delegation => "delegation", "Read one text-only delegation by ID.";
         DelegationResult => "delegation_result", "Read the stored text result for a delegation.";
         DelegationBackends => "delegation_backends", "Check the live Desktop chat backend.";
+        DotBackend => "dot_backend", "Check only the dot message room backend of the attached repository. It does not start Codex.";
         DelegationMyTurn => "delegation_my_turn", "List delegations that require human attention.";
         FeatureBindings => "feature_bindings", "Read the attached repository's stored PR review mode.";
         PrReviewResult => "pr_review_result", "Read the latest stored review for a pull request in the attached repository.";
@@ -2535,6 +2610,14 @@ pub enum KernelQueryAnswer {
         chatgpt_chat: crate::domain::delegation::ChatBackendStatus,
         #[serde(default = "crate::domain::delegation::CodexBackendStatus::gateway_unavailable")]
         codex_thread: crate::domain::delegation::CodexBackendStatus,
+        /// The dot message room backend (plan 43). Absent while the dots cloud is off.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dot_room: Option<crate::domain::delegation::DotBackendStatus>,
+    },
+    /// The dot row of a conversation (plan 43). Absent while the dots client is off or this repository's route has no dot.
+    DotBackend {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dot_room: Option<crate::domain::delegation::DotBackendStatus>,
     },
     DelegationMyTurn {
         items: Vec<crate::domain::delegation::MyTurn>,
@@ -2603,6 +2686,10 @@ pub enum KernelEvent {
     Issues(IssueAutomationState),
     /// 결정 요청이나 해소가 같은 catalog 판에 저장되었다. 질문과 메모는 보내지 않는다.
     IssueDecision(IssueDecisionChangedState),
+    /// 위임이 생기거나 상태가 바뀌었다 (plan 45 §5.7). 클라이언트는 `delegations` 를 다시 읽는다. 일의 값은 보내지 않는다.
+    Delegations {
+        revision: i64,
+    },
 }
 
 /// `akra/kernel/event` 알림의 params 이다.
@@ -2634,6 +2721,8 @@ spec_names! {
             "The issue collection state or revision changed. Read issue_automation and issues to recover the local projection after an event gap.";
         IssueDecision => "issue_decision",
             "A decision request was created or resolved in the issue ledger. The event carries committed metadata only; read issue for current open requests.";
+        Delegations => "delegations",
+            "A delegation job was created or changed state, from any sender (Desktop, CLI, or a Codex turn). Read the delegations query again; the event carries only the ledger revision.";
     }
 }
 

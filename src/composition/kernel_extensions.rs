@@ -123,5 +123,43 @@ pub(crate) fn cli_request(
     call: Option<serde_json::Value>,
     thread_id: Option<&str>,
 ) -> Result<serde_json::Value> {
+    if scope == "repository" {
+        anyhow::ensure!(
+            std::path::Path::new(workspace).is_dir(),
+            "invalid extension workspace"
+        );
+    }
+    // Use the same inert package descriptors as the host. Do not open extension
+    // state or activate a package while deciding whether to launch the Gateway.
+    let execute = call.as_ref().is_some_and(|call| {
+        use crate::domain::kernel_extension::ExtensionOperationKind;
+        let base = Path::new(workspace);
+        let scope = if scope == "repository" {
+            ExtensionScope::Repository
+        } else {
+            ExtensionScope::LocalUser
+        };
+        let packages = RepositoryPackages {
+            workspace: base,
+            runtime: base,
+        };
+        registrations(
+            base,
+            scope,
+            None,
+            (scope == ExtensionScope::Repository).then_some(&packages),
+        )
+        .into_iter()
+        .map(|registration| registration.manifest)
+        .any(|manifest| {
+            call["extension"] == manifest.id
+                && call["version"] == manifest.version
+                && manifest.operations.iter().any(|operation| {
+                    call["action"] == operation.name
+                        && operation.kind != ExtensionOperationKind::Query
+                })
+        })
+    });
+    super::production::prepare_cli_gateway(execute)?;
     crate::adapter::outbound::extension_gateway_client::request(scope, workspace, call, thread_id)
 }

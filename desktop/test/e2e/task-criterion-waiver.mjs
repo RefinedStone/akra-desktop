@@ -1,5 +1,6 @@
 // #2721: real Electron IPC/utility process with a synthetic Gateway/helper/native dialog.
 // This is not an OS credential or production restore verification.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
@@ -83,7 +84,7 @@ try {
   const page = await app.firstWindow();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
-  await page.getByTestId("kernel-toggle").click();
+  await clickTool(page, "kernel-toggle");
   const evidence = page.locator('[data-testid="task-evidence"][data-task-id="task-1"]');
   await evidence.locator("summary").first().click();
   let form = evidence.getByTestId("task-criterion-waiver");

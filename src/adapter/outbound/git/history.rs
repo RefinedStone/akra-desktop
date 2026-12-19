@@ -30,6 +30,8 @@ const LOG_FORMAT: &str = "--format=%H%x1f%P%x1f%at%x1f%an%x1f%s";
 const REF_FORMAT: &str = "--format=%(refname)%09%(objectname)%09%(*objectname)%09%(HEAD)";
 /// 백업 ref 를 고르는 인자이다. `*` 는 `/` 도 맞춘다. 그래서 `<branch>/<op-id>` 의 모든 깊이를 고른다.
 const BACKUP_GLOB: &str = "--glob=refs/akra/backup/*";
+// The character class selects refs/stash exactly and succeeds in repositories without a stash.
+const STASH_GLOB: &str = "--glob=refs/stas[h]";
 /// 백업에서만 닿는 커밋을 이 수까지 찾는다.
 // shortcut: 이 수를 넘는 백업 커밋은 흐리게 그리지 않는다, 백업 정리(G3)가 수를 묶지 못하면 쪽마다 범위를 좁힌다.
 const BACKUP_ONLY_COMMIT_LIMIT: &str = "--max-count=10000";
@@ -86,6 +88,7 @@ impl GitHistoryPort for GitHistoryAdapter {
                     "refs/heads",
                     "refs/remotes",
                     "refs/tags",
+                    "refs/stash",
                     GIT_BACKUP_REF_PREFIX.trim_end_matches('/'),
                 ],
             )?,
@@ -93,9 +96,9 @@ impl GitHistoryPort for GitHistoryAdapter {
         )?;
         let refs = listing.lines().filter_map(parse_ref_line).collect();
         let worktrees = parse_worktrees(&required(
-            git_output(repository, &["worktree", "list", "--porcelain"])?,
+            git_bytes(repository, &["worktree", "list", "--porcelain", "-z"])?,
             "git worktree list",
-        )?);
+        )?)?;
         Ok(Some(GitHistoryRefs {
             head,
             refs,
@@ -121,13 +124,10 @@ impl GitHistoryPort for GitHistoryAdapter {
         // index 만 읽는다. 작업 트리의 파일을 읽지 않으므로 필터와 줄 끝 설정이 닿지 않는다. 충돌한 파일은 단계마다
         // 한 줄이다 (`<mode> <object> <stage>\t<path>`).
         let unmerged = required(
-            git_output(repository, &["ls-files", "--unmerged", "-z", "--", ":/"])?,
+            git_bytes(repository, &["ls-files", "--unmerged", "-z", "--", ":/"])?,
             "git ls-files",
         )?;
-        let conflicted: HashSet<&str> = unmerged
-            .split('\0')
-            .filter_map(|entry| entry.split_once('\t').map(|(_, path)| path))
-            .collect();
+        let conflicted = conflicted_paths(&unmerged);
         let recent = required(
             git_output(
                 repository,
@@ -181,6 +181,7 @@ impl GitHistoryPort for GitHistoryAdapter {
             "--remotes",
             "--tags",
             BACKUP_GLOB,
+            STASH_GLOB,
         ];
         if include_head {
             args.push("HEAD");
@@ -208,6 +209,7 @@ impl GitHistoryPort for GitHistoryAdapter {
             "--branches",
             "--remotes",
             "--tags",
+            STASH_GLOB,
         ];
         if include_head {
             args.push("HEAD");
@@ -346,10 +348,25 @@ fn read_detail_header(header: &str) -> Option<GitCommitDetail> {
     })
 }
 
-/// `git worktree list --porcelain` 을 읽는다. 작업 트리마다 `worktree <폴더>` 로 시작하는 줄 묶음이다.
-fn parse_worktrees(listing: &str) -> Vec<GitGraphWorktree> {
+/// Git reports one record per stage. Distinct non-UTF-8 names must not collapse.
+fn conflicted_paths(unmerged: &[u8]) -> HashSet<&[u8]> {
+    unmerged
+        .split(|byte| *byte == 0)
+        .filter_map(|entry| {
+            let tab = entry.iter().position(|byte| *byte == b'\t')?;
+            Some(&entry[tab + 1..])
+        })
+        .collect()
+}
+
+/// NUL framing keeps newlines in paths. Never return a lossy path as a checkout identity.
+fn parse_worktrees(listing: &[u8]) -> Result<Vec<GitGraphWorktree>> {
+    let listing = std::str::from_utf8(listing).context("Git worktree inventory is not UTF-8")?;
+    if !listing.is_empty() && !listing.ends_with("\0\0") {
+        bail!("incomplete Git worktree inventory");
+    }
     let mut worktrees: Vec<GitGraphWorktree> = Vec::new();
-    for line in listing.lines() {
+    for line in listing.split('\0') {
         if let Some(path) = line.strip_prefix("worktree ") {
             worktrees.push(GitGraphWorktree {
                 path: path.to_string(),
@@ -358,13 +375,14 @@ fn parse_worktrees(listing: &str) -> Vec<GitGraphWorktree> {
             });
         } else if let Some(worktree) = worktrees.last_mut() {
             if let Some(head) = line.strip_prefix("HEAD ") {
-                worktree.head = Some(head.to_string());
+                let unborn = matches!(head.len(), 40 | 64) && head.bytes().all(|b| b == b'0');
+                worktree.head = (!unborn).then(|| head.to_string());
             } else if let Some(branch) = line.strip_prefix("branch refs/heads/") {
                 worktree.branch = Some(branch.to_string());
             }
         }
     }
-    worktrees
+    Ok(worktrees)
 }
 
 /// `refname<TAB>objectname<TAB>*objectname<TAB>HEAD` 한 줄을 읽는다. `origin/HEAD` 같은 가리킴 ref 는 뺀다.
@@ -383,6 +401,8 @@ fn parse_ref_line(line: &str) -> Option<GitGraphRef> {
         (GitGraphRefKind::RemoteBranch, name)
     } else if let Some(name) = full_name.strip_prefix(GIT_BACKUP_REF_PREFIX) {
         (GitGraphRefKind::Backup, name)
+    } else if full_name == "refs/stash" {
+        (GitGraphRefKind::Stash, "stash@{0}")
     } else {
         (GitGraphRefKind::Tag, full_name.strip_prefix("refs/tags/")?)
     };
@@ -421,6 +441,10 @@ fn read_commit_record(record: &str) -> Option<GitGraphCommit> {
 
 /// 명령이 성공하면 `Ok(출력)` 이고, 실패하면 `Err(git 이 쓴 오류의 첫 줄)` 이다. 실행하지 못하면 바깥 오류이다.
 fn git_output(repository: &Path, args: &[&str]) -> Result<std::result::Result<String, String>> {
+    Ok(git_bytes(repository, args)?.map(|stdout| String::from_utf8_lossy(&stdout).into_owned()))
+}
+
+fn git_bytes(repository: &Path, args: &[&str]) -> Result<std::result::Result<Vec<u8>, String>> {
     let mut command = git_subprocess::command(args.iter().copied());
     command
         .current_dir(repository)
@@ -429,14 +453,14 @@ fn git_output(repository: &Path, args: &[&str]) -> Result<std::result::Result<St
     let output = subprocess::command_output(&mut command, "git history")
         .with_context(|| format!("failed to run git in `{}`", repository.display()))?;
     if output.status.success() {
-        return Ok(Ok(String::from_utf8_lossy(&output.stdout).into_owned()));
+        return Ok(Ok(output.stdout));
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     Ok(Err(stderr.lines().next().unwrap_or("").trim().to_string()))
 }
 
 /// 실패하면 안 되는 명령의 출력이다. 실패하면 git 의 오류 글을 붙여 올린다.
-fn required(output: std::result::Result<String, String>, label: &str) -> Result<String> {
+fn required<T>(output: std::result::Result<T, String>, label: &str) -> Result<T> {
     output.map_err(|reason| anyhow::anyhow!("{label} failed: {reason}"))
 }
 
@@ -647,8 +671,8 @@ mod tests {
 
     #[test]
     fn worktree_listing_reads_detached_and_bare_entries() {
-        let listing = "worktree /repo\nbare\n\nworktree /repo-a\nHEAD abc\nbranch refs/heads/feature/a\n\nworktree /repo-b\nHEAD def\ndetached\n";
-        let worktrees = parse_worktrees(listing);
+        let listing = b"worktree /repo\0bare\0\0worktree /repo-a\0HEAD abc\0branch refs/heads/feature/a\0\0worktree /repo-b\0HEAD def\0detached\0\0";
+        let worktrees = parse_worktrees(listing).unwrap();
 
         assert_eq!(worktrees.len(), 3);
         assert_eq!(
@@ -660,6 +684,26 @@ mod tests {
             (worktrees[2].head.as_deref(), worktrees[2].branch.as_deref()),
             (Some("def"), None)
         );
+    }
+
+    #[test]
+    fn worktree_inventory_preserves_newlines_and_rejects_lossy_or_partial_paths() {
+        let path = "/repo\nworktree /not-a-second-entry";
+        for digits in [40, 64] {
+            let bytes = format!(
+                "worktree {path}\0HEAD {}\0branch refs/heads/start\0\0",
+                "0".repeat(digits)
+            );
+            let trees = parse_worktrees(bytes.as_bytes()).unwrap();
+            assert_eq!(trees.len(), 1);
+            assert_eq!(trees[0].path, path);
+            assert_eq!(trees[0].head, None);
+            assert_eq!(trees[0].branch.as_deref(), Some("start"));
+        }
+        assert!(parse_worktrees(b"worktree /bad-\xff\0\0").is_err());
+        assert!(parse_worktrees(b"worktree /truncated\0").is_err());
+        let names = conflicted_paths(b"stage1\tbad-\xff\0stage2\tbad-\xff\0stage1\tbad-\xfe\0");
+        assert_eq!(names.len(), 2);
     }
 
     #[test]

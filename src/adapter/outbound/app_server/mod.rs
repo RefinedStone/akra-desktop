@@ -17,12 +17,20 @@ mod capabilities;
 pub(crate) mod cloud_dots;
 // cloud_dots_live.rs: dot 메시지 방의 실시간 상태(생각 중, 답 완료)를 본다 (D-19).
 mod cloud_dots_live;
+// dot_room_judge.rs: dot 방과 activity item 으로 위임 시도의 상태를 정한다 (plan 43 §5.2.1).
+mod dot_room_judge;
+// dot_room.rs: 봉투를 dot 방에 보내고 judge 로 판정하는 위임 백엔드이다 (plan 43 P1d).
+pub(crate) mod dot_room;
 // cloud_chats.rs: 사용자의 ChatGPT 개인 대화를 ChatGPT 백엔드 REST 로 읽는다 (D-19, plan 25). 공식 앱과 같은 요청이다.
 pub(crate) mod cloud_chats;
+// cloud_connectors.rs: 계정의 Akra Tunnel connector 를 ChatGPT 백엔드 REST 로 읽는다 (plan 38 S7).
+pub(crate) mod cloud_connectors;
 pub(crate) mod cloud_upstream;
 pub(crate) mod codex_thread;
 pub(crate) mod connection;
 mod execution_policy;
+mod initial_thread_settings;
+pub(crate) use initial_thread_settings::InitialThreadSettings;
 mod kernel_skill;
 mod worker_continuation;
 mod worker_evidence;
@@ -39,7 +47,7 @@ mod startup_environment;
 mod steering;
 pub(crate) mod thread_transcript;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -48,7 +56,7 @@ use std::sync::{Arc, Mutex, TryLockError};
 use std::thread;
 use std::time::Duration;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use chrono::Utc;
 
 use self::approval::AppServerApprovalBroker;
@@ -102,6 +110,7 @@ use crate::domain::conversation::{
 };
 use crate::domain::conversation_runtime_envelope::{
     ConversationRuntimeEnvelope, ConversationRuntimeEnvelopeObservation,
+    ConversationRuntimeObservedValue,
 };
 use crate::domain::planning::PostTurnContinuationPermit;
 use crate::domain::recent_sessions::{
@@ -113,10 +122,12 @@ use crate::domain::turn_terminal::{
     ConversationTurnItemsView, ConversationTurnTerminalOutcome, ConversationTurnTerminalReceipt,
     ConversationTurnTerminalUncertainty,
 };
+#[cfg(test)]
 pub(crate) use connection::ThreadHistoryUnmaterialized;
 use serde_json::{Map, Value, json};
 
-const PLANNING_WORKER_MODEL: &str = "gpt-5.4";
+const PREFERRED_PLANNING_WORKER_MODEL: &str = "gpt-5.4";
+const MAX_PLANNING_MODEL_CATALOG_PAGES: usize = 16;
 const PLANNING_WORKER_SERVICE_NAME: &str = "akra-planning-worker";
 const PROMPT_LOG_CAPTURE_CHANNEL_CAPACITY: usize = APP_SERVER_PROMPT_LOG_MAX_ITEMS_PER_DIRECTION;
 const MAX_STREAM_IDENTIFIER_BYTES: usize = 4 * 1024;
@@ -126,6 +137,42 @@ const MAX_STREAM_CHANGED_PATHS: usize = 256;
 const MAX_STREAM_PATH_BYTES: usize = 16 * 1024;
 const MAX_SNAPSHOT_MESSAGES: usize = 2_048;
 const MAX_SNAPSHOT_TOTAL_TEXT_BYTES: usize = 8 * 1024 * 1024;
+fn same_cli_thread_workspace(actual: &str, expected: &str) -> bool {
+    actual == expected
+        || (Path::new(actual).is_absolute()
+            && fs::canonicalize(actual).is_ok_and(|actual| {
+                fs::canonicalize(expected).is_ok_and(|expected| actual == expected)
+            }))
+}
+
+const CLI_THREAD_SOURCE: &str = "akra-cli";
+const LOADED_CLI_THREAD_LIMIT: usize = 50;
+
+fn prepend_loaded_cli_sessions(
+    catalog: &mut Vec<crate::domain::session_summary::SessionSummary>,
+    loaded: Vec<crate::domain::session_summary::SessionSummary>,
+    limit: usize,
+) {
+    for thread in loaded {
+        if catalog.iter().any(|item| item.id == thread.id) {
+            continue;
+        }
+        catalog.insert(0, thread);
+        catalog.truncate(limit);
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct GatewayThreadCreationUnknown;
+
+impl std::fmt::Display for GatewayThreadCreationUnknown {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the Gateway did not confirm the empty conversation")
+    }
+}
+
+impl std::error::Error for GatewayThreadCreationUnknown {}
+
 const MAX_SESSION_CATALOG_ITEMS: usize = 1_000;
 const STREAM_TRUNCATION_MARKER: &str = "\n[truncated by Akra at app-server boundary]";
 const PLANNING_WORKER_DEVELOPER_INSTRUCTIONS: &str = r#"You are an Akra planning-only sub-session.
@@ -171,6 +218,32 @@ fn protected_thread_workspace(cwd: &str) -> Result<ProtectedThreadWorkspace> {
         cwd: normalized_cwd,
         config: BTreeMap::from([("projects".to_string(), Value::Object(projects))]),
     })
+}
+
+fn planning_worker_models(connection: &mut AppServerConnection) -> Result<BTreeSet<String>> {
+    let mut models = BTreeSet::new();
+    let mut seen_cursors = BTreeSet::new();
+    let mut cursor = None;
+    for _ in 0..MAX_PLANNING_MODEL_CATALOG_PAGES {
+        let page = connection
+            .list_models(cursor.as_deref(), true)
+            .context("failed to read the planning worker model catalog")?;
+        models.extend(page.data.into_iter().filter_map(|entry| {
+            let supports_medium = entry
+                .supported_reasoning_efforts
+                .iter()
+                .any(|effort| effort.reasoning_effort == "medium");
+            (supports_medium && !entry.model.trim().is_empty()).then_some(entry.model)
+        }));
+        let Some(next_cursor) = page.next_cursor else {
+            return Ok(models);
+        };
+        if !seen_cursors.insert(next_cursor.clone()) {
+            anyhow::bail!("planning worker model catalog repeated a pagination cursor");
+        }
+        cursor = Some(next_cursor);
+    }
+    anyhow::bail!("planning worker model catalog exceeded its page limit");
 }
 
 fn protected_planning_thread_workspace(
@@ -656,6 +729,7 @@ pub(crate) enum SharedAppServer {
 }
 
 impl CodexAppServerAdapter {
+    #[cfg(test)]
     pub(crate) fn list_gateway_threads_for_recovery(&self, cwd: &str) -> Result<SessionCatalog> {
         anyhow::ensure!(
             self.connection_config.uses_gateway_relay(),
@@ -689,8 +763,106 @@ impl CodexAppServerAdapter {
         ))
     }
 
-    /// Start an empty thread through the Gateway. This path must never retry or start a turn.
+    pub(crate) fn list_cli_gateway_threads(
+        &self,
+        cwd: &str,
+        cursor: Option<String>,
+    ) -> Result<RecentSessions> {
+        anyhow::ensure!(
+            self.connection_config.uses_gateway_relay(),
+            "thread listing requires a Gateway relay"
+        );
+        let workspace = protected_thread_workspace(cwd)?;
+        let mut connection = self.open_connection()?;
+        connection.initialize()?;
+        let stored = connection.list_threads(ThreadListParams {
+            cwd: Some(workspace.cwd.clone()),
+            cursor: cursor.clone(),
+            limit: Some(MAX_SESSION_CATALOG_ITEMS),
+            ..ThreadListParams::default()
+        })?;
+        let mut items: Vec<_> = stored
+            .data
+            .into_iter()
+            .filter(|thread| {
+                same_cli_thread_workspace(&thread.cwd, &workspace.cwd) && !thread.ephemeral
+            })
+            .map(to_session_summary)
+            .collect();
+        let mut warnings = Vec::new();
+        if cursor.is_none() {
+            match connection.list_loaded_threads(LOADED_CLI_THREAD_LIMIT) {
+                Ok(loaded) => {
+                    for id in loaded.data.into_iter().take(LOADED_CLI_THREAD_LIMIT) {
+                        if items.iter().any(|thread| thread.id == id) {
+                            continue;
+                        }
+                        // The provider can unload a thread after returning its ID.
+                        if let Ok(response) = connection.read_thread(&id, false)
+                            && response.thread.id == id
+                            && same_cli_thread_workspace(&response.thread.cwd, &workspace.cwd)
+                            && !response.thread.ephemeral
+                            && response.thread.thread_source.as_deref() == Some(CLI_THREAD_SOURCE)
+                        {
+                            items.push(to_session_summary(response.thread));
+                        }
+                    }
+                }
+                Err(_) => {
+                    warnings.push("Loaded threads are unavailable on this connection.".to_string())
+                }
+            }
+        }
+        items.sort_by_key(|item| std::cmp::Reverse(item.updated_at_epoch));
+        Ok(RecentSessions {
+            items,
+            warnings,
+            next_cursor: stored.next_cursor,
+        })
+    }
+
+    pub(crate) fn read_cli_gateway_thread(
+        &self,
+        cwd: &str,
+        thread_id: &str,
+    ) -> Result<ConversationSnapshot> {
+        anyhow::ensure!(
+            self.connection_config.uses_gateway_relay(),
+            "thread selection requires a Gateway relay"
+        );
+        let workspace = protected_thread_workspace(cwd)?;
+        let mut connection = self.open_connection()?;
+        connection.initialize()?;
+        let thread = connection.read_thread(thread_id, false)?.thread;
+        anyhow::ensure!(
+            thread.id == thread_id
+                && same_cli_thread_workspace(&thread.cwd, &workspace.cwd)
+                && !thread.ephemeral,
+            "the Gateway did not return the requested conversation in this workspace"
+        );
+        Ok(to_conversation_snapshot(thread, Vec::new()))
+    }
+
+    pub(crate) fn create_cli_gateway_thread(
+        &self,
+        cwd: &str,
+        settings: Option<&InitialThreadSettings>,
+    ) -> Result<ConversationSnapshot> {
+        self.start_gateway_thread(cwd, Some(CLI_THREAD_SOURCE), settings)
+    }
+
+    /// Start an empty thread through the Gateway. This path never retries or starts a turn.
+    #[cfg(test)]
     pub(crate) fn start_gateway_thread_once(&self, cwd: &str) -> Result<ConversationSnapshot> {
+        self.start_gateway_thread(cwd, None, None)
+    }
+
+    fn start_gateway_thread(
+        &self,
+        cwd: &str,
+        thread_source: Option<&'static str>,
+        settings: Option<&InitialThreadSettings>,
+    ) -> Result<ConversationSnapshot> {
         anyhow::ensure!(
             self.connection_config.uses_gateway_relay(),
             "thread start requires a Gateway relay"
@@ -698,19 +870,73 @@ impl CodexAppServerAdapter {
         let workspace = protected_thread_workspace(cwd)?;
         let mut connection = self.open_connection()?;
         connection.initialize()?;
-        let response = connection.start_thread(ThreadStartParams {
-            cwd: Some(workspace.cwd.clone()),
-            approval_policy: Some(self.execution_policy.approval_policy),
-            approvals_reviewer: self.execution_policy.approvals_reviewer,
-            sandbox: Some(self.execution_policy.sandbox_mode),
-            config: Some(workspace.config),
-            ..ThreadStartParams::default()
-        })?;
-        anyhow::ensure!(
-            !response.thread.id.is_empty() && response.thread.cwd == workspace.cwd,
-            "the Gateway returned a thread outside the requested workspace"
-        );
-        Ok(to_conversation_snapshot(response.thread, Vec::new()))
+        self.start_empty_thread_on(&mut connection, workspace, thread_source, settings)
+    }
+
+    fn start_empty_thread_on(
+        &self,
+        connection: &mut AppServerConnection,
+        mut workspace: ProtectedThreadWorkspace,
+        thread_source: Option<&'static str>,
+        settings: Option<&InitialThreadSettings>,
+    ) -> Result<ConversationSnapshot> {
+        if let Some(settings) = settings {
+            settings.check_catalog(connection)?;
+            workspace
+                .config
+                .insert("model_reasoning_effort".into(), json!(settings.effort));
+        }
+        let response = connection
+            .start_thread(ThreadStartParams {
+                thread_source,
+                model: settings.map(|s| s.model.clone()),
+                cwd: Some(workspace.cwd.clone()),
+                approval_policy: Some(self.execution_policy.approval_policy),
+                approvals_reviewer: self.execution_policy.approvals_reviewer,
+                sandbox: Some(self.execution_policy.sandbox_mode),
+                config: Some(workspace.config),
+                ..ThreadStartParams::default()
+            })
+            .context(GatewayThreadCreationUnknown)?;
+        if let Some(settings) = settings {
+            settings
+                .verify_start(&response, &workspace.cwd)
+                .context(GatewayThreadCreationUnknown)?;
+        }
+        let thread = response.thread;
+        let matching_workspace = match thread_source {
+            Some(_) => same_cli_thread_workspace(&thread.cwd, &workspace.cwd),
+            None => thread.cwd == workspace.cwd,
+        };
+        if thread.id.is_empty() || !matching_workspace || thread.ephemeral {
+            return Err(
+                anyhow!("the Gateway returned a thread outside the requested workspace")
+                    .context(GatewayThreadCreationUnknown),
+            );
+        }
+        if thread_source.is_some() {
+            // A just-created empty thread has no materialized turn history:
+            // includeTurns=true would fail before the first user message.
+            // Read metadata only to confirm identity without starting a turn.
+            let stored = connection
+                .read_thread(&thread.id, false)
+                .context(GatewayThreadCreationUnknown)?
+                .thread;
+            if stored.id != thread.id
+                || !same_cli_thread_workspace(&stored.cwd, &workspace.cwd)
+                || stored.ephemeral
+                || !stored.turns.is_empty()
+                || settings.is_some_and(|s| {
+                    !s.matches_thread(&stored) || stored.model_provider != thread.model_provider
+                })
+            {
+                return Err(
+                    anyhow!("the Gateway did not return the same empty conversation")
+                        .context(GatewayThreadCreationUnknown),
+                );
+            }
+        }
+        Ok(to_conversation_snapshot(thread, Vec::new()))
     }
 
     /// 이 adapter 의 연결이 자기 app-server 대신 Gateway 의 app-server 에 붙는다.
@@ -930,6 +1156,7 @@ impl CodexAppServerAdapter {
              * override below stays because effort has no thread-level param.
              */
             let thread_response = connection.start_thread(ThreadStartParams {
+                thread_source: None,
                 cwd: Some(workspace.cwd),
                 approval_policy: Some(self.execution_policy.approval_policy),
                 approvals_reviewer: self.execution_policy.approvals_reviewer,
@@ -1037,7 +1264,6 @@ impl CodexAppServerAdapter {
                 "operation": "planning_worker_thread",
                 "phase": "starting",
                 "decision": "start_hidden_thread",
-                "model": PLANNING_WORKER_MODEL,
                 "service_name": PLANNING_WORKER_SERVICE_NAME,
                 "prompt_chars": prompt.chars().count(),
                 "skill_path": skill_path,
@@ -1057,22 +1283,35 @@ impl CodexAppServerAdapter {
                 parent_thread_id,
                 parent_turn_id,
             )?;
+            let supported_models = planning_worker_models(connection)?;
+            // Let thread/start resolve the workspace configuration when the
+            // preferred model is unavailable. The picker default may differ.
+            let requested_model = supported_models
+                .contains(PREFERRED_PLANNING_WORKER_MODEL)
+                .then_some(PREFERRED_PLANNING_WORKER_MODEL);
             let requested_cwd = workspace.cwd.clone();
             let thread_request = runtime_configuration_request(
-                Some(PLANNING_WORKER_MODEL),
+                requested_model,
                 None,
                 Some(&requested_cwd),
                 Some(self.execution_policy.approval_policy),
                 self.execution_policy.approvals_reviewer,
                 Some(self.execution_policy.sandbox_mode),
             );
+            if continuation_permit
+                .as_ref()
+                .is_some_and(|permit| !permit.is_current())
+            {
+                anyhow::bail!("post-turn continuation was superseded during planning model discovery");
+            }
             let thread_response = connection.start_thread(ThreadStartParams {
+                thread_source: None,
                 cwd: Some(workspace.cwd),
                 approval_policy: Some(self.execution_policy.approval_policy),
                 approvals_reviewer: self.execution_policy.approvals_reviewer,
                 sandbox: Some(self.execution_policy.sandbox_mode),
                 config: Some(workspace.config),
-                model: Some(PLANNING_WORKER_MODEL.to_string()),
+                model: requested_model.map(str::to_owned),
                 developer_instructions: Some(PLANNING_WORKER_DEVELOPER_INSTRUCTIONS.to_string()),
                 service_name: Some(PLANNING_WORKER_SERVICE_NAME.to_string()),
                 ephemeral: Some(true),
@@ -1090,6 +1329,20 @@ impl CodexAppServerAdapter {
             connection.discard_notifications_before_turn_binding();
             let applied_cwd =
                 exact_applied_workspace_cwd(&runtime_envelope, &requested_cwd, "thread/start")?;
+            let ConversationRuntimeObservedValue::Observed(applied_model) =
+                &runtime_envelope.applied.model
+            else {
+                anyhow::bail!("thread/start did not report the applied planning model");
+            };
+            if requested_model.is_some_and(|requested| requested != applied_model.as_str()) {
+                anyhow::bail!("thread/start did not apply the requested planning model");
+            }
+            if !supported_models.contains(applied_model) {
+                anyhow::bail!(
+                    "planning model {applied_model:?} is not advertised with medium reasoning effort"
+                );
+            }
+            let applied_model = applied_model.clone();
             send_required_app_server_event(
                 &event_sender,
                 ConversationStreamEvent::codex_app_server_launch_attachment(),
@@ -1123,7 +1376,7 @@ impl CodexAppServerAdapter {
             self.start_turn_and_wait_for_stream_with_policy(
                 connection,
                 self.planning_worker_turn_input(prompt),
-                Some(PLANNING_WORKER_MODEL),
+                Some(&applied_model),
                 Some(ReasoningEffortValue::Medium),
                 &event_sender,
                 AppServerPromptTraceContext {
@@ -1793,35 +2046,62 @@ impl SessionCatalogPort for CodexAppServerAdapter {
          * SessionSummary and preserves next_cursor for future catalog expansion.
          */
         let catalog_limit = request.limit.min(MAX_SESSION_CATALOG_ITEMS);
+        // A newly started CLI thread can be loaded but absent from Codex's
+        // paginated stored history. The kernel must still recognize it before
+        // accepting a subsequent submit_prompt addressed to this thread.
+        let loaded_workspace = request
+            .current_workspace_directory
+            .filter(|_| self.connection_config.uses_shared_gateway() && catalog_limit > 0);
         let output =
             self.with_shared_runtime(SharedRuntimeRequestKind::RecentSessions, |connection, _| {
-                connection.list_threads(ThreadListParams {
+                let listed = connection.list_threads(ThreadListParams {
                     limit: Some(catalog_limit),
                     ..ThreadListParams::default()
-                })
+                })?;
+                let mut loaded_cli = Vec::new();
+                if let Some(workspace) = loaded_workspace.as_deref()
+                    && let Ok(loaded) = connection.list_loaded_threads(LOADED_CLI_THREAD_LIMIT)
+                {
+                    for id in loaded.data.into_iter().take(LOADED_CLI_THREAD_LIMIT) {
+                        if listed.data.iter().any(|thread| thread.id == id) {
+                            continue;
+                        }
+                        if let Ok(response) = connection.read_thread(&id, false)
+                            && response.thread.id == id
+                            && !response.thread.ephemeral
+                            && response.thread.thread_source.as_deref() == Some(CLI_THREAD_SOURCE)
+                            && same_cli_thread_workspace(&response.thread.cwd, workspace)
+                        {
+                            loaded_cli.push(to_session_summary(response.thread));
+                        }
+                    }
+                }
+                Ok((listed, loaded_cli))
             })?;
         let mut warnings = output.warnings;
-        if output.value.data.len() > catalog_limit {
+        let (listed, loaded_cli) = output.value;
+        if listed.data.len() > catalog_limit {
             warnings.push(format!(
                 "app-server returned {} sessions for a bounded catalog limit of {catalog_limit}; extra records were ignored",
-                output.value.data.len()
+                listed.data.len()
             ));
         }
-        let items = output
-            .value
+        let mut items = listed
             .data
             .into_iter()
             .take(catalog_limit)
             .map(to_session_summary)
             .collect::<Vec<_>>();
+        // Favor a known loaded CLI thread over the oldest stored item at the
+        // catalog limit; the next refresh can see it once Codex persists it.
+        prepend_loaded_cli_sessions(&mut items, loaded_cli, catalog_limit);
 
         Ok(SessionCatalog::ready(
             SessionCatalogTier::ProviderBackedCatalog,
             RecentSessions {
                 items,
                 warnings,
-                next_cursor: output
-                    .value
+                next_cursor: listed
                     .next_cursor
                     .map(|cursor| bounded_stream_text(cursor, MAX_STREAM_IDENTIFIER_BYTES)),
             },
@@ -1846,6 +2126,13 @@ impl SessionCatalogPort for CodexAppServerAdapter {
         })?;
         Ok(())
     }
+}
+
+pub(crate) fn decode_conversation_snapshot(
+    thread: serde_json::Value,
+) -> Result<ConversationSnapshot> {
+    let thread = serde_json::from_value(thread)?;
+    Ok(to_conversation_snapshot(thread, Vec::new()))
 }
 
 impl InteractiveTurnRuntimePort for CodexAppServerAdapter {
@@ -2334,6 +2621,9 @@ mod tests {
     #[cfg(unix)]
     mod binding_admission;
     mod conformance;
+    mod empty_thread;
+    #[cfg(unix)]
+    mod planning_models;
     #[cfg(unix)]
     mod worker_evidence;
     #[cfg(unix)]
@@ -2375,7 +2665,7 @@ mod tests {
         send_required_app_server_event,
     };
     #[cfg(unix)]
-    use super::{ConversationTurnTerminalOutcome, PLANNING_WORKER_MODEL};
+    use super::{ConversationTurnTerminalOutcome, PREFERRED_PLANNING_WORKER_MODEL};
     use crate::application::port::conversation_stream::{
         ConversationStreamEvent, conversation_stream_channel,
     };
@@ -2508,6 +2798,36 @@ mod tests {
         );
         assert_eq!(options, ConversationTurnOptions::app_server_default());
         assert!(warning.is_some_and(|warning| warning.contains("could not be restored")));
+    }
+
+    #[test]
+    fn loaded_cli_catalog_overlay_preserves_identity_and_bounded_freshness() {
+        fn summary(id: &str) -> crate::domain::session_summary::SessionSummary {
+            crate::domain::session_summary::SessionSummary {
+                id: id.into(),
+                name: None,
+                preview: String::new(),
+                cwd: "/repo".into(),
+                source: "cli".into(),
+                model_provider: "openai".into(),
+                updated_at_epoch: 42,
+                path: String::new(),
+                status_type: "idle".into(),
+                git_branch: None,
+            }
+        }
+        let mut sessions = vec![summary("persisted-new"), summary("persisted-old")];
+        super::prepend_loaded_cli_sessions(
+            &mut sessions,
+            vec![summary("loaded-empty"), summary("persisted-new")],
+            2,
+        );
+        assert_eq!(
+            sessions.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            ["loaded-empty", "persisted-new"]
+        );
+        super::prepend_loaded_cli_sessions(&mut sessions, vec![summary("extra")], 0);
+        assert!(sessions.is_empty(), "a zero-length catalog stays bounded");
     }
 
     #[cfg(unix)]
@@ -3205,11 +3525,11 @@ mod tests {
                 .model
                 .as_value()
                 .map(String::as_str),
-            Some(PLANNING_WORKER_MODEL)
+            Some(PREFERRED_PLANNING_WORKER_MODEL)
         );
         assert_eq!(
             planning_envelope.applied.model,
-            ConversationRuntimeObservedValue::Observed(PLANNING_WORKER_MODEL.to_string())
+            ConversationRuntimeObservedValue::Observed(PREFERRED_PLANNING_WORKER_MODEL.to_string())
         );
         let planning_turn_request = started_runtime_request(&planning_events);
         assert_eq!(
@@ -5000,18 +5320,70 @@ for line in sys.stdin:
                 "nextCursor": None if scenario.startswith("continuation_") else "cursor-next",
             },
         })
+    elif method == "model/list":
+        if scenario.startswith("cli_empty_"):
+            if scenario == "cli_empty_unsupported":
+                send_error(request_id, "sensitive catalog error")
+                continue
+            next_cursor = "next" if not params.get("cursor") or scenario == "cli_empty_loop" else None
+            send({"id": request_id, "result": {"data": [] if next_cursor else [{
+                "model": "test-model", "hidden": scenario == "cli_empty_hidden",
+                "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
+            }], "nextCursor": next_cursor}})
+            continue
+        if scenario in ["planning_default_model", "planning_unsupported_default_model"]:
+            if params.get("cursor") == "next-page":
+                model = "gpt-applied"
+                effort = "low" if scenario == "planning_unsupported_default_model" else "medium"
+                next_cursor = None
+            else:
+                model, effort, next_cursor = "gpt-featured", "medium", "next-page"
+        else:
+            model, effort, next_cursor = "gpt-5.4", "medium", None
+        send({
+            "id": request_id,
+            "result": {
+                "data": [{
+                    "model": model,
+                    "isDefault": model == "gpt-featured",
+                    "supportedReasoningEfforts": [{"reasoningEffort": effort}],
+                }],
+                "nextCursor": next_cursor,
+            },
+        })
     elif method == "thread/name/set":
         send({"id": request_id, "result": {}})
     elif method == "thread/unarchive":
         send({"id": request_id, "result": {"thread": thread_record(params.get("threadId"))}})
     elif method == "thread/read":
         record = thread_record(params.get("threadId", "read-thread"))
+        if scenario == "cli_empty_stale":
+            record["reasoningEffort"] = "low"
+        if scenario == "cli_empty_read_invalid_id":
+            record["id"] += " "
         if scenario == "continuation_read_mismatch":
             record["id"] = "another-thread"
         if scenario == "continuation_cwd_mismatch":
             record["cwd"] = "/other"
         send({"id": request_id, "result": {"thread": record}})
     elif method == "thread/start":
+        if scenario.startswith("cli_empty_"):
+            if scenario == "cli_empty_lost":
+                break
+            result = runtime_envelope(params, "default-model")
+            thread_id = "0193cbe0-ea92-7c6a-8a87-412058bfbf5a"
+            if scenario == "cli_empty_blank_id":
+                thread_id = " "
+            if scenario == "cli_empty_noncanonical_id":
+                thread_id = thread_id.upper()
+            result["thread"] = thread_record(thread_id, params)
+            result["reasoningEffort"] = "ultra"
+            if scenario == "cli_empty_fallback":
+                result["model"] = "fallback"
+            if scenario == "cli_empty_missing":
+                del result["reasoningEffort"]
+            send({"id": request_id, "result": result})
+            continue
         if scenario == "pre_thread_response_settings":
             send_settings("started-thread", "stale-before-response", params.get("cwd") or "/repo")
         send({

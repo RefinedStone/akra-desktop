@@ -145,6 +145,8 @@ export interface KernelView {
   taskVerificationRequests: TaskVerificationRequests;
   taskCriterionWaiverRequests: Readonly<Record<string, TaskCriterionWaiverRequestView>>;
   parallel: ParallelState | null;
+  /** 위임 장부의 판이다 (`delegations` 이벤트). 바뀌면 열린 대화의 dot 일을 다시 읽는다. */
+  delegationsRevision?: number;
   parallelControl: ParallelControlView;
   issues: KernelIssuesView;
   /** 현재 저장소 스트림에서 받은 결정 좌표만 보관한다. 질문과 답변 본문은 없다. */
@@ -446,6 +448,11 @@ export class KernelConnection {
     this.eventCounts.clear();
     this.invalidateIssues();
     void this.attach();
+  }
+
+  /** 확인 목록을 다시 읽는다. 이벤트 없이 바뀐 항목 (dot 계량 가드의 멈춤) 을 보인다. */
+  refreshAttention(): void {
+    this.scheduleAttentionRead();
   }
 
   /** 개요를 요청한 패널에서만 planning 큐를 다시 읽게 한다. */
@@ -852,6 +859,12 @@ export class KernelConnection {
     const event = (params as { event?: KernelEvent } | undefined)?.event;
     if (!event || this.store.getKernel().phase !== "attached") return;
     this.eventCounts.set(event.type, (this.eventCounts.get(event.type) ?? 0) + 1);
+    if (event.type === "delegations") {
+      // 위임이 끝나거나 멈추면 확인 목록도 바뀐다 (계정 다름, 사용량 멈춤).
+      this.store.setKernel({ ...this.store.getKernel(), delegationsRevision: event.revision });
+      this.scheduleAttentionRead();
+      return;
+    }
     if (["resync", "issue_decision", "issues", "planning", "parallel", "thread_activity", "auto_follow"].includes(event.type)
       || (event.type === "recorded" && /^(issue_|criterion_|task_|planning_|pr_creation_|turn_started$|turn_ended$|observed_turn_ended$)/.test(event.event.kind))) {
       this.scheduleAttentionRead();

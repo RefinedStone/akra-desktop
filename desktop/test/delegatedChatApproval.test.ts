@@ -12,8 +12,8 @@ import { DelegatedChatDriver } from "../src/main/delegatedChatDriver";
 const href = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
 const account = "fixture-account";
 
-function fixture() {
-  const state = { card: "card-1" as string | undefined, cdp: false, staysAfterClick: false, manual: false, busy: false };
+function fixture(confirmApproval?: ConstructorParameters<typeof DelegatedChatDriver>[0]["confirmApproval"]) {
+  const state = { card: "card-1" as string | undefined, cdp: false, staysAfterClick: false, manual: false, busy: false, beforeApproval: () => {} };
   const mouse: string[] = [];
   const choices: string[] = [];
   const cdp: CdpPort = {
@@ -38,6 +38,7 @@ function fixture() {
           : { phase: "running", markerObserved: true, chatUrl: href };
       }
       if (args.action === "approve") {
+        state.beforeApproval();
         choices.push(String(args.choice));
         if (state.busy) return { state: "busy" };
         return state.card === args.cardId ? { state: "ready", x: 10, y: 20 } : { state: "changed" };
@@ -56,6 +57,7 @@ function fixture() {
     closePage: () => {},
     pageFor: page,
     pageStatus: async (expected) => ({ readiness: "ready", accountMatch: expected === account ? "match" : "mismatch" }),
+    confirmApproval,
   });
   return { state, mouse, choices, driver };
 }
@@ -105,6 +107,55 @@ test("the observation reports the card and duplicate choices from several window
     expect(results[1]).toEqual({ clicked: false, reason: "approval_repeated" });
     expect(mouse).toEqual(["mousePressed", "mouseReleased"]);
     expect(new Set(choices)).toEqual(new Set(["allow"]));
+  } finally {
+    await driver.close();
+  }
+});
+
+test("a task-bound tool choice waits for native confirmation and stops if the user takes over", async () => {
+  let confirm = () => false;
+  const prompt = vi.fn(async () => confirm());
+  const { state, mouse, driver: create } = fixture(prompt);
+  const driver = create(home);
+  try {
+    await blocked(driver, "bound", state);
+    const resolveBound = () => driver.dispatch("resolveApproval", "bound", undefined, {
+      expectedAccountId: account,
+      approval: { cardId: "card-1", decision: "allow_once" },
+      nativeApproval: { app: "Fixture", tool: null, details: null, expiresAtMs: Date.now() + 15_000 },
+    });
+    expect(await resolveBound()).toMatchObject({ clicked: false, reason: "approval_cancelled" });
+    expect(mouse).toEqual([]);
+    confirm = () => { state.manual = true; return true; };
+    expect(await resolveBound()).toMatchObject({ clicked: false, reason: "approval_cancelled" });
+    expect(mouse).toEqual([]);
+    state.manual = false;
+    confirm = () => true;
+    expect(await resolveBound()).toMatchObject({ clicked: true });
+    expect(mouse).toEqual(["mousePressed", "mouseReleased"]);
+    expect(prompt).toHaveBeenCalledTimes(3);
+  } finally {
+    await driver.close();
+  }
+});
+
+test("native approval expires during page preparation before any click", async () => {
+  let now = Date.now();
+  const prompt = vi.fn(async () => true);
+  const { state, mouse, driver: create } = fixture(prompt);
+  const driver = create(home);
+  try {
+    await blocked(driver, "bound-expiry", state);
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    state.beforeApproval = () => { now += 11_000; };
+    await expect(driver.dispatch("resolveApproval", "bound-expiry", undefined, {
+      expectedAccountId: account,
+      approval: { cardId: "card-1", decision: "allow_once" },
+      nativeApproval: { app: "Fixture", tool: null, details: null, expiresAtMs: now + 10_000 },
+    })).rejects.toThrow("chat_approval_expired");
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(mouse).toEqual([]);
+    clock.mockRestore();
   } finally {
     await driver.close();
   }

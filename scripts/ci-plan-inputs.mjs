@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
   closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync,
-  readFileSync, readSync, realpathSync, rmSync,
+  readFileSync, readlinkSync, readSync, realpathSync, rmSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -91,6 +91,23 @@ function fileRecord(root, input) {
   } finally {
     closeSync(descriptor);
   }
+}
+/** A tracked symbolic link is recorded by its target text, never followed; the target must stay in the repository. */
+function linkRecord(root, input) {
+  const path = safeRelativePath(input);
+  assertNoSymlinkParents(root, path);
+  const absolute = join(root, path);
+  let stat;
+  try { stat = lstatSync(absolute); } catch (error) {
+    if (error.code === "ENOENT") return { path, type: "missing" };
+    throw error;
+  }
+  if (!stat.isSymbolicLink()) return fileRecord(root, path);
+  const target = readlinkSync(absolute);
+  const top = comparablePath(resolve(root));
+  const resolved = comparablePath(resolve(dirname(absolute), target));
+  if (resolved !== top && !resolved.startsWith(top + "/")) throw new Error("input link points outside the repository: " + path);
+  return { path, type: "symlink", target: slash(target) };
 }
 function readOwnership(cwd) {
   try { return JSON.parse(readFileSync(join(cwd, "scripts/ci-crate-ownership.json"), "utf8")); } catch { return null; }
@@ -199,7 +216,8 @@ export function capturePlanInputs({
   const indexPaths = new Set(index.map((entry) => entry.path)), untrackedPaths = new Set(untracked);
   const ignored = ignoredRegisteredFiles(cwd, ownership, environment, indexPaths);
   const paths = [...new Set([...indexPaths, ...untracked, ...ignored, ...extraRegisteredFiles(ownership)])].sort();
-  const files = paths.map((path) => fileRecord(cwd, path));
+  const links = new Set(index.filter((entry) => entry.mode === "120000").map((entry) => entry.path));
+  const files = paths.map((path) => links.has(path) ? linkRecord(cwd, path) : fileRecord(cwd, path));
   const configurationFiles = cargoConfigurationFiles(cwd, environment);
   const body = { sourceSha, index, files, configurationFiles, toolchain, environment: buildEnvironment(environment) };
   return {

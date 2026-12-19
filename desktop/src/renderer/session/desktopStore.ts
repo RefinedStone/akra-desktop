@@ -1,4 +1,5 @@
 // 화면 상태이다. 대화 원본은 app-server 가 가지므로 여기에는 화면에 필요한 값만 둔다 (D-05).
+import type { AkraExecution } from "./akraExecution";
 import { createContext, useContext } from "react";
 import { create } from "zustand";
 
@@ -9,7 +10,7 @@ import { EMPTY_KERNEL_VIEW, type KernelView } from "../kernel/kernelConnection";
 import type { CodexVersionCheck } from "./codexVersion";
 
 export interface GatewayInfo {
-  conversationAuxiliary?: { title: boolean; nextPrompt: boolean; backend?: "codex" | "responsesApi" };
+  conversationAuxiliary?: { title: boolean; nextPrompt: boolean; backend?: "codex" | "responsesApi"; checkTaskEvidence?: boolean };
   gatewayVersion: string;
   codexVersion: string | null;
   startedAt: string;
@@ -131,6 +132,8 @@ export interface WorkspaceThread {
   forkedFromId?: string;
   /** 클라우드 에이전트(dot)가 만든 작업 스레드이다 (`threadSource` 가 `aeon` 으로 시작). 사용자가 만든 클라우드 스레드와 따로 보인다. */
   agentThread?: boolean;
+  /** ChatGPT PoC thread 의 도구 실행 위치이다 (plan 38). 다른 host 의 thread 에는 없다. */
+  execution?: AkraExecution;
 }
 
 /** 안정 API 에는 `project/list` 가 없어서 스레드의 cwd 로 작업 폴더를 묶는다 (D-16). */
@@ -189,6 +192,8 @@ export function removeWorkspaceThread(folders: readonly WorkspaceFolder[], threa
 }
 
 export interface DesktopState {
+  /** 이 대화 저장소가 속한 호스트다. 로컬만 null이다. */
+  readonly sourceHost: string | null;
   connection: ConnectionState | null;
   gateway: GatewayInfo | null;
   versionCheck: CodexVersionCheck | null;
@@ -198,7 +203,7 @@ export interface DesktopState {
   activeThreadIds: string[];
   /** `setActiveThreads` 로 진행 중 표시를 통째로 다시 채운 횟수이다. 그때 사라진 표시는 지금 끝난 턴이 아닐 수 있다. */
   activeRefills: number;
-  /** 열려 있지 않은 동안 턴이 끝난 스레드 id 이다. 이 창의 메모리에만 있다. 스레드를 열면 빠진다. */
+  /** 사용자가 표시했거나 보지 않는 동안 턴이 끝난 스레드다. 이 창에서 다시 열면 빠진다. */
   unreadThreadIds: string[];
   /** 보이는 창이 없을 때 모델이 폼으로 물은 스레드 id 이다 (plan 36 §5.7). 이 창의 메모리에만 있다. 스레드를 열면 빠진다. */
   askThreadIds: string[];
@@ -222,6 +227,7 @@ export interface DesktopState {
   setThreadFailed(threadId: string, failed: boolean): void;
   /** thread/list 의 상태로 진행 중 표시를 한 번에 채운다. */
   setActiveThreads(threadIds: string[]): void;
+  markThreadUnread(threadId: string): void;
   setOpenThread(threadId: string | null): void;
   markAsked(threadId: string): void;
   setTranscript(transcript: Transcript | null, error?: string | null): void;
@@ -271,7 +277,8 @@ export function openThreadCwd(state: Pick<DesktopState, "folders" | "openThreadI
   return folder?.cwd ?? (state.transcript?.threadId === state.openThreadId ? state.transcript.cwd : null);
 }
 
-const createDesktopStore = () => create<DesktopState>((set) => ({
+const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((set) => ({
+  sourceHost,
   connection: null,
   gateway: null,
   versionCheck: null,
@@ -302,6 +309,8 @@ const createDesktopStore = () => create<DesktopState>((set) => ({
       return { activeThreadIds: active ? [...others, threadId] : others, unreadThreadIds };
     }),
   setActiveThreads: (activeThreadIds) => set((state) => ({ activeThreadIds, activeRefills: state.activeRefills + 1 })),
+  markThreadUnread: (threadId) => set(state => state.unreadThreadIds.includes(threadId)
+    ? {} : { unreadThreadIds: [...state.unreadThreadIds, threadId] }),
   setThreadFailed: (threadId, failed) =>
     set((state) => {
       const changed = state.folders.some((folder) => folder.threads.some((thread) => thread.id === threadId && thread.failed !== failed));
@@ -364,7 +373,7 @@ const createDesktopStore = () => create<DesktopState>((set) => ({
 }));
 
 /** `local` 호스트의 상태이다. */
-export const useDesktopStore = createDesktopStore();
+export const useDesktopStore = createDesktopStore(null);
 export type DesktopStore = typeof useDesktopStore;
 
 const remoteHostStores = new Map<string, DesktopStore>();
@@ -374,7 +383,7 @@ const remoteHostStores = new Map<string, DesktopStore>();
  * 원격 대화는 `local` 의 패널(변경, 커널, 문서, 터미널)에 닿지 않는다. 메모리에만 있다 (D-05).
  */
 export function remoteHostStore(host: string): DesktopStore {
-  const store = remoteHostStores.get(host) ?? createDesktopStore();
+  const store = remoteHostStores.get(host) ?? createDesktopStore(host);
   remoteHostStores.set(host, store);
   return store;
 }

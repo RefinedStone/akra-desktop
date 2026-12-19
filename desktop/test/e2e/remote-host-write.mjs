@@ -3,7 +3,7 @@
 // 보기에 출처 배너, 입력창, 새 대화가 있고 thread/start, turn/start, turn/interrupt 가 원격 호스트로 간다. steer 는
 // 보내지 않는다. Dots 클라우드 호스트는 그대로 읽기 전용이다. 창은 숨긴 채로 돌린다.
 // C3: PoC 호스트만 ChatGPT 도구 승인 카드(elicitation)에 답한다. 다른 원격 호스트와 Dots 클라우드는 거절한다.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -29,11 +29,57 @@ async function waitForReply(id) {
   while (repliesTo(id).length === 0 && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
   return repliesTo(id);
 }
+// Plan 38: the PoC host lists tool hosts and binds the chosen one at thread/start. The reply adds the shim's
+// `akraExecution` to the recorded thread/start answer.
+const TOOL_HOSTS = { data: [{ id: "win", label: "Windows", location: "local" }, { id: "mac", label: "Mac", location: "remote" }], defaultToolHost: "win" };
+// The answer the recording gave to the first request of `method`.
+function recordedResult(recording, method) {
+  const lines = readFileSync(recording, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(JSON.parse(line).text));
+  const request = lines.find((message) => message.method === method);
+  return lines.find((message) => message.id === request.id && message.method === undefined).result;
+}
+const recordedStart = recordedResult(fake.THREAD_START_RECORDING, "thread/start");
+const recordedList = recordedResult(fake.APPROVAL_THREAD_LIST_RECORDING, "thread/list");
+const toolHostStarts = [];
+const turnStarts = [];
+// The list can change across a reconnect (Gateway restart) and its answer can be held.
+let toolHostList = TOOL_HOSTS;
+let holdToolHostList = null;
+const createdThreads = new Map();
+const appServer = (method, params) => {
+  if ((method === "thread/read" || method === "thread/resume") && createdThreads.has(params.threadId)) {
+    return { result: { ...recordedStart, thread: createdThreads.get(params.threadId) } };
+  }
+  if (method === "thread/list" && createdThreads.size > 0 && params.archived !== true) {
+    return { result: { ...recordedList, data: [...createdThreads.values(), ...recordedList.data] } };
+  }
+  if (method === "thread/turns/list" && createdThreads.has(params.threadId)) {
+    const turns = createdThreads.get(params.threadId).turns;
+    const data = params.sortDirection === "desc" ? turns.toReversed() : turns;
+    return { result: { data, nextCursor: null, backwardsCursor: null } };
+  }
+  if (method === "turn/start" && createdThreads.has(params.threadId)) {
+    const id = `${params.threadId}-turn-${createdThreads.get(params.threadId).turns.length + 1}`;
+    return { result: { turn: { id, status: "inProgress", error: null, items: [] } } };
+  }
+  if (method === "toolHost/list") return { result: toolHostList, ...(holdToolHostList ? { replyAfter: holdToolHostList.promise } : {}) };
+  if (method !== "thread/start" || !("akraToolHost" in params)) return undefined;
+  toolHostStarts.push(params);
+  const toolHost = TOOL_HOSTS.data.find((host) => host.id === params.akraToolHost) ?? null;
+  const thread = { ...recordedStart.thread, id: `chatgpt-thread-e2e-${toolHostStarts.length}`, turns: [],
+    akraExecution: { recorded: true, toolHost, workspace: toolHost?.location === "remote" ? null : "/work/example-app" } };
+  createdThreads.set(thread.id, thread);
+  return { result: { ...recordedStart, thread } };
+};
 const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING, fake.THREAD_START_RECORDING], {
   hosts: ["cloud", POC_HOST, SECOND_HOST],
   dots: [],
   chats: [],
+  appServer,
+  onRequest(method, params, host) {
+    if (method === "turn/start") turnStarts.push({ host, threadId: params.threadId, input: params.input });
+  },
 });
 // 설정을 사용자의 실제 앱 데이터 폴더와 `~/.akra` 에 쓰지 않는다.
 const userData = mkdtempSync(join(tmpdir(), "akra-e2e-remote-write-"));
@@ -59,6 +105,38 @@ try {
   check("no remote section is shown by default", (await page.getByTestId("remote-host").count()) === 0);
   check("no remote connection is opened while it is off", gateway.remoteReceivedMethods.length === 0);
 
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  await page.keyboard.press(mod + "+n");
+  const home = page.getByTestId("home");
+  await home.getByRole("button", { name: "ChatGPT로 대화" }).waitFor();
+  await home.getByRole("button", { name: "목표 시작" }).click();
+  const setup = page.getByTestId("settings");
+  const write = page.getByTestId(`settings-remote-write-${POC_HOST}`);
+  await write.waitFor();
+  check("home opens the exact permission without enabling it", !(await write.isChecked()));
+  check("the setup does not include similarly named hosts",
+    await setup.getByTestId(`settings-remote-write-${SECOND_HOST}`).count() === 0);
+  const search = setup.getByTestId("settings-search");
+  await search.press("Tab");
+  check("the permission follows the filter", await write.evaluate(el => document.activeElement === el));
+  await page.keyboard.press("Tab");
+  check("the next tab returns to the dialog close button",
+    await setup.getByTitle("닫기").evaluate(el => document.activeElement === el));
+  await page.keyboard.press("Shift+Tab");
+  check("reverse tab returns to the permission", await write.evaluate(el => document.activeElement === el));
+  await setup.getByTitle("닫기").click();
+  for (const name of ["목표", "ChatGPT"]) {
+    await page.keyboard.press(mod + "+k");
+    const palette = page.getByTestId("palette");
+    await palette.locator("input").fill(name);
+    await palette.getByRole("button", { name: /목표 시작/ }).waitFor();
+    if (name === "ChatGPT") await palette.getByRole("button", { name: /ChatGPT로 대화/ }).waitFor();
+    await palette.getByRole("button", { name: /목표 시작/ }).click();
+    await write.waitFor();
+    check(name + " keeps writing off", !(await write.isChecked()) && gateway.remoteReceivedMethods.length === 0);
+    await setup.getByTitle("닫기").click();
+  }
+
   // 설정에는 PoC 호스트의 쓰기 허용만 있다. Dots 클라우드 호스트는 고를 수 없다.
   await page.getByTestId("settings-open").click();
   const pocSwitch = page.getByTestId(`settings-remote-write-${POC_HOST}`);
@@ -72,6 +150,18 @@ try {
   await pocSection.getByTestId("remote-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 15_000 });
   check("only the allowed host is shown while Dots is off", (await page.getByTestId("remote-host").count()) === 1 && (await page.getByTestId("dots-section").count()) === 0);
   check("the allowed host is marked as limited writes", (await pocSection.innerText()).includes("제한된 쓰기"));
+
+  await home.getByRole("button", { name: "목표 시작" }).click();
+  const startGoal = page.getByRole("dialog", { name: "새 대화에서 목표 만들기" });
+  await startGoal.getByRole("button", { name: "취소" }).click();
+  check("opening the start dialog never submits", !sentToRemote("thread/start") && !sentToRemote("turn/start"));
+
+  // A local transcript is still cached after switching to ChatGPT.
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByTestId("review-toggle").click();
+  const location = page.getByTestId("review-location");
+  await location.filter({ hasText: "이 PC · example-app" }).waitFor({ timeout: 10_000 });
+  await page.getByTestId("review-toggle").click();
 
   // 기존 대화를 열면 thread/resume 으로 구독하고 출처 배너와 입력창이 보인다.
   await pocSection.getByTestId("remote-thread-entry").first().click();
@@ -171,12 +261,100 @@ try {
   check("turn/steer is never sent", !sentToRemote("turn/steer") && !sentToLocal("turn/steer"));
   if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT, animations: "disabled" });
 
-  // 새 대화는 로컬 폴더 없이 원격 호스트에 만든다.
+  // 새 대화는 로컬 폴더 없이 원격 호스트에 만든다. 실행 위치는 PoC host 의 tool host 목록에서 고른다 (plan 38).
+  const picker = pocSection.getByTestId("remote-tool-host");
+  await picker.waitFor({ timeout: 10_000 });
+  check("the PoC host offers its tool hosts and no tools, the default first chosen",
+    await picker.inputValue() === "win" && (await picker.locator("option").allInnerTexts()).join("|") === "도구 없음|Windows (이 PC)|Mac (원격)");
+  check("another writable host offers no tool host choice", (await page.locator(`[data-testid="remote-host"][data-host="${SECOND_HOST}"]`).getByTestId("remote-tool-host").count()) === 0);
+  await picker.selectOption("mac");
   await pocSection.getByTestId("remote-new-thread").click();
-  await page.waitForFunction(() => document.querySelector('[data-testid="remote-source"]') !== null, null, { timeout: 10_000 });
-  await page.waitForTimeout(500);
+  await page.getByTestId("remote-execution").filter({ hasText: "Mac (원격)" }).waitFor({ timeout: 10_000 });
   check("thread/start goes to the remote host only", sentToRemote("thread/start") && !sentToLocal("thread/start"));
+  check("thread/start binds the chosen tool host and sends no local folder",
+    toolHostStarts.length === 1 && toolHostStarts[0].akraToolHost === "mac" && !("cwd" in toolHostStarts[0]));
   check("the new remote thread has a composer", (await page.getByTestId("composer-input").count()) === 1);
+  check("the banner and the composer say where tools run",
+    (await page.getByTestId("remote-execution").innerText()).includes("실행 위치: Mac (원격)")
+    && (await page.getByTestId("composer-execution").innerText()) === "실행 위치: Mac (원격)");
+  check("the sidebar puts the remote thread under its remote group",
+    (await pocSection.locator('[data-testid="remote-execution-group"] > p').allInnerTexts()).includes("원격 · Mac"));
+  if (process.env.AKRA_QA_TOOL_HOST_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_TOOL_HOST_SCREENSHOT, animations: "disabled" });
+
+  await page.getByTestId("review-toggle").click();
+  await page.getByTestId("review-no-workspace").filter({ hasText: "이 대화" }).waitFor({ timeout: 10_000 });
+  check("Mac does not inherit local changes or delivery controls", await page.getByTestId("working-tree").count() === 0);
+  await page.getByTestId("review-toggle").click();
+
+  // Finish two distinct turns on the same thread, then check the saved history after opening it again.
+  const macThread = [...createdThreads.values()][0];
+  const startIndex = turnStarts.length;
+  const exchanges = [["Remember the word pine", "I will remember it."], ["Which word did I give you?", "You gave me pine."]];
+  for (const [index, [text, answer]] of exchanges.entries()) {
+    const id = `${macThread.id}-turn-${index + 1}`;
+    await composer.fill(text);
+    await page.getByTestId("composer-send").click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "", null, { timeout: 10_000 });
+    gateway.sendAppServerNotification("turn/started", {
+      threadId: macThread.id, turn: { id, status: "inProgress", error: null, items: [] },
+    }, POC_HOST);
+    await page.getByTestId("composer-interrupt").waitFor({ timeout: 10_000 });
+    const turn = {
+      id, status: "completed", error: null,
+      items: [
+        { type: "userMessage", id: `${id}-user`, content: [{ type: "text", text, text_elements: [] }] },
+        { type: "agentMessage", id: `${id}-answer`, text: answer },
+      ],
+    };
+    macThread.turns.push(turn);
+    gateway.sendAppServerNotification("turn/completed", { threadId: macThread.id, turn }, POC_HOST);
+    const completed = page.locator(`[data-turn-id="${id}"][data-status="completed"]`);
+    await completed.getByText(text, { exact: true }).waitFor({ timeout: 10_000 });
+    await completed.getByText(answer, { exact: true }).waitFor({ timeout: 10_000 });
+    await page.getByTestId("composer-interrupt").waitFor({ state: "detached", timeout: 10_000 });
+  }
+  const continuationStarts = turnStarts.slice(startIndex);
+  check("each submitted prompt reached the same PoC host and thread exactly once",
+    continuationStarts.length === exchanges.length
+    && continuationStarts.every(({ host, threadId, input }, index) =>
+      host === POC_HOST && threadId === macThread.id && input?.[0]?.text === exchanges[index][0])
+    && toolHostStarts.length === 1);
+
+  await picker.selectOption("");
+  await pocSection.getByTestId("remote-new-thread").click();
+  await page.getByTestId("remote-execution").filter({ hasText: "도구 없음" }).waitFor({ timeout: 10_000 });
+  check("no tools sends akraToolHost null", toolHostStarts.length === 2 && toolHostStarts[1].akraToolHost === null);
+  const macGroup = pocSection.locator('[data-testid="remote-execution-group"][data-tool-host="mac"]');
+  check("only the Mac thread is in the Mac group",
+    (await macGroup.getByTestId("remote-thread-entry").count()) === 1
+    && (await macGroup.getByTestId("remote-thread-execution").innerText()) === "실행 위치: Mac (원격)");
+
+  // Keep the Mac thread open across the reconnects below.
+  await macGroup.getByTestId("remote-thread-entry").click();
+  await page.getByTestId("remote-execution").filter({ hasText: "Mac (원격)" }).waitFor({ timeout: 10_000 });
+  const savedTurnIds = macThread.turns.map(({ id }) => id);
+  for (const id of savedTurnIds) {
+    await page.locator(`[data-turn-id="${id}"][data-status="completed"]`).waitFor({ timeout: 10_000 });
+  }
+  const reopenedTurns = await page.getByTestId("turn").evaluateAll(turns => turns.map(turn => turn.dataset.turnId));
+  check("reopening the same thread renders its two completed turns in order, once each",
+    reopenedTurns.length === 2 && reopenedTurns.every((id, index) => id === savedTurnIds[index]));
+  // Reconnect: until this connection's list arrives, no new thread. The choice survives while it is listed.
+  await picker.selectOption("mac");
+  holdToolHostList = Promise.withResolvers();
+  gateway.disconnectClients();
+  await pocSection.getByTestId("remote-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 15_000 });
+  check("no new thread while the reconnected list is pending", await pocSection.getByTestId("remote-new-thread").isDisabled());
+  holdToolHostList.resolve();
+  holdToolHostList = null;
+  await page.waitForFunction(() => !document.querySelector('[data-host="chatgpt-poc"] [data-testid="remote-new-thread"]')?.disabled, null, { timeout: 10_000 });
+  check("the chosen tool host survives a reconnect", await picker.inputValue() === "mac");
+  // The Gateway restarted without Mac: the choice falls back to the default.
+  toolHostList = { data: [TOOL_HOSTS.data[0]], defaultToolHost: "win" };
+  gateway.disconnectClients();
+  await page.waitForFunction(() => document.querySelector('[data-testid="remote-tool-host"]')?.value === "win", null, { timeout: 15_000 });
+  check("a removed tool host falls back to the default", await picker.inputValue() === "win");
+  toolHostList = TOOL_HOSTS;
 
   // Dots 를 켜면 클라우드 호스트도 보인다. 클라우드 대화는 읽기 전용이고 입력창이 없다.
   await page.getByRole("button", { name: "검색과 명령" }).click();
@@ -197,8 +375,11 @@ try {
   await page.getByTestId("settings").getByTitle("닫기").click();
   await pocSection.getByTestId("remote-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 15_000 });
   check("turning it off makes the host read-only again", (await pocSection.innerText()).includes("읽기 전용") && (await pocSection.getByTestId("remote-new-thread").count()) === 0);
-  await pocSection.getByTestId("remote-thread-entry").first().click();
+  await macGroup.getByTestId("remote-thread-entry").click();
   await page.getByTestId("remote-banner").filter({ hasText: "읽기 전용" }).waitFor({ timeout: 10_000 });
+  await page.getByTestId("remote-execution").waitFor({ timeout: 10_000 });
+  check("the read-only banner still says where tools run, without a composer",
+    (await page.getByTestId("remote-execution").innerText()) === "실행 위치: Mac (원격)" && (await page.getByTestId("composer-input").count()) === 0);
   const disabledId = "chatgpt-approval-e2e-disabled";
   gateway.sendServerRequest(POC_HOST, toolApproval(disabledId));
   const disabled = await waitForReply(disabledId);

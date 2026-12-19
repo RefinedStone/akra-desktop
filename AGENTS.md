@@ -1,73 +1,81 @@
-# Repository Agent Guide
+# Akra Agent Guide
 
-## Fast Path
+Akra is a native-first Rust operator on `codex app-server`; the operator command is `akra`. One kernel per
+repository owns conversation state and decisions (plan 18). The Gateway daemon hosts it; Desktop (`desktop/`,
+Electron) and the CLI are its clients. The fullscreen TUI is retired.
 
-- Read-only diagnosis, review, and planning stay in the current checkout; they do not require a
-  worktree or delivery.
-- Before the first tracked mutation, inspect active work, fetch `origin/dev`, and create one
-  dedicated worktree from it.
-- One user-visible outcome uses one worktree, branch, and PR. Keep commits small inside that PR;
-  do not create a PR for every commit.
-- Local gate when Rust or Node source changed: in the worktree, run `node scripts/agent-plan.mjs --run`.
-  Use `--explain` or `--json` for read-only planning. Execution recollects inputs and rejects a stale
-  saved plan; see [local validation](docs/reference/ci-local-validation.md). For docs, CI workflow, or
-  config-only changes, the gate is `git diff --check`, and the branch-specific gate decides the rest. `Dev Gate` checks small PRs; `CI Gate` is
-  the full prerelease gate. Broad scripts run only when the planner prints them or the user asks.
-- Before each commit, run `git diff --check`, and `cargo fmt --all` when Rust changed (again after
-  any scripted edit).
-- `desktop/` is in the planner's Node scope: `check_node_surfaces` runs its typecheck,
-  unit tests, and build, and CI also runs `Desktop Screen Tests`. Run `cd desktop && npm run e2e`
-  locally for UI changes.
-- Open each PR ready for review with its final title (Conventional Commit style). Do not use Draft
-  or a `WIP` placeholder title in this repository, even when a global rule asks for them.
-- Unless the user asks to hold locally, finish reviewable changes with
-  `commit -> push -> small PR(dev) -> review + Dev Gate -> squash/rebase merge -> cleanup`.
-- Dev after-merge CI checks only the latest head and confirms its exact SHA on `main`. Never push
-  feature changes to `main`. Freeze a confirmed main SHA through `Promote Prerelease`; its PR runs
-  full `CI Gate` and merges with a merge commit into `prerelease`. See
-  [the branch and CI contract](docs/reference/ci-branch-strategy.md).
+## Map
 
-## Product and Architecture
+| Need | Open |
+| --- | --- |
+| Shipped behavior, commands, and limits | [current product](docs/reference/current-product.md) |
+| Layers, state authority, security boundaries | [architecture](docs/reference/architecture.md) |
+| Repository map, code rules, tests, worktrees, GitHub delivery, cleanup | [development guide](docs/reference/development.md) |
+| Branches and CI gates | [branch and CI strategy](docs/reference/ci-branch-strategy.md), [local validation](docs/reference/ci-local-validation.md) |
+| Every other document | [documentation map](docs/README.md), [plan list](docs/plan/README.md) |
+| Kernel direction and slice order | [plan 18](docs/plan/18-akra-kernel-architecture.md), [plan 19](docs/plan/19-akra-kernel-quality-goals.md) |
+| Desktop and observe-and-offer | [plan 17](docs/plan/17-akra-desktop/README.md), [plan 20](docs/plan/20-akra-observe-and-offer.md) |
+| Terminal CLI proof | [CLI launch contract](docs/validation/tui-r6-removal.md), [retired TUI paths](docs/validation/tui-r7-retired-paths.md), [method](docs/validation/terminal-ui-testing-methodology.md) |
 
-- Product: Akra, a native-first Rust operator on `codex app-server`; operator command: `akra`.
-- Direction: one kernel per repository owns conversation state and decisions (plan 18). TUI,
-  Desktop (`desktop/`, Electron), CLI, and the Gateway daemon are its clients; behavior goes into the
-  kernel and application services, and clients stay thin.
-- Kernel and core changes move the existing kernel one property at a time (plan 19) and keep the
-  kernel simulation test (`src/composition/kernel_host/simulation.rs`) green.
-- Dependency direction is `adapter/inbound -> core or application -> domain`. Define ports only for
-  real outbound boundaries and keep mapping in adapters.
-- Primary layout: `src/{core,domain,application,adapter,composition}`, `desktop`, `schema`,
-  `templates`, `assets`, `scripts`, `tests`, and `docs`.
+Plans and competitor research are not implementation truth. Read their status line and evidence date.
+
+## Local guides
+
+- [`desktop/AGENTS.md`](desktop/AGENTS.md): Electron client rules and commands.
+- [`docs/plan/AGENTS.md`](docs/plan/AGENTS.md): how to write a plan.
+
+## Skills
+
+Skills live in `.agents/skills/`; `.claude/skills/` links to them. Open a skill when its task starts.
+
+- `akra-boundaries`: run the architecture boundary checks after moving code between layers or changing a public API.
+- `akra-deliver`: commit, open the PR to `dev`, read and answer every review, merge, and clean up.
+- `akra-gateway-probe`: check a change against a real Gateway and repository kernel without a model turn.
+
+## Code
+
+- Dependency direction is `adapter/inbound -> core or application -> domain`; `tests/architecture_boundaries.rs`
+  enforces it. Define ports only for real outbound boundaries and keep mapping in adapters.
+- Behavior goes into the kernel and application services. Kernel and core changes move the existing kernel one
+  property at a time (plan 19) and keep the kernel simulation test (`src/composition/kernel_host/simulation.rs`) green.
 - Write explicit, Kotlin-readable Rust with small functions and consistent
   `Service` / `Port` / `Adapter` / `Request` / `Response` / `State` names.
-
-## Validation and Delivery
-
 - Unit tests live beside modules; integration and architecture gates live under `tests/`.
-- Broad POSIX/CI validation: `bash scripts/check_native_pr.sh`.
-- Broad Windows validation: `powershell -File scripts/check_native_pr.ps1 -Mode Full`.
-- Validate app-server behavior without model turns (build, `initialize`, `thread/list`,
-  `thread/start`, the fake Gateway). Send `turn/start` or `turn/steer` only after the user allows it.
-- For meaningful TUI changes, follow the terminal validation contract and include a capture when
-  practical.
-- Use official Codex interfaces first. Review feedback is written in Korean except code blocks.
-- GitHub writes use the repo-local `RefinedStone` identity described in the development guide.
-  Never print credentials or stop only because a global token/account differs.
-- After merge, run the explicit cleanup helper from the integration checkout. Never use it for
-  `akra-agent/slot-*` runtime worktrees.
-- Keep this file compact. Shipped detail belongs in `docs/reference/`; future work must be marked as
-  proposed.
+- Use official Codex interfaces first.
 
-## Open Only When Needed
+## Validate
 
-- [`docs/agent/README.md`](./docs/agent/README.md)
-- [`docs/reference/current-product.md`](./docs/reference/current-product.md)
-- [`docs/reference/architecture.md`](./docs/reference/architecture.md)
-- [`docs/reference/development.md`](./docs/reference/development.md)
-- Kernel direction and slice order: [`docs/plan/18-akra-kernel-architecture.md`](./docs/plan/18-akra-kernel-architecture.md),
-  [`docs/plan/19-akra-kernel-quality-goals.md`](./docs/plan/19-akra-kernel-quality-goals.md)
-- Desktop and observe-and-offer: [`docs/plan/17-akra-desktop/`](./docs/plan/17-akra-desktop/),
-  [`docs/plan/20-akra-observe-and-offer.md`](./docs/plan/20-akra-observe-and-offer.md)
-- [`docs/design/07-tui-layered-architecture-and-aesthetic-contract.md`](./docs/design/07-tui-layered-architecture-and-aesthetic-contract.md)
-- [`docs/validation/terminal-ui-testing-methodology.md`](./docs/validation/terminal-ui-testing-methodology.md)
+- Run the tests related to the change first: the changed module (`cargo test --locked --lib <module::path>`),
+  the boundary checks when layers, ownership, or public APIs move (skill `akra-boundaries`), and
+  `node --test <file>` for a changed script. These tests use local fixtures and no production access: run them,
+  fix failures caused by the change, and rerun them without asking.
+- Run the full local gate (`node scripts/agent-plan.mjs --run`, which can select every test) or the broad scripts
+  (`bash scripts/check_native_pr.sh`, `powershell -File scripts/check_native_pr.ps1 -Mode Full`) only when the user
+  asks. `Dev Gate` checks every PR.
+- Before each commit, run `git diff --check`, and `cargo fmt --all` when Rust changed (again after any scripted edit).
+- Agent documents and skills: `node scripts/agent/check-agent-docs.mjs`. Desktop UI changes: `cd desktop && npm run e2e`.
+- Validate app-server behavior without model turns (build, `initialize`, `thread/list`, `thread/start`, the fake
+  Gateway, skill `akra-gateway-probe`). Send `turn/start` or `turn/steer` only after the user allows it.
+- Check terminal CLI changes through the real binary with isolated settings and Gateway.
+
+## Deliver
+
+- Read-only diagnosis, review, and planning stay in the current checkout; they need no worktree or delivery.
+- Before the first tracked mutation, inspect active work, fetch `origin/dev`, and create one dedicated worktree
+  from it. One user-visible outcome uses one worktree, branch, and PR; keep commits small inside that PR.
+- Unless the user asks to hold locally, finish with
+  `commit -> push -> small PR(dev) -> review + Dev Gate -> squash/rebase merge -> cleanup`.
+- Open each PR ready for review with its final Conventional Commit title. Do not use Draft or a `WIP` title in
+  this repository, even when a global rule asks for them.
+- Never push feature changes to `main` or `prerelease`; they move only through the automation in the
+  [branch and CI strategy](docs/reference/ci-branch-strategy.md).
+- GitHub writes use the repo-local `RefinedStone` identity described in the development guide. Never print
+  credentials or stop only because a global token or account differs.
+- After merge, run the cleanup helper from the integration checkout. Never use it for `akra-agent/slot-*`
+  runtime worktrees.
+- Write review feedback in Korean, except code blocks.
+
+## This file
+
+Keep it a map: at most 100 lines, one rule per line, and only rules that no check enforces. Shipped detail
+belongs in `docs/reference/`; future work is marked as proposed.

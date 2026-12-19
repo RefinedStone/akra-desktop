@@ -28,9 +28,10 @@ export class DelegatedChatWindow {
   private window: BaseWindow | undefined;
   private view: WebContentsView | undefined;
   private manual = false;
-  private manualGeneration = 0;
+  private generation = 0;
   private automationAbort = new AbortController();
   private policyInstalled = false;
+  private emulatedContents: Electron.WebContents | undefined;
   private readonly popups = new Set<BrowserWindow>();
   private readonly origin: string;
   private readonly startUrl: string;
@@ -45,17 +46,33 @@ export class DelegatedChatWindow {
   }
 
   get automationGeneration(): number {
-    return this.manualGeneration;
+    return this.generation;
   }
 
   get automationSignal(): AbortSignal {
     return this.automationAbort.signal;
   }
 
+  watchPowerTransitions(powerMonitor: Pick<Electron.PowerMonitor, "on">): void {
+    // Reopen the page port after a power event so in-flight input cannot reuse its old checks.
+    const invalidate = () => this.invalidateAutomation();
+    powerMonitor.on("lock-screen", invalidate);
+    powerMonitor.on("unlock-screen", invalidate);
+    powerMonitor.on("suspend", invalidate);
+    powerMonitor.on("resume", invalidate);
+  }
+
   private invalidateAutomation(): void {
-    this.manualGeneration++;
+    this.generation++;
     this.automationAbort.abort();
     this.automationAbort = new AbortController();
+  }
+
+  /** Only disable emulation on a view which actually enabled it. Electron
+   * on Windows can terminate the process when disabling a fresh view. */
+  enableAutomationEmulation(contents: Electron.WebContents, params: Parameters<Electron.WebContents["enableDeviceEmulation"]>[0]): void {
+    contents.enableDeviceEmulation(params);
+    this.emulatedContents = contents;
   }
 
   ownsPopup(window: BrowserWindow): boolean {
@@ -96,6 +113,11 @@ export class DelegatedChatWindow {
     this.view = view;
     const contents = view.webContents;
     this.protect(contents);
+    const clearEmulation = () => {
+      if (this.emulatedContents === contents) this.emulatedContents = undefined;
+    };
+    contents.on("render-process-gone", clearEmulation);
+    contents.once("destroyed", clearEmulation);
     // A manual login or challenge keeps control until the operator closes the window.
     window.on("close", (event) => {
       if (this.window !== window) return;
@@ -120,7 +142,7 @@ export class DelegatedChatWindow {
     return contents;
   }
 
-  async openForManualUse(conversationUrl?: string): Promise<void> {
+  async openForManualUse(conversationUrl?: string): Promise<boolean> {
     const contents = this.getContents();
     // Sign-in (including social providers) and challenge handling belong to the operator while the window is open.
     // Detach first so the current automation hears it; a failed detach still revokes automation.
@@ -130,12 +152,34 @@ export class DelegatedChatWindow {
       this.manual = true;
       this.invalidateAutomation();
       // The person sees the real window size, not the automation viewport.
-      contents.disableDeviceEmulation();
+      if (this.emulatedContents === contents) {
+        this.emulatedContents = undefined;
+        if (!contents.isDestroyed() && contents.getURL() && contents.getURL() !== "about:blank") {
+          contents.disableDeviceEmulation();
+        }
+      }
     }
+    // Inspect the live document rather than reloading it. Even an apparently
+    // empty composer is not proof that navigation preserves a draft or a
+    // running request. Only a blank, non-navigating view can load automatically.
+    const current = contents.getURL();
+    const blank = current === "" || current === "about:blank";
+    const target = conversationUrl ?? this.startUrl;
+    const generation = this.generation;
+    const manualWindow = this.window;
+    const load = blank && !contents.isLoadingMainFrame() ? contents.loadURL(target) : undefined;
     this.window?.show();
     contents.focus();
-    if (conversationUrl) await contents.loadURL(conversationUrl);
-    else if (!contents.getURL() || contents.getURL() === "about:blank") await contents.loadURL(this.startUrl);
+    if (load) {
+      await load;
+      if (!this.manual || this.generation !== generation || this.window !== manualWindow || contents.isDestroyed()) return false;
+      manualWindow?.show();
+      contents.focus();
+      return true;
+    }
+    // If another document is present, leave it in the user's hands. The
+    // caller must not claim the requested conversation was opened.
+    return conversationUrl === undefined || current === conversationUrl;
   }
 
   close(): void {
@@ -145,6 +189,7 @@ export class DelegatedChatWindow {
       const window = this.window;
       this.window = undefined;
       this.view = undefined;
+      this.emulatedContents = undefined;
       this.endManual();
       this.invalidateAutomation();
       window?.destroy();

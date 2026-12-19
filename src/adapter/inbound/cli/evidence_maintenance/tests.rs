@@ -73,6 +73,7 @@ fn exact_phrase_confirms_the_displayed_plan_and_wrong_phrase_writes_nothing() {
             },
             &mut wrong.as_bytes(),
             &mut output,
+            &mut Vec::new(),
         )
         .unwrap(),
         1
@@ -81,19 +82,24 @@ fn exact_phrase_confirms_the_displayed_plan_and_wrong_phrase_writes_nothing() {
     assert_eq!(count(&fixture.state.mutations), 0);
     let correct = format!("RETIRE {}\r\n", plan.plan_sha256);
     output.clear();
+    let mut prompts = Vec::new();
     assert_eq!(
         execute(
             fixture.service.as_ref(),
             Operation::Apply { plan_file: path },
             &mut correct.as_bytes(),
             &mut output,
+            &mut prompts,
         )
         .unwrap(),
         0
     );
     let rendered = String::from_utf8(output).unwrap();
-    assert!(rendered.contains(&plan.binding.canonical_workspace));
-    assert!(rendered.contains(&plan.plan_sha256));
+    let prompts = String::from_utf8(prompts).unwrap();
+    assert!(prompts.contains(&plan.binding.canonical_workspace));
+    assert!(prompts.contains(&plan.plan_sha256));
+    assert!(!rendered.contains("Type RETIRE"));
+    assert!(serde_json::from_str::<serde_json::Value>(&rendered).is_ok());
     assert!(rendered.contains("\"confirmed_refunded_bytes\": 3"));
     assert_eq!(count(&fixture.state.native_removals), 1);
 }
@@ -114,6 +120,7 @@ fn partial_unknown_outcome_has_exit_two_and_preserves_confirmed_byte_count() {
             },
             &mut correct.as_bytes(),
             &mut output,
+            &mut Vec::new(),
         )
         .unwrap(),
         2
@@ -167,6 +174,7 @@ fn previous_plan_file_advances_the_page_and_keeps_its_original_time() {
             },
             &mut b"".as_slice(),
             &mut output,
+            &mut Vec::new(),
         )
         .unwrap(),
         0
@@ -190,6 +198,7 @@ fn history_is_json_and_does_not_request_approval() {
             },
             &mut b"unconsumed".as_slice(),
             &mut output,
+            &mut Vec::new(),
         )
         .unwrap(),
         0

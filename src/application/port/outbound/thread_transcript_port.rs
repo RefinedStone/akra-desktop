@@ -1,3 +1,4 @@
+use crate::domain::work_context::path_observation::ObservedFileChange;
 use anyhow::Result;
 
 /*
@@ -20,7 +21,23 @@ pub struct ThreadTextPage {
     pub newest_item_id: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CompletedTurnEvidence {
+    pub thread_cwd: String,
+    pub fragments: Vec<ThreadTextFragment>,
+    /// The file change item identifier remains an immutable observation coordinate.
+    pub changes: Vec<(String, ObservedFileChange)>,
+}
+
 pub trait ThreadTranscriptPort: Send + Sync {
     /// `after_item_id` 뒤에 생긴 아이템의 글을 읽는다. `None` 이면 스레드 전체를 읽는다.
     fn text_after(&self, thread_id: &str, after_item_id: Option<&str>) -> Result<ThreadTextPage>;
+
+    fn completed_turn_evidence(
+        &self,
+        _thread_id: &str,
+        _turn_id: &str,
+    ) -> Result<CompletedTurnEvidence> {
+        anyhow::bail!("completed turn evidence is unavailable")
+    }
 }

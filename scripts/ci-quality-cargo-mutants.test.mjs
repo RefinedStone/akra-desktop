@@ -50,6 +50,8 @@ test("the workflow runs only on dispatch and schedule, read-only, one run at a t
   assert.doesNotMatch(workflow, /^\s*(pull_request|pull_request_target|push):/m);
   assert.match(workflow, /^\s*workflow_dispatch:/m);
   assert.match(workflow, /^\s*schedule:/m);
+  assert.match(workflow, /^    timeout-minutes: 30$/m);
+  assert.match(workflow, /AKRA_CI_MUTANTS_DEADLINE=.*\+ 27 \* 60/);
   assert.match(workflow, /^permissions:\n\s+contents: read\n/m);
   assert.match(workflow, /cancel-in-progress: false/);
   // Dispatch inputs reach the script through env, never through an inline expression in run.

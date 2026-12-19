@@ -6,6 +6,8 @@
 
 전용 폐기 가능한 대화형 OS 사용자/VM에서만 진행한다. 본인 운영 계정, 사용자 Vault, 실제 GitHub/LLM 계정, 실제 원문·토큰은 사용하지 않는다. OS마다 새 계정 또는 disposable VM을 준비하고 Akra의 기존 프로필을 복사하지 않는다. 시스템 확인 창을 사람이 직접 조작해야 하므로 headless/자동 승인/CI에서는 실행하지 않는다.
 
+macOS 의 native 확인·Keychain 시험(아래 "실제 OS 실행")만 예외로 운영 계정에서 실행할 수 있다 (2026-12-10 결정). 이 시험은 임의 이름 `akra-evidence-vault-manual-fixture-<임의 값>` Keychain 항목과 `$TMPDIR` 아래 임의 이름 폴더만 쓴다. 제품 항목 `akra-evidence-vault`, Akra 프로필, 실제 GitHub·모델에는 접근하지 않는다. 같은 이름 항목이 있으면 중단하고, 시험이 끝나거나 실패하면 fixture 가 자신의 항목을 지운다. 프로세스가 강제 종료되면 키체인 접근에서 `akra-evidence-vault-manual-fixture` 로 남은 항목을 찾아 지운다. 실제 Electron 창 검증과 다른 OS 는 이 예외에 들어가지 않는다.
+
 | 환경 | 사전 조건 | 아직 증명해야 하는 것 |
 | --- | --- | --- |
 | Windows | 대화형 desktop, Credential Manager, 이 revision의 akra-gateway.exe | production helper 프로세스/Job/pipe와 실제 확인 창, test namespace keyring |
@@ -48,12 +50,34 @@ Windows의 실제 제품 창은 [수동 실행기와 증거 수집 절차](windo
 4. 창 닫기/재로드/프로젝트 전환/OS 잠금/5분 만료/agent 시작으로 grant 취소.
 5. 지원하지 않는 실행 프로필에서 보류. 일반 Gateway/채팅/세션/로그에는 원문이 없는지 확인.
 
-## 증거 표 (실행 전)
+## 증거 표
 
 | OS | 실제 native+credential+private pipe | 실제 Electron 창/OS 잠금 | 결과 |
 | --- | --- | --- | --- |
-| Windows | 미실행 | 미실행 | 보류 |
-| macOS | 미실행 | 미실행 | 보류 |
-| Linux | 미실행 | 미실행 | 보류 |
+| Windows | 미실행 | 미실행 | #2724 에서 계속 |
+| macOS | 통과 (2026-12-10, `03be4567c`) | 미실행 | native·Keychain 통과, Electron 창 제외 |
+| Linux | 미실행 | 미지원 | Desktop 원문 창 미지원 (`vaultRestorePower.ts`) |
 
 실행한 revision, OS/지원 프로필, 각 단계의 성공/취소/차단 여부만 기록한다. 화면에 개인 정보가 포함되면 캡처하지 않는다. 합성 화면·프로세스 CI 또는 ignored test의 컴파일만으로 실제 OS 검증 완료를 주장하지 않는다.
+
+## macOS 실행 기록 (2026-12-10)
+
+| 항목 | 값 |
+| --- | --- |
+| revision | `03be4567c20bc42d3103074e6911212aeff335f9` (`origin/dev`) |
+| 시험 binary | 같은 revision 의 `cargo test --locked --lib --no-run` 결과, SHA-256 `5669058bc49207394216a430a9e5547a6bdd56a02b5545ed967f19a0aeef37a7` |
+| OS | macOS 26.5 (25F71), arm64, 운영 계정의 unlocked login Keychain |
+| 확인 창 | 시스템 `osascript` 창 4개를 사람이 직접 조작 |
+| 결과 | `test result: ok. 1 passed`, 11.73초 |
+
+| 단계 | 조작 | 결과 |
+| --- | --- | --- |
+| 1 | 원문 열람 창에서 취소 | `held` / `confirmation_cancelled`, 원문 출력 없음 |
+| 2 | 새 세션의 원문 열람 창에서 승인 | 같은 Keychain 키로 합성 제목·본문 복원 |
+| 3 | 원격 합성 사본 변경 뒤 열람 승인 | 복원 보류 (`held`, `can_reconnect`), 검토 응답에 합성 원문 없음 |
+| 4 | 별도 연결 저장 창에서 승인 | `reconnected`, 변경된 합성 원문 복원 |
+| 정리 | fixture 삭제 | fixture namespace 재조회 결과 없음. login Keychain 에 `akra-evidence-vault-manual-fixture` 항목 0개 |
+
+첫 실행은 1단계 창에서 승인을 눌러 `prepared` 로 실패했다 (조작 실수). fixture 가 Keychain 항목을 지웠고, 같은 binary 로 다시 실행해 위 결과를 얻었다.
+
+원격 스냅샷과 checkout resolver 는 합성 fixture 다. 실제 Electron 원문 창, OS 잠금·5분 만료 재가림, 다중 창, 일반 Gateway·로그의 canary 미노출은 macOS 에서 실행하지 않았다. 2026-12-10 결정으로 #2704 는 macOS native·Keychain 결과로 닫고, Windows 실제 창 검증은 #2724, 다중 창·잠금 회귀는 #2705 에 남긴다.

@@ -1,6 +1,6 @@
 use super::*;
 use crate::domain::delegation::{
-    Delivery, EndReason,
+    Delivery, EndReason, State,
     policy::{PolicyFile, resolve},
 };
 use crate::test_utils::pr_review_loopback::loopback;
@@ -50,7 +50,7 @@ fn pr_review_model_only_round_trip_uses_durable_route_and_budget() {
         .join(format!("review-http-{:x}", rand::random::<u128>()));
     std::fs::create_dir_all(&dir).unwrap();
     let target = GithubPullRequestTarget::new("acme/synthetic", 5);
-    let store = delegation_store(dir.clone(), false).unwrap();
+    let store = fresh_ledger(&dir);
     let (addr, server) = loopback(vec![output_message()]);
     let call = ReviewCall::fixture(&fixture_input(), addr);
     let ReviewProgress::Complete(output) =
@@ -155,7 +155,7 @@ fn pr_review_malformed_tool_response_persists_result_invalid_for_desktop() {
         .join(format!("review-invalid-{:x}", rand::random::<u128>()));
     std::fs::create_dir_all(&dir).unwrap();
     let target = GithubPullRequestTarget::new("acme/synthetic", 5);
-    let store = delegation_store(dir.clone(), false).unwrap();
+    let store = fresh_ledger(&dir);
     let journal = Arc::new(ReviewJournal::new(dir.clone()));
     journal
         .set_mode(&target.repository, ReviewMode::On)
@@ -189,3 +189,13 @@ fn pr_review_malformed_tool_response_persists_result_invalid_for_desktop() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A fresh test directory is known not to contain an earlier claim. Production
+/// pollers must not infer this from a missing file or a failed read.
+fn fresh_ledger(dir: &std::path::Path) -> Arc<dyn DelegationStorePort> {
+    let store = delegation_store(dir.to_owned(), false).unwrap();
+    assert!(store.list().unwrap().is_empty());
+    store
+}
+
+mod coordination;

@@ -1,5 +1,6 @@
 import type { GitDiffSnapshot, GitDiffSource, GitFileDiff } from "../../shared/bridge";
 import { isManifestLedger, type ManifestLedger } from "./attachmentManifest";
+import { splitPhysicalLines } from "./physicalLines";
 import type { ViewingLocation } from "./viewingLocation";
 
 export const ATTACHMENT_LIMIT = { count: 8, lines: 100, bytes: 16_384, totalLines: 300, totalBytes: 49_152 } as const;
@@ -32,7 +33,7 @@ export async function captureSelection(diff: GitFileDiff, range: Selection, orig
     throw new AttachmentError("완전한 UTF-8 파일(1 MiB 이하)에서 범위를 선택하세요.");
   }
   // Keep original CRLF and the presence/absence of the final newline.
-  const lines = diff.text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const lines = splitPhysicalLines(diff.text);
   const { startLine, endLine } = range;
   if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine) || startLine < 1 || endLine < startLine || endLine > lines.length) {
     throw new AttachmentError(`파일의 실제 줄 범위(1–${lines.length})를 선택하세요.`);

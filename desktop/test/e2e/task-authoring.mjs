@@ -39,6 +39,16 @@ const kernel = {
   },
   onRequest(method, params) {
     if (method === "akra/kernel/query" && params.query?.type === "list_tasks") return { result: snapshot() };
+    if (method === "akra/kernel/query" && params.query?.type === "task_result") {
+      const task = tasks.find(candidate => candidate.task_id === params.query.task_id);
+      if (!task) return;
+      return {result: {type:"task_result", task_id:task.task_id, task, status:"available", planning_revision:revision,
+        runtime_available:true, lineage_available:true, pr_lineage_complete:true, deliveries:[], dispatch_blocks:[], pull_requests:[], sessions:[],
+        evidence:{planning_revision:revision, evidence_revision:1, truncated:false, tasks:[{
+          scope:{task_id:task.task_id, acceptance_revision:task.acceptance_revision, criteria_sha256:"a".repeat(64), scope_id:"b".repeat(64)},
+          criteria:task.fields.acceptance.map(criterion => ({criterion,state:"pending"})),
+        }]}}};
+    }
     if (method === "akra/kernel/query" && params.query?.type === "history") {
       const records = [...attempts.values()].flatMap((item) => item.records).filter((record) => record.sequence > (params.query.after ?? 0));
       return { result: { type: "history", records, next_after: records.at(-1)?.sequence ?? params.query.after ?? 0 } };
@@ -183,6 +193,18 @@ try {
       (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true })).toPNG().toString("base64"));
     await writeFile(process.env.AKRA_TASK_AUTHORING_SCREENSHOT, Buffer.from(png, "base64"));
   }
+  await page.getByRole("button",{name:"작업 편집 닫기"}).click();
+  await page.getByTestId("review-toggle").click();
+  await page.getByTestId("delivery-verification").waitFor();
+  const composer = page.getByTestId("composer-input");
+  await composer.fill("Existing verification draft");
+  await page.getByRole("button",{name:"검증 맡기기"}).click();
+  await page.getByText("검증 기준을 스레드 초안에 추가했습니다.",{exact:true}).waitFor();
+  assert.match(await composer.inputValue(),/^Existing verification draft\n\n> 작업 created-task-1 /);
+  assert.match(await composer.inputValue(),/The user can see the saved task\./);
+  assert.doesNotMatch(await composer.inputValue(),/README contains the release marker/);
+  assert.equal(requests.some(r => ["turn/start","turn/steer"].includes(r.method)),false);
+  console.log("PASS persisted thread link and first current missing criterion are handed to the right draft");
   console.log("PASS task authoring: selection, explicit confirmation, reply-loss recovery, CAS, preservation, active lock, no model turns");
 } finally {
   await app.close();

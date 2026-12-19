@@ -1,6 +1,6 @@
 # 38. 원격 tool host: tunnel 을 다른 기계에 두고 쓰기
 
-상태: **Proposed (설계 중)**. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-12-09 (Asia/Seoul) ·
+상태: **설계 중**. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-12-09 (Asia/Seoul) ·
 기준 커밋: `9af057725` (`origin/dev`), akra-tunnel `6159073` (`master`) ·
 관련: [plan 37 ChatGPT thread PoC](37-chatgpt-thread-mirror-poc.md),
 [plan 29 위임 실행](29-akra-delegated-execution.md) (§8.2, §8.4, Q-DE16),
@@ -91,9 +91,17 @@ ChatGPT 의 도구 호출은 OpenAI cloud 를 거쳐 tunnel 로 간다. Akra 와
 
 - tool host 의 MCP 런타임은 도구 호출마다 그 기계의 continuation pipe 로 `call_observed` 를 보낸다
   (akra-tunnel `src/continuation-call-context.ts:32`). pipe 이름은 그 기계의 tunnel home 에서 나온다.
-- 그 기계에서 launcher 가 continuation host 이면, launcher 가 이 신호를 받는다.
-- launcher 가 Akra 가 보낸 대화를 등록하거나 이어 쓰는지는 확인하지 않았다 (§12). 이어 쓴다면 같은 대화를 두 driver 가
-  건드린다. 이것은 원격 host 에서도, 같은 PC 에서 home 을 나눈 경우 (Q-38-3) 에도 생긴다.
+- 그 기계에서 launcher 가 continuation host 이면, launcher 가 이 신호를 받는다. ContinuationCallTransport 는
+  openai-mcp (ChatGPT) 같은 ChatGPT caller 의 일반 도구 호출에서 call_observed 로 discovery 를 깨운다.
+  Codex caller 만 이 wake 에서 제외한다.
+- **S0 확인 (2026-12-09): 같은 대화가 자동 등록 대상이 될 수 있다.** 사용자가 continuation_auto 를
+  enabled=true 로 명시 설정했고 해당 app ID 를 plugins 에 넣었다면, Launcher 는 최근 대화를 살핀다.
+  ContinuationEnrollment.consider() 는 최신 user turn 의 native app mention 또는 저장된 tool call (tunnelUsed) 이
+  일치하면 그 대화를 includeCurrentFailure=true, 기본 browser_auto 로 자동 등록한다. ContinuationCallTransport 의
+  ChatGPT caller wake 와 이 등록 조건은 Akra 가 보낸 turn 을 구별하지 않는다. 따라서 자동 등록된 동일 대화를 Launcher 가
+  감시하고, 확인된 실패 turn 을 후속 처리할 수 있다. 두 driver 가 같은 대화를 다룰 위험은 **실제 코드 경로로 확인**됐다.
+- 자동 등록은 사용자의 continuation_auto 명시 opt-in 이 있어야 한다. 현재 설정이 켜져 있는지는 이 코드 조사만으로
+  판정하지 않았다. 그러나 안전성 설계는 설정 상태를 추측할 수 없으므로 이 경로를 차단해야 한다.
 
 ### 3.5 기존 결정과의 관계
 
@@ -163,6 +171,11 @@ ChatGPT ─ OpenAI cloud ─▶ tool host (tunnel-win | tunnel-mac | ...)
   로 읽는다. 파일은 다시 쓰지 않는다.
 - 읽지 못하거나 형식이 틀리면 지금처럼 경고하고 도구 턴 없이 시작한다.
 - 파일은 Gateway 시작 때 1번 읽는다 (Q-38-8).
+- (S7, 구현됨) 파일이 없으면 계정의 Akra Tunnel connector 를 목록으로 쓴다. 연결한 connector 중 개인 MCP connector 를
+  고르고, connector 마다 `tunnel_id` 를 확인한다. Akra 는 tunnel 이 어느 기계에서 도는지 모르므로 모두 `remote` 이다.
+  기본 host 는 없다. `local` 이나 관찰 폴더가 필요하면 `tools.json` 을 쓴다. 파일이 있으면 (틀려도) 이 목록을 쓰지
+  않는다. 마지막 목록은 `discovered-tools.json` 에 저장해 다시 시작할 때 바로 쓴다: 기존 thread 와 goal 이 "host
+  제거" 로 막히지 않는다.
 
 ### 5.2 thread 와 tool host 묶기
 
@@ -258,9 +271,11 @@ ChatGPT ─ OpenAI cloud ─▶ tool host (tunnel-win | tunnel-mac | ...)
 7. **같은 대화의 동시 조작.** 이전은 작업 기록의 중복만 막는다. tool host 의 continuation 이 Akra 대화를 이어 쓰는
    문제 (3.4) 는 따로 남는다. 아래 중 하나가 있기 전에는 S2 를 시작하지 않는다. 없으면 Q-38-3 의 대안 (공유 유지) 을
    쓴다.
-   - S0 이 launcher 의 continuation 이 Akra 가 보낸 대화를 등록하지도, 이어 쓰지도 않는다는 것을 보인다.
-   - akra-tunnel 에 막는 장치가 있다. 예: Akra 의 표식이나 binding 이 있는 대화를 continuation 이 건너뛴다.
-   - 두 앱이 함께 지키는 계정 단위의 임대 하나가 있다. akra-tunnel-core 와 launcher 의 변경이 필요하다.
+   - ~~S0 이 launcher 의 continuation 이 Akra 가 보낸 대화를 등록하지도, 이어 쓰지도 않는다는 것을 보인다.~~
+     **S0 결과: 이 조건은 충족되지 않는다.** 기존 코드가 동일 대화를 자동 등록할 수 있음을 확인했다.
+   - akra-tunnel 에 막는 장치를 구현한다. 예: Akra 가 보낸 대화의 source/tag provenance 를 확인해 continuation 이
+     등록과 재개를 건너뛴다. 신뢰할 수 있는 출처 식별을 검증해야 한다.
+   - 두 앱이 함께 지키는 계정 단위의 임대 하나를 구현한다. akra-tunnel-core 와 launcher 의 변경이 필요하다.
 
 ### 5.4 상태 확인
 
@@ -328,19 +343,28 @@ Desktop 은 thread 의 `cwd` 를 두 가지에 쓴다.
 
 | ID | 결과 하나 | 바뀌는 곳 | 선행 |
 | --- | --- | --- | --- |
-| S0 | tool host 의 continuation 이 Akra 대화를 등록하거나 이어 쓰는지 확인한다. 이어 쓰면 막는 방법을 정한다 | akra-tunnel (조사), 이 문서 | - |
-| S1 | driver 가 로컬 tunnel 설치 없이 돈다. 송신마다 `tunnel-client` 를 실행하지 않는다 | Desktop main (`delegatedChatController.ts`, `delegatedChatDriver.ts`, `index.ts`) | - |
-| S2 | driver 가 Desktop 전용 chat home 을 쓴다. 5.3.1 의 규칙으로 작업 기록을 옮긴다 | Desktop main | S0 (또는 5.3.1 의 7번 장치), Q-38-3 |
-| S3 | `tools.json` v2 와 v1 이행, 검증 | Rust shim, composition | - |
-| S4 | thread 마다 tool host 스냅샷을 저장하고 매 턴 비교한다. 옛 thread 이행. composer 선택과 "실행 위치" 표시 | Rust shim, Desktop renderer | S3 |
-| S4b | 원격 thread 의 workspace 분리: `akraExecution`, 사이드바 "원격" 묶음, 이 PC 패널과 파일 동작에서 제외 | Rust shim, Desktop renderer | S4 |
-| S5 | 원격 thread 의 도구 카드 문구, Tunnel 패널의 tool host 목록 | Rust shim, Desktop | S3 |
+| S0 | **완료(위험 확인).** ChatGPT caller wake 와 continuation_auto 등록 조건을 코드·기존 테스트로 검증했다. opt-in 시 Akra 대화도 등록될 수 있어 S2 차단 장치가 필요하다 | akra-tunnel (조사), 이 문서 | - |
+| S1 | **구현됨.** driver 가 로컬 tunnel 설치 없이 돈다. 송신마다 `tunnel-client` 를 실행하지 않는다. [#3326](https://github.com/RefinedStone/akra-desktop/pull/3326) | Desktop main (`delegatedChatController.ts`, `delegatedChatDriver.ts`, `index.ts`) | - |
+| S2 | **구현됨.** driver 가 Desktop 전용 chat home 을 쓴다. 5.3.1 의 규칙으로 작업 기록을 옮긴다. [#3342](https://github.com/RefinedStone/akra-desktop/pull/3342) | Desktop main, Gateway | S0 (또는 5.3.1 의 7번 장치), Q-38-3 |
+| S3 | **구현됨.** `tools.json` v2 파싱과 v1 읽기 호환을 검증했다. [#3326](https://github.com/RefinedStone/akra-desktop/pull/3326) | Rust shim, composition | - |
+| S4 | **구현됨 (이 PR).** thread 마다 tool host 스냅샷을 저장하고 매 턴 비교한다. 옛 thread 이행. 사이드바의 새 대화 선택과 "실행 위치" 표시 | Rust shim, Desktop renderer | S3 |
+| S4b | **구현됨 (이 PR).** 원격 thread 의 workspace 분리: `akraExecution`, 이 PC 패널에서 제외. Desktop 은 이미 원격 host 구역에 따로 묶고 `cwd` 를 보내지 않는다. ChatGPT 도구 카드에는 원래 파일 동작이 없다 | Rust shim, Desktop renderer | S4 |
+| S5 | **구현됨.** 원격 thread 의 도구 카드 문구 (이 PR), Tunnel 패널의 tool host 목록 (#3328) | Rust shim, Desktop | S3 |
 | S6 | 실계정 검증: `tunnel-mac` thread 1턴, `tunnel-win` thread 1턴 | - | S1–S5 |
+| S7 | **구현됨.** `tools.json` 이 없으면 ChatGPT 계정의 tunnel connector 를 `remote` host 로 찾는다 (5.1). 실계정에서 `toolHost/list` 와 `thread/start` 로 확인함 (턴 없음) | Rust adapter (`cloud_connectors.rs`), shim composition, Desktop Tunnel 패널 문구 | S3 |
 
 - S1 과 S3 은 서로 독립이다. 함께 시작할 수 있다.
 
 ## 8. 검증
 
+- S0: akra-tunnel test/continuation-enrollment.test.ts 의 "forwards ordinary calls byte-for-byte, wakes discovery once" 와
+  "does not inspect/enroll before policy opt-in; then registers the first failed turn without manual start",
+  "enrolls a verified native mention while the first response is still rendering" 시험으로 호출 wake, 명시 opt-in,
+  native app mention, 첫 실패 turn 자동 등록을 각각 확인한다. 이 조합은 같은 대화가 등록될 수 있음을 보이며, 현재 코드에는
+  Akra-originated turn 을 제외하는 조건이 없었던 S0 조사 시점의 결과이다. 이후
+  [Core #39](https://github.com/RefinedStone/akra-tunnel-core/pull/39)와
+  [Tunnel #105](https://github.com/akra-devs/akra-tunnel/pull/105)에서 화면에 보이는 Akra 표식으로 자동 등록과 기존 감시의 재개를 막는
+  경로를 병합했다. 두 앱이 실제로 같은 대화를 조작하는 환경의 인수 검증과 S2 저장소 이전 작업은 남아 있다.
 - S1: driver 시작과 송신이 설치 `missing` 에서도 되는 단위 시험. fake Gateway e2e.
 - S2:
   - 옛 저장소에 끝나지 않은 작업이나 `send_uncertain` 이 있으면 이전하지 않는 시험.
@@ -393,7 +417,7 @@ Desktop 은 thread 의 `cwd` 를 두 가지에 쓴다.
 | ID | 질문 | 기본값 |
 | --- | --- | --- |
 | Q-38-5 | 스냅샷이 없는 옛 thread | 새 턴을 거절한다 (`tool_host_unrecorded`). 읽기는 된다. 사용자는 새 thread 를 만든다 (5.2) |
-| Q-38-6 | Desktop 이 composer 의 tool host 목록을 얻는 방법 | shim 의 읽기 메서드 `akra/toolHost/list` |
+| Q-38-6 | Desktop 이 composer 의 tool host 목록을 얻는 방법 | shim 의 읽기 메서드 `toolHost/list`. `akra/*` 는 Gateway 가 직접 답하고 host 로 보내지 않는다 |
 | Q-38-7 | 원격 기계의 작업 폴더 표시 | 표시하지 않는다. Akra 는 그 값을 모른다 |
 | Q-38-8 | `tools.json` 변경의 반영 | Gateway 재시작 (지금과 같다) |
 | Q-38-9 | 원격 host 의 참고 결과 (D1) | 없음. tool host 가 결과를 돌려주는 길은 후속에서 본다 |
@@ -403,7 +427,8 @@ Desktop 은 thread 의 `cwd` 를 두 가지에 쓴다.
 
 ## 12. 확인하지 않은 것
 
-- launcher 의 continuation 이 `call_observed` 를 받은 뒤 Akra 가 보낸 대화를 등록하거나 메시지를 보내는지 (S0).
+- Launcher 의 실제 사용자 설정에서 continuation_auto 가 켜져 있는지는 확인하지 않았다. S0 은 설정이 켜진 경우의
+  코드 경로와 자동 등록 가능성을 검증했으며, 실제 운영 대화에서 두 driver 가 동시에 메시지를 보낸 사실까지 주장하지 않는다.
 - `tunnel-mac` connector 의 app ID 와 현재 상태. 2026-12-09 에는 꺼져 있다.
 - Mac 에서 Desktop 을 실행하는 경우의 chat home 위치. 이 문서는 Windows 에서만 확인했다.
 - 같은 계정으로 두 driver 가 동시에 돌 때의 실제 요청 한도.

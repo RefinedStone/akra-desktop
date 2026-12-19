@@ -20,10 +20,11 @@ use crate::application::service::task_verification::{
 use crate::diagnostics::event_log;
 use crate::domain::parallel_agent_profile::ParallelAgentProfileConfig;
 use crate::domain::parallel_mode::{
-    ParallelModeAutomationTrigger, ParallelModeControlPlaneWorkerEvent,
-    ParallelModeControlPlaneWorkerEventKind, ParallelModeDispatchCommandSnapshot,
-    ParallelModeDispatchOutcome, ParallelModeReadinessSnapshot, ParallelModeRuntimeEvent,
-    ParallelModeSlotLeaseRequest, ParallelModeSlotLeaseSnapshot, ParallelModeSupervisorSnapshot,
+    ParallelModeAgentSessionDetailSnapshot, ParallelModeAutomationTrigger,
+    ParallelModeControlPlaneWorkerEvent, ParallelModeControlPlaneWorkerEventKind,
+    ParallelModeDispatchCommandSnapshot, ParallelModeDispatchOutcome,
+    ParallelModeReadinessSnapshot, ParallelModeRuntimeEvent, ParallelModeSlotLeaseRequest,
+    ParallelModeSlotLeaseSnapshot, ParallelModeSupervisorSnapshot,
 };
 use crate::domain::turn_terminal::ConversationTurnTerminalReceipt;
 use crate::panic_observation::catch_redacted_worker_unwind;
@@ -1535,7 +1536,7 @@ fn run_parallel_dispatch_official_completion(
     ) {
         turn_service.mark_official_completion_failed_for_lease(
             &request.expected_lease,
-            "parallel automation epoch closed before official completion refresh",
+            ParallelModeAgentSessionDetailSnapshot::EPOCH_CLOSED_BEFORE_COMPLETION,
         );
         return ParallelDispatchOfficialCompletionOutcome::failed(vec![format!(
             "parallel official completion paused after mode was disabled / task: {}",
@@ -1602,7 +1603,7 @@ fn run_parallel_dispatch_official_completion(
     ) {
         turn_service.mark_official_completion_failed_for_lease(
             &request.expected_lease,
-            "parallel automation epoch closed after host commit",
+            ParallelModeAgentSessionDetailSnapshot::EPOCH_CLOSED_AFTER_HOST_COMMIT,
         );
         notices.push(format!(
             "parallel official completion paused after host commit / task: {}",

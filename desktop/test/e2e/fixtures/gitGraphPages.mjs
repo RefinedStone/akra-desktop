@@ -30,6 +30,7 @@ export function firstPage(cwd, repositoryChanged) {
       { name: "origin/main", kind: "remote_branch", target: sha(total), head: false },
       { name: "origin/topic", kind: "remote_branch", target: sha(total - 1), head: false },
       { name: "v1.0", kind: "tag", target: sha(total - 3), head: false },
+      { name: "stash@{0}", kind: "stash", target: sha(total - 3), head: false },
       { name: "main/op-1", kind: "backup", target: rows[repositoryChanged ? BACKUP_ONLY_ROW + 1 : BACKUP_ONLY_ROW].id, head: false },
     ],
     // 열린 스레드의 폴더가 작업 트리이다. 그 작업 트리는 "Topic work" 를 체크아웃했다.

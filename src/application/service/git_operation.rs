@@ -11,8 +11,10 @@
  *
  * 큐는 저장소마다 하나이다 (plan 27 §3.4). 같은 저장소의 모든 작업 트리가 같은 큐를 쓴다.
  */
+mod merge;
 mod sequence;
 mod sequence_start;
+mod stash;
 use crate::domain::git_operation::cherry_pick::{PickAction, PickPrediction};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -152,7 +154,10 @@ impl GitOperationPort for GitOperationService {
                 "this operation ran in another worktree; undo it from that worktree",
             ));
         }
-        let mut observed = self.build_plan(repository_dir, record.inverse())?;
+        let Some(inverse) = record.inverse() else {
+            return Ok(refused("this operation has no undo command"));
+        };
+        let mut observed = self.build_plan(repository_dir, inverse)?;
         let branch_commit = match &record.operation {
             GitOperation::MoveBranch { branch, .. } => observed
                 .refs
@@ -167,7 +172,10 @@ impl GitOperationPort for GitOperationService {
         }
         let is_sequence = matches!(
             record.operation,
-            GitOperation::CherryPick { .. } | GitOperation::Realign { .. }
+            GitOperation::CherryPick { .. }
+                | GitOperation::Realign { .. }
+                | GitOperation::Rebase { .. }
+                | GitOperation::Merge { .. }
         );
         if is_sequence {
             observed.plan.branch = None;
@@ -251,7 +259,7 @@ impl GitOperationService {
             );
         }
         if self.journal.load(repository_dir)?.iter().any(|r| {
-            r.pick_index.is_some()
+            (r.pick_index.is_some() || matches!(r.operation, GitOperation::Merge { .. }))
                 && matches!(
                     r.status,
                     GitOperationStatus::Paused | GitOperationStatus::Started
@@ -261,7 +269,7 @@ impl GitOperationService {
             block(
                 &mut plan,
                 GitOperationBlockerCode::OperationInProgress,
-                "a journalled cherry-pick needs to finish first",
+                "a journalled Git operation needs to finish first",
             );
         }
         self.block_running_turn(&refs, repository_dir, &mut plan);
@@ -284,6 +292,20 @@ impl GitOperationService {
                         .workspace
                         .preview_picks(repository_dir, base, commits)?;
                 }
+            }
+            GitOperation::Rebase { base, commits } => {
+                self.plan_reset(repository_dir, &head, &condition, base, &mut plan)?;
+                if plan.blockers.is_empty() {
+                    plan.picks =
+                        self.workspace
+                            .preview_ordered_picks(repository_dir, base, commits)?;
+                }
+            }
+            GitOperation::Merge { source } => {
+                self.plan_merge(repository_dir, &head, &condition, source, &mut plan)?;
+            }
+            GitOperation::StashSave | GitOperation::StashApply { .. } => {
+                self.plan_stash(repository_dir, &head, &condition, &mut plan)?;
             }
             GitOperation::CherryPick { commits } => {
                 plan.before = Some(head.clone());
@@ -350,17 +372,20 @@ impl GitOperationService {
         let Some(target) = git_worktree_containing(&refs.worktrees, repository_dir) else {
             return;
         };
-        let busy = self.turns.running_folders().iter().any(|folder| {
-            git_worktree_containing(&refs.worktrees, folder)
-                .is_some_and(|worktree| same_git_worktree_path(&worktree.path, &target.path))
-        });
-        if busy {
+        if self.worktree_turn_is_running(refs, target) {
             block(
                 plan,
                 GitOperationBlockerCode::TurnRunning,
                 "a thread whose folder is in this worktree has a turn in progress; wait until it ends",
             );
         }
+    }
+
+    fn worktree_turn_is_running(&self, refs: &GitHistoryRefs, target: &GitGraphWorktree) -> bool {
+        self.turns.running_folders().iter().any(|folder| {
+            git_worktree_containing(&refs.worktrees, folder)
+                .is_some_and(|worktree| same_git_worktree_path(&worktree.path, &target.path))
+        })
     }
 
     fn plan_reset(
@@ -504,10 +529,15 @@ impl GitOperationService {
         plan: GitOperationPlan,
         undo_of: Option<String>,
     ) -> Result<GitOperationOutcome> {
+        if plan.blockers.is_empty() && matches!(plan.operation, GitOperation::Merge { .. }) {
+            return self.start_merge(repository_dir, plan);
+        }
         if plan.blockers.is_empty()
             && matches!(
                 plan.operation,
-                GitOperation::CherryPick { .. } | GitOperation::Realign { .. }
+                GitOperation::CherryPick { .. }
+                    | GitOperation::Realign { .. }
+                    | GitOperation::Rebase { .. }
             )
         {
             return self.start_sequence(repository_dir, plan);
@@ -524,7 +554,13 @@ impl GitOperationService {
         let backup_ref = plan
             .branch
             .as_deref()
+            .filter(|_| !plan.operation.uses_stash())
             .map(|branch| git_backup_ref_name(branch, &op_id));
+        if let Some(stash) = &plan.expectation.stash
+            && self.workspace.stash_snapshot(repository_dir)? != *stash
+        {
+            return Ok(refused("worktree contents or the selected stash changed"));
+        }
         let mut record = GitOperationRecord {
             pick_index: None,
             op_id,
@@ -569,8 +605,11 @@ impl GitOperationService {
                 .create_ref(repository_dir, backup_ref, &record.before.commit)?;
         }
         match &record.operation {
-            GitOperation::CherryPick { .. } | GitOperation::Realign { .. } => {
-                bail!("cherry-pick requires sequence execution")
+            GitOperation::CherryPick { .. }
+            | GitOperation::Realign { .. }
+            | GitOperation::Rebase { .. }
+            | GitOperation::Merge { .. } => {
+                bail!("this operation requires its own recovery record")
             }
             GitOperation::Reset { .. } => self
                 .workspace
@@ -587,6 +626,14 @@ impl GitOperationService {
             GitOperation::CheckoutCommit { .. } => self
                 .workspace
                 .switch_detached(repository_dir, &record.after.commit),
+            GitOperation::StashSave => self
+                .workspace
+                .save_stash(repository_dir, &format!("akra-stash-{}", record.op_id)),
+            GitOperation::StashApply { source } => self.workspace.apply_stash(
+                repository_dir,
+                source,
+                &format!("akra-stash-{}", record.op_id),
+            ),
         }
     }
 
@@ -674,11 +721,15 @@ fn block_branch_in_use(
 
 fn validate_operation(operation: &GitOperation) -> Result<()> {
     let (branch, target) = match operation {
-        GitOperation::Realign { base, .. } if !is_git_commit_id(base) => {
-            bail!("realign base must be a full commit id")
+        GitOperation::Realign { base, .. } | GitOperation::Rebase { base, .. }
+            if !is_git_commit_id(base) =>
+        {
+            bail!("the new base must be a full commit id")
         }
         GitOperation::Realign { commits, .. } if commits.is_empty() => return Ok(()),
-        GitOperation::CherryPick { commits } | GitOperation::Realign { commits, .. } => {
+        GitOperation::CherryPick { commits }
+        | GitOperation::Realign { commits, .. }
+        | GitOperation::Rebase { commits, .. } => {
             if commits.is_empty()
                 || commits.len() > 32
                 || commits.iter().any(|c| !is_git_commit_id(c))
@@ -692,9 +743,11 @@ fn validate_operation(operation: &GitOperation) -> Result<()> {
             }
             return Ok(());
         }
-        GitOperation::Reset { target } | GitOperation::CheckoutCommit { target } => {
-            (None, Some(target))
-        }
+        GitOperation::Reset { target }
+        | GitOperation::CheckoutCommit { target }
+        | GitOperation::Merge { source: target }
+        | GitOperation::StashApply { source: target } => (None, Some(target)),
+        GitOperation::StashSave => (None, None),
         GitOperation::MoveBranch { branch, target } => (Some(branch), Some(target)),
         GitOperation::CheckoutBranch { branch } => (Some(branch), None),
     };

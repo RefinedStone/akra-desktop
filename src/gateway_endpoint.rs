@@ -7,6 +7,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
+/// The stop operation has its own one-request path, not a relayed host method.
+pub(crate) const STOP_PATH: &str = "/host/akra-lifecycle";
+pub(crate) const STOP_REQUEST: &str =
+    r#"{"jsonrpc":"2.0","id":1,"method":"akra/gateway/stop","params":{}}"#;
+
+pub(crate) const INSTANCE_LOCK_FILE_NAME: &str = "gateway.lock";
 pub(crate) const RUN_DIRECTORY_NAME: &str = "run";
 #[cfg(unix)]
 const SOCKET_FILE_NAME: &str = "gateway.sock";

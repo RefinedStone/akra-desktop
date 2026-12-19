@@ -1,15 +1,18 @@
 // 사이드바: 작업 폴더(스레드 cwd)별 스레드 목록이다 (D-16). 스레드마다 상태를 표시한다: 진행 중, 승인 대기, 실패, 읽지 않음.
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { ConnectionState } from "../../shared/bridge";
 import { Icon } from "../design/icons";
+import { executionGroups, executionText, toolHostText, type ToolHostList } from "../session/akraExecution";
 import { remoteHostKey, remoteHostStore, useDesktopStore, type WorkspaceFolder, type WorkspaceThread } from "../session/desktopStore";
-import { closeChat, closeDot, isDotDockVisible, MOD_KEY, showChat, showDot, showHome, shownRemoteHosts, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
+import { accountServiceHost, closeChat, closeDot, isDotDockVisible, MOD_KEY, showChat, showDot, showHome, shownRemoteHosts, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
 import { limitWindows, resetLabel, useAccountLimits, windowLabel } from "../session/accountLimits";
 import { DotAvatar } from "../views/DotChat";
 import { DiagnosticsDialog } from "../views/DiagnosticsDialog";
 import { useZoomFactor, zoomStyle } from "../views/useZoom";
 import { type ThreadActions, ThreadMenu, ThreadRenameInput } from "./ThreadMenu";
+import { ATTENTION_GROUPS, attentionThreads, type AttentionThread } from "./threadAttention";
+import { useThreadPins } from "./threadPins";
 import { allThreads, archiveBlocked, folderName, needsAttention, relativeAge, threadMark, type ThreadMark, type ThreadMarkSource } from "./threadStatus";
 
 export type { ThreadActions } from "./ThreadMenu";
@@ -46,9 +49,12 @@ export function useThreadMarks(): ThreadMarkSource {
   return useMemo(() => ({ activeThreadIds, unreadThreadIds, pendingApprovals, askThreadIds }), [activeThreadIds, unreadThreadIds, pendingApprovals, askThreadIds]);
 }
 
-function ThreadRow({ thread, folder, actions, onArchived, onOpenThread }: {
+function ThreadRow({ thread, folder, row, pinned, onTogglePin, actions, onArchived, onOpenThread }: {
   thread: WorkspaceThread;
   folder: string;
+  row?: AttentionThread;
+  pinned?: boolean;
+  onTogglePin?(id: string): void;
   actions?: ThreadActions;
   onArchived(thread: WorkspaceThread): void;
   onOpenThread(threadId: string): void;
@@ -58,12 +64,15 @@ function ThreadRow({ thread, folder, actions, onArchived, onOpenThread }: {
   const mark = useDesktopStore((state) => threadMark(thread, state));
   const turnActive = useDesktopStore((state) => archiveBlocked(thread.id, state));
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const [renaming, setRenaming] = useState(false);
+  // false: not renaming. A string: start from an AI suggestion the person asked for.
+  const [renaming, setRenaming] = useState<boolean | string>(false);
   const closeMenu = useCallback(() => setMenu(null), []);
+  const reason = row?.group === "mine" || row?.group === "read" ? row.reason : null;
   if (renaming && actions) {
     return (
       <li className="thread-row">
-        <ThreadRenameInput title={thread.title} candidate={actions.candidate(thread.id)} onCancel={() => setRenaming(false)} onSubmit={(name, candidate) => {
+        <ThreadRenameInput key={typeof renaming === "string" ? renaming : "manual"} title={thread.title} candidate={actions.candidate(thread.id)} suggested={typeof renaming === "string" ? renaming : undefined}
+          onCancel={() => setRenaming(false)} onSubmit={(name, candidate) => {
           setRenaming(false);
           if (actions.candidate(thread.id) !== candidate) return;
           actions.rename(thread.id, name).catch((cause: unknown) => toast(`이름을 바꾸지 못했습니다: ${failure(cause)}`));
@@ -75,7 +84,16 @@ function ThreadRow({ thread, folder, actions, onArchived, onOpenThread }: {
     <li className="thread-row">
       {menu && actions && (
         <ThreadMenu thread={thread} candidate={actions.candidate(thread.id)} folder={folder} running={turnActive} position={menu} onClose={closeMenu}
+          pinned={pinned} onTogglePin={onTogglePin && (() => onTogglePin(thread.id))}
+          onMarkUnread={() => useDesktopStore.getState().markThreadUnread(thread.id)}
+          canSuggestTitle={actions.canSuggestTitle(thread.id)}
           onRename={() => setRenaming(true)}
+          onSuggestTitle={() => {
+            toast("AI 제목 후보를 만드는 중입니다.");
+            actions.suggestTitle(thread.id).then(
+              (suggested) => suggested ? setRenaming(suggested) : toast("제목 후보를 만들지 못했습니다."),
+              (cause: unknown) => toast(`제목 후보를 만들지 못했습니다: ${failure(cause)}`));
+          }}
           onArchive={() => actions.archive(thread.id).then(() => onArchived(thread), (cause: unknown) => toast(`보관하지 못했습니다: ${failure(cause)}`))}
           onOpenFolder={() => actions.openFolder(folder).then((opened) => { if (!opened) toast("폴더를 열지 못했습니다."); })} />
       )}
@@ -87,7 +105,7 @@ function ThreadRow({ thread, folder, actions, onArchived, onOpenThread }: {
             {thread.forkedFromId && <span className="badge badge-fork" title="다른 대화에서 분기한 대화입니다" data-testid="fork-badge">분기</span>}
             {thread.title}
           </span>
-          {thread.branch && (
+          {reason ? <span className="thread-sub thread-reason" title={reason} data-testid="thread-reason">{reason}</span> : thread.branch && (
             <span className="thread-sub">
               <Icon name="branch" size={11} />
               <span className="thread-branch">{thread.branch}</span>
@@ -130,8 +148,11 @@ function AccountLimitsLine() {
   );
 }
 
-function FolderSection({ folder, connected, actions, onArchived, onOpenThread }: {
+function FolderSection({ folder, rows, pinned, onTogglePin, connected, actions, onArchived, onOpenThread }: {
   folder: WorkspaceFolder;
+  rows: ReadonlyMap<string, AttentionThread>;
+  pinned: ReadonlySet<string>;
+  onTogglePin(id: string): void;
   connected: boolean;
   actions?: ThreadActions;
   onArchived(thread: WorkspaceThread): void;
@@ -152,8 +173,9 @@ function FolderSection({ folder, connected, actions, onArchived, onOpenThread }:
       </header>
       {open && (
         <ul>
-          {folder.threads.map((thread) => (
-            <ThreadRow key={thread.id} thread={thread} folder={folder.cwd} actions={connected ? actions : undefined} onArchived={onArchived} onOpenThread={onOpenThread} />
+          {folder.threads.filter(thread => !pinned.has(thread.id)).map((thread) => (
+            <ThreadRow key={thread.id} thread={thread} folder={folder.cwd} row={rows.get(thread.id)}
+              onTogglePin={onTogglePin} actions={connected ? actions : undefined} onArchived={onArchived} onOpenThread={onOpenThread} />
           ))}
         </ul>
       )}
@@ -183,6 +205,7 @@ function RemoteThreadRow({ thread, selected, onOpen, testId, title }: { thread: 
         <StatusMark mark="idle" />
         <span className="thread-text">
           <span className="thread-title">{thread.title}</span>
+          {thread.execution && <span className="thread-sub" data-testid="remote-thread-execution">{executionText(thread.execution)}</span>}
         </span>
         <span className="thread-age">{relativeAge(thread.updatedAt, Date.now())}</span>
       </button>
@@ -335,25 +358,70 @@ function ChatsSection({ host, onReload }: { host: string; onReload(host: string)
  * 원격의 작업 폴더는 이 컴퓨터에 없으므로 폴더로 묶지 않는다.
  */
 /** `onStartThread` 가 있으면 사용자가 제한된 쓰기를 허용한 호스트이다 (plan 37 A2): 새 대화를 만들 수 있다. */
-function RemoteSection({ host, onOpenThread, onStartThread }: { host: string; onOpenThread(host: string, threadId: string): void; onStartThread?(host: string): Promise<void> }) {
+type StartRemoteThread = (host: string, toolHost?: string | null) => Promise<void>;
+type LoadToolHosts = (host: string) => Promise<ToolHostList> | undefined;
+
+/**
+ * 새 대화의 tool host 선택이다 (plan 38 §5.2). thread 를 만든 뒤에는 바꾸지 않는다. "" 는 도구 없음이다.
+ * 연결마다 목록을 다시 읽는다. 그 목록이 오기 전 (`loading`) 에는 새 대화를 만들지 않는다: 지난 연결의 선택이나 shim 의
+ * 기본값으로 보내지 않는다. `none` 은 tool host 를 모르는 host 이다.
+ */
+function useToolHostChoice(host: string, connected: boolean, load?: LoadToolHosts) {
+  const [status, setStatus] = useState<"none" | "loading" | "ready" | "failed">(load ? "loading" : "none");
+  const [list, setList] = useState<ToolHostList | null>(null);
+  // null until the first list. A later list (reconnect) keeps the user's choice while it is still listed.
+  const [chosen, setChosen] = useState<string | null>(null);
+  useEffect(() => {
+    if (!connected) {
+      setStatus((current) => current === "none" ? "none" : "loading");
+      return;
+    }
+    const request = load?.(host);
+    if (!request) {
+      setStatus("none");
+      return;
+    }
+    let current = true;
+    setStatus("loading");
+    request.then((value) => {
+      if (!current) return;
+      setList(value);
+      setChosen((previous) => previous === "" || (previous !== null && value.hosts.some((choice) => choice.id === previous))
+        ? previous : value.defaultToolHost ?? "");
+      setStatus("ready");
+    }, () => { if (current) setStatus("failed"); });
+    return () => { current = false; };
+  }, [host, connected, load]);
+  /** `thread/start` 의 `akraToolHost` 이다. 목록을 읽지 못했으면 null (도구 없음) 이다. undefined 는 보내지 않는다. */
+  const toolHost = status === "ready" ? chosen || null : status === "failed" ? null : undefined;
+  return { status, list: status === "ready" ? list : null, chosen: chosen ?? "", setChosen, toolHost };
+}
+
+function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts }: { host: string; onOpenThread(host: string, threadId: string): void; onStartThread?: StartRemoteThread; onLoadToolHosts?: LoadToolHosts }) {
   const { phase, problem, threads, openThreadId, showing } = useRemoteHost(host);
   const [open, setOpen] = useState(true);
   const [starting, setStarting] = useState(false);
+  const poc = host === "chatgpt-poc";
+  const toolHosts = useToolHostChoice(host, phase === "connected" && !!onStartThread, onLoadToolHosts);
   const cloudThreads = useMemo(() => threads.filter((thread) => thread.agentThread !== true), [threads]);
+  const groups = useMemo(() => executionGroups(cloudThreads), [cloudThreads]);
+  const row = (thread: WorkspaceThread) => (
+    <RemoteThreadRow key={thread.id} thread={thread} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-thread-entry" title={onStartThread ? `원격 호스트 ${host} 의 대화 (제한된 쓰기)` : "사용자가 만든 클라우드 대화 (읽기 전용)"} />
+  );
   const access = onStartThread ? "제한된 쓰기" : "읽기 전용";
   return (
-    <section className="project" data-testid="remote-host" data-host={host}>
+    <section className={poc ? "project poc-project" : "project"} data-testid="remote-host" data-host={host}>
       <header className="project-header" title={`Gateway 호스트 ${host} (${access})`}>
         <button type="button" className="project-name" onClick={() => setOpen(!open)} aria-expanded={open}>
           <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
           <Icon name="globe" size={14} />
-          <span className="project-fixed">{host === "cloud" ? "클라우드" : host}</span>
+          <span className="project-fixed">{poc ? "ChatGPT PoC" : host === "cloud" ? "클라우드" : host}</span>
           <span className="project-note">{access}</span>
         </button>
         {onStartThread && (
-          <button type="button" className="icon-button" title={`${host} 에 새 대화`} aria-label={`${host} 에 새 대화`} disabled={phase !== "connected" || starting}
-            onClick={() => { setStarting(true); void onStartThread(host).finally(() => setStarting(false)); }} data-testid="remote-new-thread">
-            <Icon name="plus" size={14} />
+          <button type="button" className={poc ? "poc-new" : "icon-button"} title={`${host} 에 새 대화`} aria-label={`${host} 에 새 대화`} disabled={phase !== "connected" || starting || toolHosts.status === "loading"}
+            onClick={() => { setStarting(true); void onStartThread(host, toolHosts.toolHost).finally(() => setStarting(false)); }} data-testid="remote-new-thread">
+            <Icon name="plus" size={14} />{poc && (starting ? "생성 중" : "새 대화")}
           </button>
         )}
         {/* 연결됐을 때는 점만 보인다. 글자는 화면 읽기 프로그램에만 준다. 좁은 머리줄에서 "읽기 전용"과 겹치지 않는다. */}
@@ -364,35 +432,55 @@ function RemoteSection({ host, onOpenThread, onStartThread }: { host: string; on
           </span>
         </span>
       </header>
+      {open && onStartThread && toolHosts.list && toolHosts.list.hosts.length > 0 && (
+        <label className="poc-host-picker" title="새 대화의 도구를 실행할 기계입니다. 대화를 만든 뒤에는 바꿀 수 없습니다.">
+          새 대화 실행 위치{" "}
+          <select value={toolHosts.chosen} onChange={(event) => toolHosts.setChosen(event.target.value)} data-testid="remote-tool-host">
+            <option value="">도구 없음</option>
+            {toolHosts.list.hosts.map((choice) => <option key={choice.id} value={choice.id}>{toolHostText(choice)}</option>)}
+          </select>
+        </label>
+      )}
+      {open && onStartThread && toolHosts.status === "failed" && (
+        <p className="empty-row" data-testid="remote-tool-host-failed">도구 host 목록을 읽지 못했습니다. 새 대화는 도구 없이 시작합니다.</p>
+      )}
       {open && problem && <p className="empty-row error">{problem}</p>}
       {open && !problem && phase === "connected" && cloudThreads.length === 0 && <p className="empty-row">대화가 없습니다.</p>}
       {open && (
         <ul>
-          {cloudThreads.map((thread) => (
-            <RemoteThreadRow key={thread.id} thread={thread} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-thread-entry" title={onStartThread ? `원격 호스트 ${host} 의 대화 (제한된 쓰기)` : "사용자가 만든 클라우드 대화 (읽기 전용)"} />
-          ))}
+          {groups.ungrouped.map(row)}
         </ul>
       )}
+      {open && groups.remote.map((group) => (
+        <div key={group.id} data-testid="remote-execution-group" data-tool-host={group.id}>
+          <p className="empty-row">{group.title}</p>
+          <ul>{group.threads.map(row)}</ul>
+        </div>
+      ))}
     </section>
   );
 }
 
-export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread, onReloadChats, threadActions }: {
+export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread, onLoadToolHosts, onReloadChats, threadActions }: {
   onOpenThread(threadId: string): void;
   onOpenRemoteThread(host: string, threadId: string): void;
-  /** 쓰기를 허용한 원격 호스트에 새 대화를 만든다 (plan 37 A2). */
-  onStartRemoteThread?(host: string): Promise<void>;
+  /** 쓰기를 허용한 원격 호스트에 새 대화를 만든다 (plan 37 A2). `toolHost` 는 plan 38 의 선택이다. */
+  onStartRemoteThread?: StartRemoteThread;
+  /** tool host 를 고를 수 있는 host 의 목록이다 (plan 38). 없으면 선택을 보이지 않는다. */
+  onLoadToolHosts?: LoadToolHosts;
   onReloadChats(host: string): void;
   /** 로컬 스레드의 이름 바꾸기·보관이다 (#2841). 없으면 메뉴를 보이지 않는다. */
   threadActions?: ThreadActions;
 }) {
   const [archived, setArchived] = useState<WorkspaceThread | null>(null);
   const [undoing, setUndoing] = useState(false);
+  const [grouping, setGrouping] = useState<"project" | "status">("project");
   const diagnosticOpen = useUiStore(state => state.overlay === "diagnostics");
   const folders = useDesktopStore((state) => state.folders);
   // 원격 구역은 사용자가 켰고 Gateway 에 원격 호스트가 있을 때만 보인다.
   const remoteAgents = useUiStore((state) => state.remoteAgents);
   const remoteHosts = useDesktopStore(remoteHostKey);
+  const accountHost = accountServiceHost(remoteAgents, remoteHosts);
   // 쓰기를 허용한 호스트는 Dots 를 꺼도 보인다 (plan 37 A2). Dots 와 ChatGPT 대화 구역은 Dots 를 켤 때만이다.
   const writeHosts = useUiStore((state) => state.remoteWriteHosts);
   const sectionHosts = useMemo(() => shownRemoteHosts(remoteAgents, writeHosts, remoteHosts), [remoteAgents, writeHosts, remoteHosts]);
@@ -400,6 +488,16 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const codexVersion = useDesktopStore((state) => state.gateway?.codexVersion ?? null);
   const marks = useThreadMarks();
   const kernel = useDesktopStore((state) => state.kernel);
+  const rows = useMemo(() => attentionThreads(folders, marks, kernel.phase === "attached" ? kernel.attentionItems ?? [] : []),
+    [folders, marks, kernel.phase, kernel.attentionItems]);
+  const byThread = useMemo(() => new Map(rows.map(row => [row.thread.id, row])), [rows]);
+  const { pinned, toggle } = useThreadPins(connection?.endpoint ?? null, rows);
+  const togglePin = (id: string) => { if (!toggle(id)) toast("스레드 고정 상태를 저장하지 못했습니다."); };
+  const pinnedRows = rows.filter(row => pinned.has(row.thread.id));
+  const renderThread = (row: AttentionThread) =>
+    <ThreadRow key={row.thread.id} thread={row.thread} folder={row.thread.cwd} row={row} pinned={pinned.has(row.thread.id)}
+      onTogglePin={togglePin} actions={connection?.phase === "connected" ? threadActions : undefined}
+      onArchived={setArchived} onOpenThread={onOpenThread} />;
   const attention = useMemo(() => {
     const items = kernel.phase === "attached" ? kernel.attentionItems ?? [] : [];
     const kernelThreads = new Set(items.filter(item => item.subject.kind === "thread").map(item => item.subject.id));
@@ -435,10 +533,10 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
       </div>
       <div className="sidebar-scroll">
         {/* 원격 구역은 맨 위에 둔다. 로컬 스레드가 많으면 아래에 둔 구역은 스크롤해야 보여서 없는 것처럼 보인다. */}
-        {remoteAgents && remoteHosts && remoteHosts.split(",").map((host) => <DotsSection key={`dots:${host}`} host={host} onOpenThread={onOpenRemoteThread} />)}
-        {remoteAgents && remoteHosts && remoteHosts.split(",").map((host) => <ChatsSection key={`chats:${host}`} host={host} onReload={onReloadChats} />)}
+        {accountHost && <DotsSection key={`dots:${accountHost}`} host={accountHost} onOpenThread={onOpenRemoteThread} />}
+        {accountHost && <ChatsSection key={`chats:${accountHost}`} host={accountHost} onReload={onReloadChats} />}
         {sectionHosts.map((host) => <RemoteSection key={host} host={host} onOpenThread={onOpenRemoteThread}
-          onStartThread={writeHosts.includes(host) ? onStartRemoteThread : undefined} />)}
+          onStartThread={writeHosts.includes(host) ? onStartRemoteThread : undefined} onLoadToolHosts={onLoadToolHosts} />)}
         {folders.length === 0 && <p className="empty-row">아직 스레드가 없습니다. 새 스레드에서 작업 폴더를 고르세요.</p>}
         {archived && threadActions && (
           <div className="archived-notice" role="status" data-testid="archived-notice">
@@ -455,9 +553,26 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
             <button type="button" className="icon-button" title="닫기" onClick={() => setArchived(null)}><Icon name="close" size={12} /></button>
           </div>
         )}
-        {folders.map((folder) => (
-          <FolderSection key={folder.cwd} folder={folder} connected={phase === "connected"} actions={threadActions} onArchived={setArchived} onOpenThread={onOpenThread} />
-        ))}
+        {folders.length > 0 && <div className="segmented sidebar-group" role="group" aria-label="목록 묶기">
+          <button type="button" className={grouping === "project" ? "selected" : undefined}
+            aria-pressed={grouping === "project"} onClick={() => setGrouping("project")}>프로젝트</button>
+          <button type="button" className={grouping === "status" ? "selected" : undefined}
+            aria-pressed={grouping === "status"} onClick={() => setGrouping("status")}>상태</button>
+        </div>}
+        {pinnedRows.length > 0 && <section className="project" data-testid="pinned-threads">
+          <header className="project-header"><span className="section-label">고정</span></header>
+          <ul>{pinnedRows.map(renderThread)}</ul>
+        </section>}
+        {grouping === "project" ? folders.map(folder => (
+          <FolderSection key={folder.cwd} folder={folder} rows={byThread} pinned={pinned} onTogglePin={togglePin}
+            connected={phase === "connected"} actions={threadActions} onArchived={setArchived} onOpenThread={onOpenThread} />
+        )) : ATTENTION_GROUPS.map(group => {
+          const members = rows.filter(row => row.group === group.id && !pinned.has(row.thread.id));
+          return members.length > 0 && <section key={group.id} className="project" data-attention-group={group.id}>
+            <header className="project-header"><span className="section-label">{group.title}</span></header>
+            <ul>{members.map(renderThread)}</ul>
+          </section>;
+        })}
       </div>
       <AccountLimitsLine />
       <footer className="sidebar-footer">

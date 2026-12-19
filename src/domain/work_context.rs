@@ -8,6 +8,9 @@
  */
 use serde::{Deserialize, Serialize};
 
+pub mod path_observation;
+pub mod turn_delivery;
+
 /// A deliberate repository-level selection override.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -15,6 +18,14 @@ pub enum ContextPreference {
     Automatic,
     Pin,
     Exclude,
+}
+
+/// A local edit to an existing association or its document title.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ContextMetadataEdit {
+    Rename { title: String },
+    Unlink,
 }
 
 /// Only coordinates and observed versions are retained. Never store document bodies,

@@ -159,7 +159,7 @@ impl HttpTransport for NativeHttpTransport {
             return Err(ProviderCredentialError::Cancelled);
         }
         // Construction, send and drop all occur on the caller's blocking worker, never a Tokio async task.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = super::ring_provider().install_default();
         let client = reqwest::blocking::Client::builder()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())

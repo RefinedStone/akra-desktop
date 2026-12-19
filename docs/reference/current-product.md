@@ -9,20 +9,9 @@ and distribution boundaries. Future work belongs in an explicitly proposed docum
 ## Product Shape
 
 - Akra ADE is a native-first Rust client over official `codex app-server` interfaces.
-- The alternate-screen fullscreen TUI is the primary surface. One app-owned transcript viewport
-  owns conversation history, streaming rows, tool cards, overlays, status, and the composer.
-- The startup logo occupies that transcript viewport; startup, draft editing, and active turns use
-  one bottom-anchored status/composer geometry, so the first submission never moves the input box.
-- Losing the controlling terminal terminates the native TUI through its normal shutdown boundary;
-  a closed terminal or PTY must not leave the TUI or its app-server runtime resident.
-- Agent text stays raw Markdown in app-server state and is rendered at the TUI projection boundary;
-  fenced-code delimiters and language labels are not shown as conversation text.
-- Submitted operator prompts render as compact full-width low-luminance cards with one `›` marker.
-  They do not spend a separate row on a `You:` label, keep the same surface through wrapping, and
-  remain non-selectable interaction chrome. A non-default origin such as `Auto Follow-up` remains
-  visible as a compact inline badge inside the card.
+- The fullscreen terminal shell has been removed. Use Desktop for interactive work.
 - `src/core` coordinates headless app commands, effects, completions, events, and snapshots;
-  composition-owned `NativeClientRuntime` gives the TUI one typed `CoreInput` dispatch boundary.
+  composition-owned `NativeClientRuntime` gives the kernel host one typed `CoreInput` dispatch boundary.
 - CLI, Admin, Telegram, and automation adapters reuse application services instead of owning
   separate planning or parallel policy.
 - Akra Desktop (`desktop/`, Electron) is a client of `akra-gateway`. It is a development build that
@@ -32,49 +21,126 @@ and distribution boundaries. Future work belongs in an explicitly proposed docum
 
 | Surface | Entry | Shipped behavior |
 | --- | --- | --- |
-| Conversation | default | draft prompts, stream a turn, review approvals, and continue work |
-| Diagnostics | `Ctrl+d`, `:diag` | inspect startup readiness and blockers |
-| Sessions | `Ctrl+o`, `:sessions` | search, rename, resume, or start a blank draft |
-| Reviews | `:reviews` | inspect the bounded review center projection |
-| Activity | `:activity [all\|diff\|output\|command\|patch\|…]`, `:act` | inspect a chronological typed activity timeline with outcome, exact elapsed time, foldable retained detail, and line-numbered unified diff; read/explore and patch detail is also expandable in the conversation |
-| Queue | `:queue`, `:q`, `akra queue` | inspect accepted head, proposals, skip framing, and receipts |
-| Planning | `:planning`, `:planning-init` | stage, validate, and promote planning changes |
-| Directions | `:directions` | maintain directions and queue-idle supporting artifacts |
-| Health | `:doctor`, `:planning doctor`, `akra doctor`, `akra status` | inspect planning authority without authoring |
-| Configuration | `akra config` | inspect effective values and their origins; safely edit global or Git-worktree TOML settings |
-| Parallel | `:parallel`, `:pa` | enable or refresh automation and open the focused Parallel Operations board |
-| Parallel peek | `:peek` | inspect active parallel agent conversations |
+| Conversation | Desktop | draft prompts, stream a turn and review approvals |
+| Discovery | `akra describe --json` | inspect input and output schemas and retry rules |
+| Queue | `akra queue` | inspect accepted and proposed work |
+| Health | `akra doctor`, `akra status` | inspect planning authority without authoring |
+| Configuration | `akra config` | inspect effective values and their origins; edit global or Git-worktree TOML settings |
 
-Global keys include `Ctrl+q` to exit, `Ctrl+t` to start a blank draft, and `Esc`/`Ctrl+c` to close
-the active inspection surface. A modal may override global keys while it owns focus; visible key
-copy must match the current controller path.
+## CLI output and migration
+
+On this source revision plain `akra` prints help and exits with 0 without starting a
+Gateway or creating a profile. Valid configuration overrides alone also print help.
+This change does not alter an already installed release.
+
+- Command results, including failures, default to JSON on both a terminal and a pipe.
+  `--json` is still accepted. Put one output flag before or after the command, before
+  the MCP child argument separator `--`. `--human` renders the same result as text.
+- Keep parsing native kernel receipts, queries, MCP responses and planning-tool
+  payloads as before. Desktop uses the same command/query types generated from
+  `schema/akra-kernel-spec.json`; the CLI does not wrap them. `akra web watch` still
+  flushes a JSON line per event. Interactive prompts and diagnostics use stderr.
+- For existing text-report consumers (including `doctor`, `status`, `config`, and
+  `planning-recovery`), add `--human` to keep line-oriented output, or read
+  `{ok, exit_code, text}` from stdout. Example: `akra config path --human`.
+  A failure before a report is available returns `error.message` with status 1.
+  Standalone daemons are not report commands.
+- `akra describe` exposes input/output schemas and `cli_output` for streams, exit codes
+  and retry rules. Never retry by exit code alone or repeat a creation with unknown
+  outcome. A successful receipt is not proof of terminal success.
+
+## Which process starts?
+
+| Command | Behavior |
+| --- | --- |
+| `akra` or `akra --help` | Prints help, exits 0, and does not create settings or start the Gateway. |
+| `akra tui` | Unsupported; exits 1 without starting a runtime. |
+| `akra-gateway` | Runs the standalone Gateway daemon in the foreground. |
+| `akra gateway start --json` | Starts or reuses the current profile's daemon in the background. |
+| `akra gateway stop --json` | Requests shutdown; active work and uncertain recovery block it. |
+
+Interactive workflows now use Desktop. See [migration and preserved paths](../validation/tui-r7-retired-paths.md)
+for operating examples and the separate follow-ups for unsupported actions.
+
+## Empty conversation CLI
+
+`akra kernel thread create_thread --workspace <directory> --json` opens a **blank** Codex
+thread via the existing Gateway relay, with no prompt or turn. The success response has
+`state: observed`, `thread_id`, and `workspace`. A lost creation reply returns
+`state: unknown` and a nonzero exit code: **do not retry** creation automatically.
+Instead call `akra kernel thread list_threads --workspace <directory> --json` and
+explicitly select the intended ID. Check it with
+`akra kernel thread read_thread --thread-id <id> --workspace <directory> --json` in that same workspace. Loaded empty CLI threads are also
+merged into the Desktop and Gateway-kernel session catalogs until Codex persists them to
+history, so subsequent kernel `submit_prompt` commands can resolve the new thread.
+Optionally pass both `--model <model>` and `--effort <effort>` to `create_thread`.
+The CLI checks the visible Codex catalog before creation. A verified response includes
+`initial_settings`; a missing or mismatched settings receipt, including a noncanonical
+thread ID, returns `unknown` instead.
+Both report `turn_submitted: false`: this CLI invocation submitted no turn.
+It does not independently count history; its follow-up lookup reads metadata only.
+If uncertain, follow the same lookup steps and verify the settings in ADE before sending.
+Recovering a blank thread before it appears in history requires the server to return
+the CLI source marker in loaded-thread metadata.
+These are initial thread defaults, not a one-turn override or an account binding.
+A later resume or send can change them. Existing
+kernel thread commands still handle prompts, steering, approvals, rename, stop and
+auto-follow; unsupported commands are rejected by the kernel contract.
 
 ## Kernel JSON CLI
+
+`akra gateway start --json` starts the user profile's local Gateway or reuses its listening
+endpoint. It returns the endpoint and a reuse flag. The daemon keeps running after this
+CLI invocation exits. A failed start returns a JSON error with a code, such as
+`access_denied`, `launch_failed`, `daemon_exited`, or `startup_timeout`.
+
+ADE and local CLI runtime mutations can also start this daemon. Help, reads and stored
+commands do not launch it. A remote target never launches a substitute local daemon.
+`akra gateway stop --json` asks the local owner to release its locks and exit. It returns
+`already_stopped: true` when no owner exists, or `gateway_busy` while clients, work,
+recovery or resumable delegations remain. There is no force-stop fallback. With no such
+activity the Gateway exits automatically after ten uninterrupted minutes of observed
+idleness, checked at 30-second intervals. Disconnected writes still count until the
+operation finishes. A failed recovery scan or unreadable active journal prevents both
+automatic and requested stops. For a live local Codex process, the Gateway checks
+loaded thread status without resuming threads or requesting turns. Only confirmed
+idle threads allow shutdown. A supervised Web Host can restart its own profile's
+Gateway, never a different forwarded pipe or socket.
+Extension Query/list calls never launch the daemon;
+only registered Command/Job calls can do so.
 
 `akra describe --json` prints the embedded kernel specification without starting a kernel.
 `akra kernel <scope> <command> --field value --json` sends a command through the shared
 application command port. `--workspace <directory>` selects another workspace.
 Command names, scopes, and input fields come from the specification.
 
-`akra kernel query <name> --json` reads kernel state. `akra kernel history --after <sequence>
---wait --json` waits for records. `akra kernel operation <op_id> --wait --json` waits for an
-operation to finish. Output is one JSON line. Exit codes are 0 for acceptance, 2 for rejection,
-and 1 for invalid input or an unavailable connection. Acceptance is not completion.
+`akra kernel query <name> --workspace <directory> --json` reads kernel state.
+Use the same `--workspace <directory>` as the original request in
+`akra kernel history --after <sequence> --workspace <directory> --wait --json` and
+`akra kernel operation <op-id> --workspace <directory> --wait --json`. Repository event cursors
+and operation IDs are local to that repository. Output is one JSON line. Exit codes are 0 for
+acceptance, 2 for rejection, and 1 for invalid input or an unavailable connection. Acceptance is
+not completion. For goal state use `akra kernel goal status <goal-id> --json` in the same Gateway
+profile; use `akra gateway --help` for top-level lifecycle commands.
 
 Mutations accept `--idempotency-key`. An omitted key is random and lasts for one invocation.
-Callers that retry across invocations must supply the same key. Destructive commands require
+A missing receipt and a confirmed rejection differ. To recover a missing receipt, reconcile
+first and replay only the identical keyed request with its original key. A recorded rejection
+will replay the same rejection. Only when the returned steps allow a resend, use a new key
+after the stated condition (for a busy prompt, wait until thread activity is empty).
+Destructive commands require
 `--confirm true`. When a command ends with an error, the output carries `idempotency_key`, and
-`error.code` when the kernel answered with a JSON-RPC error. The caller sends the same command
-again with that key; the kernel does not run it twice.
+`error.code` when the kernel answered with a JSON-RPC error. A missing confirmation
+for reset all or delete_task exits 1; issue-form install needs_confirmation exits 2.
+A successful operation lookup is not proof that the work succeeded: inspect its state.
 
 The Gateway path uses a transient attachment. A transient last client releases an idle kernel
 without the durable client's ten-minute grace. With no Gateway, stored commands run under a
 command-owned repository lock without starting app-server, schedulers, or prompt recovery.
-Runtime commands are rejected with `kernel_unreachable` in three cases, and `message` names the
-case: no Gateway runs, the Gateway runs but another process (a TUI) runs the kernel of that
-repository, or the running Gateway is an older version than the CLI (it refuses the attach
-request; restart the Gateway). In all three cases a stored command runs under the repository lock. The existing TUI-owned reset compatibility path remains until K6 and does not create
-kernel audit records.
+A runtime command can still return `kernel_unreachable` when a read finds no running Gateway,
+another process owns the repository kernel, or an older Gateway refuses the attach request.
+A failed launch is reported without replaying the command. An older TUI holding the
+repository lock blocks an unrecorded reset; the current CLI does not start a local fullscreen owner.
 
 An idle kernel that only this CLI started stops when the command ends. A kernel with remaining
 work or confirmed Gated/Auto automation stays up. The session list is not persisted between
@@ -163,89 +229,21 @@ fixed for each target, and a failed reset shows the cause that the kernel record
 (`command_completed.detail`, at most 300 characters). A folder that cannot have a repository
 kernel (a repository without a primary checkout, a parallel slot worktree) still resets directly. The confirmation rule of the entrances did not change either: a queue
 reset needs no confirmation, `directions` and `all` need one, and an unconfirmed request is refused
-before it reaches the kernel. Under a TUI that runs the kernel, the reset still runs directly and
-leaves no record (until K6).
+before it reaches the kernel. A legacy TUI lock does not bypass the command or recording boundary.
 
 The generated `akra-kernel` skill is installed independently of MCP server registration and
 registered through `skills/extraRoots/set`. Its source is `schema/akra-kernel-spec.json`.
 `node scripts/generate-kernel-skill.mjs` prints the generated document; `--check` verifies the
 shipped asset.
 
-## Shell Command Registry
-
-The source registry is `src/adapter/inbound/tui/app/inline_shell_commands.rs`.
-
-```text
-:diag
-:parallel [off]
-:peek
-:activity [all|diff|output|command|patch|mcp|plan|reason|agent|terminal|token|guardian|moderation|unknown]
-:sessions
-:reviews
-:queue
-:directions
-:turns <positive|infinite|off>
-:stop
-:model [default]
-:view [simple|medium|detail]
-:language [english|korean]
-:think <none|minimal|low|medium|high|xhigh|max|default>
-:copy [selection|last]
-:planning [doctor]
-:doctor
-:reset <queue|directions|all>
-:new
-:help
-```
-
-`:model` opens a staged `Model → Reasoning` picker. It shows the active provider without
-inventing unavailable providers, then exposes only the selected model's reasoning choices and
-marks its recommended level. The OpenAI catalog begins with GPT-5.6 Sol, Terra, and Luna; its
-GPT-5.6 rows offer `max` and omit `minimal`.
-
-The initial interactive defaults are GPT-5.6 Sol with `medium` effort. `:model` and `:think`
-change the current selection immediately and persist the next-new-thread default in the global
-configuration; an active thread also retains its selected model and effort independently. Reopening
-an older or external thread without Akra's saved options deliberately leaves both fields unset for
-the app-server rather than applying a newer global default. See the
-[Configuration Reference](configuration.md) for the layered file contract and CLI.
-
-`:turns` controls single-session auto-follow. Parallel automation is a separate explicit opt-in.
-`:stop` terminates active app-server sessions, closes the active parallel epoch, and disarms both
-continuation paths. A later `:parallel` re-arms only parallel continuation.
-
-In the conversation, a left-button drag selects the exact rendered transcript cells, keeps their
-background highlighted, and copies the resulting text through OSC 52 when the button is released.
-The clipboard path supports direct terminals and tmux passthrough. `:copy selection` repeats the
-last completed selection; `:copy last` copies the latest raw assistant answer. Akra owns mouse
-reporting for the entire fullscreen lifecycle so wheel scrolling, cards, and transcript selection
-behave consistently. There is no runtime or startup capture switch, and terminal-native drag
-selection is not a supported Akra fullscreen interaction.
-
 ## Turn and Approval Flow
 
-1. Input may be drafted before startup completes; submission waits until readiness permits it.
-2. Core admits one turn submission at a time; an accepted dispatch issues exactly one worker effect
-   and permits the TUI to clear the editor and append the prompt to transcript history.
-3. `Tab` can confirm delivery into the exact active turn. Core admits one correlated steer worker,
-   keeps the draft until provider acknowledgement, and ignores stale completions; later edits or
-   identical retyped input are never cleared by an older acknowledgement.
-4. Streaming assistant output updates its canonical `item_id` row in place. Tool rows append at
-   arrival time, so a late final assistant event cannot reorder the transcript.
-5. Typed activity, runtime notices, approvals, warnings, and expandable tool cards update the same
-   fullscreen projection.
-6. Post-turn evaluation advances, pauses, or stops continuation from accepted planning state.
-
-The Activity surface joins progressive payloads with authoritative item-lifecycle records by exact
-item identity. It exposes active, completed, failed, declined, interrupted, and observed outcomes
-without deriving progress from prose. Exact active waits distinguish model response, subagent,
-approval, task output, and retry. `Up`/`Down` selects a row; `Enter`, `e`, or a left click folds or
-expands retained detail. App-server `Read`, `ListFiles`, and `Search` command actions project a
-concise typed target header and reveal exact bounded targets only when expanded; raw command text is
-not retained for these typed actions, and reads with no output still appear from lifecycle truth.
-Completed rows stay visually quiet while active work remains dominant. Unified diffs show old/new
-source line numbers and extend addition/deletion backgrounds across the code region while keeping
-the gutter neutral.
+Desktop is the interactive surface. The Gateway carries the conversation stream, approvals and
+provider outcomes; the kernel coordinates admitted operations and records their outcomes.
+Neither an accepted input nor a successful receipt proves the turn finished. After reconnect,
+use current conversation and approval state rather than assuming the previous request was lost.
+The CLI exposes supported prompt, steer and approval commands according to `akra describe --json`;
+inspect repository history and the operation receipt in the original workspace.
 
 The default app-server execution profile is `approval=never`, `reviewer=none`, and
 `sandbox=danger-full-access`. Main conversations, resumed threads, hidden planning workers, and
@@ -265,10 +263,10 @@ while any other value rejects startup as invalid configuration.
 Deployments can opt down with `AKRA_APP_SERVER_APPROVAL_POLICY`,
 `AKRA_APP_SERVER_APPROVALS_REVIEWER`, and `AKRA_APP_SERVER_SANDBOX_MODE`. The former
 `CODEX_EXEC_LOOP_APP_SERVER_*` names stop startup with a rename message. When approvals are enabled, only the interactive main
-conversation can answer a reviewable command or bounded additional permission request. `Y`
-accepts once; `N`/`Esc` declines; `Enter` is inert. Timeout, interrupt, disconnect, invalid
-payloads, uninspectable file-change requests, and unattended workers fail closed. No session-wide
-grant is cached.
+conversation can answer a reviewable command or bounded additional permission request. Use the
+Desktop approval controls or the matching approval request IDs in the supported CLI decision.
+Timeout, interrupt, disconnect, invalid payloads, uninspectable file-change requests, and
+unattended workers fail closed. No session-wide grant is cached.
 
 ## Planning Contract
 
@@ -410,8 +408,8 @@ issue may become `done` when trusted integration arrives, while cancellation and
 preserved.
 
 Desktop execution tracking and provider closing follow the contracts below. The combined
-[flow validation](#issue-automation-flow-validation) (#2555) has passed its automated regressions;
-live model validation has not been run.
+[flow validation](#issue-automation-flow-validation) (#2555) passed its automated regressions
+and the live macOS test through PR delivery and status comment update.
 
 ### Gated Start and Budgets
 
@@ -671,8 +669,11 @@ SQLite publication journal rather than the unsupported non-Unix PrivateRuntimeLe
 The coupled suite now compiles on Unix and Windows, and its nine scenarios are registered in both
 Windows native gates. The Windows fixture prepares and validates private owner ACLs; it initializes
 planning through the real SQLite authority API rather than an unsupported direct filesystem fixture.
-The [validation record](../validation/issue-automation-propose-flow.md) separates the original Linux
-runs from current native Windows results and from the still-unexecuted live workflow.
+The [validation record](../validation/issue-automation-propose-flow.md) contains the Linux and
+Windows regression results and the live macOS execution. The live run used Desktop native Start
+approval and delivered [test PR #3520](https://github.com/RefinedStone/akra-desktop/pull/3520)
+to the isolated test branch. The same [status comment](https://github.com/RefinedStone/akra-desktop/issues/2644#issuecomment-7611305722)
+then showed the review state.
 
 The scenarios reconstruct services against the same durable paths after registration failures or
 lost acknowledgements. They check task identity across registration recovery, durable event receipts
@@ -693,18 +694,21 @@ implementation-plus-planning path has no global one-turn guarantee.
 
 ## Parallel Contract
 
-- Bare `:parallel`/`:pa` is enable-or-refresh; `:parallel on` is not implemented.
+- Use supported Desktop or Admin parallel controls. `akra parallel-tick` performs a manual tick, not a UI toggle.
 - The first off-to-on entry checks readiness, reconciles the guarded three-slot pool, opens an
   automation epoch, and dispatches accepted ready work up to idle capacity.
 - Re-entering while enabled refreshes readiness and projection; it does not reset the pool or open
   a second epoch.
-- `:parallel off` stops local automation and invalidates late dispatch results but leaves worktrees
-  for guarded recovery. Closing the board does not disable parallel mode.
+- Disabling automation invalidates late dispatch results but leaves worktrees for guarded recovery.
+  Closing a client view does not disable parallel mode.
+- If a worker completes after its automation epoch closes, the next pool reconciliation preserves
+  the failed generation's branch and worktree under `.interrupted-<slot>-<key>` in the pool root.
+  The old result remains available through `git worktree list`. The release of that slot lets the
+  normal dispatch policy decide whether to assign the task again.
 - Pool, lease, task, session, and distributor mutations are serialized through application and
-  durable cross-process gates. TUI state never decides capacity, retry, or dispatch policy.
+  durable cross-process gates. Client display state never decides capacity, retry, or dispatch policy.
 - The application control-plane's bounded unsettled-cleanup ledger is the sole cleanup-notice
-  authority. The TUI captures its typed owned projection into the conversation screen model and
-  renders it without a separate adapter or conversation ledger.
+  authority; clients read the typed projection rather than maintaining a second ledger.
 - Global cleanup-notice events invalidate the current frame for redraw only; exact retry settlement
   changes the control-plane projection.
 - Workers inherit the active app-server execution profile; the default is unattended
@@ -718,34 +722,6 @@ implementation-plus-planning path has no global one-turn guarantee.
   range are frozen before delivery. Drift blocks instead of falling back to mutable checkout state.
 - Human review is required by default. Public-repository or autonomous delivery requires an exact
   parent-process opt-in; repository configuration cannot grant either permission.
-
-The focused Parallel Operations board uses the same alternate-screen fullscreen frame transaction.
-It presents one priority blocker, accepted queue pressure, a lifecycle timeline,
-three slot lanes, and a selected-lane delivery checklist. Pool slots, active roster, bounded session
-detail, optional role profile, distributor head, queue state, and withheld-dispatch reason remain a
-read-only projection; a missing join is shown as `DESYNC` or `unknown`, never invented progress.
-Accepted dispatch work is visually separate from active leases.
-
-Selection is keyed by slot/session identity and survives projection reorder on refresh. With an
-empty task composer, `Tab`, `Shift+Tab`, and the arrow keys navigate the board and `Enter` inspects
-the selected lane. `Ctrl+R` refreshes, `Ctrl+P` disables parallel mode, `:peek` opens the read-only
-active-agent picker, and `Esc` closes the focused board. Once task input is non-empty, navigation,
-printable keys, whitespace, and `Enter` belong to the composer so work can be submitted without
-leaving Parallel Operations. The composer remains hidden and locked only while the supervisor
-projection is loading; an existing draft is preserved until loading finishes. A genuine readiness
-blocker remains the board's first actionable fact after loading and does not take task input away.
-Closing preserves the draft while the enabled passive projection continues. The 80-column layout
-stacks lanes before selected detail, while 120- and 160-column layouts show lifecycle, lanes, and
-detail together; each ready focused layout reserves a composer tail.
-
-Parallel event delivery keeps one generation-qualified canonical event window. The frame capture
-turns it into one app-owned `ParallelLiveStreamModel`, finalizes geometry before drawing, and never
-asks the renderer to rediscover ownership from text. Under height pressure the stream title may
-collapse, but event order and rows remain in the same Ratatui viewport. There is no host frontier,
-history insertion, durable/live split, or replay mode.
-
-`:peek` opens a read-only active-agent conversation preview; switching agents or overlays prevents
-late results from replacing the latest preview or the interactive conversation.
 
 The local Admin graphic dashboard keeps those facts passive, but its harness controls are real
 application commands. CSRF-protected browser actions can enable the automation epoch, request the
@@ -811,7 +787,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   retaining that profile's lock must finish first. Clients never fall back to the old SID-only pipe and
   do not terminate an existing Gateway automatically.
 - Upstream: the Gateway runs `codex app-server --listen unix://$AKRA_HOME/run/codex-app-server.sock`
-  with the same pinned executable, `-c` security overrides, and scrubbed environment as the TUI. It
+  with the pinned executable, `-c` security overrides, and scrubbed environment. It
   restarts an exited upstream with 1 s to 30 s backoff and reports the count in `akra/gateway/info`.
   It records the upstream pid in `$AKRA_HOME/run/gateway-upstream.pid`; on unix a new Gateway stops an
   upstream that a crashed Gateway left behind (only when that process is still an `app-server` for the
@@ -924,10 +900,21 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   Inputs are validated against the bundled v2 UserInput schema before storage (64 MiB JSON limit).
   Resume honors `excludeTurns`; turn and item pages have stable ID cursors, at most 100 records,
   and a 128 MiB payload budget. Oversized full-history reads are rejected rather than closing the connection.
+  Tool hosts (plan 38): `toolHost/list` lists the hosts of `$AKRA_HOME/chatgpt-shim/tools.json`. When that
+  file is missing, it lists the account's Akra Tunnel connectors instead (S7). The Gateway reads the
+  connected connectors (`POST /backend-api/aip/connectors/links/list_accessible`), keeps the personal
+  (`INDIVIDUAL`) MCP ones, and keeps those whose `GET /backend-api/aip/connectors/{id}` has a `tunnel_id`.
+  Each one is a `remote` host whose id and label are the connector name. Connectors that share a name
+  are left out. There is no default host. The read runs in the background and again at most every 5
+  minutes (30 seconds after a failure). A connector that fails to read keeps its last entry, and the next read comes 30 seconds later. The last
+  list is saved in `$AKRA_HOME/chatgpt-shim/discovered-tools.json` and is the starting list after a
+  restart; without it, the Gateway start waits up to 3 seconds for the first read. A `tools.json` that
+  exists, valid or not, replaces this list (`src/adapter/outbound/app_server/cloud_connectors.rs`).
   Desktop treats it like any other remote host: read-only, and shown only while the remote section
   is on. Writes from Desktop come with A2. Only `src/composition/chatgpt_shim.rs`
   imports the module (`src/adapter/outbound/chatgpt_shim.rs`, boundary test
   `only_composition_imports_the_chatgpt_shim_host`).
+  See [Web Runtime ownership](web-runtime-ownership.md) for lifecycle boundaries and regression checks.
 - Dot list (D-19): while the cloud host is enabled, `akra/dots/list` answers `{ dots }` with the id,
   display name, status, kind, paused flag, and current work thread of each cloud agent. The Gateway
   reads them with `GET https://chatgpt.com/backend-api/tbo` through `curl -q --config -`, so the token
@@ -1069,7 +1056,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   parallel dispatch can continue. Worktrees of one repository
   share one kernel, which works in the primary checkout. An
   attach from an Akra parallel slot worktree, or to a repository without a primary checkout (a bare
-  repository), fails. If another process (a TUI) runs the kernel of that
+  repository), fails. If another process (including older releases) owns the kernel of that
   repository, attach fails with `-32012`. After attach the client sends `akra/kernel/command` and
   `akra/kernel/query` and receives `akra/kernel/event` notifications; requests before attach fail
   with `-32011`, and a kernel that does not answer in time fails with `-32013` (a command may still
@@ -1170,7 +1157,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   workspace and outside its parallel pool (`<name>-akra-worktrees/<hash>/akra-pool`), so no planning task of this kernel is made for it. `load_sessions` and `refresh_planning` are not recorded and
   have no receipt. While a client is attached the kernel refreshes the parallel supervisor snapshot, and the
   first attach runs one supervisor inspection that does not change the pool (it runs the push readiness
-  check, like the TUI parallel view).
+  check).
 - A repository kernel with a log observes the git state of its workspace: the checked-out commit and
   branch. A separate thread reads it about every 30 seconds; when it differs from the last record, the
   kernel writes a `repository_changed` record (`head`, `branch`, `previous_head`, `previous_branch`).
@@ -1179,36 +1166,18 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   (`thread_id` is empty in `history`). A new kernel starts from the last recorded state, so a change made
   while no kernel ran is one record; the first observation in a log has no `previous_head`. The newest
   `repository_changed` record is kept when old records are trimmed. Other
-  worktrees of the repository, other branches, and uncommitted file changes are not observed. The TUI
-  runtime does not observe.
+  worktrees of the repository, other branches, and uncommitted file changes are not observed.
 - A kernel with no attached client and no remaining work (turns, approvals, auto-follow, evaluation,
   planning work, parallel mode on, running parallel work, or confirmed effective Gated/Auto
-  automation) for 10 minutes is unloaded, and its repository lock is free for a TUI. The next attach starts it again. Gateway shutdown stops the
+  automation) for 10 minutes is unloaded and releases its repository lock. The next attach starts it again. Gateway shutdown stops the
   kernels before the upstream app-server.
 - The kernel uses the Gateway upstream app-server through its own `codex app-server proxy`
   connection, so a client can `thread/resume` a thread that the kernel runs and receive its turn
   notifications live.
-- The TUI attaches to the repository's kernel through the local Gateway (plan 18 K6-2). If the
-  endpoint is absent, the TUI starts the Gateway daemon (a bundled CLI can start it as a separate
-  process without a companion binary). The daemon stays running after the TUI exits.
-  If startup fails, the TUI reports the error instead of starting a local kernel or app-server.
-  Only the Gateway kernel takes the repository writer lock.
-- The TUI reads the session list, thread activity, and auto-follow settings through `akra/kernel/*`.
-  It opens saved conversations through the Gateway's app-server relay. Screens whose queries or
-  commands are not in the kernel protocol
-  (`:work`, `:parallel`, `:peek`, `:reviews`, `:queue`, `:directions`, `:doctor`, `:planning`, `:reset`)
-  are locked with `not in the kernel protocol yet; use Akra Desktop or the admin web`. The TUI sends
-  text prompts, steering, approval decisions, rename, stop, and auto-follow changes to the Gateway
-  kernel. `:new` creates an empty thread through the relay without starting a turn. A lost write
-  reply leaves the outcome unknown; reconnect does not repeat the request. If fresh thread creation
-  loses its reply, open Sessions (`Ctrl+O`) and explicitly select the intended thread from the
-  workspace-scoped list. The TUI does not guess which thread was created or send another creation
-  request while that selection is unresolved.
-  On attach and an explicit catalog request, the client sends the existing read-only `load_sessions`
-  command and queries the values; this is ensure-loaded, not a forced provider refresh of a ready catalog.
-  Connection/handshake and initial/sync requests have bounded deadlines, unlike healthy idle listening.
-  Read-only readiness follows initial synchronization, and provider/account diagnostics are not claimed
-  to have run. A lost connection invalidates readiness and the session list; the client reconnects every second.
+- Without a separate Gateway binary, the native launcher uses its embedded daemon entry.
+  The CLI conversation relay creates blank threads and reads metadata; it does not send a model turn.
+  Desktop uses its Gateway connection. Neither client takes the Gateway's writer lock or falls back
+  to a fullscreen owner when startup fails.
 - One Gateway runs per user: a second instance exits with `another akra-gateway is already running`.
   Child processes are contained (Windows job objects) and end with the Gateway.
 - `AKRA_GATEWAY_RECORD=1` records each session's text frames as JSONL under the user-private
@@ -1335,20 +1304,14 @@ The Gateway records the external documents that a thread mentions, without a mod
 - Store-backed claims allow official refresh and distributor recovery after restart; recovery does
   not hard-reset operator-owned integration history.
 - Non-Git workspaces use planning authority but not the full Git worktree pool.
-- One Akra TUI runs per repository, including its linked worktrees. The TUI takes the repository
-  kernel lock `$AKRA_HOME/projects/<namespace>/runtime/kernel.lock` before it opens the screen; a
-  second TUI prints `another Akra kernel already runs for repository …` with the holder pid and exits.
-  When the holder is the Gateway and it answers for this repository, the TUI attaches to its kernel
-  instead (see the Gateway section above).
-  If the lock file cannot be opened at all, the TUI warns and starts without the lock.
+- One kernel can own a repository, including its linked worktrees. A conflicting lock blocks a
+  new writer. Do not remove the lock file as a recovery step; stop the actual owner safely first.
 - Planning detail authoring is manual; the `llm-assisted` editor path is disabled.
-- Real-terminal evidence is still required for primitive-sensitive fullscreen TUI changes and affected
-  restart/distributor/multi-worktree flows.
+- Use [the terminal CLI checks](../validation/tui-r6-removal.md) to verify exit, output and no-input behavior.
 
 ## Code Entry
 
 - Core: `src/core/`
-- TUI: `src/adapter/inbound/tui/`
 - CLI: `src/adapter/inbound/cli.rs`
 - Admin: `src/adapter/inbound/admin_api/`
 - Telegram: `src/adapter/inbound/telegram_bot/`
@@ -1506,6 +1469,64 @@ The Gateway records the external documents that a thread mentions, without a mod
   may maintain its shared authentication state. Concurrent refresh with the Codex app is not
   guaranteed by Akra.
   For opt-in PR review, see [Configure defensive pull request review](pr-review-backend.md).
+- dot delegation (`dot_room`, plan 43) sends a job to the user's dot instead of a Codex thread. To turn it on:
+  - The user's `$AKRA_HOME/delegation.toml` sets `[backend.dot_room] enabled = true` with the dot id, the one
+    allowed workspace, and the subagent model and effort. Its `[feature.manual] route` must include `dot_room`
+    (the default route has only the ChatGPT chat backend); the order of that list is the backend order.
+  - The repository's `.akra/delegation.toml` also sets `[backend.dot_room] enabled = true`.
+  - The cloud dots client is on (`$AKRA_HOME/dots/cloud-enabled` or `AKRA_DOTS_CLOUD=1`).
+  In a Desktop conversation of that workspace, **dot 에 보내기 ▾** beside the send button opens a small window
+  (plan 45 variant B). It sends the composer text, and only that text, as a job envelope to the dot's message room:
+  no earlier conversation and no attachments. The window shows the policy's model and effort choices (a list with one
+  value is not shown) and the reason when the dot cannot take work; its button is **줄에 세우기** while another dot job
+  of the conversation is not finished. An accepted job clears the composer; a refused one keeps the text and shows
+  the reason. The send carries the dot route version that Desktop saw (`expected_dot_target`). The envelope asks the dot to split the work across its own parallel subagents with the
+  policy's model and effort and to reply to the envelope. Akra cannot see the subagents; it observes only the
+  replies. Akra's ledger runs one dot job at a time. There is no dot-only daily limit, but the shared daily
+  submit budget of the delegation policy (`max_started_per_day`, default 20 per UTC day) still applies.
+  The job finishes on its own when the dot room thread's live turn ends as `completed`, if that turn started
+  after the envelope and replied to it. The result is every dot reply to the envelope, in order, including the
+  short acknowledgement. A message from anyone else after the envelope holds the job for a person
+  (`dot_other_message`). A thread attachment on a dot reply holds it as a Codex cloud session
+  (`dot_opened_codex`). Without a finished turn the job expires at its deadline (default 30 minutes, set by the
+  feature's `deadline`). Akra cannot stop the dot's work, and it never resends on its own. After an expired job,
+  check in the dot room whether the dot finished it; send it again only when the job offers **다시 맡기기**
+  (a job with an unknown delivery outcome cannot be retried). Dot jobs are not put into the Codex conversation.
+  The line above the composer counts the conversation's dot jobs (for example `dot 일 2 · 진행 1 · 결과 1`), and
+  **dot 일 보기** opens the right panel **dot 일**; the panel also opens when the conversation sends its first job. The
+  panel lists the conversation's jobs, oldest first, with the state, the chosen values, the sent text, the time, the
+  result, and the change that Akra saw in the selected Codex usage bucket, which is display only. A job sent by a
+  Codex turn shows **Codex 가 보냄**. **Codex 에 넘기기** quotes the result into the composer. **취소 (보내지 않음)**
+  shows only on a job that was not sent and cancels with `only_if_not_sent`; when the sending started first, the panel
+  says so and keeps the job. Desktop reads the list again on the `delegations` event.
+  A Codex turn that Akra runs gets `AKRA_HOME` in its shell (`shell_environment_policy.set`), and, when an `akra`
+  executable sits beside the running Akra process (for example `target/debug` after `npm run dev`, which now builds
+  both `akra-gateway` and `akra`), that folder comes first on `PATH`. The installed Desktop package ships `akra`
+  beside `akra-gateway` in its `resources/bin` folder, so the bundled Gateway does the same.
+  The user policy may also list the values a sender can choose (plan 45 §5.1): `subagent_models` and
+  `subagent_efforts` under `[backend.dot_room]`. Each list must contain the default. `submit_delegation` with
+  `backend: dot_room` accepts `dot_settings: {model?, effort?}`; an empty field is the default, and a value that is
+  not in the list is refused (`dot_settings_not_allowed`). The job records the values it uses
+  (`Delegation.dot_settings`) and a retry keeps them. A change of the lists does not hold jobs in line; a job whose
+  value was removed from the list waits for a person (`dot_binding_changed`) and is not sent. `dot_backend` and
+  `delegation_backends` give the lists as `dot_room.choices`, and Desktop's send window shows them.
+  Each job also carries the first 200 characters of its text (`instruction_preview`) and the backend kind chosen at
+  submit (`requested_backend`, present before the first attempt). The `delegations` query takes optional
+  `source_thread_id`, `backend`, and `before_id` (the id of the last job of the previous page; pages follow the
+  ledger order, not the clock); the ledger filters first and then returns the newest 100.
+  `dot_backend` also gives `dot_room.target_version`, an opaque version of the dot route that the policy binds now.
+  A sender may return it as `expected_dot_target`; when the route changed, nothing is stored and the submit fails
+  with `dot_target_changed`. `cancel_delegation` with `only_if_not_sent: true` cancels only a job that was not sent
+  (in line, or held before sending). When the sending started first, the job is not cancelled and the answer carries
+  it with `refused: already_sent`.
+  A Codex turn that Akra runs can send a dot job with `akra kernel delegation submit_delegation --backend dot_room`.
+  When the command has no `source_thread_id` and the environment has `CODEX_THREAD_ID`, the CLI binds the job to that
+  thread and marks it `origin: agent_turn`; the generated kernel skill tells the turn to report the accepted job and
+  end the turn. `origin` is display only. Akra does not yet put the `akra` CLI on the PATH of the turn or pass
+  `AKRA_HOME` (plan 45 P1b), and a sandbox that blocks the Gateway socket makes the command fail as unavailable.
+  A client attached to the kernel receives a `delegations` event (`akra/kernel/event`) within about one second after
+  any sender creates a job or changes its state; the event carries only the ledger revision, and the client reads
+  `delegations` again.
 - Attention has two independent authorities. The repository kernel owns unresolved demands and
   their revisions. A local Desktop profile owns explicit read/unread, snooze and pin choices for
   `(kernel, item ID, revision)`. A new revision starts unread. Viewing a hidden window, losing a
@@ -1671,7 +1692,7 @@ The Gateway records the external documents that a thread mentions, without a mod
 
 ### Desktop provisional thread titles (#2913, initial slice)
 
-Unnamed threads use a bounded preview title in the list and conversation. A fresh local thread receives an in-memory provisional title after its first accepted meaningful text input. Explicit provider names take precedence; manual rename, archive, and reconnect invalidate pending candidates. The local Gateway offers a default-off auxiliary generation route. Explicit `AKRA_CONVERSATION_AUXILIARY_BACKEND=codex` selects an experimental bounded ephemeral Codex app-server route with existing ChatGPT Codex login (only verified 0.171.0 contract). Title and next-input generation require separate exact opt-ins AKRA_CONVERSATION_CODEX_TITLE=1 / AKRA_CONVERSATION_CODEX_NEXT_PROMPT=1. A separate process checks effective isolation (including legacy notify) and account type before the turn. A bounded blocking owner retains the child slot through cleanup. The existing Responses API route uses dedicated OS keyring credentials and per-kind model settings. Routes are mutually exclusive with no billing fallback. The Codex route does not inherit the original thread or use native prediction/sample; actual subscription usage and model acceptance are not yet verified. A direct eligible input can receive a title candidate; an observed successful live turn with matching user/final text can receive a transient next-input suggestion. New local root conversations with next-input generation enabled can include up to eight previously observed, successful plain user messages (bounded 4 KiB JSON); no old assistant/tool history is read, and known context gaps suppress suggestions rather than silently removing constraints. Resumed conversations retain the latest-turn-only contract. Tab or an explicit button inserts the suggestion into the draft without sending; revision/TTL/context checks discard stale candidates. No automatic official name write is made because the stable name API has no CAS; the user may review and save. The Codex runtime manifest still declares native `auxiliary_title` and `auxiliary_next_prompt` as `unsupported`; the independent Gateway capability is distinct. Unconfigured settings remain unsupported. The settings usage read shows process-local per-kind observations, including reported token counts (missing is unknown; partially observed cumulative totals are labelled as lower bounds) and latency, not actual billed cost. See [auxiliary design](../design/conversation-auxiliary-2913.md), [next prompt design](../design/next-prompt-2914.md), and [acceptance limits](../validation/ai-ux-acceptance-2913-2914.md).
+Unnamed threads use a bounded preview title in the list and conversation. A fresh local thread receives an in-memory provisional title after its first accepted meaningful text input. Explicit provider names take precedence; manual rename, archive, and reconnect invalidate pending candidates. The local Gateway offers a default-off auxiliary generation route. Explicit `AKRA_CONVERSATION_AUXILIARY_BACKEND=codex` selects an experimental bounded ephemeral Codex app-server route with existing ChatGPT Codex login (only verified 0.171.0 contract). Title and next-input generation require separate exact opt-ins AKRA_CONVERSATION_CODEX_TITLE=1 / AKRA_CONVERSATION_CODEX_NEXT_PROMPT=1. A separate process checks effective isolation (including legacy notify) and account type before the turn. A bounded blocking owner retains the child slot through cleanup. The existing Responses API route uses dedicated OS keyring credentials and per-kind model settings. Routes are mutually exclusive with no billing fallback. The Codex route does not inherit the original thread or use native prediction/sample. The isolated process leaves `openai_base_url` unset so a ChatGPT login reaches the ChatGPT backend. Real subscription inference for both kinds was observed on macOS (2026-12-09); model quality acceptance is not yet met. A direct eligible input can receive a title candidate; an observed successful live turn with matching user/final text can receive a transient next-input suggestion. New local root conversations with next-input generation enabled can include up to eight previously observed, successful plain user messages (bounded 4 KiB JSON); no old assistant/tool history is read, and known context gaps suppress suggestions rather than silently removing constraints. Resumed conversations retain the latest-turn-only contract. Tab or an explicit button inserts the suggestion into the draft without sending; revision/TTL/context checks discard stale candidates. No automatic official name write is made because the stable name API has no CAS; the user may review and save. The Codex runtime manifest still declares native `auxiliary_title` and `auxiliary_next_prompt` as `unsupported`; the independent Gateway capability is distinct. Unconfigured settings remain unsupported. The settings usage read shows process-local per-kind observations, including reported token counts (missing is unknown; partially observed cumulative totals are labelled as lower bounds) and latency, not actual billed cost. See [auxiliary design](../design/conversation-auxiliary-2913.md), [next prompt design](../design/next-prompt-2914.md), and [acceptance limits](../validation/ai-ux-acceptance-2913-2914.md).
 
 ### Jira feedback rejection (#2863)
 
@@ -1680,4 +1701,8 @@ Authorized Jira feedback writes distinguish direct HTTP 400, 401, 403 and 404 re
 
 ### Context scope selection and agent CLI (#2823, #2824)
 
-The local Gateway validates planning task IDs and normalized relative worktree paths (rejecting symlinks/reparse points and escaping or ambiguous paths). Existing scope management APIs remain exact-scope operations. `akra/context/select` returns document metadata with selection/exclusion reasons: task link, segment-wise path prefix, repository-only, explicit pin or exclude. Repository-only documents are excluded for a focused task/path unless pinned. Overrides are durable per repository; pinning explicitly discovers a document and automatic removes the override, not discovery history. This is not a human-approval or execution authority. The CLI `akra context list|show|changes` reads this projection; show identifies one URI, never fetches its body. The caller can use the existing approved provider read for that URI. `refresh` checks an exact scope; `preference` requires explicit confirmation. No local fallback if Gateway is unavailable. Version observations remain cached and do not constitute delivery evidence; immutable manifests and structured attachments are separate work.
+The local Gateway validates task IDs and relative worktree paths. It rejects symlinks, reparse points, paths outside the repository, and ambiguous paths. `akra/context/select` reports selection reasons for task links, path prefixes, repository links, pins, and exclusions. A focused task or path includes repository-only documents when pinned. `akra context list|show|changes` reads this metadata. The caller can use an approved provider to read the URI returned by `show`.
+
+`akra context search --query <phrase> --json` searches local document metadata with SQLite FTS5. It accepts the same task and path filters as `list`. It returns selected matches and pins, with their sources and last observed versions. `rename` corrects a local title and `unlink` removes an exact scope association. Both require CLI confirmation. Scope refresh and preference changes use the local Gateway. Remote profiles receive no local search results. [Work context contract](../plan/22-akra-work-context.md#a03-메타데이터-검색-3487)
+
+The local Gateway associates documents with file paths after confirmed successful turns. It uses completed file changes with a single referenced document, verified commit references, and same-repository PR diffs with locally available Git objects. `akra context observation --thread-id <id> --turn-id <id> --json` shows accepted evidence and why associations were skipped. Manual links and repository pins and exclusions still apply. [Automatic path associations](../plan/22-akra-work-context.md#a03-자동-경로-연결-3486)

@@ -521,6 +521,11 @@ PR #3147은 위임을 켜지 않아도 여는 Tunnel 조회와 이미지 기록,
 즉시 끄기와 종료 뒤 재등록을 구현했다. controller·driver 회귀와 실제 renderer/preload의 설정 화면 시험으로 검증하며, 실제 ChatGPT 계정 전송은 이 이슈 범위에 포함하지 않는다.
 D7의 별도 저장소 검증과 실제 계정 확인 범위는 그대로 유지한다.
 
+#### D7 인수 완료 (2026-12-10)
+
+Desktop이 실제 임시 채팅에서 Tunnel 앱을 선택하고 한 번 보낸 작업의 답을 읽었다. 도구 호출도 한 번 확인했다.
+[D7 완료 기준](29-d7-akra-tunnel-core.md#완료-기준) · [Core #7 인수 기록](https://github.com/RefinedStone/akra-tunnel-core/issues/7#issuecomment-7577735733)
+
 ## 15. 결정 (제안)과 미결정
 
 결정은 모두 제안이다. 사용자가 답하면 상태와 날짜를 고친다.
@@ -556,14 +561,31 @@ D7의 별도 저장소 검증과 실제 계정 확인 범위는 그대로 유지
 | Q-DE13 | 병렬 슬롯의 작업 지시도 위임 백엔드로 보내는가 (plan 28 IA9) | 아니요. 뒤에 따로 정한다 |
 | Q-DE14 | `chatgpt_chat` 의 동시 실행 수 | 1 |
 | Q-DE15 | 사람의 확인(로그인 끝남 등)을 무엇으로 증명하는가 | plan 28 Q-IA11 과 같다: Desktop main 의 확인을 지난 값 |
-| Q-DE16 | Akra Desktop 이 tunnel 의 연결과 감시도 맡는가 | 아니요. 첫 범위에서 tunnel frontend 는 대화 세션만 맡는다. tunnel 은 akra-tunnel 의 launcher 나 CLI 가 맡는다 |
+| Q-DE16 | Akra Desktop 이 tunnel 의 설치와 운영도 맡는가 | #3196에서 Desktop이 배포 묶음을 설치한다. 같은 패널에서 설정을 입력하고 시작·중지한다. Desktop에서 시작한 연결은 Desktop이 열려 있는 동안 복구를 시도한다 |
+
+### Desktop 관리 설치 (#3196)
+
+[R8 설치기](./17-akra-desktop/roadmap/R8-packaging-and-operations.md)는 `tunnel-runtime.json`과 압축 파일을 앱 리소스에 넣는다. 사용자는 Tunnel 패널에서 설치를 시작한다. JSON 파일은 Tunnel의 `package:runtime` 출력에 있는 `schemaVersion`, `platform`, `architecture`, `sourceCommit`, `sha256`, `bytes`를 고정한다. 설치기는 같은 디렉터리의 `.tar.gz` 파일 이름을 `source`로 받는다. 개발 검증에서는 `AKRA_DESKTOP_TUNNEL_RECEIPT`가 이 파일을 지정한다.
+
+Desktop은 압축 파일의 크기와 SHA-256을 확인한 뒤 버전별 디렉터리에 푼다. 설치된 바이트는 Desktop 사용자 데이터에 있고, 상태 확인은 기존 Tunnel 사용자 홈의 설정을 사용한다. 패널은 기존 버튼과 상태 문구를 사용해 설치 진행과 실패를 표시한다.
+
+묶음이 `desktopControlVersion` 1을 제공하면 Desktop main이 묶음의 관리 CLI에 설정, 시작, 중지 요청을 보낸다. 키는 자식 프로세스의 IPC로 보내고 Tunnel 사용자 홈의 별도 키 파일에 저장한다. Desktop에서 시작한 연결은 잠금 해제와 절전 해제 뒤 확인한다. 같은 Tunnel 홈의 Launcher와 Desktop은 공통 임대를 잡은 뒤 설정이나 연결을 바꾼다.
+
+Desktop은 중지 요청을 관리 CLI로 보내기 전에 자동 복구 설정을 지운다. 중지 응답을 받지 못해도 잠금 해제, 절전 해제 또는 Desktop 재시작으로 연결을 다시 시작하지 않는다. 사용자가 다시 시작하고 성공 응답을 받으면 자동 복구를 활성화한다.
+
+기본 홈의 Launcher와 Desktop은 기존 `tunnel-client` 상태를 공유한다. 별도 `AKRA_TUNNEL_HOME`은 자체 `client-state`를 쓴다. 상태 조회, 시작, 중지 및 복구 호출은 같은 디렉터리를 사용한다. 업그레이드 전에 별도 홈으로 실행한 연결은 이전 방식으로 종료한 뒤 새 버전에서 한 번 시작한다. 이 시작으로 새 프로필의 자동 복구를 활성화한다.
+
+Windows에서 기본 Git Bash가 없으면 Desktop은 공식 PortableGit 배포물에서 휴대용 셸을 준비한다. 아키텍처별 크기와 SHA-256을 확인한 뒤 사용자 데이터에 푼다. 새 Tunnel 설정은 이 경로를 기본 셸로 쓴다. [Git for Windows v2.56.1.windows.2](https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.2)
+
+Windows 패키지의 설치 버튼, 관리 요청, 기존 연결 상태의 확인 결과는 [R8 Windows 패키지 검증](./17-akra-desktop/roadmap/R8-packaging-and-operations.md#windows-패키지-검증-2026-12-10)에 기록한다. 실계정에서 중지한 뒤 프로세스가 종료됐고 다시 시작한 뒤 새 poll이 들어왔다. [실계정 검증](./17-akra-desktop/roadmap/R8-packaging-and-operations.md#windows-실계정-시작중지-2026-12-10)
+
+macOS arm64에서 DMG의 앱을 복사해 실행했다. 앱이 동봉 Tunnel을 설치했고, 설치된 런타임이 관리 요청을 처리했다. [R8 macOS DMG 검증](./17-akra-desktop/roadmap/R8-packaging-and-operations.md#macos-dmg-설치-및-tunnel-실행-2026-12-10)
 
 ## 16. 하지 않는 것
 
 - sentinel, Turnstile, CAPTCHA 의 우회. 지문 위장. 비공개 보내기 API 의 직접 호출.
 - 사용자가 평소 쓰는 Chrome 의 조작. 자격 증명의 자동 입력.
 - 백엔드와의 다중 턴 대화. 위임은 지시 하나와 결과 하나이다. 재개는 복구이다.
-- tunnel 런타임의 설치, 시작, 중지.
 - 여러 백엔드의 결과를 합치는 것 (합의, 투표).
 - 사용자 대화와 병렬 슬롯 실행을 위임으로 바꾸는 것.
 - webhook 서버.

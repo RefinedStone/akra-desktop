@@ -4,16 +4,59 @@
 //! history fetch, assistant/tool history, or extra upstream calls.
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use super::storage_context::VerifiedConversation;
 use crate::application::port::inbound::conversation_auxiliary_port::{
-    AuxiliaryKind, AuxiliaryRequest, MAX_FRAME_BYTES, valid_prior_users,
+    AuxiliaryKind, AuxiliaryRequest, AuxiliaryTaskEvidence, MAX_FRAME_BYTES, valid_prior_users,
 };
 
 const MAX_SOURCES: usize = 128;
 type TextDigest = [u8; 32];
+
+struct SourceRevision {
+    thread: String,
+    turn: String,
+    generation: u64,
+    user: TextDigest,
+    assistant: TextDigest,
+}
+
+impl SourceRevision {
+    fn from_request(request: &AuxiliaryRequest, generation: u64) -> Option<Self> {
+        Some(Self {
+            thread: request.thread_id.clone(),
+            turn: request.turn_id.clone(),
+            generation,
+            user: digest(&request.user, 4096)?,
+            assistant: digest(request.assistant.as_deref()?, 8192)?,
+        })
+    }
+}
+
+pub(super) struct AuxiliaryContextCheck {
+    token: String,
+    source: SourceRevision,
+    epoch: u64,
+    expires_at: Instant,
+    pub(super) workspace: String,
+    pub(super) evidence: AuxiliaryTaskEvidence,
+}
+
+impl AuxiliaryContextCheck {
+    pub(super) fn thread_id(&self) -> &str {
+        &self.source.thread
+    }
+
+    pub(super) fn matches_scope(&self, scope: &VerifiedConversation) -> bool {
+        scope.thread_id == self.source.thread
+            && scope.epoch == self.epoch
+            && scope.cwd.as_deref() == Some(self.workspace.as_str())
+    }
+}
 
 fn digest(text: &str, limit: usize) -> Option<TextDigest> {
     (!text.trim().is_empty() && text.len() <= limit).then(|| Sha256::digest(text.as_bytes()).into())
@@ -90,6 +133,8 @@ struct ObservedTurn {
     seen_turn: bool,
     completed: bool,
     next_used: bool,
+    // #3391: one explicit title regeneration per completed turn.
+    title_regenerated: bool,
     eligible: bool,
     // Only a safe, directly submitted user text for a fresh tracked root.
     prior_user_text: Option<String>,
@@ -105,6 +150,7 @@ impl ObservedTurn {
             seen_turn: false,
             completed: false,
             next_used: false,
+            title_regenerated: false,
             eligible: true,
             prior_user_text: None,
         }
@@ -272,9 +318,28 @@ struct Sources {
     history_lost: bool,
     next_generation: u64,
     invalidation: Option<SourceInvalidation>,
+    context_check: Option<AuxiliaryContextCheck>,
 }
 
 impl Sources {
+    fn matches(&self, source: &SourceRevision) -> bool {
+        let Some(turn) = self.turns.get(&source.thread) else {
+            return false;
+        };
+        !self.history_lost
+            && turn.generation == source.generation
+            && turn.eligible
+            && turn.completed
+            && turn.id == source.turn
+            && turn.user_matches(true)
+            && turn.user == source.user
+            && turn.final_digest() == Some(source.assistant)
+            && !self
+                .histories
+                .get(&source.thread)
+                .is_some_and(|history| history.blocked)
+    }
+
     fn forget_turn(&mut self, thread: &str) {
         self.turns.remove(thread);
         self.pending.retain(
@@ -282,6 +347,13 @@ impl Sources {
         );
     }
     fn invalidate(&mut self, thread: &str) {
+        if self
+            .context_check
+            .as_ref()
+            .is_some_and(|check| check.thread_id() == thread)
+        {
+            self.context_check = None;
+        }
         self.invalidation = Some(match self.invalidation.take() {
             None => SourceInvalidation::Thread(thread.to_owned()),
             Some(SourceInvalidation::Thread(previous)) if previous == thread => {
@@ -297,6 +369,7 @@ impl Sources {
         self.fresh.clear();
         self.turns.clear();
         self.pending.clear();
+        self.context_check = None;
         self.invalidation = Some(SourceInvalidation::All);
     }
 
@@ -599,6 +672,11 @@ impl Sources {
     }
 
     fn authorize(&mut self, request: &AuxiliaryRequest) -> bool {
+        let history_ok = !self.history_lost
+            && !self
+                .histories
+                .get(&request.thread_id)
+                .is_some_and(|history| history.blocked);
         let Some(turn) = self.turns.get_mut(&request.thread_id) else {
             return false;
         };
@@ -608,29 +686,33 @@ impl Sources {
         {
             return false;
         }
-        match request.kind {
-            AuxiliaryKind::Title => {
-                request.assistant.is_none()
-                    && turn.user_matches(false)
-                    && self.fresh.remove(&request.thread_id)
+        // A completed turn this connection observed, with the same user text and final answer.
+        let completed_source = |turn: &ObservedTurn| {
+            history_ok
+                && turn.completed
+                && turn.user_matches(true)
+                && turn.final_digest().is_some_and(|hash| {
+                    request
+                        .assistant
+                        .as_deref()
+                        .and_then(|text| digest(text, 8192))
+                        == Some(hash)
+                })
+        };
+        match (request.kind, request.assistant.is_some()) {
+            (AuxiliaryKind::Title, false) => {
+                turn.user_matches(false) && self.fresh.remove(&request.thread_id)
             }
-            AuxiliaryKind::NextPrompt => {
-                if self.history_lost
-                    || self
-                        .histories
-                        .get(&request.thread_id)
-                        .is_some_and(|history| history.blocked)
-                    || turn.next_used
-                    || !turn.completed
-                    || !turn.user_matches(true)
-                    || turn.final_digest().is_none_or(|hash| {
-                        request
-                            .assistant
-                            .as_deref()
-                            .and_then(|text| digest(text, 8192))
-                            != Some(hash)
-                    })
-                {
+            // #3391: a person asked to regenerate the title from the latest completed turn.
+            (AuxiliaryKind::Title, true) => {
+                if turn.title_regenerated || !completed_source(turn) {
+                    return false;
+                }
+                turn.title_regenerated = true;
+                true
+            }
+            (AuxiliaryKind::NextPrompt, _) => {
+                if turn.next_used || !completed_source(turn) {
                     return false;
                 }
                 turn.next_used = true;
@@ -685,7 +767,7 @@ impl AuxiliarySources {
         }
         let generation = sources.turns.get(&request.thread_id)?.generation;
         Some((
-            if request.kind == AuxiliaryKind::NextPrompt {
+            if request.kind == AuxiliaryKind::NextPrompt || request.assistant.is_some() {
                 sources
                     .histories
                     .get(&request.thread_id)
@@ -703,31 +785,65 @@ impl AuxiliarySources {
         self.authorize_generation(request).map(|(prior, _)| prior)
     }
 
-    pub(super) fn still_current(&self, request: &AuxiliaryRequest, generation: u64) -> bool {
-        let Ok(sources) = self.0.lock() else {
-            return false;
+    /// #3402: a person's regeneration that met a busy slot did not run; let it be asked again.
+    pub(super) fn release_title_regeneration(&self, request: &AuxiliaryRequest) {
+        let Ok(mut sources) = self.0.lock() else {
+            return;
         };
-        let Some(turn) = sources.turns.get(&request.thread_id) else {
-            return false;
-        };
-        !sources.history_lost
-            && turn.generation == generation
-            && turn.eligible
-            && turn.completed
+        if let Some(turn) = sources.turns.get_mut(&request.thread_id)
             && turn.id == request.turn_id
-            && turn.user_matches(true)
-            && digest(&request.user, 4096) == Some(turn.user)
-            && turn.final_digest().is_some_and(|hash| {
-                request
-                    .assistant
-                    .as_deref()
-                    .and_then(|text| digest(text, 8192))
-                    == Some(hash)
-            })
-            && !sources
-                .histories
-                .get(&request.thread_id)
-                .is_some_and(|history| history.blocked)
+        {
+            turn.title_regenerated = false;
+        }
+    }
+
+    pub(super) fn still_current(&self, request: &AuxiliaryRequest, generation: u64) -> bool {
+        SourceRevision::from_request(request, generation).is_some_and(|revision| {
+            self.0
+                .lock()
+                .is_ok_and(|sources| sources.matches(&revision))
+        })
+    }
+
+    pub(super) fn remember_context_check(
+        &self,
+        request: &AuxiliaryRequest,
+        generation: u64,
+        scope: VerifiedConversation,
+        evidence: AuxiliaryTaskEvidence,
+    ) -> Option<String> {
+        let source = SourceRevision::from_request(request, generation)?;
+        let mut sources = self.0.lock().ok()?;
+        if !sources.matches(&source) || scope.thread_id != source.thread {
+            return None;
+        }
+        let token = format!("{:032x}", rand::random::<u128>());
+        sources.context_check = Some(AuxiliaryContextCheck {
+            token: token.clone(),
+            source,
+            epoch: scope.epoch,
+            expires_at: Instant::now() + Duration::from_secs(60),
+            workspace: scope.cwd?,
+            evidence,
+        });
+        Some(token)
+    }
+
+    pub(super) fn take_context_check(&self, token: &str) -> Option<AuxiliaryContextCheck> {
+        let mut sources = self.0.lock().ok()?;
+        if sources.context_check.as_ref()?.token != token {
+            return None;
+        }
+        let check = sources.context_check.take()?;
+        (Instant::now() < check.expires_at && sources.matches(&check.source)).then_some(check)
+    }
+
+    pub(super) fn context_check_current(&self, check: &AuxiliaryContextCheck) -> bool {
+        Instant::now() < check.expires_at
+            && self
+                .0
+                .lock()
+                .is_ok_and(|sources| sources.matches(&check.source))
     }
 
     #[cfg(test)]
@@ -748,6 +864,7 @@ mod tests {
             turn_id: "u".into(),
             user: user.into(),
             assistant: assistant.map(str::to_owned),
+            check_task_evidence: false,
         }
     }
 
@@ -792,6 +909,30 @@ mod tests {
         assert!(!sources.authorize(&next));
     }
 
+    // #3391: an explicit regeneration needs the same completed source as a next prompt,
+    // once per completed turn, and does not consume the next-prompt use.
+    #[test]
+    fn title_regeneration_needs_the_completed_final_once_per_turn() {
+        let sources = fresh();
+        let regenerate = request(AuxiliaryKind::Title, "fix Kafka", Some("done"));
+        assert!(!sources.authorize(&regenerate), "not completed yet");
+        let _ = sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"user","type":"userMessage","content":[{"type":"text","text":"fix Kafka","text_elements":[]}]}}}).to_string());
+        let _ = sources.upstream_message(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"id":"a","type":"agentMessage","phase":"final_answer","text":"done"}}}).to_string());
+        let _ = sources.upstream_message(&json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed","items":[]}}}).to_string());
+        assert!(!sources.authorize(&request(
+            AuxiliaryKind::Title,
+            "fix Kafka",
+            Some("invented")
+        )));
+        assert!(sources.authorize(&regenerate));
+        assert!(!sources.authorize(&regenerate), "once per completed turn");
+        assert!(sources.authorize(&request(
+            AuxiliaryKind::NextPrompt,
+            "fix Kafka",
+            Some("done")
+        )));
+    }
+
     #[test]
     fn next_prompt_requires_observed_user_and_current_final_item() {
         let sources = fresh();
@@ -833,6 +974,45 @@ mod tests {
 
     fn complete(sources: &AuxiliarySources, items: Vec<Value>) {
         let _ = sources.upstream_message(&json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed","items":items}}}).to_string());
+    }
+
+    #[test]
+    fn evidence_check_is_connection_bound_single_use_and_tracks_the_final() {
+        let sources = fresh();
+        complete(
+            &sources,
+            vec![user_item("user"), answer("a", "final_answer", "done")],
+        );
+        let next = request(AuxiliaryKind::NextPrompt, "fix Kafka", Some("done"));
+        let (_, generation) = sources.authorize_generation(&next).unwrap();
+        let scope = VerifiedConversation {
+            thread_id: "t".into(),
+            cwd: Some("workspace".into()),
+            epoch: 1,
+            current_epoch: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1)),
+        };
+        let evidence = AuxiliaryTaskEvidence {
+            planning_revision: 1,
+            evidence_revision: 2,
+            host_passed: 1,
+            host_failed: 0,
+        };
+        let token = sources
+            .remember_context_check(&next, generation, scope.clone(), evidence)
+            .unwrap();
+        assert!(fresh().take_context_check(&token).is_none());
+        assert!(sources.take_context_check("wrong").is_none());
+        let check = sources.take_context_check(&token).unwrap();
+        assert!(sources.take_context_check(&token).is_none());
+        assert!(check.matches_scope(&scope));
+        assert!(!check.matches_scope(&VerifiedConversation { epoch: 2, ..scope }));
+        assert!(sources.context_check_current(&check));
+        notification(
+            &sources,
+            "item/completed",
+            answer("a", "final_answer", "changed"),
+        );
+        assert!(!sources.context_check_current(&check));
     }
 
     #[test]
@@ -1010,6 +1190,7 @@ mod context_tests {
             turn_id: format!("u{seq}"),
             user: user.into(),
             assistant: Some(assistant.into()),
+            check_task_evidence: false,
         }
     }
     #[test]

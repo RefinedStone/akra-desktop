@@ -590,6 +590,19 @@ pub fn set_windows_private_acl(file: &File, directory: bool) -> Result<()> {
 }
 
 pub fn validate_windows_private_owner_and_acl(path: &Path, file: &File) -> Result<()> {
+    validate_windows_owner_acl(path, file, false)
+}
+
+/// The legacy Git journal is an ordinary file in an already anchored private
+/// directory. Windows may give it the token's default file DACL: current owner
+/// plus LocalSystem and local built-in Administrators. These two privileged
+/// identities can already access this runtime as OS administrators. Do not use
+/// this narrower file policy for authority stores or directory ancestors.
+pub fn validate_windows_existing_git_journal_acl(path: &Path, file: &File) -> Result<()> {
+    validate_windows_owner_acl(path, file, true)
+}
+
+fn validate_windows_owner_acl(path: &Path, file: &File, existing_git_journal: bool) -> Result<()> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HANDLE};
     use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
@@ -664,6 +677,27 @@ pub fn validate_windows_private_owner_and_acl(path: &Path, file: &File) -> Resul
     };
     let dacl_protected = control_read && control & SE_DACL_PROTECTED != 0;
     let ace_count = acl_information_read.then_some(acl_size.AceCount);
+    if existing_git_journal {
+        if owner_matches
+            && control_read
+            && control & windows_sys::Win32::Security::SE_SELF_RELATIVE != 0
+            && let Some(count @ 1..=3) = ace_count
+            // SAFETY: both pointers came from the live GetSecurityInfo allocation;
+            // GetAclInformation established the number of entries and used bytes.
+            && unsafe {
+                existing_git_journal_trustees(
+                    descriptor,
+                    acl,
+                    acl_size.AclBytesInUse as usize,
+                    current_user.sid,
+                    count,
+                )
+            }
+        {
+            return Ok(());
+        }
+        return Err(anyhow!("unexpected Windows Git journal ACL"));
+    }
     if !descriptor_present || !owner_matches || !dacl_protected || ace_count != Some(1) {
         return Err(anyhow!(
             "private Windows ACL is not owner-bound: {} (descriptor_present={descriptor_present}, owner_present={owner_present}, dacl_present={dacl_present}, owner_matches={owner_matches}, dacl_protected={dacl_protected}, ace_count={ace_count:?}, GetSecurityDescriptorControl_error={control_error:?}, GetAclInformation_error={acl_information_error:?})",
@@ -699,6 +733,107 @@ pub fn validate_windows_private_owner_and_acl(path: &Path, file: &File) -> Resul
         ));
     }
     Ok(())
+}
+
+// This is not the executable ACL policy: even read-only grants to unknown
+// principals are refused, as are any ACE types other than standard allows.
+unsafe fn existing_git_journal_trustees(
+    descriptor: windows_sys::Win32::Security::PSECURITY_DESCRIPTOR,
+    acl: *mut windows_sys::Win32::Security::ACL,
+    bytes_in_use: usize,
+    current_user: windows_sys::Win32::Security::PSID,
+    count: u32,
+) -> bool {
+    use windows_sys::Win32::Security::{
+        ACCESS_ALLOWED_ACE, ACL, EqualSid, GetSecurityDescriptorLength, INHERIT_ONLY_ACE,
+        IsValidAcl, IsValidSecurityDescriptor, IsValidSid, IsWellKnownSid,
+        WinBuiltinAdministratorsSid, WinLocalSystemSid,
+    };
+    use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
+
+    // SAFETY: the caller owns the live descriptor from GetSecurityInfo and passed its
+    // non-null DACL after checking the self-relative control bit and GetAclInformation.
+    if unsafe { IsValidSecurityDescriptor(descriptor) } == 0 || unsafe { IsValidAcl(acl) } == 0 {
+        return false;
+    }
+    // SAFETY: Windows validated this self-relative descriptor above.
+    let descriptor_len = unsafe { GetSecurityDescriptorLength(descriptor) } as usize;
+    let acl_header_len = std::mem::size_of::<ACL>();
+    let Some(acl_offset) = acl.addr().checked_sub(descriptor.addr()) else {
+        return false;
+    };
+    if !acl.addr().is_multiple_of(std::mem::align_of::<u32>())
+        || !(acl_header_len..=usize::from(u16::MAX)).contains(&bytes_in_use)
+        || acl_offset
+            .checked_add(bytes_in_use)
+            .is_none_or(|end| end > descriptor_len)
+    {
+        return false;
+    }
+    // SAFETY: the used ACL bytes are contained in the live descriptor allocation.
+    // GetAclInformation excludes unused ACL storage. We never follow a per-ACE pointer.
+    let acl_bytes = unsafe { std::slice::from_raw_parts(acl.cast::<u8>(), bytes_in_use) };
+    let Some(mut remaining) = acl_bytes.get(acl_header_len..) else {
+        return false;
+    };
+    let sid_offset = std::mem::offset_of!(ACCESS_ALLOWED_ACE, SidStart);
+    const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+    let mut seen = 0;
+    for _ in 0..count {
+        let Some(&[ace_type, flags, size_low, size_high]) = remaining.first_chunk::<4>() else {
+            return false;
+        };
+        let len = usize::from(u16::from_le_bytes([size_low, size_high]));
+        if ace_type != ACCESS_ALLOWED_ACE_TYPE
+            || u32::from(flags) & INHERIT_ONLY_ACE != 0
+            || !len.is_multiple_of(std::mem::align_of::<u32>())
+        {
+            return false;
+        }
+        let Some((ace, rest)) = remaining.split_at_checked(len) else {
+            return false;
+        };
+        remaining = rest;
+        let Some(mask) = ace
+            .get(4..sid_offset)
+            .and_then(|mask| mask.first_chunk::<4>())
+        else {
+            return false;
+        };
+        let Some(sid) = ace.get(sid_offset..) else {
+            return false;
+        };
+        let Some(sid_header) = sid.first_chunk::<8>() else {
+            return false;
+        };
+        // SID's fixed 8-byte header is followed by SubAuthorityCount DWORDs.
+        if sid.len() < 8 + usize::from(sid_header[1]) * 4 {
+            return false;
+        }
+        let sid = sid.as_ptr().cast_mut().cast();
+        // SAFETY: this SID is DWORD-aligned and its entire declared length is within this ACE.
+        // current_user belongs to the caller's live token buffer.
+        if unsafe { IsValidSid(sid) } == 0 {
+            return false;
+        }
+        let trustee = if unsafe { EqualSid(sid, current_user) } != 0 {
+            if u32::from_le_bytes(*mask) & FILE_ALL_ACCESS != FILE_ALL_ACCESS {
+                return false;
+            }
+            1
+        } else if unsafe { IsWellKnownSid(sid, WinLocalSystemSid) } != 0 {
+            2
+        } else if unsafe { IsWellKnownSid(sid, WinBuiltinAdministratorsSid) } != 0 {
+            4
+        } else {
+            return false;
+        };
+        if seen & trustee != 0 {
+            return false;
+        }
+        seen |= trustee;
+    }
+    remaining.is_empty() && seen & 1 != 0
 }
 
 pub fn validate_windows_trusted_executable_acl(

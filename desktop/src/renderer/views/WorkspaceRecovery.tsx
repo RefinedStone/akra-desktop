@@ -34,7 +34,7 @@ export function WorkspaceRecovery({ cwd, request }: { readonly cwd: string; read
           <strong>{item.record.requestId}</strong>
           <span style={{ overflowWrap: "anywhere" }}>{item.record.workspaceDir}</span>
           <span style={{ overflowWrap: "anywhere" }}>{item.record.branch}</span>
-          <span className="muted">준비 상태: {item.record.state} · 정리 보류</span>
+          <span className="muted">준비 상태: {item.record.state} · 정리 보류 · 작업 공간 보존</span>
           <span className="muted">현재 HEAD: {item.currentHead ?? "확인 불가"}</span>
           {item.record.reason && <p>{workspaceRecoveryReason(item.record.reason)}</p>}
           <ul>{item.reasons.map(reason => <li key={reason}>{workspaceRecoveryReason(reason)}</li>)}</ul>

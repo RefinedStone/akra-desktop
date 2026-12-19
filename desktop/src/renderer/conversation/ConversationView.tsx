@@ -9,6 +9,7 @@ import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
 import { Icon, type IconName } from "../design/icons";
 import type { TaskDraftSource } from "../kernel/TaskEditor";
 import { ConversationStoreContext, useConversationStore } from "../session/desktopStore";
+import { useSettings } from "../session/settingsStore";
 import { openPanel, useUiStore } from "../session/uiStore";
 import { AgentAnswerContext, AgentAskCard } from "./AgentAskCard";
 import { answeredAgentIds, answeredAskIds } from "./agentAsk";
@@ -22,6 +23,7 @@ import { DiffFileList } from "./DiffView";
 import { TurnChanges } from "./TurnChanges";
 import { findTurns, matchRanges } from "./find";
 import { ItemView } from "./ItemView";
+import { Slot } from "../slots";
 import { Markdown } from "./Markdown";
 import type { TurnView } from "./transcript";
 import { activitySummary, advisoryResult, formatDuration, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock } from "./turnBlocks";
@@ -34,19 +36,26 @@ const STEP_VERB: Record<StepKind, string> = { read: "읽음", search: "검색", 
 
 const REQUEST_VERB: Partial<Record<StepKind, string>> = { command: "명령", edit: "파일 변경", tool: "도구" };
 
-/** 도구 실행 카드이다 (#2378). 접힌 채로 시작하고, 펼치면 보존된 출력과 오류를 보인다. 아이템 객체와 턴 상태가 같으면 다시 그리지 않는다. */
-const StepRow = memo(function StepRow({ step, turnStatus }: { step: StepItem; turnStatus: TurnStatus }) {
+/** 보존된 실행 출력과 오류를 보여 준다. */
+const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step: StepItem; turnStatus: TurnStatus; defaultOpen: boolean }) {
   const status = stepStatus(step, turnStatus);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
+  const [revealedRequest, setRevealedRequest] = useState<StepItem | null>(null);
   const kind = stepKind(step);
   const detail = stepDetail(step);
   const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.output || detail.error);
+  const expanded = hasDetail && open;
   const unverified = isUnverifiedChatgptTool(step);
+  const hasRequestArguments = unverified && step.type === "mcpToolCall" && step.arguments != null;
+  const requestArgumentsVisible = revealedRequest === step;
   const advisory = advisoryResult(step);
   const durationMs = advisory ? advisory.durationMs : !unverified && "durationMs" in step ? step.durationMs : null;
   return (
     <li className={`step step-${status}`} data-testid={stepTestId(step)} data-status={status}>
-      <button type="button" className="step-line" onClick={() => setOpen(!open)} disabled={!hasDetail} aria-expanded={open}>
+      <button type="button" className="step-line" onClick={() => {
+        setOpen(!expanded);
+        setRevealedRequest(null);
+      }} disabled={!hasDetail} aria-expanded={expanded}>
         <Icon name={STEP_ICON[kind]} size={13} />
         <span className="step-verb">{unverified ? REQUEST_VERB[kind] ?? STEP_VERB[kind] : STEP_VERB[kind]}</span>
         <code>{stepSummary(step)}</code>
@@ -59,11 +68,22 @@ const StepRow = memo(function StepRow({ step, turnStatus }: { step: StepItem; tu
         {/* Tunnel 의 같은 사용자 기록이다. 확인된 결과로 보이지 않게 "참고" 를 붙인다 (plan 37 D1 결정 가). */}
         {advisory && <span className="badge badge-warn" data-testid="step-advisory" title="Tunnel 기록입니다. 검증되지 않았습니다.">참고: {advisory.label}</span>}
         {durationMs !== null && <span className="step-duration">{formatDuration(durationMs)}</span>}
-        {hasDetail && <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />}
+        {hasDetail && <Icon name={expanded ? "chevronDown" : "chevronRight"} size={12} />}
       </button>
-      {open && detail.error && <p className="step-error">{detail.error}</p>}
-      {open && detail.output && <pre className="step-output">{detail.output}</pre>}
-      {open && step.type === "fileChange" && (
+      {expanded && detail.error && <p className="step-error">{detail.error}</p>}
+      {expanded && detail.output && <pre className="step-output">{detail.output}</pre>}
+      {expanded && hasRequestArguments && (
+        <>
+          <button type="button" className="ghost step-arguments-toggle" aria-expanded={requestArgumentsVisible}
+            onClick={() => setRevealedRequest(requestArgumentsVisible ? null : step)}>
+            {requestArgumentsVisible ? "요청 인자 숨기기" : "요청 인자 보기"}
+          </button>
+          {requestArgumentsVisible && <pre className="step-output" data-testid="step-request-arguments">
+            {JSON.stringify(step.arguments, null, 2)}
+          </pre>}
+        </>
+      )}
+      {expanded && step.type === "fileChange" && (
         <>
           <DiffFileList files={step.changes.map(diffFileFromChange)} defaultOpen />
           <button type="button" className="ghost step-review" onClick={() => openPanel("review")}>
@@ -75,16 +95,17 @@ const StepRow = memo(function StepRow({ step, turnStatus }: { step: StepItem; tu
   );
 });
 
-/** 진행 중이거나 실패가 있으면 펼친다. 끝난 작업 묶음은 한 줄로 접는다. */
+/** 보통 보기에서의 진행·실패 표시를 유지하고, 자세히 보기에서 결과까지 펼친다. */
 function Activity({ steps, turnStatus }: { steps: StepItem[]; turnStatus: TurnStatus }) {
+  const detailed = useSettings(state => state.conversationDetail === "detailed");
   const statuses = steps.map((step) => stepStatus(step, turnStatus));
   const live = statuses.includes("running");
   const failed = statuses.filter((status) => status === "failed").length;
-  const [open, setOpen] = useState<boolean | null>(null);
-  const shown = open ?? (live || failed > 0);
+  const [override, setOverride] = useState<{detailed: boolean; open: boolean} | null>(null);
+  const shown = override?.detailed === detailed ? override.open : detailed || live || failed > 0;
   return (
     <div className="activity" data-testid="item-activity">
-      <button type="button" className="activity-summary" onClick={() => setOpen(!shown)} aria-expanded={shown}>
+      <button type="button" className="activity-summary" onClick={() => setOverride({detailed, open: !shown})} aria-expanded={shown}>
         <Icon name={shown ? "chevronDown" : "chevronRight"} size={12} />
         <span>{activitySummary(steps)}</span>
         {failed > 0 && <span className="badge badge-bad">실패 {failed}</span>}
@@ -92,7 +113,7 @@ function Activity({ steps, turnStatus }: { steps: StepItem[]; turnStatus: TurnSt
       {shown && (
         <ul className="steps">
           {steps.map((step) => (
-            <StepRow key={step.id} step={step} turnStatus={turnStatus} />
+            <StepRow key={JSON.stringify([step.id, detailed])} step={step} turnStatus={turnStatus} defaultOpen={detailed} />
           ))}
         </ul>
       )}
@@ -550,6 +571,9 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
   };
 
   return (
+    <>
+    {/* 대화 위의 자리이다. 다른 배너처럼 대화 상자 밖에 두어 찾기 막대와 겹치지 않는다. 제품은 비워 둔다 (plan 45). */}
+    <Slot name="conversation-top" />
     <div className="conversation-wrap">
       {findOpen && (
         <div className="find-bar" role="search" data-testid="find-bar">
@@ -633,6 +657,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
             })}
           </div>
           </AgentAnswerContext.Provider>
+          <Slot name="conversation-end" />
         </div>
       </section>
       {!atBottom && (
@@ -650,5 +675,6 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
         </button>
       )}
     </div>
+    </>
   );
 }

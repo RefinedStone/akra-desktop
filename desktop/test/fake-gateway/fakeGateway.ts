@@ -77,10 +77,11 @@ export interface FakeGateway {
   switchChatAccount(account: FakeChatAccount): void;
   /** 서버를 유지한 채 접속만 끊어 재접속을 시험한다. */
   disconnectClients(): void;
+  activeConnectionCount(host?: string): number;
   /** 붙어 있는 local 커널 연결에만 상태 이벤트를 보낸다. */
   sendExtensionChange(kernel: string, change?: Record<string, unknown>): void;
   sendKernelEvent(event: unknown): void;
-  sendAppServerNotification(method: string, params: unknown): void;
+  sendAppServerNotification(method: string, params: unknown, host?: string): void;
   sendProviderChange(change: unknown): void;
   close(): Promise<void>;
 }
@@ -218,7 +219,7 @@ export async function startFakeGateway(
   recordingPaths: string | string[],
   options: {
     kernel?: FakeKernel;
-    onRequest?(method: string, params: Record<string, unknown>): void;
+    onRequest?(method: string, params: Record<string, unknown>, host: string): void;
     /** Synthetic native-owner provider responses; never calls a real provider or credential store. */
     providerServices?(method: string, params: Record<string, unknown>): FakeKernelReply | Promise<FakeKernelReply>;
     /** app-server 요청의 합성 답이다 (예: thread/fork, #2625). undefined 를 돌려주면 다음 규칙(녹화)으로 답한다. */
@@ -358,7 +359,7 @@ export async function startFakeGateway(
         return;
       }
       (remote ? remoteReceivedMethods : receivedMethods).push(message.method);
-      options.onRequest?.(message.method, message.params ?? {});
+      options.onRequest?.(message.method, message.params ?? {}, host);
       const hasId = message.id !== undefined && message.id !== null;
       if (hasId && (message.method.startsWith("akra/providerCredentials/") || message.method.startsWith("akra/providers/"))) {
         if (remote || !options.providerServices) {
@@ -555,6 +556,9 @@ export async function startFakeGateway(
     disconnectClients() {
       for (const client of sockets.clients) client.terminate();
     },
+    activeConnectionCount(host = "local") {
+      return hostSockets.get(host)?.size ?? 0;
+    },
     sendExtensionChange(kernel, change = {}) {
       for (const socket of new Set([...kernelClients, ...extensionClients])) {
         if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ jsonrpc: "2.0", method: "akra/kernel/extensions/changed", params: { ...change, kernel } }));
@@ -572,9 +576,9 @@ export async function startFakeGateway(
         }
       }
     },
-    sendAppServerNotification(method, params) {
+    sendAppServerNotification(method, params, host = "local") {
       const text = JSON.stringify({ jsonrpc: "2.0", method, params });
-      for (const socket of localClients) if (socket.readyState === socket.OPEN) socket.send(text);
+      for (const socket of hostSockets.get(host) ?? []) if (socket.readyState === socket.OPEN) socket.send(text);
     },
     close: async () => {
       for (const client of sockets.clients) {

@@ -37,3 +37,14 @@ Each case used the same fixture definition and task ID from accepted criteria th
 In each case the final integration ref matched the commit in `task_result`. A worker report, a host pass, a waiver, the fake PR response, and the real local ref update are separate observations. No external issue was linked or closed. No real PR was merged and no product model turn ran.
 
 **Gate status:** both linked jobs passed the library target (6,473 passed, 0 failed, 26 ignored). They subsequently failed `production_driving_adapters_depend_on_inbound_ports_not_application_services` in the architecture test target because the gateway evidence preview imported an application service type. The fixture pass is not an overall Rust or CI Gate pass.
+
+## Task attention and document handoff (#3412)
+
+On 2026-12-10 KST, Windows 11 Pro x64 build 26300 used Rust 1.95.0 MSVC. The code under test matches `f63dc73fe9701dfb7647c20e3075d1bc2d012850`. The rebase added only an unrelated measurement document. The test executable SHA-256 was `e78a3992002067fca2a4ceae7f6eeb7edf8a40169ab439051e9af78ff4effd93`.
+
+```powershell
+cargo test --locked --offline --lib dispatch_hands_the_leased_task_document_manifest_to_the_worker -- --nocapture
+cargo test --locked --offline --lib attention_requires_an_active_wait_and_disappears_when_it_is_rearmed -- --nocapture
+```
+
+Both commands exited 0. The document handoff test took 13.57 seconds and the attention test took 1.76 seconds. The handoff fixture used a real Git worktree and SQLite authority and ledger. A test worker captured its first input. The task ID matched the queue and the lease. The manifest ID resolved to the stored selection. The input contained the selected document and its observed version. The excluded document, the repository-only document, and the selected document's URL query were absent from that input. The attention fixture verified the same task ID on the raised item and verified that the item cleared after recheck. Model turns were 0.

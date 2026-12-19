@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { writeReleasePackageSbom } from "./release-package-sbom.mjs";
+
 const REGISTRY = "https://registry.npmjs.org";
 const PACKAGE_NAME = "@refinedstone/akra";
 const STAGING_DIST_TAG = "release-staging";
@@ -32,6 +34,12 @@ function parseArgs(argv) {
         break;
       case "--tag":
         args.tag = argv[++index] ?? "";
+        break;
+      case "--sbom-dir":
+        args.sbomDirectory = argv[++index];
+        if (!args.sbomDirectory || args.sbomDirectory.startsWith("--")) {
+          throw new Error("--sbom-dir requires an output directory");
+        }
         break;
       default:
         throw new Error(`unsupported option: ${arg}`);
@@ -541,7 +549,7 @@ function reconcileDistTag(tag, requestedVersion, runtime) {
   );
 }
 
-function publishPackage(packageDir, tag, expectedVersion, runner) {
+function publishPackage({ packageDir, tag, expectedVersion, sbomDirectory }, runner) {
   const packageJson = readPackage(packageDir, tag, expectedVersion);
   const spec = `${packageJson.name}@${packageJson.version}`;
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "akra-npm-pack-"));
@@ -553,6 +561,18 @@ function publishPackage(packageDir, tag, expectedVersion, runner) {
       tempDir,
       runtime,
     );
+    if (sbomDirectory) {
+      try {
+        writeReleasePackageSbom(tarballPath, sbomDirectory, {
+          integrity: localIntegrity,
+          version: expectedVersion,
+          sourceTag: process.env.GITHUB_REF_NAME,
+          sourceSha: process.env.GITHUB_SHA,
+        });
+      } catch (error) {
+        console.warn(`Advisory npm SBOM for ${spec} failed: ${error.message.split("\n")[0]}`);
+      }
+    }
     const remoteIntegrity = publishedIntegrity(spec, runtime);
     if (remoteIntegrity !== null) {
       assertIntegrity(spec, localIntegrity, remoteIntegrity);
@@ -608,7 +628,8 @@ function publishPackage(packageDir, tag, expectedVersion, runner) {
 export function publishMain(argv, runner = runInstalledNpm) {
   try {
     const args = parseArgs(argv);
-    publishPackage(path.resolve(args.packageDir), args.tag, args.expectedVersion, runner);
+    args.packageDir = path.resolve(args.packageDir);
+    publishPackage(args, runner);
     return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

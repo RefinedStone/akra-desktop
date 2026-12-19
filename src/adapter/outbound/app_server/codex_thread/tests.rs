@@ -247,6 +247,7 @@ async fn codex_thread_auth_gate_requires_chatgpt_subscription_before_send() {
         ("auth_api_key", AUTH_UNAVAILABLE),
         ("auth_tools_enabled", CONFIG_INCOMPATIBLE),
         ("wrong_endpoint", CONFIG_INCOMPATIBLE),
+        ("pinned_api_endpoint", CONFIG_INCOMPATIBLE),
     ] {
         let fixture = Fixture::new(scenario);
         let health = fixture.driver().health().await;

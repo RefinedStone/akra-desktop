@@ -5,6 +5,7 @@ pub mod issue_creation;
  */
 pub mod admin_debug_harness;
 pub mod app_server_prompt_log_query;
+pub mod goal_orchestration;
 pub mod kernel_command;
 // stored_command 는 저장 명령을 planning 서비스로 실행한다 (plan 18 K4-9d).
 pub mod stored_command;
@@ -15,6 +16,7 @@ pub mod task_verification;
 // conversation_service는 사용자 turn과 app-server 스트림을 대화 단위로 조율한다.
 pub mod conversation_service;
 // github_review_poller_service는 GitHub review thread 상태를 polling 유스케이스로 묶는다.
+pub(crate) mod delegation;
 pub mod github_review_poller_service;
 pub mod pr_review;
 // review_center는 approval/review inbox와 thread/history 조회를 application read facade로 묶는다.
@@ -115,4 +117,5 @@ pub mod conversation_workspace;
 
 pub mod git_operator;
 
+pub(crate) mod goals;
 pub mod pr_creation_offer;

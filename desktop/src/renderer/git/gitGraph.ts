@@ -10,7 +10,7 @@ export const GIT_COMMIT_METHOD = "akra/git/commit";
 /** Gateway 가 한 번에 주는 줄 수의 최댓값이다. */
 export const GIT_GRAPH_PAGE_LIMIT_MAX = 1000;
 
-export type GitRefKind = "local_branch" | "remote_branch" | "tag" | "backup";
+export type GitRefKind = "local_branch" | "remote_branch" | "tag" | "backup" | "stash";
 
 export interface GitRef {
   /** 짧은 이름이다 (`main`, `origin/main`, `v1.0`). */
@@ -106,7 +106,7 @@ export interface GitCommitDetail {
   diffTooLarge: boolean;
 }
 
-const REF_KINDS: readonly GitRefKind[] = ["local_branch", "remote_branch", "tag", "backup"];
+const REF_KINDS: readonly GitRefKind[] = ["local_branch", "remote_branch", "tag", "backup", "stash"];
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
@@ -312,7 +312,7 @@ export function refLabels(refs: readonly GitRef[], head: string | null): Map<str
     if (parts && local) local.syncedRemotes.push(parts.remote);
     else labelsAt(ref.target).push({ name: ref.name, kind: ref.kind, head: false, syncedRemotes: [] });
   }
-  for (const kind of ["tag", "backup"] as const) {
+  for (const kind of ["tag", "backup", "stash"] as const) {
     for (const ref of refs.filter((candidate) => candidate.kind === kind)) {
       labelsAt(ref.target).push({ name: ref.name, kind: ref.kind, head: false, syncedRemotes: [] });
     }

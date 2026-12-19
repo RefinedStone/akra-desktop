@@ -683,6 +683,21 @@ pub struct KernelEventPage {
     /// 이 커널의 기록기 상태이다. 기록기가 없는 커널(TUI)은 비운다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recorder: Option<KernelRecorderHealth>,
+    /// 이 쪽을 답한 커널 실행이다 (#3738). 기록이 없는 커널은 비운다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<KernelEventStream>,
+}
+
+/*
+ * cursor 가 속한 커널 실행이다 (#3738). 커널을 다시 조립하면 `id` 가 바뀐다. 강제 종료 뒤의 새 커널은 잃은 기록의
+ * sequence 를 다시 쓴다 (kernel-crash-recovery C5). 그래서 cursor 는 `id` 와 함께만 뜻이 있다. `base` 는 이 실행이
+ * 시작할 때 디스크에 있던 마지막 sequence 이다. `id` 가 바뀌었고 내 cursor 가 `base` 보다 크면, 그 사이의 기록은
+ * 이전 실행의 것이라서 지금 기록과 다를 수 있다. `base` 부터 다시 읽고 그 구간을 잃은 것으로 본다.
+ */
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct KernelEventStream {
+    pub id: String,
+    pub base: i64,
 }
 
 /*

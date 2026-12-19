@@ -1,6 +1,6 @@
 // 설정 화면이다 (plan 26 S1). 글자 크기(Z4), 알림(A2), 잠자기 방지(W5), 화면 밝기와 확대를 한곳에서 바꾼다.
 // 값은 main 이 저장하고 모든 창에 적용한다. 위의 입력란은 항목의 이름과 설명에서 찾는다.
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AuxiliaryKindUsage, AuxiliaryUsageSnapshot, TokenObservation } from "../session/auxiliaryUsage";
 
 import { type AppSettings, DEFAULT_SETTINGS, type FontArea, type KeepAwakeMode, MAX_FONT_PX, MIN_FONT_PX, type NotificationMode } from "../../shared/settings";
@@ -92,8 +92,7 @@ function ZoomControl() {
 function DelegatedChatControl() {
   const { state, changing, error, setEnabled } = useDelegatedChatSettings();
   const restricted = state?.reason === "restricted_environment";
-  const retryConnection = state?.enabled && !state.active
-    && ["tunnel_missing", "tunnel_invalid", "start_failed"].includes(state.reason ?? "");
+  const retryConnection = state?.enabled && !state.active && state.reason === "start_failed";
   return <div>
     <label>
       <input type="checkbox" checked={state?.enabled ?? false}
@@ -224,6 +223,15 @@ function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?:
     },
     ...fontRows,
     {
+      id: "conversation-detail",
+      section: "대화",
+      label: "대화 보기 수준",
+      hint: "자세히를 선택하면 도구 호출과 결과를 기본으로 펼칩니다.",
+      control: <Segmented value={settings.conversationDetail}
+        options={[["normal", "보통"], ["detailed", "자세히"]]}
+        onChange={conversationDetail => updateSettings({ conversationDetail })} testId="settings-conversation-detail" />,
+    },
+    {
       id: "auto-title",
       section: "대화",
       label: "AI 대화 제목",
@@ -247,7 +255,7 @@ function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?:
     {
       id: "delegated-chat",
       section: "Tunnel",
-      label: "ChatGPT 위임",
+      label: "ChatGPT 위임 · 선택한 지시만 보내기",
       hint: "선택한 지시를 이 PC의 ChatGPT 계정으로 보냅니다. 켜기 전에 내용을 확인합니다. 끄면 새 전송을 막고, 이미 보낸 요청의 기록은 유지합니다. 같은 사용자의 모든 창에 적용됩니다.",
       control: <DelegatedChatControl />,
     },
@@ -301,19 +309,32 @@ function ExtensionControl({ extensions, id, enabled, compatible, lifecycle }: { 
   </div>;
 }
 
-export function SettingsDialog({ extensions, localExtensions, chooseFolder, readAuxiliaryUsage }: { extensions?: RepositoryExtensions; localExtensions?: RepositoryExtensions; chooseFolder?: () => Promise<void>; readAuxiliaryUsage?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null> } = {}) {
+export function SettingsDialog({ extensions, localExtensions, chooseFolder, readAuxiliaryUsage, chatSetup }: {
+  chatSetup?: { label: string; connected: boolean; next(): void } | null;
+  extensions?: RepositoryExtensions; localExtensions?: RepositoryExtensions; chooseFolder?: () => Promise<void>; readAuxiliaryUsage?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null> } = {}) {
   const settings = useSettings();
   const theme = useUiStore((state) => state.theme);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(chatSetup ? "chatgpt-poc" : "");
   const close = () => useUiStore.setState({ overlay: null });
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const node = dialog.current!;
+    const trigger = document.activeElement;
+    node.showModal();
+    node.querySelector<HTMLInputElement>(".palette-input input")?.focus();
+    return () => {
+      node.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, []);
   const entries = settingsRows(settings, theme, readAuxiliaryUsage);
   // 원격 호스트의 제한된 쓰기이다 (plan 37 A2). 기본은 꺼짐이고 Dots 와 따로 켠다. Dots 클라우드 호스트는 늘 읽기 전용이다.
   const remoteHosts = useDesktopStore(remoteHostKey);
   const writeHosts = useUiStore((state) => state.remoteWriteHosts);
   for (const host of remoteHosts ? remoteHosts.split(",") : []) {
     if (host === DOTS_CLOUD_HOST) continue;
-    entries.push({ id: `remote-write-${host}`, section: "원격 호스트", label: `${host} 쓰기 허용 (ChatGPT PoC)`,
-      hint: "이 호스트에 새 대화, 보내기, 중단만 보낸다. 승인 요청에는 답하지 않는다. 이 호스트의 도구는 Akra 의 승인과 sandbox 없이 실행된다. Dots 와 따로 켠다",
+    entries.push({ id: `remote-write-${host}`, section: "원격 호스트", label: host === "chatgpt-poc" ? "ChatGPT 대화와 목표 · chatgpt-poc 쓰기 허용" : `${host} 쓰기 허용`,
+      hint: host === "chatgpt-poc" ? "대화 전송·중단과 목표 실행을 허용합니다. 도구는 Akra의 승인과 sandbox 없이 실행됩니다. GitHub 이슈 발행은 미리보기 후 별도로 확인합니다." : "이 호스트에 새 대화, 보내기, 중단만 보낸다. 승인 요청에는 답하지 않는다. 이 호스트의 도구는 Akra 의 승인과 sandbox 없이 실행된다. Dots 와 따로 켠다",
       control: <input type="checkbox" checked={writeHosts.includes(host)} onChange={(event) => setRemoteHostWrites(host, event.target.checked)}
         aria-label={`${host} 쓰기 허용`} data-testid={`settings-remote-write-${host}`} /> });
   }
@@ -337,11 +358,25 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
       });
     }
   }
-  const rows = entries.filter((row) => matchesSetting(row, query));
+  const setupVisible = chatSetup && query === "chatgpt-poc";
+  const rows = entries.filter(row => setupVisible ? row.id === "remote-write-chatgpt-poc" : matchesSetting(row, query));
   const sections = [...new Set(rows.map((row) => row.section))];
   return (
-    <div className="overlay" onClick={close}>
-      <div className="dialog settings" role="dialog" aria-label="설정" onClick={(event) => event.stopPropagation()} data-testid="settings">
+    <dialog ref={dialog} className="settings-modal" aria-label="설정" aria-modal="true"
+      onCancel={event => { event.preventDefault(); close(); }}
+      onClick={event => { if (event.target === event.currentTarget) close(); }}
+      onKeyDown={event => {
+        if (event.key !== "Tab" || event.defaultPrevented) return;
+        const items = [...event.currentTarget.querySelectorAll<HTMLElement>(
+          "button, input, select, textarea, a[href], summary, [tabindex]",
+        )].filter(item => !item.matches(":disabled") && item.tabIndex >= 0 && item.getClientRects().length);
+        const first = items[0], last = items.at(-1);
+        if (first && last && document.activeElement === (event.shiftKey ? first : last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }}>
+      <div className="dialog settings" data-testid="settings">
         <header>
           <strong>설정</strong>
           <button type="button" className="icon-button" title="닫기" onClick={close}>
@@ -350,9 +385,19 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
         </header>
         <div className="palette-input">
           <Icon name="search" />
-          <input autoFocus value={query} placeholder="설정 찾기" onChange={(event) => setQuery(event.target.value)} data-testid="settings-search" />
+          <input aria-label="설정 찾기" value={query} placeholder="설정 찾기" onChange={(event) => setQuery(event.target.value)} data-testid="settings-search" />
         </div>
         <div className="settings-body">
+          {setupVisible && <section className="chat-setup">
+            <h4>{chatSetup.label}</h4>
+            {!remoteHosts.split(",").includes("chatgpt-poc") ? <p role="status">
+              Gateway에 ChatGPT가 없습니다. ChatGPT 기능을 켠 Gateway에 연결하세요.
+              <details><summary>연결 방법</summary>Gateway 시작 환경에 <code>AKRA_CHATGPT_SHIM=1</code>을 설정하세요.</details>
+            </p> : !writeHosts.includes("chatgpt-poc")
+              ? <p>아래에서 쓰기를 허용하면 이 기기에서 ChatGPT 대화와 목표를 시작할 수 있습니다.</p>
+              : chatSetup.connected ? <button type="button" className="button primary" onClick={chatSetup.next}>실행 위치 선택</button>
+              : <p role="status">ChatGPT 연결을 기다립니다. Gateway 상태를 확인하세요.</p>}
+          </section>}
           {sections.map((section) => (
             <section key={section}>
               <h4>{section}</h4>
@@ -369,9 +414,9 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
                 ))}
             </section>
           ))}
-          {rows.length === 0 && <p className="empty-row">찾는 설정이 없습니다</p>}
+          {rows.length === 0 && !setupVisible && <p className="empty-row">찾는 설정이 없습니다</p>}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

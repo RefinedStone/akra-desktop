@@ -13,8 +13,8 @@ import { appendRunRecord, collector, findTool as findPolicyTool, isMain, loadPol
 export const PILOT_PACKAGES = ["akra-issue-core", "akra-verification"];
 // A scheduled run tests one round-robin shard per package, so one run stays inside the job budget.
 export const DEFAULT_SHARDS = 4;
-// Job deadline plan (40 min job): setup and install about 2 min, self-test at most 2 x 3 min, pilot at most
-// 30 min (policy), artifact upload. The workflow also passes an absolute deadline; see packageBudget().
+// The hosted job allows 30 minutes including setup, self-tests, scanning and upload.
+// packageBudget() limits each package by the time left before the workflow deadline.
 export const SELF_TEST_SECONDS = 180;
 const DEADLINE_RESERVE_SECONDS = 120;
 const MINIMUM_PACKAGE_SECONDS = 60;

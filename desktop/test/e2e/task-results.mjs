@@ -1,4 +1,5 @@
 // Stored task result reads in actual Electron against a synthetic Gateway; no model turns.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -93,7 +94,7 @@ try {
   const page = await app.firstWindow();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
-  await page.getByTestId("kernel-toggle").click();
+  await clickTool(page, "kernel-toggle");
   await page.getByTestId("kernel-panel").waitFor();
   await page.getByRole("button", { name: "작업 편집", exact: true }).click();
   await page.getByTestId("task-editor-select").selectOption("completed-task");

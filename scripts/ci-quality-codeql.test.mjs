@@ -53,6 +53,14 @@ test("policy and workflow keep the same pinned advisory CodeQL action", () => {
   assert.ok(workflow.includes(`CODEQL_ACTION_SHA: ${tool.pin}`));
 });
 
+test("Rust CodeQL treats only in-place local planner edits as non-Rust changes", () => {
+  const modifiedOnly = workflow.match(/^\s*modified_only=\(\n([\s\S]*?)^\s*\)$/m)?.[1] ?? "";
+  assert.match(modifiedOnly, /^\s+scripts\/agent-plan\.mjs$/m);
+  assert.match(modifiedOnly, /^\s+scripts\/agent-plan\.test\.mjs$/m);
+  assert.doesNotMatch(modifiedOnly, /ci-plan-inputs|ci-impact-plan|check_native_pr/);
+  assert.match(workflow, /--no-renames --diff-filter=ADT[^\n]*\n\s+"\$\{modified_only\[@\]\}"/);
+});
+
 test("workflow preserves the trusted base recorder, least privilege, no build and env-only interpolation", () => {
   assert.doesNotMatch(workflow, /pull_request_target|workflow_run/);
   assert.equal([...workflow.matchAll(/security-events: write/g)].length, 1);

@@ -21,7 +21,25 @@ pub struct GatewayUpstreamSnapshot {
     pub restarts: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GatewayUpstreamReadiness {
+    Starting,
+    Ready,
+    Unavailable,
+}
+
 pub trait GatewayUpstreamPort: Send + Sync {
+    /// The initial readiness can change while the independent local control connection is open.
+    fn readiness(&self) -> watch::Receiver<GatewayUpstreamReadiness> {
+        watch::channel(GatewayUpstreamReadiness::Ready).1
+    }
+
+    /// Session-bound upstreams hold no independent work. Durable runners must override this.
+    /// Called on a blocking thread. Never dispatch, resume or disclose a turn while probing.
+    fn has_pending_work(&self) -> bool {
+        false
+    }
+
     /// 새 세션용 upstream 연결을 연다. upstream 이 준비되지 않았으면 오류를 돌려준다.
     fn open_session(&self) -> Result<Box<dyn GatewayUpstreamStream>>;
 

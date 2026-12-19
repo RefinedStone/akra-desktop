@@ -63,6 +63,17 @@ describe("gateway endpoint", () => {
     expect(resolveGatewayExecutable(root, "linux", {}, builtAt({ [release]: 2, [debug]: 1 }))).toBe(release);
     expect(resolveGatewayExecutable(root, "win32", {}, () => null)).toBe("akra-gateway.exe");
   });
+
+  it.each([
+    ["win32", "C:/Program Files/Akra/resources", "C:\\Program Files\\Akra\\resources\\bin\\akra-gateway.exe"],
+    ["darwin", "/Applications/Akra ADE.app/Contents/Resources", "/Applications/Akra ADE.app/Contents/Resources/bin/akra-gateway"],
+  ] as const)("prefers the %s packaged Gateway before a source build", (platform, resources, packaged) => {
+    const modified = (file: string) => file === packaged ? 1 : file.includes("debug") ? 2 : null;
+    expect(resolveGatewayExecutable("/repo", platform, {}, modified, resources)).toBe(packaged);
+    expect(resolveGatewayExecutable("/repo", platform, { AKRA_GATEWAY_BIN: "custom" }, modified, resources)).toBe("custom");
+    expect(resolveGatewayExecutable("/repo", platform, {}, () => null, resources))
+      .toBe(platform === "win32" ? "akra-gateway.exe" : "akra-gateway");
+  });
 });
 
 describe("reconnect backoff", () => {

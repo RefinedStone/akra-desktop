@@ -1,6 +1,13 @@
+use crate::domain::work_context::turn_delivery::TurnContextDelivery;
 use anyhow::Result;
 
-use crate::domain::work_context::{ContextManifest, ContextPreference, ExternalResourceRef};
+use crate::domain::work_context::path_observation::{
+    PathAssociation, PathObservationReport, PathObservationSkip,
+};
+
+use crate::domain::work_context::{
+    ContextManifest, ContextMetadataEdit, ContextPreference, ExternalResourceRef,
+};
 
 /*
  * 작업 컨텍스트 장부이다 (plan 22). 외부 문서와, 그 문서가 어느 범위(스레드 등)에서 나왔는지를 저장한다.
@@ -45,6 +52,43 @@ pub struct ResourceVersionCheck {
 }
 
 pub trait WorkContextStorePort: Send + Sync {
+    fn reserve_turn_context(
+        &self,
+        _repository: &str,
+        _delivery: &TurnContextDelivery,
+    ) -> Result<()> {
+        anyhow::bail!("context turn receipt storage is unavailable")
+    }
+
+    fn accept_turn_context(
+        &self,
+        _repository: &str,
+        _delivery: &TurnContextDelivery,
+        _turn_id: &str,
+    ) -> Result<()> {
+        anyhow::bail!("context turn receipt storage is unavailable")
+    }
+
+    fn save_path_observation(
+        &self,
+        _repository: &str,
+        _thread_id: &str,
+        _turn_id: &str,
+        _links: &[PathAssociation],
+        _skipped: &[PathObservationSkip],
+    ) -> Result<()> {
+        anyhow::bail!("context path observation storage is unavailable")
+    }
+
+    fn path_observation(
+        &self,
+        _repository: &str,
+        _thread_id: &str,
+        _turn_id: &str,
+    ) -> Result<Option<PathObservationReport>> {
+        anyhow::bail!("context path observation storage is unavailable")
+    }
+
     fn save_manifest(&self, _repository: &str, _manifest: &ContextManifest) -> Result<()> {
         anyhow::bail!("context manifest storage unavailable")
     }
@@ -72,6 +116,27 @@ pub trait WorkContextStorePort: Send + Sync {
 
     /// 범위에 이어진 문서들이다. 처음 본 순서이다.
     fn links(&self, scope_kind: &str, scope_id: &str) -> Result<Vec<WorkContextLink>>;
+
+    /// Scope links whose metadata matches, including repository pins for the caller's overrides.
+    fn search_links(
+        &self,
+        _scope_kind: &str,
+        _scope_id: &str,
+        _repository: &str,
+        _query: &str,
+    ) -> Result<Vec<WorkContextLink>> {
+        anyhow::bail!("context metadata search is unavailable")
+    }
+
+    fn edit_metadata(
+        &self,
+        _scope_kind: &str,
+        _scope_id: &str,
+        _resource: &ExternalResourceRef,
+        _edit: ContextMetadataEdit,
+    ) -> Result<()> {
+        anyhow::bail!("context metadata editing is unavailable")
+    }
 
     /// 범위에서 마지막으로 읽은 위치이다. 수집기가 같은 기록을 다시 읽지 않게 한다.
     fn scan_marker(&self, scope_kind: &str, scope_id: &str) -> Result<Option<String>>;

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -37,6 +38,7 @@ const submissions = [];
 const detailReads = [];
 const cancellations = [];
 const retries = [];
+let migrationReason;
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   kernel: {
     kernel: "fixture-repo",
@@ -53,7 +55,9 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
             return { result: { type: "delegation_result", text: params.query.id === finished.id ? "First line.\nSecond line." : null } };
           case "delegation_backends":
             return { result: { type: "delegation_backends",
-              chatgpt_chat: { state: "ready", account_match: "mismatch", tunnel: { host: true, readiness: "login_required", manual: false } },
+              chatgpt_chat: migrationReason
+                ? { state: "unavailable", reason: migrationReason, account_match: "unknown", tunnel: { host: false, manual: false } }
+                : { state: "ready", account_match: "mismatch", tunnel: { host: true, readiness: "login_required", manual: false } },
               codex_thread: { state: "unavailable", reason: "quota", circuit: "open" },
             } };
           case "delegation_my_turn":
@@ -102,10 +106,15 @@ await writeFile(join(jobDir, "job.json"), JSON.stringify({
 const env = { ...process.env, AKRA_TUNNEL_HOME: monitorHome, AKRA_IMAGE_WORKER_HOME: imageHome, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.AKRA_DESKTOP_DELEGATED_CHAT;
+const portableShellProof = process.platform === "win32" && env.AKRA_E2E_TUNNEL_PORTABLE_SHELL === "1";
 
 let app;
 try {
   app = await electron.launch({ executablePath: electronPath, args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  if (portableShellProof) await app.evaluate((_electron, missingProgramFiles) => {
+    process.env.ProgramFiles = missingProgramFiles;
+    delete process.env.AKRA_TUNNEL_SHELL;
+  }, join(userData, "no-installed-git"));
   const page = await app.firstWindow();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   assert.equal(await page.getByTestId("delegation-toggle").count(), 0);
@@ -113,6 +122,28 @@ try {
   await page.getByTestId("tunnel-toggle").click();
   const monitor = page.getByRole("region", { name: "Tunnel 연결 상태" });
   await monitor.getByText("설치 파일 없음", { exact: true }).waitFor();
+  if (env.AKRA_DESKTOP_TUNNEL_RECEIPT) {
+    await monitor.getByRole("button", { name: "Tunnel 설치", exact: true }).click();
+    await monitor.getByText("Desktop에서 설치", { exact: true }).waitFor({ timeout: 45_000 });
+    await monitor.locator("dd").filter({ hasText: "설치됨" }).waitFor();
+    assert.equal(await monitor.getByRole("button", { name: "Tunnel 설치", exact: true }).count(), 0);
+    if (env.AKRA_E2E_TUNNEL_CONTROL === "1") {
+      await monitor.getByLabel("Tunnel ID").fill("tunnel_0123456789abcdef0123456789abcdef");
+      await monitor.getByLabel("Runtime API 키").fill("sk-test_abcdefghijklmnopqrstuvwxyz123456");
+      await monitor.getByRole("button", { name: "Tunnel 설정 저장" }).click();
+      await monitor.getByRole("button", { name: "Tunnel 시작", exact: true }).waitFor();
+      await monitor.getByRole("button", { name: "Tunnel 중지", exact: true }).waitFor();
+      const config = JSON.parse(await readFile(join(monitorHome, "config.json"), "utf8"));
+      assert.equal(config.tunnelId, "tunnel_0123456789abcdef0123456789abcdef");
+      assert.equal(Object.hasOwn(config, "runtimeApiKey"), false);
+      if (portableShellProof) {
+        assert.ok(config.defaultShell.toLowerCase().startsWith(join(userData, "tunnel-runtimes", "windows-shell").toLowerCase()),
+          "Unexpected default shell: " + config.defaultShell);
+        const version = execFileSync(config.defaultShell, ["--version"], { encoding: "utf8", windowsHide: true });
+        assert.match(version, /GNU bash/);
+      }
+    }
+  }
   await monitor.getByText(/새 위임을 보내지 않습니다|이 실행 환경에서는 위임을 켤 수 없습니다/).waitFor();
   await monitor.getByRole("button", { name: "이미지 작업 보기" }).click();
   await monitor.getByText("release-card").waitFor();
@@ -123,6 +154,49 @@ try {
   await monitor.getByRole("button", { name: "작업 기록 다시 읽기" }).click();
   await preview.waitFor();
   await page.getByTestId("tunnel-toggle").click();
+
+  // The real IPC showed that a busy response can reject configuration before any write.
+  // Exercise the retry in the renderer without starting Tunnel or sending account data.
+  await app.evaluate(({ ipcMain }) => {
+    const replies = ["busy", "failed", "ok"];
+    ipcMain.removeHandler("akra:tunnel-observe");
+    ipcMain.removeHandler("akra:tunnel-control");
+    ipcMain.handle("akra:tunnel-observe", () => ({
+      install: "ready", managedInstall: "installed", managedControl: true,
+      connection: "offline", chatLogin: "off", delegation: "off", checkedAt: new Date().toISOString(),
+    }));
+    globalThis.tunnelConfigureAttempts = [];
+    ipcMain.handle("akra:tunnel-control", (_event, request) => {
+      if (request.operation === "configuration") return { status: "ok", configured: false };
+      if (request.operation !== "configure") throw new Error("Unexpected Tunnel operation");
+      globalThis.tunnelConfigureAttempts.push(request);
+      return { status: replies.shift() };
+    });
+  });
+  await page.getByTestId("tunnel-toggle").click();
+  const tunnelId = monitor.getByLabel("Tunnel ID");
+  const runtimeApiKey = monitor.getByLabel("Runtime API 키");
+  const saveTunnel = monitor.getByRole("button", { name: "Tunnel 설정 저장", exact: true });
+  const fixtureId = "tunnel_0123456789abcdef0123456789abcdef";
+  const fixtureKey = "sk-test_abcdefghijklmnopqrstuvwxyz123456";
+  await tunnelId.fill(fixtureId);
+  await runtimeApiKey.fill(fixtureKey);
+  await saveTunnel.click();
+  await monitor.getByRole("alert").filter({ hasText: "다른 Tunnel 작업이 진행 중입니다" }).waitFor();
+  assert.equal(await tunnelId.inputValue(), fixtureId);
+  assert.equal(await runtimeApiKey.inputValue(), fixtureKey);
+  await saveTunnel.click();
+  await monitor.getByRole("alert").filter({ hasText: "Tunnel 관리 작업에 실패했습니다" }).waitFor();
+  assert.equal(await runtimeApiKey.inputValue(), "");
+  await tunnelId.fill(fixtureId);
+  await runtimeApiKey.fill(fixtureKey);
+  await saveTunnel.click();
+  await monitor.getByRole("button", { name: "Tunnel 시작", exact: true }).waitFor();
+  assert.equal(await runtimeApiKey.count(), 0);
+  assert.deepEqual(await app.evaluate(() => globalThis.tunnelConfigureAttempts),
+    Array(3).fill({ operation: "configure", tunnelId: fixtureId, runtimeApiKey: fixtureKey }));
+  await page.getByTestId("tunnel-toggle").click();
+  console.log("PASS busy Tunnel configuration keeps the form available for retry");
 
   // Replace the login handler in this Electron test process before reloading the renderer.
   // This uses the real renderer and sandboxed preload bridge without creating a ChatGPT view.
@@ -170,6 +244,20 @@ try {
   };
   await panel.getByTestId("delegation-backends").getByText("mismatch", { exact: false }).waitFor();
   await panel.getByTestId("delegation-backends").getByText("open", { exact: false }).waitFor();
+  const backendStatus = panel.getByTestId("delegation-backends");
+  const refresh = panel.getByRole("button", { name: "새로 고침" });
+  for (const [reason, hint] of [
+    ["chat_launcher_busy", "Tunnel Launcher를 종료하면 Desktop이 작업 기록을 옮길 수 있습니다."],
+    ["chat_home_migration_broken", "작업 기록의 이전 상태를 확인할 수 없어 ChatGPT 작업을 일시 중지했습니다."],
+    ["chat_home_migration_unavailable", "작업 기록을 이전하지 못했습니다. Akra Desktop을 다시 시작해 주세요."],
+  ]) {
+    migrationReason = reason;
+    await refresh.click();
+    await backendStatus.getByText(hint, { exact: true }).waitFor();
+  }
+  migrationReason = undefined;
+  await refresh.click();
+  await backendStatus.getByText("mismatch", { exact: false }).waitFor();
   await panel.getByTestId("delegation-my-turn").getByText("ChatGPT 계정 확인 필요").waitFor();
   await capture(process.env.AKRA_E2E_DELEGATION_SCREENSHOT, true);
   await page.getByTestId("delegation-maximize").click();

@@ -64,6 +64,14 @@ GitHub의 취소 전파·프로세스 정리 중에는 짧게 실행이 겹칠 �
 | root crate의 좁은 모듈 | 실제 libtest 목록에서 일치하는 모듈 시험 | 해당 시험과 root 통합 계약 |
 | root의 넓거나 느린 범위 | 명시한 빠른 root 계약 목록 | 추가 통합 계약, 실제 build/link, 실행 smoke |
 | Desktop/Node | 관련 Node 검사, typecheck/unit/build | 관련 Node 검사와 통합 단계 |
+| npm 소비자 출처 검증기, `npm/test/*.test.js`, `npm/test/fixtures/` 추가·수정 | npm 단위 시험 전체 | 같은 시험과 다른 변경이 요구하는 검사 |
+| 기존 jscpd 실행기나 단위 시험 내용 수정 | jscpd Node 단위 시험 | 동일한 단위 시험. 다른 변경이 요구하는 검사는 함께 실행 |
+| 기존 `scripts/agent-plan.mjs` 또는 그 단위 시험 내용 수정 | 로컬 플래너 Node 시험 | 동일한 단위 시험. 추가·삭제·형식·이름 변경과 공통 입력은 전체 범위 |
+| 기존 CodeQL·Dependency Review·Mutation·Scorecard 자문 워크플로 내용 수정 | 해당 워크플로의 Node 계약 시험 | 동일한 계약 시험. 추가·삭제·형식·이름 변경과 미등록 워크플로는 전체 범위 |
+| 기존 Sonar 자문 워크플로 내용 수정 | Sonar 정책·보고서·관측 Node 계약 시험 | 같은 계약 시험. 다른 변경이 요구하는 검사도 함께 실행 |
+| Sonar 자문 워크플로에서 선택하는 기존 Node 계약 시험 내용 수정 | 수정한 Node 계약 시험 | 같은 계약 시험. 추가·삭제·형식·이름 변경과 공통 입력은 전체 범위 |
+| 기존 `scripts/ci-quality-policy.json` 내용 수정 | 저장소 Node 검사와 보안 도구 정책 시험 | 동일한 Node 검사. 삭제·이름 변경과 명시적 공통 입력은 전체 범위 |
+| 기존 `.github/dependabot.yml` 내용 수정 | 저장소 Node 검사 | 동일한 Node 검사. 파일 추가·삭제·형식·이름 변경과 명시적 공통 입력은 전체 범위 |
 | native 플랫폼 경계 | 빠른 Linux 검사와 소비자 compile check | 필요한 Windows/macOS native lane 추가 |
 | 문서만 | 계획·Gate, 제품 빌드 생략 | 유효한 기준선이 있으면 동일하게 생략 |
 | Cargo/lock/toolchain/CI/공통 입력·알 수 없는 경로 | pre 단계의 전체 검사 범위 | after 단계 전체 범위로 bootstrap |
@@ -78,6 +86,64 @@ root 모듈 선별에는 최소 깊이와 선택 시험 수 상한을 둔다. �
 E2E 및 실제 Linux validator 경계 검사를 유지한다. Linux validator는 full workflow의 필수
 재사용 job으로 집계한다.
 
+### Cargo 통합 시험 이관 (#3799)
+
+변경 영향은 base와 head의 경로·의존성 합집합으로 계산하지만 실행은 head의
+`package / kind / name / srcPath / requiredFeatures`로만 결정한다. 절대 경로와
+Cargo package ID는 각 runner에서 다시 해석한다. checkout마다 다른 디렉터리나 OS가
+계획을 바꾸지 않도록 상대 경로와 정렬한 목록을 사용한다. 실제 metadata가 계획과
+다르거나, 같은 package에 동일 kind/name이 두 번 나오거나, 필수 계약을 찾지 못하면 실패한다.
+
+- **dev PR**: PR base 정책으로 신규·변경·이관된 integration과 직접 검사 member의
+  integration을 선별한다. `tests/` 아래 소유 target이 불명확한 입력은 해당 package의
+  모든 integration으로 확장한다. 비표준 `[[test]]` 경로는 같은 디렉터리 및 하위 보조 파일
+  변경도 선택한다. 같은 이름이라도 package와 feature 집합별로 분리하며 실행 파일의
+  목록 조회와 시험 실행은 Cargo와 같은 각 package manifest 폴더에서 한다.
+- **dev after-merge**: 기본 브랜치 정책으로 누적 범위의 소비자와 기존 필수 root 계약을
+  추가한다. bootstrap은 diff가 비어도 신뢰 정책 checkout의 Cargo 목록과 비교하고
+  현재 integration 전체 및 파일별 필수 계약을 검사한다. 두 단계 모두 Goal 정책과
+  advance 변경에 형제 시험 두 묶음을 요구한다. 0건을 허용하도록 공통 필터를 풀지 않는다.
+- **local / prerelease**: 로컬 `agent-plan.mjs`와 prerelease 전체 검사는 별도다.
+  dev의 일반 integration은 Linux이며 Windows/macOS dev lane은 기존 native member의
+  lib 계약을 유지한다. 전체 workspace, bin과 doctest, native의 feature 조합을 대체하지 않는다.
+  ignored 목록은 대조에만 쓴다. [별도 확인 helper](ci-build-options.md)는 Linux 기본·
+  macOS 전체 feature에서만 기존 방식으로 실행하며 Windows에서 요구하지 않는다.
+
+이름·위치·소유자·필수 feature 변경이나 폐기 전에는 `scripts/ci-dev-policy.json`의
+`integrationTransfers`에 정확한 이전/대체 selector인 `from`, `to`와 일대일
+`cases: [{before, after, ignored}]` 및 `origin`을 별도 PR로 먼저 등록한다.
+`origin`에는 원본 커밋 `sha`와 `tree` 전체 해시, Rust `host`, `profile: "test"`,
+`defaultFeatures: true`를 명시한다. feature 목록은 각 selector의 `requiredFeatures`다.
+
+등록된 이관이 선택된 경우에만 Linux Rust job이 자격 증명을 저장하지 않고 정책 checkout의
+전체 이력을 받는다. 해당 커밋이 신뢰 정책의 조상이고 트리가 일치해야 한다. 별도 임시
+worktree·target에서 원본의 selector와 설정을 대조하고 `cargo test --locked --no-run` 뒤
+`--list`와 `--list --ignored`로 전체 목록을 구한다. 원본의 시험 본문은 실행하지 않지만
+빌드 스크립트가 실행될 수 있어 후보가 지정한 커밋·명령은 받지 않는다. 조상, 트리, 구성,
+목록 중 하나라도 확인하지 못하면 실패한다. 현재 등록은 0건으로 추가 이력·빌드가 없다.
+
+이관 전 정책 등록을 점검할 때도 원본 전체 목록을 확인한다. 이관 검증에서는 고정 원본뿐
+아니라 검증된 직전 first-parent의 동일 selector 전체 목록을 다시 확인한다. 두 트리가 같으면
+빌드를 중복하지 않는다. 그사이 시험이나 ignored 상태가 바뀌면 매핑을 먼저 갱신해야 한다.
+누적 after-merge 기준점이 직전 first-parent보다 오래됐거나 실제 원본을 확인하지 못하면
+실패한다. 제품 시험은 실행 전에 거부한다.
+
+아직 이관 전이를 보존하는 증거 규격은 없다. 원본이 사라진 상태의 bootstrap과 이관을 요구하는
+후속 검사는 신뢰된 전이 증거 없이는 승인하지 않는다. 기존 이관 0건인 bootstrap은 그대로
+동작한다. **이관 활성화는 별도 단계**다. PR base와 after-merge 기본 브랜치에 신뢰 정책을
+넣고, 직전 원본·이관된 대상·정확한 트리를 묶은 전이 증거의 검증과 bootstrap 복구를 확인할
+때까지 실제 시험을 옮기거나 이관을 등록하지 않는다. 기존 target에 합치면 관련 없는 시험이
+더 있어도 된다. 대체 없는 삭제나 복수 대응은 거부한다. Git 유사도나 후보 브랜치가 새로 만든
+정책 자체는 증거가 아니다.
+
+재현: `node --test scripts/ci-dev-plan.test.mjs scripts/ci-dev-execution.test.mjs` 및
+`node scripts/ci-dev-cargo-acceptance.mjs`. 후자는 오프라인 임시 workspace에서 root와
+member의 동명 target·동명 시험, 상반된 ignored 상태, 서로 다른 상대 경로 파일,
+비표준 경로, 필수 feature 및 별도 doctest를 실제 Cargo로 대조한다. 직전 기준에 ignored
+시험이 추가되거나 누적 기준이 오래된 경우 및 원본 없는 bootstrap의 실패도 확인한다.
+제품의 전체 목록이나
+#2911의 동일 장비 cold/warm 빌드·시험·큐·runner 점유 측정을 대신하는 성능 수치는 아니다.
+
 ## 4. after-merge의 누적 기준선
 
 현재 실행이 고정한 source를 H, 마지막 호환 성공 조상을 S라고 하면 변경 범위는 **S → H**다.
@@ -88,6 +154,8 @@ crate Y를 바꿨다면 B의 검사에는 X와 Y가 모두 들어가야 한다.
 artifact를 대조한 성공만 사용한다. 실패, 취소, 일부 job의 성공, cache hit는 기준선이 아니다.
 같은 SHA에 더 최신의 실패한 권위 attempt가 있으면 과거 성공을 재사용하지 않는다.
 성공 조상이 없거나 정책이 바뀌거나 증거가 만료되면 after 단계 전체를 실행한다.
+after-merge는 기본 브랜치인 `prerelease`에서 검사 정책을 읽는다. 새 선별 규칙은 이 브랜치로
+승격한 뒤 after-merge에서 적용된다.
 
 실행 시작, 무거운 검사 직전, 결과 봉인 시 현재 dev ref를 확인한다. 제품 소스는 실행 내내
 고정 SHA를 checkout한다. 증거는 source/tree, 정책, 계획, baseline, run ID/attempt, 필요한
@@ -156,8 +224,24 @@ gh workflow run dev-after-merge.yml --ref dev --repo RefinedStone/akra-desktop
 gh workflow run main-confirm.yml --ref prerelease --repo RefinedStone/akra-desktop -f run_id=실제_AFTER_RUN_ID
 ```
 
-재검증에는 **Re-run all jobs** 또는 새 dispatch를 사용한다. **Re-run failed jobs**로 일부 job만
-재실행하면 이전 attempt의 artifact를 새 성공 증거로 섞지 않도록 실패할 수 있다.
+현재 dev의 SHA와 검사 계획이 같고 아래 변경을 포함한 정책이 `prerelease`에 적용되어
+있으면 **Re-run failed jobs**로 실패한 작업만 다시 실행할 수 있다.
+
+```bash
+gh run rerun 실제_AFTER_RUN_ID --failed --repo RefinedStone/akra-desktop
+```
+
+취소된 작업 하나를 다시 실행할 때는 `gh run view 실제_AFTER_RUN_ID --json jobs`로
+그 작업의 `databaseId`를 확인하고 `gh run rerun 실제_AFTER_RUN_ID --job 작업_ID`를 사용한다.
+
+재실행하는 작업은 원래 계획 작업이 올린 계획을 사용한다. 최종 Gate는 같은 workflow run
+안에서 각 작업의 최신 실행을 확인한다. 그 실행이 통과했고 원래 계획과 같은 SHA, 트리,
+정책, 계획 해시를 보고한 경우에만 해당 실행의 결과 파일을 사용한다. 최종 증거에는
+계획과 결과를 만든 GitHub job ID와 attempt를 기록한다. Main 게시기는 그 기록을 GitHub의
+작업 이력과 다시 대조하고, 현재 attempt의 Gate와 workflow가 모두 통과한 경우에만 게시한다.
+
+정책이 아직 적용되지 않았거나 원래 계획·보고서를 사용할 수 없으면 **Re-run all jobs**
+또는 새 dispatch로 검증한다. 소스, 검증 기준 또는 계획이 바뀌었을 때도 이 경로를 사용한다.
 
 주기 실행은 즉시성을 보장하지 않는 보정 수단이다. dev가 지속적으로 전진해 after 검사가
 끝나지 못하면 병합을 잠시 멈추고 현재 HEAD 검사를 완료시킨다. 자동 merge 규칙을 무한 재시도나
