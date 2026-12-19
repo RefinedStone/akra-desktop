@@ -192,6 +192,8 @@ export function removeWorkspaceThread(folders: readonly WorkspaceFolder[], threa
 }
 
 export interface DesktopState {
+  /** 이 대화 저장소가 속한 호스트다. 로컬만 null이다. */
+  readonly sourceHost: string | null;
   connection: ConnectionState | null;
   gateway: GatewayInfo | null;
   versionCheck: CodexVersionCheck | null;
@@ -275,7 +277,8 @@ export function openThreadCwd(state: Pick<DesktopState, "folders" | "openThreadI
   return folder?.cwd ?? (state.transcript?.threadId === state.openThreadId ? state.transcript.cwd : null);
 }
 
-const createDesktopStore = () => create<DesktopState>((set) => ({
+const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((set) => ({
+  sourceHost,
   connection: null,
   gateway: null,
   versionCheck: null,
@@ -370,7 +373,7 @@ const createDesktopStore = () => create<DesktopState>((set) => ({
 }));
 
 /** `local` 호스트의 상태이다. */
-export const useDesktopStore = createDesktopStore();
+export const useDesktopStore = createDesktopStore(null);
 export type DesktopStore = typeof useDesktopStore;
 
 const remoteHostStores = new Map<string, DesktopStore>();
@@ -380,7 +383,7 @@ const remoteHostStores = new Map<string, DesktopStore>();
  * 원격 대화는 `local` 의 패널(변경, 커널, 문서, 터미널)에 닿지 않는다. 메모리에만 있다 (D-05).
  */
 export function remoteHostStore(host: string): DesktopStore {
-  const store = remoteHostStores.get(host) ?? createDesktopStore();
+  const store = remoteHostStores.get(host) ?? createDesktopStore(host);
   remoteHostStores.set(host, store);
   return store;
 }
