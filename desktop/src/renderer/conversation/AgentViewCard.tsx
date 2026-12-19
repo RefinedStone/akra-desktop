@@ -9,8 +9,8 @@ import { AgentAnswerContext } from "./AgentAskCard";
 import { openableReference, requestAkraReference } from "./akraReferenceLink";
 import { viewFromItem } from "./agentView";
 import { Markdown } from "./Markdown";
-import { saveView, useSavedViews } from "../savedViews/savedViews";
-import { useDesktopStore } from "../session/desktopStore";
+import { savedViewKey, saveView, useSavedViews } from "../savedViews/savedViews";
+import { useConversationStore } from "../session/desktopStore";
 
 type SendPhase = "idle" | "sending" | "sent";
 /** 가상 스크롤이나 스레드 이동으로 카드가 내려가도 보낸 상태를 잃지 않는다. 이 창의 메모리에만 있다. */
@@ -41,7 +41,9 @@ function ViewCard({ viewId, view }: { viewId: string; view: AgentView }) {
   const answered = phase === "sent" || answeredViews.has(viewId);
   // 가장 나중의 view 만 답을 받는다. 지난 view 의 답은 모델의 지금 맥락과 맞지 않을 수 있다.
   const live = !answered && phase === "idle" && latestView === viewId && send !== null;
+  const sourceHost = useConversationStore((state) => state.sourceHost);
   const state: ReplyState = {
+    canOpen: sourceHost === null,
     hasReply: view.parts.some((part) => part.type === "actions" && part.items.some((action) => action.type === "reply")),
     answered, live, stale: !answered && latestView !== viewId, error,
     reply: (id) => {
@@ -60,21 +62,24 @@ function ViewCard({ viewId, view }: { viewId: string; view: AgentView }) {
       {state.hasReply && answered && <p className="muted" data-testid="agent-view-answered">답했습니다. 답은 대화 기록에 있습니다.</p>}
       {state.hasReply && state.stale && <p className="muted">더 나중의 보기가 있어 답할 수 없습니다.</p>}
       {error && <p role="alert">{error}</p>}
-      <SaveButton viewId={viewId} view={view} />
+      <SaveButton viewId={viewId} sourceHost={sourceHost} view={view} />
     </section>
   );
 }
 
 /** 사람이 누르면 이 view 를 "보기" 패널에 남긴다 (AU11). 모델은 저장하지 못한다. */
-function SaveButton({ viewId, view }: { viewId: string; view: AgentView }) {
+function SaveButton({ viewId, sourceHost, view }: { viewId: string; sourceHost: string | null; view: AgentView }) {
   // 표시는 실제 저장 목록에서 읽는다: 패널이나 다른 창에서 지우면 다시 "패널에 저장"이 된다.
-  const saved = useSavedViews().some((entry) => entry.id === viewId);
+  const entries = useSavedViews();
   const [failed, setFailed] = useState(false);
-  const threadId = useDesktopStore((state) => state.openThreadId);
+  const threadId = useConversationStore((state) => state.openThreadId);
   if (!threadId) return null;
+  const source = { id: viewId, threadId, sourceHost };
+  const key = savedViewKey(source);
+  const saved = entries.some((entry) => savedViewKey(entry) === key);
   return (
     <div className="agent-view-actions">
-      <button type="button" className="chip-button" onClick={() => setFailed(!saveView(viewId, threadId, view))} data-testid="agent-view-save">
+      <button type="button" className="chip-button" onClick={() => setFailed(!saveView(source, view))} data-testid="agent-view-save">
         {saved ? "패널에 저장함" : "패널에 저장"}
       </button>
       {failed && <span role="alert">저장하지 못했습니다.</span>}

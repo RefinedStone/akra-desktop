@@ -6,7 +6,7 @@ import type { AgentView } from "../../shared/agentView";
 import { useDesktopStore } from "../session/desktopStore";
 import { useState } from "react";
 
-import { removeSavedView, useSavedViews } from "./savedViews";
+import { removeSavedView, savedViewKey, useSavedViews } from "./savedViews";
 
 const hasAction = (view: AgentView, type: "reply" | "open") =>
   view.parts.some((part) => part.type === "actions" && part.items.some((action) => action.type === type));
@@ -21,14 +21,16 @@ export default function SavedViewsPanel() {
       {removeFailed && <p role="alert">지우지 못했습니다.</p>}
       {saved.length === 0 && <p className="muted">대화에서 에이전트가 보인 카드의 "패널에 저장"을 누르면 여기에 남습니다.</p>}
       {saved.map((entry) => (
-        <article key={entry.id} className="agent-view" data-testid="saved-view" data-view-id={entry.id}>
-          <ViewBody view={entry.view} canOpen={entry.threadId === openThreadId} />
+        <article key={savedViewKey(entry)} className="agent-view" data-testid="saved-view" data-view-id={entry.id}>
+          <ViewBody view={entry.view} canOpen={entry.sourceHost === null && entry.threadId === openThreadId} />
           <p className="muted">
             {new Date(entry.savedAt).toLocaleString()} 저장
             {hasAction(entry.view, "reply") && " · 답 버튼은 대화에서만 씁니다."}
-            {hasAction(entry.view, "open") && entry.threadId !== openThreadId && " · 열기 버튼은 이 보기를 그린 대화를 열었을 때만 씁니다."}
+            {entry.sourceHost === undefined && " · 출처를 확인할 수 없습니다. 링크를 쓰려면 원래 대화에서 다시 저장하세요."}
+            {typeof entry.sourceHost === "string" && ` · 원격 호스트 ${entry.sourceHost} · 로컬 파일을 열 수 없습니다.`}
+            {entry.sourceHost === null && hasAction(entry.view, "open") && entry.threadId !== openThreadId && " · 열기 버튼은 이 보기를 그린 대화를 열었을 때만 씁니다."}
             {" "}
-            <button type="button" className="chip-button" onClick={() => setRemoveFailed(!removeSavedView(entry.id))} data-testid="saved-view-remove">삭제</button>
+            <button type="button" className="chip-button" onClick={() => setRemoveFailed(!removeSavedView(entry))} data-testid="saved-view-remove">삭제</button>
           </p>
         </article>
       ))}

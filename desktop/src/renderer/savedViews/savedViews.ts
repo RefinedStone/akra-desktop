@@ -8,6 +8,8 @@ export interface SavedView {
   readonly id: string;
   /** view 를 그린 스레드이다. 열기 버튼은 이 스레드를 열었을 때만 쓴다: `akra:` 참조는 열린 스레드에 묶인다. */
   readonly threadId: string;
+  /** null은 로컬, 문자열은 원격 호스트다. 이전 형식은 출처를 확인할 수 없다. */
+  readonly sourceHost?: string | null;
   readonly view: AgentView;
   readonly savedAt: string;
 }
@@ -21,22 +23,31 @@ export function parseSavedViews(raw: string | null): SavedView[] {
     const stored: unknown = JSON.parse(raw ?? "[]");
     if (!Array.isArray(stored)) return [];
     return stored.flatMap((entry: unknown) => {
-      const { id, threadId, view, savedAt } = (entry ?? {}) as { id?: unknown; threadId?: unknown; view?: unknown; savedAt?: unknown };
+      const { id, threadId, sourceHost, view, savedAt } = (entry ?? {}) as Partial<Record<keyof SavedView, unknown>>;
       const parsed = parseAgentView(view);
-      return typeof id === "string" && typeof threadId === "string" && typeof savedAt === "string" && parsed ? [{ id, threadId, view: parsed, savedAt }] : [];
+      if (typeof id !== "string" || typeof threadId !== "string" || typeof savedAt !== "string" || !parsed) return [];
+      const source = sourceHost === null || typeof sourceHost === "string" ? { sourceHost } : {};
+      return [{ id, threadId, ...source, view: parsed, savedAt }];
     }).slice(0, SAVED_VIEW_LIMIT);
   } catch {
     return [];
   }
 }
 
-/** 새 항목을 맨 앞에 둔다. 같은 view 를 다시 저장하면 앞의 항목을 바꾼다. */
-export function withSavedView(list: readonly SavedView[], entry: SavedView): SavedView[] {
-  return [entry, ...list.filter((saved) => saved.id !== entry.id)].slice(0, SAVED_VIEW_LIMIT);
+type ViewSource = Pick<SavedView, "id" | "threadId" | "sourceHost">;
+
+export function savedViewKey({ id, threadId, sourceHost }: ViewSource): string {
+  return JSON.stringify({ id, threadId, sourceHost });
 }
 
-export function withoutSavedView(list: readonly SavedView[], id: string): SavedView[] {
-  return list.filter((saved) => saved.id !== id);
+/** 새 항목을 맨 앞에 둔다. 같은 출처의 view 를 다시 저장하면 앞의 항목을 바꾼다. */
+export function withSavedView(list: readonly SavedView[], entry: SavedView): SavedView[] {
+  return [entry, ...withoutSavedView(list, entry)].slice(0, SAVED_VIEW_LIMIT);
+}
+
+export function withoutSavedView(list: readonly SavedView[], source: ViewSource): SavedView[] {
+  const key = savedViewKey(source);
+  return list.filter((saved) => savedViewKey(saved) !== key);
 }
 
 const listeners = new Set<() => void>();
@@ -73,10 +84,10 @@ export function useSavedViews(): SavedView[] {
 }
 
 /** 사람의 누름으로만 부른다. 저장하지 못하면 false 이다. */
-export function saveView(id: string, threadId: string, view: AgentView): boolean {
-  return write(withSavedView(snapshot(), { id, threadId, view, savedAt: new Date().toISOString() }));
+export function saveView(source: Required<ViewSource>, view: AgentView): boolean {
+  return write(withSavedView(snapshot(), { ...source, view, savedAt: new Date().toISOString() }));
 }
 
-export function removeSavedView(id: string): boolean {
-  return write(withoutSavedView(snapshot(), id));
+export function removeSavedView(source: ViewSource): boolean {
+  return write(withoutSavedView(snapshot(), source));
 }
