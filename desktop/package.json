@@ -35,8 +35,8 @@
     "ws": "8.23.1"
   },
   "devDependencies": {
-    "@tanstack/react-virtual": "3.14.33",
-    "@types/node": "26.6.11",
+    "@tanstack/react-virtual": "3.14.34",
+    "@types/node": "26.6.12",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@types/ws": "8.18.2",
@@ -45,7 +45,7 @@
     "@xterm/addon-fit": "0.11.0",
     "@xterm/addon-webgl": "0.19.0",
     "@xterm/xterm": "6.0.0",
-    "electron": "45.6.0",
+    "electron": "45.6.2",
     "electron-vite": "6.0.0",
     "playwright-core": "1.65.2",
     "react": "19.3.1",
