@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -21,6 +21,7 @@ const threadId = "01a1abfb-8f0a-7581-a8e4-c2953347f470";
 const activeTurn = { id: "01a1abfb-98d2-7ce1-ae1a-703e023db1e0", status: "completed", items: [], error: null };
 let outcome = "accepted";
 let holdManifest;
+let activeChild;
 
 async function scenario(gateway, action, { quitWithReservation = false } = {}) {
   const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "profile") };
@@ -28,6 +29,7 @@ async function scenario(gateway, action, { quitWithReservation = false } = {}) {
   const app = await electron.launch({ executablePath: process.env.AKRA_ELECTRON_EXECUTABLE ?? createRequire(import.meta.url)("electron"),
     args: [desktop, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
   const child = app.process();
+  activeChild = child;
   try {
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -61,7 +63,19 @@ async function scenario(gateway, action, { quitWithReservation = false } = {}) {
     await Promise.all([app.close(), exit]);
     assert.equal(child.exitCode, 0, "fixture must quit Electron cleanly");
   } finally {
-    if (child.exitCode === null && child.signalCode === null) await app.evaluate(({ app }) => app.exit(1)).catch(() => {});
+    if (child.exitCode === null && child.signalCode === null) {
+      // Playwright can disconnect on a cancelled quit. Only stop this fixture's Electron process.
+      const stopped = once(child, "exit", { signal: AbortSignal.timeout(5_000) });
+      if (process.platform === "win32") {
+        // Electron may run under a launcher. Stopping only the launcher leaves the profile locked.
+        const taskkill = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+        spawnSync(taskkill, ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, timeout: 3_000 });
+      } else {
+        child.kill("SIGKILL");
+      }
+      await stopped;
+    }
+    activeChild = undefined;
   }
 }
 
@@ -271,4 +285,6 @@ try {
     });
     console.log("PASS Electron reservation cancellation/restart/stale gate, exact batch and request ID, rejection/unknown without replay, and separate persisted user review");
   } finally { await gateway.close(); }
-} finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }); }
+} finally {
+  if (!activeChild) await rm(root, { recursive: true, force: true, maxRetries: 5 });
+}
