@@ -85,7 +85,7 @@ import { GitGraphPanel } from "./git/GitGraphPanel";
 import { changedCount, fetchThreadDocuments, markThreadDocumentRead, refreshThreadDocuments, type ThreadDocument, type ThreadDocumentsState } from "./work/threadDocuments";
 import { Slot } from "./slots";
 
-export const CLIENT_VERSION = "0.0.0-development";
+export const CLIENT_VERSION = "2.0.0";
 
 
 function errorText(error: unknown): string {
