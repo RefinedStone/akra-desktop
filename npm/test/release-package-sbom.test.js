@@ -88,7 +88,13 @@ test("the publisher records the archive it sends to npm", (t) => {
   const fixture = createArchive(t, { name, version, optionalDependencies });
   const { archive, context, directory } = fixture;
   const output = path.join(directory, "sboms");
-  for (const [key, value] of Object.entries({ GITHUB_REF_NAME: context.sourceTag, GITHUB_SHA: context.sourceSha })) {
+  for (const [key, value] of Object.entries({
+    GITHUB_REF_NAME: context.sourceTag,
+    GITHUB_SHA: context.sourceSha,
+    GITHUB_ACTIONS: "true",
+    ACTIONS_ID_TOKEN_REQUEST_URL: "https://oidc.actions.invalid/token",
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN: "fixture-request",
+  })) {
     const before = process.env[key];
     process.env[key] = value;
     t.after(() => {
