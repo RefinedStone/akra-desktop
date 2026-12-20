@@ -79,7 +79,7 @@ jobs:
       BENCH_BASE_SHA: ${{ inputs.base_sha }}
       BENCH_CACHE_NAMESPACE: quality-bench-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.mode }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           path: harness
@@ -98,7 +98,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node harness/scripts/ci-quality-benchmark-admission.mjs admit harness "$AKRA_CI_QUALITY_RESULTS/admission.json"
 
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.admission.outputs.admitted == 'true'
         with:
           ref: ${{ inputs.source_sha }}
