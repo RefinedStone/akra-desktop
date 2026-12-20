@@ -29,9 +29,15 @@
 
 ## Desktop 실행
 
-Desktop은 **소스에서 실행**합니다. [게시된 네이티브 릴리스](https://github.com/RefinedStone/akra-desktop/releases/latest)와
-[npm 실행기](https://www.npmjs.com/package/@refinedstone/akra)는 Desktop 개발 전에 나왔습니다.
-설치 프로그램의 검증 범위는 [제품 상태](reference/product-status.md)에서 확인하세요.
+**Windows x64**에서는 [GitHub 릴리스](https://github.com/RefinedStone/akra-desktop/releases)에서
+이름이 `win-x64.exe`로 끝나는 설치 파일을 찾으세요. 릴리스 안내에서 버전, SHA-256 해시와
+서명 여부를 확인하세요. 설치 파일이 없거나 macOS 또는 Linux를 쓰면 아래 절차로 실행하세요.
+
+네이티브 압축 파일과 [npm 패키지](https://www.npmjs.com/package/@refinedstone/akra)는 CLI용입니다.
+버전 2에서 전체 화면 터미널 UI를 제거했습니다. `akra --help`로 현재 명령을 확인하세요.
+대화와 코드 검토는 Desktop에서 할 수 있습니다.
+
+### 소스에서 실행
 
 Git, [저장소에 지정된 Rust](../../rust-toolchain.toml), Node.js 22.12 이상과 npm이 필요합니다.
 [공식 Codex CLI](https://github.com/openai/codex)를 PATH에 등록하고 `codex login`을 실행하세요.

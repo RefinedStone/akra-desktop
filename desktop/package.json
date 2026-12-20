@@ -1,6 +1,6 @@
 {
   "name": "@refinedstone/akra-desktop",
-  "version": "0.0.0-development",
+  "version": "2.0.0",
   "productName": "Akra ADE",
   "private": true,
   "license": "SEE LICENSE IN ../LICENSE",

@@ -29,9 +29,15 @@ cannot verify the retry behavior.
 
 ## Run Desktop
 
-Desktop runs **from source**. The [published native release](https://github.com/RefinedStone/akra-desktop/releases/latest)
-and [npm launcher](https://www.npmjs.com/package/@refinedstone/akra) predate Desktop.
-See [product status](docs/reference/product-status.md) for installer tests and release limits.
+**Windows x64** · Look for the `win-x64.exe` installer in [GitHub Releases](https://github.com/RefinedStone/akra-desktop/releases).
+Check the version, SHA-256 checksum and signing status in the release notes. If the installer is
+unavailable, or you use macOS or Linux, follow the source instructions below.
+
+The native archives and [npm package](https://www.npmjs.com/package/@refinedstone/akra) install
+the CLI. Version 2 retires the fullscreen terminal interface. Run `akra --help` for the current
+commands. Use Desktop for the interactive workspace.
+
+### From source
 
 Use Git, the [pinned Rust toolchain](rust-toolchain.toml), Node.js 22.12+ with npm, and the
 [official Codex CLI](https://github.com/openai/codex) on your PATH. Run `codex login` first.
