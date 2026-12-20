@@ -137,18 +137,17 @@ The tag workflow is `.github/workflows/release-native-assets.yml`.
   for those reports on verified release tags. The signer uses the SHA-256 that the report generator
   verified. Run `scripts/verify_native_attestation.sh --sbom --tag <tag> --commit <sha> <archive>`
   against the downloaded release archive to check the signed CycloneDX report.
-- The `v*` push trigger is broader than the stable version validator. It does not protect the tag
-  ref. The `publish-npm` job runs on GitHub-hosted Ubuntu in `npm-release`. It uses
-  [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) with GitHub OIDC.
-  Check both the deployment policy and the npm configuration before tagging.
+- `v*` 푸시 조건은 태그를 보호하지 않는다. 태그를 만들기 전에 배포 정책과 npm 설정을 확인한다.
+  `publish-npm`은 GitHub가 제공하는 Ubuntu 러너와 `npm-release` 환경을 사용한다.
+  [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)으로 GitHub OIDC를 사용한다.
 - Platform packages publish before the main package. Immutable versions first use the
   `release-staging` dist-tag; the workflow then converges `latest` and `platform` forward without
   allowing an older concurrent run to move them backward.
-- Publication uses one verified `npm pack --json` tarball per package, `--provenance`, pinned npm
-  registry routing, and no lifecycle scripts. The workflow pins npm 11.21.3 for OIDC support
-  in both `publish` and [`dist-tag`](https://docs.npmjs.com/adding-dist-tags-to-packages/).
-  The preflight checks the identity exchange without saving credentials. Each npm write
-  requests fresh authorization. A successful exchange alone does not prove either write permission.
+- 패키지마다 검증한 `npm pack --json` 압축 파일 하나를 게시한다. `--provenance`를 사용한다.
+  레지스트리 주소를 고정한다. 수명 주기 스크립트를 실행하지 않는다.
+  npm 11.21.3은 게시와 [태그 변경](https://docs.npmjs.com/adding-dist-tags-to-packages/)에 OIDC를 지원한다.
+  사전 검사에서는 인증 정보를 저장하지 않고 교환을 확인한다. 각 쓰기 작업은 인증을 다시 받는다.
+  교환에 성공해도 두 쓰기 권한이 모두 있다는 뜻은 아니다.
 - Rerunning the same tag verifies already-published versions and same-named release assets
   byte-for-byte before completing missing mutations.
 - GitHub Release creation waits until all npm packages succeed. A failure after partial npm
@@ -229,14 +228,13 @@ Before rollout or tag creation, the repository owner must confirm:
    self-review allowed, administrator bypass disabled, and only the intended tags permitted.
    Do not substitute the proposed two-person policy for the current approval. Confirm flags not exposed by
    the API in Settings; stop if required evidence remains unavailable.
-3. In [npm package settings](https://www.npmjs.com/package/@refinedstone/akra/access), verify
-   the GitHub Actions publisher for `@refinedstone/akra`. All three platform versions and the
-   launcher share this package. Match owner `RefinedStone`, repository `akra-desktop`, workflow
-   filename `release-native-assets.yml` and environment `npm-release`. Enable **Allow npm publish**
-   and **Allow npm dist-tag**. Staging alone cannot publish the release or update its tags.
-   A new configuration needs its first successful publication within two days.
-   The workflow does not read the legacy `NPM_TOKEN`. The inventory above records historical
-   exposure only. Do not publish a test version or disclose credentials during preflight.
+3. [npm 설정](https://www.npmjs.com/package/@refinedstone/akra/access)에서 `@refinedstone/akra`의 게시자를 확인한다.
+   실행기와 세 플랫폼 버전은 이 패키지를 공유한다. GitHub Actions를 선택한다.
+   소유자는 `RefinedStone`, 저장소는 `akra-desktop`이다.
+   파일은 `release-native-assets.yml`, 환경은 `npm-release`다.
+   **Allow npm publish**와 **Allow npm dist-tag**를 모두 허용한다.
+   새 설정은 이틀 이내에 첫 게시를 완료해야 한다. 기존 `NPM_TOKEN`은 사용하지 않는다.
+   사전 확인 중에는 시험 버전을 게시하거나 인증 정보를 공개하지 않는다.
 4. The frozen candidate SHA is contained in freshly fetched `origin/prerelease`. In the candidate
    checkout, fetch `git fetch --no-tags origin prerelease` and require
    `git merge-base --is-ancestor "$sha" refs/remotes/origin/prerelease` to succeed. Check the
