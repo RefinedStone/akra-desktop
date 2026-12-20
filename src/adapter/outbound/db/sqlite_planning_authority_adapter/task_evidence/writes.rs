@@ -232,6 +232,14 @@ impl TaskEvidenceRepositoryPort for SqlitePlanningAuthorityAdapter {
         queries::snapshot(workspace, query)
     }
 
+    fn load_conversation_snapshot(
+        &self,
+        workspace: &str,
+        thread_id: &str,
+    ) -> Result<TaskEvidenceStoredSnapshot> {
+        queries::conversation_snapshot(workspace, thread_id)
+    }
+
     fn load_attempt(
         &self,
         workspace: &str,

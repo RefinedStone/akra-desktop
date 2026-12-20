@@ -1,6 +1,6 @@
 # 21. Akra MCP hub
 
-상태: 4단계 구현 (CLI + skill, Gateway 상주 엔진, Desktop Notion 패널, Akra 밖의 Codex 세션) · 기준일: 2026-11-13 · 관련: plan 17 R4(업무 패널), plan 20(observe-and-offer)
+상태: **부분 구현**. 4단계 구현 (CLI + skill, Gateway 상주 엔진, Desktop Notion 패널, Akra 밖의 Codex 세션) · 기준일: 2026-11-13 · 관련: plan 17 R4(업무 패널), plan 20(observe-and-offer)
 
 ## 목표
 

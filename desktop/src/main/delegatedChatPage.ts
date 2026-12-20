@@ -13,6 +13,21 @@ const CDP_COMMAND = /^(?:(?:Input|Emulation)\.[A-Za-z]+|DOM\.(?:getDocument|quer
 const VIEW_SIZE = { width: 1000, height: 780 };
 const MIN_VIEW_SIZE = { width: 320, height: 240 };
 
+const PREFLIGHT_REASONS = new Set([
+  "chat_manual_action", "chat_page_unavailable", "chat_navigation_denied",
+  "chat_navigation_cancelled", "chat_navigation_timeout", "chat_view_too_small",
+]);
+
+async function preflight<T>(fallback: string, action: () => Promise<T>): Promise<T> {
+  try {
+    return await action();
+  } catch (error) {
+    const code = error instanceof Error ? error.message : "";
+    const reason = PREFLIGHT_REASONS.has(code) ? code : fallback;
+    throw Object.assign(new Error(reason), { chatObservation: { phase: "load_failed", reason } });
+  }
+}
+
 /**
  * The core supplies the only page functions. No generic Javascript IPC, network inspection, or
  * remote-debugging port. The only debugger is `webContents.debugger` on this view, limited to
@@ -50,7 +65,7 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
   const cdp = delegatedChatCdp(contents, assertActive, assertChatPage);
   return {
     assertActive,
-    async evaluate(fn, args) {
+    evaluate: (fn, args) => preflight("chat_page_read_failed", async () => {
       assertChatPage();
       const value = await isolated(`(${fn.toString()})(${JSON.stringify(args)})`);
       assertChatPage();
@@ -60,16 +75,16 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
       if (value?.clicked === false) await report("chat_send_not_clicked", diagnosticPhase);
       assertChatPage();
       return value;
-    },
+    }),
     insertText(text) {
       assertChatPage();
       return contents.insertText(text);
     },
-    async focus() {
+    focus: () => preflight("chat_view_focus_failed", async () => {
       assertActive();
       // The core focuses the composer inside the page. Do not bring the host window forward.
       // Emulation is set again each time: a new document or a debugger detach can drop it.
-      contents.enableDeviceEmulation({
+      window.enableAutomationEmulation(contents, {
         screenPosition: "desktop", screenSize: VIEW_SIZE, viewPosition: { x: 0, y: 0 }, viewSize: VIEW_SIZE,
         deviceScaleFactor: 0, scale: 1,
       });
@@ -82,14 +97,14 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
         await report("chat_view_too_small", phase, true);
         throw new Error("chat_view_too_small");
       }
-    },
-    load(url) {
+    }),
+    load: url => preflight("chat_navigation_failed", async () => {
       assertActive();
       if (url !== `${CHAT_ORIGIN}/` && url !== `${CHAT_ORIGIN}/?temporary-chat=true` && !CHAT_CONVERSATION.test(url)) {
         throw new Error("chat_navigation_denied");
       }
       return loadUntilDomReady(contents, url, { signal });
-    },
+    }),
     url() {
       assertActive();
       return contents.getURL();
@@ -118,7 +133,8 @@ export function delegatedChatDiagnostic() {
     send: 'button[data-testid="send-button"],button#composer-submit-button,button[aria-label="Send prompt"],button[aria-label="메시지 보내기"]',
     stop: '[data-testid="stop-button"]',
     user: '[data-message-author-role="user"],[data-chatgpt-search-unit-key$=":user"],[data-user-message-bubble]',
-    assistant: '[data-message-author-role="assistant"],[data-chatgpt-search-unit-key$=":assistant"]',
+    assistant: '[data-message-author-role="assistant"],[data-chatgpt-search-unit-key$=":assistant"],' +
+      '[data-content-search-unit-key]:has(> [data-conversation-role="assistant"])',
     banner: '[role="alert"],[role="status"]',
     challenge: 'iframe[src*="challenges.cloudflare.com"],[data-testid="challenge-running"]',
   };

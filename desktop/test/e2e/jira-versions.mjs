@@ -1,3 +1,4 @@
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import {answerIssue, issue as draftFixture} from "./fixtures/issue-draft-service.mjs";
 import { EventEmitter, once } from "node:events";
@@ -21,7 +22,7 @@ const endpoint = fake.uniqueTestEndpoint();
 const server = createServer();
 const sockets = new WebSocketServer({ server });
 const userData = await mkdtemp(join(tmpdir(), "akra-jira-versions-"));
-const evidence = process.env.AKRA_E2E_ARTIFACT_DIR ?? join(desktopDir, "../.omo/evidence/jira-versions");
+const evidence = process.env.AKRA_E2E_ARTIFACT_DIR ?? join(desktopDir, "test-results/e2e/jira-versions");
 const threadId = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0].id;
 await mkdir(evidence, { recursive: true });
 const resource = {
@@ -112,7 +113,7 @@ try {
   await page.getByTestId("documents-toggle").filter({ hasText: "문서 1" }).waitFor();
   await page.getByTestId("documents-toggle").click();
   await page.getByTestId("documents-item").waitFor();
-  await page.getByTestId("work-toggle").click();
+  await clickTool(page, "work-toggle");
   await page.getByTestId("jira-toggle").click();
   await page.getByTestId("jira-connect").waitFor();
   assert.equal(await page.getByTestId("jira-panel").locator('input[type="password"]').count(), 0);

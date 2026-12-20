@@ -11,3 +11,15 @@
 .snapshot-line-number { display: inline-block; flex: 0 0 5em; opacity: .65; text-align: right; padding-right: 1em; user-select: none; }
 .working-tree-navigation { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line); }
 .working-tree-files { grid-template-columns: minmax(0, 1fr); }
+
+.panel-tabs > .review-split, .review-toolbar .review-option-toggle { display: none; }
+.panel-tabs > .review-back { color: var(--accent); font-weight: 600; }
+@media (max-width: 1152px) {
+  .panel-tabs > .review-split, .review-toolbar .review-option-toggle { display: inline-flex; }
+  .working-tree .review-comparison select { max-width: 150px; min-height: 28px; }
+  .working-tree .review-comparison > span, .working-tree .review-totals,
+  .working-tree .snapshot-toolbar[data-range-expanded="false"] { display: none; }
+  .working-tree .review-toolbar { padding-block: 4px; }
+  .working-tree .working-tree-navigation input { min-width: 90px; flex: 1 1 130px; }
+  .working-tree .snapshot-toolbar input:not([type]) { flex-basis: 125px; }
+}

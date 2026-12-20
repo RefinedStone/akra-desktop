@@ -36,7 +36,7 @@ const items = [
   },
   {
     type: "mcpToolCall", id: "chatgpt-tool-request-legacy", server: "Akra Tunnel", tool: "write_file", status: "inProgress",
-    arguments: {}, result: null, error: null, durationMs: null,
+    arguments: null, result: null, error: null, durationMs: null,
     akraExecution: "chatgptExecutionUnverified", akraNotice: NOTICE, akraAudit: null,
   },
   { type: "agentMessage", id: "chatgpt-item-answer", text: "One test failed." },
@@ -127,7 +127,43 @@ try {
   check("the reference result is labeled as an unverified Tunnel record", detail.includes("Tunnel 기록 (참고용, 검증 안 됨): 실패 · 종료 코드 2"));
   check("no fake output, file patch or review action", !detail.includes("종료 코드 7") && !detail.includes("src/lib.rs")
     && !detail.includes("fixture-private-content") && await file.locator(".step-review").count() === 0);
+  const requestedArguments = page.getByTestId("step-request-arguments");
+  check("details do not render arguments before the user reveals them", await requestedArguments.count() === 0);
+  check("a request without recorded arguments has no reveal button",
+    await tools.nth(1).getByRole("button", { name: "요청 인자 보기", exact: true }).count() === 0);
+  await command.getByRole("button", { name: "요청 인자 보기", exact: true }).click();
+  check("the command shows only its recorded request arguments and keeps its execution state",
+    await requestedArguments.count() === 1 && JSON.parse(await command.getByTestId("step-request-arguments").innerText()).cmd === "cargo test"
+    && await command.getAttribute("data-status") === "unknown");
+  await command.getByRole("button", { name: "요청 인자 숨기기", exact: true }).click();
+  check("hiding removes the rendered request values", await requestedArguments.count() === 0);
+  await file.getByRole("button", { name: "요청 인자 보기", exact: true }).click();
+  const fileArguments = JSON.parse(await file.getByTestId("step-request-arguments").innerText());
+  check("the file request exposes its recorded input without a review action",
+    fileArguments.path === "src/lib.rs" && fileArguments.content === "fixture-private-content"
+    && await file.locator(".step-review").count() === 0);
+  await file.locator(".step-line").click();
+  await file.locator(".step-line").click();
+  check("reopening a card leaves its arguments hidden", await requestedArguments.count() === 0);
   check("the answer follows the tool calls", (await page.getByTestId("turn").last().innerText()).includes("One test failed."));
+  const group = page.getByTestId("item-activity").first().locator(".activity-summary");
+  const setDetail = async label => {
+    await page.getByTestId("settings-open").click();
+    await page.getByTestId("settings-conversation-detail").getByRole("button",{name:label,exact:true}).click();
+    await page.getByTestId("settings").getByTitle("닫기").click();
+  };
+  await setDetail("자세히");
+  await command.getByText("Tunnel 기록 (참고용, 검증 안 됨): 실패 · 종료 코드 2",{exact:false}).waitFor();
+  check("detailed view opens tool results while keeping protected request arguments hidden",
+    (await group.getAttribute("aria-expanded")) === "true"
+    && (await command.locator(".step-line").getAttribute("aria-expanded")) === "true"
+    && await requestedArguments.count() === 0 && !(await file.innerText()).includes("fixture-private-content"));
+  await file.locator(".step-line").click();
+  check("a detailed tool card can still be collapsed", (await file.locator(".step-line").getAttribute("aria-expanded")) === "false");
+  await group.click();
+  await setDetail("보통");
+  check("normal view collapses the completed group", (await group.getAttribute("aria-expanded")) === "false");
+  check("view switches send no model requests", ![...gateway.receivedMethods, ...gateway.remoteReceivedMethods].some(method => method === "turn/start" || method === "turn/steer"));
   if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT, animations: "disabled" });
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);

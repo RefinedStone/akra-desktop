@@ -33,7 +33,7 @@ jobs:
           path: policy
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Require a frozen candidate with valid after-merge evidence
@@ -85,7 +85,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -119,7 +119,7 @@ jobs:
 
       - name: Preserve immutable validation plan
         if: steps.impact.outcome == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.impact.outputs.impact-plan-artifact }}
           path: artifacts/ci-plan/*.json
@@ -139,7 +139,7 @@ jobs:
           persist-credentials: false
 
       - name: Install measurement runtime
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -159,7 +159,7 @@ jobs:
       - name: Restore Rust registry cache
         id: restore_registry
         continue-on-error: true
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.registry-paths }}
           key: ${{ steps.rust_cache_policy.outputs.registry-key }}
@@ -169,7 +169,7 @@ jobs:
       - name: Restore Rust target cache
         id: restore_target
         continue-on-error: true
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.target-directory }}
           key: ${{ steps.rust_cache_policy.outputs.target-key }}
@@ -208,7 +208,7 @@ jobs:
         id: save_registry
         if: success() && steps.rust_cache_policy.outputs.save-allowed == 'true' && steps.restore_registry.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.registry-paths }}
           key: ${{ steps.rust_cache_policy.outputs.registry-key }}
@@ -222,7 +222,7 @@ jobs:
         id: save_target
         if: success() && steps.rust_cache_policy.outputs.save-allowed == 'true' && steps.restore_target.outputs.cache-hit != 'true' && steps.seal_cache_inputs.outputs.sealed == 'true'
         continue-on-error: true
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.target-directory }}
           key: ${{ steps.rust_cache_policy.outputs.target-key }}
@@ -249,7 +249,7 @@ jobs:
 
       - name: Preserve CI measurements and Cargo timings
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-performance-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}
           path: |
@@ -272,7 +272,7 @@ jobs:
           persist-credentials: false
 
       - name: Install measurement runtime
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -294,7 +294,7 @@ jobs:
       - name: Restore Rust registry cache
         id: restore_registry
         continue-on-error: true
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.registry-paths }}
           key: ${{ steps.rust_cache_policy.outputs.registry-key }}
@@ -304,7 +304,7 @@ jobs:
       - name: Restore Rust target cache
         id: restore_target
         continue-on-error: true
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.target-directory }}
           key: ${{ steps.rust_cache_policy.outputs.target-key }}
@@ -342,8 +342,11 @@ jobs:
             sudo apt-get install -y ripgrep
           fi
 
-      - name: Check TUI architecture
-        run: node scripts/ci-performance.mjs run architecture -- bash scripts/check_tui_layering.sh
+      - name: Test terminal CLI entry points
+        run: node scripts/ci-performance.mjs run architecture -- cargo test --locked --test cli_terminal_entry --all-features
+
+      - name: Test headless kernel boundaries
+        run: node scripts/ci-performance.mjs run headless-architecture -- cargo test --locked --test kernel_headless_boundaries --all-features
 
       - name: Test global Rust architecture for selected packages
         if: needs.scope.outputs.impact-mode == 'selective'
@@ -388,7 +391,7 @@ jobs:
       - name: Preserve validated supplemental Clippy report
         if: success() && steps.sonar_clippy.outputs.ready == 'true'
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sonar-clippy-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
           path: ${{ runner.temp }}/akra-sonar-clippy
@@ -399,7 +402,7 @@ jobs:
         id: save_registry
         if: success() && steps.rust_cache_policy.outputs.save-allowed == 'true' && steps.restore_registry.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.registry-paths }}
           key: ${{ steps.rust_cache_policy.outputs.registry-key }}
@@ -413,7 +416,7 @@ jobs:
         id: save_target
         if: success() && steps.rust_cache_policy.outputs.save-allowed == 'true' && steps.restore_target.outputs.cache-hit != 'true' && steps.seal_cache_inputs.outputs.sealed == 'true'
         continue-on-error: true
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.target-directory }}
           key: ${{ steps.rust_cache_policy.outputs.target-key }}
@@ -440,7 +443,7 @@ jobs:
 
       - name: Preserve CI measurements and Cargo timings
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-performance-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}
           path: |
@@ -463,7 +466,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -483,7 +486,7 @@ jobs:
 
       - name: Preserve CI measurements and Cargo timings
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-performance-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}
           path: |
@@ -512,7 +515,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -577,7 +580,7 @@ jobs:
 
       - name: Upload desktop screen test reports
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-e2e-${{ matrix.shard }}-${{ github.run_attempt }}
           path: |
@@ -610,7 +613,7 @@ jobs:
       # setup-node's toolcache directory grants write access to other principals.
       - name: Install measurement runtime
         if: runner.os != 'Windows'
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -632,7 +635,7 @@ jobs:
       - name: Restore Rust registry cache
         id: restore_registry
         continue-on-error: true
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.registry-paths }}
           key: ${{ steps.rust_cache_policy.outputs.registry-key }}
@@ -642,7 +645,7 @@ jobs:
       - name: Restore Rust target cache
         id: restore_target
         continue-on-error: true
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.target-directory }}
           key: ${{ steps.rust_cache_policy.outputs.target-key }}
@@ -806,7 +809,7 @@ jobs:
         id: save_registry
         if: success() && steps.rust_cache_policy.outputs.save-allowed == 'true' && steps.restore_registry.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.registry-paths }}
           key: ${{ steps.rust_cache_policy.outputs.registry-key }}
@@ -820,7 +823,7 @@ jobs:
         id: save_target
         if: success() && steps.rust_cache_policy.outputs.save-allowed == 'true' && steps.restore_target.outputs.cache-hit != 'true' && steps.seal_cache_inputs.outputs.sealed == 'true'
         continue-on-error: true
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.target-directory }}
           key: ${{ steps.rust_cache_policy.outputs.target-key }}
@@ -847,7 +850,7 @@ jobs:
 
       - name: Preserve CI measurements and Cargo timings
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-performance-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}${{ matrix.shard == 'verification' && '-verification' || '' }}
           path: |
@@ -879,7 +882,7 @@ jobs:
       # Native executable trust uses the preinstalled Windows Node.
       - name: Install measurement runtime
         if: runner.os != 'Windows'
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -907,7 +910,7 @@ jobs:
       - name: Restore Rust registry cache
         id: restore_registry
         continue-on-error: true
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.registry-paths }}
           key: ${{ steps.rust_cache_policy.outputs.registry-key }}
@@ -917,7 +920,7 @@ jobs:
       - name: Restore compatible Rust target cache
         id: restore_target
         continue-on-error: true
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.target-directory }}
           key: ${{ steps.rust_cache_policy.outputs.target-key }}
@@ -968,7 +971,7 @@ jobs:
       # PR matrix jobs only restore caches; trusted full push jobs retain save ownership.
       - name: Preserve required row result
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-plan-result-${{ github.run_id }}-${{ matrix.rowId }}
           path: artifacts/ci-plan-results/${{ matrix.rowId }}.json
@@ -978,7 +981,7 @@ jobs:
 
       - name: Preserve partial contract progress and timings
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-selected-performance-${{ github.run_attempt }}-${{ matrix.rowId }}
           path: |
@@ -1002,7 +1005,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -1038,7 +1041,7 @@ jobs:
           persist-credentials: false
 
       - name: Install measurement runtime
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -1058,7 +1061,7 @@ jobs:
       - name: Restore Rust registry cache
         id: restore_registry
         continue-on-error: true
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.registry-paths }}
           key: ${{ steps.rust_cache_policy.outputs.registry-key }}
@@ -1068,7 +1071,7 @@ jobs:
       - name: Restore Rust target cache
         id: restore_target
         continue-on-error: true
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.target-directory }}
           key: ${{ steps.rust_cache_policy.outputs.target-key }}
@@ -1104,7 +1107,7 @@ jobs:
         id: save_registry
         if: success() && steps.rust_cache_policy.outputs.save-allowed == 'true' && steps.restore_registry.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.registry-paths }}
           key: ${{ steps.rust_cache_policy.outputs.registry-key }}
@@ -1118,7 +1121,7 @@ jobs:
         id: save_target
         if: success() && steps.rust_cache_policy.outputs.save-allowed == 'true' && steps.restore_target.outputs.cache-hit != 'true' && steps.seal_cache_inputs.outputs.sealed == 'true'
         continue-on-error: true
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.target-directory }}
           key: ${{ steps.rust_cache_policy.outputs.target-key }}
@@ -1145,7 +1148,7 @@ jobs:
 
       - name: Preserve CI measurements and Cargo timings
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-performance-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}
           path: |
@@ -1173,7 +1176,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -1219,7 +1222,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 

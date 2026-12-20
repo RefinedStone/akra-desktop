@@ -2,10 +2,14 @@
 
 This independent workflow is not required for merge. A scan submission is not
 a successful server Quality Gate. The step summary records source SHA,
-target, mode, scan outcome and (where returned by public APIs) the
-compute task/analysis ID and quality status. PENDING/UNKNOWN are not passes.
+target, mode, scan outcome and (where available from the Sonar APIs) the
+compute task/analysis ID and quality status. The job log has the same record.
+`COMPUTE_TIMEOUT` means the server still reported a pending or in-progress
+task after three polls. `API_TIMEOUT` means a task or gate request reached
+its five-second deadline. `API_ERROR` means the request failed for another
+reason. `UNKNOWN` means no usable task or gate status was available.
 Use the project dashboard to check the final result. The scan job has a
-20-minute timeout; public compute polling is bounded and advisory.
+20-minute timeout. Compute polling is bounded and advisory.
 
 ## Recovery
 
@@ -14,9 +18,17 @@ Use the project dashboard to check the final result. The scan job has a
   repository must never be sent to the scanner.
 - OIDC 403/404: check binding, organization OIDC setting, plan and project key.
   Never paste tokens into comments, logs, artifacts or workflow files.
+- The compute task API requires Execute Analysis, even for a public project.
+  The evidence step reuses the scanner's short-lived, project-scoped Sonar
+  token for the exact task and analysis. It sends the token only to the fixed
+  SonarQube Cloud HTTPS endpoints.
 - Wrong SHA/retarget/stale run: verify current PR head and base. The workflow
   cancels earlier source-analysis runs per PR/ref and checks the live head and
-  base before authentication. Synchronize, retarget and draft/ready transitions
+  base before authentication and again after the compute poll. If the
+  source changed or GitHub cannot verify it, the summary keeps the submission
+  outcome and omits the server gate. A PR merged during analysis can still
+  record its server gate when the same head and base are confirmed. Closing a
+  PR without merging makes the result stale. Synchronize, retarget and draft/ready transitions
   keep the same PR cancellation group. Do not use the dev synthetic merge SHA
   as the analyzed PR SHA.
 - Title/body-only PR edits: an `edited` event with a title or body change and no
@@ -35,11 +47,19 @@ Use the project dashboard to check the final result. The scan job has a
 - Emergency stop: set AKRA_SONAR_MODE=disabled, cancel active Sonar runs,
   disable workflow if needed, revoke project binding/OIDC with owner approval.
   On private transition/plan change, stop before changing visibility.
+  To resume after a mode-only stop, restore the last approved mode and check
+  the next eligible run for successful authentication and scan submission.
 - No paid plan, license, required check, branch protection or promotion policy
   changes. No stored token. Sonar failure must not block existing functional CI.
 - If a required check is proposed later, require separately approved PR,
   exact check/App identity, skip/error policy and rollback drill. Keep current
   Dev Gate, after-merge evidence, Confirm Main and Promote Prerelease unchanged.
+
+The #3091 stop drill dispatched Sonar on `prerelease` at `bd998c869d02` with
+`AKRA_SONAR_MODE=disabled`. The eligibility job succeeded. GitHub skipped the
+scanner and Clippy jobs, so the run performed no Sonar authentication or source
+upload. The repository variable returned to `multi` at 09:25:16 UTC on
+2026-12-11. [Stop drill](https://github.com/RefinedStone/akra-desktop/actions/runs/48753874444)
 
 ## Report integration decision
 
@@ -125,6 +145,34 @@ the instrument command's monotonic elapsed time and exit code. The existing
 `scripts/ci-performance.mjs` measures the command; it does not convert a failed
 test into success. Missing measurements stay null. The LCOV artifact name,
 manifest flags and exact-SHA import procedure remain unchanged.
+
+### Avoid a known cache miss before dispatch
+
+When the coverage namespace is empty, download the `sonar-rust-cache-…` artifact
+from a successful protected-branch measurement with **both** restore misses
+and both entries eligible. Use an exact artifact name from the relevant run,
+not whichever artifact happened to download first. In the repository checkout,
+pass its `cache.json` and a fresh usage snapshot to the read-only preflight:
+
+```bash
+(
+  set -e
+  usage="$(mktemp)"
+  trap 'rm -f "$usage"' EXIT
+  gh api repos/RefinedStone/akra-desktop/actions/cache/usage > "$usage"
+  node scripts/sonar-cache-admission.mjs --preflight /path/to/cache.json "$usage"
+)
+```
+
+The command records the previous measurement's SHA, run, attempt and contract
+digest alongside the present usage, estimated entry size and additional free
+bytes. Exit 0 (`fits-snapshot`) only means both measured entries fit **this
+snapshot**; exit 2 means they do not fit or usage is unavailable. Invalid or
+incomplete measurement evidence exits 1. Do not launch a pair merely because
+the command ran: recheck that the planned run's runner/toolchain and inputs are
+comparable and the space is still available. The real workflow checks admission
+again after coverage is sealed. Preflight neither reserves capacity nor tests
+a restore, and it does not make any cache, workflow or billing changes.
 
 ### Acceptance still required after merge
 
@@ -216,6 +264,73 @@ Review debt and false positives before setting new code policy (duplication
 <=3%, ratings A, coverage >=80% only with complete valid reports).
 Do not enable enforcement without explicit owner approval.
 
+### PR advisory evidence (2026-12-11, #3090)
+
+The GitHub branch rules API listed `Dev Gate` from GitHub Actions as the required
+status for `dev`. The repository was running Sonar mode `multi`. Eleven merged
+PRs covered documentation, Desktop changes and CI changes. Each scan, Dev Gate and
+GitHub check named `SonarCloud` was checked against the final PR head SHA through
+the commit check-runs API. The PR rollup provided the additional Sonar decoration
+column. The table uses abbreviated SHAs. The linked PRs and check API identify the
+full SHAs.
+
+| PR | Head SHA | Change | Scanner | GitHub `SonarCloud` | PR `SonarCloud Code Analysis` | Dev Gate |
+| --- | --- | --- | --- | --- | --- | --- |
+| [#3462](https://github.com/RefinedStone/akra-desktop/pull/3462) | `d068c53a7d86` | CI | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48612434174/job/149388118895) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149389362539) | [Success](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3462) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48612434187/job/149389683650) |
+| [#3461](https://github.com/RefinedStone/akra-desktop/pull/3461) | `fd2345c85772` | Docs | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48612001206/job/149386561506) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149387805540) | [Success](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3461) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48612001324/job/149386875623) |
+| [#3457](https://github.com/RefinedStone/akra-desktop/pull/3457) | `737031f58b99` | Desktop | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48604410716/job/149359240006) | [Failure](https://github.com/RefinedStone/akra-desktop/runs/149362901395) | [Failure](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3457) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48604411203/job/149360251334) |
+| [#3456](https://github.com/RefinedStone/akra-desktop/pull/3456) | `2c0233b464a6` | Desktop | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48602256717/job/149351724074) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149354625229) | [Success](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3456) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48602256235/job/149353240101) |
+| [#3455](https://github.com/RefinedStone/akra-desktop/pull/3455) | `d5058daf8162` | Desktop | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48599950976/job/149343057159) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149346513774) | [Success](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3455) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48599950793/job/149346577786) |
+| [#3454](https://github.com/RefinedStone/akra-desktop/pull/3454) | `44cb7605430d` | Desktop | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48591839890/job/149313589415) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149316692878) | [Success](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3454) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48591839851/job/149318407475) |
+| [#3446](https://github.com/RefinedStone/akra-desktop/pull/3446) | `225387f291fe` | CI | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48579181124/job/149267862881) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149269730136) | [Failure](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3446) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48579181269/job/149269497077) |
+| [#3445](https://github.com/RefinedStone/akra-desktop/pull/3445) | `5767393ad24a` | Docs | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48577563319/job/149262096334) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149263640199) | [Success](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3445) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48577563425/job/149262522399) |
+| [#3444](https://github.com/RefinedStone/akra-desktop/pull/3444) | `6e3e7ead1cab` | CI | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48574331899/job/149250636122) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149252344372) | [Success](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3444) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48574331912/job/149252169860) |
+| [#3442](https://github.com/RefinedStone/akra-desktop/pull/3442) | `e89b68911f11` | CI | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48572858938/job/149245337386) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149247236833) | [Success](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3442) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48572859137/job/149245993628) |
+| [#3440](https://github.com/RefinedStone/akra-desktop/pull/3440) | `5d1302d1e4e0` | CI | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48567296718/job/149225467853) | [Success](https://github.com/RefinedStone/akra-desktop/runs/149228625172) | [Success](https://sonarcloud.io/dashboard?id=RefinedStone_codex-exec-loop&pullRequest=3440) | [Success](https://github.com/RefinedStone/akra-desktop/actions/runs/48567296361/job/149226922378) |
+
+In #3457, the scanner submitted its report, both Sonar checks failed, and the PR
+merged after its Dev Gate passed. #3446 exposes different conclusions in the two
+advisory checks. Verify the PR revision and the Sonar analysis before using either
+result. Record both when they disagree. Scan submission records the report transfer.
+
+On dev commit `765625ac5e9d1bc7dae67918ab6044592f841442`, the two
+`githubactions:S6506` findings for curl protocol restrictions resolved as `FIXED`.
+The overall advisory gate still returned `ERROR` with new security rating 5 and
+0.1% duplication. The API's public analysis history returned this commit under
+analysis `395f9003-0ba2-40b4-b168-548466db99f6`.
+[Scanner run](https://github.com/RefinedStone/akra-desktop/actions/runs/48612983520) ·
+[Server gate](https://sonarcloud.io/api/qualitygates/project_status?analysisId=395f9003-0ba2-40b4-b168-548466db99f6)
+
+Production stays advisory. The workflow tests exercise Free-mode eligibility and
+retarget, cancellation-group and metadata edit rules. On Linux, the tests also
+run the advisory summary step with synthetic Sonar responses. They verify poll
+exhaustion, request timeouts at both endpoints, request and compute failures,
+and omission of stale results. Live evidence covers the current `multi` mode.
+A stopped run on an older #3457 head is available as a cancellation example.
+A matched duration and cost study belongs to #3091.
+[Cancelled revision of #3457](https://github.com/RefinedStone/akra-desktop/actions/runs/48603249009)
+
+The #3090 trial used a 1 ms client deadline for the live Sonar task request
+on commit `2ed8a0cea786cee8b5cc3b5a2967b5a669dbe827`. The scanner submitted
+successfully. The summary confirmed the current source and recorded
+`API_TIMEOUT` for task `AaJkYpe93MKdnNhO7r9s`. Dev Gate and both external Sonar
+checks passed on that revision. The workflow uses the standard five-second
+deadline. The synthetic `PENDING` case covers compute queue exhaustion.
+[Live timeout receipt](https://github.com/RefinedStone/akra-desktop/actions/runs/48751980598/job/149869745899) ·
+[Dev Gate](https://github.com/RefinedStone/akra-desktop/actions/runs/48751980771/job/149870137327) ·
+[SonarCloud](https://github.com/RefinedStone/akra-desktop/runs/149870949061) ·
+[SonarCloud Code Analysis](https://github.com/RefinedStone/akra-desktop/runs/149870945299)
+
+[PR #3497](https://github.com/RefinedStone/akra-desktop/pull/3497) started on a
+stack branch outside the Sonar trigger and kept head `e21ee683e978` when
+retargeted to `dev`. The retarget started the
+[Sonar scan](https://github.com/RefinedStone/akra-desktop/actions/runs/48681950815).
+Both [SonarCloud](https://github.com/RefinedStone/akra-desktop/runs/149635958634)
+and [SonarCloud Code Analysis](https://github.com/RefinedStone/akra-desktop/runs/149635954147)
+passed on that head. The unauthenticated exact task lookup returned 404 while
+the PR was still open and its [public PR gate](https://sonarcloud.io/api/qualitygates/project_status?projectKey=RefinedStone_codex-exec-loop&pullRequest=3497)
+reported `OK`. The validation PR was closed without merging.
+
 ### Automatic Clippy report on push (owner decision, 2026-12-02)
 
 Every push to `dev` (multi mode) or `prerelease` runs the `Sonar Clippy report
@@ -231,6 +346,12 @@ does not block a merge. It runs without `-D warnings`, so Clippy warnings
 appear as Sonar issues; native CI keeps `-D warnings` as the merge rule. If
 only the scan job is re-run, its run attempt no longer matches the report and
 the scan runs without Clippy; re-run the whole workflow instead.
+
+For target misses, compare the lint prefix and the previous prerelease
+warmer's save time before attributing the miss to eviction. The
+[Clippy cache study for #3655 and #3091](../validation/sonar-clippy-cache-3655.md)
+records a real fallback, misses and cancellation evidence. Keep the push
+job restore-only; the coverage cache in #3116 is a different workload.
 
 ### Exact report import procedure (coverage, manual Clippy)
 
@@ -277,7 +398,12 @@ actually imported. Do not claim success from a validated artifact alone.
   Run the read-only collector as new samples accumulate:
   `node scripts/sonar-observation.mjs 2026-12-01 /tmp/akra-sonar-observation.json`.
   It preserves run/attempt/SHA, matches dev gates, deduplicates PRs, and
-  separates failed/skipped/no-submit runs. Compare compatible cohorts only;
+  separates failed/skipped/no-submit runs. A later title/body-only PR edit
+  retains the prior source observation only when both exact-attempt job logs
+  prove eligible metadata-only skip and matching SHA, PR and target.
+  Missing/conflicting logs, a changed target/SHA or a real newer source
+  result never preserve an older successful observation. Metadata edits are
+  not additional samples. Compare compatible cohorts only;
   `primaryStartDelaySeconds` includes prerequisite execution and must not be
   treated as runner queue time. `firstJobStartDelaySeconds` is only a run-level
   scheduling proxy. `primaryJobCreatedToStartedSeconds` measures a job-level
@@ -286,6 +412,58 @@ actually imported. Do not claim success from a validated artifact alone.
   Schema v1 historical `queueSeconds` means primary start delay, not queue time.
   Server compute/decoration, cache classification, billing and 10 PR/3
   distinct branch-commit requirement still need actual evidence.
+
+### CI timing sample, 2026-12-11 (#3091)
+
+The read-only collector captured 97 Sonar workflow runs and 49 Dev PR Checks
+runs on December 11 UTC. Its snapshot completed at 10:18:32 UTC. It retained
+42 PR submissions and 32 distinct `dev` push submissions. All 42 PR revisions
+matched a successful Dev Gate by PR, head SHA, head branch and target. Four
+verified metadata-only edits retained an earlier same-source observation.
+The 74 latest scanner submissions succeeded. The collector excluded 12
+PR or branch observations from the submission outcome count, including
+non-submission skips, cancellations and runs still in progress.
+
+All active scan jobs used `ubuntu-latest`. Times below are in seconds. Wall
+time starts when GitHub creates the workflow run, so push wall time includes
+the Clippy prerequisite. The PR wall sample omits one rerun.
+
+| Cohort | Scan job n / p50 / p95 / range | Submission step n / p50 / p95 | Run-to-scan wall n / p50 / p95 | Summed runner time |
+| --- | --- | --- | --- | --- |
+| PR | 42 / 142 / 255 / 102–319 | 42 / 122 / 231 | 41 / 146 / 259 | 6,395 s |
+| `dev` push | 32 / 352 / 428 / 264–430 | 32 / 327 / 395 | 32 / 539 / 661 | 17,231 s |
+
+The scan job p95 met the 600 s target in both cohorts. The push workflow p95
+reached 661 s through scan completion. The GitHub job-creation-to-start p95
+was 3 s for the scanner in both cohorts. This measures job scheduling delay.
+True runner queue time and Analysis Engine compute duration remain unmeasured
+for this sample.
+
+| Sample | Source SHA | Clippy / scan / wall | Report archive | Server gate |
+| --- | --- | --- | --- | --- |
+| [`dev` push](https://github.com/RefinedStone/akra-desktop/actions/runs/48758062861) | `4969dcbc86a2` | 157 / 295 / 459 | 1,261 B | ERROR |
+| [`dev` push](https://github.com/RefinedStone/akra-desktop/actions/runs/48754452589) | `0c9f706de` | 216 / 272 / 495 | 1,261 B | ERROR |
+| [`dev` push](https://github.com/RefinedStone/akra-desktop/actions/runs/48752995581) | `a811484e1` | 220 / 287 / 513 | 1,261 B | ERROR |
+| [`prerelease` push](https://github.com/RefinedStone/akra-desktop/actions/runs/48204616953) | `bd998c869d02` | 181 / 389 / 588 | 918 B | Submission confirmed |
+
+The PR sample includes [#3557](https://github.com/RefinedStone/akra-desktop/actions/runs/48741900494)
+with a Rust lane, [#3517](https://github.com/RefinedStone/akra-desktop/actions/runs/48719815751)
+with a Node lane, and [#3562](https://github.com/RefinedStone/akra-desktop/actions/runs/48754130886)
+with only the documentation gate. The workflow runs no Clippy report job or
+Node build for a PR. The separate push Clippy job adds measurable runner
+time. The 23,626 summed runner seconds describe job occupancy. Actual
+GitHub charges and Sonar plan charges were unavailable to the collector.
+
+The pre-activation slice from December 1 00:00 UTC through December 2
+04:33:42 UTC contains two successful Rust-plus-Node Dev Gates
+([124 s](https://github.com/RefinedStone/akra-desktop/actions/runs/46807348790)
+and [141 s](https://github.com/RefinedStone/akra-desktop/actions/runs/46807746731))
+and one [49 s documentation gate](https://github.com/RefinedStone/akra-desktop/actions/runs/46801265615).
+After activation, the December 11 slice included 18 Rust-plus-Node gates
+(p50 142 s, 119–390 s) and nine documentation gates (p50 50 s, 46–54 s).
+Cache conditions and revisions differ. These cohorts leave the +5% Dev Gate
+budget unverified. #3091 also retains provider billing evidence and the
+remaining live matrix cases.
 
 Billing account and OSS license eligibility are not proven by successful
 analysis; the owner explicitly activated multi on the public project. No

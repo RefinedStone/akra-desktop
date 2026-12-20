@@ -41,10 +41,40 @@ describe("live next prompt candidate", () => {
     d.reply({ status:"completed", candidate:"테스트도 추가해 줘" });
     await flush();
     const ready = controller.snapshot()!;
-    expect(controller.take(ready)).toBe("테스트도 추가해 줘");
-    expect(controller.take(ready)).toBeNull();
+    const insert = vi.fn();
+    expect(controller.accept(ready, insert, () => true)).toBe(true);
+    expect(insert).toHaveBeenCalledWith("테스트도 추가해 줘");
+    expect(controller.accept(ready, insert, () => true)).toBe(false);
     expect(generate).toHaveBeenCalledTimes(1);
     unsubscribe();
+  });
+  it("rechecks evidence once before inserting and preserves changes during the check", async () => {
+    const contextToken = "a".repeat(32);
+    for (const outcome of ["fresh", "stale", "draft", "focus", "disconnected"] as const) {
+      let confirm!: (value: boolean) => void;
+      const check = vi.fn(() => new Promise<boolean>(resolve => { confirm = resolve; }));
+      const controller = new NextPromptController(async () => ({status:"completed", candidate:"Follow-up", contextToken}), undefined, check);
+      const unsubscribe = controller.subscribe(() => {});
+      let revision = 0, focused = true;
+      const hasFocus = () => focused;
+      controller.offer(source);
+      controller.start(controller.snapshot()!, () => revision === 0);
+      await flush();
+      const ready = controller.snapshot()!;
+      const insert = vi.fn();
+      expect(controller.accept(ready, insert, hasFocus)).toBe(true);
+      expect(controller.accept(ready, insert, hasFocus)).toBe(false);
+      expect(check).toHaveBeenCalledExactlyOnceWith(contextToken);
+      expect(insert).not.toHaveBeenCalled();
+      if (outcome === "draft") revision++;
+      if (outcome === "focus") focused = false;
+      if (outcome === "disconnected") controller.invalidate();
+      confirm(outcome !== "stale");
+      await flush();
+      expect(insert.mock.calls).toEqual(outcome === "fresh" ? [["Follow-up"]] : []);
+      expect(controller.snapshot()).toBeNull();
+      unsubscribe();
+    }
   });
   it("drops stale result after invalidation, draft revision changes, disconnect or unmount", async () => {
     for (const action of ["clear", "revision", "unmount"] as const) {
@@ -79,7 +109,7 @@ describe("live next prompt candidate", () => {
         now = NEXT_PROMPT_TTL_MS;
         if (phase === "acceptBoundary") {
           expect(controller.canAccept(controller.snapshot()!)).toBe(false);
-          expect(controller.take(controller.snapshot()!)).toBeNull();
+          expect(controller.accept(controller.snapshot()!, vi.fn(), () => true)).toBe(false);
         } else {
           vi.advanceTimersByTime(NEXT_PROMPT_TTL_MS);
           if (phase === "pending") {

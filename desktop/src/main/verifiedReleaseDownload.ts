@@ -1,0 +1,45 @@
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
+import { join } from "node:path";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+
+export const archiveNamePattern = /^[a-z0-9][a-z0-9.-]*\.tar\.gz$/i;
+
+export function releaseUrl(source: string): URL {
+  const url = URL.parse(source);
+  if (!url || url.protocol !== "https:" || url.username || url.password || url.hash) {
+    throw new Error("Invalid Tunnel release source");
+  }
+  return url;
+}
+
+async function fetchRelease(source: string, signal: AbortSignal): Promise<Readable> {
+  let url = releaseUrl(source);
+  for (let remaining = 5; remaining >= 0; remaining--) {
+    const response = await fetch(url, { signal, credentials: "omit", redirect: "manual" });
+    if (response.ok && response.body) return Readable.fromWeb(response.body);
+    await response.body?.cancel();
+    const location = response.headers.get("location");
+    if (response.status < 300 || response.status >= 400 || !location) break;
+    url = releaseUrl(new URL(location, url).href);
+  }
+  throw new Error("Tunnel runtime download failed");
+}
+
+export async function copyVerifiedRelease(receipt: { source: string; bytes: number; sha256: string }, base: string, output: string): Promise<void> {
+  let bytes = 0;
+  const hash = createHash("sha256");
+  const verify = new Transform({ transform(chunk: Buffer, _encoding, done) {
+    bytes += chunk.length;
+    if (bytes > receipt.bytes) return done(new Error("Tunnel runtime archive is larger than expected"));
+    hash.update(chunk);
+    done(null, chunk);
+  } });
+  const signal = AbortSignal.timeout(90_000);
+  const input = archiveNamePattern.test(receipt.source)
+    ? createReadStream(join(base, receipt.source))
+    : await fetchRelease(receipt.source, signal);
+  await pipeline(input, verify, createWriteStream(output, { flags: "wx", mode: 0o600 }), { signal });
+  if (bytes !== receipt.bytes || hash.digest("hex") !== receipt.sha256) throw new Error("Tunnel runtime archive failed its integrity check");
+}

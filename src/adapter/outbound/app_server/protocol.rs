@@ -419,6 +419,27 @@ pub(super) enum ReasoningEffortValue {
     Max,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ModelListResponse {
+    pub(super) data: Vec<AdvertisedModel>,
+    pub(super) next_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AdvertisedModel {
+    pub(super) model: String,
+    pub(super) hidden: Option<bool>,
+    pub(super) supported_reasoning_efforts: Vec<AdvertisedReasoningEffort>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AdvertisedReasoningEffort {
+    pub(super) reasoning_effort: String,
+}
+
 impl From<ConversationReasoningEffort> for ReasoningEffortValue {
     fn from(effort: ConversationReasoningEffort) -> Self {
         match effort {
@@ -501,6 +522,8 @@ impl SandboxModeValue {
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ThreadStartParams {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) thread_source: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) cwd: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -638,6 +661,11 @@ pub(super) struct ThreadListResponse {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub(super) struct LoadedThreadListResponse {
+    pub(super) data: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub(super) struct ThreadReadResponse {
     pub(super) thread: ThreadRecord,
 }
@@ -711,6 +739,12 @@ pub(super) struct TurnRecord {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ThreadRecord {
+    // Older servers report these only at the top level of thread/start.
+    pub(super) model: Option<String>,
+    pub(super) reasoning_effort: Option<String>,
+    pub(super) thread_source: Option<String>,
+    #[serde(default)]
+    pub(super) ephemeral: bool,
     /*
      * id is the stable app-server thread identifier shared by resume, turn start, and
      * snapshot reads. Domain projections keep it verbatim because this adapter cannot

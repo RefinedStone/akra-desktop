@@ -19,6 +19,12 @@ test('small dev PR runs cancel only the same PR and always create the required g
   assert.match(header(pr), /cancel-in-progress: true/);
   assert.match(job(pr, 'gate'), /name: Dev Gate\n    if: always\(\)/);
   assert.match(job(pr, 'gate'), /ci-dev-control\.mjs seal --stage pre/);
+  // 기획 승인 조건 (plan 44 §5.7): base 의 검사가 PR 의 파일을 본다. 실패하면 Dev Gate 가 실패한다.
+  assert.match(job(pr, 'gate'), /node policy\/desktop\/scripts\/check-plan-screens\.mjs --root source\n/);
+  assert.doesNotMatch(job(pr, 'gate'), /Check plan screens and approval\n\s+if:|continue-on-error/);
+  // 에이전트 문서 검사 (plan 46 §7.1): base 의 검사기가 PR 의 파일을 본다.
+  assert.match(job(pr, 'gate'), /node policy\/scripts\/agent\/check-agent-docs\.mjs --root source\n/);
+  assert.doesNotMatch(job(pr, 'gate'), /Check agent documents and skills\n\s+if:/);
   assert.doesNotMatch(header(pr), /contents: write|pull_request_target/);
 });
 
@@ -40,6 +46,8 @@ test('after-merge selects a proven ancestor and a distinct source snapshot', () 
   assert.match(plan, /ci-dev-control\.mjs baseline --source-path source --policy-path policy/);
   assert.match(plan, /ref: \$\{\{ steps\.baseline\.outputs\.base_sha \}\}[\s\S]*?path: baseline/);
   assert.match(plan, /--base-path baseline[\s\S]*?--stage after[\s\S]*?--bootstrap "\$BOOTSTRAP" --policy-digest "\$POLICY_DIGEST"/);
+  assert.match(plan, /plan_attempt: \$\{\{ github\.run_attempt \}\}/);
+  assert.match(plan, /name: ci-dev-plan-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.doesNotMatch(after, /github\.event\.before/);
 });
 
@@ -48,6 +56,7 @@ test('every after-merge lane uses frozen source and policy SHAs with stale guard
     const lane = job(after, name);
     assert.match(lane, /ref: \$\{\{ needs\.plan\.outputs\.source_sha \}\}/, name);
     assert.match(lane, /ref: \$\{\{ needs\.plan\.outputs\.policy_sha \}\}/, name);
+    assert.match(lane, /name: ci-dev-plan-\$\{\{ github\.run_id \}\}-\$\{\{ needs\.plan\.outputs\.plan_attempt \}\}/, name);
     assert.equal((lane.match(/ci-dev-control\.mjs head-check/g) ?? []).length, 2, name);
     assert.match(lane, /node policy\/scripts\/ci-dev-run\.mjs --base-path baseline/);
     assert.doesNotMatch(lane, /ref: dev\n|ref: refs\/heads\/dev/);
@@ -56,6 +65,9 @@ test('every after-merge lane uses frozen source and policy SHAs with stale guard
   assert.match(gate, /name: Post-Merge Gate\n    if: always\(\)/);
   for (const name of ['plan', 'rust', 'node', 'platform_windows', 'platform_macos']) assert.match(gate, new RegExp('    - ' + name + '\\n'));
   assert.match(gate, /merge-multiple: false/);
+  assert.match(gate, /name: ci-dev-plan-\$\{\{ github\.run_id \}\}-\$\{\{ needs\.plan\.outputs\.plan_attempt \}\}/);
+  assert.match(gate, /needs\.plan\.outputs\.plan_attempt == github\.run_attempt/);
+  assert.match(gate, /PLAN_ATTEMPT: \$\{\{ needs\.plan\.outputs\.plan_attempt \}\}/);
   assert.match(gate, /NEEDS_JSON: \$\{\{ toJSON\(needs\) \}\}/);
   assert.match(gate, /--baseline ci-state\/baseline\.json/);
   assert.match(gate, /name: dev-after-evidence-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
@@ -141,4 +153,15 @@ test('prerelease warmers do not repeat tests and promotion freezes one explicitl
   assert.doesNotMatch(events(promote), /push:|workflow_run:/);
   assert.match(promote, /ci-dev-control\.mjs promote --policy-path policy --sha "\$CANDIDATE_SHA"/);
   assert.match(header(promote), /cancel-in-progress: false/);
+});
+
+test('only a planned transfer requests full policy history in the Rust lane',()=>{
+  for(const workflow of [pr,after]) {
+    assert.ok(job(workflow,'plan').includes('transfer_inventory: ${{ steps.plan.outputs.transfer_inventory }}'));
+    const rust=job(workflow,'rust');
+    assert.match(rust,/ref: \$\{\{ needs\.plan\.outputs\.policy_sha \}\}\s+path: policy/);
+    const conditional="fetch-depth: ${{ needs.plan.outputs.transfer_inventory == 'true' && '0' || '1' }}";
+    assert.ok(rust.includes(conditional+'\n        persist-credentials: false'));
+    assert.equal(workflow.split(conditional).length,2);
+  }
 });

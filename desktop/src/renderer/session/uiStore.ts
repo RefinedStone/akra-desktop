@@ -8,7 +8,8 @@ import { saveDraft, storedDraftRecords } from "./draftStorage";
 import { checkBundle, type FileAttachment } from "../conversation/fileAttachment";
 export { storedDrafts } from "./draftStorage";
 import type { ZoomFactors } from "../../shared/zoom";
-import { isRemoteHostId } from "../../shared/bridge";
+import { DOTS_CLOUD_HOST, isRemoteHostId } from "../../shared/bridge";
+export { DOTS_CLOUD_HOST } from "../../shared/bridge";
 
 export type View = "home" | "thread" | "fleet" | "remote";
 export type Theme = "light" | "dark";
@@ -24,11 +25,14 @@ export interface Toast {
 
 export interface UiState {
   theme: Theme;
+  themeRevision: number;
   view: View;
   sidebarOpen: boolean;
   panel: PanelId | null;
+  reviewMode: "normal" | "local";
   /** 현재 패널이 작업 본문 영역을 채운다. 패널을 바꾸거나 닫으면 복원한다. */
   panelMaximized: boolean;
+  reviewLayout: "auto" | "split" | "conversation";
   terminalOpen: boolean;
   /** 화면을 덮는 창은 한 번에 하나만 열린다. */
   overlay: Overlay | null;
@@ -88,8 +92,6 @@ function storedRemoteAgents(): boolean {
 }
 
 const REMOTE_WRITE_HOSTS_KEY = "akra.remoteWriteHosts";
-/** Dots 클라우드 호스트이다 (Rust `build_other_hosts`). 쓰기를 허용하지 않는다: 늘 읽기 전용이다. */
-export const DOTS_CLOUD_HOST = "cloud";
 
 function storedRemoteWriteHosts(): string[] {
   try {
@@ -115,8 +117,13 @@ export function setRemoteHostWrites(host: string, allow: boolean): void {
 
 /** 세션과 사이드바가 다루는 원격 호스트이다. Dots 를 켰으면 Gateway 의 모든 원격 호스트, 아니면 쓰기를 허용한 것만이다. */
 export function shownRemoteHosts(remoteAgents: boolean, writeHosts: readonly string[], remoteHostKey: string): string[] {
-  const hosts = remoteHostKey ? remoteHostKey.split(",") : [];
+  const hosts = remoteHostKey ? [...new Set(remoteHostKey.split(","))] : [];
   return remoteAgents ? hosts : hosts.filter((host) => writeHosts.includes(host));
+}
+
+/** 계정 목록은 실행 호스트 수와 무관하게 cloud에서만 소비한다. */
+export function accountServiceHost(remoteAgents: boolean, remoteHostKey: string): typeof DOTS_CLOUD_HOST | null {
+  return remoteAgents && remoteHostKey.split(",").includes(DOTS_CLOUD_HOST) ? DOTS_CLOUD_HOST : null;
 }
 
 const THEME_KEY = "akra.theme";
@@ -135,9 +142,12 @@ export function chosenTheme(): Theme {
 const restoredRecords = storedDraftRecords();
 export const useUiStore = create<UiState>(() => ({
   theme: chosenTheme(),
+  themeRevision: 0,
   view: "home",
   sidebarOpen: true,
   panel: null,
+  reviewMode: "normal",
+  reviewLayout: "auto",
   panelMaximized: false,
   terminalOpen: false,
   overlay: null,
@@ -174,19 +184,27 @@ export function toast(text: string): void {
   window.setTimeout(() => set((state) => ({ toasts: state.toasts.filter((item) => item.id !== id) })), TOAST_MS);
 }
 
+function reviewAfterNavigation(state: UiState): Partial<UiState> {
+  // 대화를 옮길 때 중단한 검토가 새 대화를 가리지 않도록 한다.
+  if (state.panel !== "review") return { reviewLayout: "auto" };
+  return state.reviewLayout === "conversation"
+    ? { panel: null, reviewLayout: "auto" }
+    : { reviewLayout: "split" };
+}
+
 function viewOf(entry: NavEntry): Partial<UiState> {
   return entry.view === "remote" ? { view: "remote", remoteHost: entry.host } : { view: entry.view };
 }
 
 /** 보기를 바꾸고 이동 기록에 적는다. 보기를 바꾸는 곳은 모두 이것을 쓴다. 스레드의 내용은 부르는 쪽이 연다. */
 export function visit(entry: NavEntry): void {
-  set((state) => ({ ...viewOf(entry), panelMaximized: false, overlay: null, findOpen: false, nav: pushNav(state.nav, entry), navigationRevision: state.navigationRevision + 1 }));
+  set((state) => ({ ...viewOf(entry), ...reviewAfterNavigation(state), panelMaximized: false, overlay: null, findOpen: false, nav: pushNav(state.nav, entry), navigationRevision: state.navigationRevision + 1 }));
 }
 
 /** 뒤로 가기와 앞으로 가기가 쓴다. 기록의 자리만 옮기고 새로 적지 않는다. */
 export function showNavEntry(nav: NavHistory): NavEntry | null {
   const entry = nav.entries[nav.index] ?? null;
-  if (entry) set(state => ({ ...viewOf(entry), panelMaximized: false, overlay: null, findOpen: false, nav, navigationRevision: state.navigationRevision + 1 }));
+  if (entry) set(state => ({ ...viewOf(entry), ...reviewAfterNavigation(state), panelMaximized: false, overlay: null, findOpen: false, nav, navigationRevision: state.navigationRevision + 1 }));
   return entry;
 }
 
@@ -230,6 +248,15 @@ export function setDraft(key: string, text: string): void {
   saveContents(key, text, useUiStore.getState().fileLists[key] ?? []);
 }
 
+export function migrateThreadDraft(legacyKey: string, scopedKey: string): void {
+  if (legacyKey === scopedKey) return;
+  const state = useUiStore.getState();
+  const legacy = state.drafts[legacyKey];
+  if (state.drafts[scopedKey] !== undefined || !legacy) return;
+  setDraft(scopedKey, legacy);
+  if (!useUiStore.getState().memoryOnly[scopedKey]) setDraft(legacyKey, "");
+}
+
 export function setFileList(key: string, files: readonly FileAttachment[]): void {
   checkBundle(files);
   saveContents(key, useUiStore.getState().drafts[key] ?? "", files);
@@ -253,7 +280,7 @@ export function handOffToNewThread(text: string): void {
 /** 이 폭보다 좁은 창에는 오른쪽 패널과 dot 옆 칸을 함께 둘 자리가 없다. 나중에 연 것만 남긴다. */
 const TWO_SIDE_COLUMNS_MIN_WIDTH = 1400;
 
-function isNarrowWindow(): boolean {
+export function isNarrowWindow(): boolean {
   return window.innerWidth < TWO_SIDE_COLUMNS_MIN_WIDTH;
 }
 
@@ -270,13 +297,16 @@ export function fitSideColumns(): void {
 }
 
 /** 오른쪽 패널을 연다. 패널을 여는 곳은 모두 이것을 쓴다: 좁은 창에서는 옆 칸을 닫아 자리를 만든다. */
-export function openPanel(panel: PanelId): void {
+export function openPanel(panel: PanelId, reviewMode: UiState["reviewMode"] = "normal"): void {
   if (!isPanelId(panel)) { set({ panel: null, panelMaximized: false }); return; }
-  set((state) => ({ panel, panelMaximized: false, overlay: null, dotDock: isNarrowWindow() ? null : state.dotDock, chatDock: isNarrowWindow() ? null : state.chatDock }));
+  set((state) => ({ panel, reviewMode, reviewLayout: "auto", panelMaximized: false, overlay: null, dotDock: isNarrowWindow() ? null : state.dotDock, chatDock: isNarrowWindow() ? null : state.chatDock }));
 }
 
 export function togglePanel(panel: PanelId): void {
-  if (useUiStore.getState().panel === panel) {
+  const state = useUiStore.getState();
+  if (panel === "review" && state.panel === panel && state.reviewLayout === "conversation") {
+    set({ reviewLayout: "auto" });
+  } else if (state.panel === panel) {
     set({ panel: null, panelMaximized: false, overlay: null });
   } else {
     openPanel(panel);
@@ -360,11 +390,16 @@ export async function showRemoteAgentsWhenDotsAreOn(): Promise<void> {
 }
 
 export function toggleTheme(): void {
-  const theme: Theme = useUiStore.getState().theme === "dark" ? "light" : "dark";
+  setTheme(useUiStore.getState().theme === "dark" ? "light" : "dark");
+}
+
+export function setTheme(theme: Theme): void {
+  const current = useUiStore.getState();
+  if (current.theme === theme) return;
   try {
     window.localStorage.setItem(THEME_KEY, theme);
   } catch {
     // 저장하지 못하면 이 창에서만 유지된다.
   }
-  set({ theme });
+  set({ theme, themeRevision: current.themeRevision + 1 });
 }

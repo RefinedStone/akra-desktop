@@ -50,6 +50,9 @@ node --test docs/plan/17-akra-desktop/scripts/client_count_validation.test.mjs
 
 printf '\n==> CI, agent planning, and approval-package tests\n'
 node --test \
+  .agents/skills/akra-deliver/scripts/pr-review-state.test.mjs \
+  scripts/agent/check-agent-docs.test.mjs \
+  scripts/agent/guard-tool-use.test.mjs \
   scripts/ci-scope.test.mjs \
   scripts/ci-quality-bench.test.mjs \
   scripts/ci-quality-cargo-deny.test.mjs \
@@ -64,6 +67,7 @@ node --test \
   scripts/ci-rust-test-profile.test.mjs \
   scripts/ci-quality-codeql.test.mjs \
   scripts/ci-quality-codeql-sarif.test.mjs \
+  scripts/ci-quality-dependency-review.test.mjs \
   scripts/npm-audit-gate.test.mjs \
   scripts/pr-validation-approval-package.test.mjs \
   scripts/pr-validation-rollout-evidence.test.mjs \
@@ -97,6 +101,9 @@ fi
 printf '\n==> desktop dependencies\n'
 # Type checks, unit tests, and bundling do not need the Electron runtime binary.
 ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm --prefix desktop ci
+
+printf '\n==> agent skill tests that need desktop dependencies\n'
+node --test .agents/skills/akra-gateway-probe/scripts/gateway-probe.test.mjs
 
 printf '\n==> desktop dependency audit\n'
 # High and critical advisories fail, except the dated exceptions in scripts/npm-audit-exceptions.json.

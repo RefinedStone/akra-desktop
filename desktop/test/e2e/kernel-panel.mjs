@@ -1,6 +1,7 @@
 // 화면 시험 (plan 18 K3-6): 빌드한 앱을 가짜 Gateway 와 가짜 저장소 커널에 붙여 커널 패널을 확인한다. 실제 codex 와
 // 턴은 쓰지 않는다. 패널을 열면 저장소 커널의 상세를 읽고, 닫으면 결정 알림용 구독만 유지한다.
 // 창은 숨긴 채로 돌리고 패널의 글을 출력한다 (숨긴 창 텍스트 캡처).
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import { createRequire } from "node:module";
 import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
@@ -171,7 +172,7 @@ try {
   const page = await app.firstWindow();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
 
-  await page.getByTestId("kernel-toggle").click();
+  await clickTool(page, "kernel-toggle");
   await page.getByTestId("kernel-panel").waitFor({ timeout: 10_000 });
   check("without an open thread the panel does not attach", !gateway.receivedMethods.includes("akra/kernel/attach"));
 
@@ -405,7 +406,7 @@ try {
   console.log("-------------------------");
 
   const beforeClose = requests.length;
-  await page.getByTestId("kernel-toggle").click();
+  await clickTool(page, "kernel-toggle");
   await page.getByTestId("kernel-panel").waitFor({ state: "detached", timeout: 10_000 });
   check("closing the kernel panel removes its view", (await page.getByTestId("kernel-panel").count()) === 0);
 

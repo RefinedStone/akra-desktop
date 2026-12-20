@@ -69,7 +69,10 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
     confirmTaskCriterionWaiver: async () => ({ cancelled: true }),
     revealStoragePath: async () => undefined,
     tunnel: {
+      toolHosts: async () => ({ status: "missing", version: null, defaultToolHost: null, hosts: [] }),
       observe: async () => { throw new Error("not used"); }, images: async () => ({ jobs: [], skipped: 0 }),
+      install: async () => { throw new Error("not used"); },
+      control: async () => { throw new Error("not used"); },
       preview: async () => { throw new Error("not used"); },
     },
     delegatedChat: { onManualClosed: () => () => {}, enabled: async () => false, open: async () => false,
@@ -114,6 +117,9 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
       onData: () => () => undefined,
       onExit: () => () => undefined,
     },
+    reportDesktopAgentScope: () => {},
+    onDesktopAgentAction: () => () => {},
+    answerDesktopAgentAction: () => {},
     agentUi: { claimReply: async () => "test-claim", finishReply: async () => undefined, onCall: () => () => undefined, answer: () => undefined, state: async (threadId) => ({ threadId, registered: false, enabled: false }),
       setEnabled: async (threadId) => ({ threadId, registered: false, enabled: false }), onState: () => () => undefined, onAsked: () => () => undefined, turn: () => undefined },
     browser: {
@@ -144,6 +150,9 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
     github: {
       summary: async () => ({ login: "", myPullRequests: [], reviewRequests: [] }),
       reviewPrompt: async () => "",
+      failedChecks: async () => ({ items: [], truncated: false }),
+      checkExcerpt: async () => { throw new Error("No check in fixture"); },
+      reviewComments: async () => ({ items: [], truncated: false }),
       project: async () => ({ title: "", url: "", items: [], closedCount: 0, truncated: false }),
       repository: async () => null,
       openExternal: () => undefined,
@@ -160,7 +169,7 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
     remote: { open: () => undefined, close: () => undefined, send: () => undefined, onMessage: () => () => undefined, onConnectionState: () => () => undefined },
     zoom: { get: () => Promise.resolve({}), step: () => undefined, onChanged: () => () => undefined, onCommand: () => () => undefined },
     isAppFocused: () => Promise.resolve(false),
-    settings: { get: () => Promise.resolve(DEFAULT_SETTINGS), set: () => Promise.resolve(DEFAULT_SETTINGS), onChanged: () => () => undefined, onOpen: () => () => undefined, reportWorking: () => undefined, reportAttention: () => undefined },
+    settings: { get: () => Promise.resolve(DEFAULT_SETTINGS), set: () => Promise.resolve(DEFAULT_SETTINGS), onChanged: () => () => undefined, onOpen: () => () => undefined, reportWorking: () => undefined, reportReservations: () => undefined, reportAttention: () => undefined },
     skills: {
       list: () => Promise.resolve([]),
       link: () => Promise.resolve({ ok: true }),
@@ -273,6 +282,24 @@ describe("desktop session over the fake gateway", () => {
     expect(second.receivedMethods[0]).toBe("initialize");
   });
 
+  it("never starts a local daemon for a missing named host, even with a launcher", async () => {
+    let daemonStarts = 0;
+    const { connection, states } = connectBridge(uniqueTestEndpoint(), () => { daemonStarts += 1; }, "cloud");
+    connection.start();
+    await waitFor(() => states.some(state => state.phase === "disconnected"));
+    expect(daemonStarts).toBe(0);
+  });
+
+  it("does not infer local Web Host ownership from the control route name", async () => {
+    let daemonStarts = 0;
+    const startDaemon = () => { daemonStarts += 1; };
+    const { connection, states } = connectBridge(uniqueTestEndpoint(), startDaemon, "akra-control");
+    connection.start();
+    await waitFor(() => states.some(state => state.phase === "disconnected"));
+    expect(daemonStarts).toBe(0);
+    connection.close();
+  });
+
   it("starts the daemon when nothing is listening and then connects", async () => {
     const endpoint = uniqueTestEndpoint();
     let daemonStarts = 0;
@@ -363,7 +390,7 @@ describe("a remote host over the fake gateway (plan 25)", () => {
     cleanups.push(() => withDots.close());
     const first = connectBridge(withDots.endpoint, undefined, "cloud");
     const store = sessionStore();
-    const session = new DesktopSession(first.bridge, store, "test", undefined, true);
+    const session = new DesktopSession({ ...first.bridge, dotCatalog: true }, store, "test", undefined, true);
     session.start();
     cleanups.push(() => session.stop());
     first.connection.start();
@@ -381,7 +408,7 @@ describe("a remote host over the fake gateway (plan 25)", () => {
     cleanups.push(() => withoutDots.close());
     const second = connectBridge(withoutDots.endpoint, undefined, "cloud");
     const emptyStore = sessionStore();
-    const emptySession = new DesktopSession(second.bridge, emptyStore, "test", undefined, true);
+    const emptySession = new DesktopSession({ ...second.bridge, dotCatalog: true }, emptyStore, "test", undefined, true);
     emptySession.start();
     cleanups.push(() => emptySession.stop());
     second.connection.start();

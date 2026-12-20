@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -128,6 +128,9 @@ test("closing an in-flight send keeps its durable uncertainty and re-enabling ne
   try {
     await driver.dispatch("submit", "in-flight", "Fixture", options);
     await sent.promise;
+    expect(await driver.dispatch("submit", "in-flight", "Fixture", options))
+      .toEqual({ delivery: "sending", phase: "unknown" });
+    expect(submit).toHaveBeenCalledTimes(1);
     const closing = driver.close();
     accepted.resolve({ clicked: true });
     await closing;
@@ -154,18 +157,20 @@ test("closing an in-flight send keeps its durable uncertainty and re-enabling ne
   }
 });
 
-test.for(["missing", "invalid"] as const)("a %s tunnel cannot acquire a page or send", async (install) => {
-  const home = await mkdtemp(join(tmpdir(), "akra-chat-install-"));
-  const pageFor = vi.fn(() => fixturePage().page);
+test.for(["missing", "invalid"] as const)("a %s local Tunnel install does not block the ChatGPT page driver", async (install) => {
+  const home = await mkdtemp(join(tmpdir(), "akra-chat-remote-host-"));
+  const fixture = fixturePage();
+  const pageFor = vi.fn(() => fixture.page);
   const submit = vi.spyOn(chat.ChatSessionService.prototype, "submit");
   const driver = new DelegatedChatDriver({
     home, pageFor, closePage: () => {}, manual: () => false,
-    tunnelStatus: async () => ({ install, connection: "connected" }),
+    tunnelStatus: async () => ({ install, connection: "unknown" }),
   });
   try {
-    await driver.dispatch("submit", "missing-install", "Fixture");
-    expect(await submissionAt(submit, 0)).toMatchObject({ delivery: "not_sent", phase: "load_failed" });
-    expect(pageFor).not.toHaveBeenCalled();
+    await driver.dispatch("submit", "remote-host", "Fixture");
+    expect(await submissionAt(submit, 0)).toMatchObject({ delivery: "host_acknowledged" });
+    expect(pageFor).toHaveBeenCalledTimes(1);
+    expect(fixture.insertText).toHaveBeenCalledTimes(1);
   } finally {
     await driver.close();
     submit.mockRestore();
@@ -192,24 +197,25 @@ test("an offline control plane does not block a valid local chat host", async ()
   }
 });
 
-test("closing during installation verification cannot create a fresh page afterwards", async () => {
+test("closing during remote page acquisition prevents subsequent page actions", async () => {
   const home = await mkdtemp(join(tmpdir(), "akra-chat-close-"));
   const requested = pending<void>();
-  const runtime = pending<{ install: "ready"; connection: "connected" }>();
-  const pageFor = vi.fn(() => fixturePage().page);
+  const page = pending<ReturnType<typeof fixturePage>["page"]>();
+  const fixture = fixturePage();
+  const pageFor = vi.fn(() => { requested.resolve(); return page.promise; });
   const driver = new DelegatedChatDriver({
     home, pageFor, closePage: () => {}, manual: () => false,
-    tunnelStatus: () => { requested.resolve(); return runtime.promise; },
   });
   try {
-    await driver.dispatch("submit", "installation-wait", "Fixture");
+    await driver.dispatch("submit", "page-acquisition", "Fixture");
     await requested.promise;
     const closing = driver.close();
-    runtime.resolve({ install: "ready", connection: "connected" });
+    page.resolve(fixture.page);
     await closing;
-    expect(pageFor).not.toHaveBeenCalled();
+    expect(pageFor).toHaveBeenCalledTimes(1);
+    expect(fixture.insertText).not.toHaveBeenCalled();
   } finally {
-    runtime.resolve({ install: "ready", connection: "connected" });
+    page.resolve(fixture.page);
     await driver.close();
     await rm(home, { recursive: true, force: true });
   }
@@ -429,4 +435,56 @@ test("the driver page passes the view debugger through and fences it after close
   await expect(wrapped.cdp!.sendCommand("Input.dispatchKeyEvent", {})).rejects.toThrow("chat_driver_closed");
   expect(attach).toHaveBeenCalledTimes(1);
   expect(sendCommand).toHaveBeenCalledTimes(1);
+});
+
+test("the launcher lease delays migration and the driver releases the selected home on close", async () => {
+  const root = await mkdtemp(join(tmpdir(), "akra-chat-migrate-"));
+  const home = join(root, "launcher");
+  const destinationHome = join(root, "chat-host");
+  const launcher = await chat.acquireHostLease(home);
+  assert(launcher);
+  const pageFor = vi.fn(() => fixturePage().page);
+  const driver = new DelegatedChatDriver({
+    home, migration: { destinationHome, renameNoReplace: rename }, pageFor, closePage: () => {}, manual: () => false,
+  });
+  try {
+    expect(await driver.dispatch("status", "")).toMatchObject({ state: "unavailable", reason: "chat_launcher_busy" });
+    await expect(driver.dispatch("submit", "waiting", "Fixture")).rejects.toThrow("chat_host_busy");
+    expect(pageFor).not.toHaveBeenCalled();
+    await launcher.release();
+    expect(await driver.dispatch("status", "")).toMatchObject({ state: "ready" });
+    expect((await lstat(join(destinationHome, "migration-v1.json"))).isFile()).toBe(true);
+    expect(await chat.acquireHostLease(destinationHome)).toBeNull();
+    const afterMigration = await chat.acquireHostLease(home);
+    assert(afterMigration);
+    await afterMigration.release();
+    await driver.close();
+    const afterClose = await chat.acquireHostLease(destinationHome);
+    assert(afterClose);
+    await afterClose.release();
+  } finally {
+    await launcher.release();
+    await driver.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a broken chat home stops Desktop before it opens a page", async () => {
+  const root = await mkdtemp(join(tmpdir(), "akra-chat-migrate-"));
+  const destinationHome = join(root, "chat-host");
+  await mkdir(join(destinationHome, "chat-jobs-v1"), { recursive: true });
+  const pageFor = vi.fn(() => fixturePage().page);
+  const driver = new DelegatedChatDriver({
+    home: join(root, "launcher"),
+    migration: { destinationHome, renameNoReplace: rename },
+    pageFor, closePage: () => {}, manual: () => false,
+  });
+  try {
+    expect(await driver.dispatch("status", "")).toMatchObject({ state: "unavailable", reason: "chat_home_migration_broken" });
+    await expect(driver.dispatch("submit", "blocked", "Fixture")).rejects.toThrow("chat_home_migration_broken");
+    expect(pageFor).not.toHaveBeenCalled();
+  } finally {
+    await driver.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });

@@ -74,6 +74,30 @@ test("upgrade reads the previous installation's non-default setting before candi
   }
 });
 
+test("upgrade reads plain legacy reports and checks the new JSON report before comparing paths", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "akra-upgrade-json-"));
+  try {
+    const old = path.join(root, "old"), candidate = path.join(root, "new");
+    const run = (command, args, options) => {
+      const result = fixtureProcess(command, args, options);
+      if (command === path.join(candidate, "akra") && args[0] === "config") {
+        result.stdout = JSON.stringify({ ok: true, exit_code: 0, text: result.stdout + "\n" });
+      }
+      return result;
+    };
+    smokeUpgrade(old, candidate, root, "linux", run);
+    assert.throws(() => smokeLauncher(candidate, root, "linux", (command, args, options) => {
+      if (args.includes("path")) {
+        const text = path.join(options.env.AKRA_HOME, "config.toml");
+        return { status: 0, stdout: JSON.stringify({ ok: false, exit_code: 1, text }) };
+      }
+      return run(command, args, options);
+    }), /config report failed/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("upgrade fails if the candidate loses the previous setting, before writing any replacement", () => {
   const root = mkdtempSync(path.join(tmpdir(), "akra-upgrade-loss-"));
   try {

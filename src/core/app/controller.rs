@@ -13,10 +13,9 @@ use super::session_reducer::{SessionCatalogLoadReduction, SessionFeatureReducer}
 use super::startup_reducer::StartupFeatureReducer;
 use super::{
     AppCommand, AppEvent, AppSnapshot, ApprovalDecisionAdmission, ConversationLoadCorrelation,
-    CoreEffect, CoreEffectCompletion, CoreInput, ParallelModeProjection,
-    PlanningEditorMutationRequest, PlanningWorkspaceOperationAdmission,
-    PlanningWorkspaceOperationIntent, PlanningWorkspaceOperationKind,
-    RevisionedPlanningParallelProjection, SessionCatalogLoadIntent, SessionRenameAcceptedSnapshot,
+    CoreEffect, CoreEffectCompletion, CoreInput, PlanningEditorMutationRequest,
+    PlanningWorkspaceOperationAdmission, PlanningWorkspaceOperationIntent,
+    PlanningWorkspaceOperationKind, SessionCatalogLoadIntent, SessionRenameAcceptedSnapshot,
     SessionRenameAdmission, StartupCheckCorrelation, StopRequestAdmission, StopRequestAttempt,
     TurnSteerAdmission, TurnStreamEvent, TurnSubmissionAdmission, TurnSubmissionCorrelation,
 };
@@ -77,12 +76,6 @@ impl CoreController {
         self.state.shared_snapshot()
     }
 
-    pub(in crate::core) fn revisioned_planning_parallel_projection(
-        &self,
-    ) -> RevisionedPlanningParallelProjection {
-        self.state.revisioned_planning_parallel_projection()
-    }
-
     /// core 의 다음 시계 일(`Tick` 이 할 일)의 마감 시각이다 (plan 19 Q3-4). 지금은 GitHub 리뷰 폴링뿐이다.
     pub(in crate::core) fn next_deadline(
         &self,
@@ -138,10 +131,6 @@ impl CoreController {
         }
     }
 
-    pub(in crate::core) fn parallel_mode_projection(&self) -> ParallelModeProjection {
-        self.state.parallel_mode_projection()
-    }
-
     /// core 에 끝나지 않은 일이 있다 (plan 18 K3-5). 어느 thread 의 턴·승인·자동 후속·평가, 또는 planning 작업이다.
     /// 커널을 내려도 되는지 볼 때 쓴다. 스냅샷을 복사하지 않는다.
     pub(in crate::core) fn has_remaining_work(&self) -> bool {
@@ -149,6 +138,11 @@ impl CoreController {
             || self.planning.has_work_in_flight()
             || self.session_feature.has_active_rename()
             || self.session_feature.has_thread_lookups()
+    }
+
+    /// Execution projection only. The repository owner supplies it before reducing an input.
+    pub(in crate::core) fn observe_parallel_mode(&mut self, enabled: bool) {
+        self.planning.set_host_parallel_mode(enabled);
     }
 
     pub(in crate::core) fn handle_input(&mut self, input: CoreInput) -> CoreDispatchOutcome {
@@ -498,7 +492,7 @@ impl CoreController {
                 self.begin_thread_prompt(*submission, false)
             }
             CoreInput::Command(AppCommand::SetParallelModeEnabled(enabled)) => {
-                self.planning.set_host_parallel_mode(enabled);
+                self.observe_parallel_mode(enabled);
                 self.unchanged_outcome()
             }
             CoreInput::Command(AppCommand::CancelManualPromptPreparation) => {
@@ -511,7 +505,6 @@ impl CoreController {
                     snapshot: self.shared_snapshot(),
                 }
             }
-            CoreInput::Command(AppCommand::CreateGatewayConversation) => self.unchanged_outcome(),
             CoreInput::Command(AppCommand::SubmitTurn(request)) => {
                 let admission = self.conversation_turn.admit_turn_submission(&request);
                 let effects = match &admission {

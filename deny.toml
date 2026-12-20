@@ -11,7 +11,17 @@ unmaintained = "all"
 unsound = "all"
 yanked = "deny"
 # Exceptions need the RustSec ID, the reason, the owner and the expiry date in the comment.
-ignore = []
+ignore = [
+  # Owner: RefinedStone. Expires: 2027-03-31. Scope: Linux builds only (keyring 3 -> secret-service 4
+  # -> zbus 4). zvariant moved into zbus 6 as its `wire` module; keyring 4 still uses zbus 5, so no
+  # upgrade removes it yet. Remove when the Secret Service store reaches zbus 6.
+  { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained; merged into zbus 6, no upgrade path yet" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained; merged into zbus 6, no upgrade path yet" },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained; merged into zbus 6, no upgrade path yet" },
+  # Owner: RefinedStone. Expires: 2027-03-31. Scope: all targets (root and akra-verification crates).
+  # chrono is unmaintained with no patched version; moving to jiff or time touches 263 call sites.
+  { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; migration to jiff or time not scheduled" },
+]
 
 [licenses]
 # Inventory of the licenses in Cargo.lock on 2026-12-03. This is not a legal approval: the owner

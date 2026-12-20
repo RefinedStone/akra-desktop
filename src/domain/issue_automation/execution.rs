@@ -29,6 +29,7 @@ pub enum IssueExecutionPhase {
     InReview,
     Integrated,
     Terminal,
+    Failed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -313,6 +314,7 @@ impl IssueExecutionProgress {
                 }
                 IssueExecutionPhase::Queued => IssueExecutionState::Queued,
                 IssueExecutionPhase::Running => IssueExecutionState::Running,
+                IssueExecutionPhase::Failed => IssueExecutionState::Failed,
                 IssueExecutionPhase::InReview | IssueExecutionPhase::Terminal => {
                     IssueExecutionState::InReview
                 }

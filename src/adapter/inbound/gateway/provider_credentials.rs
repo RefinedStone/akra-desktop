@@ -193,7 +193,7 @@ impl ProviderSession {
     pub(super) fn start(services: ProviderServices, outbox: mpsc::Sender<Message>) -> Self {
         let mut changes = services.credentials.subscribe();
         let service = services.credentials.clone();
-        let watch = tokio::spawn(async move {
+        let watch = super::lifecycle::spawn(async move {
             loop {
                 match changes.recv().await {
                     Ok(change) => {
@@ -209,7 +209,7 @@ impl ProviderSession {
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                         // Resend both current revisions; a lag flag makes clients reload their state.
                         let service = service.clone();
-                        let states = tokio::task::spawn_blocking(move || [Provider::Jira, Provider::Linear]
+                        let states = super::lifecycle::spawn_blocking(move || [Provider::Jira, Provider::Linear]
                             .into_iter().filter_map(|provider| service.state(provider).ok())
                             .map(|state| json!({"provider":state.provider,"profileId":state.profile_id,"revision":state.revision,"lagged":true}))
                             .collect::<Vec<_>>()).await.unwrap_or_default();
@@ -245,7 +245,7 @@ impl ProviderSession {
         let services = self.services.clone();
         let owners = self.owners.clone();
         let capacity = self.capacity.clone();
-        tokio::spawn(async move {
+        super::lifecycle::spawn(async move {
             let permit = match capacity.try_acquire_owned() {
                 Ok(permit) => permit,
                 Err(_) => {
@@ -260,9 +260,10 @@ impl ProviderSession {
                 }
             };
             let response_id = id.clone();
-            let result =
-                tokio::task::spawn_blocking(move || handle(&services, &owners, &method, &text))
-                    .await;
+            let result = super::lifecycle::spawn_blocking(move || {
+                handle(&services, &owners, &method, &text)
+            })
+            .await;
             drop(permit);
             let response = match result {
                 Ok(Ok(value)) => {
@@ -296,7 +297,7 @@ impl Drop for ProviderSession {
             }
             let owners = registry.owners.clone();
             let service = self.services.credentials.clone();
-            tokio::task::spawn_blocking(move || {
+            super::lifecycle::spawn_blocking(move || {
                 for owner in owners {
                     let _ = service.cancel_owner(&owner);
                 }

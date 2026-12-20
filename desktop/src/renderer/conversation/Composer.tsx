@@ -8,19 +8,25 @@ import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanSt
 import { Icon } from "../design/icons";
 import { useConversationStore, useDesktopStore } from "../session/desktopStore";
 import type { NextPromptController, PromptSnapshot, PromptSource } from "../session/nextPrompt";
-import { HOME_DRAFT, setDraft as setDraftFor, useUiStore } from "../session/uiStore";
+import { HOME_DRAFT, migrateThreadDraft, setDraft as setDraftFor, useUiStore } from "../session/uiStore";
 import { currentFileTarget, type ManifestRequest } from "./attachmentSource";
 import { AttachmentError, fileMessage, targetKey } from "./fileAttachment";
 import { useCurrentViewing, viewingLabel } from "./viewingLocation";
 import { attachmentBatch } from "./attachmentBatch";
 import { FileAttachments } from "./FileAttachments";
 import { AttachmentReceipts } from "./AttachmentReceipts";
+import { TurnContextReview } from "./TurnContextReview";
+import type { TurnContextApproval, TurnContextProposal, TurnContextScope } from "../session/turnContext";
+import { blockedSendLabel, blockingGoal, GOAL_WORK_IN_PROGRESS, type Goal } from "../session/goalControl";
+import { refreshGoals, useGoalFeed } from "../session/goalFeed";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
+import { answersWithDecision } from "./approvals";
 import { isSendKey, recallCursor } from "./composerKeys";
 import { slashCommandQuery, matchingSlashCommands } from "./slashCommands";
 import { type ActiveMention, activeMention, applyMention, sameMention } from "./fileMention";
 import { type ImageAttachment, readImage, refuseAttachment, withoutSent } from "./imageAttachments";
 import { isSentComposerDraft, runComposerAction, useComposerRequests } from "./composerAction";
+import { holdDraft } from "./holdDraft";
 import { PlanList } from "./ConversationView";
 import { loadPrompts, rememberPrompt } from "./promptHistory";
 import { contextPercent, isTurnInProgress } from "./transcript";
@@ -44,16 +50,18 @@ export interface ComposerActions {
   canPredict?(source: PromptSource): boolean;
   /** false 이면 다음 턴 설정에 승인·sandbox 정책을 보이지 않는다. ChatGPT PoC host 는 모델과 추론 수준만 고른다. */
   policySettings?: boolean;
+  openGoal?(goal: Goal): void;
   queue?: NextTurnQueue;
   queueMessage?(text: string, attachment?: QueuedAttachment): void;
   resumeQueuedMessages?(): void;
   /** `images` 는 첨부한 이미지의 data URL 이다 (#2838). */
-  sendMessage(text: string, images?: readonly string[], beforeSend?: (id: number) => void): Promise<string | void>;
+  sendMessage(text: string, images?: readonly string[], beforeSend?: (id: number) => void, approval?: TurnContextApproval): Promise<string | void>;
+  proposeTurnContext?(scope: TurnContextScope): Promise<TurnContextProposal>;
   interrupt(): Promise<void>;
   /** false 이면 진행 중인 턴에 추가 지시(steer)를 보내지 않는다. 쓰기를 허용한 원격 호스트이다 (plan 37 A2). */
   steer?: boolean;
   /** 새 스레드를 만들고 첫 메시지를 보낸다. 사용자가 폴더 고르기를 취소하면 false 이다. */
-  startThread(text: string): Promise<boolean>;
+  startThread(text: string, acceptRetry?: () => void): Promise<boolean>;
 }
 
 const MAX_INPUT_HEIGHT_PX = 220;
@@ -98,7 +106,16 @@ function ContextRing({ percent }: { percent: number }) {
   );
 }
 
-export function Composer({ actions, home = false, above, remoteDraftKey }: { actions: ComposerActions; home?: boolean; above?: ReactNode; remoteDraftKey?: string }) {
+/** 보내기 단추 뒤의 것 (plan 45 의 "dot 에 보내기") 이 받는 초안이다. */
+export interface ComposerDraft {
+  readonly text: string;
+  /** 이미지나 포함할 파일이 있다. */
+  readonly attached: boolean;
+  /** 보낼 때 부른다. 돌려준 함수는 그 뒤에 초안이 바뀌지 않았을 때만 초안을 비운다. */
+  hold(): () => void;
+}
+
+export function Composer({ actions, home = false, above, remoteDraftKey, mode, editor, after }: { mode?: ReactNode; editor?: ReactNode; actions: ComposerActions; home?: boolean; above?: ReactNode; remoteDraftKey?: string; after?: (draft: ComposerDraft) => ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   // 원격 보기에서는 그 호스트의 저장소를 읽는다 (plan 37 A2). 로컬에서는 기본값인 로컬 저장소이다.
@@ -118,22 +135,26 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
   const files = useUiStore(s => s.fileLists[draftKey]);
   const memoryOnly = useUiStore(s => s.memoryOnly[draftKey]);
   useEffect(() => {
-    if (legacyKey === draftKey) return;
-    const state = useUiStore.getState();
-    if (state.drafts[draftKey] === undefined && state.drafts[legacyKey]) {
-      setDraftFor(draftKey, state.drafts[legacyKey]);
-      if (!useUiStore.getState().memoryOnly[draftKey]) setDraftFor(legacyKey, "");
-    }
+    migrateThreadDraft(legacyKey, draftKey);
   }, [legacyKey, draftKey]);
   const sending = useComposerRequests((state) => state.pendingKeys.includes(draftKey));
   const setDraft = (text: string) => setDraftFor(draftKey, text);
   const readOnly = !connected || (!home && !transcript) || writerElsewhere;
-  const disabled = readOnly || sending || steerBlocked;
+  const [rejected, setRejected] = useState<{ id?: string; checkedAt: number } | null>(null);
+  const checkingBlock = useGoalFeed(state => !!rejected && state.checkedAt === rejected.checkedAt);
+  const blocker = useGoalFeed(state => {
+    if (!actions.openGoal || !transcript) return undefined;
+    const match = state.goals?.find(goal => goal.id === rejected?.id);
+    return (match && blockingGoal([match], transcript.threadId)) || blockingGoal(state.goals, transcript.threadId);
+  });
+  const editingGoal = !!editor;
+  const disabled = readOnly || sending || steerBlocked || checkingBlock || !!blocker || editingGoal;
   const hasReservation = useSyncExternalStore(actions.queue?.subscribe ?? noQueueSubscription, () =>
     actions.queue?.snapshot(transcript?.threadId ?? "").items.some(item => item.attachment?.scope === draftKey) ?? false);
 
   useEffect(() => {
-    if (!disabled) input.current?.focus();
+    // 현황판에서 목표를 직접 열면 목표 조작에 둔 포커스를 유지한다.
+    if (!disabled && !document.activeElement?.closest(".goal-panel")) input.current?.focus();
   }, [transcript?.threadId, home, disabled]);
 
   // 대화 영역에서 글자를 치면 입력창으로 옮긴다 (#2839). 입력 칸, 단추, 터미널, 패널, 대화 상자의 키는 그대로 둔다.
@@ -156,27 +177,45 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
     if (!element) return;
     element.style.height = "auto";
     element.style.height = `${Math.min(element.scrollHeight, MAX_INPUT_HEIGHT_PX)}px`;
-  }, [draft]);
+  }, [draft, editingGoal]);
 
   const run = async (action: () => Promise<void>) => {
     setError(null);
+    setRejected(null);
     try {
       await runComposerAction(draftKey, action);
     } catch (cause) {
+      if (actions.openGoal && cause instanceof JsonRpcError && cause.code === GOAL_WORK_IN_PROGRESS) {
+        const data = cause.data as { goalId?: unknown } | undefined;
+        setRejected({ id: typeof data?.goalId === "string" ? data.goalId : undefined,
+          checkedAt: useGoalFeed.getState().checkedAt });
+        refreshGoals();
+        return;
+      }
       setError(cause instanceof Error ? cause.message : String(cause));
     }
   };
 
   // 이미지 첨부이다 (#2838). 입력창은 스레드마다 새로 만들므로 첨부는 다른 스레드로 따라가지 않는다.
-  const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
+  const [attachments, setAttachments] = useState<ImageAttachment[]>(() => {
+    const saved = useGoalFeed.getState().returnImages;
+    return actions.openGoal && saved?.key === draftKey ? saved.images : [];
+  });
+  useEffect(() => {
+    const saved = useGoalFeed.getState().returnImages;
+    if (saved?.key === draftKey && saved.images === attachments) useGoalFeed.setState({ returnImages: null });
+  }, [draftKey, attachments]);
   // 읽는 중인 파일도 첨부 자리를 차지한다. 읽기가 끝나기 전에 또 붙여도 같은 자리를 두 번 세지 않는다.
   // shortcut: 읽기가 끝난 뒤 다시 그리기 전의 짧은 틈에 붙이면 MAX_IMAGES 를 하나 넘길 수 있다 (버리지는 않는다). 문제가 되면 reducer 로 옮긴다.
   const pendingReads = useRef(0);
   const composing = useRef(false);
+  const compositionCommitKey = useRef<string | null>(null);
   const prediction = !home && !remoteDraftKey ? actions.nextPrompt : undefined;
   const prompt = useSyncExternalStore(prediction?.subscribe ?? noQueueSubscription, prediction?.snapshot ?? noPrompt);
   const revision = useUiStore(state => state.draftRevisions[draftKey] ?? 0);
   const hasApproval = useConversationStore(state => state.pendingApprovals.length > 0);
+  const canFocusApproval = useConversationStore(state => state.pendingApprovals.some(approval =>
+    approval.threadId === state.openThreadId && answersWithDecision(approval.kind)));
   const threadVisible = useDesktopStore(state => state.threadVisible);
   const currentView = useUiStore(state => state.view);
   const queueHasItems = useSyncExternalStore(actions.queue?.subscribe ?? noQueueSubscription, () =>
@@ -223,6 +262,10 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
     const drop = (event: DragEvent) => {
       if (!accepts(event)) return;
       event.preventDefault();
+      if (editingGoal) {
+        setError("이미지는 대화 입력창에서 첨부하세요.");
+        return;
+      }
       attachRef.current([...(event.dataTransfer?.files ?? [])]);
     };
     window.addEventListener("dragover", over);
@@ -231,9 +274,9 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
       window.removeEventListener("dragover", over);
       window.removeEventListener("drop", drop);
     };
-  }, [home]);
+  }, [home, editingGoal]);
 
-  const send = () => {
+  const send = (approval?: TurnContextApproval) => {
     const text = draft;
     const textRevision = useUiStore.getState().draftTextRevisions[draftKey] ?? 0;
     const sent = attachments;
@@ -243,16 +286,24 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
     if ((text.trim().length === 0 && images.length === 0 && !included) || disabled || hasReservation) {
       return;
     }
+    const accept = () => {
+      rememberPrompt(text);
+      const current = useUiStore.getState();
+      // 같은 글로 되돌아온 새 초안도 이전 전송의 응답으로 지우지 않는다.
+      if ((current.draftTextRevisions[draftKey] ?? 0) === textRevision
+        && isSentComposerDraft(current.drafts[draftKey], text)) clearDraft();
+    };
     void run(async () => {
       if (home) {
-        if (!(await actions.startThread(text))) return;
+        if (await actions.startThread(text, accept)) accept();
+        return;
       } else {
         if (included && target && actions.manifestRequest) {
           const batch = attachmentBatch(target, actions.manifestRequest);
           await batch.preflight(false);
           batch.assertUnchangedDraft();
           const submission = batch.prepareSubmission(location);
-          const turn = await actions.sendMessage(submission.wire, images, submission.beforeSend).catch(error => {
+          const turn = await actions.sendMessage(submission.wire, images, submission.beforeSend, approval).catch(error => {
             if (error instanceof JsonRpcError) submission.rejected();
             throw error;
           });
@@ -265,15 +316,12 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
           rememberPrompt(text);
           return;
         }
-        await actions.sendMessage(location ? fileMessage(text, [], location) : text, images);
+        const turn = await actions.sendMessage(location ? fileMessage(text, [], location) : text, images, undefined, approval);
+        if (approval && !turn) throw new Error("접수한 턴을 확인하지 못했습니다. 대화 기록을 확인하세요.");
         setAttachments((current) => withoutSent(current, sent));
         setViewingOn(false);
       }
-      rememberPrompt(text);
-      const current = useUiStore.getState();
-      // 같은 글로 되돌아온 새 초안도 이전 전송의 응답으로 지우지 않는다.
-      if ((current.draftTextRevisions[draftKey] ?? 0) === textRevision
-        && isSentComposerDraft(current.drafts[draftKey], text)) clearDraft();
+      accept();
     });
   };
 
@@ -405,15 +453,26 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
   }, [prediction]);
   const acceptPrompt = () => {
     if (!prompt || !prediction || composing.current) return false;
-    const text = prediction.take(prompt);
-    if (text === null) return false;
-    setDraft(text);
-    input.current?.focus();
-    return true;
+    const focus = document.activeElement;
+    return prediction.accept(prompt, text => {
+      setDraft(text);
+      input.current?.focus();
+    }, () => input.current !== null && document.activeElement === focus);
   };
   const promptText = prompt && prediction?.canAccept(prompt) ? prompt.candidate : undefined;
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.code === "Enter" || event.code === "NumpadEnter" || event.code === "Tab") {
+      if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) {
+        compositionCommitKey.current = event.code;
+        return;
+      }
+      // The IME can reissue the same key after compositionend, before either keyup reaches the input.
+      if (compositionCommitKey.current === event.code) {
+        event.preventDefault();
+        return;
+      }
+    }
     const plain = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
       && !event.nativeEvent.isComposing && event.keyCode !== 229;
     if (visibleSlash && plain) {
@@ -472,7 +531,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
     }
   };
 
-  const sendTitle = inProgress && !steerBlocked ? "추가 지시" : "보내기";
+  const poc = !!remoteDraftKey && actions.policySettings === false;
+  const sendTitle = steerBlocked ? "응답 대기 중" : inProgress ? "진행 중인 작업에 추가" : "지금 보내기";
   const sendArmed = useArmedAction("composer/send");
   const reserve = () => {
     const queue = actions.queueMessage;
@@ -499,23 +559,48 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
   // 준비가 풀린다. 다음 턴 설정은 고르면 바로 적용되므로 data-agent-deny 아래에 둔다.
   const surface = home ? {} : { "data-agent-surface": "composer", "data-agent-target": draftKey };
   return (
-    <div className="composer-area" {...surface}>
+    <div className="composer-area" data-poc={poc || undefined} {...surface}>
       <div className="column">
         {above}
         {!home && transcript && actions.queue && actions.resumeQueuedMessages && <QueuedInputs key={draftKey} queue={actions.queue} threadId={transcript.threadId} scope={draftKey} resume={actions.resumeQueuedMessages} />}
         {livePlan && livePlan.length > 0 && <PlanStrip steps={livePlan} />}
         {!connected && <p className="muted">연결이 끊겨 입력할 수 없습니다.</p>}
+        {!editor && blocker && actions.openGoal && (draft.trim() || attachments.length > 0 || rejected) ? <div className="composer-blocked" data-testid="blocked-send">
+          <span role="status"><strong title={blocker.goal}>{blocker.goal}</strong> · {blockedSendLabel(blocker)}</span>
+          <button type="button" className="button" disabled={sending} onClick={() => {
+            if (pendingReads.current) {
+              setError("이미지를 읽는 중입니다. 잠시 후 다시 시도하세요.");
+              return;
+            }
+            if (attachments.length && blocker.threadId !== transcript?.threadId) {
+              useGoalFeed.setState({ returnImages: { key: draftKey, images: attachments } });
+            }
+            actions.openGoal?.(blocker);
+          }}>해당 작업 열기</button>
+        </div> : !editor && checkingBlock && <p role="status">전송하지 않았습니다. 목표 상태를 다시 확인하고 있습니다.</p>}
+        {!editor && rejected && !blocker && !checkingBlock && <p role="status">전송하지 않았습니다. 초안을 확인한 뒤 직접 보내세요.</p>}
         {error && <p className="error">{error}</p>}
         {target && <AttachmentReceipts scope={draftKey} target={target} />}
         {memoryOnly && <p role="alert">이 창에만 보관됨: 저장 공간 또는 본문 한도(20,000자)를 확인하세요.</p>}
         {target && actions.manifestRequest && <FileAttachments key={draftKey} target={target} request={actions.manifestRequest}
           turnId={transcript?.turns.at(-1)?.id ?? null} disabled={readOnly} viewing={sentViewing} />}
-        {!home && transcript && actions.modelSettings && <div data-agent-deny style={{ display: "contents" }}>
+        {target && !inProgress && connected && actions.proposeTurnContext && <div data-agent-deny style={{ display: "contents" }}>
+          <TurnContextReview key={draftKey}
+            threadId={target.threadId} revision={revision}
+            attachedPaths={(files ?? []).filter(item => item.included && targetKey(item.origin) === draftKey).map(item => item.filePath)}
+            disabled={disabled || hasReservation}
+            canSend={Boolean(draft.trim() || attachments.length || files?.some(item => item.included))}
+            propose={actions.proposeTurnContext} send={send} />
+        </div>}
+        {!editor && !home && transcript && actions.modelSettings && <div data-agent-deny style={{ display: "contents" }}>
           <NextTurnSettings key={transcript.threadId} controller={actions.modelSettings} threadId={transcript.threadId}
             policies={actions.policySettings !== false}
             disabled={!connected || writerElsewhere} />
         </div>}
-        <div className="composer">
+        {editor && <div data-agent-deny style={{ display: "contents" }}>{editor}</div>}
+        {editor && inProgress && <button type="button" className="button" disabled={!connected || sending}
+          onClick={() => void run(actions.interrupt)} data-testid="composer-interrupt">진행 중인 턴 중단</button>}
+        {!editor && <div className="composer">
           {visibleSlash && (
             <ul ref={slashList} id="composer-slash-commands" className="mention-list slash-command-list" role="listbox" aria-label="앱 명령" data-testid="slash-command-list">
               {visibleSlash.commands.map((spec, index) => (
@@ -585,12 +670,15 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
               if (slashCommandQuery(value, selectionStart, selectionEnd) !== slashAt.current) updateSlash(value, selectionStart, selectionEnd);
             }}
             onKeyDown={onKeyDown}
+            onKeyUp={(event) => {
+              if (compositionCommitKey.current === event.code) compositionCommitKey.current = null;
+            }}
             onFocus={(event) => {
               const { value, selectionStart, selectionEnd } = event.currentTarget;
               // 단순 포커스 이탈은 후보를 복원한다. Escape로 닫은 같은 초안은 그대로 둔다.
               if (dismissedSlash.current !== value) updateSlash(value, selectionStart, selectionEnd);
             }}
-            onBlur={closeSlash}
+            onBlur={() => { compositionCommitKey.current = null; closeSlash(); }}
             aria-controls={visibleSlash ? "composer-slash-commands" : undefined}
             aria-activedescendant={visibleSlash ? `slash-command-${visibleSlash.commands[visibleSlash.cursor]!.id}` : undefined}
             onPaste={home ? undefined : (event) => {
@@ -599,7 +687,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
               event.preventDefault();
               attachFiles(images);
             }}
-            placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : steerBlocked ? "턴이 끝난 뒤 보낼 수 있습니다" : inProgress ? "진행 중인 턴에 추가 지시 (steer)" : promptText ?? "무엇을 할까요?"}
+            placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : steerBlocked ? "턴이 끝난 뒤 보낼 수 있습니다" : inProgress ? "진행 중인 작업에 추가할 내용을 입력하세요" : promptText ?? (poc ? "ChatGPT에 메시지 보내기" : "무엇을 할까요?")}
             disabled={readOnly || (home && sending)}
             data-testid="composer-input"
             {...(home ? {} : { "data-agent-field": "message" })}
@@ -611,21 +699,31 @@ export function Composer({ actions, home = false, above, remoteDraftKey }: { act
           </div>}
           {!home && <AgentFillMark name="composer/message" />}
           <div className="composer-bar">
-            {!home && actions.queueMessage && <button type="button" className="subtle-button" disabled={disabled || hasReservation || attachments.length > 0 || sentViewing !== null || (!draft.trim() && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">다음 턴 예약</button>}
+            {mode && <div data-agent-deny style={{ display: "contents" }}>{mode}</div>}
+            {!home && canFocusApproval && <button type="button" className="subtle-button" data-agent-deny
+              onClick={() => input.current?.closest(".composer-area")?.querySelector<HTMLElement>("[data-approval-decisions]")?.focus()}>
+              승인으로 이동
+            </button>}
+            {!home && actions.queueMessage && (inProgress || queueHasItems || draft.trim() || sentViewing || files?.some(item => item.included)) &&
+              <button type="button" className="subtle-button" disabled={disabled || hasReservation || attachments.length > 0 || sentViewing !== null || (!draft.trim() && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">
+                {queueHasItems ? "대기열 끝에 추가" : inProgress ? "끝나면 보내기" : "대기열로 즉시 전송"}
+              </button>}
             <span className="bar-spacer" />
             {percent !== null && <ContextRing percent={percent} />}
             {inProgress && (
               <button type="button" className="round-button stop" title="중단" onClick={() => void run(actions.interrupt)} disabled={!connected || sending} data-testid="composer-interrupt">
-                <span className="stop-square" />
+                <span className="stop-square" />{poc && "중단"}
               </button>
             )}
-            <button type="button" className={sendArmed ? "round-button send agent-armed" : "round-button send"} title={sendTitle} aria-label={sendTitle} onClick={send} disabled={disabled || hasReservation || (draft.trim().length === 0 && attachments.length === 0 && !files?.some(item => item.included))} data-testid="composer-send"
+            <button type="button" className={sendArmed ? "round-button send agent-armed" : "round-button send"} title={sendTitle} aria-label={sendTitle} onClick={() => send()} disabled={disabled || hasReservation || (draft.trim().length === 0 && attachments.length === 0 && !files?.some(item => item.included))} data-testid="composer-send"
               {...(home ? {} : { "data-agent-action": "send", "data-agent-class": "commit" })}>
-              <Icon name="arrowUp" />
+              {sending ? "처리 중" : sendTitle}<Icon name="arrowUp" />
             </button>
             {!home && <AgentArmedMark name="composer/send" />}
+            {!home && after?.({ text: draft, attached: attachments.length > 0 || !!files?.some(item => item.included),
+              hold: () => holdDraft(draftKey, clearDraft) })}
           </div>
-        </div>
+        </div>}
       </div>
     </div>
   );

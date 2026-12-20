@@ -1,8 +1,8 @@
 import type { DelegatedChatSettingsReason, DelegatedChatSettingsState } from "../shared/delegatedChatSettings";
 import type { DelegatedChatPreference } from "./delegatedChatSettingsStore";
-import type { TunnelInstall } from "./delegatedTunnelStatus";
 
 export interface DelegatedChatRuntime {
+  ready?: Promise<void>;
   /** Must fence new effects synchronously, before returning the shutdown promise. */
   close(): Promise<void>;
 }
@@ -31,7 +31,6 @@ export class DelegatedChatController {
     preference: DelegatedChatPreference;
     allowed(): boolean;
     save(enabled: boolean): void;
-    installation(): Promise<TunnelInstall>;
     start(): DelegatedChatRuntime;
     changed(state: DelegatedChatSettingsState): void;
   }) {
@@ -88,7 +87,7 @@ export class DelegatedChatController {
     return this.refresh();
   }
 
-  /** Retry after a local install/repair or app startup, without changing the user's preference. */
+  /** Retry after app startup without requiring a Tunnel installation on this machine. */
   refresh(): Promise<DelegatedChatSettingsState> {
     if (this.closed || !this.state.enabled) return Promise.resolve(this.snapshot());
     if (!this.options.allowed()) {
@@ -98,8 +97,8 @@ export class DelegatedChatController {
       this.publish(true, false, "restricted_environment");
       return Promise.resolve(this.snapshot());
     }
-    if (this.runtime) return Promise.resolve(this.snapshot());
     if (this.starting) return this.starting.promise;
+    if (this.runtime && this.state.active) return Promise.resolve(this.snapshot());
     const generation = this.generation;
     this.publish(true, false, "starting");
     const current = () => !this.closed && generation === this.generation && this.state.enabled;
@@ -107,15 +106,14 @@ export class DelegatedChatController {
       try {
         await this.retiring;
         if (!current()) return this.snapshot();
-        const install = await this.options.installation();
-        if (!current()) return this.snapshot();
+        // ChatGPT talks to the selected connector through OpenAI's hosted endpoint.
+        // The connector may run on another machine; local Tunnel installation is not a prerequisite.
         if (!this.options.allowed()) {
           this.publish(true, false, "restricted_environment");
-        } else if (install !== "ready") {
-          this.publish(true, false, install === "missing" ? "tunnel_missing" : "tunnel_invalid");
         } else {
           this.runtime = this.options.start();
-          this.publish(true, true, null);
+          if (this.runtime.ready) await this.runtime.ready;
+          if (current()) this.publish(true, true, null);
         }
       } catch {
         if (current()) this.publish(true, false, this.stopFailed ? "stop_failed" : "start_failed");

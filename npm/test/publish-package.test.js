@@ -37,6 +37,9 @@ if (process.env.FAKE_NPM_RUNTIME_LOG) {
       home: process.env.HOME,
       npmConfig,
       nodeAuthToken: process.env.NODE_AUTH_TOKEN,
+      npmToken: process.env.NPM_TOKEN,
+      npmIdToken: process.env.NPM_ID_TOKEN,
+      command: args[0],
       oidcToken: process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
       oidcUrl: process.env.ACTIONS_ID_TOKEN_REQUEST_URL,
       path: process.env.PATH,
@@ -123,7 +126,7 @@ if (args[0] === "publish") {
     process.exit(1);
   }
   if (process.env.FAKE_NPM_MODE === "publish-other-failure") {
-    console.error("npm error code E500 " + process.env.NODE_AUTH_TOKEN);
+    console.error("npm error code E500 " + process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN + " fake-exchanged-secret");
     process.exit(1);
   }
   state.published = true;
@@ -258,6 +261,8 @@ function runPublisher({
         npm_execpath: path.join(root, "untrusted-pnpm.cjs"),
         PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}`,
         NODE_AUTH_TOKEN: "fixture-token-must-not-be-printed",
+        NPM_TOKEN: "fixture-token-must-not-be-printed",
+        NPM_ID_TOKEN: "fixture-token-must-not-be-printed",
         ACTIONS_ID_TOKEN_REQUEST_TOKEN: "fixture-oidc-token",
         ACTIONS_ID_TOKEN_REQUEST_URL: "https://oidc.actions.invalid/token",
         GITHUB_ACTIONS: "true",
@@ -453,7 +458,7 @@ test("non-conflict publish failures stay fail-closed and redact the token", () =
     assert.match(fixture.result.stderr, /\[redacted\]/);
     assert.doesNotMatch(
       fixture.result.stderr,
-      /fixture-token-must-not-be-printed/,
+      /fixture-token-must-not-be-printed|fixture-oidc-token|fake-exchanged-secret/,
     );
     assert.deepEqual(distTagAdds(fixture), []);
   } finally {
@@ -679,14 +684,16 @@ test("publication rejects install-time npm lifecycle scripts before packing", ()
 
 test("npm subprocesses ignore project, user, and inherited npm configuration", () => {
   const fixture = runPublisher({
-    mode: "existing-match",
+    mode: "missing-publish",
     version: "1.2.3",
     tag: "latest",
     poisonNpmEnvironment: true,
   });
   try {
     assert.equal(fixture.result.status, 0, fixture.result.stderr);
-    assert(fixture.runtimeRecords.length > 0);
+    for (const command of ["pack", "view", "publish", "dist-tag"]) {
+      assert(fixture.runtimeRecords.some(record => record.command === command));
+    }
     for (const record of fixture.runtimeRecords) {
       assert.equal(record.inheritedNpmExecPath, undefined);
       assert.match(record.cwd, /akra-npm-pack-.*[/\\]runtime$/);
@@ -706,15 +713,15 @@ test("npm subprocesses ignore project, user, and inherited npm configuration", (
         /@refinedstone:registry=https:\/\/registry\.npmjs\.org\//,
       );
       assert.equal(record.projectConfig, record.userConfig);
-      assert.match(
-        record.userConfig,
-        /\/\/registry\.npmjs\.org\/:_authToken=\$\{NODE_AUTH_TOKEN\}/,
-      );
+      assert.doesNotMatch(record.userConfig, /_auth/i);
       assert.doesNotMatch(record.userConfig, /fixture-token-must-not-be-printed/);
       assert.doesNotMatch(record.userConfig, /attacker\.invalid/);
-      assert.equal(record.nodeAuthToken, "fixture-token-must-not-be-printed");
-      assert.equal(record.oidcToken, "fixture-oidc-token");
-      assert.equal(record.oidcUrl, "https://oidc.actions.invalid/token");
+      assert.equal(record.nodeAuthToken, undefined);
+      assert.equal(record.npmToken, undefined);
+      assert.equal(record.npmIdToken, undefined);
+      const write = ["publish", "dist-tag"].includes(record.command);
+      assert.equal(record.oidcToken, write ? "fixture-oidc-token" : undefined);
+      assert.equal(record.oidcUrl, write ? "https://oidc.actions.invalid/token" : undefined);
       assert.equal(record.githubActions, "true");
       assert.match(record.home, /fixture-home$/);
       assert(record.path.includes(path.delimiter));

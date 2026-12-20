@@ -980,11 +980,16 @@ fn parallel_mode_or_recovery_tick_signature(
         .pending_commit_ready_recovery_signature(workspace_directory)
         .ok()
         .flatten();
-    combine_parallel_mode_tick_signature(
-        workspace_directory,
-        pending_commit_ready.as_deref(),
-        snapshot,
-    )
+    // #3506: a permit that arrives for a blocked head must change the signature once.
+    let pending_permit = parallel_mode_service
+        .pending_work_order_permit_rearm_signature(workspace_directory)
+        .ok()
+        .flatten();
+    let pending = match (pending_commit_ready, pending_permit) {
+        (Some(commit), Some(permit)) => Some(format!("{commit}|{permit}")),
+        (commit, permit) => commit.or(permit),
+    };
+    combine_parallel_mode_tick_signature(workspace_directory, pending.as_deref(), snapshot)
 }
 
 fn combine_parallel_mode_tick_signature(

@@ -42,7 +42,7 @@ jobs:
             --allowed-ref refs/remotes/origin/prerelease
 
   build-native-assets:
-    name: Build ${{ matrix.label }}
+    name: Build ${{ matrix.target }}
     needs:
       - validate-release
     runs-on: ${{ matrix.runner }}
@@ -50,20 +50,17 @@ jobs:
     permissions:
       contents: read
       id-token: write # OIDC token for the Sigstore signing certificate of the build provenance
-      attestations: write # store the build provenance attestation for the verified archive
+      attestations: write # store attestations for the verified archive
     strategy:
       fail-fast: false
       matrix:
         include:
           - runner: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            label: linux-x86_64
           - runner: windows-latest
             target: x86_64-pc-windows-msvc
-            label: windows-x86_64
           - runner: macos-15
             target: aarch64-apple-darwin
-            label: macos-aarch64
     steps:
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -71,7 +68,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -85,11 +82,15 @@ jobs:
         shell: bash
         env:
           RELEASE_TARGET: ${{ matrix.target }}
+          AKRA_NATIVE_CARGO_MESSAGES: ${{ runner.temp }}/akra-native-cargo.ndjson
         run: |
           set -euo pipefail
 
           source_date_epoch="$(git show -s --format=%ct HEAD)"
           export SOURCE_DATE_EPOCH="${source_date_epoch}"
+          if [[ "${RUNNER_OS}" == "Windows" ]] && command -v cygpath >/dev/null 2>&1; then
+            export AKRA_NATIVE_CARGO_MESSAGES="$(cygpath -u "${AKRA_NATIVE_CARGO_MESSAGES}")"
+          fi
           output="$(bash scripts/package_native_release.sh --target "${RELEASE_TARGET}")"
           printf '%s\n' "${output}"
 
@@ -144,6 +145,49 @@ jobs:
           set -euo pipefail
           node npm/scripts/smoke-native-release.mjs "$(dirname "${RELEASE_ARCHIVE}")" "${GITHUB_REF_NAME}" "${RELEASE_TARGET}" release
 
+      - name: Seal native release payload receipt
+        shell: bash
+        env:
+          RELEASE_ARCHIVE: ${{ steps.package.outputs.archive_upload }}
+          RELEASE_TARGET: ${{ matrix.target }}
+        run: node npm/scripts/native-release-payloads.mjs seal "$RELEASE_TARGET" "$RELEASE_ARCHIVE"
+
+      - name: Generate advisory native build SBOM
+        id: native-sbom
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          RELEASE_ARCHIVE: ${{ steps.package.outputs.archive_upload }}
+          RELEASE_TARGET: ${{ matrix.target }}
+          RELEASE_CARGO_MESSAGES: ${{ runner.temp }}/akra-native-cargo.ndjson
+          RELEASE_SBOM_DIRECTORY: ${{ runner.temp }}/native-build-sbom
+        run: node npm/scripts/native-build-sbom.mjs
+
+      - name: Upload advisory native build SBOM
+        if: steps.native-sbom.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-build-sbom-${{ matrix.target }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-build-sbom/*.cdx.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Attest native build SBOM
+        id: attest-native-sbom
+        if: steps.native-sbom.outcome == 'success' && vars.AKRA_NATIVE_SBOM_ATTESTATION == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.native-sbom.outputs.subject_name }}
+          subject-digest: ${{ steps.native-sbom.outputs.subject_digest }}
+          sbom-path: ${{ steps.native-sbom.outputs.sbom_path }}
+
+      - name: Report native SBOM attestation failure
+        if: steps.attest-native-sbom.outcome == 'failure'
+        run: echo '::warning title=native SBOM attestation::The advisory SBOM signature was not recorded.'
+
       # Advisory (#3102): a failed attestation does not block the release yet. The outcome is recorded
       # below as a warning and in the job summary. Subjects are the exact verified archive and checksum.
       - name: Attest build provenance
@@ -176,18 +220,50 @@ jobs:
             "${TARGET}" "${state}" "${ATTEST_URL:-none}" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Upload release payload
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-release-${{ matrix.label }}
+          name: native-release-${{ matrix.target }}-attempt-${{ github.run_attempt }}
           if-no-files-found: error
           path: |
             ${{ steps.package.outputs.archive_upload }}
             ${{ steps.package.outputs.archive_checksum_upload }}
+            ${{ format('{0}.receipt.json', steps.package.outputs.archive_upload) }}
+
+  select-native-assets:
+    name: Select successful native release payloads
+    needs: build-native-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      ids: ${{ steps.payloads.outputs.ids }}
+      selection: ${{ steps.payloads.outputs.selection }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Resolve artifact IDs from the latest successful producers
+        id: payloads
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh api --paginate --slurp "$api/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/native-jobs.json"
+          gh api --paginate --slurp "$api/artifacts?per_page=100" > "$RUNNER_TEMP/native-artifacts.json"
+          node npm/scripts/native-release-payloads.mjs select "$RUNNER_TEMP/native-jobs.json" "$RUNNER_TEMP/native-artifacts.json"
 
   publish-release:
     name: Publish GitHub Release Assets
     needs:
       - build-native-assets
+      - select-native-assets
       - publish-npm
     runs-on: ubuntu-latest
     permissions:
@@ -199,16 +275,20 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
       - name: Download packaged assets
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          path: release-assets
-          pattern: native-release-*
-          merge-multiple: true
+          path: native-payloads
+          artifact-ids: ${{ needs.select-native-assets.outputs.ids }}
+
+      - name: Validate producer receipts and stage GitHub Release assets
+        env:
+          NATIVE_RELEASE_SELECTION: ${{ needs.select-native-assets.outputs.selection }}
+        run: node npm/scripts/native-release-payloads.mjs stage native-payloads release-assets
 
       - name: Reverify downloaded release assets
         shell: bash
@@ -236,6 +316,7 @@ jobs:
     name: Publish npm Package
     needs:
       - build-native-assets
+      - select-native-assets
     runs-on: ubuntu-latest
     environment: npm-release
     permissions:
@@ -248,23 +329,30 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
 
-      - name: Recheck npm release authentication
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # Both direct publish and dist-tag writes must support GitHub OIDC.
+      - name: Install the release npm CLI
+        run: npm install --global npm@11.21.3 --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+        working-directory: ${{ runner.temp }}
+
+      - name: Check npm trusted publisher
         shell: bash
         run: bash scripts/validate_npm_release_auth.sh
 
       - name: Download packaged assets
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          path: release-assets
-          pattern: native-release-*
-          merge-multiple: true
+          path: native-payloads
+          artifact-ids: ${{ needs.select-native-assets.outputs.ids }}
+
+      - name: Validate producer receipts and stage npm inputs
+        env:
+          NATIVE_RELEASE_SELECTION: ${{ needs.select-native-assets.outputs.selection }}
+        run: node npm/scripts/native-release-payloads.mjs stage native-payloads release-assets
 
       - name: Reverify downloaded npm inputs
         shell: bash
@@ -286,7 +374,6 @@ jobs:
       - name: Publish platform packages
         env:
           GH_TOKEN: ${{ github.token }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
@@ -300,15 +387,16 @@ jobs:
           for index in "${!package_dirs[@]}"; do
             package_dir="${package_dirs[${index}]}"
             expected_version="${release_version}-${package_suffixes[${index}]}"
-            env -u NODE_AUTH_TOKEN bash .github/scripts/verify-tag-target.sh \
+            env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL bash .github/scripts/verify-tag-target.sh \
               --repo "${GITHUB_REPOSITORY}" \
               --tag "${GITHUB_REF_NAME}" \
               --expected-commit "${GITHUB_SHA}"
             env -u GH_TOKEN node npm/scripts/publish-package.mjs \
               --package-dir "${package_dir}" \
               --expected-version "${expected_version}" \
+              --sbom-dir "${RUNNER_TEMP}/native-npm-sbom" \
               --tag platform
-            env -u NODE_AUTH_TOKEN bash .github/scripts/verify-tag-target.sh \
+            env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL bash .github/scripts/verify-tag-target.sh \
               --repo "${GITHUB_REPOSITORY}" \
               --tag "${GITHUB_REF_NAME}" \
               --expected-commit "${GITHUB_SHA}"
@@ -317,20 +405,29 @@ jobs:
       - name: Publish main package
         env:
           GH_TOKEN: ${{ github.token }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
           release_version="${GITHUB_REF_NAME#v}"
-          env -u NODE_AUTH_TOKEN bash .github/scripts/verify-tag-target.sh \
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL bash .github/scripts/verify-tag-target.sh \
             --repo "${GITHUB_REPOSITORY}" \
             --tag "${GITHUB_REF_NAME}" \
             --expected-commit "${GITHUB_SHA}"
           env -u GH_TOKEN node npm/scripts/publish-package.mjs \
             --package-dir npm/dist/publish/main \
             --expected-version "${release_version}" \
+            --sbom-dir "${RUNNER_TEMP}/native-npm-sbom" \
             --tag latest
-          env -u NODE_AUTH_TOKEN bash .github/scripts/verify-tag-target.sh \
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL bash .github/scripts/verify-tag-target.sh \
             --repo "${GITHUB_REPOSITORY}" \
             --tag "${GITHUB_REF_NAME}" \
             --expected-commit "${GITHUB_SHA}"
+
+      - name: Upload advisory npm SBOMs
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-npm-sbom-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-npm-sbom/*.cdx.json
+          if-no-files-found: warn
+          retention-days: 7

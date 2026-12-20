@@ -102,7 +102,9 @@ export function DiffStyleToggle() {
   );
 }
 
-export function DiffFileView({ file, defaultOpen, context }: { file: DiffFile; defaultOpen: boolean; context?: ReactNode }) {
+export function DiffFileView({ file, defaultOpen, context, action }: {
+  file: DiffFile; defaultOpen: boolean; context?: ReactNode; action?: ReactNode;
+}) {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <details className="diff-file" data-testid="diff-file" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -116,6 +118,7 @@ export function DiffFileView({ file, defaultOpen, context }: { file: DiffFile; d
           </>
         )}
         <DiffCounts added={file.added} removed={file.removed} />
+        {action}
       </summary>
       {open && <><DiffBody file={file} />{context}</>}
     </details>

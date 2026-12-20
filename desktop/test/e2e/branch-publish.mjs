@@ -1,7 +1,7 @@
 // 게시 화면을 실제 Electron 에서 확인한다. 원격 쓰기는 가짜 IPC 응답으로 막는다.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -10,6 +10,8 @@ import { _electron as electron } from "playwright-core";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
+const listReply = (await readFile(fake.APPROVAL_THREAD_LIST_RECORDING,"utf8")).trim().split("\n").map(line => JSON.parse(JSON.parse(line).text)).at(-1);
+const threadId = listReply.result.data[0].id;
 const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   kernel: { kernel: "fixture-repo", queries: {}, onRequest(method, params) {
@@ -18,6 +20,9 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       return { result: { type: "feature_bindings", repository: "sample/widgets", pr_review: "observe" } };
     }
     if (params.query?.type !== "pr_review_result") return;
+    if (params.query.number === 8 || params.query.number === 13) {
+      return { result: { type: "pr_review_result", number: params.query.number, review: null } };
+    }
     assert.equal(params.query.number, 12);
     return { result: { type: "pr_review_result", number: 12, review: {
       head: "a".repeat(40),
@@ -27,6 +32,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       } },
     } } };
   } },
+  appServer(method) { if (method === "thread/archive") return {result:{}}; },
 });
 const userData = await mkdtemp(join(tmpdir(), "akra-publish-ui-"));
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
@@ -36,19 +42,69 @@ try {
   await app.evaluate(({ ipcMain }) => {
     let pushed = false;
     let created = false;
-    for (const channel of ["akra:git-operator", "akra:git-status", "akra:git-branch-summary", "akra:git-push", "akra:git-create-pull-request"]) ipcMain.removeHandler(channel);
+    let pushAttempts = 0;
+    let checks = null;
+    let prNumber = 12;
+    let prState = "OPEN";
+    let head = "a".repeat(40);
+    let failRead = false;
+    let holdRead = false;
+    let finishRead;
+    const prUrl = () => "https://github.com/sample/widgets/pull/" + prNumber;
+    const check = { id: 3, name: "Desktop screen tests", url: "https://github.com/sample/widgets/actions/runs/1/job/3" };
+    globalThis.handoffFixture = {
+      failChecks() { checks = "FAILURE"; },
+      failNextRead() { failRead = true; },
+      holdNextRead() { holdRead = true; },
+      ready() { return !!finishRead; },
+      finish() { finishRead(); finishRead = undefined; },
+      replacePr() { prNumber = 13; head = "c".repeat(40); },
+      markMerged() { prState = "MERGED"; checks = "SUCCESS"; },
+    };
+    for (const channel of ["akra:git-operator", "akra:git-status", "akra:git-branch-summary", "akra:git-push", "akra:git-create-pull-request",
+      "akra:github-failed-checks", "akra:github-check-excerpt", "akra:github-review-comments"]) ipcMain.removeHandler(channel);
+    const assertTarget = (url, oid) => {
+      if (url !== prUrl() || oid !== head) throw new Error("Unexpected handoff target");
+    };
+    ipcMain.handle("akra:github-failed-checks", (_event, url, oid) => {
+      assertTarget(url, oid);
+      return { items: [check], truncated: false };
+    });
+    ipcMain.handle("akra:github-check-excerpt", (_event, url, oid, id) => {
+      assertTarget(url, oid);
+      if (id !== check.id) throw new Error("Unexpected requested job");
+      if (failRead) {
+        failRead = false;
+        throw new Error("fixture log unavailable");
+      }
+      if (holdRead) {
+        holdRead = false;
+        return new Promise(resolve => { finishRead = () => resolve({ ...check, text: "Stale result must be discarded" }); });
+      }
+      return { ...check, text: "Expected widget; got null" };
+    });
+    ipcMain.handle("akra:github-review-comments", (_event, url, oid) => {
+      assertTarget(url, oid);
+      return { items: [
+        { url: url + "#discussion_r1", author: "first-reviewer", location: "src/app.ts:8", text: "Leave this one out" },
+        { url: url + "#discussion_r2", author: "selected-reviewer", location: "src/app.ts:9", text: "Explain the retry" },
+      ], truncated: false };
+    });
     ipcMain.handle("akra:git-status", () => ({ ok: true, branch: "feat/example", files: [], truncated: false }));
     ipcMain.handle("akra:git-branch-summary", () => ({
       ok: true, branch: "feat/example", remoteBranch: pushed ? "origin/feat/example" : null,
-      repository: "sample/widgets", base: "origin/main", truncated: false, pullRequestError: null,
+      headOid: head, hasUnpushedCommits: !pushed,
+      repository: "sample/widgets", base: "origin/main", truncated: true, pullRequestError: null,
       commits: [{ sha: "abc1234", shortSha: "abc1234", subject: "Add example", author: "Tester", committedAt: 0, pushed }],
-      pullRequest: created ? { number: 12, title: "Add example", url: "https://github.com/sample/widgets/pull/12", state: "OPEN", isDraft: true, baseBranch: "main", checks: null } : null,
+      pullRequest: created ? { number: prNumber, title: "Add example", url: prUrl(), state: prState, isDraft: prState === "OPEN", baseBranch: "main", headOid: head, checks }
+        : { number: 8, title: "Previous PR", url: "https://github.com/sample/widgets/pull/8", state: "MERGED", isDraft: false, baseBranch: "main", headOid: "b".repeat(40), checks: "SUCCESS" },
     }));
     ipcMain.handle("akra:git-operator", (_event, _cwd, action, branch) => {
       if(action!=="list" || typeof branch!=="string") throw new Error("expected a read-only G5 list request");
       return "reviewed=false; automatic=main, prerelease";
     });
     ipcMain.handle("akra:git-push", () => {
+      if (++pushAttempts === 1) return { ok: false, message: "fixture push denied" };
       pushed = true;
       return { ok: true, url: null };
     });
@@ -63,13 +119,25 @@ try {
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("review-toggle").click();
   await page.getByTestId("branch-push").waitFor();
+  const merged = page.getByTestId("merged-thread-offer");
+  assert.equal(await merged.count(),0,"a merged PR at another head must not prompt");
+  const delivery = page.getByTestId("delivery-progress");
+  await delivery.getByText("다음: 푸시", { exact: true }).waitFor();
+  await delivery.getByRole("button", { name: "푸시 버튼으로 이동", exact: true }).click();
+  assert.equal(await page.getByTestId("branch-push").evaluate(button => document.activeElement === button), true);
   assert.equal(await page.getByTestId("branch-pr-new").count(), 0);
   await page.getByText("보호 브랜치 및 lease push",{exact:true}).click();
   await page.getByRole("button",{name:"목록 보기"}).click();
   await page.getByRole("status").filter({hasText:"automatic=main"}).waitFor();
   console.log("PASS Desktop requests read-only protection state without supplying approval");
   await page.getByTestId("branch-push").click();
+  await page.getByText("push 실패: fixture push denied", { exact: true }).waitFor();
+  await delivery.getByText("다음: 푸시", { exact: true }).waitFor();
+  await page.getByTestId("branch-push").click();
   await page.getByTestId("branch-pr-new").waitFor();
+  await delivery.getByText("다음: PR", { exact: true }).waitFor();
+  await delivery.getByRole("button", { name: "PR 만들기 버튼으로 이동", exact: true }).click();
+  assert.equal(await page.getByTestId("branch-pr-new").evaluate(button => document.activeElement === button), true);
   assert.equal(await page.getByTestId("branch-push").count(), 0);
   await page.getByTestId("branch-pr-new").click();
   const form = page.getByTestId("branch-pr-form");
@@ -83,6 +151,7 @@ try {
   }
   await form.getByRole("button", { name: "PR 만들기", exact: true }).click();
   await page.getByTestId("branch-pr").waitFor();
+  await delivery.getByText("다음: CI", { exact: true }).waitFor();
   assert.equal(await page.getByTestId("branch-pr-new").count(), 0);
   assert.equal(await page.getByTestId("branch-pr-form").count(), 0);
   const review = page.getByTestId("pr-review-result");
@@ -95,6 +164,92 @@ try {
   assert.ok(!gateway.receivedMethods.includes("akra/kernel/command"));
   console.log("PASS stored PR review shows summary, severity, and plain-text findings");
   console.log("PASS push refreshes the panel, PR form sends the draft, and the created PR replaces the form");
+
+  const input = page.getByTestId("composer-input");
+  await input.fill("Existing draft text\n");
+  await input.evaluate(element => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(64)], "evidence.png", { type: "image/png" }));
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  const image = page.getByTestId("attachments").locator("img");
+  await image.waitFor();
+  const handoff = page.getByTestId("github-handoff");
+  const refresh = page.getByTestId("working-tree").getByRole("button", { name: "새로 고침", exact: true });
+  const openChecks = handoff.getByRole("button", { name: "실패 기록 넘기기" });
+  const selectCheck = handoff.getByRole("button", { name: "Desktop screen tests" });
+  await app.evaluate(() => globalThis.handoffFixture.failChecks());
+  await refresh.click();
+  await openChecks.click();
+  await app.evaluate(() => globalThis.handoffFixture.failNextRead());
+  await selectCheck.click();
+  await handoff.getByRole("alert").filter({ hasText: "실패 로그를 읽지 못했습니다." }).waitFor();
+  assert.equal(await input.inputValue(), "Existing draft text\n");
+  await selectCheck.click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]').value.includes("Expected widget; got null"));
+  assert.match(await input.inputValue(), /^Existing draft text\n\n> CI 실패 · Desktop screen tests\n> https:\/\/github\.com/);
+  await handoff.getByRole("button", { name: "PR 리뷰 댓글 넘기기" }).click();
+  const selectedReview = handoff.getByRole("listitem").filter({ hasText: "selected-reviewer" });
+  await selectedReview.getByRole("button", { name: "이 댓글을 초안에 추가" }).click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]').value.includes("Explain the retry"));
+  const draft = await input.inputValue();
+  assert.match(draft, /#discussion_r2/);
+  assert.match(draft, /Expected widget; got null/);
+  assert.doesNotMatch(draft, /Leave this one out/);
+  assert.equal(await image.count(), 1);
+
+  const startHeldRead = async () => {
+    await app.evaluate(() => globalThis.handoffFixture.holdNextRead());
+    await openChecks.click();
+    await selectCheck.click();
+    await handoff.getByRole("status").filter({ hasText: "실패 로그를 읽는 중" }).waitFor();
+    assert.equal(await app.evaluate(() => globalThis.handoffFixture.ready()), true);
+  };
+  await startHeldRead();
+  await app.evaluate(() => globalThis.handoffFixture.replacePr());
+  await refresh.click();
+  await page.getByTestId("branch-pr").getByText("PR #13", { exact: true }).waitFor();
+  await app.evaluate(() => globalThis.handoffFixture.finish());
+  await startHeldRead();
+  assert.equal(await input.inputValue(), draft);
+  assert.equal(await image.count(), 1);
+  await page.getByTestId("new-folder-thread").click();
+  await handoff.waitFor({ state: "detached" });
+  await page.getByTestId("thread-entry").first().click();
+  await input.waitFor();
+  await app.evaluate(() => globalThis.handoffFixture.finish());
+  await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
+  assert.equal(await input.inputValue(), draft);
+  assert.ok(!gateway.receivedMethods.some(method => method === "turn/start" || method === "turn/steer"));
+  console.log("PASS GitHub handoff quotes only the selected source, preserves the draft and attachment, and discards old PR and thread replies");
+  const currentThread = page.getByTestId("thread-entry").first();
+  gateway.sendAppServerNotification("thread/status/changed",{threadId,status:{type:"idle"}});
+  await currentThread.click({button:"right"});
+  await page.getByTestId("thread-menu-unread").click();
+  await currentThread.getByRole("img",{name:"읽지 않음",exact:true}).waitFor();
+  await currentThread.click();
+  await currentThread.getByRole("img",{name:"읽지 않음",exact:true}).waitFor({state:"detached"});
+  if (!(await page.getByTestId("working-tree").isVisible())) await page.getByTestId("review-toggle").click();
+  await app.evaluate(() => globalThis.handoffFixture.markMerged());
+  await refresh.click();
+  await merged.waitFor();
+  await merged.getByRole("button",{name:"나중에",exact:true}).click();
+  await merged.waitFor({state:"detached"});
+  await refresh.click();
+  assert(!gateway.receivedMethods.includes("thread/archive"));
+  await merged.waitFor({state:"detached"});
+  await page.evaluate(() => {
+    const key = Object.keys(localStorage).find(candidate => candidate.startsWith("akra:merged-thread-snooze:"));
+    if (!key) throw new Error("Missing saved snooze");
+    localStorage.removeItem(key);
+    window.dispatchEvent(new StorageEvent("storage",{key}));
+  });
+  await merged.waitFor();
+  await merged.getByText("스레드를 보관합니다. 파일과 작업 공간은 보존합니다.",{exact:true}).waitFor();
+  await merged.getByRole("button",{name:"완료로 정리",exact:true}).click();
+  await page.getByTestId("home").waitFor();
+  assert.equal(gateway.receivedMethods.filter(method => method === "thread/archive").length,1);
+  console.log("PASS unread reopens as read and only explicit current-PR cleanup archives the thread");
 } finally {
   const exited = once(app.process(), "exit");
   for (const window of app.windows()) await window.close();

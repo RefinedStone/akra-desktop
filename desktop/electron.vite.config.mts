@@ -2,6 +2,10 @@ import { resolve } from "node:path";
 
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "electron-vite";
+// @ts-expect-error -- plain ESM build preflight without declarations
+import { verifyTunnelCoreDependency } from "./scripts/verify-tunnel-core.mjs";
+
+await verifyTunnelCoreDependency(import.meta.dirname);
 
 // main 과 preload 는 CommonJS 로 빌드한다. sandbox 가 켜진 preload 는 ESM 을 쓸 수 없다.
 export default defineConfig({
@@ -9,7 +13,11 @@ export default defineConfig({
     build: {
       rollupOptions: {
         input: {
-          index: resolve(import.meta.dirname, "src/main/index.ts"),
+          index: resolve(import.meta.dirname, "src/main/bootstrap.ts"),
+          desktopMain: resolve(import.meta.dirname, "src/main/index.ts"),
+          tunnelUserService: resolve(import.meta.dirname, "src/tunnel-service/main.ts"),
+          webHost: resolve(import.meta.dirname, "src/web-host/main.ts"),
+          runtimeSupervisor: resolve(import.meta.dirname, "src/runtime-supervisor/main.ts"),
           browserMcp: resolve(import.meta.dirname, "src/browser-mcp/main.ts"),
           issueConfirmation: resolve(import.meta.dirname, "src/confirmation/main.ts"),
           delegatedChatGateway: resolve(import.meta.dirname, "src/delegation/main.ts"),
@@ -22,6 +30,7 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve(import.meta.dirname, "src/preload/index.ts"),
+          browserPageZoom: resolve(import.meta.dirname, "src/preload/browserPageZoom.ts"),
           // 로컬 복원본 창만 쓰는 preload 이다 (#2427). 일반 채널을 노출하지 않는다.
           vaultRestore: resolve(import.meta.dirname, "src/preload/vaultRestore.ts"),
         },

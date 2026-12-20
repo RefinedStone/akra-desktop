@@ -295,6 +295,7 @@ impl KernelEventLogPort for SqlitePlanningAuthorityAdapter {
             records,
             next_after,
             recorder: None,
+            stream: None,
         })
     }
 

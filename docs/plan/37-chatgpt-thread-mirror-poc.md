@@ -1,6 +1,6 @@
 # 37. ChatGPT 대화를 Akra thread 로 보이기 (임시 PoC)
 
-상태: **Proposed (부분 구현)**. 임시 PoC 이며 정식 제품 기능이 아니다. 구현된 조각과 남은 조건은 §5.4, §6, §11, §13 에 구분한다. · 기준일: 2026-12-04 (Asia/Seoul) ·
+상태: **부분 구현**. 임시 PoC 이며 정식 제품 기능이 아니다. 구현된 조각과 남은 조건은 §5.4, §6, §11, §13 에 구분한다. · 기준일: 2026-12-04 (Asia/Seoul) ·
 기준 커밋: `18853ecc9` (`origin/dev`) · 결정: CDP(`webContents.debugger`)와 bearer 대화 기록 읽기를 허용한다
 (사용자 승인 2026-12-04) · A0: 나머지 질문은 위임으로 권장안을 수용했다 (2026-12-04, §13) ·
 관련: [plan 29 위임 실행](29-akra-delegated-execution.md), [D3 ChatGPT 채팅 백엔드](29-d3-chatgpt-chat-backend.md),
@@ -69,6 +69,8 @@ Desktop 은 이 host 에 쓰기를 허용하는 작은 변경만 한다. shim ho
 3. 한도 통합이 계정에 오기 전까지는 Chat 한도를 쓴다.
 
 한도 절약만으로는 이 PoC 를 정당화하지 못한다. §11 의 게이트 1 에서 다시 정한다.
+
+2026-12-10에 확인한 웹 계정의 적용 범위는 [게이트 1 결과](#11-게이트와-중단-기준)에 기록했다.
 
 ## 4. 조사한 사실
 
@@ -296,6 +298,8 @@ Desktop 이 원격 host 에 보내는 메서드는 cloud host 의 `ALLOWED_CLIEN
 C2 의 한계:
 
 - 대화 기록은 턴이 끝난 뒤에 1번 읽는다 (§5.2). 호출 요청은 턴이 끝날 때 한꺼번에 보인다. 실시간 묶기는 아직 없다.
+- Desktop의 요청 카드에서 `요청 인자 보기`를 누르면 해당 기록의 인자를 JSON으로 읽을 수 있다.
+  카드나 인자 영역을 닫으면 값이 숨겨진다. 실행 상태는 계속 미확인으로 표시한다.
 - 같은 시간에 같은 connector 로 같은 도구를 부른 다른 대화와 잘못 결합할 수 있다. 이름·순서·시간만으로는 묶지 않는다.
 
 ### 6.1 D1 Tunnel 구현 상태 (2026-12-06 Asia/Seoul)
@@ -422,7 +426,26 @@ CDP 범위 (§7.1 의 예외):
 | akra-tunnel | 관찰 채널(D1)은 기본 꺼짐. 운영 중 잠금을 임의 해제하지 않는다. 런타임을 중지하고 채널만 제거하며, 보존·만료·잔여 파일 삭제는 비공개 D1 #106 의 계약에 따른다 (§6.1). 일반 감사 로그는 보존한다 |
 | 남기는 것 | 브라우저 강화(B0, B2–B6, B8, B9, C1)는 위임에도 쓰므로 남긴다 |
 
-지우는 순서: 설정 제거 → host 등록 제거 → 모듈 삭제 → Desktop 의 PoC 전용 부분 삭제 → 저장 폴더 정리 안내.
+### 제거 절차
+
+1. Gateway의 `AKRA_CHATGPT_SHIM` 설정과 `$AKRA_HOME/chatgpt-shim/enabled` 플래그를 해제한다.
+   Desktop의 `akra.remoteWriteHosts`에서는 `chatgpt-poc` 항목만 제거한다.
+2. `src/composition/production.rs`에서 `chatgpt_shim::build_host` 호출을 지운다.
+   `src/composition/chatgpt_shim.rs`와 `src/composition/mod.rs`의 모듈 선언을 지운다.
+3. `src/adapter/outbound/chatgpt_shim.rs`와 그 하위 모듈을 지운다.
+   `src/adapter/outbound/mod.rs`의 모듈 선언도 지운다.
+4. Desktop에서 `CHATGPT_POC_HOST` 전용 composer·승인 분기, shim 요청 카드 처리,
+   `chatgptToolHosts.ts`의 설정 요약과 연결된 IPC·화면을 제거한다. 일반 원격 호스트 쓰기,
+   ChatGPT 기록 읽기와 plan 29 위임 경로를 유지한다.
+5. `$AKRA_HOME/chatgpt-shim`의 저장 파일은 위 표의 보존 기준에 따라 처리한다.
+   Tunnel 관찰 채널에는 §6.1의 보존·만료 규칙을 적용한다.
+
+2026-12-10에 `main@7f851fc69ccb648bce2cf428d454e398328d808a`의 등록 위치와 사용처를 대조했다.
+Linux x64 WSL에서 동일 커밋의 `src`와 경계 시험 소스를 추출했다.
+저장소 lockfile의 parser 의존성 버전을 사용해
+`only_composition_imports_the_chatgpt_shim_host`를 실행했다. Rust 1.97.0에서 1건이 8.45초에 통과했다.
+이 결과는 Rust import 경계에 적용된다. 제거 후 전체 빌드는 후속 제거 작업의 검증으로 남긴다.
+
 예상 0.5–1 작업일.
 
 ## 10. 조각과 견적
@@ -478,8 +501,18 @@ B8, B9, C3 는 2026-12-04 에 더했다. 합 5–8일 (추정) 은 위 누계에
 | 게이트 2 | C 전 | 실측 20턴에서 성공 18턴 이상, 중복 송신 0, 끊김 뒤 회수 1번 이상 확인. B8 도 확인한다: Work 넘기기 카드가 나온 턴, "Chat에 머무르기" 누름 (카드마다 0–1번), "Work에서 계속하기" 누름 0번, 카드 없는 멈춤. 통과하면 C2 를 시작하고 D1 을 다시 평가한다. D1 은 통과만으로 시작하지 않는다 (Q-37-4) |
 
 - 게이트 0 결과 (2026-12-05): 통과. 이 브랜치의 `akra-gateway` 를 shim 을 켜고 띄웠고 로컬 host 는 가짜 codex 이다. Desktop 의 새 대화와 composer `turn/start` 가 가짜 항목을 그리고, 다시 불러와도 남는다. 시험: `desktop/test/e2e/chatgpt-shim-gate0.mjs` (수동, Windows, A1 보존용). B1 이후에는 고정 답이 사라지므로 A1 바이너리와 `AKRA_GATE0_A1=1` 로만 재현한다. B1의 회귀는 driver fixture 시험에서 검증한다.
+- 게이트 1 결과 (2026-12-10): 로그인된 웹 계정에서 `설정 → 사용량`의 `플랜 사용 한도`를 확인했다. 화면은 Codex, Work, 워크스페이스 에이전트, Excel용 ChatGPT가 한도를 공유한다고 표시했다. Chat 대화는 그 공유 범위에서 제외됐다. 이 결과는 그날 조회한 계정 화면에 적용한다. 조회만 수행했다. [사용량 설정](https://chatgpt.com/settings/usage)
 - 게이트 2 준비 (2026-12-05): 실측 실행기 `desktop/scripts/chatgpt-g2-runner.mjs` 와 기록 양식 [`docs/validation/plan37-g2-real-turns.md`](../validation/plan37-g2-real-turns.md). 실제 20턴은 B1 (#3236) merge 와 사용자 허락 뒤에 돌린다. 결과는 그 양식으로 여기에 적는다.
 - 게이트 2 결과 (2026-12-06): 자동 기준 통과. 20턴 중 19턴 성공, 중복 송신 0, 끊김 뒤 회수 1, 승인 카드 누름 0. 계정 경고는 운영자가 확인한 뒤 최종 판정한다. 기록: [`plan37-g2-real-turns.md`](../validation/plan37-g2-real-turns.md#결과).
+- Desktop 후속 입력 (2026-12-10): `remote-host-write.mjs`는 실제 Desktop 입력창으로 가짜 Gateway의 같은 PoC 스레드에
+  메시지 두 개를 보낸다. 각 메시지의 호스트, 스레드 ID와 송신 1회를 검사한다. 스레드를 다시 열어 두 완료 턴이
+  순서대로 한 번씩 보이는지 확인한다.
+- Desktop 실제 계정 다중 턴 (2026-12-10, [#3201](https://github.com/RefinedStone/akra-desktop/issues/3201)). Windows 11 빌드 26300에서
+  Desktop `7037189bb`와 [#3365](https://github.com/RefinedStone/akra-desktop/pull/3365)의 기존 Windows Gateway 바이너리로 검증했다.
+  `chatgpt-poc`의 도구 없는 새 스레드 하나에서 Desktop 입력창으로 두 턴을 보냈다. 두 응답이 화면에 표시됐고, 두 번째 응답은
+  첫 번째 메시지의 확인 단어를 돌려줬다. 격리 Gateway 기록에는 같은 스레드와 ChatGPT 대화에 연결된 완료 턴 두 개가 남았다.
+  각 턴에는 사용자 항목과 응답 항목이 한 번씩 있었고, 완료까지 각각 14.9초와 9.0초가 걸렸다. 이 실행은 ChatGPT PoC 호스트를
+  검증했다. Desktop은 로컬 Codex의 생성 타입 `0.171.0`과 실행 버전 `0.175.0`의 차이를 표시했다.
 - C3 실측 (2026-12-08): 미완료. 실제 도구 턴에서 ChatGPT 가 승인 카드 없이 도구를 실행했다 (사용자의 connector 설정). 같은 턴은 대화 기록이 끝났는데도 core 관찰이 완료를 보지 못했다. 기록: [`plan37-c3-approval-real-turns.md`](../validation/plan37-c3-approval-real-turns.md).
 
 중단 기준 (제안):
@@ -522,7 +555,7 @@ B8, B9, C3 는 2026-12-04 에 더했다. 합 5–8일 (추정) 은 위 누계에
 | Q-37-3 | host 의 위치 | **결정 (2026-12-04, 위임으로 권장안 수용): (가).** (가) 별도 원격 host + Desktop 의 host 별 쓰기 허용(A2). (나) local host 안에서 thread id 로 나누기: Desktop 은 그대로이지만 Gateway 가 `thread/list` 병합, 페이징, 알림 섞기를 해야 하고 D-11 의 "본문을 바꾸지 않는다" 와 부딪친다 |
 | Q-37-4 | D1 의 내용 채널 | **결정 (2026-12-04, 위임으로 권장안 수용).** C2 로 시작한다. 게이트 2 뒤 재평가. **후속 결정 (2026-12-06, 리뷰 대응·머지 지시).** 기본 꺼짐인 로컬 참고 채널만 구현하여 Tunnel #106 merge (§6.1). 독립 발급자·세션·계정 검증 및 Desktop 연동 전에는 운영에서 켜지 않으며, 실행/승인 확인 증거로 쓰지 않는다 |
 | Q-37-5 | 신뢰된 입력 방법과 대화 기록 읽기 | **결정 (2026-12-04, 사용자 승인).** CDP 는 `webContents.debugger` 로 쓰고, bearer 로 대화 기록을 읽는다. remote-debugging port 는 쓰지 않는다. Q-REF-1 도 같이 결정되었다 |
-| Q-37-6 | 모델 범위 | **결정 (2026-12-04, 위임으로 권장안 수용).** Thinking 과 effort 단계만 고른다. Pro 는 도구 없는 턴에만 쓴다. **후속 결정 (2026-12-07, 사용자 지시).** PoC 입력창의 "다음 턴 설정" 에서 모델과 추론 수준(`low` Instant, `medium`, `high`, `xhigh`)을 고른다. 승인·sandbox 정책은 보이지 않는다. 기본 추론 수준은 `high` 이다. 이미 고른 대화는 그 값을 이어 쓴다 |
+| Q-37-6 | 모델 범위 | **결정 (2026-12-04, 위임으로 권장안 수용).** Thinking 과 effort 단계만 고른다. Pro 는 도구 없는 턴에만 쓴다. **후속 결정 (2026-12-07, 사용자 지시).** PoC 입력창의 "다음 턴 설정" 에서 모델과 추론 수준(`low` Instant, `medium`, `high`, `xhigh`)을 고른다. 승인·sandbox 정책은 보이지 않는다. 기본 추론 수준은 `high` 이다. 이미 고른 대화는 그 값을 이어 쓴다 **후속 결정 (2026-12-13, 사용자 선택).** 페이지가 선택을 적용하지 못해 전송 전에 거절하면(`model_unavailable`, `model_unconfirmed`, 예: picker 가 없는 Free 요금제), 그 대화의 다음 턴은 picker 를 열지 않고 페이지 현재 모델(`chatgpt-page`)로 보낸다. 사용자가 모델을 직접 고르면 다시 그 모델을 쓴다. 완전 자동화 목표는 확정 미전송 단계를 페이지 현재 모델로 한 번 다시 보내고 "모델 대체" 를 기록한다. 수동 목표는 보류하고 `재개` 로 확인한 뒤 보낸다 |
 | Q-37-7 | ChatGPT 도구 승인 카드 ("Allow ChatGPT to use <app>?") 의 처리 | **결정 (2026-12-04, 위임으로 권장안 수용): (가).** (가) Akra thread 의 승인 카드로 보이고, 사용자의 선택을 페이지에 누른다 (B9 #3218, C3 #3219). (나) 사용자가 ChatGPT 의 connector 설정을 "Allow all actions" 로 둔다. 카드가 나오지 않는다. 사용자가 ChatGPT 에서 고르는 설정이므로 막지 않는다. Akra 는 이 설정을 바꾸지 않고, 이 설정으로 쓰기 권한을 얻지 않는다. (다) "Allow once" 를 자동으로 누르는 설정. 두지 않는다. 선택의 묶기와 중복·낡은 응답의 거절은 §5.3 에 있다 |
 | Q-37-8 | ChatGPT 가 Work 로 넘기기를 권하는 카드의 처리 | **결정 (2026-12-04, 위임으로 권장안 수용).** 안전하게 식별한 현재 카드에만 "Chat에 머무르기" 를 최대 1번 누른다 (B8 #3217). 카드 없이 멈춘 대화에는 자동 후속 송신 ("이 Chat 에서 계속") 을 하지 않는다. 멈춤을 알린다. G2 실측(#3213)에서 빈도를 보고 다시 정한다 |
 
@@ -531,7 +564,6 @@ B8, B9, C3 는 2026-12-04 에 더했다. 합 5–8일 (추정) 은 위 누계에
 - shim 이 지원하지 않는 메서드에 오류로 답할 때 Desktop 화면.
 - `openai/session` 의 공식 문서 원문. 한 대화 안에서 값이 늘 같은지.
 - Pro 모델의 connector 제한의 공식 원문.
-- 사용자 계정에 한도 통합이 적용되었는지.
 - ChatGPT 화면이 도구 호출을 그리는 DOM 모양.
 - 대화 기록에서 "턴이 끝났다" 를 나타내는 필드의 정확한 이름과 뜻. chatgpt-use 는 `end_turn` 을 쓴다고 쓴다.
 - 페이지 안 둘째 경로: Electron isolated world 의 `fetch` 가 페이지와 같은 쿠키와 origin 으로 나가는지. 안 되면 CDP

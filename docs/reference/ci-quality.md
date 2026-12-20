@@ -123,6 +123,7 @@ static 조합은 외부 DB/index가 `not-applicable`이므로 나머지 동일�
 ## 측정 workflow
 
 `Quality Benchmark`는 Linux x64의 `workflow_dispatch` 전용이다. required check나 gate가 아니다.
+첫 호스팅 실행의 소스 SHA, 결과 표와 재현 입력은 [#3094 측정 기록](../validation/ci-quality-benchmark-pilot-3094.md)에 있다.
 
 1. dispatch ref를 `harness/`로 checkout하고 Node를 준비한다. 해당 revision의 정책과 고정 wrapper가
    신뢰 기준이다. measured source와 harness revision을 서로 다른 값으로 기록한다.
@@ -175,8 +176,8 @@ workflow 의 문법, 표현식, `needs`/output 연결, action 입력, 그리고 
 
 - 도구: actionlint 1.7.12 와 ShellCheck 0.11.0. 둘 다 정책 파일의 sha256 으로 고정한 Linux x64 release 를 받는다.
   checksum 이 다르면 압축을 풀기 전에 실패한다.
-- 실행: `Quality Fast` workflow. `.github/workflows/**`, `.github/actions/**`, actionlint 설정,
-  `scripts/ci-quality-*` 가 바뀐 PR 에서만 실행한다. 다른 변경에는 runner 를 만들지 않는다. 매주 월요일 전체 검사도 한다.
+- 실행: `Quality Fast` workflow. 워크플로, 로컬 action, actionlint 설정, CI 품질 스크립트 및
+  워크플로에 등록된 Cargo·도구 체인 파일이 바뀐 PR에서 실행한다. 매주 월요일에도 전체를 검사한다.
 - 신뢰 기준: harness 와 정책은 base commit 에서 가져온다. PR head 는 lint 입력으로만 읽고 실행하지 않는다.
   base 에 harness 가 아직 없으면 notice 만 남기고 건너뛴다.
   - 한계: `pull_request` 는 PR 쪽 workflow 파일을 실행한다. 그래서 PR 이 `quality-fast.yml` 자체를 고치면 이 경계를 바꿀 수 있다.
@@ -205,6 +206,18 @@ workflow 의 문법, 표현식, `needs`/output 연결, action 입력, 그리고 
     그 step 의 script 에만 이유와 함께 `# shellcheck disable=SC2016` 을 둔다. 다른 step 과 다른 rule 은 그대로 검사한다.
   - inline `shellcheck disable` 은 PR 이 넣을 수 있는 예외이다. 리뷰에서 이유를 확인한다.
 - 측정: Quality Benchmark 의 B 모드에서 actionlint 설치·검사를 모두 wall time 에 포함한다. 개별 run 기록의 seconds 는 검사 시간이다.
+- 운영 판정 (2026-12-11): **고정 바이너리 다운로드를 사용하는 advisory를 유지한다.**
+  동일 이미지의 cold A/B 다섯 쌍에서 B 작업 전체 p90은 33초였다. 45초 예산 안이었다.
+  운영 PR 여섯 건은 전체 ShellCheck 검사까지 완료했다. 작업 전체는 13~16초였고 지적은 0건이었다.
+  격리 자체 시험에서 잘못된 작업 연결, 식, 이벤트, 출력 및 shell 인용을 검출했다.
+  zizmor와 기존 Dev Gate 계약 시험은 각자의 검사 항목을 계속 확인한다.
+  [비교 기록](../validation/ci-quality-benchmark-pilot-3094.md#actionlint와-shellcheck-cold-반복-측정-3098) ·
+  [운영 표본](https://github.com/RefinedStone/akra-desktop/issues/3098)
+- 공유 캐시 도입은 종료한다. 별도 저장소의 반복 실험 다섯 쌍에서 캐시 복원과 검사의 p90은
+  3.815초였고 작업 전체 p90은 17초였다. 해당 작업에 적용한 warm 예산은 15초였다.
+  같은 러너 이미지 표본은 세 쌍이었다. 현재 운영 다운로드 경로에는 공유 캐시가 없다.
+  필요하면 신뢰 기준 브랜치의 정책에서 actionlint 모드를 `disabled`로 바꿔 설치와 검사를 중지한다.
+  [캐시 복원 기록](../validation/ci-quality-benchmark-pilot-3094.md#github-공유-캐시-복원-시험-3098)
 
 ## zizmor (#3097, advisory, offline)
 
@@ -243,13 +256,41 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
   - `workflow_run` 은 dev → main 확인 흐름의 설계다. 경고를 없애려고 publisher 흐름을 바꾸지 않는다.
     각 finding 의 실제 위험은 별도로 검토한다.
 
+### zizmor 인수 검증 (2026-12-10)
+
+`dev@903b2c0434c2d07514fe6a9e838c07f86e09aea1`의 워크플로 20개를 zizmor 1.32.0으로 오프라인에서 검사했다.
+규칙, 심각도, 신뢰도, 파일과 줄 번호로 비교한 9개 결과가 GitHub의 #3374 검사와 일치했다.
+[GitHub 검사](https://github.com/RefinedStone/akra-desktop/actions/runs/48466820095/job/148880826824) · [결과 기록](https://github.com/RefinedStone/akra-desktop/actions/runs/48466820095/artifacts/16363576980)
+
+| 규칙 | 수 | 현재 동작 확인 |
+| --- | ---: | --- |
+| `cache-poisoning` | 6 | 배포 및 prerelease 캐시 준비 작업의 `setup-node` 호출이다. 이 호출에는 `cache` 입력이 없다. 체크아웃한 루트 manifest에 npm 캐시를 자동으로 켜는 `packageManager`나 `devEngines.packageManager`도 없다. prerelease의 Rust 캐시 복원·저장은 별도 단계에서 실행한다. [고정된 setup-node의 캐시 계약](https://github.com/actions/setup-node/blob/949feb2413d6458794dcd2491c4babbbce0c15c1/README.md#caching-global-packages-data) |
+| `dangerous-triggers` | 2 | `Confirm Main`과 `Dev CI Reconcile`은 기본 브랜치의 정책을 체크아웃한다. 게시 단계는 검증 실행과 성공 증거를 확인하고, 복구 단계는 정책에서 계산한 예약을 사용한다. 트리거는 게시·복구 경계의 리뷰 항목으로 기록한다. |
+| `self-repository` | 1 | `native-pr-checks.yml`의 Linux 검증 호출은 작업 단계의 로컬 액션이 아니라 job 수준 재사용 워크플로다. 상대 경로는 호출자와 같은 커밋의 워크플로를 가리킨다. [GitHub 재사용 워크플로 계약](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows) |
+
+CodeQL Actions 분석 `2365397521`의 PR #3435 병합 트리와 위 `dev` 커밋은 `.github/workflows` 파일 20개의 경로와 blob ID가 각각 같았다.
+그 Actions 분석의 결과 수는 0이다. 이 표본에서 같은 위치에 겹친 경고는 없었다. [CodeQL 실행](https://github.com/RefinedStone/akra-desktop/actions/runs/48557837354) · [분석 기록](https://api.github.com/repos/RefinedStone/akra-desktop/code-scanning/analyses/2365397521)
+
+Ubuntu 24.04.2 x64 WSL2에서 같은 워크플로 트리와 정책으로 cold·warm 각 5쌍을 실행했다. 각 조건은 AB 3쌍과 BA 2쌍으로 구성했다.
+A는 같은 워크플로 목록을 읽었다. B는 자체 시험과 오프라인 스캔을 실행했고 cold에서는 바이너리를 매번 새로 설치했다.
+
+| 조건 | B 작업 중앙값 / p90 | 설치 p90 | 자체 시험 p90 | 스캔 p90 |
+| --- | ---: | ---: | ---: | ---: |
+| cold | 0.660 / 0.694초 | 0.327초 | 0.286초 | 0.093초 |
+| warm | 0.341 / 0.342초 | 설치 재사용 | 0.260초 | 0.083초 |
+
+5개 양성 fixture는 각각 규칙을 검출했다. 정상 fixture는 0건이었고 깨진 YAML은 범위 오류로 실패했다. Node 계약 시험 9개가 통과했다.
+기존 GitHub job은 설치와 checkout을 포함해 15초였다. 문서 전용 #3436에는 zizmor 검사가 생성되지 않았다. [문서 PR 검사](https://github.com/RefinedStone/akra-desktop/pull/3436/checks)
+
+zizmor를 오프라인 자문 검사로 유지한다(KEEP). 워크플로 변경 때 빠르게 정책과 신뢰 경계를 검토할 위치를 찾고, CodeQL Actions는 기존 분석을 맡는다. 통합 비용 비교는 #3107에서 추적한다.
+
 ## Dependency Review (#3100, advisory)
 
 - 상태: `advisory`. 필수 체크가 아니고, finding 이 있어도 PR 을 막지 않는다. 소유자 승인 2026-12-03.
 - workflow: `.github/workflows/quality-dependency-review.yml`. `dev`, `prerelease` 대상 PR 에서 manifest/lockfile
   (`Cargo.lock`, `**/Cargo.toml`, `**/package.json`, `**/package-lock.json`), workflow 와 local action(Actions 참조),
   `scripts/ci-quality-*` 가 바뀔 때 실행한다.
-- 도구: `actions/dependency-review-action` v5.0.0, commit `a1d282b36b6f3519aa1f3fc636f609c47dddb294` 로 고정한다.
+- 도구: `actions/dependency-review-action` v5.0.1, commit `bbc44d14a204704ccc493733616cd1e93a0321ec` 로 고정한다.
   정책 파일의 `pin` 과 workflow 의 `uses:` 가 같은지 시험이 확인한다.
 - 신뢰 경계: 정책과 기록 스크립트는 base commit 에서 읽는다. PR head 는 checkout 하지 않는다. action 은 API 로
   정확한 base SHA 와 head SHA 사이의 dependency graph diff 만 읽는다. 설정은 workflow 안에 직접 쓴다.
@@ -293,12 +334,54 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
 - 예외: `allow-ghsas` 는 쓰지 않는다. 기존 npm audit 예외(`scripts/npm-audit-exceptions.json`, 만료일 있음)는 그대로이다.
   같은 advisory 가 이 PR 을 건드리면 warning 으로 보인다. enforced 로 바꾸기 전에 만료일이 있는 예외 목록과 동기화한다.
 - cargo-deny(#3096)는 전체 graph, Dependency Review 는 PR 이 새로 넣거나 바꾼 의존성만 본다.
-- 측정 계획 (제안, 실측 아님):
-  - `benchmark: false` 이다. B 모드 후보 step 이 없으므로 이 workflow 의 run record 와 job 시간으로 잰다.
-  - 예산 후보: p90 warm 45초, cold 90초 (API 와 snapshot 재시도 포함). build 는 하지 않는다.
-  - 대표 PR 관측: 의존성만 바뀐 PR, 일반 PR, 문서 PR(실행 안 됨). 실제 lockfile 갱신 PR 에서 graph 와 summary 를 확인한다.
-  - cargo-deny, npm audit, Dependabot 과 같은 CVE 를 중복으로 보고하는지 비교한다.
-    snapshot 이 자주 불완전하거나 고유 가치가 낮으면 이 job 을 없애고 기존 도구를 유지한다.
+- 실행 예산은 warm p90 45초, cold p90 90초다. API 응답과 snapshot 재시도를 포함한다.
+
+### 실제 Cargo 변경 검증 (2026-12-10)
+
+#3371의 Dependency Review 5.0.1 실행은 기준 `ec09e9a5e1a4603a38129c0bd74fbec620010703`과
+PR head `a42f2d239ca52045096459fcc0a5d93f816d320d`를 비교했다. 이 실행의 `runs.jsonl`을 받아
+두 커밋에서 읽은 TOML과 대조했다. `Cargo.lock`은 `source`가 있는 패키지의 이름과 버전으로 비교했고,
+`crates/issue-core/Cargo.toml`은 직접 의존성 이름으로 비교했다. [실제 실행 로그](https://github.com/RefinedStone/akra-desktop/actions/runs/48465715585/job/148877085493)
+
+| 파일 | 추가 | 제거 | 누락 또는 초과 |
+| --- | ---: | ---: | ---: |
+| `Cargo.lock` | 9 | 2 | 0 |
+| `crates/issue-core/Cargo.toml` | 1 | 1 | 0 |
+
+`serde-saphyr`는 manifest와 lockfile 양쪽에서 별개 행으로 추가됐다. `serde_yaml_ng`도 양쪽에서 제거됐고
+`unsafe-libyaml` 제거는 lockfile에 기록됐다. 관측 범위는 `complete`, 식별자 부분 누락은 `false`, 발견과 차단은 각각 0건이었다.
+GitHub job은 13초였고 그중 pinned action 단계는 2초였다. 단일 기존 실행의 시간이며 이 대조에 Rust 빌드나 새 CI는 필요하지 않았다.
+
+
+```sh
+gh run download 48465715585 -p 'quality-dependency-review-*'
+git show 'ec09e9a5e1a4603a38129c0bd74fbec620010703:Cargo.lock'
+git show 'a42f2d239ca52045096459fcc0a5d93f816d320d:Cargo.lock'
+```
+
+### 반복 측정과 채택 결정
+
+2026년 12월 10일 KST, [수동 A/B 실행](https://github.com/RefinedStone/akra-desktop/actions/runs/48571950406)은 같은 Ubuntu 24.04 x64 이미지 `20261129.29.1`, Node `22.23.5`, 하네스 `6bad0912f1e7c90c5a76d5bc635ac5e3bacb2446`를 사용했다. 정책 digest는 `sha256:e0e4f1ffdc7a4ea3057ddf0ad56112f7e7791187e40421fe9d6dae1ff92f08ac`였다.
+
+- npm은 #3342의 `53cab710fb5a40a157e43f5026c1b36f88a280a0`에서 `626a518df0deb7ed9f4604a71a985c61c9f47fae`까지 비교했다. Cargo는 위 #3371의 base와 head를 사용했다.
+- 다섯 러너에서 A는 도구를 호출하지 않았다. B는 각 변경을 첫 호출과 같은 러너의 반복 호출로 두 번 검사했다. A와 B의 배치는 AB 3회, BA 2회였다. 공유 캐시를 사용하지 않았으므로 warm은 같은 러너의 반복 호출이다.
+- 영수증 20건은 모두 `complete`였고 식별자 누락과 차단은 0건이었다. npm은 추가 1건, 제거 1건이었다. Cargo는 manifest와 lockfile을 합쳐 추가 10건, 제거 3건이었다. PR 댓글과 Rust 빌드는 각각 0회였다.
+
+| 표본 | npm 첫/반복 action | Cargo 첫/반복 action | 기록 업로드 | 전체 job |
+| --- | ---: | ---: | ---: | ---: |
+| [1 AB](https://github.com/RefinedStone/akra-desktop/actions/runs/48571950406/job/149242073188) | 1 / 1초 | 3 / 1초 | 1초 | 17초 |
+| [2 BA](https://github.com/RefinedStone/akra-desktop/actions/runs/48571950406/job/149242072777) | 1 / 1초 | 1 / 0초 | 1초 | 26초 |
+| [3 AB](https://github.com/RefinedStone/akra-desktop/actions/runs/48571950406/job/149242073403) | 1 / 1초 | 1 / 0초 | 2초 | 31초 |
+| [4 BA](https://github.com/RefinedStone/akra-desktop/actions/runs/48571950406/job/149242073410) | 1 / 0초 | 2 / 1초 | 1초 | 14초 |
+| [5 AB](https://github.com/RefinedStone/akra-desktop/actions/runs/48571950406/job/149242073394) | 0 / 1초 | 1 / 0초 | 2초 | 27초 |
+
+GitHub 단계 시각은 초 단위다. p90은 다섯 표본의 최대다. 첫 검사만의 p90은 npm 1초와 Cargo 3초였다. 반복 검사는 둘 다 1초였다. checkout, Node 설정, 검사 4회, 기록과 업로드를 포함한 job p90은 31초였다. 시험은 러너 115초와 artifact 19,820바이트를 사용했다. warm 45초와 cold 90초 예산 안이다. 이 소스들에는 snapshot 재시도가 없었다.
+
+일반 Desktop 변경 #3435와 문서 변경 #3373에는 Dependency Review job이 없었고 Dev Gate가 통과했다. 직접 API 조회에서도 두 base/head의 의존성 차이는 0건이었다. [일반 변경](https://github.com/RefinedStone/akra-desktop/pull/3435/checks) · [문서 변경](https://github.com/RefinedStone/akra-desktop/pull/3373/checks)
+
+npm 변경의 전체 그래프 npm audit는 차단급 점검 0건을 보고했다. 같은 Cargo 변경의 cargo-deny는 전체 그래프에서 유지보수 중단 4건을 보고했다. Dependency Review는 새로 바뀐 행과 그 manifest를 보여 주었다. 이번 두 PR의 신규 영향 행에 GHSA가 없어 중복 취약점 건수는 산정하지 않았다. 도구 테스트 33개에서 신규 high advisory, snapshot 경고, 일부 출력 누락과 API 실패를 확인했다. [npm audit](https://github.com/RefinedStone/akra-desktop/actions/runs/48413272786/job/148694785798) · [cargo-deny](https://github.com/RefinedStone/akra-desktop/actions/runs/48465715622/job/148877086104)
+
+판정은 `KEEP`이다. PR 차이에서 정확한 Git pin과 Cargo manifest를 검토하는 데 사용한다. 전체 그래프 검사와 Dependabot 갱신을 각 기존 경로에서 사용한다. 브랜치 대상으로 잡힌 base가 바뀌면 새 base/head로 검사한다. 제목이나 본문만 편집한 이벤트는 검사 job을 실행하지 않는다. base 변경 트리거는 GitHub 이벤트 계약과 정적 검사로 검증했다. [GitHub PR 이벤트 계약](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)
 
 ## jscpd (#3106, advisory)
 
@@ -326,6 +409,7 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
 - `jscpd:ignore-start` 지시문은 끌 수 없다. 줄 처음에 있는 주석(`// jscpd:ignore-start`, `/* jscpd:ignore-start */`)만 지시문으로 센다.
   문자열이나 설명 안의 언급(이 wrapper 자체 포함)은 세지 않는다. base 와 head 를 파일별 개수로 비교해서,
   변경이 추가한 지시문만 finding(warning annotation)이고, base 에 있던 지시문은 `existingIgnoreMarkers` 로만 기록한다 (기준선 0개).
+  Git이 내용이 같은 파일의 이름 변경을 확인하면 기존 지시문을 새 경로에 대응시킨다. 새 복사본과 검사 범위로 들어온 지시문은 계속 보고한다.
 - JSON 계약: 모든 복제에 boolean `isNew`, 양쪽 위치(파일, 시작·끝 줄), 줄·token 수가 있어야 하고, `statistics.total` 의 `clones`, `newClones` 가
   목록과 맞아야 한다. 하나라도 없거나 다르면 기존 복제로 보지 않고 도구 실패로 처리한다.
 - 검사 경로는 모든 구성 경로를 `lstat` 으로 확인한다. `desktop` 처럼 상위 디렉터리가 link 이면 그 아래 경로를 건너뛴다.
@@ -378,7 +462,16 @@ workflow 의 보안 문제를 정적으로 검사한다: 신뢰할 수 없는 �
   - 오탐: 10개 모두 실제로 같은 코드이다. 고칠지는 리뷰가 정한다 (advisory).
   - 시간: jscpd job 142 run, 모두 성공. 중앙값 18초, p90 25초, 최대 30초 (checkout 과 base 검사 포함). 제안 예산 안이다.
   - 결론: Sonar 가 jscpd 의 새 복제를 대부분 보지 못한다. 그래서 REMOVE 조건이 아니다. jscpd 는 KEEP (advisory) 이다.
-- 아직 없는 것: SARIF 게시, 예외(위치 + 이유 + 만료) 관리, Type-2 비교, 큰 소스 fixture, matched A/B 실측 (제안 예산 p90 30초 warm / 90초 cold).
+- 운영 판정 (2026-12-11): **고정 바이너리 다운로드와 advisory 검사를 유지한다.**
+  GitHub Linux x64 러너 한 대에서 Rust 루트, Rust 하위 크레이트, Desktop TypeScript 변경의 전체 트리를 각각 검사했다.
+  각 변경에서 cold와 warm 조건을 다섯 쌍씩 비교했다. 설치 또는 복원, 자체 시험, 검사에 걸린 p90의 최댓값은
+  cold 4.339초, warm 4.134초였다. 운영 작업의 전체 시간은 위 PR 표본에서 p90 25초였다.
+  문서 변경만 포함한 #3502에서는 jscpd가 실행되지 않았다.
+  [반복 측정](../validation/ci-quality-benchmark-pilot-3094.md#jscpd-github-러너-반복-측정-3106) ·
+  [문서 PR 검사](https://github.com/RefinedStone/akra-desktop/pull/3502/checks)
+- 중지 절차는 신뢰 기준 브랜치의 jscpd 정책을 `disabled`로 바꾸는 것이다. 다음 실행부터 설치, 자체 시험과 검사를 건너뛴다.
+  새 제외 주석은 경고한다. 예외 승인에는 경로, 이유와 만료일을 기록한다.
+- 후속 검토 후보는 SARIF 게시, 별도 예외 관리, Type-2 비교다.
 
 ## Gitleaks (#3099, advisory)
 
@@ -447,8 +540,36 @@ commit 에 들어간 비밀정보(token, key, password)를 찾는다. GitHub sec
 - 실측 (2026-12-04 이후 실제 run, job 시간은 checkout 과 설치 포함):
   - PR: 169 run, 모두 성공. 중앙값 18초, p90 24초, 최대 33초.
   - push(dev): 37 run, 모두 성공. 중앙값 21초, p90 28초, 최대 30초.
-  - 제안 예산 p90 30초(warm) / 75초(cold) 안이다. matched A/B 쌍은 benchmark 가 기본 branch 에 등록된 뒤에 잰다.
-- 아직 하지 않은 것: matched A/B 실측과 checkout history 비용 분리 측정, 주간 전체 history run 의 첫 실제 표본(기본 branch 등록 뒤).
+  - 관측한 job 시간은 제안 예산 p90 30초(warm) / 75초(cold) 안이다. 실행 기록에는 바이너리 재사용을 분류할 정보가 없다.
+
+### Gitleaks 인수 검증 (2026-12-10)
+
+- Ubuntu 24.04.2 x64 WSL2(커널 `6.18.58.1`, Node `24.14.1`, Git `2.43.0`)에서 하네스 `413ed397a2f2a516dde43bdeed2affede6350818`을 썼다.
+  Gitleaks 8.30.1의 압축 파일을 정책 SHA-256으로 검증했다. A와 B는 같은 소스 객체, merge base와 하네스를 사용했다.
+  A는 트리와 merge base를 확인했다. B는 같은 확인 뒤 자체 시험 10개와 PR 범위 검사를 실행했다. cold B는 매번 새 디렉터리에 바이너리를 설치했다.
+  warm B는 설치를 마친 바이너리를 썼다. 표본별·설치 조건별 5쌍에서 AB 3쌍과 BA 2쌍을 교대로 실행했다.
+- 각 표 칸은 초 단위로 중앙값과 p90을 표시한다. p90은 5회 표본에서 최대값이다. 이 시간은 로컬 설치·검사 시간이다.
+
+| 표본 | 범위 커밋 | cold B | warm B | cold 쌍별 B−A | warm 쌍별 B−A |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| #3370 Rust 변경 5파일 | 2 | 3.998 / 4.335 | 3.735 / 3.828 | 3.806 / 4.125 | 3.538 / 3.628 |
+| #3305 Rust·Desktop 변경 51파일 | 10 | 4.091 / 4.203 | 3.839 / 3.918 | 3.883 / 4.008 | 3.631 / 3.716 |
+| #3433 문서 변경 1파일 | 1 | 3.916 / 4.010 | 3.648 / 3.747 | 3.722 / 3.816 | 3.459 / 3.556 |
+
+- cold 설치 p90은 0.273~0.283초였다. 자체 시험과 범위 검사의 조건별 p90 최대값은 각각 3.002초와 0.951초였다. B 30회 모두 범위 검사와 자체 시험을 완료했다. 예외 밖 탐지는 0건이었다.
+- B를 재현할 때는 위 하네스와 전체 Git 이력을 준비한다. 하네스에서 `node scripts/ci-quality-gitleaks.mjs install <bin>`, `node scripts/ci-quality-gitleaks.mjs self-test <bin>`, `node scripts/ci-quality-gitleaks.mjs scan <bin> <repo> --base <base> --head <head>`를 실행한다. 각 PR의 기준과 head는 기존 검사 기록에 있다.
+  [#3370 범위](https://github.com/RefinedStone/akra-desktop/actions/runs/48463122015/job/148868236462) · [#3305 범위](https://github.com/RefinedStone/akra-desktop/actions/runs/48038778108/job/147382294579) · [#3433 범위](https://github.com/RefinedStone/akra-desktop/actions/runs/48551986378/job/149171128891)
+- 위 GitHub PR의 job 시간은 각각 19초, 19초, 26초였다. 소스 전체 이력 checkout은 각각 5초, 7초, 9초였고 범위 검사는 1초 이하였다.
+  [기존 push 검사](https://github.com/RefinedStone/akra-desktop/actions/runs/48470357972/job/148892729980)는 job 23초 중 소스 checkout 6초였다.
+- 기본 브랜치 `prerelease@bd998c869d0200224469e01901acf870408b0b66`에서 주간 검사와 같은 전체 이력 단계를 수동으로 실행했다.
+  커밋 4,159개, 기존 예외 14개, 예외 밖 탐지 0건이었다. runner 배정 5초, job 31초, 전체 이력 검사 12초, 결과 업로드 1초였다.
+  같은 커밋의 로컬 사전 검사는 8.301초였고, `dev@413ed397a2f2`의 커밋 4,266개는 11.254초였다. 두 로컬 검사 모두 전체 범위를 완료했다.
+  [GitHub 전체 이력 검사](https://github.com/RefinedStone/akra-desktop/actions/runs/48554658596/job/149180528202)
+- 래퍼 단위 시험 14개가 통과했다. 임시 정책에서 Gitleaks를 `disabled`로 두면 설치·자체 시험·범위 검사 명령이 도구나 결과 파일을 만들지 않고 종료했다.
+  GitHub의 `dev` 및 `prerelease` 필수 검사는 각각 `Dev Gate`와 `CI Gate`다. 2026-12-10에도 native secret scanning과 push protection은 켜져 있고 비공급자 패턴은 꺼져 있었다.
+  [GitHub 탐지 범위](https://docs.github.com/en/code-security/reference/secret-security/supported-secret-scanning-patterns)
+
+Gitleaks를 자문 검사로 유지한다(KEEP). 기존 push protection과 함께 PR 전체 커밋 범위에서 일반 규칙을 검사한다. GitHub에서 바이너리를 재사용한 A/B 비용과 도구 조합의 누적 비용은 #3107에서 추적한다.
 
 ## cargo-deny (#3096, advisory)
 
@@ -527,9 +648,16 @@ license, 출처(registry/git), 중복 버전. Dependency Review(#3100)는 PR 의
 - workflow: `.github/workflows/quality-codeql.yml` (advanced setup). `dev`, `prerelease` 대상 PR 에서 `src`, `crates`,
   `desktop/src`, `desktop/scripts`, `scripts`, workflow, local action, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` 이
   바뀔 때 실행한다. 매주 화요일 04:41 UTC 정기 실행과 수동 실행도 있다. 기존 gate 와 After-Merge/Confirm Main 에는 넣지 않는다.
-- 도구: `github/codeql-action` v4.39.3 (`init`, `analyze`), commit `33d7b85da1a04171e211befe2c739303b9a4c066` 로 고정한다.
+- 도구: `github/codeql-action` v4.39.5 (`init`, `analyze`), commit `915412ff23e8b7659517e607487dbeae018f2934` 로 고정한다.
   정책의 `pin` 과 두 `uses:` 가 같은지 시험이 확인한다.
 - 언어: `actions`, `javascript-typescript`, `rust`. 모두 `build-mode: none` 이다. full workspace build, autobuild, npm install 은 하지 않는다.
+  - `dev` 대상 PR은 정확한 merge checkout과 이벤트의 base SHA를 비교한다. Desktop TypeScript/CSS와 시험,
+    Markdown 및 허용 목록의 CI 파일만 변경하면 Rust 분석을 생략하고 사유를 job summary에 기록한다.
+    기존 `sonar-quality.yml`, `quality-mutation.yml`, cargo-mutants 및 jscpd의 Node 실행·시험 파일은 일반 수정에만 이 조건을 적용한다.
+    `ci-dev-plan.mjs`, `ci-dev-plan.test.mjs`, `ci-dev-run.mjs`에도 같은 조건을 적용한다.
+    이 파일을 추가·삭제·이름 변경하거나 형식을 바꾸면 Rust도 분석한다. 검증되지 않은 SHA 또는 다른 경로도 분석한다.
+  - `prerelease` 대상 PR, 주간 실행, 수동 실행은 세 언어를 모두 분석한다. Actions와 JavaScript/TypeScript 분석은
+    `dev` 대상 PR에서도 기존대로 실행한다.
   - Rust `none` 도 컴파일을 전혀 안 하는 것은 아니다. extractor 가 `cargo metadata` 와 rust-analyzer 를 쓰므로 의존성 fetch,
     build script, proc macro 가 실행될 수 있다. GitHub hosted runner 에서 격리되고, token 은 읽기 전용이거나 업로드 권한만 있다.
 - 권한: workflow 기본 `contents: read`. `analyze` job 만 `security-events: write`(SARIF 업로드)와 `actions: read` 를 가진다.
@@ -538,7 +666,7 @@ license, 출처(registry/git), 중복 버전. Dependency Review(#3100)는 PR 의
   실패하면 `failed` 이다. action 은 기본으로 처리 완료를 기다리므로 처리 오류는 analyze step 실패가 된다.
   `pull_request_target`, `workflow_run`, secret 은 쓰지 않는다. checkout 은 `persist-credentials: false` 이다.
 - 범위: query 는 기본 suite 이다. `security-extended` 는 별도 비교 후 결정한다 (제안). 생성 protocol 코드, fixture, `target`,
-  `node_modules`, `graphify-out` 은 `paths-ignore` 로 뺀다. 설정은 workflow 안의 inline `config` 이다.
+  `node_modules` 는 `paths-ignore` 로 뺀다. 설정은 workflow 안의 inline `config` 이다.
 - 결과 해석 (`scripts/ci-quality-codeql.mjs record`):
   - Analyze가 runner에 쓴 SARIF를 제한된 parser로 읽는다. 분석 실패 때도 유효한 진단은 보존하되
     `execution: failed`, `findings: unknown`을 유지한다. 누락을 0 alerts로 표시하지 않는다.
@@ -562,6 +690,8 @@ license, 출처(registry/git), 중복 버전. Dependency Review(#3100)는 PR 의
   - 안전한 positive/negative fixture(불신 IPC 입력의 path/command sink, Actions 표현식 주입)는 제품 소스와 분리해서 따로 검증한다.
 
 ## OpenSSF Scorecard (#3104, advisory, weekly)
+
+기본 브랜치의 첫 호스팅 점수와 실제 규칙 대조는 [#3104 측정 기록](../validation/ci-scorecard-pilot-3104.md)에 있다.
 
 저장소의 공급망 보안 설정을 매주 평가한다. 필수 체크가 아니고, 어떤 gate 에도 속하지 않는다.
 PR job 은 없다. 점수가 낮아도 job 은 실패하지 않는다. 도구 실패(API 오류, rate limit, timeout)만 job 을 실패시킨다.
@@ -633,12 +763,14 @@ release checksum 파일로 Windows binary 의 sha256 을 확인한 뒤 로컬에
 | Dependency-Update-Tool | Dependabot (#3101) | 설정이 기본 branch 에 오면 점수가 바뀐다 |
 | Branch-Protection, Code-Review, Signed-Releases, CI-Tests, Maintained | 없음 | Scorecard 만 본다. 1인 저장소 운영 방식 때문에 낮은 check 가 있다 |
 
-- 판정: 아직 판정하지 않는다 (BLOCKED). CI 의 첫 주간 run 과 workflow token 결과가 없다.
-  고유 범위는 저장소 설정 check(Branch-Protection 등)뿐이다. 첫 CI run 뒤 이 고유 범위가 실행 비용보다 가치가 있는지 정한다.
-- 제안(아직 하지 않음): CI 첫 실행과 위 값의 차이 기록, p90 5분 이내 확인,
-  고유 actionable finding 이 없으면 이 workflow 를 없애고 공개 OpenSSF 평가만 쓰는 대안 검토.
+- 판정은 `KEEP`이다. 동일 소스·러너 이미지의 활성·비활성 3쌍에서 활성 job p90은 46초였고, 쌍별 증가 p90은 38초였다.
+  첫 운영 반복 실행의 job p90은 34초였다. 주간 운영 기록에 브랜치 보호·리뷰·릴리스와 선택 기능의 의존성 범위를 남긴다.
+  현재 및 이전 저장소 이름에서 기존 OpenSSF 공개 결과가 없어 읽기 전용 주간 workflow를 유지한다.
+  [측정과 판단 기록](../validation/ci-scorecard-pilot-3104.md#비활성-기준군-대조와-유지-결정)
 
-## SBOM (#3103, advisory, source lockfile)
+## SBOM (#3103, advisory)
+
+Windows x64 실제 설치 트리와 SBOM의 대조는 [#3103 측정 기록](../validation/ci-windows-desktop-sbom-3103.md)에 있다.
 
 - 상태: `advisory`. 필수 체크가 아니고, coverage 차이가 있어도 PR 을 막지 않는다. 소유자 승인 2026-12-03.
 - workflow: `.github/workflows/quality-sbom.yml`. `dev`, `prerelease` 대상 PR 에서 lockfile/manifest(`Cargo.lock`, `Cargo.toml`,
@@ -698,9 +830,14 @@ release checksum 파일로 Windows binary 의 sha256 을 확인한 뒤 로컬에
   | repo-tooling | 7 / 6 (+root) | 0 | 0 | 0 | 0 | excluded 6 |
 
   Syft 실행 합계 1.7초, wrapper 전체 1.9초. SBOM 크기 합계 약 1.6 MB. 두 번 실행한 결과가 같았다. desktop npm component 280개 모두 source 가 있다.
+- npm 배포물: release workflow는 래퍼와 플랫폼 세 종을 `npm pack`으로 각각 한 번 만든다. 게시 경로에서 쓰는
+  같은 `.tgz`의 `package.json`을 읽고 SHA-512를 `npm pack` 영수증에 대조한다. CycloneDX 1.6 파일에 SHA-256·SHA-512,
+  릴리스 태그·커밋, 대상과 래퍼가 선언한 선택 플랫폼 의존성을 넣는다. `incomplete`는 링크된 Rust 라이브러리와 설치
+  트리가 이 목록의 범위 밖임을 나타낸다. 게시된 버전과 bytes가 같은 재실행에서도 같은 파일을 만든다.
+  게시 작업이 성공하면 결과를 Actions artifact에 7일간 보관한다. 생성과 업로드 실패는 경고로 기록한다.
+  [CycloneDX 1.6 JSON 명세](https://cyclonedx.org/docs/1.6/json/)
 - 아직 하지 않은 것 (제안):
-  - 배포물 SBOM: native release 3 target 의 최종 tar.gz 와 npm pack tgz 마다 sidecar `.cdx.json` 을 만든다.
-    artifact 이름, digest, tag, target 을 넣고, 압축 bytes 는 바꾸지 않는다. release workflow 변경과 공개 sidecar 포함 여부는 소유자 승인이 필요하다.
+  - native release 3 target의 최종 `.tar.gz`에 대한 SBOM 생성. 공개 릴리스 자산에 sidecar를 첨부하기 전 별도 인수.
   - Rust 의 target/feature 별 runtime graph (`cargo metadata --locked` + release flags) 와 `THIRD_PARTY_NOTICES` 교차 검증.
   - Electron 배포물에 실제로 들어간 파일 기준 inventory. 지금 `desktop` scope 는 source lockfile 이다.
   - Attestation(#3102)의 `sbom-path` 연결, cargo-deny/Dependency Review 와 inventory 일관성 비교, A/B 실측 (예산 후보: release p90 추가 `max(60초, 3%)`).
@@ -776,8 +913,18 @@ release checksum 파일로 Windows binary 의 sha256 을 확인한 뒤 로컬에
     `duration_ms` 경계 2, `evidence_revision` 의 `||`→`&&` 1과 경계 2.
   - `crates/verification/src/verification/tests.rs` 에 경계값(정확히 상한, 상한 + 1, 0)과 잘못된 attempt 식별자 시험을 더했다.
     제품 코드는 바꾸지 않았다. equivalent mutant 는 없었다.
-- 아직 하지 않은 것 (proposed): Linux runner 실측 (workflow 가 기본 branch 에 없어서 dispatch 404), 같은 SHA 의 A/B 3쌍(cold/warm),
-  `--in-diff` 로 PR diff 만 보는 모드, equivalent mutant 예외(이유, 리뷰, 만료) 관리.
+- Linux 실측 (2026-12-11): `prerelease@bd998c869d02`에서 두 crate의 `0/128` 샤드를 실행했다.
+  Rust 1.95.0과 cargo-mutants 27.1.0을 사용했다. 두 baseline이 통과했고 작업은 51초에 끝났다.
+  `akra-issue-core`의 3개 변이 중 1개를 검출했고 1개가 남았다. `akra-verification`은 3개 중 2개를
+  검출했다. 각 crate에서 컴파일할 수 없는 변이는 1개였다. 이 값은 실행한 샤드에 해당한다.
+  [실행과 결과 파일](https://github.com/RefinedStone/akra-desktop/actions/runs/48706534510)
+- 위 실행에서 남은 `IssueRepositoryReference::contains` 변이에는 공급자, 서버, 저장소, 프로젝트를 각각
+  바꾸는 테스트를 추가했다. `8005213596bb`에서 `akra-issue-core` 테스트 55개가 모두 통과했다.
+  WSL2 Linux에서 같은 Rust와 cargo-mutants 버전으로 같은 변이 집합을 14.12초에 다시 검사했다.
+  컴파일 가능한 2개를 모두 검출했고 컴파일할 수 없는 1개를 기록했다.
+  GitHub 러너와 WSL2의 시간은 별도 관측값이다.
+- 아직 하지 않은 것 (proposed): 같은 SHA 의 A/B 3쌍(cold/warm), `--in-diff` 로 PR diff 만 보는 모드,
+  equivalent mutant 예외(이유, 리뷰, 만료) 관리.
 
 ## Dependabot version updates (#3101, advisory)
 
@@ -795,6 +942,7 @@ release checksum 파일로 Windows binary 의 sha256 을 확인한 뒤 로컬에
   | github-actions | `/` | 목 | `actions-minor-patch` |
 
 - PR 수: ecosystem 항목마다 열린 PR 은 최대 2개이다. major 업데이트는 그룹에 넣지 않아서 각각 따로 PR 이 열리고, 각각 리뷰한다.
+- 버전 갱신 PR의 자동 rebase는 비활성화한다. 충돌이 생기면 검토자가 필요한 PR의 rebase를 요청한다. 변경 전에 열린 PR에는 GitHub의 30일 전환 기간이 적용된다. [Dependabot rebase 설정](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#rebase-strategy)
 - cooldown: 새 버전이 나온 뒤 기다리는 날짜이다. major 30일, minor 14일, patch 7일, 그 밖 7일, GitHub Actions 14일. 저장소가 도구를 약 한 달 된 버전으로 고정하는 관행에 맞춘다. cooldown 은 보안 업데이트에 적용되지 않는다.
 - label 은 쓰지 않는다 (`labels: []`). 기본 `dependencies` label 이 저장소에 새로 생기지 않는다.
 - commit 접두사는 `chore(deps)` 이다.
@@ -809,12 +957,16 @@ release checksum 파일로 Windows binary 의 sha256 을 확인한 뒤 로컬에
   - `pull_request_target` 으로 우회하지 않는다.
 - 정책: `placement: "settings"` 도구는 binary 를 실행하지 않는다. `validatePolicy` 는 승인 기록, `config` 경로, `benchmark: false` 를 요구하고 version, pin, 종료 코드는 요구하지 않는다.
 - 측정 계획 (제안):
+  - 첫 실제 PR 묶음과 재검증 비용은 [#3101 관측 기록](../validation/ci-dependabot-pilot-3101.md)에 있다.
   - 승격 뒤 첫 2주 동안 PR 수/주, 그 PR 들이 일으킨 CI runner 시간, 중복 PR, 리뷰 부담을 기록한다.
   - 제안 예산: 주당 PR 3개 이하, 또는 기존 runner 시간 +10% 이하.
   - 넘으면 그룹, 주기, limit 을 조정한다. 가치가 낮은 ecosystem 은 version update 만 끈다.
-  - `ci-quality-dependabot-report.mjs` 는 아직 없다.
+  - `node scripts/ci-quality-dependabot-report.mjs RefinedStone/akra-desktop <시작 UTC> <종료 UTC>`로 조회한다. 시각은 `YYYY-MM-DDTHH:mm:ssZ`로 지정한다. 시작은 포함하고 종료는 제외한다.
+    보고서는 기간에 생성된 Dependabot PR과 `Dev PR Checks` 실행을 보여 준다. 실행의 최초 생성 시각을 기준으로 매칭하고, 조회 시점까지 확인한 각 재실행 attempt도 합산한다.
+    열린 PR 수는 관측 종료 시각 전에 만들어졌으며 조회 시점에도 열린 PR을 센다.
+    실행 중이거나 job 시간이 빠진 attempt와 연결되지 않은 bot 실행은 따로 표시한다. runner 초는 job 실행 시간의 합이다. 별도 자문 workflow, 병합 뒤 CI, 사람의 리뷰 시간, 보안 경고 중복은 이 합에 포함하지 않는다.
 
-## Artifact Attestation (#3102, advisory, native 배포물만)
+## Artifact Attestation (#3102, advisory)
 
 `Release Native Assets` 의 `build-native-assets` job 이 native 배포물의 build provenance 를 발급한다.
 
@@ -827,6 +979,15 @@ release checksum 파일로 Windows binary 의 sha256 을 확인한 뒤 로컬에
   PR, fork, branch push 에서는 실행되지 않는다.
 - 권한: `id-token: write` 와 `attestations: write` 는 build job 에만 있다. 이 job 에는 npm token 과
   `contents: write` 가 없다. publish job 의 권한은 바꾸지 않았다.
+- 재실행: 플랫폼별 아티팩트 이름에 빌드 시도를 넣는다. 별도 읽기 전용 job이 현재 실행의 job 기록에서
+  플랫폼마다 가장 최근에 성공한 빌드 시도를 확인한다. 가장 최근 시도가 실패했거나 해당 아티팩트가
+  없으면 발행을 중지한다. 이전 시도에서 성공한 플랫폼은 같은 실행과 소스 SHA에 속할 때 재사용할 수 있다.
+  GitHub가 재사용한 작업의 기록을 복제하면 러너 ID와 작업·업로드 시각을 대조해 실제 업로드 시도를 찾는다.
+  [GitHub 재실행 계약](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+- npm과 GitHub Release job은 선택한 세 아티팩트 ID를 내려받는다. 발행용 디렉터리를 만들기 전에 내부
+  영수증의 태그, 소스 SHA, 실행 ID, 플랫폼과 생산 시도를 확인한다. 압축 파일과 체크섬 파일의 SHA-256도 대조한다.
+  발행 폴더에는 기존 압축 및 체크섬 파일만 둔다. 선택 job 로그에 아티팩트 ID와 GitHub가 제공한 SHA-256을 남긴다.
+  [아티팩트 ID 다운로드](https://github.com/actions/download-artifact/blob/d3f86a106a0bac45b974a628896c90dbdf5c8093/README.md#download-artifacts-by-id)
 - advisory: attestation step 은 `continue-on-error: true` 이다. 실패하면 warning annotation 과 job summary 에
   `not attested` 로 남고, release 는 계속된다. 필수(fail-closed)로 바꾸는 것은 A/B 측정 뒤 소유자 승인 사항이다.
 - 검증 (release 뒤, 내려받은 파일에서):
@@ -836,16 +997,34 @@ release checksum 파일로 Windows binary 의 sha256 을 확인한 뒤 로컬에
     akra-ade-1.2.3-x86_64-unknown-linux-gnu.tar.gz akra-ade-1.2.3-x86_64-unknown-linux-gnu.tar.gz.sha256
   ```
 
+  GitHub CLI 2.102.0 이상이 필요하다. 이 버전부터 workflow 경로와 `source-ref`를 정확히 대조한다. [GitHub CLI 2.102.0 릴리스](https://github.com/cli/cli/releases/tag/v2.102.0)
   내부적으로 `gh attestation verify` 를 `--repo`, `--signer-workflow`(release workflow), `--source-ref refs/tags/<tag>`,
   `--source-digest <commit>`, `--deny-self-hosted-runners` 로 실행한다. 한 바이트라도 바뀐 파일은 거부된다.
 - 공개 범위: 공개 저장소의 attestation 은 Sigstore 공개 투명성 로그에 남고 지울 수 없다. 내용은 파일 digest,
   저장소, workflow, commit, tag, run 정보이다. OS 코드 서명이나 macOS notarization 을 대신하지 않는다.
 - 아직 하지 않은 것 (proposed):
-  - npm provenance: 소유자가 2026-12-03 에 `npm-release` environment 를 만들었다 (`v*` tag 만 허용, reviewer
-    RefinedStone 승인 필요, 관리자 우회 금지). npm trusted publishing provenance 와 중복 여부는 첫 승인된 release 에서 정한다.
   - 실제 발급과 `gh attestation verify` 성공은 승인된 정상 release 에서 한 번 확인한다. PR 에서는 발급하지 않는다.
   - 변조 fixture(한 바이트, 다른 signer workflow, 다른 tag/commit) 검증, release A/B 3쌍 pilot
     (제안 예산: p90 추가 시간 <= max(60초, release 시간의 3%)), SBOM(#3103) predicate 연결.
+
+### npm 배포물의 출처 검증
+
+`publish-npm`은 새 npm tarball을 `--provenance`로 발행한다. 다음 명령은 발행 후
+공개 npm 레지스트리에서 래퍼와 Linux, macOS, Windows 세 플랫폼의 정확한 버전을 검증한다.
+태그와 커밋에는 검증하려는 GitHub 릴리스의 값을 사용한다.
+
+```bash
+node npm/scripts/verify-npm-release-provenance.mjs --tag v1.2.3 --commit "<release commit SHA>"
+```
+
+이 명령은 `--include-attestations`를 지원하는 npm CLI가 필요하다. 검증기는 임시 디렉터리에
+라이프사이클 스크립트 없이 패키지를 내려받는다. `npm audit signatures`가 검증한 publish 및
+provenance 증명의 SHA-512를 설치한 tarball의 무결성 값과 대조한다. GitHub OIDC 발급자,
+GitHub 호스팅 러너, 릴리스 워크플로, 태그, 커밋을 확인한다. 네 버전 중 하나라도 검증에
+실패하면 종료 코드 1을 반환한다. [npm 출처 증명 검증](https://docs.npmjs.com/viewing-package-provenance/)
+
+공개 `v1.3.5`의 네 npm 버전에는 출처 증명이 없다. 네 패키지의 실제 발급과 검증 성공은
+첫 승인된 정상 릴리스에서 확인한다.
 
 ## 1차 실측과 판정 초안 (#3107, proposed)
 

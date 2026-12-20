@@ -142,6 +142,32 @@ Linux와 macOS는 자식이 1ms 안에 끝나도 10ms를 모두 쉰다. 짧은 G
 - architecture는 이번 변경과 관계없고 기준 범위(56~103초) 안이다.
 - 실행 한 번의 표본이다. runner 편차가 있으므로 최종 인수는 #2911의 반복 표본으로 한다.
 
+### 5.1 병합 뒤 반복 관측
+
+기존 로그에서 같은 GitHub Linux 이미지(`ubuntu-26.04` `20261129.15.1`), Rust 1.95.0,
+`cargo test --workspace --locked --timings`로 실행한 Rust Tests 성공 작업 세 건을 더 확인했다.
+
+| 적용 시점 | 원본 작업 | SHA | lib 시험 수 | lib 초 | architecture 초 | 작업 시간 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 적용 전 | [48056888883](https://github.com/RefinedStone/akra-desktop/actions/runs/48056888883/job/147826067848) | `5b06ec9f895e` | 6,808 | 854.42 | 85.92 | 22:15 |
+| 적용 후 | [48183771524](https://github.com/RefinedStone/akra-desktop/actions/runs/48183771524/job/147922537473) | `b7f0df424146` | 6,816 | 448.38 | 85.38 | 15:28 |
+| 적용 후 | [48277960076](https://github.com/RefinedStone/akra-desktop/actions/runs/48277960076/job/148213103903) | `bd998c869d02` | 6,816 | 508.69 | 80.84 | 11:10 |
+
+위 세 건과 5절의 인접 비교 두 건을 합쳤다. lib와 architecture 실행 시간은 libtest 완료 줄에서 읽었다.
+작업 시간은 GitHub의 작업 시작부터 완료까지다.
+
+| 지표 | 적용 전 중앙값 (2회) | 적용 후 중앙값 (3회) |
+| --- | ---: | ---: |
+| root lib | 852.98초 | 508.69초 |
+| architecture | 83.14초 | 84.75초 |
+| 실행별 root lib + architecture 합 | 936.12초 | 589.53초 |
+| Rust Tests 작업 시간 | 21:42 | 15:28 |
+
+각 로그에서 시험 이름과 결과를 정렬해 SHA-256으로 비교했다. 5절의 인접 비교와 이번 적용 전 작업은
+root lib 6,808건의 목록이 같다. 이후 병합본 두 작업에는 root lib 시험이 여덟 개 더 있다.
+다섯 작업의 architecture 152개 목록과 결과는 일치했다.
+동일 SHA의 반복 측정과 캐시 효과 검증은 [#2911](https://github.com/RefinedStone/akra-desktop/issues/2911)에서 추적한다.
+
 ## 6. 남은 일
 
 - macOS도 같은 10ms sleep을 쓴다. kqueue `EVFILT_PROC`로 같은 개선을 할 수 있다(제안).

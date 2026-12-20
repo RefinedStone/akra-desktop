@@ -1,13 +1,17 @@
 use std::path::Path;
 
 use crate::application::port::outbound::parallel_mode_runtime_port::ParallelModeRuntimePort;
-use crate::application::port::outbound::planning_authority_port::PlanningAuthorityPort;
+use crate::application::port::outbound::planning_authority_port::{
+    PlanningAuthorityPort, PlanningAuthorityRuntimeProjectionSnapshot,
+};
 use crate::application::port::outbound::planning_work_order_repository_port::{
     PlanningWorkPermitDecision, PlanningWorkPermitStage,
 };
+use crate::diagnostics::event_log;
 use crate::domain::parallel_mode::{
     ParallelModeAgentSessionDetailSnapshot, ParallelModeDispatchBlockReason,
     ParallelModePoolSlotCleanupDecision, ParallelModeSlotLeaseSnapshot, ParallelModeSlotLeaseState,
+    stable_short_hash,
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use std::ffi::OsString;
@@ -22,8 +26,9 @@ use super::super::{
 use super::acquire_pool_mutation_lock;
 use super::{
     AKRA_AGENT_BRANCH_PREFIX, DEFAULT_POOL_SIZE, GitWorktreeRecord, PoolMutationLock,
-    SlotGitStatus, current_branch_name, derive_default_pool_root,
-    inspect_slot_git_status_with_runtime, orphaned_slot_lease_mirror_matches_identity_or_missing,
+    SlotGitStatus, current_branch_name, derive_default_pool_root, git_command_directory,
+    git_worktree_destination, inspect_slot_git_status_with_runtime, load_worktree_records,
+    orphaned_slot_lease_mirror_matches_identity_or_missing,
     remove_orphaned_slot_lease_mirror_if_matches, remove_slot_lease, slot_id,
     slot_lease_mirror_matches_or_missing, worktree_paths_match_with_runtime,
 };
@@ -251,6 +256,161 @@ impl<'a> ReconciledPoolCleanupContext<'a> {
         }
     }
 }
+
+pub(super) fn recover_interrupted_completion_slots(
+    planning_authority: &dyn PlanningAuthorityPort,
+    runtime: &dyn ParallelModeRuntimePort,
+    context: &ReconciledPoolCleanupContext<'_>,
+    projection: &PlanningAuthorityRuntimeProjectionSnapshot,
+    mutation_lock: &PoolMutationLock,
+) -> usize {
+    let mut recovered = 0;
+    for slot in 1..=DEFAULT_POOL_SIZE {
+        let slot_id = slot_id(slot);
+        let Some(lease) = context.slot_leases.get(&slot_id) else {
+            continue;
+        };
+        let session_key = lease.session_key();
+        // These failures are written only after the worker's confirmed terminal receipt.
+        // Other failed or running sessions may still have a writer or need their original path.
+        if lease.slot_id != slot_id
+            || lease.state != ParallelModeSlotLeaseState::Running
+            || lease.running_started_at.is_none()
+            || !lease
+                .branch_name
+                .starts_with(&format!("{AKRA_AGENT_BRANCH_PREFIX}/{slot_id}/"))
+            || projection.invalid_slot_leases.contains(&slot_id)
+            || !projection.session_details.iter().any(|detail| {
+                detail.session_key == session_key
+                    && detail.task_id == lease.task_id
+                    && detail.slot_id == lease.slot_id
+                    && detail.agent_id == lease.agent_id
+                    && detail.branch_name == lease.branch_name
+                    && detail.worktree_path == lease.worktree_path
+                    && detail.lease_started_at == lease.leased_at
+                    && detail.official_completion_interrupted()
+            })
+            || projection.distributor_queue_records.iter().any(|record| {
+                record.session_key == session_key
+                    || (record.task_id == lease.task_id && record.queue_state.is_active())
+            })
+            || !planning_authority
+                .work_order_cleanup_allowed_for_task(context.repo_root, &lease.task_id)
+                .unwrap_or(false)
+            || planning_authority
+                .worker_task_requires_preservation(context.repo_root, &lease.task_id)
+                .unwrap_or(true)
+        {
+            continue;
+        }
+
+        match archive_interrupted_slot(runtime, context, lease, mutation_lock) {
+            Ok(archive) => {
+                if remove_slot_lease(
+                    planning_authority,
+                    runtime,
+                    context.repo_root,
+                    context.pool_root,
+                    lease,
+                ) {
+                    recovered += 1;
+                    event_log::emit_lazy(
+                        "parallel_interrupted_completion_slot_recovered",
+                        || serde_json::json!({"slot_id": slot_id, "task_id": lease.task_id, "archive": archive}),
+                    );
+                }
+            }
+            Err(detail) => {
+                event_log::emit_lazy(
+                    "parallel_interrupted_completion_slot_preserved",
+                    || serde_json::json!({"slot_id": slot_id, "task_id": lease.task_id, "detail": detail}),
+                );
+            }
+        }
+    }
+    recovered
+}
+
+fn archive_interrupted_slot(
+    runtime: &dyn ParallelModeRuntimePort,
+    context: &ReconciledPoolCleanupContext<'_>,
+    lease: &ParallelModeSlotLeaseSnapshot,
+    mutation_lock: &PoolMutationLock,
+) -> Result<std::path::PathBuf, String> {
+    mutation_lock.verify_pool_root(context.pool_root)?;
+    if !slot_lease_mirror_matches_or_missing(runtime, context.pool_root, lease) {
+        return Err("the interrupted slot lease mirror has changed".into());
+    }
+    let slot_path = context.pool_root.join(&lease.slot_id);
+    // The stable name allows a retry after Git moved the worktree but before SQLite removed the lease.
+    let key = stable_short_hash(&lease.session_key());
+    let archive = context
+        .pool_root
+        .join(format!(".interrupted-{}-{key}", lease.slot_id));
+    let git_repo = git_command_directory(context.canonical_repo_root)?;
+    runtime.ensure_git_execution_safe(Path::new(&git_repo))?;
+    let archived_worktree = |records: &[GitWorktreeRecord]| {
+        records.iter().any(|record| {
+            record.branch_name.as_deref() == Some(lease.branch_name.as_str())
+                && worktree_paths_match_with_runtime(runtime, &record.path, &archive)
+        }) && current_branch_name(runtime, &archive).as_deref() == Some(lease.branch_name.as_str())
+    };
+    if runtime
+        .path_exists_checked(&archive)
+        .map_err(|error| error.to_string())?
+    {
+        return if !runtime
+            .path_exists_checked(&slot_path)
+            .map_err(|error| error.to_string())?
+            && archived_worktree(context.worktree_records)
+        {
+            Ok(archive)
+        } else {
+            Err("interrupted slot archive path is already occupied".into())
+        };
+    }
+    if !worktree_paths_match_with_runtime(runtime, &slot_path, Path::new(&lease.worktree_path))
+        || !context.worktree_records.iter().any(|record| {
+            record.branch_name.as_deref() == Some(lease.branch_name.as_str())
+                && worktree_paths_match_with_runtime(runtime, &record.path, &slot_path)
+        })
+        || current_branch_name(runtime, &slot_path).as_deref() != Some(lease.branch_name.as_str())
+    {
+        return Err("the interrupted worktree does not match its lease".into());
+    }
+    runtime.ensure_git_execution_safe(&slot_path)?;
+    let from = git_worktree_destination(context.canonical_repo_root, &slot_path)?;
+    let to = git_worktree_destination(context.canonical_repo_root, &archive)?;
+    let from = from
+        .to_str()
+        .ok_or("the interrupted worktree path is not valid Unicode")?;
+    let to = to
+        .to_str()
+        .ok_or("the interrupted archive path is not valid Unicode")?;
+    mutation_lock.verify_pool_root(context.pool_root)?;
+    // Preserve the registered branch and its entire working tree, including the index and ignored files.
+    let moved = run_git_sequence(
+        runtime,
+        "preserve interrupted slot worktree",
+        vec![GitCommandStep::new(
+            "move interrupted worktree",
+            ["-C", git_repo.as_str(), "worktree", "move", "--", from, to],
+        )],
+    );
+    if let Some(detail) = moved.failure_summary() {
+        return Err(detail);
+    }
+    if runtime
+        .path_exists_checked(&slot_path)
+        .map_err(|error| error.to_string())?
+        || !load_worktree_records(runtime, &git_repo)
+            .is_some_and(|records| archived_worktree(&records))
+    {
+        return Err("the archived worktree could not be verified".into());
+    }
+    Ok(archive)
+}
+
 /*
 reusable slot cleanup은 reconcile 과정에서 "이제 pool baseline으로 되돌려도 되는" slot을
 찾아 자동으로 정리하는 후처리 경로다. 대상은 slot 번호별 worktree inventory를 기준으로

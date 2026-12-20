@@ -1,5 +1,7 @@
 # Codex For Open Source Application
 
+상태: **조사 기록**. 프로그램 지원서 초안이다.
+
 This document keeps the public application positioning for the Codex for Open Source program.
 Update the usage metrics before submitting the form.
 

@@ -9,34 +9,42 @@ use serde_json::{Value, json};
 use super::delegation::Delegations;
 use crate::application::port::outbound::agent_backend_port::{AgentBackendPort, Observation};
 use crate::application::port::outbound::chat_page_driver_port::{
-    ApprovalDecision, ApprovalOutcome, ChatPageDriverPort, ChatPageResult, ChatPageSubmit,
-    NOT_CONNECTED,
+    ApprovalOutcome, ChatPageApproval, ChatPageDriverPort, ChatPageResult, ChatPageStatus,
+    ChatPageSubmit, NOT_CONNECTED,
 };
-use crate::domain::delegation::{ChatBackendStatus, ChatSession};
+use crate::domain::delegation::ChatSession;
 
 impl ChatPageDriverPort for Delegations {
+    fn web_host_id(&self) -> Option<String> {
+        Delegations::web_host_id(self)
+    }
+
     fn account_id(&self) -> BoxFuture<'_, Option<String>> {
         Box::pin(Delegations::account_id(self))
     }
 
-    fn status<'a>(
-        &'a self,
-        expected_account_id: Option<&'a str>,
-    ) -> BoxFuture<'a, ChatBackendStatus> {
+    fn status<'a>(&'a self, expected_account_id: Option<&'a str>) -> BoxFuture<'a, ChatPageStatus> {
         Box::pin(async move {
             if !self.has_driver() {
-                return ChatBackendStatus::unavailable(NOT_CONNECTED);
+                return ChatPageStatus::unavailable(NOT_CONNECTED);
             }
             let params = expected_account_id
                 .map_or_else(|| json!({}), |id| json!({"expectedAccountId": id}));
             self.call("status", params)
                 .await
-                .unwrap_or_else(|_| ChatBackendStatus::unavailable("desktop_unavailable"))
+                .unwrap_or_else(|_| ChatPageStatus::unavailable("desktop_unavailable"))
         })
     }
 
     fn submit<'a>(&'a self, request: ChatPageSubmit<'a>) -> BoxFuture<'a, Result<Observation>> {
-        Box::pin(async move { self.call("submit", submit_params(&request)).await })
+        Box::pin(async move {
+            let params = submit_params(&request);
+            if let Some(host) = request.expected_web_host_id {
+                self.submit_from_web_host(params, host).await
+            } else {
+                self.call("submit", params).await
+            }
+        })
     }
 
     fn observe<'a>(&'a self, request_id: &'a str) -> BoxFuture<'a, Result<Observation>> {
@@ -53,13 +61,9 @@ impl ChatPageDriverPort for Delegations {
 
     fn resolve_approval<'a>(
         &'a self,
-        request_id: &'a str,
-        card_id: &'a str,
-        decision: ApprovalDecision,
+        approval: ChatPageApproval<'a>,
     ) -> BoxFuture<'a, Result<ApprovalOutcome>> {
-        Box::pin(Delegations::resolve_approval(
-            self, request_id, card_id, decision,
-        ))
+        Box::pin(self.resolve_page_approval(approval))
     }
 }
 
@@ -72,8 +76,14 @@ fn submit_params(request: &ChatPageSubmit<'_>) -> Value {
             ChatSession::Continue { chat_url } => json!({"mode": "continue", "chatUrl": chat_url}),
         },
     });
+    if let Some(previous) = request.previous_goal_turn {
+        params["previousGoalTurn"] = json!(previous);
+    }
     if let Some(account) = request.expected_account_id {
         params["expectedAccountId"] = json!(account);
+    }
+    if request.expected_web_host_id.is_some() {
+        params["requireAccountMatch"] = json!(true);
     }
     if let Some(model) = request.model {
         params["model"] = json!(model);
@@ -109,7 +119,21 @@ mod tests {
     async fn without_a_local_driver_the_status_says_not_connected() {
         let delegations = Delegations::default();
         let status = ChatPageDriverPort::status(&delegations, None).await;
-        assert_eq!(status.status.reason.as_deref(), Some(NOT_CONNECTED));
+        assert_eq!(status.backend.status.reason.as_deref(), Some(NOT_CONNECTED));
+    }
+
+    #[test]
+    fn driver_status_preserves_the_retry_time() {
+        let status: ChatPageStatus = serde_json::from_value(json!({
+            "state": "unavailable", "reason": "rate_limited",
+            "accountMatch": "match", "retryAt": 30_000
+        }))
+        .unwrap();
+        assert_eq!(
+            status.backend.status.reason.as_deref(),
+            Some("rate_limited")
+        );
+        assert_eq!(status.retry_at, Some(30_000));
     }
 
     #[tokio::test]
@@ -129,7 +153,9 @@ mod tests {
                 ChatPageDriverPort::submit(
                     delegations.as_ref(),
                     ChatPageSubmit {
-                        request_id: "turn-1",
+                        expected_web_host_id: None,
+                        request_id: "goal-turn-1",
+                        previous_goal_turn: Some("prior"),
                         instruction: "hello",
                         session: &session,
                         expected_account_id: Some("account"),
@@ -158,7 +184,7 @@ mod tests {
         assert_eq!(
             request["params"],
             json!({
-                "jobId": "turn-1", "instruction": "hello",
+                "jobId": "goal-turn-1","instruction": "hello", "previousGoalTurn":"prior",
                 "session": {"mode": "continue", "chatUrl": "https://chatgpt.com/c/00000000-0000-0000-0000-000000000001"},
                 "expectedAccountId": "account", "model": "model-switcher-gpt-6-thinking", "effort": 2,
                 "connector": {"name": "Akra Tunnel", "appId": "connector_fixture"},

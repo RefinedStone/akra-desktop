@@ -65,6 +65,18 @@ try {
   await context.locator('[data-context-line="6"][data-selected="true"]').waitFor();
   const identity = await context.locator(".muted").textContent();
   const header = page.getByTestId("gateway-info");
+  const more = page.getByTestId("tools-more");
+  const menu = page.getByRole("dialog", { name: "도구 더보기" });
+  assert.equal(await header.getByTestId("work-toggle").count(), 0);
+  await more.click();
+  await menu.getByRole("textbox").fill("업무");
+  await menu.getByRole("button", { name: "업무 고정", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await header.getByTestId("work-toggle").waitFor();
+  await more.click();
+  await menu.getByRole("button", { name: "업무 고정 해제" }).click();
+  await page.keyboard.press("Escape");
+  assert.equal(await header.getByTestId("work-toggle").count(), 0);
   const buttons = header.locator("button:not(:disabled)");
   const labels = await buttons.evaluateAll(items => items.map(item => item.getAttribute("data-testid") ?? item.title ?? item.textContent));
   for (const [name, width, height, mode] of [
@@ -108,10 +120,21 @@ try {
     assert.deepEqual(await context.locator('[data-selected="true"]').evaluateAll(rows => rows.map(row => Number(row.dataset.contextLine))), [5, 6]);
     await view.getByRole("button", { name: "AI\uC5D0\uAC8C \uD53C\uB4DC\uBC31" }).press("Enter");
     await page.getByTestId("feedback-selection").waitFor();
+    assert.equal(await page.getByTestId("right-panel").getAttribute("data-maximized"), "false");
     assert.equal(await page.getByTestId("feedback-selection").textContent(), original.slice(4, 6).join("\n") + "\n");
     await page.getByRole("button", { name: "\uD53C\uB4DC\uBC31 \uCDE8\uC18C" }).press("Enter");
     await page.getByTestId("feedback-selection").waitFor({ state: "detached" });
     await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
+    if (name === "narrow-split") {
+      const panel = page.getByTestId("right-panel");
+      assert.equal(await panel.getAttribute("data-maximized"), "true");
+      await page.getByTestId("terminal-toggle").click();
+      await page.getByTestId("terminal-dock").waitFor();
+      assert.equal(await panel.getAttribute("data-maximized"), "false");
+      await page.getByTestId("terminal-toggle").click();
+      await page.getByTestId("terminal-dock").waitFor({ state: "hidden" });
+      assert.equal(await panel.getAttribute("data-maximized"), "true");
+    }
     const capture = await captureViewport({ path: join(evidence, `${name}.png`), caret: "initial", stage: `${name} capture` });
     receipt.cases.push({ name, mode, ...capture, ...bounds, focusOrder: labels, exactSelection: true });
   }
@@ -130,6 +153,14 @@ try {
   await writeFile(join(evidence, "bounds.json"), JSON.stringify({ ...receipt, error: String(error) }, null, 2));
   throw error;
 } finally {
+  // Hiding the terminal dock deliberately left its synthetic PTY open.
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBoxSync = (...args) => {
+      const { detail, buttons } = args.at(-1);
+      if (detail.includes("내장 터미널")) return buttons.length - 1;
+      throw new Error("Unexpected dialog in top-bar teardown");
+    };
+  });
   await app.close(); await gateway.close();
   await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
 }

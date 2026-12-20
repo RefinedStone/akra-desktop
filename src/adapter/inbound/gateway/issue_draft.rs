@@ -109,15 +109,16 @@ pub(super) fn spawn_request(
     text: String,
     outbox: mpsc::Sender<Message>,
 ) {
-    tokio::spawn(async move {
+    super::lifecycle::spawn(async move {
         let fallback_id = id.clone();
         if method == ISSUE_REVIEW_METHOD {
             let response = match params::<ReviewParams>(&text) {
                 None => error_response(id, JSON_RPC_INVALID_PARAMS, "invalid review parameters"),
                 Some(params) => {
-                    let result =
-                        tokio::task::spawn_blocking(move || submit_review(drafts.as_ref(), params))
-                            .await;
+                    let result = super::lifecycle::spawn_blocking(move || {
+                        submit_review(drafts.as_ref(), params)
+                    })
+                    .await;
                     match result {
                         Ok(Ok((workspace, runtime, store, job))) => {
                             delegations.track(runtime, store, workspace);
@@ -135,7 +136,7 @@ pub(super) fn spawn_request(
             return;
         }
         let response =
-            tokio::task::spawn_blocking(move || respond(drafts.as_ref(), id, &method, &text))
+            super::lifecycle::spawn_blocking(move || respond(drafts.as_ref(), id, &method, &text))
                 .await
                 .unwrap_or_else(|_| {
                     error_response(fallback_id, ISSUE_ERROR, "the issue request stopped")

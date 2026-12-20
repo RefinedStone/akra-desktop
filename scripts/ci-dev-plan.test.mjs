@@ -1,19 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { workspaceFixture } from './ci-dev-workspace.fixture.mjs';
 import { planDev,rootModule,digest } from './ci-dev-plan.mjs';
 import { parseNameStatusZ } from './ci-dev-collect.mjs';
 import { verifyPlan,selectRootTests,passedTests,runLane } from './ci-dev-run.mjs';
 
 const policy=JSON.parse(readFileSync(new URL('./ci-dev-policy.json',import.meta.url),'utf8'));
-const workspace={packages:[
-  {name:'akra-ade',dir:'.',dependencies:['akra-issue-core','akra-native','akra-verification','akra-verification-native']},
-  {name:'akra-issue-core',dir:'crates/issue-core',dependencies:[]},
-  {name:'akra-native',dir:'crates/native',dependencies:[]},
-  {name:'akra-verification',dir:'crates/verification',dependencies:[]},
-  {name:'akra-verification-native',dir:'crates/verification-native',dependencies:['akra-native','akra-verification']},
-]};
-const input=(changes,stage='pre',extra={})=>({stage,mode:'incremental',baseSha:'a'.repeat(40),sourceSha:'b'.repeat(40),sourceTreeSha:'c'.repeat(40),base:workspace,head:workspace,changes,policy,...extra});
+const workspace=workspaceFixture(policy);
+const input=(changes,stage='pre',extra={})=>({stage,mode:'incremental',baseSha:'a'.repeat(40),sourceSha:'b'.repeat(40),sourceTreeSha:'c'.repeat(40),base:workspace,head:workspace,bootstrapPolicy:workspace,changes,policy,...extra});
 const changed=file=>[{status:'M',path:file}];
 
 test('a small issue-core PR tests its crate and compiles the root consumer',()=>{
@@ -31,6 +26,7 @@ test('after-merge native change includes transitive consumer behavior and native
   assert.deepEqual(p.unitPackages,['akra-native','akra-verification-native']);assert.equal(p.rootRequired,true);
   assert.deepEqual(p.platformPackages,['akra-native','akra-verification-native']);assert.deepEqual(p.requiredLanes,['rust','rust-macos','rust-windows']);
   assert.ok(p.rootIntegrationTargets.includes('architecture_boundaries'));
+  assert.ok(p.rootIntegrationTargets.includes('kernel_headless_boundaries'));
   assert.ok(p.rootIntegrationTargets.includes('native_validation_scripts'));
 });
 test('after-merge verification change includes native adapter through reverse dependency closure',()=>{
@@ -38,7 +34,7 @@ test('after-merge verification change includes native adapter through reverse de
   assert.deepEqual(p.unitPackages,['akra-verification','akra-verification-native']);assert.deepEqual(p.platformPackages,['akra-verification-native']);
 });
 test('new ordinary workspace crate automatically gets a unit lane',()=>{
-  const next={packages:[...workspace.packages,{name:'new-core',dir:'crates/new-core',dependencies:[]}]};
+  const next={packages:[...workspace.packages,{name:'new-core',dir:'crates/new-core',dependencies:[],targets:[{kind:'lib',name:'new_core',srcPath:'crates/new-core/src/lib.rs',test:true,doctest:true,requiredFeatures:[]}]}]};
   const p=planDev(input([{status:'A',path:'crates/new-core/src/lib.rs'}],'pre',{head:next}));
   assert.deepEqual(p.unitPackages,['new-core']);
 });
@@ -80,8 +76,222 @@ test('desktop-only changes avoid Rust while shared protocol changes broaden',()=
   const p=planDev(input(changed('desktop/src/renderer/App.tsx')));assert.deepEqual(p.requiredLanes,['node']);assert.equal(p.nodeScope,'desktop');
   assert.equal(planDev(input(changed('desktop/src/shared/protocol/api.ts'))).globalChange,true);
 });
+
+const npmVerificationFiles = [
+  'npm/scripts/verify-npm-release-provenance.mjs',
+  'npm/test/verify-npm-release-provenance.test.js',
+  'npm/test/fixtures/npm-provenance-sigstore-bundle-4.0.0.pem',
+];
+
+test('npm verification additions and modifications run the npm suite in both dev stages', () => {
+  for (const stage of ['pre', 'after']) {
+    for (const status of ['A', 'M']) {
+      const changes = npmVerificationFiles.map(path => ({status, path}));
+      const plan = planDev(input(changes, stage));
+      assert.deepEqual(plan.requiredLanes, ['node']);
+      assert.deepEqual(plan.compilePackages, []);
+      assert.equal(plan.nodeScope, 'npm');
+      const result = runLane(plan, 'node', '/fixture', () => '');
+      assert.deepEqual(result.commands, [
+        {file: 'npm', args: ['--prefix', 'npm', 'test'], conclusion: 'success'},
+      ]);
+      assert.equal(result.tests.executed, 1);
+    }
+  }
+});
+
+test('npm verification keeps native and desktop consumers selected in a mixed change', () => {
+  const npmChange = changed(npmVerificationFiles[0]);
+  const withRust = planDev(input([...npmChange, ...changed('crates/native/src/lib.rs')], 'after'));
+  assert.deepEqual(withRust.requiredLanes, ['node', 'rust', 'rust-macos', 'rust-windows']);
+  assert.equal(withRust.nodeScope, 'npm');
+  const withDesktop = planDev(input([...npmChange, ...changed('desktop/src/renderer/App.tsx')]));
+  assert.deepEqual(withDesktop.requiredLanes, ['node']);
+  assert.equal(withDesktop.nodeScope, 'all');
+  assert.deepEqual(runLane(withDesktop, 'node', '/fixture', () => '').commands, [
+    {file: 'bash', args: ['scripts/check_node_surfaces.sh'], conclusion: 'success'},
+  ]);
+});
+
+test('npm packaging, unclassified inputs and structural changes keep broad dev validation', () => {
+  for (const file of [
+    'npm/bin/akra.js', 'npm/lib/platform.js', 'npm/package.json', 'npm/scripts/publish-package.mjs',
+    'npm/scripts/stage-npm-packages.mjs', 'npm/test/helper.mjs', 'npm/test/fixtures/build.rs',
+  ]) {
+    assert.equal(planDev(input(changed(file))).globalChange, true);
+  }
+  const file = npmVerificationFiles[0];
+  for (const status of ['D', 'T']) {
+    assert.equal(planDev(input([{status, path: file}])).globalChange, true);
+  }
+  for (const status of ['R100', 'C100']) {
+    const change = {status, oldPath: file, path: npmVerificationFiles[1]};
+    assert.equal(planDev(input([change])).globalChange, true);
+  }
+  const configured = { ...policy, globalPaths: [...policy.globalPaths, file] };
+  assert.equal(planDev(input(changed(file), 'pre', {policy: configured})).globalChange, true);
+});
+
 test('documentation generates a plan with an explicit empty lane list',()=>{
   const p=planDev(input(changed('docs/reference/readme.md')));assert.equal(p.docsOnly,true);assert.deepEqual(p.requiredLanes,[]);
+});
+const inPlaceNodeSettings = ['scripts/ci-quality-policy.json', '.github/dependabot.yml'];
+test('in-place administrative settings use repository Node checks in both stages', () => {
+  for (const file of inPlaceNodeSettings) {
+    for (const stage of ['pre', 'after']) {
+      const plan = planDev(input(changed(file), stage));
+      assert.deepEqual(plan.requiredLanes, ['node']);
+      assert.equal(plan.nodeScope, 'all');
+      assert.equal(plan.globalChange, false);
+    }
+  }
+});
+test('administrative settings preserve Rust coverage and full fallback for path changes', () => {
+  for (const file of inPlaceNodeSettings) {
+    const mixed = planDev(input([...changed(file), ...changed('crates/issue-core/src/issue_work.rs')]));
+    assert.deepEqual(mixed.requiredLanes, ['node', 'rust']);
+    assert.deepEqual(mixed.unitPackages, ['akra-issue-core']);
+    for (const status of ['A', 'D', 'T']) assert.equal(planDev(input([{ status, path: file }])).globalChange, true);
+    assert.equal(planDev(input([{ status: 'R100', oldPath: file, path: 'scripts/policy.json' }])).globalChange, true);
+    const configured = { ...policy, globalPaths: [...policy.globalPaths, file] };
+    assert.equal(planDev(input(changed(file), 'pre', { policy: configured })).globalChange, true);
+  }
+  assert.equal(planDev(input(changed('.github/workflows/dev-pr-checks.yml'))).globalChange, true);
+});
+test('in-place jscpd edits run their own Node test in pre-merge and after-merge', () => {
+  const script = 'scripts/ci-quality-jscpd.mjs';
+  const unit = 'scripts/ci-quality-jscpd.test.mjs';
+  const expected = [{file: process.execPath, args: ['--test', unit], conclusion: 'success'}];
+  for (const stage of ['pre', 'after']) {
+    for (const file of [script, unit]) {
+      const plan = planDev(input(changed(file), stage));
+      assert.deepEqual(plan.requiredLanes, ['node']);
+      assert.deepEqual(plan.compilePackages, []);
+      assert.equal(plan.nodeScope, null);
+      assert.deepEqual(plan.nodeTestFiles, [unit]);
+      const result = runLane(plan, 'node', '/fixture', () => '');
+      assert.deepEqual(result.commands, expected);
+      assert.deepEqual(result.tests, { selected: 1, executed: 1, unit: 'validation-commands' });
+    }
+  }
+});
+test('jscpd scope preserves other lanes and the broad fallback for structural changes', () => {
+  const file = 'scripts/ci-quality-jscpd.mjs';
+  const mixed = planDev(input([
+    ...changed(file), ...changed('crates/issue-core/src/issue_work.rs'), ...changed('desktop/src/renderer/App.tsx'),
+  ]));
+  assert.deepEqual(mixed.requiredLanes, ['node', 'rust']);
+  assert.deepEqual(mixed.unitPackages, ['akra-issue-core']);
+  assert.equal(mixed.nodeScope, 'desktop');
+  const commands = runLane(mixed, 'node', '/fixture', () => '').commands;
+  assert.ok(commands.some(({file, args}) => file === 'npm' && args.includes('build')));
+  assert.ok(commands.some(({args}) => args.includes('scripts/ci-quality-jscpd.test.mjs')));
+  for (const status of ['A', 'D', 'T']) {
+    assert.equal(planDev(input([{ status, path: file }])).globalChange, true);
+  }
+  assert.equal(planDev(input([{ status: 'R100', oldPath: file, path: 'scripts/new-jscpd.mjs' }])).globalChange, true);
+  assert.equal(planDev(input(changed('scripts/ci-quality-cli.mjs'))).globalChange, true);
+  const configured = { ...policy, globalPaths: [...policy.globalPaths, file] };
+  assert.equal(planDev(input(changed(file), 'pre', { policy: configured })).globalChange, true);
+});
+test('in-place edits to the local planner run its Node tests and preserve wider selections', () => {
+  const cli = 'scripts/agent-plan.mjs';
+  const unit = 'scripts/agent-plan.test.mjs';
+  for (const stage of ['pre', 'after']) {
+    const plan = planDev(input([...changed(cli), ...changed(unit), ...changed('docs/reference/ci-local-validation.md')], stage));
+    assert.deepEqual(plan.requiredLanes, ['node']);
+    assert.equal(plan.globalChange, false);
+    assert.deepEqual(runLane(plan, 'node', '/fixture', () => '').commands, [
+      { file: process.execPath, args: ['--test', unit], conclusion: 'success' },
+    ]);
+    const mixed = planDev(input([...changed(cli), ...changed('crates/native/src/lib.rs')], stage));
+    assert.ok(mixed.requiredLanes.includes('rust'));
+    if (stage === 'after') assert.deepEqual(mixed.platformPackages, ['akra-native', 'akra-verification-native']);
+    const shared = planDev(input([...changed(cli), ...changed('scripts/ci-plan-inputs.mjs')], stage));
+    assert.equal(shared.globalChange, true);
+    for (const status of ['A', 'D', 'T', 'R100', 'C100']) {
+      const source = /^[RC]/.test(status) ? { oldPath: 'scripts/other-plan.mjs' } : {};
+      const structural = planDev(input([{ status, path: cli, ...source }], stage));
+      assert.equal(structural.globalChange, true, status);
+    }
+  }
+});
+
+test('existing advisory workflow edits run their own contracts without compiling Rust', () => {
+  const examples = [
+    ['quality-codeql.yml', ['ci-quality-codeql-sarif.test.mjs', 'ci-quality-codeql.test.mjs']],
+    ['quality-dependency-review.yml', ['ci-quality-dependency-review.test.mjs']],
+    ['quality-mutation.yml', ['ci-quality-cargo-mutants.test.mjs']],
+    ['quality-scorecard.yml', ['ci-quality-scorecard.test.mjs']],
+    ['sonar-quality.yml', ['sonar-import.test.mjs', 'sonar-observation.test.mjs', 'sonar-quality.test.mjs', 'sonar-report.test.mjs']],
+  ];
+  for (const [workflow, files] of examples) {
+    const tests = files.map(file => 'scripts/' + file);
+    const path = '.github/workflows/' + workflow;
+    for (const stage of ['pre', 'after']) {
+      const plan = planDev(input(changed(path), stage));
+      assert.equal(plan.globalChange, false);
+      assert.equal(plan.nodeScope, null);
+      assert.deepEqual(plan.compilePackages, []);
+      assert.deepEqual(plan.requiredLanes, ['node']);
+      assert.deepEqual(plan.nodeTestFiles, tests);
+      assert.deepEqual(runLane(plan, 'node', '/fixture', () => '').commands, [
+        { file: process.execPath, args: ['--test', ...tests], conclusion: 'success' },
+      ]);
+    }
+  }
+});
+test('advisory workflow scope keeps native coverage and the broad fallback', () => {
+  const path = '.github/workflows/quality-codeql.yml';
+  const mixed = planDev(input([
+    ...changed(path), ...changed('crates/native/src/lib.rs'), ...changed('scripts/ci-quality-jscpd.mjs'),
+  ], 'after'));
+  assert.deepEqual(mixed.requiredLanes, ['node', 'rust', 'rust-macos', 'rust-windows']);
+  assert.equal(mixed.rootRequired, true);
+  assert.deepEqual(mixed.nodeTestFiles, [
+    'scripts/ci-quality-codeql-sarif.test.mjs', 'scripts/ci-quality-codeql.test.mjs', 'scripts/ci-quality-jscpd.test.mjs',
+  ]);
+
+  for (const workflow of [path, '.github/workflows/sonar-quality.yml']) {
+    for (const status of ['A', 'D', 'T']) {
+      assert.equal(planDev(input([{ status, path: workflow }], 'after')).globalChange, true);
+    }
+    for (const status of ['R100', 'C100']) {
+      assert.equal(planDev(input([{ status, oldPath: '.github/workflows/other.yml', path: workflow }], 'after')).globalChange, true);
+    }
+  }
+  for (const workflow of ['dev-pr-checks.yml', 'dev-after-merge.yml', 'quality-new.yml']) {
+    assert.equal(planDev(input(changed('.github/workflows/' + workflow), 'after')).globalChange, true);
+  }
+  const configured = { ...policy, globalPaths: [...policy.globalPaths, path] };
+  assert.equal(planDev(input(changed(path), 'after', { policy: configured })).globalChange, true);
+  assert.equal(planDev(input(changed(path), 'after', { mode: 'bootstrap', baseSha: null })).globalChange, true);
+});
+test('Sonar test edits select the affected Node contracts and keep mixed or structural coverage', () => {
+  const workflow = '.github/workflows/sonar-quality.yml';
+  const tests = ['import', 'observation', 'quality', 'report'].map(name => `scripts/sonar-${name}.test.mjs`);
+  for (const stage of ['pre', 'after']) {
+    for (const file of tests) {
+      const plan = planDev(input(changed(file), stage));
+      assert.deepEqual(plan.requiredLanes, ['node']);
+      assert.equal(plan.nodeScope, null);
+      assert.deepEqual(plan.nodeTestFiles, [file]);
+    }
+    const receipt = changed(tests[2]);
+    const result = planDev(input([...changed(workflow), ...receipt, ...changed('docs/ci/sonar-runbook.md')], stage));
+    assert.deepEqual(result.requiredLanes, ['node']);
+    assert.deepEqual(runLane(result, 'node', '/fixture', () => '').commands, [
+      { file: process.execPath, args: ['--test', ...tests], conclusion: 'success' },
+    ]);
+    const mixed = planDev(input([...receipt, ...changed('crates/native/src/lib.rs')], stage));
+    assert.ok(mixed.requiredLanes.includes('rust'));
+    assert.deepEqual(mixed.nodeTestFiles, [tests[2]]);
+    for (const status of ['A', 'D', 'T']) {
+      assert.equal(planDev(input([{ status, path: tests[2] }], stage)).globalChange, true);
+    }
+    const configured = { ...policy, globalPaths: [...policy.globalPaths, tests[2]] };
+    assert.equal(planDev(input(receipt, stage, { policy: configured })).globalChange, true);
+  }
 });
 test('root module paths are bounded and wide crate roots use the explicit catalog',()=>{
   assert.equal(rootModule('src/application/service/issue_timeline.rs'),'application::service::issue_timeline::');
@@ -98,7 +308,7 @@ test('input SHA, tree, policy and complete plan are cryptographically bound',()=
 test('malformed paths SHAs and incomplete graphs fail closed',()=>{
   for(const file of ['../secret','/src/a.rs','src/../x.rs','src\\x.rs'])assert.throws(()=>planDev(input(changed(file))));
   assert.throws(()=>planDev(input(changed('src/a.rs'),'pre',{sourceSha:'dev'})),/SHA/);
-  assert.throws(()=>planDev(input(changed('src/a.rs'),'pre',{head:{packages:[{name:'akra-ade',dir:'.',dependencies:['missing']}]}})),/missing workspace dependency/);
+  assert.throws(()=>planDev(input(changed('src/a.rs'),'pre',{head:{packages:[{name:'akra-ade',dir:'.',dependencies:['missing'],targets:workspace.packages[0].targets}]}})),/missing workspace dependency/);
 });
 test('stable digest does not depend on object key order',()=>assert.equal(digest({b:2,a:1}),digest({a:1,b:2})));
 test('plan hash is identical under English and Korean host collation',()=>{
@@ -133,8 +343,11 @@ test('executed count comes from the final libtest summary and rejects ignored or
   assert.throws(()=>passedTests('not really tested'));
 });
 test('Rust runner uses exact artifact identity and rejects zero execution despite exit code success',()=>{
-  const p=planDev(input(changed('crates/issue-core/src/lib.rs')));
-  const metadata={workspace_members:['issue-id'],packages:[{id:'issue-id',name:'akra-issue-core',targets:[{name:'akra_issue_core',kind:['lib'],test:true}]}]};
+  const head={packages:workspace.packages.slice(0,2).map(p=>({...p,dependencies:[]}))};
+  const p=planDev(input(changed('crates/issue-core/src/lib.rs'),'pre',{head,base:head}));
+  const metadata={workspace_root:'/fixture',workspace_members:['root','issue-id'],
+    packages:head.packages.map(pkg=>({id:pkg.dir==='.'?'root':'issue-id',name:pkg.name,dependencies:[],
+      manifest_path:'/fixture/'+pkg.dir+'/Cargo.toml',targets:pkg.targets.map(t=>({...t,kind:[t.kind],src_path:'/fixture/'+t.srcPath}))}))};
   let calls=0;
   const fake=(file,args)=>{
     calls++;
@@ -151,4 +364,24 @@ test('Rust runner uses exact artifact identity and rejects zero execution despit
 });
 test('a skipped or unplanned lane cannot produce a success report',()=>{
   const p=planDev(input(changed('docs/reference/readme.md')));assert.throws(()=>runLane(p,'rust','/fixture',()=>''),/unexpected or empty lane/);
+});
+
+test('Goal policy and advance alone require both sibling suites without relaxing global fallback',()=>{
+  const bootstrap=planDev(input([],'after',{mode:'bootstrap',baseSha:null}));
+  for (const filter of policy.rootFileContracts[0].filters) assert.ok(bootstrap.rootFilters.includes(filter));
+  const domain='domain::goal_orchestration::tests::plan_approval_and_durable_intent_precede_dispatch';
+  const application='application::service::goals::tests::acceptance::plan40_acceptance_recovers_on_both_sides_of_intent_and_result_commit';
+  for (const stage of ['pre','after']) {
+    const smoke=planDev(input(changed('src/lib.rs'),stage)).rootFilters.map(f=>f+'smoke');
+    for (const file of ['src/domain/goal_orchestration/policy.rs','src/application/service/goals/advance.rs']) {
+      const p=planDev(input(changed(file),stage));
+      const names=selectRootTests(p,[...smoke,domain,application]).names;
+      assert.deepEqual(names,[...smoke,domain,application].sort());
+      for (const missing of [domain,application]) {
+        assert.throws(()=>selectRootTests(p,names,[missing]),/zero runnable/);
+      }
+      assert.equal(p.rootModuleMinimumDepth,policy.rootModuleMinimumDepth);
+      assert.equal(p.rootMaximumDirectTests,policy.rootMaximumDirectTests);
+    }
+  }
 });

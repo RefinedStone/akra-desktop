@@ -17,6 +17,8 @@ pub(crate) struct AuxiliaryRequest {
     pub turn_id: String,
     pub user: String,
     pub assistant: Option<String>,
+    #[serde(default)]
+    pub check_task_evidence: bool,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +26,18 @@ pub(crate) struct AuxiliaryResult {
     pub status: &'static str,
     pub candidate: Option<String>,
     pub usage: Option<AuxiliaryUsage>,
+    #[serde(skip)]
+    pub task_evidence: Option<AuxiliaryTaskEvidence>,
+}
+
+/// Current host verification totals for tasks linked to the trusted conversation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AuxiliaryTaskEvidence {
+    pub planning_revision: i64,
+    pub evidence_revision: u64,
+    pub host_passed: usize,
+    pub host_failed: usize,
 }
 impl AuxiliaryResult {
     pub(crate) fn unavailable(status: &'static str) -> Self {
@@ -31,6 +45,7 @@ impl AuxiliaryResult {
             status,
             candidate: None,
             usage: None,
+            task_evidence: None,
         }
     }
 }
@@ -45,7 +60,15 @@ pub(crate) trait ConversationAuxiliaryPort: Send + Sync {
         self: Arc<Self>,
         request: AuxiliaryRequest,
         prior_users: Vec<String>,
+        workspace: Option<String>,
     ) -> BoxFuture<'static, AuxiliaryResult>;
+
+    fn evidence_matches<'a>(
+        &'a self,
+        workspace: &'a str,
+        thread_id: &'a str,
+        expected: AuxiliaryTaskEvidence,
+    ) -> BoxFuture<'a, bool>;
 }
 
 pub(crate) const MAX_PRIOR_USERS: usize = 8;

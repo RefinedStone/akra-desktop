@@ -3,6 +3,7 @@
 // reply buttons are live; a reply sends exactly one turn/start with {"akra_answer":{"view_id",...}}. After the thread is
 // reopened the view is still drawn and the answer in the history keeps it closed. An open action opens a side panel.
 // Fake Gateway, hidden window, no model turn.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -27,7 +28,7 @@ const presented = (id, viewId, view) => ({
 const oldView = presented("old-call", oldId, { title: "지난 보기", parts: [{ type: "actions", items: [{ type: "reply", id: "old", label: "지난 답" }] }] });
 const wrongView = presented("wrong-call", "3f8e2a4c-1111-4222-8333-944455556666", { parts: [{ type: "html", html: "<b>x</b>" }] });
 const newView = presented("new-call", newId, { title: "배포 확인", parts: [
-  { type: "text", markdown: "**dev** 에 올릴까요? <b id=\"raw-html\">raw</b> <script>window.__agentViewScript = 1</script> ![logo](https://example.invalid/a.png)" },
+  { type: "text", markdown: "**dev** 에 올릴까요? <b id=\"raw-html\">raw</b> <script>window.__agentViewScript = 1</script> ![logo](https://example.invalid/a.png) [변경](akra:review?path=a.txt)" },
   { type: "table", columns: ["파일", "줄"], rows: [["a.ts", "+3"], ["b.ts", "-1"]] },
   { type: "list", items: ["첫째", "둘째"], ordered: true },
   { type: "fields", items: [{ label: "브랜치", value: "dev" }] },
@@ -45,6 +46,7 @@ try {
   resumeB.thread.turns = [];
   const starts = [];
   const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), recordings, {
+    hosts: ["cloud"],
     readThread: (params) => structuredClone(params.threadId === threadB ? resumeB : resumeA),
     appServer(method, params) {
       if (method === "thread/list") return { result: { data: [
@@ -61,7 +63,7 @@ try {
       return { result: { turn: { id: "answer-turn", status: "completed", items: [], error: null } } };
     },
   });
-  const env = { ...isolatedGitEnvironment(), AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "profile") };
+  const env = { ...isolatedGitEnvironment(), AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "profile"), AKRA_HOME: root };
   delete env.ELECTRON_RUN_AS_NODE;
   const app = await electron.launch({ executablePath: process.env.AKRA_ELECTRON_EXECUTABLE ?? createRequire(import.meta.url)("electron"),
     args: [desktop, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
@@ -69,8 +71,28 @@ try {
     const page = await app.firstWindow();
     await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
     const open = (name) => page.getByTestId("thread-entry").filter({ hasText: name }).click();
-    await open("View A");
     const latest = page.locator(`[data-testid="agent-view"][data-view-id="${newId}"]`);
+    // Open the remote copy first, without ever opening a local thread. Both hosts reuse the same IDs.
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByRole("button", { name: "검색과 명령" }).click();
+    await page.getByTestId("palette").getByText("Dots 켜기 / 끄기").click();
+    await page.getByTestId("remote-thread-entry").filter({ hasText: "View A" }).click({ timeout: 15_000 });
+    await latest.waitFor({ timeout: 15_000 });
+    assert.equal(await latest.getByTestId("agent-view-save").count(), 1, "a remote view can be saved before any local thread is opened");
+    assert.equal(await latest.getByTestId("agent-view-open").isDisabled(), true);
+    assert.equal(await latest.getByTestId("akra-reference-link").count(), 0);
+    await latest.getByTestId("agent-view-save").click();
+    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("akra.savedViews")));
+    assert.equal(stored[0].threadId, threadA);
+    assert.equal(stored[0].sourceHost, "cloud");
+    await open("View B");
+    await latest.waitFor({ state: "detached", timeout: 10_000 });
+    await page.getByTestId("remote-thread-entry").filter({ hasText: "View A" }).click();
+    await latest.getByTestId("agent-view-save").filter({ hasText: "패널에 저장함" }).click({ timeout: 10_000 });
+    const resaved = await page.evaluate(() => JSON.parse(localStorage.getItem("akra.savedViews")));
+    assert.deepEqual(resaved.map(({ threadId, sourceHost }) => [threadId, sourceHost]), [[threadA, "cloud"]]);
+    await open("View A");
+    await latest.getByTestId("agent-view-save").filter({ hasText: /^패널에 저장$/ }).waitFor({ timeout: 10_000 });
     const older = page.locator(`[data-testid="agent-view"][data-view-id="${oldId}"]`);
     await latest.waitFor({ timeout: 15_000 });
     await older.waitFor();
@@ -114,7 +136,47 @@ try {
     assert.equal(await latest.getByTestId("agent-view-reply").first().isDisabled(), true, "after reopening, the history keeps the view answered");
     assert.equal(await latest.getByTestId("agent-view-reply").nth(1).isDisabled(), true);
     assert.equal(starts.length, 1);
-    console.log("PASS Electron ui_present view: drawn from history without HTML or images, only the latest view answers once with view_id, kept after reopen");
+
+    // AU11: 사람이 view 를 "보기" 패널에 저장한다. 패널은 같은 부품으로 그리고 답 버튼은 꺼져 있다.
+    await latest.getByTestId("agent-view-save").click();
+    await latest.getByTestId("agent-view-save").filter({ hasText: "패널에 저장함" }).waitFor({ timeout: 5_000 });
+    await clickTool(page, "saved-views-toggle");
+    const saved = page.getByTestId("saved-view");
+    await saved.first().waitFor({ timeout: 10_000 });
+    assert.equal(await saved.count(), 2, "matching IDs on different hosts do not overwrite one another");
+    const remote = saved.filter({ hasText: "cloud" });
+    assert.equal(await remote.getByTestId("agent-view-open").isDisabled(), true);
+    assert.equal(await remote.getByTestId("akra-reference-link").count(), 0);
+    await remote.getByTestId("saved-view-remove").click();
+    await remote.waitFor({ state: "detached", timeout: 5_000 });
+    assert.equal(await saved.count(), 1);
+    assert.equal(await saved.getAttribute("data-view-id"), newId);
+    assert.equal(await saved.locator("table tbody tr").count(), 2);
+    assert.equal(await saved.locator("#raw-html, b, script, img").count(), 0);
+    assert.equal(await saved.getByTestId("agent-view-reply").first().isDisabled(), true, "a saved view cannot answer");
+    assert.equal(await saved.getByTestId("agent-view-open").isDisabled(), false, "the source thread can open the saved view's reference");
+    await open("View B");
+    await page.waitForFunction(() => document.querySelector('[data-testid="saved-view"] [data-testid="agent-view-open"]')?.disabled === true, null, { timeout: 10_000 });
+    assert.equal(await saved.getByTestId("akra-reference-link").count(), 0, "another thread cannot open the saved view's Markdown reference");
+    assert.match(await saved.innerText(), /변경/, "the Markdown reference stays as text");
+    await open("View A");
+    await page.waitForFunction(() => document.querySelector('[data-testid="saved-view"] [data-testid="agent-view-open"]')?.disabled === false, null, { timeout: 10_000 });
+    assert.equal(await saved.getByTestId("akra-reference-link").count(), 1, "the source thread can open the saved view's Markdown reference");
+    await saved.getByTestId("saved-view-remove").click();
+    await page.waitForFunction(() => !document.querySelector('[data-testid="saved-view"]'), null, { timeout: 5_000 });
+    await latest.getByTestId("agent-view-save").filter({ hasText: /^패널에 저장$/ }).waitFor({ timeout: 5_000 });
+    // Previous versions did not record the host. A matching local thread cannot establish ownership.
+    await page.evaluate(({ id, threadId, view, savedAt }) => {
+      localStorage.setItem("akra.savedViews", JSON.stringify([{ id, threadId, view, savedAt }]));
+      window.dispatchEvent(new StorageEvent("storage", { key: "akra.savedViews" }));
+    }, stored[0]);
+    await saved.waitFor({ timeout: 5_000 });
+    assert.equal(await saved.getByTestId("agent-view-open").isDisabled(), true);
+    assert.equal(await saved.getByTestId("akra-reference-link").count(), 0);
+    await saved.getByTestId("saved-view-remove").click();
+    await saved.waitFor({ state: "detached", timeout: 5_000 });
+    assert.equal(starts.length, 1, "saving and removing send nothing");
+    console.log("PASS Electron ui_present view: drawn from history without HTML or images, only the latest view answers once with view_id, kept after reopen, saved to and removed from the views panel, opened only from the source thread (buttons and Markdown links), save mark follows the stored list");
   } finally {
     await app.close();
     await gateway.close();

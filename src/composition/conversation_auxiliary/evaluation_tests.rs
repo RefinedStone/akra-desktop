@@ -346,6 +346,7 @@ async fn auxiliary_evaluation_live_next_prompt() {
                 turn_id: "synthetic-turn".into(),
                 user: case.user.into(),
                 assistant: Some(case.answer.into()),
+                check_task_evidence: false,
             })
             .await;
         let score = evaluate(*case, result.status, result.candidate.as_deref());

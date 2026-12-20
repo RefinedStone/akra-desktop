@@ -141,6 +141,25 @@ remaining shard의 상위 필터는 `orchestrator_loop::tests::automatic_verific
   runner 편차가 이 변경의 효과보다 크다. 같은 시각 대조가 가장 가까운 비교다.
 - 실행 한 쌍의 표본이다. 최종 인수는 #2911의 같은 SHA·runner 반복 표본으로 한다.
 
+### 6.1 두 task_evidence 시험의 hosted 반복 관측
+
+보관 로그 다섯 건에서 `parallel_mode::tests::pool::lease::task_evidence::`의 완료 영수증을 대조했다.
+모두 `windows-2025-vs2026` 이미지 `20261129.326.1`에서 같은 `akra-ade` lib 대상,
+`x86_64-pc-windows-msvc`, test 프로필, all features로 실행됐다.
+다섯 로그에 같은 시험 이름 두 개가 있고 모두 통과했다.
+
+| 적용 시점 | 원본 작업 | 영수증 소스 SHA | 두 시험 실행 초 |
+| --- | --- | --- | ---: |
+| 적용 전 | [48054594618](https://github.com/RefinedStone/akra-desktop/actions/runs/48054594618/job/147437121420) | `f5e8143c850d` | 125.295 |
+| 적용 전 | [48056888883](https://github.com/RefinedStone/akra-desktop/actions/runs/48056888883/job/147826067837) | `ded55f28bd0e` | 130.038 |
+| 적용 후 | [48055035037](https://github.com/RefinedStone/akra-desktop/actions/runs/48055035037/job/147438887753) | `f562f93461e4` | 67.773 |
+| 적용 후 | [48183771524](https://github.com/RefinedStone/akra-desktop/actions/runs/48183771524/job/147922537590) | `84462492ca87` | 46.900 |
+| 적용 후 | [48277960076](https://github.com/RefinedStone/akra-desktop/actions/runs/48277960076/job/148213103971) | `bd998c869d02` | 53.499 |
+
+두 시험의 합산 실행 시간 중앙값은 127.67초(2회)에서 53.50초(3회)로 줄었다.
+첫 대조 작업은 두 시험을 완료한 뒤 다른 구간에서 취소됐다. 각 값은 해당 필터의 완료 영수증에서 읽었다.
+전체 portable 작업의 동일 계획 반복 측정은 [#2911](https://github.com/RefinedStone/akra-desktop/issues/2911)에서 추적한다.
+
 ## 7. 남은 일
 
 - Git 프로세스 수 자체가 Windows 시간의 대부분이다. 실행 설정 감사(`config --get-regexp`)도 제품 Git 명령마다 한 번씩 더 실행된다.

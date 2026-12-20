@@ -268,74 +268,6 @@ fn assert_success(output: &std::process::Output, context: &str) {
     );
 }
 
-#[test]
-fn capture_fixture_git_ignores_inherited_git_dir() {
-    // An inherited GIT_DIR beats `git -C`, so raw fixture git would write the real repository config.
-    for script_rel in [
-        "scripts/capture_fullscreen_interaction_e2e.sh",
-        "scripts/capture_typed_activity_rail_e2e.sh",
-    ] {
-        let script = fs::read_to_string(repo_root().join(script_rel))
-            .unwrap_or_else(|error| panic!("{script_rel} should be readable: {error}"));
-        assert!(
-            !script.contains("\ngit -C \"$workspace\""),
-            "{script_rel} must run fixture git through fixture_git"
-        );
-        let start = script
-            .find("fixture_git() (")
-            .unwrap_or_else(|| panic!("{script_rel} should define fixture_git"));
-        let end = start
-            + script[start..]
-                .find("\n)\n")
-                .unwrap_or_else(|| panic!("{script_rel} fixture_git should close"))
-            + 3;
-
-        let root = make_records_dir();
-        let decoy = root.join("decoy");
-        let workspace = root.join("workspace");
-        fs::create_dir(&workspace).expect("fixture workspace should be created");
-        assert_success(
-            &git_command()
-                .arg("init")
-                .arg("-q")
-                .arg(&decoy)
-                .output()
-                .expect("decoy git init should run"),
-            "decoy git init",
-        );
-        let decoy_config = decoy.join(".git/config");
-        let before = fs::read_to_string(&decoy_config).expect("decoy config should be readable");
-
-        let output = Command::new("bash")
-            .arg("-c")
-            .arg(format!(
-                "set -euo pipefail\n{}\
-                 fixture_git -C \"$1\" init -q\n\
-                 fixture_git -C \"$1\" config user.name 'Akra Capture'\n",
-                &script[start..end]
-            ))
-            .arg("bash")
-            .arg(&workspace)
-            .env("GIT_DIR", decoy.join(".git"))
-            .env("GIT_WORK_TREE", &decoy)
-            .output()
-            .expect("fixture_git should run");
-        assert_success(&output, script_rel);
-        assert_eq!(
-            fs::read_to_string(&decoy_config).expect("decoy config should stay readable"),
-            before,
-            "{script_rel} fixture git changed the inherited GIT_DIR repository"
-        );
-        assert!(
-            fs::read_to_string(workspace.join(".git/config"))
-                .expect("fixture config should exist")
-                .contains("Akra Capture"),
-            "{script_rel} fixture git should configure the workspace"
-        );
-        fs::remove_dir_all(root).expect("fixture git temp dir should remove");
-    }
-}
-
 #[derive(Debug)]
 struct TarEntry {
     name: String,
@@ -731,7 +663,7 @@ version = "{version}"
 }
 
 #[test]
-fn npm_release_auth_check_fails_closed_and_verifies_configured_token() {
+fn npm_release_auth_check_fails_closed_and_requires_trusted_publishing() {
     let root = make_records_dir();
     let bin_dir = root.join("bin");
     let call_log = root.join("npm-call.log");
@@ -758,11 +690,11 @@ strict-ssl=false
         &bin_dir.join("npm"),
         r#"#!/bin/bash
 set -euo pipefail
-test "$1" = "whoami"
-test "$2" = "--registry"
-test "$3" = "https://registry.npmjs.org"
+test "$1" = "--version"
+test -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN+x}"
+test -z "${ACTIONS_ID_TOKEN_REQUEST_URL+x}"
 test "$PWD" != "${AKRA_NPM_POISON_CWD}"
-test "${NODE_AUTH_TOKEN}" = "fixture-token-must-not-be-printed"
+test -z "${NODE_AUTH_TOKEN+x}"
 test "${NPM_CONFIG_REGISTRY}" = "https://registry.npmjs.org"
 test "${NPM_CONFIG_UPDATE_NOTIFIER}" = "false"
 test "${NPM_CONFIG_CACHE}" = "$PWD/cache"
@@ -776,8 +708,7 @@ cmp -s "$PWD/.npmrc" "$PWD/user.npmrc"
 test ! -s "$PWD/global.npmrc"
 grep -Fqx 'registry=https://registry.npmjs.org/' "$PWD/.npmrc"
 grep -Fqx '@refinedstone:registry=https://registry.npmjs.org/' "$PWD/.npmrc"
-grep -Fqx '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' "$PWD/.npmrc"
-if grep -Fq "${NODE_AUTH_TOKEN}" "$PWD/.npmrc" "$PWD/user.npmrc" "$PWD/global.npmrc"; then
+if grep -Fiq 'auth' "$PWD/.npmrc" "$PWD/user.npmrc" "$PWD/global.npmrc"; then
   exit 71
 fi
 {
@@ -790,7 +721,20 @@ fi
   cat "$PWD/.npmrc"
   printf '%s\n' 'project-config-end'
 } > "${AKRA_NPM_CALL_LOG}"
-printf 'refinedstone\n'
+printf '%s\n' "${FIXTURE_CLI_VERSION:-11.21.3}"
+"#,
+    );
+    write_executable_file(
+        &bin_dir.join("node"),
+        r#"#!/bin/bash
+set -euo pipefail
+test -f "$1"
+test "$(basename "$1")" = check-trusted-publisher.mjs
+test "${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" = "fixture-token-must-not-be-printed"
+test "${ACTIONS_ID_TOKEN_REQUEST_URL}" = "https://pipelines.actions.githubusercontent.com/test"
+test -z "${NODE_AUTH_TOKEN+x}"
+test "${FIXTURE_REJECT:-0}" = 0
+printf 'exchange=ok\n' >> "${AKRA_NPM_CALL_LOG}"
 "#,
     );
     let script = repo_root().join("scripts/validate_npm_release_auth.sh");
@@ -800,45 +744,77 @@ printf 'refinedstone\n'
         .arg(&script)
         .env("PATH", &path)
         .env("AKRA_NPM_CALL_LOG", &call_log)
-        .env_remove("NODE_AUTH_TOKEN")
+        .env_remove("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
         .output()
         .expect("npm release auth check should run without a token");
     assert!(!missing.status.success());
     let stderr = String::from_utf8_lossy(&missing.stderr);
-    assert!(stderr.contains("NPM_TOKEN is required for an official tag release"));
+    assert!(stderr.contains("expected the official tag workflow with GitHub OIDC only"));
     assert!(
         !call_log.exists(),
         "missing-token preflight must not invoke npm"
     );
 
-    let configured = Command::new("bash")
-        .arg(&script)
+    let mut probe = Command::new("bash");
+    probe.env_clear().arg(&script)
         .current_dir(&poison_cwd)
         .env("PATH", &path)
         .env("AKRA_NPM_CALL_LOG", &call_log)
         .env("AKRA_NPM_POISON_CWD", &poison_cwd)
         .env("HOME", &poison_home)
         .env("TMPDIR", &runtime_tmp)
-        .env("NODE_AUTH_TOKEN", "fixture-token-must-not-be-printed")
+        .env("GITHUB_ACTIONS", "true")
+        .env("GITHUB_REPOSITORY", "RefinedStone/akra-desktop")
+        .env("GITHUB_EVENT_NAME", "push")
+        .env("GITHUB_REF", "refs/tags/v2.0.0")
+        .env("GITHUB_WORKFLOW_REF", "RefinedStone/akra-desktop/.github/workflows/release-native-assets.yml@refs/tags/v2.0.0")
+        .env("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "fixture-token-must-not-be-printed")
+        .env("ACTIONS_ID_TOKEN_REQUEST_URL", "https://pipelines.actions.githubusercontent.com/test")
         .env("NPM_CONFIG_REGISTRY", "https://malicious-registry.invalid")
         .env("NPM_CONFIG_USERCONFIG", &poison_user_config)
         .env("NPM_CONFIG_STRICT_SSL", "false")
         .env("npm_config_proxy", "https://proxy.attacker.invalid")
-        .env("NpM_CoNfIg_CaFiLe", "/tmp/attacker-ca.pem")
-        .output()
-        .expect("npm release auth check should run with a token");
+        .env("NpM_CoNfIg_CaFiLe", "/tmp/attacker-ca.pem");
+    for (name, value) in [
+        ("NODE_AUTH_TOKEN", "old-token"),
+        ("NPM_ID_TOKEN", "foreign-identity"),
+        ("NPM_TOKEN", "old-token"),
+        ("GITHUB_REPOSITORY", "untrusted/fork"),
+        ("GITHUB_EVENT_NAME", "pull_request"),
+        ("GITHUB_REF", "refs/heads/main"),
+        ("GITHUB_WORKFLOW_REF", "other.yml"),
+        ("ACTIONS_ID_TOKEN_REQUEST_URL", ""),
+        ("FIXTURE_CLI_VERSION", "11.12.0"),
+        ("FIXTURE_REJECT", "1"),
+    ] {
+        let previous = probe
+            .get_envs()
+            .find(|(key, _)| *key == name)
+            .and_then(|(_, val)| val.map(|v| v.to_owned()));
+        let failure = probe.env(name, value).output().expect("probe should run");
+        assert!(!failure.status.success(), "accepted {name}");
+        assert!(
+            !String::from_utf8_lossy(&failure.stderr).contains("fixture-token-must-not-be-printed")
+        );
+        match previous {
+            Some(old) => probe.env(name, old),
+            None => probe.env_remove(name),
+        };
+    }
+    let configured = probe.output().expect("npm release auth probe should run");
     assert_success(&configured, "configured npm release auth check");
     let stdout = String::from_utf8_lossy(&configured.stdout);
     let configured_stderr = String::from_utf8_lossy(&configured.stderr);
-    assert!(stdout.contains("npm release authentication verified"));
+    assert!(stdout.contains("npm trusted publisher exchange verified"));
     assert!(!stdout.contains("fixture-token-must-not-be-printed"));
     assert!(!configured_stderr.contains("fixture-token-must-not-be-printed"));
     let call_record =
         fs::read_to_string(&call_log).expect("fake npm invocation should be recorded");
-    assert!(call_record.contains("args=whoami --registry https://registry.npmjs.org\n"));
+    assert!(call_record.contains("args=--version\n"));
     assert!(call_record.contains("registry=https://registry.npmjs.org\n"));
     assert!(call_record.contains("@refinedstone:registry=https://registry.npmjs.org/"));
-    assert!(call_record.contains("//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}"));
+    assert!(call_record.contains("exchange=ok"));
+    assert!(!call_record.contains("_authToken"));
     assert!(call_record.contains(&format!("home={}\n", poison_home.display())));
     assert!(!call_record.contains("fixture-token-must-not-be-printed"));
     assert!(!call_record.contains("attacker.invalid"));
@@ -890,13 +866,10 @@ fn release_workflow_gates_assets_on_authenticated_npm_publication() {
         "uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff # 1.95.0"
     ));
     assert!(!workflow.contains("dtolnay/rust-toolchain@stable"));
-    assert_eq!(
-        workflow
-            .matches("NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}")
-            .count(),
-        3
-    );
-    assert!(!workflow.contains("runs-on: ubuntu-latest\n    env:\n      NODE_AUTH_TOKEN"));
+    assert!(!workflow.contains("NPM_TOKEN"));
+    assert!(!publish_npm.contains("NODE_AUTH_TOKEN"));
+    assert!(!publish_npm.contains("registry-url:"));
+    assert!(publish_npm.contains("npm install --global npm@11.21.3 --ignore-scripts"));
     assert!(publish_npm.contains("node npm/scripts/publish-package.mjs"));
     assert!(publish_npm.contains("--expected-version \"${expected_version}\""));
     assert!(publish_npm.contains("--expected-version \"${release_version}\""));
@@ -909,7 +882,7 @@ fn release_workflow_gates_assets_on_authenticated_npm_publication() {
     );
     assert_eq!(
         publish_npm
-            .matches("env -u NODE_AUTH_TOKEN bash .github/scripts/verify-tag-target.sh")
+            .matches("env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL bash .github/scripts/verify-tag-target.sh")
             .count(),
         4,
         "GitHub tag checks must not inherit the npm publish credential"
@@ -1924,15 +1897,10 @@ fn gemini_guidance_delegates_to_the_authoritative_delivery_contract() {
     let root = repo_root();
     let guidance = fs::read_to_string(root.join(".gemini/styleguide.md"))
         .expect("Gemini repository guidance should be readable");
+    // Delivery rules live only in AGENTS.md (plan 46); this file keeps what Gemini review needs.
     for contract in [
         "`AGENTS.md` is the authoritative instruction entrypoint",
-        "origin/dev",
-        "PR-to-`dev`",
-        "Dev Gate",
-        "after-merge",
-        "confirmed `main`",
-        "frozen promotion PR",
-        "worktree-cleanup",
+        "Write review comments, implementation explanations, and rebuttals in Korean",
         "Rust edition 2024",
         "pinned Rust 1.95.0 toolchain used by CI",
     ] {

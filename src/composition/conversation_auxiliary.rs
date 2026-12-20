@@ -34,7 +34,11 @@ pub(crate) fn configured(
         };
     // A process has exactly one route, one deduplication budget and one usage
     // ledger. Failure of a selected route never falls through to another bill.
-    Some(Arc::new(ConversationAuxiliary::new(model)))
+    Some(Arc::new(
+        ConversationAuxiliary::new(model).with_evidence_reader(|workspace, thread_id| {
+            super::task_evidence::build(workspace).conversation_evidence(thread_id)
+        }),
+    ))
 }
 
 pub(crate) fn set_key_from_stdin() -> anyhow::Result<()> {

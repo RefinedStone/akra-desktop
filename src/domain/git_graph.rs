@@ -42,6 +42,7 @@ pub enum GitGraphRefKind {
     LocalBranch,
     RemoteBranch,
     Tag,
+    Stash,
     /// Akra 가 파괴적 작업 전에 쓴 백업 ref 이다 (`refs/akra/backup/*`).
     Backup,
 }

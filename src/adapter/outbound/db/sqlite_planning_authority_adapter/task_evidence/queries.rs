@@ -149,6 +149,50 @@ pub(super) fn snapshot(
     query: &TaskEvidenceSnapshotQuery,
 ) -> Result<TaskEvidenceStoredSnapshot> {
     let connection = connection(workspace)?;
+    snapshot_with_selection(&connection, |transaction| selected_ids(transaction, query))
+}
+
+pub(super) fn conversation_snapshot(
+    workspace: &str,
+    thread_id: &str,
+) -> Result<TaskEvidenceStoredSnapshot> {
+    const MAX_CONVERSATION_TASKS: usize = 3;
+    let location =
+        SqlitePlanningAuthorityAdapter::resolve_existing_task_evidence_read_location(workspace)?;
+    let store = super::super::read_only::open(&location)?.ok_or(TaskEvidenceError::Unavailable)?;
+    let result = snapshot_with_selection(&store.connection, |tx| {
+        super::super::validate_authority_store_schema(tx, &location)?;
+        if super::super::read_metadata_string_connection(tx, "repository_identity")?.as_deref()
+            != Some(location.repository_identity.as_str())
+        {
+            return Err(TaskEvidenceError::Unavailable.into());
+        }
+        super::schema::validate_schema(tx)?;
+        let mut statement = tx.prepare(
+            "SELECT task_id FROM planning_tasks
+             WHERE json_extract(content_json,'$.provenance.thread_id')=?1
+                OR json_extract(content_json,'$.provenance.parent_thread_id')=?1
+             ORDER BY task_id LIMIT ?2",
+        )?;
+        let ids = statement
+            .query_map(
+                params![thread_id, MAX_CONVERSATION_TASKS as i64 + 1],
+                |row| row.get::<_, String>(0),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if ids.len() > MAX_CONVERSATION_TASKS {
+            return Ok((Vec::new(), true));
+        }
+        Ok((ids, false))
+    })?;
+    store.verify(&location)?;
+    Ok(result)
+}
+
+fn snapshot_with_selection(
+    connection: &Connection,
+    select: impl FnOnce(&Transaction<'_>) -> Result<(Vec<String>, bool)>,
+) -> Result<TaskEvidenceStoredSnapshot> {
     let transaction = connection.unchecked_transaction()?;
     let planning_revision =
         read_metadata_i64_connection(&transaction, "planning_revision")?.unwrap_or(0);
@@ -160,7 +204,7 @@ pub(super) fn snapshot(
     if evidence_revision > MAX_TASK_EVIDENCE_REVISION {
         return Err(TaskEvidenceError::Unavailable.into());
     }
-    let (ids, truncated) = selected_ids(&transaction, query)?;
+    let (ids, truncated) = select(&transaction)?;
     let next_task_id = truncated.then(|| ids.last().cloned()).flatten();
     let tasks = ids
         .iter()

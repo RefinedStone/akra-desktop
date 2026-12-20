@@ -63,6 +63,52 @@ pub(super) fn gh_api_command(working_directory: &Path, gh: &Path) -> Result<Comm
     Ok(command)
 }
 
+/// Return immutable PR diff endpoints from the repository that served the request.
+pub(crate) fn confirmed_pull_range(
+    working_directory: &Path,
+    repository: &str,
+    number: u64,
+) -> Result<(String, String)> {
+    let key = format!("{repository}#{number}");
+    let target = GithubIssueTarget::parse(&key)?;
+    let gh = crate::trusted_executable::resolve_native_from_current_path("gh", working_directory)
+        .context("gh is not available")?;
+    let mut command = gh_api_command(working_directory, &gh)?;
+    command
+        .arg(format!(
+            "repos/{}/{}/pulls/{}",
+            target.owner, target.repository, target.number
+        ))
+        .args([
+            "--jq",
+            "{repository: .base.repo.full_name, base: .base.sha, head: .head.sha}",
+        ]);
+    let output = subprocess::command_output_with_timeout(
+        &mut command,
+        "gh api pull request coordinates",
+        VERSION_REQUEST_TIMEOUT,
+    )?;
+    anyhow::ensure!(
+        output.status.success(),
+        "could not confirm the pull request"
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    anyhow::ensure!(
+        value["repository"]
+            .as_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case(repository)),
+        "the pull request is in another repository"
+    );
+    let oid = |name: &str| -> Result<String> {
+        Ok(value[name]
+            .as_str()
+            .filter(|sha| crate::domain::work_context::path_observation::complete_oid(sha))
+            .context("pull request commit object ID is invalid")?
+            .to_ascii_lowercase())
+    };
+    Ok((oid("base")?, oid("head")?))
+}
+
 impl ExternalResourceVersionPort for GithubResourceVersionAdapter {
     fn kind(&self) -> &'static str {
         GITHUB_KIND

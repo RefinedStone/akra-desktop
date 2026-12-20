@@ -3,8 +3,9 @@
 // 있는 폴더에서는 응답이 접속 한도를 넘고 Gateway 세션 전체가 끊겼다 (2026-11-06). 여기서는 목록만 먼저 읽고,
 // 파일 diff 는 펼칠 때 하나씩, 크기 한도 안에서 읽는다.
 import { spawn } from "node:child_process";
-import { lstat, stat } from "node:fs/promises";
-import { isAbsolute, normalize, relative, resolve, sep } from "node:path";
+import { constants } from "node:fs";
+import { access, lstat, stat } from "node:fs/promises";
+import { delimiter, isAbsolute, normalize, relative, resolve, sep } from "node:path";
 
 import type { GitActionResult, GitChangedFile, GitFileAction, GitStatusResult } from "../shared/bridge";
 import { isConflictStatus, stageState } from "../shared/gitChange";
@@ -42,10 +43,44 @@ export const NO_HELPER_PROGRAMS = [
   "-c", "core.fsmonitor=false",
 ];
 
+export interface GitReadOptions {
+  env: Record<string, string>;
+  configuration?: string[];
+}
+
+export const LOCAL_GIT_READ: GitReadOptions = {
+  env: { GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" },
+};
+
+/**
+ * Resolve Git from the app's explicitly configured absolute PATH entries, never the requested
+ * worktree. On Windows, spawning a bare executable name also searches the child's cwd.
+ * Relative and empty PATH entries are deliberately ignored on every platform.
+ */
+async function resolveGitExecutable(): Promise<string> {
+  const executable = process.platform === "win32" ? "git.exe" : "git";
+  const pathValue = process.env.PATH ?? (process.platform === "win32" ? "" : "/usr/bin:/bin");
+  for (const entry of pathValue.split(delimiter)) {
+    const directory = process.platform === "win32" && entry.startsWith('"') && entry.endsWith('"')
+      ? entry.slice(1, -1) : entry;
+    if (!isAbsolute(directory)) continue;
+    const candidate = resolve(directory, executable);
+    try {
+      if (!(await stat(candidate)).isFile()) continue;
+      await access(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+      // Try the next configured directory.
+    }
+  }
+  throw new Error("Git 실행 파일을 절대 PATH 경로에서 찾을 수 없습니다.");
+}
+
 /** git 을 셸 없이 실행하고 출력은 한도까지만 모은다. Windows 에서 콘솔 창을 띄우지 않는다. */
-export function runGit(cwd: string, args: string[], limit: number, options: { timeoutMs?: number; env?: Record<string, string>; stdin?: string } = {}): Promise<GitOutput> {
+export async function runGit(cwd: string, args: string[], limit: number, options: Partial<GitReadOptions> & { timeoutMs?: number; stdin?: string } = {}): Promise<GitOutput> {
+  const executable = await resolveGitExecutable();
   return new Promise((resolvePromise, reject) => {
-    const child = spawn("git", ["-c", "core.quotePath=false", ...NO_HELPER_PROGRAMS, ...args], {
+    const child = spawn(executable, ["-c", "core.quotePath=false", ...NO_HELPER_PROGRAMS, ...(options.configuration ?? []), ...args], {
       cwd,
       windowsHide: true,
       ...(options.env ? { env: { ...process.env, ...options.env } } : {}),
@@ -169,15 +204,30 @@ export function resolveInside(root: string, path: unknown): string {
   return target;
 }
 
-export async function readGitStatus(cwdInput: unknown): Promise<GitStatusResult> {
+export async function localWorktreeRead(cwd: string): Promise<GitReadOptions> {
+  const configuration = ["-c", "diff.autoRefreshIndex=false"];
+  // Git can invoke repository-configured clean and process filters while comparing the worktree.
+  const filters = await runGit(cwd, ["config", "--null", "--name-only", "--get-regexp", "^filter\\..+\\.(clean|process|smudge|required)$"], 64 * 1024, LOCAL_GIT_READ);
+  const names = new Set(filters.stdout.split("\0").filter(Boolean));
+  if (filters.truncated || filters.timedOut || (filters.code !== 0 && filters.code !== 1) ||
+    [...names].some((name) => !/^filter\.[^=\r\n]+\.(clean|process|smudge|required)$/.test(name))) {
+    throw new Error("로컬 Git 필터 설정을 확인하지 못했습니다.");
+  }
+  for (const name of names) configuration.push("-c", name + "=" + (name.endsWith(".required") ? "false" : ""));
+  return { ...LOCAL_GIT_READ, configuration };
+}
+
+export async function readGitStatus(cwdInput: unknown, localOnly = false): Promise<GitStatusResult> {
   const cwd = await requireDirectory(cwdInput);
-  const status = await runGit(cwd, ["status", "--porcelain=v1", "-z", "--branch", "--untracked-files=normal"], STATUS_OUTPUT_LIMIT);
+  const options = localOnly ? await localWorktreeRead(cwd) : undefined;
+  const submodules = localOnly ? ["--ignore-submodules=dirty"] : [];
+  const status = await runGit(cwd, ["status", "--porcelain=v1", "-z", "--branch", "--untracked-files=normal", ...submodules], STATUS_OUTPUT_LIMIT, options);
   if (status.code !== 0) {
     return { ok: false, message: failureMessage(status, "git 저장소가 아닙니다.") };
   }
   const parsed = parsePorcelainStatus(status.stdout);
   // 첫 커밋 전에는 HEAD 가 없어서 실패한다. 그때는 줄 수 없이 목록만 보여 준다.
-  const numstat = await runGit(cwd, ["diff", "HEAD", "--numstat", "-z", "--no-ext-diff", "--no-textconv"], STATUS_OUTPUT_LIMIT);
+  const numstat = await runGit(cwd, ["diff", "HEAD", "--numstat", "-z", "--no-ext-diff", "--no-textconv", ...submodules], STATUS_OUTPUT_LIMIT, options);
   const counts = numstat.code === 0 ? parseNumstat(numstat.stdout) : new Map();
   const files = parsed.files.map((file) => ({ ...file, ...(counts.get(file.path) ?? {}) }));
   return { ok: true, branch: parsed.branch, files, truncated: status.truncated };
@@ -264,8 +314,9 @@ export function discardCommands(status: string, pathspec: string, originalPathsp
  * 이 파일의 지금 상태를 git 에서 읽는다. renderer 가 보낸 상태는 쓰지 않는다. 오래된 목록이나 꾸민 값으로 다른
  * 명령을 고르지 못하게 한다. 이름 바꾸기는 경로를 좁혀 읽으면 보이지 않으므로 전체 목록에서 찾는다.
  */
-export async function currentChange(file: RepositoryFile): Promise<GitChangedFile | null> {
-  const status = await runGit(file.root, ["status", "--porcelain=v1", "-z", "--untracked-files=normal"], STATUS_OUTPUT_LIMIT);
+export async function currentChange(file: RepositoryFile, options?: GitReadOptions): Promise<GitChangedFile | null> {
+  const submodules = options ? ["--ignore-submodules=dirty"] : [];
+  const status = await runGit(file.root, ["status", "--porcelain=v1", "-z", "--untracked-files=normal", ...submodules], STATUS_OUTPUT_LIMIT, options);
   if (status.code !== 0 || status.truncated || status.timedOut) {
     throw new Error(failureMessage(status, "git status 가 실패했거나 목록이 잘렸습니다."));
   }

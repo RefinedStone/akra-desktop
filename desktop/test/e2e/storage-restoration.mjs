@@ -1,4 +1,5 @@
 // Regression for restored scan targets and virtual aggregate rows. All responses are fixed metadata.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -84,7 +85,7 @@ async function withPanel(volumeId, run) {
     app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
     const view = await app.firstWindow({ timeout: 30_000 }); view.setDefaultTimeout(15_000);
     await view.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor();
-    await view.getByTestId("storage-toggle").click();
+    await clickTool(view, "storage-toggle");
     const panel = view.getByRole("region", { name: "저장 공간 분석기", exact: true });
     const waitRoot = () => panel.getByRole("row").filter({ hasText: state.volumeId + " 결과 " + state.serial }).waitFor();
     if (releaseInitial) {

@@ -113,7 +113,7 @@ describe("drafts that survive a restart (#2839)", () => {
   };
 
   it("persists remote draft scopes without colliding with the local or another remote thread", async () => {
-    const { remoteComposerKey } = await import("../conversation/composerAction");
+    const { remoteComposerKey, goalDraftKey } = await import("../conversation/composerAction");
     const storage = memory();
     const original = window.localStorage;
     Object.assign(window, { localStorage: storage });
@@ -126,6 +126,14 @@ describe("drafts that survive a restart (#2839)", () => {
       expect(ui.storedDrafts()).toEqual({ t1: "local", [a]: "remote A", [b]: "remote B" });
       ui.setDraft(a, "");
       expect(ui.storedDrafts()).toEqual({ t1: "local", [b]: "remote B" });
+      ui.setDraft(goalDraftKey(a), "goal A");
+      ui.setDraft(goalDraftKey(b), "goal B");
+      const restored = ui.storedDrafts();
+      expect(restored[b]).toBe("remote B");
+      expect(restored[goalDraftKey(a)]).toBe("goal A");
+      expect(restored[goalDraftKey(b)]).toBe("goal B");
+      expect(restored[goalDraftKey(remoteComposerKey("other", "a", "t1"))]).toBeUndefined();
+      expect(restored[goalDraftKey(remoteComposerKey("gateway", "a", "t2"))]).toBeUndefined();
     } finally {
       Object.assign(window, { localStorage: original });
     }
@@ -281,5 +289,26 @@ describe("remote host writes (plan 37 A2)", () => {
     expect(ui.shownRemoteHosts(false, writeHosts, "cloud,chatgpt-poc")).toEqual(["chatgpt-poc"]);
     ui.setRemoteHostWrites("chatgpt-poc", false);
     expect(ui.useUiStore.getState().remoteWriteHosts).toEqual([]);
+  });
+});
+
+describe("account sidebar ownership", () => {
+  it.each([
+    [true, "cloud,chatgpt-poc", "cloud"],
+    [true, "chatgpt-poc,cloud", "cloud"],
+    [true, "cloud,cloud,chatgpt-poc", "cloud"],
+    [true, "cloud", "cloud"],
+    [true, "chatgpt-poc", null],
+    [true, "", null],
+    [false, "cloud,chatgpt-poc", null],
+  ] as const)("selects one account owner: %s / %s", (enabled, hosts, expected) => {
+    expect(ui.accountServiceHost(enabled, hosts)).toBe(expected);
+  });
+
+  it("keeps distinct execution hosts and their order, but not repeated registrations", () => {
+    expect(ui.shownRemoteHosts(true, [], "chatgpt-poc,cloud,chatgpt-poc,other,cloud"))
+      .toEqual(["chatgpt-poc", "cloud", "other"]);
+    expect(ui.shownRemoteHosts(false, ["other", "chatgpt-poc"], "chatgpt-poc,cloud,other,chatgpt-poc"))
+      .toEqual(["chatgpt-poc", "other"]);
   });
 });

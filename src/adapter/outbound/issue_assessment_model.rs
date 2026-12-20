@@ -201,6 +201,8 @@ impl CodexIssueAssessmentModelAdapter {
                 accepts_reply: valid_reply_shape,
             }),
             timeout: request.timeout,
+            dot: None,
+            dot_settings: None,
         };
         let observation = if let Some(driver) = &self.authorized_driver {
             runtime.block_on(driver.dispatch_with_authorization(dispatch, authorization))

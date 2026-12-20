@@ -86,6 +86,8 @@ async fn delayed_arbiter_dispatch_obtains_binding_admission_inside_the_actual_rp
                     accepts_reply: |_| true,
                 }),
                 timeout: Duration::from_secs(30),
+                dot: None,
+                dot_settings: None,
             },
             Some(authorization),
         )

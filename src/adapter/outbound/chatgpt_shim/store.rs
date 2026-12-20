@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::model::ChatgptDriverInput;
+use crate::application::port::outbound::chat_page_driver_port::ApprovalDecision;
 
 /// 저장소 파일의 이름이다. shim 폴더 안에 있다.
 const STORE_FILE_NAME: &str = "store.jsonl";
@@ -18,6 +19,16 @@ const STORE_FILE_NAME: &str = "store.jsonl";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ThreadRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) initial_model: Option<ChatgptDriverInput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) client_request: Option<ClientRequestBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) account_binding: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) task_scope: Option<WebTaskScope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) goal_account_hash: Option<String>,
     pub(super) id: String,
     pub(super) created_at: i64,
     pub(super) updated_at: i64,
@@ -26,11 +37,41 @@ pub(super) struct ThreadRecord {
     /// The ChatGPT conversation of this thread (`https://chatgpt.com/c/<id>`). The next turn continues it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) conversation_url: Option<String>,
+    /// False on threads stored before plan 38 S4. Those threads refuse new turns (Q-38-5).
+    #[serde(default)]
+    pub(super) tool_host_recorded: bool,
+    /// The tool host chosen at `thread/start` (plan 38 §5.2). `None` with `tool_host_recorded` is "no tools".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) tool_host: Option<ToolHostSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct WebTaskScope {
+    pub(super) task_id: String,
+    pub(super) workspace: String,
+}
+
+/// The tool host fields fixed for the thread's life. Turns compare them with the current `tools.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ToolHostSnapshot {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) app_id: String,
+    pub(super) location: String,
+    pub(super) label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TurnRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) client_request: Option<ClientRequestBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) web_host_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) approval_clicks: Vec<ApprovalClickRecord>,
     /// Also the driver request id of the turn's one send. A restart observes the same id again.
     pub(super) id: String,
     pub(super) thread_id: String,
@@ -48,9 +89,41 @@ pub(super) struct TurnRecord {
     /// a later turn must not silently create another conversation.
     #[serde(default)]
     pub(super) send_started: bool,
+    #[serde(default)]
+    pub(super) send_observed: bool,
+    /// Exact lower bound for this request's advisory time window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) send_started_at_ms: Option<i64>,
     /// Effective model/effort persisted per turn for inheritance; None is a legacy record (B6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) driver_input: Option<ChatgptDriverInput>,
+    /// Immutable goal input on the same record as its request ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) goal_input_hash: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ApprovalClickRecord {
+    pub(super) card_id: String,
+    pub(super) decision: ApprovalDecision,
+    pub(super) state: ApprovalClickState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ApprovalClickState {
+    Intent,
+    Clicked,
+    NotClicked,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ClientRequestBinding {
+    pub(super) id: String,
+    pub(super) input_hash: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -80,6 +153,29 @@ pub(super) struct StoredTurn {
 pub(super) struct StoredThread {
     pub(super) record: ThreadRecord,
     pub(super) turns: Vec<StoredTurn>,
+}
+
+impl StoredThread {
+    /// The last turn was refused before sending because the page could not apply its model
+    /// choice, as on a plan without the picker. Pinned legacy requests must never fall back to the page.
+    pub(super) fn refused_model_choice(&self) -> bool {
+        self.turns.last().is_some_and(|turn| {
+            let record = &turn.record;
+            record.status == "failed"
+                && !record.send_started
+                && record.driver_input.as_ref().is_some_and(|input| {
+                    !matches!(
+                        input.model.as_str(),
+                        super::model::PAGE_ROW | super::model::LEGACY_ROW
+                    )
+                })
+                && record.error.as_deref().is_some_and(|error| {
+                    ["model_unavailable)", "model_unconfirmed)"]
+                        .iter()
+                        .any(|reason| error.ends_with(reason))
+                })
+        })
+    }
 }
 
 pub(super) struct ChatgptShimStore {

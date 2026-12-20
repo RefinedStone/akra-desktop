@@ -1,6 +1,8 @@
 // 앱 창 안의 브라우저 보기이다 (R3). 창마다 WebContentsView 를 하나 두고, renderer 가 알려 준 자리에 놓는다.
 // 브라우저 보기는 프로필별 세션(persist:akra-browser-<id>)을 쓴다. 앱 화면 renderer 의 세션과 보안 설정을 공유하지 않는다:
-// preload 없음, sandbox, contextIsolation, 권한 요청 거절, http(s) 밖으로의 이동 차단.
+// 확대 전용 격리 preload, sandbox, contextIsolation, 권한 요청 거절, http(s) 밖으로의 이동 차단.
+import { join } from "node:path";
+
 import { type BrowserWindow, session, type Session, type WebContents, WebContentsView } from "electron";
 
 import { type BrowserBounds, type BrowserState, IPC_CHANNELS } from "../shared/bridge";
@@ -11,6 +13,7 @@ interface OwnerView {
   profileId: string;
   window: BrowserWindow;
   visible: boolean;
+  pageLastFocused: boolean;
   generation: number;
 }
 
@@ -63,12 +66,18 @@ export class BrowserPanelService {
       : null;
   }
 
+  hasPageFocus(ownerId: number): boolean {
+    const entry = this.views.get(ownerId);
+    return !!entry?.visible && !entry.view.webContents.isDestroyed()
+      && (entry.view.webContents.isFocused() || entry.pageLastFocused);
+  }
+
   private changed(ownerId: number, change: BrowserViewChange): void {
     for (const listener of this.listeners) listener(ownerId, change);
   }
 
   /** `onCreate` 는 브라우저 보기를 만들 때마다 부른다. main 이 오른쪽 클릭 메뉴를 건다. */
-  constructor(private readonly onCreate: (contents: WebContents) => void = () => undefined) {}
+  constructor(private readonly onCreate: (contents: WebContents, owner: BrowserWindow) => void = () => undefined) {}
 
   /** 브라우저 보기를 보이거나 프로필을 바꾼다. 프로필이 바뀌면 그 프로필의 세션으로 보기를 새로 만든다. */
   show(ownerId: number, window: BrowserWindow, profileId: string, bounds: BrowserBounds, url: string | null): BrowserState {
@@ -101,6 +110,7 @@ export class BrowserPanelService {
     const entry = this.views.get(ownerId);
     if (!entry) return;
     entry.visible = false;
+    entry.pageLastFocused = false;
     this.changed(ownerId, "hidden");
     entry.view.setVisible(false);
   }
@@ -137,13 +147,33 @@ export class BrowserPanelService {
     const partition = profilePartition(profileId);
     hardenSession(session.fromPartition(partition));
     const view = new WebContentsView({
-      webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false },
+      webPreferences: {
+        partition, sandbox: true, contextIsolation: true, nodeIntegration: false,
+        preload: join(__dirname, "../preload/browserPageZoom.js"),
+      },
     });
-    const entry: OwnerView = { view, profileId, window, visible: false, generation: ++this.generation };
+    const entry: OwnerView = { view, profileId, window, visible: false, pageLastFocused: false, generation: ++this.generation };
     this.views.set(ownerId, entry);
     window.contentView.addChildView(view);
 
     const contents = view.webContents;
+    // A native menu can make the window non-key while keeping the page as the last focused surface.
+    const focusPage = () => { if (entry.visible) entry.pageLastFocused = true; };
+    const focusApp = () => { entry.pageLastFocused = false; };
+    const appMouseDown = (_event: unknown, mouse: Electron.MouseInputEvent) => {
+      if (mouse.type === "mouseDown") focusApp();
+    };
+    contents.on("focus", focusPage);
+    contents.on("before-mouse-event", (_event, mouse) => {
+      if (mouse.type === "mouseDown") focusPage();
+    });
+    const appContents = window.webContents;
+    appContents.on("focus", focusApp);
+    appContents.on("before-mouse-event", appMouseDown);
+    contents.once("destroyed", () => {
+      appContents.removeListener("focus", focusApp);
+      appContents.removeListener("before-mouse-event", appMouseDown);
+    });
     const report = () => {
       const owner = this.views.get(ownerId);
       if (owner === entry && !window.isDestroyed()) {
@@ -167,7 +197,7 @@ export class BrowserPanelService {
         window.webContents.send(IPC_CHANNELS.browserState, { ...this.state(entry), error: `${description} (${url})` });
       }
     });
-    this.onCreate(contents);
+    this.onCreate(contents, window);
     return entry;
   }
 

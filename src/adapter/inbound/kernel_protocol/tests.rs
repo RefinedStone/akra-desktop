@@ -183,8 +183,16 @@ fn sample_commands() -> Vec<KernelCommand> {
             session: Default::default(),
             task_id: None,
             parent_callback: None,
+            source_thread_id: None,
+            backend: None,
+            dot_settings: None,
+            expected_dot_target: None,
+            origin: None,
         },
-        KernelCommand::CancelDelegation { id: "job-1".into() },
+        KernelCommand::CancelDelegation {
+            id: "job-1".into(),
+            only_if_not_sent: true,
+        },
         KernelCommand::CheckpointDelegation {
             id: "job-1".into(),
             token: "fixture".into(),
@@ -868,12 +876,17 @@ fn events_and_description_have_stable_wire_shapes() {
         ])
     );
     let queries = describe().queries;
-    assert_eq!(queries.len(), 23);
+    assert_eq!(queries.len(), 24);
     for (name, query) in queries.iter().map(|query| query.name).zip([
-        KernelQuery::Delegations {},
+        KernelQuery::Delegations {
+            source_thread_id: None,
+            backend: None,
+            before_id: None,
+        },
         KernelQuery::Delegation { id: "job-1".into() },
         KernelQuery::DelegationResult { id: "job-1".into() },
         KernelQuery::DelegationBackends {},
+        KernelQuery::DotBackend {},
         KernelQuery::DelegationMyTurn {},
         KernelQuery::FeatureBindings {},
         KernelQuery::PrReviewResult { number: 42 },
@@ -916,7 +929,7 @@ fn events_and_description_have_stable_wire_shapes() {
         );
     }
     let events = describe().events;
-    assert_eq!(events.len(), 10);
+    assert_eq!(events.len(), 11);
     for (name, event) in events.iter().map(|event| event.name).zip([
         KernelEvent::Sessions(SessionsState {
             status: SessionsStatus::Idle,
@@ -950,6 +963,7 @@ fn events_and_description_have_stable_wire_shapes() {
             &sample_issue_decision_fact(),
             5,
         )),
+        KernelEvent::Delegations { revision: 3 },
     ]) {
         assert_eq!(
             serde_json::to_value(event).expect("event should serialize")["type"],
@@ -1110,6 +1124,7 @@ fn a_history_query_reads_after_its_cursor_and_answers_with_the_page() {
         }],
         next_after: 42,
         recorder: None,
+        stream: None,
     };
     let snapshot = crate::core::app::AppSnapshot::initial();
     let answer = next
@@ -1136,6 +1151,7 @@ fn a_history_query_reads_after_its_cursor_and_answers_with_the_page() {
             records: Vec::new(),
             next_after: 0,
             recorder: None,
+            stream: None,
         }),
         "a kernel without a log answers with an empty page"
     );
@@ -1863,18 +1879,37 @@ fn the_kernel_spec_file_matches_the_spec() {
      * `bash scripts/refresh_akra_kernel_spec.sh`.
      */
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(KERNEL_SPEC_FILE);
-    let current = format!(
-        "{}\n",
-        serde_json::to_string_pretty(&describe()).expect("the spec should serialize")
-    );
+    let read = || {
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{KERNEL_SPEC_FILE} cannot be read: {error}"));
+        serde_json::from_str::<serde_json::Map<String, Value>>(&text)
+            .expect("the spec file is JSON")
+    };
+    // The CLI command blocks are written by hand (#3549); `describe()` does not make them.
+    const HAND_KEPT: [&str; 3] = ["conversation_cli", "cli_output", "web_runtime"];
+    let Value::Object(generated) = spec_json() else {
+        panic!("the spec should be an object")
+    };
     if std::env::var_os("AKRA_REFRESH_KERNEL_SPEC").is_some() {
-        std::fs::write(&path, &current).expect("the spec file should be written");
+        // Keep the hand-written blocks as text: they sit before `terms` in the stored file.
+        let stored = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
+        let hand = stored
+            .find("\n  \"conversation_cli\": ")
+            .zip(stored.find("\n  \"terms\": "))
+            .map(|(start, end)| &stored[start + 1..end + 1])
+            .unwrap_or_default();
+        let text = serde_json::to_string_pretty(&describe()).expect("the spec should serialize");
+        let text = text.replacen("\n  \"terms\": ", &format!("\n{hand}  \"terms\": "), 1);
+        std::fs::write(&path, format!("{text}\n")).expect("the spec file should be written");
     }
-    let stored = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("{KERNEL_SPEC_FILE} cannot be read: {error}"))
-        .replace("\r\n", "\n");
+    let mut stored = read();
+    for kept in HAND_KEPT {
+        stored.remove(kept);
+    }
     assert!(
-        stored == current,
+        stored == generated,
         "{KERNEL_SPEC_FILE} is stale. Run `bash scripts/refresh_akra_kernel_spec.sh` and commit the file."
     );
 }
@@ -2670,10 +2705,15 @@ fn real_wire_values_match_the_schemas_of_the_spec() {
         spec["records"].as_array().expect("records").len()
     );
     for query in [
-        KernelQuery::Delegations {},
+        KernelQuery::Delegations {
+            source_thread_id: None,
+            backend: None,
+            before_id: None,
+        },
         KernelQuery::Delegation { id: "job-1".into() },
         KernelQuery::DelegationResult { id: "job-1".into() },
         KernelQuery::DelegationBackends {},
+        KernelQuery::DotBackend {},
         KernelQuery::DelegationMyTurn {},
         KernelQuery::FeatureBindings {},
         KernelQuery::PrReviewResult { number: 42 },
@@ -2732,6 +2772,10 @@ fn real_wire_values_match_the_schemas_of_the_spec() {
                 failed_events: 1,
                 dropped_events: 1,
             }),
+            stream: Some(crate::domain::kernel_event::KernelEventStream {
+                id: "0123456789abcdef0123456789abcdef".to_string(),
+                base: 3,
+            }),
         };
         let answer = query.answer(&snapshot, &[], no_parallel(), Some(page), None);
         assert_matches_spec(&spec, "queries", "output", &to_json(&answer));
@@ -2746,6 +2790,7 @@ fn real_wire_values_match_the_schemas_of_the_spec() {
         priority: 3,
     };
     let populated = [
+        KernelEvent::Delegations { revision: 3 },
         KernelEvent::IssueDecision(IssueDecisionChangedState::from_fact(
             &sample_issue_decision_fact(),
             5,

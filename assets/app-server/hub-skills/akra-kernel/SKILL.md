@@ -20,6 +20,10 @@ When a command ends with an error, the output carries `idempotency_key` and, for
 Send the same command again with that key: the kernel does not run it twice. Find the code in `errors` of `describe`.
 Destructive commands require `--confirm true`.
 A missing Gateway permits store commands only. Runtime commands require a running Gateway.
+Use `akra web describe` for the owner-only web conversation and user-runtime commands.
+A new web turn needs requestId, prompt and target with mode=new, workspace and taskId. An existing turn target uses mode=existing and threadId.
+Keep requestId on a retry of the same input. Watch the threadId and turnId returned by submit to read progress and the final state.
+If a tool host is selected, set approvalHandoff to chatgpt_poc. Requesting approval opens a confirmation for the person using Web Host.
 A command from this CLI starts the kernel only for that command. The session list is not kept between invocations.
 `submit_prompt` reads the session list itself when the kernel does not know the thread.
 Follow structured `next` actions after rejection. Admission does not mean completion.
@@ -72,8 +76,8 @@ Use `akra kernel history --after <sequence> --wait --json` to wait for records.
 | `akra kernel issue track_issue --json` | write | Track a stable issue reference in the attached workspace. Tracking does not grant work permits. |
 | `akra kernel issue untrack_issue --json` | write | Untrack one issue and stop its automatic work. Existing branches, worktrees, and threads are preserved. |
 | `akra kernel issue sync_issues --json` | read | Request an immediate issue collection cycle. Concurrent requests coalesce. The command accepts scheduling; the issues event reports a later ledger revision. Off mode rejects the request. |
-| `akra kernel delegation submit_delegation --json` | write | Accept one text-only ChatGPT delegation using a durable request key. |
-| `akra kernel delegation cancel_delegation --json` | write | Cancel one text-only ChatGPT delegation by ID. |
+| `akra kernel delegation submit_delegation --json` | write | Accept one text-only delegation job using a durable request key. `backend: dot_room` sends it to the user's dot; dot jobs run one at a time, later jobs wait in line, and a sent dot job cannot be stopped. |
+| `akra kernel delegation cancel_delegation --json` | write | Cancel one delegation job by ID. With `only_if_not_sent: true`, cancel only a job that was not sent yet. |
 | `akra kernel delegation checkpoint_delegation --json` | write | Record progress through the trusted delegation callback channel. |
 | `akra kernel delegation report_delegation_result --json` | write | Finish a delegation through the trusted delegation callback channel. |
 | `akra kernel delegation retry_delegation --json` | write | Create a new job for a safely retryable delegation. Reuse the request idempotency key for the same retry. |
@@ -98,6 +102,24 @@ akra kernel issue ask_issue_decision --workspace <repository checkout> --branch 
 - Sending the same question again returns the same decision. `issue_question_limit` means a question is already open: do not ask again.
 - The asking connection cannot answer its own question (`own_issue_question`). A person answers it in Desktop.
 
+## Send work to the user's dot
+
+Send a text job to the user's dot with `submit_delegation` and `--backend dot_room`. Inside an Akra Codex turn the CLI binds the job
+to this conversation through `CODEX_THREAD_ID`; the person sees it there as sent by Codex.
+
+```sh
+akra kernel query dot_backend --json
+akra kernel delegation submit_delegation --backend dot_room --instruction 'Survey ...' \
+  --dot-settings '{"effort":"high"}' --json
+```
+
+- Only the instruction text goes to the dot, as a new job without this conversation. Put the needed context in the text.
+- `dot_settings` asks for a subagent model and effort. Use only values in `dot_room.choices` of `dot_backend`; omit a field for the default.
+- The dot runs one job at a time. A later job waits in line. A sent job cannot be stopped; `cancel_delegation --only-if-not-sent true` cancels a job that was not sent.
+- After the job is accepted, report it and end the turn. Do not wait for the result in the same turn: a dot job takes minutes.
+  The result arrives in the conversation's dot jobs, and the person passes it on. `akra kernel query delegation_result --id <id> --json` reads it.
+- A sandbox that blocks the Gateway socket makes the command fail as unavailable. Report that; do not retry in a loop.
+
 ## Point at a place in Akra Desktop
 
 In an answer shown in Akra Desktop, a Markdown link to an `akra:` reference becomes a button. The person presses it to open the place; nothing opens by itself.
@@ -112,10 +134,11 @@ Example: `[the failing check](akra:review?path=src/lib.rs&line=42)`. An unknown 
 
 ## Queries
 
-- `akra kernel query delegations --json`: List the 100 most recent text-only delegations.
+- `akra kernel query delegations --json`: List the 100 newest delegation jobs, optionally of one Codex thread, of one backend kind, or created before a time.
 - `akra kernel query delegation --json`: Read one text-only delegation by ID.
 - `akra kernel query delegation_result --json`: Read the stored text result for a delegation.
 - `akra kernel query delegation_backends --json`: Check the live Desktop chat backend.
+- `akra kernel query dot_backend --json`: Check only the dot message room backend of the attached repository. It does not start Codex.
 - `akra kernel query delegation_my_turn --json`: List delegations that require human attention.
 - `akra kernel query feature_bindings --json`: Read the attached repository's stored PR review mode.
 - `akra kernel query pr_review_result --json`: Read the latest stored review for a pull request in the attached repository.

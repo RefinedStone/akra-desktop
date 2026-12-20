@@ -3,6 +3,8 @@
 //! 스키마로 검사한다.
 
 mod approval;
+mod goals;
+mod runtime;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -20,8 +22,8 @@ use super::ChatgptShimGatewayUpstream;
 use super::turn::TurnLinks;
 use crate::application::port::outbound::agent_backend_port::Observation;
 use crate::application::port::outbound::chat_page_driver_port::{
-    ApprovalDecision, ApprovalOutcome, ChatPageDriverPort, ChatPageResult, ChatPageSubmit,
-    NOT_CONNECTED,
+    ApprovalDecision, ApprovalOutcome, ChatPageApproval, ChatPageDriverPort, ChatPageResult,
+    ChatPageSubmit, NOT_CONNECTED,
 };
 use crate::application::port::outbound::chats_port::{
     ChatContentKind, ChatConversation, ChatRecord, ChatRecordMessage, ChatSummary, ChatThought,
@@ -40,21 +42,28 @@ const MARKER: &str = "[akra-chat:00000000-0000-4000-8000-000000000001]";
 /// The page driver. It records every send and answers from a script.
 struct FakeDriver {
     status: Mutex<ChatBackendStatus>,
+    identity_queries: Mutex<usize>,
     account: Option<String>,
+    has_owner: bool,
     submit_fails: Mutex<bool>,
     observe_fails: Mutex<bool>,
     stop_fails: Mutex<bool>,
     /// `(request id, instruction, session)` of every send.
     submits: Mutex<Vec<(String, String, Value)>>,
     model_choices: Mutex<Vec<(Option<String>, Option<u32>)>>,
+    images:
+        Mutex<Vec<Vec<crate::application::port::outbound::chat_page_driver_port::ChatPageImage>>>,
+    connectors: Mutex<Vec<Option<String>>>,
     /// Observations to give in order. When empty, the answer is complete.
     script: Mutex<VecDeque<Value>>,
     observed: Mutex<Vec<String>>,
     stops: Mutex<Vec<String>>,
     /// The tool approval card the page shows. While it is set, every observation is blocked on it.
     card: Mutex<Option<Value>>,
+    manual: Mutex<bool>,
     /// `(request id, card id, decision)` of every approval choice.
     approvals: Mutex<Vec<(String, String, ApprovalDecision)>>,
+    native_approvals: Mutex<Vec<String>>,
     /// The answer to a choice. A plain click closes the card.
     approval_outcome: Mutex<Value>,
 }
@@ -67,17 +76,23 @@ impl FakeDriver {
         status.account_match = AccountMatch::Match;
         Self {
             status: Mutex::new(status),
+            identity_queries: Mutex::new(0),
             account: Some("account-1".into()),
+            has_owner: true,
             submit_fails: Mutex::new(false),
             observe_fails: Mutex::new(false),
             stop_fails: Mutex::new(false),
             submits: Mutex::default(),
             model_choices: Mutex::default(),
+            images: Mutex::default(),
+            connectors: Mutex::default(),
             script: Mutex::default(),
             observed: Mutex::default(),
             stops: Mutex::default(),
             card: Mutex::default(),
+            manual: Mutex::default(),
             approvals: Mutex::default(),
+            native_approvals: Mutex::default(),
             approval_outcome: Mutex::new(json!({"clicked": true})),
         }
     }
@@ -96,12 +111,29 @@ fn observation(value: Value) -> Result<Observation> {
 }
 
 impl ChatPageDriverPort for FakeDriver {
-    fn account_id(&self) -> BoxFuture<'_, Option<String>> {
-        Box::pin(async move { self.account.clone() })
+    fn web_host_id(&self) -> Option<String> {
+        self.has_owner.then(|| "test-web-host".into())
     }
 
-    fn status<'a>(&'a self, _: Option<&'a str>) -> BoxFuture<'a, ChatBackendStatus> {
-        Box::pin(async move { self.status.lock().unwrap().clone() })
+    fn account_id(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async move {
+            *self.identity_queries.lock().unwrap() += 1;
+            self.account.clone()
+        })
+    }
+
+    fn status<'a>(
+        &'a self,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, crate::application::port::outbound::chat_page_driver_port::ChatPageStatus>
+    {
+        Box::pin(async move {
+            *self.identity_queries.lock().unwrap() += 1;
+            crate::application::port::outbound::chat_page_driver_port::ChatPageStatus {
+                backend: self.status.lock().unwrap().clone(),
+                retry_at: None,
+            }
+        })
     }
 
     fn submit<'a>(&'a self, request: ChatPageSubmit<'a>) -> BoxFuture<'a, Result<Observation>> {
@@ -114,6 +146,11 @@ impl ChatPageDriverPort for FakeDriver {
                 .lock()
                 .unwrap()
                 .push((request.model.map(str::to_owned), request.effort));
+            self.images.lock().unwrap().push(request.images.to_vec());
+            self.connectors
+                .lock()
+                .unwrap()
+                .push(request.connector.map(|connector| connector.app_id.clone()));
             self.submits.lock().unwrap().push((
                 request.request_id.to_string(),
                 request.instruction.to_string(),
@@ -131,6 +168,12 @@ impl ChatPageDriverPort for FakeDriver {
             self.observed.lock().unwrap().push(request_id.to_string());
             if *self.observe_fails.lock().unwrap() {
                 bail!("driver disconnected");
+            }
+            if *self.manual.lock().unwrap() {
+                return observation(json!({
+                    "delivery": "observed", "phase": "blocked", "reason": "chat_manual_action",
+                    "conversationUrl": CHAT_URL
+                }));
             }
             if let Some(card) = self.card.lock().unwrap().clone() {
                 return observation(json!({
@@ -166,15 +209,19 @@ impl ChatPageDriverPort for FakeDriver {
 
     fn resolve_approval<'a>(
         &'a self,
-        request_id: &'a str,
-        card_id: &'a str,
-        decision: ApprovalDecision,
+        approval: ChatPageApproval<'a>,
     ) -> BoxFuture<'a, Result<ApprovalOutcome>> {
         Box::pin(async move {
+            if approval.confirmation.is_some() {
+                self.native_approvals
+                    .lock()
+                    .unwrap()
+                    .push(approval.card_id.to_string());
+            }
             self.approvals.lock().unwrap().push((
-                request_id.to_string(),
-                card_id.to_string(),
-                decision,
+                approval.request_id.to_string(),
+                approval.card_id.to_string(),
+                approval.decision,
             ));
             let outcome: ApprovalOutcome =
                 serde_json::from_value(self.approval_outcome.lock().unwrap().clone())?;
@@ -281,13 +328,327 @@ fn open_shim_links(
     }
 }
 
+fn tool_host(id: &str, app_id: &str, label: &str, location: &str) -> super::tools::ChatgptToolHost {
+    super::tools::ChatgptToolHost {
+        id: id.into(),
+        name: format!("tunnel-{id}"),
+        app_id: app_id.into(),
+        label: label.into(),
+        location: location.into(),
+        observation_directory: None,
+    }
+}
+
+fn tool_source(
+    hosts: Vec<super::tools::ChatgptToolHost>,
+    default: Option<&str>,
+) -> super::ChatgptToolSource {
+    super::ChatgptToolSource {
+        tool_hosts: hosts,
+        default_tool_host: default.map(str::to_string),
+        connector: None,
+        observation_directory: None,
+    }
+}
+
+/// Plan 38 S4: each thread sends with the host fixed at `thread/start`, and refuses when it changed.
+#[test]
+fn each_thread_sends_with_its_own_tool_host_snapshot() {
+    use super::host::{ChatgptShimState, PendingTurn};
+    let directory = temp_directory("tool-host-per-thread");
+    let mut state = ChatgptShimState::open(&directory).unwrap();
+    state.tool_source = Some(tool_source(
+        vec![
+            tool_host("win", "app-win", "Windows", "local"),
+            tool_host("mac", "app-mac", "Mac", "remote"),
+        ],
+        Some("win"),
+    ));
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let connection = state.connect(sender);
+    let mut next = 0;
+    let mut call =
+        |state: &mut ChatgptShimState, method: &str, params: Value| -> (Value, Vec<PendingTurn>) {
+            next += 1;
+            let started = state.handle_text(
+                connection,
+                &json!({"id": next, "method": method, "params": params}).to_string(),
+            );
+            let mut response = Value::Null;
+            while let Ok(message) = receiver.try_recv() {
+                let message: Value = serde_json::from_str(&message).unwrap();
+                if message["id"] == json!(next) {
+                    response = message;
+                }
+            }
+            (response, started)
+        };
+    let (list, _) = call(&mut state, "toolHost/list", json!({}));
+    assert_eq!(
+        list["result"],
+        json!({"data": [
+        {"id": "win", "label": "Windows", "location": "local"},
+        {"id": "mac", "label": "Mac", "location": "remote"},
+    ], "defaultToolHost": "win"})
+    );
+    let input = json!([{"type":"text","text":"hello","text_elements":[]}]);
+    let mut thread = |state: &mut ChatgptShimState, params: Value| {
+        let (response, _) = call(state, "thread/start", params);
+        response["result"]["thread"]["id"]
+            .as_str()
+            .map(str::to_string)
+    };
+    let win = thread(&mut state, json!({})).unwrap();
+    let mac = thread(&mut state, json!({"akraToolHost": "mac", "cwd": "/repo"})).unwrap();
+    let none = thread(&mut state, json!({"akraToolHost": null})).unwrap();
+    assert!(thread(&mut state, json!({"akraToolHost": "missing"})).is_none());
+
+    // A remote thread does not take this PC's folder as its workspace.
+    let (read, _) = call(&mut state, "thread/read", json!({"threadId": mac}));
+    assert_eq!(
+        read["result"]["thread"]["akraExecution"]["workspace"],
+        Value::Null
+    );
+    assert_ne!(read["result"]["thread"]["cwd"], json!("/repo"));
+    assert_eq!(
+        read["result"]["thread"]["akraExecution"]["toolHost"]["location"],
+        json!("remote")
+    );
+    let mut turn = |state: &mut ChatgptShimState, thread_id: &str| {
+        let (response, started) = call(
+            state,
+            "turn/start",
+            json!({"threadId": thread_id, "input": input}),
+        );
+        match started.into_iter().next() {
+            Some(turn) => {
+                // End the turn so the next turn of the thread may start.
+                state.end_turn(&turn, "completed", None);
+                Ok(turn
+                    .tools
+                    .and_then(|tools| tools.connector)
+                    .map(|connector| connector.app_id))
+            }
+            None => Err(response["error"]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()),
+        }
+    };
+    assert_eq!(turn(&mut state, &win), Ok(Some("app-win".into())));
+    assert_eq!(turn(&mut state, &mac), Ok(Some("app-mac".into())));
+    assert_eq!(turn(&mut state, &none), Ok(None));
+
+    // A label change still sends; an app ID change or a removed host refuses.
+    state.tool_source = Some(tool_source(
+        vec![
+            tool_host("win", "app-win", "Windows 2", "local"),
+            tool_host("mac", "app-mac-2", "Mac", "remote"),
+        ],
+        Some("win"),
+    ));
+    assert_eq!(turn(&mut state, &win), Ok(Some("app-win".into())));
+    assert!(
+        turn(&mut state, &mac)
+            .unwrap_err()
+            .starts_with("tool_host_changed")
+    );
+    state.tool_source = Some(tool_source(
+        vec![tool_host("mac", "app-mac", "Mac", "remote")],
+        None,
+    ));
+    assert!(
+        turn(&mut state, &win)
+            .unwrap_err()
+            .starts_with("tool_host_removed")
+    );
+    assert_eq!(turn(&mut state, &none), Ok(None));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn a_thread_without_a_recorded_tool_host_refuses_new_turns_but_stays_readable() {
+    use super::host::ChatgptShimState;
+    use super::store::{ChatgptShimStore, StoreRecord, ThreadRecord};
+    let directory = temp_directory("tool-host-unrecorded");
+    let mut store = ChatgptShimStore::open(&directory).unwrap();
+    store
+        .append(StoreRecord::Thread(ThreadRecord {
+            initial_model: None,
+            account_binding: None,
+            task_scope: None,
+            client_request: None,
+            goal_account_hash: None,
+            id: "legacy".to_string(),
+            created_at: 1,
+            updated_at: 1,
+            cwd: "/".to_string(),
+            preview: String::new(),
+            conversation_url: None,
+            tool_host_recorded: false,
+            tool_host: None,
+        }))
+        .unwrap();
+    drop(store);
+    let mut state = ChatgptShimState::open(&directory).unwrap();
+    state.tool_source = Some(tool_source(
+        vec![tool_host("win", "app-win", "Windows", "local")],
+        Some("win"),
+    ));
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let connection = state.connect(sender);
+    let mut call = |state: &mut ChatgptShimState, id: u64, method: &str, params: Value| {
+        let started = state.handle_text(
+            connection,
+            &json!({"id": id, "method": method, "params": params}).to_string(),
+        );
+        assert!(started.is_empty());
+        serde_json::from_str::<Value>(&receiver.try_recv().unwrap()).unwrap()
+    };
+    let refused = call(
+        &mut state,
+        1,
+        "turn/start",
+        json!({"threadId": "legacy", "input": [{"type":"text","text":"hi","text_elements":[]}]}),
+    );
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("tool_host_unrecorded")
+    );
+    let read = call(&mut state, 2, "thread/read", json!({"threadId": "legacy"}));
+    assert_eq!(read["result"]["thread"]["id"], json!("legacy"));
+    assert_eq!(
+        read["result"]["thread"]["akraExecution"]["recorded"],
+        json!(false)
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 type Client = WebSocketStream<Box<dyn GatewayUpstreamStream>>;
+
+#[test]
+fn two_clients_replay_a_bound_web_request_without_scheduling_a_second_turn() {
+    use super::host::ChatgptShimState;
+
+    let directory = temp_directory("client-request-replay");
+    let mut state = ChatgptShimState::open(&directory).unwrap();
+    let (first_out, mut first_in) = tokio::sync::mpsc::unbounded_channel();
+    let (second_out, mut second_in) = tokio::sync::mpsc::unbounded_channel();
+    let first = state.connect(first_out);
+    let second = state.connect(second_out);
+    let call = |state: &mut ChatgptShimState,
+                connection,
+                outbox: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
+                method,
+                params: &Value| {
+        let started = state.handle_text(
+            connection,
+            &json!({"id": 1, "method": method, "params": params}).to_string(),
+        );
+        let mut result = None;
+        while let Ok(frame) = outbox.try_recv() {
+            let value: Value = serde_json::from_str(&frame).unwrap();
+            if value["id"] == 1 {
+                result = Some(value);
+            }
+        }
+        (result.expect("direct reply"), started)
+    };
+    let new_thread = json!({"requestKey": "kernel-thread-001"});
+    let (created, _) = call(
+        &mut state,
+        first,
+        &mut first_in,
+        "thread/start",
+        &new_thread,
+    );
+    let (reopened, _) = call(
+        &mut state,
+        second,
+        &mut second_in,
+        "thread/start",
+        &new_thread,
+    );
+    let thread = created["result"]["thread"]["id"].as_str().unwrap();
+    assert_eq!(reopened["result"]["thread"]["id"], thread);
+    let turn = json!({
+        "threadId": thread, "requestKey": "kernel-turn-0001",
+        "input": [{"type":"text","text":"one turn","text_elements":[]}],
+    });
+    let (created, started) = call(&mut state, first, &mut first_in, "turn/start", &turn);
+    assert_eq!(started.len(), 1);
+    let (replayed, started) = call(&mut state, second, &mut second_in, "turn/start", &turn);
+    assert!(started.is_empty());
+    let turn_id = &created["result"]["turn"]["id"];
+    assert!(turn_id.is_string());
+    assert_eq!(&replayed["result"]["turn"]["id"], turn_id);
+    let mut different = turn.clone();
+    different["input"][0]["text"] = json!("different input");
+    let (conflict, started) = call(&mut state, second, &mut second_in, "turn/start", &different);
+    assert_eq!(conflict["error"]["code"], -32602);
+    assert!(started.is_empty());
+    drop(state);
+
+    let mut state = ChatgptShimState::open(&directory).unwrap();
+    let (outbox, mut inbox) = tokio::sync::mpsc::unbounded_channel();
+    let connection = state.connect(outbox);
+    let (after_restart, started) = call(&mut state, connection, &mut inbox, "turn/start", &turn);
+    assert_eq!(&after_restart["result"]["turn"]["id"], turn_id);
+    assert!(started.is_empty());
+    assert_eq!(state.unfinished_turns().len(), 1);
+    let _ = std::fs::remove_dir_all(directory);
+}
 
 fn temp_directory(name: &str) -> PathBuf {
     let directory = crate::test_utils::platform_safe_temp_dir()
         .join(format!("akra-chatgpt-shim-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
     directory
+}
+
+#[tokio::test]
+async fn a_bound_web_thread_rejects_a_different_matching_browser_and_bearer_account() {
+    let directory = temp_directory("bound-web-account");
+    let thread_id = {
+        let shim = open_shim(&directory);
+        let mut client = connect(&shim.upstream).await;
+        let opened = request(
+            &mut client,
+            1,
+            "thread/start",
+            json!({"requestKey": "kernel-web-thread-001"}),
+        )
+        .await;
+        let thread_id = opened["result"]["thread"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        // Consume the thread/started notification before the next direct reply.
+        assert_eq!(next_message(&mut client).await["method"], "thread/started");
+        run_turn(&mut client, 2, &thread_id, "first").await;
+        assert_eq!(shim.driver.submits().len(), 1);
+        thread_id
+    };
+    let mut changed = FakeDriver::new();
+    changed.account = Some("account-2".into());
+    let shim = open_shim_with(&directory, changed);
+    let mut client = connect(&shim.upstream).await;
+    run_turn(&mut client, 3, &thread_id, "next").await;
+    assert!(shim.driver.submits().is_empty());
+    let read = request(
+        &mut client,
+        4,
+        "thread/read",
+        json!({"threadId": thread_id, "includeTurns": true}),
+    )
+    .await;
+    assert_eq!(
+        read["result"]["thread"]["turns"][1]["error"]["message"],
+        "web_execution_account_changed"
+    );
+    let _ = std::fs::remove_dir_all(directory);
 }
 
 async fn connect(upstream: &ChatgptShimGatewayUpstream) -> Client {
@@ -391,7 +752,7 @@ async fn start_thread(client: &mut Client, id: u64) -> String {
     assert_notification_schema(&notification);
     assert_eq!(
         notification["params"]["thread"]["model"],
-        json!("chatgpt-thinking")
+        json!("chatgpt-legacy-gpt-6")
     );
     assert_eq!(
         notification["params"]["thread"]["reasoningEffort"],
@@ -478,7 +839,15 @@ async fn a_new_chat_turn_sends_once_and_stores_the_record_answer() {
         .iter()
         .map(|model| model["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["chatgpt-thinking", "chatgpt-pro"]);
+    assert_eq!(
+        ids,
+        [
+            "chatgpt-legacy-gpt-6",
+            "chatgpt-thinking",
+            "chatgpt-pro",
+            "chatgpt-page"
+        ]
+    );
     assert_eq!(data[0]["isDefault"], json!(true));
     assert_eq!(data[0]["defaultReasoningEffort"], json!("high"));
 
@@ -1010,12 +1379,19 @@ fn a_record_after_a_failed_partial_write_is_kept() {
     let directory = temp_directory("partial-write");
     let thread = |id: &str| {
         StoreRecord::Thread(ThreadRecord {
+            initial_model: None,
+            account_binding: None,
+            task_scope: None,
+            client_request: None,
+            goal_account_hash: None,
             id: id.to_string(),
             created_at: 1,
             updated_at: 1,
             cwd: "/".to_string(),
             preview: String::new(),
             conversation_url: None,
+            tool_host_recorded: false,
+            tool_host: None,
         })
     };
     let mut store = ChatgptShimStore::open(&directory).unwrap();
@@ -1043,16 +1419,26 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
     let mut store = ChatgptShimStore::open(&directory).unwrap();
     store
         .append(StoreRecord::Thread(ThreadRecord {
+            initial_model: None,
+            account_binding: None,
+            task_scope: None,
+            client_request: None,
+            goal_account_hash: None,
             id: "thread".to_string(),
             created_at: 1,
             updated_at: 1,
             cwd: "/".to_string(),
             preview: String::new(),
             conversation_url: None,
+            tool_host_recorded: false,
+            tool_host: None,
         }))
         .unwrap();
     store
         .append(StoreRecord::Turn(TurnRecord {
+            client_request: None,
+            web_host_id: None,
+            approval_clicks: Vec::new(),
             id: "turn".to_string(),
             thread_id: "thread".to_string(),
             status: "inProgress".to_string(),
@@ -1062,7 +1448,10 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
             error: None,
             stop_requested: false,
             send_started: false,
+            send_observed: false,
+            send_started_at_ms: None,
             driver_input: None,
+            goal_input_hash: None,
         }))
         .unwrap();
     store
@@ -1137,12 +1526,19 @@ fn a_line_cut_inside_a_utf8_character_drops_only_that_line() {
     let mut store = ChatgptShimStore::open(&directory).unwrap();
     store
         .append(StoreRecord::Thread(ThreadRecord {
+            initial_model: None,
+            account_binding: None,
+            task_scope: None,
+            client_request: None,
+            goal_account_hash: None,
             id: "kept".to_string(),
             created_at: 1,
             updated_at: 1,
             cwd: "/".to_string(),
             preview: "한글".to_string(),
             conversation_url: None,
+            tool_host_recorded: false,
+            tool_host: None,
         }))
         .unwrap();
     let path = directory.join("store.jsonl");
@@ -1698,6 +2094,103 @@ async fn a_send_the_page_did_not_click_ends_failed_without_waiting() {
 }
 
 #[tokio::test]
+async fn refused_legacy_default_retries_the_same_model_and_effort() {
+    use crate::application::port::outbound::goal_port::GoalExecutorPort;
+    let directory = temp_directory("legacy-retry");
+    let shim = open_shim(&directory);
+    shim.driver.script([json!({
+        "delivery": "not_sent", "phase": "unknown", "reason": "chat_model_unconfirmed",
+        "recovery": "none", "resumes": 0
+    })]);
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    assert_eq!(
+        turn_end(&mut client, 2, &thread_id, "first").await["status"],
+        "failed"
+    );
+    assert_eq!(
+        super::lock(&shim.upstream.state).model_fallback(&thread_id),
+        None
+    );
+    assert_eq!(
+        turn_end(&mut client, 3, &thread_id, "retry").await["status"],
+        "completed"
+    );
+    assert_eq!(
+        shim.driver.model_choices.lock().unwrap().as_slice(),
+        vec![(Some("legacy:gpt-6".into()), Some(2)); 2]
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn a_refused_model_choice_falls_back_to_the_page_model_on_the_next_turn() {
+    let directory = temp_directory("model-fallback");
+    let shim = open_shim(&directory);
+    // A plan without the model picker: the page cannot apply High thinking and sends nothing.
+    shim.driver.script([json!({
+        "delivery": "not_sent", "phase": "unknown", "reason": "chat_model_unconfirmed",
+        "recovery": "none", "resumes": 0
+    })]);
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    let params = json!({
+        "threadId": thread_id, "model": "chatgpt-thinking",
+        "input": [{ "type": "text", "text": "first", "text_elements": [] }]
+    });
+    request(&mut client, 2, "turn/start", params).await;
+    let refused = loop {
+        let event = next_frame(&mut client).await;
+        if event["method"] == json!("turn/completed") {
+            assert_status_after(&mut client, &event).await;
+            break event["params"]["turn"].clone();
+        }
+    };
+    assert_eq!(refused["status"], json!("failed"));
+    {
+        use crate::application::port::outbound::goal_port::GoalExecutorPort;
+        let state = super::lock(&shim.upstream.state);
+        assert_eq!(
+            state.model_fallback(&thread_id).as_deref(),
+            Some("chatgpt-poc · chatgpt-page")
+        );
+    }
+    let sent = turn_end(&mut client, 3, &thread_id, "again").await;
+    assert_eq!(sent["status"], json!("completed"), "{sent}");
+    // An explicit choice leaves the page model again.
+    let params = json!({
+        "threadId": thread_id, "model": "chatgpt-thinking",
+        "input": [{ "type": "text", "text": "chosen", "text_elements": [] }]
+    });
+    let started = request(&mut client, 4, "turn/start", params).await;
+    assert_eq!(started["result"]["turn"]["status"], json!("inProgress"));
+    loop {
+        let event = next_frame(&mut client).await;
+        if event["method"] == json!("turn/completed") {
+            assert_status_after(&mut client, &event).await;
+            break;
+        }
+    }
+    assert_eq!(
+        shim.driver.model_choices.lock().unwrap().as_slice(),
+        &[
+            (Some("position:1".into()), Some(2)),
+            (None, None),
+            (Some("position:1".into()), Some(2)),
+        ]
+    );
+    let resumed = request(
+        &mut client,
+        5,
+        "thread/resume",
+        json!({ "threadId": thread_id, "excludeTurns": true }),
+    )
+    .await;
+    assert_eq!(resumed["result"]["model"], json!("chatgpt-thinking"));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
 async fn mapping_write_failure_blocks_followup_even_after_restart() {
     let directory = temp_directory("mapping-write-failure");
     let shim = open_shim(&directory);
@@ -1792,11 +2285,21 @@ async fn tunnel_observation_binds_once_and_annotates_matching_requests_as_adviso
     let observed = directory.join("observation-v1");
     std::fs::create_dir_all(&observed).unwrap();
     std::fs::write(observed.join("active.lock"), "").unwrap();
+    let connector = ChatPageConnector {
+        name: "Akra Tunnel".into(),
+        app_id: "connector_tunnel".into(),
+    };
     let source = super::ChatgptToolSource {
-        connector: ChatPageConnector {
-            name: "Akra Tunnel".into(),
-            app_id: "connector_tunnel".into(),
-        },
+        tool_hosts: vec![super::tools::ChatgptToolHost {
+            id: "default".into(),
+            name: connector.name.clone(),
+            app_id: connector.app_id.clone(),
+            label: "Windows".into(),
+            location: "local".into(),
+            observation_directory: Some(observed.clone()),
+        }],
+        default_tool_host: Some("default".into()),
+        connector: Some(connector),
         observation_directory: Some(observed.clone()),
     };
     let shim = open_shim_links(&directory, FakeDriver::new(), |links| {
@@ -1924,4 +2427,112 @@ async fn tunnel_observation_binds_once_and_annotates_matching_requests_as_adviso
         json!({ "trust": "localAdvisory", "outcome": "process_failed", "durationMs": 3200, "exitCode": 2 })
     );
     let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
+    use super::store::{ChatgptShimStore, StoreRecord, ThreadRecord, TurnRecord};
+    use crate::application::port::outbound::goal_port::GoalExecutorPort;
+    use crate::domain::goal::{GoalConflict, Outcome};
+    use sha2::{Digest, Sha256};
+
+    let root = temp_directory("plan40-restart-binding");
+    for (case, stop, sent, expected) in [
+        (
+            "changed",
+            false,
+            true,
+            Outcome::Conflict(GoalConflict::Account),
+        ),
+        ("stop", true, true, Outcome::StopUnknown),
+        ("unsent", false, false, Outcome::NotSent),
+        ("same-account-unsent", false, false, Outcome::NotSent),
+        ("missing", false, true, Outcome::DriverMissing),
+        (
+            "other-room",
+            false,
+            true,
+            Outcome::Conflict(GoalConflict::Conversation),
+        ),
+    ] {
+        let directory = root.join(case);
+        let mut store = ChatgptShimStore::open(&directory).unwrap();
+        let original = if matches!(case, "missing" | "same-account-unsent" | "other-room") {
+            "account-1"
+        } else {
+            "other-account"
+        };
+        store
+            .append(StoreRecord::Thread(ThreadRecord {
+                initial_model: None,
+                account_binding: None,
+                task_scope: None,
+                client_request: None,
+                goal_account_hash: Some(format!("{:x}", Sha256::digest(original.as_bytes()))),
+                id: "thread".into(),
+                created_at: 1,
+                updated_at: 1,
+                cwd: "/".into(),
+                preview: String::new(),
+                conversation_url: Some(CHAT_URL.into()),
+                tool_host_recorded: true,
+                tool_host: None,
+            }))
+            .unwrap();
+        store
+            .append(StoreRecord::Turn(TurnRecord {
+                client_request: None,
+                web_host_id: None,
+                approval_clicks: Vec::new(),
+                id: "goal-prior".into(),
+                thread_id: "thread".into(),
+                status: "inProgress".into(),
+                started_at: chrono::Utc::now().timestamp(),
+                completed_at: None,
+                duration_ms: None,
+                error: None,
+                stop_requested: stop,
+                send_started: sent,
+                send_observed: false,
+                send_started_at_ms: None,
+                driver_input: None,
+                goal_input_hash: None,
+            }))
+            .unwrap();
+        drop(store);
+        let shim = open_shim(&directory);
+        match case {
+            "missing" => shim.driver.script([
+                json!({"delivery":"uncertain","phase":"unreachable","reason":"chat_job_missing"}),
+            ]),
+            "other-room" => shim.driver.script([
+                json!({"delivery":"observed","phase":"working","conversationUrl":"https://chatgpt.com/c/00000000-0000-0000-0000-0000000000c2"}),
+            ]),
+            _ => {}
+        }
+        let state = shim.upstream.state.clone();
+        let turn = state.lock().unwrap().unfinished_turns().pop().unwrap();
+        super::turn::run(state.clone(), shim.upstream.links.clone(), turn).await;
+        if !sent {
+            assert_eq!(*shim.driver.identity_queries.lock().unwrap(), 0, "{case}");
+        }
+        assert!(shim.driver.submits().is_empty() && shim.driver.stops.lock().unwrap().is_empty());
+        assert!(shim.chats.reads.lock().unwrap().is_empty());
+        assert_eq!(
+            shim.driver.observed.lock().unwrap().len(),
+            usize::from(matches!(case, "missing" | "other-room"))
+        );
+        for _ in 0..2 {
+            assert_eq!(
+                state
+                    .lock()
+                    .unwrap()
+                    .sample("thread", "goal-prior", 0)
+                    .state,
+                expected,
+                "{case}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }

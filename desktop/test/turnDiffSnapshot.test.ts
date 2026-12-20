@@ -77,6 +77,19 @@ describe("last-turn source snapshots", () => {
     expect(readTurnDiffContext(snapshot, request(snapshot, "new", 40))).toEqual({ status: "unavailable", reason: "context_not_provided" });
   });
 
+  it("retains empty physical lines without adding a line after the final newline", async () => {
+    const snapshot = await captured(source({ path: "file.txt", kind: { type: "add" }, diff: "\r\n\n끝\n" }));
+    expect(snapshot.new).toMatchObject({ status: "complete", lineCount: 3, lines: { 1: "\r\n", 2: "\n", 3: "끝\n" } });
+    expect(readTurnDiffContext(snapshot, request(snapshot, "new", 3)))
+      .toEqual({ status: "unavailable", reason: "context_not_provided" });
+  });
+
+  it("resumes at the next header when an earlier hunk is incomplete", async () => {
+    const snapshot = await captured(update("@@ -1 +1,2 @@\n-missing old\n+missing new\n" + patch));
+    expect(readTurnDiffContext(snapshot, request(snapshot, "new", 1))).toEqual({ status: "unavailable", reason: "context_not_provided" });
+    expect(readTurnDiffContext(snapshot, request(snapshot, "new", 20))).toMatchObject({ text: "NEW_TURN\nSHARED_TURN\n" });
+  });
+
   it("does not invent coordinates for an unnumbered update", async () => {
     const snapshot = await captured(update("-old\n+new\n"));
     expect(snapshot.old.status).toBe("unavailable");

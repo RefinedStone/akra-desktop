@@ -1,4 +1,5 @@
 // Only the thread catalog is fake. Git RPC envelopes go to the Rust test's real graph and journal services.
+import { clickTool } from "./toolMenu.mjs";
 import assert from "node:assert/strict";
 import {fixtureGit,isolatedGitEnvironment} from "./isolatedGit.ts";
 import {existsSync,readFileSync,writeFileSync} from "node:fs";
@@ -39,7 +40,7 @@ let app;try{
  await app.evaluate(({ipcMain},port)=>{ipcMain.removeHandler("akra:git-operator");ipcMain.handle("akra:git-operator",async(_event,cwd,action,branch)=>{const r=await fetch("http://127.0.0.1:"+port,{method:"POST",body:JSON.stringify({cwd,action,branch})});const text=await r.text();if(!r.ok)throw new Error(text);return text;});},operatorPort);
  // The operator reviewed origin's Akra protection and protects this destination.
  await operator("review");await operator("add","feature");
- await p.getByTestId("connection-phase").filter({hasText:"연결됨"}).waitFor();await p.getByTestId("thread-entry").first().click();await p.getByTestId("git-graph-toggle").click();
+ await p.getByTestId("connection-phase").filter({hasText:"연결됨"}).waitFor();await p.getByTestId("thread-entry").first().click();await clickTool(p, "git-graph-toggle");
  await p.getByTestId("git-status-strip").filter({hasText:"원격 base가 다시 쓰였습니다: origin/base"}).waitFor();
  const row=(sha)=>p.locator('[data-commit="'+sha+'"]');await row(feature).getByRole("checkbox").check();await row(base).click();
  const inspect=p.getByRole("button",{name:"원격 단계 검토"}),note=(text)=>p.getByRole("status").filter({hasText:text});
