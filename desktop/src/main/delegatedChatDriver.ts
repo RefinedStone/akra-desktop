@@ -1,12 +1,13 @@
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
-import { acquireHostLease, ChatSessionService, type CdpPort, type ChatObservation, type HostLease, type PagePort } from "akra-tunnel-core/chat";
+import { acquireHostLease, ChatSessionService, selectChatHome, type CdpPort, type ChatObservation, type HostLease, type PagePort } from "akra-tunnel-core/chat";
+import { resolveTunnelHome } from "akra-tunnel-core/tunnel";
 
 import type { ChatImage } from "../delegation/chatImages";
-import type { ChatApprovalChoice, ChatDispatchOptions, ChatMethod, ChatReport } from "../delegation/messages";
+import type { ChatApprovalChoice, ChatDispatchOptions, ChatMethod, ChatNativeApproval, ChatReport } from "../delegation/messages";
 import { CHAT_CONVERSATION, MAX_CHAT_RESUMES, type DelegatedChatSession } from "../shared/delegatedChat";
 import type { TunnelConnection, TunnelInstall } from "./delegatedTunnelStatus";
+import { GoalPageActivity, isGoalPageReadFresh, sampleGoalPage } from "./goalPageActivity";
 import { writeChatUploads } from "./chatUploads";
 
 const DELIVERY = {
@@ -34,6 +35,7 @@ const PHASE = {
 function wireReason(value: ChatObservation): string | undefined {
   if (value.phase === "limited") return "rate_limited";
   if (value.reason) return value.reason.startsWith("chat_") ? value.reason : "chat_" + value.reason;
+  if (value.delivery === "not_sent" && value.phase === "load_failed") return "chat_preflight_unconfirmed";
   return value.phase === "blocked" ? "chat_page_blocked" : undefined;
 }
 
@@ -72,6 +74,9 @@ type Submission = {
   session: DelegatedChatSession;
   maxResumes: number;
   expectedAccountId?: string;
+  requireAccountMatch?: boolean;
+  previousGoalTurn?: string;
+  previousMarker?: string;
   model?: string;
   effort?: number;
   connector?: { name: string; appId: string };
@@ -79,19 +84,19 @@ type Submission = {
 };
 
 export function delegatedChatHome(): string {
-  const override = process.env.AKRA_TUNNEL_HOME?.trim();
-  if (override) return resolve(override);
-  if (process.platform === "win32") return resolve(process.env.APPDATA?.trim() || homedir(), "AkraTunnel");
-  if (process.platform === "darwin") return join(homedir(), "Library", "Application Support", "AkraTunnel");
-  return resolve(process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config"), "akra-tunnel");
+  return resolveTunnelHome();
 }
 
-function guardedCdp(cdp: CdpPort, assertActive: () => void): CdpPort {
+function guardedCdp(cdp: CdpPort, assertActive: () => void, checkAccount?: () => Promise<void>): CdpPort {
   return {
     attach(version) { assertActive(); cdp.attach(version); },
     isAttached: () => cdp.isAttached(),
     async sendCommand(method, params) {
       assertActive();
+      if (method === "DOM.setFileInputFiles" && checkAccount) {
+        await checkAccount();
+        assertActive();
+      }
       const result = await cdp.sendCommand(method, params);
       assertActive();
       return result;
@@ -105,7 +110,9 @@ function guardedCdp(cdp: CdpPort, assertActive: () => void): CdpPort {
 export class DelegatedChatDriver {
   private lease: HostLease | null = null;
   private service: ChatSessionService | undefined;
+  private unavailable: "chat_host_busy" | "chat_launcher_busy" | "chat_home_migration_broken" | "chat_home_migration_unavailable" = "chat_host_busy";
   private serial = Promise.resolve();
+  private readonly activity = new Map<string, GoalPageActivity>();
   private readonly queued = new Map<string, Submission>();
   /** Refusals the core does not persist: account checks and the rate-limit cooldown. */
   private readonly denied = new Map<string, object>();
@@ -114,7 +121,7 @@ export class DelegatedChatDriver {
   /** Request and card pairs that already received a choice, from any window, and stopped requests. */
   private readonly decided = new Set<string>();
   /** The choice being clicked. A stop request marks it so the page refuses the remaining input. */
-  private approving: { id: string; cancelled: boolean } | undefined;
+  private approving: { id: string; abort: AbortController; expiresAtMs?: number } | undefined;
   private active: { id: string; observation: ChatObservation | null } | undefined;
   private starting: Promise<void> | undefined;
   private submitting: { id: string; submission: Submission } | undefined;
@@ -123,10 +130,12 @@ export class DelegatedChatDriver {
 
   constructor(private readonly options: {
     home: string;
+    migration?: Omit<Parameters<typeof selectChatHome>[0], "sourceHome">;
     pageFor(id: string): PagePort | Promise<PagePort>;
     manual(): boolean;
     closePage(): void;
     pageStatus?(expectedAccountId?: string): Promise<ChatPageStatus>;
+    confirmApproval?(request: ChatNativeApproval, choice: ChatApprovalChoice, signal: AbortSignal): Promise<boolean>;
     tunnelStatus?(): Promise<{ install: TunnelInstall; connection: TunnelConnection }>;
     /** The core's real wait before a second look at a finished answer. Tests shorten it; production keeps the core default. */
     settleMs?: number;
@@ -140,14 +149,14 @@ export class DelegatedChatDriver {
     if (method === "stop") {
       // Before the serial queue: a stop ends every choice for the request, also one waiting to click.
       this.decide(JSON.stringify([id]));
-      if (this.approving?.id === id) this.approving.cancelled = true;
+      if (this.approving?.id === id) this.approving.abort.abort();
     }
     return this.run(async () => {
       this.assertOpen();
       const service = await this.core();
       this.assertOpen();
       // Without the lease we cannot read this ID's durable delivery. Never guess not_sent.
-      if (!service) throw new Error("chat_host_busy");
+      if (!service) throw new Error(this.unavailable === "chat_launcher_busy" ? "chat_host_busy" : this.unavailable);
       if (method === "submit") {
         const denied = this.denied.get(id);
         if (denied) return denied;
@@ -160,6 +169,8 @@ export class DelegatedChatDriver {
           session: options?.session ?? { mode: "new" },
           maxResumes: options?.maxResumes ?? MAX_CHAT_RESUMES,
           expectedAccountId: options?.expectedAccountId,
+          requireAccountMatch: options?.requireAccountMatch,
+          previousGoalTurn: options?.previousGoalTurn,
           model: options?.model,
           effort: options?.effort,
           connector: options?.connector,
@@ -215,6 +226,9 @@ export class DelegatedChatDriver {
       // The core can restore a conversation during observation. Let only the
       // foreground job navigate while another job is using the shared page.
       if (this.active && this.active.id !== id) return PENDING;
+      const activity = this.activity.get(id);
+      const saved = activity?.sample;
+      if (activity) activity.sample = undefined;
       const value = await service.observe(id);
       if (value) {
         this.settle(id, value);
@@ -223,7 +237,8 @@ export class DelegatedChatDriver {
           report?.({ type: "checkpoint", message: "Assistant progress observed in the delegated chat." });
         }
       }
-      return value ? this.view(value) : MISSING;
+      const sample = this.activity.get(id)?.sample ?? (value?.phase === "complete" ? saved : undefined);
+      return value ? { ...this.view(value), ...(sample && { pageActivity: sample }) } : MISSING;
     });
   }
 
@@ -241,7 +256,7 @@ export class DelegatedChatDriver {
     const cooldownMs = service?.status().cooldownMs;
     return {
       state: service && !cooldownMs ? "ready" : "unavailable",
-      ...(!service && { reason: this.closing ? "chat_driver_closed" : "chat_host_busy" }),
+      ...(!service && { reason: this.unavailable }),
       ...(cooldownMs && { reason: "rate_limited", retryAt: Date.now() + cooldownMs }),
       accountMatch: page?.accountMatch ?? "unknown",
       tunnel: { ...runtime, host: !!service, readiness: page?.readiness, manual: this.options.manual() },
@@ -252,7 +267,9 @@ export class DelegatedChatDriver {
     if (this.closingTask) return this.closingTask;
     // Fence every page effect synchronously, before an awaited send or lease can resume.
     this.closing = true;
+    this.approving?.abort.abort();
     this.queued.clear();
+    this.activity.clear();
     this.denied.clear();
     this.approvals.clear();
     let pageFailure: unknown;
@@ -275,6 +292,16 @@ export class DelegatedChatDriver {
     this.starting = Promise.resolve().then(async () => {
       this.assertOpen();
       const { session, instruction, maxResumes, model, effort, connector, attachments } = submission;
+      if (submission.previousGoalTurn) {
+        const previous = submission.previousGoalTurn;
+        submission.previousMarker = this.activity.get(previous)?.marker
+          ?? (await service.readResultEvidence(previous))?.marker;
+        if (session.mode !== "continue" || !submission.previousMarker) {
+          this.deny(id, { delivery: "not_sent", phase: "blocked", reason: "chat_previous_turn_unknown" });
+          this.active = undefined;
+          return;
+        }
+      }
       this.submitting = { id, submission };
       // The core uploads the files before it types; they are deleted once the send settles.
       const uploads = attachments?.length ? await writeChatUploads(attachments) : undefined;
@@ -311,18 +338,31 @@ export class DelegatedChatDriver {
     if (this.decided.has(key)) return refuse("approval_repeated");
     if (this.options.manual()) return refuse("chat_manual_action");
     if (this.approvals.get(id) !== choice.cardId) return refuse("approval_changed");
-    const approving = { id, cancelled: false };
+    const expiresAtMs = options.nativeApproval?.expiresAtMs;
+    const approving = { id, abort: new AbortController(), expiresAtMs };
+    const expiryTimer = expiresAtMs === undefined ? undefined
+      : setTimeout(() => approving.abort.abort(), Math.max(0, Math.min(70_000, expiresAtMs - Date.now())));
     this.approving = approving;
     try {
       // The core rechecks the card, its page and Stop right before each mouse event. The account is checked here.
       const { accountMatch } = await this.pageStatus(options.expectedAccountId);
       this.assertOpen();
       if (accountMatch !== "match") return refuse(accountMatch === "mismatch" ? ACCOUNT_MISMATCH.reason : ACCOUNT_UNKNOWN.reason);
-      if (approving.cancelled) return refuse("approval_cancelled");
+      if (approving.abort.signal.aborted) return refuse("approval_cancelled");
+      if (options.nativeApproval) {
+        const { expiresAtMs } = options.nativeApproval;
+        if (Date.now() >= expiresAtMs) return refuse("approval_expired");
+        const confirmed = await this.options.confirmApproval?.(options.nativeApproval, choice, approving.abort.signal);
+        if (!confirmed || approving.abort.signal.aborted || this.options.manual()) return refuse("approval_cancelled");
+        const current = await this.pageStatus(options.expectedAccountId);
+        if (current.accountMatch !== "match") return refuse("approval_identity_changed");
+        if (Date.now() >= expiresAtMs || approving.abort.signal.aborted || this.options.manual()) return refuse("approval_expired");
+      }
       this.decide(key);
       // Each page call of the core, including every mouse event, checks `approving.cancelled` first.
       return await this.approve(service, id, choice);
     } finally {
+      clearTimeout(expiryTimer);
       if (this.approving === approving) this.approving = undefined;
     }
   }
@@ -372,14 +412,36 @@ export class DelegatedChatDriver {
   private async core(): Promise<ChatSessionService | undefined> {
     if (this.closing) return undefined;
     if (this.service) return this.service;
-    const lease = await acquireHostLease(this.options.home);
+    let home = this.options.home;
+    let lease: HostLease | null;
+    this.unavailable = "chat_host_busy";
+    if (this.options.migration) {
+      try {
+        const selected = await selectChatHome({ sourceHome: home, ...this.options.migration });
+        if (selected.state === "busy") {
+          if (selected.blockedBy === "source") this.unavailable = "chat_launcher_busy";
+          return undefined;
+        }
+        home = selected.home;
+        lease = selected.lease;
+        if (selected.incompleteStages.length) {
+          console.warn("Delegated chat preserved incomplete migration stages", selected.incompleteStages);
+        }
+      } catch (error) {
+        this.unavailable = error instanceof Error && error.message === "CHAT_HOME_MIGRATION_BROKEN"
+          ? "chat_home_migration_broken" : "chat_home_migration_unavailable";
+        return undefined;
+      }
+    } else {
+      lease = await acquireHostLease(home);
+    }
     if (this.closing) {
       await lease?.release();
       return undefined;
     }
     this.lease = lease;
     if (lease) this.service = new ChatSessionService({
-      home: this.options.home, lease, pageFor: (id) => this.pageFor(id),
+      home, lease, pageFor: (id) => this.pageFor(id),
       // The delegated view is never shown, so the page draws a frame only on input.
       inputDrivenFrames: true,
       ...(this.options.settleMs === undefined ? {} : { settleMs: this.options.settleMs }),
@@ -394,39 +456,134 @@ export class DelegatedChatDriver {
   /** The durable core checks an existing request before it asks for a page. */
   private async pageFor(id: string): Promise<PagePort> {
     this.assertOpen();
-    const runtime = await this.options.tunnelStatus?.();
-    this.assertOpen();
-    if (runtime && runtime.install !== "ready") throw new Error("chat_tunnel_" + runtime.install);
     const submission = this.submitting?.id === id ? this.submitting.submission : undefined;
-    if (submission?.session.mode === "continue") {
-      const { accountMatch } = await this.pageStatus(submission.expectedAccountId);
+    const checkAccount = async () => {
+      const { accountMatch } = await this.pageStatus(submission?.expectedAccountId);
       this.assertOpen();
       if (accountMatch !== "match") {
         const denied = accountMatch === "mismatch" ? ACCOUNT_MISMATCH : ACCOUNT_UNKNOWN;
         this.deny(id, denied);
-        throw new Error(denied.reason);
+        throw Object.assign(new Error(denied.reason), { chatObservation: { phase: denied.phase, reason: denied.reason } });
       }
+    };
+    if (submission?.requireAccountMatch || submission?.session.mode === "continue" || (id.startsWith("goal-") && submission)) {
+      await checkAccount();
     }
     const page = await this.options.pageFor(id);
     this.assertOpen();
+    const prior = submission?.previousMarker;
+    const expectedUrl = submission?.session.mode === "continue" ? submission.session.chatUrl : undefined;
+    const activity = this.activity;
+    const denyPreviousTurn = (reason: "chat_previous_turn_changed" | "chat_previous_turn_unknown" | "chat_previous_draft_present" | "chat_conversation_length", action?: string) => {
+      // The core can ask for confirmation after pressing the button. Its journal owns delivery then.
+      if (action !== "confirm") this.deny(id, { delivery: "not_sent", phase: "blocked", reason });
+      throw Object.assign(new Error(reason), { chatObservation: { phase: "blocked", reason } });
+    };
+    // The delegated view may be freshly created after a restart/power hold.
+    // Only an empty view can be restored automatically. Never navigate away
+    // from another live conversation (which may contain a user's draft).
+    let restoring = false;
+    if (prior && expectedUrl) {
+      const currentUrl = await page.url();
+      this.assertOpen();
+      if (currentUrl !== expectedUrl) {
+        if (currentUrl !== "" && currentUrl !== "about:blank") denyPreviousTurn("chat_previous_turn_changed");
+        restoring = true;
+      }
+    }
     const assertActive = () => {
       this.assertOpen();
       page.assertActive?.();
-      if (this.approving?.id === id && this.approving.cancelled) throw new Error("chat_stop_requested");
+      const approval = this.approving;
+      if (approval?.id === id) {
+        if (approval.expiresAtMs !== undefined && Date.now() >= approval.expiresAtMs) {
+          throw new Error("chat_approval_expired");
+        }
+        if (approval.abort.signal.aborted) throw new Error("chat_stop_requested");
+      }
     };
     return {
       assertActive,
+      pickerFailure: (stage, reason) => page.pickerFailure?.(stage, reason),
       async evaluate<A, R>(fn: (args: A) => R, args: A): Promise<Awaited<R>> {
         assertActive();
+        const input = args as { action?: string; marker?: string; expectedUrl?: string };
+        if (submission?.requireAccountMatch && ["focus", "prepare", "send"].includes(input?.action ?? "")) {
+          await checkAccount();
+          assertActive();
+        }
+        // Check the last user message again before inserting and confirming.
+        // The core verifies the exact submitted draft and URL before clicking.
+        if (prior && expectedUrl && ["focus", "prepare", "confirm", "send"].includes(input?.action ?? "")) {
+          const startedAt = Date.now();
+          const sample = await page.evaluate(sampleGoalPage, { marker: prior, url: expectedUrl });
+          assertActive();
+          if (!isGoalPageReadFresh(startedAt)) denyPreviousTurn("chat_previous_turn_unknown", input.action);
+          if (sample?.roomMatch && sample.roomLimit && sample.draft !== true && input.action === "focus") {
+            denyPreviousTurn("chat_conversation_length", input.action);
+          }
+          if (sample?.roomMatch && input.action === "focus" && sample.draft === true) {
+            denyPreviousTurn("chat_previous_draft_present", input.action);
+          }
+          if (!sample?.roomMatch || (input.action === "focus" && sample.draft !== false)) {
+            // The new document can have a composer before its transcript is
+            // hydrated. Let the core's bounded readiness loop re-read it.
+            // No text or click is permitted until the original marker matches.
+            if (restoring && input.action === "focus" && sample?.draft === null && await page.url() === expectedUrl) {
+              assertActive();
+              return { ready: false, phase: "unknown", reason: "chat_previous_turn_unknown" } as Awaited<R>;
+            }
+            denyPreviousTurn("chat_previous_turn_changed", input.action);
+          }
+          if (restoring && input.action === "focus") {
+            // A cold view does not need debugger input to read the transcript.
+            // Check for a restored draft before giving the page focus.
+            await page.focus();
+            assertActive();
+            const focusedAt = Date.now();
+            const focused = await page.evaluate(sampleGoalPage, { marker: prior, url: expectedUrl });
+            assertActive();
+            if (!isGoalPageReadFresh(focusedAt)) denyPreviousTurn("chat_previous_turn_unknown", input.action);
+            if (focused?.roomMatch && focused.draft === true) denyPreviousTurn("chat_previous_draft_present", input.action);
+            if (!focused?.roomMatch || focused.draft !== false) denyPreviousTurn("chat_previous_turn_changed", input.action);
+            restoring = false;
+          }
+        }
+        const observedAt = Date.now();
         const result = await page.evaluate<A, R>(fn, args);
         assertActive();
+        if (id.startsWith("goal-") && input?.action === "observe" && input.marker && input.expectedUrl
+          && CHAT_CONVERSATION.test(input.expectedUrl) && isGoalPageReadFresh(observedAt)) {
+          const sample = await page.evaluate(sampleGoalPage, { marker: input.marker, url: input.expectedUrl }).catch(() => undefined);
+          assertActive();
+          if (typeof sample?.roomMatch === "boolean" && isGoalPageReadFresh(observedAt)) {
+            if (!activity.has(id) && activity.size >= 128) activity.delete(activity.keys().next().value!);
+            const entry = activity.get(id) ?? new GoalPageActivity();
+            entry.record(input.marker, sample, observedAt);
+            activity.set(id, entry);
+          }
+        }
         return result;
       },
       insertText(text) { assertActive(); return page.insertText(text); },
-      focus() { assertActive(); return page.focus(); },
-      load(url) { assertActive(); return page.load(url); },
+      focus() {
+        assertActive();
+        if (!restoring) return page.focus();
+      },
+      async load(url) {
+        assertActive();
+        if (prior && expectedUrl) {
+          const currentUrl = await page.url();
+          assertActive();
+          if (url !== expectedUrl || !restoring || (currentUrl !== "" && currentUrl !== "about:blank")) {
+            denyPreviousTurn("chat_previous_turn_changed");
+          }
+        }
+        await page.load(url);
+        assertActive();
+      },
       url() { assertActive(); return page.url(); },
-      ...(page.cdp && { cdp: guardedCdp(page.cdp, assertActive) }),
+      ...(page.cdp && { cdp: guardedCdp(page.cdp, assertActive, submission?.requireAccountMatch ? checkAccount : undefined) }),
     };
   }
 

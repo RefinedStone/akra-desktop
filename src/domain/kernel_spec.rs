@@ -146,9 +146,9 @@ spec_names! {
         SyncIssues => "sync_issues",
             "Request an immediate issue collection cycle. Concurrent requests coalesce. The command accepts scheduling; the issues event reports a later ledger revision. Off mode rejects the request.";
         SubmitDelegation => "submit_delegation",
-            "Accept one text-only ChatGPT delegation using a durable request key.";
+            "Accept one text-only delegation job using a durable request key. `backend: dot_room` sends it to the user's dot; dot jobs run one at a time, later jobs wait in line, and a sent dot job cannot be stopped.";
         CancelDelegation => "cancel_delegation",
-            "Cancel one text-only ChatGPT delegation by ID.";
+            "Cancel one delegation job by ID. With `only_if_not_sent: true`, cancel only a job that was not sent yet.";
         CheckpointDelegation => "checkpoint_delegation",
             "Record progress through the trusted delegation callback channel.";
         ReportDelegationResult => "report_delegation_result",

@@ -61,20 +61,78 @@ pub(crate) fn verify_client_owner(stream: &super::ClientConnection) -> Result<()
     }
     #[cfg(windows)]
     {
-        use std::os::windows::io::AsRawHandle;
-        let mut process = 0;
-        // SAFETY: the connected server handle and the process-id output remain valid.
-        if unsafe {
-            windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId(
-                stream.as_raw_handle().cast(),
-                &mut process,
-            )
-        } == 0
-        {
-            bail!("private IPC peer identity is unavailable");
-        }
-        windows::verify_process_owner(process)
+        windows::verify_process_owner(client_process_id(stream)?)
     }
+}
+
+#[cfg(windows)]
+fn client_process_id(stream: &super::ClientConnection) -> Result<u32> {
+    use std::os::windows::io::AsRawHandle;
+    let mut process = 0;
+    // SAFETY: the connected server handle and the process-id output remain valid.
+    if unsafe {
+        windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId(
+            stream.as_raw_handle().cast(),
+            &mut process,
+        )
+    } == 0
+        || process == 0
+    {
+        bail!("private IPC peer identity is unavailable");
+    }
+    Ok(process)
+}
+
+/// Prototype only. Same OS owner is necessary, never sufficient for a Chat account.
+#[cfg(all(test, windows))]
+#[derive(Clone, Eq, PartialEq)]
+pub(crate) struct PairedOwnerProcess {
+    pid: u32,
+    birth: String,
+}
+
+#[cfg(all(test, windows))]
+impl PairedOwnerProcess {
+    pub(crate) fn simulated_reused_pid(&self) -> Self {
+        Self {
+            pid: self.pid,
+            birth: format!("{}:different-synthetic-birth", self.birth),
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+pub(crate) fn verify_paired_owner_process(
+    stream: &super::ClientConnection,
+) -> Result<PairedOwnerProcess> {
+    paired_process(|| client_process_id(stream), || verify_client_owner(stream))
+}
+
+#[cfg(all(test, windows))]
+pub(crate) fn verify_paired_owner_server(
+    stream: &PrivateIpcClientConnection,
+) -> Result<PairedOwnerProcess> {
+    paired_process(|| server_process_id(stream), || verify_server_owner(stream))
+}
+
+#[cfg(all(test, windows))]
+fn paired_process(
+    process: impl Fn() -> Result<u32>,
+    verify_owner: impl Fn() -> Result<()>,
+) -> Result<PairedOwnerProcess> {
+    fn birth(pid: u32) -> Result<String> {
+        crate::process_liveness::required_process_start_identity(pid)
+            .map_err(|_| anyhow::anyhow!("private IPC peer birth identity is unavailable"))
+    }
+
+    let pid = process()?;
+    verify_owner()?;
+    let before = birth(pid)?;
+    verify_owner()?;
+    if process()? != pid || birth(pid)? != before {
+        bail!("private IPC peer identity changed");
+    }
+    Ok(PairedOwnerProcess { pid, birth: before })
 }
 
 pub(crate) fn verify_server_owner(stream: &PrivateIpcClientConnection) -> Result<()> {
@@ -84,20 +142,26 @@ pub(crate) fn verify_server_owner(stream: &PrivateIpcClientConnection) -> Result
     }
     #[cfg(windows)]
     {
-        use std::os::windows::io::AsRawHandle;
-        let mut process = 0;
-        // SAFETY: the connected client handle and the process-id output remain valid.
-        if unsafe {
-            windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId(
-                stream.as_raw_handle().cast(),
-                &mut process,
-            )
-        } == 0
-        {
-            bail!("private IPC peer identity is unavailable");
-        }
-        windows::verify_process_owner(process)
+        windows::verify_process_owner(server_process_id(stream)?)
     }
+}
+
+#[cfg(windows)]
+fn server_process_id(stream: &PrivateIpcClientConnection) -> Result<u32> {
+    use std::os::windows::io::AsRawHandle;
+    let mut process = 0;
+    // SAFETY: the connected client handle and the process-id output remain valid.
+    if unsafe {
+        windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId(
+            stream.as_raw_handle().cast(),
+            &mut process,
+        )
+    } == 0
+        || process == 0
+    {
+        bail!("private IPC peer identity is unavailable");
+    }
+    Ok(process)
 }
 
 /// A secret helper never writes to a terminal or an ordinary redirected file.

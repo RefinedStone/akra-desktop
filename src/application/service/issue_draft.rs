@@ -90,6 +90,58 @@ struct Conventions {
     template: IssueTemplateResolution,
 }
 
+impl Conventions {
+    fn resolve(
+        policy: &IssuePolicyService,
+        template: &IssueTemplateService,
+        cwd: &str,
+    ) -> Result<Self> {
+        let policy = policy.resolve(cwd)?;
+        let template = template.resolve(cwd, policy.convention.template.as_deref());
+        Ok(Self {
+            jira_fields: None,
+            policy_version: policy_version(&policy),
+            policy,
+            template,
+        })
+    }
+}
+
+/// Reuse the ADE GitHub preview without creating an issue writer, journal, Vault
+/// or provider. The caller supplies an already-verified primary workspace.
+pub(crate) fn preview_github_draft(
+    policy: &IssuePolicyService,
+    template: &IssueTemplateService,
+    automation: &IssueAutomationPolicyService,
+    workspace: &str,
+    text: &IssueDraftText,
+    labels: &[String],
+) -> Result<IssueDraftPreview> {
+    let conventions = Conventions::resolve(policy, template, workspace)?;
+    Ok(preview_draft(
+        &conventions,
+        Some(automation),
+        (workspace, crate::domain::issue_work::IssueProvider::GitHub),
+        text,
+        labels,
+    ))
+}
+
+fn preview_draft(
+    conventions: &Conventions,
+    automation: Option<&IssueAutomationPolicyService>,
+    target: (&str, crate::domain::issue_work::IssueProvider),
+    text: &IssueDraftText,
+    labels: &[String],
+) -> IssueDraftPreview {
+    let mut preview = evaluate(conventions, text, None).0;
+    readiness::attach(
+        &mut preview,
+        readiness::inspect(automation, target, conventions, text, labels),
+    );
+    preview
+}
+
 impl IssueDraftService {
     pub fn new(
         policy: IssuePolicyService,
@@ -135,16 +187,7 @@ impl IssueDraftService {
     }
 
     fn conventions(&self, cwd: &str) -> Result<Conventions> {
-        let policy = self.policy.resolve(cwd)?;
-        let template = self
-            .template
-            .resolve(cwd, policy.convention.template.as_deref());
-        Ok(Conventions {
-            jira_fields: None,
-            policy_version: policy_version(&policy),
-            policy,
-            template,
-        })
+        Conventions::resolve(&self.policy, &self.template, cwd)
     }
 
     fn workspace_dir(&self, cwd: &str) -> Result<String> {
@@ -335,28 +378,17 @@ impl IssueDraftPort for IssueDraftService {
     fn preview(&self, request: IssueDraftPreviewRequest) -> Result<IssueDraftPreview> {
         let target = self.scoped_target(request.target)?;
         let conventions = self.target_conventions(&target)?;
-        let mut preview = evaluate(&conventions, &request.text, None).0;
-        readiness::attach(
-            &mut preview,
-            readiness::inspect(
-                self.automation_policy.as_deref(),
-                (
-                    &target.cwd,
-                    match &target.location {
-                        IssueDraftLocation::GitHub { .. } => {
-                            crate::domain::issue_work::IssueProvider::GitHub
-                        }
-                        IssueDraftLocation::Jira { .. } => {
-                            crate::domain::issue_work::IssueProvider::Jira
-                        }
-                    },
-                ),
-                &conventions,
-                &request.text,
-                &request.expected_labels,
-            ),
-        );
-        Ok(preview)
+        let provider = match target.location {
+            IssueDraftLocation::GitHub { .. } => crate::domain::issue_work::IssueProvider::GitHub,
+            IssueDraftLocation::Jira { .. } => crate::domain::issue_work::IssueProvider::Jira,
+        };
+        Ok(preview_draft(
+            &conventions,
+            self.automation_policy.as_deref(),
+            (&target.cwd, provider),
+            &request.text,
+            &request.expected_labels,
+        ))
     }
 
     fn publish(&self, request: IssueDraftPublishRequest) -> Result<IssueDraftPublished> {
@@ -514,7 +546,43 @@ fn evaluate(
         ),
         None => gate_issue_publish(&masked.shared_copy, requirements.as_ref()),
     };
-    let (errors, validator_absent) = match &gate {
+    let (errors, validator_absent) = gate_feedback(&gate);
+    let preview = IssueDraftPreview::Ready {
+        markers: masked
+            .masked_spans
+            .iter()
+            .map(|span| IssueDraftMarker {
+                marker: span.marker.clone(),
+                field: match span.field {
+                    IssueTextField::Title => IssueDraftField::Title,
+                    IssueTextField::Body => IssueDraftField::Body,
+                },
+            })
+            .collect(),
+        errors,
+        validator_absent,
+        publishable: gate.is_ok(),
+        approval: IssueDraftApproval {
+            shared_copy_hash: IssueFieldHash::of_fields(
+                &masked.shared_copy.title,
+                &masked.shared_copy.body,
+            ),
+            policy_version: conventions.policy_version.clone(),
+            template_version: conventions.template.version().map(str::to_string),
+        },
+        shared_copy: masked.shared_copy,
+        readiness: None,
+    };
+    (
+        preview,
+        gate.ok().map(|passed| (passed, masked.masked_spans)),
+    )
+}
+
+fn gate_feedback(
+    gate: &std::result::Result<IssueValidationPassed, IssuePublishBlocked>,
+) -> (Vec<IssueDraftValidationError>, bool) {
+    match gate {
         Ok(_) => (Vec::new(), false),
         Err(IssuePublishBlocked::ValidatorAbsent) => (Vec::new(), true),
         Err(IssuePublishBlocked::Invalid(errors)) => {
@@ -546,37 +614,7 @@ fn evaluate(
             }],
             false,
         ),
-    };
-    let preview = IssueDraftPreview::Ready {
-        markers: masked
-            .masked_spans
-            .iter()
-            .map(|span| IssueDraftMarker {
-                marker: span.marker.clone(),
-                field: match span.field {
-                    IssueTextField::Title => IssueDraftField::Title,
-                    IssueTextField::Body => IssueDraftField::Body,
-                },
-            })
-            .collect(),
-        errors,
-        validator_absent,
-        publishable: gate.is_ok(),
-        approval: IssueDraftApproval {
-            shared_copy_hash: IssueFieldHash::of_fields(
-                &masked.shared_copy.title,
-                &masked.shared_copy.body,
-            ),
-            policy_version: conventions.policy_version.clone(),
-            template_version: conventions.template.version().map(str::to_string),
-        },
-        shared_copy: masked.shared_copy,
-        readiness: None,
-    };
-    (
-        preview,
-        gate.ok().map(|passed| (passed, masked.masked_spans)),
-    )
+    }
 }
 
 /// 클라이언트의 구간(UTF-16 위치)을 마스킹의 구간(바이트 위치)으로 옮긴다. 글 밖이나 문자 중간이면 `None` 이다.

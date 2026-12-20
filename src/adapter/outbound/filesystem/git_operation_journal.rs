@@ -4,6 +4,9 @@
 //! 파일은 저장소 밖에 있다. runtime 디렉터리는 현재 사용자 전용이고, 조립하는 쪽이 준비해서 넘긴다 (커널 잠금
 //! 파일과 같다). 쓰기는 옆 파일에 쓴 뒤 이름을 바꾼다: 쓰는 도중에 데몬이 죽어도 앞의 일지가 남는다.
 
+mod inspection;
+pub(crate) use inspection::{JournalStatus, inspect};
+
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 

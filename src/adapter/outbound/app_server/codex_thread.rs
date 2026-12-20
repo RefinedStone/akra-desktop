@@ -25,6 +25,8 @@ use crate::domain::turn_terminal::{ConversationTurnErrorInfo, ConversationTurnTe
 pub(super) mod account_limits;
 pub(crate) mod auxiliary;
 mod driver;
+#[cfg(test)]
+mod goal_contract;
 pub(crate) use driver::CodexThreadDriver;
 
 const MAX_TEXT_BYTES: usize = 1_048_576;
@@ -32,7 +34,6 @@ const AUTH_UNAVAILABLE: &str = "codex_auth_unavailable";
 const UNAVAILABLE: &str = "codex_unavailable";
 const CONFIG_INCOMPATIBLE: &str = "codex_config_incompatible";
 const CHATGPT_BASE_URL: &str = "https://chatgpt.com/backend-api/";
-const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 const DISABLED_FEATURES: &[&str] = &[
     "shell_tool",
     "unified_exec",
@@ -76,6 +77,12 @@ impl CodexThreadBackend {
             Ok((mut connection, _, _)) => connection.read_account_quota(),
             Err(_) => IssueAccountQuota::Unknown,
         }
+    }
+    /// plan 43 §5.5 계량 가드의 읽기이다. 턴을 시작하지 않는다. 읽지 못하면 없다.
+    pub(crate) fn read_usage(&self) -> Option<crate::domain::delegation::usage::UsageReading> {
+        let directory = IsolatedDirectory::create().ok()?;
+        let (mut connection, _, _) = self.connect_authenticated(&directory).ok()?;
+        connection.read_usage()
     }
     #[cfg(test)]
     fn probe(&self) -> Result<()> {
@@ -459,7 +466,9 @@ fn read_checked_config(
         || config["web_search"] != "disabled"
         || config["model_provider"] != "openai"
         || config["chatgpt_base_url"] != CHATGPT_BASE_URL
-        || config["openai_base_url"] != OPENAI_BASE_URL
+        // Unset is the only safe value: an explicit openai_base_url replaces the
+        // ChatGPT backend and a subscription login then fails with 401.
+        || !config["openai_base_url"].is_null()
     {
         return Err(CONFIG_INCOMPATIBLE);
     }

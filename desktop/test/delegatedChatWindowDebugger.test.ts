@@ -19,8 +19,11 @@ vi.mock("electron", async () => {
     isDestroyed() { return this.destroyed; }
     close() { this.destroyed = true; this.debugger.attached = false; }
     getURL() { return this.url; }
-    async loadURL(url: string) { this.url = url; }
+    loading = false;
+    isLoadingMainFrame() { return this.loading; }
+    loadURL = vi.fn(async (url: string) => { this.url = url; });
     focus() {}
+    enableDeviceEmulation = vi.fn();
     disableDeviceEmulation = vi.fn();
     setWindowOpenHandler() {}
   }
@@ -69,6 +72,7 @@ test("a manual handoff detaches the debugger before the person takes the view", 
   cdp.attach("1.3");
   const detached = vi.fn();
   cdp.on("detach", detached);
+  window.enableAutomationEmulation(window.getContents(), { viewSize: { width: 1000, height: 780 }, screenSize: { width: 1000, height: 780 }, viewPosition: { x: 0, y: 0 }, screenPosition: "desktop", deviceScaleFactor: 0, scale: 1 });
   await window.openForManualUse();
   expect(cdp.isAttached()).toBe(false);
   expect((window.getContents() as unknown as { disableDeviceEmulation: ReturnType<typeof vi.fn> }).disableDeviceEmulation).toHaveBeenCalledTimes(1);
@@ -93,4 +97,29 @@ test("a failed detach still revokes automation and destroys the view, then repor
   expect(() => closing.close()).toThrow("detach failed");
   expect(contents.isDestroyed()).toBe(true);
   expect(closing.getContents()).not.toBe(contents);
+});
+
+test.each([
+  ["same", "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc", false, true, 0],
+  ["another live document", "https://chatgpt.com/c/87654321-1234-1234-1234-123456789abc", false, false, 0],
+  ["blank", "about:blank", false, true, 1],
+  ["fresh empty", "", false, true, 1],
+  ["navigation pending", "about:blank", true, false, 0],
+] as const)("manual inspection preserves the live document: %s", async (_name, url, loading, opened, loads) => {
+  const window = new DelegatedChatWindow();
+  const contents = window.getContents() as unknown as {
+    url: string; loading: boolean; loadURL: ReturnType<typeof vi.fn>;
+  };
+  contents.url = url;
+  contents.loading = loading;
+  const target = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
+  try {
+    expect(await window.openForManualUse(target)).toBe(opened);
+    expect(window.isManual).toBe(true);
+    expect(contents.loadURL).toHaveBeenCalledTimes(loads);
+    expect((contents as unknown as { disableDeviceEmulation: ReturnType<typeof vi.fn> }).disableDeviceEmulation).not.toHaveBeenCalled();
+    expect(contents.url).toBe(loads ? target : url);
+  } finally {
+    window.close();
+  }
 });

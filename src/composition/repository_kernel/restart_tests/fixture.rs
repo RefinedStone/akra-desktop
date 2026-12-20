@@ -451,6 +451,28 @@ impl Fixture {
         )
     }
 
+    pub(super) fn unreadable_service(&self) -> Arc<IssueCollectionService> {
+        let store = Arc::new(SqliteIssueAutomationStoreAdapter::new(|_| {
+            bail!("fixture: persisted authority cannot be read")
+        }));
+        let autonomy = IssueAutonomyService::new(
+            self.workspace.clone(),
+            store.clone(),
+            IssueAutomationPolicyService::new(self.policy.clone()),
+            self.execution.clone(),
+        );
+        Arc::new(
+            IssueCollectionService::new(
+                self.workspace.clone(),
+                store,
+                self.source.clone(),
+                Arc::new(Origin),
+                IssuePolicyService::new(Arc::new(Disclosure)),
+            )
+            .with_autonomy(Arc::new(autonomy)),
+        )
+    }
+
     pub(super) fn recover(
         &self,
         admission: Arc<IssueBindingAdmission>,

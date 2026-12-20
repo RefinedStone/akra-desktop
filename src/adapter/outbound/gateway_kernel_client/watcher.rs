@@ -1,5 +1,5 @@
 //! Watch Kernel values and forward them into the owning client's event channel.
-use super::{CONNECT_TIMEOUT, answer, connect, next_json, send};
+use super::{answer, next_json, send};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -8,9 +8,6 @@ use tokio_tungstenite::WebSocketStream;
 
 /// The current values a kernel client keeps: the query answers and the events that carry the same value.
 pub(super) const WATCHED_VALUES: [&str; 3] = ["sessions", "auto_follow", "thread_activity"];
-
-const WATCH_SYNC_TIMEOUT: Duration = Duration::from_secs(15);
-const RECONNECT_DELAY: Duration = Duration::from_secs(1);
 
 /// An update of a client that stays attached to the Gateway kernel.
 pub(crate) enum KernelValueUpdate {
@@ -159,74 +156,4 @@ pub(super) async fn watch_kernel_values<S: AsyncRead + AsyncWrite + Unpin>(
         .await
         .context("Gateway kernel synchronization timed out")??;
     }
-}
-
-/// Start the watcher and return the bounded refresh mailbox. Dropping it also
-/// terminates a healthy idle watcher; the initial/sync waits have deadlines.
-pub(crate) fn spawn_kernel_value_watcher<T>(
-    workspace: String,
-    client_name: &'static str,
-    updates: std::sync::mpsc::Sender<T>,
-) -> Result<tokio::sync::mpsc::Sender<()>>
-where
-    T: From<KernelValueUpdate> + Send + 'static,
-{
-    let (refresh, mut requests) = tokio::sync::mpsc::channel(1);
-    std::thread::Builder::new()
-        .name("akra-kernel-value-watcher".to_string())
-        .spawn(move || {
-            while !requests.is_closed() {
-                let result =
-                    watch_kernel_values_once(&workspace, client_name, &mut requests, |update| {
-                        updates.send(update.into()).is_ok()
-                    });
-                if requests.is_closed() {
-                    return;
-                }
-                let reason = match result {
-                    Ok(()) => "the Gateway closed the connection".to_string(),
-                    Err(error) => format!("{error:#}"),
-                };
-                if updates
-                    .send(KernelValueUpdate::Disconnected(reason).into())
-                    .is_err()
-                {
-                    return;
-                }
-                std::thread::sleep(RECONNECT_DELAY);
-            }
-        })
-        .context("failed to start the kernel value watcher thread")?;
-    Ok(refresh)
-}
-
-fn watch_kernel_values_once(
-    workspace: &str,
-    client_name: &str,
-    refresh: &mut tokio::sync::mpsc::Receiver<()>,
-    forward: impl FnMut(KernelValueUpdate) -> bool,
-) -> Result<()> {
-    let endpoint = crate::gateway_endpoint::client_endpoint()?;
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?
-        .block_on(async {
-            let (mut socket, _) = tokio::time::timeout(CONNECT_TIMEOUT, async {
-                let stream = connect(&endpoint).await?;
-                Ok::<_, anyhow::Error>(
-                    tokio_tungstenite::client_async("ws://localhost/rpc", stream).await?,
-                )
-            })
-            .await
-            .context("Gateway connection or WebSocket handshake timed out")??;
-            watch_kernel_values(
-                &mut socket,
-                workspace,
-                client_name,
-                refresh,
-                WATCH_SYNC_TIMEOUT,
-                forward,
-            )
-            .await
-        })
 }

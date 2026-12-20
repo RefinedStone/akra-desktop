@@ -11,7 +11,6 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 
 use crate::adapter::inbound::kernel_protocol::{AttentionItem, pr_creation_offer_item};
-use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::adapter::outbound::db::sqlite_pr_creation_offers::SqlitePrCreationOffers;
 use crate::adapter::outbound::git::repository_state::GitRepositoryStateAdapter;
 use crate::adapter::outbound::github::GithubReviewPollerAdapter;
@@ -113,13 +112,8 @@ pub(crate) fn build(workspace: &str) -> Option<Arc<PrCreationOfferService>> {
 }
 
 /// 기다리는 제안의 주의 항목이다. 읽기만 하며 파일이나 디렉터리를 만들지 않는다.
-pub(crate) fn attention_items(workspace: &str) -> Result<Vec<AttentionItem>> {
-    let Some(location) =
-        SqlitePlanningAuthorityAdapter::resolve_authority_location_for_read(workspace)?
-    else {
-        return Ok(Vec::new());
-    };
-    let journal = SqlitePrCreationOffers::new(location.runtime_dir.into());
+pub(crate) fn attention_items(runtime_dir: std::path::PathBuf) -> Result<Vec<AttentionItem>> {
+    let journal = SqlitePrCreationOffers::new(runtime_dir);
     Ok(journal
         .pending()?
         .iter()

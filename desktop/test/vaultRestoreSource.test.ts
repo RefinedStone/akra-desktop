@@ -358,7 +358,7 @@ describe("native reconnect wire boundaries", () => {
     ["character offset instead of byte offset", (review) => { review.markers[0]!.candidates[0]!.position = 2; }],
     ["different marker bytes", (review) => { review.markers[0]!.marker = "[[other]]"; }],
     ["invalid field", (review) => { review.markers[0]!.candidates[0]!.field = "comment"; }],
-    ["unpaired surrogate", (review) => { review.published_title = "\ud800"; }],
+    ["unpaired surrogate", (review) => { review.published_title = String.fromCharCode(0xd800); }],
   ];
   it.each(malformed)("rejects %s before exposing review data", async (_name, change) => {
     const fixture = await reviewingFixture();

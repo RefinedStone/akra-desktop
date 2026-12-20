@@ -50,7 +50,14 @@ fn non_terminal_apply_rejects_before_reading_a_missing_plan_or_creating_configur
         .output()
         .unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("interactive confirmation"));
+    let failure: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        failure["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("interactive confirmation")
+    );
+    assert!(output.stderr.is_empty());
     assert_eq!(fs::read_dir(&workspace).unwrap().count(), 0);
     fixture.assert_no_startup_writes();
 }

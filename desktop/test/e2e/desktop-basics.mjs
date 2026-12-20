@@ -1,5 +1,6 @@
 // 화면 시험 (plan 26 U1, #2626): 영역별 확대와 저장, 옛 확대 값 옮기기, 탭을 확대한 뒤 브라우저 패널의 자리, 이동 기록, 대화 안 찾기, 이전 프롬프트 불러오기,
 // 창 자리 저장. 실제 codex 와 턴은 쓰지 않는다 (가짜 Gateway). userData 는 임시 폴더를 쓴다.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -86,7 +87,7 @@ try {
   check("a wheel over the sidebar does not zoom it", (await zoomOf("sidebar")) === 1);
 
   // 브라우저 패널의 내용을 125% 로 확대해도 웹 페이지는 빈 자리와 같은 곳에 있다 (#2629).
-  await page.getByTestId("browser-toggle").click();
+  await clickTool(page, "browser-toggle");
   await page.getByTestId("browser-slot").waitFor({ timeout: 10_000 });
   await page.evaluate(() => {
     window.akra.zoom.step("panel:browser", "in");
@@ -119,7 +120,7 @@ try {
     window.akra.zoom.step("panel:browser", "reset");
   });
   check("the browser tab resets", await zoomIs("panel:browser", 1));
-  await page.getByTestId("browser-toggle").click();
+  await clickTool(page, "browser-toggle");
 
   // 이동 기록: 새 스레드 화면 → 스레드 → 뒤로 → 앞으로.
   check("back is off before the first move", await page.getByTestId("nav-back").isDisabled());

@@ -29,6 +29,10 @@ operation. A user-initiated ordinary rename retains its existing semantics.
 | No parent history, hidden instructions, files, tools, hooks, or credentials | [`thread/sample`](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/app-server/src/thread_sample.rs) loads the parent's effective model history. A short prompt and a tool-interception hook do not make that a bounded, redacted request. |
 | Real provider capability and source correlation | `thread/prediction/request` is a stub in the [investigated dispatcher](https://github.com/openai/codex/blob/1f9549e265e3ed7604710aae4d12eb82557a7a0c/codex-rs/app-server/src/message_processor.rs). An unsolicited prediction notification is not a negotiated adapter. No Claude execution path or alternate provider is authorized here. |
 
+On Windows, Codex 0.175.0 ran user hooks in the sample fork after both success
+and cancellation. The sample request to the local Responses fixture kept its MCP
+tool declaration with `disableMcp: true`. [Validation record](../../validation/next-prompt-sample-2914.md#hook과-mcp-실행-관찰)
+
 Status at Codex 0.171.0: the Codex adapter declares `auxiliary_title` and
 `auxiliary_next_prompt` as `unsupported` in runtime capability contract version 3.
 An adapter without a declaration, or an older DTO without the next-prompt field,
@@ -63,6 +67,17 @@ zero-cost usage. Keep typing, manual rename, and queued user input available.
   interaction revision at acceptance. IME, file menus, attachments and focus
   traversal take precedence. Enter alone must never accept, send or queue it.
   Editing and erasing a draft invalidates the previous suggestion.
+
+For an eligible next-prompt request, the Gateway can read existing task
+authority for the verified local conversation. It sends the planning and
+evidence revisions with the counts of current host verification passes and
+failures for tasks linked to that conversation. Missing, incomplete or
+unavailable evidence is omitted. The generation result is discarded if its
+evidence changes before the model returns. The request contains no task IDs,
+task descriptions or artifacts. Desktop requests this evidence only when the
+Gateway advertises the acceptance check. Tab or button acceptance uses a
+single-use token to check the evidence again without a model call. Desktop
+checks the draft and input focus again before it inserts the candidate.
 
 Test negotiation, isolation, input/output boundaries, stale callbacks and
 draft-only acceptance against a fake transport before enabling any route.

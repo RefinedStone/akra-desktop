@@ -9,7 +9,7 @@ use crate::application::port::outbound::agent_backend_port::ApprovalCard;
 /// `Thread.modelProvider` 와 `thread/start` 응답의 공급자 이름이다.
 pub(super) const MODEL_PROVIDER: &str = "chatgpt";
 /// 기본 모델의 id 이다. 모델 목록은 `model.rs` 에 있다.
-pub(super) const MODEL_ID: &str = "chatgpt-thinking";
+pub(super) const MODEL_ID: &str = "chatgpt-legacy-gpt-6";
 /// `Thread.cliVersion` 이다. Codex 가 아니라 이 shim 이 만든 thread 임을 보인다.
 pub(super) const SHIM_VERSION: &str = concat!("akra-chatgpt-shim/", env!("CARGO_PKG_VERSION"));
 
@@ -34,6 +34,25 @@ pub(super) fn thread(thread: &StoredThread, include_turns: bool) -> Value {
         "source": "appServer",
         "name": null,
         "turns": turns,
+        "akraExecution": execution(record),
+    })
+}
+
+/// Where the thread's tools run (plan 38 §5.6). Desktop reads this, not `cwd`. `toolHost` is `null` for
+/// a thread without tools; `recorded` is false for a thread from before S4. A remote thread has no
+/// `workspace` on this PC.
+fn execution(record: &super::store::ThreadRecord) -> Value {
+    let remote = record
+        .tool_host
+        .as_ref()
+        .is_some_and(|host| host.location == "remote");
+    json!({
+        "recorded": record.tool_host_recorded,
+        "toolHost": record.tool_host.as_ref().map(|host| json!({
+            "id": host.id, "label": host.label, "location": host.location,
+        })),
+        "workspace": (!remote).then_some(&record.cwd),
+        "taskScope": record.task_scope,
     })
 }
 
@@ -51,6 +70,12 @@ pub(super) fn turn(turn: &StoredTurn) -> Value {
     json!({
         "id": record.id,
         "items": turn.items,
+        "akraWebHostId": record.web_host_id,
+        "akraRequestId": record.client_request.as_ref().map(|request| &request.id),
+        "akraDelivery": if record.send_observed { "observed" } else if record.send_started || record.client_request.is_none() {
+            "unknown"
+        } else if record.status == "inProgress" { "queued" } else { "not_sent" },
+        "akraApprovalClicks": record.approval_clicks,
         "status": record.status,
         "startedAt": record.started_at,
         "completedAt": record.completed_at,
@@ -64,7 +89,7 @@ pub(super) fn turn(turn: &StoredTurn) -> Value {
 pub(super) fn thread_session(thread_value: Value, cwd: &str) -> Value {
     json!({
         "thread": thread_value,
-        "model": MODEL_ID,
+        "model": thread_value["model"].as_str().unwrap_or(MODEL_ID),
         "modelProvider": MODEL_PROVIDER,
         "cwd": cwd,
         "approvalPolicy": "never",

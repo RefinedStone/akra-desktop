@@ -370,3 +370,77 @@ async fn auxiliary_wire_shared_process_counts_busy_and_connection_cancelled() {
         .unwrap()
         .unwrap();
 }
+
+// #3402 review: a person's title regeneration that met a busy slot keeps its one try.
+#[tokio::test]
+async fn busy_title_regeneration_can_be_asked_again() {
+    let model = Arc::new(HeldModel {
+        entered: tokio::sync::Notify::new(),
+        calls: AtomicUsize::new(0),
+    });
+    let service = Arc::new(ConversationAuxiliary::new(model.clone()));
+    let (mut first, first_session) = connect(service.clone(), None, false).await;
+    let (mut second, second_session) = connect(service, None, false).await;
+    accept_fixture_turn(&mut first).await;
+    accept_fixture_turn(&mut second).await;
+    let next = json!({"kind":"nextPrompt","threadId":"t","turnId":"u","user":"fix Kafka","assistant":"done"});
+    first
+        .send(Message::text(
+            json!({"jsonrpc":"2.0","id":"held","method":"akra/auxiliary/generate","params":next})
+                .to_string(),
+        ))
+        .await
+        .unwrap();
+    tokio::time::timeout(TEST_TIMEOUT, model.entered.notified())
+        .await
+        .unwrap();
+    let regenerate =
+        json!({"kind":"title","threadId":"t","turnId":"u","user":"fix Kafka","assistant":"done"});
+    assert_eq!(
+        kernel_request(
+            &mut second,
+            "busy",
+            "akra/auxiliary/generate",
+            regenerate.clone()
+        )
+        .await["result"]["status"],
+        "busy"
+    );
+    first.close(None).await.unwrap();
+    drop(first);
+    tokio::time::timeout(TEST_TIMEOUT, first_session)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        loop {
+            let usage =
+                kernel_request(&mut second, "usage", "akra/auxiliary/usage", json!({})).await;
+            if usage["result"]["nextPrompt"]["outcomes"]["cancelled"] == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    second
+        .send(Message::text(
+            json!({"jsonrpc":"2.0","id":"again","method":"akra/auxiliary/generate","params":regenerate})
+                .to_string(),
+        ))
+        .await
+        .unwrap();
+    tokio::time::timeout(TEST_TIMEOUT, model.entered.notified())
+        .await
+        .unwrap();
+    assert_eq!(model.calls.load(Ordering::SeqCst), 2);
+    second.close(None).await.unwrap();
+    drop(second);
+    tokio::time::timeout(TEST_TIMEOUT, second_session)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}

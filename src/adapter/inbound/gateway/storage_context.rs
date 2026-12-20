@@ -10,6 +10,7 @@ const MAX_PENDING: usize = 64;
 #[derive(Clone)]
 pub(super) struct VerifiedConversation {
     pub thread_id: String,
+    pub cwd: Option<String>,
     pub epoch: u64,
     pub current_epoch: Arc<AtomicU64>,
 }
@@ -18,6 +19,7 @@ struct State {
     pending: BTreeMap<String, Pending>,
     ambiguous: BTreeSet<String>,
     thread: Option<String>,
+    cwd: Option<String>,
     tracking_lost: bool,
 }
 struct Pending {
@@ -47,6 +49,15 @@ impl StorageConversationContext {
             if requested.is_some_and(|thread| Self::matches_thread(&state, thread)) {
                 self.advance(&mut state);
             }
+        }
+        if method == "turn/start"
+            && value["params"]["threadId"].as_str() == state.thread.as_deref()
+            && let Some(cwd) = value["params"]["cwd"].as_str()
+            && state.cwd.as_deref() != Some(cwd)
+        {
+            // A turn can override the workspace. Wait for a new upstream thread snapshot
+            // before approving any more repository metadata for this connection.
+            state.cwd = None;
         }
         let Some(id) = value
             .get("id")
@@ -148,6 +159,11 @@ impl StorageConversationContext {
             return;
         }
         state.thread = Some(thread.to_owned());
+        state.cwd = value
+            .pointer("/result/thread/cwd")
+            .and_then(Value::as_str)
+            .filter(|cwd| !cwd.is_empty() && cwd.len() <= 4096)
+            .map(str::to_owned);
     }
     pub(super) fn current(&self) -> Option<VerifiedConversation> {
         let state = self.state.lock().unwrap();
@@ -156,9 +172,16 @@ impl StorageConversationContext {
         }
         Some(VerifiedConversation {
             thread_id: state.thread.clone()?,
+            cwd: state.cwd.clone(),
             epoch: self.epoch.load(Ordering::Acquire),
             current_epoch: self.epoch.clone(),
         })
+    }
+
+    pub(super) fn available_request_id(&self, id: &Value) -> bool {
+        let state = self.state.lock().unwrap();
+        let id = id.to_string();
+        !state.tracking_lost && !state.pending.contains_key(&id) && !state.ambiguous.contains(&id)
     }
     pub(super) fn invalidate(&self) {
         let mut state = self.state.lock().unwrap();
@@ -179,9 +202,11 @@ impl StorageConversationContext {
         state.pending.clear();
         state.ambiguous.clear();
         state.thread = None;
+        state.cwd = None;
     }
     fn advance(&self, state: &mut State) -> u64 {
         state.thread = None;
+        state.cwd = None;
         self.epoch.fetch_add(1, Ordering::AcqRel) + 1
     }
 }

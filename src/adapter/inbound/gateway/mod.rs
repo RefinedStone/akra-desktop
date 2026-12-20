@@ -12,7 +12,6 @@ mod confirmation;
 mod context;
 mod delegation;
 pub(crate) use delegation::Delegations;
-pub(crate) use delegation::{advance_pr_review, expire_pr_reviews};
 mod conversation_workspace;
 mod dots;
 mod evidence_preview;
@@ -22,6 +21,7 @@ mod hosts;
 mod issue;
 mod issue_draft;
 mod kernel;
+mod lifecycle;
 mod listener;
 mod mcp;
 mod provider_credentials;
@@ -34,6 +34,8 @@ mod storage_context;
 #[cfg(test)]
 mod tests;
 mod turn_activity;
+mod turn_context;
+mod web_conversation;
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -49,6 +51,7 @@ pub(crate) use self::mcp::GatewayMcpHub;
 use self::recorder::GatewayRecorder;
 use crate::composition::production;
 use crate::composition::repository_kernel::RepositoryKernelRegistry;
+use crate::gateway_endpoint::INSTANCE_LOCK_FILE_NAME;
 
 const USAGE: &str = "\
 Usage: akra-gateway
@@ -63,7 +66,6 @@ Options:
   -h, --help        Show this help
   --print-endpoint  Print the local endpoint without starting or changing the profile
 ";
-const INSTANCE_LOCK_FILE_NAME: &str = "gateway.lock";
 /// macOS 의 `sun_path` 는 NUL 을 포함해 104 바이트이다.
 #[cfg(unix)]
 const MAX_UNIX_SOCKET_PATH_BYTES: usize = 103;
@@ -77,6 +79,8 @@ enum GatewayCommand {
     Run,
     Help,
     PrintEndpoint,
+    DesktopAgentBridge,
+    DesktopAgentConnect(String),
     DesktopBrowserBridge,
     DesktopConfirmationBridge,
     DesktopRestoreBridge,
@@ -95,6 +99,24 @@ pub async fn run_from_env() -> Result<()> {
 }
 
 pub async fn run_with_args(args: Vec<String>) -> Result<()> {
+    match args.as_slice() {
+        [command] if command == "desktop-runtime-bridge" => {
+            return super::desktop_runtime_bridge::serve().await;
+        }
+        [command] if command == "desktop-runtime-call" => {
+            return super::desktop_runtime_bridge::forward_stdio().await;
+        }
+        [command, rest @ ..] if command == "web-runtime" => {
+            let args = rest
+                .iter()
+                .map(std::ffi::OsString::from)
+                .collect::<Vec<_>>();
+            let result = super::desktop_runtime_bridge::command(&args).await?;
+            println!("{}", serde_json::to_string(&result)?);
+            return Ok(());
+        }
+        _ => {}
+    }
     if args.len() != 1 && args.iter().any(|arg| arg == "--print-endpoint") {
         bail!("--print-endpoint must be used alone");
     }
@@ -102,6 +124,12 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
         && cmd == "git-operator"
     {
         return git_operator::run(rest, &mut std::io::stdout());
+    }
+    if let [command, from, to] = args.as_slice()
+        && command == "desktop-chat-home-rename"
+    {
+        return production::publish_chat_home_entry(Path::new(from), Path::new(to))
+            .map_err(Into::into);
     }
     match parse_args(&args)? {
         GatewayCommand::Help => {
@@ -116,6 +144,12 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             );
             println!("{endpoint}");
             return Ok(());
+        }
+        GatewayCommand::DesktopAgentBridge => {
+            return super::desktop_agent_bridge::run().await;
+        }
+        GatewayCommand::DesktopAgentConnect(endpoint) => {
+            return super::desktop_agent_bridge::connect(&endpoint).await;
         }
         GatewayCommand::DesktopBrowserBridge => {
             return super::desktop_browser_bridge::run().await;
@@ -168,7 +202,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
     let akra_home = crate::configuration::akra_home_dir()?;
     let run_dir = akra_home.join(crate::gateway_endpoint::RUN_DIRECTORY_NAME);
     crate::private_directory::ensure_private_directory(&run_dir)?;
-    let _instance_lock = acquire_instance_lock(&run_dir)?;
+    let instance_lock = acquire_instance_lock(&run_dir)?;
     let providers = crate::composition::provider_credentials::build()?;
     let recovering = providers.credentials.clone();
     tokio::task::spawn_blocking(move || recovering.recover())
@@ -191,8 +225,10 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
     let recorder = GatewayRecorder::from_env(&akra_home)?.map(Arc::new);
     let listener = GatewayListener::bind(&run_dir, &providers.profile.id)?;
     let production::GatewayBackend {
+        host_recovered,
         upstream,
         other_hosts,
+        web_conversation,
         kernels,
         mcp_hub,
         work_context,
@@ -222,22 +258,22 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             "akra_gateway_extra_hosts"
         );
     }
-    let auxiliary = crate::composition::conversation_auxiliary::configured(
-        providers.profile.id.clone(),
-        upstream.snapshot().codex_version.as_deref(),
-    );
     let hosts = GatewayHosts::new(upstream, other_hosts);
     let stopping_credentials = providers.credentials.clone();
-    serve(
+    let stop = serve(
         listener,
+        host_recovered,
         hosts.clone(),
         kernels.clone(),
         session::GatewayServices {
+            stop: None,
             mcp_hub: Some(mcp_hub.clone()),
             work_context: Some(work_context),
             resource_versions: None,
             providers: Some(providers),
-            auxiliary,
+            auxiliary: None,
+            configured_auxiliary: Some(Arc::default()),
+            web_conversation,
             delegations,
             git_graph: Some(git_graph),
             git_operations: Some(git_operations),
@@ -249,13 +285,29 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             issue_drafts: Some(issue_drafts),
         },
         recorder,
+        idle_interval(),
     )
     .await;
     let _ = tokio::task::spawn_blocking(move || stopping_credentials.shutdown()).await;
     migration.shutdown().await;
-    stop_backend(hosts, kernels, mcp_hub).await;
+    finish_gateway(hosts, kernels, mcp_hub, instance_lock, stop).await;
     tracing::info!("akra_gateway_stopped");
     Ok(())
+}
+
+async fn finish_gateway(
+    hosts: GatewayHosts,
+    kernels: Arc<RepositoryKernelRegistry>,
+    mcp_hub: Arc<GatewayMcpHub>,
+    instance_lock: File,
+    stop: Option<lifecycle::PendingStop>,
+) {
+    stop_backend(hosts, kernels, mcp_hub).await;
+    // Stop is confirmed only after repository locks, backend and instance lock are released.
+    drop(instance_lock);
+    if let Some(stop) = stop {
+        stop.confirm().await;
+    }
 }
 
 /// 커널을 먼저 멈추고 그 뒤에 upstream app-server 를 멈춘다. 커널의 app-server 연결과 병렬 작업 턴은 upstream 을
@@ -271,13 +323,17 @@ async fn stop_backend(
     }
     // MCP hub 엔진은 Gateway upstream 과 별개인 app-server 이다.
     let _ = tokio::task::spawn_blocking(move || mcp_hub.shutdown()).await;
-    hosts.shutdown();
+    let _ = tokio::task::spawn_blocking(move || hosts.shutdown()).await;
 }
 
 fn parse_args(args: &[String]) -> Result<GatewayCommand> {
     match args {
         [] => Ok(GatewayCommand::Run),
         [flag] if flag == "--print-endpoint" => Ok(GatewayCommand::PrintEndpoint),
+        [command] if command == "desktop-agent-bridge" => Ok(GatewayCommand::DesktopAgentBridge),
+        [command, endpoint] if command == "desktop-agent-connect" => {
+            Ok(GatewayCommand::DesktopAgentConnect(endpoint.clone()))
+        }
         [command] if command == "desktop-browser-bridge" => {
             Ok(GatewayCommand::DesktopBrowserBridge)
         }
@@ -357,30 +413,84 @@ fn register_idle_notification(kernels: &RepositoryKernelRegistry) -> Arc<IdleNot
     notification
 }
 
+// Only the idle sweep clock is replaceable. IPC and read deadlines still use real time.
+trait IdleClock {
+    fn wait(&mut self) -> impl std::future::Future<Output = ()> + Send;
+    fn now(&self) -> Instant;
+}
+
+impl IdleClock for tokio::time::Interval {
+    async fn wait(&mut self) {
+        self.tick().await;
+    }
+
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+}
+
+fn idle_interval() -> tokio::time::Interval {
+    let mut interval = tokio::time::interval(KERNEL_IDLE_SWEEP_INTERVAL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    interval
+}
+
 async fn serve(
     mut listener: GatewayListener,
+    host_recovered: bool,
     hosts: GatewayHosts,
     kernels: Arc<RepositoryKernelRegistry>,
-    services: session::GatewayServices,
+    mut services: session::GatewayServices,
     recorder: Option<Arc<GatewayRecorder>>,
-) {
+    mut idle_sweep: impl IdleClock,
+) -> Option<lifecycle::PendingStop> {
+    let mut sessions = tokio::task::JoinSet::new();
+    let (stop_sender, mut stops) = tokio::sync::mpsc::channel(1);
+    services.stop = Some(stop_sender);
+    let mut idle = lifecycle::IdleDeadline::default();
     let idle_notification = register_idle_notification(&kernels);
     // Discovery is blocking I/O; keep accepting clients and shutdown signals during recovery.
-    let _restart = restart::start(
+    let activity = lifecycle::Activity::default();
+    let mut recovery = None;
+    let mut restart = restart::start(
         kernels.clone(),
         crate::composition::issue_collection::build_restart_registry(),
     );
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
-    let mut idle_sweep = tokio::time::interval(KERNEL_IDLE_SWEEP_INTERVAL);
-    idle_sweep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
-            () = &mut shutdown => return,
+            () = &mut shutdown => {
+                sessions.detach_all();
+                return None;
+            }
+            result = &mut restart, if recovery.is_none() => {
+                recovery = Some(host_recovered && matches!(result, Ok(true)));
+            }
+            Some(_) = sessions.join_next(), if !sessions.is_empty() => {}
+            Some(reply) = stops.recv() => {
+                // Only this loop accepts clients. Keep it paused between checking the last
+                // session, proving inactivity and dropping the listener. Never evict a writer.
+                while sessions.try_join_next().is_some() {}
+                if sessions.len() == 1 && recovery == Some(true) && activity.is_idle()
+                    && lifecycle::no_work(&hosts, &kernels, &services.delegations).await
+                    && !reply.is_closed()
+                {
+                    return Some(lifecycle::PendingStop { reply, sessions });
+                }
+                let _ = reply.send(false);
+            }
             () = idle_notification.0.notified() => {
+                // A kernel just completed work, even if both adjacent sweeps were idle.
+                idle = lifecycle::IdleDeadline::default();
                 unload_idle_kernels(kernels.clone());
             }
-            _ = idle_sweep.tick() => {
+            () = idle_sweep.wait() => {
+                let inactive = sessions.is_empty() && recovery == Some(true) && activity.is_idle()
+                    && lifecycle::no_work(&hosts, &kernels, &services.delegations).await;
+                if idle.expired(idle_sweep.now(), inactive) {
+                    return None;
+                }
                 unload_idle_kernels(kernels.clone());
                 if let Some(mcp_hub) = services.mcp_hub.clone() {
                     tokio::task::spawn_blocking(move || mcp_hub.release_if_idle());
@@ -388,18 +498,19 @@ async fn serve(
             }
             accepted = listener.accept() => match accepted {
                 Ok(connection) => {
+                    idle = lifecycle::IdleDeadline::default();
                     let hosts = hosts.clone();
                     let kernels = kernels.clone();
                     let services = services.clone();
                     let recorder = recorder.clone();
-                    tokio::spawn(async move {
+                    sessions.spawn(activity.scope(async move {
                         if let Err(error) =
                             session::run_session(connection, hosts, kernels, services, recorder)
                                 .await
                         {
                             tracing::debug!(error = %format!("{error:#}"), "gateway session failed");
                         }
-                    });
+                    }));
                 }
                 Err(error) => {
                     tracing::warn!(error = %error, "gateway accept failed");

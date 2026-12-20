@@ -1,7 +1,7 @@
 import { CHAT_CONVERSATION, type DelegatedChatSession } from "../../shared/delegatedChat";
 import { KERNEL_METHOD } from "../kernel/protocol";
 import type { DelegationActions, DelegationSummary } from "./DelegationPanel";
-import { backendHint } from "./delegationHints";
+import { backendHint, delegationReasonHint } from "./delegationHints";
 
 function hintField(hint: string | undefined) {
   return hint ? { hint } : {};
@@ -71,7 +71,7 @@ interface CommandResponse {
   failure?: string;
 }
 
-const backendName = (key: string) => key === "chatgpt_chat" ? "ChatGPT" : key === "codex_thread" ? "Codex" : key;
+const backendName = (key: string) => key === "chatgpt_chat" ? "ChatGPT" : key === "codex_thread" ? "Codex" : key === "dot_room" ? "dot" : key;
 
 function summary(record: DelegationRecord): DelegationSummary {
   return {
@@ -109,11 +109,12 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
     async overview() {
       const [list, backendAnswer, attention] = await Promise.all([
         read<{ type: "delegations"; delegations: DelegationRecord[] }>({ type: "delegations" }),
-        read<{ type: "delegation_backends"; chatgpt_chat: BackendStatus; codex_thread?: BackendStatus }>({ type: "delegation_backends" }),
+        read<{ type: "delegation_backends"; chatgpt_chat: BackendStatus; codex_thread?: BackendStatus; dot_room?: BackendStatus }>({ type: "delegation_backends" }),
         read<{ type: "delegation_my_turn"; items: { id: string; reason: string }[] }>({ type: "delegation_my_turn" }),
       ]);
       const backends: [string, BackendStatus][] = [["chatgpt_chat", backendAnswer.chatgpt_chat]];
       if (backendAnswer.codex_thread) backends.push(["codex_thread", backendAnswer.codex_thread]);
+      if (backendAnswer.dot_room) backends.push(["dot_room", backendAnswer.dot_room]);
       return {
         jobs: list.delegations.map(summary),
         backends: backends.map(([key, value]) => ({
@@ -141,6 +142,7 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
         canRetry: delegation.can_retry === true,
         conversationUrl: url && CHAT_CONVERSATION.test(url) ? url : undefined,
         reason: [delegation.outcome_unknown ? "전달 여부를 확인하지 못했습니다." : null, delegation.reason].filter(Boolean).join(" "),
+        ...hintField(delegationReasonHint(delegation.reason)),
         result: text ?? undefined,
         attempts: delegation.attempts?.map((item) => [
           backendName(item.backend), item.delivery, item.phase, item.reason,
@@ -167,7 +169,7 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
       return (await run({ type: "retry_delegation", id }, key)).id;
     },
     async openLogin(url) {
-      if (!await open(url)) throw new Error(url ? "이 창에서 ChatGPT 대화를 열 수 없습니다." : "이 창에서 ChatGPT 로그인을 열 수 없습니다.");
+      if (!await open(url)) throw new Error(url ? "대상 대화를 열지 못했습니다. 열린 위임 창에서 기존 초안을 확인한 뒤 직접 이동하세요." : "이 창에서 ChatGPT 로그인을 열 수 없습니다.");
     },
   };
 }

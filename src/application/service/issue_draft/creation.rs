@@ -1,6 +1,7 @@
 //! Creation UI orchestration reuses the existing masking, policy and validation gates.
 use super::*;
 use crate::application::port::inbound::issue_draft_port::*;
+use crate::application::service::issue_code_validator::run_publish_gate;
 use crate::application::service::issue_creation::{
     IssueCreationApprovedRequest, IssueCreationOutcome,
 };
@@ -78,16 +79,39 @@ pub(super) fn publish(
     }
     let conventions = service.conventions(&record.repository.project_scope.workspace_dir)?;
     let text = frozen_text(&record).unwrap_or(request.text);
-    let (preview, passed) = evaluate(
-        &conventions,
-        &text,
-        Some((service.code_validators.as_ref(), validation.cancellation())),
-    );
-    let preview = creation_preview(&record, preview);
+    // Compare the local journal identity, masked copy and convention versions first.
+    // Matching a client-supplied preview is not proof of human confirmation.
+    let (preview, passed) = evaluate(&conventions, &text, None);
+    let mut preview = creation_preview(&record, preview);
     let Some((validated, masked_spans)) = passed else {
         return Ok(IssueCreationPublished::Blocked { preview });
     };
     if preview.approval.as_ref() != Some(&request.approval) {
+        return Ok(IssueCreationPublished::Refused {
+            reason: "approval_mismatch",
+        });
+    }
+    let gate = run_publish_gate(
+        validated,
+        &conventions.policy,
+        service.code_validators.as_ref(),
+        validation.cancellation(),
+    );
+    let Ok(validated) = gate else {
+        if let IssueDraftPreview::Ready {
+            errors,
+            validator_absent,
+            publishable,
+            ..
+        } = &mut preview.preview
+        {
+            (*errors, *validator_absent) = gate_feedback(&gate);
+            *publishable = false;
+        }
+        preview.approval = None;
+        return Ok(IssueCreationPublished::Blocked { preview });
+    };
+    if !conventions_still_current(service, &record, &conventions)? {
         return Ok(IssueCreationPublished::Refused {
             reason: "approval_mismatch",
         });
@@ -115,6 +139,21 @@ pub(super) fn publish(
         IssueCreationOutcome::Intent(record) => Ok(published(*record)),
         IssueCreationOutcome::Refused(reason) => Ok(IssueCreationPublished::Refused { reason }),
     }
+}
+
+// Validation may have waited on a separate process. Re-read its inputs before
+// staging. The journal still checks the current intent and the remote repository
+// ID under its own lock before sending. This is not a lock on policy files.
+fn conventions_still_current(
+    service: &IssueDraftService,
+    record: &IssueCreationIntentRecord,
+    before: &Conventions,
+) -> Result<bool> {
+    if before.policy.code_validators.is_empty() {
+        return Ok(true);
+    }
+    let current = service.conventions(&record.repository.project_scope.workspace_dir)?;
+    Ok(current.policy_version == before.policy_version && current.template == before.template)
 }
 
 pub(super) fn recheck(

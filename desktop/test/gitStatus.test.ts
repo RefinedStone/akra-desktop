@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { discardCommands, editorUrl, executeGitFilePlan, NO_HELPER_PROGRAMS, parseNumstat, parsePorcelainStatus, planGitFileAction, readGitFileDiff, readGitStatus, resolveGitFile, resolveInside, runGitFileAction } from "../src/main/gitStatus";
+import { discardCommands, editorUrl, executeGitFilePlan, NO_HELPER_PROGRAMS, parseNumstat, parsePorcelainStatus, planGitFileAction, readGitFileDiff, readGitStatus, resolveGitFile, resolveInside, runGit, runGitFileAction } from "../src/main/gitStatus";
 import { isConflictStatus, stageState } from "../src/shared/gitChange";
 import { parseGitDiff } from "../src/renderer/conversation/diff";
 
@@ -64,6 +64,34 @@ describe("git file actions", () => {
     }
     return { root, git, write, text, statuses };
   };
+
+  it.skipIf(process.platform !== "win32")("does not execute a Git lookalike from the requested worktree", async () => {
+    const { root } = repository();
+    // A harmless Node executable stands in for an unrelated worktree executable.
+    copyFileSync(process.execPath, join(root, "git.exe"));
+    const output = await runGit(root, ["--version"], 4096);
+    expect(output.code).toBe(0);
+    expect(output.stdout).toMatch(/^git version /);
+    expect(await readGitStatus(root, true)).toMatchObject({ ok: true });
+  });
+
+  it("reads local review status without updating the index or running worktree filters", async () => {
+    const { root, git } = repository({ ".gitattributes": "a.txt filter=fixture\n", "a.txt": "base\n" });
+    git("config", "filter.fixture.clean", "echo ran > filter-ran; cat");
+    git("config", "filter.fixture.required", "true");
+    const touched = new Date(Date.now() - 60_000);
+    utimesSync(join(root, "a.txt"), touched, touched);
+    const index = join(root, ".git", "index");
+    const before = readFileSync(index);
+
+    expect(await readGitStatus(root, true)).toMatchObject({ ok: true, files: [] });
+    expect(readFileSync(index)).toEqual(before);
+    expect(existsSync(join(root, "filter-ran"))).toBe(false);
+
+    await readGitStatus(root);
+    expect(readFileSync(index)).not.toEqual(before);
+    expect(existsSync(join(root, "filter-ran"))).toBe(true);
+  });
 
   it("keeps parser paths stable when Git uses mnemonic prefixes", async () => {
     const { root, git, write } = repository({ "a.txt": "base\n" });

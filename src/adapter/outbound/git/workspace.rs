@@ -27,6 +27,9 @@ use crate::{git_execution_guard, git_subprocess, subprocess};
 
 mod cherry_pick;
 mod conversation_worktree;
+mod ignored;
+mod merge;
+mod stash;
 
 use super::progress_markers::IN_PROGRESS_MARKERS;
 
@@ -52,6 +55,45 @@ const ATTRIBUTE_FILES_PATHSPEC: &str = ":(glob)**/.gitattributes";
 pub(crate) struct GitWorkspaceAdapter;
 
 impl GitWorkspacePort for GitWorkspaceAdapter {
+    fn stash_snapshot(
+        &self,
+        cwd: &str,
+    ) -> Result<crate::domain::git_operation::GitStashExpectation> {
+        stash::snapshot(absolute(cwd)?)
+    }
+    fn save_stash(&self, cwd: &str, receipt: &str) -> Result<()> {
+        stash::save(absolute(cwd)?, receipt)
+    }
+    fn apply_stash(&self, cwd: &str, source: &str, receipt: &str) -> Result<()> {
+        stash::restore(absolute(cwd)?, source, receipt)
+    }
+
+    fn preview_merge(
+        &self,
+        cwd: &str,
+        head: &str,
+        source: &str,
+    ) -> Result<crate::domain::git_operation::cherry_pick::PickPreview> {
+        merge::preview(absolute(cwd)?, head, source)
+    }
+    fn merge(&self, cwd: &str, source: &str, receipt: &str) -> Result<()> {
+        merge::start(absolute(cwd)?, source, receipt)
+    }
+    fn finish_merge(
+        &self,
+        cwd: &str,
+        action: crate::domain::git_operation::cherry_pick::PickAction,
+        receipt: &str,
+    ) -> Result<()> {
+        merge::finish(absolute(cwd)?, action, receipt)
+    }
+    fn merge_marker(&self, cwd: &str) -> Result<Option<String>> {
+        merge::marker(absolute(cwd)?)
+    }
+    fn merge_completed(&self, cwd: &str, head: &str, source: &str, receipt: &str) -> Result<bool> {
+        merge::completed(absolute(cwd)?, head, source, receipt)
+    }
+
     fn preview_picks(
         &self,
         cwd: &str,
@@ -60,9 +102,19 @@ impl GitWorkspacePort for GitWorkspaceAdapter {
     ) -> Result<Vec<crate::domain::git_operation::cherry_pick::PickPreview>> {
         cherry_pick::preview(absolute(cwd)?, head, commits)
     }
+    fn preview_ordered_picks(
+        &self,
+        cwd: &str,
+        base: &str,
+        commits: &[String],
+    ) -> Result<Vec<crate::domain::git_operation::cherry_pick::PickPreview>> {
+        cherry_pick::preview_in_order(absolute(cwd)?, base, commits.iter().map(String::as_str))
+    }
     fn pick_one(&self, cwd: &str, commit: &str, receipt: &str) -> Result<()> {
+        let repository = absolute(cwd)?;
+        ignored::commit_patch(repository, commit)?;
         cherry_pick::apply(
-            absolute(cwd)?,
+            repository,
             &["cherry-pick", "--no-edit", "--no-gpg-sign", commit],
             receipt,
         )
@@ -79,7 +131,11 @@ impl GitWorkspacePort for GitWorkspaceAdapter {
             PickAction::Skip => "--skip",
             PickAction::Abort => "--abort",
         };
-        cherry_pick::apply(absolute(cwd)?, &["cherry-pick", option], receipt)
+        let repository = absolute(cwd)?;
+        if action != PickAction::Continue {
+            ignored::tree(repository, "HEAD")?;
+        }
+        cherry_pick::apply(repository, &["cherry-pick", option], receipt)
     }
     fn pick_marker(&self, cwd: &str) -> Result<Option<String>> {
         let dirs = GitDirs::read(absolute(cwd)?)?;
@@ -246,8 +302,7 @@ impl GitWorkspacePort for GitWorkspaceAdapter {
             && (action.trim() == receipt || action.starts_with(&format!("{receipt}: "))))
     }
     fn reset_to(&self, repository_dir: &str, commit: &str) -> Result<()> {
-        // 추적하는 파일에 변경이 없으면 `--keep` 은 `--hard` 와 같은 결과이다. 다른 점은 하나이다: 추적하지 않는
-        // 파일을 덮어써야 하면 `--keep` 은 멈추고 `--hard` 는 덮어쓴다.
+        ignored::tree(absolute(repository_dir)?, commit)?;
         write_files(repository_dir, commit, &["reset", "--keep", commit])
     }
 

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Private security report / 비공개 보안 신고
+    url: https://github.com/RefinedStone/akra-desktop/security/advisories/new
+    about: Report a suspected vulnerability privately. 취약점은 여기에 신고하세요.
+  - name: Questions / 사용 문의
+    url: https://github.com/RefinedStone/akra-desktop/discussions
+    about: Ask for help with setup or usage. 설치와 사용 방법을 질문하세요.

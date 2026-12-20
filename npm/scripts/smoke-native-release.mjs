@@ -44,8 +44,18 @@ function launcherFixture(bundle, root, platform = process.platform, run = spawnS
       windowsVerbatimArguments: windows, encoding: "utf8", input, timeout: 30_000, maxBuffer: 1024 * 1024 });
     if (result.error) throw result.error;
     assert.equal(result.status, 0, "release launcher failed (" + path.basename(bundle) + "): " + args.join(" "));
-    assert.ok(result.stdout.includes(expected), "unexpected release launcher output: " + args[0]);
-    return result.stdout;
+    // Previous installed versions print config reports as text and do not know
+    // --human. Accept both generations, without unwrapping planning-tool JSON.
+    let stdout = result.stdout;
+    if (args[0] === "config" && stdout.trimStart().startsWith("{")) {
+      const report = JSON.parse(stdout);
+      assert.equal(report.ok, true, "config report failed");
+      assert.equal(report.exit_code, 0, "config report disagrees with process status");
+      assert.equal(typeof report.text, "string", "config report has no text");
+      stdout = report.text;
+    }
+    assert.ok(stdout.includes(expected), "unexpected release launcher output: " + args[0]);
+    return stdout;
   }
   return { invoke, profile: env.AKRA_HOME };
 }

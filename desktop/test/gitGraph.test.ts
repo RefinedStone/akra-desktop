@@ -44,17 +44,21 @@ const ref = (name: string, kind: GitRef["kind"], target: string, head = false): 
 
 describe("graphPageFrom", () => {
   it("reads rows and refs and drops entries with missing fields", () => {
+    const refs = [
+      ref("main", "local_branch", "a".repeat(40), true),
+      ref("stash@{0}", "stash", "b".repeat(40)),
+    ];
     const page = graphPageFrom({
       repository: true,
       stale: false,
       head: "a".repeat(40),
-      refs: [ref("main", "local_branch", "a".repeat(40), true), { name: "x", kind: "stash", target: "c" }, { name: "", kind: "tag", target: "c" }, null],
+      refs: [...refs, { name: "x", kind: "unknown", target: "c" }, { name: "", kind: "tag", target: "c" }, null],
       rows: [row({}), row({ id: "" }), row({ lane: -1 }), row({ id: "c", lanesThrough: [1, "2", -3, 4.5] }), null],
       next: { skip: 2 },
     });
     expect(page.rows.map((entry) => entry.id)).toEqual(["a".repeat(40), "c"]);
     expect(page.rows[1]!.lanesThrough).toEqual([1]);
-    expect(page.refs).toEqual([ref("main", "local_branch", "a".repeat(40), true)]);
+    expect(page.refs).toEqual(refs);
     expect(page.next).toEqual({ skip: 2 });
   });
 

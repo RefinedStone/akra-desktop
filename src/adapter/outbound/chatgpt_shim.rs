@@ -13,10 +13,12 @@
 //! 제거 단위이다 (plan 37 §9). 이 모듈을 쓰는 곳은 `crate::composition::chatgpt_shim` 하나이다
 //! (`tests/architecture_boundaries.rs` 가 검사한다).
 
+mod admission;
 mod approval;
 mod host;
 mod model;
 mod observation;
+mod runtime;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -52,7 +54,7 @@ const MAX_WEBSOCKET_MESSAGE_BYTES: usize = 256 << 20;
 pub(crate) struct ChatgptShimGatewayUpstream {
     state: Arc<Mutex<ChatgptShimState>>,
     links: Arc<TurnLinks>,
-    /// The previous run's unfinished turns are resumed once, on the first session (a runtime exists then).
+    /// Unfinished turns are resumed once when the Gateway starts.
     resumed: AtomicBool,
     started_at: String,
     generation: watch::Sender<u64>,
@@ -73,9 +75,30 @@ impl ChatgptShimGatewayUpstream {
         Self::with_links(directory, links)
     }
 
+    pub(crate) fn has_goal_journal(&self) -> bool {
+        lock(&self.state).goals.is_some()
+    }
+
+    pub(crate) fn with_goals(
+        self,
+        service: Arc<dyn crate::application::port::outbound::goal_port::GoalControllerPort>,
+    ) -> Self {
+        lock(&self.state).goals = Some(service);
+        self
+    }
+
+    pub(crate) fn with_tool_source_loader(
+        self,
+        load: impl Fn() -> Option<ChatgptToolSource> + Send + Sync + 'static,
+    ) -> Self {
+        lock(&self.state).reload_tools = Some(Box::new(load));
+        self
+    }
+
     fn with_links(directory: &Path, links: TurnLinks) -> Result<Self> {
         let mut state = ChatgptShimState::open(directory)?;
-        state.tool_turns = links.tools.is_some();
+        state.tool_source = links.tools.clone();
+        state.owner = Some(Arc::downgrade(&links.driver));
         Ok(Self {
             state: Arc::new(Mutex::new(state)),
             links: Arc::new(links),
@@ -84,14 +107,41 @@ impl ChatgptShimGatewayUpstream {
             generation: watch::channel(0).0,
         })
     }
-}
 
-impl GatewayUpstreamPort for ChatgptShimGatewayUpstream {
-    fn open_session(&self) -> Result<Box<dyn GatewayUpstreamStream>> {
+    pub(crate) fn resume_saved_turns(&self) {
         if !self.resumed.swap(true, Ordering::SeqCst) {
             let unfinished = lock(&self.state).unfinished_turns();
             spawn_turns(&self.state, &self.links, unfinished);
+            if lock(&self.state).goals.is_some() {
+                let weak = Arc::downgrade(&self.state);
+                let links = self.links.clone();
+                tokio::spawn(async move {
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                        let Some(state) = weak.upgrade() else { break };
+                        let worker = state.clone();
+                        if let Ok(turns) =
+                            tokio::task::spawn_blocking(move || lock(&worker).tick_goals()).await
+                        {
+                            spawn_turns(&state, &links, turns);
+                        }
+                    }
+                });
+            }
         }
+    }
+}
+
+impl GatewayUpstreamPort for ChatgptShimGatewayUpstream {
+    fn has_pending_work(&self) -> bool {
+        !self
+            .state
+            .try_lock()
+            .is_ok_and(|state| !state.has_pending_work())
+    }
+
+    fn open_session(&self) -> Result<Box<dyn GatewayUpstreamStream>> {
+        self.resume_saved_turns();
         let (gateway_side, shim_side) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
         tokio::spawn(serve_connection(
             shim_side,
@@ -138,12 +188,23 @@ async fn serve_connection(
     let (mut sink, mut source) = websocket.split();
     let (outbox, mut outbox_receiver) = mpsc::unbounded_channel::<String>();
     let connection = lock(&state).connect(outbox);
+    let mut checks = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
+            _ = checks.join_next(), if !checks.is_empty() => {}
             message = source.next() => match message {
                 Some(Ok(Message::Text(text))) => {
-                    let started = lock(&state).handle_text(connection, text.as_str());
-                    spawn_turns(&state, &links, started);
+                    if let Some((id, thread, plan)) = readiness_request(text.as_str()) {
+                        let state = state.clone();
+                        let links = links.clone();
+                        checks.spawn(async move {
+                            let reply = checked_goal_reply(&state, &links, &id, &thread, plan).await;
+                            lock(&state).send(connection, &reply);
+                        });
+                    } else {
+                        let started = lock(&state).handle_text(connection, text.as_str());
+                        spawn_turns(&state, &links, started);
+                    }
                 }
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                 Some(Ok(_)) => {}
@@ -156,6 +217,65 @@ async fn serve_connection(
         }
     }
     lock(&state).disconnect(connection);
+}
+
+// The account and browser checks must complete outside the host mutex.
+fn readiness_request(text: &str) -> Option<(serde_json::Value, String, Option<serde_json::Value>)> {
+    let message: serde_json::Value = serde_json::from_str(text).ok()?;
+    let plan = match message["method"].as_str()? {
+        "goal/readiness" => None,
+        "goal/plan" => Some(message["params"].clone()),
+        _ => return None,
+    };
+    let id = message.get("id")?.clone();
+    let thread = message["params"]["threadId"].as_str()?.to_owned();
+    Some((id, thread, plan))
+}
+
+/// Never hold the store mutex during a driver RPC. Plan admission validates
+/// the current room and installs its private binding under one host lock.
+async fn checked_goal_reply(
+    state: &Mutex<ChatgptShimState>,
+    links: &TurnLinks,
+    id: &serde_json::Value,
+    thread: &str,
+    plan: Option<serde_json::Value>,
+) -> serde_json::Value {
+    use crate::domain::goal::GoalReadiness;
+    use serde_json::json;
+    let host = links.driver.web_host_id();
+    let check = tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        let account = links.driver.account_id().await;
+        let status = links.driver.status(account.as_deref()).await;
+        (account, status.backend)
+    })
+    .await;
+    let mut owner = lock(state);
+    let (gate, account) = match check {
+        Ok((account, status)) => (
+            owner.goal_readiness(thread, account.as_deref(), &status),
+            account,
+        ),
+        Err(_) => (GoalReadiness::AccountUnverified, None),
+    };
+    let Some(params) = plan else {
+        return wire::result(id, json!({"state":gate}));
+    };
+    if gate != GoalReadiness::Ready {
+        return wire::error(
+            id,
+            -32602,
+            format!("goal dispatch refused: {}", json!(gate)),
+        );
+    }
+    let Some(account) = account.filter(|_| host.is_some() && host == links.driver.web_host_id())
+    else {
+        return wire::error(id, -32602, "web_host_unavailable".into());
+    };
+    match owner.admit_owner_plan(&params, &account) {
+        Ok(result) => wire::result(id, result),
+        Err(error) => wire::error(id, -32602, error.to_string()),
+    }
 }
 
 /// A turn outlives the connection that started it: the page keeps answering after a client leaves.

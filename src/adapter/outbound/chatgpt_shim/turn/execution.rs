@@ -1,0 +1,306 @@
+//! A local scheduling fence. This never replaces connector or user approvals.
+use super::{MAX_INSTRUCTION_CHARS, PendingTurn, observation_directory};
+use crate::domain::goal::ExecutionIntent;
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Seek, Write},
+    path::Path,
+};
+
+fn digest(bytes: impl AsRef<[u8]>) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn stream(intent: &ExecutionIntent) -> String {
+    digest(format!("akra-execution-v1/{}", intent.goal))
+}
+
+fn ledger(directory: &Path, id: &str, create: bool) -> Result<(File, Option<Value>)> {
+    let path = directory.join(format!("execution-{id}.json"));
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let (mut file, fresh) = if create && !path.try_exists()? {
+        (opts.create_new(true).open(&path)?, true)
+    } else {
+        ensure!(
+            fs::symlink_metadata(&path)?.is_file(),
+            "invalid execution ledger"
+        );
+        (opts.open(&path)?, false)
+    };
+    file.try_lock()?;
+    #[cfg(windows)]
+    ensure!(
+        crate::private_fs::windows_file_link_count(&file)? == 1,
+        "linked execution file"
+    );
+    #[cfg(unix)]
+    ensure!(
+        std::os::unix::fs::MetadataExt::nlink(&file.metadata()?) == 1,
+        "linked execution file"
+    );
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file() && meta.len() <= 2048,
+        "invalid execution file"
+    );
+    if fresh {
+        return Ok((file, None));
+    }
+    let mut raw = Vec::new();
+    file.read_to_end(&mut raw)?;
+    let old: Value = serde_json::from_slice(&raw)?;
+    ensure!(old["stream"] == id && old["version"] == 1, "invalid owner");
+    Ok((file, Some(old)))
+}
+
+fn replace(mut file: File, value: &Value) -> Result<()> {
+    file.rewind()?;
+    file.set_len(0)?;
+    serde_json::to_writer(&mut file, value)?;
+    file.flush()?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn work_id(intent: &ExecutionIntent) -> Result<String> {
+    Ok(digest(serde_json::to_vec(&(
+        &intent.goal,
+        intent.plan_version,
+        &intent.task,
+    ))?))
+}
+
+fn durable_instruction(intent: &ExecutionIntent) -> Result<String> {
+    let key = format!("{}.main", work_id(intent)?);
+    let task = digest(&key);
+    Ok(format!(
+        "Use task_submit for long commands. Use requestId={key} for the first effect (task_status taskId={}). For each distinct further effect replace main with a stable short name. Across reconnects and handoffs query the original task first. Never change a key to retry, replay a plain shell command, or start a replacement on missing, interrupted or uncertain results. Verify outputs before continuing.",
+        &task[..32]
+    ))
+}
+
+fn issue(directory: &Path, intent: &ExecutionIntent, now: i64) -> Result<String> {
+    let target = intent.target.as_ref().context("unbound target")?;
+    ensure!(
+        target.thread_id == intent.thread
+            && !target.account_id.is_empty()
+            && !target.profile_id.is_empty()
+            && !target.tool_host_id.is_empty()
+            && intent.generation > 0
+            && !intent.scope.is_empty(),
+        "incomplete identity"
+    );
+    let marker = directory.join("managed-v1.json");
+    let meta = fs::symlink_metadata(&marker)?;
+    ensure!(
+        meta.is_file() && meta.len() <= 512 && directory.join("active.lock").is_file(),
+        "host unavailable"
+    );
+    let host: Value = serde_json::from_slice(&fs::read(marker)?)?;
+    // A legacy observer cannot enforce per-host admission. Do not dispatch a
+    // managed write if the host cannot account for outliving processes.
+    ensure!(host["capacityProtocol"] == 1, "host admission unavailable");
+    ensure!(host["queueProtocol"] == 1, "host queue unavailable");
+    ensure!(
+        host["toolPolicy"] == 1,
+        "managed development tools unsupported"
+    );
+    let journal = host["taskJournal"]
+        .as_str()
+        .context("durable tasks unavailable")?;
+    ensure!(
+        journal.len() == 64 && journal.bytes().all(|c| c.is_ascii_hexdigit()),
+        "invalid task journal"
+    );
+    let instance = host["instance"].as_str().context("no instance")?;
+    ensure!(
+        host["version"] == 1
+            && instance.len() == 64
+            && instance.bytes().all(|b| b.is_ascii_hexdigit()),
+        "unsupported host"
+    );
+    let id = stream(intent);
+    let (file, old) = ledger(directory, &id, true)?;
+    if let Some(previous) = old {
+        ensure!(
+            previous["taskJournal"] == journal,
+            "task journal changed, reconcile previous host"
+        );
+        ensure!(
+            previous["generation"]
+                .as_u64()
+                .is_some_and(|g| g < intent.generation),
+            "execution already reserved"
+        );
+    }
+    let code = format!(
+        "{id}.{:032x}{:032x}",
+        rand::random::<u128>(),
+        rand::random::<u128>()
+    );
+    let work = work_id(intent)?;
+    let workspace = fs::canonicalize(&intent.scope).ok().and_then(|p| {
+        p.to_str().map(|s| {
+            if cfg!(windows) {
+                digest(s.trim_start_matches(r"\\?\").to_lowercase())
+            } else {
+                digest(s)
+            }
+        })
+    });
+    replace(
+        file,
+        &json!({
+            "version":1, "instance":instance, "stream":id, "generation":intent.generation,
+            "role":"developer","workspace":workspace,"taskJournal":journal, "work":work, "attempt":digest(&intent.request), "threadId":intent.thread,
+            "target":digest(serde_json::to_vec(&(target, &intent.scope))?),
+            "digest":digest(&code), "expiresAt":now.saturating_add(30*60_000)
+        }),
+    )?;
+    Ok(code)
+}
+
+pub(super) fn prepare(turn: &PendingTurn, mut instruction: String, now: i64) -> Result<String> {
+    let Some(intent) = turn.execution.as_ref() else {
+        return Ok(instruction);
+    };
+    let directory = observation_directory(turn);
+    if std::env::var_os("AKRA_MANAGED_EXECUTION").as_deref() != Some(std::ffi::OsStr::new("1"))
+        && !directory.is_some_and(|d| {
+            d.join("managed-v1.json").exists() || d.join("managed-required").exists()
+        })
+    {
+        return Ok(instruction);
+    }
+    ensure!(
+        intent.request == turn.turn_id && intent.thread == turn.thread_id,
+        "stale turn"
+    );
+    instruction.push('\n');
+    instruction.push_str("Within the approved workspace choose available file reads, directory listings, text edits and approved durable build/test commands as needed, without forcing a tool order or a new turn per call. Use relative paths. Call akra_workspace for allowed commands. Never publish, bypass a refusal, change security settings or read secrets. ");
+    instruction.push_str(&durable_instruction(intent)?);
+    let code = issue(directory.context("missing local host")?, intent, now)?;
+    instruction.push_str(&format!("\nFor this turn only, include akraExecution={code} in every Tunnel tool call except akra_bind. If admission explicitly returns accepted=false with a transient queue delay, retry the identical request after retryAfterMs at most twice. Otherwise stop on rejection. Do not repeat this code in replies or files."));
+    ensure!(
+        instruction.encode_utf16().count() <= MAX_INSTRUCTION_CHARS,
+        "instruction too long"
+    );
+    Ok(instruction)
+}
+
+fn revoke(directory: &Path, intent: &ExecutionIntent) -> Result<()> {
+    let id = stream(intent);
+    if !directory
+        .join(format!("execution-{id}.json"))
+        .try_exists()?
+    {
+        return Ok(());
+    }
+    let (file, old) = ledger(directory, &id, false)?;
+    if let Some(mut previous) = old
+        && previous["attempt"] == digest(&intent.request)
+        && previous["generation"] == intent.generation
+    {
+        previous["expiresAt"] = json!(0);
+        previous["digest"] = Value::Null;
+        replace(file, &previous)?;
+    }
+    Ok(())
+}
+
+pub(super) fn retire(turn: &PendingTurn) {
+    if let (Some(directory), Some(intent)) = (observation_directory(turn), &turn.execution)
+        && revoke(directory, intent).is_err()
+    {
+        tracing::warn!("could not retire managed execution");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::goal_orchestration::model::ExecutionTarget;
+
+    #[test]
+    fn managed_execution_fences_old_rooms_and_late_retirement() {
+        let dir = std::env::temp_dir().join(format!("akra-fence-{:032x}", rand::random::<u128>()));
+        fs::create_dir(&dir).unwrap();
+        let mut intent = ExecutionIntent {
+            goal: "g".into(),
+            plan_version: 1,
+            task: "T1".into(),
+            generation: 1,
+            request: "r1".into(),
+            thread: "one".into(),
+            scope: "repo".into(),
+            target: Some(ExecutionTarget {
+                account_id: "a".into(),
+                profile_id: "p".into(),
+                tool_host_id: "h".into(),
+                connector_id: None,
+                thread_id: "one".into(),
+                conversation_id: None,
+            }),
+        };
+        assert!(issue(&dir, &intent, 1).is_err());
+        fs::write(dir.join("active.lock"), "").unwrap();
+        fs::write(
+            dir.join("managed-v1.json"),
+            json!({"version":1,"instance":"a".repeat(64)}).to_string(),
+        )
+        .unwrap();
+        assert!(issue(&dir, &intent, 1).is_err());
+        fs::write(
+            dir.join("managed-v1.json"),
+            json!({"version":1,"instance":"a".repeat(64),"capacityProtocol":1, "queueProtocol":1, "toolPolicy":1, "taskJournal":"b".repeat(64)}).to_string(),
+        )
+        .unwrap();
+        let first = issue(&dir, &intent, 1).unwrap();
+        assert!(issue(&dir, &intent, 2).is_err());
+        let read = || {
+            serde_json::from_slice::<Value>(
+                &fs::read(dir.join(format!("execution-{}.json", stream(&intent)))).unwrap(),
+            )
+            .unwrap()
+        };
+        let old = read();
+        assert_eq!(old["role"], "developer");
+        let mut next = intent.clone();
+        next.thread = "two".into();
+        next.generation += 1;
+        next.request = "r2".into();
+        assert!(issue(&dir, &next, 3).is_err());
+        next.target.as_mut().unwrap().thread_id = next.thread.clone();
+        assert_eq!(
+            durable_instruction(&intent).unwrap(),
+            durable_instruction(&next).unwrap()
+        );
+        let mut changed = next.clone();
+        changed.plan_version += 1;
+        assert_ne!(
+            durable_instruction(&intent).unwrap(),
+            durable_instruction(&changed).unwrap()
+        );
+        let second = issue(&dir, &next, 4).unwrap();
+        revoke(&dir, &intent).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(read()["digest"], digest(&second));
+        assert_eq!(read()["work"], old["work"]);
+        assert_ne!(read()["target"], old["target"]);
+        assert!(issue(&dir, &intent, 5).is_err());
+        revoke(&dir, &next).unwrap();
+        assert!(read()["digest"].is_null());
+        fs::write(dir.join("managed-v1.json"), json!({"version":1,"instance":"a".repeat(64),"capacityProtocol":1,"queueProtocol":1,"toolPolicy":1,"taskJournal":"c".repeat(64)}).to_string()).unwrap();
+        next.generation += 1;
+        assert!(issue(&dir, &next, 7).is_err());
+        intent.target = None;
+        assert!(issue(&dir, &intent, 6).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

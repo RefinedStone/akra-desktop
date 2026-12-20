@@ -8,6 +8,7 @@ pub mod app_server_prompt_log_port;
 pub(crate) mod auxiliary_model_port;
 // chat page driver port 는 local 연결의 Desktop 위임 ChatGPT 페이지에 보내고 관찰한다 (plan 37 §5.2).
 pub(crate) mod chat_page_driver_port;
+pub mod goal_orchestration_port;
 // conversation thread turn options keep user-selected model/effort scoped to an app-server thread.
 pub mod conversation_thread_turn_options_port;
 // kernel event log port 는 커널의 판단 사건을 저장소별 추가 전용 기록에 쓰고 읽는다 (plan 19 Q3).
@@ -80,11 +81,10 @@ pub(crate) mod pr_creation_offer_port;
 pub(crate) mod pr_review_port;
 // review center repository port는 approval/review inbox와 history truth를 읽고 쓰는 저장소 경계다.
 pub mod review_center_repository_port;
-// clipboard image probe port는 OS 클립보드 이미지를 스테이징 파일로 읽는 경계다.
-pub mod clipboard_image_probe_port;
 // interactive turn runtime port는 app-server와 대화 turn을 실행하는 능력을 분리한다.
 pub mod interactive_turn_runtime_port;
 // thread transcript port 는 스레드 기록에서 글만 읽는 조회 경계다.
+pub mod context_path_evidence_port;
 pub mod external_resource_version_port;
 pub mod thread_transcript_port;
 // repository identity port 는 폴더가 속한 저장소의 안정 식별자를 찾는 경계다.
@@ -171,3 +171,4 @@ pub mod provider_work_port;
 pub mod conversation_workspace_store_port;
 
 pub mod git_operator_repository_port;
+pub(crate) mod goal_port;

@@ -8,7 +8,42 @@ import { expect, test, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 
 import { connectDelegatedChat } from "../src/delegation/gateway";
-import type { ChatDispatchOptions } from "../src/delegation/messages";
+import type { ChatDispatchOptions, ChatReport } from "../src/delegation/messages";
+
+test("a standalone Web Host owner starts a missing Gateway and registers on local control", async () => {
+  const temp = await mkdtemp(join(tmpdir(), "akra-owner-"));
+  const endpoint = process.platform === "win32" ? "\\\\.\\pipe\\akra-owner-test-" + process.pid : join(temp, "g.sock");
+  const server = createServer();
+  const gateway = new WebSocketServer({ server });
+  const startDaemon = vi.fn(() => { server.listen(endpoint); });
+  const dispatch = vi.fn();
+  const observed: unknown[] = [];
+  gateway.on("connection", (ws, request) => {
+    ws.once("message", (data) => {
+      const message = JSON.parse(data.toString());
+      observed.push({ route: request.url, ...message });
+      ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: 1, generation: "fixture" } }));
+    });
+  });
+  const owner = connectDelegatedChat({ endpoint, localControl: true, startDaemon }, dispatch);
+  try {
+    await vi.waitFor(() => expect(owner.isRegistered()).toBe(true), { timeout: 4_000 });
+    expect(startDaemon).toHaveBeenCalledTimes(1);
+    expect(observed).toMatchObject([{
+      route: "/host/akra-control", method: "akra/delegationDriver/register",
+      params: { role: "webHost", protocolVersion: 1, accountBoundSubmit: true },
+    }]);
+    // Installing a Core that supports scoped Stop is not Web Host authorization to use it.
+    expect(observed[0]).not.toHaveProperty("params.boundStop");
+    expect(dispatch).not.toHaveBeenCalled();
+  } finally {
+    owner.close();
+    gateway.clients.forEach((ws) => ws.terminate());
+    gateway.close();
+    server.close();
+    await rm(temp, { recursive: true, force: true });
+  }
+});
 
 test("the dedicated local socket registers, handles only chat callbacks, and unregisters", async () => {
   const temp = await mkdtemp(join(tmpdir(), "akra-chat-gateway-"));
@@ -33,9 +68,9 @@ test("the dedicated local socket registers, handles only chat callbacks, and unr
     const denied = once(ws, "message");
     ws.send(JSON.stringify({ jsonrpc: "2.0", id: "fixture-2", method: "akra/delegationDriver/evaluate", params: {} }));
     expect(JSON.parse((await denied)[0].toString())).toMatchObject({ id: "fixture-2", error: { code: -32602 } });
-    expect(dispatch).toHaveBeenCalledExactlyOnceWith("status", "", undefined, undefined);
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith("status", "", undefined, undefined, expect.any(Function));
     const chatUrl = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
-    const options = { session: { mode: "continue", chatUrl }, expectedAccountId: "fixture-account", maxResumes: 1, model: "model-switcher-gpt-6-thinking", effort: 2 } satisfies ChatDispatchOptions;
+    const options = { session: { mode: "continue", chatUrl }, expectedAccountId: "fixture-account", maxResumes: 1, model: "legacy:gpt-6", effort: 2 } satisfies ChatDispatchOptions;
     const submit = (id: string, extra: object) => {
       const response = once(ws, "message");
       ws.send(JSON.stringify({
@@ -48,18 +83,19 @@ test("the dedicated local socket registers, handles only chat callbacks, and unr
       .toMatchObject({ error: { code: -32602 } });
     expect(await submit("unbounded", { ...options, maxResumes: 3 })).toMatchObject({ error: { code: -32602 } });
     expect(await submit("invalid-model", { ...options, model: "bad selector" })).toMatchObject({ error: { code: -32602 } });
+    expect(await submit("invalid-legacy", { ...options, model: "legacy:gpt-6-sol" })).toMatchObject({ error: { code: -32602 } });
     expect(await submit("invalid-effort", { ...options, effort: 11 })).toMatchObject({ error: { code: -32602 } });
     expect(await submit("fractional-effort", { ...options, effort: 1.5 })).toMatchObject({ error: { code: -32602 } });
     expect(await submit("invalid-connector", { ...options, connector: { name: "Akra Tunnel", appId: "a b" } })).toMatchObject({ error: { code: -32602 } });
     expect(await submit("selected", options)).toMatchObject({ result: { state: "ready" } });
     expect(dispatch).toHaveBeenCalledTimes(2);
-    expect(dispatch).toHaveBeenLastCalledWith("submit", "attempt-A", "Fixture", options);
+    expect(dispatch).toHaveBeenLastCalledWith("submit", "attempt-A", "Fixture", options, expect.any(Function));
     const connector = { name: "Akra Tunnel", appId: "connector_fixture" };
     expect(await submit("connector", { ...options, connector })).toMatchObject({ result: { state: "ready" } });
-    expect(dispatch).toHaveBeenLastCalledWith("submit", "attempt-A", "Fixture", { ...options, connector });
+    expect(dispatch).toHaveBeenLastCalledWith("submit", "attempt-A", "Fixture", { ...options, connector }, expect.any(Function));
     const png = { mimeType: "image/png", data: "iVBORw0KGgo=" };
     expect(await submit("image", { ...options, attachments: [png] })).toMatchObject({ result: { state: "ready" } });
-    expect(dispatch).toHaveBeenLastCalledWith("submit", "attempt-A", "Fixture", { ...options, attachments: [png] });
+    expect(dispatch).toHaveBeenLastCalledWith("submit", "attempt-A", "Fixture", { ...options, attachments: [png] }, expect.any(Function));
     // The bytes must start with the type's signature; a renamed file is refused before any dispatch.
     for (const attachments of [[], [{ mimeType: "image/png", data: "R0lGODlh" }], [{ ...png, mimeType: "image/svg+xml" }]]) {
       expect(await submit("bad-image", { ...options, attachments })).toMatchObject({ error: { code: -32602 } });
@@ -81,7 +117,46 @@ test("the dedicated local socket registers, handles only chat callbacks, and unr
     expect(dispatch).toHaveBeenCalledTimes(6);
     expect(dispatch).toHaveBeenLastCalledWith("resolveApproval", "attempt-A", undefined, {
       expectedAccountId: "fixture-account", approval: { cardId: "card-1", decision: "allow_once" },
-    });
+    }, expect.any(Function));
+    const scope = { version: 1, webHostId: "fixture-host", accountFingerprint: "a".repeat(64),
+      threadId: "thread-A", turnId: "attempt-A" };
+    const call = (id: string, method: string, params: object) => {
+      const response = once(ws, "message");
+      ws.send(JSON.stringify({ jsonrpc: "2.0", id, method: "akra/delegationDriver/" + method, params }));
+      return response.then(([wire]) => JSON.parse(wire.toString()));
+    };
+    // A mixed-version Gateway must not turn an account-bound mutation into an
+    // old unbound one by dropping unsupported fields.
+    expect(await submit("bound-submit", { ...options, boundStopScope: scope }))
+      .toMatchObject({ id: "bound-submit", error: { code: -32602 } });
+    expect(await submit("scoped-submit", { ...options, scope }))
+      .toMatchObject({ id: "scoped-submit", error: { code: -32602 } });
+    expect(await choose("scoped-approval", { ...choice, scope }))
+      .toMatchObject({ id: "scoped-approval", error: { code: -32602 } });
+    expect(await choose("bound-approval", { ...choice, boundStopScope: scope }))
+      .toMatchObject({ id: "bound-approval", error: { code: -32602 } });
+    expect(await choose("null-approval-scope", { ...choice, scope: null }))
+      .toMatchObject({ id: "null-approval-scope", error: { code: -32602 } });
+    const stop = { jobId: "attempt-A", scope, expiresAtMs: Date.now() + 5000 };
+    expect(await call("scoped-stop", "stopBound", stop))
+      .toMatchObject({ id: "scoped-stop", error: { code: -32602 } });
+    expect(await call("no-downgrade", "stop", stop))
+      .toMatchObject({ id: "no-downgrade", error: { code: -32602 } });
+    expect(await call("no-expiry-drop", "stop", { jobId: stop.jobId, expiresAtMs: stop.expiresAtMs }))
+      .toMatchObject({ id: "no-expiry-drop", error: { code: -32602 } });
+    // Observation can start a queued send, so it must not downgrade scope either.
+    expect(await call("scoped-observe", "observe", { jobId: "attempt-A", scope }))
+      .toMatchObject({ id: "scoped-observe", error: { code: -32602 } });
+    expect(await call("bound-observe", "observe", { jobId: "attempt-A", boundStopScope: scope }))
+      .toMatchObject({ id: "bound-observe", error: { code: -32602 } });
+    expect(dispatch).toHaveBeenCalledTimes(6);
+    // The old wire still targets only the named job. Keep tolerance for
+    // non-scope metadata on observation even though the driver uses only jobId.
+    expect(await call("legacy-observe", "observe", { jobId: "attempt-B", waitMs: 100, _meta: {} })).toHaveProperty("result");
+    expect(dispatch).toHaveBeenLastCalledWith("observe", "attempt-B", undefined, undefined, expect.any(Function));
+    expect(await call("legacy-stop", "stop", { jobId: "attempt-A" })).toHaveProperty("result");
+    expect(dispatch).toHaveBeenLastCalledWith("stop", "attempt-A", undefined, undefined, expect.any(Function));
+    expect(dispatch).toHaveBeenCalledTimes(8);
     const unregister = once(ws, "message");
     connection.close();
     expect(JSON.parse((await unregister)[0].toString())).toMatchObject({ method: "akra/delegationDriver/unregister", params: {} });
@@ -91,5 +166,68 @@ test("the dedicated local socket registers, handles only chat callbacks, and unr
     gateway.close();
     server.close();
     await rm(temp, { recursive: true, force: true });
+  }
+});
+
+test("an independent driver waits for registration and reports only delegated results with a callback", async () => {
+  const temp = await mkdtemp(join(tmpdir(), "akra-web-host-gateway-"));
+  const endpoint = process.platform === "win32" ? "\\\\.\\pipe\\akra-web-host-test-" + process.pid : join(temp, "gateway.sock");
+  const server = createServer();
+  const gateway = new WebSocketServer({ server });
+  server.listen(endpoint);
+  await once(server, "listening");
+  const established = once(gateway, "connection") as Promise<[WebSocket]>;
+  const dispatch = vi.fn(async (method: string, _id: string, _instruction: string | undefined,
+    _options: ChatDispatchOptions | undefined, report?: (value: ChatReport) => void) => {
+    if (method === "readResult") {
+      report?.({ type: "result", result: "fixture result" });
+      return { text: "fixture result" };
+    }
+    return { delivery: "accepted", phase: "working" };
+  });
+  const connection = connectDelegatedChat({ endpoint, requireRegistration: true }, dispatch);
+  try {
+    const [ws] = await established;
+    const read = () => once(ws, "message").then(([message]) => JSON.parse(message.toString()));
+    const emit = (value: object) => ws.send(JSON.stringify({ jsonrpc: "2.0", ...value }));
+    const request = (id: string, method: string, params: object) => {
+      const response = read();
+      emit({ id, method: "akra/delegationDriver/" + method, params });
+      return response;
+    };
+
+    const registration = await read();
+    expect(registration).toMatchObject({ method: "akra/delegationDriver/register" });
+    expect(await request("before-register", "submit", { jobId: "unowned", instruction: "Fixture" }))
+      .toMatchObject({ id: "before-register", error: { code: -32000 } });
+    expect(dispatch).not.toHaveBeenCalled();
+    emit({ id: registration.id, result: {} });
+    await vi.waitFor(() => expect(connection.isRegistered()).toBe(true));
+
+    expect(await request("direct", "submit", { jobId: "poc", instruction: "Fixture" })).toHaveProperty("result");
+    expect(await request("direct-result", "readResult", { jobId: "poc" }))
+      .toMatchObject({ id: "direct-result", result: { text: "fixture result" } });
+
+    const callback = { jobId: "delegation", token: "1".repeat(64), workspace: temp };
+    expect(await request("delegated", "submit", { jobId: "delegated", instruction: "Fixture", callback }))
+      .toHaveProperty("result");
+    const attach = await request("read", "readResult", { jobId: "delegated" });
+    expect(attach).toMatchObject({ method: "akra/kernel/attach", params: { workspace: temp } });
+    const callbackMessage = read();
+    emit({ id: attach.id, result: { kernel: "fixture" } });
+    const reported = await callbackMessage;
+    expect(reported).toMatchObject({
+      method: "akra/kernel/command",
+      params: { command: { type: "report_delegation_result", id: "delegation", result: "fixture result" } },
+    });
+    const directReply = read();
+    emit({ id: reported.id, result: { ok: true } });
+    expect(await directReply).toMatchObject({ id: "read", result: { text: "fixture result" } });
+  } finally {
+    connection.close();
+    gateway.clients.forEach(ws => ws.terminate());
+    gateway.close();
+    server.close();
+    await rm(temp, { recursive: true, force: true, maxRetries: 6 });
   }
 });

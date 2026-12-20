@@ -19,16 +19,67 @@ use super::parse_args;
 use super::session::{run_session, websocket_config};
 use crate::application::port::inbound::issue_draft_port as creation;
 use crate::application::port::outbound::gateway_upstream_port::{
-    GatewayUpstreamPort, GatewayUpstreamSnapshot, GatewayUpstreamStream,
+    GatewayUpstreamPort, GatewayUpstreamReadiness, GatewayUpstreamSnapshot, GatewayUpstreamStream,
 };
 
 const DUPLEX_BUFFER_BYTES: usize = 64 * 1024;
 const TEST_TIMEOUT: Duration = Duration::from_secs(10);
+const GOAL_OWNER_PROBE_HOME: &str = "AKRA_TEST_GOAL_OWNER_HOME";
+
+#[test]
+fn plan40_profile_gateway_lock_recovers_after_process_exit() {
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    let folder = KernelTestFolder::new("profile-gateway-owner");
+    let probe = format!(
+        "{}::goal_gateway_owner_probe",
+        module_path!().split_once("::").unwrap().1
+    );
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .arg("--exact")
+        .arg(probe)
+        .env(GOAL_OWNER_PROBE_HOME, &folder.path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = crate::subprocess::spawn(&mut command).unwrap();
+    let deadline = Instant::now() + TEST_TIMEOUT;
+    while !folder.path.join("owner-ready").is_file() {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "owner probe exited early"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "owner probe did not acquire the lock"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(super::acquire_instance_lock(&folder.path).is_err());
+    child.terminate_and_wait().unwrap();
+    let new_owner = super::acquire_instance_lock(&folder.path).unwrap();
+    assert!(super::acquire_instance_lock(&folder.path).is_err());
+    drop(new_owner);
+}
+
+#[test]
+fn goal_gateway_owner_probe() {
+    let Some(path) = std::env::var_os(GOAL_OWNER_PROBE_HOME) else {
+        return;
+    };
+    let path = std::path::PathBuf::from(path);
+    let _owner = super::acquire_instance_lock(&path).unwrap();
+    std::fs::write(path.join("owner-ready"), []).unwrap();
+    std::thread::sleep(TEST_TIMEOUT * 2);
+}
+
 // admin 의 planning 변경이 Gateway 가 쥔 저장소 커널로 가는가이다 (plan 18 K4-9d).
 mod admin_planning;
 mod auxiliary;
 mod chat_routes;
 mod conversation_workspace;
+mod daemon_idle;
 mod describe_only_client;
 // 이슈 게시, 복원, 외부 변경 흐름의 검증이다 (#2429). Vault 파일 저장소는 unix 에서만 동작한다.
 mod human_confirmation;
@@ -47,6 +98,7 @@ struct EchoUpstream {
     generation: watch::Sender<u64>,
     available: bool,
     opened: Mutex<u32>,
+    attempts: Mutex<u32>,
 }
 
 impl EchoUpstream {
@@ -55,6 +107,7 @@ impl EchoUpstream {
             generation: watch::channel(0).0,
             available,
             opened: Mutex::new(0),
+            attempts: Mutex::new(0),
         })
     }
 
@@ -64,7 +117,17 @@ impl EchoUpstream {
 }
 
 impl GatewayUpstreamPort for EchoUpstream {
+    fn readiness(&self) -> watch::Receiver<GatewayUpstreamReadiness> {
+        let state = if self.available {
+            GatewayUpstreamReadiness::Ready
+        } else {
+            GatewayUpstreamReadiness::Unavailable
+        };
+        watch::channel(state).1
+    }
+
     fn open_session(&self) -> Result<Box<dyn GatewayUpstreamStream>> {
+        *self.attempts.lock().unwrap() += 1;
         if !self.available {
             bail!("upstream down")
         }
@@ -406,6 +469,40 @@ async fn delegation_selected_chat_crosses_gateway_with_account_and_bounded_recov
         "unknown"
     );
     assert_eq!(status["result"]["chatgpt_chat"]["circuit"], "closed");
+    // dots 클라우드가 꺼진 Gateway 는 dot 줄을 주지 않는다. 대화마다 읽는 가벼운 조회도 같다.
+    assert!(status["result"].get("dot_room").is_none(), "{status}");
+    let dot = kernel_request(
+        &mut client,
+        "dot",
+        "akra/kernel/query",
+        json!({"query":{"type":"dot_backend"}}),
+    )
+    .await;
+    assert_eq!(dot["result"], json!({"type": "dot_backend"}), "{dot}");
+    let to = |backend| {
+        json!({"command":{
+            "type":"submit_delegation","instruction":"Fixture request","idempotency_key":"dot-only",
+            "backend":backend,"source_thread_id":"thread-1"
+        }})
+    };
+    let unknown = kernel_request(&mut client, "unknown", "akra/kernel/command", to("nope")).await;
+    assert_eq!(unknown["error"]["code"], -32602, "{unknown}");
+    // dot 설정은 dot 에 보낼 때만 받는다. 모르는 칸도 거절한다 (plan 45 §5.2).
+    for settings in [
+        json!({"effort": "high"}),
+        json!({"effort": "high", "temperature": 1}),
+    ] {
+        let mut request = to("chatgpt_chat");
+        request["command"]["dot_settings"] = settings;
+        let refused = kernel_request(&mut client, "settings", "akra/kernel/command", request).await;
+        assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    }
+    // 경로에 dot 이 없으면 다른 백엔드로 보내지 않고 거절한다.
+    let refused = kernel_request(&mut client, "dot", "akra/kernel/command", to("dot_room")).await;
+    assert_eq!(
+        refused["result"]["failure"], "backend_not_in_route",
+        "{refused}"
+    );
     let submit = |url| {
         json!({"command":{
             "type":"submit_delegation","instruction":"Fixture request","idempotency_key":"selected-chat",
@@ -424,6 +521,15 @@ async fn delegation_selected_chat_crosses_gateway_with_account_and_bounded_recov
     let job = &accepted["result"]["result"]["delegation"];
     assert_eq!(job["session"]["chat_url"], URL, "{accepted}");
     let id = job["id"].as_str().unwrap();
+    // 장부가 바뀌면 붙은 접속에 `delegations` 이벤트가 온다 (plan 45 §5.7). 일은 관찰로 계속 바뀌므로 하나는 꼭 온다.
+    let changed = next_json_matching(&mut client, |value| {
+        value["method"] == "akra/kernel/event" && value["params"]["event"]["type"] == "delegations"
+    })
+    .await;
+    assert!(
+        changed["params"]["event"]["revision"].as_i64().unwrap() > 0,
+        "{changed}"
+    );
     let changed = kernel_request(
         &mut client,
         "changed",
@@ -1375,6 +1481,24 @@ async fn a_remote_host_refuses_kernel_methods_and_answers_context_without_the_le
     )
     .await;
     assert_eq!(context["result"]["resources"], json!([]));
+
+    let search = kernel_request(
+        &mut remote,
+        "search",
+        "akra/context/search",
+        json!({"cwd":"remote-repo","query":"장애 대응"}),
+    )
+    .await;
+    assert_eq!(search["result"]["resources"], json!([]));
+    let edit = kernel_request(
+        &mut remote,
+        "edit",
+        "akra/context/editMetadata",
+        json!({"cwd":"remote-repo","scope":{"kind":"repository"},
+            "url":"https://github.com/a/b/pull/1","edit":{"action":"unlink"}}),
+    )
+    .await;
+    assert_eq!(edit["error"]["code"], -32000);
 }
 
 #[tokio::test]
@@ -1466,11 +1590,19 @@ async fn connect_with_services(
     path: &str,
     services: super::session::GatewayServices,
 ) -> WebSocketStream<DuplexStream> {
-    let (client_side, gateway_side) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
     let hosts = GatewayHosts::new(
         EchoUpstream::new(true),
         vec![("cloud".to_string(), EchoUpstream::new(true) as _)],
     );
+    connect_to_hosts(path, services, hosts).await
+}
+
+async fn connect_to_hosts(
+    path: &str,
+    services: super::session::GatewayServices,
+    hosts: GatewayHosts,
+) -> WebSocketStream<DuplexStream> {
+    let (client_side, gateway_side) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
     tokio::spawn(async move {
         let _ = run_session(
             gateway_side,
@@ -1489,6 +1621,140 @@ async fn connect_with_services(
     .await
     .expect("client handshake through the gateway session should succeed");
     websocket
+}
+
+#[tokio::test]
+async fn local_control_registers_replaces_and_fences_drivers_without_codex() {
+    let upstream = EchoUpstream::new(false);
+    let hosts = GatewayHosts::new(
+        upstream.clone(),
+        vec![("chatgpt-poc".to_string(), EchoUpstream::new(true) as _)],
+    );
+    let services = super::session::GatewayServices::default();
+    let delegations = services.delegations.clone();
+    let connect = |path| connect_to_hosts(path, services.clone(), hosts.clone());
+    let mut first = connect("/host/akra-control").await;
+    let mut next = connect("/host/akra-control").await;
+    let mut remote = connect("/host/chatgpt-poc").await;
+    let register = "akra/delegationDriver/register";
+    let unregister = "akra/delegationDriver/unregister";
+    let status = "akra/gateway/control/status";
+    let params = json!({"role": "webHost", "protocolVersion": 1, "accountBoundSubmit": true});
+
+    let read = "akra/web-conversation/read";
+    let remote_read = kernel_request(
+        &mut remote,
+        "web-remote",
+        read,
+        json!({"threadId": "fixture"}),
+    )
+    .await;
+    assert_eq!(remote_read["error"]["code"], -32601);
+    let disabled = kernel_request(
+        &mut next,
+        "web-disabled",
+        read,
+        json!({"threadId": "fixture"}),
+    )
+    .await;
+    assert_eq!(disabled["error"]["code"], -32001);
+    for verb in ["fork", "steer"] {
+        let refused = kernel_request(
+            &mut next,
+            verb,
+            &format!("akra/web-conversation/{verb}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(refused["error"]["code"], -32601);
+        assert!(refused["error"]["message"].as_str().unwrap().contains(verb));
+    }
+
+    let unsupported = kernel_request(
+        &mut first,
+        "bad",
+        register,
+        json!({"role": "webHost", "protocolVersion": 99}),
+    )
+    .await;
+    assert_eq!(unsupported["error"]["code"], -32602);
+    let denied = kernel_request(&mut remote, "remote", register, params.clone()).await;
+    assert_eq!(denied["error"]["code"], -32601);
+    let denied = kernel_request(&mut next, "kernel", "akra/kernel/attach", json!({})).await;
+    assert_eq!(denied["error"]["code"], -32601);
+    let registered = kernel_request(&mut first, "first", register, params.clone()).await;
+    assert_eq!(registered["result"]["protocolVersion"], 1);
+    let first_generation = &registered["result"]["generation"];
+    assert!(first_generation.is_string());
+    let first_host_id = delegations.web_host_id().unwrap();
+    let duplicate = kernel_request(&mut next, "duplicate", register, params.clone()).await;
+    assert_eq!(duplicate["error"]["code"], -32602);
+    let current = kernel_request(&mut next, "status", status, json!({})).await;
+    assert_eq!(&current["result"]["driver"]["generation"], first_generation);
+    assert_eq!(current["result"]["codex"], "unavailable");
+    assert_eq!(current["result"]["account"], "auth_required");
+    assert_eq!(current["result"]["conversationHistory"], "disabled");
+    let unavailable = kernel_request(&mut next, "codex", "thread/list", json!({})).await;
+    assert_eq!(unavailable["error"]["data"]["retryable"], true);
+    assert_eq!(*upstream.opened.lock().unwrap(), 0);
+
+    let reverse = |delegations: Arc<super::Delegations>| {
+        tokio::spawn(async move { delegations.call::<Value>("observe", json!({})).await })
+    };
+    let pending = reverse(delegations.clone());
+    let old_request: Value = serde_json::from_str(&next_text(&mut first).await).unwrap();
+    assert_eq!(old_request["method"], "akra/delegationDriver/observe");
+    let _ = kernel_request(&mut first, "unregister", unregister, json!({})).await;
+    assert!(pending.await.unwrap().is_err());
+    let registered = kernel_request(&mut next, "next", register, params).await;
+    assert!(registered["result"]["generation"].is_string());
+    assert_ne!(&registered["result"]["generation"], first_generation);
+    assert_ne!(
+        delegations.web_host_id().as_deref(),
+        Some(first_host_id.as_str())
+    );
+    let stale = delegations
+        .submit_from_web_host::<Value>(json!({}), &first_host_id)
+        .await;
+    assert!(
+        stale
+            .unwrap_err()
+            .to_string()
+            .contains("registration changed")
+    );
+    let pending = reverse(delegations);
+    let new_request: Value = serde_json::from_str(&next_text(&mut next).await).unwrap();
+
+    // Neither a delayed answer nor a guessed current request ID can cross generations.
+    for id in [old_request["id"].clone(), new_request["id"].clone()] {
+        first
+            .send(Message::text(
+                json!({"jsonrpc": "2.0", "id": id, "result": "stale"}).to_string(),
+            ))
+            .await
+            .unwrap();
+    }
+    let _ = kernel_request(&mut first, "barrier", status, json!({})).await;
+    assert!(!pending.is_finished());
+    first.close(None).await.unwrap();
+    next.send(Message::text(
+        json!({"jsonrpc": "2.0", "id": new_request["id"], "result": "current"}).to_string(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(pending.await.unwrap().unwrap(), "current");
+    let current = kernel_request(&mut next, "status", status, json!({})).await;
+    assert_eq!(
+        current["result"]["driver"]["generation"],
+        registered["result"]["generation"]
+    );
+    let mut observer = connect("/host/akra-control").await;
+    let pending = reverse(services.delegations.clone());
+    let _ = next_text(&mut next).await;
+    next.close(None).await.unwrap();
+    assert!(pending.await.unwrap().is_err());
+    let current = kernel_request(&mut observer, "status", status, json!({})).await;
+    assert!(current["result"]["driver"].is_null());
 }
 
 #[tokio::test]

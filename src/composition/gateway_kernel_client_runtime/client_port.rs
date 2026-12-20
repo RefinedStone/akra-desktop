@@ -2,14 +2,11 @@ use super::GatewayKernelClientRuntime;
 use super::commands::Mutation;
 use crate::adapter::inbound::kernel_protocol::{ApprovalDecision, KernelCommand};
 use crate::core::app::{
-    AppCommand, AppEvent, AppSnapshot, ConversationSnapshot, CoreInput, ParallelModeProjection,
-    PlanningParallelProjection, RevisionedPlanningParallelProjection, SessionCatalogSnapshot,
+    AppCommand, AppEvent, AppSnapshot, ConversationSnapshot, CoreInput, SessionCatalogSnapshot,
     TurnSteerAdmission,
 };
 use crate::core::native_client_port::{
-    NativeClientDispatchOutcome, NativeClientEvent, NativeClientPort,
-    NativeParallelDispatchOutcome, ParallelModeControlPlaneEpochSnapshot,
-    ParallelModeControlPlanePresentationProjection,
+    NativeClientDispatchOutcome, NativeClientEvent, NativeClientPort, NativeParallelDispatchOutcome,
 };
 use std::time::{Duration, Instant};
 
@@ -77,11 +74,6 @@ impl NativeClientPort for GatewayKernelClientRuntime {
                 CoreInput::Command(AppCommand::RequestStopAllSessions) => {
                     self.send_mutation(KernelCommand::StopAll {})
                 }
-                CoreInput::Command(AppCommand::CreateGatewayConversation) => self
-                    .submit_gateway_write(Mutation::StartThread {
-                        cwd: self.workspace_directory.clone(),
-                        selection_generation: self.conversation.selection_generation(),
-                    }),
                 CoreInput::Command(AppCommand::RenameSession(request)) => {
                     self.send_mutation(KernelCommand::RenameSession {
                         thread_id: request.thread_id,
@@ -117,21 +109,13 @@ impl NativeClientPort for GatewayKernelClientRuntime {
             },
             NativeClientEvent::ParallelCommand(_)
             | NativeClientEvent::ParallelTick { .. }
-            | NativeClientEvent::ParallelViewChanged(_)
-            | NativeClientEvent::ClearParallelDispatchWithheldReason => {
+            | NativeClientEvent::ParallelViewChanged(_) => {
                 return NativeClientDispatchOutcome::Parallel(
                     NativeParallelDispatchOutcome::from_events(Vec::new()),
                 );
             }
         };
         self.outcome(events)
-    }
-
-    #[cfg(test)]
-    fn poll_pending_client_event(&mut self) -> Option<NativeClientDispatchOutcome> {
-        let update = self.updates.try_recv().ok()?;
-        let events = self.apply(update);
-        Some(self.outcome(events))
     }
 
     fn run_host_cycle(
@@ -168,88 +152,20 @@ impl NativeClientPort for GatewayKernelClientRuntime {
         self.snapshot.clone()
     }
 
-    fn revisioned_planning_parallel_projection(&self) -> RevisionedPlanningParallelProjection {
-        RevisionedPlanningParallelProjection {
-            revision: 0,
-            planning_parallel: PlanningParallelProjection::initial(),
-        }
-    }
-
-    fn parallel_mode_projection(&self) -> ParallelModeProjection {
-        ParallelModeProjection::default()
-    }
-
-    fn parallel_mode_enabled(&self) -> bool {
-        false
-    }
-
-    fn parallel_control_plane_projection(&self) -> ParallelModeControlPlanePresentationProjection {
-        ParallelModeControlPlanePresentationProjection {
-            mode_enabled: false,
-            control_effect_in_flight: false,
-            last_dispatch_withheld_reason: None,
-            global_runtime_notices: Vec::new(),
-        }
-    }
-
-    fn parallel_epoch_snapshot(&self) -> ParallelModeControlPlaneEpochSnapshot {
-        ParallelModeControlPlaneEpochSnapshot {
-            workspace_directory: None,
-            current_epoch_id: None,
-        }
-    }
-
     fn is_gateway_kernel_client(&self) -> bool {
         true
-    }
-
-    #[cfg(test)]
-    fn current_parallel_epoch_id_for_workspace(&self, _workspace_directory: &str) -> Option<u64> {
-        None
-    }
-
-    #[cfg(test)]
-    fn dispatch_parallel_completion_for_test(
-        &mut self,
-        _event: crate::application::service::parallel_mode::control_plane::ParallelModeControlPlaneBackgroundEvent,
-    ) -> NativeClientDispatchOutcome {
-        unreachable!("the Gateway kernel client has no parallel control plane")
-    }
-
-    #[cfg(test)]
-    fn begin_test_turn_submission(&mut self) -> crate::core::app::TurnSubmissionCorrelation {
-        unreachable!("the Gateway kernel client does not submit turns")
-    }
-
-    #[cfg(test)]
-    fn force_parallel_mode_for_test(&self, _workspace_directory: &str, _enabled: bool) {
-        unreachable!("the Gateway kernel client has no parallel control plane")
-    }
-
-    #[cfg(test)]
-    fn force_parallel_epoch_for_test(&self, _workspace_directory: &str, _epoch_id: u64) {
-        unreachable!("the Gateway kernel client has no parallel control plane")
-    }
-
-    #[cfg(test)]
-    fn parallel_automation_epoch_is_active_for_test(
-        &self,
-        _workspace_directory: &str,
-        _epoch_id: u64,
-    ) -> bool {
-        false
-    }
-
-    #[cfg(test)]
-    fn recv_parallel_completion_for_test(
-        &self,
-        _timeout: Duration,
-    ) -> crate::application::service::parallel_mode::control_plane::ParallelModeControlPlaneBackgroundEvent{
-        unreachable!("the Gateway kernel client has no parallel control plane")
     }
 }
 
 impl GatewayKernelClientRuntime {
+    /// Exercise a blank-thread start in the simulated Gateway client, not the Core command API.
+    pub(super) fn request_empty_conversation(&mut self) -> Vec<AppEvent> {
+        self.submit_gateway_write(Mutation::StartThread {
+            cwd: self.workspace_directory.clone(),
+            selection_generation: self.conversation.selection_generation(),
+        })
+    }
+
     fn recover_thread_catalog(&mut self) -> Vec<AppEvent> {
         let mut events = self.submit_gateway_write(Mutation::ListRecoveryThreads(
             self.workspace_directory.clone(),

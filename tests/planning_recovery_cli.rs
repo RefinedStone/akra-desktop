@@ -56,7 +56,7 @@ fn occupied_published_namespace_is_reported_without_initializing_authority() {
     init_checkout(&workspace, "replacement");
 
     let output = Command::new(env!("CARGO_BIN_EXE_akra"))
-        .args(["planning-recovery", "diagnose"])
+        .args(["planning-recovery", "diagnose", "--human"])
         .current_dir(&workspace)
         .env("AKRA_HOME", &profile)
         .output()
@@ -140,6 +140,7 @@ fn import_copies_the_published_store_and_the_current_queue_reads_it() {
         String::from_utf8(output.stdout).expect("UTF-8 output")
     };
     let import = [
+        "--human".as_ref(),
         "planning-recovery".as_ref(),
         "import".as_ref(),
         "--source".as_ref(),

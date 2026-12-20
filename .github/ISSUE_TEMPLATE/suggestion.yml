@@ -1,0 +1,23 @@
+name: Suggest a change / 개선 제안
+description: Describe a workflow problem or a gap in the documentation. 불편한 점이나 문서 오류를 알려 주세요.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Korean is welcome. Use fictional examples and leave out private details.
+        예시에는 가상 데이터를 사용하세요. 보안 문제는 [비공개로 신고하세요](https://github.com/RefinedStone/akra-desktop/security/advisories/new).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do? / 어떤 작업에서 불편을 겪었나요?
+      description: Describe the current behavior or link to the relevant documentation.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would help? / 어떻게 바뀌면 좋을까요?
+      description: Give a short example of what you would expect to see.
+    validations:
+      required: true

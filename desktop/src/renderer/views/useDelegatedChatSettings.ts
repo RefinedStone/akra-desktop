@@ -38,11 +38,9 @@ export function delegatedChatSettingsText(state: DelegatedChatSettingsState | nu
   if (!state) return "설정 확인 중…";
   switch (state.reason) {
     case "restricted_environment": return "이 실행 환경에서는 위임을 켤 수 없습니다. 일반 Desktop 창에서 다시 시도하세요.";
-    case "tunnel_missing": return "Tunnel 설치 파일이 없습니다. 설치 후 다시 켜세요.";
-    case "tunnel_invalid": return "Tunnel 설치를 확인해야 합니다. Launcher에서 설치를 복구한 뒤 다시 켜세요.";
     case "starting": return "위임을 켜는 중…";
     case "stopping": return "새 위임을 차단했습니다. 실행기를 닫는 중…";
-    case "start_failed": return "위임 실행기를 시작하지 못했습니다. Tunnel과 Gateway 상태를 확인하세요.";
+    case "start_failed": return "위임 실행기를 시작하지 못했습니다. Gateway 상태를 확인하세요.";
     case "stop_failed": return "위임 실행기를 완전히 닫지 못했습니다. 새 전송은 차단되어 있습니다. 앱을 종료한 뒤 다시 여세요.";
     case "settings_unreadable": return "저장된 설정을 읽지 못해 위임을 껐습니다. 선택을 다시 저장하세요.";
     case "settings_save_failed": return "설정을 저장하지 못했습니다. 이번 실행에서는 꺼져 있습니다. 앱을 다시 열기 전에 끄기를 다시 저장하세요.";

@@ -17,6 +17,7 @@ impl fmt::Display for ThreadHistoryUnmaterialized {
     }
 }
 
+#[cfg(test)]
 impl ThreadHistoryUnmaterialized {
     pub(crate) fn matches_thread(&self, thread_id: &str) -> bool {
         self.thread_id == thread_id

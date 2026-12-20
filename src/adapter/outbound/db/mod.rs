@@ -24,3 +24,4 @@ pub mod sqlite_provider_credentials;
 pub use sqlite_provider_credentials::SqliteProviderCredentialLedgerAdapter;
 
 pub(crate) mod conversation_workspace_store;
+pub(crate) mod goal_store;

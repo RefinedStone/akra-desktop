@@ -13,7 +13,9 @@ fn tips(filter: &GraphFilter, refs: &GitHistoryRefs) -> Result<Vec<String>> {
     let mut tips = Vec::new();
     match &filter.branch {
         BranchScope::All => {
-            tips.extend(["--branches", "--remotes", "--tags", BACKUP_GLOB].map(String::from));
+            tips.extend(
+                ["--branches", "--remotes", "--tags", BACKUP_GLOB, STASH_GLOB].map(String::from),
+            );
             tips.extend(refs.head.clone());
         }
         BranchScope::Local => tips.push("--branches".into()),
@@ -29,7 +31,9 @@ fn tips(filter: &GraphFilter, refs: &GitHistoryRefs) -> Result<Vec<String>> {
                     GitGraphRefKind::RemoteBranch => {
                         name.strip_prefix("refs/remotes/") == Some(r.name.as_str())
                     }
-                    GitGraphRefKind::Tag | GitGraphRefKind::Backup => false,
+                    GitGraphRefKind::Tag | GitGraphRefKind::Backup | GitGraphRefKind::Stash => {
+                        false
+                    }
                 })
                 .context("branch filter is not in this repository")?;
             tips.push(target.target.clone());

@@ -1,4 +1,5 @@
 // Manual native adapter evidence. Run with AKRA_STORAGE_FIXTURE_BIN; never builds Rust or calls a model.
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -36,7 +37,7 @@ const launch = async directory => {
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor();
   await page.getByTestId("thread-entry").first().click();
   await page.waitForFunction(() => { const input = document.querySelector('[data-testid="composer-input"]'); return input && !input.disabled; });
-  await page.getByTestId("storage-toggle").click();
+  await clickTool(page, "storage-toggle");
   const panel = page.getByRole("region", { name: "저장 공간 분석기", exact: true });
   await panel.getByRole("treegrid").waitFor();
   return { app, page, panel };

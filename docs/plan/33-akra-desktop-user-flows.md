@@ -1,6 +1,6 @@
 # 33. Akra Desktop 사용자 흐름 (맡기기에서 정리하기까지)
 
-상태: **Proposed**. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-11-26 (Asia/Seoul) ·
+상태: **제안**. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-11-26 (Asia/Seoul) ·
 기준 커밋: `31d5279e` (`origin/prerelease`) ·
 관련: [plan 26 Desktop 사용성](26-akra-desktop-usability.md), [plan 23 주의 항목](23-akra-attention-items.md),
 [plan 24 증거](24-akra-evidence-harness.md), [plan 20 관찰과 제안](20-akra-observe-and-offer.md),

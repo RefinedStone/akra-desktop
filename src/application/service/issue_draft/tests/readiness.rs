@@ -546,3 +546,29 @@ fn older_preview_requests_default_to_no_assumed_labels() {
     .unwrap();
     assert!(creation.expected_labels.is_empty());
 }
+
+#[test]
+fn github_preview_without_writers_matches_desktop_even_when_blocked() {
+    let (service, _) = wire(fixture(false).service, "");
+    for text in [
+        text_with_span(Some(IssueSensitiveSpanClass::Secret)),
+        text_with_span(None),
+        current_text("incomplete"),
+    ] {
+        let request = IssueDraftPreviewRequest {
+            target: target(),
+            text,
+            expected_labels: vec!["docs".into()],
+        };
+        let preview = preview_github_draft(
+            &service.policy,
+            &service.template,
+            service.automation_policy.as_deref().unwrap(),
+            CWD,
+            &request.text,
+            &request.expected_labels,
+        )
+        .unwrap();
+        assert_eq!(preview, service.preview(request).unwrap());
+    }
+}

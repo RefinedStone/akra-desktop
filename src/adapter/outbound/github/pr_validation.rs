@@ -1377,5 +1377,7 @@ impl ProviderId {
     }
 }
 
+mod goal;
 #[cfg(test)]
 mod tests;
+pub(crate) use goal::GoalPullReader;

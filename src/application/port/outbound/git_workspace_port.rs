@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use crate::domain::git_operation::GitOperationImpact;
+use crate::domain::git_operation::{GitOperationImpact, GitStashExpectation};
 
 /*
  * 작업 트리의 상태를 읽고 저장소를 고치는 바깥 경계다 (plan 27 G3). 고치는 명령은 여기에만 있다. 무엇을 언제
@@ -37,6 +37,48 @@ pub enum GitResetReceipt {
 }
 
 pub trait GitWorkspacePort: Send + Sync {
+    fn stash_snapshot(&self, _cwd: &str) -> Result<GitStashExpectation> {
+        anyhow::bail!("stash is unavailable")
+    }
+    fn save_stash(&self, _cwd: &str, _receipt: &str) -> Result<()> {
+        anyhow::bail!("stash is unavailable")
+    }
+    fn apply_stash(&self, _cwd: &str, _source: &str, _receipt: &str) -> Result<()> {
+        anyhow::bail!("stash is unavailable")
+    }
+
+    fn preview_merge(
+        &self,
+        _cwd: &str,
+        _head: &str,
+        _source: &str,
+    ) -> Result<crate::domain::git_operation::cherry_pick::PickPreview> {
+        anyhow::bail!("merge is unavailable")
+    }
+    fn merge(&self, _cwd: &str, _source: &str, _receipt: &str) -> Result<()> {
+        anyhow::bail!("merge is unavailable")
+    }
+    fn finish_merge(
+        &self,
+        _cwd: &str,
+        _action: crate::domain::git_operation::cherry_pick::PickAction,
+        _receipt: &str,
+    ) -> Result<()> {
+        anyhow::bail!("merge is unavailable")
+    }
+    fn merge_marker(&self, _cwd: &str) -> Result<Option<String>> {
+        anyhow::bail!("merge is unavailable")
+    }
+    fn merge_completed(
+        &self,
+        _cwd: &str,
+        _head: &str,
+        _source: &str,
+        _receipt: &str,
+    ) -> Result<bool> {
+        anyhow::bail!("merge is unavailable")
+    }
+
     fn preview_picks(
         &self,
         _cwd: &str,
@@ -44,6 +86,14 @@ pub trait GitWorkspacePort: Send + Sync {
         _commits: &[String],
     ) -> Result<Vec<crate::domain::git_operation::cherry_pick::PickPreview>> {
         anyhow::bail!("cherry-pick is unavailable")
+    }
+    fn preview_ordered_picks(
+        &self,
+        _cwd: &str,
+        _base: &str,
+        _commits: &[String],
+    ) -> Result<Vec<crate::domain::git_operation::cherry_pick::PickPreview>> {
+        anyhow::bail!("interactive rebase is unavailable")
     }
     fn pick_one(&self, _cwd: &str, _commit: &str, _receipt: &str) -> Result<()> {
         anyhow::bail!("cherry-pick is unavailable")

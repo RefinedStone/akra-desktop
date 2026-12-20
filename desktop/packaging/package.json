@@ -1,0 +1,12 @@
+{
+  "name": "@refinedstone/akra-desktop-packaging",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@electron/asar": "3.4.1",
+    "electron-builder": "26.18.0"
+  }
+}

@@ -21,9 +21,11 @@ const gitEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]
 const git = async (...args) => (await run("git", ["-c", "user.name=Tester", "-c", "user.email=fixture@localhost.invalid",
   "-c", "commit.gpgsign=false", ...args], { cwd: root, windowsHide: true, env: gitEnv })).stdout;
 await git("init", "-q", "-b", "main"); await git("config", "core.autocrlf", "false");
+await writeFile(join(root, ".git", "info", "exclude"), "*.jsonl\nprofile-*/\n");
 await writeFile(join(root, "file.txt"), "HEAD_ONLY\n");
 await git("add", "file.txt"); await git("commit", "-qm", "unrelated HEAD");
 const indexBefore = await git("diff", "--cached");
+await writeFile(join(root, "file.txt"), "CURRENT_DISK\n");
 const threadList = join(root, "thread-list.jsonl");
 await writeFile(threadList, (await readFile(fake.APPROVAL_THREAD_LIST_RECORDING, "utf8")).replaceAll("/work/example-app", root.replaceAll("\\", "/")));
 const recording = (await readFile(fake.INTERRUPTED_TURN_RECORDING, "utf8")).trim().split("\n").map(line => {
@@ -72,6 +74,34 @@ try {
           await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
           await page.getByTestId("thread-entry").first().click();
           const changes = page.getByTestId("turn-changes").last();
+          if (pass === "initial") {
+            await changes.getByRole("button", { name: "변경 패널에서 file.txt 열기" }).click();
+            const worktree = page.getByTestId("working-tree");
+            const row = worktree.locator('[data-git-path="file.txt"] details');
+            await row.and(page.locator("details[open]")).waitFor();
+            if (mode === "items") {
+              const progress = worktree.getByTestId("delivery-progress");
+              const mark = row.getByTestId("git-file-reviewed");
+              const refresh = worktree.getByRole("button", { name: "새로 고침", exact: true });
+              await progress.getByText("검토 0/1", { exact: true }).waitFor();
+              await mark.click();
+              await row.locator('[data-testid="git-file-reviewed"][aria-pressed="true"]').waitFor();
+              await progress.getByText("검토 1/1", { exact: true }).waitFor();
+              await page.getByTestId("review-toggle").getByText("다음: 커밋", { exact: true }).waitFor();
+              await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
+              await captureViewport({ path: join(evidence, "delivery-reviewed.png"), animations: "disabled", stage: "delivery review capture" });
+              await refresh.click();
+              await row.and(page.locator("details:not([open])")).waitFor();
+              await row.locator('[data-testid="git-file-reviewed"][aria-pressed="true"]').waitFor();
+              await writeFile(join(root, "file.txt"), "CHANGED_DISK\n");
+              await refresh.click();
+              await progress.getByText("검토 0/1", { exact: true }).waitFor();
+              await progress.getByRole("button", { name: "안 본 파일 열기", exact: true }).click();
+              await row.locator('[data-testid="git-file-reviewed"][aria-pressed="false"]').waitFor();
+              console.log("PASS reviewed file survives a refresh and clears after a same-size change");
+            }
+            await page.getByTestId("review-toggle").click();
+          }
           await changes.getByTestId("diff-file").locator("summary").first().click();
           const source = changes.getByTestId("turn-source");
           await source.getByRole("button", { name: "턴 원문 범위 읽기" }).waitFor();

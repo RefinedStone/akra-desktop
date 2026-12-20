@@ -1,176 +1,115 @@
 # Akra ADE
 
-[한국어](docs/ko/README.md)
+[한국어](docs/ko/README.md) · [Run Desktop](#run-desktop) · [Try a replay](#try-a-replay) · [Documentation](docs/README.md) · [Report a problem](CONTRIBUTING.md)
 
-Akra ADE is a native Rust operator client for `codex app-server`. The Rust package and the release
-binary are `akra-ade`, the operator command is `akra`, and the GitHub repository is
-`RefinedStone/akra-desktop`. See [Naming](docs/reference/naming.md).
+**Review Codex work alongside the Git diff.** Akra Desktop keeps the conversation, the changed
+lines and the pull request history together. When a worker says a task passed, you can check
+what actually ran on the host before you merge.
 
-Akra ADE brings conversations, code review, task criteria, execution evidence, and delivery results
-into one development workspace. Desktop is a source development build; the TUI, CLI, Admin,
-Telegram, and automation adapters reuse the same application services. See
-[product status and release boundaries](docs/reference/product-status.md) for the difference between
-implemented paths, UI coverage, real OS verification, and published releases.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/desktop-review.png">
+  <img alt="Akra Desktop showing a retry fix in queue.ts beside a conversation about conflicting check results" src="docs/images/desktop-review-light.png">
+</picture>
 
-## Available Surfaces
+*Desktop on Windows with a sample Git repository and a simulated conversation. The interface is in Korean.*
 
-| Surface | Current role |
+## Review a change
+
+Suppose a client loses the response to a pause request. A retry must return the same job.
+Here is how to review that fix in Akra.
+
+1. **Isolate the patch.** Start a conversation in a [separate Git worktree](docs/reference/conversation-workspace.md). Keep your original checkout available for other work.
+2. **Inspect the changes.** Open **변경** (Changes) beside the conversation. Compare the working tree with HEAD. Review and stage individual hunks.
+3. **Check the result.** Open **Akra → 작업 편집** (Edit task), select the task and expand **실행 · 검증 · PR 결과**. The [results view](desktop/test/e2e/task-results.mjs) separates worker reports, host checks, human waivers and recorded merges.
+
+A worker can report success while a host check fails. Parallel delivery records that difference
+by default (`observe`). With [`enforce`](docs/reference/task-delivery-evidence.md), a required
+criterion needs current host verification or an explicit human waiver. A whitespace check alone
+cannot verify the retry behavior.
+
+## Run Desktop
+
+**Windows x64** · Look for the `win-x64.exe` installer in [GitHub Releases](https://github.com/RefinedStone/akra-desktop/releases).
+Check the version, SHA-256 checksum and signing status in the release notes. If the installer is
+unavailable, or you use macOS or Linux, follow the source instructions below.
+
+The native archives and [npm package](https://www.npmjs.com/package/@refinedstone/akra) install
+the CLI. Version 2 retires the fullscreen terminal interface. Run `akra --help` for the current
+commands. Use Desktop for the interactive workspace.
+
+### From source
+
+Use Git, the [pinned Rust toolchain](rust-toolchain.toml), Node.js 22.12+ with npm, and the
+[official Codex CLI](https://github.com/openai/codex) on your PATH. Run `codex login` first.
+On Linux, make sure Codex can use `bwrap`.
+
+```sh
+git clone --branch main https://github.com/RefinedStone/akra-desktop.git
+cd akra-desktop
+npm --prefix desktop ci
+npm --prefix desktop run dev
+```
+
+The [startup script](desktop/scripts/prepare-dev.mjs) prepares Electron and builds the Rust
+Gateway and CLI. The first build can take several minutes. Open a local conversation in Desktop.
+Select **변경** (Changes) to inspect edits in that conversation's working directory.
+
+To explore the interface with sample data, run `npm --prefix desktop run scenario -- 43-dot-delegation`
+after `npm ci` in `desktop/`. This [browser demo](desktop/scenarios/43-dot-delegation/scenario.ts)
+shows a delegated task from submission to result. It uses simulated responses and needs no Codex login.
+
+`main` tracks validated development commits. The default branch, `prerelease`, receives
+[separately tested snapshots](docs/reference/ci-branch-strategy.md). For an existing checkout,
+read the [migration notes](docs/reference/naming.md) before opening an older workspace.
+
+## Try a replay
+
+With Rust installed, run this from the repository root. You can skip Desktop setup and Codex login.
+
+```sh
+cargo test --locked --lib kernel_simulation_replay_fixture_or_file
+```
+
+The test feeds [a recorded sequence of inputs](src/composition/kernel_host/simulation/replay/fixtures/manual-turn-v1.json)
+to the real repository kernel with a simulated clock and worker. It checks that a manual turn
+finishes and automatic follow-up stops. Expect one passing test. No model request is sent.
+[Replay guide](docs/validation/kernel-scenario-replay.md)
+
+## How Akra works
+
+The local `akra-gateway` connects to `codex app-server`. It hosts one kernel per repository.
+Desktop and the `akra` CLI share that kernel's decisions. Linked worktrees share planning state.
+A fresh clone has its own state. The kernel stores planning data under `~/.akra/projects/`
+by default. Keep local logs and locks in `.akra/runtime/` out of version control.
+
+| To inspect | Start here |
 | --- | --- |
-| Native TUI | Ratatui/Crossterm alternate-screen fullscreen shell with an app-owned transcript viewport, sessions, planning, queue, review, activity, and parallel inspection |
-| Gateway daemon | `akra-gateway` relays local clients to a Gateway-owned `codex app-server` and hosts the repository kernel |
-| Akra Desktop | Electron client in `desktop/` over `akra-gateway`. Development build only: run it from source (`npm --prefix desktop ci`, then `npm --prefix desktop run dev`); no packaged release yet |
-| Core runtime | Headless command/effect/completion/snapshot flow for startup, sessions, turns, streams, and post-turn evaluation |
-| Planning | SQLite authority with staged planning artifacts under `.akra/planning/` |
-| Parallel mode | Three guarded worktree slots, worker leases, official completion refresh, reviewed GitHub delivery, integration, and cleanup |
-| CLI and automation | Planning health, queue/reset operations, structured planning mutation, and manual parallel distributor ticks |
-| Admin and Telegram | Loopback Admin UI/API and allowlisted Telegram control plane over the same application services |
-| Distribution | Native archives, npm platform packages, validation capture helpers, and tag-driven release workflows |
+| CLI commands and JSON output | `cargo run --locked --bin akra -- --help` or [command reference](docs/reference/current-product.md) |
+| Protocol and state ownership | [Kernel schema](schema/akra-kernel-spec.json) · [Architecture](docs/reference/architecture.md) |
+| Local settings and diagnostics | [Configuration](docs/reference/configuration.md) · [Security policy](SECURITY.md) |
+| Development and validation | [Developer guide](docs/reference/development.md) · [Test records](docs/validation/README.md) · [.gemini/styleguide.md](.gemini/styleguide.md) |
 
-The exact operator contract is in [Current Product](docs/reference/current-product.md). Architecture
-and state ownership are in [Runtime Architecture](docs/reference/architecture.md).
+## Maintenance and feedback
 
-## Install
+[Merged changes](https://github.com/RefinedStone/akra-desktop/pulls?q=is%3Apr+is%3Amerged+base%3Adev) · [Integration checks](https://github.com/RefinedStone/akra-desktop/actions/workflows/dev-after-merge.yml) · [Open issues](https://github.com/RefinedStone/akra-desktop/issues)
 
-Prerequisites:
+[RefinedStone](https://github.com/RefinedStone) maintains Akra ADE. Follow a real retry fix
+from [issue #3737](https://github.com/RefinedStone/akra-desktop/issues/3737) through
+[Codex review and the maintainer's response](https://github.com/RefinedStone/akra-desktop/pull/3753#discussion_r4930612264)
+to the [two-client regression test](https://github.com/RefinedStone/akra-desktop/pull/3764).
+For release work, see the [Windows](https://github.com/RefinedStone/akra-desktop/pull/3354)
+and [macOS](https://github.com/RefinedStone/akra-desktop/pull/3432) installer checks and
+[remaining upgrade tests](https://github.com/RefinedStone/akra-desktop/issues/2589).
 
-- an official Codex CLI available from a trusted absolute `PATH`
-- `codex login` completed
-- access to the target workspace
-- on Linux, a working Codex sandbox helper (`bwrap` from the Codex installation or the system)
-
-Install the published TUI/CLI package (this does not install Desktop):
-
-```bash
-npm install -g @refinedstone/akra
-cd /path/to/workspace
-akra
-```
-
-Build the checked-out source revision:
-
-```bash
-. "$HOME/.cargo/env"
-cargo build --release
-cargo run
-```
-
-For Desktop, follow the [source installation and Gateway start path](docs/reference/product-status.md#install-and-start-the-source-desktop).
-The native packaging and release contract is in
-[Native Packaging and Release](docs/plan/13-native-packaging-and-operator-runbook.md).
-
-## Operator Quick Start
-
-Start `akra` from the repository you want to operate. Startup diagnostics run immediately; input
-may be drafted while they finish, but submission waits for readiness.
-
-Common shell commands:
-
-| Command | Purpose |
-| --- | --- |
-| `:sessions` | search and resume Codex sessions |
-| `:queue` / `:q` | inspect accepted and proposed work |
-| `:planning` | stage or reopen planning authoring |
-| `:directions` | maintain planning directions and idle policy |
-| `:reviews` | inspect the review center |
-| `:activity [diff\|output]` | inspect retained typed activity for the active turn |
-| `:parallel` / `:pa` | enable or refresh the parallel board |
-| `:parallel off` | stop local parallel automation without deleting worktrees |
-| `:turns <positive\|infinite\|off>` | control single-session auto-follow |
-| `:model`, `:think ...`, `:view`, `:language` | choose model, reasoning, transcript detail, and TUI language |
-| `:doctor`, `:diag`, `:help` | inspect planning health, startup diagnostics, and command help |
-
-Run `:help` for the complete in-shell registry. See
-[Current Product](docs/reference/current-product.md) for keys, planning rules, recovery behavior,
-and parallel delivery invariants.
-
-## CLI
-
-```text
-akra doctor [workspace_dir]
-akra status [workspace_dir]
-akra queue [workspace_dir]
-akra reset <queue|directions|all> [workspace_dir] [--confirm]
-akra planning-tool <contract|run> [workspace_dir]
-akra parallel-tick [workspace_dir]
-akra admin [--port <port>]
-akra telegram [options]
-```
-
-`planning-tool run` reads one JSON request from stdin. `admin` binds only to `127.0.0.1` and uses a
-capability-backed login/CSRF boundary. Telegram requires a bot token and explicit chat allowlists;
-group commands also require an allowed sender.
-
-## State and Configuration
-
-- Planning authority is stored below `${AKRA_HOME:-~/.akra}/projects/<project>/runtime/`.
-- Git repositories are bound to an owner-private incarnation marker in the canonical Git common
-  directory, so linked worktrees share authority while fresh clones remain isolated.
-- `.akra/planning/` contains operator-authored details, prompts, staged drafts, and
-  rejected-write evidence; it is not the task-authority database. `.akra/runtime/` holds private
-  locks and logs and is not committed.
-- Workspaces from before #2588 used `.codex-exec-loop/`. The process that takes the repository
-  kernel lock moves `planning/`, `runtime/`, and `followups/` into `.akra/` and rewrites the stored
-  paths once. Commit the moved files. If both directories hold the same entry, Akra stops and names
-  both paths; keep one copy and start again.
-- `AKRA_APP_SERVER_PROMPT_LOG=1` opts into bounded prompt/response diagnostics. Trace JSONL is a
-  separate opt-in and remains body-redacted.
-- GitHub writes require the configured login to match the API credential and repository target;
-  verify with `bash scripts/gh-akra.sh auth write-status`.
-- Task delivery evidence defaults to `parallel.evidence_mode = "observe"`, which records assessments.
-  Explicit `enforce` holds publication until essential criteria have current host verification or an
-  exact Human waiver. `GitDiffCheckV1` checks whitespace/conflict markers and can pass an empty diff;
-  it does not prove a build or functional tests. See the [delivery evidence contract](docs/reference/task-delivery-evidence.md).
-
-Security and persistence details belong in
-[Runtime Architecture](docs/reference/architecture.md), not in duplicated command documentation.
-
-## Development
-
-Start small development PRs from `origin/dev` and target `dev`. Review and `Dev Gate` precede the
-merge; after-merge validation confirms the exact successful SHA on `main`. Frozen promotion PRs to
-`prerelease` run the full `CI Gate`. See the [branch and CI strategy](docs/reference/ci-branch-strategy.md).
-
-For Rust or Node source changes, run the proportional local checks selected by the planner:
-
-```bash
-node scripts/agent-plan.mjs --run
-git diff --check
-```
-
-Run `cargo fmt --all` before committing Rust changes. For documentation, workflow, or configuration
-changes, use `git diff --check` and the applicable CI gate. Run the broad native/TUI validation only
-when the planner requests it or the user asks:
-
-```bash
-bash scripts/check_native_pr.sh
-```
-
-Repository structure, architecture gates, worktree rules, and the GitHub delivery sequence are in
-[Development Guide](docs/reference/development.md). Gemini-specific guidance delegates to the same
-contract in [.gemini/styleguide.md](.gemini/styleguide.md).
+[Report a bug or suggest a change](https://github.com/RefinedStone/akra-desktop/issues/new/choose) ·
+[Ask a question](https://github.com/RefinedStone/akra-desktop/discussions) ·
+[Report a vulnerability privately](SECURITY.md)
 
 ## License
 
-Akra ADE is source-available: the source code is public, but modification, redistribution, and
-commercial use are strictly restricted. The [Akra ADE Source License](LICENSE) lets you
-build and run unmodified copies for personal or business use and modify them for your own
-non-commercial use. You may not distribute a modified version or use it commercially.
-Redistribution needs written permission from akra dev studio. Third-party components keep their own
-licenses; see [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES/README.md). Releases published before the
-license was added keep their earlier terms. See [CONTRIBUTING.md](CONTRIBUTING.md) for issues and
-permission requests.
-
-## Documentation
-
-- [Documentation map](docs/README.md)
-- [Current product and operator contract](docs/reference/current-product.md)
-- [Implementation, UI, verification, and release status](docs/reference/product-status.md)
-- [Runtime architecture](docs/reference/architecture.md)
-- [Development and delivery guide](docs/reference/development.md)
-- [TUI visual contract](docs/design/07-tui-layered-architecture-and-aesthetic-contract.md)
-- [Validation records and gates](docs/validation/README.md)
-- [Competitive research](docs/competitive/README.md) ([한국어](docs/ko/competitive/README.md))
-
-Current implementation references are compact and have Korean translations under `docs/ko/`.
-Future plans are explicitly labeled, and competitive research keeps one current pinned brief per
-product plus a compact Korean index.
+Akra ADE is **source-available** under the [Akra ADE Source License](LICENSE).
+You may run unmodified copies for personal or business use. You may modify a copy for your own
+noncommercial use. You may not distribute a modified version or use it commercially.
+Redistributing the original outside a GitHub fork requires prior written permission.
+Earlier releases keep their original terms.
+[Contribution policy](CONTRIBUTING.md) · [Third-party notices](THIRD_PARTY_NOTICES/README.md)

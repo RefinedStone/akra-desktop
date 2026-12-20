@@ -6,18 +6,18 @@ import path from "node:path";
 const MAX_TAR_OUTPUT_BYTES = 4 * 1024 * 1024;
 export const TAR_TIMEOUT_MS = 120_000;
 
-function regularFileStat(filePath, label) {
+function regularFileStat(filePath, label, allowHardLinks = false) {
   const stat = fs.lstatSync(filePath, { bigint: true });
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n) {
-    throw new Error(`${label} must be a single-link regular file: ${filePath}`);
+  if (!stat.isFile() || stat.isSymbolicLink() || (!allowHardLinks && stat.nlink !== 1n)) {
+    throw new Error(`${label} must be a ${allowHardLinks ? "" : "single-link "}regular file: ${filePath}`);
   }
   return stat;
 }
 
-function descriptorRegularFileStat(descriptor, filePath, label) {
+function descriptorRegularFileStat(descriptor, filePath, label, allowHardLinks = false) {
   const stat = fs.fstatSync(descriptor, { bigint: true });
-  if (!stat.isFile() || stat.nlink !== 1n) {
-    throw new Error(`${label} must remain a single-link regular file: ${filePath}`);
+  if (!stat.isFile() || (!allowHardLinks && stat.nlink !== 1n)) {
+    throw new Error(`${label} must remain a ${allowHardLinks ? "" : "single-link "}regular file: ${filePath}`);
   }
   return stat;
 }
@@ -39,8 +39,8 @@ function openReadOnlyNoFollow(filePath) {
   );
 }
 
-function sha256File(filePath) {
-  const before = regularFileStat(filePath, "release snapshot");
+function sha256File(filePath, { allowHardLinks = false } = {}) {
+  const before = regularFileStat(filePath, "release snapshot", allowHardLinks);
   const hash = createHash("sha256");
   const buffer = Buffer.allocUnsafe(1024 * 1024);
   const descriptor = openReadOnlyNoFollow(filePath);
@@ -49,6 +49,7 @@ function sha256File(filePath) {
       descriptor,
       filePath,
       "release snapshot",
+      allowHardLinks,
     );
     if (!sameFileVersion(before, opened)) {
       throw new Error(`Release snapshot changed before it could be read: ${filePath}`);
@@ -62,6 +63,7 @@ function sha256File(filePath) {
       descriptor,
       filePath,
       "release snapshot",
+      allowHardLinks,
     );
     if (!sameFileVersion(opened, after)) {
       throw new Error(`Release snapshot changed while it was being read: ${filePath}`);
@@ -69,7 +71,7 @@ function sha256File(filePath) {
   } finally {
     fs.closeSync(descriptor);
   }
-  const afterPath = regularFileStat(filePath, "release snapshot");
+  const afterPath = regularFileStat(filePath, "release snapshot", allowHardLinks);
   if (!sameFileVersion(before, afterPath)) {
     throw new Error(`Release snapshot path changed while it was being read: ${filePath}`);
   }

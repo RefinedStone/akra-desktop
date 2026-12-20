@@ -217,6 +217,34 @@ test("continue requires a verified account and recovery never resends the text",
   }
 });
 
+test("a queued first turn verifies its bound account before it obtains a page", async ({ finishSubmission }) => {
+  const home = await mkdtemp(join(tmpdir(), "akra-chat-bound-account-"));
+  let manual = true;
+  let account = "account-1";
+  const pageFor = vi.fn((): PagePort => { throw new Error("unexpected page access"); });
+  const driver = new DelegatedChatDriver({
+    home, manual: () => manual, closePage: () => {}, pageFor,
+    pageStatus: async expected => ({ readiness: "ready", accountMatch: account === expected ? "match" : "mismatch" }),
+  });
+  try {
+    const options = { expectedAccountId: account, requireAccountMatch: true };
+    expect(await driver.dispatch("status", "", undefined, options)).toMatchObject({ accountMatch: "match" });
+    await driver.dispatch("submit", "bound-first", "Fixture", options);
+    account = "account-2";
+    manual = false;
+    await vi.waitFor(async () => {
+      expect(await driver.dispatch("observe", "bound-first")).toMatchObject({
+        delivery: "not_sent", phase: "blocked", reason: "chat_account_mismatch",
+      });
+    });
+    await finishSubmission("bound-first");
+    expect(pageFor).not.toHaveBeenCalled();
+  } finally {
+    await driver.close();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test("a rate limit fails as rate_limited, holds the backend until retryAt and frees the page", async ({ finishSubmission }) => {
   const home = await mkdtemp(join(tmpdir(), "akra-chat-test-"));
   const sends: string[] = [];

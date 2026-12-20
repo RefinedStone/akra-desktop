@@ -1,1 +1,0 @@
-pane_id=<pane-id> session=<session> window=<window> tty=<tty> pid=<pid>

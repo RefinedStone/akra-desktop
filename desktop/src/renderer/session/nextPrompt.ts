@@ -16,6 +16,7 @@ export interface PromptSnapshot {
   phase: "offered" | "pending" | "ready";
   expiresAt: number;
   candidate?: string;
+  contextToken?: string;
 }
 export function completedPromptSource(threadId: string, turn: TurnView, acceptedUser: string): PromptSource | null {
   if (turn.status !== "completed" || !acceptedUser.trim() || acceptedUser.length > 4096 || /^\s*[\[{]/u.test(acceptedUser)) return null;
@@ -44,10 +45,12 @@ function validCandidate(value: unknown): string | null {
 export class NextPromptController {
   private value: PromptSnapshot | null = null;
   private guard: (() => boolean) | null = null;
+  private accepting: PromptSnapshot | null = null;
   private expiryTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly listeners = new Set<() => void>();
   constructor(private readonly generate: (source: PromptSource) => Promise<unknown>,
-    private readonly now: () => number = () => performance.now()) {}
+    private readonly now: () => number = () => performance.now(),
+    private readonly checkContext?: (contextToken: string) => Promise<boolean>) {}
   snapshot = (): PromptSnapshot | null => this.value;
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -62,6 +65,7 @@ export class NextPromptController {
   }
   invalidate(): void {
     this.guard = null;
+    this.accepting = null;
     if (this.expiryTimer !== null) clearTimeout(this.expiryTimer);
     this.expiryTimer = null;
     if (this.value !== null) this.set(null);
@@ -83,10 +87,14 @@ export class NextPromptController {
     this.set(pending);
     void this.generate(offer.source).then(value => {
       if (this.value !== pending) return;
-      const result = value as { status?: unknown; candidate?: unknown } | null;
+      const result = value as { status?: unknown; candidate?: unknown; contextToken?: unknown } | null;
       const candidate = result?.status === "completed" ? validCandidate(result.candidate) : null;
       if (!candidate || this.now() >= pending.expiresAt || !guard()) { this.invalidate(); return; }
-      this.set({ ...pending, phase: "ready", candidate });
+      const contextToken = result?.contextToken;
+      if (contextToken !== undefined && (typeof contextToken !== "string" || !/^[a-f0-9]{32}$/.test(contextToken))) {
+        this.invalidate(); return;
+      }
+      this.set({ ...pending, phase: "ready", candidate, ...(contextToken === undefined ? {} : { contextToken }) });
     }, () => { if (this.value === pending) this.invalidate(); });
   }
   validate(): boolean {
@@ -100,11 +108,20 @@ export class NextPromptController {
     return this.value === ready && ready.phase === "ready"
       && this.now() < ready.expiresAt && this.guard?.() === true;
   }
-  take(ready: PromptSnapshot): string | null {
-    if (this.value !== ready || ready.phase !== "ready") return null;
-    if (!this.canAccept(ready)) { this.invalidate(); return null; }
-    const text = ready.candidate ?? null;
-    this.invalidate();
-    return text;
+  accept(ready: PromptSnapshot, insert: (candidate: string) => void, hasFocus: () => boolean): boolean {
+    if (this.value !== ready || ready.phase !== "ready" || this.accepting === ready) return false;
+    const finish = (verified: boolean): boolean => {
+      if (this.value !== ready) return false;
+      const text = verified && this.canAccept(ready) && hasFocus() ? ready.candidate : undefined;
+      this.invalidate();
+      if (text === undefined) return false;
+      insert(text);
+      return true;
+    };
+    if (!ready.contextToken) return finish(true);
+    if (!this.canAccept(ready) || !this.checkContext) return finish(false);
+    this.accepting = ready;
+    void this.checkContext(ready.contextToken).then(finish, () => finish(false));
+    return true;
   }
 }

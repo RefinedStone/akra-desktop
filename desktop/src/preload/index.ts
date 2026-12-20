@@ -72,11 +72,11 @@ const bridge: AkraBridge = {
   async openFolder(path: string): Promise<boolean> {
     return (await ipcRenderer.invoke(IPC_CHANNELS.openFolder, path)) === true;
   },
-  gitStatus(cwd: string): Promise<GitStatusResult> {
-    return ipcRenderer.invoke(IPC_CHANNELS.gitStatus, cwd) as Promise<GitStatusResult>;
+  gitStatus(cwd: string, localOnly?: boolean): Promise<GitStatusResult> {
+    return ipcRenderer.invoke(IPC_CHANNELS.gitStatus, cwd, localOnly) as Promise<GitStatusResult>;
   },
-  gitFileDiff(cwd: string, path: string, untracked: boolean, source?: Parameters<AkraBridge["gitFileDiff"]>[3]): Promise<GitFileDiff> {
-    return ipcRenderer.invoke(IPC_CHANNELS.gitFileDiff, cwd, path, untracked, source) as Promise<GitFileDiff>;
+  gitFileDiff(cwd: string, path: string, untracked: boolean, source?: Parameters<AkraBridge["gitFileDiff"]>[3], localOnly?: boolean): Promise<GitFileDiff> {
+    return ipcRenderer.invoke(IPC_CHANNELS.gitFileDiff, cwd, path, untracked, source, localOnly) as Promise<GitFileDiff>;
   },
   gitFileAction(cwd: string, action: GitFileAction, path: string): Promise<GitActionResult> {
     return ipcRenderer.invoke(IPC_CHANNELS.gitFileAction, cwd, action, path) as Promise<GitActionResult>;
@@ -100,8 +100,8 @@ const bridge: AkraBridge = {
   confirmIssueBindingResume: (request) => ipcRenderer.invoke(IPC_CHANNELS.confirmIssueBindingResume, request),
   confirmIssueCommentRequest: (request) => ipcRenderer.invoke(IPC_CHANNELS.confirmIssueCommentRequest, request),
   confirmTaskCriterionWaiver: (request) => ipcRenderer.invoke(IPC_CHANNELS.confirmTaskCriterionWaiver, request),
-  gitBranchSummary(cwd: string, fresh: boolean): Promise<GitBranchSummary> {
-    return ipcRenderer.invoke(IPC_CHANNELS.gitBranchSummary, cwd, fresh) as Promise<GitBranchSummary>;
+  gitBranchSummary(cwd: string, fresh: boolean, localOnly?: boolean): Promise<GitBranchSummary> {
+    return ipcRenderer.invoke(IPC_CHANNELS.gitBranchSummary, cwd, fresh, localOnly) as Promise<GitBranchSummary>;
   },
   gitCommitDiff(cwd: string, sha: string): Promise<GitCommitDiff> {
     return ipcRenderer.invoke(IPC_CHANNELS.gitCommitDiff, cwd, sha) as Promise<GitCommitDiff>;
@@ -173,6 +173,9 @@ const bridge: AkraBridge = {
     reviewPrompt(url: string): Promise<string> {
       return ipcRenderer.invoke(IPC_CHANNELS.githubReviewPrompt, url) as Promise<string>;
     },
+    failedChecks: (prUrl, headOid) => ipcRenderer.invoke(IPC_CHANNELS.githubFailedChecks, prUrl, headOid),
+    checkExcerpt: (prUrl, headOid, checkId) => ipcRenderer.invoke(IPC_CHANNELS.githubCheckExcerpt, prUrl, headOid, checkId),
+    reviewComments: (prUrl, headOid) => ipcRenderer.invoke(IPC_CHANNELS.githubReviewComments, prUrl, headOid),
     project(project: string): Promise<GitHubProject> {
       return ipcRenderer.invoke(IPC_CHANNELS.githubProject, project) as Promise<GitHubProject>;
     },
@@ -248,7 +251,8 @@ const bridge: AkraBridge = {
     set: (settings) => ipcRenderer.invoke(IPC_CHANNELS.settingsSet, settings),
     onChanged: (listener) => listen(IPC_CHANNELS.settingsChanged, listener),
     onOpen: (listener) => listen(IPC_CHANNELS.settingsOpen, listener),
-    reportWorking: (working) => ipcRenderer.send(IPC_CHANNELS.reportWorking, working),
+    reportWorking: (working, threads) => ipcRenderer.send(IPC_CHANNELS.reportWorking, working, threads),
+    reportReservations: count => ipcRenderer.send(IPC_CHANNELS.reportReservations, count),
     reportAttention: (kernel, count) => ipcRenderer.send(IPC_CHANNELS.reportAttention, kernel, count),
   },
   openEvidencePreview: (target, review) => ipcRenderer.invoke(IPC_CHANNELS.evidencePreview, target, review),
@@ -256,6 +260,9 @@ const bridge: AkraBridge = {
     open: (target) => ipcRenderer.invoke(IPC_CHANNELS.vaultRestoreOpen, target),
     projectChanged: () => ipcRenderer.send(IPC_CHANNELS.vaultRestoreProjectChanged),
   },
+  reportDesktopAgentScope: (scope) => ipcRenderer.send(IPC_CHANNELS.desktopAgentScope, scope),
+  onDesktopAgentAction: (listener) => listen<[import("../shared/desktopAgent").DesktopAgentAction]>(IPC_CHANNELS.desktopAgentAction, listener),
+  answerDesktopAgentAction: (id, answer) => ipcRenderer.send(IPC_CHANNELS.desktopAgentAnswer, id, answer),
   agentUi: {
     claimReply: (threadId, target) => ipcRenderer.invoke(IPC_CHANNELS.agentUiClaimReply, threadId, target),
     finishReply: (token, dispatched) => ipcRenderer.invoke(IPC_CHANNELS.agentUiFinishReply, token, dispatched),
@@ -268,7 +275,10 @@ const bridge: AkraBridge = {
     turn: (threadId, turnId) => ipcRenderer.send(IPC_CHANNELS.agentUiTurn, threadId, turnId),
   },
   tunnel: {
+    toolHosts: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelToolHosts),
     observe: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelObserve),
+    install: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelInstall),
+    control: request => ipcRenderer.invoke(IPC_CHANNELS.tunnelControl, request),
     images: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelImages),
     preview: (id) => ipcRenderer.invoke(IPC_CHANNELS.tunnelPreview, id),
   },

@@ -59,42 +59,6 @@ function Invoke-ExternalStep {
     }
 }
 
-function Test-TuiLayering {
-    Write-Host "`n==> TUI layering"
-    $appDirectory = Join-Path $repoRoot "src\adapter\inbound\tui\app"
-    $rules = @(
-        @{
-            Description = "raw panel blocks belong in theme.rs"
-            Pattern = 'Block::default\('
-            Allowed = '[/\\]theme\.rs:'
-        },
-        @{
-            Description = "raw selected/list highlight symbols belong in theme.rs"
-            Pattern = '\.highlight_symbol\([^A]'
-            Allowed = '[/\\]theme\.rs:'
-        },
-        @{
-            Description = "raw brand/status colors belong in theme.rs"
-            Pattern = 'Color::|\.bg\('
-            Allowed = '[/\\](theme|history_insertion|shell_rendering_contract_tests)\.rs:'
-        }
-    )
-
-    foreach ($rule in $rules) {
-        $rawMatches = @(& rg -n --glob "*.rs" $rule.Pattern $appDirectory)
-        $searchExit = $LASTEXITCODE
-        if ($searchExit -gt 1) {
-            throw "ripgrep failed while checking TUI layering"
-        }
-        $violations = @($rawMatches | Where-Object { $_ -notmatch $rule.Allowed })
-        if ($violations.Count -gt 0) {
-            $details = $violations -join "`n"
-            throw "TUI layering violation: $($rule.Description)`n$details"
-        }
-    }
-    Write-Host "tui layering check passed"
-}
-
 function Invoke-NodeAdminChecks {
     Invoke-ExternalStep "kernel skill matches spec" "node" @("scripts/generate-kernel-skill.mjs", "--check")
     Invoke-ExternalStep "validation tool argument checks" "node" @(
@@ -375,7 +339,8 @@ try {
     }
     if ($Mode -in @("Full", "Rust")) {
         Invoke-ExternalStep "Crate boundaries" "node" @("scripts/check_crate_boundaries.mjs")
-        Test-TuiLayering
+        Invoke-ExternalStep "Terminal CLI entry points" "cargo" @("test", "--locked", "--test", "cli_terminal_entry", "--all-features")
+        Invoke-ExternalStep "Headless kernel boundaries" "cargo" @("test", "--locked", "--test", "kernel_headless_boundaries", "--all-features")
         Invoke-ExternalStep "Rust formatting" "cargo" @("fmt", "--all", "--", "--check")
     }
     if ($Mode -in @("Full", "Admin")) {

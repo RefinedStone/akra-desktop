@@ -1,3 +1,4 @@
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -128,7 +129,7 @@ try {
   const view = await app.firstWindow({ timeout: 30_000 });
   view.setDefaultTimeout(15_000);
   await view.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor();
-  await view.getByTestId("extensions-manage").click();
+  await clickTool(view, "extensions-manage");
   const setting = view.getByTestId("settings-row-akra.storage-analysis");
   await setting.getByRole("button", { name: "켜기", exact: true }).click();
   await setting.getByRole("button", { name: "열기", exact: true }).click();
@@ -216,8 +217,8 @@ try {
   await panel.getByRole("button", { name: "cache, 2.0 GiB, 표에서 선택", exact: true }).click();
   await view.waitForFunction(() => document.querySelector('[data-node-id="cache"]') === document.activeElement);
   assert.equal(await panel.locator('[data-node-id="cache"]').getAttribute("tabindex"), "0", "nested map selection exposes and focuses its canonical tree row");
-  await view.getByTestId("storage-toggle").click();
-  await view.getByTestId("storage-toggle").click();
+  await clickTool(view, "storage-toggle");
+  await clickTool(view, "storage-toggle");
   await target.waitFor();
   assert.equal(scans, 1, "reopen only reads the current job");
   await view.getByTestId("thread-entry").first().click();
@@ -246,7 +247,7 @@ try {
   await panel.locator('[data-node-id="assets"]').click();
   release(); resolveBarrier = null; enteredResolve = null;
   // A gateway refresh is sent after the released response; wait for it through the real renderer.
-  await view.getByTestId("extensions-manage").click();
+  await clickTool(view, "extensions-manage");
   await view.getByTestId("settings-row-akra.storage-analysis").getByRole("button", { name: "열기", exact: true }).click();
   assert.equal(await panel.locator('[data-node-id="assets"]').getAttribute("aria-selected"), "true", "late evidence must preserve the newer selection");
 
@@ -291,7 +292,7 @@ try {
   const secondView = await secondApp.firstWindow({ timeout: 30_000 });
   secondView.setDefaultTimeout(15_000);
   await secondView.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor();
-  await secondView.getByTestId("storage-toggle").click();
+  await clickTool(secondView, "storage-toggle");
   await secondView.locator('[data-node-id="target"]').waitFor();
   assert.equal(scans, 1, "a second client reads the same existing job");
   assert.match(await secondView.locator('[data-node-id="target"]').innerText(), /75.0%/);
@@ -321,10 +322,10 @@ try {
   }
   enabled = false; revision++;
   gateway.sendExtensionChange(localKernel, { extension, generation: "host-1", revision, sequence: revision });
-  await view.getByTestId("storage-toggle").waitFor({ state: "hidden" });
-  await secondView.getByTestId("storage-toggle").waitFor({ state: "hidden" });
+  await view.getByTestId("storage-toggle").waitFor({ state: "detached" });
+  await secondView.getByTestId("storage-toggle").waitFor({ state: "detached" });
   assert.equal(scans, 1);
-  await view.getByTestId("extensions-manage").click();
+  await clickTool(view, "extensions-manage");
   await setting.getByRole("button", { name: "켜기", exact: true }).waitFor();
   assert.ok(!gateway.receivedMethods.includes("turn/start"));
   console.log("PASS storage: home enable, explicit scan, exact 75%, keyboard/tree/map, Korean review-needed evidence, file paging/filters, reopen, shared preview, evidence and late-response guards, two-client synchronization, panel error isolation and retry, external disable; no model calls");

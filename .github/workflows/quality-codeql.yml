@@ -67,20 +67,74 @@ jobs:
         id: source_checkout
         with:
           persist-credentials: false
+          fetch-depth: ${{ matrix.language == 'rust' && github.event_name == 'pull_request' && github.base_ref == 'dev' && 2 || 1 }}
+
+      - name: Check whether the dev PR needs Rust analysis
+        id: rust_scope
+        if: matrix.language == 'rust' && github.event_name == 'pull_request' && github.base_ref == 'dev'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          SOURCE_SHA: ${{ steps.source_checkout.outputs.commit }}
+        shell: bash
+        run: |
+          # Use the exact merge tree and its first parent. Scan if either cannot be verified.
+          modified_only=(
+            .github/workflows/quality-mutation.yml
+            .github/workflows/sonar-quality.yml
+              scripts/agent-plan.mjs
+              scripts/agent-plan.test.mjs
+            scripts/ci-dev-plan.mjs
+            scripts/ci-dev-plan.test.mjs
+            scripts/ci-dev-run.mjs
+            scripts/ci-quality-cargo-mutants.mjs
+            scripts/ci-quality-cargo-mutants.test.mjs
+            scripts/ci-quality-jscpd.mjs
+            scripts/ci-quality-jscpd.test.mjs
+            scripts/sonar-import.test.mjs
+            scripts/sonar-observation.test.mjs
+            scripts/sonar-quality.test.mjs
+            scripts/sonar-report.test.mjs
+          )
+          modified_excludes=()
+          for path in "${modified_only[@]}"; do
+            modified_excludes+=(":(exclude,literal)$path")
+          done
+          if [[ "$SOURCE_SHA" == "$GITHUB_SHA" &&
+                "$BASE_SHA" =~ ^[0-9a-f]{40}$ &&
+                "$(git rev-parse --verify "$GITHUB_SHA^1" 2>/dev/null)" == "$BASE_SHA" ]] &&
+             git diff --quiet --no-ext-diff --no-textconv --no-renames --diff-filter=ADT "$BASE_SHA" "$GITHUB_SHA" -- \
+               "${modified_only[@]}" &&
+             git diff --quiet --no-ext-diff --no-textconv --no-renames "$BASE_SHA" "$GITHUB_SHA" -- . \
+               ':(exclude,glob)desktop/src/**/*.ts' \
+               ':(exclude,glob)desktop/src/**/*.tsx' \
+               ':(exclude,glob)desktop/src/**/*.css' \
+               ':(exclude,glob)desktop/test/**/*.test.ts' \
+               ':(exclude,glob)desktop/test/e2e/**/*.mjs' \
+               ':(exclude,glob)docs/**/*.md' \
+               ':(exclude,literal)scripts/ci-quality-dependabot-report.mjs' \
+               ':(exclude,literal)scripts/ci-quality-dependabot-report.test.mjs' \
+               "${modified_excludes[@]}" \
+               ':(exclude,literal)scripts/ci-performance.test.mjs'; then
+            echo 'skip=true' >> "$GITHUB_OUTPUT"
+            echo 'Rust analysis skipped. The verified dev PR merge changes only Desktop TypeScript/CSS, Desktop tests, Markdown documentation, or allowlisted CI files.' >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         id: harness_checkout
+        if: steps.rust_scope.outputs.skip != 'true'
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           path: .quality-harness
           persist-credentials: false
 
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.rust_scope.outputs.skip != 'true'
         with:
           node-version: 22
 
       - name: Check that the trusted policy enables CodeQL
         id: harness
+        if: steps.rust_scope.outputs.skip != 'true'
         shell: bash
         run: |
           mode=""
@@ -96,7 +150,7 @@ jobs:
 
       - name: Initialize CodeQL
         if: steps.harness.outputs.ready == 'true'
-        uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -110,13 +164,12 @@ jobs:
               - '**/fixtures'
               - '**/target'
               - '**/node_modules'
-              - graphify-out
 
       - name: Analyze
         id: analyze
         if: steps.harness.outputs.ready == 'true'
         continue-on-error: true
-        uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}
           upload: ${{ env.CODEQL_UPLOAD }}
@@ -137,12 +190,12 @@ jobs:
           CODEQL_EXPECTED_HARNESS_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
           # Used only to normalize SARIF locations; never written to public evidence.
           CODEQL_SOURCE_ROOT: ${{ github.workspace }}
-          CODEQL_ACTION_SHA: 33d7b85da1a04171e211befe2c739303b9a4c066
+          CODEQL_ACTION_SHA: 915412ff23e8b7659517e607487dbeae018f2934
         run: node .quality-harness/scripts/ci-quality-codeql.mjs record
 
       - name: Upload result record
         if: always() && steps.harness.outputs.ready == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: quality-codeql-${{ matrix.language }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/ci-quality/

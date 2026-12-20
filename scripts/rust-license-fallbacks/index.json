@@ -1,11 +1,11 @@
 {
-  "jsonschema-regex 0.61.2": {
+  "jsonschema-regex 0.63.2": {
     "file": "jsonschema-LICENSE",
-    "source": "https://github.com/Stranger6667/jsonschema/blob/0e82636fde8b2afb5e712ede6c261166ea10fc17/LICENSE"
+    "source": "https://github.com/Stranger6667/jsonschema/blob/4e9ce220e6f0213bd05489663bbdc355037be6e6/LICENSE"
   },
-  "jsonschema-value 0.61.2": {
+  "jsonschema-value 0.63.2": {
     "file": "jsonschema-LICENSE",
-    "source": "https://github.com/Stranger6667/jsonschema/blob/0e82636fde8b2afb5e712ede6c261166ea10fc17/LICENSE"
+    "source": "https://github.com/Stranger6667/jsonschema/blob/4e9ce220e6f0213bd05489663bbdc355037be6e6/LICENSE"
   },
   "ratatui 0.30.0": {
     "file": "ratatui-LICENSE",
@@ -18,6 +18,10 @@
   "ratatui-crossterm 0.1.0": {
     "file": "ratatui-LICENSE",
     "source": "https://github.com/ratatui/ratatui/blob/0a2a7c0363a4806b0cf05c1915bf7cdd438f756c/LICENSE"
+  },
+  "ratatui-termina 0.1.0": {
+    "file": "ratatui-LICENSE",
+    "source": "https://github.com/ratatui/ratatui/blob/e665c36cb14752a61cd777fbd06dbef8474f2add/LICENSE"
   },
   "ratatui-termion 0.1.0": {
     "file": "ratatui-LICENSE",

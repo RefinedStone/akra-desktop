@@ -1,8 +1,6 @@
 export type DelegatedChatSettingsReason =
   | "disabled"
   | "restricted_environment"
-  | "tunnel_missing"
-  | "tunnel_invalid"
   | "starting"
   | "stopping"
   | "start_failed"

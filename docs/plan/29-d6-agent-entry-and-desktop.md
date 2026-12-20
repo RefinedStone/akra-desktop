@@ -1,6 +1,6 @@
 # 29-D6. 위임 실행: 에이전트 입구와 Desktop 화면
 
-상태: **Proposed**. 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-11-21 · 기준 커밋: `33a12b72` (`origin/prerelease`) ·
+상태: **완료**. 상위 plan 29 §14.1 의 남은 일 (깊이 한도, #2880) 이 끝났다 (같은 문서 "D3 설정 전환 보완"). · 기준일: 2026-11-21 · 기준 커밋: `33a12b72` (`origin/prerelease`) ·
 상위: [plan 29 위임 실행](29-akra-delegated-execution.md) (§8.3, §11, §12) ·
 선행: [D1](29-d1-contract-and-ledger.md). 콜백은 [D3](29-d3-chatgpt-chat-backend.md)
 

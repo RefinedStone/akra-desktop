@@ -514,7 +514,8 @@ pub(super) fn record_official_completion_failed_session_detail(
             let mut detail = current.unwrap_or_else(|| build_assigned_session_detail(lease));
             detail.state_label = "failed".to_string();
             detail.completion_state_label = "failed".to_string();
-            detail.latest_summary = "official completion refresh failed".to_string();
+            detail.latest_summary =
+                ParallelModeAgentSessionDetailSnapshot::OFFICIAL_COMPLETION_FAILURE_SUMMARY.into();
             detail.authority_refresh_outcome = failure_detail.trim().to_string();
             detail.distributor_outcome = Some(
                 "not queued for distributor integration because official refresh failed"

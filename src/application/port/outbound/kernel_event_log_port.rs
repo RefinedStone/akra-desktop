@@ -120,6 +120,7 @@ pub trait KernelEventLogPort: Send + Sync {
             records: Vec::new(),
             next_after: after,
             recorder: None,
+            stream: None,
         })
     }
 }

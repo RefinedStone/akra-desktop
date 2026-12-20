@@ -31,12 +31,9 @@ use crate::application::service::issue_collection::IssueCollectionService;
 use crate::application::service::parallel_mode::control_plane::{
     ParallelModeControlPlaneBackgroundEvent,
     ParallelModeControlPlaneCommand as ApplicationParallelModeControlPlaneCommand,
-    ParallelModeControlPlaneComposition,
-    ParallelModeControlPlaneEpochSnapshot as ApplicationParallelModeControlPlaneEpochSnapshot,
-    ParallelModeControlPlaneEventSink, ParallelModeControlPlaneHandle,
-    ParallelModeControlPlaneLoadingStage as ApplicationParallelModeControlPlaneLoadingStage,
+    ParallelModeControlPlaneComposition, ParallelModeControlPlaneEventSink,
+    ParallelModeControlPlaneHandle,
     ParallelModeControlPlanePresentationEvent as ApplicationParallelModeControlPlanePresentationEvent,
-    ParallelModeControlPlanePresentationProjection as ApplicationParallelModeControlPlanePresentationProjection,
 };
 use crate::application::service::parallel_mode::turn::ParallelModeTurnService;
 use crate::application::service::planning::PlanningServices;
@@ -47,27 +44,22 @@ use crate::application::service::task_evidence::TaskEvidenceService;
 use crate::application::service::task_verification::{
     TaskVerificationHandle, TaskVerificationService, VerificationWake,
 };
-use crate::composition::clipboard_image_probe::ClipboardImageProbeTrigger;
 use crate::composition::core_effect_runner::CoreEffectRunner;
 use crate::composition::issue_observer::{
     IssueCollectionHostView, IssueObserver, IssueObserverCommittedFact,
 };
 use crate::composition::kernel_event_recorder::KernelEventRecorder;
 use crate::composition::repository_observer::RepositoryObserver;
+use crate::composition::stored_command_recording::{self, StoredCommandRecordEnd};
 use crate::core::app::{
     AppCommand, AppEvent, AppSnapshot, ConversationRuntimeSnapshot, CoreDispatchOutcome, CoreInput,
-    ParallelModeProjection, PostTurnEvaluationCorrelation, PostTurnHostStep,
-    PostTurnRouteResolution, PostTurnRouteWork, RevisionedPlanningParallelProjection,
+    PostTurnEvaluationCorrelation, PostTurnHostStep, PostTurnRouteResolution, PostTurnRouteWork,
 };
 #[cfg(test)]
 use crate::core::app::{GithubReviewPollingSetupRequest, TurnSubmissionCorrelation};
 use crate::core::native_client_port::{
-    NativeClientDispatchOutcome, NativeClientEvent, NativeClientPort,
-    NativeParallelDispatchOutcome, ParallelModeControlPlaneCommand,
-    ParallelModeControlPlaneEpochSnapshot, ParallelModeControlPlaneLoadingStage,
-    ParallelModeControlPlanePresentationEvent, ParallelModeControlPlanePresentationProjection,
-    ParallelModeDispatchCleanupCorrelation, ParallelModeGlobalRuntimeNoticeProjection,
-    ParallelViewState,
+    NativeClientDispatchOutcome, NativeClientEvent, NativeParallelDispatchOutcome,
+    ParallelModeControlPlaneCommand, ParallelModeControlPlanePresentationEvent, ParallelViewState,
 };
 #[cfg(test)]
 use crate::core::runtime::CoreInputSender;
@@ -82,7 +74,7 @@ use crate::domain::issue_work::IssueReference;
 use crate::domain::kernel_event::{
     APPROVAL_KINDS, AUTO_FOLLOW_KINDS, ApprovalResolution, CALLER_NAME_MAX_CHARS, COMMAND_KINDS,
     CommandMemory, CommandRecall, KernelCommandDescriptor, KernelEvent, KernelEventPage,
-    MAX_KERNEL_EVENT_PAGE, OPERATION_KINDS, OperationEnd, OperationReceipt, OperationStatus,
+    KernelEventStream, MAX_KERNEL_EVENT_PAGE, OPERATION_KINDS, OperationReceipt, OperationStatus,
     REPOSITORY_KINDS, ReasonCode, RecordedKernelEvent, RepositoryState, THREAD_PROMPT_QUEUE_KINDS,
     command_failure_detail, last_repository_state, open_approvals, open_queued_thread_prompts,
     restart_closures,
@@ -159,7 +151,7 @@ enum CommandAdmission {
 
 /*
  * NativeClientRuntime is the composition-owned client runtime boundary used by
- * the native shell. It privately owns both the framework-free Core driver and
+ * the repository kernel host. It privately owns both the framework-free Core driver and
  * the application-owned parallel control-plane handle. Inbound adapters
  * dispatch one typed ClientEvent contract and read immutable projections;
  * construction of either effect path stays private to composition.
@@ -169,17 +161,21 @@ pub(crate) struct NativeClientRuntime {
     parallel_control_plane: ParallelModeControlPlaneHandle<NativeParallelModeControlPlaneEventSink>,
     parallel_completion_rx: Receiver<ParallelModeControlPlaneBackgroundEvent>,
     next_poll_lane: NativeClientPollLane,
-    // 병렬 tick 이 쓰는 작업 공간과 supervisor 화면 상태이다. 클라이언트가 바뀔 때 알린다 (plan 18 K1-2).
+    // 병렬 tick 은 커널의 고정된 대표 checkout 을 우선 사용한다. UI 구독과 분리한다.
+    repository_workspace: Option<String>,
+    supervisor_view_active: bool,
     parallel_view: Option<ParallelViewState>,
     // GitHub 리뷰 폴링 설정 값과 마지막으로 설정을 요청한 작업 공간이다 (plan 18 K2-6).
     github_review_polling: Option<crate::core::app::GithubReviewPollingSettings>,
     github_review_setup_workspace: Option<String>,
-    // core 에 마지막으로 알린 병렬 모드 값이다 (plan 18 K3-3b). 병렬 제어부 값과 다르면 다시 알린다.
-    core_parallel_mode: Option<bool>,
+    #[cfg(test)]
+    next_wait: Option<Box<dyn FnOnce(Duration) + Send>>,
     // 판단 사건 기록기이다 (plan 19 Q3-1). 화면 없는 커널만 붙인다. 없으면 기록용 사건은 버린다.
     kernel_events: Option<KernelEventRecorder>,
     // 판단 사건 기록과 그 작업 공간이다 (plan 19 Q3-3). 클라이언트의 기록 조회가 읽는다.
     kernel_event_log: Option<(Arc<dyn KernelEventLogPort>, String)>,
+    /// 기록을 붙인 이 커널 실행의 cursor 범위이다 (#3738).
+    kernel_stream: Option<KernelEventStream>,
     // 저장 명령의 실행기와 그 작업 공간이다 (plan 18 K4-9d). 저장소 커널만 붙인다. 없으면 저장 명령은 실패한다.
     stored_commands: Option<(Arc<dyn StoredCommandPort>, String)>,
     // PR 생성 제안, 만료 확인, 증거를 기다리는 등록 결정이다 (#2819). 저장소 커널만 붙인다.
@@ -221,11 +217,11 @@ struct NativeCoreRuntime {
 }
 
 /*
- * Production service wiring is consumed here, before the inbound TUI boundary.
- * The TUI receives only the runtime facade and immutable capability truth.
+ * Legacy owner fixtures exercise recovery and exclusivity without launching a terminal.
  * Control-plane handle, event sink, and completion mailbox ownership stay
  * private to this composition boundary.
  */
+#[cfg(test)]
 struct NativeBindingPauseAttachment {
     service: Arc<crate::application::service::issue_binding_pause::IssueBindingPauseService>,
     admission: Arc<crate::application::service::issue_binding_admission::IssueBindingAdmission>,
@@ -234,12 +230,14 @@ struct NativeBindingPauseAttachment {
 }
 
 /// TUI 가 저장소 커널 owner 일 때 붙이는 호스트 검증이다. 런타임의 waker 가 있어야 만들 수 있어서 bind 때 만든다.
+#[cfg(test)]
 struct NativeTaskVerificationAttachment {
     handle: TaskVerificationHandle,
     evidence: Arc<TaskEvidenceService>,
     build: Box<dyn FnOnce(VerificationWake) -> anyhow::Result<Arc<TaskVerificationService>>>,
 }
 
+#[cfg(test)]
 pub(crate) struct NativeTuiApplicationComposition {
     core_runtime: NativeCoreRuntime,
     parallel_control_plane: ParallelModeControlPlaneComposition,
@@ -247,6 +245,7 @@ pub(crate) struct NativeTuiApplicationComposition {
     task_verification_attachment: Option<NativeTaskVerificationAttachment>,
 }
 
+#[cfg(test)]
 pub(crate) struct BoundNativeTuiApplication {
     client_runtime: NativeClientRuntime,
 }
@@ -370,11 +369,6 @@ fn application_parallel_command(
     command: ParallelModeControlPlaneCommand,
 ) -> ApplicationParallelModeControlPlaneCommand {
     match command {
-        ParallelModeControlPlaneCommand::OpenEpoch {
-            workspace_directory,
-        } => ApplicationParallelModeControlPlaneCommand::OpenEpoch {
-            workspace_directory,
-        },
         ParallelModeControlPlaneCommand::Enable {
             workspace_directory,
         } => ApplicationParallelModeControlPlaneCommand::Enable {
@@ -394,37 +388,6 @@ fn application_parallel_command(
             reconcile_pool,
             show_status,
         },
-        ParallelModeControlPlaneCommand::RefreshSupervisor {
-            workspace_directory,
-        } => ApplicationParallelModeControlPlaneCommand::RefreshSupervisor {
-            workspace_directory,
-        },
-        ParallelModeControlPlaneCommand::RequestDispatch {
-            workspace_directory,
-            trigger,
-        } => ApplicationParallelModeControlPlaneCommand::RequestDispatch {
-            workspace_directory,
-            trigger,
-        },
-        ParallelModeControlPlaneCommand::RequestDispatchForEpoch {
-            workspace_directory,
-            trigger,
-            epoch_id,
-        } => ApplicationParallelModeControlPlaneCommand::RequestDispatchForEpoch {
-            workspace_directory,
-            trigger,
-            epoch_id,
-        },
-    }
-}
-
-fn client_loading_stage(
-    stage: ApplicationParallelModeControlPlaneLoadingStage,
-) -> ParallelModeControlPlaneLoadingStage {
-    match stage {
-        ApplicationParallelModeControlPlaneLoadingStage::ReconcilingPool => {
-            ParallelModeControlPlaneLoadingStage::ReconcilingPool
-        }
     }
 }
 
@@ -432,25 +395,21 @@ fn client_presentation_event(
     event: ApplicationParallelModeControlPlanePresentationEvent,
 ) -> ParallelModeControlPlanePresentationEvent {
     match event {
+        // The kernel observes the presence of a batch even when its only
+        // payload was terminal presentation data. Preserve each notification.
+        ApplicationParallelModeControlPlanePresentationEvent::ReadinessSnapshotChanged {
+            ..
+        } => ParallelModeControlPlanePresentationEvent::ReadinessSnapshotChanged,
+        ApplicationParallelModeControlPlanePresentationEvent::ConversationRuntimeNotice {
+            ..
+        } => ParallelModeControlPlanePresentationEvent::ConversationRuntimeNotice,
         ApplicationParallelModeControlPlanePresentationEvent::EnterProgress {
             workspace_directory,
-            epoch_id: _,
-            effect_id: _,
-            readiness_snapshot,
-            loading_stage,
             status_text,
+            ..
         } => ParallelModeControlPlanePresentationEvent::EnterProgress {
             workspace_directory,
-            readiness_snapshot,
-            loading_stage: client_loading_stage(loading_stage),
             status_text,
-        },
-        ApplicationParallelModeControlPlanePresentationEvent::ReadinessSnapshotChanged {
-            workspace_directory,
-            snapshot,
-        } => ParallelModeControlPlanePresentationEvent::ReadinessSnapshotChanged {
-            workspace_directory,
-            snapshot,
         },
         ApplicationParallelModeControlPlanePresentationEvent::SupervisorSnapshotChanged {
             workspace_directory,
@@ -465,13 +424,6 @@ fn client_presentation_event(
         } => ParallelModeControlPlanePresentationEvent::StatusShown {
             workspace_directory,
             status_text,
-        },
-        ApplicationParallelModeControlPlanePresentationEvent::ConversationRuntimeNotice {
-            workspace_directory,
-            notice,
-        } => ParallelModeControlPlanePresentationEvent::ConversationRuntimeNotice {
-            workspace_directory,
-            notice,
         },
         ApplicationParallelModeControlPlanePresentationEvent::GlobalRuntimeNoticesChanged => {
             ParallelModeControlPlanePresentationEvent::GlobalRuntimeNoticesChanged
@@ -496,38 +448,7 @@ fn client_presentation_events(
     events.into_iter().map(client_presentation_event).collect()
 }
 
-fn client_control_plane_projection(
-    projection: ApplicationParallelModeControlPlanePresentationProjection,
-) -> ParallelModeControlPlanePresentationProjection {
-    ParallelModeControlPlanePresentationProjection {
-        mode_enabled: projection.mode_enabled,
-        control_effect_in_flight: projection.control_effect_in_flight,
-        last_dispatch_withheld_reason: projection.last_dispatch_withheld_reason,
-        global_runtime_notices: projection
-            .global_runtime_notices
-            .into_iter()
-            .map(|projection| ParallelModeGlobalRuntimeNoticeProjection {
-                cleanup_correlation: ParallelModeDispatchCleanupCorrelation {
-                    operation_id: projection.cleanup_correlation.operation_id,
-                    workspace_directory: projection.cleanup_correlation.workspace_directory,
-                    epoch_id: projection.cleanup_correlation.epoch_id,
-                    command_identity: projection.cleanup_correlation.command_identity,
-                },
-                notice: projection.notice,
-            })
-            .collect(),
-    }
-}
-
-fn client_epoch_snapshot(
-    snapshot: ApplicationParallelModeControlPlaneEpochSnapshot,
-) -> ParallelModeControlPlaneEpochSnapshot {
-    ParallelModeControlPlaneEpochSnapshot {
-        workspace_directory: snapshot.workspace_directory,
-        current_epoch_id: snapshot.current_epoch_id,
-    }
-}
-
+#[cfg(test)]
 impl NativeTuiApplicationComposition {
     pub(in crate::composition) fn from_services(
         startup_service: StartupService,
@@ -535,7 +456,6 @@ impl NativeTuiApplicationComposition {
         conversation_service: ConversationService,
         parallel_control_plane: ParallelModeControlPlaneComposition,
         thread_turn_options_port: Arc<dyn ConversationThreadTurnOptionsPort>,
-        _clipboard_image_probe_trigger: Arc<dyn ClipboardImageProbeTrigger>,
     ) -> Self {
         let planning_feature = parallel_control_plane.planning().clone();
         let parallel_mode_turn_service = parallel_control_plane.parallel_mode_turn_service();
@@ -604,10 +524,29 @@ impl NativeTuiApplicationComposition {
         }
         BoundNativeTuiApplication { client_runtime }
     }
+}
 
-    /// 화면 없는 커널이 쓰는 런타임이다 (plan 18 K3-4). 커널 호스트가 이것을 자기 스레드로 가져간다.
-    pub(crate) fn into_headless_client_runtime(self) -> NativeClientRuntime {
-        self.bind_client_runtime().client_runtime
+impl NativeClientRuntime {
+    /// Headless client ingress owns core and parallel-control construction.
+    /// No TUI wrapper, clipboard probe or terminal adapter is initialized.
+    pub(in crate::composition) fn from_services(
+        startup_service: StartupService,
+        session_service: SessionService,
+        conversation_service: ConversationService,
+        parallel_control_plane: ParallelModeControlPlaneComposition,
+        thread_turn_options_port: Arc<dyn ConversationThreadTurnOptionsPort>,
+    ) -> Self {
+        let planning_feature = parallel_control_plane.planning().clone();
+        let parallel_mode_turn_service = parallel_control_plane.parallel_mode_turn_service();
+        let core = NativeCoreRuntime::new(
+            startup_service,
+            session_service,
+            conversation_service,
+            planning_feature,
+            parallel_mode_turn_service,
+            thread_turn_options_port,
+        );
+        Self::from_parts(core, parallel_control_plane)
     }
 }
 
@@ -687,7 +626,7 @@ impl NativeClientRuntime {
     const PARALLEL_COMPLETION_CAPACITY: usize = 256;
 
     fn from_parts(
-        core: NativeCoreRuntime,
+        mut core: NativeCoreRuntime,
         parallel_control_plane: ParallelModeControlPlaneComposition,
     ) -> Self {
         let (parallel_completion_tx, parallel_completion_rx) =
@@ -697,17 +636,24 @@ impl NativeClientRuntime {
                 tx: parallel_completion_tx,
                 waker: core.runtime.input_waker(),
             });
+        let owner = parallel_control_plane.clone();
+        core.runtime
+            .bind_parallel_mode_source(move || owner.execution_projection(None).enabled);
         Self {
             core,
             parallel_control_plane,
             parallel_completion_rx,
             next_poll_lane: NativeClientPollLane::Core,
+            repository_workspace: None,
+            supervisor_view_active: false,
             parallel_view: None,
             github_review_polling: None,
             github_review_setup_workspace: None,
-            core_parallel_mode: None,
+            #[cfg(test)]
+            next_wait: None,
             kernel_events: None,
             kernel_event_log: None,
+            kernel_stream: None,
             stored_commands: None,
             pr_creation_offers: None,
             last_kernel_sequence: 0,
@@ -828,11 +774,11 @@ impl NativeClientRuntime {
                 )),
             ),
             NativeClientEvent::ParallelTick { now } => {
-                let events = match &self.parallel_view {
-                    Some(view) => self.parallel_control_plane.tick(
+                let events = match self.execution_workspace().map(str::to_string) {
+                    Some(workspace) => self.parallel_control_plane.tick(
                         now,
-                        view.workspace_directory.clone(),
-                        view.supervisor_view_active,
+                        workspace,
+                        self.supervisor_view_active,
                     ),
                     None => Vec::new(),
                 };
@@ -840,14 +786,10 @@ impl NativeClientRuntime {
                     client_presentation_events(events),
                 ))
             }
+            #[cfg(test)]
             NativeClientEvent::ParallelViewChanged(view) => {
+                self.supervisor_view_active = view.supervisor_view_active;
                 self.parallel_view = Some(view);
-                NativeClientDispatchOutcome::Parallel(NativeParallelDispatchOutcome::from_events(
-                    Vec::new(),
-                ))
-            }
-            NativeClientEvent::ClearParallelDispatchWithheldReason => {
-                self.parallel_control_plane.clear_dispatch_withheld_reason();
                 NativeClientDispatchOutcome::Parallel(NativeParallelDispatchOutcome::from_events(
                     Vec::new(),
                 ))
@@ -856,8 +798,6 @@ impl NativeClientRuntime {
     }
 
     pub(crate) fn poll_pending_client_event(&mut self) -> Option<NativeClientDispatchOutcome> {
-        // 앞의 병렬 완료가 병렬 모드를 바꿨을 수 있다. core 입력을 꺼내기 전에 맞춘다.
-        self.report_parallel_mode_to_core();
         let lanes = match self.next_poll_lane {
             NativeClientPollLane::Core => {
                 [NativeClientPollLane::Core, NativeClientPollLane::Parallel]
@@ -890,32 +830,8 @@ impl NativeClientRuntime {
     }
 
     fn dispatch_core_input(&mut self, input: CoreInput) -> NativeClientDispatchOutcome {
-        self.report_parallel_mode_to_core();
         let outcome = self.core.runtime.dispatch_input(input);
         self.reconcile_post_turn(outcome)
-    }
-
-    /*
-     * core 가 아는 병렬 모드 값을 병렬 제어부 값에 맞춘다 (plan 18 K3-3b). core 는 thread 지정 프롬프트를 받을 때와
-     * 준비가 끝나 제출할 때 이 값을 본다. 호스트는 core 입력을 넣기 전마다 값을 다시 읽어 바뀌었을 때만 알린다.
-     * shortcut: 병렬 제어부는 공유 상태라 다른 스레드도 바꿀 수 있다. 커널 대기(`wait`) 중에 바뀌면 그 대기에서
-     * 깨어난 core 입력 하나는 이전 값을 본다. 병렬 제어부를 커널에 합칠 때(plan 19 Q5) 없앤다.
-     */
-    fn report_parallel_mode_to_core(&mut self) {
-        let enabled = self.parallel_mode_enabled();
-        if self.core_parallel_mode == Some(enabled) {
-            return;
-        }
-        self.core_parallel_mode = Some(enabled);
-        // core 에 바로 넣는다. 턴 뒤 단계는 이 보고를 부른 바깥 dispatch 가 상태를 보고 한다 (plan 19 Q2-2).
-        let outcome = self
-            .core
-            .runtime
-            .dispatch_command(AppCommand::SetParallelModeEnabled(enabled));
-        debug_assert!(
-            outcome.events.is_empty(),
-            "reporting the parallel mode only updates core state"
-        );
     }
 
     /*
@@ -994,10 +910,12 @@ impl NativeClientRuntime {
         &mut self,
         planning_workspace_directory: &str,
     ) -> CoreDispatchOutcome {
+        let execution = self
+            .parallel_control_plane
+            .execution_projection(Some(planning_workspace_directory));
         let command = AppCommand::EvaluateCompletedTurn {
-            parallel_mode_enabled: self.parallel_mode_enabled(),
-            parallel_automation_epoch_id: self
-                .current_parallel_epoch_id_for_workspace(planning_workspace_directory),
+            parallel_mode_enabled: execution.enabled,
+            parallel_automation_epoch_id: execution.epoch_id,
         };
         self.core.runtime.dispatch_command(command)
     }
@@ -1059,10 +977,11 @@ impl NativeClientRuntime {
             parallel_consumed_prompt,
             runtime.auto_follow.can_queue_next(),
         );
+        let resolved = self.resolve_post_turn_route(correlation.clone(), resolution);
         let auto_follow_submission = match (&resolution, queued_prompt) {
             (PostTurnRouteResolution::AutoSubmit, Some(queued)) => {
                 Some(crate::core::app::AutoFollowTurnSubmission {
-                    source: correlation.clone(),
+                    source: correlation,
                     completed_turn_id: execution.evaluation.provenance.completed_turn_id.clone(),
                     prompt: queued.prompt,
                     transcript_text: queued.transcript_text,
@@ -1072,7 +991,6 @@ impl NativeClientRuntime {
             }
             _ => None,
         };
-        let resolved = self.resolve_post_turn_route(correlation, resolution);
         let submitted = auto_follow_submission.map(|submission| {
             self.core
                 .runtime
@@ -1104,23 +1022,44 @@ impl NativeClientRuntime {
         ))
     }
 
-    #[cfg(test)]
-    pub(crate) fn dispatch_parallel_completion_for_test(
-        &mut self,
-        completion: ParallelModeControlPlaneBackgroundEvent,
-    ) -> NativeClientDispatchOutcome {
-        self.dispatch_parallel_completion(completion)
-    }
-
     pub(crate) fn snapshot(&self) -> AppSnapshot {
         self.core.runtime.snapshot()
     }
 
-    /// 병렬 보기의 작업 공간이다 (plan 18 K3-6). 커널은 조립할 때 저장소의 대표 checkout 으로 정한다.
-    pub(crate) fn parallel_view_workspace(&self) -> Option<String> {
-        self.parallel_view
-            .as_ref()
-            .map(|view| view.workspace_directory.clone())
+    /// 커널의 대표 checkout 이 화면의 작업 공간보다 우선한다. 검증용 클라이언트는 기존 보기를 사용할 수 있다.
+    pub(super) fn execution_workspace(&self) -> Option<&str> {
+        self.repository_workspace.as_deref().or_else(|| {
+            self.parallel_view
+                .as_ref()
+                .map(|view| view.workspace_directory.as_str())
+                .filter(|path| !path.trim().is_empty())
+        })
+    }
+
+    /// 커널 기동 경계에서만 대표 실행 공간을 설정한다. 빈 경로는 오류다.
+    pub(super) fn bind_repository_workspace(&mut self, workspace: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !workspace.trim().is_empty(),
+            "repository kernel workspace is missing"
+        );
+        anyhow::ensure!(
+            self.repository_workspace
+                .as_deref()
+                .is_none_or(|bound| bound == workspace),
+            "repository kernel workspace cannot change while running"
+        );
+        self.repository_workspace = Some(workspace.to_string());
+        Ok(())
+    }
+
+    /// 감독 구독은 실행 작업 공간에 영향을 주지 않는다.
+    pub(super) fn set_supervisor_subscription(&mut self, active: bool) {
+        self.supervisor_view_active = active;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn supervisor_subscription_for_test(&self) -> bool {
+        self.supervisor_view_active
     }
 
     #[cfg(test)]
@@ -1130,16 +1069,17 @@ impl NativeClientRuntime {
 
     /*
      * 다음 시계 일의 마감 시각이다. core, 병렬 제어부, 이슈 관찰 중 가장 가까운 마감이다.
-     * 커널 호스트는 이 시각까지만 자고, 마감이 없으면 입력이 올 때까지 잔다. 병렬 tick 은 병렬 보기가 있을 때만 돈다.
+     * 커널 호스트는 이 시각까지만 자고, 마감이 없으면 입력이 올 때까지 잔다.
+     * 화면 구독이 없어도 실행 경로가 알려지면 병렬 기한을 계산한다.
      */
     pub(crate) fn next_deadline(&self, now: Instant) -> Option<Instant> {
         if self.inputs_left_after_cycle {
             return Some(now);
         }
         let core = self.core.runtime.next_deadline(now);
-        let parallel = self.parallel_view.as_ref().and_then(|view| {
+        let parallel = self.execution_workspace().and_then(|_| {
             self.parallel_control_plane
-                .next_deadline(now, view.supervisor_view_active)
+                .next_deadline(now, self.supervisor_view_active)
         });
         let issues = self
             .issue_observer
@@ -1163,13 +1103,28 @@ impl NativeClientRuntime {
         .min()
     }
 
+    #[cfg(test)]
     pub(crate) fn run_host_cycle(
         &mut self,
         now: Instant,
         wait: Duration,
         max_inputs: usize,
     ) -> Vec<NativeClientDispatchOutcome> {
-        self.run_host_cycle_with_clock(&|| now, wait, max_inputs)
+        self.run_host_cycle_with_clock(&|| now, wait, max_inputs).1
+    }
+
+    /// Fake waiting only. The actual mailbox receive, dispatch, ticks and effects still run.
+    #[cfg(test)]
+    pub(super) fn on_next_wait(&mut self, wait: impl FnOnce(Duration) + Send + 'static) {
+        self.next_wait = Some(Box::new(wait));
+    }
+
+    #[cfg(test)]
+    pub(super) fn parallel_mode_writer_for_test(
+        &self,
+    ) -> impl Fn(&str, bool) + Send + 'static + use<> {
+        let owner = self.parallel_control_plane.clone();
+        move |workspace, enabled| owner.force_mode_for_test(workspace, enabled)
     }
 
     /*
@@ -1181,13 +1136,19 @@ impl NativeClientRuntime {
         clock: &dyn Fn() -> Instant,
         wait: Duration,
         max_inputs: usize,
-    ) -> Vec<NativeClientDispatchOutcome> {
+    ) -> (Instant, Vec<NativeClientDispatchOutcome>) {
         let mut outcomes = Vec::new();
-        self.report_parallel_mode_to_core();
-        if !wait.is_zero()
-            && let Some(outcome) = self.core.runtime.wait_pending_input(wait)
-        {
-            outcomes.push(self.reconcile_post_turn(outcome));
+        if !wait.is_zero() {
+            #[cfg(test)]
+            let wait = if let Some(simulate) = self.next_wait.take() {
+                simulate(wait);
+                Duration::ZERO
+            } else {
+                wait
+            };
+            if let Some(outcome) = self.core.runtime.wait_pending_input(wait) {
+                outcomes.push(self.reconcile_post_turn(outcome));
+            }
         }
         let now = clock();
         while outcomes.len() < max_inputs {
@@ -1197,8 +1158,7 @@ impl NativeClientRuntime {
             outcomes.push(outcome);
         }
         self.inputs_left_after_cycle = outcomes.len() >= max_inputs;
-        // `Tick` 은 마감이 없어도 넣는다. 이 dispatch 가 앞의 병렬 완료가 바꾼 병렬 모드를 core 에 알리고 턴 뒤
-        // 단계를 다시 본다.
+        // 마감이 없어도 Tick 으로 턴 뒤 단계를 다시 본다. 두 tick 은 같은 시각을 쓴다.
         outcomes.push(self.dispatch_core_input(CoreInput::Tick { now }));
         outcomes.push(self.dispatch_client_event(NativeClientEvent::ParallelTick { now }));
         if let Some(outcome) = self.start_github_review_polling_setup_when_due() {
@@ -1227,7 +1187,7 @@ impl NativeClientRuntime {
         {
             self.drain_task_evidence_outbox(now);
         }
-        outcomes
+        (now, outcomes)
     }
 
     /*
@@ -1242,10 +1202,8 @@ impl NativeClientRuntime {
         let settings = self.github_review_polling.as_ref()?;
         let startup_workspace = self.core.runtime.startup_ready_workspace()?;
         let workspace_directory = self
-            .parallel_view
-            .as_ref()
-            .map(|view| view.workspace_directory.clone())
-            .filter(|workspace| !workspace.trim().is_empty())
+            .execution_workspace()
+            .map(str::to_string)
             .unwrap_or(startup_workspace);
         if self.github_review_setup_workspace.as_deref() == Some(workspace_directory.as_str()) {
             return None;
@@ -1257,16 +1215,6 @@ impl NativeClientRuntime {
                 request,
             ))),
         )
-    }
-
-    pub(crate) fn revisioned_planning_parallel_projection(
-        &self,
-    ) -> RevisionedPlanningParallelProjection {
-        self.core.runtime.revisioned_planning_parallel_projection()
-    }
-
-    pub(crate) fn parallel_mode_projection(&self) -> ParallelModeProjection {
-        self.core.runtime.parallel_mode_projection()
     }
 
     pub(crate) fn parallel_mode_enabled(&self) -> bool {
@@ -1293,6 +1241,7 @@ impl NativeClientRuntime {
                 records: Vec::new(),
                 next_after: after,
                 recorder: None,
+                stream: None,
             });
         };
         let limit = limit.clamp(1, MAX_KERNEL_EVENT_PAGE);
@@ -1312,6 +1261,7 @@ impl NativeClientRuntime {
             }
         }
         page.recorder = self.kernel_events.as_ref().map(KernelEventRecorder::health);
+        page.stream = self.kernel_stream.clone();
         Ok(page)
     }
 
@@ -1495,52 +1445,36 @@ impl NativeClientRuntime {
                 None,
             ),
         };
-        if let StoredCommandEnd::Finished(StoredCommandOutcome::Done(
-            StoredCommandResult::IssueAutomationModeChanged {
-                previous,
-                projection,
-                changed,
-            },
-        )) = &end
-        {
-            self.replace_issue_projection((**projection).clone(), Instant::now());
-            if *changed {
-                self.record_kernel_events(vec![KernelEvent::issue_automation_mode_changed(
-                    *previous,
-                    projection.state.config.mode,
-                    projection.state.epoch,
-                    projection.state.revision,
-                    caller,
-                )]);
+        let record_end = match &end {
+            StoredCommandEnd::Finished(StoredCommandOutcome::Done(result)) => {
+                StoredCommandRecordEnd::Done(Some(result))
             }
-        }
-        if let StoredCommandEnd::Finished(StoredCommandOutcome::Done(
-            StoredCommandResult::IssueDecisionResolved {
-                fact,
-                changed: true,
-                catalog_revision,
-                ..
+            StoredCommandEnd::Finished(StoredCommandOutcome::Rejected(rejection)) => {
+                StoredCommandRecordEnd::Rejected(rejection.reason)
             }
-            | StoredCommandResult::IssueDecisionRequested {
-                fact,
-                changed: true,
-                catalog_revision,
-            },
-        )) = &end
-        {
-            self.record_issue_decision(fact, *catalog_revision);
-        }
-        if let StoredCommandEnd::Finished(StoredCommandOutcome::Done(
-            StoredCommandResult::IssueIntervened { receipt },
-        )) = &end
-        {
-            if receipt.changed {
+            StoredCommandEnd::Failed(detail) => StoredCommandRecordEnd::Failed(detail),
+        };
+        let records = stored_command_recording::live(op_id, caller, record_end);
+        match &end {
+            StoredCommandEnd::Finished(StoredCommandOutcome::Done(
+                StoredCommandResult::IssueAutomationModeChanged { projection, .. },
+            )) => self.replace_issue_projection((**projection).clone(), Instant::now()),
+            StoredCommandEnd::Finished(StoredCommandOutcome::Done(
+                StoredCommandResult::IssueDecisionResolved { changed: true, .. }
+                | StoredCommandResult::IssueDecisionRequested { changed: true, .. },
+            )) => self.notify_issue_decision(),
+            StoredCommandEnd::Finished(StoredCommandOutcome::Done(
+                StoredCommandResult::IssueIntervened { receipt },
+            )) if receipt.changed => {
                 self.published_issue_change = true;
                 if let Some(observer) = &mut self.issue_observer {
                     observer.request_sync(Instant::now());
                 }
             }
-            self.record_kernel_events(KernelEvent::issue_intervened(receipt));
+            _ => {}
+        }
+        if !records.follow_up.is_empty() {
+            self.record_kernel_events(records.follow_up);
         }
         if matches!(
             &end,
@@ -1576,33 +1510,8 @@ impl NativeClientRuntime {
             }
             _ => None,
         };
-        if let Some(op_id) = op_id {
-            match (&end, rejection) {
-                (_, Some(reason)) => self.reject_command(op_id, "", reason),
-                (StoredCommandEnd::Failed(detail), None) => {
-                    self.record_kernel_events(vec![KernelEvent::CommandCompleted {
-                        task_mutation: None,
-                        op_id,
-                        thread_id: String::new(),
-                        result: OperationEnd::Failed,
-                        reason: None,
-                        detail: Some(detail.clone()),
-                    }]);
-                }
-                (StoredCommandEnd::Finished(outcome), None) => {
-                    self.record_kernel_events(vec![KernelEvent::CommandCompleted {
-                        task_mutation: match outcome {
-                            StoredCommandOutcome::Done(result) => result.task_mutation_record(),
-                            _ => None,
-                        },
-                        op_id,
-                        thread_id: String::new(),
-                        result: OperationEnd::Done,
-                        reason: None,
-                        detail: None,
-                    }]);
-                }
-            }
+        if let Some(event) = records.closing {
+            self.record_command_closing(event);
         }
         if is_binding_pause_command {
             self.drain_binding_pause_outbox(Instant::now());
@@ -1722,12 +1631,18 @@ impl NativeClientRuntime {
 
     /// 받은 명령을 커널이 바로 거절했다 (plan 19 Q3-6). 기록하고, 같은 키의 재전송에 같은 거절을 답하게 기억한다.
     fn reject_command(&mut self, op_id: i64, thread_id: &str, reason: ReasonCode) {
-        self.command_memory.reject(op_id, reason);
-        self.record_kernel_events(vec![KernelEvent::CommandRejected {
+        self.record_command_closing(KernelEvent::CommandRejected {
             op_id,
             thread_id: thread_id.to_string(),
             reason,
-        }]);
+        });
+    }
+
+    fn record_command_closing(&mut self, event: KernelEvent) {
+        if let KernelEvent::CommandRejected { op_id, reason, .. } = &event {
+            self.command_memory.reject(*op_id, *reason);
+        }
+        self.record_kernel_events(vec![event]);
     }
 
     /// 사건에 번호를 붙여 기록기에 넘기고, 클라이언트에 보낼 자리에 둔다. 기록기가 없으면(TUI) 버린다.
@@ -1888,6 +1803,10 @@ impl NativeClientRuntime {
             }
         };
         self.last_kernel_sequence = last_sequence;
+        self.kernel_stream = Some(KernelEventStream {
+            id: format!("{:032x}", rand::random::<u128>()),
+            base: last_sequence,
+        });
         self.kernel_events = Some(KernelEventRecorder::start(
             log.clone(),
             workspace_dir.to_string(),
@@ -2163,26 +2082,14 @@ impl NativeClientRuntime {
         self.record_issue_committed(cycle.committed);
     }
 
-    /// 저장 확정 결과만 전달한다. 외부 클라이언트는 이 기록 경계를 직접 호출하지 않는다.
-    /// fact는 ID·판·상태만 가지며 질문이나 답변 note를 포함하지 않는다.
-    fn record_issue_decision(
-        &mut self,
-        fact: &crate::domain::issue_automation::decision::IssueDecisionFact,
-        revision: u64,
-    ) {
-        let event =
-            if fact.state == crate::domain::issue_automation::decision::IssueDecisionState::Open {
-                KernelEvent::issue_decision_requested(fact, revision)
-            } else {
-                KernelEvent::issue_decision_resolved(fact, revision)
-            };
+    /// A committed decision changes the issue projection and wakes tracking.
+    fn notify_issue_decision(&mut self) {
         self.published_issue_change = true;
         if let Some(observer) = &mut self.issue_observer {
             let now = Instant::now();
             observer.request_sync(now);
             observer.request_tracking(now);
         }
-        self.record_kernel_events(vec![event]);
     }
 
     #[cfg(test)]
@@ -2191,7 +2098,10 @@ impl NativeClientRuntime {
         fact: &crate::domain::issue_automation::decision::IssueDecisionFact,
         revision: u64,
     ) {
-        self.record_issue_decision(fact, revision);
+        self.notify_issue_decision();
+        self.record_kernel_events(vec![stored_command_recording::live_issue_decision(
+            fact, revision,
+        )]);
     }
 
     fn record_issue_committed(&mut self, committed: Vec<IssueObserverCommittedFact>) {
@@ -2406,16 +2316,6 @@ impl NativeClientRuntime {
         }
     }
 
-    pub(crate) fn parallel_control_plane_projection(
-        &self,
-    ) -> ParallelModeControlPlanePresentationProjection {
-        client_control_plane_projection(self.parallel_control_plane.presentation_projection())
-    }
-
-    pub(crate) fn parallel_epoch_snapshot(&self) -> ParallelModeControlPlaneEpochSnapshot {
-        client_epoch_snapshot(self.parallel_control_plane.epoch_snapshot())
-    }
-
     pub(crate) fn current_parallel_epoch_id_for_workspace(
         &self,
         workspace_directory: &str,
@@ -2475,26 +2375,6 @@ impl NativeClientRuntime {
     }
 
     #[cfg(test)]
-    pub(crate) fn parallel_automation_epoch_is_active_for_test(
-        &self,
-        workspace_directory: &str,
-        epoch_id: u64,
-    ) -> bool {
-        self.parallel_control_plane
-            .automation_epoch_is_active(workspace_directory, epoch_id)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn recv_parallel_completion_for_test(
-        &self,
-        timeout: Duration,
-    ) -> ParallelModeControlPlaneBackgroundEvent {
-        self.parallel_completion_rx
-            .recv_timeout(timeout)
-            .expect("parallel completion should return through the private client-runtime mailbox")
-    }
-
-    #[cfg(test)]
     #[allow(dead_code)]
     pub(crate) fn force_parallel_supervisor_refresh_in_flight_for_test(
         &self,
@@ -2536,99 +2416,6 @@ impl NativeClientRuntime {
     }
 }
 
-impl NativeClientPort for NativeClientRuntime {
-    fn run_host_cycle(
-        &mut self,
-        now: Instant,
-        wait: Duration,
-        max_inputs: usize,
-    ) -> Vec<NativeClientDispatchOutcome> {
-        NativeClientRuntime::run_host_cycle(self, now, wait, max_inputs)
-    }
-
-    fn dispatch_client_event(&mut self, event: NativeClientEvent) -> NativeClientDispatchOutcome {
-        NativeClientRuntime::dispatch_client_event(self, event)
-    }
-
-    #[cfg(test)]
-    fn poll_pending_client_event(&mut self) -> Option<NativeClientDispatchOutcome> {
-        NativeClientRuntime::poll_pending_client_event(self)
-    }
-
-    fn snapshot(&self) -> AppSnapshot {
-        NativeClientRuntime::snapshot(self)
-    }
-
-    fn revisioned_planning_parallel_projection(&self) -> RevisionedPlanningParallelProjection {
-        NativeClientRuntime::revisioned_planning_parallel_projection(self)
-    }
-
-    fn parallel_mode_projection(&self) -> ParallelModeProjection {
-        NativeClientRuntime::parallel_mode_projection(self)
-    }
-
-    fn parallel_mode_enabled(&self) -> bool {
-        NativeClientRuntime::parallel_mode_enabled(self)
-    }
-
-    #[cfg(test)]
-    fn current_parallel_epoch_id_for_workspace(&self, workspace_directory: &str) -> Option<u64> {
-        NativeClientRuntime::current_parallel_epoch_id_for_workspace(self, workspace_directory)
-    }
-
-    fn parallel_control_plane_projection(&self) -> ParallelModeControlPlanePresentationProjection {
-        NativeClientRuntime::parallel_control_plane_projection(self)
-    }
-
-    fn parallel_epoch_snapshot(&self) -> ParallelModeControlPlaneEpochSnapshot {
-        NativeClientRuntime::parallel_epoch_snapshot(self)
-    }
-
-    #[cfg(test)]
-    fn dispatch_parallel_completion_for_test(
-        &mut self,
-        event: ParallelModeControlPlaneBackgroundEvent,
-    ) -> NativeClientDispatchOutcome {
-        NativeClientRuntime::dispatch_parallel_completion_for_test(self, event)
-    }
-
-    #[cfg(test)]
-    fn begin_test_turn_submission(&mut self) -> TurnSubmissionCorrelation {
-        NativeClientRuntime::begin_test_turn_submission(self)
-    }
-
-    #[cfg(test)]
-    fn force_parallel_mode_for_test(&self, workspace_directory: &str, enabled: bool) {
-        NativeClientRuntime::force_parallel_mode_for_test(self, workspace_directory, enabled);
-    }
-
-    #[cfg(test)]
-    fn force_parallel_epoch_for_test(&self, workspace_directory: &str, epoch_id: u64) {
-        NativeClientRuntime::force_parallel_epoch_for_test(self, workspace_directory, epoch_id);
-    }
-
-    #[cfg(test)]
-    fn parallel_automation_epoch_is_active_for_test(
-        &self,
-        workspace_directory: &str,
-        epoch_id: u64,
-    ) -> bool {
-        NativeClientRuntime::parallel_automation_epoch_is_active_for_test(
-            self,
-            workspace_directory,
-            epoch_id,
-        )
-    }
-
-    #[cfg(test)]
-    fn recv_parallel_completion_for_test(
-        &self,
-        timeout: Duration,
-    ) -> ParallelModeControlPlaneBackgroundEvent {
-        NativeClientRuntime::recv_parallel_completion_for_test(self, timeout)
-    }
-}
-
 #[cfg(test)]
 mod issue_observer_tests;
 
@@ -2639,9 +2426,6 @@ pub(crate) mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::adapter::inbound::tui::app::test_helpers::{
-        test_parallel_mode_control_plane_composition, test_planning_services,
-    };
     use crate::adapter::outbound::filesystem::FilesystemPlanningWorkspaceAdapter;
     use crate::core::app::PostTurnAuthoritySnapshot;
     use crate::core::app::{
@@ -2661,6 +2445,9 @@ pub(crate) mod tests {
     use crate::domain::recent_sessions::{SessionCatalog, SessionCatalogRequest};
     use crate::domain::turn_terminal::{
         ConversationTurnApplicationDelivery, ConversationTurnTerminalReceipt,
+    };
+    use crate::test_utils::kernel_services::{
+        test_parallel_mode_control_plane_composition, test_planning_services,
     };
 
     #[test]
@@ -3377,6 +3164,31 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn execution_projection_follows_the_owner_across_epoch_changes() {
+        let (runtime, _turns) = recording_runtime_for_test();
+        let check = |workspace, expected| {
+            let projection = runtime
+                .parallel_control_plane
+                .execution_projection(Some(workspace));
+            assert_eq!((projection.enabled, projection.epoch_id), expected);
+            // Compare read-only views; no command or effect is dispatched twice.
+            assert_eq!(projection.enabled, runtime.parallel_mode_enabled());
+            assert_eq!(
+                projection.epoch_id,
+                runtime.current_parallel_epoch_id_for_workspace(workspace)
+            );
+        };
+        check("/repo", (false, None));
+        runtime.force_parallel_epoch_for_test("/repo", 7);
+        check("/repo", (true, Some(7)));
+        check("/another", (true, None));
+        runtime.force_parallel_mode_for_test("/repo", false);
+        check("/repo", (false, None));
+        runtime.force_parallel_mode_for_test("/repo", true);
+        check("/repo", (true, Some(8)));
+    }
+
+    #[test]
     fn the_host_reports_parallel_mode_before_a_thread_prompt() {
         // plan 18 K3-3b: a client cannot claim the parallel mode; the host reports its control plane.
         let (mut runtime, _turns) = recording_runtime_for_test();
@@ -3582,8 +3394,35 @@ pub(crate) mod tests {
                 records,
                 next_after,
                 recorder: None,
+                stream: None,
             })
         }
+    }
+
+    #[test]
+    fn each_kernel_run_names_its_history_cursor_range() {
+        let state = |head: &str| RepositoryState {
+            head: head.to_string(),
+            branch: None,
+        };
+        let log = Arc::new(MemoryKernelEventLog::default());
+        let (mut first, _turns) = recording_runtime_for_test();
+        assert_eq!(first.kernel_event_history(0, 10).unwrap().stream, None);
+        first.attach_kernel_event_log(log.clone(), "/workspace");
+        first.record_repository_state(state("a"));
+        first.record_repository_state(state("b"));
+        let before = first.kernel_event_history(0, 10).unwrap().stream.unwrap();
+        assert_eq!(before.base, 0);
+        drop(first);
+
+        let (mut second, _turns) = recording_runtime_for_test();
+        second.attach_kernel_event_log(log.clone(), "/workspace");
+        let after = second.kernel_event_history(0, 10).unwrap();
+        let stream = after.stream.unwrap();
+        // A client that holds cursor 2 of the old run sees a new id and a base it can trust.
+        assert_ne!(stream.id, before.id);
+        assert_eq!(stream.base, 2);
+        assert_eq!(after.next_after, 2);
     }
 
     #[test]
@@ -4027,7 +3866,7 @@ pub(crate) mod tests {
         use crate::application::port::inbound::stored_command_port::{
             StoredCommandRejection, StoredCommandResult, StoredTaskFields,
         };
-        use crate::domain::kernel_event::{KernelCommandDescriptor, KernelEvent};
+        use crate::domain::kernel_event::{KernelCommandDescriptor, KernelEvent, OperationEnd};
         use crate::domain::kernel_spec::KernelCommandKind;
 
         // The executor answers with prepared ends, in order, and keeps what it was asked to run.
@@ -4080,7 +3919,7 @@ pub(crate) mod tests {
             ends: std::sync::Mutex::new(vec![
                 Ok(done.clone()),
                 Ok(stale.clone()),
-                Err(anyhow::anyhow!("the store is not writable")),
+                Err(anyhow::anyhow!("underlying I/O error").context("the store is not writable")),
             ]),
             ran: std::sync::Mutex::default(),
         });
@@ -4100,11 +3939,15 @@ pub(crate) mod tests {
         runtime.take_published_kernel_records();
 
         runtime.attach_stored_commands(executor.clone(), "/workspace");
+        let rejected_descriptor = KernelCommandDescriptor {
+            idempotency_key: Some("rejected-update".to_string()),
+            ..described.clone()
+        };
         let mut ends = Vec::new();
-        for _ in 0..3 {
+        for descriptor in [&described, &rejected_descriptor, &described] {
             let ClientCommandDispatch::Ran {
                 operation, stored, ..
-            } = runtime.dispatch_client_command(update(), Some(&described))
+            } = runtime.dispatch_client_command(update(), Some(descriptor))
             else {
                 panic!("the stored command should run");
             };
@@ -4153,7 +3996,33 @@ pub(crate) mod tests {
             ]
         ));
 
-        // Another error is a failure. The cause is in the end and in the record.
+        let replay = OperationReceipt {
+            replayed: true,
+            ..*receipt
+        };
+        assert!(matches!(
+            runtime.dispatch_client_command(update(), Some(&rejected_descriptor)),
+            ClientCommandDispatch::Replayed(actual) if actual == replay
+        ));
+        let changed_descriptor = KernelCommandDescriptor {
+            fingerprint: "a different update".to_string(),
+            ..rejected_descriptor.clone()
+        };
+        assert!(matches!(
+            runtime.dispatch_client_command(update(), Some(&changed_descriptor)),
+            ClientCommandDispatch::KeyReused
+        ));
+        assert!(runtime.take_published_kernel_records().is_empty());
+        assert_eq!(executor.ran.lock().unwrap().len(), 3);
+        drop(runtime);
+        let (mut restarted, _turns) = recording_runtime_for_test();
+        restarted.attach_kernel_event_log(log, "/workspace");
+        assert!(matches!(
+            restarted.dispatch_client_command(update(), Some(&rejected_descriptor)),
+            ClientCommandDispatch::Replayed(actual) if actual == replay
+        ));
+
+        // Live failures retain the outer message in both the response and the event.
         let (receipt, end, records) = &ends[2];
         assert_eq!(
             *end,
@@ -4410,6 +4279,41 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn bound_execution_workspace_is_independent_of_tui_views_and_subscribers() {
+        let mut runtime = native_client_runtime_for_routing_test();
+        let now = Instant::now();
+        assert_eq!(runtime.execution_workspace(), None);
+        assert_eq!(runtime.next_deadline(now), None);
+        runtime.bind_repository_workspace("/repo/primary").unwrap();
+        runtime.force_parallel_mode_for_test("/repo/primary", true);
+        runtime.force_parallel_epoch_for_test("/repo/primary", 1);
+        assert!(!runtime.supervisor_subscription_for_test());
+        assert!(runtime.parallel_view_for_test().is_none());
+
+        for active in [false, true, true, false, true, false] {
+            runtime.set_supervisor_subscription(active);
+            let _ = runtime.dispatch_client_event(NativeClientEvent::ParallelTick { now });
+            assert_eq!(runtime.execution_workspace(), Some("/repo/primary"));
+            assert_eq!(runtime.supervisor_subscription_for_test(), active);
+        }
+        let _ = runtime.dispatch_client_event(NativeClientEvent::ParallelViewChanged(
+            ParallelViewState {
+                workspace_directory: "/repo/unrelated".into(),
+                supervisor_view_active: true,
+            },
+        ));
+        assert_eq!(runtime.execution_workspace(), Some("/repo/primary"));
+        assert!(
+            runtime
+                .bind_repository_workspace("/other/repository")
+                .is_err()
+        );
+        assert_eq!(runtime.execution_workspace(), Some("/repo/primary"));
+        runtime.set_supervisor_subscription(false);
+        assert_eq!(runtime.execution_workspace(), Some("/repo/primary"));
+    }
+
+    #[test]
     fn host_cycle_starts_github_review_polling_setup_once_per_workspace_after_startup() {
         // plan 18 K2-6: the host, not the TUI first frame, decides when GitHub review setup starts.
         use crate::core::app::{
@@ -4496,8 +4400,24 @@ pub(crate) mod tests {
         assert_eq!(
             setup_count(runtime.run_host_cycle(Instant::now(), Duration::ZERO, 16)),
             1,
-            "a new shown workspace starts a new setup"
+            "a new shown workspace starts a new setup for the standalone TUI"
         );
+        runtime.bind_repository_workspace("/tmp/primary").unwrap();
+        assert_eq!(
+            setup_count(runtime.run_host_cycle(Instant::now(), Duration::ZERO, 16)),
+            1
+        );
+        let _ = runtime.dispatch_client_event(NativeClientEvent::ParallelViewChanged(
+            ParallelViewState {
+                workspace_directory: "/tmp/unrelated".into(),
+                supervisor_view_active: false,
+            },
+        ));
+        assert_eq!(
+            setup_count(runtime.run_host_cycle(Instant::now(), Duration::ZERO, 16)),
+            0
+        );
+        assert_eq!(runtime.execution_workspace(), Some("/tmp/primary"));
     }
 
     fn native_client_runtime_for_routing_test() -> NativeClientRuntime {

@@ -1,0 +1,67 @@
+import { useEffect, useState } from "react";
+
+import type { GitBranchSummary, GitPullRequest } from "../../shared/bridge";
+import type { WorkingTree } from "./WorkingTreePanel";
+
+export function mergedPullRequest(summary: GitBranchSummary): GitPullRequest | null {
+  if (!summary.ok || !summary.branch || !summary.headOid) return null;
+  const pr = summary.pullRequest;
+  return pr?.state === "MERGED" && pr.headOid === summary.headOid ? pr : null;
+}
+
+export function mergedThreadPullRequest(tree: WorkingTree): GitPullRequest | null {
+  return tree.panel.phase === "loaded" && tree.panel.result.ok && tree.branch.phase === "loaded"
+    && tree.branch.summary.ok && tree.branch.summary.branch === tree.panel.result.branch
+    ? mergedPullRequest(tree.branch.summary) : null;
+}
+
+const SNOOZE_MS = 60 * 60 * 1000;
+const prefix = "akra:merged-thread-snooze:";
+
+function snoozedUntil(key: string): number {
+  try { return Number(localStorage.getItem(key)) || 0; }
+  catch { return 0; }
+}
+
+export function MergedThreadOffer({ identity, number, archive }: {
+  identity: string; number: number; archive(): Promise<void>;
+}) {
+  const key = prefix + identity;
+  const [until, setUntil] = useState(() => snoozedUntil(key));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === key || event.key === null) setUntil(snoozedUntil(key));
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [key]);
+  useEffect(() => {
+    if (until <= Date.now()) return;
+    const timer = window.setTimeout(() => setUntil(0), until - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [until]);
+  if (until > Date.now()) return null;
+  const later = () => {
+    const deadline = Date.now() + SNOOZE_MS;
+    try { localStorage.setItem(key, String(deadline)); } catch { /* Keep the choice for this window. */ }
+    setUntil(deadline);
+  };
+  const confirm = async () => {
+    setError(null);
+    setBusy(true);
+    try { await archive(); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+    finally { setBusy(false); }
+  };
+  return <section className="footer-banner" data-testid="merged-thread-offer" aria-label="병합된 스레드 정리">
+    <strong>PR #{number}이 병합됐습니다. 완료로 정리할까요?</strong>
+    <p>스레드를 보관합니다. 파일과 작업 공간은 보존합니다.</p>
+    {error && <p role="alert">{error}</p>}
+    <div className="offer-buttons">
+      <button type="button" className="button primary" disabled={busy} onClick={() => void confirm()}>완료로 정리</button>
+      <button type="button" className="button" disabled={busy} onClick={later}>나중에</button>
+    </div>
+  </section>;
+}

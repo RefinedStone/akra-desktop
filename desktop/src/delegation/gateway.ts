@@ -9,14 +9,27 @@ const PREFIX = "akra/delegationDriver/";
 // A text request and its JSON fit in 1.6 M characters; images add their base64 and a small envelope each.
 const MAX_MESSAGE_CHARS = 1_600_000 + Math.ceil(MAX_CHAT_IMAGES_TOTAL_BYTES / 3) * 4 + MAX_CHAT_IMAGES * 64;
 type Callback = { jobId: string; token: string; workspace: string };
+const WEB_HOST_PROTOCOL_VERSION = 1;
 
 export function connectDelegatedChat(
-  options: Pick<GatewayConnectionOptions, "endpoint" | "startDaemon">,
+  options: Pick<GatewayConnectionOptions, "endpoint" | "startDaemon"> & {
+    requireRegistration?: boolean;
+    localControl?: boolean;
+  },
   dispatch: ChatDispatch,
 ) {
+  const requireRegistration = options.requireRegistration || options.localControl;
+  const registrationBase = { protocolVersion: WEB_HOST_PROTOCOL_VERSION, role: "webHost" };
+  const registrationParams = options.localControl ? [
+    { ...registrationBase, accountBoundSubmit: true, nativeWebApproval: true },
+    { ...registrationBase, accountBoundSubmit: true },
+    registrationBase,
+  ] : [{}];
   let epoch = 0;
   let closed = false;
   let callbackSequence = 0;
+  let registration: AbortController | undefined;
+  let registrationAttempt = 0;
   let callbackQueue = Promise.resolve();
   let attachedWorkspace: string | undefined;
   const callbacks = new Map<string, {
@@ -25,12 +38,20 @@ export function connectDelegatedChat(
   const pending = new Map<string, (value: unknown) => void>();
   const connection = new GatewayConnection({
     ...options,
+    ...(options.localControl && { host: "akra-control" }),
     onState: (state) => {
       epoch++;
+      registration?.abort();
+      registration = undefined;
+      registrationAttempt = 0;
       attachedWorkspace = undefined;
+      if (requireRegistration) callbacks.clear();
       for (const finish of pending.values()) finish(undefined);
       if (state.phase === "connected") {
-        connection.send(JSON.stringify({ jsonrpc: "2.0", id: `delegated-chat-register-${epoch}`, method: PREFIX + "register", params: {} }));
+        connection.send(JSON.stringify({
+          jsonrpc: "2.0", id: `delegated-chat-register-${epoch}`,
+          method: PREFIX + "register", params: registrationParams[registrationAttempt],
+        }));
       }
     },
     onMessage: (text) => {
@@ -41,7 +62,25 @@ export function connectDelegatedChat(
       } catch { return; }
       if (value?.jsonrpc === "2.0" && typeof value.id === "string" && value.method === undefined
         && (Object.hasOwn(value, "result") || Object.hasOwn(value, "error"))) {
-        pending.get(value.id)?.(value.result);
+        if (value.id === "delegated-chat-register-" + epoch) {
+          if (registrationAttempt + 1 < registrationParams.length && !registration
+            && value.error?.code === -32602
+            && value.error?.message === "unsupported Web Host registration role or protocol version") {
+            registrationAttempt++;
+            connection.send(JSON.stringify({
+              jsonrpc: "2.0", id: value.id, method: PREFIX + "register",
+              params: registrationParams[registrationAttempt],
+            }));
+            return;
+          }
+          const compatible = !options.localControl
+            || (value.result?.protocolVersion === WEB_HOST_PROTOCOL_VERSION && typeof value.result.generation === "string");
+          if (!registration && compatible && Object.hasOwn(value, "result") && !Object.hasOwn(value, "error")) {
+            registration = new AbortController();
+          }
+        } else {
+          pending.get(value.id)?.(value.result);
+        }
         return;
       }
       const request = decodeRequest(value);
@@ -56,12 +95,19 @@ export function connectDelegatedChat(
         reply({ error: { code: -32602, message: "Invalid chat driver request" } });
         return;
       }
-      const { method, jobId, instruction, options, callback } = request.command;
+      if (requireRegistration && !registration) {
+        reply({ error: { code: -32000, message: "Chat driver registration is unavailable" } });
+        return;
+      }
+      const { method, jobId, instruction, options: commandOptions, callback } = request.command;
       if (callback && !callbacks.has(jobId)) {
         if (callbacks.size >= 128) callbacks.delete(callbacks.keys().next().value!);
         callbacks.set(jobId, { capability: callback, checkpoint: false, result: false });
       }
-      void dispatch(method, jobId, instruction, options).then(
+      const onReport = (reportValue: ChatReport) => {
+        if (!closed && epoch === received) report(jobId, reportValue);
+      };
+      void dispatch(method, jobId, instruction, commandOptions, onReport).then(
         async (result) => {
           if (method === "stop") callbacks.delete(jobId);
           // Give the callback the first chance to commit the result. The reverse
@@ -126,13 +172,19 @@ export function connectDelegatedChat(
   connection.close = () => {
     if (closed) return;
     closed = true;
+    registration?.abort();
+    registration = undefined;
     callbacks.clear();
     for (const finish of pending.values()) finish(undefined);
     connection.send(JSON.stringify({ jsonrpc: "2.0", id: `delegated-chat-unregister-${epoch}`, method: PREFIX + "unregister", params: {} }));
     close();
   };
   connection.start();
-  return Object.assign(connection, { report });
+  return Object.assign(connection, {
+    report,
+    isRegistered: () => !closed && !!registration,
+    registrationSignal: () => registration?.signal,
+  });
 }
 
 function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: any } | null): { id: string; command?: {
@@ -146,6 +198,13 @@ function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unkn
       !request.method.startsWith(PREFIX)) return undefined;
     const method = request.method.slice(PREFIX.length);
     const params = request.params;
+    // The installed Core can enforce a bound stop, but this Web Host does
+    // not negotiate one. Never strip scope from a submit, approval, or
+    // observation (which can start a queued send).
+    if ((method === "submit" || method === "resolveApproval" || method === "observe") && params &&
+      (Object.hasOwn(params, "boundStopScope") || Object.hasOwn(params, "scope"))) {
+      return { id: request.id };
+    }
     if (method === "status" || method === "submit") {
       const expectedAccountId = params?.expectedAccountId;
       if (expectedAccountId !== undefined && (typeof expectedAccountId !== "string" ||
@@ -164,6 +223,15 @@ function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unkn
           CHAT_CONVERSATION.test(params.session.chatUrl)) options.session = { mode: "continue", chatUrl: params.session.chatUrl };
         else return { id: request.id };
       }
+      if (params.previousGoalTurn !== undefined) {
+        if (options.session?.mode !== "continue" || typeof params.previousGoalTurn !== "string" ||
+          !/^[a-zA-Z0-9_-]{1,256}$/.test(params.previousGoalTurn)) return { id: request.id };
+        options.previousGoalTurn = params.previousGoalTurn;
+      }
+      if (params.requireAccountMatch !== undefined) {
+        if (params.requireAccountMatch !== true || !options.expectedAccountId) return { id: request.id };
+        options.requireAccountMatch = true;
+      }
       if (params.maxResumes !== undefined) {
         if (!Number.isInteger(params.maxResumes) || params.maxResumes < 0 || params.maxResumes > MAX_CHAT_RESUMES) {
           return { id: request.id };
@@ -171,7 +239,7 @@ function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unkn
         options.maxResumes = params.maxResumes;
       }
       if (params.model !== undefined) {
-        if (typeof params.model !== "string" || !/^(?:model-switcher-[\w.-]{1,100}|position:[1-9]\d?)$/.test(params.model)) return { id: request.id };
+        if (typeof params.model !== "string" || !/^(?:legacy:gpt-6|model-switcher-[\w.-]{1,100}|position:[1-9]\d?)$/.test(params.model)) return { id: request.id };
         options.model = params.model;
       }
       if (params.effort !== undefined) {
@@ -205,17 +273,29 @@ function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unkn
       };
     }
     if (method === "resolveApproval") {
-      const { jobId, cardId, decision, expectedAccountId } = params ?? {};
+      const { jobId, cardId, decision, expectedAccountId, nativeConfirmation } = params ?? {};
       if (typeof jobId !== "string" || !jobId.trim() || jobId.length > 256 ||
         typeof cardId !== "string" || !cardId || cardId.length > 64 ||
         (decision !== "allow_once" && decision !== "deny") ||
         typeof expectedAccountId !== "string" || !expectedAccountId.trim() || expectedAccountId.length > 256) {
         return { id: request.id };
       }
-      return { id: request.id, command: { method, jobId, options: { expectedAccountId, approval: { cardId, decision } } } };
+      const options: ChatDispatchOptions = { expectedAccountId, approval: { cardId, decision } };
+      if (nativeConfirmation !== undefined) {
+        const { app, tool, details, expiresAtMs } = nativeConfirmation ?? {};
+        if (typeof app !== "string" || !app.trim() || app.length > 400
+          || (tool !== null && (typeof tool !== "string" || tool.length > 400))
+          || (details !== null && (typeof details !== "string" || details.length > 4000))
+          || !Number.isSafeInteger(expiresAtMs) || expiresAtMs <= 0) return { id: request.id };
+        options.nativeApproval = { app, tool, details, expiresAtMs };
+      }
+      return { id: request.id, command: { method, jobId, options } };
     }
+    // The legacy stop has exactly a job ID. Scope and expiry must not be
+    // ignored before dispatch: dispatch can cancel a pending approval.
     if ((method === "observe" || method === "readResult" || method === "stop") &&
-      typeof params?.jobId === "string" && params.jobId.trim() && params.jobId.length <= 256) {
+      typeof params?.jobId === "string" && params.jobId.trim() && params.jobId.length <= 256 &&
+      (method !== "stop" || Object.keys(params).length === 1)) {
       return { id: request.id, command: { method, jobId: params.jobId } };
     }
     return { id: request.id };

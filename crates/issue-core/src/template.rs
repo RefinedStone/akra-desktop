@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use serde::Deserialize;
-use serde_yaml_ng::Value;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::issue_markdown::IssueMarkdownHeadings;
@@ -155,7 +155,9 @@ type IssueFormInputs = (
 );
 
 fn parse_issue_form(contents: &str) -> Result<IssueFormInputs, String> {
-    let form = serde_yaml_ng::from_str::<IssueForm>(contents)
+    // YAML 1.2 bool 만 bool 이다. `yes`·`on` 같은 선택지는 글자 그대로 남는다.
+    let options = serde_saphyr::options! { strict_booleans: true };
+    let form = serde_saphyr::from_str_with_options::<IssueForm>(contents, options)
         .map_err(|error| format!("the Issue Form cannot be parsed: {error}"))?;
     let mut required = Vec::new();
     let mut unsupported = Vec::new();
@@ -539,6 +541,18 @@ body:
         }
         let unclosed = convention(parse_issue_template("bug.md", "\x60\x60\x60\n## Example"));
         assert!(unclosed.required_inputs.is_empty());
+    }
+
+    #[test]
+    fn dropdown_options_keep_yaml_1_1_boolean_words_as_text() {
+        let yaml = "body:\n  - type: dropdown\n    attributes:\n      label: Answer\n      options: [yes, on, true, 2]\n    validations:\n      required: true\n";
+        let parsed = convention(parse_issue_template("bug.yml", yaml));
+        assert_eq!(
+            parsed.required_inputs[0].kind,
+            IssueTemplateInputKind::Dropdown {
+                options: vec!["yes".into(), "on".into(), "true".into(), "2".into()],
+            }
+        );
     }
 
     #[test]

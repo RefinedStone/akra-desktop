@@ -11,6 +11,7 @@ import type { ZoomDirection, ZoomFactors, ZoomScope } from "./zoom";
 import type { ConfirmTaskCriterionWaiverRequest, ConfirmIssueBindingResumeRequest, ConfirmIssueAutonomyRequest, ConfirmIssueAutomationModeRequest, ConfirmIssueDecisionRequest, IssueConfirmationResponse } from "./issueConfirmation";
 import type { ConfirmIssueCommentRequest } from "./issueConfirmation";
 import type { DiagnosticsBridge } from "./diagnostics";
+import type { GitHubHandoffBridge } from "./githubHandoff";
 
 export type ConnectionPhase = "connecting" | "connected" | "disconnected";
 
@@ -84,6 +85,9 @@ export const IPC_CHANNELS = {
   browserAgentResume: "akra:browser-agent-resume",
   browserAgentStatus: "akra:browser-agent-status",
   browserAgentState: "akra:browser-agent-state",
+  desktopAgentScope: "akra:desktop-agent-scope",
+  desktopAgentAction: "akra:desktop-agent-action",
+  desktopAgentAnswer: "akra:desktop-agent-answer",
   agentUiCall: "akra:agent-ui-call",
   agentUiAnswer: "akra:agent-ui-answer",
   agentUiClaimReply: "akra:agent-ui-claim-reply",
@@ -94,6 +98,9 @@ export const IPC_CHANNELS = {
   agentUiAsked: "akra:agent-ui-asked",
   agentUiTurn: "akra:agent-ui-turn",
   tunnelObserve: "akra:tunnel-observe",
+  tunnelInstall: "akra:tunnel-install",
+  tunnelControl: "akra:tunnel-control",
+  tunnelToolHosts: "akra:tunnel-tool-hosts",
   tunnelImages: "akra:tunnel-images",
   tunnelPreview: "akra:tunnel-preview",
   delegatedChatManualClosed: "akra:delegated-chat-manual-closed",
@@ -104,6 +111,9 @@ export const IPC_CHANNELS = {
   delegatedChatOpen: "akra:delegated-chat-open",
   githubSummary: "akra:github-summary",
   githubReviewPrompt: "akra:github-review-prompt",
+  githubFailedChecks: "akra:github-failed-checks",
+  githubCheckExcerpt: "akra:github-check-excerpt",
+  githubReviewComments: "akra:github-review-comments",
   githubProject: "akra:github-project",
   githubRepository: "akra:github-repository",
   openExternal: "akra:open-external",
@@ -133,6 +143,7 @@ export const IPC_CHANNELS = {
   settingsChanged: "akra:settings-changed",
   settingsOpen: "akra:settings-open",
   reportWorking: "akra:report-working",
+  reportReservations: "akra:report-reservations",
   reportAttention: "akra:report-attention",
   vaultRestoreOpen: "akra:vault-restore-open",
   evidencePreview: "akra:evidence-preview",
@@ -193,7 +204,7 @@ export interface GitHubProject {
 }
 
 /** GitHub 업무 패널이다 (R4). main 이 공식 CLI `gh` 로 읽는다. */
-export interface GitHubBridge {
+export interface GitHubBridge extends GitHubHandoffBridge {
   summary(): Promise<GitHubSummary>;
   /** PR 의 해결되지 않은 리뷰 코멘트로 만든 첫 메시지이다. */
   reviewPrompt(url: string): Promise<string>;
@@ -384,6 +395,8 @@ export interface GitPullRequest {
   isDraft: boolean;
   /** PR 의 대상 브랜치이다. */
   baseBranch: string;
+  /** GitHub가 보고한 PR의 마지막 커밋이다. */
+  headOid?: string;
   /** 검사가 없으면 null 이다. */
   checks: GitChecksState | null;
 }
@@ -395,6 +408,9 @@ export type GitBranchSummary =
       branch: string | null;
       /** 이 브랜치를 push 한 원격 브랜치이다 (예: `origin/feat/x`). 없으면 null 이다. */
       remoteBranch: string | null;
+      /** 커밋 목록과 별도로 읽은 브랜치 끝과 미푸시 여부다. */
+      headOid?: string;
+      hasUnpushedCommits?: boolean | null;
       /** `origin` 의 GitHub `owner/name` 이다. GitHub 가 아니면 null 이다. */
       repository: string | null;
       /** 커밋을 비교한 기준이다 (예: `origin/main`). 찾지 못했으면 null 이고 커밋 목록은 비어 있다. */
@@ -426,6 +442,9 @@ export interface GitCommitDiff {
   text: string;
   truncated: boolean;
 }
+
+/** Gateway의 계정 단위 Dots 및 ChatGPT 기록을 소비하는 클라우드 호스트이다. */
+export const DOTS_CLOUD_HOST = "cloud";
 
 /** Gateway 의 호스트 id 이다. `local` 은 원격 호스트가 아니다. */
 export function isRemoteHostId(host: unknown): host is string {
@@ -471,9 +490,9 @@ export interface AkraBridge {
   /** 있는 폴더를 운영체제의 파일 관리자로 연다. 열지 못하면 false 이다 (#2841). */
   openFolder(path: string): Promise<boolean>;
   /** 작업 폴더의 바뀐 파일 목록을 읽는다 (R1). */
-  gitStatus(cwd: string): Promise<GitStatusResult>;
+  gitStatus(cwd: string, localOnly?: boolean): Promise<GitStatusResult>;
   /** 바뀐 파일 하나의 diff 를 읽는다. 새 파일은 내용을 돌려준다. */
-  gitFileDiff(cwd: string, path: string, untracked: boolean, source?: GitDiffSource | "review_untracked_origin"): Promise<GitFileDiff>;
+  gitFileDiff(cwd: string, path: string, untracked: boolean, source?: GitDiffSource | "review_untracked_origin", localOnly?: boolean): Promise<GitFileDiff>;
   gitDiffContext(cwd: string, request: import("./gitDiffContext").GitDiffContextRequest): Promise<import("./gitDiffContext").GitDiffContextResult>;
   /**
    * 바뀐 파일 하나를 스테이지하거나, 스테이지를 취소하거나, 변경을 버린다. 경로만 보낸다. main 이 그 파일의 상태를
@@ -494,7 +513,7 @@ export interface AkraBridge {
   confirmIssueCommentRequest(request: ConfirmIssueCommentRequest): Promise<IssueConfirmationResponse>;
   confirmTaskCriterionWaiver(request: ConfirmTaskCriterionWaiverRequest): Promise<IssueConfirmationResponse>;
   /** 브랜치가 기준 브랜치 뒤에 더한 커밋과 그 브랜치의 PR 을 읽는다. `fresh` 이면 잠깐 저장해 둔 PR 을 쓰지 않고 다시 묻는다. */
-  gitBranchSummary(cwd: string, fresh: boolean): Promise<GitBranchSummary>;
+  gitBranchSummary(cwd: string, fresh: boolean, localOnly?: boolean): Promise<GitBranchSummary>;
   /** 커밋 하나의 변경을 읽는다. */
   gitCommitDiff(cwd: string, sha: string): Promise<GitCommitDiff>;
   /** 현재 브랜치를 `origin` 의 같은 이름 브랜치로 push 한다. main 이 먼저 사용자에게 확인한다. 강제 push 는 하지 않는다. */
@@ -506,6 +525,9 @@ export interface AkraBridge {
   terminal: TerminalBridge;
   browser: BrowserBridge;
   /** 대화 안의 모델이 이 창을 다루는 UI 도구 호출이다 (plan 36). main 이 보내고 renderer 가 답한다. */
+  reportDesktopAgentScope(scope: string | null): void;
+  onDesktopAgentAction(listener: (action: import("./desktopAgent").DesktopAgentAction) => void): () => void;
+  answerDesktopAgentAction(id: string, answer: import("./desktopAgent").DesktopAgentAnswer): void;
   agentUi: AgentUiBridge;
   tunnel: import("./tunnelMonitor").TunnelMonitorBridge;
   delegatedChat: import("./delegatedChatSettings").DelegatedChatSettingsBridge & {
@@ -538,7 +560,8 @@ export interface SettingsBridge {
   /** 앱 메뉴의 "설정…" 을 고르면 부른다. */
   onOpen(listener: () => void): () => void;
   /** 이 창에 실행 중인 턴이 있는지 알린다. main 이 "일할 때만 잠자기 방지"에 쓴다. */
-  reportWorking(working: boolean): void;
+  reportWorking(working: boolean, activeThreadIds: readonly string[] | null): void;
+  reportReservations(count: number): void;
   reportAttention(kernel: string | null, count: number): void;
 }
 

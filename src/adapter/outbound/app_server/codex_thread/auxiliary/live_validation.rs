@@ -71,11 +71,7 @@ pub(super) async fn diagnose<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
         return LiveReport::unavailable(Config);
     }
     let Some(account) = rpc
-        .call(
-            "account/read",
-            json!({"refreshToken":false}),
-            admission_notice,
-        )
+        .call("account/read", json!({"refreshToken":false}), setup_notice)
         .await
     else {
         return LiveReport::unavailable(Protocol);
@@ -115,17 +111,13 @@ pub(super) async fn diagnose<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
         return LiveReport::unavailable(readiness);
     }
     let Some(quota) = rpc
-        .call("account/rateLimits/read", json!({}), admission_notice)
+        .call("account/rateLimits/read", json!({}), setup_notice)
         .await
     else {
         return LiveReport::unavailable(Protocol);
     };
     let Some(after) = rpc
-        .call(
-            "account/read",
-            json!({"refreshToken":false}),
-            admission_notice,
-        )
+        .call("account/read", json!({"refreshToken":false}), setup_notice)
         .await
     else {
         return LiveReport::unavailable(Protocol);

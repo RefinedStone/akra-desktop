@@ -156,6 +156,29 @@ mod tests {
     use super::IssueMarkdownHeadings;
 
     #[test]
+    fn odd_backslashes_escape_a_comment_opener_but_even_pairs_do_not() {
+        for literal in [r"\<!--", r"\\\<!--"] {
+            let mut parser = IssueMarkdownHeadings::default();
+            assert!(
+                matches!(parser.line(literal), super::IssueMarkdownLine::Text(text) if text == literal)
+            );
+            assert!(!parser.comment_excludes_visible_text());
+            assert_eq!(parser.heading("## Visible"), Some((2, "Visible")));
+        }
+        for opener in [r"\\<!--", r"\\\\<!--"] {
+            let mut parser = IssueMarkdownHeadings::default();
+            assert!(matches!(
+                parser.line(opener),
+                super::IssueMarkdownLine::Code
+            ));
+            assert!(parser.comment_excludes_visible_text());
+            assert_eq!(parser.heading("## Hidden"), None);
+            assert_eq!(parser.heading("-->"), None);
+            assert_eq!(parser.heading("## Visible"), Some((2, "Visible")));
+        }
+    }
+
+    #[test]
     fn comments_never_supply_hidden_headings_or_list_text() {
         let mut parser = IssueMarkdownHeadings::default();
         for line in ["<!--", "## Hidden", "- hidden criterion", "-->"] {

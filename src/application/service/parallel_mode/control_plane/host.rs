@@ -38,6 +38,14 @@ where
     host: Arc<ParallelModeControlPlaneHost<S>>,
 }
 
+/// Kernel admission reads the mode and its process-local epoch together. This is neither
+/// a persisted preference nor a claim that a worker is executing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ParallelExecutionProjection {
+    pub(crate) enabled: bool,
+    pub(crate) epoch_id: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParallelModeControlPlaneEpochSnapshot {
     pub workspace_directory: Option<String>,
@@ -114,6 +122,21 @@ where
     /// `tick` 이 다음에 할 일의 마감 시각이다 (plan 19 Q3-4).
     pub fn next_deadline(&self, now: Instant, activity_pulse_visible: bool) -> Option<Instant> {
         self.service().next_deadline(now, activity_pulse_visible)
+    }
+
+    /// None selects the repository; a post-turn evaluation only receives its own workspace's epoch.
+    pub(crate) fn execution_projection(
+        &self,
+        workspace: Option<&str>,
+    ) -> ParallelExecutionProjection {
+        let service = self.service();
+        let store = service.store();
+        ParallelExecutionProjection {
+            enabled: store.mode_enabled,
+            epoch_id: store.current_epoch_id.filter(|_| {
+                workspace.is_none() || workspace == store.workspace_directory.as_deref()
+            }),
+        }
     }
 
     pub fn mode_enabled(&self) -> bool {

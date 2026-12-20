@@ -126,7 +126,9 @@ Read-only observations on **2026-12-07**:
 | Repository Actions secret inventory | The name `NPM_TOKEN` exists |
 
 The last two observations were metadata-only GETs at **13:12:46 KST (04:12:46 UTC)**. No secret
-value or npm permission was read. The current publish job waits for environment approval, but a
+value or npm permission was read. The current publish job uses GitHub OIDC in `npm-release`
+and has no `NPM_TOKEN` fallback. See the [trusted publisher preflight](../plan/13-native-packaging-and-operator-runbook.md#read-only-preflight).
+An existing
 repository Actions secret is also available to other eligible workflows under GitHub's secret
 access rules; the environment does not gate every use of that repository credential. GitHub secret
 metadata does not reveal npm package permissions or organization-level secret eligibility.
@@ -140,7 +142,7 @@ gh api --hostname github.com repos/RefinedStone/akra-desktop/actions/secrets --j
 ```
 
 Before closing #2870, owner-authorized live application/readback, intended release actor behavior,
-approval-before-publish protection, and the token's registry-side main/platform package scope still
+approval-before-publish protection, and the npm publisher's package and action scope still
 need confirmation. Any environment-secret migration is a separate approved change. The tool's
 fixture success or default GET plan does not certify those live outcomes.
 

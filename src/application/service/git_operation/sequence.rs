@@ -31,8 +31,12 @@ impl GitOperationService {
         ) {
             return Ok(refused("sequence has finished"));
         }
-        let (GitOperation::CherryPick { commits } | GitOperation::Realign { commits, .. }) =
-            &r.operation
+        if matches!(r.operation, GitOperation::Merge { .. }) {
+            return self.resume_merge(cwd, r, action);
+        }
+        let (GitOperation::CherryPick { commits }
+        | GitOperation::Realign { commits, .. }
+        | GitOperation::Rebase { commits, .. }) = &r.operation
         else {
             return Ok(refused("not a cherry-pick sequence"));
         };
@@ -106,7 +110,7 @@ impl GitOperationService {
             }
             GitResetReceipt::Absent => {}
         }
-        if matches!(r.operation, GitOperation::Realign { .. })
+        if r.operation.sequence_base().is_some()
             && index == 0
             && head == r.before
             && r.after == r.before
@@ -135,11 +139,11 @@ impl GitOperationService {
             if condition.operation_in_progress.is_some() || condition.tracked_changes {
                 return Ok(refused("unrelated changes or operation in progress"));
             }
-            if let GitOperation::Realign { base, .. } = &r.operation
+            if let Some(base) = r.operation.sequence_base()
                 && index == 0
                 && r.after == r.before
                 && head.branch == r.before.branch
-                && head.commit == *base
+                && head.commit == base
                 && self.workspace.reset_completed(
                     cwd,
                     &r.before.commit,
@@ -174,7 +178,7 @@ impl GitOperationService {
         self.advance(cwd, r)
     }
 
-    fn complete_abort(
+    pub(super) fn complete_abort(
         &self,
         cwd: &str,
         mut record: GitOperationRecord,

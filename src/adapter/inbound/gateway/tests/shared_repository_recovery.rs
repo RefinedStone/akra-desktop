@@ -1,4 +1,4 @@
-//! #2800: real Gateway sessions, writer lock and journal, with a fake app-server runtime.
+//! #2800, #3746: real Gateway sessions, writer lock and journal, with a fake app-server runtime.
 //! Desktop is represented at the RPC boundary. CLI and TUI share the production request transport;
 //! this fixture supplies their wire payloads, not their user interfaces.
 
@@ -101,6 +101,14 @@ async fn shared_repository_round_trip() {
     assert_eq!(applied["next_after"], change_sequence);
     assert_eq!(applied["records"].as_array().unwrap().len(), 1);
     assert_eq!(applied["records"][0], change);
+    // #3746: every page of one kernel run names the same stream, so a cursor is read in one range.
+    let stream = baseline["stream"].clone();
+    assert!(
+        stream["id"].as_str().is_some_and(|id| id.len() == 32),
+        "{baseline}"
+    );
+    assert_eq!(received["stream"], stream);
+    assert_eq!(applied["stream"], stream);
 
     for client_name in ["akra-cli", "akra-tui"] {
         let answer =
@@ -116,6 +124,7 @@ async fn shared_repository_round_trip() {
         .await;
         assert_eq!(page["next_after"], applied["next_after"]);
         assert_eq!(page["records"], applied["records"]);
+        assert_eq!(page["stream"], stream);
     }
     let replay = kernel_request(&mut recovered, "replay", COMMAND, request).await;
     assert_replay(&replay["result"], op_id);

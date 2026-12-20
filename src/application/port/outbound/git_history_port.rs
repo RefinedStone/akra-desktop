@@ -14,7 +14,7 @@ use crate::domain::git_graph::{GitCommitDetail, GitGraphCommit, GitGraphRef, Git
 pub struct GitHistoryRefs {
     /// 이 작업 트리의 HEAD 커밋이다. 커밋이 없는 저장소는 `None` 이다.
     pub head: Option<String>,
-    /// 로컬 브랜치, 원격 브랜치, 태그, 백업 ref 이다. git 이 준 순서이다.
+    /// 로컬 브랜치, 원격 브랜치, 태그, stash, 백업 ref 이다. git 이 준 순서이다.
     pub refs: Vec<GitGraphRef>,
     /// 저장소의 작업 트리들이다. 첫째가 대표 작업 트리이다.
     pub worktrees: Vec<GitGraphWorktree>,
@@ -53,7 +53,7 @@ pub trait GitHistoryPort: Send + Sync {
     /// 저장소의 ref 들이다. 저장소가 아닌 폴더는 `None` 이다.
     fn read_refs(&self, repository_dir: &str) -> Result<Option<GitHistoryRefs>>;
 
-    /// 모든 브랜치, 태그, 백업 ref 에서 닿는 커밋을 날짜순으로 읽는다. 자식은 항상 부모보다 먼저 나온다.
+    /// 모든 브랜치, 태그, stash, 백업 ref 에서 닿는 커밋을 날짜순으로 읽는다. 자식은 항상 부모보다 먼저 나온다.
     /// `include_head` 이면 HEAD 에서 닿는 커밋도 읽는다 (브랜치가 아닌 커밋을 체크아웃한 경우). 앞의 `skip` 개를
     /// 건너뛰고 `limit` 개까지 읽는다.
     fn read_commits(

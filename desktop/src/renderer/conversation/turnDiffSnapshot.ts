@@ -1,5 +1,6 @@
 import type { GitDiffContextRequest, GitDiffSide } from "../../shared/gitDiffContext";
 import type { TurnDiffFileSource } from "./diff";
+import { splitPhysicalLines } from "./physicalLines";
 
 export type TurnDiffCaptureSource = Pick<TurnDiffFileSource, "origin" | "input"> & {
   readonly file: Pick<TurnDiffFileSource["file"], "path" | "movePath">;
@@ -44,10 +45,12 @@ const encoder = new TextEncoder();
 
 /** Only complete, count-checked hunks contribute file lines. A cut-off hunk contributes nothing. */
 function patchLines(text: string): { old: Map<number, string>; new: Map<number, string> } | null {
-  const rows = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const rows = splitPhysicalLines(text);
   const result = { old: new Map<number, string>(), new: new Map<number, string>() };
-  for (let index = 0; index < rows.length; index += 1) {
-    const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(rows[index] ?? "");
+  let cursor = 0;
+  while (cursor < rows.length) {
+    const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(rows[cursor] ?? "");
+    cursor += 1;
     if (!header) continue;
     const oldStart = Number(header[1]), oldCount = Number(header[2] ?? "1");
     const newStart = Number(header[3]), newCount = Number(header[4] ?? "1");
@@ -55,7 +58,6 @@ function patchLines(text: string): { old: Map<number, string>; new: Map<number, 
       (oldCount > 0 && oldStart < 1) || (newCount > 0 && newStart < 1)) return null;
     const hunk = { old: new Map<number, string>(), new: new Map<number, string>() };
     let previous: readonly GitDiffSide[] = [];
-    let cursor = index + 1;
     let valid = true;
     for (; cursor < rows.length; cursor += 1) {
       const row = rows[cursor] ?? "";
@@ -63,7 +65,7 @@ function patchLines(text: string): { old: Map<number, string>; new: Map<number, 
         for (const side of previous) {
           const line = (side === "old" ? oldStart : newStart) + hunk[side].size - 1;
           const value = hunk[side].get(line);
-          if (value !== undefined) hunk[side].set(line, value.replace(/\n$/, ""));
+          if (value !== undefined) hunk[side].set(line, value.slice(0, -1));
         }
         previous = [];
         continue;
@@ -90,7 +92,6 @@ function patchLines(text: string): { old: Map<number, string>; new: Map<number, 
         }
       }
     }
-    index = Math.max(index, cursor - 1);
   }
   return result;
 }
@@ -119,7 +120,7 @@ export async function captureTurnDiff(source: TurnDiffCaptureSource, scope: Turn
     }
     case "add":
     case "delete": {
-      const lines = new Map((text.match(/[^\n]*\n|[^\n]+$/g) ?? []).map((line, index) => [index + 1, line]));
+      const lines = new Map(splitPhysicalLines(text).map((line, index) => [index + 1, line]));
       sides = kind === "add" ? { old: new Map(), new: lines } : { old: lines, new: new Map() };
       complete = true; break;
     }

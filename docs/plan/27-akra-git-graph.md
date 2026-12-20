@@ -1,6 +1,6 @@
 # 27. Akra git 그래프 (커밋 그래프 보기와 git 작업 엔진)
 
-상태: **Proposed**. G1, G2, G3 를 구현했다 (§9.1 – §9.3). 나머지는 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-11-18 (Asia/Seoul) ·
+상태: **부분 구현**. G1, G2, G3 를 구현했다 (§9.1 – §9.3). 나머지는 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-11-18 (Asia/Seoul) ·
 기준 커밋: `facaf9ed` (`origin/prerelease`) ·
 관련: [plan 17 Akra Desktop](17-akra-desktop/README.md), [plan 18 kernel](18-akra-kernel-architecture.md),
 [plan 20 관찰과 제안](20-akra-observe-and-offer.md), [plan 26 Desktop 사용성](26-akra-desktop-usability.md)
@@ -269,8 +269,8 @@ inbound      Gateway 메서드와 이벤트. Desktop, TUI, CLI 가 같은 메서
 - 자기 작업 중에는 ref 변경 알림을 모으고 끝에 1 번만 갱신한다.
 - patch-id 비교는 커밋 200 개까지 바로 계산한다. 넘으면 뒤에서 계산한다.
 - `core.fsmonitor` 를 켜지 않는다.
-- 메모리 빠른 경로 (G7, 제안): 예측이 모두 깨끗하면 `merge-tree` 와 `commit-tree` 로 커밋을 만들고 ref 를 1 번만
-  바꾼다. cherry-pick 의 뜻을 다시 구현하는 위험이 있다.
+- G8 비교 후 기존 Git 적용 경로를 유지한다. 한 번의 ref 갱신으로는 체크아웃된 인덱스가
+  따라오지 않았다. [G8 검증 기록](../validation/git-graph-g8-cherry-pick-comparison.md)
 
 ## 9. 조각
 
@@ -284,8 +284,8 @@ inbound      Gateway 메서드와 이벤트. Desktop, TUI, CLI 가 같은 메서
 | G4 | cherry-pick: 다중 선택, 예측, 이미 적용됨, 충돌 상태 기계 | 제안 |
 | G5 | 보호 브랜치 목록 → fetch 와 강제 push | 제안 |
 | G6 | "base 다시 맞추기" 묶음과 끌기 조작 | **구현함** ([참조](../reference/git-base-realignment.md)) |
-| G7 | merge, 대화형 rebase, stash, stage | 제안 |
-| G8 | 메모리 빠른 경로 | 제안 |
+| G7 | merge, 대화형 rebase, stash, stage | [9.5](#95-g7-그래프에서-merge-rebase-stash-3484) |
+| G8 | 메모리 빠른 경로 | 비교 완료, 기존 경로 유지 ([#3485](https://github.com/RefinedStone/akra-desktop/issues/3485)) |
 
 ### 9.1 G1 의 결과 (2026-11-18)
 
@@ -430,10 +430,18 @@ inbound      Gateway 메서드와 이벤트. Desktop, TUI, CLI 가 같은 메서
 - **점선 미리보기.** G3 의 작업은 라벨만 옮긴다. 그래서 계획이 열려 있으면 옮길 브랜치(또는 `HEAD`)를 옮겨 갈 커밋에
   점선 라벨과 점선 고리로 그린다. 새 커밋을 그리는 미리보기는 G4 (cherry-pick) 이후이다 (제안).
 - 남긴 것:
-  - ref 목록에 stash 가 없다. Gateway 가 stash 를 읽지 않는다 (G7, 제안).
+  - 당시 ref 목록에는 stash가 없었다. G7에서 가장 최근 stash를 표시한다 (§9.5).
   - 커밋하지 않은 변경의 수는 폴링하지 않는다.
   - 상세의 높이를 바꿀 수 없다. 필터, 단축키, 명령 팔레트, 오른쪽 클릭은 #2852 이다.
   - 레인 16 개 한계와 브랜치마다 고정한 색은 그대로이다.
+
+### 9.5 G7 그래프에서 merge, rebase, stash (#3484)
+
+- 커밋 상세에서 전체 SHA와 현재 로컬 브랜치를 확인한 뒤 merge를 계획한다. Git이 예상한 충돌 파일을 보여 준다. 적용 전에 원래 브랜치 끝을 백업한다. 충돌이 나면 작업 기록에서 계속하거나 중단한다. 재시작 뒤에는 원래 작업 트리, 백업 ref, merge 표식을 대조한다. 완료한 merge는 두 부모와 해당 작업의 reflog 기록으로 확인한다.
+- 대화형 rebase에서 적용할 커밋을 고르고 순서를 바꾼다. 계획과 실행에 검토한 커밋 순서를 사용한다. 기존 base 재정렬의 백업, 충돌 복구, 되돌리기를 재사용한다. 두 작업 모두 기존 Gateway의 진행 중인 작업과 턴 확인을 거친다.
+- stash 계획은 현재 작업 트리의 추적한 변경과 스테이지를 보관한다. 최신 stash는 그래프에 `stash@{0}`으로 표시한다. 선택한 stash의 전체 SHA와 작업 트리 상태를 적용 직전에 다시 확인한다. 적용 후에도 해당 stash를 남긴다.
+- merge, rebase, stash가 Git의 무시 파일을 덮어쓰는 경우에는 적용을 거절한다.
+- 그래프의 `커밋하지 않은 변경`에서 같은 작업 트리의 변경 패널을 연다. 이 패널에서 파일이나 hunk를 스테이지하고 취소한다.
 
 ## 10. 시험
 

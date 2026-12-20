@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 export const AFTER_WORKFLOW = 'dev-after-merge.yml';
 export const PUBLISH_WORKFLOW = 'main-confirm.yml';
 export const RECONCILE_WORKFLOW = 'dev-ci-reconcile.yml';
+export const AFTER_PLAN = 'Dev After-Merge Plan';
 export const AFTER_GATE = 'Post-Merge Gate';
 export const EVIDENCE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export const RESERVATION_TTL_MS = 3 * 60 * 1000;
@@ -104,8 +105,33 @@ export function validateLaneReports(plan, reports, needs, stage) {
   return true;
 }
 
+// A partial rerun inherits GitHub job outputs from the original plan. Select the
+// latest execution of each named job before looking at its conclusion.
+export function afterRetryProducers(plan, run, jobs) {
+  const expected = [[AFTER_PLAN, 'success'], ...Object.entries(LANE_JOBS).map(([lane, job]) =>
+    [job.name, plan.requiredLanes.includes(lane) ? 'success' : 'skipped'])];
+  const producers = Object.fromEntries(expected.map(([name, conclusion]) => {
+    const executions = jobs.filter(job => job.name === name);
+    requireCondition(executions.length > 0 && executions.every(job =>
+      String(job.run_id) === String(run.id) && job.head_sha === run.head_sha &&
+      Number.isSafeInteger(job.id) && job.id > 0 &&
+      Number.isSafeInteger(job.run_attempt) && job.run_attempt > 0 && job.run_attempt <= run.run_attempt),
+    `invalid GitHub job history: ${name}`);
+    const attempt = Math.max(...executions.map(job => job.run_attempt));
+    const latest = executions.filter(job => job.run_attempt === attempt);
+    requireCondition(latest.length === 1 && latest[0].status === 'completed' && latest[0].conclusion === conclusion,
+      `latest GitHub job must be ${conclusion} exactly once: ${name}`);
+    return [name, { id: latest[0].id, attempt, conclusion }];
+  }));
+  const planAttempt = producers[AFTER_PLAN].attempt;
+  requireCondition(planAttempt < run.run_attempt, 'partial rerun must reuse a prior plan');
+  requireCondition(Object.values(producers).every(job => job.attempt >= planAttempt), 'lane predates the selected plan');
+  return producers;
+}
+
 export function validateEvidenceShape(evidence, run, jobs, expected, nowMs = Date.now()) {
-  requireCondition(evidence?.schemaVersion === 1 && evidence.validationLevel === 'dev-integrated', 'unsupported evidence schema/level');
+  requireCondition([1, 2].includes(evidence?.schemaVersion) && evidence.validationLevel === 'dev-integrated', 'unsupported evidence schema/level');
+  const partialRerun = evidence.schemaVersion === 2;
   requireCondition(evidence.repository === expected.repository, 'evidence repository mismatch');
   requireCondition(String(evidence.runId) === String(run.id) && evidence.runAttempt === run.run_attempt, 'evidence attempt mismatch');
   requireCondition(String(evidence.workflowId) === String(run.workflow_id), 'evidence workflow mismatch');
@@ -120,21 +146,29 @@ export function validateEvidenceShape(evidence, run, jobs, expected, nowMs = Dat
   for (const field of ['sourceSha', 'sourceTreeSha', 'policyDigest']) requireCondition(evidence.plan?.[field] === evidence[field], `plan ${field} mismatch`);
   requireCondition(evidence.planHash === evidence.plan.planHash, 'plan hash mismatch');
   validateLaneReports(evidence.plan, evidence.reports, evidence.needs, 'after');
-  const expectedNames = new Set(['Dev After-Merge Plan', AFTER_GATE]);
-  for (const lane of evidence.plan.requiredLanes) expectedNames.add(LANE_JOBS[lane].name);
+  const expectedNames = partialRerun ? [AFTER_GATE] : [
+    AFTER_PLAN, AFTER_GATE, ...evidence.plan.requiredLanes.map(lane => LANE_JOBS[lane].name),
+  ];
+  const currentJobs = partialRerun ? jobs.filter(job => job.run_attempt === run.run_attempt) : jobs;
   for (const name of expectedNames) {
-    const matches = jobs.filter(job => job.name === name);
+    const matches = currentJobs.filter(job => job.name === name);
     requireCondition(matches.length === 1 && matches[0].status === 'completed' && matches[0].conclusion === 'success',
       `required GitHub job must succeed exactly once: ${name}`);
-    requireCondition(matches[0].head_sha === evidence.sourceSha && matches[0].run_attempt === run.run_attempt,
+    requireCondition(matches[0].head_sha === evidence.sourceSha && matches[0].run_attempt === run.run_attempt &&
+      (!partialRerun || String(matches[0].run_id) === String(run.id)),
       `required GitHub job has wrong source/attempt: ${name}`);
   }
-  for (const [lane, job] of Object.entries(LANE_JOBS)) {
-    if (evidence.plan.requiredLanes.includes(lane)) continue;
-    const matches = jobs.filter(item => item.name === job.name);
-    requireCondition(matches.length === 1 && matches[0].conclusion === 'skipped', `unexpected non-skipped lane: ${lane}`);
+  if (partialRerun) {
+    const producers = afterRetryProducers(evidence.plan, run, jobs);
+    requireCondition(evidence.producers && digest(evidence.producers) === digest(producers), 'retry job origin mismatch');
+  } else {
+    for (const [lane, job] of Object.entries(LANE_JOBS)) {
+      if (evidence.plan.requiredLanes.includes(lane)) continue;
+      const matches = jobs.filter(item => item.name === job.name);
+      requireCondition(matches.length === 1 && matches[0].conclusion === 'skipped', `unexpected non-skipped lane: ${lane}`);
+    }
   }
-  const gate = jobs.find(job => job.name === AFTER_GATE);
+  const gate = currentJobs.find(job => job.name === AFTER_GATE);
   const finished = Date.parse(gate.completed_at);
   requireCondition(Number.isFinite(finished) && finished <= nowMs + 60_000 && nowMs - finished <= EVIDENCE_AGE_MS, 'evidence expired or has invalid finish time');
   requireCondition(evidence.baseline?.headSha === evidence.sourceSha && evidence.baseline.policyDigest === evidence.policyDigest,

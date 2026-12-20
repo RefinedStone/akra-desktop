@@ -2,12 +2,14 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
-  AFTER_WORKFLOW, PUBLISH_WORKFLOW, fullSha, requireCondition, policyDigest,
-  inAfterScope, latestAttempt, validateEvidenceShape, publicationDecision,
+  AFTER_WORKFLOW, AFTER_PLAN, LANE_JOBS, PUBLISH_WORKFLOW, fullSha, requireCondition, policyDigest,
+  inAfterScope, latestAttempt, afterRetryProducers, validateEvidenceShape, publicationDecision,
 } from './ci-dev-evidence.mjs';
 
 const MAX_JSON_BYTES = 4 * 1024 * 1024;
+const MAIN_REF_READBACK_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000];
 
 export class GitHub {
   constructor(repository, { token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN, fetchImpl = fetch } = {}) {
@@ -128,6 +130,21 @@ export class GitHub {
     }
   }
 
+  async retryLaneReports(run, plan, planAttempt) {
+    const workflow = await this.workflow();
+    requireCondition(inAfterScope(run, this.repository, workflow.id), 'retry is outside the trusted after-merge workflow context');
+    const jobs = await this.pages(`actions/runs/${run.id}/jobs?filter=all`, 'jobs');
+    const producers = afterRetryProducers(plan, run, jobs);
+    requireCondition(producers[AFTER_PLAN].attempt === planAttempt, 'plan artifact attempt does not match the plan job');
+    const reports = await Promise.all(plan.requiredLanes.map(async lane => {
+      const { attempt } = producers[LANE_JOBS[lane].name];
+      const report = await this.artifactJson(run, `ci-dev-result-${lane}-${run.id}-${attempt}`, `${lane}.json`);
+      requireCondition(report?.lane === lane, `retry artifact does not match lane: ${lane}`);
+      return report;
+    }));
+    return { reports, producers };
+  }
+
   async proof(runId, expectedPolicyDigest, { assertLatest = true, nowMs = Date.now() } = {}) {
     requireCondition(/^[1-9][0-9]*$/.test(String(runId)), 'run ID must be a positive integer');
     const run = await this.request(`actions/runs/${runId}`);
@@ -139,8 +156,10 @@ export class GitHub {
       requireCondition(latest && String(latest.id) === String(run.id) && latest.run_attempt === run.run_attempt,
         'a newer after-merge attempt superseded this success');
     }
-    const jobs = await this.pages(`actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`, 'jobs');
     const evidence = await this.artifactJson(run, `dev-after-evidence-${run.id}-${run.run_attempt}`, 'evidence.json');
+    const jobsPath = evidence.schemaVersion === 2 ? `actions/runs/${run.id}/jobs?filter=all`
+      : `actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`;
+    const jobs = await this.pages(jobsPath, 'jobs');
     const source = await this.commit(run.head_sha);
     const definition = await this.request(`contents/.github/workflows/${AFTER_WORKFLOW}?ref=${run.head_sha}`);
     requireCondition(definition.type === 'file', 'source workflow is not a file');
@@ -251,7 +270,15 @@ export async function publishVerified(api, runId, expectedPolicyDigest, options 
     if (observed === candidate || await api.ancestor(candidate, observed)) return { action: 'published-after-uncertain-response', sourceSha: candidate, mainSha: observed };
     throw error;
   }
-  const observed = await api.branch('main');
+  // The REST ref can still show the old head after Git acknowledged the push.
+  // Retry that read only. Any other head must pass the original ancestry proof.
+  const waitForMainVisibility = options.waitForMainVisibility ?? delay;
+  let observed = await api.branch('main');
+  for (const delayMs of MAIN_REF_READBACK_DELAYS_MS) {
+    if (observed !== main) break;
+    await waitForMainVisibility(delayMs);
+    observed = await api.branch('main');
+  }
   requireCondition(observed === candidate || await api.ancestor(candidate, observed), 'main did not reach the verified commit');
   return { action: 'published', sourceSha: candidate, mainSha: observed };
 }

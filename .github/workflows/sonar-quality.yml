@@ -79,8 +79,9 @@ jobs:
 
       # Restore only: this advisory job never saves or replaces the native CI caches.
       - name: Restore Rust registry cache
+        id: clippy_registry_cache
         continue-on-error: true
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.registry-paths }}
           key: ${{ steps.rust_cache_policy.outputs.registry-key }}
@@ -88,8 +89,9 @@ jobs:
           fail-on-cache-miss: false
 
       - name: Restore Rust target cache
+        id: clippy_target_cache
         continue-on-error: true
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.rust_cache_policy.outputs.target-directory }}
           key: ${{ steps.rust_cache_policy.outputs.target-key }}
@@ -112,12 +114,65 @@ jobs:
           set -e
           node scripts/sonar-report.mjs seal-clippy "$raw" "$RUNNER_TEMP/akra-sonar-clippy" "$lint_status"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sonar-clippy-same-run
           path: ${{ runner.temp }}/akra-sonar-clippy
           if-no-files-found: error
           retention-days: 3
+
+      # Telemetry only: no cache outcome changes Clippy, report import, or CI gates.
+      - name: Record Clippy cache evidence
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: bash
+        env:
+          REGISTRY_OUTCOME: ${{ steps.clippy_registry_cache.outcome }}
+          REGISTRY_PRIMARY: ${{ steps.clippy_registry_cache.outputs.cache-primary-key }}
+          REGISTRY_MATCHED: ${{ steps.clippy_registry_cache.outputs.cache-matched-key }}
+          REGISTRY_HIT: ${{ steps.clippy_registry_cache.outputs.cache-hit }}
+          TARGET_OUTCOME: ${{ steps.clippy_target_cache.outcome }}
+          TARGET_PRIMARY: ${{ steps.clippy_target_cache.outputs.cache-primary-key }}
+          TARGET_MATCHED: ${{ steps.clippy_target_cache.outputs.cache-matched-key }}
+          TARGET_HIT: ${{ steps.clippy_target_cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          safe_key() {
+            local key="$1"
+            if [[ "$key" =~ ^[a-zA-Z0-9._-]+$ && ${#key} -le 512 ]]; then
+              printf '%s' "$key"
+            else
+              printf '%s' '-'
+            fi
+          }
+          row() {
+            local lane="$1" outcome="$2" primary="$3" matched="$4" hit="$5" result
+            case "$outcome" in
+              failure) result=error ;;
+              skipped|'') result=not-run ;;
+              success)
+                if [[ -z "$primary" ]]; then
+                  result=unknown
+                elif [[ "$matched" == "$primary" && "$hit" == true ]]; then
+                  result=exact
+                elif [[ -n "$matched" && "$matched" != "$primary" && "$hit" == false ]]; then
+                  result=fallback
+                elif [[ -z "$matched" && -z "$hit" ]]; then
+                  result=no-match-reported
+                else
+                  result=unknown
+                fi ;;
+              *) result=unknown ;;
+            esac
+            printf '| %s | %s | %s | %s |\n' "$lane" "$result" "$(safe_key "$primary")" "$(safe_key "$matched")"
+          }
+          {
+            printf '### Sonar Clippy cache evidence\n\n'
+            printf 'Commit: %s · run: %s · attempt: %s\n\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            printf '| Cache | Result | Primary key | Matched key |\n| --- | --- | --- | --- |\n'
+            row registry "$REGISTRY_OUTCOME" "$REGISTRY_PRIMARY" "$REGISTRY_MATCHED" "$REGISTRY_HIT"
+            row target "$TARGET_OUTCOME" "$TARGET_PRIMARY" "$TARGET_MATCHED" "$TARGET_HIT"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   scan:
     name: Sonar Scan (advisory)
@@ -192,28 +247,40 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          repo=$(gh api "repos/$GITHUB_REPOSITORY")
+          # Keep the check in the workflow so a PR head older than this workflow can use it.
+          cat > "$RUNNER_TEMP/akra-sonar-source-status.sh" <<'BASH'
+          set -euo pipefail
+          repo=$(timeout 10s gh api "repos/$GITHUB_REPOSITORY")
           if ! jq -e '.private == false and .visibility == "public"' <<< "$repo" >/dev/null; then
-            echo "Repository is not public; analysis prohibited." >&2
-            exit 1
+            echo non-public
+            exit 0
           fi
           if [[ -n "$PR_NUMBER" ]]; then
-            pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
-            if ! jq -e --arg sha "$SOURCE_SHA" --arg base "$BASE_REF" --arg repo "$GITHUB_REPOSITORY" \
-              '.state == "open" and .draft == false and .head.sha == $sha and .base.ref == $base and .head.repo.full_name == $repo and .user.login != "dependabot[bot]"' <<< "$pr" >/dev/null; then
-              echo "eligible=false" >> "$GITHUB_OUTPUT"
-              echo "Skipped: PR head, base, trust or draft status changed." >> "$GITHUB_STEP_SUMMARY"
+            pr=$(timeout 10s gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+            if ! jq -e --arg sha "$SOURCE_SHA" --arg base "$BASE_REF" --arg repo "$GITHUB_REPOSITORY" --arg phase "${1:-preflight}" \
+              '(.state == "open" or ($phase == "receipt" and .merged == true)) and
+               .draft == false and .head.sha == $sha and .base.ref == $base and
+               .head.repo.full_name == $repo and .user.login != "dependabot[bot]"' <<< "$pr" >/dev/null; then
+              echo stale
               exit 0
             fi
           else
-            actual=$(gh api "repos/$GITHUB_REPOSITORY/branches/$BASE_REF" --jq .commit.sha)
+            actual=$(timeout 10s gh api "repos/$GITHUB_REPOSITORY/branches/$BASE_REF" --jq .commit.sha)
             if [[ "$actual" != "$SOURCE_SHA" ]]; then
-              echo "eligible=false" >> "$GITHUB_OUTPUT"
-              echo "Skipped: branch SHA changed." >> "$GITHUB_STEP_SUMMARY"
+              echo stale
               exit 0
             fi
           fi
-          echo "eligible=true" >> "$GITHUB_OUTPUT"
+          echo current
+          BASH
+          status=$(bash "$RUNNER_TEMP/akra-sonar-source-status.sh")
+          case "$status" in
+            current) echo "eligible=true" >> "$GITHUB_OUTPUT" ;;
+            stale)
+              echo "eligible=false" >> "$GITHUB_OUTPUT"
+              echo "Skipped: PR head, base, eligibility or branch SHA changed." >> "$GITHUB_STEP_SUMMARY" ;;
+            *) echo "Repository visibility check failed; analysis prohibited." >&2; exit 1 ;;
+          esac
 
       - name: Verify explicitly requested exact-SHA reports
         id: reports
@@ -236,8 +303,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/$BASE_REF" --jq .commit.sha)" = "$SOURCE_SHA"
-          gh api "repos/$GITHUB_REPOSITORY" --jq '.visibility' | grep -Fx public
+          test "$(bash "$RUNNER_TEMP/akra-sonar-source-status.sh")" = current
 
       - name: Download same-run Clippy report
         id: clippy_download
@@ -301,46 +367,72 @@ jobs:
         if: always()
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
+          SONAR_API_TOKEN: ${{ steps.auth.outputs.sonar-token }}
           SCAN_OUTCOME: ${{ steps.sonar.outcome }}
           REPORT_OUTCOME: ${{ steps.reports.outcome }}
           CLIPPY_JOB: ${{ needs.clippy.result }}
           CLIPPY_VERIFY: ${{ steps.clippy_report.outcome }}
         run: |
+          sonar_get() {
+            [[ -n "$SONAR_API_TOKEN" ]] || return 1
+            # Read the masked Sonar token from stdin and use only the two fixed HTTPS URLs below.
+            printf 'Authorization: Bearer %s\n' "$SONAR_API_TOKEN" |
+              curl --disable --header @- --proto '=https' -fsS --max-time 5 --get "$@"
+          }
           # Backticks inside single-quoted printf formats are Markdown code spans, not command substitution.
           # shellcheck disable=SC2016
           {
             echo '### Sonar advisory (not a functional CI gate)'
             printf 'Mode: %s\n\nSource SHA: `%s`\n\nTarget: `%s`\n\n' "$SONAR_MODE" "$SOURCE_SHA" "$BASE_REF"
+            if [[ -n "$PR_NUMBER" ]]; then printf 'PR: #%s\n\n' "$PR_NUMBER"; fi
             printf 'Scan step: %s\n\n' "$SCAN_OUTCOME"
             if [[ "$SCAN_OUTCOME" == success ]]; then
               echo 'Submission succeeded; server-side Quality Gate is asynchronous, not proven passed.'
               task_id=$(sed -n 's/^ceTaskId=//p' "$RUNNER_TEMP/akra-sonar-report-task.txt" 2>/dev/null || true)
+              gate=UNKNOWN
+              analysis_id=
+              lookup_exit=0
               if [[ "$task_id" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then
-                printf 'Compute task: `%s`\n\n' "$task_id"
-                # Query only fixed public endpoints. Never forward OIDC tokens or follow report URLs.
-                gate=UNKNOWN
                 for attempt in 1 2 3; do
-                  result=$(curl -fsS --max-time 5 --get 'https://sonarcloud.io/api/ce/task' --data-urlencode "id=$task_id" 2>/dev/null) || break
-                  state=$(jq -r '.task.status // "UNKNOWN"' <<< "$result")
+                  result=$(sonar_get 'https://sonarcloud.io/api/ce/task' --data-urlencode "id=$task_id" 2>/dev/null) || { lookup_exit=$?; break; }
+                  state=$(jq -er --arg id "$task_id" --arg project "$EXPECTED_PROJECT" \
+                    '.task | select(.id == $id and .componentKey == $project) | .status' <<< "$result") || break
                   case "$state" in
                     SUCCESS)
                       analysis=$(jq -r '.task.analysisId // ""' <<< "$result")
-                      project=$(jq -r '.task.componentKey // ""' <<< "$result")
-                      if [[ "$analysis" =~ ^[A-Za-z0-9_-]{1,128}$ && "$project" == "$EXPECTED_PROJECT" ]]; then
-                        quality=$(curl -fsS --max-time 5 --get 'https://sonarcloud.io/api/qualitygates/project_status' --data-urlencode "analysisId=$analysis" 2>/dev/null) || break
-                        gate=$(jq -r '.projectStatus.status // "UNKNOWN"' <<< "$quality")
+                      if [[ "$analysis" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then
+                        analysis_id=$analysis
+                        quality=$(sonar_get 'https://sonarcloud.io/api/qualitygates/project_status' --data-urlencode "analysisId=$analysis" 2>/dev/null) || { lookup_exit=$?; break; }
+                        gate=$(jq -r '.projectStatus.status // "UNKNOWN"' <<< "$quality") || break
                         case "$gate" in OK|ERROR|WARN|NONE) ;; *) gate=UNKNOWN ;; esac
-                        printf 'Analysis ID: `%s`\n\n' "$analysis"
                       fi
                       break ;;
                     FAILED|CANCELED) gate="COMPUTE_$state"; break ;;
-                    PENDING|IN_PROGRESS) gate=PENDING; [[ "$attempt" == 3 ]] || sleep 5 ;;
+                    PENDING|IN_PROGRESS)
+                      if [[ "$attempt" == 3 ]]; then gate=COMPUTE_TIMEOUT; else sleep 5; fi ;;
                     *) break ;;
                   esac
                 done
-                printf 'Server Quality Gate (advisory): `%s`\n\n' "$gate"
               fi
-              echo '[Sonar dashboard](https://sonarcloud.io/project/overview?id=RefinedStone_codex-exec-loop)'
+              case "$lookup_exit" in
+                0) ;;
+                28) gate=API_TIMEOUT ;; # curl request deadline
+                *) gate=API_ERROR ;;
+              esac
+              # Recheck after polling so a mid-scan retarget cannot publish an old gate as current.
+              source_status=$(bash "$RUNNER_TEMP/akra-sonar-source-status.sh" receipt) || source_status=unverified
+              printf '\n\nSource identity: `%s`\n\n' "$source_status"
+              if [[ "$source_status" == current ]]; then
+                if [[ "$task_id" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then
+                  printf 'Compute task: `%s`\n\n' "$task_id"
+                  if [[ -n "$analysis_id" ]]; then printf 'Analysis ID: `%s`\n\n' "$analysis_id"; fi
+                  printf 'Server Quality Gate (advisory): `%s`\n\n' "$gate"
+                fi
+                echo '[Sonar dashboard](https://sonarcloud.io/project/overview?id=RefinedStone_codex-exec-loop)'
+              else
+                echo 'Server Quality Gate omitted because the source is stale or could not be verified.'
+              fi
             else
               echo 'No successful scan submission proven by this run.'
             fi
@@ -350,7 +442,7 @@ jobs:
               *) echo 'Coverage: not supplied by this scan.' ;;
             esac
             printf '\n\nSame-run Clippy job: %s; report verification: %s\n' "${CLIPPY_JOB:-n/a}" "${CLIPPY_VERIFY:-skipped}"
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   skipped:
     name: Sonar eligibility (skipped)

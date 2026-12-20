@@ -1,2 +1,0 @@
-+ tmux -L <socket> -f /dev/null list-panes -t <session>:missing
-can't find window: missing

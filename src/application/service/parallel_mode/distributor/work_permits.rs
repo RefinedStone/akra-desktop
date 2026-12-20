@@ -87,6 +87,23 @@ fn blocked_stage(detail: &str) -> Option<PlanningWorkPermitStage> {
     }
 }
 
+/// #3506: a permit wait whose permit is now current. The queue head does not change when the
+/// permit arrives, so the supervisor needs this to run the tick that re-arms the item.
+pub(super) fn permit_wait_is_ready(
+    authority: &dyn PlanningAuthorityPort,
+    repo_root: &str,
+    record: &ParallelModeDistributorQueueRecord,
+) -> bool {
+    if !is_work_order_permit_wait(record) {
+        return false;
+    }
+    let Some(stage) = blocked_stage(&record.integration_note) else {
+        return false;
+    };
+    work_order_permit_decision(authority, repo_root, record, stage)
+        .is_ok_and(|decision| decision.blocked_reason().is_none())
+}
+
 pub(super) enum WorkOrderPermitWaitRecheck {
     NotWaiting,
     Waiting,

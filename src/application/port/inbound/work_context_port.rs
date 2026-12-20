@@ -1,4 +1,8 @@
-use crate::domain::work_context::{ContextManifestComparison, ContextPreference};
+use crate::domain::work_context::path_observation::PathObservationReport;
+use crate::domain::work_context::turn_delivery::TurnContextDelivery;
+use crate::domain::work_context::{
+    ContextManifestComparison, ContextMetadataEdit, ContextPreference,
+};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
@@ -74,6 +78,33 @@ pub struct ContextSelectionEntry {
 }
 
 pub trait WorkContextPort: Send + Sync {
+    fn reserve_turn_context(&self, _cwd: &str, _delivery: &TurnContextDelivery) -> Result<()> {
+        anyhow::bail!("context turn receipts are unavailable")
+    }
+
+    fn accept_turn_context(
+        &self,
+        _cwd: &str,
+        _delivery: &TurnContextDelivery,
+        _turn_id: &str,
+    ) -> Result<()> {
+        anyhow::bail!("context turn receipts are unavailable")
+    }
+
+    /// Process a successful local turn off the Gateway relay loop.
+    fn observe_completed_turn(&self, _cwd: &str, _thread_id: &str, _turn_id: &str) -> Result<()> {
+        Ok(())
+    }
+
+    fn path_observation(
+        &self,
+        _cwd: &str,
+        _thread_id: &str,
+        _turn_id: &str,
+    ) -> Result<Option<PathObservationReport>> {
+        anyhow::bail!("context path observation is unavailable")
+    }
+
     /// Capture the current ledger selection separately from discovery, reading or delivery.
     fn capture_manifest(
         &self,
@@ -83,10 +114,37 @@ pub trait WorkContextPort: Send + Sync {
         anyhow::bail!("context manifests are unavailable")
     }
 
+    /// Read approval metadata without waiting for a provider refresh.
+    fn capture_turn_manifest(
+        &self,
+        _request: &ContextSelectionRequest,
+        _previous_id: Option<&str>,
+    ) -> Result<ContextManifestComparison> {
+        anyhow::bail!("turn context manifests are unavailable")
+    }
+
     fn select_resources(
         &self,
         request: &ContextSelectionRequest,
     ) -> Result<Vec<ContextSelectionEntry>>;
+
+    fn search_resources(
+        &self,
+        _request: &ContextSelectionRequest,
+        _query: &str,
+    ) -> Result<Vec<ContextSelectionEntry>> {
+        anyhow::bail!("context metadata search is unavailable")
+    }
+
+    fn edit_scope_metadata(
+        &self,
+        _scope: &ContextScopeRequest,
+        _url: &str,
+        _edit: ContextMetadataEdit,
+    ) -> Result<()> {
+        anyhow::bail!("context metadata editing is unavailable")
+    }
+
     fn set_repository_preference(
         &self,
         cwd: &str,

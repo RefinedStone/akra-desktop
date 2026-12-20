@@ -1,10 +1,10 @@
+pub(crate) use akra_native::private_temp::create_private_temp_directory;
 #[cfg(unix)]
 use akra_native::private_temp::secure_private_directory;
 #[cfg(windows)]
+pub(crate) use akra_native::private_temp::trusted_temp_directory_base;
+#[cfg(windows)]
 use akra_native::private_temp::validate_private_directory;
-pub(crate) use akra_native::private_temp::{
-    create_private_temp_directory, trusted_temp_directory_base,
-};
 
 /*
 GitHub automation outbound adapter다.
