@@ -138,14 +138,17 @@ The tag workflow is `.github/workflows/release-native-assets.yml`.
   verified. Run `scripts/verify_native_attestation.sh --sbom --tag <tag> --commit <sha> <archive>`
   against the downloaded release archive to check the signed CycloneDX report.
 - The `v*` push trigger is broader than the stable version validator. It does not protect the tag
-  ref. The `publish-npm` job references `environment: npm-release` and `secrets.NPM_TOKEN`;
-  those references do not prove a reviewer or deployment tag policy, the secret's source, or its
-  registry scope.
+  ref. The `publish-npm` job runs on GitHub-hosted Ubuntu in `npm-release`. It uses
+  [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) with GitHub OIDC.
+  Check both the deployment policy and the npm configuration before tagging.
 - Platform packages publish before the main package. Immutable versions first use the
   `release-staging` dist-tag; the workflow then converges `latest` and `platform` forward without
   allowing an older concurrent run to move them backward.
 - Publication uses one verified `npm pack --json` tarball per package, `--provenance`, pinned npm
-  registry routing, and no lifecycle scripts. Token exposure is limited to auth/publish steps.
+  registry routing, and no lifecycle scripts. The workflow pins npm 11.21.3 for OIDC support
+  in both `publish` and [`dist-tag`](https://docs.npmjs.com/adding-dist-tags-to-packages/).
+  The preflight checks the identity exchange without saving credentials. Each npm write
+  requests fresh authorization. A successful exchange alone does not prove either write permission.
 - Rerunning the same tag verifies already-published versions and same-named release assets
   byte-for-byte before completing missing mutations.
 - GitHub Release creation waits until all npm packages succeed. A failure after partial npm
@@ -226,11 +229,14 @@ Before rollout or tag creation, the repository owner must confirm:
    self-review allowed, administrator bypass disabled, and only the intended tags permitted.
    Do not substitute the proposed two-person policy for the current approval. Confirm flags not exposed by
    the API in Settings; stop if required evidence remains unavailable.
-3. The intended `NPM_TOKEN` secret location and precedence are known. Confirm least-privilege npm
-   write access for the main and platform packages through registry-side policy, not by reading
-   the token, assuming scope from a name, or attempting a publish. If environment approval is
-   intended to gate access to the credential, confirm there is no unintended repository- or
-   organization-level source that can supply it outside that gate.
+3. In [npm package settings](https://www.npmjs.com/package/@refinedstone/akra/access), verify
+   the GitHub Actions publisher for `@refinedstone/akra`. All three platform versions and the
+   launcher share this package. Match owner `RefinedStone`, repository `akra-desktop`, workflow
+   filename `release-native-assets.yml` and environment `npm-release`. Enable **Allow npm publish**
+   and **Allow npm dist-tag**. Staging alone cannot publish the release or update its tags.
+   A new configuration needs its first successful publication within two days.
+   The workflow does not read the legacy `NPM_TOKEN`. The inventory above records historical
+   exposure only. Do not publish a test version or disclose credentials during preflight.
 4. The frozen candidate SHA is contained in freshly fetched `origin/prerelease`. In the candidate
    checkout, fetch `git fetch --no-tags origin prerelease` and require
    `git merge-base --is-ancestor "$sha" refs/remotes/origin/prerelease` to succeed. Check the

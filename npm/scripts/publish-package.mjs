@@ -158,7 +158,6 @@ function createNpmRuntime(tempDir, runner) {
   const controlledConfig = [
     `registry=${REGISTRY}/`,
     `@refinedstone:registry=${REGISTRY}/`,
-    `//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN}`,
     "",
   ].join("\n");
   fs.writeFileSync(projectConfigPath, controlledConfig, { mode: 0o600 });
@@ -172,7 +171,9 @@ function createNpmRuntime(tempDir, runner) {
 
   const env = {};
   for (const [name, value] of Object.entries(process.env)) {
-    if (!name.toUpperCase().startsWith("NPM_CONFIG_") && name.toUpperCase() !== "NPM_EXECPATH") {
+    const key = name.toUpperCase();
+    if (!key.startsWith("NPM_CONFIG_") &&
+        !["NPM_EXECPATH", "NODE_AUTH_TOKEN", "NPM_TOKEN", "NPM_ID_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "NODE_OPTIONS"].includes(key)) {
       env[name] = value;
     }
   }
@@ -210,7 +211,16 @@ function runInstalledNpm(args, runtime) {
 }
 
 function runNpm(args, runtime) {
-  return runtime.runner(args, runtime);
+  if (args[0] === "publish" || args[0] === "dist-tag") {
+    if (runtime.env.GITHUB_ACTIONS !== "true" || !runtime.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN || !runtime.env.ACTIONS_ID_TOKEN_REQUEST_URL) {
+      throw new Error("npm writes require GitHub Actions OIDC");
+    }
+    return runtime.runner(args, runtime);
+  }
+  const env = { ...runtime.env };
+  delete env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  delete env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  return runtime.runner(args, { ...runtime, env });
 }
 
 function npmFailure(result, operation) {
@@ -218,9 +228,9 @@ function npmFailure(result, operation) {
     return new Error(`${operation} could not start: ${result.error.message}`);
   }
   const output = `${result.stderr ?? ""}\n${result.stdout ?? ""}`.trim();
-  const token = process.env.NODE_AUTH_TOKEN;
-  const redacted = token ? output.replaceAll(token, "[redacted]") : output;
-  const detail = redacted ? `: ${redacted.slice(0, 2000)}` : "";
+  // An OIDC exchange can create credentials unknown to the parent. Never echo raw npm output.
+  const code = output.match(/\b(?:E\d{3}|ENEEDAUTH|EOTP|EACCES|EPUBLISHCONFLICT)\b/)?.[0];
+  const detail = output ? ` (${code ?? "npm output"} [redacted])` : "";
   return new Error(
     `${operation} failed with npm exit ${result.status ?? "unknown"}${detail}`,
   );

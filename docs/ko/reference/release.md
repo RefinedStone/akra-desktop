@@ -122,13 +122,17 @@ Tag workflow는 `.github/workflows/release-native-assets.yml`입니다.
 - Linux x64, Windows x64, macOS Apple Silicon을 배포합니다.
 - 모든 upload는 archive와 checksum을 포함하며 mutation 전에 exact asset, 안전하고 제한된
   extraction, regular member type, archive identity를 검증합니다.
-- `v*` push trigger는 tag 보호가 아닙니다. `publish-npm` job은 `environment: npm-release`와
-  `secrets.NPM_TOKEN`을 참조하지만, 이 참조만으로 reviewer/tag policy, secret의 출처, npm
-  권한 범위가 확인되지는 않습니다.
+- 태그 보호 규칙과 `npm-release` 승인 정책을 확인합니다. GitHub 호스팅 러너에서
+  [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)과 npm 11.21.3을 사용합니다.
+  배포 전에 `@refinedstone/akra`의 GitHub Actions 설정을 확인합니다. 세 플랫폼 버전도 이 패키지에 포함됩니다.
+  소유자는 `RefinedStone`, 저장소는 `akra-desktop`, 파일은 `release-native-assets.yml`,
+  환경은 `npm-release`입니다. **Allow npm publish**와 **Allow npm dist-tag**를 모두 허용합니다.
+  새 설정은 이틀 이내에 첫 게시를 완료해야 합니다.
 - Platform package를 main package보다 먼저 publish합니다. Immutable version은 먼저
   `release-staging` dist-tag를 사용하고 이후 `latest`와 `platform`을 뒤로 이동하지 않게 수렴시킵니다.
 - Package마다 검증한 `npm pack --json` tarball 하나, `--provenance`, 고정 npm registry route,
-  lifecycle script 비활성화를 사용합니다. Token은 auth/publish step에만 노출합니다.
+  lifecycle script 비활성화를 사용합니다. 먼저 OIDC 교환을 검사합니다.
+  각 게시와 태그 변경 때 npm이 인증을 다시 받습니다. 교환 성공만으로 두 쓰기 권한을 확인할 수 없습니다.
 - 같은 tag rerun은 이미 publish된 version과 같은 이름의 release asset을 byte-for-byte 확인하고
   빠진 mutation만 완료합니다.
 - GitHub Release는 모든 npm package가 성공한 뒤 생성합니다. 일부 npm publish 후 실패했다면 외부
@@ -152,10 +156,10 @@ Pinned Rust toolchain의 clean checkout에서 package하고 exact source SHA와 
 **재확인(2026-12-10):** `refs/tags/v*`의 생성 제한 `29144732`과 변경·삭제 제한 `29144714`가
 모두 활성입니다. 승인된 배포 담당자만 태그를 만들 수 있습니다. 기존 태그의 변경·삭제에는 우회 권한이 없습니다.
 `npm-release`는 `v*`만 허용합니다. RefinedStone이 승인하며 자기 승인을 허용하고 관리자 우회는 금지합니다.
-`NPM_TOKEN`은 저장소 비밀 목록에 있습니다. npm에서 발행할 수 있는 패키지 범위는 게시 전 확인합니다.
+당시 저장소 비밀 목록에 있던 `NPM_TOKEN`을 현재 워크플로에서는 사용하지 않습니다.
 두 번째 승인자가 생기면 별도 승인을 요구하도록 정책을 검토합니다. [#2870](https://github.com/RefinedStone/akra-desktop/issues/2870)
 
 Tag 생성 전 [영문 runbook의 읽기 전용 사전 확인 및 rollback 검증](../../plan/13-native-packaging-and-operator-runbook.md#read-only-preflight)을
-따릅니다. 권한, reviewer, secret 위치와 registry 권한, 후보 SHA와 버전을 확인합니다. Rollback 뒤
+따릅니다. 권한, reviewer, npm 게시자 설정과 권한, 후보 SHA와 버전을 확인합니다. Rollback 뒤
 같은 조회로 정책과 tag 및 publication 상태를 비교합니다. 검증 때문에 tag나 publication을 변경하지
 않습니다.

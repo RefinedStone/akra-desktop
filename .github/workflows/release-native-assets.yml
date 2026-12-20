@@ -332,11 +332,14 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
 
-      - name: Recheck npm release authentication
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # Both direct publish and dist-tag writes must support GitHub OIDC.
+      - name: Install the release npm CLI
+        run: npm install --global npm@11.21.3 --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+        working-directory: ${{ runner.temp }}
+
+      - name: Check npm trusted publisher
         shell: bash
         run: bash scripts/validate_npm_release_auth.sh
 
@@ -371,7 +374,6 @@ jobs:
       - name: Publish platform packages
         env:
           GH_TOKEN: ${{ github.token }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
@@ -385,7 +387,7 @@ jobs:
           for index in "${!package_dirs[@]}"; do
             package_dir="${package_dirs[${index}]}"
             expected_version="${release_version}-${package_suffixes[${index}]}"
-            env -u NODE_AUTH_TOKEN bash .github/scripts/verify-tag-target.sh \
+            env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL bash .github/scripts/verify-tag-target.sh \
               --repo "${GITHUB_REPOSITORY}" \
               --tag "${GITHUB_REF_NAME}" \
               --expected-commit "${GITHUB_SHA}"
@@ -394,7 +396,7 @@ jobs:
               --expected-version "${expected_version}" \
               --sbom-dir "${RUNNER_TEMP}/native-npm-sbom" \
               --tag platform
-            env -u NODE_AUTH_TOKEN bash .github/scripts/verify-tag-target.sh \
+            env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL bash .github/scripts/verify-tag-target.sh \
               --repo "${GITHUB_REPOSITORY}" \
               --tag "${GITHUB_REF_NAME}" \
               --expected-commit "${GITHUB_SHA}"
@@ -403,12 +405,11 @@ jobs:
       - name: Publish main package
         env:
           GH_TOKEN: ${{ github.token }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
           release_version="${GITHUB_REF_NAME#v}"
-          env -u NODE_AUTH_TOKEN bash .github/scripts/verify-tag-target.sh \
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL bash .github/scripts/verify-tag-target.sh \
             --repo "${GITHUB_REPOSITORY}" \
             --tag "${GITHUB_REF_NAME}" \
             --expected-commit "${GITHUB_SHA}"
@@ -417,7 +418,7 @@ jobs:
             --expected-version "${release_version}" \
             --sbom-dir "${RUNNER_TEMP}/native-npm-sbom" \
             --tag latest
-          env -u NODE_AUTH_TOKEN bash .github/scripts/verify-tag-target.sh \
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL bash .github/scripts/verify-tag-target.sh \
             --repo "${GITHUB_REPOSITORY}" \
             --tag "${GITHUB_REF_NAME}" \
             --expected-commit "${GITHUB_SHA}"

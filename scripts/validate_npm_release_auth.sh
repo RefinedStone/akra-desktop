@@ -6,13 +6,12 @@ if (($# > 0)); then
   exit 1
 fi
 
-if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
-  cat >&2 <<'EOF'
-validate_npm_release_auth: NPM_TOKEN is required for an official tag release
-Configure the repository NPM_TOKEN secret with a read/write granular access token limited to the
-@refinedstone/akra package. Enable 2FA bypass only when the package publish policy requires it.
-No native assets or GitHub Release should be published without the matching npm release.
-EOF
+if [[ "${GITHUB_ACTIONS:-}" != true || "${GITHUB_REPOSITORY:-}" != RefinedStone/akra-desktop ||
+      "${GITHUB_EVENT_NAME:-}" != push || ! "${GITHUB_REF:-}" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ||
+      "${GITHUB_WORKFLOW_REF:-}" != "RefinedStone/akra-desktop/.github/workflows/release-native-assets.yml@${GITHUB_REF:-}" ||
+      -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" || -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ||
+      -n "${NODE_AUTH_TOKEN:-}${NPM_TOKEN:-}${NPM_ID_TOKEN:-}" ]]; then
+  echo "validate_npm_release_auth: expected the official tag workflow with GitHub OIDC only" >&2
   exit 1
 fi
 
@@ -44,7 +43,6 @@ write_controlled_npm_config() {
   cat > "${destination}" <<'EOF'
 registry=https://registry.npmjs.org/
 @refinedstone:registry=https://registry.npmjs.org/
-//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}
 EOF
   chmod 0600 "${destination}"
 }
@@ -71,16 +69,16 @@ export NPM_CONFIG_REGISTRY="https://registry.npmjs.org"
 export NPM_CONFIG_UPDATE_NOTIFIER="false"
 export NPM_CONFIG_USERCONFIG="${runtime_root}/user.npmrc"
 
+probe="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/npm/scripts/check-trusted-publisher.mjs"
+unset NODE_OPTIONS
 if ! (
   cd "${runtime_root}"
-  npm whoami --registry https://registry.npmjs.org >/dev/null 2>&1
+  unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
+  [[ "$(npm --version)" == 11.21.3 ]]
 ); then
-  cat >&2 <<'EOF'
-validate_npm_release_auth: npm authentication failed
-Replace NPM_TOKEN with a read/write granular access token limited to @refinedstone/akra. Enable
-2FA bypass only when the package publish policy requires it.
-EOF
+  echo "validate_npm_release_auth: expected npm 11.21.3 with OIDC dist-tag support" >&2
   exit 1
 fi
 
-echo "npm release authentication verified"
+(cd "${runtime_root}" && node "${probe}")
+echo "npm trusted publisher exchange verified"
