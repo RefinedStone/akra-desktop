@@ -58,6 +58,7 @@ fn initial_worker_applies_only_its_incoming_generation_to_thread_and_turn() {
     let receipt = adapter(&fake, SandboxModeValue::WorkspaceWrite)
         .run_isolated_new_thread_stream(
             ParallelAgentWorkerStreamRequest {
+                engine: Default::default(),
                 cwd: "/repo",
                 evidence_incoming_root: Some(&root),
                 prompt: "perform the accepted task",
@@ -126,6 +127,7 @@ fn evidence_never_promotes_read_only_or_changes_an_existing_full_access_policy()
         adapter(&fake, mode)
             .run_isolated_new_thread_stream(
                 ParallelAgentWorkerStreamRequest {
+                    engine: Default::default(),
                     cwd: "/repo",
                     evidence_incoming_root: Some(Path::new("/unused/not-a-capability")),
                     prompt: "run",
@@ -160,6 +162,7 @@ fn workers_without_evidence_keep_the_existing_workspace_write_payload() {
     adapter(&fake, SandboxModeValue::WorkspaceWrite)
         .run_isolated_new_thread_stream(
             ParallelAgentWorkerStreamRequest {
+                engine: Default::default(),
                 cwd: "/repo",
                 evidence_incoming_root: None,
                 prompt: "run",
@@ -193,6 +196,7 @@ fn missing_broader_or_replaced_applied_root_never_starts_a_model_turn() {
         let result = adapter(&fake, SandboxModeValue::WorkspaceWrite)
             .run_isolated_new_thread_stream(
                 ParallelAgentWorkerStreamRequest {
+                    engine: Default::default(),
                     cwd: "/repo",
                     evidence_incoming_root: Some(&root),
                     prompt: "run",
@@ -225,6 +229,7 @@ fn arbitrary_parent_or_other_lease_paths_are_not_additional_worker_capabilities(
             adapter(&fake, SandboxModeValue::WorkspaceWrite)
                 .run_isolated_new_thread_stream(
                     ParallelAgentWorkerStreamRequest {
+                        engine: Default::default(),
                         cwd: "/repo",
                         evidence_incoming_root: Some(invalid),
                         prompt: "run",

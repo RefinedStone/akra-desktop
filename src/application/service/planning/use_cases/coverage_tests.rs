@@ -193,6 +193,7 @@ fn runtime_facade_wrappers_delegate_prompt_handoff_preview_status_and_manual_int
     );
 
     let profile = ParallelAgentProfile {
+        engine: Default::default(),
         agent_id: "agent-coverage".to_string(),
         display_name: "Coverage".to_string(),
         role: "Verifier".to_string(),
