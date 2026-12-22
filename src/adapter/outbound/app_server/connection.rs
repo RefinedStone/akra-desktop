@@ -461,16 +461,7 @@ impl AppServerConnectionConfig {
         akra_home: Option<PathBuf>,
         path: Option<OsString>,
     ) {
-        let cli = if cfg!(windows) { "akra.exe" } else { "akra" };
-        if let Some(directory) = executable
-            .as_deref()
-            .and_then(Path::parent)
-            .filter(|directory| directory.join(cli).is_file())
-            && let Ok(joined) = std::env::join_paths(
-                std::iter::once(directory.to_path_buf())
-                    .chain(path.iter().flat_map(std::env::split_paths)),
-            )
-        {
+        if let Some(joined) = akra_cli_path(executable.as_deref(), path.as_deref()) {
             self.command_environment.retain(|(name, _)| name != "PATH");
             self.command_environment.push(("PATH".into(), joined));
         }
@@ -1075,6 +1066,44 @@ fn codex_command_with_environment(
         process_environment,
     );
     command
+}
+
+/// 이 프로세스 옆에 `akra` 가 있으면 그 폴더를 앞에 둔 PATH 이다.
+fn akra_cli_path(executable: Option<&Path>, path: Option<&OsStr>) -> Option<OsString> {
+    let cli = if cfg!(windows) { "akra.exe" } else { "akra" };
+    let directory = executable?.parent()?;
+    if !directory.join(cli).is_file() {
+        return None;
+    }
+    std::env::join_paths(
+        std::iter::once(directory.to_path_buf())
+            .chain(path.into_iter().flat_map(std::env::split_paths)),
+    )
+    .ok()
+}
+
+/// 셸 환경 정책이 없는 엔진의 작업자에게 Codex 턴과 같은 `akra` CLI 와 home 을 준다.
+pub(crate) fn configure_worker_akra_cli_environment(command: &mut Command) {
+    set_akra_cli_environment(
+        command,
+        std::env::current_exe().ok().as_deref(),
+        crate::configuration::akra_home_dir().ok().as_deref(),
+        std::env::var_os("PATH").as_deref(),
+    );
+}
+
+fn set_akra_cli_environment(
+    command: &mut Command,
+    executable: Option<&Path>,
+    akra_home: Option<&Path>,
+    path: Option<&OsStr>,
+) {
+    if let Some(path) = akra_cli_path(executable, path) {
+        command.env("PATH", path);
+    }
+    if let Some(home) = akra_home {
+        command.env("AKRA_HOME", home);
+    }
 }
 
 /// Both ordinary app-server sessions and the MCP hub use the same process environment
@@ -5053,6 +5082,35 @@ mod tests {
 
     /// 실제 자식 프로세스가 옆의 `akra` 를 PATH 에서 찾는다. 공백이 있는 폴더도 된다. 모델 턴은 없다: 가짜 app-server 가
     /// 찾은 CLI 와 받은 `AKRA_HOME` 덮어쓰기를 적고 끝난다.
+    #[test]
+    fn a_worker_of_another_engine_gets_the_same_akra_cli_and_custom_home() {
+        let root = unique_log_path().with_extension("worker");
+        std::fs::create_dir_all(&root).unwrap();
+        let cli = root.join(if cfg!(windows) { "akra.exe" } else { "akra" });
+        std::fs::write(&cli, b"").unwrap();
+        let inherited = std::env::join_paths(["inherited"]).unwrap();
+        let mut command = Command::new("worker");
+
+        super::set_akra_cli_environment(
+            &mut command,
+            Some(&root.join("akra-gateway")),
+            Some(Path::new("custom-home")),
+            Some(&inherited),
+        );
+
+        let environment: std::collections::HashMap<_, _> = command.get_envs().collect();
+        let path = environment[std::ffi::OsStr::new("PATH")].unwrap();
+        assert_eq!(
+            std::env::split_paths(path).collect::<Vec<_>>(),
+            [root.clone(), PathBuf::from("inherited")]
+        );
+        assert_eq!(
+            environment[std::ffi::OsStr::new("AKRA_HOME")],
+            Some(std::ffi::OsStr::new("custom-home"))
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_app_server_child_finds_the_akra_cli_beside_this_process() {

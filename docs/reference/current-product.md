@@ -769,6 +769,7 @@ Claude Code 2.1.259 or later; the npm `claude.cmd` shim on Windows is not suppor
   `claude-<session id>`; a user answer resumes that exact session (`--resume`), whatever the profile says later.
 - `claude` owns the login. Akra does not read its credentials and does not forward `ANTHROPIC_API_KEY` while the
   process environment is scrubbed. `CLAUDE_CONFIG_DIR` is forwarded; the OpenAI keys never are.
+- The worker gets the active `AKRA_HOME` and the installed `akra` on `PATH`, as a Codex turn does.
 - The worker uses the Codex worker policy. The full-access default is `bypassPermissions`. `workspace-write` is
   `acceptEdits` with the Claude sandbox required. `read-only` gives only the read tools. A call that needs an
   approval is denied; nobody is asked.

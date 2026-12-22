@@ -156,6 +156,7 @@ impl ClaudeCliWorkerAdapter {
             &mut command,
             ["CLAUDE_CONFIG_DIR".to_string()],
         );
+        super::app_server::connection::configure_worker_akra_cli_environment(&mut command);
         command
             // Akra 를 Claude Code 안에서 띄웠을 때 작업자가 자기를 그 세션의 자식으로 보지 않게 한다.
             .env_remove("CLAUDECODE")
