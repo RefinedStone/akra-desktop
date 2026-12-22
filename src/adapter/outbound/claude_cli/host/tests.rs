@@ -16,14 +16,14 @@ struct Host {
 
 impl Host {
     fn new(body: &str) -> Self {
-        let mut fixture = Fixture::new(body);
-        let upstream = open(&mut fixture);
+        let fixture = Fixture::new(body);
+        let upstream = open(&fixture);
         Self { fixture, upstream }
     }
 
     /// Gateway 를 다시 시작한 것과 같다.
     fn reopen(&mut self) {
-        self.upstream = open(&mut self.fixture);
+        self.upstream = open(&self.fixture);
     }
 
     async fn connect(&self) -> Client {
@@ -47,7 +47,7 @@ impl Host {
     }
 }
 
-fn open(fixture: &mut Fixture) -> ClaudeGatewayUpstream {
+fn open(fixture: &Fixture) -> ClaudeGatewayUpstream {
     let mut worker =
         ClaudeCliWorkerAdapter::new(conversation_policy(), WorkerStopSignal::default());
     worker.executable = fixture.adapter.executable.clone();
@@ -266,6 +266,35 @@ async fn a_conversation_streams_items_resumes_its_session_and_survives_a_restart
     let last = request(&mut client, "thread/turns/list", page).await;
     assert_eq!(&last["result"]["data"][0], turn);
     assert_eq!(last["result"]["nextCursor"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_screen_that_opens_during_the_answer_reads_the_text_so_far() {
+    let body = [
+        INIT.to_string(),
+        emit(text_delta("Hel")),
+        emit(text_delta("lo")),
+        "exec sleep 30".to_string(),
+    ]
+    .join("\n");
+    let host = Host::new(&body);
+    let mut client = host.connect().await;
+    let thread_id = host.start_thread(&mut client).await;
+    start_turn(&mut client, &thread_id, "say hello").await;
+    while notification(&mut client).await["params"]["delta"] != "lo" {}
+
+    let mut late = host.connect().await;
+    let turns = request(
+        &mut late,
+        "thread/turns/list",
+        json!({ "threadId": thread_id }),
+    )
+    .await;
+    assert_schema("ThreadTurnsListResponse", &turns["result"]);
+    let turn = &turns["result"]["data"][0];
+    assert_eq!(turn["status"], "inProgress");
+    assert_eq!(turn["items"][1]["text"], "Hello");
+    host.upstream.shutdown();
 }
 
 #[tokio::test]

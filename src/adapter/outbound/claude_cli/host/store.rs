@@ -165,12 +165,7 @@ impl ClaudeHostStore {
                 turn_id,
                 item,
             } => {
-                let Some(turn) = self.thread_mut(&thread_id).and_then(|thread| {
-                    thread
-                        .turns
-                        .iter_mut()
-                        .find(|turn| turn.record.id == turn_id)
-                }) else {
+                let Some(turn) = self.turn_mut(&thread_id, &turn_id) else {
                     return;
                 };
                 match turn
@@ -183,6 +178,23 @@ impl ClaudeHostStore {
                 }
             }
         }
+    }
+
+    /// 받고 있는 답에 조각을 붙인다. 메모리에만 둔다: 다 받은 답이 파일에 간다.
+    pub(super) fn push_text(&mut self, turn: &TurnRecord, item_id: &str, delta: &str) {
+        let item = self
+            .turn_mut(&turn.thread_id, &turn.id)
+            .and_then(|turn| turn.items.iter_mut().find(|item| item["id"] == item_id));
+        if let Some(Value::String(text)) = item.and_then(|item| item.get_mut("text")) {
+            text.push_str(delta);
+        }
+    }
+
+    fn turn_mut(&mut self, thread_id: &str, turn_id: &str) -> Option<&mut StoredTurn> {
+        self.thread_mut(thread_id)?
+            .turns
+            .iter_mut()
+            .find(|turn| turn.record.id == turn_id)
     }
 
     fn thread_mut(&mut self, id: &str) -> Option<&mut StoredThread> {

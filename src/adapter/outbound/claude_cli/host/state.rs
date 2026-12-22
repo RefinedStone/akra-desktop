@@ -402,13 +402,17 @@ impl HostState {
                     self.store.remember(item_record(&record, item.clone()));
                     item_notification("item/started", &record, &item)
                 }
-                ItemEvent::TextDelta { item_id, delta } => wire::notification(
-                    "item/agentMessage/delta",
-                    json!({
-                        "threadId": record.thread_id, "turnId": record.id,
-                        "itemId": item_id, "delta": delta,
-                    }),
-                ),
+                ItemEvent::TextDelta { item_id, delta } => {
+                    // 도중에 다시 연 화면도 답의 앞부분을 읽는다.
+                    self.store.push_text(&record, &item_id, &delta);
+                    wire::notification(
+                        "item/agentMessage/delta",
+                        json!({
+                            "threadId": record.thread_id, "turnId": record.id,
+                            "itemId": item_id, "delta": delta,
+                        }),
+                    )
+                }
                 ItemEvent::Completed(item) => {
                     self.append_or_remember(|| item_record(&record, item.clone()));
                     item_notification("item/completed", &record, &item)
