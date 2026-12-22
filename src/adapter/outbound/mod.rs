@@ -7,7 +7,7 @@ pub(crate) mod akra_issue_work_steering;
 pub mod app_server;
 // chatgpt_shim 은 ChatGPT PoC 의 app-server 대역 host 이다 (plan 37). 임시 기능이고 composition 만 쓴다.
 pub(crate) mod chatgpt_shim;
-// claude_cli 는 병렬 작업자의 턴을 `claude -p` 로 실행한다 (plan 17 R7).
+// claude_cli 는 작업자의 턴과 Desktop 대화를 `claude -p` 로 실행한다 (plan 17 R7).
 pub(crate) mod claude_cli;
 // db는 sqlite 같은 영속 저장소 접근을 담당한다.
 pub mod db;

@@ -666,6 +666,7 @@ pub(crate) fn build_gateway_backend(
     let (chatgpt, host_recovered) =
         crate::composition::chatgpt_shim::build_host(delegations.clone(), chats.clone());
     let mut other_hosts = build_other_hosts()?;
+    other_hosts.extend(crate::composition::claude_host::build_host());
     if let Some(host) = chatgpt.as_ref() {
         other_hosts.push((
             crate::composition::chatgpt_shim::CHATGPT_SHIM_HOST_ID.into(),

@@ -14,10 +14,10 @@ use crate::application::port::outbound::planning_worker_port::{
 use crate::domain::planning::PostTurnContinuationGate;
 use crate::domain::turn_terminal::ConversationTurnErrorInfo;
 
-const INIT: &str = r#"printf '{"type":"system","subtype":"init","session_id":"%s","cwd":"%s","model":"claude-test"}\n' "$session" "$PWD""#;
-const SUCCESS: &str = r#"printf '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"%s"}\n' "$session""#;
+pub(super) const INIT: &str = r#"printf '{"type":"system","subtype":"init","session_id":"%s","cwd":"%s","model":"claude-test"}\n' "$session" "$PWD""#;
+pub(super) const SUCCESS: &str = r#"printf '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"%s"}\n' "$session""#;
 
-struct TestDirectory(PathBuf);
+pub(super) struct TestDirectory(pub(super) PathBuf);
 
 impl Drop for TestDirectory {
     fn drop(&mut self) {
@@ -25,9 +25,9 @@ impl Drop for TestDirectory {
     }
 }
 
-struct Fixture {
-    root: TestDirectory,
-    adapter: ClaudeCliWorkerAdapter,
+pub(super) struct Fixture {
+    pub(super) root: TestDirectory,
+    pub(super) adapter: ClaudeCliWorkerAdapter,
 }
 
 struct Run {
@@ -54,7 +54,7 @@ fn workspace_write() -> ConversationRuntimeSandboxPolicy {
 
 impl Fixture {
     /// `body` 앞에서 인자와 stdin 을 파일로 남기고 `$session` 을 정한다.
-    fn new(body: &str) -> Self {
+    pub(super) fn new(body: &str) -> Self {
         let root = TestDirectory(std::env::temp_dir().join(format!("akra-claude-{}", new_uuid())));
         let bin = root.0.join("claude");
         let log = root.0.display();
@@ -75,11 +75,11 @@ impl Fixture {
         Self { root, adapter }
     }
 
-    fn cwd(&self) -> String {
+    pub(super) fn cwd(&self) -> String {
         self.root.0.join("work").display().to_string()
     }
 
-    fn logged(&self, name: &str) -> String {
+    pub(super) fn logged(&self, name: &str) -> String {
         std::fs::read_to_string(self.root.0.join(name)).unwrap_or_default()
     }
 
@@ -469,7 +469,10 @@ fn the_worker_environment_turns_background_work_off_and_drops_openai_keys() {
         evidence_root: None,
         prompt: "",
         service_name: "test",
-        session: Session::Resumed { session_id: "id" },
+        session: Session::Resumed {
+            session_id: "id",
+            developer_instructions: None,
+        },
         environment: Vec::new(),
         continuation_permit: None,
     };

@@ -48,16 +48,19 @@ pub(super) struct ClaudeResult {
 /// 한 assistant 줄에 글과 도구 사용이 함께 있을 수 있어서 여러 개를 준다.
 /// JSON 이 아닌 줄은 건너뛴다. 깨진 줄이 결과였다면 결과가 없는 턴이 되고, 그 턴은 완료가 아니다.
 pub(super) fn parse_line(line: &[u8]) -> Vec<ClaudeEvent> {
-    let Ok(value) = serde_json::from_slice::<Value>(line) else {
-        return Vec::new();
-    };
-    match text(&value, "type") {
-        Some("system") => system_event(&value).into_iter().collect(),
+    serde_json::from_slice::<Value>(line)
+        .map(|value| parse_value(&value))
+        .unwrap_or_default()
+}
+
+pub(super) fn parse_value(value: &Value) -> Vec<ClaudeEvent> {
+    match text(value, "type") {
+        Some("system") => system_event(value).into_iter().collect(),
         // 하위 에이전트의 글은 작업자의 답이 아니다.
-        Some("assistant") if value["parent_tool_use_id"].is_null() => assistant_events(&value),
+        Some("assistant") if value["parent_tool_use_id"].is_null() => assistant_events(value),
         Some("result") => vec![ClaudeEvent::Result(ClaudeResult {
-            session_id: owned(&value, "session_id"),
-            outcome: result_outcome(&value),
+            session_id: owned(value, "session_id"),
+            outcome: result_outcome(value),
         })],
         _ => Vec::new(),
     }

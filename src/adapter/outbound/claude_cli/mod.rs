@@ -1,5 +1,6 @@
-//! 병렬 작업자와 계획 작업자의 턴을 수정하지 않은 `claude` CLI 로 실행한다 (plan 17 R7).
+//! 병렬 작업자, 계획 작업자, Desktop 대화의 턴을 수정하지 않은 `claude` CLI 로 실행한다 (plan 17 R7).
 //! 실행 한 번이 턴 하나이다. 로그인은 `claude` 가 맡고, Akra 는 그 자격 증명을 읽지 않는다.
+mod host;
 mod planning;
 mod process;
 mod stream;
@@ -14,6 +15,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, anyhow, bail};
 use serde_json::json;
 
+pub(crate) use self::host::ClaudeGatewayUpstream;
 pub(crate) use self::planning::ClaudePlanningThreadLauncher;
 use self::process::{ClaudeProcess, ProcessOutput};
 use self::stream::{ClaudeEvent, ClaudeResult, ClaudeToolUse};
@@ -68,6 +70,8 @@ enum Session<'a> {
     },
     Resumed {
         session_id: &'a str,
+        /// 시스템 프롬프트의 덧붙임은 세션에 남지 않는다. 필요하면 턴마다 다시 준다.
+        developer_instructions: Option<&'a str>,
     },
 }
 
@@ -128,7 +132,7 @@ impl ClaudeCliWorkerAdapter {
     ) -> Result<ConversationTurnTerminalReceipt> {
         let session_id = match turn.session {
             Session::New { .. } | Session::Ephemeral { .. } => new_uuid(),
-            Session::Resumed { session_id } => session_id.to_string(),
+            Session::Resumed { session_id, .. } => session_id.to_string(),
         };
         let identity = TurnIdentity {
             thread_id: claude_thread_id(&session_id),
@@ -198,19 +202,29 @@ impl ClaudeCliWorkerAdapter {
             .args(["--permission-prompts", "none"])
             .args(self.permission_args(turn.evidence_root)?)
             .envs(turn.environment.iter().copied());
+        let with_guide = |instructions: &str| {
+            [
+                "--append-system-prompt".to_string(),
+                format!("{instructions}\n\n{REPOSITORY_GUIDE_INSTRUCTION}"),
+            ]
+        };
         match turn.session {
             Session::New {
                 developer_instructions,
-            } => command.args(["--session-id", session_id]).args([
-                "--append-system-prompt",
-                &format!("{developer_instructions}\n\n{REPOSITORY_GUIDE_INSTRUCTION}"),
-            ]),
+            } => command
+                .args(["--session-id", session_id])
+                .args(with_guide(developer_instructions)),
             Session::Ephemeral {
                 developer_instructions,
             } => command
                 .args(["--no-session-persistence", "--session-id", session_id])
                 .args(["--append-system-prompt", developer_instructions]),
-            Session::Resumed { .. } => command.args(["--resume", session_id]),
+            Session::Resumed {
+                developer_instructions,
+                ..
+            } => command
+                .args(["--resume", session_id])
+                .args(developer_instructions.map(with_guide).into_iter().flatten()),
         };
         Ok(command)
     }
@@ -600,7 +614,10 @@ impl ParallelAgentWorkerPort for ClaudeCliWorkerAdapter {
                 evidence_root: request.evidence_incoming_root,
                 prompt: request.prompt,
                 service_name: request.service_name,
-                session: Session::Resumed { session_id },
+                session: Session::Resumed {
+                    session_id,
+                    developer_instructions: None,
+                },
                 environment: Vec::new(),
                 continuation_permit: None,
             },
