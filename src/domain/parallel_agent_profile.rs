@@ -11,6 +11,37 @@ const AVATAR_CLASSES: &[&str] = &[
     "Runner",
 ];
 
+/// Claude 세션의 thread id 앞에 붙인다. Codex thread id 와 섞이지 않아서, 이어 가기가 같은 엔진을 다시 찾는다.
+const CLAUDE_THREAD_PREFIX: &str = "claude-";
+
+/// 병렬 작업자의 턴을 실행하는 엔진이다.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ParallelAgentEngine {
+    #[default]
+    Codex,
+    Claude,
+}
+
+impl ParallelAgentEngine {
+    pub fn of_thread(thread_id: &str) -> Self {
+        match claude_session_id(thread_id) {
+            Some(_) => Self::Claude,
+            None => Self::Codex,
+        }
+    }
+}
+
+pub fn claude_thread_id(session_id: &str) -> String {
+    format!("{CLAUDE_THREAD_PREFIX}{session_id}")
+}
+
+pub fn claude_session_id(thread_id: &str) -> Option<&str> {
+    thread_id.strip_prefix(CLAUDE_THREAD_PREFIX)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ParallelAgentProfile {
     pub agent_id: String,
@@ -22,6 +53,8 @@ pub struct ParallelAgentProfile {
     pub capabilities: Vec<String>,
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    #[serde(default)]
+    pub engine: ParallelAgentEngine,
 }
 
 impl ParallelAgentProfile {
@@ -81,6 +114,7 @@ impl ParallelAgentProfile {
                 .map(str::to_string)
                 .collect(),
             enabled: self.enabled,
+            engine: self.engine,
         })
     }
 }
@@ -175,6 +209,7 @@ fn default_agent_profiles() -> Vec<ParallelAgentProfile> {
             avatar_class: "Artificer".to_string(),
             capabilities: vec!["implementation".to_string(), "tests".to_string()],
             enabled: true,
+            engine: ParallelAgentEngine::Codex,
         },
         ParallelAgentProfile {
             agent_id: "agent-scribe".to_string(),
@@ -184,6 +219,7 @@ fn default_agent_profiles() -> Vec<ParallelAgentProfile> {
             avatar_class: "Scribe".to_string(),
             capabilities: vec!["documentation".to_string(), "cleanup".to_string()],
             enabled: true,
+            engine: ParallelAgentEngine::Codex,
         },
         ParallelAgentProfile {
             agent_id: "agent-guardian".to_string(),
@@ -193,6 +229,7 @@ fn default_agent_profiles() -> Vec<ParallelAgentProfile> {
             avatar_class: "Guardian".to_string(),
             capabilities: vec!["review".to_string(), "verification".to_string()],
             enabled: true,
+            engine: ParallelAgentEngine::Codex,
         },
     ]
 }

@@ -18,7 +18,7 @@ use crate::application::service::task_verification::{
     AutomaticTaskVerificationOutcome, with_verification_commit,
 };
 use crate::diagnostics::event_log;
-use crate::domain::parallel_agent_profile::ParallelAgentProfileConfig;
+use crate::domain::parallel_agent_profile::{ParallelAgentEngine, ParallelAgentProfileConfig};
 use crate::domain::parallel_mode::{
     ParallelModeAgentSessionDetailSnapshot, ParallelModeAutomationTrigger,
     ParallelModeControlPlaneWorkerEvent, ParallelModeControlPlaneWorkerEventKind,
@@ -549,6 +549,10 @@ fn dispatch_parallel_queue_pool(
                     })
                 });
                 let worker_request = ParallelDispatchWorkerRequest {
+                    engine: selected_profile
+                        .as_ref()
+                        .map(|profile| profile.engine)
+                        .unwrap_or_default(),
                     continuation: None,
                     planning_workspace_directory: workspace_directory.to_string(),
                     worktree_directory: lease.worktree_path.clone(),
@@ -681,6 +685,8 @@ fn persist_dispatch_command_outcome(
  */
 #[derive(Debug, Clone)]
 struct ParallelDispatchWorkerRequest {
+    // 새 thread 를 실행할 엔진이다. 이어 가기는 이 값 대신 thread id 가 가리키는 엔진을 쓴다.
+    engine: ParallelAgentEngine,
     // planning workspace는 official completion refresh가 반영될 authoritative root이다.
     planning_workspace_directory: String,
     // worktree는 실제 isolated Codex turn이 실행되는 slot checkout이다.
@@ -1004,6 +1010,7 @@ fn run_parallel_dispatch_worker(
             } else {
                 stream_worker_port.run_authorized_isolated_new_thread_stream(
                     ParallelAgentWorkerStreamRequest {
+                        engine: service_request.engine,
                         cwd: &service_request.worktree_directory,
                         evidence_incoming_root: evidence_incoming_root.as_deref(),
                         prompt: &service_request.prompt,
@@ -3590,6 +3597,7 @@ mod tests {
 
     fn worker_request_with_secret_bodies() -> ParallelDispatchWorkerRequest {
         ParallelDispatchWorkerRequest {
+            engine: Default::default(),
             continuation: None,
             planning_workspace_directory: "/tmp/workspace".to_string(),
             worktree_directory: "/tmp/workspace/.akra-pool/slot-1".to_string(),

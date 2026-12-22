@@ -35,6 +35,7 @@ mod kernel_skill;
 mod worker_continuation;
 mod worker_evidence;
 mod worker_launch;
+mod worker_sharing;
 // gateway_upstream.rs: akra-gateway 용 upstream app-server(--listen) 감시와 세션별 proxy 자식 프로세스.
 pub(crate) mod gateway_relay;
 pub(crate) mod gateway_upstream;
@@ -60,6 +61,7 @@ use anyhow::{Context, Result, anyhow};
 use chrono::Utc;
 
 use self::approval::AppServerApprovalBroker;
+pub(crate) use self::cloud_dots::new_request_id as new_uuid;
 use self::connection::{
     AppServerApprovalMode, AppServerConnection, AppServerConnectionConfig,
     AppServerTurnInterruptSignal,
@@ -79,6 +81,9 @@ use self::runtime::{
     SharedRuntimeRequestKind, request_failure_outcome,
 };
 use self::steering::{AppServerParallelTurnSteerRegistry, AppServerTurnSteerBroker};
+pub(crate) use self::worker_sharing::{
+    WorkerExecutionPolicy, WorkerStopSignal, WorkerStopWatch, verified_evidence_root,
+};
 use crate::application::port::conversation_stream::{
     ConversationStreamEvent, ConversationStreamSender,
 };
@@ -3548,6 +3553,7 @@ mod tests {
         adapter
             .run_isolated_new_thread_stream(
                 ParallelAgentWorkerStreamRequest {
+                    engine: Default::default(),
                     cwd: "/repo/slot-1",
                     evidence_incoming_root: None,
                     prompt: "implement task",
@@ -3659,6 +3665,7 @@ mod tests {
             let receipt = adapter
                 .run_isolated_new_thread_stream(
                     ParallelAgentWorkerStreamRequest {
+                        engine: Default::default(),
                         cwd: "/repo/slot-1",
                         evidence_incoming_root: None,
                         prompt: "do not archive an uncompleted turn",
@@ -3694,6 +3701,7 @@ mod tests {
         let receipt = adapter
             .run_isolated_new_thread_stream(
                 ParallelAgentWorkerStreamRequest {
+                    engine: Default::default(),
                     cwd: "/repo",
                     evidence_incoming_root: None,
                     prompt: "complete before archive failure",
@@ -3958,6 +3966,7 @@ mod tests {
         adapter
             .run_isolated_new_thread_stream(
                 ParallelAgentWorkerStreamRequest {
+                    engine: Default::default(),
                     cwd: "/repo/slot-1",
                     evidence_incoming_root: None,
                     prompt: "implement logged task",

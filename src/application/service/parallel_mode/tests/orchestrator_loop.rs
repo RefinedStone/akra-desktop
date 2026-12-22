@@ -1887,6 +1887,7 @@ fn dispatch_uses_task_identity_lease_when_agent_profiles_are_disabled() {
             &workspace_dir,
             &ParallelAgentProfileConfig {
                 profiles: vec![ParallelAgentProfile {
+                    engine: Default::default(),
                     agent_id: "disabled-agent".to_string(),
                     display_name: "Disabled".to_string(),
                     role: "Disabled".to_string(),

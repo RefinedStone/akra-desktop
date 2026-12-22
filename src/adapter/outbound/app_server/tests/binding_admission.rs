@@ -98,6 +98,7 @@ fn run_new(
     let (sender, _receiver) = conversation_stream_channel();
     test_adapter_with_fake(fake).run_authorized_isolated_new_thread_stream(
         ParallelAgentWorkerStreamRequest {
+            engine: Default::default(),
             cwd: "/repo",
             evidence_incoming_root: None,
             prompt: "accepted work",

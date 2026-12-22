@@ -17,6 +17,7 @@ use crate::adapter::outbound::app_server::thread_transcript::AppServerThreadTran
 use crate::adapter::outbound::app_server::{
     AppServerPlanningWorkerAdapter, CodexAppServerAdapter, SharedAppServer,
 };
+use crate::adapter::outbound::claude_cli::ClaudeCliWorkerAdapter;
 use crate::adapter::outbound::db::sqlite_planning_authority_adapter::PlanningLegacyNamespaceAdapter;
 use crate::adapter::outbound::db::sqlite_work_context_store::SqliteWorkContextStore;
 use crate::adapter::outbound::db::{
@@ -41,6 +42,7 @@ use crate::adapter::outbound::github::{
 use crate::adapter::outbound::mcp_hub::{
     CodexMcpHubBackend, GatewayRoutedMcpHubBackend, NotionResourceVersionAdapter,
 };
+use crate::adapter::outbound::parallel_worker_engine::ParallelWorkerEngineAdapter;
 use crate::adapter::outbound::telegram::CurlTelegramBotAdapter;
 use crate::application::port::inbound::admin_debug_port::{
     AdminDebugHarnessConfig, AdminDebugPort,
@@ -1735,7 +1737,14 @@ fn build_shared_ports_with_app_server(
     let planning_worker_port: Arc<dyn PlanningWorkerPort> = Arc::new(
         AppServerPlanningWorkerAdapter::new(app_server_adapter.clone()),
     );
-    let parallel_agent_worker_port: Arc<dyn ParallelAgentWorkerPort> = app_server_adapter.clone();
+    let parallel_agent_worker_port: Arc<dyn ParallelAgentWorkerPort> =
+        Arc::new(ParallelWorkerEngineAdapter::new(
+            app_server_adapter.clone(),
+            Arc::new(ClaudeCliWorkerAdapter::new(
+                app_server_adapter.worker_execution_policy(),
+                app_server_adapter.worker_stop_signal(),
+            )),
+        ));
     let parallel_agent_profile_repository_port: Arc<dyn ParallelAgentProfileRepositoryPort> =
         Arc::new(FilesystemParallelAgentProfileRepositoryAdapter::new());
     ProductionSharedPorts {

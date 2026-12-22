@@ -232,7 +232,7 @@ impl AppServerTurnInterruptSignal {
             .contains(&(thread_id.to_string(), turn_id.to_string()))
     }
 
-    fn take_turn_interrupt(&self, thread_id: &str, turn_id: &str) -> bool {
+    pub(super) fn take_turn_interrupt(&self, thread_id: &str, turn_id: &str) -> bool {
         self.targeted_turns
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -243,7 +243,7 @@ impl AppServerTurnInterruptSignal {
         self.generation.load(Ordering::SeqCst)
     }
 
-    fn requested_after(&self, observed_generation: u64) -> bool {
+    pub(super) fn requested_after(&self, observed_generation: u64) -> bool {
         self.current_generation() > observed_generation
     }
 }
