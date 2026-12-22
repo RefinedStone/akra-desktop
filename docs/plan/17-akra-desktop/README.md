@@ -117,7 +117,7 @@ Akra Desktop (Electron)  --WebSocket-->  akra-gateway (데몬)  --WebSocket-->  
 | [R4](roadmap/R4-work-panels.md) | 업무 패널 | 완료 (GitHub·Jira, 2026-11-07. Slack 보류) | P3 | 패널당 약 1주 |
 | [R5](roadmap/R5-harness-integration.md) | Akra 하네스 연동 | 계획 | P3, Q-01 | 2~4주 |
 | [R6](roadmap/R6-context-compaction.md) | 자체 compact | 계획 | P3, Q-02 | 미정 |
-| [R7](roadmap/R7-claude-backend.md) | Claude 백엔드 (대화 화면 + 하네스) | 계획 | P3 | 4~5주 |
+| [R7](roadmap/R7-claude-backend.md) | Claude 백엔드 (대화 화면 + 하네스) | 부분 구현 (병렬 작업자, 2026-12-22. 실제 CLI 확인 전) | P3 | 4~5주 |
 | [R8](roadmap/R8-packaging-and-operations.md) | 배포와 운영 | 계획 | P3 | 1~2주 |
 | [R9](roadmap/R9-agent-browser-and-screenshots.md) | 에이전트 브라우저 조작과 스크린샷 처리 | 계획 | R3 | 3~4주 |
 | [R10](roadmap/R10-blueprint-port.md) | 블루프린트 화면으로 옮기기 | 진행 중 (2026-11-12 계획) | P3, R1~R4 | 1~2주 |

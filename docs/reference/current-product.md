@@ -219,6 +219,7 @@ notice).
 checkout of the repository; an empty list restores the built-in profiles. The admin profile form
 (`/admin/controls/agent-profiles`) sends it and reads the profiles from the same primary
 checkout; a failure answers the controls page with its cause and a 500. The command fails on Windows, where custom profile files are not written.
+Each profile has an `engine`: `codex` (the default) or `claude`. See [Claude workers](#claude-workers).
 
 The planning reset of the other entrances also goes to the repository kernel. `akra reset`, the
 admin reset (`/api/planning/reset`, `/admin/controls/reset`), and the Telegram `/reset` commands
@@ -757,6 +758,28 @@ For UI/UX debugging, `akra admin --debug-harness` starts an application-owned, n
 scenario clock behind the same dashboard contract. It supports normal delivery, blocked recovery,
 queue pressure, and the ten PR-validation recovery scenarios without mutating real planning,
 parallel, Git, or GitHub authority.
+
+### Claude workers
+
+A parallel agent profile with `"engine": "claude"` runs its new worker turns with the unmodified `claude` CLI
+from `PATH`. All other profiles, planning workers, and conversations stay on Codex. It needs a native install of
+Claude Code 2.1.259 or later; the npm `claude.cmd` shim on Windows is not supported.
+
+- One process runs one turn: `claude -p --output-format stream-json`, with the prompt on stdin. The thread id is
+  `claude-<session id>`; a user answer resumes that exact session (`--resume`), whatever the profile says later.
+- `claude` owns the login. Akra does not read its credentials and does not forward `ANTHROPIC_API_KEY` while the
+  process environment is scrubbed. `CLAUDE_CONFIG_DIR` is forwarded; the OpenAI keys never are.
+- The worker uses the Codex worker policy. The full-access default is `bypassPermissions`. `workspace-write` is
+  `acceptEdits` with the Claude sandbox required. `read-only` gives only the read tools. A call that needs an
+  approval is denied; nobody is asked.
+- Project and local Claude settings and all external MCP servers are off for the worker. User settings and user
+  hooks apply only with full access; the two narrower policies ignore them (`--restricted`). The worker is told to
+  read `AGENTS.md` and `CLAUDE.md`.
+- Background commands and background subagents are off, so a turn cannot end before its work ends.
+- A turn completes only when the last result reports success and the process exits with 0. A stop request sends
+  SIGTERM, so Claude ends its own shell commands, and kills the process tree after 5 seconds.
+- Not available: steering a running Claude worker, and the prompt log. Desktop cannot open a Claude worker thread.
+- Tests use a fake `claude`. No run with the real CLI and an account has been recorded.
 
 ## Gateway Daemon
 
