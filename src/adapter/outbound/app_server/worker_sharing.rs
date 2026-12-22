@@ -5,7 +5,10 @@ use anyhow::Result;
 
 use super::connection::AppServerTurnInterruptSignal;
 use super::protocol::SandboxModeValue;
-use super::{CodexAppServerAdapter, worker_evidence::WorkerEvidenceRoot};
+use super::{
+    CodexAppServerAdapter, PLANNING_WORKER_DEVELOPER_INSTRUCTIONS, PLANNING_WORKER_SERVICE_NAME,
+    worker_evidence::WorkerEvidenceRoot,
+};
 use crate::domain::conversation_runtime_envelope::{
     ConversationRuntimeApprovalPolicy, ConversationRuntimeSandboxPolicy,
 };
@@ -14,6 +17,13 @@ use crate::domain::conversation_runtime_envelope::{
 pub(crate) struct WorkerExecutionPolicy {
     pub approval: ConversationRuntimeApprovalPolicy,
     pub sandbox: ConversationRuntimeSandboxPolicy,
+}
+
+/// 계획 작업자가 엔진과 관계없이 지키는 지침이다.
+pub(crate) struct PlanningWorkerContract {
+    pub service_name: &'static str,
+    pub developer_instructions: &'static str,
+    pub skill_path: String,
 }
 
 #[derive(Clone, Default)]
@@ -56,6 +66,16 @@ impl CodexAppServerAdapter {
         WorkerExecutionPolicy {
             approval: self.execution_policy.approval_policy.runtime_policy(),
             sandbox: self.execution_policy.sandbox_mode.runtime_policy(),
+        }
+    }
+
+    pub(crate) fn planning_worker_contract(&self) -> PlanningWorkerContract {
+        PlanningWorkerContract {
+            service_name: PLANNING_WORKER_SERVICE_NAME,
+            developer_instructions: PLANNING_WORKER_DEVELOPER_INSTRUCTIONS,
+            skill_path: self
+                .planning_worker_skill_adapter
+                .queue_mutation_skill_path(),
         }
     }
 

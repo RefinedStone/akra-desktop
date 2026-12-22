@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
+use super::app_server::{CodexAppServerAdapter, PlanningThreadLauncher};
+use super::claude_cli::ClaudePlanningThreadLauncher;
 use crate::application::port::conversation_stream::ConversationStreamSender;
 use crate::application::port::outbound::parallel_agent_worker_port::{
     ParallelAgentWorkerPort, ParallelAgentWorkerResumeRequest,
@@ -9,6 +11,37 @@ use crate::application::port::outbound::parallel_agent_worker_port::{
 };
 use crate::domain::parallel_agent_profile::ParallelAgentEngine;
 use crate::domain::turn_terminal::ConversationTurnTerminalReceipt;
+
+/// 계획 작업자의 엔진은 사용자의 환경에서만 고른다. 저장소의 파일은 실행할 프로세스를 바꾸지 못한다.
+const PLANNING_WORKER_ENGINE_ENV_VAR: &str = "AKRA_PLANNING_WORKER_ENGINE";
+
+pub(crate) fn planning_thread_launcher(
+    codex: &Arc<CodexAppServerAdapter>,
+) -> Arc<dyn PlanningThreadLauncher> {
+    let value = std::env::var(PLANNING_WORKER_ENGINE_ENV_VAR).ok();
+    match planning_worker_engine(value.as_deref()) {
+        ParallelAgentEngine::Codex => codex.clone(),
+        ParallelAgentEngine::Claude => Arc::new(ClaudePlanningThreadLauncher::new(
+            codex.worker_execution_policy(),
+            codex.planning_worker_contract(),
+        )),
+    }
+}
+
+fn planning_worker_engine(value: Option<&str>) -> ParallelAgentEngine {
+    match value.map(str::trim) {
+        None | Some("" | "codex") => ParallelAgentEngine::Codex,
+        Some("claude") => ParallelAgentEngine::Claude,
+        Some(_) => {
+            let warning = format!(
+                "{PLANNING_WORKER_ENGINE_ENV_VAR} must be codex or claude; planning workers use codex"
+            );
+            eprintln!("warning: {warning}");
+            tracing::warn!(warning = %warning, "invalid planning worker engine");
+            ParallelAgentEngine::Codex
+        }
+    }
+}
 
 /// 새 thread 는 프로필의 엔진으로, 이미 있는 thread 는 그 thread 를 만든 엔진으로 보낸다.
 pub(crate) struct ParallelWorkerEngineAdapter {
@@ -147,5 +180,16 @@ mod tests {
         run(ParallelAgentEngine::Claude, &claude_thread_id("session"));
         assert_eq!(*claude.0.lock().unwrap(), ["new", "resume", "archive"]);
         assert_eq!(codex.0.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn planning_uses_claude_only_when_the_operator_names_it() {
+        for value in [None, Some(""), Some("codex"), Some("gpt")] {
+            assert_eq!(planning_worker_engine(value), ParallelAgentEngine::Codex);
+        }
+        assert_eq!(
+            planning_worker_engine(Some(" claude ")),
+            ParallelAgentEngine::Claude
+        );
     }
 }
