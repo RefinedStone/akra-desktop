@@ -336,8 +336,10 @@ fn a_denied_start_does_not_launch_claude() {
 #[test]
 fn a_stop_request_ends_the_running_turn_and_its_children() {
     for stop_all in [true, false] {
+        // 자식이 돌기 시작한 뒤에 멈춘다. 멈춘 뒤에는 자식의 다음 명령도 시작하면 안 된다.
         let fixture = Fixture::new(&format!(
-            "{INIT}\n(sleep 2; touch \"$PWD/late\") &\nsleep 30"
+            "(: > \"$PWD/running\"; sleep 2; touch \"$PWD/late\") &\n\
+             while [ ! -e \"$PWD/running\" ]; do sleep 0.01; done\n{INIT}\nwait"
         ));
         let stop = fixture.adapter.stop.clone();
         let (sender, receiver) = conversation_stream_channel();
