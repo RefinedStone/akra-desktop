@@ -94,6 +94,9 @@ try {
   const turn = page.locator('[data-turn-id="turn-1"][data-status="completed"]');
   await turn.getByText("Hello from Claude", { exact: true }).waitFor({ timeout: 10_000 });
   check("the prompt went to the Claude host once", turnInputs.length === 1 && turnInputs[0][0].text === "hello Claude" && !gateway.receivedMethods.includes("turn/start"));
+  const shown = await turn.innerText();
+  check("the turn shows the command, the file change, and the other tool as steps",
+    ["명령 1개 실행", "파일 변경 1회", "도구 1회", "파일 1개 변경", "a.txt"].every((text) => shown.includes(text)));
   check("the first prompt names the conversation", await section.getByTestId("remote-thread-entry").filter({ hasText: "hello Claude" }).count() === 1);
   check("there is no model choice that the host would refuse", (await page.getByTestId("next-turn-settings").count()) === 0);
   if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT, animations: "disabled" });
