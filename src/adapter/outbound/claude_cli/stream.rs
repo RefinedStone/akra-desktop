@@ -14,6 +14,8 @@ pub(super) enum ClaudeEvent {
         model: Option<String>,
     },
     Text {
+        /// 한 메시지의 블록은 같은 id 를 가진 여러 줄로 올 수 있다.
+        message_id: String,
         item_id: String,
         text: String,
     },
@@ -86,6 +88,7 @@ fn assistant_events(value: &Value) -> Vec<ClaudeEvent> {
         .flatten()
         .filter_map(|block| match text(block, "type")? {
             "text" => Some(ClaudeEvent::Text {
+                message_id: owned(&value["message"], "id"),
                 item_id: owned(value, "uuid"),
                 text: owned(block, "text"),
             }),

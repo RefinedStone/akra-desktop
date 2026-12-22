@@ -391,15 +391,18 @@ fn stream_turn(
 ) -> Result<(ConversationTurnTerminalOutcome, Vec<String>)> {
     let mut last_result = None;
     let mut planning_paths = Vec::new();
+    let mut message = PendingMessage::default();
     loop {
         if stop() {
             process.stop();
+            message.send(event_sender)?;
             return Ok((ConversationTurnTerminalOutcome::Interrupted, planning_paths));
         }
         let line = match process.next()? {
             ProcessOutput::Line(line) => line,
             ProcessOutput::Idle => continue,
             ProcessOutput::Ended(status) => {
+                message.send(event_sender)?;
                 return Ok((
                     terminal_outcome(last_result, status, &identity.session_id),
                     planning_paths,
@@ -407,17 +410,18 @@ fn stream_turn(
             }
         };
         for event in stream::parse_line(&line) {
+            if !matches!(&event, ClaudeEvent::Text { message_id, .. } if *message_id == message.id)
+            {
+                message.send(event_sender)?;
+            }
             match event {
                 ClaudeEvent::Result(result) => last_result = Some(result),
                 ClaudeEvent::Init { .. } => {}
-                ClaudeEvent::Text { item_id, text } => send(
-                    event_sender,
-                    ConversationStreamEvent::AgentMessageCompleted {
-                        item_id,
-                        phase: None,
-                        text,
-                    },
-                )?,
+                ClaudeEvent::Text {
+                    message_id,
+                    item_id,
+                    text,
+                } => message.add(message_id, item_id, text),
                 ClaudeEvent::Tool { item_id, use_ } => {
                     if let ClaudeToolUse::FileChange(path) = &use_
                         && let Some(path) = canonical_active_planning_file_path(path)
@@ -440,6 +444,40 @@ fn stream_turn(
                 )?,
             }
         }
+    }
+}
+
+/// 아직 끝나지 않은 메시지의 글이다. 받는 쪽은 마지막 메시지만 쓰므로, 블록마다 보내면 앞 블록의 명령을 잃는다.
+#[derive(Default)]
+struct PendingMessage {
+    id: String,
+    item_id: String,
+    blocks: Vec<String>,
+}
+
+impl PendingMessage {
+    fn add(&mut self, id: String, item_id: String, text: String) {
+        if self.blocks.is_empty() {
+            self.id = id;
+            self.item_id = item_id;
+        }
+        self.blocks.push(text);
+    }
+
+    fn send(&mut self, event_sender: &ConversationStreamSender) -> Result<()> {
+        let message = std::mem::take(self);
+        if message.blocks.is_empty() {
+            return Ok(());
+        }
+        send(
+            event_sender,
+            ConversationStreamEvent::AgentMessageCompleted {
+                item_id: message.item_id,
+                phase: None,
+                // 코드 블록의 닫는 줄 뒤에 다음 블록의 글이 붙지 않게 한다.
+                text: message.blocks.join("\n"),
+            },
+        )
     }
 }
 
