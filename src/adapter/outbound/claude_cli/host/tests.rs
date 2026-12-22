@@ -34,6 +34,16 @@ impl Host {
             .0
     }
 
+    /// 가짜 `claude` 는 인자를 먼저 남기고 stdin 을 남긴다. 그래서 이 뒤에는 인자도 읽을 수 있다.
+    async fn claude_received(&self, prompt: &str) {
+        let path = self.fixture.root.0.join("stdin");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while std::fs::read_to_string(&path).ok().as_deref() != Some(prompt) {
+            assert!(Instant::now() < deadline, "claude did not get `{prompt}`");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     async fn start_thread(&self, client: &mut Client) -> String {
         let params = json!({ "cwd": self.fixture.cwd() });
         assert_schema("ThreadStartParams", &params);
@@ -314,6 +324,7 @@ async fn an_interrupt_stops_claude_and_the_next_turn_can_run() {
             .contains("already running")
     );
     assert!(host.upstream.has_pending_work());
+    host.claude_received("wait").await;
 
     let interrupt = json!({ "threadId": thread_id, "turnId": turn_id });
     let interrupted = request(&mut client, "turn/interrupt", interrupt).await;
@@ -325,10 +336,7 @@ async fn an_interrupt_stops_claude_and_the_next_turn_can_run() {
 
     // 답을 시작하지 못한 실행은 이을 기록이 없을 수 있다. 다음 턴은 다른 id 의 새 세션이다.
     start_turn(&mut client, &thread_id, "once more").await;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while host.fixture.logged("stdin") != "once more" && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    host.claude_received("once more").await;
     assert_ne!(
         argument(&host.fixture.logged("args"), "--session-id"),
         cut_session
