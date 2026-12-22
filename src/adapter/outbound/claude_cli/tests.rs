@@ -5,7 +5,7 @@ use std::thread;
 
 use super::*;
 use crate::adapter::outbound::app_server::{
-    AppServerPlanningWorkerAdapter, PlanningWorkerContract,
+    AppServerPlanningWorkerAdapter, PlanningThreadLauncher, PlanningWorkerContract,
 };
 use crate::application::port::conversation_stream::conversation_stream_channel;
 use crate::application::port::outbound::planning_worker_port::{
@@ -493,7 +493,7 @@ fn the_worker_environment_turns_background_work_off_and_drops_openai_keys() {
     assert_eq!(value("CODEX_API_KEY"), None);
 }
 
-fn planning_worker(fixture: Fixture) -> (TestDirectory, AppServerPlanningWorkerAdapter) {
+fn planning_launcher(fixture: Fixture) -> (TestDirectory, ClaudePlanningThreadLauncher) {
     let skill = fixture.root.0.join("SKILL.md");
     std::fs::write(&skill, "planning skill").unwrap();
     let mut launcher = ClaudePlanningThreadLauncher::new(
@@ -505,8 +505,13 @@ fn planning_worker(fixture: Fixture) -> (TestDirectory, AppServerPlanningWorkerA
         },
     );
     launcher.worker.executable = fixture.adapter.executable;
+    (fixture.root, launcher)
+}
+
+fn planning_worker(fixture: Fixture) -> (TestDirectory, AppServerPlanningWorkerAdapter) {
+    let (root, launcher) = planning_launcher(fixture);
     (
-        fixture.root,
+        root,
         AppServerPlanningWorkerAdapter::new(Arc::new(launcher)),
     )
 }
@@ -547,24 +552,63 @@ fn a_planning_turn_keeps_the_planning_contract_and_leaves_no_session() {
 }
 
 #[test]
-fn a_superseded_planning_turn_stops() {
-    let (root, worker) = planning_worker(Fixture::new(&format!("{INIT}\nsleep 30 &\nwait")));
+fn the_blocks_of_one_message_stay_one_answer() {
+    let block = |message: &str, text: &str| {
+        format!(
+            r#"printf '%s\n' '{{"type":"assistant","uuid":"u","message":{{"id":"{message}","content":[{{"type":"text","text":"{text}"}}]}}}}'"#
+        )
+    };
+    let (root, worker) = planning_worker(Fixture::new(&format!(
+        "{INIT}\n{}\n{}\n{}\n{SUCCESS}",
+        block("first", "thinking"),
+        block("last", "commands"),
+        block("last", "closing words"),
+    )));
+
+    let response = worker
+        .run_planning_session(planning_request(&root, None))
+        .unwrap();
+
+    assert_eq!(
+        response.final_agent_message.as_deref(),
+        Some("commands\nclosing words")
+    );
+}
+
+#[test]
+fn a_superseded_planning_turn_stops_with_its_child() {
+    let (root, launcher) = planning_launcher(Fixture::new(&format!(
+        "(: > \"$PWD/running\"; sleep 2; touch \"$PWD/late\") &\n\
+         while [ ! -e \"$PWD/running\" ]; do sleep 0.01; done\n{INIT}\nwait"
+    )));
     let gate = PostTurnContinuationGate::default();
-    let request = planning_request(&root, Some(gate.capture()));
-    let log = root.0.join("stdin");
-    let started = Instant::now();
+    let permit = gate.capture();
+    let work = root.0.join("work");
+    let (sender, receiver) = conversation_stream_channel();
     let superseder = thread::spawn(move || {
-        while !log.exists() && started.elapsed() < Duration::from_secs(10) {
-            thread::sleep(Duration::from_millis(10));
+        for event in receiver {
+            if matches!(event, ConversationStreamEvent::TurnStarted { .. }) {
+                gate.advance();
+            }
         }
-        let launched = log.exists();
-        gate.advance();
-        launched
     });
 
-    let result = worker.run_planning_session(request);
+    let receipt = launcher
+        .run_hidden_planning_thread(
+            &work.display().to_string(),
+            "refresh the queue",
+            None,
+            None,
+            sender,
+            Some(permit),
+        )
+        .unwrap();
+    superseder.join().unwrap();
 
-    assert!(superseder.join().unwrap(), "claude was not launched");
-    assert!(result.is_err());
-    assert!(started.elapsed() < Duration::from_secs(20));
+    assert_eq!(
+        receipt.outcome,
+        ConversationTurnTerminalOutcome::Interrupted
+    );
+    thread::sleep(Duration::from_millis(2_500));
+    assert!(!work.join("late").exists());
 }
