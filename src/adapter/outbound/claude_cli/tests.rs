@@ -473,6 +473,10 @@ fn the_worker_environment_turns_background_work_off_and_drops_openai_keys() {
         value("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"),
         Some("1".as_ref())
     );
+    assert_eq!(
+        value("AKRA_HOME").map(PathBuf::from),
+        crate::configuration::akra_home_dir().ok()
+    );
     assert_eq!(value("OPENAI_API_KEY"), None);
     assert_eq!(value("CODEX_API_KEY"), None);
 }

@@ -13,6 +13,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// 프로세스가 끝난 뒤 남은 출력을 기다리는 시간이다. 자손이 stdout 을 쥐고 있어도 여기서 끝낸다.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Claude 가 자기 셸 명령을 끝내고 나갈 시간이다. 지나면 강제로 끝낸다.
+#[cfg(unix)]
 const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const LINE_QUEUE_CAPACITY: usize = 64;
 const MAX_LINE_BYTES: u64 = 16 * 1024 * 1024;
