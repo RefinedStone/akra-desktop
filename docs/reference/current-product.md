@@ -762,7 +762,7 @@ parallel, Git, or GitHub authority.
 ### Claude workers
 
 A parallel agent profile with `"engine": "claude"` runs its new worker turns with the unmodified `claude` CLI
-from `PATH`. All other profiles and all conversations stay on Codex. It needs a native install of
+from `PATH`. All other profiles stay on Codex; for conversations see [Claude conversations](#claude-conversations). It needs a native install of
 Claude Code 2.1.259 or later; the npm `claude.cmd` shim on Windows is not supported.
 
 - One process runs one turn: `claude -p --output-format stream-json`, with the prompt on stdin. The thread id is
@@ -785,6 +785,31 @@ Claude Code 2.1.259 or later; the npm `claude.cmd` shim on Windows is not suppor
   is the default of the `claude` user.
 - Not available: steering a running Claude worker, and the prompt log. Desktop cannot open a Claude worker thread.
 - Tests use a fake `claude`. No run with the real CLI and an account has been recorded.
+
+### Claude conversations
+
+Desktop can hold a conversation with the same `claude` CLI on this computer. Codex conversations do not change.
+
+- Off by default. The Gateway adds the host `claude` (`/host/claude`) at startup when `AKRA_CLAUDE_HOST` is
+  `1`/`true` or the file `$AKRA_HOME/claude-host/enabled` exists. The user then turns on "Claude Code 대화 허용" in the
+  Desktop settings. The sidebar shows the section "Claude Code".
+- A new conversation runs in the folder of the screen that is open; Desktop asks for a folder when there is none. The
+  folder does not change later. The banner shows it.
+- One process runs one turn, as for the workers. The first turn makes the session and each later turn resumes it.
+  Answers stream. Shell commands, file edits, and other tools show as steps of the turn.
+- Permission is the `workspace-write` policy of the workers: file edits in the folder run without a question, shell
+  commands run in the Claude sandbox without network, and all other permission requests are denied. There are no
+  approval cards. Where Claude has no sandbox (native Windows), a turn fails.
+- The host answers `initialize`, `model/list` (empty), `thread/list`, `thread/read`, `thread/turns/list`,
+  `thread/items/list`, `thread/start`, `thread/resume`, `thread/unsubscribe`, `turn/start`, `turn/interrupt`, and
+  `thread/stop`. Other requests get `-32601`. It refuses a model, an effort, or a policy, and input that is not text.
+- The host keeps the conversation text in `$AKRA_HOME/claude-host/store.jsonl`. Tool output is cut at 65,536
+  characters there. It does not read the session files of Claude. When Claude has deleted its session, the next turn
+  fails and the text stays readable.
+- A turn goes on when Desktop closes. The Gateway stops running turns when it stops. A turn that a dead Gateway left
+  open is `failed` after the restart.
+- Not available: approval cards, model choice, images, steering, and conversations that were started in a terminal.
+- Tests use a fake `claude`, as above.
 
 ## Gateway Daemon
 
