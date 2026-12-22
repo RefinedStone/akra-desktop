@@ -1,0 +1,425 @@
+//! 실제 `claude` 를 부르지 않는다. Gateway 와 같은 방법(`open_session` 위의 WebSocket)으로 붙고, 응답과 알림은
+//! Codex v2 스키마로 검사한다.
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio_tungstenite::WebSocketStream;
+
+use super::super::tests::{Fixture, INIT, SUCCESS};
+use super::*;
+
+type Client = WebSocketStream<Box<dyn GatewayUpstreamStream>>;
+
+struct Host {
+    fixture: Fixture,
+    upstream: ClaudeGatewayUpstream,
+}
+
+impl Host {
+    fn new(body: &str) -> Self {
+        let mut fixture = Fixture::new(body);
+        let upstream = open(&mut fixture);
+        Self { fixture, upstream }
+    }
+
+    /// Gateway 를 다시 시작한 것과 같다.
+    fn reopen(&mut self) {
+        self.upstream = open(&mut self.fixture);
+    }
+
+    async fn connect(&self) -> Client {
+        let stream = self.upstream.open_session().unwrap();
+        tokio_tungstenite::client_async("ws://localhost/rpc", stream)
+            .await
+            .unwrap()
+            .0
+    }
+
+    async fn start_thread(&self, client: &mut Client) -> String {
+        let params = json!({ "cwd": self.fixture.cwd() });
+        assert_schema("ThreadStartParams", &params);
+        let started = request(client, "thread/start", params).await;
+        assert_schema("ThreadStartResponse", &started["result"]);
+        assert_eq!(notification(client).await["method"], "thread/started");
+        started["result"]["thread"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+}
+
+fn open(fixture: &mut Fixture) -> ClaudeGatewayUpstream {
+    let mut worker =
+        ClaudeCliWorkerAdapter::new(conversation_policy(), WorkerStopSignal::default());
+    worker.executable = fixture.adapter.executable.clone();
+    ClaudeGatewayUpstream::with_worker(&fixture.root.0.join("host"), worker).unwrap()
+}
+
+async fn next_message(client: &mut Client) -> Value {
+    let message = tokio::time::timeout(Duration::from_secs(20), client.next())
+        .await
+        .expect("the host must answer in time")
+        .unwrap()
+        .unwrap();
+    serde_json::from_str(message.to_text().unwrap()).unwrap()
+}
+
+async fn notification(client: &mut Client) -> Value {
+    let mut message = next_message(client).await;
+    message.as_object_mut().unwrap().remove("jsonrpc");
+    assert_schema("ServerNotification", &message);
+    message
+}
+
+async fn request(client: &mut Client, method: &str, params: Value) -> Value {
+    let request = json!({ "id": 1, "method": method, "params": params });
+    client
+        .send(Message::text(request.to_string()))
+        .await
+        .unwrap();
+    let response = next_message(client).await;
+    assert_eq!(
+        response["id"], 1,
+        "the response must come first: {response}"
+    );
+    response
+}
+
+fn text_turn(thread_id: &str, text: &str) -> Value {
+    json!({ "threadId": thread_id, "input": [{ "type": "text", "text": text, "text_elements": [] }] })
+}
+
+async fn start_turn(client: &mut Client, thread_id: &str, text: &str) -> String {
+    let started = request(client, "turn/start", text_turn(thread_id, text)).await;
+    assert_schema("TurnStartResponse", &started["result"]);
+    started["result"]["turn"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// 턴이 끝나고 스레드 상태가 바뀔 때까지의 알림이다.
+async fn until_turn_ends(client: &mut Client) -> Vec<Value> {
+    let mut notifications = Vec::new();
+    loop {
+        notifications.push(notification(client).await);
+        if notifications.last().unwrap()["method"] == "turn/completed" {
+            notifications.push(notification(client).await);
+            return notifications;
+        }
+    }
+}
+
+fn ended_turn(notifications: &[Value]) -> &Value {
+    &notifications[notifications.len() - 2]["params"]["turn"]
+}
+
+fn assert_schema(definition: &str, value: &Value) {
+    let root: Value = serde_json::from_str(include_str!(
+        "../../../../../schema/codex_app_server_protocol.v2.schemas.json"
+    ))
+    .unwrap();
+    let schema = json!({
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "$ref": format!("#/definitions/{definition}"),
+        "definitions": root["definitions"],
+    });
+    let validator = jsonschema::draft7::new(&schema).unwrap();
+    let errors: Vec<String> = validator
+        .iter_errors(value)
+        .map(|error| format!("{error} at {}", error.instance_path()))
+        .collect();
+    assert!(errors.is_empty(), "{definition}: {errors:?}\n{value}");
+}
+
+/// 로그의 인자는 한 줄에 하나이다.
+fn argument(args: &str, name: &str) -> String {
+    let mut lines = args.lines();
+    lines.find(|line| *line == name).expect(name);
+    lines.next().unwrap().to_string()
+}
+
+/// JSON 한 줄을 내보내는 셸 명령이다.
+fn emit(value: Value) -> String {
+    format!("cat <<'LINE'\n{value}\nLINE")
+}
+
+fn assistant(block: Value) -> String {
+    emit(json!({
+        "type": "assistant", "parent_tool_use_id": null, "uuid": "u",
+        "message": { "id": "m", "content": [block] },
+    }))
+}
+
+fn tool_result(id: &str, content: Value, is_error: bool) -> Value {
+    json!({
+        "type": "user", "parent_tool_use_id": null,
+        "message": { "content": [{
+            "type": "tool_result", "tool_use_id": id, "content": content, "is_error": is_error,
+        }]},
+    })
+}
+
+fn text_delta(text: &str) -> Value {
+    json!({
+        "type": "stream_event", "parent_tool_use_id": null,
+        "event": { "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": text } },
+    })
+}
+
+#[tokio::test]
+async fn a_conversation_streams_items_resumes_its_session_and_survives_a_restart() {
+    let body = [
+        INIT.to_string(),
+        emit(text_delta("Hel")),
+        emit(text_delta("lo")),
+        assistant(json!({ "type": "text", "text": "Hello" })),
+        assistant(
+            json!({ "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "ls" } }),
+        ),
+        emit(tool_result("t1", json!("a.txt"), false)),
+        assistant(json!({ "type": "tool_use", "id": "t2", "name": "Edit",
+            "input": { "file_path": "/w/a.txt", "old_string": "one", "new_string": "two" } })),
+        emit(tool_result("t2", json!("ok"), false)),
+        SUCCESS.to_string(),
+    ]
+    .join("\n");
+    let mut host = Host::new(&body);
+    let mut client = host.connect().await;
+    let thread_id = host.start_thread(&mut client).await;
+    start_turn(&mut client, &thread_id, "say hello").await;
+    let notifications = until_turn_ends(&mut client).await;
+
+    let methods: Vec<&str> = notifications
+        .iter()
+        .map(|notification| notification["method"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        methods,
+        [
+            "thread/status/changed",
+            "turn/started",
+            "item/started",
+            "item/completed",
+            "item/started",
+            "item/agentMessage/delta",
+            "item/agentMessage/delta",
+            "item/completed",
+            "item/started",
+            "item/completed",
+            "item/started",
+            "item/completed",
+            "turn/completed",
+            "thread/status/changed",
+        ]
+    );
+    let turn = ended_turn(&notifications);
+    assert_eq!(turn["status"], "completed");
+    let items = turn["items"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[0]["content"][0]["text"], "say hello");
+    assert_eq!(items[1]["text"], "Hello");
+    assert_eq!(items[2]["aggregatedOutput"], "a.txt");
+    assert_eq!(items[3]["changes"][0]["diff"], "-one\n+two\n");
+    assert_eq!(
+        notifications.last().unwrap()["params"]["status"]["type"],
+        "idle"
+    );
+
+    let args = host.fixture.logged("args");
+    let session_id = argument(&args, "--session-id");
+    assert_eq!(host.fixture.logged("stdin"), "say hello");
+    assert!(args.contains("--include-partial-messages"));
+    assert!(args.contains("--restricted") && args.contains("\"allowUnsandboxedCommands\":false"));
+
+    host.reopen();
+    let mut client = host.connect().await;
+    let list = request(&mut client, "thread/list", json!({})).await;
+    assert_schema("ThreadListResponse", &list["result"]);
+    assert_eq!(list["result"]["data"][0]["preview"], "say hello");
+    let resumed = request(
+        &mut client,
+        "thread/resume",
+        json!({ "threadId": thread_id }),
+    )
+    .await;
+    assert_schema("ThreadResumeResponse", &resumed["result"]);
+    assert_eq!(resumed["result"]["model"], "claude-test");
+    assert_eq!(&resumed["result"]["thread"]["turns"][0], turn);
+
+    start_turn(&mut client, &thread_id, "again").await;
+    assert_eq!(
+        ended_turn(&until_turn_ends(&mut client).await)["status"],
+        "completed"
+    );
+    let args = host.fixture.logged("args");
+    assert_eq!(argument(&args, "--resume"), session_id);
+    assert!(
+        args.contains("Akra Desktop"),
+        "the instruction must return on every turn"
+    );
+
+    let page = json!({ "threadId": thread_id, "limit": 1 });
+    let first = request(&mut client, "thread/turns/list", page).await;
+    assert_schema("ThreadTurnsListResponse", &first["result"]);
+    let page =
+        json!({ "threadId": thread_id, "limit": 1, "cursor": first["result"]["nextCursor"] });
+    let last = request(&mut client, "thread/turns/list", page).await;
+    assert_eq!(&last["result"]["data"][0], turn);
+    assert_eq!(last["result"]["nextCursor"], Value::Null);
+}
+
+#[tokio::test]
+async fn an_interrupt_stops_claude_and_the_next_turn_can_run() {
+    let host = Host::new(&format!("{INIT}\nexec sleep 30"));
+    let mut client = host.connect().await;
+    let thread_id = host.start_thread(&mut client).await;
+    let turn_id = start_turn(&mut client, &thread_id, "wait").await;
+    for _ in 0..4 {
+        notification(&mut client).await;
+    }
+    let second = request(&mut client, "turn/start", text_turn(&thread_id, "more")).await;
+    assert!(
+        second["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("already running")
+    );
+    assert!(host.upstream.has_pending_work());
+
+    let interrupt = json!({ "threadId": thread_id, "turnId": turn_id });
+    let interrupted = request(&mut client, "turn/interrupt", interrupt).await;
+    assert_schema("TurnInterruptResponse", &interrupted["result"]);
+    let notifications = until_turn_ends(&mut client).await;
+    assert_eq!(ended_turn(&notifications)["status"], "interrupted");
+    assert!(!host.upstream.has_pending_work());
+    let cut_session = argument(&host.fixture.logged("args"), "--session-id");
+
+    // 답을 시작하지 못한 실행은 이을 기록이 없을 수 있다. 다음 턴은 다른 id 의 새 세션이다.
+    start_turn(&mut client, &thread_id, "once more").await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while host.fixture.logged("stdin") != "once more" && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_ne!(
+        argument(&host.fixture.logged("args"), "--session-id"),
+        cut_session
+    );
+    host.upstream.shutdown();
+    assert!(
+        !host.upstream.has_pending_work(),
+        "shutdown must end the running turn"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_start_is_a_failed_turn_with_the_reason() {
+    let host = Host::new("echo 'No conversation found' >&2\nexit 1");
+    let mut client = host.connect().await;
+    let thread_id = host.start_thread(&mut client).await;
+    start_turn(&mut client, &thread_id, "hello").await;
+    let notifications = until_turn_ends(&mut client).await;
+    let turn = ended_turn(&notifications);
+    assert_eq!(turn["status"], "failed");
+    let message = turn["error"]["message"].as_str().unwrap();
+    assert!(message.contains("No conversation found"), "{message}");
+    assert_eq!(
+        notifications.last().unwrap()["params"]["status"]["type"],
+        "systemError"
+    );
+}
+
+#[tokio::test]
+async fn requests_that_the_host_cannot_honor_are_refused() {
+    let host = Host::new("exit 1");
+    let mut client = host.connect().await;
+    let thread_id = host.start_thread(&mut client).await;
+    let image = json!({ "threadId": thread_id, "input": [{ "type": "image", "url": "data:," }] });
+    let mut model = text_turn(&thread_id, "hello");
+    model["model"] = json!("opus");
+    for (method, params, code) in [
+        ("thread/start", json!({}), -32602),
+        ("thread/start", json!({ "cwd": "relative" }), -32602),
+        ("turn/start", image, -32602),
+        ("turn/start", model, -32602),
+        ("turn/start", text_turn("unknown", "hello"), -32602),
+        ("turn/steer", text_turn(&thread_id, "hello"), -32601),
+    ] {
+        let response = request(&mut client, method, params).await;
+        assert_eq!(response["error"]["code"], code, "{response}");
+    }
+    assert_eq!(host.fixture.logged("args"), "", "claude must not run");
+}
+
+#[tokio::test]
+async fn a_turn_that_a_dead_gateway_left_open_is_failed_after_the_restart() {
+    let mut host = Host::new(&format!("{INIT}\nexec sleep 30"));
+    let mut client = host.connect().await;
+    let thread_id = host.start_thread(&mut client).await;
+    start_turn(&mut client, &thread_id, "wait").await;
+    // 파일만 옮겨 연다. 옛 host 는 아직 돌고 있으므로 저장소를 함께 쓰지 않는다.
+    let old = host.fixture.root.0.join("host");
+    let copied = host.fixture.root.0.join("copied");
+    std::fs::create_dir(&copied).unwrap();
+    std::fs::copy(old.join("store.jsonl"), copied.join("store.jsonl")).unwrap();
+    host.upstream.shutdown();
+    // 끊긴 마지막 줄은 버리고 다음 기록은 살린다.
+    let mut bytes = std::fs::read(copied.join("store.jsonl")).unwrap();
+    bytes.extend(b"{\"record\":\"tu");
+    std::fs::write(old.join("store.jsonl"), bytes).unwrap();
+
+    for _ in 0..2 {
+        host.reopen();
+        let mut client = host.connect().await;
+        let read = json!({ "threadId": thread_id, "includeTurns": true });
+        let read = request(&mut client, "thread/read", read).await;
+        assert_schema("ThreadReadResponse", &read["result"]);
+        let turn = &read["result"]["thread"]["turns"][0];
+        assert_eq!(turn["status"], "failed");
+        assert_eq!(turn["items"].as_array().unwrap().len(), 1);
+        assert!(
+            turn["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("다시 시작")
+        );
+    }
+}
+
+#[test]
+fn a_denied_or_unanswered_tool_never_looks_successful() {
+    let mut reader = ItemReader::new("/w".to_string());
+    let use_tool = |id: &str, name: &str| {
+        json!({
+            "type": "assistant", "parent_tool_use_id": null,
+            "message": { "content": [{
+                "type": "tool_use", "id": id, "name": name, "input": { "command": "x", "pattern": "y" },
+            }]},
+        })
+    };
+    for value in [
+        use_tool("denied", "Bash"),
+        use_tool("search", "Grep"),
+        use_tool("open", "Bash"),
+        json!({ "type": "system", "subtype": "permission_denied", "tool_use_id": "denied" }),
+    ] {
+        reader.read(&value);
+    }
+    let completed = |events: Vec<items::ItemEvent>| match events.as_slice() {
+        [items::ItemEvent::Completed(item)] => item.clone(),
+        other => panic!("{other:?}"),
+    };
+    let denied = completed(reader.read(&tool_result("denied", json!("no"), true)));
+    assert_eq!(denied["status"], "declined");
+    let blocks = json!([{ "type": "text", "text": "a" }, { "type": "image" }]);
+    let search = completed(reader.read(&tool_result("search", blocks, false)));
+    assert_eq!(
+        (&search["tool"], &search["success"]),
+        (&json!("Grep"), &json!(true))
+    );
+    assert_eq!(search["contentItems"][0]["text"], "a");
+    assert_eq!(completed(reader.finish())["status"], "failed");
+
+    let mut nested = use_tool("nested", "Bash");
+    nested["parent_tool_use_id"] = json!("parent");
+    assert!(reader.read(&nested).is_empty());
+}

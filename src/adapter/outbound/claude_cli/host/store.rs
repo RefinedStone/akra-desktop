@@ -1,0 +1,193 @@
+//! Claude host 의 JSONL 저장소이다 (plan 17 R7 §9 의 2). 한 줄이 기록 하나이다. 같은 id 는 마지막 줄이 이긴다.
+//! Claude 의 세션 기록은 비공식 형식이라 읽지 않는다. stream-json 으로 받은 것만 여기에 둔다.
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+const STORE_FILE_NAME: &str = "store.jsonl";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ThreadRecord {
+    pub id: String,
+    pub session_id: String,
+    /// 모델의 첫 출력을 받은 세션만 `--resume` 으로 잇는다. 그 전에 멈춘 실행은 이어 갈 기록이 없을 수 있다.
+    pub session_started: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub cwd: String,
+    pub preview: String,
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TurnRecord {
+    pub id: String,
+    pub thread_id: String,
+    pub status: TurnStatus,
+    pub started_at_ms: i64,
+    pub completed_at_ms: Option<i64>,
+    pub error: Option<String>,
+}
+
+/// v2 `TurnStatus` 의 값이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum TurnStatus {
+    InProgress,
+    Completed,
+    Interrupted,
+    Failed,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "record", rename_all = "camelCase")]
+pub(super) enum StoreRecord {
+    Thread(ThreadRecord),
+    Turn(TurnRecord),
+    #[serde(rename_all = "camelCase")]
+    Item {
+        thread_id: String,
+        turn_id: String,
+        /// v2 `ThreadItem` 의 JSON 그대로이다.
+        item: Value,
+    },
+}
+
+pub(super) struct StoredTurn {
+    pub record: TurnRecord,
+    pub items: Vec<Value>,
+}
+
+pub(super) struct StoredThread {
+    pub record: ThreadRecord,
+    pub turns: Vec<StoredTurn>,
+}
+
+pub(super) struct ClaudeHostStore {
+    path: PathBuf,
+    threads: Vec<StoredThread>,
+}
+
+impl ClaudeHostStore {
+    pub(super) fn open(directory: &Path) -> Result<Self> {
+        crate::private_directory::ensure_private_directory(directory)?;
+        let path = directory.join(STORE_FILE_NAME);
+        // 바이트로 읽는다. 쓰기가 글자 중간에서 끊겨도 그 줄만 버린다.
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => {
+                return Err(error).with_context(|| format!("failed to read `{}`", path.display()));
+            }
+        };
+        let mut store = Self {
+            path,
+            threads: Vec::new(),
+        };
+        // 끊긴 줄에 다음 기록이 붙지 않게 줄을 끝낸다.
+        if bytes.last().is_some_and(|byte| *byte != b'\n') {
+            store.write(b"\n")?;
+        }
+        for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
+            if line.trim_ascii().is_empty() {
+                continue;
+            }
+            match serde_json::from_slice(line) {
+                Ok(record) => store.remember(record),
+                Err(error) => {
+                    tracing::warn!(line = index + 1, error = %error, "skipping a broken claude host store line");
+                }
+            }
+        }
+        Ok(store)
+    }
+
+    pub(super) fn threads(&self) -> &[StoredThread] {
+        &self.threads
+    }
+
+    pub(super) fn thread(&self, id: &str) -> Option<&StoredThread> {
+        self.threads.iter().find(|thread| thread.record.id == id)
+    }
+
+    /// 파일에 먼저 쓴다. 쓰지 못한 기록은 메모리에도 반영하지 않는다.
+    pub(super) fn append(&mut self, record: StoreRecord) -> Result<()> {
+        let mut line = serde_json::to_vec(&record).context("failed to encode a store record")?;
+        line.push(b'\n');
+        self.write(&line)?;
+        self.remember(record);
+        Ok(())
+    }
+
+    fn write(&self, bytes: &[u8]) -> Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+            .with_context(|| format!("failed to open `{}`", self.path.display()))?;
+        file.write_all(bytes)
+            .with_context(|| format!("failed to write `{}`", self.path.display()))
+    }
+
+    /// 메모리에만 반영한다. 다시 열면 사라진다.
+    pub(super) fn remember(&mut self, record: StoreRecord) {
+        match record {
+            StoreRecord::Thread(record) => match self.thread_mut(&record.id) {
+                Some(thread) => thread.record = record,
+                None => self.threads.push(StoredThread {
+                    record,
+                    turns: Vec::new(),
+                }),
+            },
+            StoreRecord::Turn(record) => {
+                let Some(thread) = self.thread_mut(&record.thread_id) else {
+                    return;
+                };
+                match thread
+                    .turns
+                    .iter_mut()
+                    .find(|turn| turn.record.id == record.id)
+                {
+                    Some(turn) => turn.record = record,
+                    None => thread.turns.push(StoredTurn {
+                        record,
+                        items: Vec::new(),
+                    }),
+                }
+            }
+            StoreRecord::Item {
+                thread_id,
+                turn_id,
+                item,
+            } => {
+                let Some(turn) = self.thread_mut(&thread_id).and_then(|thread| {
+                    thread
+                        .turns
+                        .iter_mut()
+                        .find(|turn| turn.record.id == turn_id)
+                }) else {
+                    return;
+                };
+                match turn
+                    .items
+                    .iter_mut()
+                    .find(|known| known["id"] == item["id"])
+                {
+                    Some(known) => *known = item,
+                    None => turn.items.push(item),
+                }
+            }
+        }
+    }
+
+    fn thread_mut(&mut self, id: &str) -> Option<&mut StoredThread> {
+        self.threads
+            .iter_mut()
+            .find(|thread| thread.record.id == id)
+    }
+}

@@ -1,0 +1,643 @@
+//! Claude host 의 상태와 메서드 처리이다. lock 하나 아래에서 바뀌므로 응답과 알림은 순서대로 나간다.
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use anyhow::Result;
+use serde_json::{Value, json};
+use tokio::sync::mpsc::UnboundedSender;
+
+use super::PendingTurn;
+use super::items::ItemEvent;
+use super::store::{
+    ClaudeHostStore, StoreRecord, StoredThread, StoredTurn, ThreadRecord, TurnRecord, TurnStatus,
+};
+use super::wire;
+use crate::adapter::outbound::app_server::new_uuid;
+use crate::domain::parallel_agent_profile::claude_thread_id;
+
+const METHOD_NOT_FOUND: i64 = -32601;
+const INVALID_PARAMS: i64 = -32602;
+const INTERNAL_ERROR: i64 = -32603;
+/// Gateway 세션의 상한(256 MiB)보다 작다. 넘는 메시지는 접속을 닫는다.
+pub(super) const MAX_MESSAGE_BYTES: usize = 128 << 20;
+const MAX_PAGE_BYTES: usize = 64 << 20;
+const MAX_PAGE_ENTRIES: usize = 100;
+const MAX_PREVIEW_CHARS: usize = 512;
+const RESTARTED: &str = "Gateway 가 다시 시작되어 턴이 끊겼습니다.";
+const CLOSING: &str = "Gateway 가 종료하는 중입니다.";
+
+type ConnectionId = u64;
+
+struct RunningTurn {
+    turn_id: String,
+    stop: Arc<AtomicBool>,
+}
+
+pub(super) struct HostState {
+    store: ClaudeHostStore,
+    home: String,
+    next_connection: ConnectionId,
+    connections: HashMap<ConnectionId, UnboundedSender<String>>,
+    subscribers: HashMap<String, HashSet<ConnectionId>>,
+    /// thread id 마다 하나이다. 한 세션에 두 프로세스가 쓰면 Claude 의 기록이 어긋난다.
+    running: HashMap<String, RunningTurn>,
+    closing: bool,
+}
+
+struct RequestError {
+    code: i64,
+    message: String,
+}
+
+/// 응답과, 응답 뒤에 할 일이다.
+struct Reply {
+    result: Value,
+    notifications: Vec<(String, Value)>,
+    turn: Option<PendingTurn>,
+}
+
+impl From<Value> for Reply {
+    fn from(result: Value) -> Self {
+        Self {
+            result,
+            notifications: Vec::new(),
+            turn: None,
+        }
+    }
+}
+
+impl From<anyhow::Error> for RequestError {
+    fn from(error: anyhow::Error) -> Self {
+        Self {
+            code: INTERNAL_ERROR,
+            message: format!("{error:#}"),
+        }
+    }
+}
+
+type RequestResult<T = Reply> = std::result::Result<T, RequestError>;
+
+fn invalid(message: impl Into<String>) -> RequestError {
+    RequestError {
+        code: INVALID_PARAMS,
+        message: message.into(),
+    }
+}
+
+impl HostState {
+    pub(super) fn open(directory: &Path) -> Result<Self> {
+        let mut store = ClaudeHostStore::open(directory)?;
+        // 앞선 Gateway 가 턴을 끝내지 못하고 죽었다. 그 `claude` 의 출력은 다시 읽을 수 없다.
+        let cut: Vec<TurnRecord> = store
+            .threads()
+            .iter()
+            .flat_map(|thread| &thread.turns)
+            .filter(|turn| turn.record.status == TurnStatus::InProgress)
+            .map(|turn| turn.record.clone())
+            .collect();
+        for turn in cut {
+            store.append(StoreRecord::Turn(ended(
+                turn,
+                TurnStatus::Failed,
+                Some(RESTARTED.to_string()),
+            )))?;
+        }
+        Ok(Self {
+            store,
+            home: directory.display().to_string(),
+            next_connection: 0,
+            connections: HashMap::new(),
+            subscribers: HashMap::new(),
+            running: HashMap::new(),
+            closing: false,
+        })
+    }
+
+    pub(super) fn connect(&mut self, outbox: UnboundedSender<String>) -> ConnectionId {
+        self.next_connection += 1;
+        self.connections.insert(self.next_connection, outbox);
+        self.next_connection
+    }
+
+    pub(super) fn disconnect(&mut self, connection: ConnectionId) {
+        self.connections.remove(&connection);
+        for subscribers in self.subscribers.values_mut() {
+            subscribers.remove(&connection);
+        }
+    }
+
+    pub(super) fn has_running_turns(&self) -> bool {
+        !self.running.is_empty()
+    }
+
+    /// 새 턴을 막고 실행 중인 턴에 중단을 요청한다.
+    pub(super) fn close(&mut self) {
+        self.closing = true;
+        for turn in self.running.values() {
+            turn.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// 요청 하나에 답한다. 알림과 응답은 버린다: 이 host 는 클라이언트에 묻지 않는다. 돌려준 턴은 부른 쪽이 실행한다.
+    pub(super) fn handle_text(
+        &mut self,
+        connection: ConnectionId,
+        text: &str,
+    ) -> Option<PendingTurn> {
+        let message: Value = serde_json::from_str(text).ok()?;
+        let id = message.get("id")?;
+        let method = message.get("method")?.as_str()?;
+        let reply = match self.dispatch(connection, method, &message["params"]) {
+            Ok(reply) => reply,
+            Err(error) => {
+                self.send(connection, error_response(id, &error));
+                return None;
+            }
+        };
+        let mut response =
+            json!({ "jsonrpc": "2.0", "id": id, "result": reply.result }).to_string();
+        if response.len() > MAX_MESSAGE_BYTES {
+            response = error_response(
+                id,
+                &invalid("response too large; use paginated turn/item reads"),
+            );
+        }
+        self.send(connection, response);
+        for (thread_id, notification) in reply.notifications {
+            self.broadcast(&thread_id, &notification);
+        }
+        reply.turn
+    }
+
+    fn dispatch(
+        &mut self,
+        connection: ConnectionId,
+        method: &str,
+        params: &Value,
+    ) -> RequestResult {
+        match method {
+            "initialize" => Ok(wire::initialize(&self.home).into()),
+            // 모델은 사용자의 `claude` 기본값이다. 고를 목록이 없다.
+            "model/list" => Ok(json!({ "data": [], "nextCursor": null }).into()),
+            "thread/list" => Ok(self.list_threads(params).into()),
+            "thread/read" => {
+                let include_turns = params["includeTurns"] == Value::Bool(true);
+                let thread = wire::thread(self.known_thread(params)?, include_turns);
+                Ok(json!({ "thread": thread }).into())
+            }
+            "thread/turns/list" => self.list_turns(params).map(Reply::from),
+            "thread/items/list" => self.list_items(params).map(Reply::from),
+            "thread/start" => self.start_thread(connection, params),
+            "thread/resume" => {
+                let thread = self.known_thread(params)?;
+                let id = thread.record.id.clone();
+                let include_turns = params["excludeTurns"] != Value::Bool(true);
+                let session = wire::thread_session(thread, include_turns);
+                self.subscribe(connection, id);
+                Ok(session.into())
+            }
+            "thread/unsubscribe" => Ok(self.unsubscribe(connection, params).into()),
+            "turn/start" => self.start_turn(connection, params),
+            "turn/interrupt" | "thread/stop" => self.interrupt(params).map(Reply::from),
+            _ => Err(RequestError {
+                code: METHOD_NOT_FOUND,
+                message: format!("the Claude host does not support `{method}`"),
+            }),
+        }
+    }
+
+    fn list_threads(&self, params: &Value) -> Value {
+        // 이 host 에는 보관이 없다.
+        if params["archived"] == Value::Bool(true) {
+            return json!({ "data": [], "nextCursor": null });
+        }
+        // shortcut: 커서 없이 전부 준다. 대화가 수천 개가 되면 limit 과 cursor 를 쓴다.
+        let mut threads: Vec<&StoredThread> = self.store.threads().iter().collect();
+        threads.sort_by_key(|thread| std::cmp::Reverse(thread.record.updated_at));
+        let data: Vec<Value> = threads
+            .into_iter()
+            .map(|thread| wire::thread(thread, false))
+            .collect();
+        json!({ "data": data, "nextCursor": null })
+    }
+
+    fn list_turns(&self, params: &Value) -> RequestResult<Value> {
+        let mut turns: Vec<&StoredTurn> = self.known_thread(params)?.turns.iter().collect();
+        if params["sortDirection"] != "asc" {
+            turns.reverse();
+        }
+        page(
+            &turns,
+            params,
+            |turn| Some(&turn.record.id),
+            |turn| wire::turn(turn),
+        )
+    }
+
+    fn list_items(&self, params: &Value) -> RequestResult<Value> {
+        let turn_id = params["turnId"].as_str();
+        let mut items: Vec<&Value> = self
+            .known_thread(params)?
+            .turns
+            .iter()
+            .filter(|turn| turn_id.is_none_or(|id| turn.record.id == id))
+            .flat_map(|turn| &turn.items)
+            .collect();
+        if params["sortDirection"] == "desc" {
+            items.reverse();
+        }
+        page(
+            &items,
+            params,
+            |item| item["id"].as_str(),
+            |item| (*item).clone(),
+        )
+    }
+
+    fn start_thread(&mut self, connection: ConnectionId, params: &Value) -> RequestResult {
+        let cwd = params["cwd"]
+            .as_str()
+            .filter(|cwd| Path::new(cwd).is_absolute() && Path::new(cwd).is_dir())
+            .ok_or_else(|| {
+                invalid("Claude 대화에는 있는 작업 폴더의 절대 경로(`cwd`)가 필요합니다.")
+            })?;
+        refuse_settings(params)?;
+        let session_id = new_uuid();
+        let id = claude_thread_id(&session_id);
+        let now = now_millis() / 1000;
+        self.store.append(StoreRecord::Thread(ThreadRecord {
+            id: id.clone(),
+            session_id,
+            session_started: false,
+            created_at: now,
+            updated_at: now,
+            cwd: cwd.to_string(),
+            preview: String::new(),
+            model: None,
+        }))?;
+        self.subscribe(connection, id.clone());
+        let thread = self.stored_thread(&id)?;
+        let started = wire::notification(
+            "thread/started",
+            json!({ "thread": wire::thread(thread, false) }),
+        );
+        Ok(Reply {
+            result: wire::thread_session(thread, false),
+            notifications: vec![(id, started)],
+            turn: None,
+        })
+    }
+
+    fn start_turn(&mut self, connection: ConnectionId, params: &Value) -> RequestResult {
+        if self.closing {
+            return Err(invalid(CLOSING));
+        }
+        refuse_settings(params)?;
+        let prompt = text_input(&params["input"])?;
+        let mut thread = self.known_thread(params)?.record.clone();
+        if self.running.contains_key(&thread.id) {
+            return Err(invalid(
+                "a turn is already running on this thread; interrupt it first",
+            ));
+        }
+        // 시작하다 멈춘 실행이 그 id 를 이미 썼을 수 있다. `claude` 는 쓴 id 를 새 세션으로 받지 않는다.
+        if !thread.session_started {
+            thread.session_id = new_uuid();
+        }
+        thread.updated_at = now_millis() / 1000;
+        if thread.preview.is_empty() {
+            thread.preview = prompt.chars().take(MAX_PREVIEW_CHARS).collect();
+        }
+        let turn = TurnRecord {
+            id: new_uuid(),
+            thread_id: thread.id.clone(),
+            status: TurnStatus::InProgress,
+            started_at_ms: now_millis(),
+            completed_at_ms: None,
+            error: None,
+        };
+        let user_message = json!({
+            "type": "userMessage", "id": new_uuid(),
+            "content": [{ "type": "text", "text": prompt, "text_elements": [] }],
+        });
+        self.store.append(StoreRecord::Thread(thread.clone()))?;
+        self.store.append(StoreRecord::Turn(turn.clone()))?;
+        if let Err(error) = self.store.append(item_record(&turn, user_message.clone())) {
+            self.store_end(ended(turn, TurnStatus::Failed, Some(format!("{error:#}"))));
+            return Err(error.into());
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        self.running.insert(
+            thread.id.clone(),
+            RunningTurn {
+                turn_id: turn.id.clone(),
+                stop: stop.clone(),
+            },
+        );
+        self.subscribe(connection, thread.id.clone());
+
+        let turn_value = self.turn_value(&turn.thread_id, &turn.id);
+        let started = wire::notification(
+            "turn/started",
+            json!({ "threadId": thread.id, "turn": turn_value }),
+        );
+        let notifications = [
+            self.status_changed(&thread.id),
+            started,
+            item_notification("item/started", &turn, &user_message),
+            item_notification("item/completed", &turn, &user_message),
+        ];
+        Ok(Reply {
+            result: json!({ "turn": turn_value }),
+            notifications: notifications
+                .into_iter()
+                .map(|notification| (thread.id.clone(), notification))
+                .collect(),
+            turn: Some(PendingTurn {
+                thread_id: thread.id,
+                turn_id: turn.id,
+                session_id: thread.session_id,
+                session_started: thread.session_started,
+                cwd: thread.cwd,
+                prompt,
+                stop,
+            }),
+        })
+    }
+
+    /// 표시만 한다. 턴의 스레드가 프로세스를 끝내고 턴을 닫는다.
+    fn interrupt(&mut self, params: &Value) -> RequestResult<Value> {
+        let thread_id = &self.known_thread(params)?.record.id;
+        if let Some(running) = self.running.get(thread_id)
+            && params["turnId"]
+                .as_str()
+                .is_none_or(|turn_id| turn_id == running.turn_id)
+        {
+            running.stop.store(true, Ordering::Relaxed);
+        }
+        Ok(json!({}))
+    }
+
+    /// 이 세션은 이제 `--resume` 으로 잇는다.
+    pub(super) fn session_started(&mut self, thread_id: &str, model: Option<String>) {
+        let Some(thread) = self.store.thread(thread_id) else {
+            return;
+        };
+        let mut record = thread.record.clone();
+        record.session_started = true;
+        record.model = model.or(record.model);
+        self.append_or_remember(|| StoreRecord::Thread(record.clone()));
+    }
+
+    pub(super) fn apply_items(&mut self, turn: &PendingTurn, events: Vec<ItemEvent>) {
+        let Some(record) = self.turn_record(&turn.thread_id, &turn.turn_id) else {
+            return;
+        };
+        for event in events {
+            let notification = match event {
+                ItemEvent::Started(item) => {
+                    // 끝난 아이템만 파일에 쓴다. 다시 시작하면 그 턴은 끊긴 턴이다.
+                    self.store.remember(item_record(&record, item.clone()));
+                    item_notification("item/started", &record, &item)
+                }
+                ItemEvent::TextDelta { item_id, delta } => wire::notification(
+                    "item/agentMessage/delta",
+                    json!({
+                        "threadId": record.thread_id, "turnId": record.id,
+                        "itemId": item_id, "delta": delta,
+                    }),
+                ),
+                ItemEvent::Completed(item) => {
+                    self.append_or_remember(|| item_record(&record, item.clone()));
+                    item_notification("item/completed", &record, &item)
+                }
+            };
+            self.broadcast(&record.thread_id, &notification);
+        }
+    }
+
+    pub(super) fn end_turn(
+        &mut self,
+        turn: &PendingTurn,
+        status: TurnStatus,
+        error: Option<String>,
+    ) {
+        self.running.remove(&turn.thread_id);
+        let Some(record) = self.turn_record(&turn.thread_id, &turn.turn_id) else {
+            return;
+        };
+        self.store_end(ended(record, status, error));
+        let completed = wire::notification(
+            "turn/completed",
+            json!({
+                "threadId": turn.thread_id,
+                "turn": self.turn_value(&turn.thread_id, &turn.turn_id),
+            }),
+        );
+        self.broadcast(&turn.thread_id, &completed);
+        self.broadcast(&turn.thread_id, &self.status_changed(&turn.thread_id));
+    }
+
+    fn store_end(&mut self, turn: TurnRecord) {
+        self.append_or_remember(|| StoreRecord::Turn(turn.clone()));
+    }
+
+    /// 실행 중에는 디스크 오류로 턴을 버리지 않는다. 이 실행 동안은 메모리의 기록을 보인다.
+    fn append_or_remember(&mut self, record: impl Fn() -> StoreRecord) {
+        if let Err(error) = self.store.append(record()) {
+            tracing::warn!(error = %error, "claude host could not store a record");
+            self.store.remember(record());
+        }
+    }
+
+    fn known_thread(&self, params: &Value) -> RequestResult<&StoredThread> {
+        let id = params["threadId"]
+            .as_str()
+            .ok_or_else(|| invalid("missing `threadId`"))?;
+        self.stored_thread(id)
+    }
+
+    fn stored_thread(&self, id: &str) -> RequestResult<&StoredThread> {
+        self.store
+            .thread(id)
+            .ok_or_else(|| invalid(format!("unknown thread `{id}`")))
+    }
+
+    fn stored_turn(&self, thread_id: &str, turn_id: &str) -> Option<&StoredTurn> {
+        self.store
+            .thread(thread_id)?
+            .turns
+            .iter()
+            .find(|turn| turn.record.id == turn_id)
+    }
+
+    fn turn_record(&self, thread_id: &str, turn_id: &str) -> Option<TurnRecord> {
+        Some(self.stored_turn(thread_id, turn_id)?.record.clone())
+    }
+
+    fn turn_value(&self, thread_id: &str, turn_id: &str) -> Value {
+        self.stored_turn(thread_id, turn_id)
+            .map_or(Value::Null, wire::turn)
+    }
+
+    /// Desktop 은 이 알림으로 진행 중인 대화를 안다.
+    fn status_changed(&self, thread_id: &str) -> Value {
+        let status = self
+            .store
+            .thread(thread_id)
+            .map_or(Value::Null, wire::thread_status);
+        wire::notification(
+            "thread/status/changed",
+            json!({ "threadId": thread_id, "status": status }),
+        )
+    }
+
+    fn subscribe(&mut self, connection: ConnectionId, thread_id: String) {
+        self.subscribers
+            .entry(thread_id)
+            .or_default()
+            .insert(connection);
+    }
+
+    fn unsubscribe(&mut self, connection: ConnectionId, params: &Value) -> Value {
+        let status = match self.known_thread(params) {
+            Err(_) => "notLoaded",
+            Ok(thread) => {
+                let id = thread.record.id.clone();
+                let removed = self
+                    .subscribers
+                    .get_mut(&id)
+                    .is_some_and(|subscribers| subscribers.remove(&connection));
+                if removed {
+                    "unsubscribed"
+                } else {
+                    "notSubscribed"
+                }
+            }
+        };
+        json!({ "status": status })
+    }
+
+    fn broadcast(&self, thread_id: &str, message: &Value) {
+        for connection in self.subscribers.get(thread_id).into_iter().flatten() {
+            self.send(*connection, message.to_string());
+        }
+    }
+
+    fn send(&self, connection: ConnectionId, message: String) {
+        if let Some(outbox) = self.connections.get(&connection) {
+            // 닫힌 접속은 곧 disconnect 된다.
+            let _ = outbox.send(message);
+        }
+    }
+}
+
+fn error_response(id: &Value, error: &RequestError) -> String {
+    json!({
+        "jsonrpc": "2.0", "id": id,
+        "error": { "code": error.code, "message": error.message },
+    })
+    .to_string()
+}
+
+/// 이 host 는 모델과 권한을 바꾸지 못한다. 바뀐 것처럼 보이지 않게 거절한다.
+fn refuse_settings(params: &Value) -> RequestResult<()> {
+    const FIXED: [&str; 6] = [
+        "model",
+        "effort",
+        "approvalPolicy",
+        "sandbox",
+        "sandboxPolicy",
+        "permissions",
+    ];
+    match FIXED.into_iter().find(|name| !params[name].is_null()) {
+        Some(name) => Err(invalid(format!(
+            "the Claude host does not support `{name}`"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// 글만 받는다. 다른 입력은 버리지 않고 거절한다.
+fn text_input(input: &Value) -> RequestResult<String> {
+    let texts: Option<Vec<&str>> = input.as_array().and_then(|entries| {
+        entries
+            .iter()
+            .map(|entry| entry["text"].as_str().filter(|_| entry["type"] == "text"))
+            .collect()
+    });
+    texts
+        .map(|texts| texts.join("\n\n"))
+        .filter(|text| !text.trim().is_empty())
+        .ok_or_else(|| invalid("Claude 대화에는 글만 보낼 수 있습니다."))
+}
+
+fn ended(mut turn: TurnRecord, status: TurnStatus, error: Option<String>) -> TurnRecord {
+    turn.status = status;
+    turn.error = error;
+    turn.completed_at_ms = Some(now_millis());
+    turn
+}
+
+fn item_record(turn: &TurnRecord, item: Value) -> StoreRecord {
+    StoreRecord::Item {
+        thread_id: turn.thread_id.clone(),
+        turn_id: turn.id.clone(),
+        item,
+    }
+}
+
+fn item_notification(method: &str, turn: &TurnRecord, item: &Value) -> Value {
+    let time_field = if method == "item/started" {
+        "startedAtMs"
+    } else {
+        "completedAtMs"
+    };
+    wire::notification(
+        method,
+        json!({
+            "threadId": turn.thread_id, "turnId": turn.id, "item": item, time_field: now_millis(),
+        }),
+    )
+}
+
+/// 마지막으로 준 id 가 커서이다. 앞에 새 턴이 생겨도 다음 쪽이 밀리지 않는다.
+fn page<T>(
+    entries: &[T],
+    params: &Value,
+    id: impl Fn(&T) -> Option<&str>,
+    value: impl Fn(&T) -> Value,
+) -> RequestResult<Value> {
+    let start = match params["cursor"].as_str() {
+        None => 0,
+        Some(cursor) => {
+            1 + entries
+                .iter()
+                .position(|entry| id(entry) == Some(cursor))
+                .ok_or_else(|| invalid("unknown cursor"))?
+        }
+    };
+    let limit = params["limit"].as_u64().map_or(MAX_PAGE_ENTRIES, |limit| {
+        limit.clamp(1, MAX_PAGE_ENTRIES as u64) as usize
+    });
+    let mut data = Vec::new();
+    let mut bytes = 0;
+    for entry in entries[start..].iter().take(limit) {
+        let entry = value(entry);
+        bytes += entry.to_string().len();
+        if bytes > MAX_PAGE_BYTES && !data.is_empty() {
+            break;
+        }
+        data.push(entry);
+    }
+    let next = (start + data.len() < entries.len())
+        .then(|| id(&entries[start + data.len() - 1]))
+        .flatten();
+    Ok(json!({ "data": data, "nextCursor": next }))
+}
+
+fn now_millis() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
