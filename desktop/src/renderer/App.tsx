@@ -46,7 +46,7 @@ import { TaskEditor, type TaskDraftSource } from "./kernel/TaskEditor";
 import { IssuePanel } from "./kernel/IssuePanel";
 import type { IssueDecisionAttention, KernelInterest } from "./kernel/kernelConnection";
 import { executionText, isRemoteExecution } from "./session/akraExecution";
-import { CHATGPT_POC_HOST, DesktopSession, type ForkThreadOutcome, remoteHostBridge } from "./session/desktopSession";
+import { CHATGPT_POC_HOST, CLAUDE_HOST, DesktopSession, type ForkThreadOutcome, remoteHostBridge } from "./session/desktopSession";
 import { reconcileRemoteSessions } from "./session/remoteSessions";
 import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
 import { ConversationStoreContext, desktopSessionStore, openThreadCwd, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
@@ -115,7 +115,24 @@ function ExecutionNote() {
   return execution ? <span data-testid="remote-execution">{executionText(execution)}</span> : null;
 }
 
+/** 새 Claude 대화의 작업 폴더이다. 지금 보는 화면의 폴더를 쓰고, 없으면 사용자에게 묻는다. */
+async function claudeFolder(): Promise<string | null> {
+  const { view, remoteHost, homeCwd } = useUiStore.getState();
+  const shown = view === "remote" && remoteHost === CLAUDE_HOST ? openThreadCwd(remoteHostStore(CLAUDE_HOST).getState())
+    : view === "home" ? homeCwd : null;
+  return shown ?? openThreadCwd(useDesktopStore.getState()) ?? homeCwd ?? await window.akra.chooseFolder();
+}
+
 function WritableRemoteBanner({ host }: { host: string }) {
+  const cwd = useConversationStore(openThreadCwd);
+  if (host === CLAUDE_HOST) return (
+    <div className="banner" data-testid="remote-banner" data-remote-writes="limited">
+      <span data-testid="remote-source">
+        <strong>Claude Code</strong>{cwd && <> · 작업 폴더 <code>{cwd}</code></>} · 파일은 묻지 않고 고칩니다. 명령은 이 폴더만
+        쓸 수 있고 네트워크가 없는 sandbox 에서 실행합니다. 그 밖의 권한 요청은 자동으로 거절합니다.
+      </span>
+    </div>
+  );
   if (host === CHATGPT_POC_HOST) return (
     <div className="banner poc-banner" data-testid="remote-banner" data-remote-writes="limited">
       <div data-testid="remote-source">
@@ -644,7 +661,7 @@ export function App() {
     if (state.openThreadId === threadId && state.transcript?.threadId === threadId) return;
     void remoteSessions.current.get(host)?.openThread(threadId);
   }, []);
-  // 쓰기를 허용한 원격 호스트에 새 대화를 만든다 (plan 37 A2). 로컬 폴더는 보내지 않는다.
+  // 쓰기를 허용한 원격 호스트에 새 대화를 만든다 (plan 37 A2). 로컬 폴더는 Claude host 에만 보낸다.
   const [chatStart, setChatStart] = useState<ChatStart | null>(null);
   const [setup, setSetup] = useState<ChatStart["mode"] | null>(null);
   const chatConnected = remoteHostStore(CHATGPT_POC_HOST)(s => s.connection?.phase === "connected");
@@ -685,7 +702,9 @@ export function App() {
     const current = remoteSessions.current.get(host);
     if (!current || !useUiStore.getState().remoteWriteHosts.includes(host)) return;
     try {
-      const threadId = await current.startThread(null, undefined, toolHost);
+      const cwd = host === CLAUDE_HOST ? await claudeFolder() : null;
+      if (host === CLAUDE_HOST && !cwd) return;
+      const threadId = await current.startThread(cwd, undefined, toolHost);
       visit({ view: "remote", host, threadId });
     } catch (error) {
       toast(`새 대화를 만들지 못했습니다: ${errorText(error)}`);

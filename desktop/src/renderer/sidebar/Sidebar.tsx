@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { ConnectionState } from "../../shared/bridge";
 import { Icon } from "../design/icons";
+import { CLAUDE_HOST } from "../session/desktopSession";
 import { executionGroups, executionText, toolHostText, type ToolHostList } from "../session/akraExecution";
 import { remoteHostKey, remoteHostStore, useDesktopStore, type WorkspaceFolder, type WorkspaceThread } from "../session/desktopStore";
 import { accountServiceHost, closeChat, closeDot, isDotDockVisible, MOD_KEY, showChat, showDot, showHome, shownRemoteHosts, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
@@ -415,7 +416,7 @@ function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts }: {
         <button type="button" className="project-name" onClick={() => setOpen(!open)} aria-expanded={open}>
           <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
           <Icon name="globe" size={14} />
-          <span className="project-fixed">{poc ? "ChatGPT PoC" : host === "cloud" ? "클라우드" : host}</span>
+          <span className="project-fixed">{poc ? "ChatGPT PoC" : host === "cloud" ? "클라우드" : host === CLAUDE_HOST ? "Claude Code" : host}</span>
           <span className="project-note">{access}</span>
         </button>
         {onStartThread && (

@@ -238,6 +238,8 @@ export const LIMITED_WRITE_METHODS: ReadonlySet<string> = new Set(["thread/start
 
 /** ChatGPT PoC shim 의 host id 이다 (Gateway `CHATGPT_SHIM_HOST_ID`). 이 host 만 도구 승인 카드에 답한다 (C3). */
 export const CHATGPT_POC_HOST = "chatgpt-poc";
+/** Claude Code host 의 id 이다 (plan 17 R7, Gateway `CLAUDE_HOST_ID`). 이 PC 의 작업 폴더에서 실행하므로 `cwd` 를 보낸다. */
+export const CLAUDE_HOST = "claude";
 /** shim 이 ChatGPT 도구 승인 카드를 보내는 서버 요청이다. 수락은 "Allow once", 거절과 취소는 "Deny" 이다. */
 const CHATGPT_APPROVAL_METHOD = "mcpServer/elicitation/request";
 
@@ -830,7 +832,7 @@ export class DesktopSession {
     }, baseCommit);
   }
 
-  /** `cwd` 가 null 이면 보내지 않는다: 쓰기를 허용한 원격 host 는 로컬 폴더를 모른다 (plan 37 A2). */
+  /** `cwd` 가 null 이면 보내지 않는다: Claude 를 뺀 원격 host 는 로컬 폴더를 모른다 (plan 37 A2). */
   /** `toolHost` 는 ChatGPT PoC host 의 tool host id 이다. null 은 도구 없음, undefined 는 보내지 않는다 (기본값, plan 38 §5.2). */
   async startThread(cwd: string | null, isolated?: {
     workspace: PreparedWorkspace; isActive(): boolean; markStartRequested(): void;
@@ -866,7 +868,7 @@ export class DesktopSession {
       ...workspaceThread(response.thread, transcript.title),
       branch: isolated?.workspace.branch ?? response.thread.gitInfo?.branch ?? null,
     });
-    if (!this.readOnly && !response.thread.ephemeral && !response.thread.parentThreadId && !isAgentThreadSource(response.thread.threadSource)
+    if (!response.thread.ephemeral && !response.thread.parentThreadId && !isAgentThreadSource(response.thread.threadSource)
         && !this.renamedThreads.has(response.thread.id)) {
       this.provisionalTitles.register(response.thread.id, response.thread.name, response.thread.preview);
     }

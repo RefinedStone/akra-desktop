@@ -1,0 +1,110 @@
+// 화면 시험 (plan 17 R7 C3): Claude host 에 새 대화를 만들고 한 턴을 보낸다. 실제 claude 와 모델 턴은 쓰지 않는다.
+// 가짜 Gateway 의 host `claude` 가 대신한다. 다른 원격 host 와 달리 이 PC 의 작업 폴더를 보낸다.
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const electronPath = createRequire(import.meta.url)("electron");
+const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
+
+const HOST = "claude";
+const messages = readFileSync(fake.THREAD_START_RECORDING, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(JSON.parse(line).text));
+const recordedRequest = messages.find((message) => message.method === "thread/start");
+const recordedStart = messages.find((message) => message.id === recordedRequest.id && message.method === undefined).result;
+
+let thread = null;
+const starts = [];
+const turnInputs = [];
+const endpoint = fake.uniqueTestEndpoint();
+const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING, fake.THREAD_START_RECORDING], {
+  hosts: [HOST],
+  appServer(method, params) {
+    if (method === "thread/start") {
+      starts.push(params);
+      thread = { ...recordedStart.thread, id: "claude-e2e", cwd: params.cwd, turns: [] };
+      return { result: { ...recordedStart, cwd: params.cwd, model: "claude", thread } };
+    }
+    if (method === "turn/start" && params.threadId === thread?.id) {
+      turnInputs.push(params.input);
+      return { result: { turn: { id: "turn-1", status: "inProgress", error: null, items: [] } } };
+    }
+    return undefined;
+  },
+});
+const userData = mkdtempSync(join(tmpdir(), "akra-e2e-claude-"));
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData, AKRA_HOME: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+const failures = [];
+const check = (name, ok) => {
+  console.log(`${ok ? "PASS" : "FAIL"} ${name}`);
+  if (!ok) failures.push(name);
+};
+
+const app = await electron.launch({ executablePath: electronPath, args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+try {
+  const page = await app.firstWindow();
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await page.getByTestId("thread-entry").first().click({ timeout: 15_000 });
+  check("Claude is not shown before the user allows it", (await page.getByTestId("remote-host").count()) === 0);
+
+  await page.getByTestId("settings-open").click();
+  const allow = page.getByTestId(`settings-remote-write-${HOST}`);
+  await allow.waitFor({ timeout: 10_000 });
+  check("the permission is off by default and names Claude Code",
+    !(await allow.isChecked()) && (await page.getByTestId("settings").innerText()).includes("Claude Code 대화 허용"));
+  await allow.check();
+  await page.getByTestId("settings").getByTitle("닫기").click();
+
+  const section = page.locator(`[data-testid="remote-host"][data-host="${HOST}"]`);
+  await section.getByTestId("remote-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 15_000 });
+  await section.getByTestId("remote-new-thread").click();
+  const source = page.getByTestId("remote-source");
+  await source.waitFor({ timeout: 10_000 });
+  check("a new conversation sends the work folder of the open conversation", starts.length === 1 && starts[0].cwd?.endsWith("example-app")
+    && !gateway.receivedMethods.includes("thread/start"));
+  check("the banner names the folder and the sandbox",
+    (await source.innerText()).includes(starts[0].cwd) && (await source.innerText()).includes("sandbox"));
+
+  await page.getByTestId("composer-input").fill("hello Claude");
+  await page.getByTestId("composer-send").click();
+  gateway.sendAppServerNotification("turn/started", { threadId: thread.id, turn: { id: "turn-1", status: "inProgress", error: null, items: [] } }, HOST);
+  await page.getByTestId("composer-interrupt").waitFor({ timeout: 10_000 });
+  // Claude host 가 보내는 모양이다 (src/adapter/outbound/claude_cli/host/items.rs).
+  const at = { threadId: thread.id, turnId: "turn-1" };
+  const userMessage = { type: "userMessage", id: "u1", content: [{ type: "text", text: "hello Claude", text_elements: [] }] };
+  gateway.sendAppServerNotification("item/started", { ...at, item: userMessage, startedAtMs: 1 }, HOST);
+  gateway.sendAppServerNotification("item/completed", { ...at, item: userMessage, completedAtMs: 1 }, HOST);
+  gateway.sendAppServerNotification("item/started", { ...at, item: { type: "agentMessage", id: "a1", text: "" }, startedAtMs: 1 }, HOST);
+  gateway.sendAppServerNotification("item/agentMessage/delta", { ...at, itemId: "a1", delta: "Hello from" }, HOST);
+  await page.getByText("Hello from").waitFor({ timeout: 10_000 });
+  const items = [
+    userMessage,
+    { type: "agentMessage", id: "a1", text: "Hello from Claude" },
+    { type: "commandExecution", id: "c1", command: "ls -a", cwd: thread.cwd, commandActions: [], status: "completed", aggregatedOutput: "a.txt" },
+    { type: "fileChange", id: "f1", status: "completed", changes: [{ path: "a.txt", kind: { type: "update", move_path: null }, diff: "-one\n+two\n" }] },
+    { type: "dynamicToolCall", id: "d1", tool: "Grep", arguments: { pattern: "x" }, status: "completed", success: true, contentItems: [{ type: "inputText", text: "a.txt" }] },
+  ];
+  gateway.sendAppServerNotification("turn/completed", { threadId: thread.id, turn: { id: "turn-1", status: "completed", error: null, items } }, HOST);
+  const turn = page.locator('[data-turn-id="turn-1"][data-status="completed"]');
+  await turn.getByText("Hello from Claude", { exact: true }).waitFor({ timeout: 10_000 });
+  check("the prompt went to the Claude host once", turnInputs.length === 1 && turnInputs[0][0].text === "hello Claude" && !gateway.receivedMethods.includes("turn/start"));
+  check("the first prompt names the conversation", await section.getByTestId("remote-thread-entry").filter({ hasText: "hello Claude" }).count() === 1);
+  check("there is no model choice that the host would refuse", (await page.getByTestId("next-turn-settings").count()) === 0);
+  if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT, animations: "disabled" });
+} catch (error) {
+  check(`flow finished without error (${String(error).split("\n")[0]})`, false);
+} finally {
+  // 창을 닫으면 앱이 끝난다. app.close() 는 쓰지 않는다 (P2 기록 참고).
+  const exited = new Promise((resolve) => app.process().once("exit", resolve));
+  for (const window of app.windows()) await window.close();
+  await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000))]);
+  await gateway.close();
+  rmSync(userData, { recursive: true, force: true, maxRetries: 5 });
+}
+process.exit(failures.length === 0 ? 0 : 1);
