@@ -762,7 +762,7 @@ parallel, Git, or GitHub authority.
 ### Claude workers
 
 A parallel agent profile with `"engine": "claude"` runs its new worker turns with the unmodified `claude` CLI
-from `PATH`. All other profiles, planning workers, and conversations stay on Codex. It needs a native install of
+from `PATH`. All other profiles and all conversations stay on Codex. It needs a native install of
 Claude Code 2.1.259 or later; the npm `claude.cmd` shim on Windows is not supported.
 
 - One process runs one turn: `claude -p --output-format stream-json`, with the prompt on stdin. The thread id is
@@ -779,6 +779,10 @@ Claude Code 2.1.259 or later; the npm `claude.cmd` shim on Windows is not suppor
 - Background commands and background subagents are off, so a turn cannot end before its work ends.
 - A turn completes only when the last result reports success and the process exits with 0. A stop request sends
   SIGTERM, so Claude ends its own shell commands, and kills the process tree after 5 seconds.
+- `AKRA_PLANNING_WORKER_ENGINE=claude` also runs the hidden planning workers with this CLI. The default is `codex`;
+  an unknown value gives a warning and uses `codex`. The contract and the parent identity are the same as on Codex. The
+  skill text comes before the prompt, the session is not saved, and a superseded request stops the process. The model
+  is the default of the `claude` user.
 - Not available: steering a running Claude worker, and the prompt log. Desktop cannot open a Claude worker thread.
 - Tests use a fake `claude`. No run with the real CLI and an account has been recorded.
 
