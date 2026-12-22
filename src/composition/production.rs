@@ -42,7 +42,9 @@ use crate::adapter::outbound::github::{
 use crate::adapter::outbound::mcp_hub::{
     CodexMcpHubBackend, GatewayRoutedMcpHubBackend, NotionResourceVersionAdapter,
 };
-use crate::adapter::outbound::parallel_worker_engine::ParallelWorkerEngineAdapter;
+use crate::adapter::outbound::parallel_worker_engine::{
+    ParallelWorkerEngineAdapter, planning_thread_launcher,
+};
 use crate::adapter::outbound::telegram::CurlTelegramBotAdapter;
 use crate::application::port::inbound::admin_debug_port::{
     AdminDebugHarnessConfig, AdminDebugPort,
@@ -1735,7 +1737,7 @@ fn build_shared_ports_with_app_server(
             planning_authority_adapter.clone(),
         ));
     let planning_worker_port: Arc<dyn PlanningWorkerPort> = Arc::new(
-        AppServerPlanningWorkerAdapter::new(app_server_adapter.clone()),
+        AppServerPlanningWorkerAdapter::new(planning_thread_launcher(&app_server_adapter)),
     );
     let parallel_agent_worker_port: Arc<dyn ParallelAgentWorkerPort> =
         Arc::new(ParallelWorkerEngineAdapter::new(

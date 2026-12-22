@@ -1,9 +1,17 @@
 //! 실제 `claude` 를 부르지 않는다. 문서의 메시지 형식을 내보내는 셸 스크립트로 시험한다.
 use std::os::unix::fs::PermissionsExt;
+use std::sync::Arc;
 use std::thread;
 
 use super::*;
+use crate::adapter::outbound::app_server::{
+    AppServerPlanningWorkerAdapter, PlanningWorkerContract,
+};
 use crate::application::port::conversation_stream::conversation_stream_channel;
+use crate::application::port::outbound::planning_worker_port::{
+    PlanningWorkerOperation, PlanningWorkerPort, PlanningWorkerRequest,
+};
+use crate::domain::planning::PostTurnContinuationGate;
 use crate::domain::turn_terminal::ConversationTurnErrorInfo;
 
 const INIT: &str = r#"printf '{"type":"system","subtype":"init","session_id":"%s","cwd":"%s","model":"claude-test"}\n' "$session" "$PWD""#;
@@ -460,6 +468,8 @@ fn the_worker_environment_turns_background_work_off_and_drops_openai_keys() {
         prompt: "",
         service_name: "test",
         session: Session::Resumed { session_id: "id" },
+        environment: Vec::new(),
+        continuation_permit: None,
     };
     let command = fixture.adapter.command(&request, "id").unwrap();
     let value = |name: &str| {
@@ -479,4 +489,80 @@ fn the_worker_environment_turns_background_work_off_and_drops_openai_keys() {
     );
     assert_eq!(value("OPENAI_API_KEY"), None);
     assert_eq!(value("CODEX_API_KEY"), None);
+}
+
+fn planning_worker(fixture: Fixture) -> (TestDirectory, AppServerPlanningWorkerAdapter) {
+    let skill = fixture.root.0.join("SKILL.md");
+    std::fs::write(&skill, "planning skill").unwrap();
+    let mut launcher = ClaudePlanningThreadLauncher::new(
+        full_access(),
+        PlanningWorkerContract {
+            service_name: "akra-planning-worker",
+            developer_instructions: "planning only",
+            skill_path: skill.display().to_string(),
+        },
+    );
+    launcher.worker.executable = fixture.adapter.executable;
+    (
+        fixture.root,
+        AppServerPlanningWorkerAdapter::new(Arc::new(launcher)),
+    )
+}
+
+fn planning_request(
+    root: &TestDirectory,
+    continuation_permit: Option<PostTurnContinuationPermit>,
+) -> PlanningWorkerRequest {
+    PlanningWorkerRequest {
+        workspace_directory: root.0.join("work").display().to_string(),
+        operation: PlanningWorkerOperation::RefreshQueue,
+        prompt: "refresh the queue".to_string(),
+        parent_thread_id: Some("parent-thread".to_string()),
+        parent_turn_id: Some("parent-turn".to_string()),
+        continuation_permit,
+    }
+}
+
+#[test]
+fn a_planning_turn_keeps_the_planning_contract_and_leaves_no_session() {
+    let (root, worker) = planning_worker(Fixture::new(&format!(
+        "{INIT}\nprintf '{{\"type\":\"assistant\",\"message\":{{\"id\":\"m\",\"content\":[{{\"type\":\"text\",\"text\":\"%s %s\"}}]}}}}\\n' \
+         \"$AKRA_PLANNING_TOOL_PARENT_THREAD_ID\" \"$AKRA_PLANNING_TOOL_PARENT_TURN_ID\"\n{SUCCESS}"
+    )));
+
+    let response = worker
+        .run_planning_session(planning_request(&root, None))
+        .unwrap();
+
+    assert_eq!(
+        response.final_agent_message.as_deref(),
+        Some("parent-thread parent-turn")
+    );
+    let read = |name: &str| std::fs::read_to_string(root.0.join(name)).unwrap();
+    assert_eq!(read("stdin"), "planning skill\n\nrefresh the queue");
+    assert!(read("args").contains("--no-session-persistence\n"));
+    assert!(read("args").ends_with("--append-system-prompt\nplanning only\n"));
+}
+
+#[test]
+fn a_superseded_planning_turn_stops() {
+    let (root, worker) = planning_worker(Fixture::new(&format!("{INIT}\nsleep 30 &\nwait")));
+    let gate = PostTurnContinuationGate::default();
+    let request = planning_request(&root, Some(gate.capture()));
+    let log = root.0.join("stdin");
+    let started = Instant::now();
+    let superseder = thread::spawn(move || {
+        while !log.exists() && started.elapsed() < Duration::from_secs(10) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let launched = log.exists();
+        gate.advance();
+        launched
+    });
+
+    let result = worker.run_planning_session(request);
+
+    assert!(superseder.join().unwrap(), "claude was not launched");
+    assert!(result.is_err());
+    assert!(started.elapsed() < Duration::from_secs(20));
 }

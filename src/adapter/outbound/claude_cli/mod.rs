@@ -1,5 +1,6 @@
-//! 병렬 작업자의 턴을 수정하지 않은 `claude` CLI 로 실행한다 (plan 17 R7).
+//! 병렬 작업자와 계획 작업자의 턴을 수정하지 않은 `claude` CLI 로 실행한다 (plan 17 R7).
 //! 실행 한 번이 턴 하나이다. 로그인은 `claude` 가 맡고, Akra 는 그 자격 증명을 읽지 않는다.
+mod planning;
 mod process;
 mod stream;
 
@@ -13,10 +14,11 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, anyhow, bail};
 use serde_json::json;
 
+pub(crate) use self::planning::ClaudePlanningThreadLauncher;
 use self::process::{ClaudeProcess, ProcessOutput};
 use self::stream::{ClaudeEvent, ClaudeResult, ClaudeToolUse};
 use super::app_server::{
-    WorkerExecutionPolicy, WorkerStopSignal, WorkerStopWatch, new_uuid, verified_evidence_root,
+    WorkerExecutionPolicy, WorkerStopSignal, new_uuid, verified_evidence_root,
 };
 use crate::application::port::conversation_stream::{
     ConversationStreamEvent, ConversationStreamSender,
@@ -33,7 +35,7 @@ use crate::domain::conversation_runtime_envelope::{
     ConversationRuntimeRequestedValue, ConversationRuntimeSandboxPolicy,
 };
 use crate::domain::parallel_agent_profile::{claude_session_id, claude_thread_id};
-use crate::domain::planning::canonical_active_planning_file_path;
+use crate::domain::planning::{PostTurnContinuationPermit, canonical_active_planning_file_path};
 use crate::domain::terminal_bridge_attachment::{
     TerminalBridgeAttachmentMode, TerminalBridgeAttachmentProfile, TerminalBridgeRecoveryAnchor,
 };
@@ -57,8 +59,16 @@ pub(crate) struct ClaudeCliWorkerAdapter {
 }
 
 enum Session<'a> {
-    New { developer_instructions: &'a str },
-    Resumed { session_id: &'a str },
+    New {
+        developer_instructions: &'a str,
+    },
+    /// 이어 갈 수 없는 세션이다. Claude 가 기록 파일을 남기지 않는다.
+    Ephemeral {
+        developer_instructions: &'a str,
+    },
+    Resumed {
+        session_id: &'a str,
+    },
 }
 
 struct Turn<'a> {
@@ -67,6 +77,16 @@ struct Turn<'a> {
     prompt: &'a str,
     service_name: &'a str,
     session: Session<'a>,
+    environment: Vec<(&'a str, &'a str)>,
+    continuation_permit: Option<PostTurnContinuationPermit>,
+}
+
+impl Turn<'_> {
+    fn superseded(&self) -> bool {
+        self.continuation_permit
+            .as_ref()
+            .is_some_and(|permit| !permit.is_current())
+    }
 }
 
 struct TurnIdentity {
@@ -107,7 +127,7 @@ impl ClaudeCliWorkerAdapter {
         start_authorization: Option<&dyn ParallelAgentWorkerStartAuthorization>,
     ) -> Result<ConversationTurnTerminalReceipt> {
         let session_id = match turn.session {
-            Session::New { .. } => new_uuid(),
+            Session::New { .. } | Session::Ephemeral { .. } => new_uuid(),
             Session::Resumed { session_id } => session_id.to_string(),
         };
         let identity = TurnIdentity {
@@ -116,7 +136,11 @@ impl ClaudeCliWorkerAdapter {
             session_id,
         };
         let command = self.command(turn, &identity.session_id)?;
-        let stop = self.stop.watch();
+        let watch = self.stop.watch();
+        let stop = || watch.requested(&identity.thread_id, &identity.turn_id) || turn.superseded();
+        if stop() {
+            bail!("claude worker was stopped before its launch");
+        }
 
         // 프로세스 시작이 곧 턴 시작이다. 시작 허가를 `init` 을 볼 때까지 쥔다.
         let action_guard = start_authorization
@@ -172,7 +196,8 @@ impl ClaudeCliWorkerAdapter {
             .args(["--strict-mcp-config", "--disallowedTools", "Monitor"])
             // 지켜보는 사람이 없다. 물어야 하는 호출은 기다리지 않고 거절한다.
             .args(["--permission-prompts", "none"])
-            .args(self.permission_args(turn.evidence_root)?);
+            .args(self.permission_args(turn.evidence_root)?)
+            .envs(turn.environment.iter().copied());
         match turn.session {
             Session::New {
                 developer_instructions,
@@ -180,6 +205,11 @@ impl ClaudeCliWorkerAdapter {
                 "--append-system-prompt",
                 &format!("{developer_instructions}\n\n{REPOSITORY_GUIDE_INSTRUCTION}"),
             ]),
+            Session::Ephemeral {
+                developer_instructions,
+            } => command
+                .args(["--no-session-persistence", "--session-id", session_id])
+                .args(["--append-system-prompt", developer_instructions]),
             Session::Resumed { .. } => command.args(["--resume", session_id]),
         };
         Ok(command)
@@ -250,11 +280,11 @@ impl ClaudeCliWorkerAdapter {
         process: &mut ClaudeProcess,
         cwd: &str,
         identity: &TurnIdentity,
-        stop: &WorkerStopWatch,
+        stop: &dyn Fn() -> bool,
     ) -> Result<Option<String>> {
         let deadline = Instant::now() + self.init_timeout;
         loop {
-            if stop.requested(&identity.thread_id, &identity.turn_id) {
+            if stop() {
                 bail!("claude worker was stopped before its turn started");
             }
             if Instant::now() >= deadline {
@@ -305,7 +335,9 @@ impl ClaudeCliWorkerAdapter {
         event_sender: &ConversationStreamSender,
     ) -> Result<()> {
         let mode = match turn.session {
-            Session::New { .. } => TerminalBridgeAttachmentMode::ProviderLaunch,
+            Session::New { .. } | Session::Ephemeral { .. } => {
+                TerminalBridgeAttachmentMode::ProviderLaunch
+            }
             Session::Resumed { .. } => TerminalBridgeAttachmentMode::ProviderReattach,
         };
         let request = ConversationRuntimeConfigurationRequest {
@@ -354,13 +386,13 @@ impl ClaudeCliWorkerAdapter {
 fn stream_turn(
     process: &mut ClaudeProcess,
     identity: &TurnIdentity,
-    stop: &WorkerStopWatch,
+    stop: &dyn Fn() -> bool,
     event_sender: &ConversationStreamSender,
 ) -> Result<(ConversationTurnTerminalOutcome, Vec<String>)> {
     let mut last_result = None;
     let mut planning_paths = Vec::new();
     loop {
-        if stop.requested(&identity.thread_id, &identity.turn_id) {
+        if stop() {
             process.stop();
             return Ok((ConversationTurnTerminalOutcome::Interrupted, planning_paths));
         }
@@ -531,6 +563,8 @@ impl ParallelAgentWorkerPort for ClaudeCliWorkerAdapter {
                 prompt: request.prompt,
                 service_name: request.service_name,
                 session: Session::Resumed { session_id },
+                environment: Vec::new(),
+                continuation_permit: None,
             },
             &event_sender,
             Some(start_authorization),
@@ -555,5 +589,7 @@ fn new_turn<'a>(request: &ParallelAgentWorkerStreamRequest<'a>) -> Turn<'a> {
         session: Session::New {
             developer_instructions: request.developer_instructions,
         },
+        environment: Vec::new(),
+        continuation_permit: None,
     }
 }
