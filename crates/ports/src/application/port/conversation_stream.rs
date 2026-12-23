@@ -555,8 +555,8 @@ pub enum ConversationRuntimeEnvelopeProjectionRejection {
     ),
 }
 
-#[cfg(test)]
-pub(crate) fn confirmed_test_terminal_receipt()
+#[cfg(any(test, feature = "test-support"))]
+pub fn confirmed_test_terminal_receipt()
 -> crate::domain::turn_terminal::ConversationTurnTerminalReceipt {
     use crate::domain::turn_terminal::{
         ConversationTurnApplicationDelivery, ConversationTurnTerminalReceipt,
@@ -566,8 +566,8 @@ pub(crate) fn confirmed_test_terminal_receipt()
         .with_application_delivery(ConversationTurnApplicationDelivery::Confirmed)
 }
 
-#[cfg(test)]
-pub(crate) fn emit_confirmed_test_terminal_receipt(
+#[cfg(any(test, feature = "test-support"))]
+pub fn emit_confirmed_test_terminal_receipt(
     event_sender: &ConversationStreamSender,
     thread_id: &str,
     cwd: &str,

@@ -1,6 +1,6 @@
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::collections::BTreeMap;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::{Mutex, OnceLock};
 
 use anyhow::{Result, anyhow};
@@ -84,7 +84,7 @@ pub struct PlanningTaskAuthorityMutationRecord {
     pub provenance: TaskMutationProvenance,
 }
 
-pub(crate) fn task_authority_mutation_records(
+pub fn task_authority_mutation_records(
     previous: Option<&TaskAuthorityDocument>,
     next: &TaskAuthorityDocument,
     planning_revision: i64,
@@ -401,10 +401,10 @@ pub fn load_consistent_planning_authority_snapshots(
  * `NoopPlanningTaskRepositoryPort`는 tests가 DB adapter 없이 authority revision 흐름을 연습하기 위한
  * in-memory fake다. Production composition은 실제 repository boundary를 명시적으로 주입한다.
  */
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub struct NoopPlanningTaskRepositoryPort;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl PlanningTaskRepositoryPort for NoopPlanningTaskRepositoryPort {
     // direction snapshot 전역 map에서 workspace별 값을 복제해 반환한다.
     fn load_direction_authority_snapshot(
@@ -727,7 +727,7 @@ impl PlanningTaskRepositoryPort for NoopPlanningTaskRepositoryPort {
  * `OnceLock`은 첫 호출 때만 `Mutex<BTreeMap<...>>`을 만들고 이후에는 같은 인스턴스를 공유한다.
  * 실제 adapter가 없는 경로에서도 여러 service 인스턴스가 같은 process 안에서 snapshot을 다시 읽을 수 있다.
  */
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn noop_task_authority_store() -> &'static Mutex<BTreeMap<String, PlanningTaskAuthoritySnapshot>> {
     static STORE: OnceLock<Mutex<BTreeMap<String, PlanningTaskAuthoritySnapshot>>> =
         OnceLock::new();
@@ -739,7 +739,7 @@ fn noop_task_authority_store() -> &'static Mutex<BTreeMap<String, PlanningTaskAu
  * task authority와 저장소를 분리해 clear/commit이 서로 간섭하지 않도록 만들고,
  * 두 문서가 독립적인 revision 흐름을 갖는다는 포트 계약도 테스트 double에서 그대로 보존한다.
  */
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn noop_direction_authority_store()
 -> &'static Mutex<BTreeMap<String, PlanningDirectionAuthoritySnapshot>> {
     static STORE: OnceLock<Mutex<BTreeMap<String, PlanningDirectionAuthoritySnapshot>>> =
@@ -747,13 +747,13 @@ fn noop_direction_authority_store()
     STORE.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn noop_planning_revision_store() -> &'static Mutex<BTreeMap<String, i64>> {
     static STORE: OnceLock<Mutex<BTreeMap<String, i64>>> = OnceLock::new();
     STORE.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn noop_task_authority_mutation_store()
 -> &'static Mutex<BTreeMap<String, Vec<PlanningTaskAuthorityMutationRecord>>> {
     static STORE: OnceLock<Mutex<BTreeMap<String, Vec<PlanningTaskAuthorityMutationRecord>>>> =

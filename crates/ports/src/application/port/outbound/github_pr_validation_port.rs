@@ -791,7 +791,7 @@ fn timestamp_at_or_after(observed: &str, lower_bound: &str) -> bool {
     }
 }
 
-pub(crate) fn opaque_id_order(
+pub fn opaque_id_order(
     left: Option<&GithubOpaqueId>,
     right: Option<&GithubOpaqueId>,
 ) -> std::cmp::Ordering {

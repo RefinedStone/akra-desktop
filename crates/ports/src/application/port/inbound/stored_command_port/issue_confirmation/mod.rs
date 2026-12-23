@@ -223,13 +223,13 @@ pub struct VerifiedHumanConfirmation {
 
 /// broker가 확인을 소비하고 성공으로 답했다는 증거이다. 그 응답을 읽는 Gateway의 비공개 타입 하나만 구현한다.
 /// 다른 crate의 구현은 컴파일러가 막지 못하므로 경계 시험이 구현과 발급을 한 곳으로 고정한다.
-pub(crate) trait BrokerVerifiedAction {
+pub trait BrokerVerifiedAction {
     fn into_verified_parts(self) -> (IssueConfirmationTarget, String);
 }
 
 impl VerifiedHumanConfirmation {
     /// broker 검증 증거를 한 번 쓰고 발급한다.
-    pub(crate) fn from_verified(
+    pub fn from_verified(
         action: impl BrokerVerifiedAction,
     ) -> Result<Self, IssueConfirmationError> {
         let (target, confirmation_ref) = action.into_verified_parts();
@@ -237,8 +237,8 @@ impl VerifiedHumanConfirmation {
     }
 
     /// 시험에서만 broker 없이 만든다.
-    #[cfg(test)]
-    pub(crate) fn verified_in_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn verified_in_test(
         target: IssueConfirmationTarget,
         confirmation_ref: String,
     ) -> Result<Self, IssueConfirmationError> {

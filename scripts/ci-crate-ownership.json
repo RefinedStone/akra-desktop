@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 5,
+  "revision": 6,
   "baselineSha": "caf1da09aa561d1510b3271cc663b8e5bf3a0690",
   "rootPackage": "akra-ade",
   "packages": [
@@ -13,6 +13,7 @@
         "akra-issue-core",
         "akra-native",
         "akra-platform",
+        "akra-ports",
         "akra-verification",
         "akra-verification-native"
       ],
@@ -81,6 +82,22 @@
       "consumerCoverage": "full",
       "sourcePrefixes": [
         "crates/platform/"
+      ],
+      "externalInputs": []
+    },
+    {
+      "name": "akra-ports",
+      "manifest": "crates/ports/Cargo.toml",
+      "state": "active",
+      "workspaceDependencies": [
+        "akra-domain",
+        "akra-issue-core",
+        "akra-platform",
+        "akra-verification"
+      ],
+      "consumerCoverage": "full",
+      "sourcePrefixes": [
+        "crates/ports/"
       ],
       "externalInputs": []
     },
@@ -1522,6 +1539,21 @@
       "features": "default-and-all",
       "ignored": "preserve",
       "retainedRoot": "src/runtime_roots.rs keeps the tests that read outer layers. src/test_utils.rs re-exports the helpers and keeps the fixtures of outer layers."
+    },
+    {
+      "source": "src/application/port/",
+      "destination": "crates/ports/src/application/port/",
+      "owner": "akra-ports",
+      "kind": "production-and-unit-tests",
+      "oldTestPrefix": "application::port::",
+      "newTestPrefix": "application::port::",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "features": "default-and-all",
+      "ignored": "preserve"
     }
   ],
   "nativeCandidates": [
@@ -1890,8 +1922,8 @@
     },
     {
       "name": "VaultUserConfirmation",
-      "owner": "akra-ade",
-      "source": "src/application/port/vault_unlock_grant.rs",
+      "owner": "akra-ports",
+      "source": "crates/ports/src/application/port/vault_unlock_grant.rs",
       "privateFields": [
         "issue",
         "session_id"
@@ -1899,13 +1931,13 @@
       "forbiddenDerives": [
         "Deserialize"
       ],
-      "construction": "VaultGrantLedger::confirm from a live grant; EvidenceVaultUnlockService owns the only ledger",
+      "construction": "VaultGrantLedger::confirm from a live grant; EvidenceVaultUnlockService owns the only ledger; compile-fail external construction and deserialization contract",
       "boundary": "retain restricted constructors, no serialization of plaintext/key, zeroize"
     },
     {
       "name": "VerifiedHumanConfirmation",
-      "owner": "akra-ade",
-      "source": "src/application/port/inbound/stored_command_port/issue_confirmation/mod.rs",
+      "owner": "akra-ports",
+      "source": "crates/ports/src/application/port/inbound/stored_command_port/issue_confirmation/mod.rs",
       "privateFields": [
         "target",
         "confirmation_ref"
@@ -1913,12 +1945,12 @@
       "forbiddenDerives": [
         "Deserialize"
       ],
-      "construction": "from_verified with the private broker reply value of gateway/confirmation.rs"
+      "construction": "from_verified with the private broker reply value of gateway/confirmation.rs; compile-fail external construction and deserialization contract"
     },
     {
       "name": "verification-owner-run-token",
-      "owner": "akra-ade",
-      "boundary": "Retained in the root repository port: private construction, redacted Debug and no external deserialization. Independent verification facts and capture do not create owner/run authority."
+      "owner": "akra-ports",
+      "boundary": "Retained in the akra-ports repository port: private construction, redacted Debug and no external deserialization. Independent verification facts and capture do not create owner/run authority."
     },
     {
       "name": "PinnedNativeExecutable",

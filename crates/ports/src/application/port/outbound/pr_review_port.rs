@@ -11,7 +11,7 @@ use crate::domain::{
     pr_review::{ReviewMode, ReviewRecord},
 };
 
-pub(crate) const MAX_DIFF_BYTES: usize = 96 * 1024;
+pub const MAX_DIFF_BYTES: usize = 96 * 1024;
 
 pub struct ReviewInput {
     pub title: String,
@@ -59,7 +59,7 @@ pub enum ReviewProgress {
 }
 
 /// A prepared, tool-free model request whose PR data stays with the watcher.
-pub(crate) trait PrReviewModelCall: Send + Sync {
+pub trait PrReviewModelCall: Send + Sync {
     fn complete<'a>(
         &'a self,
         model: &'a str,

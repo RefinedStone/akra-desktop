@@ -5,8 +5,8 @@
  */
 pub mod admin_debug_port;
 pub mod app_server_prompt_log_query_port;
-pub(crate) mod conversation_auxiliary_port;
-pub(crate) mod extension_host_port;
+pub mod conversation_auxiliary_port;
+pub mod extension_host_port;
 // issue handoff port 는 이슈 인계에 쓸 공유본을 준다 (#2428).
 pub mod issue_automation_policy_query_port;
 pub mod issue_handoff_port;
@@ -35,19 +35,19 @@ pub mod resource_version_provider_port;
 pub mod review_center_query_port;
 pub mod stored_command_port;
 pub mod task_delivery_evidence_port;
-pub(crate) mod task_evidence_maintenance_port;
+pub mod task_evidence_maintenance_port;
 pub mod task_evidence_query_port;
 // telegram issue port 는 Telegram 의 이슈 결정 알림과 답이다 (IA8-3).
 pub mod telegram_issue_port;
-pub(crate) mod turn_activity_port;
-pub(crate) mod web_conversation_port;
+pub mod turn_activity_port;
+pub mod web_conversation_port;
 pub mod work_context_port;
 // 명시적인 이슈 폼 설치 요청은 서비스 구현이 아닌 이 경계로 들어간다.
 pub mod issue_form_install_port;
 
 pub mod issue_intervention_port;
-pub(crate) mod vault_maintenance_port;
-pub(crate) mod vault_restore_session_port;
+pub mod vault_maintenance_port;
+pub mod vault_restore_session_port;
 
 pub mod conversation_workspace_port;
 

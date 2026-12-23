@@ -57,9 +57,12 @@ struct PatternDebtRule {
     reason: &'static str,
 }
 
+/// The application layer has its contracts in `akra-ports` and its services in the root (plan 50).
+const APPLICATION_ROOTS: [&str; 2] = ["src/application", "crates/ports/src/application"];
+
 const HEXAGONAL_GUARDED_ROOTS: &[&str] = &[
     "crates/domain/src/domain",
-    "src/application/port",
+    "crates/ports/src/application/port",
     "src/application/service",
     "src/core",
     "src/adapter/inbound",
@@ -146,6 +149,7 @@ fn root_names_the_layer_crates_only_through_its_reexports() {
                 "src/test_utils.rs",
             ],
         ),
+        ("akra_ports", &["src/application/mod.rs"]),
     ] {
         let direct = rust_files_under(&root.join("src"))
             .into_iter()
@@ -182,11 +186,11 @@ fn domain_layer_has_no_runtime_ui_or_io_dependencies() {
 
 const GOAL_HEADLESS_PATHS: &[&str] = &[
     "crates/domain/src/domain/goal_orchestration",
-    "src/application/port/outbound/goal_orchestration_port.rs",
+    "crates/ports/src/application/port/outbound/goal_orchestration_port.rs",
     "src/application/service/goal_orchestration.rs",
     "crates/domain/src/domain/goal.rs",
     "crates/domain/src/domain/goal",
-    "src/application/port/outbound/goal_port.rs",
+    "crates/ports/src/application/port/outbound/goal_port.rs",
     "src/application/service/goals.rs",
     "src/application/service/goals",
 ];
@@ -313,12 +317,14 @@ fn goal_execution_and_policy_share_the_headless_dependency_boundary() {
 #[test]
 fn application_layer_has_no_concrete_adapter_dependencies() {
     // Static guard: application may depend on ports, but concrete adapter imports are architectural leaks.
-    assert_no_forbidden_references(BoundaryRule {
-        name: "application must depend on ports and domain, not concrete adapters",
-        root: "src/application",
-        fix: "use a port trait under src/application/port, implement it in src/adapter, and connect the two in src/composition",
-        forbidden_patterns: &["crate::adapter::"],
-    });
+    for root in APPLICATION_ROOTS {
+        assert_no_forbidden_references(BoundaryRule {
+            name: "application must depend on ports and domain, not concrete adapters",
+            root,
+            fix: "use a port trait under crates/ports/src/application/port, implement it in src/adapter, and connect the two in src/composition",
+            forbidden_patterns: &["crate::adapter::"],
+        });
+    }
 }
 
 #[test]
@@ -342,8 +348,9 @@ fn startup_service_expresses_local_environment_effects_through_its_outbound_port
         ],
     );
 
-    let port = fs::read_to_string("src/application/port/outbound/startup_probe_port.rs")
-        .expect("startup probe port should load");
+    let port =
+        fs::read_to_string("crates/ports/src/application/port/outbound/startup_probe_port.rs")
+            .expect("startup probe port should load");
     let adapter = fs::read_to_string("src/adapter/outbound/app_server/mod.rs")
         .expect("app-server adapter should load");
     assert!(port.contains("fn load_local_startup_prerequisites("));
@@ -355,7 +362,7 @@ fn application_services_have_no_direct_infrastructure_io() {
     assert_no_forbidden_references(BoundaryRule {
         name: "application services must express filesystem, process, environment, and Git effects through outbound ports",
         root: "src/application/service",
-        fix: "add or use an outbound port under src/application/port/outbound for the effect and implement it in src/adapter/outbound",
+        fix: "add or use an outbound port under crates/ports/src/application/port/outbound for the effect and implement it in src/adapter/outbound",
         forbidden_patterns: &[
             "crate::git_execution_guard",
             "crate::git_subprocess",
@@ -403,7 +410,7 @@ fn hexagonal_boundary_guards_cover_at_least_ninety_percent_of_rust_sources() {
 fn application_ports_do_not_depend_on_service_implementations_or_outer_layers() {
     assert_no_forbidden_references(BoundaryRule {
         name: "application ports must own contracts without depending on implementations or outer layers",
-        root: "src/application/port",
+        root: "crates/ports/src/application/port",
         fix: "keep only the trait and its request, response, and error types in the port; move the implementation into an adapter",
         forbidden_patterns: &[
             "crate::application::service::",
@@ -430,7 +437,7 @@ fn platform_and_port_sources_with_their_tests_do_not_look_outward() {
         "crate::core",
     ];
     let repo_root = repo_root();
-    let mut sources = rust_files_under(&repo_root.join("src/application/port"))
+    let mut sources = rust_files_under(&repo_root.join("crates/ports/src/application/port"))
         .into_iter()
         .map(|path| (path, OUTSIDE_PORTS))
         .collect::<Vec<_>>();
@@ -476,7 +483,12 @@ mod gateway_surfaces;
 fn web_execution_stays_outside_kernel_and_domain() {
     assert_no_forbidden_references_in_paths(
         "kernel, domain, and application use ports for direct browser execution",
-        &["src/core", "crates/domain/src/domain", "src/application"],
+        &[
+            "src/core",
+            "crates/domain/src/domain",
+            "crates/ports/src/application",
+            "src/application",
+        ],
         &[
             "electron::",
             "chromiumoxide::",
@@ -553,8 +565,8 @@ const ISSUE_AUTOMATION_BOUNDARY_PATHS: &[&str] = &[
     "src/application/service/issue_automation",
     "src/application/service/issue_automation_policy.rs",
     "src/application/service/issue_automation_policy",
-    "src/application/port/inbound/issue_automation_policy_query_port.rs",
-    "src/application/port/outbound/issue_automation_policy_source_port.rs",
+    "crates/ports/src/application/port/inbound/issue_automation_policy_query_port.rs",
+    "crates/ports/src/application/port/outbound/issue_automation_policy_source_port.rs",
     "src/adapter/outbound/filesystem/issue_automation_policy.rs",
     "src/adapter/outbound/filesystem/issue_automation_policy",
     "src/application/service/issue_collection.rs",
@@ -563,16 +575,16 @@ const ISSUE_AUTOMATION_BOUNDARY_PATHS: &[&str] = &[
     "src/application/service/issue_triage",
     "src/application/service/issue_coordinator.rs",
     "src/application/service/issue_coordinator",
-    "src/application/port/outbound/issue_work_execution_port.rs",
+    "crates/ports/src/application/port/outbound/issue_work_execution_port.rs",
     "src/application/service/issue_decision.rs",
     "src/application/service/issue_decision",
-    "src/application/port/outbound/issue_collection_origin_port.rs",
+    "crates/ports/src/application/port/outbound/issue_collection_origin_port.rs",
     "src/adapter/outbound/git/issue_origin.rs",
-    "src/application/port/outbound/issue_automation_store_port.rs",
-    "src/application/port/outbound/issue_source_port.rs",
-    "src/application/port/outbound/issue_creation_provenance_port.rs",
-    "src/application/port/inbound/issue_form_install_port.rs",
-    "src/application/port/outbound/issue_form_repository_port.rs",
+    "crates/ports/src/application/port/outbound/issue_automation_store_port.rs",
+    "crates/ports/src/application/port/outbound/issue_source_port.rs",
+    "crates/ports/src/application/port/outbound/issue_creation_provenance_port.rs",
+    "crates/ports/src/application/port/inbound/issue_form_install_port.rs",
+    "crates/ports/src/application/port/outbound/issue_form_repository_port.rs",
     "src/application/service/issue_form_install.rs",
     "src/application/service/issue_form_install",
     "src/adapter/outbound/git/issue_form_repository.rs",
@@ -640,18 +652,18 @@ fn issue_automation_stays_independent_and_stores_only_shared_issue_types() {
         "src/application/service/issue_triage.rs",
         "src/application/service/issue_decision.rs",
         "src/application/service/issue_automation_policy.rs",
-        "src/application/port/inbound/issue_automation_policy_query_port.rs",
-        "src/application/port/outbound/issue_automation_policy_source_port.rs",
+        "crates/ports/src/application/port/inbound/issue_automation_policy_query_port.rs",
+        "crates/ports/src/application/port/outbound/issue_automation_policy_source_port.rs",
         "src/adapter/outbound/filesystem/issue_automation_policy.rs",
-        "src/application/port/outbound/issue_automation_store_port.rs",
-        "src/application/port/outbound/issue_source_port.rs",
-        "src/application/port/outbound/issue_creation_provenance_port.rs",
-        "src/application/port/inbound/issue_form_install_port.rs",
-        "src/application/port/outbound/issue_form_repository_port.rs",
+        "crates/ports/src/application/port/outbound/issue_automation_store_port.rs",
+        "crates/ports/src/application/port/outbound/issue_source_port.rs",
+        "crates/ports/src/application/port/outbound/issue_creation_provenance_port.rs",
+        "crates/ports/src/application/port/inbound/issue_form_install_port.rs",
+        "crates/ports/src/application/port/outbound/issue_form_repository_port.rs",
         "src/application/service/issue_form_install.rs",
         "src/adapter/outbound/git/issue_form_repository.rs",
         "src/application/service/issue_source_provenance.rs",
-        "src/application/port/outbound/issue_collection_origin_port.rs",
+        "crates/ports/src/application/port/outbound/issue_collection_origin_port.rs",
         "src/application/service/issue_collection.rs",
         "src/adapter/outbound/git/issue_origin.rs",
         "src/adapter/outbound/github/issue_source.rs",
@@ -673,7 +685,7 @@ fn issue_automation_stays_independent_and_stores_only_shared_issue_types() {
                 .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
             let mut references = issue_automation_dependency_violations(&source);
             if boundary.starts_with("crates/domain/src/domain/")
-                || boundary.starts_with("src/application/port/")
+                || boundary.starts_with("crates/ports/src/application/port/")
             {
                 references.extend(issue_automation_untyped_contract_payloads(&source));
             }
@@ -927,19 +939,22 @@ fn admin_mutations_enter_the_repository_kernel_outside_an_allow_list() {
 
 #[test]
 fn admin_boundary_contracts_are_not_owned_by_service_modules() {
-    let planning_port = fs::read_to_string("src/application/port/inbound/planning_admin_port.rs")
-        .expect("planning admin inbound port should load");
-    let debug_port = fs::read_to_string("src/application/port/inbound/admin_debug_port.rs")
-        .expect("admin debug inbound port should load");
+    let planning_port =
+        fs::read_to_string("crates/ports/src/application/port/inbound/planning_admin_port.rs")
+            .expect("planning admin inbound port should load");
+    let debug_port =
+        fs::read_to_string("crates/ports/src/application/port/inbound/admin_debug_port.rs")
+            .expect("admin debug inbound port should load");
     let profile_domain = fs::read_to_string("crates/domain/src/domain/parallel_agent_profile.rs")
         .expect("parallel agent profile domain should load");
     let profile_service = fs::read_to_string("src/application/service/parallel_agent_profile.rs")
         .expect("parallel agent profile service should load");
     let prompt_domain = fs::read_to_string("crates/domain/src/domain/app_server_prompt_log.rs")
         .expect("app-server prompt-log domain should load");
-    let prompt_outbound =
-        fs::read_to_string("src/application/port/outbound/app_server_prompt_log_port.rs")
-            .expect("app-server prompt-log outbound port should load");
+    let prompt_outbound = fs::read_to_string(
+        "crates/ports/src/application/port/outbound/app_server_prompt_log_port.rs",
+    )
+    .expect("app-server prompt-log outbound port should load");
 
     assert!(planning_port.contains("pub trait PlanningAdminPort"));
     assert!(debug_port.contains("pub trait AdminDebugPort"));
@@ -953,9 +968,10 @@ fn admin_boundary_contracts_are_not_owned_by_service_modules() {
 fn review_center_read_models_are_domain_owned() {
     let domain = fs::read_to_string("crates/domain/src/domain/review_center.rs")
         .expect("review center domain contracts should load");
-    let outbound_port =
-        fs::read_to_string("src/application/port/outbound/review_center_repository_port.rs")
-            .expect("review center repository port should load");
+    let outbound_port = fs::read_to_string(
+        "crates/ports/src/application/port/outbound/review_center_repository_port.rs",
+    )
+    .expect("review center repository port should load");
 
     for contract in [
         "ReviewCenterThreadProjection",
@@ -975,7 +991,7 @@ fn review_center_read_models_are_domain_owned() {
     assert_no_forbidden_references(BoundaryRule {
         name: "inbound adapters must query review center through its inbound port",
         root: "src/adapter/inbound",
-        fix: "call the inbound port in src/application/port/inbound/review_center_query_port.rs instead of the outbound repository port",
+        fix: "call the inbound port in crates/ports/src/application/port/inbound/review_center_query_port.rs instead of the outbound repository port",
         forbidden_patterns: &["crate::application::port::outbound::review_center_repository_port"],
     });
 }
@@ -999,12 +1015,14 @@ fn parallel_agent_profile_service_has_no_direct_filesystem_dependency() {
 #[test]
 fn application_layer_has_no_core_runtime_dependencies() {
     // Static guard: core coordinates application services; application code must not call back into core.
-    assert_no_forbidden_references(BoundaryRule {
-        name: "application must not depend on the core app runtime boundary",
-        root: "src/application",
-        fix: "move the shared type into src/application or crates/domain; core is a client of application, not the reverse",
-        forbidden_patterns: &["crate::core::"],
-    });
+    for root in APPLICATION_ROOTS {
+        assert_no_forbidden_references(BoundaryRule {
+            name: "application must not depend on the core app runtime boundary",
+            root,
+            fix: "move the shared type into src/application or crates/domain; core is a client of application, not the reverse",
+            forbidden_patterns: &["crate::core::"],
+        });
+    }
 }
 
 #[test]
@@ -1846,18 +1864,20 @@ fn client_runtime_compile_dependencies_and_runtime_flow_are_documented_separatel
 #[test]
 fn application_layer_has_no_ui_framework_dependencies() {
     // Static guard: UI framework imports in application compile cleanly but invert the hexagonal boundary.
-    assert_no_forbidden_references(BoundaryRule {
-        name: "application must not depend on TUI framework details",
-        root: "src/application",
-        fix: "keep terminal and transport types in src/adapter/inbound; give the application plain request and response types",
-        forbidden_patterns: &[
-            "ratatui",
-            "crossterm",
-            "crate::adapter::inbound::tui",
-            "crate::adapter::inbound::admin_api",
-            "crate::adapter::inbound::telegram_bot",
-        ],
-    });
+    for root in APPLICATION_ROOTS {
+        assert_no_forbidden_references(BoundaryRule {
+            name: "application must not depend on TUI framework details",
+            root,
+            fix: "keep terminal and transport types in src/adapter/inbound; give the application plain request and response types",
+            forbidden_patterns: &[
+                "ratatui",
+                "crossterm",
+                "crate::adapter::inbound::tui",
+                "crate::adapter::inbound::admin_api",
+                "crate::adapter::inbound::telegram_bot",
+            ],
+        });
+    }
 }
 
 #[test]
@@ -4870,25 +4890,25 @@ struct TransferredOutboundPort {
 
 const TRANSFERRED_OUTBOUND_PORTS: &[TransferredOutboundPort] = &[
     TransferredOutboundPort {
-        shim: "src/application/port/outbound/issue_policy_source_port.rs",
+        shim: "crates/ports/src/application/port/outbound/issue_policy_source_port.rs",
         crate_root: "crates/issue-core/src/lib.rs",
         module_path: &["akra_issue_core", "issue_policy_source_port"],
         trait_name: "IssuePolicySourcePort",
     },
     TransferredOutboundPort {
-        shim: "src/application/port/outbound/issue_template_source_port.rs",
+        shim: "crates/ports/src/application/port/outbound/issue_template_source_port.rs",
         crate_root: "crates/issue-core/src/lib.rs",
         module_path: &["akra_issue_core", "issue_template_source_port"],
         trait_name: "IssueTemplateSourcePort",
     },
     TransferredOutboundPort {
-        shim: "src/application/port/outbound/task_evidence_artifact_port.rs",
+        shim: "crates/ports/src/application/port/outbound/task_evidence_artifact_port.rs",
         crate_root: "crates/verification/src/lib.rs",
         module_path: &["akra_verification", "ports", "task_evidence_artifact_port"],
         trait_name: "TaskEvidenceArtifactPort",
     },
     TransferredOutboundPort {
-        shim: "src/application/port/outbound/task_verification_runner_port.rs",
+        shim: "crates/ports/src/application/port/outbound/task_verification_runner_port.rs",
         crate_root: "crates/verification/src/lib.rs",
         module_path: &[
             "akra_verification",
@@ -5176,7 +5196,7 @@ fn outbound_port_reexports_reject_missing_or_fake_destination_traits() {
 fn outbound_port_modules_follow_port_naming_contract() {
     // Static guard: port module naming is a directory/API contract, not a behavior.
     let repo_root = repo_root();
-    let port_root = repo_root.join("src/application/port/outbound");
+    let port_root = repo_root.join("crates/ports/src/application/port/outbound");
     let mut violations = Vec::new();
 
     for path in rust_files_under(&port_root) {
@@ -5219,7 +5239,7 @@ fn outbound_port_modules_follow_port_naming_contract() {
 #[test]
 fn inbound_port_modules_follow_port_naming_contract() {
     let repo_root = repo_root();
-    let port_root = repo_root.join("src/application/port/inbound");
+    let port_root = repo_root.join("crates/ports/src/application/port/inbound");
     let mut violations = Vec::new();
 
     for path in rust_files_under(&port_root) {
@@ -10208,10 +10228,15 @@ fn rust_files_under(root: &Path) -> Vec<PathBuf> {
 
 /// The root crate and the layer crates that left it (plan 50).
 fn product_sources(repo_root: &Path) -> Vec<PathBuf> {
-    ["src", "crates/domain/src", "crates/platform/src"]
-        .iter()
-        .flat_map(|root| rust_files_under(&repo_root.join(root)))
-        .collect()
+    [
+        "src",
+        "crates/domain/src",
+        "crates/platform/src",
+        "crates/ports/src",
+    ]
+    .iter()
+    .flat_map(|root| rust_files_under(&repo_root.join(root)))
+    .collect()
 }
 
 fn rust_files_for_path(root: &Path) -> Vec<PathBuf> {

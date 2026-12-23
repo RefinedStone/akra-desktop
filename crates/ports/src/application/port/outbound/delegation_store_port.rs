@@ -8,7 +8,7 @@ use crate::domain::delegation::{
 };
 
 #[derive(Default)]
-pub(crate) struct SubmissionContext<'a> {
+pub struct SubmissionContext<'a> {
     pub account_digest: Option<&'a [u8]>,
     pub task_id: Option<&'a str>,
     pub parent_callback: Option<&'a DelegationParentCallback>,
@@ -25,19 +25,19 @@ pub(crate) struct SubmissionContext<'a> {
 }
 
 /// 보내기 전의 일만 취소한 결과이다 (plan 45 §5.5).
-pub(crate) enum UnsentCancel {
+pub enum UnsentCancel {
     Cancelled(Delegation),
     /// 보내기가 먼저 시작되었다. 지금의 위임 값이다.
     AlreadySent(Delegation),
 }
 
-pub(crate) struct DelegationUsageProjection {
+pub struct DelegationUsageProjection {
     pub delegations: Vec<Delegation>,
     pub unlinked: u64,
     pub truncated: bool,
 }
 
-pub(crate) struct Job {
+pub struct Job {
     pub view: Delegation,
     pub instruction: String,
     pub stop_pending: bool,
@@ -45,8 +45,8 @@ pub(crate) struct Job {
     pub account_digest: Option<Vec<u8>>,
 }
 
-pub(crate) trait DelegationStorePort: Send + Sync {
-    #[cfg(test)]
+pub trait DelegationStorePort: Send + Sync {
+    #[cfg(any(test, feature = "test-support"))]
     fn submit(&self, key: &str, instruction: &str, caller: &str) -> Result<Delegation> {
         self.submit_with_route(key, instruction, caller, Ok(Route::default()))
     }
@@ -92,7 +92,7 @@ pub(crate) trait DelegationStorePort: Send + Sync {
     fn task_usage(&self, task_id: &str) -> Result<DelegationUsageProjection>;
     fn find(&self, id: &str) -> Result<Option<Delegation>>;
     fn result(&self, id: &str) -> Result<Option<String>>;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn list(&self) -> Result<Vec<Delegation>> {
         self.list_filtered(&DelegationListFilter::default())
     }

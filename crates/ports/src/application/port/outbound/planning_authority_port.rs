@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, anyhow};
@@ -12,10 +12,10 @@ use crate::application::port::outbound::github_automation_port::{
     GithubAutomationCapabilities, GithubRepositoryVisibility,
 };
 use crate::application::port::outbound::parallel_mode_runtime_event_log_port::ParallelModeRuntimeEventLogPort;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::application::port::outbound::parallel_mode_runtime_event_log_port::ParallelModeRuntimeEventLogRequest;
 use crate::application::port::outbound::planning_task_repository_port::PlanningTaskAuthorityCommitResult;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::domain::parallel_mode::ParallelModeRuntimeEventsSnapshot;
 use crate::domain::parallel_mode::{
     ParallelModeAgentSessionDetailSnapshot, ParallelModeDispatchCommandSnapshot,
@@ -23,7 +23,7 @@ use crate::domain::parallel_mode::{
     ParallelModeSlotLeaseSnapshot, ParallelModeTaskDispatchBlockSnapshot, PrValidationFindingKey,
     PrValidationPollErrorClass, PrValidationRecord, PrValidationRecordKey,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::domain::planning::PlanningAuthorityShadowStoreSyncState;
 use crate::domain::planning::{
     DirectionCatalogDocument, PlanningAuthorityLocation, PlanningAuthorityShadowStoreInspection,
@@ -861,7 +861,7 @@ pub trait PlanningAuthorityPort: ParallelModeRuntimeEventLogPort + Send + Sync {
         false
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn allows_non_atomic_planning_authority_rewrite_for_tests(&self) -> bool {
         false
     }
@@ -1349,7 +1349,7 @@ pub trait PlanningAuthorityPort: ParallelModeRuntimeEventLogPort + Send + Sync {
  * `NoopPlanningAuthorityPort`는 tests가 authority DB 없이 service graph를 조립하기 위한 fake입니다.
  * Production composition은 실제 authority boundary를 명시적으로 주입합니다.
  */
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub struct NoopPlanningAuthorityPort {
     // Monotonic refresh counter keeps orchestration on the same path as real adapters.
     next_refresh_order: AtomicU64,
@@ -1372,7 +1372,7 @@ pub struct NoopPlanningAuthorityPort {
     admin_authority_guard_release_error: Option<&'static str>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl NoopPlanningAuthorityPort {
     /// Explicit fixture lineage; None here confirms an ordinary task, unlike missing setup.
     pub fn with_confirmed_worker_action_identity(
@@ -1480,7 +1480,7 @@ impl NoopPlanningAuthorityPort {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl ParallelModeRuntimeEventLogPort for NoopPlanningAuthorityPort {
     fn load_runtime_event_log(
         &self,
@@ -1493,7 +1493,7 @@ impl ParallelModeRuntimeEventLogPort for NoopPlanningAuthorityPort {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl PlanningAuthorityPort for NoopPlanningAuthorityPort {
     fn worker_action_identity_for_task(
         &self,

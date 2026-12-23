@@ -4,14 +4,14 @@ use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-pub(crate) use crate::application::port::outbound::auxiliary_model_port::{
+pub use crate::application::port::outbound::auxiliary_model_port::{
     AuxiliaryCapabilities, AuxiliaryKind, AuxiliaryUsage,
 };
 
-pub(crate) const MAX_FRAME_BYTES: usize = 24 * 1024;
+pub const MAX_FRAME_BYTES: usize = 24 * 1024;
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct AuxiliaryRequest {
+pub struct AuxiliaryRequest {
     pub kind: AuxiliaryKind,
     pub thread_id: String,
     pub turn_id: String,
@@ -22,7 +22,7 @@ pub(crate) struct AuxiliaryRequest {
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct AuxiliaryResult {
+pub struct AuxiliaryResult {
     pub status: &'static str,
     pub candidate: Option<String>,
     pub usage: Option<AuxiliaryUsage>,
@@ -33,14 +33,14 @@ pub(crate) struct AuxiliaryResult {
 /// Current host verification totals for tasks linked to the trusted conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct AuxiliaryTaskEvidence {
+pub struct AuxiliaryTaskEvidence {
     pub planning_revision: i64,
     pub evidence_revision: u64,
     pub host_passed: usize,
     pub host_failed: usize,
 }
 impl AuxiliaryResult {
-    pub(crate) fn unavailable(status: &'static str) -> Self {
+    pub fn unavailable(status: &'static str) -> Self {
         Self {
             status,
             candidate: None,
@@ -50,7 +50,7 @@ impl AuxiliaryResult {
     }
 }
 
-pub(crate) trait ConversationAuxiliaryPort: Send + Sync {
+pub trait ConversationAuxiliaryPort: Send + Sync {
     fn capabilities(&self) -> AuxiliaryCapabilities;
     fn usage_snapshot(&self) -> Option<serde_json::Value>;
     /// Rejected at the connection boundary before any provider work.
@@ -71,21 +71,21 @@ pub(crate) trait ConversationAuxiliaryPort: Send + Sync {
     ) -> BoxFuture<'a, bool>;
 }
 
-pub(crate) const MAX_PRIOR_USERS: usize = 8;
+pub const MAX_PRIOR_USERS: usize = 8;
 const MAX_PRIOR_BYTES: usize = 4096;
 
 /// Only previously observed, completed plain user turns may contribute.
-pub(crate) fn valid_prior_users(users: &[String]) -> bool {
+pub fn valid_prior_users(users: &[String]) -> bool {
     users.len() <= MAX_PRIOR_USERS
         && users.iter().all(|text| safe_text(text, 4096))
         && serde_json::to_vec(users).is_ok_and(|data| data.len() <= MAX_PRIOR_BYTES)
 }
 
-pub(crate) fn unsafe_format(c: char) -> bool {
+pub fn unsafe_format(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{00ad}' | '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
-pub(crate) fn safe_text(text: &str, limit: usize) -> bool {
+pub fn safe_text(text: &str, limit: usize) -> bool {
     let trimmed = text.trim();
     if trimmed.is_empty()
         || text.len() > limit

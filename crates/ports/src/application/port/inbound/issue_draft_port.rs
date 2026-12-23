@@ -42,7 +42,7 @@ pub struct JiraDraftCoordinate {
 }
 
 impl JiraDraftCoordinate {
-    pub(crate) fn reference(&self, cwd: &str) -> IssueReference {
+    pub fn reference(&self, cwd: &str) -> IssueReference {
         IssueReference {
             provider: IssueProvider::Jira,
             server_id: self.cloud_id.clone(),

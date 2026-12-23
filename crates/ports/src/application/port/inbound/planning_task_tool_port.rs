@@ -28,7 +28,7 @@ pub enum PlanningTaskToolRequest {
 }
 
 impl PlanningTaskToolRequest {
-    pub(crate) fn apply_cli_host_context(
+    pub fn apply_cli_host_context(
         &mut self,
         parent_thread_id: Option<String>,
         parent_turn_id: Option<String>,

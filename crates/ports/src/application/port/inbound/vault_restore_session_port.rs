@@ -5,16 +5,16 @@ use crate::domain::issue_work::IssueReference;
 use std::fmt;
 use std::time::{Duration, Instant};
 
-pub(crate) const MAX_VIEWING_SESSION: Duration = Duration::from_secs(5 * 60);
+pub const MAX_VIEWING_SESSION: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Clone)]
-pub(crate) struct VaultRestoreSessionRequest {
+pub struct VaultRestoreSessionRequest {
     pub issue_url: String,
     pub issue: IssueReference,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum VaultRestoreSessionHold {
+pub enum VaultRestoreSessionHold {
     PlatformUnsupported,
     ConfirmationCancelled,
     SourceUnavailable,
@@ -32,19 +32,19 @@ pub(crate) enum VaultRestoreSessionHold {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct VaultRestoreSessionPrepared {
+pub struct VaultRestoreSessionPrepared {
     pub reconnect: bool,
 }
 
 /// 재연결 가능 여부는 이 응답을 만든 세션 단계가 결정한다. 이유만 보고 추론하지 않는다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct VaultRestoreSessionFailure {
+pub struct VaultRestoreSessionFailure {
     pub reason: VaultRestoreSessionHold,
     pub can_reconnect: bool,
 }
 
 impl VaultRestoreSessionFailure {
-    pub(crate) fn terminal(reason: VaultRestoreSessionHold) -> Self {
+    pub fn terminal(reason: VaultRestoreSessionHold) -> Self {
         Self {
             reason,
             can_reconnect: false,
@@ -53,26 +53,26 @@ impl VaultRestoreSessionFailure {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum VaultRestoreSessionField {
+pub enum VaultRestoreSessionField {
     Title,
     Body,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct VaultRestoreSessionPlace {
+pub struct VaultRestoreSessionPlace {
     pub field: VaultRestoreSessionField,
     /// 게시본 UTF-8의 바이트 위치이다. 이전 자리는 현재 게시본 길이와 무관하다.
     pub position: usize,
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct VaultRestoreSessionCandidate {
+pub struct VaultRestoreSessionCandidate {
     pub place: VaultRestoreSessionPlace,
     pub context: String,
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct VaultRestoreSessionMarker {
+pub struct VaultRestoreSessionMarker {
     pub marker: String,
     pub previous: VaultRestoreSessionPlace,
     pub candidates: Vec<VaultRestoreSessionCandidate>,
@@ -80,7 +80,7 @@ pub(crate) struct VaultRestoreSessionMarker {
 
 /// private 검토 basis와 grant가 없는 화면용 투영이다. 전용 adapter만 wire로 변환한다.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct VaultRestoreSessionReview {
+pub struct VaultRestoreSessionReview {
     /// 정규 판 번호, 콜론, SHA-256 소문자 64자리이다.
     pub reviewed_hash: String,
     pub published: IssueRawFields,
@@ -93,18 +93,18 @@ impl fmt::Debug for VaultRestoreSessionReview {
     }
 }
 
-pub(crate) struct VaultRestoreSessionMapping {
+pub struct VaultRestoreSessionMapping {
     pub marker: String,
     pub place: VaultRestoreSessionPlace,
 }
 
-pub(crate) struct VaultRestoreReconnectRequest {
+pub struct VaultRestoreReconnectRequest {
     pub reviewed_hash: String,
     pub mappings: Vec<VaultRestoreSessionMapping>,
 }
 
 /// 구현이 대상 검증, 두 native 확인, 원래 검토와 권한, 단회 재연결의 수명을 소유한다.
-pub(crate) trait VaultRestoreSessionPort: Send + Sync {
+pub trait VaultRestoreSessionPort: Send + Sync {
     fn prepare(
         &self,
         request: VaultRestoreSessionRequest,

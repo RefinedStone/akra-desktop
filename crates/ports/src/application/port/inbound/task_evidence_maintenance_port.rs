@@ -6,7 +6,7 @@ use crate::application::port::task_evidence_maintenance_contract::{
     TaskEvidenceRetirementHistoryPage, TaskEvidenceRetirementHistoryQuery,
 };
 
-pub(crate) trait TaskEvidenceMaintenancePort: Send + Sync {
+pub trait TaskEvidenceMaintenancePort: Send + Sync {
     fn preview(&self, query: &TaskEvidenceMaintenanceQuery) -> Result<TaskEvidenceMaintenancePlan>;
 
     fn apply(

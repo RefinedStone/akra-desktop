@@ -2,7 +2,7 @@ use anyhow::Result;
 
 use crate::domain::issue_work::IssueReference;
 
-pub(crate) trait VaultMaintenancePort {
+pub trait VaultMaintenancePort {
     fn workspace(&self) -> &str;
 
     fn maintain(
