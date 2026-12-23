@@ -1353,7 +1353,7 @@ export function App() {
           </main>
           <Slot name="right-panel">
           {panel && (
-            <RightPanel panel={panel} maximized={panelMaximized} allowReviewSplit={canExpandReview} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions}>
+            <RightPanel panel={panel} maximized={panelMaximized} allowReviewSplit={compact && canExpandReview} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions}>
               {panel === "tunnel" && <TunnelMonitor key={delegationWorkspace} bridge={window.akra.tunnel} delegationSettings={delegationSettings}
                 readAccount={delegationEnabled && delegationWorkspace && connected && kernelPhase === "attached" && attachedWorkspace === delegationWorkspace ? delegation.accountStatus : undefined}
                 openDelegation={delegationEnabled ? () => openPanel("delegation") : undefined} />}
