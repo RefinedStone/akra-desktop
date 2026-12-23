@@ -139,9 +139,9 @@ export function IssuePanel({ attentionTarget = null, onRefresh, onSelectIssue, o
             const wait = automation?.account_quota?.[lane];
             if (!wait?.hold) return null;
             const message = { exhausted: "계정 사용 한도에 도달했습니다.", unknown: "계정 사용 한도를 확인하지 못했습니다.", retry_queued: "계정 사용 한도를 다시 확인할 예정입니다." }[wait.hold];
-            return <p key={lane} role="status">
+            return <p key={lane} className="issues-quota" role="status">
               {lane === "start" ? "자동 시작" : "자동 중재"}: {message}{" "}
-              {onRetryQuota && <button type="button" disabled={!attached || busy || wait.hold === "retry_queued"}
+              {onRetryQuota && <button type="button" className="button" disabled={!attached || busy || wait.hold === "retry_queued"}
                 onClick={() => void onRetryQuota(lane, wait.revision)}>한도 다시 확인</button>}
             </p>;
           })}

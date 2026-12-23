@@ -2553,7 +2553,7 @@ button.issues-title:hover {
 }
 
 .limit-high {
-  color: var(--danger, #c62828);
+  color: var(--bad);
 }
 
 /* 스레드 오른쪽 클릭 메뉴와 이름 바꾸기 칸, 보관 알림 (#2841). */
@@ -2821,7 +2821,6 @@ button.issues-title:hover {
   font-size: var(--text-s);
   overflow-wrap: anywhere;
 }
-body:has(.composer-area[data-poc]) .toasts { bottom: auto; top: 48px; pointer-events: none; max-width: min(420px, 65vw); overflow-wrap: anywhere; }
 .composer-area[data-poc] { container-type: inline-size; max-height: 45%; overflow-y: auto; }
 .composer-area[data-poc] .column { grid-template-columns: minmax(0, 1fr); }
 .composer-area[data-poc] .next-turn-settings { border: none; padding: 0; margin: 0; }
