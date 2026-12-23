@@ -1369,12 +1369,14 @@ export function App() {
                 />
               )}
               {panel === "review" && (
-                <WorkingTreePanel tree={tree} git={window.akra} onOpenUrl={(url) => window.akra.github.openExternal(url)}
-                  verification={verify?.info} onVerify={() => { void handOffVerification(); }}>
-                  {reviewPr && connected && kernelPhase === "attached" && attachedWorkspace === tree.cwd && (
-                    <PrReviewResult key={`${tree.cwd}:${reviewPr.number}`} number={reviewPr.number} read={readPrReview} />
-                  )}
-                </WorkingTreePanel>
+                <Slot name="review-panel">
+                  <WorkingTreePanel tree={tree} git={window.akra} onOpenUrl={(url) => window.akra.github.openExternal(url)}
+                    verification={verify?.info} onVerify={() => { void handOffVerification(); }}>
+                    {reviewPr && connected && kernelPhase === "attached" && attachedWorkspace === tree.cwd && (
+                      <PrReviewResult key={`${tree.cwd}:${reviewPr.number}`} number={reviewPr.number} read={readPrReview} />
+                    )}
+                  </WorkingTreePanel>
+                </Slot>
               )}
               {selectedRegistered && <ExtensionPanel key={`${selectedRegistered.id}:${selectedExtensions.kernel}:${endpoint}`} id={selectedRegistered.id}
                 call={registeredCall} epoch={selectedExtensions.epoch} scopeKey={`${endpoint}:${selectedExtensions.kernel}:${selectedExtension?.scope === "local_user" ? localExtensions.generation : "repository"}`}

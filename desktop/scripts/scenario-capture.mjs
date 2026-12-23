@@ -101,6 +101,8 @@ const SLOT_REGIONS = {
   "conversation-top": '[data-slot="conversation-top"]', composer: '[data-slot="composer"]',
   // 위 막대와 패널 머리의 일부이다 (plan 48).
   "top-tools": '[data-slot="top-tools"]', "panel-tabs": '[data-slot="panel-tabs"]',
+  // 변경 패널의 내용이다 (plan 49).
+  "review-panel": '[data-slot="review-panel"]',
 };
 
 /**
