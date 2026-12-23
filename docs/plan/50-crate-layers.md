@@ -1,6 +1,6 @@
 # 50. 루트 crate 를 계층 crate 로 나누기
 
-상태: **결정됨**. 사람이 Q-50-1 – Q-50-3 을 모두 권장안으로 골랐다 (2026-12-23, §9). C0 은 `dev` PR 단계이고, `prerelease` 승격 뒤에 C1 을 연다. · 기준일: 2026-12-23 (Asia/Seoul) · 기준 커밋: `40d2628c5` (`origin/dev`) ·
+상태: **결정됨**. 사람이 Q-50-1 – Q-50-3 을 모두 권장안으로 골랐다 (2026-12-23, §9). C0 은 끝났다. C1 은 `dev` PR 단계이다. `akra-domain` 으로 옮긴 시험 561 개의 이름, 개수, ignored 상태가 이동 전과 같다. · 기준일: 2026-12-23 (Asia/Seoul) · 기준 커밋: `40d2628c5` (`origin/dev`) ·
 관련: [crate 경계](../reference/ci-crate-boundaries.md), [Workspace 결정 기록](../reference/ci-workspace-decision.md), [CI 빌드 비용](../validation/ci-build-cost.md), [실행 소유권 A0](../validation/execution-ownership-a0.md), [아키텍처](../reference/architecture.md)
 
 ## 한 줄 요약
@@ -218,13 +218,13 @@ crate 나 "사용자가 확인했다" 는 증거를 만들 수 있다. [crate �
 
 | 위험 | 대책 |
 | --- | --- |
-| outbound 가 `CARGO_PKG_VERSION` 을 `clientInfo` 와 User-Agent 로 보낸다. crate 버전이 다르면 값이 바뀐다 | 새 crate 는 `version.workspace = true` 를 쓴다. 배포 스크립트의 버전 읽기도 같은 PR 에서 확인한다 |
+| outbound 가 `CARGO_PKG_VERSION` 을 `clientInfo` 와 User-Agent 로 보낸다. crate 버전이 다르면 값이 바뀐다 | 새 crate 는 `version.workspace = true` 를 쓴다. 배포 스크립트의 버전 읽기도 같은 PR 에서 확인한다. 새 crate 의 버전은 `THIRD_PARTY_NOTICES` 에도 들어가므로 버전을 올릴 때 다시 만든다 |
 | 기본 trace filter 가 `akra_ade=debug,warn` 이다. 새 crate 의 debug 기록이 빠진다. `with_current_crate_target` 도 `CARGO_CRATE_NAME` 을 쓴다 | C2b 에서 filter 가 workspace 의 모든 crate 이름을 포함하게 하고 시험을 둔다 |
-| 시험 도우미 (`Noop*Port`, `sample_*` 등) 가 `cfg(test)` 뒤에 있어서 다른 crate 의 시험이 못 쓴다. 이름 기준으로 최대 약 50 개 | `test-support` feature 로 연다. 이 feature 는 항목을 더하기만 하고 동작을 바꾸지 않는다 |
+| 시험 도우미 (`Noop*Port`, `sample_*` 등) 가 `cfg(test)` 뒤에 있어서 다른 crate 의 시험이 못 쓴다. 이름 기준으로 최대 약 50 개 | `test-support` feature 로 연다. 이 feature 는 항목을 더하기만 하고 동작을 바꾸지 않는다. `akra-domain` 은 C1 부터 쓴다 |
 | crate 밖으로 공개한 항목은 `deny(dead_code)` 가 잡지 못한다 | 컴파일러가 요구하는 항목만 `pub` 으로 바꾼다. 일괄 치환하지 않는다 |
 | Windows `gateway_endpoint` 가 composition 의 profile 을 읽는다 | C2a 의 설정 값에 profile 을 넣는다 |
 | services 와 outbound 의 시험이 서로를 쓴다 | 두 계층이 필요한 시험은 루트에 둔다 |
-| 경계 시험이 `src/...` 경로 약 320 개를 읽는다 | 옮긴 경로를 같은 PR 에서 고친다. 검사를 지우거나 제외하지 않는다 |
+| 경계 시험이 `src/...` 경로 약 320 개를 읽는다 | 옮긴 경로를 같은 PR 에서 고친다. 검사를 지우거나 제외하지 않는다. 검사할 폴더가 없으면 조용히 통과하던 규칙 함수 2 개는 C1 에서 실패하게 고쳤다 |
 | 옮기는 동안 다른 브랜치와 충돌한다. outbound 는 Rust 커밋의 59% 가 바꾼다 | 이동만 한 커밋을 따로 두고, 열린 Rust PR 이 적을 때 빨리 머지한다 |
 
 ## 7. 조각
