@@ -33,7 +33,7 @@ const MAX_CONNECTOR_ID_LENGTH: usize = 128;
 const REFRESH_AFTER: Duration = Duration::from_secs(5 * 60);
 const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(30);
 
-pub(crate) struct CloudConnectorsRestAdapter {
+pub struct CloudConnectorsRestAdapter {
     auth_path: PathBuf,
     /// 마지막으로 읽은 목록의 파일이다. Gateway 를 다시 시작해도 기존 thread 의 host 가 바로 보이게 한다.
     saved_path: PathBuf,
@@ -52,7 +52,7 @@ struct Cache {
 
 impl CloudConnectorsRestAdapter {
     /// `saved_path` 에 지난 목록이 있으면 그 목록으로 시작한다. 새 목록은 첫 `latest()` 가 뒤에서 읽는다.
-    pub(crate) fn new(auth_path: PathBuf, saved_path: PathBuf) -> Arc<Self> {
+    pub fn new(auth_path: PathBuf, saved_path: PathBuf) -> Arc<Self> {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let curl = crate::trusted_executable::resolve_native_from_current_path("curl", &cwd)
             .map_err(|error| error.to_string());
@@ -70,8 +70,8 @@ impl CloudConnectorsRestAdapter {
     }
 
     /// 이미 읽은 목록을 가진 reader 이다. 네트워크와 파일을 쓰지 않는다.
-    #[cfg(test)]
-    pub(crate) fn with_connectors(connectors: Vec<ChatPageConnector>) -> Arc<Self> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_connectors(connectors: Vec<ChatPageConnector>) -> Arc<Self> {
         let this = Self::new(
             PathBuf::from("unused-auth.json"),
             PathBuf::from("unused-saved.json"),
@@ -87,7 +87,7 @@ impl CloudConnectorsRestAdapter {
     /// 마지막으로 읽은 tunnel connector 이다. 기다리지 않는다. 읽은 적이 없거나 오래되었으면 뒤에서 다시 읽는다.
     /// 저장한 목록도 없고 한 번도 읽지 못했으면 `None` 이다.
     // shortcut: 계정이 바뀌어도 다음 읽기(최대 5분)까지 옛 목록을 준다. 계정 전환이 잦아지면 계정 ID 로 캐시를 나눈다.
-    pub(crate) fn latest(self: &Arc<Self>) -> Option<Vec<ChatPageConnector>> {
+    pub fn latest(self: &Arc<Self>) -> Option<Vec<ChatPageConnector>> {
         let mut cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
         let due = cache.next_read.is_none_or(|at| Instant::now() >= at);
         if due && !cache.reading {
@@ -105,7 +105,7 @@ impl CloudConnectorsRestAdapter {
 
     /// 목록이 아직 없으면 첫 읽기를 `limit` 까지 기다린다. Gateway 시작 때 1번 부른다: 처음 켠 Gateway 의 첫
     /// `toolHost/list` 가 빈 목록을 받지 않게 한다 (Desktop 은 연결마다 1번만 묻는다).
-    pub(crate) fn wait_for_first_list(self: &Arc<Self>, limit: Duration) {
+    pub fn wait_for_first_list(self: &Arc<Self>, limit: Duration) {
         if self.latest().is_some() {
             return;
         }

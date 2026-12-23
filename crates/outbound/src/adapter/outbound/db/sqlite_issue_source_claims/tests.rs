@@ -3,7 +3,7 @@ use crate::domain::issue_work::IssueProjectScope;
 use std::sync::{Arc, Barrier};
 
 struct Fixture {
-    root: PathBuf,
+    pub root: PathBuf,
     first: IssueReference,
     second: IssueReference,
 }

@@ -1,10 +1,9 @@
+use super::super::test_support::automation_policy;
 use super::super::tests::{Fixture, discovered, snapshot as shared_snapshot, transition_and_save};
 use super::*;
 use crate::application::port::outbound::issue_automation_store_port::{
     IssueAutomationStorePort, IssueExecutionSaveResult, IssueTriageFence, IssueTriageSaveResult,
 };
-use crate::application::service::issue_automation_policy::resolve_issue_automation_policy;
-use crate::application::service::issue_policy::issue_policy_version;
 use crate::domain::issue_automation::coordinator::{
     IssueWorkCheckpoint, IssueWorkOrder, issue_work_order_id,
 };
@@ -13,7 +12,7 @@ use crate::domain::issue_automation::execution::{
     IssueExecutionIntegration, IssueExecutionPhase, IssueWorkExecutionObservation,
 };
 use crate::domain::issue_automation::feedback::*;
-use crate::domain::issue_automation::policy::IssueAutomationGate;
+use crate::domain::issue_automation::policy::{IssueAutomationGate, IssueAutomationPolicy};
 use crate::domain::issue_automation::source::*;
 use crate::domain::issue_automation::triage::{IssueTriageInput, triage_issue};
 use crate::domain::issue_automation::{
@@ -21,6 +20,7 @@ use crate::domain::issue_automation::{
 };
 use crate::domain::issue_policy::IssuePolicy;
 use crate::domain::issue_validation::IssueRequirements;
+use akra_issue_core::policy::issue_policy_version;
 use rusqlite::{Connection, params};
 
 mod admission;
@@ -31,7 +31,10 @@ mod jira;
 mod migration;
 mod receipts;
 
-const USER_POLICY: &str = "[feedback]\ncomment = true\nlabels = true\n";
+fn user_policy(policy: &mut IssueAutomationPolicy) {
+    policy.feedback.comment = true;
+    policy.feedback.labels = true;
+}
 
 fn seed(fixture: &Fixture, issue_id: &str) -> IssueReference {
     let adapter = fixture.adapter();
@@ -98,7 +101,7 @@ fn refresh_assessment(fixture: &Fixture, issue: &IssueReference) {
         .into_iter()
         .find(|item| item.issue == *issue)
         .unwrap();
-    let policy = resolve_issue_automation_policy(Some(USER_POLICY), None).unwrap();
+    let policy = automation_policy(user_policy);
     let autonomy = adapter.issue_autonomy_selection(fixture.cwd()).unwrap();
     let assessment = triage_issue(IssueTriageInput {
         issue,

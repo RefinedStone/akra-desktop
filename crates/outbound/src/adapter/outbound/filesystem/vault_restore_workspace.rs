@@ -6,7 +6,7 @@ use crate::application::port::outbound::vault_restore_workspace_port::{
 use anyhow::{Result, bail};
 use std::path::Path;
 
-pub(crate) struct VaultRestoreWorkspaceAdapter;
+pub struct VaultRestoreWorkspaceAdapter;
 impl VaultRestoreWorkspacePort for VaultRestoreWorkspaceAdapter {
     fn canonical_workspace(&self, workspace: &str) -> Result<String, VaultRestoreWorkspaceError> {
         canonical_workspace(workspace).map_err(|_| VaultRestoreWorkspaceError::Unavailable)

@@ -13,7 +13,7 @@ use crate::application::port::outbound::evidence_vault_port::{
     VaultRecordScope, VaultStoreError,
 };
 
-pub(crate) trait TestBindingRecord: Sized {
+pub trait TestBindingRecord: Sized {
     fn open(&self, key: &VaultRecordKey) -> Result<VaultPlaintext, VaultStoreError>;
     fn seal(request: VaultRecordSaveRequest) -> Self;
     fn fingerprint(&self) -> [u8; 32];
@@ -58,12 +58,12 @@ type BeforeWrite<'a> = Box<dyn Fn(&VaultRecordSaveRequest) -> Result<(), VaultSt
 type AfterPointer<'a> = Box<dyn Fn() -> Result<(), VaultStoreError> + 'a>;
 
 #[derive(Default)]
-pub(crate) struct TestBindingHooks<'a> {
+pub struct TestBindingHooks<'a> {
     pub before_write: Option<BeforeWrite<'a>>,
     pub after_pointer: Option<AfterPointer<'a>>,
 }
 
-pub(crate) fn begin_test_binding<'a, V: TestBindingRecord + 'a>(
+pub fn begin_test_binding<'a, V: TestBindingRecord + 'a>(
     records: MutexGuard<'a, HashMap<VaultRecordScope, V>>,
     request: VaultRecordLoadRequest,
     hooks: TestBindingHooks<'a>,

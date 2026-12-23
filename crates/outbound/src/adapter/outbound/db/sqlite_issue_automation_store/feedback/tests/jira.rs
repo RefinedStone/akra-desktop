@@ -3,18 +3,6 @@ use crate::domain::issue_automation::{IssueAutomationBinding, IssueAutomationBin
 use crate::domain::issue_work::{IssueProjectScope, IssueProvider};
 use crate::domain::provider_credentials::{ConnectionRef, Provider};
 
-const POLICY: &str = r#"
-[binding.jira]
-site_url = "https://example.atlassian.net"
-cloud_id = "cloud-1"
-project_id = "10"
-expected_account_id = "account-1"
-jql = "assignee = currentUser()"
-mode = "propose"
-[feedback]
-comment = true
-"#;
-
 fn setup(fixture: &Fixture) -> IssueReference {
     let adapter = fixture.adapter();
     let collection = adapter.ensure_collection(fixture.cwd()).unwrap();
@@ -88,7 +76,7 @@ fn setup(fixture: &Fixture) -> IssueReference {
         .into_iter()
         .find(|item| item.issue == *tracked.reference())
         .unwrap();
-    let policy = resolve_issue_automation_policy(Some(POLICY), None).unwrap();
+    let policy = automation_policy(|policy| policy.feedback.comment = true);
     let assessment = triage_issue(IssueTriageInput {
         issue: tracked.reference(),
         current: item.current.as_ref(),

@@ -13,7 +13,7 @@ use crate::domain::delegation::{BackendState, BackendStatus, Phase};
 use super::*;
 
 #[derive(Default)]
-pub(crate) struct CodexThreadDriver {
+pub struct CodexThreadDriver {
     pub(super) backend: CodexThreadBackend,
     attempts: Mutex<HashMap<String, Arc<AttemptState>>>,
 }
@@ -77,8 +77,8 @@ impl CodexThreadDriver {
         self.backend.read_account_quota()
     }
 
-    #[cfg(all(test, unix))]
-    pub(crate) fn fixture(command: PathBuf) -> Self {
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    pub(super) fn fixture(command: PathBuf) -> Self {
         Self {
             backend: CodexThreadBackend {
                 fixture: Some(command),
@@ -93,7 +93,7 @@ impl CodexThreadDriver {
 }
 
 impl CodexThreadDriver {
-    pub(crate) fn dispatch_with_authorization<'a>(
+    pub fn dispatch_with_authorization<'a>(
         &'a self,
         request: Dispatch<'a>,
         authorization: Option<

@@ -66,7 +66,7 @@ const HEXAGONAL_GUARDED_ROOTS: &[&str] = &[
     "src/application/service",
     "src/core",
     "src/adapter/inbound",
-    "src/adapter/outbound",
+    "crates/outbound/src/adapter/outbound",
     "src/composition",
 ];
 
@@ -149,7 +149,11 @@ fn root_names_the_layer_crates_only_through_its_reexports() {
                 "src/test_utils.rs",
             ],
         ),
-        ("akra_ports", &["src/application/mod.rs"]),
+        (
+            "akra_ports",
+            &["src/application/mod.rs", "src/test_utils.rs"],
+        ),
+        ("akra_outbound", &["src/adapter/outbound/mod.rs"]),
     ] {
         let direct = rust_files_under(&root.join("src"))
             .into_iter()
@@ -351,7 +355,7 @@ fn startup_service_expresses_local_environment_effects_through_its_outbound_port
     let port =
         fs::read_to_string("crates/ports/src/application/port/outbound/startup_probe_port.rs")
             .expect("startup probe port should load");
-    let adapter = fs::read_to_string("src/adapter/outbound/app_server/mod.rs")
+    let adapter = fs::read_to_string("crates/outbound/src/adapter/outbound/app_server/mod.rs")
         .expect("app-server adapter should load");
     assert!(port.contains("fn load_local_startup_prerequisites("));
     assert!(adapter.contains("fn load_local_startup_prerequisites("));
@@ -362,7 +366,7 @@ fn application_services_have_no_direct_infrastructure_io() {
     assert_no_forbidden_references(BoundaryRule {
         name: "application services must express filesystem, process, environment, and Git effects through outbound ports",
         root: "src/application/service",
-        fix: "add or use an outbound port under crates/ports/src/application/port/outbound for the effect and implement it in src/adapter/outbound",
+        fix: "add or use an outbound port under crates/ports/src/application/port/outbound for the effect and implement it in crates/outbound/src/adapter/outbound",
         forbidden_patterns: &[
             "crate::git_execution_guard",
             "crate::git_subprocess",
@@ -467,13 +471,37 @@ fn platform_and_port_sources_with_their_tests_do_not_look_outward() {
 fn outbound_adapters_implement_outbound_ports_without_service_dependencies() {
     assert_no_forbidden_references(BoundaryRule {
         name: "outbound adapters must implement outbound ports without importing application services",
-        root: "src/adapter/outbound",
+        root: "crates/outbound/src/adapter/outbound",
         fix: "implement the outbound port trait only; src/composition passes the adapter to the service",
         forbidden_patterns: &[
             "crate::application::service::",
             "crate::application::port::inbound::",
         ],
     });
+}
+
+#[test]
+fn root_outbound_modules_hold_only_tests() {
+    // The rules above read `crates/outbound`. Product code in the root module would escape them.
+    let repo_root = repo_root();
+    let module = repo_root.join("src/adapter/outbound");
+    let entry = module.join("mod.rs");
+    let source = fs::read_to_string(&entry).expect("root outbound module should load");
+    let product = production_lines(&source)
+        .iter()
+        .map(|line| line.text.trim().to_string())
+        .filter(|line| !line.is_empty() && !line.starts_with("//"))
+        .collect::<Vec<_>>();
+    assert_eq!(product, ["pub use akra_outbound::adapter::outbound::*;"]);
+    let other = rust_files_under(&module)
+        .into_iter()
+        .filter(|path| *path != entry && !is_test_only_path(path))
+        .map(|path| relative_path(&repo_root, &path))
+        .collect::<Vec<_>>();
+    assert!(
+        other.is_empty(),
+        "move product code to crates/outbound: {other:?}"
+    );
 }
 
 #[path = "architecture_boundaries/gateway_surfaces.rs"]
@@ -504,11 +532,19 @@ fn only_composition_imports_the_chatgpt_shim_host() {
     // plan 37 §9: the PoC shim host is one removable unit. Only its registration in composition may name it,
     // so removing the setting, the registration, and the module removes the whole PoC from Rust.
     let repo_root = repo_root();
-    let shim_module = "src/adapter/outbound/chatgpt_shim";
+    // The root folder holds only the shim tests that need services (`root_outbound_modules_hold_only_tests`).
+    let shim_modules = [
+        "crates/outbound/src/adapter/outbound/chatgpt_shim",
+        "src/adapter/outbound/chatgpt_shim",
+    ];
     let mut violations = Vec::new();
     for path in product_sources(&repo_root) {
         let relative_path = relative_path(&repo_root, &path);
-        if relative_path.starts_with("src/composition/") || relative_path.starts_with(shim_module) {
+        if relative_path.starts_with("src/composition/")
+            || shim_modules
+                .iter()
+                .any(|module| relative_path.starts_with(module))
+        {
             continue;
         }
         let source = fs::read_to_string(&path).unwrap_or_else(|error| {
@@ -567,8 +603,8 @@ const ISSUE_AUTOMATION_BOUNDARY_PATHS: &[&str] = &[
     "src/application/service/issue_automation_policy",
     "crates/ports/src/application/port/inbound/issue_automation_policy_query_port.rs",
     "crates/ports/src/application/port/outbound/issue_automation_policy_source_port.rs",
-    "src/adapter/outbound/filesystem/issue_automation_policy.rs",
-    "src/adapter/outbound/filesystem/issue_automation_policy",
+    "crates/outbound/src/adapter/outbound/filesystem/issue_automation_policy.rs",
+    "crates/outbound/src/adapter/outbound/filesystem/issue_automation_policy",
     "src/application/service/issue_collection.rs",
     "src/application/service/issue_collection",
     "src/application/service/issue_triage.rs",
@@ -579,7 +615,7 @@ const ISSUE_AUTOMATION_BOUNDARY_PATHS: &[&str] = &[
     "src/application/service/issue_decision.rs",
     "src/application/service/issue_decision",
     "crates/ports/src/application/port/outbound/issue_collection_origin_port.rs",
-    "src/adapter/outbound/git/issue_origin.rs",
+    "crates/outbound/src/adapter/outbound/git/issue_origin.rs",
     "crates/ports/src/application/port/outbound/issue_automation_store_port.rs",
     "crates/ports/src/application/port/outbound/issue_source_port.rs",
     "crates/ports/src/application/port/outbound/issue_creation_provenance_port.rs",
@@ -587,14 +623,14 @@ const ISSUE_AUTOMATION_BOUNDARY_PATHS: &[&str] = &[
     "crates/ports/src/application/port/outbound/issue_form_repository_port.rs",
     "src/application/service/issue_form_install.rs",
     "src/application/service/issue_form_install",
-    "src/adapter/outbound/git/issue_form_repository.rs",
-    "src/adapter/outbound/git/issue_form_repository",
+    "crates/outbound/src/adapter/outbound/git/issue_form_repository.rs",
+    "crates/outbound/src/adapter/outbound/git/issue_form_repository",
     "src/application/service/issue_source_provenance.rs",
     "src/application/service/issue_source_provenance",
-    "src/adapter/outbound/github/issue_source.rs",
-    "src/adapter/outbound/github/issue_source",
-    "src/adapter/outbound/db/sqlite_issue_automation_store.rs",
-    "src/adapter/outbound/db/sqlite_issue_automation_store",
+    "crates/outbound/src/adapter/outbound/github/issue_source.rs",
+    "crates/outbound/src/adapter/outbound/github/issue_source",
+    "crates/outbound/src/adapter/outbound/db/sqlite_issue_automation_store.rs",
+    "crates/outbound/src/adapter/outbound/db/sqlite_issue_automation_store",
 ];
 
 fn issue_automation_dependency_violations(source: &str) -> Vec<String> {
@@ -654,21 +690,21 @@ fn issue_automation_stays_independent_and_stores_only_shared_issue_types() {
         "src/application/service/issue_automation_policy.rs",
         "crates/ports/src/application/port/inbound/issue_automation_policy_query_port.rs",
         "crates/ports/src/application/port/outbound/issue_automation_policy_source_port.rs",
-        "src/adapter/outbound/filesystem/issue_automation_policy.rs",
+        "crates/outbound/src/adapter/outbound/filesystem/issue_automation_policy.rs",
         "crates/ports/src/application/port/outbound/issue_automation_store_port.rs",
         "crates/ports/src/application/port/outbound/issue_source_port.rs",
         "crates/ports/src/application/port/outbound/issue_creation_provenance_port.rs",
         "crates/ports/src/application/port/inbound/issue_form_install_port.rs",
         "crates/ports/src/application/port/outbound/issue_form_repository_port.rs",
         "src/application/service/issue_form_install.rs",
-        "src/adapter/outbound/git/issue_form_repository.rs",
+        "crates/outbound/src/adapter/outbound/git/issue_form_repository.rs",
         "src/application/service/issue_source_provenance.rs",
         "crates/ports/src/application/port/outbound/issue_collection_origin_port.rs",
         "src/application/service/issue_collection.rs",
-        "src/adapter/outbound/git/issue_origin.rs",
-        "src/adapter/outbound/github/issue_source.rs",
-        "src/adapter/outbound/db/sqlite_issue_automation_store.rs",
-        "src/adapter/outbound/db/sqlite_issue_automation_store/decision.rs",
+        "crates/outbound/src/adapter/outbound/git/issue_origin.rs",
+        "crates/outbound/src/adapter/outbound/github/issue_source.rs",
+        "crates/outbound/src/adapter/outbound/db/sqlite_issue_automation_store.rs",
+        "crates/outbound/src/adapter/outbound/db/sqlite_issue_automation_store/decision.rs",
     ] {
         assert!(
             root.join(required).is_file(),
@@ -4872,7 +4908,7 @@ fn outbound_adapters_do_not_depend_on_inbound_adapters() {
     // Static guard: outbound adapters implement ports and should never depend on inbound transport/UI code.
     assert_no_forbidden_references(BoundaryRule {
         name: "outbound adapters must not depend on inbound adapters or core runtime",
-        root: "src/adapter/outbound",
+        root: "crates/outbound/src/adapter/outbound",
         fix: "move the shared type into src/application or crates/domain; outbound adapters depend only on ports and domain types",
         forbidden_patterns: &["crate::adapter::inbound::", "crate::core::"],
     });
@@ -10231,6 +10267,7 @@ fn product_sources(repo_root: &Path) -> Vec<PathBuf> {
     [
         "src",
         "crates/domain/src",
+        "crates/outbound/src",
         "crates/platform/src",
         "crates/ports/src",
     ]
@@ -10314,7 +10351,7 @@ fn forbids_time_completion_and_direct_git_writes() {
     let root = repo_root();
     let validator_sources = [
         "src/application/service/parallel_mode/pr_validation.rs",
-        "src/adapter/outbound/github/pr_validation.rs",
+        "crates/outbound/src/adapter/outbound/github/pr_validation.rs",
     ];
     let forbidden_operations = [
         "std::thread::sleep",

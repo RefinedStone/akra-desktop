@@ -1,13 +1,14 @@
 //! The real composition submit boundary with SQLite; no worker, provider call or model turn.
 use super::*;
-
+use crate::adapter::outbound::db::sqlite_planning_authority_adapter::SqlitePlanningAuthorityAdapter;
 use crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter;
 use crate::adapter::outbound::github::automation::GithubAutomationAdapter;
 use crate::application::port::outbound::issue_work_execution_port::{
     IssueWorkExecutionPort, IssueWorkPermitRequest,
 };
 use crate::application::port::outbound::planning_work_order_repository_port::{
-    PlanningWorkPermitBlockReason, PlanningWorkPermitDecision, evaluate_work_order_permit,
+    PlanningWorkOrderRecord, PlanningWorkPermitBlockReason, PlanningWorkPermitDecision,
+    evaluate_work_order_permit,
 };
 use crate::application::service::parallel_mode::ParallelModeService;
 use crate::composition::issue_work_execution::AkraIssueWorkExecutionAdapter;

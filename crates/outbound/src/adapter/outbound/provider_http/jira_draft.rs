@@ -3,7 +3,7 @@ use super::*;
 use crate::application::port::outbound::provider_credentials_port::ProviderCredentialLease;
 
 impl ProviderHttpAdapter {
-    pub(crate) fn put_jira_draft(
+    pub fn put_jira_draft(
         &self,
         lease: &ProviderCredentialLease,
         issue_id: &str,

@@ -1971,7 +1971,7 @@ mod tests {
 
     fn schema_root() -> Value {
         serde_json::from_str(include_str!(
-            "../../../../../schema/codex_app_server_protocol.v2.schemas.json"
+            "../../../../../../../schema/codex_app_server_protocol.v2.schemas.json"
         ))
         .expect("checked schema should parse")
     }

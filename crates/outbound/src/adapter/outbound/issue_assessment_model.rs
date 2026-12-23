@@ -21,14 +21,14 @@ use crate::domain::delegation::{Delivery, Phase};
 use crate::domain::issue_automation::arbiter::IssueArbiterModelReply;
 
 pub(crate) const ISSUE_ASSESSMENT_INSTRUCTIONS: &str =
-    include_str!("../../../assets/app-server/skills/akra-issue-assessment/SKILL.md");
+    include_str!("../../../../../assets/app-server/skills/akra-issue-assessment/SKILL.md");
 const MAX_DRIVER_ATTEMPTS: usize = 32;
 
 type ConfigurationReader = dyn Fn() -> Result<IssueAssessmentModelConfiguration> + Send + Sync;
 
 /// Keeps durable claims observable when a host cannot create its model runtime.
 /// It never probes credentials, starts a backend or requests a replacement attempt.
-pub(crate) struct UnavailableIssueAssessmentModelAdapter;
+pub struct UnavailableIssueAssessmentModelAdapter;
 
 impl IssueAssessmentModelPort for UnavailableIssueAssessmentModelAdapter {
     fn configuration(&self) -> Result<IssueAssessmentModelConfiguration> {
@@ -50,7 +50,7 @@ impl IssueAssessmentModelPort for UnavailableIssueAssessmentModelAdapter {
     fn forget(&self, _attempt_id: &str) {}
 }
 
-pub(crate) struct CodexIssueAssessmentModelAdapter {
+pub struct CodexIssueAssessmentModelAdapter {
     // Production owns this driver exclusively. Dropping it cancels all live attempts
     // before the runtime is detached; no blocking model turn is awaited on host shutdown.
     driver: Option<Arc<dyn AgentBackendPort>>,
@@ -61,7 +61,7 @@ pub(crate) struct CodexIssueAssessmentModelAdapter {
 }
 
 impl CodexIssueAssessmentModelAdapter {
-    pub(crate) fn new(configuration: Arc<ConfigurationReader>) -> Result<Self> {
+    pub fn new(configuration: Arc<ConfigurationReader>) -> Result<Self> {
         let driver = Arc::new(CodexThreadDriver::default());
         let mut adapter = Self::build(driver.clone(), configuration)?;
         adapter.authorized_driver = Some(driver);
@@ -327,7 +327,7 @@ fn valid_reply_shape(reply: &str) -> bool {
         && IssueArbiterModelReply::parse_shape(reply).is_ok()
 }
 
-#[cfg(test)]
-pub(crate) mod fake;
+#[cfg(any(test, feature = "test-support"))]
+pub mod fake;
 #[cfg(test)]
 mod tests;

@@ -12,7 +12,7 @@ use std::{
 struct Fixture {
     base: PathBuf,
     source: PathBuf,
-    adapter: NativeStorageAnalysisAdapter,
+    pub adapter: NativeStorageAnalysisAdapter,
 }
 impl Fixture {
     fn new() -> Self {

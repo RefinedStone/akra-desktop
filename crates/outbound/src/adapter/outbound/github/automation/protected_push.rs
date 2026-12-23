@@ -8,7 +8,7 @@ use crate::domain::git_protection::{
     GitLeasePreview, GitProtectedDestination, ProtectedBranchPolicy,
 };
 
-pub(crate) struct GitOperatorRepositoryAdapter;
+pub struct GitOperatorRepositoryAdapter;
 
 fn automatic(cwd: &str, url: &str) -> Result<Vec<String>> {
     let listing = run_git_network_command_stdout(

@@ -6,9 +6,9 @@ use crate::application::port::outbound::vault_native_confirmation_port::{
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 #[cfg(windows)]
-pub(crate) mod windows;
+pub mod windows;
 
-pub(crate) struct NativeVaultConfirmationAdapter;
+pub struct NativeVaultConfirmationAdapter;
 impl VaultNativeConfirmationPort for NativeVaultConfirmationAdapter {
     fn confirm(
         &self,

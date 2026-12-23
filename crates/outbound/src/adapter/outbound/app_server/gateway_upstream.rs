@@ -50,7 +50,7 @@ const RESTART_BACKOFF_RESET_AFTER: Duration = Duration::from_secs(60);
 /// macOS 의 `sun_path` 는 NUL 을 포함해 104 바이트이다. 가장 짧은 한도에 맞춘다.
 const MAX_UNIX_SOCKET_PATH_BYTES: usize = 103;
 
-pub(crate) struct AppServerGatewayUpstream {
+pub struct AppServerGatewayUpstream {
     shared: Arc<UpstreamShared>,
     supervisor: Mutex<Option<thread::JoinHandle<()>>>,
 }
@@ -69,7 +69,7 @@ struct UpstreamShared {
 
 impl AppServerGatewayUpstream {
     /// Start supervision without waiting for Codex. The caller owns the private run directory.
-    pub(crate) fn start(run_dir: &Path) -> Result<Self> {
+    pub fn start(run_dir: &Path) -> Result<Self> {
         let socket_path = run_dir.join(UPSTREAM_SOCKET_FILE_NAME);
         let (generation, _) = watch::channel(0);
         let (readiness, _) = watch::channel(GatewayUpstreamReadiness::Starting);
@@ -98,7 +98,7 @@ impl AppServerGatewayUpstream {
 
 impl AppServerGatewayUpstream {
     /// 데몬 커널이 이 upstream 에 붙을 소켓이다.
-    pub(crate) fn kernel_socket(&self) -> super::SharedAppServer {
+    pub fn kernel_socket(&self) -> super::SharedAppServer {
         super::SharedAppServer::Upstream(codex_socket_argument(&self.shared.socket_path))
     }
 }

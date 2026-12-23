@@ -13,7 +13,7 @@ use crate::domain::work_context::path_observation::{
     ContextGitReference, ObservedFileChange, complete_oid,
 };
 
-pub(crate) struct GitContextPathEvidence {
+pub struct GitContextPathEvidence {
     pub credential_directory: PathBuf,
 }
 

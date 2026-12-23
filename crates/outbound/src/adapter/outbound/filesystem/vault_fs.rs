@@ -5,12 +5,13 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
-#[cfg(all(test, any(unix, windows)))]
-pub(crate) struct DisposableVault(pub(crate) PathBuf);
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
+pub struct DisposableVault(pub PathBuf);
 
-#[cfg(all(test, any(unix, windows)))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 impl DisposableVault {
-    pub(crate) fn new() -> Self {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
         let root = crate::test_utils::platform_safe_temp_dir().join(format!(
             "akra-disposable-vault-{:032x}",
             rand::random::<u128>()
@@ -20,7 +21,7 @@ impl DisposableVault {
     }
 }
 
-#[cfg(all(test, any(unix, windows)))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 impl Drop for DisposableVault {
     fn drop(&mut self) {
         if let Err(error) = std::fs::remove_dir_all(&self.0) {
@@ -43,7 +44,7 @@ pub(crate) const MAX_FILE_BYTES: usize = super::secure_fs::MAX_FILE_BYTES;
 
 /// Prepare a writer-owned root. Windows verifies the local NTFS boundary before
 /// creating any directory and never repairs the ACL of an existing object.
-pub(crate) fn prepare_writer_root(root: &Path) -> Result<()> {
+pub fn prepare_writer_root(root: &Path) -> Result<()> {
     platform::prepare_writer_root(root)
 }
 
@@ -146,8 +147,8 @@ pub(crate) fn install_before_atomic_replace_hook(hook: impl FnOnce() + 'static) 
     platform::install_before_atomic_replace_hook(hook);
 }
 
-#[cfg(all(test, any(unix, windows)))]
-pub(crate) fn install_after_atomic_replace_error_hook(message: impl Into<String>) {
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
+pub fn install_after_atomic_replace_error_hook(message: impl Into<String>) {
     platform::install_after_atomic_replace_error_hook(message);
 }
 

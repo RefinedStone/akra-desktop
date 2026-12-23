@@ -14,14 +14,14 @@ use anyhow::{Result, bail, ensure};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-pub(crate) struct AkraIssueWorkSteeringAdapter {
+pub struct AkraIssueWorkSteeringAdapter {
     repository: Arc<dyn PlanningWorkOrderRepositoryPort>,
     authority: Arc<dyn PlanningAuthorityPort>,
     runtime: Arc<dyn InteractiveTurnRuntimePort>,
 }
 
 impl AkraIssueWorkSteeringAdapter {
-    pub(crate) fn new(
+    pub fn new(
         repository: Arc<dyn PlanningWorkOrderRepositoryPort>,
         authority: Arc<dyn PlanningAuthorityPort>,
         runtime: Arc<dyn InteractiveTurnRuntimePort>,

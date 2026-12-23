@@ -13,9 +13,7 @@ const RETAINED_PROMPT_INTERACTION_COUNT: i64 = 100;
 const RETAINED_PROMPT_INTERACTION_DAYS: i64 = 7;
 
 impl SqlitePlanningAuthorityAdapter {
-    pub(crate) fn clear_app_server_prompt_interaction_records(
-        workspace_dir: &str,
-    ) -> Result<usize> {
+    pub fn clear_app_server_prompt_interaction_records(workspace_dir: &str) -> Result<usize> {
         let location = Self::resolve_authority_location_from_workspace(workspace_dir)?;
         let mut connection = open_authority_connection(&location)?;
         let transaction = connection
@@ -36,7 +34,7 @@ impl SqlitePlanningAuthorityAdapter {
         Ok(deleted)
     }
 
-    pub(crate) fn purge_expired_app_server_prompt_interaction_records(
+    pub fn purge_expired_app_server_prompt_interaction_records(
         workspace_dir: &str,
     ) -> Result<usize> {
         let location = Self::resolve_authority_location_from_workspace(workspace_dir)?;
@@ -65,7 +63,7 @@ impl SqlitePlanningAuthorityAdapter {
         Ok(expired.saturating_add(excess))
     }
 
-    pub(crate) fn append_app_server_prompt_interaction_record(
+    pub fn append_app_server_prompt_interaction_record(
         workspace_dir: &str,
         record: AppServerPromptInteractionRecord,
     ) -> Result<()> {
@@ -125,7 +123,7 @@ impl SqlitePlanningAuthorityAdapter {
         Ok(())
     }
 
-    pub(crate) fn load_recent_app_server_prompt_interaction_records(
+    pub fn load_recent_app_server_prompt_interaction_records(
         workspace_dir: &str,
         limit: usize,
     ) -> Result<AppServerPromptInteractionSnapshot> {

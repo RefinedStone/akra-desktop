@@ -614,6 +614,7 @@ Used by:
   akra-domain 2.0.0 (license-file)
   akra-issue-core 0.1.0 (license-file)
   akra-native 0.1.0 (license-file)
+  akra-outbound 2.0.0 (license-file)
   akra-platform 2.0.0 (license-file)
   akra-ports 2.0.0 (license-file)
   akra-verification 0.1.0 (license-file)

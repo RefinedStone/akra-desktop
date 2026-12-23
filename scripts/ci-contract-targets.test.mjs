@@ -124,6 +124,18 @@ test("member remainder covers only unselected tests and uses exact skip matching
   assert.equal(remainingMemberTests([prepared[0]],[]).length,0);
 });
 
+test("a contracts-only package leaves its remainder to the full Linux gate unless it is selected", async () => {
+  const registry={...ownership,transfers:[],packages:ownership.packages.map(pkg=>pkg.name==="feature"?{...pkg,nativeTests:"contracts"}:pkg)};
+  const settings={metadata,ownership:registry,write(){},record(){},run(command,args){
+    if(command==="cargo")return{status:0,stdout:json(artifact(id,"root-exe"))+json(artifact(featureId,"feature-exe"))};
+    if(args.includes("--list"))return{status:0,stdout:args.includes("--ignored")?"":command==="root-exe"?"root::contract: test\n":"feature::one: test\n"};
+    return{status:0,stdout:"test result: ok. 1 passed; 0 failed;\n"};
+  }};
+  assert.equal((await runNativeContracts(["--include-members","--","root::contract"],settings)).executedTests,1);
+  assert.equal((await runNativeContracts(["--include-members","--package","feature","--"],settings)).executedTests,1);
+  assert.equal((await runNativeContracts(["--include-members","--","root::contract"],{...settings,ownership:{...registry,packages:ownership.packages}})).executedTests,2);
+});
+
 test("full member selection includes its integration targets but not root binaries", () => {
   const m=structuredClone(metadata);
   m.packages[0].targets.push({name:"root-bin",kind:["bin"],test:true});

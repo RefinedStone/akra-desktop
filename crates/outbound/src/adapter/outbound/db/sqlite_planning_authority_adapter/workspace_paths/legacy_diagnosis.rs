@@ -17,7 +17,7 @@ use crate::application::port::outbound::planning_legacy_namespace_port::{
     PlanningLegacyImportResponse, PlanningLegacyNamespacePort, PlanningRecoveryResponse,
 };
 
-pub(crate) struct PlanningLegacyNamespaceAdapter;
+pub struct PlanningLegacyNamespaceAdapter;
 
 impl PlanningLegacyNamespacePort for PlanningLegacyNamespaceAdapter {
     fn inspect(&self, workspace: &Path) -> Result<PlanningRecoveryResponse> {

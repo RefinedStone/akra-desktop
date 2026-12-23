@@ -1,9 +1,9 @@
+use super::super::super::test_support::{automation_policy, trust_github_actor};
 use super::*;
 use crate::application::port::outbound::issue_automation_store_port::{
     IssueDecisionFence, IssueDecisionSaveResult, IssueTriageSaveResult,
 };
-use crate::application::service::issue_automation_policy::resolve_issue_automation_policy;
-use crate::application::service::issue_policy::issue_policy_version;
+use crate::domain::issue_automation::IssueAutomationAutonomy;
 use crate::domain::issue_automation::autonomy::{IssueAutonomyIntent, IssueAutonomyLevel};
 use crate::domain::issue_automation::coordinator::{
     IssueWorkOrder, issue_work_order_id, start_decision_id,
@@ -16,6 +16,7 @@ use crate::domain::issue_automation::triage::{
 };
 use crate::domain::issue_policy::IssuePolicy;
 use crate::domain::issue_validation::IssueRequirements;
+use akra_issue_core::policy::issue_policy_version;
 
 #[derive(Clone)]
 pub(super) struct Prepared {
@@ -165,19 +166,20 @@ fn prepare_with_default_answer(
     );
     let (fence, item) = subject(fixture, tracked.reference());
     let mode = if authority == IssueWorkStartAuthority::Human {
-        "propose"
+        IssueAutomationAutonomy::Propose
     } else {
-        "gated"
+        IssueAutomationAutonomy::Gated
     };
-    let start_gate = match authority {
-        IssueWorkStartAuthority::TimeoutDefault => "timeout_default",
-        IssueWorkStartAuthority::TimeoutArbiter => "timeout_arbiter",
-        _ => "auto",
-    };
-    let policy = resolve_issue_automation_policy(Some(&format!(
-        "[binding.github]\nmode = \"{mode}\"\n[authority]\nautonomy_cap = \"gated\"\n[select]\nmode = \"all_open\"\ntrusted_actors = [{{provider=\"github\",server_id=\"github.com\",actor_id=\"U_author\"}}]\n[gates.gated.normal]\nstart = \"{start_gate}\"\n[budget]\nmax_running={}\nmax_started_per_day={}\nmax_attempts={}\n",
-        budget.max_running, budget.max_started_per_day, budget.max_attempts,
-    )), None).unwrap();
+    let policy = automation_policy(|policy| {
+        trust_github_actor(policy, IssueAutomationAutonomy::Gated, "U_author");
+        policy.binding.github.mode = mode;
+        policy.gates.gated.normal.start = match authority {
+            IssueWorkStartAuthority::TimeoutDefault => IssueAutomationGateAction::TimeoutDefault,
+            IssueWorkStartAuthority::TimeoutArbiter => IssueAutomationGateAction::TimeoutArbiter,
+            _ => IssueAutomationGateAction::Auto,
+        };
+        policy.budget = budget.clone();
+    });
     let assessment = triage_issue(IssueTriageInput {
         runtime_selection_revision: selection.revision,
         issue: &item.issue,

@@ -50,8 +50,8 @@ impl SqliteProviderCredentialLedgerAdapter {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_runtime(profile_id: String, runtime: PathBuf) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_runtime(profile_id: String, runtime: PathBuf) -> Self {
         Self::new(profile_id, move || Ok(runtime.clone())).expect("valid test profile")
     }
 }

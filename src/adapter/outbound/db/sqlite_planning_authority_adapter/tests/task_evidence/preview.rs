@@ -1,7 +1,10 @@
-use super::*;
+use crate::adapter::outbound::db::sqlite_planning_authority_adapter::SqlitePlanningAuthorityAdapter;
+use crate::adapter::outbound::db::sqlite_planning_authority_adapter::test_support::task_evidence::*;
 use crate::application::port::inbound::task_evidence_query_port::{
     PreviewKind, PreviewTarget, TaskEvidenceQueryPort,
 };
+use crate::application::port::outbound::task_evidence_repository_port::TaskEvidenceRepositoryPort;
+use crate::domain::planning::evidence::TaskEvidenceError;
 
 #[test]
 fn preview_masks_only_matching_sealed_bytes_and_rejects_a_changed_identity() {

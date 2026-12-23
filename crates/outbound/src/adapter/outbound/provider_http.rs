@@ -322,7 +322,7 @@ fn contains_secret(value: &Value, secret: &str) -> bool {
         _ => false,
     }
 }
-pub(crate) struct ProviderHttpAdapter {
+pub struct ProviderHttpAdapter {
     transport: Arc<dyn HttpTransport>,
 }
 impl Default for ProviderHttpAdapter {

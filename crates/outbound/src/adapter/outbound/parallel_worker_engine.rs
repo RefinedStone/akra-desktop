@@ -15,7 +15,7 @@ use crate::domain::turn_terminal::ConversationTurnTerminalReceipt;
 /// 계획 작업자의 엔진은 사용자의 환경에서만 고른다. 저장소의 파일은 실행할 프로세스를 바꾸지 못한다.
 const PLANNING_WORKER_ENGINE_ENV_VAR: &str = "AKRA_PLANNING_WORKER_ENGINE";
 
-pub(crate) fn planning_thread_launcher(
+pub fn planning_thread_launcher(
     codex: &Arc<CodexAppServerAdapter>,
 ) -> Arc<dyn PlanningThreadLauncher> {
     let value = std::env::var(PLANNING_WORKER_ENGINE_ENV_VAR).ok();
@@ -44,13 +44,13 @@ fn planning_worker_engine(value: Option<&str>) -> ParallelAgentEngine {
 }
 
 /// 새 thread 는 프로필의 엔진으로, 이미 있는 thread 는 그 thread 를 만든 엔진으로 보낸다.
-pub(crate) struct ParallelWorkerEngineAdapter {
+pub struct ParallelWorkerEngineAdapter {
     codex: Arc<dyn ParallelAgentWorkerPort>,
     claude: Arc<dyn ParallelAgentWorkerPort>,
 }
 
 impl ParallelWorkerEngineAdapter {
-    pub(crate) fn new(
+    pub fn new(
         codex: Arc<dyn ParallelAgentWorkerPort>,
         claude: Arc<dyn ParallelAgentWorkerPort>,
     ) -> Self {

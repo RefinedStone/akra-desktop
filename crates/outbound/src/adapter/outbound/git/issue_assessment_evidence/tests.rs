@@ -4,7 +4,7 @@ use std::io::Write;
 use std::process::Stdio;
 
 struct Fixture {
-    root: PathBuf,
+    pub root: PathBuf,
     base: String,
 }
 

@@ -2,7 +2,7 @@
 // 이 선언이 `planning_workspace.rs`를 outward-facing adapter module로 연결한다.
 mod chat_home_rename;
 pub(crate) mod no_replace_rename;
-pub(crate) use self::chat_home_rename::publish_chat_home_entry;
+pub use self::chat_home_rename::publish_chat_home_entry;
 pub mod parallel_agent_profile;
 pub mod planning_workspace;
 pub mod pr_validation_rollout_evidence;
@@ -11,7 +11,7 @@ pub mod task_evidence_artifact;
 // kernel_lock 은 저장소당 커널 하나를 지키는 OS 파일 잠금이다 (plan 18 K3-4).
 pub(crate) mod kernel_lock;
 // git_operation_journal 은 저장소마다 하나인 git 작업 일지 파일이다 (plan 27 G3).
-pub(crate) mod git_operation_journal;
+pub mod git_operation_journal;
 // issue_policy 는 사용자와 프로젝트의 이슈 정책 파일을 읽는다 (#2416).
 pub mod issue_policy;
 // issue_automation_policy 는 별도 사용자와 프로젝트 자동화 정책 파일을 읽는다 (#2540).
@@ -26,7 +26,7 @@ pub mod issue_publish_intent_journal;
 pub mod issue_template;
 
 // re-export를 두면 composition/wiring code가 파일명 세부 구조를 몰라도 adapter를 직접 주입할 수 있다.
-pub(crate) use self::kernel_lock::{
+pub use self::kernel_lock::{
     KernelLockHolder, RepositoryKernelLock, RepositoryKernelLockAdapter, RepositoryKernelLockHeld,
     RepositoryKernelOwner,
 };
@@ -36,14 +36,14 @@ pub use self::pr_validation_rollout_evidence::FilesystemPrValidationRolloutEvide
 pub use self::task_evidence_artifact::{
     FilesystemTaskEvidenceArtifactAdapter, FilesystemTaskEvidenceArtifactRemovalAdapter,
 };
-#[cfg(test)]
-pub(crate) use crate::workspace_layout_migration::WorkspaceLayoutMigrationError;
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::workspace_layout_migration::WorkspaceLayoutMigrationError;
 
 pub mod issue_creation_journal;
 pub use self::issue_creation_journal::IssueCreationJournalAdapter;
 
-pub(crate) mod goal_verify;
+pub mod goal_verify;
 #[cfg(not(windows))]
 pub(crate) mod private_runtime_lease;
-pub(crate) mod vault_fs;
-pub(crate) mod vault_restore_workspace;
+pub mod vault_fs;
+pub mod vault_restore_workspace;

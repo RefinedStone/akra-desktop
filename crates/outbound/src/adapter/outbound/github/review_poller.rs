@@ -135,7 +135,7 @@ impl GithubActivityLoadBudget {
 }
 
 impl GithubReviewPollerAdapter {
-    pub(crate) fn review_repository(repo_root: &Path) -> Result<String> {
+    pub fn review_repository(repo_root: &Path) -> Result<String> {
         Self::resolve_repository_full_name(repo_root)
     }
 
@@ -293,10 +293,7 @@ impl GithubReviewPollerAdapter {
 
     /// Local policy inspection needs one unambiguous HTTPS/SSH destination.
     /// Never fetch, resolve credentials, or include a URL in a diagnostic.
-    pub(crate) fn inspection_repository_for_remote(
-        repo_root: &Path,
-        remote: &str,
-    ) -> Option<String> {
+    pub fn inspection_repository_for_remote(repo_root: &Path, remote: &str) -> Option<String> {
         // General poller queries trim stdout. Here an empty or whitespace-only
         // second row must not disappear before checking destination count.
         let mut command =
@@ -1292,7 +1289,7 @@ impl PullRequestProvenance {
 
 impl GithubReviewPollerAdapter {
     /// PR 생성 제안의 독립 증거이다 (#2819). 상태, 생성 시각, head 저장소·브랜치·SHA, base 브랜치를 읽는다.
-    pub(crate) fn read_pull_request_provenance(
+    pub fn read_pull_request_provenance(
         &self,
         pr: &crate::domain::pr_creation_offer::PrIdentity,
         observed_at: u64,

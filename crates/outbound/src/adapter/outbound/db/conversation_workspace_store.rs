@@ -33,13 +33,13 @@ const CREATE_TABLE: &str = "CREATE TABLE conversation_workspaces (request_id TEX
 type LocationResolver =
     dyn Fn(&str, bool) -> Result<Option<ConversationWorkspaceStoreLocation>> + Send + Sync;
 
-pub(crate) struct ConversationWorkspaceStoreAdapter {
+pub struct ConversationWorkspaceStoreAdapter {
     resolve: Box<LocationResolver>,
 }
 
 impl ConversationWorkspaceStoreAdapter {
     /// create=false는 없는 저장소 runtime이나 기록을 만들지 않아야 한다.
-    pub(crate) fn new(
+    pub fn new(
         resolve: impl Fn(&str, bool) -> Result<Option<ConversationWorkspaceStoreLocation>>
         + Send
         + Sync
@@ -295,6 +295,3 @@ fn validate_record(
     );
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

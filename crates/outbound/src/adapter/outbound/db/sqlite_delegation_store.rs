@@ -24,14 +24,14 @@ const DAY_MS: i64 = 86_400_000;
 const FILE_NAME: &str = "delegations.sqlite3";
 
 #[derive(Clone)]
-pub(crate) struct DelegationStore(PathBuf);
+pub struct DelegationStore(PathBuf);
 
 impl DelegationStore {
-    pub(crate) fn new(runtime: PathBuf) -> Self {
+    pub fn new(runtime: PathBuf) -> Self {
         Self(runtime.join(FILE_NAME))
     }
 
-    pub(crate) fn exists(&self) -> bool {
+    pub fn exists(&self) -> bool {
         self.0.exists()
     }
 

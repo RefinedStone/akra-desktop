@@ -196,7 +196,7 @@ impl ChatgptShimState {
             == Some(hash)
     }
 
-    pub(crate) fn pin_goal_account(&mut self, thread: &str, hash: &str) -> Result<()> {
+    pub fn pin_goal_account(&mut self, thread: &str, hash: &str) -> Result<()> {
         let mut record = self
             .store
             .thread(thread)
@@ -702,10 +702,10 @@ fn plan40_intent_survives_response_loss_and_rejects_conflicting_replay() {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl super::super::ChatgptShimGatewayUpstream {
     // Keep the private shim state here. Composition can drive it only through the executor port.
-    pub(crate) fn with_persisted_dom_goal(
+    pub fn with_persisted_dom_goal(
         check: impl FnOnce(&mut dyn GoalExecutorPort, &Path, &str, &str, i64),
     ) {
         let path = std::env::temp_dir().join(new_id("goal-dom-human-boundary"));

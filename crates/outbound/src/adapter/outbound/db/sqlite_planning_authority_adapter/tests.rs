@@ -4,19 +4,16 @@ SQLite planning authority adapter가 application port의 snapshot 계약을 실�
 포트 메서드로 호출해 task authority 문서와 queue projection의 동시 round-trip을 고정한다.
 */
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
-use crate::adapter::outbound::filesystem::FilesystemPlanningWorkspaceAdapter;
 use crate::application::port::outbound::app_server_prompt_log_port::{
     AppServerPromptInputRecord, AppServerPromptInteractionRecord, AppServerPromptLogPort,
     AppServerPromptOutputRecord,
 };
 use crate::application::port::outbound::conversation_thread_turn_options_port::ConversationThreadTurnOptionsPort;
-use crate::application::port::outbound::github_automation_port::GithubRepositoryVisibility;
 use crate::application::port::outbound::parallel_mode_runtime_event_log_port::{
     ParallelModeRuntimeEventLogPort, ParallelModeRuntimeEventLogRequest,
 };
 use crate::application::port::outbound::planning_authority_port::{
-    PlanningAuthorityActiveDocumentMutation, PlanningAuthorityDistributorDeliveryTarget,
-    PlanningAuthorityDistributorQueueRecord, PlanningAuthorityDocumentCommit,
+    PlanningAuthorityActiveDocumentMutation, PlanningAuthorityDocumentCommit,
     PlanningAuthorityOfficialRefreshClaimStatus, PlanningAuthorityOfficialRefreshRecoveryStatus,
     PlanningAuthorityPort, PrValidationAuthorityAdminAction,
     PrValidationAuthorityAdminCommandRejection, PrValidationAuthorityAdminCommandRequest,
@@ -28,7 +25,6 @@ use crate::application::port::outbound::planning_task_repository_port::{
     PlanningTaskAuthorityCommitResult, PlanningTaskAuthorityMutationAudit,
     PlanningTaskAuthorityMutationKind, PlanningTaskRepositoryPort,
 };
-use crate::application::port::outbound::planning_worker_port::NoopPlanningWorkerPort;
 use crate::application::port::outbound::planning_workspace_port::{
     PlanningDraftFileRecord, PlanningWorkspaceLoadRecord, RepoScopedPlanningWorkspacePort,
 };
@@ -44,10 +40,6 @@ use crate::application::port::outbound::review_center_repository_port::{
 };
 use crate::application::port::outbound::telegram_update_ledger_port::{
     TelegramRunnerLeaseClaimDecision, TelegramUpdateLedgerPort,
-};
-use crate::application::service::planning::{
-    PlanningQueueCancellationRequest, PlanningQueueCancellationTarget, PlanningServices,
-    RESULT_OUTPUT_FILE_PATH,
 };
 use crate::domain::conversation::{ConversationReasoningEffort, ConversationTurnOptions};
 use crate::domain::parallel_mode::{
@@ -65,15 +57,15 @@ use crate::domain::parallel_mode::{
     PrValidationRemediationCorrelation, PrValidationTarget, PrValidationTargetShaSnapshot,
     PrValidationTerminalReason, PrValidationWorkflowSelectionBasis,
 };
+use crate::domain::planning::RESULT_OUTPUT_FILE_PATH;
 use crate::domain::planning::{
     DirectionCatalogDocument, DirectionDefinition, DirectionState, OriginSessionKind,
-    PlanningAuthorityLocation, PriorityQueueProjection, PriorityQueueService,
-    PriorityQueueSkippedTask, PriorityQueueTask, QueueIdleConfig, QueueIdlePolicy, TaskActor,
-    TaskAuthorityDocument, TaskDefinition, TaskMutationProvenance, TaskStatus,
+    PlanningAuthorityLocation, PriorityQueueProjection, PriorityQueueSkippedTask,
+    PriorityQueueTask, QueueIdleConfig, QueueIdlePolicy, TaskActor, TaskAuthorityDocument,
+    TaskDefinition, TaskMutationProvenance, TaskStatus,
 };
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Barrier};
 
 #[path = "tests/legacy_import.rs"]
@@ -81,6 +73,7 @@ mod authority_store_legacy_import;
 #[path = "tests/published_v5.rs"]
 mod authority_store_published_v5;
 
+use super::test_support::*;
 use super::{
     ADMIN_FILE_SYNC_CLAIM_KIND, ADMIN_TASK_MUTATION_CLAIM_KIND, DISTRIBUTOR_QUEUE_CLAIM_KIND,
     OFFICIAL_REFRESH_CLAIM_KIND, OFFICIAL_REFRESH_SCOPE_KEY, open_authority_connection,
@@ -97,30 +90,6 @@ use super::{
     authority_store_sidecar_path, prepare_private_authority_sidecar_files,
     secure_opened_private_authority_sidecar_file,
 };
-
-// 테스트마다 SQLite namespace를 분리하는 workspace directory를 만든다. adapter가 workspace path를
-// DB 파일/row scope의 기준으로 쓰므로, PID·시각·증가 번호를 섞어 같은 clock tick에서도 분리한다.
-fn temp_workspace(prefix: &str) -> String {
-    static WORKSPACE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    /*
-     * macOS temp_dir는 물리 경로의 symlink다. SQLITE_OPEN_NOFOLLOW 연결을 위해
-     * fixture 루트도 물리 경로로 정규화한다.
-     */
-    let physical_temp = crate::test_utils::platform_safe_temp_dir();
-    let path = physical_temp.join(format!(
-        "codex-exec-loop-db-{prefix}-{}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("system time should be valid")
-            .as_nanos(),
-        WORKSPACE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
-    // SQLite adapter가 workspace 아래에 database 파일을 열 수 있도록 directory를 먼저 만든다.
-    // 실패는 테스트 환경 문제이므로 expect로 즉시 드러낸다.
-    std::fs::create_dir_all(&path).expect("workspace should create");
-    path.display().to_string()
-}
 
 // Barrier는 상대 스레드가 도달 전에 패닉하면 메인 스레드가 영원히 기다린다.
 // CI 부하에서 테스트 교착을 피하려고 준비 신호를 제한 시간이 있는 채널로 받는다.
@@ -776,13 +745,6 @@ fn assert_worktrees_share_repository_authority(workspace_a: &str, workspace_b: &
         location_a.authority_store_path, location_b.authority_store_path,
         "worktrees backed by one Git common dir must share one authority DB"
     );
-}
-
-fn authority_connection(workspace_dir: &str) -> rusqlite::Connection {
-    let location =
-        SqlitePlanningAuthorityAdapter::resolve_authority_location_from_workspace(workspace_dir)
-            .expect("authority location should resolve");
-    open_authority_connection(&location).expect("authority db should open")
 }
 
 fn evidence_collection_claim(
@@ -2909,131 +2871,6 @@ fn task_mutation_journal_commits_atomically_and_reloads_after_restart() {
             .map(|task| task.title.as_str()),
         Some("Generic external rewrite")
     );
-}
-
-#[test]
-fn queue_cancellation_persists_cancelled_state_across_adapter_restart() {
-    let workspace_dir = temp_workspace("queue-cancellation-restart");
-    let adapter = Arc::new(SqlitePlanningAuthorityAdapter::new());
-    let directions = DirectionCatalogDocument {
-        version: 1,
-        queue_idle: QueueIdleConfig::default(),
-        directions: vec![DirectionDefinition {
-            id: "direction-1".to_string(),
-            title: "Direction 1".to_string(),
-            summary: "Queue cancellation persistence".to_string(),
-            success_criteria: vec!["done".to_string()],
-            scope_hints: Vec::new(),
-            detail_doc_path: String::new(),
-            state: DirectionState::Active,
-        }],
-    };
-    let ready_tasks = (0..17)
-        .map(|index| authority_task(&format!("task-cancel-{index}"), "direction-1"))
-        .collect::<Vec<_>>();
-    let task_authority = TaskAuthorityDocument {
-        version: 1,
-        tasks: ready_tasks.clone(),
-    };
-    let queue_projection = PriorityQueueService::new()
-        .build_projection(&directions, &task_authority)
-        .expect("queue projection should build");
-    adapter
-        .commit_direction_authority_snapshot(
-            &workspace_dir,
-            PlanningDirectionAuthorityCommit {
-                observed_planning_revision: None,
-                directions: &directions,
-                authority_mutation_owner_token: None,
-            },
-        )
-        .expect("direction authority should seed");
-    adapter
-        .commit_task_authority_snapshot(
-            &workspace_dir,
-            PlanningTaskAuthorityCommit {
-                observed_planning_revision: None,
-                task_authority: &task_authority,
-                queue_projection: &queue_projection,
-            },
-        )
-        .expect("task authority should seed");
-    let queue = PlanningServices::from_ports(
-        Arc::new(FilesystemPlanningWorkspaceAdapter::new()),
-        adapter.clone(),
-        adapter.clone(),
-        Arc::new(NoopPlanningWorkerPort),
-    )
-    .queue;
-    let before = queue
-        .load_authority_snapshot(&workspace_dir)
-        .expect("queue authority should load");
-    let cancellation = PlanningQueueCancellationRequest {
-        workspace_directory: workspace_dir.clone(),
-        expected_planning_revision: before.planning_revision,
-        targets: ready_tasks
-            .into_iter()
-            .map(|task| PlanningQueueCancellationTarget {
-                task_id: task.id,
-                expected_status: task.status,
-                expected_updated_at: task.updated_at,
-            })
-            .collect(),
-    };
-
-    adapter
-        .upsert_runtime_slot_lease(
-            &workspace_dir,
-            &slot_lease_for_task(
-                "slot-queue-cancel",
-                "task-cancel-0",
-                ParallelModeSlotLeaseState::Running,
-            ),
-        )
-        .expect("running task lease should persist");
-    let blocked = queue
-        .cancel_tasks(cancellation.clone())
-        .expect_err("running task must reject queue cancellation");
-    assert!(blocked.to_string().contains("cannot be edited while slot"));
-    let unchanged = queue
-        .load_authority_snapshot(&workspace_dir)
-        .expect("blocked cancellation should preserve authority");
-    assert_eq!(unchanged.planning_revision, before.planning_revision);
-    assert!(
-        unchanged
-            .tasks
-            .iter()
-            .all(|task| task.status == TaskStatus::Ready)
-    );
-    adapter
-        .remove_runtime_slot_lease(&workspace_dir, "slot-queue-cancel")
-        .expect("test lease should release");
-
-    let cancelled = queue
-        .cancel_tasks(cancellation)
-        .expect("ready task should be cancelled");
-    assert_eq!(cancelled.applied_command_count, 17);
-    assert_eq!(
-        cancelled.committed_planning_revision,
-        before.planning_revision + 1
-    );
-    drop(queue);
-    drop(adapter);
-
-    let restarted = SqlitePlanningAuthorityAdapter::new();
-    let snapshot = restarted
-        .load_task_authority_snapshot(&workspace_dir)
-        .expect("restarted adapter should load")
-        .expect("task authority should persist");
-    assert!(
-        snapshot
-            .task_authority
-            .tasks
-            .iter()
-            .all(|task| task.status == TaskStatus::Cancelled)
-    );
-    assert!(snapshot.queue_projection.next_task.is_none());
-    assert!(snapshot.queue_projection.active_tasks.is_empty());
 }
 
 #[test]
@@ -9040,132 +8877,10 @@ fn slot_lease(slot_id: &str, state: ParallelModeSlotLeaseState) -> ParallelModeS
     slot_lease_for_task(slot_id, "task-1", state)
 }
 
-fn slot_lease_for_task(
-    slot_id: &str,
-    task_id: &str,
-    state: ParallelModeSlotLeaseState,
-) -> ParallelModeSlotLeaseSnapshot {
-    ParallelModeSlotLeaseSnapshot::new(
-        slot_id,
-        task_id,
-        "Task One",
-        "agent-1",
-        format!("akra-agent/{slot_id}/{task_id}"),
-        "/tmp/worktree",
-        state,
-        "2026-05-04T10:00:00+00:00",
-        Some("2026-05-04T10:05:00+00:00".to_string()),
-    )
-}
-
-fn queue_record_for_task(
-    queue_item_id: &str,
-    session_key: &str,
-    task_id: &str,
-) -> PlanningAuthorityDistributorQueueRecord {
-    PlanningAuthorityDistributorQueueRecord {
-        link_reference: None,
-        queue_item_id: queue_item_id.to_string(),
-        queue_order_key: 1,
-        session_key: session_key.to_string(),
-        slot_id: "slot-1".to_string(),
-        agent_id: "agent-1".to_string(),
-        task_id: task_id.to_string(),
-        task_title: "Task One".to_string(),
-        delivery_target: Some(PlanningAuthorityDistributorDeliveryTarget::new(
-            "origin",
-            "acme/widgets",
-            GithubRepositoryVisibility::Private,
-            "prerelease",
-        )),
-        source_branch: "prerelease".to_string(),
-        source_base_commit_sha: "base".to_string(),
-        source_commit_sha: "source".to_string(),
-        evidence_binding: None,
-        evidence_observations: Vec::new(),
-        evidence_wait: None,
-        branch_name: format!("akra-agent/slot-1/{task_id}"),
-        worktree_path: "/tmp/worktree".to_string(),
-        commit_sha: "commit".to_string(),
-        original_commit_sha: None,
-        planning_refresh_state: "complete".to_string(),
-        integration_state: "queued".to_string(),
-        integration_base_commit_sha: None,
-        integration_commit_sha: None,
-        conflict_files: Vec::new(),
-        recovery_note: None,
-        validation_summary: "validation unavailable".to_string(),
-        authority_refresh_outcome: "not refreshed".to_string(),
-        github_capabilities: None,
-        pull_request_number: None,
-        pull_request_url: None,
-        queue_state: ParallelModeQueueItemState::Queued,
-        integration_note: "queued".to_string(),
-        enqueued_at: "2026-05-04T10:00:00+00:00".to_string(),
-        updated_at: "2026-05-04T10:00:00+00:00".to_string(),
-        retry_attempts: 0,
-        retry_not_before: None,
-    }
-}
-
-fn empty_test_queue_projection() -> PriorityQueueProjection {
-    PriorityQueueProjection {
-        next_task: None,
-        active_tasks: Vec::new(),
-        proposed_tasks: Vec::new(),
-        skipped_tasks: Vec::new(),
-    }
-}
-
-fn test_direction_catalog(direction_ids: &[&str]) -> DirectionCatalogDocument {
-    DirectionCatalogDocument {
-        version: 1,
-        queue_idle: QueueIdleConfig {
-            policy: QueueIdlePolicy::Stop,
-            prompt_path: String::new(),
-        },
-        directions: direction_ids
-            .iter()
-            .map(|direction_id| DirectionDefinition {
-                id: (*direction_id).to_string(),
-                title: format!("Direction {direction_id}"),
-                summary: "test direction".to_string(),
-                success_criteria: vec!["done".to_string()],
-                scope_hints: Vec::new(),
-                detail_doc_path: String::new(),
-                state: DirectionState::Active,
-            })
-            .collect(),
-    }
-}
-
 fn task_authority_for_direction(task_id: &str, direction_id: &str) -> TaskAuthorityDocument {
     TaskAuthorityDocument {
         version: 1,
         tasks: vec![authority_task(task_id, direction_id)],
-    }
-}
-
-fn authority_task(task_id: &str, direction_id: &str) -> TaskDefinition {
-    TaskDefinition {
-        acceptance: Vec::new(),
-        acceptance_revision: 0,
-        id: task_id.to_string(),
-        direction_id: direction_id.to_string(),
-        direction_relation_note: "test direction relation".to_string(),
-        title: format!("Task {task_id}"),
-        description: "authority fence test task".to_string(),
-        status: TaskStatus::Ready,
-        base_priority: 50,
-        dynamic_priority_delta: 0,
-        priority_reason: String::new(),
-        depends_on: Vec::new(),
-        blocked_by: Vec::new(),
-        created_by: TaskActor::User,
-        last_updated_by: TaskActor::User,
-        source_turn_id: None,
-        provenance: TaskMutationProvenance::new(OriginSessionKind::System),
-        updated_at: "2026-05-07T09:00:00Z".to_string(),
     }
 }
 
@@ -9826,5 +9541,4 @@ fn issue_work_event_receipts_survive_ack_loss_and_event_retention() {
     );
 }
 
-mod task_acceptance;
 mod task_evidence;

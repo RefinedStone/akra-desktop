@@ -18,7 +18,7 @@ struct Pending {
     rx: mpsc::Receiver<PullObservation>,
 }
 #[derive(Default)]
-pub(crate) struct GoalPullReader(Mutex<Vec<Pending>>);
+pub struct GoalPullReader(Mutex<Vec<Pending>>);
 impl GoalPullReaderPort for GoalPullReader {
     fn observe(&self, room: &Room, binding: &GoalPull, goal: &str) -> PullObservation {
         let Ok(mut jobs) = self.0.lock() else {

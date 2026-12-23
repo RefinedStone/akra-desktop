@@ -42,8 +42,8 @@ impl SqlitePrCreationOffers {
     }
 
     /// 등록 기록의 수이다. 시험이 등록이 한 번인지 본다.
-    #[cfg(test)]
-    pub(crate) fn registrations(&self) -> Result<u64> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn registrations(&self) -> Result<u64> {
         Ok(self
             .open()?
             .query_row("SELECT count(*) FROM pr_flow_registrations", [], |row| {

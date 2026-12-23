@@ -16,7 +16,7 @@ struct Fixture {
     connection: Connection,
     location: PlanningAuthorityLocation,
     request: PlanningWorkerContinuationRequest,
-    lease: ParallelModeSlotLeaseSnapshot,
+    pub lease: ParallelModeSlotLeaseSnapshot,
 }
 
 impl Fixture {

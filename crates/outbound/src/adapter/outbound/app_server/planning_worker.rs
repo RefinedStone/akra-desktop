@@ -21,7 +21,7 @@ use super::persisted_error_summary;
  * AppServerPlanningWorkerAdapter는 stream을 해석하는 책임만 갖고, hidden thread를 새로 만들고 turn을
  * 실행하는 세부 orchestration은 app-server adapter 본체가 구현한다.
  */
-pub(crate) trait PlanningThreadLauncher: Send + Sync {
+pub trait PlanningThreadLauncher: Send + Sync {
     /*
      * The launcher owns the app-server side effects: creating a hidden thread,
      * sending the prompt, and forwarding raw stream events. The planning worker
@@ -46,7 +46,7 @@ pub struct AppServerPlanningWorkerAdapter {
 }
 
 impl AppServerPlanningWorkerAdapter {
-    pub(crate) fn new(planning_thread_launcher: Arc<dyn PlanningThreadLauncher>) -> Self {
+    pub fn new(planning_thread_launcher: Arc<dyn PlanningThreadLauncher>) -> Self {
         Self {
             planning_thread_launcher,
         }

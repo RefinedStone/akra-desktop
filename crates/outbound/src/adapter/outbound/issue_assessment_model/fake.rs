@@ -10,7 +10,7 @@ use crate::application::port::outbound::issue_assessment_model_port::{
     IssueAssessmentModelStatus,
 };
 
-pub(crate) struct FakeIssueAssessmentModelAdapter {
+pub struct FakeIssueAssessmentModelAdapter {
     state: Mutex<State>,
 }
 
@@ -48,15 +48,15 @@ impl Default for FakeIssueAssessmentModelAdapter {
 }
 
 impl FakeIssueAssessmentModelAdapter {
-    pub(crate) fn set_configuration(&self, configuration: IssueAssessmentModelConfiguration) {
+    pub fn set_configuration(&self, configuration: IssueAssessmentModelConfiguration) {
         self.state.lock().unwrap().configuration = Some(configuration);
     }
 
-    pub(crate) fn make_unavailable(&self) {
+    pub fn make_unavailable(&self) {
         self.state.lock().unwrap().configuration = None;
     }
 
-    pub(crate) fn set_dispatch_status(&self, status: IssueAssessmentModelStatus) {
+    pub fn set_dispatch_status(&self, status: IssueAssessmentModelStatus) {
         self.state.lock().unwrap().dispatch_status = status;
     }
 
@@ -68,26 +68,26 @@ impl FakeIssueAssessmentModelAdapter {
             .insert(attempt_id.to_owned(), status);
     }
 
-    pub(crate) fn complete(&self, attempt_id: &str, json: impl Into<String>) {
+    pub fn complete(&self, attempt_id: &str, json: impl Into<String>) {
         self.set_status(
             attempt_id,
             IssueAssessmentModelStatus::Complete { json: json.into() },
         );
     }
 
-    pub(crate) fn requests(&self) -> Vec<IssueAssessmentModelRequest> {
+    pub fn requests(&self) -> Vec<IssueAssessmentModelRequest> {
         self.state.lock().unwrap().requests.clone()
     }
 
-    pub(crate) fn observations(&self) -> Vec<String> {
+    pub fn observations(&self) -> Vec<String> {
         self.state.lock().unwrap().observations.clone()
     }
 
-    pub(crate) fn cancelled(&self) -> Vec<String> {
+    pub fn cancelled(&self) -> Vec<String> {
         self.state.lock().unwrap().cancelled.clone()
     }
 
-    pub(crate) fn forgotten(&self) -> Vec<String> {
+    pub fn forgotten(&self) -> Vec<String> {
         self.state.lock().unwrap().forgotten.clone()
     }
 }

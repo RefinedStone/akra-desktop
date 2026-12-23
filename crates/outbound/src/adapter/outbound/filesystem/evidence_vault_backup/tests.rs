@@ -1,5 +1,5 @@
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::adapter::outbound::filesystem::evidence_vault_store::seal_record;
@@ -9,7 +9,7 @@ use crate::application::port::outbound::evidence_vault_port::{
 };
 use crate::domain::issue_publish_intent::confirmed_version_name;
 use crate::domain::issue_work::{IssueFieldHash, IssueProvider};
-use crate::test_utils::vault_binding::{TestBindingHooks, begin_test_binding};
+use akra_ports::test_utils::vault_binding::{TestBindingHooks, begin_test_binding};
 
 #[derive(Default)]
 struct TestStore {
@@ -518,41 +518,6 @@ fn repeated_scope_selection_exports_one_record_per_scope_and_imports_successfull
         open_record(&excluded_record, &matched_id, &scope_bytes(&excluded_scope)),
         Err(VaultStoreError::IntegrityFailure)
     ));
-    let mut damaged = serde_json::to_value(&parsed).unwrap();
-    damaged["records"][0]["record"] = serde_json::json!("altered fixture");
-    let fresh =
-        Arc::new(crate::adapter::outbound::vault_key_store::FakeVaultKeyStoreAdapter::new());
-    let service =
-        crate::application::service::evidence_vault_backup::EvidenceVaultBackupService::new(
-            Arc::new(FilesystemEvidenceVaultStoreAdapter::new(local_root.clone())),
-            Arc::new(FilesystemEvidenceVaultBackupAdapter::new(
-                local_root.clone(),
-            )),
-            Arc::new(
-                crate::application::service::evidence_vault_unlock::EvidenceVaultUnlockService::new(
-                    fresh.clone(),
-                ),
-            ),
-        );
-    let malformed = service.import(
-        crate::application::service::evidence_vault_backup::VaultBackupApprovedImport {
-            archive: damaged.to_string(),
-            recovery_key: recovery_key.clone(),
-            decision:
-                crate::application::service::evidence_vault_unlock::VaultUserDecision::Confirmed,
-            recovery_mode: VaultBackupRecoveryMode::PreserveLocal,
-            projects: vec![approval(&source)],
-        },
-    );
-    assert!(matches!(
-        malformed,
-        Err(
-            crate::application::service::evidence_vault_backup::VaultBackupFailure::Backup(
-                VaultBackupError::RecoveryKeyRejected
-            )
-        )
-    ));
-    assert_eq!(fresh.initialization_count(), 0);
     let project = approval(&source);
     let report = FilesystemEvidenceVaultBackupAdapter::new(local_root.clone())
         .import(VaultBackupImportRequest {

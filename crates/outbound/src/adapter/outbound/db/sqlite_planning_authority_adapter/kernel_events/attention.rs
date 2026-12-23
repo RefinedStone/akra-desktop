@@ -5,13 +5,13 @@ use anyhow::Result;
 use rusqlite::Connection;
 
 #[derive(Default)]
-pub(crate) struct StoredAttentionSources {
+pub struct StoredAttentionSources {
     pub turns: Vec<RecordedKernelEvent>,
     pub waits: Vec<PlanningAuthorityDistributorQueueRecord>,
 }
 
 impl SqlitePlanningAuthorityAdapter {
-    pub(crate) fn attention_sources(workspace: &str) -> Result<StoredAttentionSources> {
+    pub fn attention_sources(workspace: &str) -> Result<StoredAttentionSources> {
         let Some(location) = Self::resolve_authority_location_for_read(workspace)? else {
             return Ok(StoredAttentionSources::default());
         };

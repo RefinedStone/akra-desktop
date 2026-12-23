@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 
 use crate::application::port::outbound::issue_assessment_evidence_port::*;
 
-pub(crate) struct FakeIssueAssessmentEvidenceAdapter {
+pub struct FakeIssueAssessmentEvidenceAdapter {
     state: Mutex<State>,
 }
 
@@ -36,11 +36,11 @@ impl Default for FakeIssueAssessmentEvidenceAdapter {
 }
 
 impl FakeIssueAssessmentEvidenceAdapter {
-    pub(crate) fn set_commit_sha(&self, source: String) {
+    pub fn set_commit_sha(&self, source: String) {
         self.state.lock().unwrap().source = source;
     }
 
-    pub(crate) fn set_file(&self, path: &str, text: &str) {
+    pub fn set_file(&self, path: &str, text: &str) {
         self.state
             .lock()
             .unwrap()
@@ -48,15 +48,15 @@ impl FakeIssueAssessmentEvidenceAdapter {
             .insert(path.to_owned(), text.to_owned());
     }
 
-    pub(crate) fn make_unavailable(&self) {
+    pub fn make_unavailable(&self) {
         self.state.lock().unwrap().unavailable = true;
     }
 
-    pub(crate) fn reads(&self) -> usize {
+    pub fn reads(&self) -> usize {
         self.state.lock().unwrap().reads
     }
 
-    pub(crate) fn after_next_read(&self, hook: impl FnOnce() + Send + 'static) {
+    pub fn after_next_read(&self, hook: impl FnOnce() + Send + 'static) {
         self.state.lock().unwrap().after_next_read = Some(Box::new(hook));
     }
 }

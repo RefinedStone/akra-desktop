@@ -58,7 +58,7 @@ const DISABLED_FEATURES: &[&str] = &[
     "view_image",
 ];
 
-pub(crate) struct CodexNativeAuxiliary {
+pub struct CodexNativeAuxiliary {
     home: PathBuf,
     model: Option<String>,
     title: bool,
@@ -115,7 +115,7 @@ fn enabled(value: Result<String, std::env::VarError>) -> bool {
 }
 
 impl CodexNativeAuxiliary {
-    pub(crate) fn configured(version: Option<&str>) -> Option<Self> {
+    pub fn configured(version: Option<&str>) -> Option<Self> {
         if !supports_version(version) {
             return None;
         }
@@ -316,7 +316,7 @@ fn process_rpc(
 
 /// Private JSONL transport. No raw protocol/diagnostic recording, no server-request
 /// execution, and strict finite response and notification budgets.
-struct Rpc<R, W> {
+pub struct Rpc<R, W> {
     reader: BufReader<R>,
     writer: W,
     next_id: u64,
@@ -442,7 +442,7 @@ async fn initialize<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
 // IDs are held only in the explicitly selected validation process. Never
 // serialize or print them. A missing binding is not evidence of the same account.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct OrdinaryAccount {
+pub struct OrdinaryAccount {
     email: String,
     plan: String,
     id: String,
@@ -920,8 +920,8 @@ impl<'a> TurnObservation<'a> {
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-pub(crate) mod live_validation;
+#[cfg(any(test, feature = "test-support"))]
+pub mod live_validation;
 
 #[cfg(test)]
 mod sample_probe;

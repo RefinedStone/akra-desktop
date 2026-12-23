@@ -394,5 +394,7 @@ mod test_hooks {
     }
 }
 
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
+pub mod test_support;
 #[cfg(all(test, any(unix, windows)))]
 mod tests;

@@ -674,6 +674,8 @@ fn insert_task_membership(
     Ok(())
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
 mod tests;
 

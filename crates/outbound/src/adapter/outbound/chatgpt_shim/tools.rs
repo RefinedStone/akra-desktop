@@ -16,23 +16,23 @@ const NOTICE: &str = "ChatGPT 도구 호출 요청입니다. 실행 여부와 �
 const UNANSWERED_NOTICE: &str = "ChatGPT 도구 호출 요청입니다. ChatGPT 기록에 이 요청의 도구 응답이 없습니다: ChatGPT 가 요청을 connector 로 보내지 않았거나 응답을 기록하지 않았습니다. 실행 여부는 확인되지 않았습니다.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ChatgptToolHost {
-    pub(crate) id: String,
+pub struct ChatgptToolHost {
+    pub id: String,
     pub(crate) name: String,
-    pub(crate) app_id: String,
+    pub app_id: String,
     pub(crate) label: String,
-    pub(crate) location: String,
+    pub location: String,
     pub(crate) observation_directory: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ChatgptToolSource {
-    pub(crate) tool_hosts: Vec<ChatgptToolHost>,
-    pub(crate) default_tool_host: Option<String>,
+pub struct ChatgptToolSource {
+    pub tool_hosts: Vec<ChatgptToolHost>,
+    pub default_tool_host: Option<String>,
     /// Resolved default connector retained for the existing C2 send path. S4 selects per thread.
-    pub(crate) connector: Option<ChatPageConnector>,
+    pub connector: Option<ChatPageConnector>,
     /// The default host's local observation directory. Remote paths are rejected at load time.
-    pub(crate) observation_directory: Option<std::path::PathBuf>,
+    pub observation_directory: Option<std::path::PathBuf>,
 }
 
 impl ChatgptToolSource {
@@ -40,7 +40,7 @@ impl ChatgptToolSource {
     /// tell which machine runs a tunnel, so every host is `remote` with no observation folder. A
     /// name shared by two connectors is ambiguous and dropped. There is no default: a new thread
     /// starts without tools unless the user picks a host.
-    pub(crate) fn discovered(mut connectors: Vec<ChatPageConnector>) -> Option<Self> {
+    pub fn discovered(mut connectors: Vec<ChatPageConnector>) -> Option<Self> {
         connectors.sort_by(|left, right| left.name.cmp(&right.name));
         let shared = |name: &str| connectors.iter().filter(|c| c.name == name).count() > 1;
         let mut dropped: Vec<&str> = connectors
@@ -491,7 +491,7 @@ mod tests {
         assert!(items[1]["akraRequestKind"].is_null());
         assert!(items[2]["akraRequestKind"].is_null());
         let root: Value = serde_json::from_str(include_str!(
-            "../../../../schema/codex_app_server_protocol.v2.schemas.json"
+            "../../../../../../schema/codex_app_server_protocol.v2.schemas.json"
         ))
         .unwrap();
         let schema = json!({"$schema":"http://json-schema.org/draft-07/schema#","$ref":"#/definitions/ThreadItem","definitions":root["definitions"]});

@@ -1,12 +1,19 @@
-use super::*;
+use crate::adapter::outbound::db::sqlite_issue_automation_store::SqliteIssueAutomationStoreAdapter;
+use crate::adapter::outbound::db::sqlite_issue_automation_store::test_support::*;
 use crate::application::port::inbound::stored_command_port::issue_confirmation::VerifiedHumanConfirmation;
 use crate::application::port::outbound::issue_automation_policy_source_port::IssueAutomationPolicySourcePort;
+use crate::application::port::outbound::issue_automation_store_port::IssueAutomationStorePort;
 use crate::application::port::outbound::issue_work_execution_port::*;
 use crate::application::service::issue_automation_policy::IssueAutomationPolicyService;
 use crate::application::service::issue_binding_admission::IssueBindingAdmission;
 use crate::application::service::issue_binding_pause::IssueBindingPauseService;
-use crate::domain::issue_automation::coordinator::IssueWorkOrder;
+use crate::domain::issue_automation::IssueAutomationBindingId;
+use crate::domain::issue_automation::binding_pause::{
+    IssueBindingPauseCompletion, IssueBindingPauseOutcome,
+};
+use crate::domain::issue_automation::coordinator::{IssueWorkCheckpoint, IssueWorkOrder};
 use crate::domain::issue_automation::work_control::{IssueWorkControl, IssueWorkControlAction};
+use anyhow::{Result, bail};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -99,13 +106,8 @@ impl ServiceFixture {
     fn new(label: &str) -> Self {
         let disk = Fixture::new(label);
         let store = Arc::new(disk.adapter());
-        let issue = super::super::super::tests::reference(disk.cwd(), "I_service");
-        let work = super::super::super::test_support::seed_issue_work(
-            store.as_ref(),
-            &issue,
-            &["task-service".into()],
-        )
-        .unwrap();
+        let issue = reference(disk.cwd(), "I_service");
+        let work = seed_issue_work(store.as_ref(), &issue, &["task-service".into()]).unwrap();
         let binding = store
             .resolve_issue_work_binding(disk.cwd(), &work.order.work_order_id)
             .unwrap()

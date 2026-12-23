@@ -159,8 +159,8 @@ pub(crate) const LOCALLY_SUPPORTED_SERVER_REQUEST_METHODS: &[&str] = &["currentT
 
 mod diagnostics;
 mod history_error;
-#[cfg(test)]
-pub(crate) use history_error::ThreadHistoryUnmaterialized;
+#[cfg(any(test, feature = "test-support"))]
+pub use history_error::ThreadHistoryUnmaterialized;
 
 use self::diagnostics::{
     ConnectionDiagnostics, MAX_PENDING_NOTIFICATION_BYTES, MAX_PENDING_NOTIFICATIONS,
@@ -266,7 +266,7 @@ pub(super) enum AppServerTransport {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct AppServerConnectionConfig {
+pub struct AppServerConnectionConfig {
     transport: AppServerTransport,
     executable: PathBuf,
     executable_prefix_args: Vec<OsString>,
@@ -383,7 +383,7 @@ impl AppServerConnectionConfig {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn isolated_delegation_fixture(
         cwd: &Path,
         home: &Path,
@@ -446,7 +446,7 @@ impl AppServerConnectionConfig {
         // 고정한 codex 의 앞 인자 뒤에 붙인다.
         config.add_akra_cli_environment(
             std::env::current_exe().ok(),
-            crate::configuration::akra_home_dir().ok(),
+            crate::runtime_roots::akra_home().ok(),
             std::env::var_os("PATH"),
         );
         config
@@ -495,7 +495,7 @@ impl AppServerConnectionConfig {
         config
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, all(unix, feature = "test-support")))]
     pub(super) fn with_test_process(
         mut self,
         executable: impl Into<PathBuf>,
@@ -1087,7 +1087,7 @@ pub(crate) fn configure_worker_akra_cli_environment(command: &mut Command) {
     set_akra_cli_environment(
         command,
         std::env::current_exe().ok().as_deref(),
-        crate::configuration::akra_home_dir().ok().as_deref(),
+        crate::runtime_roots::akra_home().ok().as_deref(),
         std::env::var_os("PATH").as_deref(),
     );
 }
@@ -4275,7 +4275,6 @@ mod tests {
     use crate::application::port::conversation_stream::{
         CONVERSATION_STREAM_CHANNEL_CAPACITY, ConversationStreamEvent, conversation_stream_channel,
     };
-    use crate::application::service::planning::RESULT_OUTPUT_FILE_PATH;
     use crate::domain::conversation::{
         ConversationApprovalDecision, ConversationApprovalResolution, ConversationTurnSteerReceipt,
         ConversationTurnSteerRequest,
@@ -4284,6 +4283,7 @@ mod tests {
         ConversationRuntimeEnvelopeObservation, ConversationRuntimeObservationGap,
         ConversationRuntimeObservedValue, ConversationRuntimeThreadStatus,
     };
+    use crate::domain::planning::RESULT_OUTPUT_FILE_PATH;
     use crate::domain::turn_terminal::{
         ConversationTurnApplicationDelivery, ConversationTurnApplicationDeliveryFailure,
         ConversationTurnItemsView, ConversationTurnTerminalOutcome,
@@ -4463,7 +4463,7 @@ mod tests {
             .copied()
             .collect::<std::collections::BTreeSet<_>>();
         let schema: Value = serde_json::from_str(include_str!(
-            "../../../../schema/codex_app_server_protocol.server_request.schema.json"
+            "../../../../../../schema/codex_app_server_protocol.server_request.schema.json"
         ))
         .expect("pinned ServerRequest schema should parse");
         let schema_methods = schema

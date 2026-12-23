@@ -44,12 +44,12 @@ impl Journal {
         runtime: &std::path::Path,
         scope: String,
     ) -> Result<Self, VaultKeyStoreError> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         super::diagnostics::step("journal_open");
         let mut opened = crate::private_sqlite::open_or_create(runtime, FILES, Synchronous::Extra)
             .map_err(|error| unavailable_at("journal_open", error.as_ref()))?;
         let (connection, guard) = opened.parts();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         super::diagnostics::step("journal_schema");
         ensure_schema(connection, guard)?;
         Ok(Self { opened, scope })
@@ -63,7 +63,7 @@ impl Journal {
     pub(super) fn snapshot(&mut self) -> Result<Option<State>, VaultKeyStoreError> {
         let (connection, guard) = self.opened.parts();
         verify(guard)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         super::diagnostics::step("journal_snapshot");
         let state = read_state(connection, &self.scope)?;
         verify(guard)?;
@@ -157,7 +157,7 @@ fn unavailable_at(
     _stage: &'static str,
     _error: &(dyn std::error::Error + 'static),
 ) -> VaultKeyStoreError {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     super::diagnostics::failure(_stage, _error);
     unavailable()
 }

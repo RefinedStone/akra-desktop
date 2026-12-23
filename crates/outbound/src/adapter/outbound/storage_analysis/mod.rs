@@ -54,7 +54,7 @@ pub struct NativeStorageAnalysisAdapter {
     leases: Mutex<HashMap<String, Weak<RwLock<()>>>>,
     // Conservative host budget: concurrent jobs never multiply device I/O concurrency.
     device_budget: RwLock<()>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fixture_root: Option<PathBuf>,
 }
 impl NativeStorageAnalysisAdapter {
@@ -66,7 +66,7 @@ impl NativeStorageAnalysisAdapter {
             live_readers: RwLock::new(()),
             leases: Mutex::new(HashMap::new()),
             device_budget: RwLock::new(()),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             fixture_root: None,
         }
     }
@@ -109,8 +109,8 @@ impl NativeStorageAnalysisAdapter {
         let db = index::StorageIndex::open(&self.job_dir(id)?)?;
         read(&db)
     }
-    #[cfg(test)]
-    pub(crate) fn fixture(index_root: PathBuf, scan_root: PathBuf) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fixture(index_root: PathBuf, scan_root: PathBuf) -> Self {
         let mut adapter = Self::new(index_root);
         adapter.fixture_root = Some(scan_root);
         adapter
@@ -153,7 +153,7 @@ impl StorageAnalysisPort for NativeStorageAnalysisAdapter {
         })
     }
     fn list_volumes(&self) -> Result<Vec<StorageVolume>> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(path) = &self.fixture_root {
             return Ok(vec![native::fixture_volume(path)?]);
         }
@@ -181,7 +181,7 @@ impl StorageAnalysisPort for NativeStorageAnalysisAdapter {
             .ok_or_else(|| anyhow!("storage_volume_not_found"))?;
         let root = PathBuf::from(&volume.root_path);
         let root_volume_binding = native::RootVolumeBinding::SelectedVolume;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let root_volume_binding = if self.fixture_root.is_some() {
             native::RootVolumeBinding::Fixture
         } else {

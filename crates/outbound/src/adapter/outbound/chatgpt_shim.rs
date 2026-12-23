@@ -20,6 +20,8 @@ mod model;
 mod observation;
 mod runtime;
 mod store;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -42,7 +44,7 @@ use crate::application::port::outbound::gateway_upstream_port::{
     GatewayUpstreamPort, GatewayUpstreamSnapshot, GatewayUpstreamStream,
 };
 use host::{ChatgptShimState, PendingTurn};
-pub(crate) use tools::ChatgptToolSource;
+pub use tools::ChatgptToolSource;
 use turn::TurnLinks;
 
 /// Gateway 세션과 shim 사이의 인메모리 버퍼이다. 클라우드 host 와 같다.
@@ -51,7 +53,7 @@ const DUPLEX_BUFFER_BYTES: usize = 1 << 20;
 const MAX_WEBSOCKET_MESSAGE_BYTES: usize = 256 << 20;
 
 /// shim host upstream 이다. 자식 프로세스가 없으므로 다시 시작도 없다 (세대는 늘 0).
-pub(crate) struct ChatgptShimGatewayUpstream {
+pub struct ChatgptShimGatewayUpstream {
     state: Arc<Mutex<ChatgptShimState>>,
     links: Arc<TurnLinks>,
     /// Unfinished turns are resumed once when the Gateway starts.
@@ -64,7 +66,7 @@ impl ChatgptShimGatewayUpstream {
     /// `directory` 는 shim 전용 폴더이다. 저장소를 지금 읽는다. 폴더가 없으면 만든다. `driver` 는 local 연결의
     /// Desktop 위임 driver 이고, `chats` 는 대화 기록 reader 이다. `tools` 가 있으면 턴마다 connector 를 고르고
     /// 대화 기록의 도구 요청을 보인다 (C2).
-    pub(crate) fn open(
+    pub fn open(
         directory: &Path,
         driver: Arc<dyn ChatPageDriverPort>,
         chats: Arc<dyn ChatsPort>,
@@ -75,11 +77,11 @@ impl ChatgptShimGatewayUpstream {
         Self::with_links(directory, links)
     }
 
-    pub(crate) fn has_goal_journal(&self) -> bool {
+    pub fn has_goal_journal(&self) -> bool {
         lock(&self.state).goals.is_some()
     }
 
-    pub(crate) fn with_goals(
+    pub fn with_goals(
         self,
         service: Arc<dyn crate::application::port::outbound::goal_port::GoalControllerPort>,
     ) -> Self {
@@ -87,7 +89,7 @@ impl ChatgptShimGatewayUpstream {
         self
     }
 
-    pub(crate) fn with_tool_source_loader(
+    pub fn with_tool_source_loader(
         self,
         load: impl Fn() -> Option<ChatgptToolSource> + Send + Sync + 'static,
     ) -> Self {
@@ -108,7 +110,7 @@ impl ChatgptShimGatewayUpstream {
         })
     }
 
-    pub(crate) fn resume_saved_turns(&self) {
+    pub fn resume_saved_turns(&self) {
         if !self.resumed.swap(true, Ordering::SeqCst) {
             let unfinished = lock(&self.state).unfinished_turns();
             spawn_turns(&self.state, &self.links, unfinished);

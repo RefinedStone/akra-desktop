@@ -58,8 +58,8 @@ impl FilesystemEvidenceVaultStoreAdapter {
     }
 
     /// 기존 v1 레코드의 읽기 호환 시험에만 쓰는 seed 경로이다. 생산 저장 계약을 우회하지 않는다.
-    #[cfg(all(test, any(unix, windows)))]
-    pub(crate) fn seed_record_for_test(
+    #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
+    pub fn seed_record_for_test(
         &self,
         request: VaultRecordSaveRequest,
     ) -> Result<(), VaultStoreError> {
@@ -341,67 +341,26 @@ pub(super) fn record_relative_path(scope: &[u8]) -> PathBuf {
     Path::new("records").join(format!("{name}.json"))
 }
 
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
+pub mod test_support;
+#[cfg(all(feature = "test-support", any(unix, windows)))]
+pub use binding::test_support as binding_test_support;
 #[cfg(all(test, any(unix, windows)))]
 mod tests {
     mod compatibility;
-    mod restore;
 
     use std::cell::RefCell;
     use std::fs;
     use std::rc::Rc;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
+    use super::test_support::*;
     use super::*;
     use crate::application::port::outbound::evidence_vault_port::{
-        EVIDENCE_VAULT_STORE_CONTRACT_VERSION, VaultKey, VaultRecordKey,
+        EVIDENCE_VAULT_STORE_CONTRACT_VERSION, VaultRecordKey,
     };
-    use crate::domain::issue_work::{IssueProjectScope, IssueReference};
 
     // 합성 데이터이다. 실제 키나 이슈가 아니다.
     const PLAINTEXT: &str = "synthetic-masked-segment-sentinel";
-    const KEY_ID: &str = "synthetic-key-1";
-    const KEY: [u8; 32] = [7; 32];
-
-    fn temp_vault(label: &str) -> PathBuf {
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system time")
-            .as_nanos();
-        let path = crate::test_utils::platform_safe_temp_dir().join(format!(
-            "akra-evidence-vault-{label}-{}-{unique}",
-            std::process::id()
-        ));
-        vault_fs::prepare_writer_root(&path).expect("private temp directory");
-        fs::canonicalize(path).expect("physical temp directory")
-    }
-
-    fn scope(workspace_dir: &str) -> VaultRecordScope {
-        VaultRecordScope {
-            issue: IssueReference {
-                provider: IssueProvider::GitHub,
-                server_id: "github.com".to_string(),
-                repository_id: "R_1".to_string(),
-                issue_id: "I_1".to_string(),
-                project_scope: IssueProjectScope {
-                    workspace_dir: workspace_dir.to_string(),
-                },
-            },
-            field: VaultRecordField::Body,
-            binding: VaultRecordBinding::PublishIntent("intent-1".to_string()),
-        }
-    }
-
-    fn project_scope() -> VaultRecordScope {
-        scope("/work/project")
-    }
-
-    fn key(key_id: &str, key: &[u8]) -> VaultRecordKey {
-        VaultRecordKey {
-            key_id: key_id.to_string(),
-            key: VaultKey::new(key.to_vec()),
-        }
-    }
-
     fn save(adapter: &FilesystemEvidenceVaultStoreAdapter, scope: VaultRecordScope, text: &str) {
         adapter
             .save(VaultRecordSaveRequest {
@@ -410,16 +369,6 @@ mod tests {
                 plaintext: VaultPlaintext::new(text.to_string()),
             })
             .expect("save should succeed");
-    }
-
-    fn load(
-        adapter: &FilesystemEvidenceVaultStoreAdapter,
-        scope: VaultRecordScope,
-    ) -> Result<VaultPlaintext, VaultStoreError> {
-        adapter.load(VaultRecordLoadRequest {
-            scope,
-            key: key(KEY_ID, &KEY),
-        })
     }
 
     fn record_path(vault_root: &Path, scope: &VaultRecordScope) -> PathBuf {

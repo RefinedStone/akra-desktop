@@ -550,7 +550,7 @@ impl SqlitePlanningAuthorityAdapter {
 
     // 공식 refresh는 여러 worker가 동시에 시작할 수 있으므로 먼저 단조 증가 순번을 예약한다.
     // `next_official_refresh_order`는 "발급할 번호"이고, 아래에서 발급 직후 +1로 저장해 다음 호출과 충돌하지 않게 한다.
-    pub(crate) fn reserve_next_official_refresh_order(workspace_dir: &str) -> Result<u64> {
+    pub fn reserve_next_official_refresh_order(workspace_dir: &str) -> Result<u64> {
         // workspace 경로만 받은 application layer 요청을 실제 authority DB 위치로 변환한다.
         let location = Self::resolve_authority_location_from_workspace(workspace_dir)?;
         // 순번 예약은 read-modify-write라서 한 커넥션의 트랜잭션 안에서 처리해야 한다.
@@ -582,7 +582,7 @@ impl SqlitePlanningAuthorityAdapter {
 
     // 예약된 refresh 순번이 실행 가능한 차례인지 확인하고, 가능하면 단일 owner 클레임을 잡는다.
     // 반환 status는 caller가 "이미 끝남/아직 기다림/내가 실행함"을 구분해 busy loop 없이 조율하게 해준다.
-    pub(crate) fn acquire_official_refresh_claim(
+    pub fn acquire_official_refresh_claim(
         // workspace는 authority DB를 찾기 위한 application-level 식별자이다.
         workspace_dir: &str,
         // `reserve_next_official_refresh_order`에서 받은 번호이다.
@@ -1479,7 +1479,7 @@ impl SqlitePlanningAuthorityAdapter {
 
     // runtime projection 전체를 application port snapshot으로 읽는 얇은 진입점이다.
     // DB row를 도메인/application 타입으로 조립하는 실제 작업은 아래 free function에 위임한다.
-    pub(crate) fn load_runtime_projections(
+    pub fn load_runtime_projections(
         // 읽을 authority DB를 고르는 workspace 경로이다.
         workspace_dir: &str,
     ) -> Result<PlanningAuthorityRuntimeProjectionSnapshot> {
@@ -1510,7 +1510,7 @@ impl SqlitePlanningAuthorityAdapter {
         Ok(snapshot)
     }
 
-    pub(crate) fn load_runtime_pr_validation_records(
+    pub fn load_runtime_pr_validation_records(
         workspace_dir: &str,
     ) -> Result<Vec<PrValidationRecord>> {
         let location = Self::resolve_authority_location_from_workspace(workspace_dir)?;
@@ -2409,7 +2409,7 @@ impl SqlitePlanningAuthorityAdapter {
         Ok(changed == 1)
     }
 
-    pub(crate) fn load_runtime_pr_validation_record(
+    pub fn load_runtime_pr_validation_record(
         workspace_dir: &str,
         record_key: &PrValidationRecordKey,
     ) -> Result<Option<PrValidationRecord>> {
@@ -2447,7 +2447,7 @@ impl SqlitePlanningAuthorityAdapter {
         Ok(Some(record))
     }
 
-    pub(crate) fn load_runtime_pr_validation_record_for_pr(
+    pub fn load_runtime_pr_validation_record_for_pr(
         workspace_dir: &str,
         pull_request_number: u64,
     ) -> Result<Option<PrValidationRecord>> {
@@ -2515,7 +2515,7 @@ impl SqlitePlanningAuthorityAdapter {
         Ok(matched)
     }
 
-    pub(crate) fn compare_and_swap_runtime_pr_validation_record(
+    pub fn compare_and_swap_runtime_pr_validation_record(
         workspace_dir: &str,
         record_key: &PrValidationRecordKey,
         expected: Option<&PrValidationRecord>,
@@ -2706,7 +2706,7 @@ impl SqlitePlanningAuthorityAdapter {
 
     // parallel mode의 slot lease snapshot을 authority DB의 현재 런타임 투영으로 저장한다.
     // slot_id가 같은 row는 덮어써서 "지금 이 슬롯의 최신 상태"만 남기고, 변경 이력은 runtime_events에 따로 기록한다.
-    pub(crate) fn upsert_runtime_slot_lease(
+    pub fn upsert_runtime_slot_lease(
         // slot lease projection을 저장할 authority DB를 찾는 workspace 경로이다.
         workspace_dir: &str,
         // domain layer가 만든 slot lease 상태이다. 이 adapter는 내용을 해석하지 않고 JSON으로 보존한다.
@@ -2827,7 +2827,7 @@ impl SqlitePlanningAuthorityAdapter {
 
     // 더 이상 현재 상태로 보여주면 안 되는 slot lease를 runtime projection에서 제거한다.
     // 삭제 이벤트는 실제 row를 지웠을 때만 남겨, 없는 lease를 반복 삭제하는 호출이 이벤트 로그를 부풀리지 않게 한다.
-    pub(crate) fn remove_runtime_slot_lease(workspace_dir: &str, slot_id: &str) -> Result<()> {
+    pub fn remove_runtime_slot_lease(workspace_dir: &str, slot_id: &str) -> Result<()> {
         // 제거할 slot lease가 저장된 authority DB 위치를 workspace에서 계산한다.
         let location = Self::resolve_authority_location_from_workspace(workspace_dir)?;
         // current row 삭제, invalid marker 정리, event append를 한 트랜잭션으로 처리한다.
@@ -3315,7 +3315,7 @@ impl SqlitePlanningAuthorityAdapter {
 
     // parallel agent session의 상세 상태를 runtime projection에 저장한다.
     // session_key 단위로 최신 row를 유지하고, slot_id는 어떤 slot에서 실행 중인 session인지 빠르게 필터링하는 색인 역할을 한다.
-    pub(crate) fn upsert_runtime_session_detail(
+    pub fn upsert_runtime_session_detail(
         // session detail row를 저장할 authority DB를 찾는 workspace 경로이다.
         workspace_dir: &str,
         // domain이 만든 session 상태 snapshot이다. adapter는 이 값을 JSON으로 저장하고 다시 복원한다.
@@ -3440,7 +3440,7 @@ impl SqlitePlanningAuthorityAdapter {
         Ok(())
     }
 
-    pub(crate) fn compare_and_swap_runtime_distributor_queue_record(
+    pub fn compare_and_swap_runtime_distributor_queue_record(
         workspace_dir: &str,
         expected: &PlanningAuthorityDistributorQueueRecord,
         replacement: &PlanningAuthorityDistributorQueueRecord,
@@ -3512,7 +3512,7 @@ impl SqlitePlanningAuthorityAdapter {
 
     // distributor queue의 현재 item 상태를 runtime projection에 저장한다.
     // queue_item_id 단위로 최신 row를 유지하고, queue_state column은 UI/worker가 JSON을 열지 않고도 상태별로 볼 수 있게 한다.
-    pub(crate) fn upsert_runtime_distributor_queue_record(
+    pub fn upsert_runtime_distributor_queue_record(
         // distributor queue projection을 저장할 authority DB를 찾는 workspace 경로이다.
         workspace_dir: &str,
         // application port에서 정의한 queue item snapshot이다.

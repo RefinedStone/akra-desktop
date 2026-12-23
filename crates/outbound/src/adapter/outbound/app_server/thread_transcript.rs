@@ -34,12 +34,12 @@ const MAX_WEBSOCKET_MESSAGE_BYTES: usize = 256 << 20;
 
 type Upstream = WebSocketStream<Box<dyn GatewayUpstreamStream>>;
 
-pub(crate) struct AppServerThreadTranscript {
+pub struct AppServerThreadTranscript {
     upstream: Arc<dyn GatewayUpstreamPort>,
 }
 
 impl AppServerThreadTranscript {
-    pub(crate) fn new(upstream: Arc<dyn GatewayUpstreamPort>) -> Self {
+    pub fn new(upstream: Arc<dyn GatewayUpstreamPort>) -> Self {
         Self { upstream }
     }
 }
@@ -108,7 +108,7 @@ async fn connect(upstream: &dyn GatewayUpstreamPort) -> Result<Upstream> {
 /// A relay disconnect is not a terminal turn receipt. Inspect only the live
 /// local process, without subscribing, resuming, reading turns or calling a model.
 /// Called from the listener's blocking worker, with admission already suspended.
-pub(crate) fn confirmed_idle(upstream: &dyn GatewayUpstreamPort) -> bool {
+pub fn confirmed_idle(upstream: &dyn GatewayUpstreamPort) -> bool {
     let generation = upstream.generation();
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_all()

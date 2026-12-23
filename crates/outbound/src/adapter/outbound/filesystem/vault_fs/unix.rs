@@ -39,7 +39,7 @@ pub(super) fn remove_observed_file(root: &Path, relative: &Path, observed: &str)
     secure_fs::remove_observed_file(root, relative, observed)
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub(super) use secure_fs::install_after_atomic_replace_error_hook;
 #[cfg(test)]
-pub(super) use secure_fs::{
-    install_after_atomic_replace_error_hook, install_before_atomic_replace_hook,
-};
+pub(super) use secure_fs::install_before_atomic_replace_hook;

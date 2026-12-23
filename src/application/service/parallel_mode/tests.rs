@@ -835,9 +835,18 @@ fn readiness_inspectors_cover_gh_planning_authority_and_command_edges() {
 
     assert_eq!(parse_https_remote("https:///owner/repo"), None);
     assert_eq!(parse_https_remote("https://github.com/"), None);
+    // adapter 는 다른 crate 의 제품 규칙을 쓴다. 이름만 준 `sh` 는 거부하므로 git 으로 출력을 확인한다.
+    assert_eq!(
+        run_command(
+            "git",
+            ["rev-parse", "--sq-quote", "readiness"],
+            Some("/tmp")
+        ),
+        Some("'readiness'".to_string())
+    );
     assert_eq!(
         run_command("sh", ["-c", "printf readiness"], Some("/tmp")),
-        Some("readiness".to_string())
+        None
     );
 }
 

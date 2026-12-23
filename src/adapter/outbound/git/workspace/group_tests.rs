@@ -1,5 +1,6 @@
 use super::*;
 use crate::application::port::outbound::git_history_port::GitHistoryPort;
+use crate::application::port::outbound::git_workspace_port::GitWorkspacePort;
 use crate::domain::git_operation::cherry_pick::PickPrediction;
 
 #[test]

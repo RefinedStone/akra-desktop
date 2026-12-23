@@ -19,6 +19,7 @@ tokio-console = ["akra-platform/tokio-console"]
 
 [dependencies]
 akra-domain = { path = "crates/domain" }
+akra-outbound = { path = "crates/outbound" }
 akra-platform = { path = "crates/platform" }
 akra-ports = { path = "crates/ports" }
 akra-verification-native = { path = "crates/verification-native" }
@@ -32,27 +33,16 @@ axum = { version = "0.8", features = ["form", "json", "macros"] }
 axum-extra = { version = "0.10", features = ["cookie"] }
 chrono = { version = "0.4", features = ["serde"] }
 http = "1"
-http-body-util = "0.1"
-hyper = { version = "1", features = ["http1", "client"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
-webpki-roots = "1"
 libc = "0.2"
 rand = "0.8"
 # Evidence Vault 레코드의 인증 암호화(AEAD)에 쓴다 (#2421). rustls 가 이미 쓰는 구현이다.
 ring = "0.17"
-# Evidence Vault 키를 OS 키 저장소(macOS Keychain, Windows Credential Manager, Linux Secret Service)에 둔다 (#2422).
-keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
 percent-encoding = "2.3"
-# Gateway owns provider HTTP; OS certificate verification and proxy configuration remain native.
-reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "query", "rustls-no-provider", "system-proxy"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
 sha2 = "0.10"
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
-# dots 클라우드 TLS 의 암호화 provider 를 고정한다(ring). rustls 0.23 은 provider 를 자동 선택하지 않는다.
-rustls = { version = "0.23", default-features = false, features = ["ring"] }
 time = { version = "0.3", default-features = false }
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 # akra-gateway relays WebSocket frames between local IPC clients and `codex app-server proxy` children.
@@ -61,12 +51,10 @@ tokio-tungstenite = { version = "0.28", default-features = false, features = ["h
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 tokio-stream = "0.1"
 toml = "0.8"
-toml_edit = "0.22"
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 unicode-segmentation = "1.13"
-which = "8.0"
 zeroize = "1"
 schemars = "1"
 
@@ -98,11 +86,14 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 akra-domain = { path = "crates/domain", features = ["test-support"] }
+akra-outbound = { path = "crates/outbound", features = ["test-support"] }
 akra-platform = { path = "crates/platform", features = ["test-support"] }
 akra-ports = { path = "crates/ports", features = ["test-support"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "query", "rustls-no-provider", "system-proxy"] }
 syn = { version = "2", features = ["full", "visit", "visit-mut"] }
+which = "8.0"
 
 # Keep the default edit/test loop incremental without full type/variable debug data.
 # The test profile inherits dev; release keeps Cargo's independent defaults.

@@ -1,238 +1,27 @@
-use std::collections::BTreeMap;
-
 use anyhow::Result;
 use rusqlite::Connection;
 
 use crate::application::port::outbound::kernel_event_log_port::KernelEventLogPort;
 use crate::application::port::outbound::planning_task_repository_port::{
-    PlanningDirectionAuthorityCommit, PlanningTaskAuthorityCommit,
-    PlanningTaskAuthorityMutationAudit, PlanningTaskAuthoritySnapshot, PlanningTaskRepositoryPort,
+    PlanningTaskAuthorityMutationAudit, PlanningTaskAuthoritySnapshot,
 };
 use crate::application::port::outbound::planning_work_order_repository_port::{
-    PlanningWorkOrderError, PlanningWorkOrderRecord, PlanningWorkOrderRegistration,
-    PlanningWorkOrderRegistrationResult, PlanningWorkOrderRepositoryPort,
+    PlanningWorkOrderError, PlanningWorkOrderRegistration, PlanningWorkOrderRegistrationResult,
+    PlanningWorkOrderRepositoryPort,
 };
 use crate::domain::kernel_event::{KernelEvent, RecordedKernelEvent};
 use crate::domain::planning::{
-    DirectionCatalogDocument, DirectionDefinition, DirectionState, OriginSessionKind,
-    PriorityQueueProjection, PriorityQueueTask, QueueIdleConfig, QueueIdlePolicy, TaskActor,
-    TaskAuthorityDocument, TaskDefinition, TaskMutationProvenance, TaskStatus,
+    OriginSessionKind, TaskAuthorityDocument, TaskMutationProvenance, TaskStatus,
 };
 
-use super::super::{open_authority_connection, table_exists};
+use super::super::table_exists;
+use super::test_support::*;
 use super::{SqlitePlanningAuthorityAdapter, ensure_work_order_tables};
 
 mod lineage;
 mod permits;
-mod publication_reference;
-mod task_authority_version;
 mod transactions;
 mod validation_recovery;
-
-fn workspace(prefix: &str) -> String {
-    let path = crate::test_utils::platform_safe_temp_dir().join(format!(
-        "akra-work-order-{prefix}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock should be valid")
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&path).expect("fixture workspace should create");
-    path.display().to_string()
-}
-
-fn connection(workspace: &str) -> Connection {
-    let location =
-        SqlitePlanningAuthorityAdapter::resolve_authority_location_from_workspace(workspace)
-            .expect("fixture authority location should resolve");
-    open_authority_connection(&location).expect("fixture authority should open")
-}
-
-fn task(task_id: &str) -> TaskDefinition {
-    TaskDefinition {
-        acceptance: Vec::new(),
-        acceptance_revision: 0,
-        id: task_id.to_string(),
-        direction_id: "direction-work-order".to_string(),
-        direction_relation_note: "synthetic work-order test".to_string(),
-        title: format!("Task {task_id}"),
-        description: "synthetic authority test task".to_string(),
-        status: TaskStatus::Ready,
-        base_priority: 50,
-        dynamic_priority_delta: 0,
-        priority_reason: String::new(),
-        depends_on: Vec::new(),
-        blocked_by: Vec::new(),
-        created_by: TaskActor::System,
-        last_updated_by: TaskActor::System,
-        source_turn_id: None,
-        provenance: TaskMutationProvenance::new(OriginSessionKind::System),
-        updated_at: "2026-11-20T00:00:00Z".to_string(),
-    }
-}
-
-fn projection(document: &TaskAuthorityDocument) -> PriorityQueueProjection {
-    let active_tasks = document
-        .tasks
-        .iter()
-        .enumerate()
-        .map(|(index, task)| PriorityQueueTask {
-            rank: index + 1,
-            task_id: task.id.clone(),
-            direction_id: task.direction_id.clone(),
-            direction_title: "Work order fixture".to_string(),
-            task_title: task.title.clone(),
-            status: task.status,
-            combined_priority: 50,
-            updated_at: task.updated_at.clone(),
-            rank_reasons: vec!["synthetic fixture order".to_string()],
-        })
-        .collect::<Vec<_>>();
-    PriorityQueueProjection {
-        next_task: active_tasks.first().cloned(),
-        active_tasks,
-        proposed_tasks: Vec::new(),
-        skipped_tasks: Vec::new(),
-    }
-}
-
-fn seed(workspace: &str, tasks: Vec<TaskDefinition>) -> PlanningTaskAuthoritySnapshot {
-    let adapter = SqlitePlanningAuthorityAdapter::new();
-    let directions = DirectionCatalogDocument {
-        version: 1,
-        queue_idle: QueueIdleConfig {
-            policy: QueueIdlePolicy::Stop,
-            prompt_path: String::new(),
-        },
-        directions: vec![DirectionDefinition {
-            id: "direction-work-order".to_string(),
-            title: "Work order fixture".to_string(),
-            summary: "synthetic direction".to_string(),
-            success_criteria: vec!["one stable task".to_string()],
-            scope_hints: Vec::new(),
-            detail_doc_path: String::new(),
-            state: DirectionState::Active,
-        }],
-    };
-    adapter
-        .commit_direction_authority_snapshot(
-            workspace,
-            PlanningDirectionAuthorityCommit {
-                observed_planning_revision: None,
-                directions: &directions,
-                authority_mutation_owner_token: None,
-            },
-        )
-        .expect("fixture directions should commit");
-    commit_document(
-        workspace,
-        None,
-        &TaskAuthorityDocument { version: 1, tasks },
-    );
-    snapshot(workspace)
-}
-
-fn snapshot(workspace: &str) -> PlanningTaskAuthoritySnapshot {
-    SqlitePlanningAuthorityAdapter::new()
-        .load_task_authority_snapshot(workspace)
-        .expect("task authority should load")
-        .expect("task authority should exist")
-}
-
-fn commit_document(workspace: &str, revision: Option<i64>, document: &TaskAuthorityDocument) {
-    SqlitePlanningAuthorityAdapter::new()
-        .commit_task_authority_snapshot(
-            workspace,
-            PlanningTaskAuthorityCommit {
-                observed_planning_revision: revision,
-                task_authority: document,
-                queue_projection: &projection(document),
-            },
-        )
-        .expect("ordinary task authority should commit");
-}
-
-fn candidate(snapshot: &PlanningTaskAuthoritySnapshot, task_id: &str) -> TaskAuthorityDocument {
-    let mut next = snapshot.task_authority.clone();
-    next.tasks.push(task(task_id));
-    next
-}
-
-fn register_document(
-    workspace: &str,
-    order_id: &str,
-    origin: &str,
-    task_id: &str,
-    revision: i64,
-    document: &TaskAuthorityDocument,
-) -> Result<PlanningWorkOrderRegistrationResult> {
-    let task_ids = [task_id.to_string()];
-    let provenance = TaskMutationProvenance::new(OriginSessionKind::System);
-    SqlitePlanningAuthorityAdapter::new().register_work_order(
-        workspace,
-        PlanningWorkOrderRegistration {
-            acceptance_receipt: None,
-            link_reference: None,
-            work_order_id: order_id,
-            origin,
-            initial_task_id: task_id,
-            observed_planning_revision: revision,
-            task_authority: document,
-            queue_projection: &projection(document),
-            audit: PlanningTaskAuthorityMutationAudit {
-                task_ids: &task_ids,
-                legacy_source_turn_id: None,
-                provenance: &provenance,
-            },
-        },
-    )
-}
-
-fn register_next(workspace: &str, order_id: &str, task_id: &str) -> PlanningWorkOrderRecord {
-    let before = snapshot(workspace);
-    let result = register_document(
-        workspace,
-        order_id,
-        "synthetic-source",
-        task_id,
-        before.planning_revision,
-        &candidate(&before, task_id),
-    )
-    .expect("new work order should register");
-    let PlanningWorkOrderRegistrationResult::Registered { work_order, .. } = result else {
-        panic!("new work order should create a task");
-    };
-    work_order
-}
-
-fn stored(workspace: &str, order_id: &str) -> PlanningWorkOrderRecord {
-    SqlitePlanningAuthorityAdapter::new()
-        .load_work_order(workspace, order_id)
-        .expect("work order should load")
-        .expect("work order should exist")
-}
-
-fn metadata(workspace: &str) -> BTreeMap<String, String> {
-    connection(workspace)
-        .prepare("SELECT key, value FROM authority_metadata ORDER BY key")
-        .and_then(|mut statement| {
-            statement
-                .query_map([], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })?
-                .collect::<rusqlite::Result<BTreeMap<_, _>>>()
-        })
-        .expect("metadata should load")
-}
-
-fn count(workspace: &str, table: &str) -> i64 {
-    connection(workspace)
-        .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-            row.get(0)
-        })
-        .expect("fixture row count should load")
-}
 
 #[test]
 fn work_order_registration_survives_provenance_changes_event_pruning_and_restart() {
@@ -505,7 +294,6 @@ fn work_order_unknown_reads_do_not_change_legacy_tasks_or_revision() {
 
 mod admission;
 
-mod remediation;
 mod validation;
 
 mod criteria_adoption;

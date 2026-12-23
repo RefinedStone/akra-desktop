@@ -1,12 +1,19 @@
-use super::*;
+use crate::adapter::outbound::app_server::test_support::*;
 use crate::application::port::agent_action::AgentActionGuard;
-use crate::application::port::outbound::parallel_agent_worker_port::ParallelAgentWorkerStartAuthorization;
+use crate::application::port::conversation_stream::conversation_stream_channel;
+use crate::application::port::outbound::parallel_agent_worker_port::{
+    ParallelAgentWorkerPort, ParallelAgentWorkerResumeRequest,
+    ParallelAgentWorkerStartAuthorization, ParallelAgentWorkerStreamRequest,
+};
 use crate::application::service::issue_binding_admission::{
     IssueBindingActionGuard, IssueBindingAdmission,
 };
 use crate::domain::issue_automation::{
     IssueAutomationBindingId, binding_pause::IssueBindingPauseState,
 };
+use crate::domain::turn_terminal::ConversationTurnTerminalReceipt;
+use anyhow::Result;
+use std::sync::Arc;
 
 fn state(
     binding: &IssueAutomationBindingId,

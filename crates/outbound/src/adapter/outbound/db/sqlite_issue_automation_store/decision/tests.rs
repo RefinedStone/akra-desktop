@@ -1,3 +1,5 @@
+use super::super::test_support::{automation_policy, trust_github_actor};
+use akra_issue_core::policy::issue_policy_version;
 use std::sync::{Arc, Barrier};
 
 use super::super::tests::{Fixture, reference, snapshot};
@@ -6,12 +8,13 @@ use crate::application::port::outbound::issue_automation_store_port::IssueAutoma
 use crate::application::port::outbound::issue_source_port::{
     IssueDiscoveryPage, IssueDiscoveryRequest, IssueDiscoveryTarget,
 };
-use crate::application::service::issue_automation_policy::resolve_issue_automation_policy;
-use crate::application::service::issue_policy::issue_policy_version;
+use crate::domain::issue_automation::IssueAutomationAutonomy;
 use crate::domain::issue_automation::collection::IssueCollectionQuery;
 use crate::domain::issue_automation::collection::StoredIssueCollection;
 use crate::domain::issue_automation::decision::*;
-use crate::domain::issue_automation::policy::IssueAutomationGate;
+use crate::domain::issue_automation::policy::{
+    IssueAutomationGate, IssueAutomationGateAction, IssueAutomationPolicy,
+};
 use crate::domain::issue_automation::source::{
     IssueDiscoverySelection, IssueMetadataCompleteness, IssueMetadataList, IssuePrPresence,
     IssueRemoteState, IssueSourceActor, IssueSourceContent, IssueSourceDisclosure,
@@ -105,21 +108,20 @@ fn subject(fixture: &Fixture) -> (IssueTriageFence, IssueCollectionItem) {
     (expected, item)
 }
 
-const AGENT_POLICY: &str = r#"
-[binding.github]
-mode = "auto"
-[authority]
-autonomy_cap = "auto"
-[select]
-mode = "all_open"
-trusted_actors = [{provider="github",server_id="github.com",actor_id="U_author"}]
-[gates.auto.normal]
-start = "auto"
-"#;
+type PolicyEdit = fn(&mut IssueAutomationPolicy);
 
-fn assess(item: &IssueCollectionItem, policy: Option<&str>) -> IssueTriageAssessment {
-    let policy =
-        resolve_issue_automation_policy(Some(policy.unwrap_or(AGENT_POLICY)), None).unwrap();
+fn agent_policy(policy: &mut IssueAutomationPolicy) {
+    trust_github_actor(policy, IssueAutomationAutonomy::Auto, "U_author");
+    policy.gates.auto.normal.start = IssueAutomationGateAction::Auto;
+}
+
+fn human_policy(policy: &mut IssueAutomationPolicy) {
+    agent_policy(policy);
+    policy.binding.github.mode = IssueAutomationAutonomy::Propose;
+}
+
+fn assess(item: &IssueCollectionItem, policy: Option<PolicyEdit>) -> IssueTriageAssessment {
+    let policy = automation_policy(policy.unwrap_or(agent_policy));
     triage_issue(IssueTriageInput {
         runtime_selection_revision: 0,
         issue: &item.issue,
@@ -517,7 +519,10 @@ fn forged_answer_for_a_changed_basis_is_rejected_without_closing_the_request() {
             .unwrap(),
     );
     let (_, item) = subject(&fixture);
-    let current = assess(&item, Some("[authority]\nautonomy_cap = \"auto\"\n"));
+    let current = assess(
+        &item,
+        Some(|policy| policy.authority.autonomy_cap = IssueAutomationAutonomy::Auto),
+    );
     let forged = answered(&request, &assessment, "accept");
     assert!(
         adapter
@@ -600,8 +605,7 @@ fn the_store_rechecks_the_current_human_gate_before_persisting_an_agent_answer()
     observe(&fixture, observation(&fixture));
     let adapter = fixture.adapter();
     let (fence, item) = subject(&fixture);
-    let human_policy = AGENT_POLICY.replace("mode = \"auto\"", "mode = \"propose\"");
-    let assessment = assess(&item, Some(&human_policy));
+    let assessment = assess(&item, Some(human_policy));
     assert_eq!(
         assessment
             .gates()

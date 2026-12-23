@@ -92,7 +92,7 @@ fn select_bucket(limits: &Limits) -> Option<(&Bucket, bool)> {
         .map(|b| (b, false))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(in super::super) fn selected_codex_bucket(reply: &Value) -> Option<&Value> {
     let limits: Limits = serde_json::from_value(reply.clone()).ok()?;
     let (_, modern) = select_bucket(&limits)?;

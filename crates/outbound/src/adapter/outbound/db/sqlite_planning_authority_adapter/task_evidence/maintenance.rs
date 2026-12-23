@@ -146,7 +146,7 @@ impl SqlitePlanningAuthorityAdapter {
     /// Ordinary sealed reads retain the existing non-Git authority namespace. A broken Git
     /// directory or missing incarnation is an error, never an invitation to read a plain store.
     /// This only locates existing state; it does not create a marker, directory or database.
-    pub(crate) fn resolve_existing_task_evidence_read_location(
+    pub fn resolve_existing_task_evidence_read_location(
         workspace: &str,
     ) -> Result<PlanningAuthorityLocation> {
         (|| match Self::resolve_existing_repository_kernel_location(workspace)? {

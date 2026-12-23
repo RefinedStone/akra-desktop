@@ -32,9 +32,9 @@ fn closing_binding() -> IssueAutomationLinearBinding {
 }
 
 struct Fixture {
-    adapter: LinearIssueFeedbackAdapter,
-    credentials: Arc<Credentials>,
-    api: Arc<Api>,
+    pub adapter: LinearIssueFeedbackAdapter,
+    pub credentials: Arc<Credentials>,
+    pub api: Arc<Api>,
     send_policy: Arc<Mutex<bool>>,
 }
 impl Fixture {

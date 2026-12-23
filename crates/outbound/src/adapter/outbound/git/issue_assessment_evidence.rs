@@ -50,10 +50,10 @@ const DIRECTORY_PREFIXES: &[&str] = &[
 ];
 
 #[derive(Default)]
-pub(crate) struct GitIssueAssessmentEvidenceAdapter;
+pub struct GitIssueAssessmentEvidenceAdapter;
 
 impl GitIssueAssessmentEvidenceAdapter {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self
     }
 }
@@ -334,7 +334,7 @@ fn git(workspace: &Path, args: &[&str], maximum: usize) -> Result<Vec<u8>, Error
     Ok(output.stdout)
 }
 
-#[cfg(test)]
-pub(crate) mod fake;
+#[cfg(any(test, feature = "test-support"))]
+pub mod fake;
 #[cfg(test)]
 mod tests;

@@ -1,26 +1,18 @@
+use super::super::test_support::task_evidence::*;
 use super::{
-    SqlitePlanningAuthorityAdapter, authority_connection, authority_task,
-    empty_test_queue_projection, temp_workspace, test_direction_catalog,
+    SqlitePlanningAuthorityAdapter, authority_connection, authority_task, temp_workspace,
+    test_direction_catalog,
 };
 use crate::application::port::outbound::planning_authority_port::PlanningAuthorityPort;
-use crate::application::port::outbound::planning_task_repository_port::{
-    PlanningDirectionAuthorityCommit, PlanningTaskAuthorityCommit,
-    PlanningTaskAuthorityCommitResult, PlanningTaskRepositoryPort,
-};
+use crate::application::port::outbound::planning_task_repository_port::PlanningTaskRepositoryPort;
 use crate::application::port::outbound::task_evidence_repository_port::*;
-use crate::domain::parallel_mode::{ParallelModeSlotLeaseSnapshot, ParallelModeSlotLeaseState};
+use crate::domain::parallel_mode::ParallelModeSlotLeaseState;
 use crate::domain::planning::evidence::*;
-use crate::domain::planning::{
-    TASK_AUTHORITY_FORMAT_VERSION, TaskAcceptanceChannel, TaskAcceptanceCriterion,
-    TaskAuthorityDocument, TaskDefinition, TaskStatus,
-};
+use crate::domain::planning::{TaskDefinition, TaskStatus};
 use std::sync::{Arc, Barrier};
-
-const NOW: &str = "2026-11-23T12:00:00Z";
 
 mod delivery;
 mod maintenance;
-mod preview;
 mod verification;
 
 #[test]
@@ -45,155 +37,6 @@ fn conversation_evidence_reads_only_tasks_linked_to_the_requested_thread() {
         .unwrap();
     assert!(unrelated.tasks.is_empty());
     assert!(!unrelated.truncated);
-}
-
-struct Fixture {
-    workspace: String,
-    adapter: SqlitePlanningAuthorityAdapter,
-    lease: ParallelModeSlotLeaseSnapshot,
-}
-
-impl Fixture {
-    fn new(label: &str) -> Self {
-        Self::with_before_lease(label, |_| {})
-    }
-
-    fn with_before_lease(label: &str, before_lease: impl FnOnce(&mut Self)) -> Self {
-        Self::with_workspace(temp_workspace(label), before_lease)
-    }
-
-    fn with_workspace(workspace: String, before_lease: impl FnOnce(&mut Self)) -> Self {
-        let adapter = SqlitePlanningAuthorityAdapter::new();
-        adapter
-            .commit_direction_authority_snapshot(
-                &workspace,
-                PlanningDirectionAuthorityCommit {
-                    observed_planning_revision: None,
-                    directions: &test_direction_catalog(&["direction-1"]),
-                    authority_mutation_owner_token: None,
-                },
-            )
-            .unwrap();
-        let mut task = authority_task("evidence-task", "direction-1");
-        task.acceptance = vec![criterion("criterion one"), criterion("criterion two")];
-        task.acceptance_revision = 1;
-        let lease = ParallelModeSlotLeaseSnapshot::new(
-            "slot-1",
-            &task.id,
-            &task.title,
-            "fixture-worker",
-            "akra-agent/slot-1",
-            format!("{workspace}/slot-1"),
-            ParallelModeSlotLeaseState::Running,
-            NOW,
-            Some(NOW.into()),
-        )
-        .with_lease_generation("a".repeat(64));
-        let mut fixture = Self {
-            workspace,
-            adapter,
-            lease,
-        };
-        fixture.save(vec![task]);
-        before_lease(&mut fixture);
-        fixture
-            .adapter
-            .upsert_runtime_slot_lease(&fixture.workspace, &fixture.lease)
-            .unwrap();
-        fixture
-    }
-
-    fn save(&self, tasks: Vec<TaskDefinition>) {
-        let revision = self
-            .adapter
-            .load_task_authority_snapshot(&self.workspace)
-            .unwrap()
-            .map(|snapshot| snapshot.planning_revision);
-        let result = self
-            .adapter
-            .commit_task_authority_snapshot(
-                &self.workspace,
-                PlanningTaskAuthorityCommit {
-                    observed_planning_revision: revision,
-                    task_authority: &TaskAuthorityDocument {
-                        version: TASK_AUTHORITY_FORMAT_VERSION,
-                        tasks,
-                    },
-                    queue_projection: &empty_test_queue_projection(),
-                },
-            )
-            .unwrap();
-        assert!(matches!(
-            result,
-            PlanningTaskAuthorityCommitResult::Committed { .. }
-        ));
-    }
-
-    fn snapshot(&self) -> TaskEvidenceStoredSnapshot {
-        self.adapter
-            .load_current_snapshot(&self.workspace, &TaskEvidenceSnapshotQuery::default())
-            .unwrap()
-    }
-
-    fn prepare_commit(&self, id: &str) -> TaskEvidencePrepareCommit {
-        TaskEvidencePrepareCommit {
-            request_id: id.into(),
-            scope: self.snapshot().tasks[0].scope.clone(),
-            criterion_id: "criterion one".into(),
-            lease: self.lease.clone(),
-            prepared_tree: TaskEvidenceTree {
-                head_commit_sha: "b".repeat(40),
-                tree_sha: "c".repeat(40),
-                worktree_clean: false,
-            },
-            at: NOW.into(),
-        }
-    }
-
-    fn prepare(&self, id: &str) -> TaskEvidenceAttempt {
-        self.adapter
-            .prepare_attempt(&self.workspace, &self.prepare_commit(id))
-            .unwrap()
-            .value
-    }
-
-    fn record_commit(&self, attempt: &TaskEvidenceAttempt) -> TaskEvidenceRecordCommit {
-        TaskEvidenceRecordCommit {
-            attempt: attempt.clone(),
-            lease: self.lease.clone(),
-            status: TaskEvidenceStatus::Pass,
-            artifact: TaskEvidenceArtifact {
-                sha256: "d".repeat(64),
-                size_bytes: 16,
-            },
-            recorded_tree: attempt.prepared_tree.clone(),
-            note: Some("fixture result".into()),
-            by: "fixture-worker".into(),
-            at: NOW.into(),
-        }
-    }
-
-    fn counters(&self) -> (u64, u64, u64, u64) {
-        authority_connection(&self.workspace).query_row(
-            "SELECT revision,entry_count,artifact_bytes,reserved_bytes FROM task_evidence_state WHERE singleton=1", [],
-            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).unwrap()
-    }
-}
-
-fn criterion(id: &str) -> TaskAcceptanceCriterion {
-    TaskAcceptanceCriterion {
-        id: id.into(),
-        scenario: "The result is observable".into(),
-        channel: TaskAcceptanceChannel::Command,
-        essential: true,
-        verification_recipe: None,
-    }
-}
-
-fn reason(error: anyhow::Error) -> TaskEvidenceError {
-    *error
-        .downcast_ref::<TaskEvidenceError>()
-        .expect("typed evidence rejection")
 }
 
 #[test]

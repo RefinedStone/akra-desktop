@@ -26,8 +26,8 @@ pub(super) fn confirm(
 
 /// The manual test uses the actual akra-gateway binary, not the libtest binary.
 /// This is not reachable from any shipping request or environment override.
-#[cfg(test)]
-pub(crate) fn confirm_for_manual_fixture(
+#[cfg(any(test, feature = "test-support"))]
+pub fn confirm_for_manual_fixture(
     executable: &Path,
     request: &VaultNativeConfirmationRequest,
     cancelled: &AtomicBool,
@@ -100,7 +100,7 @@ fn command_for(program: &Path) -> Command {
 }
 
 /// Tests can supply a synthetic child pipe; production only takes the helper's stdout.
-pub(crate) fn exchange<R: Read + AsRawHandle>(
+pub fn exchange<R: Read + AsRawHandle>(
     mut child: crate::subprocess::ManagedChild,
     input: ChildStdin,
     mut output: R,
@@ -257,7 +257,7 @@ fn available_bytes(pipe: &impl AsRawHandle) -> io::Result<Option<u32>> {
 }
 
 /// Called only in the fixed private helper after its bounded request has been validated.
-pub(crate) fn show_dialog(request: &VaultNativeConfirmationRequest) -> Outcome {
+pub fn show_dialog(request: &VaultNativeConfirmationRequest) -> Outcome {
     use windows_sys::Win32::UI::WindowsAndMessaging::{IDCANCEL, IDOK, MessageBoxW};
     let (title, text) = dialog_text(request);
     let title = title.encode_utf16().chain(Some(0)).collect::<Vec<_>>();

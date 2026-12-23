@@ -1,22 +1,28 @@
 //! Watch Kernel values and forward them into the owning client's event channel.
-use super::{answer, next_json, send};
-use anyhow::{Context, Result, bail};
-use serde_json::{Value, json};
-use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio_tungstenite::WebSocketStream;
+use serde_json::Value;
+#[cfg(test)]
+use {
+    super::{answer, next_json, send},
+    anyhow::{Context, Result, bail},
+    serde_json::json,
+    std::time::Duration,
+    tokio::io::{AsyncRead, AsyncWrite},
+    tokio_tungstenite::WebSocketStream,
+};
 
+#[cfg(test)]
 /// The current values a kernel client keeps: the query answers and the events that carry the same value.
 pub(super) const WATCHED_VALUES: [&str; 3] = ["sessions", "auto_follow", "thread_activity"];
 
 /// An update of a client that stays attached to the Gateway kernel.
-pub(crate) enum KernelValueUpdate {
+pub enum KernelValueUpdate {
     Value(Value),
     /// Attach and all three initial queries have answered.
     Synchronized,
     Disconnected(String),
 }
 
+#[cfg(test)]
 fn forward_watch_event(
     message: &Value,
     forward: &mut impl FnMut(KernelValueUpdate) -> bool,
@@ -39,6 +45,7 @@ fn forward_watch_event(
     }
 }
 
+#[cfg(test)]
 // Match the exact response, forwarding live events even during synchronization.
 async fn watch_request<S: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<S>,
@@ -59,6 +66,7 @@ async fn watch_request<S: AsyncRead + AsyncWrite + Unpin>(
     }
 }
 
+#[cfg(test)]
 async fn synchronize_watch<S: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<S>,
     id: &mut i64,
@@ -105,6 +113,7 @@ async fn synchronize_watch<S: AsyncRead + AsyncWrite + Unpin>(
     Ok(resync)
 }
 
+#[cfg(test)]
 /// Read-only client: bounded handshake/initial sync/re-sync, but no idle event deadline.
 pub(super) async fn watch_kernel_values<S: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<S>,

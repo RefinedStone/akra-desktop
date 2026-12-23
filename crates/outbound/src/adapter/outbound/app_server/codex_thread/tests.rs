@@ -1,4 +1,12 @@
+#[cfg(unix)]
+use super::test_support::Fixture;
 use super::*;
+
+/// 검토 service 가 주는 지시문과 같은 파일이다.
+#[cfg(unix)]
+const ISSUE_DRAFT_REVIEW_SKILL_TEXT: &str =
+    include_str!("../../../../../../../assets/app-server/skills/akra-issue-draft-review/SKILL.md");
+
 #[cfg(unix)]
 mod binding_admission;
 
@@ -25,45 +33,6 @@ fn real_no_turn_empty_profile_isolation() {
 }
 
 #[cfg(unix)]
-pub(crate) struct Fixture(IsolatedDirectory);
-
-#[cfg(unix)]
-impl Fixture {
-    pub(crate) fn new(scenario: &str) -> Self {
-        use std::os::unix::fs::PermissionsExt;
-        let directory = IsolatedDirectory::create().unwrap();
-        let path = directory.root.join("codex-fixture");
-        // This fixture is executed by its shebang, including from a Windows checkout in WSL.
-        let fixture = include_str!("fixture.py")
-            .replace("\r\n", "\n")
-            .replace("D2_SCENARIO", scenario);
-        fs::write(&path, fixture).unwrap();
-        let config = match scenario {
-            "user_mcp" => Some("[mcp_servers.user_server]\ncommand = 'x'\n"),
-            "user_mcp_bad_name" => Some("[mcp_servers.'user.server']\ncommand = 'x'\n"),
-            _ => None,
-        };
-        if let Some(config) = config {
-            fs::write(directory.root.join("config.toml"), config).unwrap();
-        }
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
-        Self(directory)
-    }
-    fn backend(&self) -> CodexThreadBackend {
-        CodexThreadBackend {
-            fixture: Some(self.0.root.join("codex-fixture")),
-        }
-    }
-    pub(crate) fn driver(&self) -> CodexThreadDriver {
-        CodexThreadDriver::fixture(self.0.root.join("codex-fixture"))
-    }
-
-    pub(crate) fn calls(&self) -> String {
-        fs::read_to_string(self.0.root.join("calls")).unwrap_or_default()
-    }
-}
-
-#[cfg(unix)]
 fn run(
     backend: &CodexThreadBackend,
     cancel: &AtomicBool,
@@ -73,8 +42,7 @@ fn run(
     backend.run(
         CodexThreadRequest {
             model: Some("fixture-model"),
-            developer_instructions:
-                crate::application::service::issue_review::ISSUE_DRAFT_REVIEW_SKILL_TEXT,
+            developer_instructions: ISSUE_DRAFT_REVIEW_SKILL_TEXT,
             text: draft,
             output_schema: None,
         },

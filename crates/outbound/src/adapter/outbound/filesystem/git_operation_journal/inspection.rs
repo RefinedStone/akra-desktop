@@ -17,7 +17,7 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum JournalStatus {
+pub enum JournalStatus {
     Complete,
     Missing,
     Partial,
@@ -26,8 +26,8 @@ pub(crate) enum JournalStatus {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct JournalInspection {
-    pub(crate) status: JournalStatus,
+pub struct JournalInspection {
+    pub status: JournalStatus,
     operations: Vec<OperationMetadata>,
 }
 
@@ -51,7 +51,7 @@ impl JournalInspection {
 }
 
 /// Caller must keep the verified private runtime directory anchors alive for this read.
-pub(crate) fn inspect(runtime: &Path, workspace: &str) -> Result<JournalInspection> {
+pub fn inspect(runtime: &Path, workspace: &str) -> Result<JournalInspection> {
     let path = runtime.join(JOURNAL_FILE_NAME);
     match fs::symlink_metadata(&path) {
         Ok(metadata) => ensure!(metadata.is_file(), "expected a regular Git journal"),

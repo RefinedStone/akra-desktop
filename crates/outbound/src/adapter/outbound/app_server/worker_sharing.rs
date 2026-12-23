@@ -14,7 +14,7 @@ use crate::domain::conversation_runtime_envelope::{
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WorkerExecutionPolicy {
+pub struct WorkerExecutionPolicy {
     pub approval: ConversationRuntimeApprovalPolicy,
     pub sandbox: ConversationRuntimeSandboxPolicy,
 }
@@ -27,7 +27,7 @@ pub(crate) struct PlanningWorkerContract {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct WorkerStopSignal(AppServerTurnInterruptSignal);
+pub struct WorkerStopSignal(AppServerTurnInterruptSignal);
 
 /// 만든 뒤에 온 stop 요청만 본다. 앞 턴을 향한 stop 이 새 턴을 멈추지 않는다.
 pub(crate) struct WorkerStopWatch {
@@ -62,7 +62,7 @@ impl WorkerStopWatch {
 }
 
 impl CodexAppServerAdapter {
-    pub(crate) fn worker_execution_policy(&self) -> WorkerExecutionPolicy {
+    pub fn worker_execution_policy(&self) -> WorkerExecutionPolicy {
         WorkerExecutionPolicy {
             approval: self.execution_policy.approval_policy.runtime_policy(),
             sandbox: self.execution_policy.sandbox_mode.runtime_policy(),
@@ -79,7 +79,7 @@ impl CodexAppServerAdapter {
         }
     }
 
-    pub(crate) fn worker_stop_signal(&self) -> WorkerStopSignal {
+    pub fn worker_stop_signal(&self) -> WorkerStopSignal {
         WorkerStopSignal(self.turn_interrupt_signal.clone())
     }
 }

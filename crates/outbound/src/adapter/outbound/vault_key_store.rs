@@ -25,7 +25,7 @@ const UNAVAILABLE: &str = "the Vault key store request could not be completed";
 /// OS 키 저장소의 한 항목을 사용한다. 조립만으로 파일이나 키를 만들지 않는다.
 pub struct OsVaultKeyStoreAdapter {
     credential: Arc<dyn CredentialBackend>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     runtime_override: Option<std::path::PathBuf>,
 }
 
@@ -41,13 +41,13 @@ impl OsVaultKeyStoreAdapter {
             credential: Arc::new(OsCredentialBackend {
                 service: KEY_STORE_SERVICE.into(),
             }),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             runtime_override: None,
         }
     }
 
     fn runtime(&self) -> Result<std::path::PathBuf, VaultKeyStoreError> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(runtime) = &self.runtime_override {
             return Ok(runtime.clone());
         }
@@ -114,14 +114,20 @@ impl CredentialBackend for OsCredentialBackend {
 }
 
 /// Real OS credential fixture with a unique non-product namespace and runtime.
-#[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
-pub(crate) struct ManualCredentialFixture {
+#[cfg(all(
+    any(test, feature = "test-support"),
+    any(target_os = "macos", target_os = "linux", windows)
+))]
+pub struct ManualCredentialFixture {
     backend: Arc<OsCredentialBackend>,
     runtime: std::path::PathBuf,
 }
-#[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
+#[cfg(all(
+    any(test, feature = "test-support"),
+    any(target_os = "macos", target_os = "linux", windows)
+))]
 impl ManualCredentialFixture {
-    pub(crate) fn new(runtime: std::path::PathBuf) -> Result<Self, VaultKeyStoreError> {
+    pub fn new(runtime: std::path::PathBuf) -> Result<Self, VaultKeyStoreError> {
         let backend = Arc::new(OsCredentialBackend {
             service: format!(
                 "akra-evidence-vault-manual-fixture-{:032x}",
@@ -134,20 +140,23 @@ impl ManualCredentialFixture {
         }
         Ok(Self { backend, runtime })
     }
-    pub(crate) fn adapter(&self) -> OsVaultKeyStoreAdapter {
+    pub fn adapter(&self) -> OsVaultKeyStoreAdapter {
         OsVaultKeyStoreAdapter {
             credential: self.backend.clone(),
             runtime_override: Some(self.runtime.clone()),
         }
     }
-    pub(crate) fn delete(&self) -> Result<(), VaultKeyStoreError> {
+    pub fn delete(&self) -> Result<(), VaultKeyStoreError> {
         match self.backend.entry()?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(key_store_error(error)),
         }
     }
 }
-#[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
+#[cfg(all(
+    any(test, feature = "test-support"),
+    any(target_os = "macos", target_os = "linux", windows)
+))]
 impl Drop for ManualCredentialFixture {
     fn drop(&mut self) {
         let _ = self.delete();
@@ -283,22 +292,23 @@ impl VaultKeyStorePort for FakeVaultKeyStoreAdapter {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod test_support {
-    use std::path::{Path, PathBuf};
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use std::path::PathBuf;
     use std::sync::Arc;
 
-    pub(crate) use super::initialization::{CredentialBackend, diagnostics};
+    pub use super::initialization::{CredentialBackend, diagnostics};
     use super::*;
 
+    #[cfg(test)]
     pub(crate) fn get_or_create_with_store(
-        runtime: &Path,
+        runtime: &std::path::Path,
         store: &dyn CredentialBackend,
     ) -> Result<VaultKey, VaultKeyStoreError> {
         initialization::get_or_create(runtime, KEY_STORE_SERVICE, KEY_STORE_ACCOUNT, store)
     }
 
-    pub(crate) fn adapter_with_store(
+    pub fn adapter_with_store(
         runtime: PathBuf,
         store: Arc<dyn CredentialBackend>,
     ) -> OsVaultKeyStoreAdapter {

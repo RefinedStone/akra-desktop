@@ -22,8 +22,8 @@ impl FilesystemTaskEvidenceArtifactAdapter {
 }
 
 struct Fixture {
-    root: PathBuf,
-    adapter: FilesystemTaskEvidenceArtifactAdapter,
+    pub root: PathBuf,
+    pub adapter: FilesystemTaskEvidenceArtifactAdapter,
     attempt: TaskEvidenceAttempt,
 }
 

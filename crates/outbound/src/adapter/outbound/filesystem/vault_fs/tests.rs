@@ -6,7 +6,7 @@ use super::*;
 
 pub(super) struct Fixture {
     pub(super) base: PathBuf,
-    pub(super) root: PathBuf,
+    pub root: PathBuf,
 }
 
 impl Fixture {

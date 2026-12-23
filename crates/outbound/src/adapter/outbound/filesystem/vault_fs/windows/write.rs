@@ -129,7 +129,7 @@ fn install(
         return classify_failed_rename(lease, &mut temporary, name, original, error);
     }
     let installed = (|| -> Result<()> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         super::test_hooks::after_replace()?;
         // The handle was opened WRITE_THROUGH. NTFS flushes associated rename
         // metadata; also require an explicit file flush before acknowledging.

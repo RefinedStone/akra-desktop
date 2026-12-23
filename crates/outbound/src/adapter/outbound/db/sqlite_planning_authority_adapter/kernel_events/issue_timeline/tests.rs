@@ -13,7 +13,7 @@ use crate::domain::kernel_event::{
 use crate::domain::planning::PlanningAuthorityLocation;
 
 struct Fixture {
-    workspace: String,
+    pub workspace: String,
     location: PlanningAuthorityLocation,
 }
 

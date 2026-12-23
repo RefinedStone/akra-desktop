@@ -97,7 +97,7 @@ fn numeric_overflow_and_collection_limits_fail_the_entire_inspection() {
 }
 
 struct Fixture {
-    root: PathBuf,
+    pub root: PathBuf,
     base: String,
 }
 

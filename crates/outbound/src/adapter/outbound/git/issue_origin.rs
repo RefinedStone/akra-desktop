@@ -15,12 +15,18 @@ use crate::application::port::outbound::issue_collection_origin_port::{
 const MAX_ORIGIN_OUTPUT_BYTES: usize = 8 * 1024;
 type OriginReader = dyn Fn(&str) -> Result<Vec<u8>> + Send + Sync;
 
-pub(crate) struct GitIssueCollectionOriginAdapter {
+pub struct GitIssueCollectionOriginAdapter {
     read: Box<OriginReader>,
 }
 
+impl Default for GitIssueCollectionOriginAdapter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl GitIssueCollectionOriginAdapter {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             read: Box::new(read_origin),
         }

@@ -71,7 +71,7 @@ fn program() -> Option<PathBuf> {
     Some(program)
 }
 
-struct Workspace(PathBuf);
+pub struct Workspace(PathBuf);
 impl Workspace {
     fn create() -> io::Result<Self> {
         // Use fixed /tmp, not a configurable project/user-supplied temp path.
@@ -516,3 +516,5 @@ exit 1
 
 #[cfg(test)]
 mod native_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;

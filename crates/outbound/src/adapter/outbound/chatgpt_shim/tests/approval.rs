@@ -52,7 +52,7 @@ async fn next_request(client: &mut Client) -> Value {
     let mut wire = request.clone();
     wire.as_object_mut().unwrap().remove("jsonrpc");
     let schema: Value = serde_json::from_str(include_str!(
-        "../../../../../schema/codex_app_server_protocol.server_request.schema.json"
+        "../../../../../../../schema/codex_app_server_protocol.server_request.schema.json"
     ))
     .unwrap();
     let validator = jsonschema::draft7::new(&schema).expect("schema compiles");
