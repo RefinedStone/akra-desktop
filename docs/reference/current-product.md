@@ -800,12 +800,14 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
 - File edits in the folder run without a question. Shell commands run without a question in the Claude sandbox, which
   can write only in the folder and has no network. Where Claude has no sandbox (native Windows), a turn fails.
 - When Claude wants to run a command outside the sandbox or change a protected file, the conversation shows the same
-  approval card as for Codex, in every window that has it open. "이 세션 동안 허용" holds for the same command or file in
-  that conversation until the Gateway stops. A request without an answer waits, also while Desktop is closed, and is
-  denied after 24 hours or when the turn ends. Workers have no cards: their requests are denied at once.
-- Claude asks through a `PermissionRequest` hook that starts `akra-gateway claude-permission-request`. The request and
-  the answer are files in `$AKRA_HOME/claude-host/approvals/`. Claude and its sandboxed commands cannot write in
-  `claude-host`. A command that the user let out of the sandbox has the full access of the user.
+  approval card as for Codex, in every window that has it open. "이 세션 동안 허용" holds for the same command in the
+  same folder, or for the same file, in that conversation until the Gateway stops.
+- A request without an answer waits, also while Desktop is closed. It is denied after 24 hours. An interrupt or the end
+  of the turn withdraws it. Workers have no cards: their requests are denied at once.
+- Claude asks through a `PermissionRequest` hook. The hook starts the executable that holds the Gateway with
+  `claude-permission-request`. The request and the answer are files in `$AKRA_HOME/claude-host/approvals/`. Claude and
+  its sandboxed commands cannot write in `claude-host`. A command that the user let out of the sandbox has the full
+  access of the user.
 - The host answers `initialize`, `model/list` (empty), `thread/list`, `thread/read`, `thread/turns/list`,
   `thread/items/list`, `thread/start`, `thread/resume`, `thread/unsubscribe`, `turn/start`, `turn/interrupt`, and
   `thread/stop`. Other requests get `-32601`. It refuses a model, an effort, or a policy, and input that is not text.

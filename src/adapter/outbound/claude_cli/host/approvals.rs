@@ -1,5 +1,5 @@
 //! Claude 의 권한 요청을 사용자에게 묻는다 (plan 17 R7 C3). Claude Code 는 물어야 할 때 `PermissionRequest` hook 으로
-//! 이 프로그램을 실행한다. 그 프로세스는 턴의 폴더에 요청 파일을 쓰고 답 파일을 기다린다. host 는 요청을 승인 카드로
+//! 이 프로그램을 실행한다 (`akra-gateway`, 또는 Gateway 를 품은 `akra`). 그 프로세스는 턴의 폴더에 요청 파일을 쓰고 답 파일을 기다린다. host 는 요청을 승인 카드로
 //! 보내고 답을 쓴다. 답이 없으면 hook 은 결정을 내지 않고, `--permission-prompts none` 이 그 호출을 거절한다.
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::super::new_uuid;
 use crate::private_directory::ensure_private_directory;
 
-/// `akra-gateway` 의 숨은 명령이다. 인자는 턴의 폴더 하나이다.
+/// 숨은 명령이다. 인자는 턴의 폴더 하나이다.
 pub(crate) const PERMISSION_COMMAND: &str = "claude-permission-request";
 const APPROVALS_DIRECTORY: &str = "approvals";
 const REQUEST_SUFFIX: &str = ".request.json";
@@ -31,6 +31,8 @@ pub(in crate::adapter::outbound::claude_cli) struct ApprovalInbox {
 pub(super) struct ToolRequest {
     pub tool: String,
     pub input: Value,
+    /// 명령이 실행될 폴더이다. Claude 의 앞 명령이 `cd` 로 바꿀 수 있어서 턴의 작업 폴더와 다를 수 있다.
+    pub cwd: Option<String>,
     answer_path: PathBuf,
 }
 
@@ -88,6 +90,7 @@ impl ApprovalInbox {
                 Some(ToolRequest {
                     tool: hook["tool_name"].as_str().unwrap_or("unknown").to_string(),
                     input: hook["tool_input"].take(),
+                    cwd: hook["cwd"].as_str().map(str::to_string),
                     answer_path: self.directory.join(format!("{id}{ANSWER_SUFFIX}")),
                 })
             })
@@ -131,11 +134,12 @@ impl ToolRequest {
             .or(input["notebook_path"].as_str())
     }
 
-    /// "이 세션 동안 허용" 이 다시 묻지 않는 범위이다: 같은 명령, 같은 파일, 또는 같은 입력.
+    /// "이 세션 동안 허용" 이 다시 묻지 않는 범위이다: 같은 폴더의 같은 명령, 같은 파일, 또는 같은 입력.
     pub(super) fn scope(&self) -> String {
         let target = self.command().or(self.edited_path());
         let target = target.map_or_else(|| self.input.to_string(), str::to_string);
-        format!("{}\n{target}", self.tool)
+        let cwd = self.cwd.as_deref().unwrap_or_default();
+        format!("{}\n{cwd}\n{target}", self.tool)
     }
 }
 
