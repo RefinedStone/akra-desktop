@@ -385,6 +385,75 @@ fn application_ports_do_not_depend_on_service_implementations_or_outer_layers() 
     });
 }
 
+/// `akra-platform` 으로 그대로 옮길 모듈이다 (plan 50 §3). 폴더가 있으면 함께 옮긴다.
+const PLATFORM_MODULES: &[&str] = &[
+    "configuration",
+    "diagnostics",
+    "git_execution_guard",
+    "git_subprocess",
+    "panic_observation",
+    "private_directory",
+    "private_fs",
+    "private_ipc",
+    "private_sqlite",
+    "process_liveness",
+    "secure_fs",
+    "shutdown",
+    "stable_user_data_root",
+    "subprocess",
+    "trusted_executable",
+    "workspace_layout_migration",
+];
+
+#[test]
+fn platform_and_port_sources_with_their_tests_do_not_look_outward() {
+    // 위 규칙은 시험을 보지 않는다. crate 로 나누면 시험도 바깥 계층을 쓸 수 없으므로 시험까지 읽는다.
+    const OUTSIDE_PORTS: &[&str] = &[
+        "crate::application::service",
+        "crate::adapter",
+        "crate::composition",
+        "crate::core",
+    ];
+    const OUTSIDE_PLATFORM: &[&str] = &[
+        "crate::application",
+        "crate::adapter",
+        "crate::composition",
+        "crate::core",
+    ];
+    let repo_root = repo_root();
+    let mut sources = rust_files_under(&repo_root.join("src/application/port"))
+        .into_iter()
+        .map(|path| (path, OUTSIDE_PORTS))
+        .collect::<Vec<_>>();
+    for module in PLATFORM_MODULES {
+        let file = repo_root.join(format!("src/{module}.rs"));
+        assert!(file.is_file(), "missing platform module {module}");
+        let directory = rust_files_under(&repo_root.join(format!("src/{module}")));
+        sources.extend(
+            std::iter::once(file)
+                .chain(directory)
+                .map(|path| (path, OUTSIDE_PLATFORM)),
+        );
+    }
+    let mut violations = Vec::new();
+    for (path, outside) in sources {
+        let source = fs::read_to_string(&path).expect("rust source should load");
+        for reference in rust_semantic_references_including_tests(&source).paths {
+            if outside
+                .iter()
+                .any(|layer| reference == *layer || reference.starts_with(&format!("{layer}::")))
+            {
+                violations.push(format!("{}: {reference}", relative_path(&repo_root, &path)));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "platform and port modules, including their tests, must not use outer layers:\n{}",
+        violations.join("\n")
+    );
+}
+
 #[test]
 fn outbound_adapters_implement_outbound_ports_without_service_dependencies() {
     assert_no_forbidden_references(BoundaryRule {
