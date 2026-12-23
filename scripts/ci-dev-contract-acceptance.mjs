@@ -16,8 +16,10 @@ const prefixes=Object.entries(policy.contractPackages),members=prefixes.map(([,n
 const testName=filter=>filter.endsWith('::')?filter+'case':filter;
 const goal=policy.rootFileContracts.flatMap(rule=>rule.filters).map(testName);
 const deferred=policy.rootDeferredFilters.map(testName);
+const bounded=policy.boundedPackages;
 const extra=prefixes.map(([prefix])=>testName(prefix+'unrelated::'));
-const all=[...new Set([...[...policy.rootPreFilters,...policy.rootAfterFilters].map(testName),...goal,...deferred,...extra])];
+const all=[...new Set([...[...policy.rootPreFilters,...policy.rootAfterFilters].map(testName),...goal,...deferred,...extra,
+  ...Object.values(bounded).flat().map(testName)])];
 const required=filters=>all.filter(name=>filters.some(filter=>name.startsWith(filter)));
 const contracts={pre:required(policy.rootPreFilters),after:required(policy.rootAfterFilters)};
 const owner=name=>prefixes.find(([prefix])=>name.startsWith(prefix))?.[1]??policy.rootPackage;
@@ -74,11 +76,19 @@ try {
       const here=file.startsWith('crates/')?after:before;
       includes(executed(here,stage,file),goal,stage+' '+file);
     }
-    for(const pkg of members) {
+    for(const pkg of members.filter(name=>Object.hasOwn(bounded,name))) {
+      // The changed module and the contracts run; the other tests of the member do not.
+      const prefix=prefixes.find(([,name])=>name===pkg)[0],directory='crates/'+pkg.replace('akra-','')+'/src/',unrelated=testName(prefix+'unrelated::');
+      const memberTests=file=>executed(after,stage,directory+file).filter(name=>owner(name)===pkg);
+      const fixed=required([...bounded[pkg],...(stage==='after'?policy.rootAfterFilters.filter(f=>owner(f)===pkg):[])]).filter(name=>!deferred.includes(name));
+      same(memberTests('lib.rs'),fixed,stage+' '+pkg+' contracts');
+      same(memberTests(prefix.replaceAll('::','/')+'unrelated.rs'),[...fixed,unrelated],stage+' '+pkg+' module');
+    }
+    for(const pkg of members.filter(name=>!Object.hasOwn(bounded,name))) {
       const own=all.filter(name=>owner(name)===pkg&&!deferred.includes(name));
       includes(executed(after,stage,'crates/'+pkg.replace('akra-','')+'/src/lib.rs'),own,stage+' '+pkg);
     }
-    console.log(stage,{contracts:contracts[stage].length,members:members.length,goalFiles:goalFiles.length});
+    console.log(stage,{contracts:contracts[stage].length,members:members.length,bounded:Object.keys(bounded).length,goalFiles:goalFiles.length});
   }
   const lost=contracts.pre.find(name=>owner(name)!==policy.rootPackage);
   const missing=workspace('missing',members,all.filter(name=>name!==lost));

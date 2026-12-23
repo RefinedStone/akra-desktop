@@ -97,6 +97,18 @@ function contractPackages(value) {
   }
   return value;
 }
+// Members selected by changed module, like the root, instead of by whole package.
+// Their contracts always run, so an empty module selection cannot pass silently.
+function boundedPackages(value, { rootPackage, platformPackages, contractPackages }) {
+  assert(value && typeof value === 'object' && !Array.isArray(value), 'invalid bounded package map');
+  return Object.fromEntries(Object.entries(value).map(([name, contracts]) => {
+    const filters = list(contracts, 'bounded package contracts');
+    assert(name !== rootPackage && !platformPackages.includes(name), 'package cannot be bounded: ' + name);
+    assert(filters.length && filters.every(filter => Object.entries(contractPackages)
+      .some(([prefix, owner]) => owner === name && filter.startsWith(prefix))), 'bounded package needs its own contracts: ' + name);
+    return [name, filters];
+  }));
+}
 export function rootModule(pathname) {
   if (!/^src\/.+\.rs$/.test(pathname) || /^src\/(lib|main)\.rs$/.test(pathname) || pathname.startsWith('src/bin/')) return null;
   const parts = pathname.slice(4, -3).split('/');
@@ -131,16 +143,18 @@ export function planDev(input) {
     rootAfterIntegrationTargets:list(p.rootAfterIntegrationTargets ?? [], 'rootAfterIntegrationTargets'),
     integrationTransfers:p.integrationTransfers ?? [],
     contractPackages:contractPackages(p.contractPackages ?? {}),
+    boundedPackages:p.boundedPackages ?? {},
     rootFileContracts:(p.rootFileContracts ?? []).map(rule=>({
       paths:list(rule.paths,'contract paths').map(path),filters:list(rule.filters,'contract filters'),
     })),
     rootModuleMinimumDepth:p.rootModuleMinimumDepth, rootMaximumDirectTests:p.rootMaximumDirectTests,
   };
+  policy.boundedPackages = boundedPackages(policy.boundedPackages, policy);
   assert(Number.isInteger(policy.rootModuleMinimumDepth) && policy.rootModuleMinimumDepth >= 2, 'bounded module depth required');
   assert(Number.isInteger(policy.rootMaximumDirectTests) && policy.rootMaximumDirectTests > 0, 'bounded direct-test limit required');
   for (const rule of policy.rootFileContracts) assert(rule.paths.length && rule.filters.length, 'empty file contract');
   for (const f of [...policy.rootPreFilters, ...policy.rootAfterFilters, ...policy.rootDeferredFilters,
-    ...policy.rootFileContracts.flatMap(rule=>rule.filters)]) assert(!/[\x00-\x1f\x7f]/.test(f) && !f.startsWith('-'), 'invalid test filter');
+    ...policy.rootFileContracts.flatMap(rule=>rule.filters), ...Object.values(policy.boundedPackages).flat()]) assert(!/[\x00-\x1f\x7f]/.test(f) && !f.startsWith('-'), 'invalid test filter');
   const policyHash = digest(policy);
   const policyDigest = input.policyDigest ?? policyHash;
   assert(/^[a-f0-9]{64}$/.test(policyDigest), 'policyDigest required');
@@ -150,7 +164,7 @@ export function planDev(input) {
     return {status:c.status, path:path(c.path), ...(/^[RC]/.test(c.status) ? {oldPath:path(c.oldPath)} : {})};
   }).sort((a,b) => compareStrings(JSON.stringify(a),JSON.stringify(b)));
   const names = new Set([...base, ...head].map(x => x.name)), headNames = new Set(head.map(x => x.name));
-  const direct = new Set(), affected = new Set(), rootPaths = new Set(), docs = [], broadened = [];
+  const direct = new Set(), affected = new Set(), ownedPaths = new Map(), docs = [], broadened = [];
   let globalChange = mode === 'bootstrap', nodeScope = mode === 'bootstrap' ? 'all' : null;
   const nodeTests = [];
   const owner = (file, pkgs) => {
@@ -181,7 +195,7 @@ export function planDev(input) {
     const snapshots = change.status[0] === 'A' ? [head] : change.status[0] === 'D' ? [base] : [base,head];
     const owners = unique(snapshots.map(s => owner(file,s)).filter(Boolean));
     if (!owners.length) { globalChange = true; nodeScope = 'all'; broadened.push(file); }
-    for (const name of owners) { direct.add(name); if (name === rootPackage) rootPaths.add(file); }
+    for (const name of owners) { direct.add(name); ownedPaths.set(name, [...(ownedPaths.get(name) ?? []), file]); }
   }
   const reverse = new Map([...names].map(n=>[n,new Set()]));
   for (const pkg of [...base,...head]) for (const dep of pkg.dependencies) reverse.get(dep).add(pkg.name);
@@ -189,7 +203,15 @@ export function planDev(input) {
   const queue = [...affected];
   while(queue.length) for(const consumer of reverse.get(queue.shift()) ?? []) if(!affected.has(consumer)){affected.add(consumer);queue.push(consumer);}
   if(globalChange) for(const name of headNames) {direct.add(name);affected.add(name);}
-  const unitPackages = unique([...(stage === 'pre' ? direct : affected)].filter(x=>x !== rootPackage && headNames.has(x)));
+  const testedMembers = unique([...(stage === 'pre' ? direct : affected)].filter(x=>x !== rootPackage && headNames.has(x)));
+  const isBounded = name => Object.hasOwn(policy.boundedPackages, name);
+  const unitPackages = testedMembers.filter(name => !isBounded(name));
+  const boundedMembers = testedMembers.filter(isBounded);
+  const modulesOf = name => {
+    // A member keeps its crate-relative module path, so the root rule applies below its directory.
+    const dirs = [...base,...head].filter(x => x.name === name && x.dir !== '.').map(x => x.dir + '/');
+    return unique((ownedPaths.get(name) ?? []).map(file => rootModule(file.slice(dirs.find(dir => file.startsWith(dir))?.length ?? 0))).filter(Boolean));
+  };
   // A contract stays in the root until its registered member exists in the head
   // workspace. Then it must run there; zero matches fail in either place.
   const contractOwner = filter => {
@@ -205,11 +227,15 @@ export function planDev(input) {
     ...(rootRequired ? (stage === 'pre' ? policy.rootPreFilters : policy.rootAfterFilters) : []), ...fileFilters,
   ]);
   const rootFilters = filters.filter(filter => contractOwner(filter) === rootPackage);
-  const memberContracts = unique(filters.map(contractOwner)).filter(name => name !== rootPackage)
-    .map(name => ({package:name, filters:filters.filter(filter => contractOwner(filter) === name)}));
-  const rootModules = unique([...rootPaths].map(rootModule).filter(Boolean));
+  const memberContracts = unique([...filters.map(contractOwner), ...boundedMembers]).filter(name => name !== rootPackage)
+    .map(name => ({package:name, filters:unique([
+      ...filters.filter(filter => contractOwner(filter) === name),
+      ...(boundedMembers.includes(name) ? policy.boundedPackages[name] : []),
+    ])}));
+  const memberModules = boundedMembers.map(name => ({package:name, modules:modulesOf(name)}));
+  const rootModules = modulesOf(rootPackage);
   const integrationTargets = integrationPlan({ base:bootstrapPolicy ?? base, head, policy, files, stage,
-    bootstrap:mode === 'bootstrap', rootRequired, unitPackages });
+    bootstrap:mode === 'bootstrap', rootRequired, unitPackages:testedMembers });
   const rootIntegrationTargets = integrationTargets.filter(t => t.package === rootPackage).map(t => t.name).sort();
   const platformPackages = stage === 'after' ? policy.platformPackages.filter(n=>affected.has(n)&&headNames.has(n)) : [];
   // An unchanged member may own a replacement for a retired root contract.
@@ -222,11 +248,12 @@ export function planDev(input) {
     schemaVersion:1,status:'ready',stage,mode,validationLevel:stage === 'pre' ? 'dev-pre-merge' : 'dev-after-merge',
     sourceSha,sourceTreeSha,baseSha,policyDigest,policyHash,
     rootPackage, integrationTargets, headInventoryHash:digest(head),
-    changedPackages:unique(direct),compilePackages,unitPackages,memberContracts,rootRequired,rootFilters,rootModules,rootIntegrationTargets,
+    changedPackages:unique(direct),compilePackages,unitPackages,memberContracts,...(memberModules.length ? {memberModules} : {}),rootRequired,rootFilters,rootModules,rootIntegrationTargets,
     rootDeferredFilters:policy.rootDeferredFilters,rootModuleMinimumDepth:policy.rootModuleMinimumDepth,rootMaximumDirectTests:policy.rootMaximumDirectTests,
     platformPackages,nodeRequired,nodeScope,nodeTestFiles,requiredLanes,globalChange,broadenedInputs:unique(broadened),
     docsOnly:!rustRequired && changes.length>0 && docs.length === changes.reduce((n,c)=>n+(c.oldPath?2:1),0),noChanges:changes.length===0 && mode!=='bootstrap',
-    deferred:['prerelease-full-root-tests','prerelease-all-feature-platform-matrix','prerelease-full-desktop-e2e',...policy.rootDeferredFilters],
+    deferred:['prerelease-full-root-tests','prerelease-all-feature-platform-matrix','prerelease-full-desktop-e2e',...policy.rootDeferredFilters,
+      ...boundedMembers.map(name => 'prerelease-full-member-tests:' + name)],
   };
   return {...result,planHash:digest({base,head,bootstrapPolicy,changes,policy,result})};
 }
