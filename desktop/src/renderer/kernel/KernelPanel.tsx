@@ -268,7 +268,7 @@ function KernelBody({
           onSetEnabled={onSetParallelEnabled} onOpenThread={onOpenThread} />
       </section>
       <section className="work-section">
-        <h3>planning 큐</h3>
+        <h3>작업 큐</h3>
         <PlanningSection planning={kernel.planning} freshness={kernel.planningEvidenceFreshness}
           runReview={runReview}
           verificationRequests={kernel.taskVerificationRequests} onRequestVerification={kernel.phase === "attached" ? onRequestVerification : undefined}

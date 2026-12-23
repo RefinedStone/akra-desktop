@@ -36,6 +36,14 @@ export function parseAgentAnswer(text: string): AgentAnswer | null {
   return null;
 }
 
+/** 화면에 보일 답의 글이다. 답이 아닌 글은 그대로 준다. 기록과 모델이 받는 글은 바뀌지 않는다. */
+export function shownUserText(text: string): string {
+  const answer = parseAgentAnswer(text);
+  if (!answer) return text;
+  const shown = (value: unknown) => value === true ? "예" : value === false ? "아니요" : typeof value === "string" ? value : JSON.stringify(value);
+  return ["카드에 답했습니다.", ...Object.entries(answer.values).map(([name, value]) => `${name}: ${shown(value)}`)].join("\n");
+}
+
 /** `ui_ask` 의 도구 결과 글이다. 모델은 이 id 로 뒤에 올 답 메시지를 알아본다. 카드는 같은 글에서 id 를 읽는다. */
 export const askResultText = (askId: string) =>
   `ask_id=${askId}. The user answers later in a user message {"akra_answer":{"ask_id":"${askId}","values":{...}}}. Do not wait for it in this turn.`;

@@ -976,7 +976,7 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   font-weight: 600;
 }
 
-.markdown a {
+a {
   color: var(--accent);
 }
 
@@ -2749,6 +2749,10 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   margin: 0;
   padding: 0;
   border: 0;
+}
+
+.agent-ask form > .button {
+  justify-self: start;
 }
 
 .agent-ask-warning {
