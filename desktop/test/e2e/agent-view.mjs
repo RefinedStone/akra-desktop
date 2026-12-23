@@ -86,6 +86,13 @@ try {
     assert.equal(stored[0].threadId, threadA);
     assert.equal(stored[0].sourceHost, "cloud");
     await open("View B");
+    // 대화를 바꾸면 압축 줄과 입력창을 새로 만든다. 앞 대화의 것이 남으면 안 된다.
+    for (const name of ["View A", "View B"]) {
+      await open(name);
+      await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]') && document.querySelector('[data-testid="thread-compaction"]'));
+      await page.waitForTimeout(300);
+    }
+    assert.deepEqual([await page.getByTestId("thread-compaction").count(), await page.getByTestId("composer-input").count()], [1, 1], "one compaction row and one composer after thread changes");
     await latest.waitFor({ state: "detached", timeout: 10_000 });
     await page.getByTestId("remote-thread-entry").filter({ hasText: "View A" }).click();
     await latest.getByTestId("agent-view-save").filter({ hasText: "패널에 저장함" }).click({ timeout: 10_000 });
