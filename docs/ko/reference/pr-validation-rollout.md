@@ -40,7 +40,7 @@ Rail/board snapshot을 조회합니다. 다음 값이 의도한 mode와 일치�
 | `observe` | `shadow` | `true` | `false` |
 | `remediate` | `remediation` | `true` | `true` |
 
-이 [Admin 필드](../../../src/application/port/inbound/pr_validation_query_port.rs)는 query 서비스가
+이 [Admin 필드](../../../crates/ports/src/application/port/inbound/pr_validation_query_port.rs)는 query 서비스가
 조립 때 읽은 mode의 projection입니다. 이것만으로 별도 scheduler의 재시작이나 provider polling
 정상을 증명할 수 없으므로 scheduler 재시작도 확인합니다. 기존 Queue 작업과 영속 history는
 보존되며, 이 설정은 GitHub branch protection을 변경하지 않습니다.
