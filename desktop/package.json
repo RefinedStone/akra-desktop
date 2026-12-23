@@ -32,7 +32,7 @@
     "@shikijs/langs": "4.6.1",
     "akra-tunnel-core": "git+https://github.com/RefinedStone/akra-tunnel-core.git#cba407eff7997c9865796c604173e665bf63935b",
     "node-pty": "1.1.0",
-    "ws": "8.23.1"
+    "ws": "8.23.2"
   },
   "devDependencies": {
     "@tanstack/react-virtual": "3.14.33",
