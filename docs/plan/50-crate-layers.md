@@ -1,6 +1,6 @@
 # 50. 루트 crate 를 계층 crate 로 나누기
 
-상태: **제안**. 구현하지 않았다. 사람이 Q-50-1 – Q-50-3 을 정하면 C0 을 시작한다. · 기준일: 2026-12-23 (Asia/Seoul) · 기준 커밋: `40d2628c5` (`origin/dev`) ·
+상태: **결정됨**. 사람이 Q-50-1 – Q-50-3 을 모두 권장안으로 골랐다 (2026-12-23, §9). 다음은 C0 이다. · 기준일: 2026-12-23 (Asia/Seoul) · 기준 커밋: `40d2628c5` (`origin/dev`) ·
 관련: [crate 경계](../reference/ci-crate-boundaries.md), [Workspace 결정 기록](../reference/ci-workspace-decision.md), [CI 빌드 비용](../validation/ci-build-cost.md), [실행 소유권 A0](../validation/execution-ownership-a0.md), [아키텍처](../reference/architecture.md)
 
 ## 한 줄 요약
@@ -248,9 +248,9 @@ crate 나 "사용자가 확인했다" 는 증거를 만들 수 있다. [crate �
 
 | 번호 | 질문 | 권장 | 고른 것 |
 | --- | --- | --- | --- |
-| Q-50-1 | `akra-ports` 를 허용하는가? [crate 경계](../reference/ci-crate-boundaries.md) 는 "큰 공용 core/ports crate로 순환 참조를 숨기지 않는다" 고 정한다 | 예. port 의 제품 코드는 바깥 계층을 참조하지 않는다. 숨기는 순환이 없다. C2b 에서 그 문장을 이 근거로 고친다 | - |
-| Q-50-2 | 범위를 어디까지로 하는가? | C4 까지. 단, C3 뒤의 판정을 통과할 때만 C4 로 간다 | - |
-| Q-50-3 | C2a 의 세 값을 설정하지 않았을 때 어떻게 하는가? | 오류를 낸다. 임시 폴더로 대신하면 제품의 설정 누락을 숨긴다 | - |
+| Q-50-1 | `akra-ports` 를 허용하는가? [crate 경계](../reference/ci-crate-boundaries.md) 는 "큰 공용 core/ports crate로 순환 참조를 숨기지 않는다" 고 정한다 | 예. port 의 제품 코드는 바깥 계층을 참조하지 않는다. 숨기는 순환이 없다. C2b 에서 그 문장을 이 근거로 고친다 | 권장안 (2026-12-23) |
+| Q-50-2 | 범위를 어디까지로 하는가? | C4 까지. 단, C3 뒤의 판정을 통과할 때만 C4 로 간다 | 권장안 (2026-12-23) |
+| Q-50-3 | C2a 의 세 값을 설정하지 않았을 때 어떻게 하는가? | 오류를 낸다. 임시 폴더로 대신하면 제품의 설정 누락을 숨긴다 | 권장안 (2026-12-23) |
 
 ## 사용자 화면
 
