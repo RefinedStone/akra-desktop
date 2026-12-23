@@ -38,7 +38,9 @@ button:disabled {
 }
 
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -130,6 +132,49 @@ kbd {
 
 .button.primary:hover {
   filter: brightness(1.08);
+}
+
+/*
+ * class 가 없는 조작 칸의 기본 모양이다. 화면마다 다시 정하지 않는다. 글자가 길면 줄을 바꾼다.
+ * 앞의 목록은 단추가 줄이나 탭인 곳이다. 그곳의 단추는 자기 규칙을 쓴다. `agent-armed` 는 모델이 누르기를 준비한 표시이다.
+ */
+button:where(:not([class]), [class="agent-armed"]):where(:not(:is(.menu, .thread-menu, .conversation-menu, .mention-list, .blog-menu,
+  .blog-articles, .segmented, .goal-mode, .issues-tabs, .panel-tab-items, .row-actions, .review-files, .recent, .palette, .terminal-tab,
+  .storage-panel) *)) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  background: var(--bg-elevated);
+  font-size: var(--text-s);
+  font-weight: 500;
+}
+
+button:where(:not([class]), [class="agent-armed"]):hover:where(:enabled:not(:is(.goal-mode, .segmented, .palette, .panel-tab-items) *)) {
+  background: var(--bg-hover);
+}
+
+.button:disabled,
+button:where(:not([class])):disabled,
+select:disabled {
+  opacity: 0.55;
+}
+
+select,
+textarea:where(:not(.xterm-helper-textarea)),
+input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])) {
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-s);
 }
 
 .button.primary kbd {

@@ -329,16 +329,6 @@
   margin-top: 8px;
 }
 
-.publish-form input:not([type="checkbox"]),
-.publish-form textarea {
-  padding: 4px 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-s);
-  background: var(--bg-elevated);
-  color: var(--text);
-  font-size: var(--text-m);
-}
-
 .publish-form textarea {
   resize: vertical;
 }
@@ -504,20 +494,6 @@
 .work-panel button:not(.work-link):hover,
 .browser-toolbar button:hover {
   background: var(--bg-hover);
-}
-
-.work-panel input,
-.work-panel select,
-.delegation-form textarea,
-.browser-toolbar input,
-.browser-toolbar select {
-  padding: 2px 6px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-s);
-  background: var(--bg-elevated);
-  color: inherit;
-  font: inherit;
-  font-size: var(--text-s);
 }
 
 .work-command {
@@ -1098,12 +1074,6 @@
 .git-find input {
   flex: 1;
   min-width: 0;
-  padding: 2px 6px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-s);
-  background: var(--bg);
-  color: inherit;
-  font: inherit;
 }
 
 .git-find > span {
@@ -1180,12 +1150,6 @@
 
 .git-action-buttons select {
   max-width: 220px;
-  padding: 2px 6px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-s);
-  background: var(--bg-elevated);
-  color: inherit;
-  font-size: var(--text-s);
 }
 
 /* 계획은 실행 전에 읽는 글이다. 테두리로 단추 줄과 구분한다. */
@@ -1614,12 +1578,6 @@
 
 .issues-mode-label select {
   min-width: 92px;
-  padding: 6px 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-s);
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
 }
 
 .issues-sync {
@@ -2519,7 +2477,7 @@ button.issues-title:hover {
 .next-turn-settings { margin-bottom: 8px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
 .next-turn-settings-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
 .next-turn-settings-fields label { display: flex; align-items: center; gap: 6px; }
-.next-turn-settings-fields select { max-width: 260px; color: var(--text); background: var(--bg-elevated); border: 1px solid var(--line); border-radius: 5px; padding: 4px; }
+.next-turn-settings-fields select { max-width: 260px; }
 .next-turn-settings p { margin: 8px 0 0; }
 
 /* 다시 연 스레드의 "새 내용" 구분선 (#2843). */
@@ -2555,18 +2513,8 @@ button.issues-title:hover {
   color: var(--bad);
 }
 
-/* 스레드 오른쪽 클릭 메뉴와 이름 바꾸기 칸, 보관 알림 (#2841). */
-.thread-menu {
-  position: fixed;
-  z-index: 50;
-  /* 처음 그릴 때의 위치와 상관없이 같은 크기를 잰다 (menuPosition). */
-  width: max-content;
-  min-width: 160px;
-  max-height: calc(100vh / var(--area-zoom, 1));
-  overflow-y: auto;
-}
-
-/* 대화 오른쪽 클릭 메뉴 (#2842). */
+/* 스레드와 대화의 오른쪽 클릭 메뉴이다 (#2841, #2842). */
+.thread-menu,
 .conversation-menu {
   position: fixed;
   z-index: 50;
@@ -2577,6 +2525,10 @@ button.issues-title:hover {
   overflow-y: auto;
   margin: 0;
   padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-m);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow);
 }
 
 /* 입력창의 `@` 파일 후보 (#2837). */
@@ -2601,12 +2553,12 @@ button.issues-title:hover {
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
 }
 
-.thread-menu button {
-}
-
+.thread-menu button,
 .conversation-menu button {
   width: 100%;
   padding: 6px 10px;
+  border-radius: var(--radius-s);
+  text-align: left;
 }
 
 .mention-list button {
@@ -2619,9 +2571,8 @@ button.issues-title:hover {
   font-size: var(--text-s);
 }
 
-.thread-menu button:hover:not(:disabled),
-.thread-menu button:focus-visible {
-  background: var(--bg-hover, rgb(127 127 127 / 0.12));
+:is(.thread-menu, .conversation-menu) button:is(:hover:enabled, :focus-visible) {
+  background: var(--bg-hover);
 }
 
 .thread-menu button:disabled {
@@ -2640,10 +2591,6 @@ button.issues-title:hover {
   margin: 4px 8px;
   font-size: var(--text-s);
 }
-.conversation-menu button:hover,
-.conversation-menu button:focus-visible {
-}
-
 .mention-list button {
   font-family: var(--font-mono, monospace);
   font-size: var(--text-s);
