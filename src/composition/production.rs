@@ -581,9 +581,9 @@ pub(crate) fn work_context_cli_request(
 }
 
 pub(crate) fn goal_cli_request(
-    request: crate::adapter::goal_protocol::Request,
+    request: crate::application::port::goal_protocol::Request,
 ) -> Result<serde_json::Value> {
-    use crate::adapter::goal_protocol::Request;
+    use crate::application::port::goal_protocol::Request;
     prepare_cli_gateway(matches!(
         request,
         Request::Control(_) | Request::CreateThread(_)
@@ -596,7 +596,9 @@ pub(crate) fn web_conversation_cli_request(
     params: serde_json::Value,
     timeout: std::time::Duration,
 ) -> Result<serde_json::Value> {
-    use crate::adapter::web_conversation_protocol::{INTERRUPT, REQUEST_APPROVAL, SUBMIT};
+    use crate::application::port::web_conversation_protocol::{
+        INTERRUPT, REQUEST_APPROVAL, SUBMIT,
+    };
     prepare_cli_gateway(matches!(method, SUBMIT | INTERRUPT | REQUEST_APPROVAL))?;
     crate::adapter::outbound::gateway_kernel_client::request_local_web(method, params, timeout)
 }

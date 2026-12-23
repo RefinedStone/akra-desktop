@@ -329,8 +329,8 @@ async fn two_connections_get_the_same_goal_control_result_and_refusal() {
 
 #[tokio::test]
 async fn cli_and_ade_share_room_selection_goal_receipts_and_owner_checks() {
-    use crate::adapter::goal_protocol::Request;
     use crate::adapter::outbound::gateway_kernel_client::goals::over_socket;
+    use crate::application::port::goal_protocol::Request;
 
     let directory = temp_directory("cli-goal-ade");
     let shim = open_goal_shim(&directory);
@@ -480,8 +480,8 @@ async fn cli_and_ade_share_room_selection_goal_receipts_and_owner_checks() {
 
 #[tokio::test]
 async fn owner_alone_can_tick_an_admitted_goal_but_a_different_matching_account_cannot_send() {
-    use crate::adapter::goal_protocol::Request;
     use crate::adapter::outbound::gateway_kernel_client::goals::over_socket;
+    use crate::application::port::goal_protocol::Request;
     for (switch, stop) in [(false, false), (true, false), (false, true)] {
         // Each Windows socket task can retain the prior database until the next poll.
         let directory = temp_directory(&format!("cli-owner-only-{switch}-{stop}"));

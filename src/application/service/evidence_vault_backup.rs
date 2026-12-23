@@ -186,12 +186,12 @@ mod tests {
     use super::*;
     use crate::adapter::outbound::filesystem::evidence_vault_backup::FilesystemEvidenceVaultBackupAdapter;
     use crate::adapter::outbound::filesystem::evidence_vault_store::FilesystemEvidenceVaultStoreAdapter;
-    use crate::adapter::outbound::filesystem::secure_fs;
     use crate::adapter::outbound::vault_key_store::FakeVaultKeyStoreAdapter;
     use crate::application::port::outbound::evidence_vault_port::{
         VaultKey, VaultPlaintext, VaultRecordSaveRequest,
     };
     use crate::domain::issue_work::{IssueProjectScope, IssueProvider};
+    use crate::secure_fs;
 
     // 합성 데이터이다. 실제 키, 사람, 경로가 아니다.
     const SOURCE_KEY: [u8; 32] = [7; 32];

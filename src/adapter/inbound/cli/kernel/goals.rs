@@ -5,7 +5,7 @@ use std::io::{IsTerminal, Read, Write};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 
-use crate::adapter::goal_protocol::Request;
+use crate::application::port::goal_protocol::Request;
 
 pub(super) fn run(args: &[OsString], stdout: &mut impl Write) -> Result<i32> {
     let request = parse(args, &mut std::io::stdin().lock());
@@ -305,7 +305,10 @@ mod tests {
     fn advertised_controls_reach_only_the_named_goal_and_require_their_keys() {
         let spec: Value = serde_json::from_str(super::super::SPEC).unwrap();
         let goals = &spec["conversation_cli"]["goals"];
-        assert_eq!(goals["version"], crate::adapter::goal_protocol::VERSION);
+        assert_eq!(
+            goals["version"],
+            crate::application::port::goal_protocol::VERSION
+        );
         let parse_stdin = |p: &Value| {
             parse(
                 &["control".into(), "-".into()],

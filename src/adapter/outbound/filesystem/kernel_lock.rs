@@ -154,7 +154,7 @@ impl RepositoryKernelLockAdapter {
         }
         // #2588: the lock owner moves this workspace's legacy directory before any planning read
         // or write. On failure the lock file drops here, so no runtime starts on a half-moved layout.
-        super::workspace_layout_migration::migrate_legacy_workspace_layout(Path::new(
+        crate::workspace_layout_migration::migrate_legacy_workspace_layout(Path::new(
             workspace_dir,
         ))?;
         if let Err(error) = write_holder_record(&mut file, workspace_dir, owner) {
