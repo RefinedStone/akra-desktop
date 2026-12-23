@@ -210,6 +210,8 @@ try {
   const mode = page.getByRole("group", { name: "입력 방식" });
   await goalInput.fill("폐기할 초안");
   await page.getByRole("button", { name: "초안 삭제" }).click();
+  // 확인 창의 답은 비동기이다. 초안이 비면 이 단추가 사라진다.
+  await page.getByRole("button", { name: "초안 삭제" }).waitFor({ state: "detached" });
   assert.equal(await goalInput.inputValue(), "");
   await goalInput.fill("Diff 가독성 개선");
   await mode.getByRole("button", { name: "대화", exact: true }).click();
