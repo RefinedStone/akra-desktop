@@ -6,6 +6,7 @@
 // 바로 보인다. 실시간 통로가 끊겨 있을 때는, 보낸 뒤 답이 올 때까지 짧은 간격으로 읽는다.
 // 쓰기: 기본은 읽기 전용이다. 사용자가 이 dot 에 보내기를 한 번 허락하면 입력창이 나타나고 `akra/dots/send` 로
 // 보낸다 ("세션 한 번 허용").
+import { askConfirm } from "../design/askConfirm";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { Markdown } from "../conversation/Markdown";
@@ -94,8 +95,8 @@ export function DotChat({ dot, live, replies, request, visible = true, onSeen, o
       current = false;
     };
   }, [dot.id]);
-  const allowSending = () => {
-    const allowed = allowDotSending(dot.id, (message) => window.confirm(message));
+  const allowSending = async () => {
+    const allowed = await allowDotSending(dot.id, (message) => askConfirm(message, "허용"));
     if (allowed) window.akra.dots.allowSend(dot.id);
     setCanSend(allowed);
   };

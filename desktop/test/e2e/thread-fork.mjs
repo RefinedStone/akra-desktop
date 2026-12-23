@@ -123,10 +123,12 @@ try {
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("writer-elsewhere-banner").waitFor({ timeout: 15_000 });
   await page.waitForFunction(() => !document.querySelector('[data-testid="writer-elsewhere-fork"]')?.hasAttribute("disabled"), null, { timeout: 10_000 });
-  let questionText = "";
-  // confirm 창은 click 을 막는다. 창이 뜨는 즉시 취소한다.
-  page.once("dialog", (question) => { questionText = question.message(); void question.dismiss(); });
   await forkButton.click();
+  const question = page.getByRole("alertdialog", { name: "다시 분기" });
+  const questionText = await question.locator("p").textContent();
+  check("the question starts on cancel", await question.getByRole("button", { name: "취소" }).evaluate((button) => button === document.activeElement));
+  await page.keyboard.press("Escape");
+  await question.waitFor({ state: "detached" });
   await page.waitForTimeout(500);
   check("a fork after an unknown result and reload asks first", questionText.includes("지난 분기 결과를 확인하지 못했습니다"), questionText);
   check("a cancelled fork sends nothing", forkCount() === 2, String(forkCount()));
