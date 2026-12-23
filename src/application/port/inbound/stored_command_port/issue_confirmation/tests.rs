@@ -39,7 +39,7 @@ impl<T: serde::de::DeserializeOwned> NotDeserialize<u8> for T {}
 fn verified_capabilities_cannot_be_encoded_or_created_from_transport_json() {
     <VerifiedHumanConfirmation as NotSerialize<_>>::proven();
     <VerifiedHumanConfirmation as NotDeserialize<_>>::proven();
-    let confirmed = VerifiedHumanConfirmation::from_verified(target(), reference()).unwrap();
+    let confirmed = VerifiedHumanConfirmation::verified_in_test(target(), reference()).unwrap();
     assert_eq!(confirmed.target(), &target());
     assert_eq!(confirmed.reference(), reference());
     let debug = format!("{confirmed:?}");
@@ -49,7 +49,7 @@ fn verified_capabilities_cannot_be_encoded_or_created_from_transport_json() {
 
 #[test]
 fn a_verified_capability_remains_bound_to_every_action_coordinate() {
-    let confirmed = VerifiedHumanConfirmation::from_verified(target(), reference()).unwrap();
+    let confirmed = VerifiedHumanConfirmation::verified_in_test(target(), reference()).unwrap();
     confirmed.require_target(&target()).unwrap();
     let mut changed = target();
     if let IssueConfirmationTarget::Decision { option, .. } = &mut changed {
@@ -80,7 +80,7 @@ fn audit_references_are_distinct_from_raw_bearer_proofs() {
         "desktop-confirmation:secret",
     ] {
         assert_eq!(
-            VerifiedHumanConfirmation::from_verified(target(), value.to_owned()),
+            VerifiedHumanConfirmation::verified_in_test(target(), value.to_owned()),
             Err(IssueConfirmationError::Invalid),
         );
     }
@@ -142,7 +142,8 @@ fn autonomy_target() -> IssueConfirmationTarget {
 fn autonomy_confirmation_accepts_initial_revision_and_binds_every_authority_coordinate() {
     let target = autonomy_target();
     target.validate().unwrap();
-    let verified = VerifiedHumanConfirmation::from_verified(target.clone(), reference()).unwrap();
+    let verified =
+        VerifiedHumanConfirmation::verified_in_test(target.clone(), reference()).unwrap();
     verified.require_target(&target).unwrap();
     let encoded = serde_json::to_value(&target).unwrap();
     for (field, changed) in [
@@ -186,7 +187,7 @@ fn autonomy_confirmation_rejects_invalid_identifiers_policy_and_exhausted_revisi
             "{field}"
         );
         assert_eq!(
-            VerifiedHumanConfirmation::from_verified(target, reference()),
+            VerifiedHumanConfirmation::verified_in_test(target, reference()),
             Err(IssueConfirmationError::Invalid)
         );
     }
@@ -207,7 +208,8 @@ fn criterion_waiver_target() -> IssueConfirmationTarget {
 fn criterion_waiver_confirmation_binds_the_exact_scope_and_reason() {
     let target = criterion_waiver_target();
     target.validate().unwrap();
-    let verified = VerifiedHumanConfirmation::from_verified(target.clone(), reference()).unwrap();
+    let verified =
+        VerifiedHumanConfirmation::verified_in_test(target.clone(), reference()).unwrap();
     verified.require_target(&target).unwrap();
     let encoded = serde_json::to_value(&target).unwrap();
     for (field, changed) in [

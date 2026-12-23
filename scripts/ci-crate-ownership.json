@@ -1735,8 +1735,29 @@
     {
       "name": "VaultUserConfirmation",
       "owner": "akra-ade",
-      "construction": "existing native confirmation process",
+      "source": "src/application/port/vault_unlock_grant.rs",
+      "privateFields": [
+        "issue",
+        "session_id"
+      ],
+      "forbiddenDerives": [
+        "Deserialize"
+      ],
+      "construction": "VaultGrantLedger::confirm from a live grant; EvidenceVaultUnlockService owns the only ledger",
       "boundary": "retain restricted constructors, no serialization of plaintext/key, zeroize"
+    },
+    {
+      "name": "VerifiedHumanConfirmation",
+      "owner": "akra-ade",
+      "source": "src/application/port/inbound/stored_command_port/issue_confirmation/mod.rs",
+      "privateFields": [
+        "target",
+        "confirmation_ref"
+      ],
+      "forbiddenDerives": [
+        "Deserialize"
+      ],
+      "construction": "from_verified with the private broker reply value of gateway/confirmation.rs"
     },
     {
       "name": "verification-owner-run-token",

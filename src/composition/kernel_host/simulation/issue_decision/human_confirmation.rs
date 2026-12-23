@@ -66,7 +66,7 @@ fn answer_command(id: &str) -> WireCommand {
 }
 
 fn verified(target: IssueConfirmationTarget) -> VerifiedHumanConfirmation {
-    VerifiedHumanConfirmation::from_verified(target, REFERENCE.into()).unwrap()
+    VerifiedHumanConfirmation::verified_in_test(target, REFERENCE.into()).unwrap()
 }
 
 fn assert_confirmation_rejected(outcome: &KernelCommandOutcome) {

@@ -1047,8 +1047,8 @@ strategy in the production TUI.
   `get_or_create_key` coordinates first creation using a private SQLite intent at a stable OS
   user path, a generation check, and a full fingerprint readback. Unresolved creation holds
   without resending a candidate; see [key initialization](./evidence-vault-key-initialization.md).
-  `EvidenceVaultUnlockService` is the only
-  constructor of `VaultUserConfirmation`: it gives grants bound to one issue and one viewing
+  `EvidenceVaultUnlockService` is the only owner of the `VaultGrantLedger`, which makes a
+  `VaultUserConfirmation` only from a live grant bound to one issue and one viewing
   session. See [evidence-vault-unlock.md](./evidence-vault-unlock.md) for failure states, key-loss
   recovery, and protection limits.
 - `EvidenceVaultBackupService` exports bound records and the device key wrapped under a user-held

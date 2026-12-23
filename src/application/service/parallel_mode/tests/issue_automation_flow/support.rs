@@ -328,7 +328,7 @@ impl FlowServices {
         let id = decisions[0].request.id();
         let preview = self.decisions.prepare_confirmation(id.as_str(), "start")?;
         let context = StoredCommandContext {
-            human_confirmation: Some(VerifiedHumanConfirmation::from_verified(
+            human_confirmation: Some(VerifiedHumanConfirmation::verified_in_test(
                 preview.target,
                 format!("desktop-confirmation:{}", "e".repeat(32)),
             )?),
