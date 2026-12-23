@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { _electron as electron } from "playwright-core";
 import { observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
+import { refreshReview } from "./fixtures/reviewMenu.mjs";
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const fake = await import(pathToFileURL(join(desktop, "test/fake-gateway/fakeGateway.ts")).href);
@@ -82,7 +83,6 @@ try {
             if (mode === "items") {
               const progress = worktree.getByTestId("delivery-progress");
               const mark = row.getByTestId("git-file-reviewed");
-              const refresh = worktree.getByRole("button", { name: "새로 고침", exact: true });
               await progress.getByText("검토 0/1", { exact: true }).waitFor();
               await mark.click();
               await row.locator('[data-testid="git-file-reviewed"][aria-pressed="true"]').waitFor();
@@ -90,14 +90,26 @@ try {
               await page.getByTestId("review-toggle").getByText("다음: 커밋", { exact: true }).waitFor();
               await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
               await captureViewport({ path: join(evidence, "delivery-reviewed.png"), animations: "disabled", stage: "delivery review capture" });
-              await refresh.click();
+              await refreshReview(page);
               await row.and(page.locator("details:not([open])")).waitFor();
               await row.locator('[data-testid="git-file-reviewed"][aria-pressed="true"]').waitFor();
+              // "안 본 파일만" 은 본 파일을 뺀다. 답변의 파일 링크는 그 파일을 그래도 연다. 접으면 다시 빠진다.
+              const unread = worktree.getByTestId("review-unread-only");
+              await unread.click();
+              await row.waitFor({ state: "detached" });
+              await worktree.getByText("모두 보았습니다.", { exact: true }).waitFor();
+              await progress.getByText("검토 1/1", { exact: true }).waitFor();
+              await changes.getByRole("button", { name: "변경 패널에서 file.txt 열기" }).click();
+              await row.and(page.locator("details[open]")).waitFor();
+              await row.locator("summary").first().click();
+              await row.waitFor({ state: "detached" });
               await writeFile(join(root, "file.txt"), "CHANGED_DISK\n");
-              await refresh.click();
+              await refreshReview(page);
               await progress.getByText("검토 0/1", { exact: true }).waitFor();
               await progress.getByRole("button", { name: "안 본 파일 열기", exact: true }).click();
               await row.locator('[data-testid="git-file-reviewed"][aria-pressed="false"]').waitFor();
+              assert.equal(await unread.getAttribute("aria-pressed"), "true", "the filter survives a refresh");
+              await unread.click();
               console.log("PASS reviewed file survives a refresh and clears after a same-size change");
             }
             await page.getByTestId("review-toggle").click();

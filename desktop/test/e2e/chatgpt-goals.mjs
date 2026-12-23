@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { _electron as electron } from "playwright-core";
 import * as fake from "../fake-gateway/fakeGateway.ts";
+import { acceptConfirms } from "./fixtures/confirm.mjs";
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const endpoint = fake.uniqueTestEndpoint();
@@ -160,7 +161,7 @@ const launch = () => electron.launch({ executablePath: createRequire(import.meta
 let app = await launch();
 try {
   const page = await app.firstWindow();
-  page.on("dialog", dialog => void dialog.accept());
+  await acceptConfirms(page);
   page.setDefaultTimeout(15_000);
   if (process.env.AKRA_QA_COMPACT_SCREENSHOT) {
     const windowHandle = await app.browserWindow(page);
@@ -209,6 +210,8 @@ try {
   const mode = page.getByRole("group", { name: "입력 방식" });
   await goalInput.fill("폐기할 초안");
   await page.getByRole("button", { name: "초안 삭제" }).click();
+  // 확인 창의 답은 비동기이다. 초안이 비면 이 단추가 사라진다.
+  await page.getByRole("button", { name: "초안 삭제" }).waitFor({ state: "detached" });
   assert.equal(await goalInput.inputValue(), "");
   await goalInput.fill("Diff 가독성 개선");
   await mode.getByRole("button", { name: "대화", exact: true }).click();
@@ -408,7 +411,7 @@ try {
   await reopened.getByText("이어가기 후 진척 미확인", { exact: true }).waitFor();
   await reopened.getByRole("button", { name: /^실행 기록/ }).click();
   await reopened.getByTestId("goal-timeline").getByText("후속 요청", { exact: true }).waitFor();
-  second.on("dialog", dialog => void dialog.accept());
+  await acceptConfirms(second);
   Object.assign(goals[0], { revision: 7, phase: "verify", hasActive: false, processUnconfirmed: true });
   await reopened.locator(".goal-toggle").click();
   await second.getByRole("button", { name: /현황판/ }).click();
@@ -503,14 +506,13 @@ try {
   await capacity.getByText(/외부 부하로 배정 대기/).waitFor();
   await restored.evaluate(el => { el.scrollTop = 0; });
   await captureHost("external");
-  restarted.once("dialog", dialog => void dialog.accept());
+  await acceptConfirms(restarted);
   await capacity.getByRole("button", { name: "새 배정 전체 중지" }).click();
   await capacity.getByText(/새 배정 중지됨/).waitFor();
   assert.match(await capacity.innerText(), /ADE 1\/2/);
   assert.match(await capacity.innerText(), /외부 미확인/);
   assert.match(await capacity.innerText(), /전체 \?\/3/);
   await captureHost("stopped");
-  restarted.once("dialog", dialog => void dialog.accept());
   await capacity.getByRole("button", { name: "새 배정 재개" }).click();
   await capacity.getByText(/한도 여유/).waitFor();
   assert.deepEqual(writes.slice(-2).map(item => item.operation), ["stop", "resume"]);
@@ -578,7 +580,6 @@ try {
   await end.waitFor();
   assert.equal(await image.count(), 0);
   assert.ok(await restored.getByRole("button", { name: "검증 통과 확인" }).isDisabled());
-  restarted.once("dialog", dialog => void dialog.accept());
   await end.click();
   await end.waitFor({ state: "detached" });
   assert.equal(writes.at(-1).id, "other");

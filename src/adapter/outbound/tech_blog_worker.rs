@@ -1,5 +1,5 @@
 //! Run the installed blog worker independently of files in the attached repository.
-use crate::trusted_executable::{resolve_blog_program, resolve_codex_command_from_path};
+use crate::trusted_executable::{resolve_codex_command_from_path, resolve_operator_program};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, time::Duration};
@@ -17,10 +17,10 @@ pub(crate) async fn invoke(
     input: Value,
 ) -> Result<Value> {
     let program = if cfg!(windows) { "python" } else { "python3" };
-    let python = resolve_blog_program(program, workspace)
+    let python = resolve_operator_program(program, workspace)
         .context("기술 블로그 확장에 Python 3가 필요합니다.")?;
     let git = if matches!(action, "targets" | "generate" | "execute") {
-        Some(resolve_blog_program("git", workspace)?)
+        Some(resolve_operator_program("git", workspace)?)
     } else {
         None
     };

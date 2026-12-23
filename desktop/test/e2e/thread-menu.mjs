@@ -59,6 +59,7 @@ try {
 
   await entry.click({ button: "right" });
   await page.getByTestId("thread-menu").waitFor({ timeout: 5_000 });
+  check("the menu covers the text below it", await page.getByTestId("thread-menu").evaluate((menu) => getComputedStyle(menu).backgroundColor.startsWith("rgb(")));
   check("the menu offers the copy items", (await page.getByTestId("thread-menu-copy-id").count()) === 1);
   await page.getByTestId("thread-menu-rename").click();
   await page.getByTestId("thread-rename-input").fill("새 이름");

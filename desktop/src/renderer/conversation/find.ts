@@ -1,11 +1,12 @@
 // 대화 안 찾기이다 (plan 26 R1). 긴 대화는 보이는 턴만 그리므로, 화면이 아니라 대화 기록에서 찾는다.
 import type { TurnView } from "./transcript";
+import { userText } from "./turnBlocks";
 
 function turnText(turn: TurnView): string {
   return turn.items
     .map((item) => {
       if (item.type === "agentMessage") return item.text;
-      if (item.type === "userMessage") return item.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
+      if (item.type === "userMessage") return userText(item);
       return "";
     })
     .join("\n");

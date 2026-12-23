@@ -1,0 +1,35 @@
+/* plan 49 시안의 모양이다. 고른 뒤 제품으로 옮길 때 `styles.css` 로 간다. */
+.c49 { display: flex; flex-direction: column; min-height: 100%; }
+.c49-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 40px; padding: 5px 10px; border-bottom: 1px solid var(--line); background: var(--bg); font-size: var(--text-s); }
+.c49-top { position: sticky; top: 0; z-index: 3; background: var(--bg); }
+.c49-end { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+.c49-bar .diff-counts, .c49-row .diff-counts, .c49-menu .diff-counts { margin-left: 0; white-space: nowrap; }
+.c49-row .diff-counts, .c49-item .diff-counts { margin-left: auto; }
+.c49-nowrap { white-space: nowrap; }
+.c49-branch { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font-weight: 600; }
+.c49-find { flex: 1 1 200px; min-width: 0; height: 28px; }
+.c49-steps { flex-wrap: nowrap; gap: 2px; }
+.c49-steps li { padding: 2px 7px; }
+.c49-files { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 8px 10px; }
+.c49-file { border: 1px solid var(--line); border-radius: var(--radius-s); }
+.c49-row :is(.badge, .diff-kind), .c49-bar :is(.badge, .diff-kind) { flex: none; }
+.c49-row { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 3px 6px 3px 8px; font-size: var(--text-s); }
+.c49-row.c49-under { position: sticky; top: 40px; z-index: 2; border-bottom: 1px solid var(--line); border-radius: var(--radius-s) var(--radius-s) 0 0; background: var(--bg-sunken); }
+.c49-name { display: flex; flex: 1 1 auto; align-items: center; gap: 6px; min-width: 0; min-height: 28px; text-align: left; }
+.c49-path { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
+.c49-stepper { display: inline-flex; align-items: center; color: var(--text-2); font-size: var(--text-s); font-variant-numeric: tabular-nums; }
+.c49-stepper .icon-button { width: 24px; height: 24px; }
+.c49-seen { border: 1px solid var(--line-strong); background: transparent; }
+.c49-seen.on { border-color: transparent; background: transparent; color: var(--ok); }
+.c49-hunk .diff-lines { max-height: none; border-top: 0; }
+.c49-hunk + .c49-hunk { border-top: 1px solid var(--line); }
+.c49-hunk { border-left: 2px solid transparent; scroll-margin: 90px 0 60px; }
+.c49-hunk.current { border-left-color: var(--accent); }
+.c49-mark { display: inline-flex; flex: none; justify-content: center; width: 16px; color: var(--ok); }
+.c49-anchor { position: relative; flex: none; }
+.c49-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 31; width: 220px; padding: 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-m); background: var(--bg-elevated); box-shadow: var(--shadow); font-weight: 400; }
+.c49-menu h4 { padding: 6px 8px 2px; color: var(--text-2); font-size: var(--text-s); font-weight: 500; }
+.c49-menu hr { margin: 6px 0; border: 0; border-top: 1px solid var(--line); }
+.c49-item { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 8px; border-radius: var(--radius-s); font-size: var(--text-s); text-align: left; }
+.c49-item:hover { background: var(--bg-hover); }
+.c49-menu .c49-bar { background: none; }

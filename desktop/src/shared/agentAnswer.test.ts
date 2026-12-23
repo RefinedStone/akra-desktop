@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { agentAnswerMessage, askIdFromResult, askResultText, confirmAnswer, parseAgentAnswer, viewIdFromResult, viewResultText } from "./agentAnswer";
+import { agentAnswerMessage, askIdFromResult, askResultText, confirmAnswer, parseAgentAnswer, shownUserText, viewIdFromResult, viewResultText } from "./agentAnswer";
 
 describe("agent answer message (plan 36 §5.7)", () => {
   it("round-trips ask and view answers in one fixed JSON shape", () => {
@@ -35,5 +35,13 @@ describe("agent answer message (plan 36 §5.7)", () => {
     expect(askIdFromResult("window view=thread")).toBeNull();
     expect(viewIdFromResult(viewResultText(id))).toBe(id);
     expect(askIdFromResult(viewResultText(id))).toBeNull();
+  });
+});
+
+describe("shownUserText", () => {
+  it("shows an answer as words and leaves every other text alone", () => {
+    expect(shownUserText(agentAnswerMessage({ kind: "ask", id: "a-1", values: { target: "main", confirm: true, tags: ["x", "y"] } })))
+      .toBe('카드에 답했습니다.\ntarget: main\nconfirm: 예\ntags: ["x","y"]');
+    expect(shownUserText('{"akra_answer":')).toBe('{"akra_answer":');
   });
 });

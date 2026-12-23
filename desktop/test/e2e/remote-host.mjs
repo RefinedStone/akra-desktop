@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { _electron as electron } from "playwright-core";
+import { acceptConfirms } from "./fixtures/confirm.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const electronPath = createRequire(import.meta.url)("electron");
@@ -53,11 +54,7 @@ const check = (name, ok) => {
 const app = await electron.launch({ executablePath: electronPath, args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
 try {
   const page = await app.firstWindow();
-  const warnings = [];
-  page.on("dialog", (dialog) => {
-    warnings.push(dialog.message());
-    void dialog.accept();
-  });
+  const warnings = await acceptConfirms(page);
   const toggleRemoteAgents = async () => {
     await page.getByRole("button", { name: "검색과 명령" }).click();
     await page.getByTestId("palette").getByText("Dots 켜기 / 끄기").click();

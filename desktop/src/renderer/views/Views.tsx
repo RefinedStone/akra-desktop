@@ -173,9 +173,9 @@ export function Fleet({ onOpenGoal, onOpenThread, onOpenItem, workspace, onWorks
             {[...new Set([...(workspace ? [workspace] : []), ...folders.map(folder => folder.cwd)])].map(path => <option key={path} value={path}>{path}</option>)}
           </select>
         </label>
-        <button type="button" aria-pressed={all} onClick={() => setAll(!all)}>모든 저장소 확인</button>
+        <button type="button" className="button" aria-pressed={all} onClick={() => setAll(!all)}>모든 저장소 확인</button>
         {all && <>
-          <button type="button" onClick={() => setRefresh(n => n + 1)}>다른 저장소 새로 읽기</button>
+          <button type="button" className="button" onClick={() => setRefresh(n => n + 1)}>다른 저장소 새로 읽기</button>
           <p data-testid="fleet-attention-total">확인된 응답 필요 {Array.from(known.values()).reduce((a,b) => a+b,0)}개 · 미확인 폴더 {unknown}개</p>
         </>}
       </header>

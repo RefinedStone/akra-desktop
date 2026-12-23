@@ -1782,6 +1782,25 @@ describe("limited writes on a remote host (plan 37 A2)", () => {
     h.session.stop();
   });
 
+  it("answers command and file approvals of the Claude host, and nothing else (plan 17 R7)", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.session.allowClaudeApprovals();
+    h.receive(approval);
+    h.receive({ ...approval, id: "file-1", method: "item/fileChange/requestApproval" });
+    await flush();
+    expect(h.state.pendingApprovals?.map((pending) => pending.kind)).toEqual(["command", "fileChange"]);
+    h.session.answerApproval(31, "decline");
+    await flush();
+    expect(h.sent.at(-1)).toMatchObject({ id: 31, result: { decision: "decline" } });
+    h.receive(card);
+    await flush();
+    expect(h.sent.at(-1)).toMatchObject({ id: "chatgpt-approval-1", error: { code: -32601 } });
+    h.session.updateLimitedWrites(false);
+    expect(h.state.pendingApprovals).toHaveLength(0);
+    h.session.stop();
+  });
+
   it("refuses the card without the capability or without writes, and drops it when writes are revoked", async () => {
     for (const setup of [(session: DesktopSession) => session.allowLimitedWrites(), (session: DesktopSession) => session.allowChatgptApprovals()]) {
       const h = harness(true);

@@ -84,7 +84,7 @@ pub(crate) fn pinned_codex_command() -> Result<TrustedCommand> {
 }
 
 /// Optional runtimes installed by the operator can use the same strict setting as Codex.
-pub(crate) fn resolve_blog_program(program: &str, cwd: &Path) -> Result<PathBuf> {
+pub(crate) fn resolve_operator_program(program: &str, cwd: &Path) -> Result<PathBuf> {
     let path = std::env::var_os("PATH").context("PATH is unavailable")?;
     let executable = resolve_native_from_path_with_policy(
         program,
@@ -93,7 +93,7 @@ pub(crate) fn resolve_blog_program(program: &str, cwd: &Path) -> Result<PathBuf>
         configured_codex_executable_trust_policy()?,
     )?;
     if path_is_repository_controlled(&executable, cwd) {
-        bail!("blog runtime must be installed outside the repository")
+        bail!("`{program}` must be installed outside the repository")
     }
     // Git for Windows cannot read its config when its mingw64 executable uses
     // an extended path. Change only the spelling after canonical trust checks.

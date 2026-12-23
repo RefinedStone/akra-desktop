@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MODEL_LIST_TIMEOUT_MS, NextTurnSettingsController } from "../src/renderer/session/nextTurnSettings";
+import { MODEL_LIST_TIMEOUT_MS, NextTurnSettingsController, matchingSandboxChoice } from "../src/renderer/session/nextTurnSettings";
 
 const model = (name = "model-a", efforts = ["low", "high"]) => ({
   model: name, displayName: name.toUpperCase(), hidden: false,
@@ -160,6 +160,17 @@ describe("next turn model settings", () => {
     settings.observeNotification("t", "model-a", "low", { approvalPolicy: "on-failure", sandbox: { type: "future" } });
     expect(settings.snapshot("t").currentPolicy).toEqual({ approvalPolicy: null, sandbox: null });
     settings.dispose();
+  });
+
+  it("treats a sandbox as the current choice only when every restriction is the same", () => {
+    const base = { type: "workspaceWrite" as const, writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
+    expect(matchingSandboxChoice(base)).toBe("workspaceWrite");
+    expect(matchingSandboxChoice({ ...base, networkAccess: true })).toBeNull();
+    expect(matchingSandboxChoice({ ...base, writableRoots: ["/work/other"] })).toBeNull();
+    expect(matchingSandboxChoice({ ...base, excludeSlashTmp: true })).toBeNull();
+    expect(matchingSandboxChoice({ type: "readOnly", networkAccess: true })).toBeNull();
+    expect(matchingSandboxChoice({ type: "dangerFullAccess" })).toBe("dangerFullAccess");
+    expect(matchingSandboxChoice(null)).toBeNull();
   });
 
   it("blocks a wider or unknown-baseline policy until the user confirms it", () => {

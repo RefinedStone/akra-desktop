@@ -335,7 +335,7 @@ fn http_error(label: &str, status: u16, body: &str) -> String {
 }
 
 /// 보내는 요청의 식별자이다 (UUID v4 모양). 서비스는 dot 에게 보내는 메시지마다 `request_id` 를 요구한다.
-fn new_request_id() -> String {
+pub(crate) fn new_request_id() -> String {
     let bits = (rand::random::<u128>() & !(0xf << 76) & !(0x3 << 62)) | (0x4 << 76) | (0x2 << 62);
     let hex = format!("{bits:032x}");
     format!(

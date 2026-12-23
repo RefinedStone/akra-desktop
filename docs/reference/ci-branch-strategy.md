@@ -61,6 +61,7 @@ GitHub의 취소 전파·프로세스 정리 중에는 짧게 실행이 겹칠 �
 | 변경 | pre-merge | after-merge |
 | --- | --- | --- |
 | 독립 crate | 직접 변경 crate 단위 시험, 전이 소비자 compile check | 변경 crate와 영향받은 소비자의 시험·계약 |
+| `boundedPackages`에 등록한 큰 crate | 등록한 계약과 바뀐 모듈의 시험, 전이 소비자 compile check | 같은 범위와 root 계약. 의존 crate만 바뀌면 계약만 |
 | root crate의 좁은 모듈 | 실제 libtest 목록에서 일치하는 모듈 시험 | 해당 시험과 root 통합 계약 |
 | root의 넓거나 느린 범위 | 명시한 빠른 root 계약 목록 | 추가 통합 계약, 실제 build/link, 실행 smoke |
 | Desktop/Node | 관련 Node 검사, typecheck/unit/build | 관련 Node 검사와 통합 단계 |
@@ -80,6 +81,32 @@ root 모듈 선별에는 최소 깊이와 선택 시험 수 상한을 둔다. �
 부분 문자열로 무제한 확장하지 않는다. 실제 Git 권한/fixture를 쓰는 느린 `evidence_gate` 등의
 검사는 전체 prerelease 단계에 남기고 계획과 결과에 deferred 범위를 기록한다.
 시험 선택 결과가 0개이거나 실행 수가 예상과 다르면 성공으로 인정하지 않는다.
+
+필수 계약의 시험이 root에서 workspace member로 옮겨갈 수 있다. `scripts/ci-dev-policy.json`의
+`contractPackages`는 시험 모듈의 접두사마다 옮겨갈 package를 정한다. 그 package가 head의 Cargo
+목록에 있으면 계약을 그 package에서만 찾고, 없으면 root에서만 찾는다. 정한 곳에서 0개이면
+실패한다. 바뀌지 않은 member는 맡은 계약만 실행하고, 바뀐 member는 `boundedPackages`에 없으면 전체 단위
+시험을 실행한다.
+`rootDeferredFilters`는 member에도 적용한다. `rootFileContracts`에는 옮기기 전과 후의 경로를
+함께 적는다. `node scripts/ci-dev-contract-acceptance.mjs`는 현재 정책으로 작은 Cargo workspace를
+만들어 옮기기 전과 후에 같은 계약이 실행되는지 확인한다. 정책이나 등록한 package를 바꿀 때
+실행한다. 0개 판정은 옮긴 시험의 이름과 개수가 보존됐는지 증명하지 않으므로 따로 비교한다.
+
+`boundedPackages`는 단위 시험이 많은 member를 root와 같은 규칙으로 선별한다. 적은 계약은 항상 실행하고, 바뀐
+`.rs` 파일의 모듈 시험을 root와 같은 최소 깊이와 시험 수 상한 안에서 더한다. 전역 변경은 모든 member를 직접 변경으로
+보므로, 이 선별이 없으면 스크립트만 바꾼 PR도 그 member의 시험을 전부 실행한다. 계약이 0개이면 실패한다. 계획의
+`deferred`에 `prerelease-full-member-tests:<package>`를, 결과의 `deferred`에 남긴 시험 수를 기록한다. 그 package의
+integration target은 그대로 선별하고, prerelease 전체 검사는 모든 시험을 실행한다. 등록한 package가 workspace에
+없으면 계획의 정책 해시만 바뀐다. PR 검사는 이 정책을 PR base에서 읽으므로 `dev`에 들어가면 바로 적용된다.
+
+| `akra-outbound`의 계약 | 고른 이유 |
+| --- | --- |
+| `app_server::protocol::` | Codex app-server의 wire 형식. 고정한 schema와 fixture를 대조한다 |
+| `db::sqlite_provider_credentials::tests::` | private SQLite의 형식, CAS, 접근 권한. 실패하면 닫힌다 |
+| `provider_http::tests::` | 외부 제공자 요청의 권한, 크기 제한, token 가림 |
+
+세 계약은 시험 129개이고 Windows에서 합계 약 2초이다 (2026-12-24). 이름 앞의 `adapter::outbound::`은 생략했다.
+`akra-services`는 이미 필수 계약인 `goals::tests::`와 `issue_timeline::tests::`를 쓴다.
 
 이 최적화는 각 dev 단계의 검사 범위를 줄이는 정책이다. 변경하지 않은 모든 코드가 정상이라는
 보장을 주장하지 않는다. `prerelease`에서는 전체 Rust workspace, 기능 조합, 세 OS, Desktop

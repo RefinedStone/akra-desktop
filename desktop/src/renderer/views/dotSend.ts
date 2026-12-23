@@ -12,9 +12,9 @@ export function resetDotSendPermissions(): void {
 }
 
 /** 보내기를 허락한다. 처음에는 경고를 보이고 사용자가 확인해야 허락한다. */
-export function allowDotSending(dotId: string, confirm: (message: string) => boolean): boolean {
+export async function allowDotSending(dotId: string, confirm: (message: string) => boolean | Promise<boolean>): Promise<boolean> {
   if (sendAllowedDots.has(dotId)) return true;
-  if (!confirm(DOT_SEND_WARNING)) return false;
+  if (!await confirm(DOT_SEND_WARNING)) return false;
   sendAllowedDots.add(dotId);
   return true;
 }

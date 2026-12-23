@@ -8,12 +8,14 @@ use std::path::Path;
 // 이 공유 vocabulary 덕분에 dispatch worker는 worker 전용 protocol을 새로 만들지 않고도
 // final assistant text, completion, failure, tool activity를 기존 reducer 관점으로 관찰할 수 있다.
 use crate::application::port::conversation_stream::ConversationStreamSender;
+use crate::domain::parallel_agent_profile::ParallelAgentEngine;
 use crate::domain::turn_terminal::ConversationTurnTerminalReceipt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 // `ParallelAgentWorkerStreamRequest`는 application layer가 확정한 sub-session prompt 경계이다.
 // adapter는 thread metadata와 turn prompt를 재조립하지 않고 app-server protocol로만 매핑한다.
 pub struct ParallelAgentWorkerStreamRequest<'a> {
+    pub engine: ParallelAgentEngine,
     pub cwd: &'a str,
     /// Optional host-prepared generation root; never a caller-selected arbitrary directory.
     pub evidence_incoming_root: Option<&'a Path>,
@@ -143,6 +145,7 @@ mod tests {
         let error = NoopParallelAgentWorkerPort
             .run_isolated_new_thread_stream(
                 ParallelAgentWorkerStreamRequest {
+                    engine: Default::default(),
                     cwd: "/tmp/workspace",
                     evidence_incoming_root: None,
                     prompt: "run",
