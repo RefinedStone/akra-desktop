@@ -109,7 +109,7 @@ crates/
 | 설정이 `filesystem::secure_fs` 를 씀 | 1 | `secure_fs` 를 `akra-platform` 으로 옮긴다 |
 | inbound 와 outbound 가 함께 쓰는 wire 규약 (`goal_protocol`, `web_conversation_protocol`) | 2 | 두 계층이 볼 수 있는 crate 로 옮긴다 |
 | crate 밖으로 내보내는 매크로 (`spec_names`) | 1 | `#[macro_export]` |
-| `CARGO_MANIFEST_DIR` 기준 경로 (`scripts/gh-akra.sh`) | 1 | 저장소 루트까지의 상대 경로로 고친다 |
+| `CARGO_MANIFEST_DIR` 기준 경로. `scripts/gh-akra.sh` 는 컴파일 오류가 난다. `untrusted_executable_roots` (보안 검사) 와 `planning_worker_skill` 은 **오류 없이** 값이 바뀐다 | 3 | 저장소 루트를 가리키게 고치고 시험을 둔다 (C3) |
 
 실험의 한계: `pub(crate)` 와 `pub(in ...)` 를 한꺼번에 `pub` 으로 바꾸었다 (`pub(crate)` 만 1,652 곳). 그래서 생성 제한이
 풀리는 문제 (§6.2) 를 드러내지 못했다. Windows 의 `gateway_endpoint` 는 임시 코드로 막았다.
@@ -143,8 +143,8 @@ M 계열 Mac, Rust 1.95.0, `CARGO_BUILD_JOBS=4`, 다른 부하가 있는 상태�
 | C5 | 237k | 179k | 45% |
 
 - 줄 수는 시간이 아니다. 실제 시간은 C3 뒤에 잰다.
-- 실제 감소는 표보다 작다. 다른 계층이 필요한 시험은 루트에 남기 때문이다. 파일 단위로 세면 outbound 는 2,244 개 중
-  최대 526 개 (23%), application 은 2,071 개 중 최대 725 개 (35%) 이다.
+- 실제 감소는 표보다 작다. 다른 계층이 필요한 시험은 루트에 남기 때문이다. 시험 단위로 도우미까지 따라가면 outbound 는
+  2,309 개 중 175 – 199 개 (8 – 9%), service 는 1,999 개 중 695 – 999 개 (35 – 50%) 이다 (2026-12-24, 이름으로 센 값).
 - **C0 – C2 만으로는 이득이 거의 없다.** 시작하면 C3 까지 간다.
 
 ### 5.3 구조의 이득
@@ -173,6 +173,8 @@ M 계열 Mac, Rust 1.95.0, `CARGO_BUILD_JOBS=4`, 다른 부하가 있는 상태�
 - Cargo feature 로 동작을 바꾸지 않는다. dev-dependency 의 feature 는 `cargo test` 가 만드는 실행 파일에도 켜질 수 있다
   (#2911 의 실험). 그러면 통합 시험이 배포본과 다른 실행 파일을 시험한다.
 - 나머지 27 곳은 조각마다 읽고 분류한다: 시험 hook, 준비되지 않은 의존의 대체값, 보안 검사.
+- 30 곳에는 제품 함수 안에 `#[cfg(test)]` 만 있는 문장이 빠져 있다. outbound 54, service 16, platform 3 곳이다. 이 문장도
+  의존 crate 에서 사라지므로 같이 분류한다.
 - `domain` 에는 이런 곳이 없다. C1 은 C2a 를 기다리지 않는다.
 
 ### 6.2 확인 증거의 생성 제한이 풀린다
@@ -228,10 +230,20 @@ crate 나 "사용자가 확인했다" 는 증거를 만들 수 있다. [crate �
 | C1 | `akra-domain`. `check_native_pr.ps1` 의 `domain::` 필터 7 개가 새 package 를 찾는지도 확인한다 | 이동 전후의 시험 이름과 개수가 같다. 루트의 import 를 바꾸지 않는다 |
 | C2a | 시험 안전장치를 명시적 설정으로 바꾼다. crate 는 만들지 않는다 | 세 값을 설정하지 않은 시험이 실패한다. 이 코드를 일반 dependency 로 쓰는 시험 crate 에서도 실제 홈과 Gateway 를 열지 않는다 |
 | C2b | `akra-platform`, `akra-ports`, `test-support` | 확인 증거 두 타입의 compile-fail 시험이 통과한다 (§6.2). trace filter 시험이 통과한다. `clientInfo` 의 버전이 그대로이다 |
-| C3 | `akra-outbound`. 바뀐 member 는 단위 시험을 전부 실행하므로, 옮기기 전에 outbound 시험의 실행 시간을 재고 필요하면 모듈 단위 선별을 먼저 넣는다 | outbound 만 바꾼 PR 이 루트의 시험 library 를 빌드하지 않는다 |
-| 판정 | C3 앞뒤의 `Dev Rust` 를 각각 10 건 이상 잰다. 같은 편집 유형, runner 와 OS, feature, 검사 범위끼리만 비교하고 cache 상태 (miss, fallback, exact) 별로 나눈다 | 빌드 중앙값이 줄지 않으면 C4 로 가지 않는다 |
+| C3 | `akra-outbound`. 모듈 단위 선별을 먼저 넣는다 (아래) | outbound 만 바꾼 PR 이 루트의 시험 library 를 빌드하지 않는다. `cargo check --all-targets` 는 루트를 계속 검사한다 (지금 중앙값 85초) |
+| 판정 | C3 앞뒤의 `Dev Rust` 를 각각 10 건 이상 잰다. 같은 편집 유형, runner 와 OS, feature, 검사 범위끼리만 비교한다. cache 는 fallback 끼리만 비교한다. PR 에는 exact 가 없고, 새 member 는 한동안 miss 를 만든다. PR 마다 한 건만 쓴다 | 빌드 중앙값이 줄지 않으면 C4 로 가지 않는다. 늘어난 시험 시간을 보도록 job 전체 시간도 비교한다 |
 | C4 | `akra-services` | 두 계층이 필요한 시험만 루트에 남는다 |
 | C5 (조건부) | `akra-outbound` 를 저장소, 에이전트, 외부 제공자로 나눈다 | C4 뒤에도 outbound 시험 빌드가 병목일 때만 한다 |
+
+C3 전의 시험 선별 (2026-12-24 측정):
+
+- outbound 시험 전체는 Linux 에서 52초이다 (실행 50614194412). `Dev Rust` 는 48 개씩 나누어 실행하므로 60 – 65초로 추정한다.
+- outbound 만 바꾼 PR 의 시험 실행은 지금 약 1초이다 (26 건, 빌드 중앙값 247초, job 307초). 선별이 없으면 C3 의 이득 약
+  105초 중 절반을 시험이 쓴다 (줄 수로 추정).
+- 전역 변경은 모든 member 의 시험을 실행한다. 성공한 `Dev Rust` 331 건 중 149 건이 전역 변경이었다.
+- 그래서 `boundedPackages` 로 계약과 바뀐 모듈만 실행한다 ([CI 운영 계약](../reference/ci-branch-strategy.md)). 위 26 건의 변경
+  목록을 C3 뒤의 경로로 바꾸어 계산하면 시험 155 개 (중앙값, 최대 268 개) 이다. Windows 에서 잰 시험별 시간으로 전체의
+  0.1% (최대 2.8%) 이다. 실제 job 으로는 아직 재지 않았다.
 
 모든 조각의 공통 조건:
 
