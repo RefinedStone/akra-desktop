@@ -1,6 +1,6 @@
 # R7. Claude 백엔드
 
-상태: 부분 구현 (C1 드라이버, C2 하네스, C3 대화 화면의 승인 카드 전까지, C4 기록 파일) · 기준일: 2026-12-23 (최초 2026-11-05) · 선행: P3 · 규모: 4~5주 (2026-11-06 추정)
+상태: 부분 구현 (C1 드라이버, C2 하네스, C3 대화 화면, C4 기록 파일. 실제 CLI 확인 전) · 기준일: 2026-12-23 (최초 2026-11-05) · 선행: P3 · 규모: 4~5주 (2026-11-06 추정)
 
 ## 1. 목표
 
@@ -151,7 +151,7 @@ C2 와 C3 의 순서는 사용자의 우선순위에 따라 바꿀 수 있다. �
 | C2 병렬 작업자 | 구현 | 프로필의 `engine` 으로 고른다. 이어 가기는 thread id(`claude-<세션 id>`)로 엔진을 찾는다 |
 | C2 계획 작업자 | 구현 | 환경 변수 `AKRA_PLANNING_WORKER_ENGINE` 으로 고른다. 저장소 파일로는 고를 수 없다 |
 | C3 대화 화면 | 구현 | Gateway host `claude` (`src/adapter/outbound/claude_cli/host.rs`). 기본은 꺼짐이다. 앱은 host 를 이미 알지만, 작업 폴더를 보내는 일과 안내 글은 앱에 더했다 |
-| C3 승인 카드 | 남음 | 지금은 `workspace-write` 와 같은 권한으로 돌고, 물어야 하는 호출은 거절한다 |
+| C3 승인 카드 | 구현 | `src/adapter/outbound/claude_cli/host/approvals.rs`. `PermissionRequest` hook 으로 받는다. 입력과 응답이 모두 공식 문서에 있어서 `--permission-prompt-tool` 대신 골랐다. 명령을 sandbox 밖에서 실행하기 전과 보호된 파일을 고치기 전에 묻는다. 작업자는 지금처럼 거절한다 |
 | C4 기록 파일 | 구현 | `src/adapter/outbound/claude_cli/host/records.rs`. 최근 대화 100개의 목록, 보기, 이어 가기. 이 host 의 턴은 저장소에서, 터미널의 턴은 기록에서 읽어 시각 순서로 합친다. `~/.claude/sessions` 로 다른 곳에 열린 대화를 찾아 턴을 거절한다 |
 
 - 사용자는 실제 Claude 호출을 허락하지 않았다 (2026-12-22). 그래서 녹화가 없고, 시험은 공식 문서의 메시지 형식을

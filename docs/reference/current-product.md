@@ -797,9 +797,15 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   folder does not change later. The banner shows it.
 - One process runs one turn, as for the workers. The first turn makes the session and each later turn resumes it.
   Answers stream. Shell commands, file edits, and other tools show as steps of the turn.
-- Permission is the `workspace-write` policy of the workers: file edits in the folder run without a question, shell
-  commands run in the Claude sandbox without network, and all other permission requests are denied. There are no
-  approval cards. Where Claude has no sandbox (native Windows), a turn fails.
+- File edits in the folder run without a question. Shell commands run without a question in the Claude sandbox, which
+  can write only in the folder and has no network. Where Claude has no sandbox (native Windows), a turn fails.
+- When Claude wants to run a command outside the sandbox or change a protected file, the conversation shows the same
+  approval card as for Codex, in every window that has it open. "이 세션 동안 허용" holds for the same command or file in
+  that conversation until the Gateway stops. A request without an answer waits, also while Desktop is closed, and is
+  denied after 24 hours or when the turn ends. Workers have no cards: their requests are denied at once.
+- Claude asks through a `PermissionRequest` hook that starts `akra-gateway claude-permission-request`. The request and
+  the answer are files in `$AKRA_HOME/claude-host/approvals/`. Claude and its sandboxed commands cannot write in
+  `claude-host`. A command that the user let out of the sandbox has the full access of the user.
 - The host answers `initialize`, `model/list` (empty), `thread/list`, `thread/read`, `thread/turns/list`,
   `thread/items/list`, `thread/start`, `thread/resume`, `thread/unsubscribe`, `turn/start`, `turn/interrupt`, and
   `thread/stop`. Other requests get `-32601`. It refuses a model, an effort, or a policy, and input that is not text.
@@ -816,7 +822,7 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   conversation does not follow a terminal live; open it again to read the new turns.
 - A turn goes on when Desktop closes. The Gateway stops running turns when it stops. A turn that a dead Gateway left
   open is `failed` after the restart.
-- Not available: approval cards, model choice, images, and steering.
+- Not available: model choice, images, and steering.
 - Tests use a fake `claude`, as above.
 
 ## Gateway Daemon
