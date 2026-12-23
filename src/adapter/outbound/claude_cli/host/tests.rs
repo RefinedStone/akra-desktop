@@ -562,24 +562,60 @@ async fn a_terminal_conversation_is_listed_read_and_continued() {
         "the text of the terminal must stay in the record: {store}"
     );
 
-    // Claude 는 이 host 의 턴도 기록에 쓴다. 그다음 사용자가 터미널에서 이어 간다.
-    let mut later = user_line("u3", Some("u2"), "cli", "back in the terminal");
-    later["timestamp"] = json!("2100-01-01T00:00:00.000Z");
+    // Claude 는 이 host 의 턴도 기록에 쓴다. 그다음 다른 도구와 사용자가 이어 간다.
+    let started_at = store
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find_map(|line| line["startedAtMs"].as_i64())
+        .unwrap();
+    let at = |mut line: Value, seconds: i64| {
+        let time = chrono::DateTime::from_timestamp_millis(started_at + seconds * 1000).unwrap();
+        line["timestamp"] = json!(time.to_rfc3339());
+        line
+    };
+    let script = user_line("u3", Some("u2"), "sdk-cli", "from another script");
+    let terminal = user_line("u4", Some("u3"), "cli", "back in the terminal");
     lines.extend([
-        user_line("u2", Some("a1"), "sdk-cli", "from Desktop"),
-        later,
+        at(user_line("u2", Some("a1"), "sdk-cli", "from Desktop"), 0),
+        at(script, 3600),
+        at(terminal, 7200),
     ]);
     host.write_record(SESSION, &lines);
     let page = json!({ "threadId": thread_id, "sortDirection": "asc" });
-    let turns = request(&mut client, "thread/turns/list", page).await;
+    let turns = request(&mut client, "thread/turns/list", page.clone()).await;
     assert_schema("ThreadTurnsListResponse", &turns["result"]);
-    assert_eq!(
-        turn_texts(&turns),
-        ["terminal secret", "from Desktop", "back in the terminal"]
-    );
+    let whole = [
+        "terminal secret",
+        "from Desktop",
+        "from another script",
+        "back in the terminal",
+    ];
+    assert_eq!(turn_texts(&turns), whole);
+
+    // 터미널에서 Desktop 의 턴 앞으로 되돌리면 Claude 는 그 턴을 모른다.
+    let rewound = user_line("u5", Some("a1"), "cli", "another way");
+    lines.push(at(rewound, 10_800));
+    host.write_record(SESSION, &lines);
+    let turns = request(&mut client, "thread/turns/list", page).await;
+    assert_eq!(turn_texts(&turns), ["terminal secret", "another way"]);
     let list = request(&mut client, "thread/list", json!({})).await;
     assert_eq!(list["result"]["data"].as_array().unwrap().len(), 1);
     assert_eq!(list["result"]["data"][0]["name"], "A title");
+}
+
+#[tokio::test]
+async fn a_conversation_with_a_long_first_prompt_is_listed_and_read() {
+    let host = Host::new(&format!("{INIT}\n{SUCCESS}"));
+    let long = "x".repeat(2 << 20);
+    host.write_record(SESSION, &[user_line("u1", None, "cli", &long)]);
+    let mut client = host.connect().await;
+
+    let list = request(&mut client, "thread/list", json!({})).await;
+    let preview = list["result"]["data"][0]["preview"].as_str().unwrap();
+    assert_eq!(preview.len(), 512);
+    let page = json!({ "threadId": format!("claude-{SESSION}") });
+    let turns = request(&mut client, "thread/turns/list", page).await;
+    assert_eq!(turn_texts(&turns)[0].len(), long.len());
 }
 
 #[tokio::test]

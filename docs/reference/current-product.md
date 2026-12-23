@@ -809,8 +809,9 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   title and the folder. The host reads them from the session files of Claude (`~/.claude/projects`, or
   `CLAUDE_CONFIG_DIR`), never writes there, and does not copy their text. The format is not official, so an unknown
   line is skipped. Sessions that `claude -p` started, such as Akra workers, are not in the list.
-- A turn from Desktop continues such a conversation in its own folder. Turns that are later sent from a terminal show
-  in the same conversation. A turn is refused while another Claude Code has the conversation open.
+- A turn from Desktop continues such a conversation in its own folder. Turns that other Claude clients send later show
+  in the same conversation. Completed turns that the user rewound in a terminal are not shown. A turn is refused while
+  another Claude Code has the conversation open.
 - Desktop reads the list when it connects. The reload button of the section adds new conversations. An open
   conversation does not follow a terminal live; open it again to read the new turns.
 - A turn goes on when Desktop closes. The Gateway stops running turns when it stops. A turn that a dead Gateway left
