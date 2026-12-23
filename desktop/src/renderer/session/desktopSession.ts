@@ -242,6 +242,7 @@ export const CHATGPT_POC_HOST = "chatgpt-poc";
 export const CLAUDE_HOST = "claude";
 /** shim 이 ChatGPT 도구 승인 카드를 보내는 서버 요청이다. 수락은 "Allow once", 거절과 취소는 "Deny" 이다. */
 const CHATGPT_APPROVAL_METHOD = "mcpServer/elicitation/request";
+const CLAUDE_APPROVAL_METHODS = ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"];
 
 /** 열린 스레드의 기록과, 다른 프로세스가 쓰기 잠금을 가져서 구독하지 못하고 읽기만 했는지이다. */
 interface OpenedThread {
@@ -289,7 +290,7 @@ export class DesktopSession {
   /** 쓰기를 허용한 원격 host 의 세션이다 (plan 37 A2). `LIMITED_WRITE_METHODS` 만 보내고 승인 요청은 거절한다. */
   private limitedWrites = false;
   /** ChatGPT 도구 승인 카드에 답하는 capability 이다 (plan 37 §5.3, C3). 제한된 쓰기와 함께일 때만 답한다. */
-  private chatgptApprovals = false;
+  private limitedApprovals: ReadonlySet<string> = new Set();
   /** 다른 Codex 프로세스가 쓰기 잠금을 가져서 구독하지 못하고 읽기만 한 스레드이다. 이 스레드에는 보내지 않는다. */
   private writerElsewhereThreadId: string | null = null;
   /** 접속마다 늘어난다. 이전 접속에서 늦게 끝난 전체 검사는 반영하지 않는다. */
@@ -786,7 +787,7 @@ export class DesktopSession {
   }
 
   private requireGoalAccess(threadId?: string): void {
-    if (!this.limitedWrites || !this.chatgptApprovals) throw new Error("ChatGPT PoC 쓰기를 허용한 대화에서만 사용할 수 있습니다.");
+    if (!this.limitedWrites || !this.limitedApprovals.has(CHATGPT_APPROVAL_METHOD)) throw new Error("ChatGPT PoC 쓰기를 허용한 대화에서만 사용할 수 있습니다.");
     if (threadId !== undefined) {
       if (threadId !== this.store.getOpenThreadId()) throw new Error("대화가 변경되었습니다.");
       this.assertSubscribed(threadId);
@@ -1178,7 +1179,12 @@ export class DesktopSession {
    * 열리지 않고, 쓰기를 끄면 답하지 않는다. 명령·파일 승인 같은 Codex 의 다른 서버 요청은 그대로 거절한다.
    */
   allowChatgptApprovals(): void {
-    if (this.readOnly) this.chatgptApprovals = true;
+    if (this.readOnly) this.limitedApprovals = new Set([CHATGPT_APPROVAL_METHOD]);
+  }
+
+  /** Claude host 의 명령·파일 승인 카드에 답하게 한다 (plan 17 R7 C3). 쓰기를 끄면 답하지 않는다. */
+  allowClaudeApprovals(): void {
+    if (this.readOnly) this.limitedApprovals = new Set(CLAUDE_APPROVAL_METHODS);
   }
 
   /** Revoke new writes immediately, but keep accepted requests and their notifications on the same connection. */
@@ -1189,7 +1195,7 @@ export class DesktopSession {
     if (!allowed) this.dropPendingApprovals();
     const threadId = this.store.getOpenThreadId();
     if (allowed && this.connected && threadId) {
-      if (this.chatgptApprovals && (this.isTurnSubmissionPending(threadId)
+      if (this.limitedApprovals.size > 0 && (this.isTurnSubmissionPending(threadId)
           || isTurnInProgress(this.store.getTranscript()) || this.acknowledgedTurnStarts.has(threadId))) {
         // Renew the pending approval generation without replacing the live transcript.
         void this.client.request("thread/resume", { threadId, excludeTurns: true }).catch(() => undefined);
@@ -1232,8 +1238,8 @@ export class DesktopSession {
   }
 
   private handleServerRequest(method: string, params: unknown, id: JsonRpcId): Promise<unknown> {
-    // 제한된 쓰기 세션은 승인 요청에 답하지 않는다 (plan 37 §5.3). 예외는 PoC host 의 ChatGPT 도구 승인 카드이다 (C3).
-    const answers = this.fullWrites() || (this.limitedWrites && this.chatgptApprovals && method === CHATGPT_APPROVAL_METHOD);
+    // 제한된 쓰기 세션은 App 이 그 host 에 허락한 승인에만 답한다 (plan 37 §5.3).
+    const answers = this.fullWrites() || (this.limitedWrites && this.limitedApprovals.has(method));
     const approval = answers ? toPendingApproval(method, params, id) : null;
     if (!approval) {
       // 조용히 실패하지 않는다: 거절한 요청과 이유를 사용자에게 알린다.
