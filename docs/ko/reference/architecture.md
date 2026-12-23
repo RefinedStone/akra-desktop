@@ -604,7 +604,7 @@ Gateway 가 만든 커널은 app-server adapter 를 Gateway upstream 에 붙입�
 
 이미 시작한 slot 턴은 끝까지 돌고, 그 뒤 큐를 바꾸지 않습니다. 저장한 병렬 모드 설정은 바뀌지 않습니다.
 
-Subprocess는 `src/subprocess.rs`를 사용합니다. Linux는 process-group과 제한된 `/proc` descendant
+Subprocess는 `crates/platform/src/subprocess.rs`를 사용합니다. Linux는 process-group과 제한된 `/proc` descendant
 containment, Windows는 kill-on-close Job, 그 밖의 Unix는 process-group containment를 보장합니다.
 같은 OS 사용자 프로세스의 악의적인 race는 filesystem-only threat boundary 밖입니다.
 
