@@ -16,8 +16,12 @@ export type CommandId =
   | "graph-actions"
   | "graph"
   | "kernel"
+  | "issues"
   | "browser"
+  | "tunnel"
   | "work"
+  | "delegation"
+  | "saved-views"
   | "docs"
   | "skills"
   | "theme"
@@ -66,8 +70,12 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "graph-actions", title: "선택한 커밋 작업", paletteIcon: "branch", keys: ["KeyG"], keyLabel: "G" },
   { id: "graph", title: "커밋 그래프 패널", paletteIcon: "branch" },
   { id: "kernel", title: "Akra 커널 패널", paletteIcon: "bolt" },
+  { id: "issues", title: "이슈 자동화 패널", paletteIcon: "eye" },
   { id: "browser", title: "브라우저 패널", paletteIcon: "globe" },
+  { id: "tunnel", title: "Tunnel 패널 (연결, 위임 켜기)", paletteIcon: "panel" },
   { id: "work", title: "업무 패널 (GitHub, Jira, Notion)", paletteIcon: "briefcase" },
+  { id: "delegation", title: "위임 패널 (꺼져 있으면 Tunnel 을 연다)", paletteIcon: "message" },
+  { id: "saved-views", title: "저장한 보기 패널", paletteIcon: "grid" },
   { id: "docs", title: "문서 패널", paletteIcon: "book" },
   { id: "skills", title: "설치된 스킬 패널 (출처, 업데이트)", paletteIcon: "stack" },
   { id: "theme", title: "밝은 화면 / 어두운 화면", paletteIcon: "sun" },
@@ -75,7 +83,7 @@ export const COMMANDS: readonly CommandSpec[] = [
 
 /** 팔레트에 보이는 명령의 순서이다. 이전 팔레트와 같은 순서이다. */
 export const PALETTE_ORDER: readonly CommandId[] = [
-  "new-thread", "fleet", "next-attention", "review", "graph", "graph-actions", "kernel", "browser", "work", "docs", "skills", "terminal", "theme", "settings",
+  "new-thread", "fleet", "next-attention", "review", "graph", "graph-actions", "docs", "kernel", "issues", "work", "delegation", "saved-views", "browser", "tunnel", "skills", "terminal", "theme", "settings",
 ];
 
 export function command(id: CommandId): CommandSpec {

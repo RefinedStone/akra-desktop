@@ -10,6 +10,7 @@ import { type BlogActivity, activityTitle, didStop } from "./extensions/techBlog
 import { ExtensionPanel } from "./extensions/ExtensionPanel";
 import { panelForExtension, registeredPanel } from "./extensions/registry";
 import { useFeedbackOpen } from "./conversation/DiffFeedbackSelection";
+import { PanelTabs } from "./views/PanelTabs";
 import { ToolMenu, useToolPins } from "./views/ToolMenu";
 import { panels as PANELS, isPanelId } from "./extensions/panelDefinitions";
 import { STORAGE_EVIDENCE_EVENT, isStorageReference, queueStorageEvidence, clearStorageEvidence } from "./storage/storageEvidence";
@@ -263,7 +264,8 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
   const pinned = useToolPins();
   const dotShown = useDotJobs((state) => state.status !== null);
   const tools = PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (id !== "dot-jobs" || dotShown) && (!panelForExtension(id) || enabledExtensions.includes(id)));
-  const visible = ({ id }: typeof PANELS[number]) => id === "review" || id === "tunnel" || id === panel
+  // 열린 패널의 이름은 패널 머리의 탭에 있다. 위 막대에는 고정한 도구와 알릴 것이 있는 도구만 둔다.
+  const visible = ({ id }: typeof PANELS[number]) => id === "review"
     || pinned.pins.includes(id) || (id === "docs" && !!documentCount)
     || (id === "akra.tech-blog" && !!(blog.running || blog.unread));
   const zoom = useZoomFactor("topbar");
@@ -321,10 +323,6 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
             </button>
           );
         }
-        if (item.id === "tunnel") {
-          return <button key={item.id} type="button" className={selected ? "chip-button selected" : "chip-button"}
-            title={item.label} aria-label={item.label} onClick={() => togglePanel(item.id)} aria-pressed={selected} data-testid={item.testId}>Tunnel</button>;
-        }
         if (item.id === "docs" && documentCount) {
           return (
             <button key={item.id} type="button" className={selected ? "chip-button selected" : "chip-button"} title={item.label} onClick={() => togglePanel(item.id)} aria-pressed={selected} data-testid={item.testId}>
@@ -353,7 +351,7 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
           </button>
         );
       })}
-      <ToolMenu tools={tools} visible={visible} pinned={pinned} />
+      <ToolMenu tools={tools} name="도구" testId="tools-more" className="chip-button" label={<><Icon name="grid" size={14} />도구</>} top={{ visible, pinned }} />
       </Slot>
       <button type="button" className={terminalOpen ? "chip-button selected" : "chip-button"} title={`터미널 (${MOD_KEY}J)`} aria-label="터미널" onClick={toggleTerminal} aria-pressed={terminalOpen} data-testid="terminal-toggle">
         <Icon name="terminal" size={14} /><span className="terminal-label">터미널</span>
@@ -417,11 +415,13 @@ function RightPanel({ panel, maximized, allowReviewSplit, delegationEnabled, ena
   const zoom = useZoomFactor(panelZoomScope(panel));
   const agentOpened = useAgentUi((state) => state.openedPanel === panel);
   const dotShown = useDotJobs((state) => state.status !== null);
+  const tools = PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (id !== "dot-jobs" || dotShown || id === panel) && (!panelForExtension(id) || enabledExtensions.includes(id)));
   return (
     <aside className="right-panel" inert={paused} style={paused ? { display: "none" } : maximized ? undefined : { width }} data-testid="right-panel" data-panel={panel} data-maximized={maximized}>
       {!maximized && <div className="resize-handle" onPointerDown={startResize} />}
       <header className="panel-tabs">
         <Slot name="panel-tabs">
+        <PanelTabs panel={panel} tools={tools} />
         {review && <button type="button" className="button review-back" data-testid="review-back" onClick={() => {
           useUiStore.setState({ reviewLayout: "conversation", panelMaximized: false });
           requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="review-toggle"]')?.focus());
@@ -430,14 +430,6 @@ function RightPanel({ panel, maximized, allowReviewSplit, delegationEnabled, ena
           onClick={() => useUiStore.setState({ reviewLayout: layout === "split" ? "auto" : "split" })}>
           {layout === "split" ? "넓게 보기" : "나란히 보기"}
         </button>}
-        <nav className="panel-tab-items" aria-label="오른쪽 패널">
-          {PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (id !== "dot-jobs" || dotShown || id === panel) && (!panelForExtension(id) || enabledExtensions.includes(id))).map((item) => (
-            <button key={item.id} type="button" className={item.id === panel ? "selected" : undefined} aria-pressed={item.id === panel} onClick={() => openPanel(item.id)}>
-              <Icon name={item.icon} size={14} />
-              {item.label}
-            </button>
-          ))}
-        </nav>
         </Slot>
         {agentOpened && <span className="agent-ui-opened" data-testid="agent-ui-opened">AI 가 열었음</span>}
         {(extension || panel === "issues" || panel === "delegation" || panel === "graph") && (

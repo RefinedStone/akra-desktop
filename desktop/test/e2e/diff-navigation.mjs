@@ -58,7 +58,7 @@ async function closeApp(application) {
   if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
 }
 // 상단 막대 단추, 패널 탭, 사이드바·상단 막대·오른쪽 패널이 서로 겹치지 않고 창 안에 있다.
-// 탭 목록은 가로로 스크롤한다. 그래서 탭은 목록에 보이는 부분만 비교하고, 가려진 탭이 있으면 스크롤할 수 있어야 한다.
+// 탭 목록에는 폭에 들어가는 탭만 있다. 고른 탭은 늘 있고, 나머지는 "+N" 메뉴에 있다 (plan 48).
 async function assertLayout(target, stage, width, zoom) {
   await target.waitForFunction(expected => Math.abs(window.innerWidth - expected) <= 1, width / zoom);
   await target.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
@@ -86,7 +86,8 @@ async function assertLayout(target, stage, width, zoom) {
     for (const box of groups.flat()) {
       if (box.x < -0.5 || box.y < -0.5 || box.right > window.innerWidth + 0.5 || box.bottom > window.innerHeight + 0.5) found.push(`outside ${box.name}`);
     }
-    if (tabs.length < nav.children.length && nav.scrollWidth <= nav.clientWidth) found.push("hidden tabs without scroll");
+    if (nav.scrollWidth > nav.clientWidth) found.push("tabs are cut off");
+    if (!nav.querySelector("button.selected")) found.push("the selected tab is not shown");
     return { found, counts: groups.map(items => items.length) };
   });
   assert.deepEqual(problems.found, [], stage);
