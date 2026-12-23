@@ -803,12 +803,19 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
 - The host answers `initialize`, `model/list` (empty), `thread/list`, `thread/read`, `thread/turns/list`,
   `thread/items/list`, `thread/start`, `thread/resume`, `thread/unsubscribe`, `turn/start`, `turn/interrupt`, and
   `thread/stop`. Other requests get `-32601`. It refuses a model, an effort, or a policy, and input that is not text.
-- The host keeps the conversation text in `$AKRA_HOME/claude-host/store.jsonl`. Tool output is cut at 65,536
-  characters there. It does not read the session files of Claude. When Claude has deleted its session, the next turn
-  fails and the text stays readable.
+- The host keeps the text of its own turns in `$AKRA_HOME/claude-host/store.jsonl`. Tool output is cut at 65,536
+  characters there. When Claude has deleted its session, the next turn fails and that text stays readable.
+- Conversations from a terminal or another Claude client are in the same list: the 100 that changed last, with the
+  title and the folder. The host reads them from the session files of Claude (`~/.claude/projects`, or
+  `CLAUDE_CONFIG_DIR`), never writes there, and does not copy their text. The format is not official, so an unknown
+  line is skipped. Sessions that `claude -p` started, such as Akra workers, are not in the list.
+- A turn from Desktop continues such a conversation in its own folder. Turns that are later sent from a terminal show
+  in the same conversation. A turn is refused while another Claude Code has the conversation open.
+- Desktop reads the list when it connects. The reload button of the section adds new conversations. An open
+  conversation does not follow a terminal live; open it again to read the new turns.
 - A turn goes on when Desktop closes. The Gateway stops running turns when it stops. A turn that a dead Gateway left
   open is `failed` after the restart.
-- Not available: approval cards, model choice, images, steering, and conversations that were started in a terminal.
+- Not available: approval cards, model choice, images, and steering.
 - Tests use a fake `claude`, as above.
 
 ## Gateway Daemon
