@@ -1462,12 +1462,19 @@ struct TrustedGithubNetworkEnvironment {
 
 impl TrustedGithubNetworkEnvironment {
     fn resolve(repo_root: &str) -> Result<Self> {
+        Self::resolve_from(repo_root, std::env::var_os)
+    }
+
+    fn resolve_from(
+        repo_root: &str,
+        lookup: impl Fn(&'static str) -> Option<OsString>,
+    ) -> Result<Self> {
         let mut variables = Vec::new();
-        if let Some(proxy) = resolve_environment_alias("HTTPS_PROXY", "https_proxy")? {
+        if let Some(proxy) = resolve_environment_alias("HTTPS_PROXY", "https_proxy", &lookup)? {
             validate_https_proxy(&proxy)?;
             variables.push(("HTTPS_PROXY", proxy));
         }
-        if let Some(no_proxy) = resolve_environment_alias("NO_PROXY", "no_proxy")? {
+        if let Some(no_proxy) = resolve_environment_alias("NO_PROXY", "no_proxy", &lookup)? {
             validate_no_proxy(&no_proxy)?;
             variables.push(("NO_PROXY", no_proxy));
         }
@@ -1480,7 +1487,7 @@ impl TrustedGithubNetworkEnvironment {
             ("SSL_CERT_DIR", true),
             ("GIT_SSL_CAPATH", true),
         ] {
-            let Some(value) = std::env::var_os(name).filter(|value| !value.is_empty()) else {
+            let Some(value) = lookup(name).filter(|value| !value.is_empty()) else {
                 continue;
             };
             let canonical = validate_trusted_ca_path(name, &value, directory, &untrusted_roots)?;
@@ -1501,9 +1508,13 @@ impl TrustedGithubNetworkEnvironment {
     }
 }
 
-fn resolve_environment_alias(upper: &'static str, lower: &'static str) -> Result<Option<OsString>> {
-    let upper_value = std::env::var_os(upper).filter(|value| !value.is_empty());
-    let lower_value = std::env::var_os(lower).filter(|value| !value.is_empty());
+fn resolve_environment_alias(
+    upper: &'static str,
+    lower: &'static str,
+    lookup: impl Fn(&'static str) -> Option<OsString>,
+) -> Result<Option<OsString>> {
+    let upper_value = lookup(upper).filter(|value| !value.is_empty());
+    let lower_value = lookup(lower).filter(|value| !value.is_empty());
     match (upper_value, lower_value) {
         (Some(upper_value), Some(lower_value)) if upper_value != lower_value => {
             bail!("conflicting `{upper}` and `{lower}` values are not safe to inherit")
@@ -2646,12 +2657,20 @@ printf '%s\n' 'trusted-helper-executed'
             .lock()
             .expect("GitHub test environment lock should not be poisoned");
         let fixture = GitFixture::new("github-network-environment");
-        let _lower_proxy = EnvVarGuard::remove("https_proxy");
-        let _upper_proxy = EnvVarGuard::set("HTTPS_PROXY", "https://proxy.example:8443/");
-        let _lower_no_proxy = EnvVarGuard::remove("no_proxy");
-        let _upper_no_proxy = EnvVarGuard::set("NO_PROXY", "localhost,127.0.0.1,.internal");
-        let environment = TrustedGithubNetworkEnvironment::resolve(path_str(&fixture.repo))
-            .expect("credential-free proxy settings should be accepted");
+        // Other tests read the process proxy without this lock. An unsafe value there breaks them.
+        let resolve = |variables: &[(&str, &str)]| {
+            TrustedGithubNetworkEnvironment::resolve_from(path_str(&fixture.repo), |name| {
+                variables
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.into())
+            })
+        };
+        let environment = resolve(&[
+            ("HTTPS_PROXY", "https://proxy.example:8443/"),
+            ("NO_PROXY", "localhost,127.0.0.1,.internal"),
+        ])
+        .expect("credential-free proxy settings should be accepted");
         let mut command = Command::new("ignored");
         command.env_clear();
         environment.configure_command(&mut command);
@@ -2671,18 +2690,14 @@ printf '%s\n' 'trusted-helper-executed'
             name == "NO_PROXY" && value.as_deref() == Some("localhost,127.0.0.1,.internal")
         }));
 
-        drop(_upper_proxy);
-        let _unsafe_proxy = EnvVarGuard::set("HTTPS_PROXY", "https://user:secret@proxy.example");
-        let proxy_error = TrustedGithubNetworkEnvironment::resolve(path_str(&fixture.repo))
+        let proxy_error = resolve(&[("HTTPS_PROXY", "https://user:secret@proxy.example")])
             .expect_err("proxy credentials must fail closed");
         assert!(proxy_error.to_string().contains("credentials"));
 
-        drop(_unsafe_proxy);
         let repository_ca = fixture.repo.join("repository-ca.pem");
         fs::write(&repository_ca, "not a trusted CA\n")
             .expect("repository CA fixture should be written");
-        let _ca = EnvVarGuard::set("SSL_CERT_FILE", path_str(&repository_ca));
-        let ca_error = TrustedGithubNetworkEnvironment::resolve(path_str(&fixture.repo))
+        let ca_error = resolve(&[("SSL_CERT_FILE", path_str(&repository_ca))])
             .expect_err("repository-controlled CA file must fail closed");
         assert!(
             ca_error
@@ -3871,6 +3886,7 @@ esac
             Self { key, previous }
         }
 
+        #[cfg(unix)]
         fn remove(key: &'static str) -> Self {
             let previous = std::env::var_os(key);
             unsafe {
