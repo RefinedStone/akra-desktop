@@ -1,13 +1,14 @@
 # 50. 루트 crate 를 계층 crate 로 나누기
 
-상태: **제안**. 구현하지 않았다. 사람이 Q-50-1 – Q-50-3 을 정하면 C1 을 시작한다. · 기준일: 2026-12-23 (Asia/Seoul) · 기준 커밋: `40d2628c5` (`origin/dev`) ·
+상태: **제안**. 구현하지 않았다. 사람이 Q-50-1 – Q-50-3 을 정하면 C0 을 시작한다. · 기준일: 2026-12-23 (Asia/Seoul) · 기준 커밋: `40d2628c5` (`origin/dev`) ·
 관련: [crate 경계](../reference/ci-crate-boundaries.md), [Workspace 결정 기록](../reference/ci-workspace-decision.md), [CI 빌드 비용](../validation/ci-build-cost.md), [실행 소유권 A0](../validation/execution-ownership-a0.md), [아키텍처](../reference/architecture.md)
 
 ## 한 줄 요약
 
 루트 `akra-ade` 의 71.7만 줄을 헥사고날 계층대로 `domain`, `platform`, `ports`, `outbound`, `services` crate 로 나눈다.
 기능별로 나누지 않는다. 목적은 PR 의 Rust 빌드 시간을 줄이고, 의존 방향을 컴파일러가 강제하게 하는 것이다. 파일을 옮기기
-전에 시험의 안전장치를 `cfg(test)` 에서 떼어 낸다. 그러지 않으면 단위 시험이 사용자의 실제 자원을 쓴다 (§6.1).
+전에 시험의 안전장치를 `cfg(test)` 에서 떼어 내고, 확인 증거 타입의 생성 제한을
+지킬 방법을 정한다. 그러지 않으면 단위 시험이 사용자의 실제 자원을 쓰고 (§6.1), 생성 제한이 풀린다 (§6.2).
 
 ## 1. 지금까지의 결정
 
@@ -110,7 +111,8 @@ crates/
 | crate 밖으로 내보내는 매크로 (`spec_names`) | 1 | `#[macro_export]` |
 | `CARGO_MANIFEST_DIR` 기준 경로 (`scripts/gh-akra.sh`) | 1 | 저장소 루트까지의 상대 경로로 고친다 |
 
-실험의 한계: `pub(crate)` 1,652 곳을 한꺼번에 `pub` 으로 바꾸었다. Windows 의 `gateway_endpoint` 는 임시 코드로 막았다.
+실험의 한계: `pub(crate)` 와 `pub(in ...)` 를 한꺼번에 `pub` 으로 바꾸었다 (`pub(crate)` 만 1,652 곳). 그래서 생성 제한이
+풀리는 문제 (§6.2) 를 드러내지 못했다. Windows 의 `gateway_endpoint` 는 임시 코드로 막았다.
 `domain` 밖의 시험은 컴파일하지 않았다. Windows 와 Linux 는 확인하지 않았다.
 
 ## 5. 기대 효과
@@ -143,7 +145,7 @@ M 계열 Mac, Rust 1.95.0, `CARGO_BUILD_JOBS=4`, 다른 부하가 있는 상태�
 - 줄 수는 시간이 아니다. 실제 시간은 C3 뒤에 잰다.
 - 실제 감소는 표보다 작다. 다른 계층이 필요한 시험은 루트에 남기 때문이다. 파일 단위로 세면 outbound 는 2,244 개 중
   최대 526 개 (23%), application 은 2,071 개 중 최대 725 개 (35%) 이다.
-- **C1 과 C2 만으로는 이득이 거의 없다.** 시작하면 C3 까지 간다.
+- **C0 – C2 만으로는 이득이 거의 없다.** 시작하면 C3 까지 간다.
 
 ### 5.3 구조의 이득
 
@@ -171,9 +173,35 @@ M 계열 Mac, Rust 1.95.0, `CARGO_BUILD_JOBS=4`, 다른 부하가 있는 상태�
 - Cargo feature 로 동작을 바꾸지 않는다. dev-dependency 의 feature 는 `cargo test` 가 만드는 실행 파일에도 켜질 수 있다
   (#2911 의 실험). 그러면 통합 시험이 배포본과 다른 실행 파일을 시험한다.
 - 나머지 27 곳은 조각마다 읽고 분류한다: 시험 hook, 준비되지 않은 의존의 대체값, 보안 검사.
-- `domain` 에는 이런 곳이 없다. C1 은 먼저 할 수 있다.
+- `domain` 에는 이런 곳이 없다. C1 은 C2a 를 기다리지 않는다.
 
-### 6.2 그 밖의 위험
+### 6.2 확인 증거의 생성 제한이 풀린다
+
+`pub(in crate::...)` 와 `pub(crate)` 는 crate 를 넘지 못한다. port 만 옮기면 생성자를 `pub` 으로 열어야 하고, 그러면 어느
+crate 나 "사용자가 확인했다" 는 증거를 만들 수 있다. [crate 경계](../reference/ci-crate-boundaries.md) 는 이 생성 제한을
+보존하라고 정한다.
+
+| 타입 | 지금의 제한 | C2b 의 방법 |
+| --- | --- | --- |
+| `VaultUserConfirmation` (`evidence_vault_port.rs`) | `application` 만 만든다. `EvidenceVaultUnlockService` 가 살아 있는 grant 를 검사한 뒤 만든다 | grant 장부 (`sessions`, `VaultUnlockGrant`) 와 증거 발급을 타입과 같은 crate 에 둔다. 생성자는 private 이다. 키 저장소와 순서는 service 에 남는다 |
+| `VerifiedHumanConfirmation` (`stored_command_port/issue_confirmation`) | 루트 crate 만 만든다. broker 검증 뒤에만 부른다는 규칙은 주석이다 | 제품 코드의 발급은 `gateway/confirmation.rs` 한 곳이다. 검증 성공을 증명하는 값 없이는 만들 수 없게 하고, 발급하는 곳을 경계 시험이 하나로 고정한다 |
+
+- 두 타입의 생성과 역직렬화가 crate 밖에서 거절되는지 compile-fail 시험으로 확인한다. `akra-issue-core` 의
+  `IssueValidationPassed` 가 같은 방법을 쓴다.
+- 시험용 생성자 (`for_issue_in_test`) 는 `test-support` 에서만 연다.
+- C2b 를 시작할 때 옮길 타입의 제한된 생성자를 모두 다시 찾는다. 위 두 개는 이름으로 찾은 것이다.
+
+### 6.3 C1 의 PR 이 자기 `Dev Gate` 를 통과하지 못한다
+
+- `scripts/ci-dev-policy.json` 은 `domain::kernel_event::task_verification::tests::` 를 루트 libtest 의 필수 필터로 둔다.
+  C1 뒤에는 이 시험이 루트에 없다. `ci-dev-run.mjs` 는 0 건을 실패로 처리한다.
+- `Dev PR Checks` 는 PR 의 base 에 있는 정책을 쓴다. 병합 후 검사는 기본 브랜치 `prerelease` 의 정책을 쓴다. 그래서 C1 의
+  PR 에서 정책을 같이 고쳐도 늦다.
+- 대책 (C0): 필터가 루트와 새 package 중 시험이 실제로 있는 곳을 찾게 한다. 두 곳 모두 0 건이면 지금처럼 실패한다. 계약을
+  지우거나 0 건을 허용하지 않는다. `rootAfterFilters`, `rootDeferredFilters`, `rootFileContracts` 도 같다.
+- C0 이 `dev` 와 `prerelease` 에 모두 들어간 뒤에 C1 을 연다.
+
+### 6.4 그 밖의 위험
 
 | 위험 | 대책 |
 | --- | --- |
@@ -192,11 +220,12 @@ M 계열 Mac, Rust 1.95.0, `CARGO_BUILD_JOBS=4`, 다른 부하가 있는 상태�
 
 | 조각 | 내용 | 완료 기준 |
 | --- | --- | --- |
+| C0 | CI 정책의 시험 필터가 package 를 구분한다. 코드는 옮기지 않는다 (§6.3) | 옛 위치와 새 위치의 fixture 에서 같은 시험을 고른다. 두 곳 모두 0 건이면 실패한다. `prerelease` 까지 들어갔다 |
 | C1 | `akra-domain` | 이동 전후의 시험 이름과 개수가 같다. 루트의 import 를 바꾸지 않는다 |
-| C2a | 시험 안전장치를 명시적 설정으로 바꾼다. crate 는 만들지 않는다 | 세 값을 설정하지 않은 시험이 실패한다. 실제 홈과 Gateway 를 여는 경로가 없다 |
-| C2b | `akra-platform`, `akra-ports`, `test-support` | trace filter 시험이 통과한다. `clientInfo` 의 버전이 그대로이다 |
+| C2a | 시험 안전장치를 명시적 설정으로 바꾼다. crate 는 만들지 않는다 | 세 값을 설정하지 않은 시험이 실패한다. 이 코드를 일반 dependency 로 쓰는 시험 crate 에서도 실제 홈과 Gateway 를 열지 않는다 |
+| C2b | `akra-platform`, `akra-ports`, `test-support` | 확인 증거 두 타입의 compile-fail 시험이 통과한다 (§6.2). trace filter 시험이 통과한다. `clientInfo` 의 버전이 그대로이다 |
 | C3 | `akra-outbound` | outbound 만 바꾼 PR 이 루트의 시험 library 를 빌드하지 않는다 |
-| 판정 | C3 뒤의 `Dev Rust` 를 §2 와 같은 방법으로 10 건 이상 잰다 | 빌드 중앙값이 줄지 않으면 C4 로 가지 않는다 |
+| 판정 | C3 앞뒤의 `Dev Rust` 를 각각 10 건 이상 잰다. 같은 편집 유형, runner 와 OS, feature, 검사 범위끼리만 비교하고 cache 상태 (miss, fallback, exact) 별로 나눈다 | 빌드 중앙값이 줄지 않으면 C4 로 가지 않는다 |
 | C4 | `akra-services` | 두 계층이 필요한 시험만 루트에 남는다 |
 | C5 (조건부) | `akra-outbound` 를 저장소, 에이전트, 외부 제공자로 나눈다 | C4 뒤에도 outbound 시험 빌드가 병목일 때만 한다 |
 
