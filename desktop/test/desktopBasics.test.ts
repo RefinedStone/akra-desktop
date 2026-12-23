@@ -15,6 +15,7 @@ import type { TurnView } from "../src/renderer/conversation/transcript";
 import { attentionEvents } from "../src/renderer/session/attention";
 import type { DesktopState } from "../src/renderer/session/desktopStore";
 import { INITIAL_NAV, type NavEntry, pushNav, stepNav } from "../src/renderer/session/navHistory";
+import { agentAnswerMessage } from "../src/shared/agentAnswer";
 import { isZoomScope, nextZoom, parseZoomFactors, stepZoomFactors, validZoom } from "../src/shared/zoom";
 
 describe("zoom", () => {
@@ -172,6 +173,13 @@ describe("find in conversation", () => {
     expect(findTurns(turns, "ZOOM")).toEqual([0, 2]);
     expect(findTurns(turns, "  ")).toEqual([]);
     expect(findTurns(turns, "없는 글")).toEqual([]);
+  });
+
+  it("finds a card answer by the words on the screen, not by its JSON", () => {
+    const answer = agentAnswerMessage({ kind: "ask", id: "a-1", values: { confirm: true } });
+    const answered = [turn([{ type: "userMessage", id: "u", clientId: null, content: [{ type: "text", text: answer, text_elements: [] }] }])];
+    expect(findTurns(answered, "confirm: 예")).toEqual([0]);
+    expect(findTurns(answered, "akra_answer")).toEqual([]);
   });
 
   it("lists every start offset without overlap", () => {

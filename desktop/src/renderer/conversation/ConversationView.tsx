@@ -4,7 +4,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { shownUserText } from "../../shared/agentAnswer";
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
 import { Icon, type IconName } from "../design/icons";
@@ -165,8 +164,8 @@ const Block = memo(function Block({ block, turnStatus }: { block: TurnBlock; tur
     case "user":
       return (
         <div className="user-message" data-testid="item-user">
-          <p>{shownUserText(block.text)}</p>
-          <MessageCopy text={shownUserText(block.text)} />
+          <p>{block.text}</p>
+          <MessageCopy text={block.text} />
         </div>
       );
     case "agent":
