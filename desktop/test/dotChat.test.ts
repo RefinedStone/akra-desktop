@@ -32,6 +32,16 @@ describe("permission to send to a dot (plan 25, session once)", () => {
     await allowDotSending("dot-1", () => true);
     expect(isDotSendingAllowed("dot-2")).toBe(false);
   });
+
+  it("applies a late answer only to the dot it asked about", async () => {
+    let answer: (allowed: boolean) => void = () => undefined;
+    const pending = allowDotSending("dot-1", () => new Promise((resolve) => { answer = resolve; }));
+    await allowDotSending("dot-2", () => true);
+    expect(isDotSendingAllowed("dot-1")).toBe(false);
+    answer(false);
+    expect(await pending).toBe(false);
+    expect(["dot-1", "dot-2"].map(isDotSendingAllowed)).toEqual([false, true]);
+  });
 });
 
 describe("messageTime", () => {
