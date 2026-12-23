@@ -1,4 +1,5 @@
 // 자동 기술 블로그 패널이다 (plan 31). 화면은 홈(대상 고르기), 진행, 결과 3개다. 상태와 단계는 커널의 값을 그린다.
+import { askConfirm } from "../design/askConfirm";
 import { useCallback, useEffect, useState } from "react";
 
 import { Markdown } from "../conversation/Markdown";
@@ -209,7 +210,7 @@ function Progress({ article, back, working, act, children }: ViewProps) {
     {stopped ? <div className="blog-row">
       <button type="button" className="button primary" disabled={working} onClick={() => void act("resume")}>이어서 하기</button>
       {article.draft && <button type="button" className="button" onClick={() => setShowDraft(v => !v)}>{showDraft ? "초안 닫기" : "초안 보기"}</button>}
-      <button type="button" className="button" disabled={working} onClick={() => { if (window.confirm("이 글을 버립니까? 되돌릴 수 없습니다.")) void act("delete"); }}>버리기</button>
+      <button type="button" className="button" disabled={working} onClick={async () => { if (await askConfirm("이 글을 버립니까? 되돌릴 수 없습니다.", "버리기")) void act("delete"); }}>버리기</button>
     </div> : <>
       <div className="blog-row"><button type="button" className="button" disabled={working} onClick={() => void act("stop")}>취소</button></div>
       <p className="muted">패널을 닫아도 계속됩니다.</p>
@@ -269,7 +270,7 @@ function Result({ article, back, working, act, workspace, children }: ViewProps 
         <summary className="button" aria-label="더 보기">⋯</summary>
         <div className="blog-menu">
           {canRewrite && article.state === "edited" && <button type="button" disabled={working} onClick={() => void act("review")}>검수하기 · 모델 호출 1회</button>}
-          <button type="button" disabled={working} onClick={() => { if (window.confirm("이 글을 지웁니까? 되돌릴 수 없습니다.")) void act("delete"); }}>삭제</button>
+          <button type="button" disabled={working} onClick={async () => { if (await askConfirm("이 글을 지웁니까? 되돌릴 수 없습니다.", "삭제")) void act("delete"); }}>삭제</button>
         </div>
       </details>
     </div>
@@ -330,7 +331,7 @@ function Editor({ article, working, act, onDone, children }: Omit<ViewProps, "ba
   const [file, setFile] = useState<File | null>(null);
   const [notice, setNotice] = useState("");
   const dirty = text !== null && text !== article.draft;
-  const leave = () => { if (!dirty || window.confirm("저장하지 않은 글이 있습니다. 버립니까?")) onDone(); };
+  const leave = async () => { if (!dirty || await askConfirm("저장하지 않은 글이 있습니다. 버립니까?", "버리기")) onDone(); };
   const save = () => void act("save", { draft: text ?? article.draft }).then(ok => { if (ok) onDone(); });
   const attach = async () => {
     if (!file || file.size > 2 * 1024 * 1024) { setNotice("2 MiB 이하 PNG 를 고르세요."); return; }

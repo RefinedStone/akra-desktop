@@ -1,4 +1,5 @@
 // 화면 틀의 상태이다: 어떤 보기와 패널이 열려 있는지. 대화 상태는 `desktopStore` 에 있다.
+import { askConfirm } from "../design/askConfirm";
 import { isPanelId, type PanelId } from "../extensions/panelDefinitions";
 export type { PanelId } from "../extensions/panelDefinitions";
 import { create } from "zustand";
@@ -364,10 +365,10 @@ export const DOTS_CLOUD_ENABLE_WARNING =
  * 둘 가운데 하나라도 꺼져 있으면 둘 다 켠다. 켤 때만 경고를 보이고 사용자가 확인해야 켠다. 클라우드 호스트는
  * Gateway 를 다시 시작해야 생긴다. 그 전에는 구역을 켜도 보일 호스트가 없다.
  */
-export async function toggleDotsCloud(confirm: (message: string) => boolean = (message) => window.confirm(message), notify: (message: string) => void = toast): Promise<void> {
+export async function toggleDotsCloud(confirm: (message: string) => boolean | Promise<boolean> = (message) => askConfirm(message, "켜기"), notify: (message: string) => void = toast): Promise<void> {
   set({ overlay: null });
   const enable = !(await window.akra.dots.getEnabled()) || !useUiStore.getState().remoteAgents;
-  if (enable && !confirm(DOTS_CLOUD_ENABLE_WARNING)) return;
+  if (enable && !await confirm(DOTS_CLOUD_ENABLE_WARNING)) return;
   const enabled = await window.akra.dots.setEnabled(enable);
   setRemoteAgents(enabled);
   notify(enabled ? "Dots 를 켰습니다. 사이드바에 안 보이면 Gateway 를 다시 시작하세요." : "Dots 를 껐습니다.");

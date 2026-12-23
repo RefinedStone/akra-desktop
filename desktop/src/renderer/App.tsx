@@ -1,3 +1,4 @@
+import { askConfirm } from "./design/askConfirm";
 import { useAttentionSignals } from "./kernel/useAttentionSignals";
 // 화면 틀이다 (R10): 사이드바, 위 막대, 본문(새 스레드 · 현황판 · 대화와 입력창), 터미널, 오른쪽 패널.
 // 모양은 UX 블루프린트(`blueprint/`)를 따른다. 대화 상태는 `DesktopSession` 과 `desktopStore` 가 가진다.
@@ -879,7 +880,7 @@ export function App() {
       toast("분기 결과 기록을 읽을 수 없어 요청을 보내지 않았습니다.");
       return;
     }
-    if (approvedSnapshot !== "[]" && !window.confirm(FORK_RETRY_WARNING)) return;
+    if (approvedSnapshot !== "[]" && !await askConfirm(FORK_RETRY_WARNING, "다시 분기")) return;
     const revision = useUiStore.getState().navigationRevision;
     const outcome = await current.forkThread(sourceThreadId, (threadId) => {
       const ui = useUiStore.getState();

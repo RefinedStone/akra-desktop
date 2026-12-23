@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { _electron as electron } from "playwright-core";
+import { acceptConfirms } from "./fixtures/confirm.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const electronPath = createRequire(import.meta.url)("electron");
@@ -70,7 +71,7 @@ const check = (name, ok) => {
 const app = await electron.launch({ executablePath: electronPath, args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
 try {
   const page = await app.firstWindow();
-  page.on("dialog", (dialog) => void dialog.accept());
+  await acceptConfirms(page);
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().waitFor({ timeout: 15_000 });
   await page.getByTestId("settings-open").click();

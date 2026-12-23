@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 import * as fake from "../fake-gateway/fakeGateway.ts";
 import { isolatedGitEnvironment } from "./fixtures/isolatedGit.ts";
+import { acceptConfirms } from "./fixtures/confirm.mjs";
 
 const root = await mkdtemp(join(tmpdir(), "akra-agent-view-"));
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -73,7 +74,7 @@ try {
     const open = (name) => page.getByTestId("thread-entry").filter({ hasText: name }).click();
     const latest = page.locator(`[data-testid="agent-view"][data-view-id="${newId}"]`);
     // Open the remote copy first, without ever opening a local thread. Both hosts reuse the same IDs.
-    page.once("dialog", (dialog) => void dialog.accept());
+    await acceptConfirms(page);
     await page.getByRole("button", { name: "검색과 명령" }).click();
     await page.getByTestId("palette").getByText("Dots 켜기 / 끄기").click();
     await page.getByTestId("remote-thread-entry").filter({ hasText: "View A" }).click({ timeout: 15_000 });

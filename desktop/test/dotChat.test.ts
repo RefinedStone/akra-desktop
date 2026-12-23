@@ -6,14 +6,14 @@ import { allowDotSending, dayLabel, DOT_SEND_WARNING, dotStatusLine, hasDotRepli
 afterEach(() => resetDotSendPermissions());
 
 describe("permission to send to a dot (plan 25, session once)", () => {
-  it("asks once, and a refusal permits nothing", () => {
+  it("asks once, and a refusal permits nothing", async () => {
     const asked: string[] = [];
     const refuse = (message: string) => {
       asked.push(message);
       return false;
     };
     expect(isDotSendingAllowed("dot-1")).toBe(false);
-    expect(allowDotSending("dot-1", refuse)).toBe(false);
+    expect(await allowDotSending("dot-1", refuse)).toBe(false);
     expect(isDotSendingAllowed("dot-1")).toBe(false);
     expect(asked).toEqual([DOT_SEND_WARNING]);
 
@@ -21,15 +21,15 @@ describe("permission to send to a dot (plan 25, session once)", () => {
       asked.push(message);
       return true;
     };
-    expect(allowDotSending("dot-1", accept)).toBe(true);
+    expect(await allowDotSending("dot-1", accept)).toBe(true);
     expect(isDotSendingAllowed("dot-1")).toBe(true);
     // 이미 허락한 dot 은 다시 묻지 않는다.
-    expect(allowDotSending("dot-1", refuse)).toBe(true);
+    expect(await allowDotSending("dot-1", refuse)).toBe(true);
     expect(asked).toHaveLength(2);
   });
 
-  it("is separate for each dot", () => {
-    allowDotSending("dot-1", () => true);
+  it("is separate for each dot", async () => {
+    await allowDotSending("dot-1", () => true);
     expect(isDotSendingAllowed("dot-2")).toBe(false);
   });
 });
