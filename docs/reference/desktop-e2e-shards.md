@@ -108,8 +108,9 @@ report가 남으며 전체 정상 완료가 기록되지 않는다.
 ## CI 연결과 완료 조건
 
 Desktop E2E는 Node/Admin 검사와 분리한 세 개의 `desktop_e2e` matrix job으로
-실행한다. 기본 시험이 80개가 되자 shard 두 개는 25~30분이 걸렸고 30분 제한에 두 번 취소됐다
-(2026-12, 실행 50556339112와 51391250356). shard 수는 workflow의 `matrix.shard` 목록이 정한다. 각 job은 Node 의존성과 Electron·xvfb·DBus/keyring을 준비하고
+실행한다. 기본 시험이 80개가 되자 shard 두 개는 25~30분이 걸렸고, 2/2가 시험을 계속
+진행하다 30분 제한에 취소됐다 (2026-12, 실행 51391250356). 실행 50556339112의 취소는 다르다.
+`diff-feedback-reservation.mjs`가 시작된 뒤 약 21분 동안 출력이 없었고 원인은 확인하지 못했다. shard 수는 workflow의 `matrix.shard` 목록이 정한다. 각 job은 Node 의존성과 Electron·xvfb·DBus/keyring을 준비하고
 위 shard 명령을 실행한다. `fail-fast: false`를 사용해 다른 shard의 진단을 보존한다.
 `Fast Gate`, `CI Gate`, `Post-Merge Gate`는 모든 필수 shard의 성공을 요구하며
 실패·취소·누락을 통과로 처리해서는 안 된다. 로그는 `if: always()`인 artifact
