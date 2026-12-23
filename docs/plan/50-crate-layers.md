@@ -175,7 +175,14 @@ M 계열 Mac, Rust 1.95.0, `CARGO_BUILD_JOBS=4`, 다른 부하가 있는 상태�
 - 나머지 27 곳은 조각마다 읽고 분류한다: 시험 hook, 준비되지 않은 의존의 대체값, 보안 검사.
 - 30 곳에는 제품 함수 안에 `#[cfg(test)]` 만 있는 문장이 빠져 있다. outbound 54, service 16, platform 3 곳이다. 이 문장도
   의존 crate 에서 사라지므로 같이 분류한다.
-- `domain` 에는 이런 곳이 없다. C1 은 C2a 를 기다리지 않는다.
+- `domain` 에는 동작을 바꾸는 곳이 없다 (`parallel_mode.rs` 의 `cfg_attr` 은 lint 설정이다). C1 은 C2a 를 기다리지 않는다.
+
+C2a 의 구현 (2026-12-24): `src/runtime_roots.rs` 가 세 값을 받고, 모든 실행 파일이 첫 문장에서 `install_runtime_roots` 를 부른다.
+남은 것은 두 가지이다.
+
+- composition 에도 같은 목적의 `cfg(test)` 가 있다. composition 은 루트에 남으므로 crate 를 나눠도 루트의 단위 시험에서 켜져 있다.
+- `configuration::akra_home_dir()` 를 직접 부르는 곳은 전과 같이 단위 시험에서도 실제 홈의 경로를 읽는다. 코드를 옮기는
+  조각(C2b, C3)이 그 호출을 `runtime_roots` 로 바꿀지 정한다.
 
 ### 6.2 확인 증거의 생성 제한이 풀린다
 
