@@ -356,7 +356,7 @@ impl ChatgptShimState {
                 Ok(Value::Null)
             }
             "goal/capabilities" => Ok(json!({
-                "version": crate::adapter::goal_protocol::VERSION, "backendId": "chatgpt-poc",
+                "version": crate::application::port::goal_protocol::VERSION, "backendId": "chatgpt-poc",
             })),
             "goal/control" => {
                 let service = self.goals.clone().ok_or_else(|| {

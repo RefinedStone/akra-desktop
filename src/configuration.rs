@@ -2177,7 +2177,7 @@ fn atomic_write_config_unix(path: &Path, scope: ConfigScope, contents: &str) -> 
         // links and races; only the installed file's visibility differs.
         ConfigScope::Project => 0o644,
     };
-    crate::adapter::outbound::filesystem::secure_fs::write_file_atomic_unlocked_with_limit_and_unix_mode(
+    crate::secure_fs::write_file_atomic_unlocked_with_limit_and_unix_mode(
         parent,
         Path::new(CONFIG_FILE_NAME),
         contents.as_bytes(),
@@ -3858,14 +3858,12 @@ mod tests {
         let hook_parked_project_directory = parked_project_directory.clone();
         let hook_attacker_directory = attacker_directory.clone();
 
-        crate::adapter::outbound::filesystem::secure_fs::install_before_atomic_replace_hook(
-            move || {
-                fs::rename(&hook_project_directory, &hook_parked_project_directory)
-                    .expect("test hook should park the original project directory");
-                symlink(&hook_attacker_directory, &hook_project_directory)
-                    .expect("test hook should replace the project directory with a symlink");
-            },
-        );
+        crate::secure_fs::install_before_atomic_replace_hook(move || {
+            fs::rename(&hook_project_directory, &hook_parked_project_directory)
+                .expect("test hook should park the original project directory");
+            symlink(&hook_attacker_directory, &hook_project_directory)
+                .expect("test hook should replace the project directory with a symlink");
+        });
 
         let error = fixture
             .set(

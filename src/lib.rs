@@ -48,6 +48,10 @@ pub(crate) mod stable_user_data_root;
 // process liveness is shared by durable local leases that must not reclaim a live owner.
 pub(crate) mod process_liveness;
 pub(crate) mod shutdown;
+// secure_fs는 설정과 파일 저장소가 함께 쓰는 고정된 경로의 원자적 읽기·쓰기다.
+pub(crate) mod secure_fs;
+// workspace_layout_migration 은 커널 잠금 아래에서 `.codex-exec-loop/`를 `.akra/`로 옮긴다 (#2588).
+pub(crate) mod workspace_layout_migration;
 // git_subprocess는 host-owned Git 명령의 repository/config/environment 격리를 강제한다.
 pub(crate) mod git_execution_guard;
 pub(crate) mod git_subprocess;

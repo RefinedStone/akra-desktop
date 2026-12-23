@@ -525,9 +525,7 @@ fn lifecycle_transition_restores_previous_snapshot_after_installed_mirror_report
     let mut next = previous.clone();
     next.state = ParallelModeSlotLeaseState::Running;
     next.running_started_at = Some("2026-07-10T00:00:00Z".to_string());
-    crate::adapter::outbound::filesystem::secure_fs::install_after_atomic_replace_error_hook(
-        "forced post-rename mirror failure",
-    );
+    crate::secure_fs::install_after_atomic_replace_error_hook("forced post-rename mirror failure");
 
     let error = transition_slot_lease(
         &SqlitePlanningAuthorityAdapter::new(),
@@ -602,21 +600,19 @@ fn lifecycle_transition_rollback_preserves_concurrent_replacement_generation() {
     let replacement_for_hook = replacement.clone();
     let workspace_dir = repo.workspace_dir();
     let mirror_path = repo.slot_lease_path(1);
-    crate::adapter::outbound::filesystem::secure_fs::install_before_atomic_replace_hook(
-        move || {
-            SqlitePlanningAuthorityAdapter::upsert_runtime_slot_lease(
-                &workspace_dir,
-                &replacement_for_hook,
-            )
-            .expect("replacement authority generation should install");
-            fs::write(
-                &mirror_path,
-                serde_json::to_string_pretty(&replacement_for_hook)
-                    .expect("replacement mirror should serialize"),
-            )
-            .expect("replacement mirror generation should install");
-        },
-    );
+    crate::secure_fs::install_before_atomic_replace_hook(move || {
+        SqlitePlanningAuthorityAdapter::upsert_runtime_slot_lease(
+            &workspace_dir,
+            &replacement_for_hook,
+        )
+        .expect("replacement authority generation should install");
+        fs::write(
+            &mirror_path,
+            serde_json::to_string_pretty(&replacement_for_hook)
+                .expect("replacement mirror should serialize"),
+        )
+        .expect("replacement mirror generation should install");
+    });
 
     let error = transition_slot_lease(
         &SqlitePlanningAuthorityAdapter::new(),

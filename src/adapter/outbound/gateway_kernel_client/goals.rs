@@ -1,7 +1,7 @@
 //! Same ChatGPT host as ADE, via an owner-checked Gateway. No arbitrary endpoint,
 //! credentials, fallback host, local journal access, or retry on a lost response.
 use super::{CONNECT_TIMEOUT, ERROR_METHOD_NOT_FOUND, answer, response, send};
-use crate::adapter::goal_protocol::{Request, VERSION};
+use crate::application::port::goal_protocol::{Request, VERSION};
 use crate::domain::kernel_spec::KernelCallError;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};

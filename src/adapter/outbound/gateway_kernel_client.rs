@@ -248,7 +248,7 @@ pub(crate) fn request_context(method: &str, params: Value) -> Result<Value> {
 }
 
 pub(crate) fn request_local_web(method: &str, params: Value, timeout: Duration) -> Result<Value> {
-    use crate::adapter::web_conversation_protocol::{
+    use crate::application::port::web_conversation_protocol::{
         INTERRUPT, READ, REQUEST_APPROVAL, STATUS, SUBMIT,
     };
     if !matches!(
