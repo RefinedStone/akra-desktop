@@ -1311,9 +1311,9 @@ export function App() {
                         (beforeSend) => sender ? sender.sendMessage(text, [], beforeSend) : Promise.resolve(undefined));
                     }} />
                 </AreaBoundary>
-                {session.current && <ThreadCompactionControl key={openThreadId ?? ""} controller={session.current.compaction} />}
                 {/* 스레드마다 새로 만든다. 전송 중 표시와 오류가 다른 스레드의 입력창으로 넘어가지 않는다. 초안은 `uiStore` 에 남는다. */}
                 <Slot name="composer">
+                {session.current && <ThreadCompactionControl key={openThreadId ?? ""} controller={session.current.compaction} />}
                 <Composer key={openThreadId ?? ""} actions={composerActions}
                   after={(draft) => <DotSendButton draft={draft} />} above={<>
                   <DotJobsLine />
