@@ -59,8 +59,8 @@ pub struct PlanningWorkerResponse {
     pub changed_planning_file_paths: Vec<String>,
 }
 
-#[cfg(test)]
-pub(crate) fn test_planning_worker_runtime_envelope()
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_planning_worker_runtime_envelope()
 -> crate::domain::conversation_runtime_envelope::ConversationRuntimeEnvelope {
     let mut envelope =
         crate::domain::conversation_runtime_envelope::ConversationRuntimeEnvelope::unobserved();
@@ -82,10 +82,10 @@ pub trait PlanningWorkerPort: Send + Sync {
 }
 
 // `NoopPlanningWorkerPort`는 tests에서 planning worker capability 없이 service graph를 조립하기 위한 fake다.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub struct NoopPlanningWorkerPort;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl PlanningWorkerPort for NoopPlanningWorkerPort {
     // noop 구현은 요청 operation을 그대로 돌려주고, agent message에 비활성 상태를 남긴다. 이를
     // 통해 caller는 "worker가 성공적으로 아무 것도 하지 않았다"와 "worker 실행 실패"를 구분할 수 있다.

@@ -519,20 +519,20 @@ pub trait PlanningWorkOrderRepositoryPort: PlanningTaskRepositoryPort {
     ) -> Result<PlanningWorkOrderLinkResult>;
 }
 
-pub(crate) fn validate_admission_key(value: &str) -> Result<()> {
+pub fn validate_admission_key(value: &str) -> Result<()> {
     validate_opaque_key(value, "work order task admission key", 1024)
 }
 
-pub(crate) fn validate_work_order_identity(work_order_id: &str, origin: &str) -> Result<()> {
+pub fn validate_work_order_identity(work_order_id: &str, origin: &str) -> Result<()> {
     validate_work_order_id(work_order_id)?;
     validate_opaque_key(origin, "work order origin", MAX_WORK_ORDER_ORIGIN_BYTES)
 }
 
-pub(crate) fn validate_work_order_id(work_order_id: &str) -> Result<()> {
+pub fn validate_work_order_id(work_order_id: &str) -> Result<()> {
     validate_opaque_key(work_order_id, "work order id", MAX_WORK_ORDER_ID_BYTES)
 }
 
-pub(crate) fn validate_work_order_task_id(task_id: &str) -> Result<()> {
+pub fn validate_work_order_task_id(task_id: &str) -> Result<()> {
     validate_opaque_key(task_id, "work order task id", MAX_WORK_ORDER_TASK_ID_BYTES)?;
     if task_id != task_id.trim() {
         bail!("work order task id must not have surrounding whitespace");

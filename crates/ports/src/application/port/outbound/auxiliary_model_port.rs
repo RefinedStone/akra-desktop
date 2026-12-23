@@ -5,26 +5,26 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum AuxiliaryKind {
+pub enum AuxiliaryKind {
     Title,
     NextPrompt,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum AuxiliaryBackend {
+pub enum AuxiliaryBackend {
     Codex,
     ResponsesApi,
 }
 #[derive(Clone, Copy, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct AuxiliaryCapabilities {
+pub struct AuxiliaryCapabilities {
     pub title: bool,
     pub next_prompt: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backend: Option<AuxiliaryBackend>,
 }
 impl AuxiliaryCapabilities {
-    pub(crate) fn supports(self, kind: AuxiliaryKind) -> bool {
+    pub fn supports(self, kind: AuxiliaryKind) -> bool {
         match kind {
             AuxiliaryKind::Title => self.title,
             AuxiliaryKind::NextPrompt => self.next_prompt,
@@ -33,7 +33,7 @@ impl AuxiliaryCapabilities {
 }
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct AuxiliaryUsage {
+pub struct AuxiliaryUsage {
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub cached_tokens: Option<u64>,
@@ -68,7 +68,7 @@ impl AuxiliaryUsage {
 /// One request's cumulative observations. A terminal receipt seals it exactly
 /// once. Late reports from a cancelled worker cannot mutate the ledger.
 #[derive(Clone, Default)]
-pub(crate) struct AuxiliaryUsageProgress(Arc<Mutex<UsageProgressState>>);
+pub struct AuxiliaryUsageProgress(Arc<Mutex<UsageProgressState>>);
 
 #[derive(Default)]
 struct UsageProgressState {
@@ -77,7 +77,7 @@ struct UsageProgressState {
 }
 
 impl AuxiliaryUsageProgress {
-    pub(crate) fn report(&self, mut usage: AuxiliaryUsage) {
+    pub fn report(&self, mut usage: AuxiliaryUsage) {
         usage.normalize();
         if !usage.has_tokens() {
             return;
@@ -94,7 +94,7 @@ impl AuxiliaryUsageProgress {
         }
     }
 
-    pub(crate) fn seal(&self, mut terminal: Option<AuxiliaryUsage>) -> Option<AuxiliaryUsage> {
+    pub fn seal(&self, mut terminal: Option<AuxiliaryUsage>) -> Option<AuxiliaryUsage> {
         let Ok(mut state) = self.0.lock() else {
             return terminal;
         };
@@ -121,7 +121,7 @@ impl AuxiliaryUsageProgress {
     }
 }
 
-pub(crate) enum AuxiliaryModelOutcome {
+pub enum AuxiliaryModelOutcome {
     Text(String),
     Incomplete,
     Refused,
@@ -129,11 +129,11 @@ pub(crate) enum AuxiliaryModelOutcome {
     ProviderError,
     RateLimited,
 }
-pub(crate) struct AuxiliaryModelResult {
+pub struct AuxiliaryModelResult {
     pub outcome: AuxiliaryModelOutcome,
     pub usage: Option<AuxiliaryUsage>,
 }
-pub(crate) trait AuxiliaryModelPort: Send + Sync {
+pub trait AuxiliaryModelPort: Send + Sync {
     fn capabilities(&self) -> AuxiliaryCapabilities;
     fn complete<'a>(
         &'a self,

@@ -54,11 +54,11 @@ impl TaskDeliveryEvidenceGatePort for UnavailableTaskDeliveryEvidenceGate {
 }
 
 /// Existing delivery fixtures opt into this fake explicitly. Production never constructs it.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Default)]
 pub struct ObserveTaskDeliveryEvidenceGate;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl TaskDeliveryEvidenceGatePort for ObserveTaskDeliveryEvidenceGate {
     fn evaluate(
         &self,

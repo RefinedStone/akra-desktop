@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
-pub(crate) trait ExtensionHostPort: Send + Sync {
+pub trait ExtensionHostPort: Send + Sync {
     fn host_id(&self) -> &str;
     fn generation(&self) -> &str;
     fn scope(&self) -> ExtensionScope;

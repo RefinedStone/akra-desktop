@@ -5,7 +5,7 @@ use serde_json::Value;
 
 /// Admission requires durable attempt lookup, stable room identity and observable termination.
 /// An adapter that cannot supply them can participate in a probe, never in dispatch.
-pub(crate) trait GoalBackendPort {
+pub trait GoalBackendPort {
     fn goal_backend(&self) -> GoalBackend;
 
     fn goal_support(&self) -> Result<()> {
@@ -13,7 +13,7 @@ pub(crate) trait GoalBackendPort {
     }
 }
 
-pub(crate) struct GoalBackend {
+pub struct GoalBackend {
     pub id: &'static str,
     pub missing: &'static [GoalCapability],
 }
@@ -37,7 +37,7 @@ impl GoalBackend {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum GoalCapability {
+pub enum GoalCapability {
     ContinueConversation,
     DurableAttemptLookup,
     ScopedToolEvidence,
@@ -57,7 +57,7 @@ impl GoalCapability {
     }
 }
 
-pub(crate) trait GoalExecutorPort: GoalBackendPort {
+pub trait GoalExecutorPort: GoalBackendPort {
     /// Only a newly validated plan may install a private execution binding.
     fn plan_room(&mut self, thread: &str) -> Result<Room> {
         self.room(thread)
@@ -110,7 +110,7 @@ pub(crate) trait GoalExecutorPort: GoalBackendPort {
     }
 }
 
-pub(crate) struct VerifyGoalAttempt<'a> {
+pub struct VerifyGoalAttempt<'a> {
     pub request_id: &'a str,
     pub plan_version: u64,
     pub send_started_at: Option<i64>,
@@ -120,7 +120,7 @@ pub(crate) struct VerifyGoalAttempt<'a> {
     pub accept_user_review: bool,
 }
 
-pub(crate) trait GoalPullReaderPort: Send + Sync {
+pub trait GoalPullReaderPort: Send + Sync {
     fn observe(
         &self,
         room: &Room,
@@ -129,7 +129,7 @@ pub(crate) trait GoalPullReaderPort: Send + Sync {
     ) -> crate::domain::goal::PullObservation;
 }
 
-pub(crate) trait GoalVerifierPort: Send + Sync {
+pub trait GoalVerifierPort: Send + Sync {
     fn verify(
         &self,
         room: &Room,
@@ -146,7 +146,7 @@ pub(crate) trait GoalVerifierPort: Send + Sync {
     }
 }
 
-pub(crate) trait GoalControllerPort: Send + Sync {
+pub trait GoalControllerPort: Send + Sync {
     fn active_execution(
         &self,
         _thread: &str,
@@ -188,7 +188,7 @@ pub(crate) trait GoalControllerPort: Send + Sync {
 use crate::domain::goal::Book;
 
 #[derive(Debug)]
-pub(crate) struct StaleGoalBook;
+pub struct StaleGoalBook;
 
 impl std::fmt::Display for StaleGoalBook {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -198,13 +198,13 @@ impl std::fmt::Display for StaleGoalBook {
 
 impl std::error::Error for StaleGoalBook {}
 
-pub(crate) trait GoalStorePort: Send + Sync {
+pub trait GoalStorePort: Send + Sync {
     fn load(&self) -> Result<Book>;
     /// Return StaleGoalBook when the journal generation changed after load.
     fn save(&self, book: &mut Book) -> Result<()>;
 }
 
-pub(crate) trait PublishGoalPort: Send + Sync {
+pub trait PublishGoalPort: Send + Sync {
     fn publish(
         &self,
         goal: &crate::domain::goal::Goal,

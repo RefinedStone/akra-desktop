@@ -25,7 +25,7 @@ pub struct PlanningControlReply {
 }
 
 impl PlanningControlReply {
-    pub(crate) fn new(text: impl Into<String>) -> Self {
+    pub fn new(text: impl Into<String>) -> Self {
         Self { text: text.into() }
     }
 }
@@ -48,7 +48,7 @@ pub struct PlanningControlResponse {
 }
 
 impl PlanningControlResponse {
-    pub(crate) fn new(workspace_dir: impl Into<String>, reply: PlanningControlReply) -> Self {
+    pub fn new(workspace_dir: impl Into<String>, reply: PlanningControlReply) -> Self {
         Self {
             workspace_dir: workspace_dir.into(),
             reply,

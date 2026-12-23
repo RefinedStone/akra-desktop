@@ -8,7 +8,7 @@ use crate::domain::pr_creation_offer::{
 };
 
 /// 모델이 아닌 호스트가 읽는 증거이다. 둘 다 실패하면 `Err`, 대상이 없으면 `None` 이다.
-pub(crate) trait PrCreationEvidencePort: Send + Sync {
+pub trait PrCreationEvidencePort: Send + Sync {
     /// `worktree` 의 저장소 신원, 브랜치, HEAD 이다. git 작업 트리가 아니면 `None` 이다.
     fn worktree_head(&self, worktree: &str) -> Result<Option<WorktreeHead>>;
 
@@ -23,14 +23,14 @@ pub(crate) trait PrCreationEvidencePort: Send + Sync {
 
 /// 저장한 제안과 그 판이다. 판은 상태를 바꿀 때마다 하나 오른다.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StoredPrCreationOffer {
+pub struct StoredPrCreationOffer {
     pub offer: PrCreationOffer,
     pub revision: u64,
 }
 
 /// 결정 하나를 적용한 결과이다. 판이 다르거나 행이 없으면 아무것도 바꾸지 않는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PrCreationOfferCommit {
+pub enum PrCreationOfferCommit {
     Applied {
         stored: Box<StoredPrCreationOffer>,
         registered: bool,
@@ -39,10 +39,10 @@ pub(crate) enum PrCreationOfferCommit {
 }
 
 /// 제안 하나를 고친다. 등록 의도를 돌려주면 저장소가 같은 거래에서 등록 기록을 넣는다.
-pub(crate) type PrCreationOfferChange<'a> =
+pub type PrCreationOfferChange<'a> =
     &'a mut dyn FnMut(&mut PrCreationOffer) -> Option<RegistrationIntent>;
 
-pub(crate) trait PrCreationOfferJournalPort: Send + Sync {
+pub trait PrCreationOfferJournalPort: Send + Sync {
     /// 처음 본 PR 이면 넣고 `true` 이다. 같은 PR 은 상태와 무관하게 다시 넣지 않는다.
     fn insert_new(&self, offer: &PrCreationOffer) -> Result<bool>;
 
@@ -74,7 +74,7 @@ pub(crate) trait PrCreationOfferJournalPort: Send + Sync {
 }
 
 /// 등록한 PR 의 방어 리뷰 한 번이다.
-pub(crate) trait PrFlowReviewPort: Send + Sync {
+pub trait PrFlowReviewPort: Send + Sync {
     /// 이 저장소의 PR 리뷰가 켜져 있는지 읽는다. 설정과 git 을 읽으므로 커널 스레드 밖에서 부른다.
     fn review_enabled(&self, worktree: &str, pr: &PrIdentity) -> Result<bool>;
 
@@ -83,6 +83,6 @@ pub(crate) trait PrFlowReviewPort: Send + Sync {
 }
 
 /// Gateway 가 본 클라이언트 명령을 그 저장소 커널에 넘기는 출구이다. 중계 고리에서 부르므로 기다리지 않는다.
-pub(crate) trait ObservedCommandPort: Send + Sync {
+pub trait ObservedCommandPort: Send + Sync {
     fn command_completed(&self, folder: &str, command: ObservedCommand);
 }

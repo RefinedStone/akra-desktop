@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-pub(crate) use crate::domain::app_server_prompt_log::{
+pub use crate::domain::app_server_prompt_log::{
     APP_SERVER_PROMPT_LOG_MAX_BODY_CHARS, APP_SERVER_PROMPT_LOG_MAX_ITEMS_PER_DIRECTION,
     APP_SERVER_PROMPT_LOG_MAX_METADATA_CHARS, bounded_prompt_log_string,
 };

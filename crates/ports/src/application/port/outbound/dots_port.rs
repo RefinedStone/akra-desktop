@@ -199,7 +199,7 @@ pub trait DotsPort: Send + Sync {
 
 /// 보낼 자격 증명의 계정이 제출 때 묶은 계정과 다르다. 아무것도 보내지 않았다.
 #[derive(Debug)]
-pub(crate) struct DotAccountMismatch;
+pub struct DotAccountMismatch;
 
 impl std::fmt::Display for DotAccountMismatch {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

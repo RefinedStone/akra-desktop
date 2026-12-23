@@ -53,7 +53,7 @@ impl PlanningDoctorReport {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn from_parts(
+    pub fn from_parts(
         planning_state: PlanningDoctorState,
         queue_idle_policy: Option<String>,
         queue_summary: Option<String>,

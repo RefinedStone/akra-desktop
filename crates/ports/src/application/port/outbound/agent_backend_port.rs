@@ -10,7 +10,7 @@ use crate::domain::delegation::{
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Observation {
+pub struct Observation {
     pub delivery: Delivery,
     pub phase: Phase,
     pub reason: Option<String>,
@@ -28,7 +28,7 @@ pub(crate) struct Observation {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct PageActivity {
+pub struct PageActivity {
     pub observed_at: Option<i64>,
     pub progress_at: Option<i64>,
     pub room_match: bool,
@@ -37,7 +37,7 @@ pub(crate) struct PageActivity {
 
 /// A new card has a new id, even for the same tool.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub(crate) struct ApprovalCard {
+pub struct ApprovalCard {
     pub id: String,
     pub app: String,
     pub tool: Option<String>,
@@ -46,7 +46,7 @@ pub(crate) struct ApprovalCard {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct BackendHealth {
+pub struct BackendHealth {
     #[serde(flatten)]
     pub status: BackendStatus,
     pub retry_at: Option<i64>,
@@ -61,7 +61,7 @@ pub(crate) struct BackendHealth {
     pub dot_target_version: Option<String>,
 }
 
-pub(crate) struct Dispatch<'a> {
+pub struct Dispatch<'a> {
     pub attempt_id: &'a str,
     pub job_id: &'a str,
     pub instruction: &'a str,
@@ -79,17 +79,17 @@ pub(crate) struct Dispatch<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct TextDispatchProfile {
+pub struct TextDispatchProfile {
     pub developer_instructions: &'static str,
     pub accepts_reply: fn(&str) -> bool,
 }
 
-pub(crate) struct BackendCapabilities {
+pub struct BackendCapabilities {
     /// Enforced tool and network isolation for untrusted inputs.
     pub defensive_isolation: bool,
 }
 
-pub(crate) trait AgentBackendPort: Send + Sync {
+pub trait AgentBackendPort: Send + Sync {
     fn capabilities(&self) -> BackendCapabilities {
         BackendCapabilities {
             defensive_isolation: false,

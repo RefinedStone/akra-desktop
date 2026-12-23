@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 #[cfg(any(windows, test))]
-pub(crate) mod helper_protocol {
+pub mod helper_protocol {
     //! Bounded messages on the inherited native-confirmation pipes; no approval input.
     use super::{
         VaultNativeConfirmationOutcome as Outcome, VaultNativeConfirmationPurpose as Purpose,
@@ -11,14 +11,14 @@ pub(crate) mod helper_protocol {
     };
     use serde::{Deserialize, Serialize};
 
-    pub(crate) const COMMAND: &str = "vault-native-confirmation";
-    pub(crate) const MAX_REQUEST_BYTES: usize = 16 * 1024;
-    pub(crate) const MAX_RESPONSE_BYTES: usize = 1024;
-    pub(crate) const MAX_LIFETIME_MILLIS: u32 = 300_000;
+    pub const COMMAND: &str = "vault-native-confirmation";
+    pub const MAX_REQUEST_BYTES: usize = 16 * 1024;
+    pub const MAX_RESPONSE_BYTES: usize = 1024;
+    pub const MAX_LIFETIME_MILLIS: u32 = 300_000;
 
     #[derive(Debug, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    pub(crate) struct Request {
+    pub struct Request {
         pub version: u8,
         pub id: String,
         pub purpose: Purpose,
@@ -28,7 +28,7 @@ pub(crate) mod helper_protocol {
     }
 
     impl Request {
-        pub(crate) fn from_target(
+        pub fn from_target(
             target: &VaultNativeConfirmationRequest,
             id: String,
             lifetime_millis: u32,
@@ -43,7 +43,7 @@ pub(crate) mod helper_protocol {
             }
         }
 
-        pub(crate) fn target(&self) -> Option<VaultNativeConfirmationRequest> {
+        pub fn target(&self) -> Option<VaultNativeConfirmationRequest> {
             (self.version == 1
                 && self.id.len() == 32
                 && self.id.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -65,7 +65,7 @@ pub(crate) mod helper_protocol {
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase")]
-    pub(crate) enum Decision {
+    pub enum Decision {
         Confirmed,
         Cancelled,
         Unavailable,
@@ -73,7 +73,7 @@ pub(crate) mod helper_protocol {
 
     #[derive(Debug, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    pub(crate) struct Receipt {
+    pub struct Receipt {
         pub version: u8,
         pub id: String,
         pub purpose: Purpose,
@@ -81,7 +81,7 @@ pub(crate) mod helper_protocol {
     }
 
     impl Receipt {
-        pub(crate) fn new(request: &Request, decision: Decision) -> Self {
+        pub fn new(request: &Request, decision: Decision) -> Self {
             Self {
                 version: 1,
                 id: request.id.clone(),
@@ -102,19 +102,19 @@ pub(crate) mod helper_protocol {
         }
     }
 
-    pub(crate) fn encode<T: Serialize>(value: &T, maximum: usize) -> Option<Vec<u8>> {
+    pub fn encode<T: Serialize>(value: &T, maximum: usize) -> Option<Vec<u8>> {
         let mut bytes = serde_json::to_vec(value).ok()?;
         bytes.push(b'\n');
         (bytes.len() <= maximum).then_some(bytes)
     }
 
-    pub(crate) fn decode_request(bytes: &[u8]) -> Option<Request> {
+    pub fn decode_request(bytes: &[u8]) -> Option<Request> {
         let request: Request = decode(bytes, MAX_REQUEST_BYTES)?;
         request.target()?;
         Some(request)
     }
 
-    pub(crate) fn decode_receipt(bytes: &[u8], request: &Request) -> Option<Outcome> {
+    pub fn decode_receipt(bytes: &[u8], request: &Request) -> Option<Outcome> {
         decode::<Receipt>(bytes, MAX_RESPONSE_BYTES)?.outcome(request)
     }
 
@@ -226,14 +226,14 @@ pub(crate) mod helper_protocol {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(any(windows, test), derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(any(windows, test), serde(rename_all = "camelCase"))]
-pub(crate) enum VaultNativeConfirmationPurpose {
+pub enum VaultNativeConfirmationPurpose {
     ViewOriginal,
     RewriteBinding,
     ExportSelection,
 }
 
 impl VaultNativeConfirmationPurpose {
-    pub(crate) fn accepts_subject(self, subject: &str) -> bool {
+    pub fn accepts_subject(self, subject: &str) -> bool {
         match self {
             Self::ViewOriginal | Self::RewriteBinding => subject.starts_with("https://github.com/"),
             Self::ExportSelection => subject
@@ -251,21 +251,19 @@ impl VaultNativeConfirmationPurpose {
     }
 }
 
-pub(crate) struct VaultNativeConfirmationRequest {
+pub struct VaultNativeConfirmationRequest {
     pub issue_url: String,
     pub workspace_dir: String,
     pub purpose: VaultNativeConfirmationPurpose,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum VaultNativeConfirmationOutcome {
-    #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
+pub enum VaultNativeConfirmationOutcome {
     Confirmed,
     Cancelled,
-    #[cfg(any(not(windows), test))]
     Unsupported,
     Unavailable,
 }
-pub(crate) trait VaultNativeConfirmationPort: Send + Sync {
+pub trait VaultNativeConfirmationPort: Send + Sync {
     fn confirm(
         &self,
         request: &VaultNativeConfirmationRequest,

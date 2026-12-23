@@ -50,6 +50,7 @@ dependencies = [
  "akra-issue-core",
  "akra-native",
  "akra-platform",
+ "akra-ports",
  "akra-verification",
  "akra-verification-native",
  "anyhow",
@@ -164,6 +165,26 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
+name = "akra-ports"
+version = "2.0.0"
+dependencies = [
+ "akra-domain",
+ "akra-issue-core",
+ "akra-platform",
+ "akra-verification",
+ "anyhow",
+ "chrono",
+ "futures-util",
+ "ring",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
  "zeroize",
 ]
 

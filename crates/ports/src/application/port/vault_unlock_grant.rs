@@ -35,8 +35,8 @@ impl VaultUnlockGrant {
     }
 
     /// 시험에서만 장부에 없는 권한을 만든다.
-    #[cfg(test)]
-    pub(crate) fn unlisted_in_test(issue: IssueReference, session: VaultViewingSessionId) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn unlisted_in_test(issue: IssueReference, session: VaultViewingSessionId) -> Self {
         Self { issue, session }
     }
 }
@@ -50,8 +50,8 @@ pub struct VaultUserConfirmation {
 
 impl VaultUserConfirmation {
     /// 시험에서만 확인 없이 만든다.
-    #[cfg(test)]
-    pub(crate) fn for_issue_in_test(issue: IssueReference) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_issue_in_test(issue: IssueReference) -> Self {
         Self {
             issue,
             session_id: 0,
@@ -65,28 +65,28 @@ impl VaultUserConfirmation {
 
 /// 살아 있는 세션과, 세션마다 권한을 받은 이슈이다. 이 프로세스의 메모리에만 있다.
 #[derive(Default)]
-pub(crate) struct VaultGrantLedger {
+pub struct VaultGrantLedger {
     sessions: Mutex<HashMap<VaultViewingSessionId, HashSet<IssueReference>>>,
 }
 
 impl VaultGrantLedger {
-    pub(crate) fn begin_session(&self) -> VaultViewingSessionId {
+    pub fn begin_session(&self) -> VaultViewingSessionId {
         let session = VaultViewingSessionId(NEXT_VIEWING_SESSION.fetch_add(1, Ordering::Relaxed));
         self.sessions().insert(session.clone(), HashSet::new());
         session
     }
 
     /// 이 세션의 권한과 증거는 모두 무효이다.
-    pub(crate) fn end_session(&self, session: &VaultViewingSessionId) {
+    pub fn end_session(&self, session: &VaultViewingSessionId) {
         self.sessions().remove(session);
     }
 
-    pub(crate) fn has_session(&self, session: &VaultViewingSessionId) -> bool {
+    pub fn has_session(&self, session: &VaultViewingSessionId) -> bool {
         self.sessions().contains_key(session)
     }
 
     /// 사용자가 확인한 이슈를 적고 권한을 준다. 세션이 끝났으면 `None` 이다.
-    pub(crate) fn grant(
+    pub fn grant(
         &self,
         issue: IssueReference,
         session: VaultViewingSessionId,
@@ -95,12 +95,12 @@ impl VaultGrantLedger {
         Some(VaultUnlockGrant { issue, session })
     }
 
-    pub(crate) fn is_live(&self, grant: &VaultUnlockGrant) -> bool {
+    pub fn is_live(&self, grant: &VaultUnlockGrant) -> bool {
         self.lists(&grant.session, &grant.issue)
     }
 
     /// 살아 있는 권한에서만 확인 증거를 만든다.
-    pub(crate) fn confirm(&self, grant: &VaultUnlockGrant) -> Option<VaultUserConfirmation> {
+    pub fn confirm(&self, grant: &VaultUnlockGrant) -> Option<VaultUserConfirmation> {
         self.is_live(grant).then(|| VaultUserConfirmation {
             issue: grant.issue.clone(),
             session_id: grant.session.0,
@@ -108,7 +108,7 @@ impl VaultGrantLedger {
     }
 
     /// 보관하거나 복제한 증거도 이 장부의 원래 세션이 살아 있을 때만 유효하다.
-    pub(crate) fn holds(&self, confirmation: &VaultUserConfirmation) -> bool {
+    pub fn holds(&self, confirmation: &VaultUserConfirmation) -> bool {
         self.lists(
             &VaultViewingSessionId(confirmation.session_id),
             &confirmation.issue,

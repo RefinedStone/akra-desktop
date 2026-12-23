@@ -111,7 +111,7 @@ pub trait EvidenceVaultRestorePort: Send + Sync {
 /// 저장 계약의 판이다. 요청, 응답, 오류의 뜻이 바뀌면 올린다.
 pub const EVIDENCE_VAULT_STORE_CONTRACT_VERSION: u32 = 5;
 
-pub(crate) use crate::application::port::inbound::vault_maintenance_port::{
+pub use crate::application::port::inbound::vault_maintenance_port::{
     VaultCleanupReport, VaultLifecycleAction,
 };
 

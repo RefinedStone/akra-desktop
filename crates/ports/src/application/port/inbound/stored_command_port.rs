@@ -358,9 +358,7 @@ pub enum StoredCommandResult {
 
 impl StoredCommandResult {
     /// 완료 사건에 공개할 task 좌표만 고른다. 명령 원문은 포함하지 않는다.
-    pub(crate) fn task_mutation_record(
-        &self,
-    ) -> Option<crate::domain::kernel_event::TaskMutationRecord> {
+    pub fn task_mutation_record(&self) -> Option<crate::domain::kernel_event::TaskMutationRecord> {
         match self {
             Self::TaskCreated {
                 task_id,

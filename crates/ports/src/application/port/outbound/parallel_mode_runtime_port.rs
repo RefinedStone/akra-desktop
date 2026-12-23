@@ -230,8 +230,9 @@ pub trait ParallelModeRuntimePort: Send + Sync {
 
     // stdin을 요구하는 command 실행 primitive이다. GitHub fallback script처럼 token/credentials를
     // stdin으로 넘겨야 하는 흐름이 command line argument에 민감 정보를 남기지 않도록 이 경로를 쓴다.
-    // 유일한 호출자가 test-only readiness probe이고 timeout이 없으므로 production build에서 제외한다.
-    #[cfg(test)]
+    // 유일한 호출자가 test-only readiness probe이고 timeout이 없으므로 production build에서 제외한다. 기본 구현은
+    // feature 만 켜진 build 의 adapter 가 이 method 없이도 컴파일되게 한다.
+    #[cfg(any(test, feature = "test-support"))]
     fn run_command_with_stdin(
         &self,
         // 실행할 binary 이름이다.
@@ -240,7 +241,10 @@ pub trait ParallelModeRuntimePort: Send + Sync {
         args: &[&str],
         // command stdin으로 전달할 본문이다.
         stdin_body: &str,
-    ) -> Option<String>;
+    ) -> Option<String> {
+        let _ = (program, args, stdin_body);
+        None
+    }
 
     // 특정 executable이 PATH나 adapter가 정한 탐색 경로에 있는지 찾는다. readiness projection은
     // 이 값으로 기능 가능/불가능을 설명하고, service는 binary 탐색 규칙을 직접 알 필요가 없다.

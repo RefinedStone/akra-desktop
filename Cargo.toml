@@ -20,6 +20,7 @@ tokio-console = ["akra-platform/tokio-console"]
 [dependencies]
 akra-domain = { path = "crates/domain" }
 akra-platform = { path = "crates/platform" }
+akra-ports = { path = "crates/ports" }
 akra-verification-native = { path = "crates/verification-native" }
 akra-verification = { path = "crates/verification" }
 akra-issue-core = { path = "crates/issue-core" }
@@ -98,6 +99,7 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 akra-domain = { path = "crates/domain", features = ["test-support"] }
 akra-platform = { path = "crates/platform", features = ["test-support"] }
+akra-ports = { path = "crates/ports", features = ["test-support"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
 syn = { version = "2", features = ["full", "visit", "visit-mut"] }

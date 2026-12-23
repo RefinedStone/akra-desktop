@@ -3,11 +3,11 @@
  * 이 파일은 service 관점의 의존성 지도를 보여 주며, adapter/outbound가 각 port를 실제 I/O로 구현한다.
  */
 // app-server prompt log port는 main/worker Codex session 입출력 trace를 admin surface에 제공한다.
-pub(crate) mod agent_backend_port;
+pub mod agent_backend_port;
 pub mod app_server_prompt_log_port;
-pub(crate) mod auxiliary_model_port;
+pub mod auxiliary_model_port;
 // chat page driver port 는 local 연결의 Desktop 위임 ChatGPT 페이지에 보내고 관찰한다 (plan 37 §5.2).
-pub(crate) mod chat_page_driver_port;
+pub mod chat_page_driver_port;
 pub mod goal_orchestration_port;
 // conversation thread turn options keep user-selected model/effort scoped to an app-server thread.
 pub mod conversation_thread_turn_options_port;
@@ -16,9 +16,9 @@ pub mod kernel_event_log_port;
 pub mod kernel_gateway_port;
 pub mod observed_turn_port;
 pub mod task_delivery_evidence_repository_port;
-pub(crate) mod task_evidence_artifact_availability_port;
-pub(crate) mod task_evidence_artifact_removal_port;
-pub(crate) mod task_evidence_maintenance_repository_port;
+pub mod task_evidence_artifact_availability_port;
+pub mod task_evidence_artifact_removal_port;
+pub mod task_evidence_maintenance_repository_port;
 pub mod task_evidence_repository_port;
 pub mod task_verification_repository_port;
 // planning reset route port 는 입구의 planning 초기화를 저장소 커널의 명령으로 보낸다 (plan 18 K4-9a).
@@ -77,8 +77,8 @@ pub mod github_automation_port;
 pub mod github_pr_validation_port;
 // GitHub review poller port는 review thread 조회와 상태 수집 계약을 정의한다.
 pub mod github_review_poller_port;
-pub(crate) mod pr_creation_offer_port;
-pub(crate) mod pr_review_port;
+pub mod pr_creation_offer_port;
+pub mod pr_review_port;
 // review center repository port는 approval/review inbox와 history truth를 읽고 쓰는 저장소 경계다.
 pub mod review_center_repository_port;
 // interactive turn runtime port는 app-server와 대화 turn을 실행하는 능력을 분리한다.
@@ -150,14 +150,14 @@ pub mod issue_work_execution_port;
 pub mod task_evidence_artifact_port;
 pub mod task_verification_runner_port;
 
-pub(crate) mod delegation_store_port;
+pub mod delegation_store_port;
 pub mod issue_creation_provenance_port;
 pub mod issue_form_repository_port;
 
-pub(crate) mod extension_state_store_port;
+pub mod extension_state_store_port;
 pub mod issue_work_steering_port;
-pub(crate) mod vault_native_confirmation_port;
-pub(crate) mod vault_restore_workspace_port;
+pub mod vault_native_confirmation_port;
+pub mod vault_restore_workspace_port;
 
 pub mod storage_analysis_port;
 
@@ -171,4 +171,4 @@ pub mod provider_work_port;
 pub mod conversation_workspace_store_port;
 
 pub mod git_operator_repository_port;
-pub(crate) mod goal_port;
+pub mod goal_port;

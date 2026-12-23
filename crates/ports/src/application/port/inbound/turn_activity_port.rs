@@ -5,13 +5,13 @@ use std::sync::Arc;
 use crate::domain::kernel_event::TurnEndOutcome;
 use crate::domain::pr_creation_offer::ObservedCommand;
 
-pub(crate) trait TurnActivityPort: Send + Sync {
+pub trait TurnActivityPort: Send + Sync {
     /// 같은 기록을 공유하되 독립된 연결 관찰자를 만든다.
     fn observe_connection(self: Arc<Self>) -> Box<dyn TurnActivityObserverPort>;
 }
 
 /// 하나의 연결이 본 상태만 바꾼다. 이 핸들을 버리면 그 연결의 기록만 정리한다.
-pub(crate) trait TurnActivityObserverPort: Send + Sync {
+pub trait TurnActivityObserverPort: Send + Sync {
     /// 폴더와 실행 상태를 한 번에 갱신한다. 상태가 없으면 이전 턴 알림을 보존한다.
     fn thread_snapshot(&self, thread_id: &str, folder: &str, running: Option<bool>);
 

@@ -78,7 +78,7 @@ impl AdminDebugScenario {
         }
     }
 
-    pub(crate) fn stages(self) -> &'static [AdminDebugStage] {
+    pub fn stages(self) -> &'static [AdminDebugStage] {
         match self {
             Self::PostMergeSuccess => &[
                 AdminDebugStage::Ready,
@@ -275,8 +275,8 @@ impl AdminDebugHarnessConfig {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn enabled_with_interval(step_interval: Duration) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn enabled_with_interval(step_interval: Duration) -> Self {
         Self {
             enabled: true,
             step_interval,
