@@ -22,13 +22,13 @@ use linked::{GithubChecks, HostReader, RECHECK_MS};
 
 const MAX_ARTIFACT_BYTES: usize = 1_048_576;
 
-pub(crate) struct WorkspaceVerifier {
+pub struct WorkspaceVerifier {
     read_host: Arc<HostReader>,
     github: GithubChecks,
 }
 
 impl WorkspaceVerifier {
-    pub(crate) fn new(
+    pub fn new(
         read_host: impl Fn(&str, &str) -> anyhow::Result<TaskEvidencePlanningSnapshot>
         + Send
         + Sync

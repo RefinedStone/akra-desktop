@@ -18,7 +18,7 @@ use crate::domain::planning::verification::{
 };
 
 struct Fixture {
-    root: PathBuf,
+    pub root: PathBuf,
     base: String,
 }
 

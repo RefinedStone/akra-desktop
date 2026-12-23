@@ -11,10 +11,10 @@ const FILES: DatabaseFiles = DatabaseFiles::new(
     "goals.db-wal",
     "goals.db-shm",
 );
-pub(crate) struct SqliteGoals(Mutex<PrivateConnection>);
+pub struct SqliteGoals(Mutex<PrivateConnection>);
 
 impl SqliteGoals {
-    pub(crate) fn open(home: &Path) -> Result<Self> {
+    pub fn open(home: &Path) -> Result<Self> {
         let mut db = private_sqlite::open_or_create_strict(home, FILES, Synchronous::Full)?;
         let (conn, guard) = db.parts();
         guard.verify_identity()?;

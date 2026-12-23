@@ -26,8 +26,8 @@ impl Drop for TestDirectory {
 }
 
 pub(super) struct Fixture {
-    pub(super) root: TestDirectory,
-    pub(super) adapter: ClaudeCliWorkerAdapter,
+    pub root: TestDirectory,
+    pub adapter: ClaudeCliWorkerAdapter,
 }
 
 struct Run {
@@ -503,7 +503,7 @@ fn the_worker_environment_turns_background_work_off_and_drops_openai_keys() {
     );
     assert_eq!(
         value("AKRA_HOME").map(PathBuf::from),
-        crate::configuration::akra_home_dir().ok()
+        crate::runtime_roots::akra_home().ok()
     );
     assert_eq!(value("OPENAI_API_KEY"), None);
     assert_eq!(value("CODEX_API_KEY"), None);

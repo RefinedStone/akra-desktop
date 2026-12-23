@@ -5,7 +5,7 @@
 //! 파일과 같다). 쓰기는 옆 파일에 쓴 뒤 이름을 바꾼다: 쓰는 도중에 데몬이 죽어도 앞의 일지가 남는다.
 
 mod inspection;
-pub(crate) use inspection::{JournalStatus, inspect};
+pub use inspection::{JournalStatus, inspect};
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -23,14 +23,14 @@ const JOURNAL_LINE_LIMIT: usize = 2000;
 /// 저장소 안의 폴더에서 그 저장소의 runtime 디렉터리를 찾는 함수이다.
 type RuntimeDirectoryResolver = dyn Fn(&str) -> Result<PathBuf> + Send + Sync;
 
-pub(crate) struct GitOperationJournalAdapter {
+pub struct GitOperationJournalAdapter {
     resolve_runtime_dir: Box<RuntimeDirectoryResolver>,
     // 읽고 고쳐 쓰는 사이에 다른 쓰기가 끼지 않게 한다. 일지를 쓰는 프로세스는 Gateway 하나이다.
     write: Mutex<()>,
 }
 
 impl GitOperationJournalAdapter {
-    pub(crate) fn new(
+    pub fn new(
         resolve_runtime_dir: impl Fn(&str) -> Result<PathBuf> + Send + Sync + 'static,
     ) -> Self {
         Self {

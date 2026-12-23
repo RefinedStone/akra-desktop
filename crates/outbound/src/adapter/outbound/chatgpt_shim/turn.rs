@@ -35,7 +35,7 @@ const CHAT_URL_PREFIX: &str = "https://chatgpt.com/c/";
 const STOP_ATTEMPTS: u32 = 5;
 
 /// What the runner talks to. Tests swap the driver, the record reader, and the clock.
-pub(super) struct TurnLinks {
+pub struct TurnLinks {
     pub(super) driver: Arc<dyn ChatPageDriverPort>,
     pub(super) chats: Arc<dyn ChatsPort>,
     pub(super) poll: Duration,
@@ -45,7 +45,7 @@ pub(super) struct TurnLinks {
     /// 12 h goal observation binding (RefinedStone/akra-desktop#3727).
     pub(super) goal_deadline: Duration,
     /// The configured tool host list (C2, plan 38). Each turn sends with its thread's host only.
-    pub(super) tools: Option<ChatgptToolSource>,
+    pub tools: Option<ChatgptToolSource>,
     /// From the first sight of a tool approval card. The driver refuses a choice 60 s after its own first
     /// sight, which is earlier, so the shim withdraws the card before that.
     pub(super) approval_window: Duration,

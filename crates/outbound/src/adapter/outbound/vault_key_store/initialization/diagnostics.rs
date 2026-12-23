@@ -4,12 +4,12 @@ use std::error::Error;
 
 use serde::{Deserialize, Serialize};
 
-pub(crate) const PREFIX: &str = "AKRA_VAULT_INITIALIZATION_DIAGNOSTIC ";
+pub const PREFIX: &str = "AKRA_VAULT_INITIALIZATION_DIAGNOSTIC ";
 const LIMIT: usize = 32;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Diagnostic {
+pub struct Diagnostic {
     pub(crate) stage: String,
     pub(crate) outcome: String,
     pub(crate) sqlite_code: Option<i32>,
@@ -21,15 +21,15 @@ thread_local! {
     static CAPTURE: RefCell<Option<Vec<Diagnostic>>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn start() {
+pub fn start() {
     CAPTURE.with(|capture| *capture.borrow_mut() = Some(Vec::new()));
 }
 
-pub(crate) fn snapshot() -> Vec<Diagnostic> {
+pub fn snapshot() -> Vec<Diagnostic> {
     CAPTURE.with(|capture| capture.borrow().clone().unwrap_or_default())
 }
 
-pub(crate) fn step(stage: &'static str) {
+pub fn step(stage: &'static str) {
     record(Diagnostic {
         stage: stage.into(),
         outcome: "entered".into(),
@@ -39,7 +39,7 @@ pub(crate) fn step(stage: &'static str) {
     });
 }
 
-pub(crate) fn failure(stage: &'static str, error: &(dyn Error + 'static)) {
+pub fn failure(stage: &'static str, error: &(dyn Error + 'static)) {
     let mut diagnostic = Diagnostic {
         stage: stage.into(),
         outcome: "failed".into(),

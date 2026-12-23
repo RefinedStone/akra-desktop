@@ -7,9 +7,9 @@ use tokio::io::AsyncWriteExt;
 
 /// 블로그 집필 규칙이다 (#2872). 워커가 이 글을 모델 입력의 앞에 붙인다.
 const TECH_BLOG_WRITE_SKILL: &str =
-    include_str!("../../../assets/app-server/skills/akra-tech-blog/SKILL.md");
+    include_str!("../../../../../assets/app-server/skills/akra-tech-blog/SKILL.md");
 
-pub(crate) async fn invoke(
+pub async fn invoke(
     workspace: &Path,
     owner: &str,
     runtime: &Path,
@@ -46,7 +46,7 @@ pub(crate) async fn invoke(
         .args([
             "-I",
             "-c",
-            include_str!("../../../scripts/tech_blog_bootstrap.py"),
+            include_str!("../../../../../scripts/tech_blog_bootstrap.py"),
         ])
         .current_dir(runtime)
         .kill_on_drop(true)
@@ -56,10 +56,10 @@ pub(crate) async fn invoke(
         .spawn()?;
     let request = json!({
         "scripts": {
-            "tech_blog.py": include_str!("../../../scripts/tech_blog.py"),
-            "tech_blog_studio.py": include_str!("../../../scripts/tech_blog_studio.py"),
-            "tech_blog_review.schema.json": include_str!("../../../scripts/tech_blog_review.schema.json"),
-            "tech_blog_write.schema.json": include_str!("../../../scripts/tech_blog_write.schema.json"),
+            "tech_blog.py": include_str!("../../../../../scripts/tech_blog.py"),
+            "tech_blog_studio.py": include_str!("../../../../../scripts/tech_blog_studio.py"),
+            "tech_blog_review.schema.json": include_str!("../../../../../scripts/tech_blog_review.schema.json"),
+            "tech_blog_write.schema.json": include_str!("../../../../../scripts/tech_blog_write.schema.json"),
             "akra-tech-blog.SKILL.md": TECH_BLOG_WRITE_SKILL,
         },
         "git": git, "model_command":model_command, "workspace": workspace, "runtime":runtime, "owner":owner, "action":action, "input":input
@@ -95,11 +95,11 @@ mod tests {
         assert!(TECH_BLOG_WRITE_SKILL.contains("name: akra-tech-blog"));
         assert!(TECH_BLOG_WRITE_SKILL.contains("한국어 기술 블로그의 필자다"));
         assert!(
-            include_str!("../../../scripts/tech_blog_bootstrap.py")
+            include_str!("../../../../../scripts/tech_blog_bootstrap.py")
                 .contains("\"akra-tech-blog.SKILL.md\"")
         );
         assert!(
-            include_str!("../../../scripts/tech_blog_studio.py")
+            include_str!("../../../../../scripts/tech_blog_studio.py")
                 .contains("WRITE_SKILL = \"akra-tech-blog.SKILL.md\"")
         );
     }

@@ -83,9 +83,7 @@ fn feedback_version_eight_migration_preserves_all_existing_rows_and_only_seeds_g
         command_id: "migration-pending-autonomy".into(),
         level: IssueAutonomyLevel::Off,
         expected_revision: 0,
-        policy_version: resolve_issue_automation_policy(Some(USER_POLICY), None)
-            .unwrap()
-            .version,
+        policy_version: automation_policy(user_policy).version,
     };
     let pending = adapter
         .begin_issue_autonomy(fixture.cwd(), &pending)

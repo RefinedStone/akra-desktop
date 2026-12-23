@@ -21,7 +21,7 @@ pub(super) struct NativeMetadata {
 pub(super) enum RootVolumeBinding {
     SelectedVolume,
     // This mode is supplied only by the explicitly constructed test adapter.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     Fixture,
 }
 
@@ -31,7 +31,7 @@ pub(super) fn verify_root_volume(
     binding: RootVolumeBinding,
 ) -> Result<()> {
     match binding {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         RootVolumeBinding::Fixture => {
             if requested_volume != "fixture-volume" {
                 bail!("storage_volume_unverified");
@@ -171,7 +171,7 @@ fn volume_id(path: &Path) -> Result<String> {
         &buffer[..buffer.iter().position(|v| *v == 0).unwrap_or(buffer.len())],
     ))
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn fixture_volume(root: &Path) -> Result<StorageVolume> {
     let root = fs::canonicalize(root)?;
     Ok(StorageVolume {

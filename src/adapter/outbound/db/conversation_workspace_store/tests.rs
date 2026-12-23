@@ -1,16 +1,17 @@
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Barrier};
-
-use super::{ConversationWorkspaceStoreAdapter, ConversationWorkspaceStoreLocation};
+use super::ConversationWorkspaceStoreAdapter;
 use crate::adapter::outbound::git::{history::GitHistoryAdapter, workspace::GitWorkspaceAdapter};
 use crate::application::port::inbound::conversation_workspace_port::ConversationWorkspacePort;
-use crate::application::port::outbound::conversation_workspace_store_port::ConversationWorkspaceStorePort;
+use crate::application::port::outbound::conversation_workspace_store_port::{
+    ConversationWorkspaceStoreLocation, ConversationWorkspaceStorePort,
+};
 use crate::application::port::outbound::git_workspace_port::GitWorkspacePort;
 use crate::application::service::conversation_workspace::ConversationWorkspaceService;
 use crate::domain::conversation_workspace::{
     ConversationWorkspaceQuery, ConversationWorkspaceRecord, ConversationWorkspaceState,
     PrepareConversationWorkspaceRequest, request_key,
 };
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Barrier};
 
 struct Fixture {
     root: PathBuf,

@@ -9,7 +9,7 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_tungstenite::WebSocketStream;
 
-pub(crate) fn request(request: Request) -> Result<Value> {
+pub fn request(request: Request) -> Result<Value> {
     let endpoint = crate::gateway_endpoint::client_endpoint()?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -156,7 +156,7 @@ async fn ready<S: AsyncRead + AsyncWrite + Unpin>(
     Ok(())
 }
 
-pub(crate) async fn over_socket<S: AsyncRead + AsyncWrite + Unpin>(
+pub async fn over_socket<S: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<S>,
     request: Request,
 ) -> Result<Value> {

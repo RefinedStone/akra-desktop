@@ -29,11 +29,16 @@ pub mod core;
 // 전과 같은 `crate::` 경로로 부른다.
 #[cfg(windows)]
 pub(crate) use akra_platform::private_fs;
+#[cfg(test)]
+pub(crate) use akra_platform::process_liveness;
+#[cfg(all(test, unix))]
+pub(crate) use akra_platform::secure_fs;
+#[cfg(not(test))]
+pub(crate) use akra_platform::stable_user_data_root;
 pub use akra_platform::{configuration, diagnostics};
 pub(crate) use akra_platform::{
-    gateway_endpoint, git_execution_guard, panic_observation, private_directory, private_ipc,
-    private_sqlite, process_liveness, secure_fs, shutdown, stable_user_data_root, subprocess,
-    trusted_executable, workspace_layout_migration,
+    gateway_endpoint, panic_observation, private_directory, private_ipc, private_sqlite, shutdown,
+    subprocess, trusted_executable,
 };
 // domain은 planning/parallel-mode의 상태 전이와 값 객체를 framework 없이 표현하는 가장 안쪽 계층이다.
 pub(crate) use akra_domain::domain;

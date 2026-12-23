@@ -4,50 +4,81 @@ use crate::application::port::outbound::issue_automation_store_port::{
     IssueAutomationStorePort, IssueTriageFence, IssueTriageSaveResult, IssueWorkAdmissionResult,
     IssueWorkSaveResult,
 };
-#[cfg(test)]
-use crate::application::service::issue_automation_policy::resolve_issue_automation_policy;
-#[cfg(test)]
-use crate::application::service::issue_policy::issue_policy_version;
 use crate::domain::issue_automation::autonomy::{IssueAutonomyIntent, IssueAutonomyLevel};
 use crate::domain::issue_automation::collection::IssueCollectionItem;
 use crate::domain::issue_automation::coordinator::{
     IssueWorkCheckpoint, IssueWorkOrder, IssueWorkStartAuthority, issue_work_order_id,
 };
 use crate::domain::issue_automation::decision::IssueDecisionBasis;
-use crate::domain::issue_automation::policy::IssueAutomationGate;
+use crate::domain::issue_automation::policy::{
+    IssueAutomationGate, IssueAutomationGateAction, IssueAutomationPolicy,
+    IssueAutomationSelectionMode, IssueAutomationTrustedActor,
+};
 use crate::domain::issue_automation::source::*;
 use crate::domain::issue_automation::triage::{
     IssueTriageInput, issue_acceptance_criteria, triage_issue,
 };
-use crate::domain::issue_automation::{IssueTransition, IssueTriageResult};
+use crate::domain::issue_automation::{
+    IssueAutomationAutonomy, IssueTransition, IssueTriageResult,
+};
 use crate::domain::issue_policy::IssuePolicy;
 use crate::domain::issue_validation::IssueRequirements;
+use crate::domain::issue_work::IssueProvider;
+use akra_issue_core::policy::issue_policy_version;
 use sha2::{Digest, Sha256};
+use std::fs;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-const POLICY: &str = r#"
-[binding.github]
-mode = "gated"
-[authority]
-autonomy_cap = "gated"
-[select]
-mode = "all_open"
-trusted_actors = [{provider="github",server_id="github.com",actor_id="U_fixture"}]
-[gates.gated.normal]
-start = "auto"
-[budget]
-max_running = 64
-max_started_per_day = 256
-max_attempts = 3
-"#;
+/// 정책 파일을 읽는 일은 service 의 몫이다. 저장소 시험은 내장 정책을 고친 효과값과, service 와 같은 방법으로 만든
+/// 판을 쓴다.
+pub struct FixtureAutomationPolicy {
+    pub(super) policy: IssueAutomationPolicy,
+    pub(super) version: String,
+}
+
+pub fn automation_policy(edit: impl FnOnce(&mut IssueAutomationPolicy)) -> FixtureAutomationPolicy {
+    let mut policy = IssueAutomationPolicy::builtin();
+    edit(&mut policy);
+    policy.normalize();
+    policy.validate().expect("the fixture policy is valid");
+    let bytes = serde_json::to_vec(&policy).expect("the fixture policy is serializable");
+    let version = format!("{:x}", Sha256::digest(bytes));
+    FixtureAutomationPolicy { policy, version }
+}
+
+/// 열린 이슈를 모두 고르고 이 GitHub 행위자를 믿는다. `level` 은 연결의 자율 수준이자 상한이다.
+pub(super) fn trust_github_actor(
+    policy: &mut IssueAutomationPolicy,
+    level: IssueAutomationAutonomy,
+    actor_id: &str,
+) {
+    policy.binding.github.mode = level;
+    policy.authority.autonomy_cap = level;
+    policy.select.mode = IssueAutomationSelectionMode::AllOpen;
+    policy.select.trusted_actors = vec![IssueAutomationTrustedActor {
+        provider: IssueProvider::GitHub,
+        server_id: "github.com".into(),
+        actor_id: actor_id.into(),
+    }];
+}
+
+fn lineage_policy(policy: &mut IssueAutomationPolicy) {
+    trust_github_actor(policy, IssueAutomationAutonomy::Gated, "U_fixture");
+    policy.gates.gated.normal.start = IssueAutomationGateAction::Auto;
+    policy.budget.max_running = 64;
+    policy.budget.max_started_per_day = 256;
+    policy.budget.max_attempts = 3;
+}
 
 /// 반환 work ID를 그대로 planning 등록에 사용한다. task_ids는 같은 fixture가 실제 등록할 ID다.
-pub(crate) fn seed_issue_work(
+pub fn seed_issue_work(
     adapter: &SqliteIssueAutomationStoreAdapter,
     issue: &IssueReference,
     task_ids: &[String],
 ) -> Result<IssueWorkCheckpoint> {
     let workspace = &issue.project_scope.workspace_dir;
-    let policy = resolve_issue_automation_policy(Some(POLICY), None)?;
+    let policy = automation_policy(lineage_policy);
     let control = adapter.ensure_collection(workspace)?;
     let selection = adapter.issue_autonomy_selection(workspace)?;
     if selection.requested_level.is_none() {
@@ -178,7 +209,7 @@ fn binding_for_issue(issue: &IssueReference) -> Result<IssueAutomationBinding> {
     )?)
 }
 
-fn observation(issue: &IssueReference) -> IssueSourceObservation {
+pub fn observation(issue: &IssueReference) -> IssueSourceObservation {
     let title = "Fixture issue";
     let body = "## 완료 기준\n- 변경 결과를 검증한다.\n";
     IssueSourceObservation {
@@ -224,7 +255,7 @@ fn observation(issue: &IssueReference) -> IssueSourceObservation {
     }
 }
 
-fn subject(
+pub fn subject(
     adapter: &SqliteIssueAutomationStoreAdapter,
     issue: &IssueReference,
 ) -> Result<(IssueTriageFence, IssueCollectionItem)> {
@@ -252,4 +283,123 @@ fn subject(
             bail!("fixture collection item is missing");
         }
     }
+}
+
+pub struct Fixture {
+    pub root: PathBuf,
+    pub workspace: PathBuf,
+    pub runtime: PathBuf,
+}
+
+impl Fixture {
+    pub fn new(label: &str) -> Self {
+        let root = crate::test_utils::platform_safe_temp_dir().join(format!(
+            "akra-issue-automation-{label}-{}-{}-{:08x}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            rand::random::<u32>(),
+        ));
+        crate::private_directory::ensure_private_directory(&root).unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        let workspace = root.join("workspace");
+        let runtime = root.join("runtime");
+        crate::private_directory::ensure_private_directory(&workspace).unwrap();
+        crate::private_directory::ensure_private_directory(&runtime).unwrap();
+        Self {
+            root,
+            workspace,
+            runtime,
+        }
+    }
+
+    pub fn cwd(&self) -> &str {
+        self.workspace.to_str().unwrap()
+    }
+
+    pub fn adapter(&self) -> SqliteIssueAutomationStoreAdapter {
+        let runtime = self.runtime.clone();
+        SqliteIssueAutomationStoreAdapter::new(move |_| Ok(runtime.clone()))
+    }
+
+    pub fn database(&self) -> PathBuf {
+        self.runtime.join(private_store::DATABASE_NAME)
+    }
+
+    pub fn binding(&self, id: &str) -> IssueAutomationBinding {
+        binding_for(id, &reference(self.cwd(), "I_1"))
+    }
+
+    pub fn insert(&self) -> (IssueAutomationBinding, TrackedIssue) {
+        let adapter = self.adapter();
+        let binding = self.binding("binding-1");
+        adapter.insert_binding(self.cwd(), &binding).unwrap();
+        let new = discovered(&binding, "I_1", "masked body");
+        let issue = adapter.insert_issue(self.cwd(), &new).unwrap().issue;
+        (binding, issue)
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+pub fn reference(workspace_dir: &str, issue_id: &str) -> IssueReference {
+    IssueReference {
+        provider: IssueProvider::GitHub,
+        server_id: "github.com".to_string(),
+        repository_id: "R_1".to_string(),
+        issue_id: issue_id.to_string(),
+        project_scope: IssueProjectScope {
+            workspace_dir: workspace_dir.to_string(),
+        },
+    }
+}
+
+pub fn binding_for(id: &str, reference: &IssueReference) -> IssueAutomationBinding {
+    IssueAutomationBinding::new(
+        IssueAutomationBindingId::new(id).unwrap(),
+        reference.provider,
+        &reference.server_id,
+        &reference.repository_id,
+        reference.project_scope.clone(),
+    )
+    .unwrap()
+}
+
+pub fn snapshot(body: &str) -> IssueAutomationSnapshot {
+    IssueAutomationSnapshot {
+        basis: IssueComparisonBasis {
+            // Only a fingerprint enters this ledger. It need not equal the disclosed copy's hash.
+            field_hash: IssueFieldHash::of_fields(
+                "synthetic provider title",
+                "synthetic provider body",
+            ),
+            provider_updated_at: "2026-11-20T00:00:00Z".to_string(),
+        },
+        shared_copy: IssueSharedCopy {
+            title: "Shared title".to_string(),
+            body: body.to_string(),
+        },
+        policy_version: "policy-v1".to_string(),
+    }
+}
+
+pub fn discovered(binding: &IssueAutomationBinding, issue_id: &str, body: &str) -> TrackedIssue {
+    TrackedIssue::discovered(
+        IssueReference {
+            provider: binding.provider(),
+            server_id: binding.server_id().to_string(),
+            repository_id: binding.repository_id().to_string(),
+            issue_id: issue_id.to_string(),
+            project_scope: binding.project_scope().clone(),
+        },
+        binding,
+        snapshot(body),
+    )
+    .unwrap()
 }

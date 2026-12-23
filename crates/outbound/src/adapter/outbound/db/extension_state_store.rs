@@ -23,7 +23,7 @@ impl Drop for ExtensionScopeLease {
         }
     }
 }
-pub(crate) struct SqliteExtensionStateStore {
+pub struct SqliteExtensionStateStore {
     // Fields drop in declaration order: finish closing SQLite before releasing ownership.
     connection: Mutex<PrivateConnection>,
     _lock: ExtensionScopeLease,

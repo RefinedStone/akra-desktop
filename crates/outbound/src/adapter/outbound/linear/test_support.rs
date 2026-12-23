@@ -1,11 +1,4 @@
 //! A fake Linear GraphQL server and Gateway credential owner. No network or real token is used.
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
-
-use serde_json::{Value, json};
-
 use crate::application::port::outbound::linear_issue_api_port::*;
 use crate::application::port::outbound::provider_credential_mutation_port::{
     ProviderCredentialMutationPort, ProviderMutationAuthorizationPort,
@@ -17,14 +10,19 @@ use crate::application::port::outbound::provider_credentials_port::{
 use crate::domain::issue_automation::IssueAutomationAutonomy;
 use crate::domain::issue_automation::policy::IssueAutomationLinearBinding;
 use crate::domain::provider_credentials::*;
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
-pub(crate) const TEAM: &str = "6f1c1a52-0000-4000-8000-00000000a001";
-pub(crate) const VIEWER: &str = "6f1c1a52-0000-4000-8000-00000000b001";
-pub(crate) const ISSUE: &str = "6f1c1a52-0000-4000-8000-00000000c001";
-pub(crate) const STARTED: &str = "6f1c1a52-0000-4000-8000-00000000d001";
-pub(crate) const DONE: &str = "6f1c1a52-0000-4000-8000-00000000d002";
+pub const TEAM: &str = "6f1c1a52-0000-4000-8000-00000000a001";
+pub const VIEWER: &str = "6f1c1a52-0000-4000-8000-00000000b001";
+pub const ISSUE: &str = "6f1c1a52-0000-4000-8000-00000000c001";
+pub const STARTED: &str = "6f1c1a52-0000-4000-8000-00000000d001";
+pub const DONE: &str = "6f1c1a52-0000-4000-8000-00000000d002";
 
-pub(crate) fn binding() -> IssueAutomationLinearBinding {
+pub fn binding() -> IssueAutomationLinearBinding {
     IssueAutomationLinearBinding {
         team_id: TEAM.into(),
         expected_viewer_id: VIEWER.into(),
@@ -34,7 +32,7 @@ pub(crate) fn binding() -> IssueAutomationLinearBinding {
 }
 
 /// One Linear `Issue` node with the fields the fixed documents select.
-pub(crate) fn issue(id: &str, identifier: &str) -> Value {
+pub fn issue(id: &str, identifier: &str) -> Value {
     json!({
         "id": id,
         "identifier": identifier,
@@ -52,12 +50,13 @@ pub(crate) fn issue(id: &str, identifier: &str) -> Value {
     })
 }
 
-pub(crate) struct Credentials {
+pub struct Credentials {
     pub summary: Mutex<ConnectionSummary>,
     pub reads: AtomicUsize,
     pub sends: AtomicUsize,
 }
 impl Credentials {
+    #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         Self {
             reads: AtomicUsize::new(0),
@@ -137,7 +136,7 @@ impl ProviderMutationAuthorizationPort for OneShot {
     }
 }
 /// `Arc<Credentials>` is the owner; the trait needs the shared handle for one-shot admissions.
-pub(crate) struct SharedCredentials(pub Arc<Credentials>);
+pub struct SharedCredentials(pub Arc<Credentials>);
 impl ProviderCredentialReadPort for SharedCredentials {
     fn current_state(&self, provider: Provider) -> CredentialResult<ProviderCredentialState> {
         self.0.current_state(provider)
@@ -164,7 +163,7 @@ impl ProviderCredentialMutationPort for SharedCredentials {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Call {
+pub enum Call {
     Viewer,
     Team,
     Issues {
@@ -183,7 +182,7 @@ pub(crate) enum Call {
 }
 
 /// Answers are consumed in call order; an unexpected call fails the test.
-pub(crate) struct Api {
+pub struct Api {
     pub answers: Mutex<VecDeque<CredentialResult<Value>>>,
     pub calls: Mutex<Vec<Call>>,
     pub rotate_on_call: AtomicUsize,
@@ -217,7 +216,7 @@ impl Api {
         self.identity();
         self.answer(json!({ "issue": issue }));
     }
-    fn record(&self, call: Call) -> CredentialResult<LinearIssueDocument> {
+    pub fn record(&self, call: Call) -> CredentialResult<LinearIssueDocument> {
         let mut calls = self.calls.lock().unwrap();
         calls.push(call);
         if self.rotate_on_call.load(Ordering::SeqCst) == calls.len() {

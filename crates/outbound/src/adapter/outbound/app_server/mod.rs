@@ -14,31 +14,31 @@ mod approval;
 mod capabilities;
 // cloud_upstream.rs: dots 클라우드 app-server(`/host/cloud`) 로 잇는 두 번째 호스트 upstream (D-19).
 // cloud_dots.rs: dot 목록을 ChatGPT 백엔드 REST 로 읽는다 (D-19).
-pub(crate) mod cloud_dots;
+pub mod cloud_dots;
 // cloud_dots_live.rs: dot 메시지 방의 실시간 상태(생각 중, 답 완료)를 본다 (D-19).
 mod cloud_dots_live;
 // dot_room_judge.rs: dot 방과 activity item 으로 위임 시도의 상태를 정한다 (plan 43 §5.2.1).
 mod dot_room_judge;
 // dot_room.rs: 봉투를 dot 방에 보내고 judge 로 판정하는 위임 백엔드이다 (plan 43 P1d).
-pub(crate) mod dot_room;
+pub mod dot_room;
 // cloud_chats.rs: 사용자의 ChatGPT 개인 대화를 ChatGPT 백엔드 REST 로 읽는다 (D-19, plan 25). 공식 앱과 같은 요청이다.
-pub(crate) mod cloud_chats;
+pub mod cloud_chats;
 // cloud_connectors.rs: 계정의 Akra Tunnel connector 를 ChatGPT 백엔드 REST 로 읽는다 (plan 38 S7).
-pub(crate) mod cloud_connectors;
-pub(crate) mod cloud_upstream;
-pub(crate) mod codex_thread;
+pub mod cloud_connectors;
+pub mod cloud_upstream;
+pub mod codex_thread;
 pub(crate) mod connection;
 mod execution_policy;
 mod initial_thread_settings;
-pub(crate) use initial_thread_settings::InitialThreadSettings;
+pub use initial_thread_settings::InitialThreadSettings;
 mod kernel_skill;
 mod worker_continuation;
 mod worker_evidence;
 mod worker_launch;
 mod worker_sharing;
 // gateway_upstream.rs: akra-gateway 용 upstream app-server(--listen) 감시와 세션별 proxy 자식 프로세스.
-pub(crate) mod gateway_relay;
-pub(crate) mod gateway_upstream;
+pub mod gateway_relay;
+pub mod gateway_upstream;
 mod planning_worker;
 mod planning_worker_skill;
 pub(crate) mod protocol;
@@ -46,7 +46,7 @@ mod proxy_transport;
 pub(crate) mod runtime;
 mod startup_environment;
 mod steering;
-pub(crate) mod thread_transcript;
+pub mod thread_transcript;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -127,8 +127,8 @@ use crate::domain::turn_terminal::{
     ConversationTurnItemsView, ConversationTurnTerminalOutcome, ConversationTurnTerminalReceipt,
     ConversationTurnTerminalUncertainty,
 };
-#[cfg(test)]
-pub(crate) use connection::ThreadHistoryUnmaterialized;
+#[cfg(any(test, feature = "test-support"))]
+pub use connection::ThreadHistoryUnmaterialized;
 use serde_json::{Map, Value, json};
 
 const PREFERRED_PLANNING_WORKER_MODEL: &str = "gpt-5.4";
@@ -168,7 +168,7 @@ fn prepend_loaded_cli_sessions(
 }
 
 #[derive(Debug)]
-pub(crate) struct GatewayThreadCreationUnknown;
+pub struct GatewayThreadCreationUnknown;
 
 impl std::fmt::Display for GatewayThreadCreationUnknown {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -722,7 +722,7 @@ pub struct CodexAppServerAdapter {
 /// 커널의 app-server 연결이 자기 app-server 대신 붙는 Gateway 의 자리이다. 그래서 같은 사용자의 클라이언트가
 /// app-server 하나를 함께 쓴다.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum SharedAppServer {
+pub enum SharedAppServer {
     /// Gateway upstream app-server 의 소켓이다. Gateway 안의 데몬 커널이 쓴다 (K3-5).
     Upstream(String),
     /// Gateway 의 클라이언트 endpoint 이다. Gateway 세션이 Desktop 의 접속처럼 중계한다. TUI 가 쓴다 (K6-1).
@@ -734,8 +734,8 @@ pub(crate) enum SharedAppServer {
 }
 
 impl CodexAppServerAdapter {
-    #[cfg(test)]
-    pub(crate) fn list_gateway_threads_for_recovery(&self, cwd: &str) -> Result<SessionCatalog> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn list_gateway_threads_for_recovery(&self, cwd: &str) -> Result<SessionCatalog> {
         anyhow::ensure!(
             self.connection_config.uses_gateway_relay(),
             "thread recovery requires a Gateway relay"
@@ -768,7 +768,7 @@ impl CodexAppServerAdapter {
         ))
     }
 
-    pub(crate) fn list_cli_gateway_threads(
+    pub fn list_cli_gateway_threads(
         &self,
         cwd: &str,
         cursor: Option<String>,
@@ -826,7 +826,7 @@ impl CodexAppServerAdapter {
         })
     }
 
-    pub(crate) fn read_cli_gateway_thread(
+    pub fn read_cli_gateway_thread(
         &self,
         cwd: &str,
         thread_id: &str,
@@ -848,7 +848,7 @@ impl CodexAppServerAdapter {
         Ok(to_conversation_snapshot(thread, Vec::new()))
     }
 
-    pub(crate) fn create_cli_gateway_thread(
+    pub fn create_cli_gateway_thread(
         &self,
         cwd: &str,
         settings: Option<&InitialThreadSettings>,
@@ -857,8 +857,8 @@ impl CodexAppServerAdapter {
     }
 
     /// Start an empty thread through the Gateway. This path never retries or starts a turn.
-    #[cfg(test)]
-    pub(crate) fn start_gateway_thread_once(&self, cwd: &str) -> Result<ConversationSnapshot> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn start_gateway_thread_once(&self, cwd: &str) -> Result<ConversationSnapshot> {
         self.start_gateway_thread(cwd, None, None)
     }
 
@@ -945,7 +945,7 @@ impl CodexAppServerAdapter {
     }
 
     /// 이 adapter 의 연결이 자기 app-server 대신 Gateway 의 app-server 에 붙는다.
-    pub(crate) fn through_shared_app_server(mut self, shared: SharedAppServer) -> Self {
+    pub fn through_shared_app_server(mut self, shared: SharedAppServer) -> Self {
         let transport = match shared {
             SharedAppServer::Upstream(socket_argument) => {
                 connection::AppServerTransport::GatewayProxy { socket_argument }
@@ -1011,7 +1011,7 @@ impl CodexAppServerAdapter {
         )
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, all(unix, feature = "test-support")))]
     fn with_configs(
         client_name: impl Into<String>,
         client_version: impl Into<String>,
@@ -1027,7 +1027,7 @@ impl CodexAppServerAdapter {
         )
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, all(unix, feature = "test-support")))]
     fn with_configs_and_prompt_log(
         client_name: impl Into<String>,
         client_version: impl Into<String>,
@@ -2621,32 +2621,16 @@ pub(super) fn persisted_error_summary(error: &anyhow::Error) -> String {
     )
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
 mod tests {
-    #[cfg(unix)]
-    mod binding_admission;
     mod conformance;
     mod empty_thread;
     #[cfg(unix)]
     mod planning_models;
     #[cfg(unix)]
     mod worker_evidence;
-    #[cfg(unix)]
-    use std::fs;
-    #[cfg(unix)]
-    use std::path::{Path, PathBuf};
-    #[cfg(unix)]
-    use std::sync::{Arc, Mutex};
-    use std::thread;
-    use std::time::Duration;
-    #[cfg(unix)]
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    #[cfg(unix)]
-    use anyhow::Result;
-    #[cfg(unix)]
-    use serde_json::Value;
-
     #[cfg(unix)]
     use super::PlanningThreadLauncher;
     use super::connection::{AppServerConnectionConfig, AppServerTurnInterruptSignal};
@@ -2655,6 +2639,7 @@ mod tests {
         ApprovalPolicyValue, ApprovalsReviewerValue, ReasoningEffortValue, SandboxModeValue,
         ThreadStartParams, TurnInputItem,
     };
+    use super::test_support::*;
     #[cfg(test)]
     use super::turn_input_items;
     use super::{
@@ -2718,6 +2703,16 @@ mod tests {
     use crate::domain::recent_sessions::{
         SessionCatalog, SessionCatalogRequest, SessionCatalogTier, SessionRenameRequest,
     };
+    #[cfg(unix)]
+    use anyhow::Result;
+    #[cfg(unix)]
+    use std::fs;
+    #[cfg(unix)]
+    use std::path::{Path, PathBuf};
+    #[cfg(unix)]
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+    use std::time::Duration;
 
     #[cfg(unix)]
     struct StubThreadTurnOptionsPort {
@@ -4887,16 +4882,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn test_adapter_with_fake(fake_codex: &FakeCodex) -> CodexAppServerAdapter {
-        CodexAppServerAdapter::with_configs(
-            "test-client",
-            "test-version",
-            fake_codex.connection_config(),
-            AppServerExecutionPolicy::default(),
-        )
-    }
-
-    #[cfg(unix)]
     #[derive(Default)]
     struct RecordingPromptLogPort {
         records: Mutex<Vec<AppServerPromptInteractionRecord>>,
@@ -5069,513 +5054,5 @@ mod tests {
                     if receipt.is_completed_and_confirmed()
             )
         })
-    }
-
-    #[cfg(unix)]
-    struct FakeCodex {
-        temp_dir: PathBuf,
-        codex_path: PathBuf,
-        log_path: PathBuf,
-        scenario: String,
-        marker_path: PathBuf,
-        process_path: Option<std::ffi::OsString>,
-    }
-
-    #[cfg(unix)]
-    impl FakeCodex {
-        fn install(name: &str) -> Self {
-            Self::install_with_scenario(name, "")
-        }
-
-        fn install_with_scenario(name: &str, scenario: &str) -> Self {
-            let temp_dir = unique_temp_dir(name);
-            let codex_path = temp_dir.join("codex");
-            let log_path = temp_dir.join("requests.jsonl");
-            let marker_path = temp_dir.join("scenario-marker");
-            fs::write(&codex_path, fake_codex_script()).expect("fake codex script should write");
-            make_executable(&codex_path);
-            // Some overlay filesystems briefly report ETXTBSY when a freshly
-            // written executable is spawned from another test thread.
-            std::thread::sleep(std::time::Duration::from_millis(2));
-
-            Self {
-                temp_dir,
-                codex_path,
-                log_path,
-                scenario: scenario.to_string(),
-                marker_path,
-                process_path: std::env::var_os("PATH"),
-            }
-        }
-
-        fn connection_config(&self) -> AppServerConnectionConfig {
-            let mut environment = vec![
-                (
-                    "AKRA_FAKE_APP_SERVER_LOG".into(),
-                    self.log_path.as_os_str().to_owned(),
-                ),
-                (
-                    "AKRA_FAKE_APP_SERVER_SCENARIO".into(),
-                    self.scenario.as_str().into(),
-                ),
-                (
-                    "AKRA_FAKE_APP_SERVER_MARKER".into(),
-                    self.marker_path.as_os_str().to_owned(),
-                ),
-            ];
-            if let Some(path) = &self.process_path {
-                environment.push(("PATH".into(), path.clone()));
-            }
-            AppServerConnectionConfig::default()
-                .with_test_process(self.codex_path.clone(), environment)
-        }
-
-        fn logged_requests(&self) -> Vec<Value> {
-            fs::read_to_string(&self.log_path)
-                .unwrap_or_default()
-                .lines()
-                .map(|line| serde_json::from_str(line).expect("logged request should be JSON"))
-                .collect()
-        }
-
-        fn logged_methods(&self) -> Vec<String> {
-            self.logged_requests()
-                .into_iter()
-                .map(|request| {
-                    request["method"]
-                        .as_str()
-                        .expect("logged request should include method")
-                        .to_string()
-                })
-                .collect()
-        }
-    }
-
-    #[cfg(unix)]
-    impl Drop for FakeCodex {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.temp_dir);
-        }
-    }
-
-    #[cfg(unix)]
-    fn unique_temp_dir(name: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock should be after epoch")
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "app-server-mod-{name}-{}-{nanos}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&path).expect("temp dir should be created");
-        path
-    }
-
-    #[cfg(unix)]
-    fn make_executable(path: &Path) {
-        use std::os::unix::fs::PermissionsExt;
-
-        let mut permissions = fs::metadata(path)
-            .expect("fake codex metadata should exist")
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(path, permissions).expect("fake codex should be executable");
-    }
-
-    fn fake_codex_script() -> &'static str {
-        r#"#!/usr/bin/env python3
-import json
-import os
-import sys
-
-log_path = os.environ.get("AKRA_FAKE_APP_SERVER_LOG")
-scenario = os.environ.get("AKRA_FAKE_APP_SERVER_SCENARIO", "")
-marker_path = os.environ.get("AKRA_FAKE_APP_SERVER_MARKER")
-
-def log_request(request):
-    if not log_path:
-        return
-    with open(log_path, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(request, sort_keys=True) + "\n")
-
-def send(value):
-    sys.stdout.write(json.dumps(value) + "\n")
-    sys.stdout.flush()
-
-def send_error(request_id, message):
-    send({
-        "id": request_id,
-        "error": {
-            "message": message,
-        },
-    })
-
-def should_fail_once(expected):
-    if scenario != expected:
-        return False
-    if not marker_path:
-        return True
-    if os.path.exists(marker_path):
-        return False
-    with open(marker_path, "w", encoding="utf-8") as handle:
-        handle.write(expected)
-    return True
-
-def thread_record(thread_id, params=None):
-    params = params or {}
-    cwd = params.get("cwd") or os.environ.get("AKRA_CONFORMANCE_CWD") or "/repo"
-    name = "Fake " + thread_id
-    return {
-        "id": thread_id,
-        "name": name,
-        "preview": "Preview for " + thread_id,
-        "cwd": cwd,
-        "source": "vscode",
-        "modelProvider": "openai",
-        "updatedAt": 1770000000,
-        "path": "/tmp/" + thread_id + ".jsonl",
-        "status": {"type": "idle"},
-        "gitInfo": {"branch": "main"},
-        "turns": [],
-    }
-
-def runtime_envelope(params, default_model):
-    sandbox_type = {
-        "read-only": "readOnly",
-        "workspace-write": "workspaceWrite",
-        "danger-full-access": "dangerFullAccess",
-    }.get(params.get("sandbox"), "readOnly")
-    sandbox = {"type": sandbox_type}
-    roots = (params.get("config") or {}).get("sandbox_workspace_write", {}).get("writable_roots")
-    if sandbox_type == "workspaceWrite" and roots is not None:
-        if scenario == "evidence_root_replaced":
-            os.rename(roots[0], roots[0] + ".moved")
-            os.mkdir(roots[0], 0o700)
-        if scenario != "evidence_root_missing":
-            sandbox["writableRoots"] = roots + (["/"] if scenario == "evidence_root_broad" else [])
-    return {
-        "approvalPolicy": params.get("approvalPolicy") or "on-request",
-        "approvalsReviewer": params.get("approvalsReviewer") or "user",
-        "cwd": params.get("cwd") or os.environ.get("AKRA_CONFORMANCE_CWD") or "/repo",
-        "model": params.get("model") or default_model,
-        "modelProvider": "openai",
-        "reasoningEffort": "medium",
-        "sandbox": sandbox,
-        "serviceTier": None,
-    }
-
-def send_settings(thread_id, model, cwd):
-    send({
-        "method": "thread/settings/updated",
-        "params": {
-            "threadId": thread_id,
-            "threadSettings": {
-                "model": model,
-                "modelProvider": "openai",
-                "effort": "medium",
-                "serviceTier": None,
-                "cwd": cwd,
-                "approvalPolicy": "on-request",
-                "approvalsReviewer": "user",
-                "sandboxPolicy": {"type": "readOnly"},
-                "activePermissionProfile": None,
-                "collaborationMode": {},
-            },
-        },
-    })
-
-for line in sys.stdin:
-    request = json.loads(line)
-    log_request(request)
-    method = request.get("method")
-    if "id" not in request:
-        continue
-
-    request_id = request["id"]
-    params = request.get("params") or {}
-
-    if method == "initialize":
-        send({
-            "id": request_id,
-            "result": {
-                "userAgent": "codex-app-server/fake",
-                "platformFamily": "unix",
-                "platformOs": "linux-x64",
-            },
-        })
-    elif method == "account/read":
-        if scenario == "fail_account_always":
-            send_error(request_id, "forced account/read failure")
-            continue
-        if should_fail_once("fail_account_once"):
-            send_error(request_id, "forced one-time account/read failure")
-            continue
-        send({
-            "id": request_id,
-            "result": {
-                "account": {
-                    "type": "chatgpt",
-                    "email": "operator@example.com",
-                    "planType": "plus",
-                },
-                "requiresOpenAIAuth": False,
-            },
-        })
-    elif method == "thread/list":
-        if scenario == "fail_thread_list_always":
-            send_error(request_id, "forced thread/list failure")
-            continue
-        send({
-            "id": request_id,
-            "result": {
-                "data": ([thread_record("waiting-thread")] if scenario == "continuation_archived" else []) if scenario.startswith("continuation_") else [thread_record("listed-thread")],
-                "nextCursor": None if scenario.startswith("continuation_") else "cursor-next",
-            },
-        })
-    elif method == "model/list":
-        if scenario.startswith("cli_empty_"):
-            if scenario == "cli_empty_unsupported":
-                send_error(request_id, "sensitive catalog error")
-                continue
-            next_cursor = "next" if not params.get("cursor") or scenario == "cli_empty_loop" else None
-            send({"id": request_id, "result": {"data": [] if next_cursor else [{
-                "model": "test-model", "hidden": scenario == "cli_empty_hidden",
-                "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}],
-            }], "nextCursor": next_cursor}})
-            continue
-        if scenario in ["planning_default_model", "planning_unsupported_default_model"]:
-            if params.get("cursor") == "next-page":
-                model = "gpt-applied"
-                effort = "low" if scenario == "planning_unsupported_default_model" else "medium"
-                next_cursor = None
-            else:
-                model, effort, next_cursor = "gpt-featured", "medium", "next-page"
-        else:
-            model, effort, next_cursor = "gpt-5.4", "medium", None
-        send({
-            "id": request_id,
-            "result": {
-                "data": [{
-                    "model": model,
-                    "isDefault": model == "gpt-featured",
-                    "supportedReasoningEfforts": [{"reasoningEffort": effort}],
-                }],
-                "nextCursor": next_cursor,
-            },
-        })
-    elif method == "thread/name/set":
-        send({"id": request_id, "result": {}})
-    elif method == "thread/unarchive":
-        send({"id": request_id, "result": {"thread": thread_record(params.get("threadId"))}})
-    elif method == "thread/read":
-        record = thread_record(params.get("threadId", "read-thread"))
-        if scenario == "cli_empty_stale":
-            record["reasoningEffort"] = "low"
-        if scenario == "cli_empty_read_invalid_id":
-            record["id"] += " "
-        if scenario == "continuation_read_mismatch":
-            record["id"] = "another-thread"
-        if scenario == "continuation_cwd_mismatch":
-            record["cwd"] = "/other"
-        send({"id": request_id, "result": {"thread": record}})
-    elif method == "thread/start":
-        if scenario.startswith("cli_empty_"):
-            if scenario == "cli_empty_lost":
-                break
-            result = runtime_envelope(params, "default-model")
-            thread_id = "0193cbe0-ea92-7c6a-8a87-412058bfbf5a"
-            if scenario == "cli_empty_blank_id":
-                thread_id = " "
-            if scenario == "cli_empty_noncanonical_id":
-                thread_id = thread_id.upper()
-            result["thread"] = thread_record(thread_id, params)
-            result["reasoningEffort"] = "ultra"
-            if scenario == "cli_empty_fallback":
-                result["model"] = "fallback"
-            if scenario == "cli_empty_missing":
-                del result["reasoningEffort"]
-            send({"id": request_id, "result": result})
-            continue
-        if scenario == "pre_thread_response_settings":
-            send_settings("started-thread", "stale-before-response", params.get("cwd") or "/repo")
-        send({
-            "id": request_id,
-            "result": {
-                "thread": thread_record("started-thread", params),
-                **runtime_envelope(params, "gpt-applied"),
-            },
-        })
-    elif method == "thread/resume":
-        if scenario == "pre_thread_response_settings":
-            send_settings(params.get("threadId", "resumed-thread"), "stale-before-response", params.get("cwd") or "/repo")
-        send({
-            "id": request_id,
-            "result": {
-                "thread": thread_record("another-thread" if scenario == "continuation_resume_mismatch" else params.get("threadId", "resumed-thread")),
-                **runtime_envelope(params, "gpt-resumed"),
-            },
-        })
-    elif method == "turn/start":
-        if scenario in ["fail_turn_start", "continuation_fail_turn_start"]:
-            send_error(request_id, "forced turn/start failure")
-            continue
-        thread_id = params.get("threadId", "started-thread")
-        turn_id = "turn-" + str(request_id)
-        if scenario == "early_runtime_envelope":
-            requested_model = params.get("model") or "gpt-applied"
-            send({
-                "method": "thread/settings/updated",
-                "params": {
-                    "threadId": thread_id,
-                    "threadSettings": {
-                        "model": requested_model,
-                        "modelProvider": "openai",
-                        "effort": params.get("effort"),
-                        "serviceTier": None,
-                        "cwd": "/repo",
-                        "approvalPolicy": params.get("approvalPolicy") or "on-request",
-                        "approvalsReviewer": params.get("approvalsReviewer") or "user",
-                        "sandboxPolicy": params.get("sandboxPolicy") or {"type": "readOnly"},
-                        "activePermissionProfile": None,
-                        "collaborationMode": {},
-                    },
-                },
-            })
-            send({
-                "method": "model/rerouted",
-                "params": {
-                    "threadId": thread_id,
-                    "turnId": turn_id,
-                    "fromModel": requested_model,
-                    "toModel": "gpt-rerouted",
-                    "reason": "highRiskCyberActivity",
-                },
-            })
-            send({
-                "method": "thread/status/changed",
-                "params": {
-                    "threadId": thread_id,
-                    "status": {
-                        "type": "active",
-                        "activeFlags": ["waitingOnApproval"],
-                    },
-                },
-            })
-        send({
-            "id": request_id,
-            "result": {
-                "turn": {
-                    "id": turn_id,
-                },
-            },
-        })
-        if scenario != "early_runtime_envelope":
-            send({
-                "method": "item/started",
-                "params": {
-                    "threadId": thread_id,
-                    "turnId": turn_id,
-                    "startedAtMs": 0,
-                    "item": {
-                        "type": "agentMessage",
-                        "id": "agent-1",
-                        "phase": "commentary",
-                        "text": "",
-                    },
-                },
-            })
-            send({
-                "method": "item/agentMessage/delta",
-                "params": {
-                    "threadId": thread_id,
-                    "turnId": turn_id,
-                    "itemId": "agent-1",
-                    "delta": "fake delta",
-                },
-            })
-            send({
-                "method": "item/completed",
-                "params": {
-                    "threadId": thread_id,
-                    "turnId": turn_id,
-                    "completedAtMs": 1,
-                    "item": {
-                        "type": "agentMessage",
-                        "id": "agent-1",
-                        "phase": "final",
-                        "text": "fake final response",
-                    },
-                },
-            })
-        if scenario == "conformance_usage_retry":
-            counter = {"cachedInputTokens":0,"inputTokens":60,"outputTokens":0,"reasoningOutputTokens":0,"totalTokens":60}
-            for _ in range(2):
-                send({"method":"thread/tokenUsage/updated","params":{"threadId":thread_id,"turnId":turn_id,"tokenUsage":{"last":counter,"total":counter,"modelContextWindow":1000}}})
-        if scenario in ["conformance_approval", "conformance_cancel_race"]:
-            send({"id":"conformance-approval","method":"item/commandExecution/requestApproval","params":{
-                "threadId":thread_id,"turnId":turn_id,"itemId":"command-1","startedAtMs":1,"command":"fixture only","availableDecisions":["accept","decline"]}})
-            # The peer cannot complete before the approval is accepted or cancelled.
-            answer = json.loads(sys.stdin.readline())
-            log_request(answer)
-            expected = "decline" if scenario == "conformance_cancel_race" else "accept"
-            if answer.get("id") != "conformance-approval" or answer.get("result",{}).get("decision") != expected:
-                sys.exit(3)
-        if scenario in ["terminal_retry_completed", "conformance_usage_retry"]:
-            send({
-                "method": "error",
-                "params": {
-                    "threadId": thread_id,
-                    "turnId": turn_id,
-                    "willRetry": True,
-                    "error": {
-                        "message": "temporary fake retry",
-                        "codexErrorInfo": "serverOverloaded",
-                    },
-                },
-            })
-        terminal_status = {
-            "terminal_interrupted": "interrupted",
-            "terminal_failed": "failed",
-            "terminal_unknown": "inProgress",
-        }.get(scenario, "completed")
-        terminal_turn = {
-            "id": turn_id,
-            "items": [],
-            "status": terminal_status,
-        }
-        if terminal_status == "failed":
-            terminal_turn["error"] = {
-                "message": "forced terminal failure",
-                "codexErrorInfo": "serverOverloaded",
-            }
-        send({
-            "method": "turn/completed",
-            "params": {
-                "threadId": thread_id,
-                "turn": terminal_turn,
-            },
-        })
-    elif method == "thread/archive":
-        if scenario == "fail_thread_archive":
-            send_error(request_id, "forced thread/archive failure")
-            continue
-        send({
-            "id": request_id,
-            "result": {},
-        })
-    elif method == "turn/interrupt":
-        send({
-            "id": request_id,
-            "result": {},
-        })
-    else:
-        send({
-            "id": request_id,
-            "error": {
-                "message": "unexpected method " + str(method),
-            },
-        })
-"#
     }
 }

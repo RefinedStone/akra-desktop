@@ -1,14 +1,8 @@
 //! Native capability evidence; an unavailable namespace is a failure, never a skip.
 use super::super::SandboxedIssueCodeValidatorRunnerAdapter;
+use super::test_support::*;
 use super::*;
 use crate::application::port::outbound::issue_code_validator_runner_port::IssueCodeValidatorRunnerPort;
-use crate::application::service::issue_code_validator::gate_issue_publish_with_code_validators;
-use crate::application::service::issue_validation::IssuePublishBlocked;
-use crate::domain::issue_policy::{
-    IssueApprovedCodeValidator, IssueCodeValidatorSelection, IssueDisclosureTarget, IssuePolicy,
-};
-use crate::domain::issue_validation::IssueRequirements;
-use crate::domain::issue_work::IssueSharedCopy;
 use std::net::{TcpListener, TcpStream};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
@@ -18,23 +12,6 @@ mod descendants;
 
 fn run(request: &IssueCodeValidatorRunRequest) -> Outcome {
     super::run(request, &IssueCodeValidatorCancellation::new())
-}
-
-fn fixture(script: &str) -> (Workspace, IssueCodeValidatorRunRequest) {
-    assert!(
-        program().is_some(),
-        "native Linux sandbox prerequisites unavailable"
-    );
-    let workspace = Workspace::create().unwrap();
-    let source = workspace.0.join("source");
-    fs::write(&source, script).unwrap();
-    let request = IssueCodeValidatorRunRequest {
-        command: source.to_string_lossy().into_owned(),
-        sha256: format!("{:x}", Sha256::digest(script)),
-        timeout: Duration::from_secs(10),
-        input_json: r###"{"schemaVersion":1,"target":"publish","title":"Title","body":"## Steps\n\n[masked-1]"}"###.into(),
-    };
-    (workspace, request)
 }
 
 #[test]
@@ -169,76 +146,4 @@ fn native_profile_cancel_stops_live_fixture_and_removes_staging() {
         io::ErrorKind::NotFound,
         "the real runner must remove its staging directory before returning"
     );
-}
-
-#[test]
-#[ignore = "requires native Linux, system bubblewrap, Python 3 and all declared namespaces"]
-fn native_profile_real_service_blocks_required_failure_and_allows_only_pass() {
-    let shared = IssueSharedCopy {
-        title: "Title".into(),
-        body: "## Steps\n\n[masked-1]".into(),
-    };
-    let requirements = IssueRequirements {
-        template_fields: vec![],
-        required_sections: vec!["Steps".into()],
-    };
-    let runner = SandboxedIssueCodeValidatorRunnerAdapter::new();
-    for (script, outcome) in [
-        ("#!/bin/sh\nexit 0\n", Outcome::Passed),
-        (
-            "#!/bin/sh\nprintf 'required rejected'\nexit 1\n",
-            Outcome::Rejected {
-                message: "required rejected".into(),
-            },
-        ),
-        ("#!/bin/sh\nexit 7\n", Outcome::NotRun(NotRun::Crashed)),
-        (
-            "#!/bin/sh\nexec sleep 30\n",
-            Outcome::NotRun(NotRun::TimedOut),
-        ),
-    ] {
-        let (_fixture, request) = fixture(script);
-        let mut policy = IssuePolicy::builtin();
-        policy.code_validators = vec![IssueCodeValidatorSelection {
-            id: "native-fixture".into(),
-            targets: vec![IssueDisclosureTarget::Publish],
-            required: true,
-        }];
-        policy.approved_code_validators = vec![IssueApprovedCodeValidator {
-            id: "native-fixture".into(),
-            command: request.command,
-            sha256: request.sha256,
-            timeout_seconds: 1,
-        }];
-        let result = gate_issue_publish_with_code_validators(
-            &shared,
-            Some(&requirements),
-            &policy,
-            &runner,
-            &IssueCodeValidatorCancellation::new(),
-        );
-        if outcome == Outcome::Passed {
-            assert_eq!(result.unwrap().shared_copy(), &shared);
-        } else {
-            let Err(IssuePublishBlocked::CodeValidator(blocked)) = result else {
-                panic!("required native validator did not block publication");
-            };
-            assert_eq!(blocked.len(), 1);
-            assert_eq!(blocked[0].outcome, outcome);
-            assert!(blocked[0].required);
-        }
-        policy.approved_code_validators[0].sha256 = "0".repeat(64);
-        let Err(IssuePublishBlocked::CodeValidator(blocked)) =
-            gate_issue_publish_with_code_validators(
-                &shared,
-                Some(&requirements),
-                &policy,
-                &runner,
-                &IssueCodeValidatorCancellation::new(),
-            )
-        else {
-            panic!("changed validator hash did not block publication");
-        };
-        assert_eq!(blocked[0].outcome, Outcome::NotRun(NotRun::HashMismatch));
-    }
 }

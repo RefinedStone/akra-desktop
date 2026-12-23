@@ -5,11 +5,11 @@ pub(crate) use akra_platform::test_utils::{
     NativeTestTimer, git_command, install_test_runtime_roots, platform_safe_temp_dir,
     process_environment_mutex,
 };
+pub(crate) use akra_ports::test_utils::vault_binding;
 
 pub(crate) mod instant_replay;
 pub(crate) mod kernel_services;
 pub(crate) mod pr_review_loopback;
-pub(crate) mod vault_binding;
 
 pub(crate) fn json_payload_contains(value: &Value, needle: &str) -> bool {
     match value {

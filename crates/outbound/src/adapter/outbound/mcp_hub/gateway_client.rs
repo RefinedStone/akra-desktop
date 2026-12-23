@@ -153,13 +153,13 @@ fn reply_from_close(code: Option<CloseCode>) -> Result<GatewayReply> {
 }
 
 /// CLI 가 쓰는 backend 이다. 조회와 호출은 Gateway 를 먼저 쓰고, 나머지는 직접 실행한다.
-pub(crate) struct GatewayRoutedMcpHubBackend {
+pub struct GatewayRoutedMcpHubBackend {
     local: Arc<dyn McpHubBackendPort>,
     gateway: Box<dyn GatewayHubTransport>,
 }
 
 impl GatewayRoutedMcpHubBackend {
-    pub(crate) fn new(local: Arc<dyn McpHubBackendPort>, hub_home: String) -> Self {
+    pub fn new(local: Arc<dyn McpHubBackendPort>, hub_home: String) -> Self {
         Self::with_transport(local, Box::new(GatewayHubClient::new(hub_home)))
     }
 

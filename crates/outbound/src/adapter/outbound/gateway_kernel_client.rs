@@ -22,13 +22,13 @@ const ERROR_INVALID_PARAMS: i64 = -32602;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 
-pub(crate) struct GatewayKernelClientAdapter {
+pub struct GatewayKernelClientAdapter {
     workspace: String,
     client_name: String,
 }
 
 impl GatewayKernelClientAdapter {
-    pub(crate) fn new(workspace: String, client_name: String) -> Self {
+    pub fn new(workspace: String, client_name: String) -> Self {
         Self {
             workspace,
             client_name,
@@ -103,7 +103,7 @@ impl GatewayKernelClientAdapter {
 }
 
 /// Exposed within the crate so fake-wire clients can exercise the complete transport contract.
-pub(crate) async fn request_over_socket<S: AsyncRead + AsyncWrite + Unpin>(
+pub async fn request_over_socket<S: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<S>,
     workspace: &str,
     client_name: &str,
@@ -199,16 +199,16 @@ pub(crate) async fn request_over_socket<S: AsyncRead + AsyncWrite + Unpin>(
     }
 }
 
-pub(crate) mod goals;
-#[cfg(test)]
+pub mod goals;
+#[cfg(any(test, feature = "test-support"))]
 mod watcher;
-#[cfg(test)]
-pub(crate) use watcher::KernelValueUpdate;
+#[cfg(any(test, feature = "test-support"))]
+pub use watcher::KernelValueUpdate;
 #[cfg(test)]
 use watcher::{WATCHED_VALUES, watch_kernel_values};
 
 /// The context ledger is Gateway-owned and does not require an attached repository kernel.
-pub(crate) fn request_context(method: &str, params: Value) -> Result<Value> {
+pub fn request_context(method: &str, params: Value) -> Result<Value> {
     if !matches!(
         method,
         "akra/context/select"
@@ -247,7 +247,7 @@ pub(crate) fn request_context(method: &str, params: Value) -> Result<Value> {
         })
 }
 
-pub(crate) fn request_local_web(method: &str, params: Value, timeout: Duration) -> Result<Value> {
+pub fn request_local_web(method: &str, params: Value, timeout: Duration) -> Result<Value> {
     use crate::application::port::web_conversation_protocol::{
         INTERRUPT, READ, REQUEST_APPROVAL, STATUS, SUBMIT,
     };
@@ -291,7 +291,7 @@ pub(crate) fn request_local_web(method: &str, params: Value, timeout: Duration) 
 
 /// Only inspect an existing, local owner-checked Gateway. Unlike a kernel query,
 /// these methods never attach, launch a worker, retry a request or fall back to a store.
-pub(crate) fn request_inspection(method: &str, params: Value) -> Result<Value> {
+pub fn request_inspection(method: &str, params: Value) -> Result<Value> {
     if !matches!(
         method,
         "akra/kernel/fleet_attention" | "akra/issue/handoffCopy"

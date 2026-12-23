@@ -1,3 +1,5 @@
+use super::super::test_support::automation_policy;
+use akra_issue_core::policy::issue_policy_version;
 use std::sync::{Arc, Barrier};
 
 use super::super::tests::{Fixture, reference, snapshot};
@@ -6,9 +8,10 @@ use crate::application::port::outbound::issue_automation_store_port::IssueAutoma
 use crate::application::port::outbound::issue_source_port::{
     IssueDiscoveryPage, IssueDiscoveryRequest, IssueDiscoveryTarget,
 };
-use crate::application::service::issue_automation_policy::resolve_issue_automation_policy;
-use crate::application::service::issue_policy::issue_policy_version;
 use crate::domain::issue_automation::collection::StoredIssueCollection;
+use crate::domain::issue_automation::policy::{
+    IssueAutomationPolicy, IssueAutomationSelectionMode,
+};
 use crate::domain::issue_automation::source::{
     IssueDiscoverySelection, IssueMetadataCompleteness, IssueMetadataList, IssuePrPresence,
     IssueRemoteState, IssueSourceActor, IssueSourceContent, IssueSourceDisclosure,
@@ -101,8 +104,14 @@ fn subject(fixture: &Fixture) -> (IssueTriageFence, IssueCollectionItem) {
     (expected, item)
 }
 
-fn assess(item: &IssueCollectionItem, policy: Option<&str>) -> IssueTriageAssessment {
-    let policy = resolve_issue_automation_policy(policy, None).unwrap();
+type PolicyEdit = fn(&mut IssueAutomationPolicy);
+
+fn all_open(policy: &mut IssueAutomationPolicy) {
+    policy.select.mode = IssueAutomationSelectionMode::AllOpen;
+}
+
+fn assess(item: &IssueCollectionItem, policy: Option<PolicyEdit>) -> IssueTriageAssessment {
+    let policy = automation_policy(policy.unwrap_or(|_| {}));
     triage_issue(IssueTriageInput {
         runtime_selection_revision: 0,
         issue: &item.issue,
@@ -363,10 +372,7 @@ fn two_adapters_cannot_both_install_different_first_assessments() {
     let fixture = Fixture::new("triage-competing-writers");
     observe(&fixture, observation(&fixture));
     let (expected, item) = subject(&fixture);
-    let candidates = [
-        assess(&item, None),
-        assess(&item, Some("[select]\nmode = \"all_open\"\n")),
-    ];
+    let candidates = [assess(&item, None), assess(&item, Some(all_open))];
     let barrier = Arc::new(Barrier::new(2));
     let handles = candidates
         .into_iter()
@@ -415,7 +421,7 @@ fn older_semantically_equal_retry_after_intervening_assessments_is_not_accepted(
             .save_triage(fixture.cwd(), old_fence, &old_candidate)
             .unwrap(),
     );
-    for policy in [Some("[select]\nmode = \"all_open\"\n"), None] {
+    for policy in [Some(all_open as PolicyEdit), None] {
         let (fence, item) = subject(&fixture);
         stored(
             fixture

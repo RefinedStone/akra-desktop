@@ -18,7 +18,7 @@ const HOST: &str = "api.openai.com";
 const SERVICE: &str = "akra-conversation-auxiliary-openai";
 const MAX_RESPONSE: usize = 64 * 1024;
 
-pub(crate) struct OpenAiAuxiliary {
+pub struct OpenAiAuxiliary {
     profile: String,
     title: Option<String>,
     next_prompt: Option<String>,
@@ -38,7 +38,7 @@ fn valid_model(model: &str) -> bool {
 fn valid_key(key: &str) -> bool {
     (16..=512).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_graphic())
 }
-pub(crate) fn set_key_from_stdin(profile: &str) -> anyhow::Result<()> {
+pub fn set_key_from_stdin(profile: &str) -> anyhow::Result<()> {
     use std::io::IsTerminal;
     anyhow::ensure!(
         !std::io::stdin().is_terminal(),
@@ -54,7 +54,7 @@ pub(crate) fn set_key_from_stdin(profile: &str) -> anyhow::Result<()> {
         .and_then(|entry| entry.set_password(input.trim()))
         .map_err(|_| anyhow::anyhow!("auxiliary credential store unavailable"))
 }
-pub(crate) fn clear_key(profile: &str) -> anyhow::Result<()> {
+pub fn clear_key(profile: &str) -> anyhow::Result<()> {
     match keyring::Entry::new(SERVICE, profile).and_then(|entry| entry.delete_credential()) {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(_) => Err(anyhow::anyhow!("auxiliary credential store unavailable")),
@@ -62,7 +62,7 @@ pub(crate) fn clear_key(profile: &str) -> anyhow::Result<()> {
 }
 
 impl OpenAiAuxiliary {
-    pub(crate) fn configured(profile: String) -> Option<Self> {
+    pub fn configured(profile: String) -> Option<Self> {
         let title = model_env("AKRA_CONVERSATION_TITLE_MODEL");
         let next_prompt = model_env("AKRA_CONVERSATION_NEXT_PROMPT_MODEL");
         if title.is_none() && next_prompt.is_none() {

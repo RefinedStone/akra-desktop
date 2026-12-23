@@ -48,8 +48,8 @@ impl SqliteIssueAutomationRestartRegistryAdapter {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_runtime(runtime: PathBuf) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_runtime(runtime: PathBuf) -> Self {
         Self::new(move || Ok(runtime.clone()))
     }
 }

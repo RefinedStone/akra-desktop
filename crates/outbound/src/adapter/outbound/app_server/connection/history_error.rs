@@ -3,7 +3,7 @@ use std::fmt;
 use serde_json::Value;
 
 #[derive(Debug)]
-pub(crate) struct ThreadHistoryUnmaterialized {
+pub struct ThreadHistoryUnmaterialized {
     thread_id: String,
 }
 
@@ -17,9 +17,9 @@ impl fmt::Display for ThreadHistoryUnmaterialized {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl ThreadHistoryUnmaterialized {
-    pub(crate) fn matches_thread(&self, thread_id: &str) -> bool {
+    pub fn matches_thread(&self, thread_id: &str) -> bool {
         self.thread_id == thread_id
     }
 }

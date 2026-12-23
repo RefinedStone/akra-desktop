@@ -17,7 +17,7 @@ const WORKER_BARRIER: &str = "AKRA_TEST_RESTART_REGISTRY_BARRIER";
 const WORKER_CONTENTION_WINDOW: Duration = Duration::from_secs(20);
 
 struct Fixture {
-    root: PathBuf,
+    pub root: PathBuf,
     runtime: PathBuf,
 }
 

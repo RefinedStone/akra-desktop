@@ -246,6 +246,10 @@ mod unix {
     }
 }
 
+#[cfg(all(unix, any(test, feature = "test-support")))]
+pub mod test_support;
+#[cfg(all(windows, feature = "test-support"))]
+pub use windows::test_support as windows_test_support;
 #[cfg(test)]
 mod tests;
 

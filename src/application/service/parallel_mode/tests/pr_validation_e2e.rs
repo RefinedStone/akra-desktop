@@ -452,11 +452,11 @@ pub mod tests {
             .unwrap();
         assert_eq!(queue.tasks.len(), 1);
         let remediation_task = queue.tasks[0].clone();
-        let queue_projection =
-            SqlitePlanningAuthorityAdapter::load_task_authority_snapshot(&repo.workspace_dir())
-                .unwrap()
-                .unwrap()
-                .queue_projection;
+        let queue_projection = SqlitePlanningAuthorityAdapter::new()
+            .load_task_authority_snapshot(&repo.workspace_dir())
+            .unwrap()
+            .unwrap()
+            .queue_projection;
         let projection = PlanningRuntimeProjection::ready_with_queue_projection(
             "authority-backed remediation queue".to_string(),
             queue_projection.queue_summary(),
@@ -540,11 +540,11 @@ pub mod tests {
             .unwrap();
         assert_eq!(queue.tasks.len(), 2);
         let late_remediation_task = queue.tasks[1].clone();
-        let queue_projection =
-            SqlitePlanningAuthorityAdapter::load_task_authority_snapshot(&repo.workspace_dir())
-                .unwrap()
-                .unwrap()
-                .queue_projection;
+        let queue_projection = SqlitePlanningAuthorityAdapter::new()
+            .load_task_authority_snapshot(&repo.workspace_dir())
+            .unwrap()
+            .unwrap()
+            .queue_projection;
         let projection = PlanningRuntimeProjection::ready_with_queue_projection(
             "authority-backed late remediation queue".to_string(),
             queue_projection.queue_summary(),
@@ -604,11 +604,11 @@ pub mod tests {
             .unwrap();
         assert_eq!(queue.tasks.len(), 3);
         let review_remediation_task = queue.tasks[2].clone();
-        let queue_projection =
-            SqlitePlanningAuthorityAdapter::load_task_authority_snapshot(&repo.workspace_dir())
-                .unwrap()
-                .unwrap()
-                .queue_projection;
+        let queue_projection = SqlitePlanningAuthorityAdapter::new()
+            .load_task_authority_snapshot(&repo.workspace_dir())
+            .unwrap()
+            .unwrap()
+            .queue_projection;
         let projection = PlanningRuntimeProjection::ready_with_queue_projection(
             "authority-backed review remediation queue".to_string(),
             queue_projection.queue_summary(),
@@ -815,11 +815,11 @@ pub mod tests {
             .find(|task| !held_capacity_task_ids.contains(&task.id))
             .cloned()
             .expect("PR remediation must remain queued");
-        let queue_projection =
-            SqlitePlanningAuthorityAdapter::load_task_authority_snapshot(&repo.workspace_dir())
-                .unwrap()
-                .unwrap()
-                .queue_projection;
+        let queue_projection = SqlitePlanningAuthorityAdapter::new()
+            .load_task_authority_snapshot(&repo.workspace_dir())
+            .unwrap()
+            .unwrap()
+            .queue_projection;
         let projection = PlanningRuntimeProjection::ready_with_queue_projection(
             "authority-backed exhausted remediation queue".to_string(),
             queue_projection.queue_summary(),
@@ -933,11 +933,11 @@ pub mod tests {
             .load_authority_snapshot(&repo.workspace_dir())
             .unwrap();
         assert_eq!(queue.tasks.len(), 1);
-        let queue_projection =
-            SqlitePlanningAuthorityAdapter::load_task_authority_snapshot(&repo.workspace_dir())
-                .unwrap()
-                .unwrap()
-                .queue_projection;
+        let queue_projection = SqlitePlanningAuthorityAdapter::new()
+            .load_task_authority_snapshot(&repo.workspace_dir())
+            .unwrap()
+            .unwrap()
+            .queue_projection;
         let projection = PlanningRuntimeProjection::ready_with_queue_projection(
             "runtime validation remediation".to_string(),
             queue_projection.queue_summary(),
@@ -1186,46 +1186,49 @@ pub mod tests {
             assert_eq!(settled.review_watch_active(), watchable);
 
             let due_at = Utc::now() + TimeDelta::seconds(1);
-            let due = SqlitePlanningAuthorityAdapter::load_due_runtime_pr_validation_record_keys(
-                &repo.workspace_dir(),
-                due_at,
-                due_at - TimeDelta::seconds(30),
-                8,
-            )
-            .unwrap();
+            let due = SqlitePlanningAuthorityAdapter::new()
+                .load_due_runtime_pr_validation_record_keys(
+                    &repo.workspace_dir(),
+                    due_at,
+                    due_at - TimeDelta::seconds(30),
+                    8,
+                )
+                .unwrap();
             if watchable {
                 assert_eq!(due, vec![record().key().clone()]);
                 assert!(
-                    SqlitePlanningAuthorityAdapter::try_claim_runtime_pr_validation_poll(
-                        &repo.workspace_dir(),
-                        PrValidationPollLeaseClaimRequest {
-                            record_key: record().key(),
-                            owner: "watch-owner",
-                            token: "watch-token",
-                            claimed_at: due_at,
-                            expires_at: due_at + TimeDelta::seconds(180),
-                            repository_cooldown_since: due_at - TimeDelta::seconds(30),
-                        },
-                    )
-                    .unwrap()
-                    .is_some()
+                    SqlitePlanningAuthorityAdapter::new()
+                        .try_claim_runtime_pr_validation_poll(
+                            &repo.workspace_dir(),
+                            PrValidationPollLeaseClaimRequest {
+                                record_key: record().key(),
+                                owner: "watch-owner",
+                                token: "watch-token",
+                                claimed_at: due_at,
+                                expires_at: due_at + TimeDelta::seconds(180),
+                                repository_cooldown_since: due_at - TimeDelta::seconds(30),
+                            },
+                        )
+                        .unwrap()
+                        .is_some()
                 );
             } else {
                 assert!(due.is_empty());
                 assert!(
-                    SqlitePlanningAuthorityAdapter::try_claim_runtime_pr_validation_poll(
-                        &repo.workspace_dir(),
-                        PrValidationPollLeaseClaimRequest {
-                            record_key: record().key(),
-                            owner: "finite-owner",
-                            token: "finite-token",
-                            claimed_at: due_at,
-                            expires_at: due_at + TimeDelta::seconds(180),
-                            repository_cooldown_since: due_at - TimeDelta::seconds(30),
-                        },
-                    )
-                    .unwrap()
-                    .is_none()
+                    SqlitePlanningAuthorityAdapter::new()
+                        .try_claim_runtime_pr_validation_poll(
+                            &repo.workspace_dir(),
+                            PrValidationPollLeaseClaimRequest {
+                                record_key: record().key(),
+                                owner: "finite-owner",
+                                token: "finite-token",
+                                claimed_at: due_at,
+                                expires_at: due_at + TimeDelta::seconds(180),
+                                repository_cooldown_since: due_at - TimeDelta::seconds(30),
+                            },
+                        )
+                        .unwrap()
+                        .is_none()
                 );
             }
         }
@@ -1300,63 +1303,67 @@ pub mod tests {
         let claimed_at = Utc::now() + TimeDelta::seconds(1);
         let first_expiry = claimed_at + TimeDelta::seconds(180);
         let cooldown_since = claimed_at - TimeDelta::seconds(30);
-        let first = SqlitePlanningAuthorityAdapter::try_claim_runtime_pr_validation_poll(
-            &repo.workspace_dir(),
-            PrValidationPollLeaseClaimRequest {
-                record_key: record().key(),
-                owner: "owner-a",
-                token: "token-a",
-                claimed_at,
-                expires_at: first_expiry,
-                repository_cooldown_since: cooldown_since,
-            },
-        )
-        .unwrap()
-        .expect("first owner should claim the due record");
-        assert_eq!(first.poll_attempt, 1);
-        assert!(
-            SqlitePlanningAuthorityAdapter::try_claim_runtime_pr_validation_poll(
+        let first = SqlitePlanningAuthorityAdapter::new()
+            .try_claim_runtime_pr_validation_poll(
                 &repo.workspace_dir(),
                 PrValidationPollLeaseClaimRequest {
                     record_key: record().key(),
-                    owner: "owner-b",
-                    token: "token-b",
-                    claimed_at: claimed_at + TimeDelta::seconds(1),
-                    expires_at: first_expiry + TimeDelta::seconds(1),
+                    owner: "owner-a",
+                    token: "token-a",
+                    claimed_at,
+                    expires_at: first_expiry,
                     repository_cooldown_since: cooldown_since,
                 },
             )
             .unwrap()
-            .is_none()
+            .expect("first owner should claim the due record");
+        assert_eq!(first.poll_attempt, 1);
+        assert!(
+            SqlitePlanningAuthorityAdapter::new()
+                .try_claim_runtime_pr_validation_poll(
+                    &repo.workspace_dir(),
+                    PrValidationPollLeaseClaimRequest {
+                        record_key: record().key(),
+                        owner: "owner-b",
+                        token: "token-b",
+                        claimed_at: claimed_at + TimeDelta::seconds(1),
+                        expires_at: first_expiry + TimeDelta::seconds(1),
+                        repository_cooldown_since: cooldown_since,
+                    },
+                )
+                .unwrap()
+                .is_none()
         );
         assert!(
-            !SqlitePlanningAuthorityAdapter::renew_runtime_pr_validation_poll_lease(
-                &repo.workspace_dir(),
-                PrValidationPollLeaseRenewalRequest {
-                    record_key: record().key(),
-                    owner: "owner-a",
-                    token: "wrong-token",
-                    expected_expires_at: first_expiry,
-                    renewed_at: claimed_at + TimeDelta::seconds(30),
-                    renewed_expires_at: first_expiry + TimeDelta::seconds(30),
-                },
-            )
-            .unwrap()
+            !SqlitePlanningAuthorityAdapter::new()
+                .renew_runtime_pr_validation_poll_lease(
+                    &repo.workspace_dir(),
+                    PrValidationPollLeaseRenewalRequest {
+                        record_key: record().key(),
+                        owner: "owner-a",
+                        token: "wrong-token",
+                        expected_expires_at: first_expiry,
+                        renewed_at: claimed_at + TimeDelta::seconds(30),
+                        renewed_expires_at: first_expiry + TimeDelta::seconds(30),
+                    },
+                )
+                .unwrap()
         );
         let renewed_expiry = first_expiry + TimeDelta::seconds(30);
         assert!(
-            SqlitePlanningAuthorityAdapter::renew_runtime_pr_validation_poll_lease(
-                &repo.workspace_dir(),
-                PrValidationPollLeaseRenewalRequest {
-                    record_key: record().key(),
-                    owner: "owner-a",
-                    token: "token-a",
-                    expected_expires_at: first_expiry,
-                    renewed_at: claimed_at + TimeDelta::seconds(30),
-                    renewed_expires_at: renewed_expiry,
-                },
-            )
-            .unwrap()
+            SqlitePlanningAuthorityAdapter::new()
+                .renew_runtime_pr_validation_poll_lease(
+                    &repo.workspace_dir(),
+                    PrValidationPollLeaseRenewalRequest {
+                        record_key: record().key(),
+                        owner: "owner-a",
+                        token: "token-a",
+                        expected_expires_at: first_expiry,
+                        renewed_at: claimed_at + TimeDelta::seconds(30),
+                        renewed_expires_at: renewed_expiry,
+                    },
+                )
+                .unwrap()
         );
         let stale_settlement = PrValidationPollSettlement {
             polled_at: claimed_at + TimeDelta::seconds(31),
@@ -1367,56 +1374,60 @@ pub mod tests {
             rate_limit_reset_at: None,
         };
         assert!(
-            !SqlitePlanningAuthorityAdapter::settle_runtime_pr_validation_poll(
-                &repo.workspace_dir(),
-                record().key(),
-                "owner-a",
-                "token-a",
-                first_expiry,
-                &stale_settlement,
-            )
-            .unwrap(),
+            !SqlitePlanningAuthorityAdapter::new()
+                .settle_runtime_pr_validation_poll(
+                    &repo.workspace_dir(),
+                    record().key(),
+                    "owner-a",
+                    "token-a",
+                    first_expiry,
+                    &stale_settlement,
+                )
+                .unwrap(),
             "a stale expiry must not settle a renewed generation"
         );
         assert!(
-            SqlitePlanningAuthorityAdapter::try_claim_runtime_pr_validation_poll(
+            SqlitePlanningAuthorityAdapter::new()
+                .try_claim_runtime_pr_validation_poll(
+                    &repo.workspace_dir(),
+                    PrValidationPollLeaseClaimRequest {
+                        record_key: record().key(),
+                        owner: "owner-b",
+                        token: "token-b",
+                        claimed_at: renewed_expiry - TimeDelta::milliseconds(1),
+                        expires_at: renewed_expiry + TimeDelta::seconds(180),
+                        repository_cooldown_since: renewed_expiry - TimeDelta::seconds(30),
+                    },
+                )
+                .unwrap()
+                .is_none()
+        );
+        let takeover = SqlitePlanningAuthorityAdapter::new()
+            .try_claim_runtime_pr_validation_poll(
                 &repo.workspace_dir(),
                 PrValidationPollLeaseClaimRequest {
                     record_key: record().key(),
                     owner: "owner-b",
                     token: "token-b",
-                    claimed_at: renewed_expiry - TimeDelta::milliseconds(1),
+                    claimed_at: renewed_expiry,
                     expires_at: renewed_expiry + TimeDelta::seconds(180),
                     repository_cooldown_since: renewed_expiry - TimeDelta::seconds(30),
                 },
             )
             .unwrap()
-            .is_none()
-        );
-        let takeover = SqlitePlanningAuthorityAdapter::try_claim_runtime_pr_validation_poll(
-            &repo.workspace_dir(),
-            PrValidationPollLeaseClaimRequest {
-                record_key: record().key(),
-                owner: "owner-b",
-                token: "token-b",
-                claimed_at: renewed_expiry,
-                expires_at: renewed_expiry + TimeDelta::seconds(180),
-                repository_cooldown_since: renewed_expiry - TimeDelta::seconds(30),
-            },
-        )
-        .unwrap()
-        .expect("an expired owner must not block takeover");
+            .expect("an expired owner must not block takeover");
         assert_eq!(takeover.poll_attempt, 2);
         assert!(
-            !SqlitePlanningAuthorityAdapter::settle_runtime_pr_validation_poll(
-                &repo.workspace_dir(),
-                record().key(),
-                "owner-a",
-                "token-a",
-                renewed_expiry,
-                &stale_settlement,
-            )
-            .unwrap(),
+            !SqlitePlanningAuthorityAdapter::new()
+                .settle_runtime_pr_validation_poll(
+                    &repo.workspace_dir(),
+                    record().key(),
+                    "owner-a",
+                    "token-a",
+                    renewed_expiry,
+                    &stale_settlement,
+                )
+                .unwrap(),
             "the replaced owner/token pair must not settle the new generation"
         );
     }
@@ -1508,19 +1519,20 @@ pub mod tests {
             .expect("the scheduler must reach the provider");
 
         let expired_at = due_at + TimeDelta::seconds(180);
-        SqlitePlanningAuthorityAdapter::try_claim_runtime_pr_validation_poll(
-            &repo.workspace_dir(),
-            PrValidationPollLeaseClaimRequest {
-                record_key: record().key(),
-                owner: "owner-b",
-                token: "token-b",
-                claimed_at: expired_at,
-                expires_at: expired_at + TimeDelta::seconds(180),
-                repository_cooldown_since: expired_at - TimeDelta::seconds(30),
-            },
-        )
-        .unwrap()
-        .expect("another scheduler must take over the expired lease");
+        SqlitePlanningAuthorityAdapter::new()
+            .try_claim_runtime_pr_validation_poll(
+                &repo.workspace_dir(),
+                PrValidationPollLeaseClaimRequest {
+                    record_key: record().key(),
+                    owner: "owner-b",
+                    token: "token-b",
+                    claimed_at: expired_at,
+                    expires_at: expired_at + TimeDelta::seconds(180),
+                    repository_cooldown_since: expired_at - TimeDelta::seconds(30),
+                },
+            )
+            .unwrap()
+            .expect("another scheduler must take over the expired lease");
         release.send(()).unwrap();
 
         assert_eq!(

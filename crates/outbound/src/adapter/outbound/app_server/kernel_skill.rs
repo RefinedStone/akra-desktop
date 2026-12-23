@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 const SKILL_TEXT: &str =
-    include_str!("../../../../assets/app-server/hub-skills/akra-kernel/SKILL.md");
+    include_str!("../../../../../../assets/app-server/hub-skills/akra-kernel/SKILL.md");
 
 pub(super) fn agent_skill_root() -> Result<PathBuf> {
-    install(&crate::configuration::akra_home_dir()?.join("kernel-skills"))
+    install(&crate::runtime_roots::akra_home()?.join("kernel-skills"))
 }
 
 fn install(root: &Path) -> Result<PathBuf> {

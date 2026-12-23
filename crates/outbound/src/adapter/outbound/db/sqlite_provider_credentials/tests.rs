@@ -2,7 +2,7 @@ use super::*;
 use std::sync::{Arc, Barrier};
 
 struct Fixture {
-    root: PathBuf,
+    pub root: PathBuf,
     runtime: PathBuf,
 }
 impl Fixture {

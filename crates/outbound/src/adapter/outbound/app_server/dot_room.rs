@@ -40,7 +40,7 @@ pub(crate) type CurrentDotRoute = Arc<dyn Fn() -> Option<DotRoute> + Send + Sync
 /// 로컬 app-server 의 계정 사용량 읽기이다 (§5.5). 읽지 못하면 없다.
 pub(crate) type UsageReader = Arc<dyn Fn() -> Option<UsageReading> + Send + Sync>;
 
-pub(crate) struct DotRoomBackend {
+pub struct DotRoomBackend {
     dots: Arc<dyn DotsPort>,
     current: CurrentDotRoute,
     usage: UsageReader,
@@ -137,7 +137,7 @@ struct Reading {
 }
 
 impl DotRoomBackend {
-    pub(crate) fn new(
+    pub fn new(
         dots: Arc<dyn DotsPort>,
         current: CurrentDotRoute,
         usage: UsageReader,

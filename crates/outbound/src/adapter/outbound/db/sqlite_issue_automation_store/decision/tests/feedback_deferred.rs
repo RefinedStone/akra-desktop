@@ -5,15 +5,11 @@ use crate::application::port::outbound::issue_automation_store_port::{
 use crate::domain::issue_automation::policy::IssueAutomationGateAction;
 use crate::domain::issue_automation::source::{IssueSourceFailure, IssueSourceRead};
 
-fn human_policy() -> String {
-    AGENT_POLICY.replace("mode = \"auto\"", "mode = \"propose\"")
-}
-
 fn approved(fixture: &Fixture) -> StoredIssueDecision {
     observe(fixture, observation(fixture));
     let adapter = fixture.adapter();
     let (fence, item) = subject(fixture);
-    let assessment = assess(&item, Some(&human_policy()));
+    let assessment = assess(&item, Some(human_policy));
     adapter
         .save_triage(fixture.cwd(), fence, &assessment)
         .unwrap();
@@ -139,7 +135,7 @@ fn feedback_unconfirmed_resync_preserves_human_approval_and_gate_until_confirmed
         after_read.tracked.as_ref().unwrap().flags,
         before.tracked.as_ref().unwrap().flags
     );
-    let assessment = assess(&after_read, Some(&human_policy()));
+    let assessment = assess(&after_read, Some(human_policy));
     assert_eq!(assessment, original_assessment);
     let expected = IssueTriageFence {
         binding_run_revision: 0,
@@ -240,7 +236,7 @@ fn feedback_unconfirmed_batch_skips_only_its_issue_and_regular_unknown_still_inv
     let unknown = item(&fixture, &issue);
     assert_eq!(unknown.current, Some(unavailable));
     assert!(unknown.tracked.as_ref().unwrap().flags.unknown);
-    let assessment = assess(&unknown, Some(&human_policy()));
+    let assessment = assess(&unknown, Some(human_policy));
     assert!(assessment.basis().field_hash.is_none());
     assert_eq!(
         assessment

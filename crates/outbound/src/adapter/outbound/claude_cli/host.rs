@@ -23,7 +23,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 pub(super) use self::approvals::ApprovalInbox;
-pub(crate) use self::approvals::{PERMISSION_COMMAND, ask_permission};
+pub use self::approvals::{PERMISSION_COMMAND, ask_permission};
 use self::items::ItemReader;
 use self::records::ClaudeRecords;
 use self::state::{HostState, MAX_MESSAGE_BYTES};
@@ -45,7 +45,7 @@ const DUPLEX_BUFFER_BYTES: usize = 1 << 20;
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(8);
 const CONVERSATION_INSTRUCTION: &str = "The user talks to you in Akra Desktop. Shell commands run in a sandbox that can write only in the working directory and has no network. When a command needs more access, run it outside the sandbox: the user sees an approval request and can deny it. Do not work around a denied request.";
 
-pub(crate) struct ClaudeGatewayUpstream {
+pub struct ClaudeGatewayUpstream {
     host: Arc<ClaudeHost>,
     started_at: String,
     generation: watch::Sender<u64>,
@@ -70,7 +70,7 @@ struct PendingTurn {
 
 impl ClaudeGatewayUpstream {
     /// `directory` 는 이 host 전용 폴더이다. 없으면 만든다. `claude_config_dir` 은 Claude Code 의 설정 폴더이다.
-    pub(crate) fn open(directory: &Path, claude_config_dir: PathBuf) -> Result<Self> {
+    pub fn open(directory: &Path, claude_config_dir: PathBuf) -> Result<Self> {
         Self::with_worker(
             directory,
             claude_config_dir,

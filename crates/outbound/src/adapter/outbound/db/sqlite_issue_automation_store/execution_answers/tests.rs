@@ -1,10 +1,9 @@
+use super::super::test_support::automation_policy;
 use super::super::tests::{Fixture, transition_and_save};
 use super::*;
 use crate::application::port::outbound::issue_automation_store_port::{
     IssueAutomationStorePort, IssueExecutionSaveResult, IssueTriageFence, IssueTriageSaveResult,
 };
-use crate::application::service::issue_automation_policy::resolve_issue_automation_policy;
-use crate::application::service::issue_policy::issue_policy_version;
 use crate::domain::issue_automation::coordinator::{
     IssueWorkCheckpoint, IssueWorkOrder, issue_work_order_id,
 };
@@ -26,6 +25,7 @@ use crate::domain::issue_automation::triage::{IssueTriageInput, triage_issue};
 use crate::domain::issue_automation::{IssueAutomationFlag, IssueTransition, IssueTriageResult};
 use crate::domain::issue_policy::IssuePolicy;
 use crate::domain::issue_validation::IssueRequirements;
+use akra_issue_core::policy::issue_policy_version;
 use std::sync::{Arc, Barrier};
 
 const ANSWER: &str = "공유 정책을 통과한 사람의 실제 답변";
@@ -113,7 +113,7 @@ fn seed_issue(fixture: &Fixture, issue_id: &str) -> Prepared {
         .into_iter()
         .find(|item| item.issue == *tracked.reference())
         .unwrap();
-    let policy = resolve_issue_automation_policy(None, None).unwrap();
+    let policy = automation_policy(|_| {});
     let assessment = triage_issue(IssueTriageInput {
         issue: &item.issue,
         current: item.current.as_ref(),
@@ -980,7 +980,7 @@ fn version_seven_migration_preserves_completed_and_pending_owned_autonomy_fences
             command_id: "migration-autonomy-off".into(),
             level: IssueAutonomyLevel::Off,
             expected_revision: 0,
-            policy_version: resolve_issue_automation_policy(None, None).unwrap().version,
+            policy_version: automation_policy(|_| {}).version,
         };
         adapter
             .begin_issue_autonomy(fixture.cwd(), &intent)

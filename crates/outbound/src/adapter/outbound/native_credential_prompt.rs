@@ -11,9 +11,9 @@ mod native;
 #[cfg(test)]
 mod tests;
 
-pub(crate) struct NativeCredentialPromptAdapter;
+pub struct NativeCredentialPromptAdapter;
 /// Used only by the dedicated prompt subcommand, never by the Gateway service directly.
-pub(crate) struct NativeCredentialInputAdapter;
+pub struct NativeCredentialInputAdapter;
 
 impl NativePromptPort for NativeCredentialPromptAdapter {
     fn prompt(

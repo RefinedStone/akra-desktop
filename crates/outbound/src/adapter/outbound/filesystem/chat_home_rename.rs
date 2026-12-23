@@ -3,7 +3,7 @@ use std::path::{Component, Path};
 
 use super::no_replace_rename::publish_no_replace;
 
-pub(crate) fn publish_chat_home_entry(from: &Path, to: &Path) -> io::Result<()> {
+pub fn publish_chat_home_entry(from: &Path, to: &Path) -> io::Result<()> {
     let directory = migration_entry(from, to).ok_or(io::ErrorKind::InvalidInput)?;
     let source = from.symlink_metadata()?.file_type();
     if (directory && !source.is_dir()) || (!directory && !source.is_file()) {

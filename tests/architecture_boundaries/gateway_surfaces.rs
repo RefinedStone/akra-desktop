@@ -21,8 +21,8 @@ fn vault_restore_contract_stays_out_of_general_kernel_and_gateway_surfaces() {
             "src/composition/kernel_event_recorder.rs",
             "src/adapter/inbound/kernel_protocol",
             "src/adapter/inbound/gateway",
-            "src/adapter/outbound/gateway_kernel_client.rs",
-            "src/adapter/outbound/gateway_kernel_client",
+            "crates/outbound/src/adapter/outbound/gateway_kernel_client.rs",
+            "crates/outbound/src/adapter/outbound/gateway_kernel_client",
         ],
         &[
             "crate::application::port::outbound::evidence_vault_port",
@@ -62,8 +62,8 @@ fn raw_issue_snapshot_stays_out_of_general_kernel_and_gateway_surfaces() {
             "src/composition/kernel_event_recorder.rs",
             "src/adapter/inbound/kernel_protocol",
             "src/adapter/inbound/gateway",
-            "src/adapter/outbound/gateway_kernel_client.rs",
-            "src/adapter/outbound/gateway_kernel_client",
+            "crates/outbound/src/adapter/outbound/gateway_kernel_client.rs",
+            "crates/outbound/src/adapter/outbound/gateway_kernel_client",
         ],
         &["issue_snapshot_port", "IssueRawFields", "IssueSnapshot"],
     );

@@ -9,7 +9,7 @@ use crate::application::port::outbound::repository_state_port::RepositoryStatePo
 use crate::domain::kernel_event::RepositoryState;
 use crate::{git_subprocess, subprocess};
 
-pub(crate) struct GitRepositoryStateAdapter;
+pub struct GitRepositoryStateAdapter;
 
 impl RepositoryStatePort for GitRepositoryStateAdapter {
     fn repository_state(&self, workspace_dir: &str) -> Result<Option<RepositoryState>> {
@@ -26,7 +26,7 @@ impl RepositoryStatePort for GitRepositoryStateAdapter {
 
 impl GitRepositoryStateAdapter {
     /// `path` 가 속한 작업 트리의 맨 위 폴더이다. git 작업 트리가 아니면 `None` 이다.
-    pub(crate) fn worktree_root(path: &Path) -> Result<Option<String>> {
+    pub fn worktree_root(path: &Path) -> Result<Option<String>> {
         git_line(path, &["rev-parse", "--show-toplevel"])
     }
 }

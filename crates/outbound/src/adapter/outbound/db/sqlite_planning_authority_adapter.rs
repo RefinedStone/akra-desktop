@@ -89,7 +89,7 @@ mod telegram_issue_notifications;
 mod telegram_global_runner_lease;
 // workspace path를 canonical repo root와 authority DB 위치로 해석하는 모듈이다.
 mod workspace_paths;
-pub(crate) use workspace_paths::legacy_diagnosis::PlanningLegacyNamespaceAdapter;
+pub use workspace_paths::legacy_diagnosis::PlanningLegacyNamespaceAdapter;
 
 use self::active_documents::{
     apply_active_workspace_record, remove_active_documents, set_active_document,
@@ -1165,7 +1165,7 @@ impl SqlitePlanningAuthorityAdapter {
     `planning_revision`을 올리는 이유는 active snapshot 변경이 없는 요청을 runtime/poller에게 새
     planning 상태처럼 알리지 않기 위해서이다.
     */
-    pub(crate) fn replace_active_planning_file(
+    pub fn replace_active_planning_file(
         workspace_dir: &str,
         relative_path: &str,
         body: Option<&str>,
@@ -2615,7 +2615,7 @@ fn windows_authority_store_anyhow_error_is_transient(error: &anyhow::Error) -> b
 impl SqlitePlanningAuthorityAdapter {
     /// 저장소 runtime 디렉터리를 현재 사용자 전용으로 준비하고 그 위치를 돌려준다 (plan 18 K3-4). 커널 잠금처럼
     /// DB 가 아닌 저장소 단위 파일도 authority store 와 같은 디렉터리와 같은 보안 규칙을 쓴다.
-    pub(crate) fn prepare_private_runtime_directory(
+    pub fn prepare_private_runtime_directory(
         workspace_dir: &str,
     ) -> Result<PlanningAuthorityLocation> {
         let location = Self::resolve_authority_location_from_workspace(workspace_dir)?;
@@ -2623,7 +2623,7 @@ impl SqlitePlanningAuthorityAdapter {
     }
 
     /// Prepare only this already verified authority location; never resolve the workspace again.
-    pub(crate) fn prepare_resolved_private_runtime_directory(
+    pub fn prepare_resolved_private_runtime_directory(
         location: PlanningAuthorityLocation,
     ) -> Result<PlanningAuthorityLocation> {
         let _directory_anchors =
@@ -3640,6 +3640,10 @@ fn table_exists(connection: &Connection, table_name: &str) -> Result<bool> {
         .map(|value| value.is_some())
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
+#[cfg(feature = "test-support")]
+pub use work_orders::test_support as work_orders_test_support;
 #[cfg(test)]
 // adapter 통합 성격의 DB 저장 테스트를 별도 파일로 분리해 production code 흐름을 작게 유지한다.
 mod tests;

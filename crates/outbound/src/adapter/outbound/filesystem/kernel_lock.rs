@@ -22,7 +22,7 @@ const HOLDER_RECORD_MAX_BYTES: u64 = 4096;
 const HOLDER_RECORD_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(50);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RepositoryKernelOwner {
+pub enum RepositoryKernelOwner {
     Gateway,
     Command,
 }
@@ -37,7 +37,7 @@ impl RepositoryKernelOwner {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum KernelLockHolder {
+pub enum KernelLockHolder {
     Current(RepositoryKernelOwner),
     LegacyTui,
 }
@@ -53,14 +53,14 @@ impl KernelLockHolder {
 
 /// 저장소 하나의 커널 잠금이다. 버리면 잠금이 풀린다.
 #[derive(Debug)]
-pub(crate) struct RepositoryKernelLock {
+pub struct RepositoryKernelLock {
     file: File,
     repository_key: String,
 }
 
 impl RepositoryKernelLock {
     /// 저장소 신원이다. 같은 저장소의 worktree 들은 같은 값을 갖는다. 저장소별 커널 목록의 키로 쓴다.
-    pub(crate) fn repository_key(&self) -> &str {
+    pub fn repository_key(&self) -> &str {
         &self.repository_key
     }
 }
@@ -77,12 +77,12 @@ impl Drop for RepositoryKernelLock {
 
 /// 다른 프로세스가 이 저장소의 커널 잠금을 쥐고 있다. 호출자는 `downcast_ref` 로 이 경우를 가린다.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RepositoryKernelLockHeld {
+pub struct RepositoryKernelLockHeld {
     pub(crate) repository_root: String,
     pub(crate) lock_path: PathBuf,
     pub(crate) holder: Option<String>,
     /// Missing for old kernels or unreadable holder metadata. Never infer a TUI from this value.
-    pub(crate) owner: Option<KernelLockHolder>,
+    pub owner: Option<KernelLockHolder>,
 }
 
 impl fmt::Display for RepositoryKernelLockHeld {
@@ -106,21 +106,21 @@ impl fmt::Display for RepositoryKernelLockHeld {
 
 impl std::error::Error for RepositoryKernelLockHeld {}
 
-pub(crate) struct RepositoryKernelLockAdapter;
+pub struct RepositoryKernelLockAdapter;
 
 impl RepositoryKernelLockAdapter {
     /// `location` 저장소의 커널 잠금을 잡는다. `location.runtime_dir` 은 이미 준비된 사용자 전용 디렉터리여야
     /// 한다. composition 이 planning 기준 데이터의 위치로 준비해서 넘긴다. 다른 프로세스가 쥐고 있으면
     /// `RepositoryKernelLockHeld` 오류를 돌려준다.
-    #[cfg(test)]
-    pub(crate) fn acquire(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn acquire(
         location: PlanningAuthorityLocation,
         workspace_dir: &str,
     ) -> Result<RepositoryKernelLock> {
         Self::acquire_with_record(location, workspace_dir, KernelLockHolder::LegacyTui)
     }
 
-    pub(crate) fn acquire_for_owner(
+    pub fn acquire_for_owner(
         location: PlanningAuthorityLocation,
         workspace_dir: &str,
         owner: RepositoryKernelOwner,

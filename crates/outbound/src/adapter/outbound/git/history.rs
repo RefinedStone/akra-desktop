@@ -44,7 +44,7 @@ const COMMIT_DIFF_STDERR_LIMIT_BYTES: usize = 64 * 1024;
 
 mod filter;
 
-pub(crate) struct GitHistoryAdapter;
+pub struct GitHistoryAdapter;
 
 impl GitHistoryPort for GitHistoryAdapter {
     fn filtered_page(
@@ -470,9 +470,6 @@ mod tests {
 
     use super::*;
     use crate::test_utils::git_command;
-
-    #[path = "filter_tests.rs"]
-    mod filter_tests;
 
     fn git(directory: &Path, args: &[&str]) {
         let status = git_command()

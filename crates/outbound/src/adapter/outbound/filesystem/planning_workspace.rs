@@ -789,7 +789,7 @@ mod tests {
     use crate::application::port::outbound::planning_workspace_port::{
         PlanningDraftFileRecord, PlanningWorkspacePort, RepoScopedPlanningWorkspacePort,
     };
-    use crate::application::service::planning::RESULT_OUTPUT_FILE_PATH;
+    use crate::domain::planning::RESULT_OUTPUT_FILE_PATH;
     use std::sync::{Arc, Barrier};
     use std::time::{SystemTime, UNIX_EPOCH};
 

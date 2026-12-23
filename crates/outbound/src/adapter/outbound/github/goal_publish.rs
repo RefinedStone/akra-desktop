@@ -627,7 +627,7 @@ impl Publication<'_> {
     }
 }
 
-pub(crate) struct GoalPublisher(pub(crate) std::path::PathBuf);
+pub struct GoalPublisher(pub std::path::PathBuf);
 impl crate::application::port::outbound::goal_port::PublishGoalPort for GoalPublisher {
     fn publish(
         &self,

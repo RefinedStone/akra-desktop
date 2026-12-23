@@ -9,8 +9,8 @@ use crate::application::port::outbound::vault_key_store_port::VaultKeyStoreError
 
 use super::{generate_key, safe_error, unavailable, validate_loaded};
 
-#[cfg(test)]
-pub(crate) mod diagnostics;
+#[cfg(any(test, feature = "test-support"))]
+pub mod diagnostics;
 mod journal;
 use journal::{Journal, Phase, State};
 
@@ -19,7 +19,7 @@ const SCOPE_DOMAIN: &[u8] = b"akra-evidence-vault-key-initialization-scope-v1\0"
 const FINGERPRINT_DOMAIN: &[u8] = b"akra-evidence-vault-key-initialization-fingerprint-v1\0";
 
 /// OS 저장 I/O는 adapter 내부에만 있다. 공개 port는 교체 저장을 노출하지 않는다.
-pub(crate) trait CredentialBackend: Send + Sync {
+pub trait CredentialBackend: Send + Sync {
     fn load(&self) -> Result<Option<VaultKey>, VaultKeyStoreError>;
     fn store(&self, key: &VaultKey) -> Result<(), VaultKeyStoreError>;
 }
@@ -35,7 +35,7 @@ pub(super) fn get_or_create(
     for _ in 0..MAX_STATE_RETRIES {
         let observed = journal.snapshot()?;
         // 외부 keyring I/O 중 SQLite writer lock을 보유하지 않는다.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         diagnostics::step("credential_load");
         let loaded = credential.load();
         journal.verify_identity()?;
@@ -99,14 +99,14 @@ fn store_once(
     credential: &dyn CredentialBackend,
 ) -> Result<VaultKey, VaultKeyStoreError> {
     journal.verify_identity()?;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     diagnostics::step("credential_store");
     let stored = credential.store(&candidate);
     journal.verify_identity()?;
     // 오류는 원격 미실행의 증명이 아니다. Pending을 지우거나 같은 요청을 재전송하지 않는다.
     stored.map_err(|_| unavailable())?;
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     diagnostics::step("credential_readback");
     let loaded = credential.load();
     journal.verify_identity()?;

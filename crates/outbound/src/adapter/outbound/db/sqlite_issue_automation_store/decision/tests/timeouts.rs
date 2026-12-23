@@ -16,10 +16,10 @@ fn timeout_assessment(
     item: &IssueCollectionItem,
     action: &str,
 ) -> IssueTriageAssessment {
-    let source = format!(
-        "[binding.github]\nmode=\"gated\"\n[authority]\nautonomy_cap=\"gated\"\n[select]\nmode=\"all_open\"\ntrusted_actors=[{{provider=\"github\",server_id=\"github.com\",actor_id=\"U_author\"}}]\n[gates.gated.normal]\nstart=\"{action}\"\n"
-    );
-    let policy = resolve_issue_automation_policy(Some(&source), None).unwrap();
+    let policy = automation_policy(|policy| {
+        trust_github_actor(policy, IssueAutomationAutonomy::Gated, "U_author");
+        policy.gates.gated.normal.start = serde_json::from_value(action.into()).unwrap();
+    });
     triage_issue(IssueTriageInput {
         runtime_selection_revision: fixture
             .adapter()

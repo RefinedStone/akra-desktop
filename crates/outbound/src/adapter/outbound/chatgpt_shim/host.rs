@@ -54,7 +54,7 @@ const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/
 
 pub(super) type ConnectionId = u64;
 
-pub(super) struct ChatgptShimState {
+pub struct ChatgptShimState {
     pub(super) goals: Option<Arc<dyn GoalControllerPort>>,
     pub(super) owner: Option<
         std::sync::Weak<
@@ -83,11 +83,11 @@ pub(super) struct ChatgptShimState {
 }
 
 /// A turn that waits for the ChatGPT page (plan 37 §5.2). The turn id is the driver request id.
-pub(super) struct PendingTurn {
-    pub(super) execution: Option<crate::domain::goal::ExecutionIntent>,
+pub struct PendingTurn {
+    pub execution: Option<crate::domain::goal::ExecutionIntent>,
     pub(super) previous_goal_turn: Option<String>,
-    pub(super) thread_id: String,
-    pub(super) turn_id: String,
+    pub thread_id: String,
+    pub turn_id: String,
     pub(super) instruction: String,
     /// Uploaded before the text. Empty for a resumed turn, which is never sent again.
     pub(super) images: Vec<ChatPageImage>,
@@ -95,9 +95,9 @@ pub(super) struct PendingTurn {
     pub(super) started_ms: i64,
     pub(super) driver_input: Option<ChatgptDriverInput>,
     /// Left in progress by the previous run. The runner only observes it and never sends again.
-    pub(super) resumed: bool,
+    pub resumed: bool,
     /// The thread's tool host view. `None` sends without a connector.
-    pub(super) tools: Option<ChatgptToolSource>,
+    pub tools: Option<ChatgptToolSource>,
 }
 
 /// 요청 처리의 실패이다. 응답의 JSON-RPC 오류가 된다.
@@ -204,13 +204,13 @@ impl ChatgptShimState {
         self.store.fail_append_after(successful_writes);
     }
 
-    pub(super) fn connect(&mut self, outbox: UnboundedSender<String>) -> ConnectionId {
+    pub fn connect(&mut self, outbox: UnboundedSender<String>) -> ConnectionId {
         self.next_connection += 1;
         self.connections.insert(self.next_connection, outbox);
         self.next_connection
     }
 
-    pub(super) fn disconnect(&mut self, connection: ConnectionId) {
+    pub fn disconnect(&mut self, connection: ConnectionId) {
         self.connections.remove(&connection);
         self.revoke_approvals(connection, None);
         for subscribers in self.subscribers.values_mut() {
@@ -220,7 +220,7 @@ impl ChatgptShimState {
 
     /// 접속이 보낸 글자 프레임 하나를 처리한다. 요청이면 응답을 보낸다. 서버 요청의 응답은 도구 승인 카드의
     /// 선택이다 (C3). 알림은 버린다. 돌려주는 턴은 호출한 쪽이 runner 로 넘긴다.
-    pub(super) fn handle_text(&mut self, connection: ConnectionId, text: &str) -> Vec<PendingTurn> {
+    pub fn handle_text(&mut self, connection: ConnectionId, text: &str) -> Vec<PendingTurn> {
         let Ok(Value::Object(message)) = serde_json::from_str::<Value>(text) else {
             return Vec::new();
         };
@@ -855,7 +855,7 @@ impl ChatgptShimState {
     }
 
     /// Reconcile existing requests before reserving another turn.
-    pub(super) fn tick_goals(&mut self) -> Vec<PendingTurn> {
+    pub fn tick_goals(&mut self) -> Vec<PendingTurn> {
         if (!self.connections.is_empty() || self.has_web_owner())
             && let Some(service) = self.goals.clone()
             && service.tick(self, now_millis()).is_err()
@@ -880,7 +880,7 @@ impl ChatgptShimState {
                 .is_some_and(|goals| goals.has_pending_work())
     }
 
-    pub(super) fn unfinished_turns(&self) -> Vec<PendingTurn> {
+    pub fn unfinished_turns(&self) -> Vec<PendingTurn> {
         self.store
             .threads()
             .iter()
@@ -1016,11 +1016,11 @@ impl ChatgptShimState {
         })
     }
 
-    pub(super) fn stop_requested(&self, turn_id: &str) -> bool {
+    pub fn stop_requested(&self, turn_id: &str) -> bool {
         self.stops.contains(turn_id)
     }
 
-    pub(super) fn conversation_url(&self, thread_id: &str) -> Option<String> {
+    pub fn conversation_url(&self, thread_id: &str) -> Option<String> {
         self.store
             .thread(thread_id)?
             .record
@@ -1440,7 +1440,7 @@ fn is_user_input_list(input: &Value) -> bool {
     static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
     let validator = VALIDATOR.get_or_init(|| {
         let root: Value = serde_json::from_str(include_str!(
-            "../../../../schema/codex_app_server_protocol.v2.schemas.json"
+            "../../../../../../schema/codex_app_server_protocol.v2.schemas.json"
         ))
         .expect("bundled v2 schema parses");
         let schema = json!({

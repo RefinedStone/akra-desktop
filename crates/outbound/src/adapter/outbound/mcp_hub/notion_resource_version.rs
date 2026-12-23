@@ -13,12 +13,12 @@ use crate::domain::work_context::ExternalResourceRef;
 
 const SERVER: &str = "notion";
 
-pub(crate) struct NotionResourceVersionAdapter {
+pub struct NotionResourceVersionAdapter {
     backend: Arc<dyn McpHubBackendPort>,
 }
 
 impl NotionResourceVersionAdapter {
-    pub(crate) fn new(backend: Arc<dyn McpHubBackendPort>) -> Self {
+    pub fn new(backend: Arc<dyn McpHubBackendPort>) -> Self {
         Self { backend }
     }
 }

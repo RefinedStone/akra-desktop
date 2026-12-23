@@ -12,7 +12,7 @@ use super::super::new_uuid;
 use crate::private_directory::ensure_private_directory;
 
 /// 숨은 명령이다. 인자는 턴의 폴더 하나이다.
-pub(crate) const PERMISSION_COMMAND: &str = "claude-permission-request";
+pub const PERMISSION_COMMAND: &str = "claude-permission-request";
 const APPROVALS_DIRECTORY: &str = "approvals";
 const REQUEST_SUFFIX: &str = ".request.json";
 const ANSWER_SUFFIX: &str = ".answer.json";
@@ -144,7 +144,7 @@ impl ToolRequest {
 }
 
 /// hook 프로세스의 본문이다. 답이 오거나 턴이 끝날 때까지 기다린다.
-pub(crate) fn ask_permission(
+pub fn ask_permission(
     directory: &Path,
     mut hook_input: impl Read,
     mut hook_output: impl Write,

@@ -8,7 +8,7 @@ mod directory;
 mod files;
 #[path = "windows/lease.rs"]
 mod lease;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "windows/test_hooks.rs"]
 mod test_hooks;
 #[cfg(test)]
@@ -57,7 +57,7 @@ pub(super) fn remove_observed_file(root: &Path, relative: &Path, observed: &str)
     write::remove_observed_file(root, super::record_name(relative)?, observed)
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub(super) use test_hooks::install_after_atomic_replace_error_hook;
 #[cfg(test)]
-pub(super) use test_hooks::{
-    install_after_atomic_replace_error_hook, install_before_atomic_replace_hook,
-};
+pub(super) use test_hooks::install_before_atomic_replace_hook;

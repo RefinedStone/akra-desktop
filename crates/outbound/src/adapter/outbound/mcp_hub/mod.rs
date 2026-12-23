@@ -27,8 +27,8 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value, json};
 use toml_edit::{Array, DocumentMut, Item, Table, value};
 
-pub(crate) use self::gateway_client::GatewayRoutedMcpHubBackend;
-pub(crate) use self::notion_resource_version::NotionResourceVersionAdapter;
+pub use self::gateway_client::GatewayRoutedMcpHubBackend;
+pub use self::notion_resource_version::NotionResourceVersionAdapter;
 use self::session::HubAppServerSession;
 use crate::application::port::outbound::mcp_hub_backend_port::McpHubBackendPort;
 use crate::application::port::outbound::mcp_write_approval_port::{
@@ -48,7 +48,7 @@ const CONFIG_LOCK_FILE: &str = ".config.toml.lock";
 const SKILLS_DIRECTORY: &str = "agent-skills";
 const SKILL_NAME: &str = "akra-mcp-hub";
 const SKILL_TEXT: &str =
-    include_str!("../../../../assets/app-server/hub-skills/akra-mcp-hub/SKILL.md");
+    include_str!("../../../../../../assets/app-server/hub-skills/akra-mcp-hub/SKILL.md");
 // thread/start 와 상태 조회는 MCP 서버의 handshake 를 기다린다. 원격 서버의 첫 연결을 고려한 값이다.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(600);
@@ -57,7 +57,7 @@ const STATUS_PAGE_LIMIT: u64 = 100;
 /// 상주 엔진이 이 시간 동안 쓰이지 않으면 Gateway 가 내린다. 커널의 한가한 시간과 같다.
 const RESIDENT_IDLE_LIMIT: Duration = Duration::from_secs(600);
 
-pub(crate) struct CodexMcpHubBackend {
+pub struct CodexMcpHubBackend {
     home: PathBuf,
     // None 이면 명령마다 app-server 를 띄우고 끝낸다. Some 이면 Gateway 처럼 app-server 를 유지한다.
     resident: Option<Mutex<Option<ResidentEngine>>>,
@@ -75,12 +75,12 @@ struct ResidentEngine {
 }
 
 impl CodexMcpHubBackend {
-    pub(crate) fn from_environment() -> Result<Self> {
+    pub fn from_environment() -> Result<Self> {
         Ok(Self::with_home(hub_home()?))
     }
 
     /// Gateway 용이다. 첫 요청에 app-server 를 띄우고, reload 나 한가한 시간이 지날 때까지 유지한다.
-    pub(crate) fn resident_from_environment() -> Result<Self> {
+    pub fn resident_from_environment() -> Result<Self> {
         Ok(Self {
             home: hub_home()?,
             resident: Some(Mutex::new(None)),
@@ -98,7 +98,7 @@ impl CodexMcpHubBackend {
         }
     }
 
-    pub(crate) fn with_write_approver(mut self, approver: Arc<dyn McpWriteApprovalPort>) -> Self {
+    pub fn with_write_approver(mut self, approver: Arc<dyn McpWriteApprovalPort>) -> Self {
         self.write_approver = Some(approver);
         self
     }
@@ -152,7 +152,7 @@ impl CodexMcpHubBackend {
         }
     }
 
-    pub(crate) fn home(&self) -> &Path {
+    pub fn home(&self) -> &Path {
         &self.home
     }
 
@@ -583,7 +583,7 @@ fn write_agent_skill(home: &Path) -> Result<()> {
 }
 
 fn hub_home() -> Result<PathBuf> {
-    Ok(crate::configuration::akra_home_dir()?.join(HUB_DIRECTORY))
+    Ok(crate::runtime_roots::akra_home()?.join(HUB_DIRECTORY))
 }
 
 fn registered_servers_in(document: &DocumentMut) -> Vec<McpHubServerSpec> {

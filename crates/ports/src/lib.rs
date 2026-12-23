@@ -66,6 +66,11 @@
 #![deny(dead_code)]
 
 pub mod application;
+/// Fixtures of the ports for the tests of other crates.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_utils {
+    pub mod vault_binding;
+}
 
 use akra_domain::domain;
 use akra_platform::configuration;

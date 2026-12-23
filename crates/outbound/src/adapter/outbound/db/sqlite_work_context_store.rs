@@ -112,22 +112,22 @@ END;
 INSERT INTO resource_metadata_fts (resource_metadata_fts) VALUES ('rebuild');
 ";
 
-pub(crate) struct SqliteWorkContextStore {
+pub struct SqliteWorkContextStore {
     path: PathBuf,
     // 첫 요청에 연다. Gateway 가 장부를 쓰지 않으면 파일을 만들지 않는다.
     connection: Mutex<Option<Connection>>,
 }
 
 impl SqliteWorkContextStore {
-    pub(crate) fn from_environment() -> Result<Self> {
+    pub fn from_environment() -> Result<Self> {
         Ok(Self::at(
-            crate::configuration::akra_home_dir()?
+            crate::runtime_roots::akra_home()?
                 .join(DIRECTORY)
                 .join(FILE),
         ))
     }
 
-    pub(crate) fn at(path: PathBuf) -> Self {
+    pub fn at(path: PathBuf) -> Self {
         Self {
             path,
             connection: Mutex::new(None),

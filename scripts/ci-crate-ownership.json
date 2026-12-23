@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 6,
+  "revision": 7,
   "baselineSha": "caf1da09aa561d1510b3271cc663b8e5bf3a0690",
   "rootPackage": "akra-ade",
   "packages": [
@@ -12,6 +12,7 @@
         "akra-domain",
         "akra-issue-core",
         "akra-native",
+        "akra-outbound",
         "akra-platform",
         "akra-ports",
         "akra-verification",
@@ -69,6 +70,30 @@
         "crates/native/"
       ],
       "externalInputs": []
+    },
+    {
+      "name": "akra-outbound",
+      "manifest": "crates/outbound/Cargo.toml",
+      "state": "active",
+      "workspaceDependencies": [
+        "akra-domain",
+        "akra-issue-core",
+        "akra-native",
+        "akra-platform",
+        "akra-ports",
+        "akra-verification",
+        "akra-verification-native"
+      ],
+      "consumerCoverage": "full",
+      "nativeTests": "contracts",
+      "sourcePrefixes": [
+        "crates/outbound/"
+      ],
+      "externalInputs": [
+        "assets/app-server/",
+        "schema/codex_app_server_protocol.server_request.schema.json",
+        "schema/codex_app_server_protocol.v2.schemas.json"
+      ]
     },
     {
       "name": "akra-platform",
@@ -1554,6 +1579,22 @@
       ],
       "features": "default-and-all",
       "ignored": "preserve"
+    },
+    {
+      "source": "src/adapter/outbound/",
+      "destination": "crates/outbound/src/adapter/outbound/",
+      "owner": "akra-outbound",
+      "kind": "production-and-split-unit-tests",
+      "oldTestPrefix": "adapter::outbound::",
+      "newTestPrefix": "adapter::outbound::",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "features": "default-and-all",
+      "ignored": "preserve",
+      "retainedRoot": "src/adapter/outbound keeps the unit tests that need services or composition, with the same test names. It has no product code."
     }
   ],
   "nativeCandidates": [

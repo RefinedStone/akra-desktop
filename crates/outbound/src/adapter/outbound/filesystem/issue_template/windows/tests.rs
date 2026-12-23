@@ -11,7 +11,7 @@ const LIMIT: usize = 1024 * 1024;
 
 struct Fixture {
     container: PathBuf,
-    workspace: PathBuf,
+    pub workspace: PathBuf,
 }
 
 impl Fixture {

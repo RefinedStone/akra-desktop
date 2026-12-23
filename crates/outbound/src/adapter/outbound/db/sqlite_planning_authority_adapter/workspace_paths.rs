@@ -66,13 +66,13 @@ struct RepositoryPathResolution {
 
 impl SqlitePlanningAuthorityAdapter {
     /// The restart registry shares the authority profile, including its test isolation.
-    pub(crate) fn authority_home_root() -> Result<PathBuf> {
+    pub fn authority_home_root() -> Result<PathBuf> {
         akra_home_root()
     }
 
     /// Read an existing Git incarnation and its real primary checkout without initializing either.
     /// Only an existing non-Git directory is unsupported; broken or missing Git identity is an error.
-    pub(crate) fn resolve_existing_repository_kernel_location(
+    pub fn resolve_existing_repository_kernel_location(
         workspace_dir: &str,
     ) -> Result<Option<PlanningAuthorityLocation>> {
         let workspace_root = fs::canonicalize(workspace_dir)
@@ -135,7 +135,7 @@ impl SqlitePlanningAuthorityAdapter {
     }
 
     /// 기존 marker만 읽는다. 상세 조회가 repository incarnation이나 store를 만들지 않는다.
-    pub(crate) fn resolve_authority_location_for_read(
+    pub fn resolve_authority_location_for_read(
         workspace_dir: &str,
     ) -> Result<Option<PlanningAuthorityLocation>> {
         Self::read_location(workspace_dir, false)
@@ -143,7 +143,7 @@ impl SqlitePlanningAuthorityAdapter {
 
     /// A conversation allocation always belongs to a Git repository. Do not mistake an
     /// unavailable Git identity for an empty directory-scoped store.
-    pub(crate) fn resolve_worktree_location_for_read(
+    pub fn resolve_worktree_location_for_read(
         workspace_dir: &str,
     ) -> Result<Option<PlanningAuthorityLocation>> {
         Self::read_location(workspace_dir, true)
@@ -241,7 +241,7 @@ impl SqlitePlanningAuthorityAdapter {
     /// 커널 작업 공간의 기준 checkout 이다 (plan 18 K3-5). git 이 아닌 폴더는 정규화한 그 폴더이고, git 저장소는
     /// 대표 checkout 이다. 대표 checkout 이 없으면 `None` 이다. 그 저장소는 어느 worktree 에서 붙느냐에 따라 병렬
     /// pool 위치가 바뀌므로 커널의 기준으로 쓰지 않는다.
-    pub(crate) fn resolve_primary_checkout_root(workspace_dir: &str) -> Result<Option<PathBuf>> {
+    pub fn resolve_primary_checkout_root(workspace_dir: &str) -> Result<Option<PathBuf>> {
         Ok(match resolve_repository_paths(workspace_dir)? {
             Some(paths) => paths.primary_checkout_root,
             None => Some(canonicalize_best_effort(Path::new(workspace_dir))),
@@ -270,7 +270,7 @@ impl SqlitePlanningAuthorityAdapter {
         Ok(resolve_primary_checkout_root(workspace_dir, &common_dir))
     }
 
-    pub(crate) fn resolve_active_workspace_root(workspace_dir: &str) -> PathBuf {
+    pub fn resolve_active_workspace_root(workspace_dir: &str) -> PathBuf {
         Self::resolve_authority_location_from_workspace(workspace_dir)
             .map(|location| PathBuf::from(location.canonical_repo_root))
             .unwrap_or_else(|_| canonicalize_best_effort(Path::new(workspace_dir)))
@@ -292,7 +292,7 @@ impl SqlitePlanningAuthorityAdapter {
     이 계산을 한 곳에 모아 두면 나머지 DB 모듈은 "DB를 어디에 둘 것인가"를 다시 판단하지 않고
     location 값만 따라갈 수 있다.
     */
-    pub(crate) fn resolve_authority_location_from_workspace(
+    pub fn resolve_authority_location_from_workspace(
         workspace_dir: &str,
     ) -> Result<PlanningAuthorityLocation> {
         let workspace_root = canonicalize_best_effort(Path::new(workspace_dir));

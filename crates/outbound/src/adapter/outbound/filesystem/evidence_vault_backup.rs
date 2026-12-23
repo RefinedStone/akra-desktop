@@ -221,7 +221,7 @@ fn authenticated_records(
 }
 
 /// Authenticates records without resolving a destination path, reading credentials, or installing anything.
-pub(crate) fn inspect_archive(
+pub fn inspect_archive(
     bytes: &str,
     key: &VaultRecoveryKey,
 ) -> Result<(u32, Vec<IssueProjectScope>), VaultBackupError> {

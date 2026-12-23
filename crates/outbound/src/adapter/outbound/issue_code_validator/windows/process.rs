@@ -529,7 +529,7 @@ fn verify_and_resume(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{profile::Profile, storage, tests::Fixture};
+    use super::super::{profile::Profile, storage, test_support::Fixture};
     use super::*;
 
     #[test]

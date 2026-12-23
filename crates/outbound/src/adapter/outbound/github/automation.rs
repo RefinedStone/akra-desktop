@@ -37,7 +37,7 @@ use crate::domain::parallel_mode::{
 use crate::git_subprocess;
 use crate::subprocess;
 
-pub(crate) mod protected_push;
+pub mod protected_push;
 
 pub struct GithubAutomationAdapter;
 
@@ -45,8 +45,10 @@ const FROZEN_GITHUB_REMOTE_NAME: &str = "akra-frozen-delivery-target";
 const MAX_FROZEN_REMOTE_BRANCHES_PER_PREFIX: usize = 4096;
 const FROZEN_GITHUB_TOKEN_ENV_VAR: &str = "AKRA_FROZEN_GITHUB_TOKEN";
 const FROZEN_GITHUB_LOGIN_ENV_VAR: &str = "AKRA_FROZEN_GITHUB_LOGIN";
-const EMBEDDED_GITHUB_HELPER: &[u8] =
-    include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/gh-akra.sh"));
+const EMBEDDED_GITHUB_HELPER: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../scripts/gh-akra.sh"
+));
 const REQUIRED_GITHUB_HELPER_TOOLS: &[&str] = &[
     "sh", "git", "cat", "curl", "grep", "python3", "mktemp", "rm",
 ];
@@ -336,7 +338,7 @@ impl GithubAutomationPort for GithubAutomationAdapter {
             run_git_stdout(repo_root, &["remote", "get-url", "--push", push_remote])?;
         let push_url = match credential_redacted_canonical_github_push_url(&raw_push_url) {
             Some(push_url) => push_url,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             None if is_test_local_push_url(&raw_push_url) => raw_push_url.trim().to_string(),
             None => {
                 return Err(anyhow!(
@@ -345,7 +347,7 @@ impl GithubAutomationPort for GithubAutomationAdapter {
             }
         };
         if !push_url.starts_with("https://github.com/") {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if is_test_local_push_url(&push_url) {
                 return Ok(push_url);
             }
@@ -1168,7 +1170,7 @@ fn untrusted_executable_roots(repo_root: &str) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     for path in [
         PathBuf::from(repo_root),
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+        crate::source_checkout().to_path_buf(),
     ] {
         let canonical = fs::canonicalize(&path).unwrap_or(path);
         if !roots.contains(&canonical) {
@@ -1674,7 +1676,7 @@ fn safe_login(value: Option<OsString>) -> Option<OsString> {
 }
 
 fn validate_credential_redacted_push_url(value: &str) -> Result<()> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if is_test_local_push_url(value) {
         return Ok(());
     }
@@ -1686,9 +1688,35 @@ fn validate_credential_redacted_push_url(value: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static TEST_LOCAL_PUSH_ALLOWED: std::cell::Cell<bool> = const { std::cell::Cell::new(cfg!(test)) };
+}
+
+/// 다른 crate 의 시험이 자기 thread 에서만 로컬 저장소로의 push 를 허용한다. 이 값이 없으면 제품 규칙이다.
+#[cfg(any(test, feature = "test-support"))]
+#[must_use]
+pub struct LocalPushTestGuard(bool);
+
+#[cfg(any(test, feature = "test-support"))]
+impl LocalPushTestGuard {
+    pub fn allow() -> Self {
+        Self(TEST_LOCAL_PUSH_ALLOWED.replace(true))
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Drop for LocalPushTestGuard {
+    fn drop(&mut self) {
+        TEST_LOCAL_PUSH_ALLOWED.set(self.0);
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
 fn is_test_local_push_url(value: &str) -> bool {
-    !value.chars().any(char::is_control) && Path::new(value).is_absolute()
+    TEST_LOCAL_PUSH_ALLOWED.get()
+        && !value.chars().any(char::is_control)
+        && Path::new(value).is_absolute()
 }
 
 fn validated_source_common_objects(repo_root: &str) -> Result<PathBuf> {
@@ -2061,9 +2089,9 @@ fn run_git_to_delivery_target(
 ) -> Result<()> {
     let network_context =
         IsolatedGithubNetworkContext::for_git(repo_root, credential_redacted_push_url)?;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let allow_test_local = is_test_local_push_url(credential_redacted_push_url);
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let allow_test_local = false;
     verify_github_write_identity_in_network_context(&network_context, allow_test_local)?;
     let output = run_git_command_in_network_context(&network_context, args)?;
@@ -2634,6 +2662,18 @@ printf '%s\n' 'trusted-helper-executed'
             !marker.exists(),
             "repository-controlled helper or executable must never receive the token"
         );
+    }
+
+    #[test]
+    fn untrusted_roots_include_the_checkout_root_and_its_parent() {
+        // package 가 checkout 의 하위 폴더에 있어도 거부 기준은 checkout 전체와 그 부모이다.
+        let checkout = fs::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).unwrap();
+        assert!(checkout.join("Cargo.lock").is_file());
+        let repo = std::env::temp_dir();
+        let roots = super::untrusted_executable_roots(path_str(&repo));
+        assert!(roots.contains(&fs::canonicalize(&repo).unwrap()));
+        assert!(roots.contains(&checkout));
+        assert!(roots.contains(&checkout.parent().unwrap().to_path_buf()));
     }
 
     #[test]
@@ -3668,8 +3708,6 @@ exit 23
                 .contains("git definitely-not-a-git-command failed")
         );
     }
-
-    mod protected_lease;
 
     struct GitFixture {
         repo: PathBuf,

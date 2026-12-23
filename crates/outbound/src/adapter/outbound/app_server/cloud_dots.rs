@@ -44,14 +44,14 @@ const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ERROR_BYTES: usize = 64 * 1024;
 
 #[derive(Clone)]
-pub(crate) struct CloudDotsRestAdapter {
+pub struct CloudDotsRestAdapter {
     auth_path: PathBuf,
     /// 믿을 수 있는 curl 의 절대 경로이다. 찾지 못했으면 그 이유이다.
     curl: std::result::Result<PathBuf, String>,
 }
 
 impl CloudDotsRestAdapter {
-    pub(crate) fn new(auth_path: PathBuf) -> Self {
+    pub fn new(auth_path: PathBuf) -> Self {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let curl = crate::trusted_executable::resolve_native_from_current_path("curl", &cwd)
             .map_err(|error| error.to_string());
@@ -248,7 +248,7 @@ pub(crate) fn account_fingerprint(account_id: &str) -> String {
 }
 
 /// `auth_path` 의 자격 증명이 가리키는 계정의 지문이다. 읽지 못하면 없다.
-pub(crate) fn dots_account(auth_path: &std::path::Path) -> Option<String> {
+pub fn dots_account(auth_path: &std::path::Path) -> Option<String> {
     let credentials = load_credentials(auth_path).ok()?;
     (!credentials.account_id.trim().is_empty())
         .then(|| account_fingerprint(&credentials.account_id))

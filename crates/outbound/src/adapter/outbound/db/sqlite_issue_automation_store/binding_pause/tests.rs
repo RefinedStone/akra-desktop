@@ -5,7 +5,6 @@ use crate::domain::issue_automation::IssueAutomationAutonomy;
 
 mod lifecycle;
 mod migration;
-mod service;
 
 fn insert(fixture: &Fixture, id: &str) -> IssueAutomationBindingId {
     let binding = fixture.binding(id);

@@ -58,8 +58,8 @@ mod feedback;
 mod intervention;
 mod private_store;
 mod quota;
-#[cfg(test)]
-pub(crate) mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 mod triage;
 
 #[cfg(test)]

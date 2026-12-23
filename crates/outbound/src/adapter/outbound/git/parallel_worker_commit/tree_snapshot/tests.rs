@@ -4,7 +4,7 @@ use crate::application::port::outbound::parallel_mode_runtime_port::ParallelMode
 use std::fs;
 
 struct Fixture {
-    root: PathBuf,
+    pub root: PathBuf,
     base: String,
 }
 

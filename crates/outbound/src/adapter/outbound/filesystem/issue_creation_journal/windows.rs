@@ -240,5 +240,7 @@ fn verify_workspace(records: &[IssueCreationIntentRecord], workspace: &str) -> R
     Ok(())
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
 mod tests;

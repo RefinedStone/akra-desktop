@@ -9,13 +9,13 @@ use super::protocol::{ThreadRecord, ThreadStartResponse};
 use super::same_cli_thread_workspace;
 
 #[derive(Debug)]
-pub(crate) struct InitialThreadSettings {
-    pub(crate) model: String,
-    pub(crate) effort: String,
+pub struct InitialThreadSettings {
+    pub model: String,
+    pub effort: String,
 }
 
 impl InitialThreadSettings {
-    pub(crate) fn new(model: String, effort: String) -> Result<Self> {
+    pub fn new(model: String, effort: String) -> Result<Self> {
         // Values are server-advertised identifiers, not config fragments or a fixed effort enum.
         for id in [&model, &effort] {
             ensure!(

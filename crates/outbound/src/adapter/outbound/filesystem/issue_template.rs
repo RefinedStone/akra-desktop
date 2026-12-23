@@ -189,11 +189,11 @@ mod tests {
     fn filesystem_templates_resolve_required_fields_and_reject_stale_versions() {
         use std::sync::Arc;
 
-        use crate::application::service::issue_template::IssueTemplateService;
         use crate::domain::issue_template::{
             IssueTemplateFormat, IssueTemplateInputKind, IssueTemplateResolution,
             IssueTemplateVersionCheck,
         };
+        use akra_issue_core::template::IssueTemplateService;
 
         let workspace = temp_workspace("service");
         let cwd = workspace.to_str().unwrap();

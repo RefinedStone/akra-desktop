@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
 /// `akra` 가 relay 자식으로 돌 때의 첫 인자이다. 사용자 명령이 아니다.
-pub(crate) const GATEWAY_RELAY_COMMAND: &str = "__gateway-app-server-relay";
+pub const GATEWAY_RELAY_COMMAND: &str = "__gateway-app-server-relay";
 
 /// Gateway 를 찾는 시간의 상한이다. Gateway 가 없으면 바로 실패하므로 보통은 이보다 훨씬 짧다.
 #[cfg(test)]
@@ -23,7 +23,7 @@ const CONNECT_ATTEMPTS: u32 = 40;
 const CONNECT_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
 #[cfg(unix)]
-pub(crate) fn start_gateway(
+pub fn start_gateway(
     executable: &std::path::Path,
     argument: Option<&str>,
 ) -> Result<std::process::Child> {
@@ -40,12 +40,12 @@ pub(crate) fn start_gateway(
 }
 
 #[cfg(windows)]
-pub(crate) struct GatewayChild(std::os::windows::io::OwnedHandle);
+pub struct GatewayChild(std::os::windows::io::OwnedHandle);
 
 #[cfg(windows)]
 impl GatewayChild {
     // Windows reclaims the child when this handle is dropped; no waiter is needed.
-    pub(crate) fn try_wait(&mut self) -> std::io::Result<Option<u32>> {
+    pub fn try_wait(&mut self) -> std::io::Result<Option<u32>> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
         use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
@@ -68,10 +68,7 @@ impl GatewayChild {
 }
 
 #[cfg(windows)]
-pub(crate) fn start_gateway(
-    executable: &std::path::Path,
-    argument: Option<&str>,
-) -> Result<GatewayChild> {
+pub fn start_gateway(executable: &std::path::Path, argument: Option<&str>) -> Result<GatewayChild> {
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use std::ptr::null;
@@ -139,7 +136,7 @@ async fn endpoint_accepts(endpoint: &str) -> bool {
 
 /// Windows 의 Gateway 는 접속 하나를 받은 뒤에 다음 pipe 를 연다. 그 사이의 접속은 pipe busy 로 실패하므로 잠깐
 /// 다시 해 본다. 다른 오류(Gateway 가 없음)는 바로 돌려준다.
-pub(crate) async fn connect_with_retry(
+pub async fn connect_with_retry(
     endpoint: &str,
 ) -> std::io::Result<impl AsyncRead + AsyncWrite + Unpin + use<>> {
     let mut attempts_left = CONNECT_ATTEMPTS;
@@ -161,7 +158,7 @@ fn is_pipe_busy(error: &std::io::Error) -> bool {
 }
 
 /// relay 자식의 본체이다. 연결하지 못하면 이유를 stderr 에 적고 1 로 끝난다. 어느 한쪽이 닫히면 0 으로 끝난다.
-pub(crate) fn run_relay(endpoint: &str) -> Result<i32> {
+pub fn run_relay(endpoint: &str) -> Result<i32> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

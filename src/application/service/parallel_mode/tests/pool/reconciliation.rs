@@ -1882,26 +1882,28 @@ fn parallel_initial_setup_preserves_active_runtime_when_pool_worktree_is_missing
         },
     )
     .expect("stale distributor queue should persist");
-    SqlitePlanningAuthorityAdapter::enqueue_runtime_dispatch_command(
-        &repo.workspace_dir(),
-        &ParallelModeDispatchCommandSnapshot::dispatch_ready_queue(
-            ParallelModeAutomationTrigger::TaskIntakeAfterEpoch,
-            Some("stale-head".to_string()),
-            Some(1),
-            "2026-05-08T09:10:40.820469463+00:00",
-        ),
-    )
-    .expect("stale dispatch command should persist");
-    SqlitePlanningAuthorityAdapter::upsert_runtime_task_dispatch_block(
-        &repo.workspace_dir(),
-        &ParallelModeTaskDispatchBlockSnapshot::new(
-            lease.task_id.as_str(),
-            "2026-05-09T08:31:40Z",
-            "2026-05-09T20:32:57.657951438+00:00",
-            ParallelModeDispatchBlockReason::StartupFailedUntilTaskChanges,
-        ),
-    )
-    .expect("stale dispatch block should persist");
+    SqlitePlanningAuthorityAdapter::new()
+        .enqueue_runtime_dispatch_command(
+            &repo.workspace_dir(),
+            &ParallelModeDispatchCommandSnapshot::dispatch_ready_queue(
+                ParallelModeAutomationTrigger::TaskIntakeAfterEpoch,
+                Some("stale-head".to_string()),
+                Some(1),
+                "2026-05-08T09:10:40.820469463+00:00",
+            ),
+        )
+        .expect("stale dispatch command should persist");
+    SqlitePlanningAuthorityAdapter::new()
+        .upsert_runtime_task_dispatch_block(
+            &repo.workspace_dir(),
+            &ParallelModeTaskDispatchBlockSnapshot::new(
+                lease.task_id.as_str(),
+                "2026-05-09T08:31:40Z",
+                "2026-05-09T20:32:57.657951438+00:00",
+                ParallelModeDispatchBlockReason::StartupFailedUntilTaskChanges,
+            ),
+        )
+        .expect("stale dispatch block should persist");
     run_git(
         &repo.repo_root,
         &[

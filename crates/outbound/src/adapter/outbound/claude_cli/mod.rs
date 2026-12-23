@@ -16,7 +16,7 @@ use anyhow::{Result, anyhow, bail};
 use serde_json::json;
 
 use self::host::ApprovalInbox;
-pub(crate) use self::host::{ClaudeGatewayUpstream, PERMISSION_COMMAND, ask_permission};
+pub use self::host::{ClaudeGatewayUpstream, PERMISSION_COMMAND, ask_permission};
 pub(crate) use self::planning::ClaudePlanningThreadLauncher;
 use self::process::{ClaudeProcess, ProcessOutput};
 use self::stream::{ClaudeEvent, ClaudeResult, ClaudeToolUse};
@@ -53,7 +53,7 @@ const INIT_TIMEOUT: Duration = Duration::from_secs(60);
 /// 프로젝트 설정을 읽지 않으므로 저장소의 지시 파일도 자동으로 들어오지 않는다.
 const REPOSITORY_GUIDE_INSTRUCTION: &str = "Before you change files, read AGENTS.md and CLAUDE.md in the working directory when they exist, and follow them.";
 
-pub(crate) struct ClaudeCliWorkerAdapter {
+pub struct ClaudeCliWorkerAdapter {
     /// 시험만 정한다. 없으면 실행할 때 PATH 에서 찾는다. `claude` 가 없어도 Codex 작업자는 돌아야 한다.
     executable: Option<PathBuf>,
     policy: WorkerExecutionPolicy,
@@ -103,7 +103,7 @@ struct TurnIdentity {
 }
 
 impl ClaudeCliWorkerAdapter {
-    pub(crate) fn new(policy: WorkerExecutionPolicy, stop: WorkerStopSignal) -> Self {
+    pub fn new(policy: WorkerExecutionPolicy, stop: WorkerStopSignal) -> Self {
         Self {
             executable: None,
             policy,

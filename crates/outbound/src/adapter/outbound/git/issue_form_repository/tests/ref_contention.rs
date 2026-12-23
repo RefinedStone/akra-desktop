@@ -1,7 +1,55 @@
-use super::*;
+//! 이 시험은 서비스를 쓰지 않고 이 module 의 내부 함수를 부르므로 outbound 에 둔다. 저장소는 원격 없이 만든다.
+use super::super::*;
+use crate::test_utils::git_command;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::mpsc;
+
+struct Fixture {
+    root: PathBuf,
+    repo: PathBuf,
+}
+
+impl Fixture {
+    fn new(commit: bool) -> Self {
+        let root = crate::test_utils::platform_safe_temp_dir().join(format!(
+            "akra-issue-form-ref-{}-{commit}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let repo = root.join("repo");
+        let remote = root.join("remote.git");
+        fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["config", "user.name", "Form Fixture"]);
+        git(&repo, &["config", "user.email", "fixture@example.invalid"]);
+        fs::write(repo.join("README.md"), "base\n").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "base"]);
+        git(&root, &["init", "--bare", "-q", remote.to_str().unwrap()]);
+        git(
+            &repo,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        git(&repo, &["push", "-q", "origin", "main"]);
+        Self { root, repo }
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn git(directory: &Path, args: &[&str]) {
+    let output = git_command()
+        .args(args)
+        .current_dir(directory)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?} failed");
+}
 
 struct PreparedRefTransaction {
     child: Child,
@@ -66,11 +114,18 @@ impl Drop for PreparedRefTransaction {
 #[test]
 fn ref_cas_waits_for_prepared_git_transaction_without_overwriting_its_winner() {
     for commit in [false, true] {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new(commit);
         let repository = GitIssueFormRepositoryAdapter::new()
             .inspect(fixture.repo.to_str().unwrap(), "main")
             .unwrap();
-        let reference = fixture.target().journal_ref();
+        let reference = IssueFormTarget {
+            repository: "acme/widgets".to_owned(),
+            push_remote: "origin".to_owned(),
+            push_url: "https://github.com/acme/widgets.git".to_owned(),
+            base_branch: "main".to_owned(),
+            asset_sha256: format!("{:x}", Sha256::digest(b"form asset")),
+        }
+        .journal_ref();
         let old = git_line(
             &repository,
             &["hash-object", "-w", "--stdin"],

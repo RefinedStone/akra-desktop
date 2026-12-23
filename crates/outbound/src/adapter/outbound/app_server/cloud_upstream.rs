@@ -99,7 +99,7 @@ fn websocket_config() -> WebSocketConfig {
 }
 
 /// 클라우드 호스트 upstream 이다. proxy 프로세스가 없으므로 다시 시작도 없다(세대는 늘 0).
-pub(crate) struct CloudGatewayUpstream {
+pub struct CloudGatewayUpstream {
     auth_path: PathBuf,
     user_agent: String,
     started_at: String,
@@ -108,7 +108,7 @@ pub(crate) struct CloudGatewayUpstream {
 
 impl CloudGatewayUpstream {
     /// `auth_path` 는 codex 의 `auth.json` 이다(보통 `~/.codex/auth.json`).
-    pub(crate) fn new(auth_path: PathBuf) -> Self {
+    pub fn new(auth_path: PathBuf) -> Self {
         Self {
             auth_path,
             user_agent: default_user_agent(),
@@ -355,7 +355,7 @@ fn auth_claim(token: &str, name: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-pub(crate) fn chat_account_id(auth_path: &std::path::Path) -> Option<String> {
+pub fn chat_account_id(auth_path: &std::path::Path) -> Option<String> {
     let id = load_credentials(auth_path).ok()?.account_id;
     (!id.trim().is_empty() && id.len() <= 256).then_some(id)
 }
@@ -411,7 +411,7 @@ pub(super) fn default_user_agent() -> String {
 }
 
 /// `~/.codex/auth.json` 의 경로이다. `CODEX_HOME` 이 있으면 그 아래를 쓴다.
-pub(crate) fn codex_auth_path() -> Result<PathBuf> {
+pub fn codex_auth_path() -> Result<PathBuf> {
     if let Some(home) = std::env::var_os("CODEX_HOME").filter(|home| !home.is_empty()) {
         return Ok(PathBuf::from(home).join("auth.json"));
     }
@@ -433,7 +433,7 @@ pub(crate) const CHATS_CODEX_HOME_ENV: &str = "AKRA_CHATS_CODEX_HOME";
 
 /// ChatGPT 대화 조회가 쓰는 `auth.json` 경로이다. `AKRA_CHATS_CODEX_HOME` 이 있으면 그 아래를 쓰고, 없으면
 /// `codex_auth_path()` 와 같다. app-server 의 `CODEX_HOME` 을 빈 폴더로 두고 조회만 실제 토큰을 쓰게 한다 (plan 37 G2).
-pub(crate) fn chats_auth_path() -> Result<PathBuf> {
+pub fn chats_auth_path() -> Result<PathBuf> {
     chats_auth_path_with(std::env::var_os(CHATS_CODEX_HOME_ENV))
 }
 

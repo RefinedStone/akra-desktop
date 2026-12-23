@@ -122,7 +122,7 @@ fn last_good<T: Clone>(
         })
 }
 
-pub(crate) struct CloudChatsRestAdapter {
+pub struct CloudChatsRestAdapter {
     auth_path: PathBuf,
     // 믿을 수 있는 curl 의 절대 경로이다.
     curl: std::result::Result<PathBuf, String>,
@@ -130,7 +130,7 @@ pub(crate) struct CloudChatsRestAdapter {
 }
 
 impl CloudChatsRestAdapter {
-    pub(crate) fn new(auth_path: PathBuf) -> Self {
+    pub fn new(auth_path: PathBuf) -> Self {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let curl = crate::trusted_executable::resolve_native_from_current_path("curl", &cwd)
             .map_err(|error| error.to_string());

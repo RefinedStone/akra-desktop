@@ -9,7 +9,7 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 
-pub(crate) fn request(
+pub fn request(
     scope: &str,
     workspace: &str,
     call: Option<Value>,
@@ -70,7 +70,7 @@ async fn verify_thread<S: AsyncRead + AsyncWrite + Unpin>(
     );
     Ok(())
 }
-pub(crate) async fn request_over_socket<S: AsyncRead + AsyncWrite + Unpin>(
+pub async fn request_over_socket<S: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<S>,
     scope: &str,
     workspace: &str,

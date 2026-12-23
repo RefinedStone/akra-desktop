@@ -52,7 +52,7 @@ const LINE_ENDING_KEYS_REGEX: &str = "^core\\.(autocrlf|eol)$";
 /// 저장소의 모든 폴더의 `.gitattributes` 이다.
 const ATTRIBUTE_FILES_PATHSPEC: &str = ":(glob)**/.gitattributes";
 
-pub(crate) struct GitWorkspaceAdapter;
+pub struct GitWorkspaceAdapter;
 
 impl GitWorkspacePort for GitWorkspaceAdapter {
     fn stash_snapshot(

@@ -113,9 +113,13 @@ mod common_tests {
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(all(target_os = "linux", feature = "test-support"))]
+pub use linux::test_support as linux_test_support;
 
 #[cfg(windows)]
 mod windows;
+#[cfg(all(windows, feature = "test-support"))]
+pub use windows::test_support as windows_test_support;
 
 #[cfg(target_os = "macos")]
 mod macos {

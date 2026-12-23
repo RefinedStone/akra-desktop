@@ -1,8 +1,8 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Barrier};
-use std::time::{SystemTime, UNIX_EPOCH};
 
+pub(super) use super::test_support::*;
 use super::*;
 use crate::domain::issue_automation::{
     IssueAutomationAutonomy, IssueAutomationFlag, IssueDecisionResumePhase, IssueTransition,
@@ -120,129 +120,6 @@ pub(super) fn make_pre_binding_pause_schema(connection: &Connection) {
          DROP TABLE issue_binding_pause_states;",
         )
         .unwrap();
-}
-
-pub(super) struct Fixture {
-    pub(super) root: PathBuf,
-    pub(super) workspace: PathBuf,
-    pub(super) runtime: PathBuf,
-}
-
-impl Fixture {
-    pub(super) fn new(label: &str) -> Self {
-        let root = crate::test_utils::platform_safe_temp_dir().join(format!(
-            "akra-issue-automation-{label}-{}-{}-{:08x}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-            rand::random::<u32>(),
-        ));
-        crate::private_directory::ensure_private_directory(&root).unwrap();
-        let root = fs::canonicalize(root).unwrap();
-        let workspace = root.join("workspace");
-        let runtime = root.join("runtime");
-        crate::private_directory::ensure_private_directory(&workspace).unwrap();
-        crate::private_directory::ensure_private_directory(&runtime).unwrap();
-        Self {
-            root,
-            workspace,
-            runtime,
-        }
-    }
-
-    pub(super) fn cwd(&self) -> &str {
-        self.workspace.to_str().unwrap()
-    }
-
-    pub(super) fn adapter(&self) -> SqliteIssueAutomationStoreAdapter {
-        let runtime = self.runtime.clone();
-        SqliteIssueAutomationStoreAdapter::new(move |_| Ok(runtime.clone()))
-    }
-
-    pub(super) fn database(&self) -> PathBuf {
-        self.runtime.join(private_store::DATABASE_NAME)
-    }
-
-    pub(super) fn binding(&self, id: &str) -> IssueAutomationBinding {
-        binding_for(id, &reference(self.cwd(), "I_1"))
-    }
-
-    pub(super) fn insert(&self) -> (IssueAutomationBinding, TrackedIssue) {
-        let adapter = self.adapter();
-        let binding = self.binding("binding-1");
-        adapter.insert_binding(self.cwd(), &binding).unwrap();
-        let new = discovered(&binding, "I_1", "masked body");
-        let issue = adapter.insert_issue(self.cwd(), &new).unwrap().issue;
-        (binding, issue)
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
-
-pub(super) fn reference(workspace_dir: &str, issue_id: &str) -> IssueReference {
-    IssueReference {
-        provider: IssueProvider::GitHub,
-        server_id: "github.com".to_string(),
-        repository_id: "R_1".to_string(),
-        issue_id: issue_id.to_string(),
-        project_scope: IssueProjectScope {
-            workspace_dir: workspace_dir.to_string(),
-        },
-    }
-}
-
-pub(super) fn binding_for(id: &str, reference: &IssueReference) -> IssueAutomationBinding {
-    IssueAutomationBinding::new(
-        IssueAutomationBindingId::new(id).unwrap(),
-        reference.provider,
-        &reference.server_id,
-        &reference.repository_id,
-        reference.project_scope.clone(),
-    )
-    .unwrap()
-}
-
-pub(super) fn snapshot(body: &str) -> IssueAutomationSnapshot {
-    IssueAutomationSnapshot {
-        basis: IssueComparisonBasis {
-            // Only a fingerprint enters this ledger. It need not equal the disclosed copy's hash.
-            field_hash: IssueFieldHash::of_fields(
-                "synthetic provider title",
-                "synthetic provider body",
-            ),
-            provider_updated_at: "2026-11-20T00:00:00Z".to_string(),
-        },
-        shared_copy: IssueSharedCopy {
-            title: "Shared title".to_string(),
-            body: body.to_string(),
-        },
-        policy_version: "policy-v1".to_string(),
-    }
-}
-
-pub(super) fn discovered(
-    binding: &IssueAutomationBinding,
-    issue_id: &str,
-    body: &str,
-) -> TrackedIssue {
-    TrackedIssue::discovered(
-        IssueReference {
-            provider: binding.provider(),
-            server_id: binding.server_id().to_string(),
-            repository_id: binding.repository_id().to_string(),
-            issue_id: issue_id.to_string(),
-            project_scope: binding.project_scope().clone(),
-        },
-        binding,
-        snapshot(body),
-    )
-    .unwrap()
 }
 
 pub(super) fn save_changed(

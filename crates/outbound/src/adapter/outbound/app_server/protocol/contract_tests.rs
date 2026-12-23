@@ -13,7 +13,6 @@ use super::{
 };
 use crate::application::port::conversation_stream::ConversationStreamEvent;
 use crate::application::port::outbound::startup_probe_port::AppServerStartupContext;
-use crate::application::service::planning::RESULT_OUTPUT_FILE_PATH;
 use crate::domain::conversation::{
     ConversationApprovalReview, ConversationApprovalReviewStatus, ConversationMessageKind,
     ConversationToolActivity, ConversationToolActivityKind,
@@ -25,6 +24,7 @@ use crate::domain::conversation_item_lifecycle::{
     MAX_CONVERSATION_ITEM_IDENTIFIER_BYTES, MAX_CONVERSATION_ITEM_SUMMARY_BYTES,
     MAX_RETAINED_CONVERSATION_ITEM_LIFECYCLE_RECORDS,
 };
+use crate::domain::planning::RESULT_OUTPUT_FILE_PATH;
 use crate::domain::terminal_bridge_attachment::TerminalBridgeAttachmentProfile;
 use crate::domain::turn_terminal::{ConversationTurnItemsView, ConversationTurnTerminalOutcome};
 
@@ -320,7 +320,7 @@ fn live_turn_notification_sequence_reduces_to_stream_events() {
 #[test]
 fn released_authenticated_terminal_capture_preserves_completed_and_interrupted_shapes() {
     let capture: Value = serde_json::from_str(include_str!(
-        "../../../../../docs/competitive/upstream-codex/captures/terminal-truth-v0.144.1-linux.json"
+        "../../../../../../../docs/competitive/upstream-codex/captures/terminal-truth-v0.144.1-linux.json"
     ))
     .expect("released terminal capture should remain valid JSON");
 
@@ -1673,7 +1673,8 @@ fn schema_fixed_width_integer_bounds_match_rust_ranges() {
 
 #[test]
 fn schema_snapshot_carries_provenance_and_reviewable_format() {
-    let body = include_str!("../../../../../schema/codex_app_server_protocol.v2.schemas.json");
+    let body =
+        include_str!("../../../../../../../schema/codex_app_server_protocol.v2.schemas.json");
     assert!(
         body.lines().count() > 100,
         "checked-in schema snapshot should stay pretty-printed for reviewable diffs"
@@ -1715,8 +1716,9 @@ fn schema_snapshot_carries_provenance_and_reviewable_format() {
 
 #[test]
 fn server_request_schema_snapshot_carries_provenance_and_reviewable_format() {
-    let body =
-        include_str!("../../../../../schema/codex_app_server_protocol.server_request.schema.json");
+    let body = include_str!(
+        "../../../../../../../schema/codex_app_server_protocol.server_request.schema.json"
+    );
     assert!(
         body.lines().count() > 100,
         "checked-in server-request schema should stay pretty-printed"
@@ -2169,14 +2171,14 @@ struct SchemaIntegerField {
 
 fn schema_root() -> Value {
     serde_json::from_str(include_str!(
-        "../../../../../schema/codex_app_server_protocol.v2.schemas.json"
+        "../../../../../../../schema/codex_app_server_protocol.v2.schemas.json"
     ))
     .expect("checked-in app-server protocol schema should parse")
 }
 
 fn server_request_schema_root() -> Value {
     serde_json::from_str(include_str!(
-        "../../../../../schema/codex_app_server_protocol.server_request.schema.json"
+        "../../../../../../../schema/codex_app_server_protocol.server_request.schema.json"
     ))
     .expect("checked-in app-server server-request schema should parse")
 }

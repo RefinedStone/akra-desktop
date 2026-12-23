@@ -23,11 +23,11 @@ use crate::domain::delegation::{Delivery, EndReason};
 use crate::domain::turn_terminal::{ConversationTurnErrorInfo, ConversationTurnTerminalOutcome};
 
 pub(super) mod account_limits;
-pub(crate) mod auxiliary;
+pub mod auxiliary;
 mod driver;
 #[cfg(test)]
 mod goal_contract;
-pub(crate) use driver::CodexThreadDriver;
+pub use driver::CodexThreadDriver;
 
 const MAX_TEXT_BYTES: usize = 1_048_576;
 const AUTH_UNAVAILABLE: &str = "codex_auth_unavailable";
@@ -47,8 +47,8 @@ const DISABLED_FEATURES: &[&str] = &[
 const POLL: Duration = Duration::from_millis(25);
 
 #[derive(Clone, Default)]
-pub(crate) struct CodexThreadBackend {
-    #[cfg(test)]
+pub struct CodexThreadBackend {
+    #[cfg(any(test, feature = "test-support"))]
     fixture: Option<PathBuf>,
 }
 
@@ -79,7 +79,7 @@ impl CodexThreadBackend {
         }
     }
     /// plan 43 §5.5 계량 가드의 읽기이다. 턴을 시작하지 않는다. 읽지 못하면 없다.
-    pub(crate) fn read_usage(&self) -> Option<crate::domain::delegation::usage::UsageReading> {
+    pub fn read_usage(&self) -> Option<crate::domain::delegation::usage::UsageReading> {
         let directory = IsolatedDirectory::create().ok()?;
         let (mut connection, _, _) = self.connect_authenticated(&directory).ok()?;
         connection.read_usage()
@@ -99,7 +99,7 @@ impl CodexThreadBackend {
         Ok(())
     }
 
-    pub(crate) fn readiness(&self) -> std::result::Result<(), &'static str> {
+    pub fn readiness(&self) -> std::result::Result<(), &'static str> {
         let directory = IsolatedDirectory::create().map_err(|_| UNAVAILABLE)?;
         let (mut connection, _, home) = self.connect_authenticated(&directory)?;
         prepare_thread(&mut connection, &directory.cwd, &home, None, "")
@@ -331,9 +331,9 @@ impl CodexThreadBackend {
         Ok((connection, home))
     }
 
-    #[cfg_attr(not(test), allow(unused_variables))]
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(unused_variables))]
     fn codex_home(&self, directory: &IsolatedDirectory) -> Result<PathBuf> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(fixture) = &self.fixture {
             let home = directory.root.join("codex-home");
             fs::create_dir_all(&home)?;
@@ -357,7 +357,7 @@ impl CodexThreadBackend {
         disable: &[String],
         signal: AppServerTurnInterruptSignal,
     ) -> Result<AppServerConnection> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let config = match &self.fixture {
             Some(fixture) => AppServerConnectionConfig::isolated_delegation_fixture(
                 &directory.cwd,
@@ -373,7 +373,7 @@ impl CodexThreadBackend {
                 disable,
             )?,
         };
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let config = AppServerConnectionConfig::isolated_delegation(
             &directory.cwd,
             &directory.home,
@@ -678,5 +678,7 @@ impl Drop for IsolatedDirectory {
 #[cfg(test)]
 mod tests;
 
-#[cfg(all(test, unix))]
-pub(crate) use tests::Fixture as CodexThreadFixture;
+#[cfg(all(unix, any(test, feature = "test-support")))]
+pub mod test_support;
+#[cfg(all(unix, any(test, feature = "test-support")))]
+pub use test_support::Fixture as CodexThreadFixture;

@@ -8,9 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const NOW: u64 = 1_795_000_000_000;
 
 struct Fixture {
-    adapter: LinearIssueSourceAdapter,
-    credentials: Arc<Credentials>,
-    api: Arc<Api>,
+    pub adapter: LinearIssueSourceAdapter,
+    pub credentials: Arc<Credentials>,
+    pub api: Arc<Api>,
     now: Arc<AtomicU64>,
 }
 impl Fixture {

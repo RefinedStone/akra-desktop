@@ -127,7 +127,7 @@ fn ended_turn(notifications: &[Value]) -> &Value {
 
 fn assert_schema(definition: &str, value: &Value) {
     let root: Value = serde_json::from_str(include_str!(
-        "../../../../../schema/codex_app_server_protocol.v2.schemas.json"
+        "../../../../../../../schema/codex_app_server_protocol.v2.schemas.json"
     ))
     .unwrap();
     let schema = json!({
@@ -688,7 +688,7 @@ async fn approval_request(client: &mut Client) -> Value {
         if message["id"].is_string() {
             message.as_object_mut().unwrap().remove("jsonrpc");
             let schema: Value = serde_json::from_str(include_str!(
-                "../../../../../schema/codex_app_server_protocol.server_request.schema.json"
+                "../../../../../../../schema/codex_app_server_protocol.server_request.schema.json"
             ))
             .unwrap();
             let validator = jsonschema::draft7::new(&schema).unwrap();

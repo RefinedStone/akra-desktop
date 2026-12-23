@@ -14,11 +14,11 @@ mod process;
 mod profile;
 #[path = "windows/security.rs"]
 mod security;
-#[cfg(test)]
-#[path = "windows/service_tests.rs"]
-mod service_tests;
 #[path = "windows/storage.rs"]
 mod storage;
+#[cfg(any(test, feature = "test-support"))]
+#[path = "windows/test_support.rs"]
+pub mod test_support;
 #[cfg(test)]
 #[path = "windows/tests.rs"]
 mod tests;

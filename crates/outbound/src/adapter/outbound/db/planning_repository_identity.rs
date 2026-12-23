@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use super::SqlitePlanningAuthorityAdapter;
 use crate::application::port::outbound::repository_identity_port::RepositoryIdentityPort;
 
-pub(crate) struct PlanningRepositoryIdentityAdapter;
+pub struct PlanningRepositoryIdentityAdapter;
 
 impl RepositoryIdentityPort for PlanningRepositoryIdentityAdapter {
     fn repository_identity(&self, cwd: &str) -> Result<String> {

@@ -36,8 +36,8 @@ test("Rust changes keep tests, lint, and portable validation together", () => {
 
 test("Jira source, collection, policy, and credential fences require native validation", () => {
   for (const path of [
-    "src/adapter/outbound/jira/issue_source.rs",
-    "src/adapter/outbound/provider_http/jira_source.rs",
+    "crates/outbound/src/adapter/outbound/jira/issue_source.rs",
+    "crates/outbound/src/adapter/outbound/provider_http/jira_source.rs",
     "src/application/service/issue_collection/jira.rs",
     "src/domain/issue_automation/policy/jira.rs",
     "src/application/service/provider_credentials.rs",

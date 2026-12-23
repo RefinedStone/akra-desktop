@@ -1848,6 +1848,10 @@ fn trace_filter_from_rust_log_value(value: &str) -> Option<String> {
 // shortcut: 모듈 경로가 있는 값은 루트 crate만 가리킨다. 그 모듈을 다른 crate로 옮기는 PR에서 경로의 crate 이름을 바꾼다.
 fn with_current_crate_target(filter: &str) -> String {
     filter
+        .replace(
+            "codex_exec_loop_native::adapter::outbound",
+            "akra_outbound::adapter::outbound",
+        )
         .replace("codex_exec_loop_native::", "akra_ade::")
         .replace("codex_exec_loop_native", WORKSPACE_TARGET_PREFIX)
 }
@@ -1882,8 +1886,8 @@ fn planning_trace_filter() -> String {
         "{AKRA_EVENT_TARGET}=debug,\
          akra_ade::application::service::planning=trace,\
          akra_ade::adapter::inbound::tui::app::turn_submission_runtime::post_turn_execution=trace,\
-         akra_ade::adapter::outbound::app_server::planning_worker=trace,\
-         akra_ade::adapter::outbound::app_server=debug,\
+         akra_outbound::adapter::outbound::app_server::planning_worker=trace,\
+         akra_outbound::adapter::outbound::app_server=debug,\
          {WORKSPACE_TARGET_PREFIX}=info,warn"
     )
 }
@@ -2094,12 +2098,13 @@ mod tests {
 
     #[test]
     fn trace_custom_filter_falls_back_to_spanless_mode() {
-        let settings = trace_settings_from_value("akra_ade::adapter::outbound::app_server=debug")
-            .expect("custom filter should be enabled");
+        let settings =
+            trace_settings_from_value("akra_outbound::adapter::outbound::app_server=debug")
+                .expect("custom filter should be enabled");
 
         assert_eq!(
             settings.filter,
-            "akra_ade::adapter::outbound::app_server=debug"
+            "akra_outbound::adapter::outbound::app_server=debug"
         );
         assert_eq!(settings.span_mode, TraceSpanMode::None);
     }
@@ -2187,6 +2192,7 @@ mod tests {
         let names = workspace_library_names();
         assert!(names.iter().any(|name| name == "akra_ade"));
         assert!(names.iter().any(|name| name == "akra_native"));
+        assert!(names.iter().any(|name| name == "akra_outbound"));
         assert!(names.iter().any(|name| name == "akra_platform"));
         for filter in [
             concise_trace_filter(),
@@ -2229,6 +2235,12 @@ mod tests {
         assert_eq!(
             trace_filter_from_rust_log_value("  akra_ade=debug  "),
             Some("akra_ade=debug".to_string())
+        );
+        assert_eq!(
+            trace_filter_from_rust_log_value(
+                "codex_exec_loop_native::adapter::outbound::git=debug"
+            ),
+            Some("akra_outbound::adapter::outbound::git=debug".to_string())
         );
         assert_eq!(
             trace_filter_from_rust_log_value("codex_exec_loop_native::adapter=debug"),
