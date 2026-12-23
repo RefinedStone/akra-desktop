@@ -642,14 +642,18 @@ async fn a_conversation_that_is_open_in_a_terminal_refuses_a_turn() {
 }
 
 /// Claude Code 처럼 `--settings` 의 `PermissionRequest` hook 을 실행한다. 프로그램 대신 그 본문을 부른다.
-fn run_permission_hook(args: &str, tool: &str, input: Value) -> std::thread::JoinHandle<Value> {
+fn run_permission_hook(
+    args: &str,
+    cwd: &str,
+    tool: &str,
+    input: Value,
+) -> std::thread::JoinHandle<Value> {
     let settings: Value = serde_json::from_str(&argument(args, "--settings")).unwrap();
     let hook = &settings["hooks"]["PermissionRequest"][0]["hooks"][0];
     assert_eq!(hook["type"], "command");
     assert_eq!(hook["args"][0], PERMISSION_COMMAND);
     let directory = PathBuf::from(hook["args"][1].as_str().unwrap());
-    let request =
-        json!({ "hook_event_name": "PermissionRequest", "tool_name": tool, "tool_input": input });
+    let request = json!({ "hook_event_name": "PermissionRequest", "cwd": cwd, "tool_name": tool, "tool_input": input });
     std::thread::spawn(move || {
         let mut output = Vec::new();
         ask_permission(&directory, request.to_string().as_bytes(), &mut output).unwrap();
@@ -715,12 +719,13 @@ async fn a_permission_request_waits_for_the_user_in_every_window() {
     let args = host.fixture.logged("args");
     let curl = json!({ "command": "curl example.com", "description": "Fetch" });
 
-    let hook = run_permission_hook(&args, "Bash", curl.clone());
+    let hook = run_permission_hook(&args, "/w", "Bash", curl.clone());
     let asked = approval_request(&mut client).await;
     assert_eq!(asked["method"], "item/commandExecution/requestApproval");
     assert_eq!(asked["params"]["command"], "curl example.com");
     assert_eq!(asked["params"]["turnId"], turn_id.as_str());
     assert_eq!(asked["params"]["itemId"], "t1");
+    assert_eq!(asked["params"]["cwd"], "/w");
 
     // 나중에 연 창도 같은 요청을 받고, 어느 창에서 답해도 두 카드가 닫힌다.
     let mut other = host.connect().await;
@@ -728,16 +733,32 @@ async fn a_permission_request_waits_for_the_user_in_every_window() {
     let resumed = request(&mut other, "thread/resume", resume).await;
     assert_eq!(resumed["result"]["approvalPolicy"], "on-request");
     assert_eq!(approval_request(&mut other).await["id"], asked["id"]);
+    // 쓰기를 끈 창의 오류는 결정이 아니다. 요청은 남는다.
+    let error = json!({ "id": asked["id"], "error": { "code": -32601, "message": "read-only" } });
+    client.send(Message::text(error.to_string())).await.unwrap();
+    let still = request(
+        &mut client,
+        "thread/resume",
+        json!({ "threadId": thread_id }),
+    )
+    .await;
+    assert!(still["result"].is_object());
+    assert_eq!(approval_request(&mut client).await["id"], asked["id"]);
     decide(&mut other, &asked, "acceptForSession").await;
     until_resolved(&mut client, &asked).await;
     until_resolved(&mut other, &asked).await;
     assert_eq!(decision(hook).await, "allow");
 
-    // 같은 명령은 다시 묻지 않는다. 다른 요청은 묻는다.
-    let hook = run_permission_hook(&args, "Bash", curl);
+    // 같은 폴더의 같은 명령은 다시 묻지 않는다. 다른 폴더의 명령과 다른 요청은 묻는다.
+    let hook = run_permission_hook(&args, "/w", "Bash", curl.clone());
     assert_eq!(decision(hook).await, "allow");
+    let hook = run_permission_hook(&args, "/w/sub", "Bash", curl);
+    let asked = approval_request(&mut client).await;
+    assert_eq!(asked["params"]["cwd"], "/w/sub");
+    decide(&mut client, &asked, "decline").await;
+    assert_eq!(decision(hook).await, "deny");
     let write = json!({ "file_path": "/x/.git/hooks/a", "content": "b" });
-    let hook = run_permission_hook(&args, "Write", write);
+    let hook = run_permission_hook(&args, "/w", "Write", write);
     let asked = approval_request(&mut client).await;
     assert_eq!(asked["method"], "item/fileChange/requestApproval");
     assert_eq!(asked["params"]["itemId"], "t2");
@@ -745,7 +766,7 @@ async fn a_permission_request_waits_for_the_user_in_every_window() {
     assert_eq!(decision(hook).await, "deny");
 
     // 답하지 않은 요청은 턴과 함께 끝난다. hook 은 결정을 내지 않는다.
-    let hook = run_permission_hook(&args, "Bash", json!({ "command": "unanswered" }));
+    let hook = run_permission_hook(&args, "/w", "Bash", json!({ "command": "unanswered" }));
     let asked = approval_request(&mut client).await;
     std::fs::write(Path::new(&host.fixture.cwd()).join("finish"), "").unwrap();
     until_resolved(&mut client, &asked).await;
@@ -772,4 +793,39 @@ async fn claude_cannot_write_its_own_answer() {
     assert_eq!(sandbox["filesystem"]["denyWrite"], json!([directory]));
     let rule = format!("Edit(/{directory}/**)");
     assert_eq!(settings["permissions"]["deny"], json!([rule]));
+}
+
+#[tokio::test]
+async fn an_interrupt_withdraws_the_request_and_a_late_answer_allows_nothing() {
+    let host = Host::new(&format!("{INIT}\n{WAITING_TURN}\n{SUCCESS}"));
+    let mut client = host.connect().await;
+    let thread_id = host.start_thread(&mut client).await;
+    let command = json!({ "command": "curl example.com" });
+
+    for (index, prompt) in ["first", "second"].into_iter().enumerate() {
+        start_turn(&mut client, &thread_id, prompt).await;
+        host.claude_received(prompt).await;
+        let args = host.fixture.logged("args");
+        let hook = run_permission_hook(&args, "/w", "Bash", command.clone());
+        // 첫 턴의 늦은 허용이 남았으면 둘째 턴은 묻지 않는다.
+        let asked = approval_request(&mut client).await;
+        let interrupt = json!({ "id": index + 10, "method": "turn/interrupt", "params": { "threadId": thread_id } });
+        client
+            .send(Message::text(interrupt.to_string()))
+            .await
+            .unwrap();
+        decide(&mut client, &asked, "acceptForSession").await;
+        assert_eq!(decision(hook).await, Value::Null);
+        loop {
+            let message = next_message(&mut client).await;
+            if message["method"] == "turn/completed" {
+                assert_eq!(message["params"]["turn"]["status"], "interrupted");
+                break;
+            }
+        }
+        assert_eq!(
+            notification(&mut client).await["method"],
+            "thread/status/changed"
+        );
+    }
 }

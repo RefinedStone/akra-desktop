@@ -441,6 +441,7 @@ impl HostState {
                 .is_none_or(|turn_id| turn_id == running.turn_id)
         {
             running.stop.store(true, Ordering::Relaxed);
+            self.withdraw_approvals(thread_id);
         }
         Ok(json!({}))
     }
@@ -489,6 +490,10 @@ impl HostState {
 
     /// 보는 사람이 없어도 기다린다. 대화를 여는 클라이언트가 이 요청을 받는다.
     pub(super) fn ask(&mut self, turn: &PendingTurn, item_id: Option<&str>, request: ToolRequest) {
+        // 중단한 턴이다. hook 은 턴의 폴더가 사라지면 끝난다.
+        if turn.stop.load(Ordering::Relaxed) {
+            return;
+        }
         if self
             .allowed
             .contains(&(turn.thread_id.clone(), request.scope()))
@@ -507,19 +512,35 @@ impl HostState {
         });
     }
 
-    /// 허용이 아닌 답은 모두 거부이다. 카드를 모르는 클라이언트의 오류 응답도 그렇다.
+    /// 결정이 아닌 응답은 버린다. 쓰기를 끈 창은 오류로 답하는데, 그것은 사용자의 거부가 아니다.
     fn answer_approval(&mut self, id: &Value, decision: &Value) {
+        let (allow, remember) = match decision.as_str() {
+            Some("accept") => (true, false),
+            Some("acceptForSession") => (true, true),
+            Some("decline" | "cancel") => (false, false),
+            _ => return,
+        };
         let Some(index) = self.approvals.iter().position(|known| *id == known.id) else {
             return;
         };
         let approval = self.approvals.remove(index);
-        let remembered = decision == "acceptForSession";
-        if remembered {
+        if remember {
             self.allowed
                 .insert((approval.thread_id.clone(), approval.request.scope()));
         }
-        approval.request.answer(remembered || decision == "accept");
+        approval.request.answer(allow);
         self.close_approval(&approval);
+    }
+
+    /// 턴이 끝나거나 멈추면 늦은 답이 아무것도 허용하지 않게 한다.
+    fn withdraw_approvals(&mut self, thread_id: &str) {
+        let (withdrawn, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.approvals)
+            .into_iter()
+            .partition(|approval| approval.thread_id == thread_id);
+        self.approvals = waiting;
+        for approval in &withdrawn {
+            self.close_approval(approval);
+        }
     }
 
     /// 다른 창의 카드도 지운다.
@@ -536,13 +557,7 @@ impl HostState {
         error: Option<String>,
     ) {
         self.running.remove(&turn.thread_id);
-        let (unanswered, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.approvals)
-            .into_iter()
-            .partition(|approval| approval.thread_id == turn.thread_id);
-        self.approvals = waiting;
-        for approval in &unanswered {
-            self.close_approval(approval);
-        }
+        self.withdraw_approvals(&turn.thread_id);
         let Some(record) = self.turn_record(&turn.thread_id, &turn.turn_id) else {
             return;
         };

@@ -109,7 +109,7 @@ pub(super) fn approval_request(
         params["kind"] = json!("command");
         params["environmentId"] = Value::Null;
         params["command"] = json!(request.command());
-        params["cwd"] = json!(turn.cwd);
+        params["cwd"] = json!(request.cwd.as_ref().unwrap_or(&turn.cwd));
         params["reason"] = json!(match request.command() {
             Some(_) => UNSANDBOXED.to_string(),
             None => format!("{} 도구: {}", request.tool, request.input),
