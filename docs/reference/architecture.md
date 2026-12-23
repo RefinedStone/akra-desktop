@@ -41,6 +41,7 @@ pre-refactor call sites, writers, test obligations and criteria for extracting a
 | `application/service` | implementations of inbound use cases, orchestration, ordering gates, transactions, control-plane handles | widgets, terminal events, transport DTOs |
 | `application/port/inbound` | adapter-facing use-case interfaces plus request/response contracts | service implementations, transport-specific mapping |
 | `application/port/outbound` | integration capabilities required by application services | service implementations, concrete integration details |
+| `platform` (package `akra-platform`) | configuration, diagnostics, private files, local IPC, subprocesses, and the user resource locations | domain policy, ports, adapters, or composition |
 | `domain` (package `akra-domain`) | pure invariants, validation, decisions, state transitions | async runtime, IO, logging, UI, database, filesystem, or Git calls |
 | `adapter/outbound` | app-server, DB, filesystem, Git, GitHub, and Telegram integration | business policy |
 | `composition` | dependency construction and concrete wiring | domain decisions |
@@ -71,8 +72,9 @@ The architecture suite enforces this split across production application sources
 filesystem, process, environment, trusted-executable, and Git-helper references—including direct
 `Path::exists()` and `Path::symlink_metadata()` calls—fail the boundary guard. The guarded roots
 must cover at least 90% of Rust sources, so adding an unguarded layer also fails the suite. The
-domain layer is the package `akra-domain` (`crates/domain/`), so the compiler rejects a domain
-reference to an outer layer. The root names it only as `crate::domain`.
+domain layer is the package `akra-domain` (`crates/domain/`) and the host support is the package
+`akra-platform` (`crates/platform/`), so the compiler rejects their references to an outer layer. The
+root names them only through its `crate::` paths.
 
 The process-lifetime parallel control-plane handle and completion channel belong to the
 `ParallelModeAdminPort` implementation. Browser requests map transport actions to typed admin
@@ -622,7 +624,7 @@ regular, single-link files. Repository identity is bound to a private incarnatio
 reused checkout path cannot silently adopt an earlier repository's authority.
 
 Each executable sets the locations of the authority home, the Codex home, and the Gateway profile once at its
-start (`akra_ade::install_runtime_roots`, `src/runtime_roots.rs`). Code that reads an unset location gets an
+start (`akra_ade::install_runtime_roots`, `crates/platform/src/runtime_roots.rs`). Code that reads an unset location gets an
 error; there is no fallback to the real home or to a temporary folder.
 
 ## Parallel Boundary
@@ -806,7 +808,7 @@ old runtime then stop at their next epoch check:
 A slot turn that already started runs to its end and then changes no queue. The saved parallel mode
 setting does not change.
 
-Subprocesses use `src/subprocess.rs`. Linux uses process-group plus bounded `/proc` descendant
+Subprocesses use `crates/platform/src/subprocess.rs`. Linux uses process-group plus bounded `/proc` descendant
 containment, Windows uses a kill-on-close Job, and other Unix targets guarantee only process-group
 containment. Same-user hostile racing remains outside the filesystem-only threat boundary.
 
