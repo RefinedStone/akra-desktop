@@ -1761,10 +1761,11 @@ kbd {
 .panel-tabs {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
-  height: 40px;
-  padding: 0 8px;
+  min-height: 40px;
+  padding: 5px 8px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -1773,7 +1774,6 @@ kbd {
   flex: 1;
   align-items: center;
   gap: 2px;
-  min-width: 0;
   overflow: hidden;
 }
 

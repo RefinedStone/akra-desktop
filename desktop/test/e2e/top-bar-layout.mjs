@@ -161,6 +161,30 @@ try {
     assert.equal(fit.cut, 0, `${name}: every shown tab fits`);
     assert.ok(fit.header < 60, `${name}: the top bar is one line, ${fit.header}px`);
   }
+  // 가장 좁은 패널에 검토 단추와 "AI 가 열었음" 이 함께 있어도 고른 탭과 "+N" 이 잘리지 않는다. 자리가 없으면 머리가 두 줄이 된다.
+  await targetWindow.evaluate(window => window.setSize(800, 600));
+  await assertHidden("narrow panel resize");
+  if (await page.getByRole("button", { name: "나란히 보기" }).count()) await page.getByRole("button", { name: "나란히 보기" }).click();
+  for (const badge of [false, true]) {
+    const narrow = await page.evaluate(async (badge) => {
+      const panel = document.querySelector(".right-panel"), header = panel.querySelector(".panel-tabs"), mark = document.createElement("span");
+      panel.style.width = "360px";
+      mark.className = "agent-ui-opened";
+      mark.textContent = "AI 가 열었음";
+      if (badge) header.querySelector(":scope > .icon-button").before(mark);
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const hidden = [...header.querySelectorAll("button")].filter(button => {
+        const box = button.getBoundingClientRect(), y = box.y + box.height / 2;
+        return [box.x + 2, box.right - 2].some(x => !button.contains(document.elementFromPoint(x, y)));
+      }).map(button => button.textContent || button.title);
+      const result = { hidden, width: panel.getBoundingClientRect().width, height: header.getBoundingClientRect().height, buttons: [...header.querySelectorAll("button")].map(button => button.textContent || button.title) };
+      mark.remove();
+      panel.style.width = "";
+      return result;
+    }, badge);
+    assert.ok(narrow.buttons.some(text => text.startsWith("+")) && narrow.buttons.includes("대화로 돌아가기"), JSON.stringify(narrow));
+    assert.deepEqual(narrow.hidden, [], `narrow panel header, badge ${badge}: ${JSON.stringify(narrow)}`);
+  }
   // 알림은 위 막대가 두 줄이거나 확대되어도 막대와 입력창의 보내기 단추를 가리지 않는다. 가장 작은 창에서 본다.
   await targetWindow.evaluate(window => window.setSize(800, 600));
   await assertHidden("toast resize");
