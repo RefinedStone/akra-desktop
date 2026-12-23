@@ -20,32 +20,33 @@ export function useReview(stage: string) {
   const [open, setOpen] = useState<string | null>(start.open);
   const [hunk, setHunk] = useState(0);
   const [wrap, setWrap] = useState(false);
+  const [unreadOnly, setUnreadOnly] = useState(stage === "rest");
   const all = filesOf(compare);
-  const files = all.filter((file) => file.path.toLowerCase().includes(query.trim().toLowerCase()));
+  // 본 파일이라도 펼친 동안에는 남긴다. 다음 할 일이나 대화의 참조가 연 파일이 사라지지 않는다.
+  const files = all.filter((file) => file.path.toLowerCase().includes(query.trim().toLowerCase()) && (!unreadOnly || !reviewed.has(file.path) || file.path === open));
   const show = (path: string | null, at = 0) => {
     if (path && !files.some((file) => file.path === path)) { setCompare("head_worktree"); setQuery(""); }
     setOpen(path);
     setHunk(at);
   };
   return {
-    compare, setCompare, query, setQuery, reviewed, open, hunk, setHunk, wrap, setWrap, files, show,
+    compare, setCompare, query, setQuery, reviewed, open, hunk, setHunk, wrap, setWrap, unreadOnly, setUnreadOnly, files, all, show,
     added: all.reduce((sum, file) => sum + file.added, 0), removed: all.reduce((sum, file) => sum + file.removed, 0),
-    file: files.find((file) => file.path === open), index: files.findIndex((file) => file.path === open),
     unread: files.find((file) => !reviewed.has(file.path)) ?? FILES.find((file) => !reviewed.has(file.path)),
     toggle: (path: string) => setReviewed((before) => { const next = new Set(before); if (!next.delete(path)) next.add(path); return next; }),
   };
 }
 export type Review = ReturnType<typeof useReview>;
 
-export function Pop({ label, title, testId, className = "icon-button", up = false, startOpen = false, children }: {
-  label: ReactNode; title: string; testId: string; className?: string; up?: boolean; startOpen?: boolean; children(close: () => void): ReactNode;
+export function Pop({ label, title, testId, startOpen = false, children }: {
+  label: ReactNode; title: string; testId: string; startOpen?: boolean; children(close: () => void): ReactNode;
 }) {
   const [open, setOpen] = useState(startOpen);
   const close = () => setOpen(false);
   return (
     <span className="c49-anchor" onKeyDown={(event) => { if (event.key === "Escape") close(); }}>
-      <button type="button" className={className} title={title} aria-label={title} aria-expanded={open} data-testid={testId} onClick={() => setOpen(!open)}>{label}</button>
-      {open && <><div className="backdrop" onClick={close} /><div className={up ? "c49-menu up" : "c49-menu"} data-testid={`${testId}-list`}>{children(close)}</div></>}
+      <button type="button" className="icon-button" title={title} aria-label={title} aria-expanded={open} data-testid={testId} onClick={() => setOpen(!open)}>{label}</button>
+      {open && <><div className="backdrop" onClick={close} /><div className="c49-menu" data-testid={`${testId}-list`}>{children(close)}</div></>}
     </span>
   );
 }
@@ -55,10 +56,10 @@ function Item({ on, icon, children, onClick }: { on?: boolean; icon?: IconName; 
 }
 
 /** 비교 기준, diff 모양, 새로 고침이다. 지금 줄 셋에 흩어져 있다. 한 번 고르면 오래 두는 것만 있다. */
-export function ViewMenu({ review, stage, up }: { review: Review; stage: string; up?: boolean }) {
+export function ViewMenu({ review, stage }: { review: Review; stage: string }) {
   const style = useDiffStyle();
   return (
-    <Pop testId="c49-view" title="보기 설정" up={up} startOpen={stage === "options"} label={<Icon name="sliders" size={15} />}>{(close) => <>
+    <Pop testId="c49-view" title="보기 설정" startOpen={stage === "options"} label={<Icon name="sliders" size={15} />}>{(close) => <>
       <h4>비교</h4>
       {COMPARE.map(({ id, label }) => <Item key={id} on={review.compare === id} onClick={() => { review.setCompare(id); close(); }}>{label}</Item>)}
       <h4>모양</h4>
@@ -91,7 +92,7 @@ export function CompareChip({ review }: { review: Review }) {
 
 export function Where({ review }: { review: Review }) {
   return <><span className="c49-branch" title={`이 PC · ${WORKSPACE}`}><Icon name="branch" size={13} />{BRANCH}</span>
-    <span className="muted c49-nowrap">{review.files.length}개</span><DiffCounts added={review.added} removed={review.removed} /><CompareChip review={review} /></>;
+    <span className="muted c49-nowrap">{review.all.length}개</span><DiffCounts added={review.added} removed={review.removed} /><CompareChip review={review} /></>;
 }
 
 export function Steps({ review }: { review: Review }) {
@@ -140,8 +141,14 @@ export function Tags({ file }: { file: ReviewFile }) {
   return <>{file.isNew && <span className="diff-kind git-status-new">새 파일</span>}{file.staged && <span className="badge badge-ok">스테이지</span>}</>;
 }
 
-export function Find({ review, focus = false }: { review: Review; focus?: boolean }) {
-  return <input className="c49-find" aria-label="파일 찾기" placeholder="파일 찾기" autoFocus={focus} value={review.query} onChange={(event) => review.setQuery(event.target.value)} />;
+export function Find({ review }: { review: Review }) {
+  return <input className="c49-find" aria-label="파일 찾기" placeholder="파일 찾기" value={review.query} onChange={(event) => review.setQuery(event.target.value)} />;
+}
+
+/** 본 파일을 목록에서 뺀다. 본 뒤에 다시 바뀐 파일은 "봤음" 이 풀리므로 목록에 돌아온다. */
+export function UnreadOnly({ review }: { review: Review }) {
+  return <button type="button" className={review.unreadOnly ? "chip-button selected" : "chip-button"} aria-pressed={review.unreadOnly} data-testid="c49-unread-only"
+    onClick={() => review.setUnreadOnly(!review.unreadOnly)}>{review.unreadOnly && <Icon name="check" size={11} />}안 본 파일만</button>;
 }
 
 /** 파일의 변경을 한 곳씩 그린다. `current` 의 변경으로 간다. */
