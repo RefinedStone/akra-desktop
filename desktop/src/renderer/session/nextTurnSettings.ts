@@ -236,12 +236,12 @@ export class NextTurnSettingsController {
 
   validationReason(threadId: string): string | null {
     const state = this.snapshot(threadId);
-    if (this.needsPolicyConsent(threadId)) return "다음 턴의 승인·sandbox 정책이 현재 확인한 값보다 넓거나 현재 값을 모릅니다. 넓은 권한 적용을 확인하거나 현재 설정을 상속하세요.";
+    if (this.needsPolicyConsent(threadId)) return "다음 턴의 승인·sandbox 정책이 현재 확인한 값보다 넓거나 현재 값을 모릅니다. 넓은 권한 적용을 확인하거나 지금 설정으로 되돌리세요.";
     if (state.draft.model === null && state.draft.effort === null) return null;
-    if (!this.connected || this.catalog.phase !== "ready") return "모델 목록을 확인한 뒤 다음 턴 설정을 적용하세요. 현재 설정 상속으로 되돌릴 수도 있습니다.";
+    if (!this.connected || this.catalog.phase !== "ready") return "모델 목록을 확인한 뒤 다음 턴 설정을 적용하세요. 지금 설정으로 되돌릴 수도 있습니다.";
     const model = state.draft.model ?? state.current?.model;
     const choice = this.catalog.models.find((entry) => entry.model === model);
-    if (!choice) return "다음 턴의 모델이 현재 지원 목록에 없습니다. 모델을 다시 선택하거나 현재 설정을 상속하세요.";
+    if (!choice) return "다음 턴의 모델이 현재 지원 목록에 없습니다. 모델을 다시 선택하거나 지금 설정으로 되돌리세요.";
     if (state.draft.effort !== null && !choice.efforts.some((entry) => entry.value === state.draft.effort)) return "다음 턴의 추론 수준이 현재 모델의 지원 목록에 없습니다. 다시 선택하세요.";
     if (state.draft.model !== null && choice.efforts.length && state.draft.effort === null) return "새 모델의 지원 추론 수준을 선택하세요.";
     return null;

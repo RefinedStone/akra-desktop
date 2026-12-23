@@ -66,5 +66,5 @@ Plans are not implementation truth. Read each plan's status line and evidence da
 | 44 | [44. 기획에서 화면까지: 기존 앱 위의 UI 시안과 화면 시나리오](44-plan-screen-scenarios.md) | 부분 구현 | 2026-12-16 |
 | 45 | [45. 입력창과 Akra 턴의 Codex 에서 dot 에 보내기: 모델과 effort, 대화 안의 dot 일](45-dot-composer-send.md) | 완료 | 2026-12-17 |
 | 46 | [46. 에이전트 하네스 문서 구조: 짧은 지도, 저장소 스킬, 결정적 검사](46-agent-harness-docs.md) | 완료 | 2026-12-18 |
-| 47 | [47. 대화 입력창 정리](47-composer-layout.md) | 설계 중 | 2026-12-23 |
+| 47 | [47. 대화 입력창 정리](47-composer-layout.md) | 완료 | 2026-12-23 |
 | 48 | [48. 패널 이동과 위 막대 정리](48-panel-navigation.md) | 설계 중 | 2026-12-23 |
