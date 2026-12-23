@@ -16,6 +16,9 @@ function goTo(key: "stage" | "variant", value: string): void {
   window.location.search = query.toString();
 }
 
+// class 가 있으므로 앱의 단추 기본 모양(`design/app.css`)이 걸리지 않는다. 걸리면 흰 바탕에 흰 글이 된다.
+const BUTTON = { className: "scenario-band-button", type: "button" } as const;
+
 export function ScenarioBand({ label, stages, current, variants, variant }: ScenarioBandProps) {
   const index = stages.indexOf(current);
   const next = stages[index + 1];
@@ -37,6 +40,7 @@ export function ScenarioBand({ label, stages, current, variants, variant }: Scen
         background: "#b45309",
         color: "#fff",
         font: "600 12px/18px system-ui, sans-serif",
+        whiteSpace: "nowrap",
         boxShadow: "0 1px 4px rgba(0, 0, 0, 0.3)",
       }}
     >
@@ -45,14 +49,14 @@ export function ScenarioBand({ label, stages, current, variants, variant }: Scen
         {current} ({index + 1}/{stages.length})
       </span>
       {next ? (
-        <button type="button" onClick={() => goTo("stage", next)} style={{ font: "inherit", cursor: "pointer" }}>
+        <button {...BUTTON} onClick={() => goTo("stage", next)} style={{ font: "inherit", cursor: "pointer" }}>
           다음 단계
         </button>
       ) : null}
       {variants.map((each) => (
         <button
           key={each.id}
-          type="button"
+          {...BUTTON}
           data-testid="scenario-variant"
           aria-pressed={each.id === variant}
           onClick={() => goTo("variant", each.id)}
