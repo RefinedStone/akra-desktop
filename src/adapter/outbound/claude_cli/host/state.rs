@@ -10,7 +10,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::PendingTurn;
 use super::items::ItemEvent;
-use super::records::{ClaudeRecords, RecordThread};
+use super::records::{AutomatedTurn, ClaudeRecords, RecordThread};
 use super::store::{
     ClaudeHostStore, StoreRecord, StoredThread, StoredTurn, ThreadRecord, TurnRecord, TurnStatus,
 };
@@ -489,7 +489,7 @@ impl HostState {
         }
     }
 
-    /// 화면에 보일 대화이다. 이 host 의 턴은 저장소에서, 터미널의 턴은 Claude 의 기록에서 온다.
+    /// 화면에 보일 대화이다. 이 host 의 턴은 저장소에서, 나머지는 Claude 의 기록에서 온다.
     fn view(&mut self, id: &str) -> RequestResult<StoredThread> {
         let Some(stored) = self.store.thread(id) else {
             return claude_session_id(id)
@@ -501,13 +501,13 @@ impl HostState {
         let mut thread = stored.clone();
         if let Some(record) = self.records.read(&thread.record.session_id) {
             describe(&mut thread, &record.thread);
-            // 이 host 의 턴은 기록에도 있다. 그 턴은 `claude -p` 가 실행했다.
-            let terminal = record
+            let own = take_own_turns(&mut thread.turns, &record.automated_turns);
+            let others = record
                 .thread
                 .turns
                 .iter()
-                .filter(|turn| !record.automated_turns.contains(&turn.record.id));
-            thread.turns.extend(terminal.cloned());
+                .filter(|turn| !own.contains(turn.record.id.as_str()));
+            thread.turns.extend(others.cloned());
             thread.turns.sort_by_key(|turn| turn.record.started_at_ms);
         }
         Ok(thread)
@@ -598,6 +598,29 @@ fn without_items(thread: &StoredThread) -> StoredThread {
         name: None,
         turns: last.into_iter().collect(),
     }
+}
+
+/// 이 host 의 턴은 기록에도 있다. 그 id 를 돌려주고, 사용자가 터미널에서 되돌린 턴은 `stored` 에서 뺀다.
+/// 기록에는 이 host 의 턴 id 가 없으므로 실행한 시간으로 찾는다. 저장된 턴 하나는 기록의 턴 하나이다.
+// shortcut: 같은 세션에 다른 `claude -p` 가 같은 순간에 쓰면 둘을 바꿔 볼 수 있다. 그때는 글도 비교한다.
+fn take_own_turns<'a>(
+    stored: &mut Vec<StoredTurn>,
+    automated: &'a [AutomatedTurn],
+) -> HashSet<&'a str> {
+    let mut own = HashSet::new();
+    stored.retain(|turn| {
+        let ran = turn.record.started_at_ms..=turn.record.completed_at_ms.unwrap_or(i64::MAX);
+        let found = automated
+            .iter()
+            .find(|run| ran.contains(&run.started_at_ms) && !own.contains(run.id.as_str()));
+        let Some(run) = found else {
+            return true;
+        };
+        own.insert(run.id.as_str());
+        // 답을 다 받지 못한 턴은 되돌리지 않아도 가지에서 빠질 수 있다. 사용자의 글을 숨기지 않는다.
+        !(run.rewound && turn.record.status == TurnStatus::Completed)
+    });
+    own
 }
 
 /// 제목과 첫 글은 Claude 의 기록이 먼저이다. 저장소는 이 host 에서 보낸 첫 글만 안다.
