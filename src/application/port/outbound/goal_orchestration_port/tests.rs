@@ -1,10 +1,11 @@
 use futures_util::future::{FutureExt, ready};
 
 use super::*;
-use crate::application::service::goal_orchestration::{
+use crate::domain::goal_orchestration::model::{
     ExecutionState, ExecutionTarget, GoalAction, GoalControl, GoalTaskKey, PageState, PolicyInput,
-    TaskState, next_action,
+    TaskState,
 };
+use crate::domain::goal_orchestration::next_action;
 
 struct FakeObserver(ExecutionState);
 

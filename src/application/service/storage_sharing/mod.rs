@@ -5,7 +5,6 @@ mod projection;
 mod prompt;
 mod response_guard;
 pub(crate) use model::*;
-pub(crate) use response_guard::StorageResponseGuard;
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
