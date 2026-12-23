@@ -21,6 +21,8 @@ use crate::private_fs::{
 };
 
 pub(crate) const AKRA_EVENT_TARGET: &str = "akra_ade::diagnostics::akra_event";
+/// filter 의 target 은 접두사로 비교한다. 이 접두사는 workspace 의 모든 crate 이름을 포함한다 (plan 50 §6.4).
+const WORKSPACE_TARGET_PREFIX: &str = "akra_";
 const TRACE_MAX_FILES_ENV_VAR: &str = "AKRA_TRACE_MAX_FILES";
 const DEFAULT_TRACE_MAX_FILES: usize = 7;
 const MAX_TRACE_MAX_FILES: usize = 365;
@@ -1842,8 +1844,12 @@ fn trace_filter_from_rust_log_value(value: &str) -> Option<String> {
 }
 
 /// crate 이름이 `akra_ade`로 바뀌기 전의 filter 값도 같은 module target을 가리키게 한다 (#2587).
+/// 이름만 쓴 값은 제품 코드 전체를 뜻하므로 나눈 crate도 포함한다.
+// shortcut: 모듈 경로가 있는 값은 루트 crate만 가리킨다. 그 모듈을 다른 crate로 옮기는 PR에서 경로의 crate 이름을 바꾼다.
 fn with_current_crate_target(filter: &str) -> String {
-    filter.replace("codex_exec_loop_native", env!("CARGO_CRATE_NAME"))
+    filter
+        .replace("codex_exec_loop_native::", "akra_ade::")
+        .replace("codex_exec_loop_native", WORKSPACE_TARGET_PREFIX)
 }
 
 fn concise_trace_settings() -> TraceSettings {
@@ -1868,7 +1874,7 @@ fn full_trace_settings() -> TraceSettings {
 }
 
 fn concise_trace_filter() -> String {
-    format!("{AKRA_EVENT_TARGET}=debug,akra_ade=debug,warn")
+    format!("{AKRA_EVENT_TARGET}=debug,{WORKSPACE_TARGET_PREFIX}=debug,warn")
 }
 
 fn planning_trace_filter() -> String {
@@ -1878,7 +1884,7 @@ fn planning_trace_filter() -> String {
          akra_ade::adapter::inbound::tui::app::turn_submission_runtime::post_turn_execution=trace,\
          akra_ade::adapter::outbound::app_server::planning_worker=trace,\
          akra_ade::adapter::outbound::app_server=debug,\
-         akra_ade=info,warn"
+         {WORKSPACE_TARGET_PREFIX}=info,warn"
     )
 }
 
@@ -1965,13 +1971,14 @@ mod tests {
         AKRA_EVENT_TARGET, AkraJsonFormat, BoundedExactTraceWriter, PrivateRollingFileAppender,
         TraceConfig, TraceDestination, TraceEnvironment, TraceSpanMode,
         WorkspaceMigrationPendingTraceWriter, concise_trace_filter, default_trace_log_directory,
-        full_trace_filter, merge_detail_field, non_blocking_writer,
+        env_filter_from_filter_value, full_trace_filter, merge_detail_field, non_blocking_writer,
         pending_legacy_runtime_directory, planning_trace_filter, rolling_trace_file_day,
         sanitize_trace_value, tokio_console_value_is_enabled, trace_config_from_environment,
         trace_destination_from_environment, trace_filter_from_rust_log_value,
         trace_max_file_bytes_from_value, trace_max_total_bytes_from_value,
         trace_retained_file_count_from_value, trace_settings_from_environment,
         trace_settings_from_value, trace_span_mode_from_value, valid_filter_or_fallback,
+        with_current_crate_target,
     };
 
     #[test]
@@ -2135,6 +2142,73 @@ mod tests {
     #[test]
     fn concise_filter_includes_stable_akra_event_target() {
         assert!(concise_trace_filter().contains(AKRA_EVENT_TARGET));
+    }
+
+    /// workspace 의 모든 crate 의 library 이름이다. 새 member 를 이 시험이 자동으로 읽는다.
+    fn workspace_library_names() -> Vec<String> {
+        let manifest = |directory: &Path| {
+            std::fs::read_to_string(directory.join("Cargo.toml"))
+                .ok()
+                .map(|text| text.parse::<toml::Table>().expect("manifest should parse"))
+        };
+        let (root, workspace) = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .find_map(|directory| Some((directory, manifest(directory)?.remove("workspace")?)))
+            .expect("the workspace manifest should exist");
+        let mut directories = Vec::new();
+        for member in workspace["members"].as_array().expect("workspace members") {
+            let member = member.as_str().expect("member path");
+            match member.strip_suffix("/*") {
+                Some(parent) => directories.extend(
+                    std::fs::read_dir(root.join(parent))
+                        .expect("member directory should load")
+                        .map(|entry| entry.expect("member entry").path())
+                        .filter(|path| path.join("Cargo.toml").is_file()),
+                ),
+                None => directories.push(root.join(member)),
+            }
+        }
+        directories
+            .iter()
+            .map(|directory| {
+                let manifest = manifest(directory).expect("member manifest should load");
+                let library = manifest.get("lib").and_then(|library| library.get("name"));
+                library
+                    .unwrap_or(&manifest["package"]["name"])
+                    .as_str()
+                    .expect("crate name")
+                    .replace('-', "_")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn default_and_legacy_filters_cover_every_workspace_crate() {
+        let names = workspace_library_names();
+        assert!(names.iter().any(|name| name == "akra_ade"));
+        assert!(names.iter().any(|name| name == "akra_native"));
+        for filter in [
+            concise_trace_filter(),
+            with_current_crate_target("codex_exec_loop_native=debug,warn"),
+        ] {
+            let targets = filter
+                .parse::<tracing_subscriber::filter::Targets>()
+                .expect("the filter should use target directives");
+            for name in &names {
+                assert!(
+                    targets.would_enable(&format!("{name}::module"), &tracing::Level::DEBUG),
+                    "`{filter}` drops the debug events of `{name}`"
+                );
+            }
+            assert!(!targets.would_enable("hyper::client", &tracing::Level::DEBUG));
+        }
+        // 실제로 쓰는 `EnvFilter` 도 접두사로 비교한다.
+        let subscriber = tracing_subscriber::registry()
+            .with(env_filter_from_filter_value(&concise_trace_filter()));
+        tracing::subscriber::with_default(subscriber, || {
+            assert!(tracing::enabled!(target: "akra_native::subprocess", tracing::Level::DEBUG));
+            assert!(!tracing::enabled!(target: "hyper::client", tracing::Level::DEBUG));
+        });
     }
 
     #[test]
@@ -2489,10 +2563,8 @@ mod tests {
         writer.flush().expect("pending writer should flush nothing");
         assert!(!workspace.join(".akra").exists());
 
-        crate::adapter::outbound::filesystem::workspace_layout_migration::migrate_legacy_workspace_layout(
-            &workspace,
-        )
-        .expect("first start should move the legacy runtime directory");
+        crate::workspace_layout_migration::migrate_legacy_workspace_layout(&workspace)
+            .expect("first start should move the legacy runtime directory");
         writer
             .write_all(b"{\"event\":\"after_move\"}\n")
             .expect("writer should open the moved directory");
@@ -2527,10 +2599,8 @@ mod tests {
             non_blocking_writer(destination).expect("restart should open the trace directory");
         drop(writer);
         drop(guard);
-        crate::adapter::outbound::filesystem::workspace_layout_migration::migrate_legacy_workspace_layout(
-            &workspace,
-        )
-        .expect("restart should find nothing to move");
+        crate::workspace_layout_migration::migrate_legacy_workspace_layout(&workspace)
+            .expect("restart should find nothing to move");
         let _ = std::fs::remove_dir_all(&workspace);
     }
 
