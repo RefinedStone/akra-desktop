@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { _electron as electron } from "playwright-core";
 import { observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
 import { APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
+import { compare, openDiffTools, pickView } from "./fixtures/reviewMenu.mjs";
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const evidence = resolve(process.env.AKRA_TOPBAR_EVIDENCE ?? join(desktop, "test-results", "top-bar-layout"));
@@ -52,11 +53,12 @@ try {
   await page.getByTestId("connection-phase").filter({ hasText: "\uC5F0\uACB0\uB428" }).waitFor();
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("review-toggle").click();
-  await page.getByLabel("\uBE44\uAD50", { exact: true }).selectOption("index_worktree");
+  await compare(page, "index_worktree");
   const file = page.getByTestId("git-file").filter({ has: page.locator('summary > code[title="selection.ts"]') });
   await file.locator("summary").first().click();
   const view = file.getByTestId("snapshot-diff");
   await view.locator("[data-deletions]").waitFor();
+  await openDiffTools(page, file);
   await view.getByLabel("\uC120\uD0DD \uBA74").selectOption("old");
   await view.getByLabel("\uC120\uD0DD \uC2DC\uC791 \uD589").fill("5");
   await view.getByLabel("\uC120\uD0DD \uB05D \uD589").fill("6");
@@ -85,9 +87,7 @@ try {
   ]) {
     await targetWindow.evaluate((window, size) => window.setSize(...size), [width, height]);
     await assertHidden(`${name} resize`);
-    if (await page.getByTestId("diff-style-toggle").getAttribute("aria-pressed") !== String(mode === "split")) {
-      await page.getByTestId("diff-style-toggle").press("Enter");
-    }
+    if (await view.locator(`[data-diff-style="${mode}"]`).count() === 0) await pickView(page, "diff-style-toggle");
     await view.locator(`[data-diff-style="${mode}"]`).waitFor();
     await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
     const bounds = await header.evaluate(element => {

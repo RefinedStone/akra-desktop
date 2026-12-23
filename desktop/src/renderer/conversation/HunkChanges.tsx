@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 
 import type { AkraBridge } from "../../shared/bridge";
 import type { GitHunkAction, GitHunkDiff } from "../../shared/gitHunks";
@@ -12,14 +12,13 @@ type HunkAccess = Pick<AkraBridge, "gitHunks" | "gitHunkAction">;
 
 /** 전체 파일 변경과 구분해서, index 이후의 변경만 덩어리별로 조작한다. */
 export function HunkChanges({
-  cwd, path, git, lock, onChanged, children,
+  cwd, path, git, lock, onChanged,
 }: {
   cwd: string;
   path: string;
   git: HunkAccess;
   lock: ActionLock;
   onChanged(): void;
-  children: ReactNode;
 }) {
   const [state, setState] = useState<HunkState>({ phase: "loading" });
   useEffect(() => {
@@ -43,9 +42,9 @@ export function HunkChanges({
   };
 
   if (state.phase === "loading") return <div className="muted diff-hint">부분 변경을 읽는 중…</div>;
-  if (state.phase === "failed") return <><div className="error diff-hint">{state.message}</div>{children}</>;
+  if (state.phase === "failed") return <div className="error diff-hint">{state.message}</div>;
   if (state.diff.hunks.length === 0) {
-    return <>{state.diff.message && <div className="muted diff-hint">{state.diff.message}</div>}{children}</>;
+    return <div className="muted diff-hint">{state.diff.message ?? "스테이지 전 변경이 없습니다."}</div>;
   }
   return (
     <div data-testid="git-hunks">
@@ -65,10 +64,6 @@ export function HunkChanges({
           <DiffBody file={diffFileFromChange({ path, kind: { type: "update", move_path: null }, diff: hunk.text })} />
         </section>
       ))}
-      {children && <details className="diff-file">
-        <summary>전체 변경 (스테이지 포함)</summary>
-        {children}
-      </details>}
     </div>
   );
 }

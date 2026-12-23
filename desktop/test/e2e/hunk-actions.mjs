@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { _electron as electron } from "playwright-core";
+import { pickFile, pickView } from "./fixtures/reviewMenu.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
@@ -51,16 +52,17 @@ try {
   await page.getByTestId("review-toggle").click();
   const entry = page.getByTestId("git-file").filter({ hasText: "example.txt" });
   await entry.locator("summary").first().click();
-  await entry.getByText("스테이지 전 부분 변경 작업", { exact: true }).click();
+  await entry.getByTestId("snapshot-diff").waitFor();
+  await pickFile(page, entry, "git-parts");
   await page.getByTestId("git-hunk-stage").first().waitFor();
   assert.equal(await page.getByTestId("git-hunk").count(), 2);
   // 덩어리는 문법 색과 좌우 비교가 있는 표시로 그린다 (P-12). 기본은 좌우 비교이고, 버튼이 한 줄 보기로 바꾼다.
   const firstHunk = page.getByTestId("git-hunk").first();
   await firstHunk.locator('[data-diff-style="split"]').waitFor();
   await firstHunk.getByText("stage this hunk").waitFor();
-  await page.getByTestId("diff-style-toggle").click();
+  await pickView(page, "diff-style-toggle");
   await firstHunk.locator('[data-diff-style="unified"]').waitFor();
-  await page.getByTestId("diff-style-toggle").click();
+  await pickView(page, "diff-style-toggle");
   await firstHunk.locator('[data-diff-style="split"]').waitFor();
   if (process.env.AKRA_QA_SCREENSHOT) {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].showInactive());
@@ -79,7 +81,8 @@ try {
   assert.ok(staged.includes("+stage this hunk"));
   assert.ok(!staged.includes("+discard this hunk"));
   await entry.locator("summary").first().click();
-  await entry.getByText("스테이지 전 부분 변경 작업", { exact: true }).click();
+  await entry.getByTestId("snapshot-diff").waitFor();
+  await pickFile(page, entry, "git-parts");
   await page.getByTestId("git-hunk-discard").waitFor();
   assert.equal(await page.getByTestId("git-hunk").count(), 1);
   // 클릭 전에 비활성화와 재활성화를 구독한다. 재활성화가 취소 응답의 완료이다.

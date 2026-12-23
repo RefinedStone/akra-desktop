@@ -160,8 +160,7 @@ try {
   // A local transcript is still cached after switching to ChatGPT.
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("review-toggle").click();
-  const location = page.getByTestId("review-location");
-  await location.filter({ hasText: "이 PC · example-app" }).waitFor({ timeout: 10_000 });
+  await page.locator('[data-testid="review-location"][title^="이 PC · "][title$="example-app"]').waitFor({ timeout: 10_000 });
   await page.getByTestId("review-toggle").click();
 
   // 기존 대화를 열면 thread/resume 으로 구독하고 출처 배너와 입력창이 보인다.

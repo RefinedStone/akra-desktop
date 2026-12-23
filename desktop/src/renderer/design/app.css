@@ -1508,6 +1508,40 @@ a {
   background: var(--bg-hover);
 }
 
+/* 단추 아래에 뜨는 메뉴이다 (`PopMenu`). 자리를 잰 뒤에 보인다. */
+.pop-menu {
+  position: fixed;
+  inset: auto;
+  visibility: hidden;
+  /* 처음 그릴 때의 위치와 상관없이 같은 크기를 잰다. */
+  width: max-content;
+  min-width: 200px;
+  margin: 0;
+  padding: 6px;
+  color: var(--text);
+  font-size: var(--text-s);
+}
+
+.pop-menu h4 {
+  padding: 6px 8px 2px;
+  color: var(--text-2);
+  font-size: var(--text-s);
+  font-weight: 500;
+}
+
+.pop-menu hr {
+  margin: 6px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.pop-menu p {
+  max-width: 260px;
+  margin: 4px 0 0;
+  padding: 6px 8px 2px;
+  border-top: 1px solid var(--line);
+}
+
 /* 단추 위에 뜨는 창이다 (`PopButton`). */
 .pop-panel {
   position: absolute;

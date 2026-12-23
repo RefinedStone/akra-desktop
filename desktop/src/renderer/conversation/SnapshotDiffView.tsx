@@ -1,22 +1,37 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { SelectedLineRange } from "@pierre/diffs";
 import type { AkraBridge, GitDiffSnapshot } from "../../shared/bridge";
 import type { GitDiffSide } from "../../shared/gitDiffContext";
 import type { ReviewLineControl } from "../agentUi/desktopAgentReview";
 import type { DiffFile } from "./diff";
+import { Icon } from "../design/icons";
 import { diffCoordinates, selectionAt, type DiffCoordinate, type DiffSelection } from "./diffCoordinates";
 import { DiffBody } from "./DiffView";
 import { CONTEXT_REASON, SnapshotContext } from "./SnapshotContext";
 import { DiffFeedbackAction } from "./DiffFeedbackSelection";
 import "./snapshotDiff.css";
 
+/** `@pierre/diffs` 가 diff 를 그리는 요소이다. 줄은 그 shadow root 에 있다. */
+const DIFF_ELEMENT = "diffs-container";
+
+/** 변경 패널의 파일이다. 조작을 파일의 머리와 메뉴로 옮긴다 (plan 49). 다른 화면은 이 값을 주지 않고 조작을 모두 diff 위에 둔다. */
+export interface FileDiffTools {
+  /** 파일의 머리에서 이전/다음 변경 단추를 그릴 칸이다. */
+  readonly stepper: HTMLElement | null;
+  /** 찾기와 줄 범위의 줄을 보인다. */
+  readonly shown: boolean;
+  readonly wrap: boolean;
+}
+
 /** #2827 consumes source/side/file coordinates through onSelectionChange. This surface never sends a message. */
-export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controlledSelection, onSelectionChange, onLineControl }: {
+export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controlledSelection, onSelectionChange, onLineControl, tools }: {
   readonly cwd: string; readonly file: DiffFile; readonly snapshot: GitDiffSnapshot;
   readonly git: Pick<AkraBridge, "gitDiffContext">;
   readonly selection?: DiffSelection | null;
   readonly onSelectionChange?: (selection: DiffSelection | null) => void;
   readonly onLineControl?: (control: ReviewLineControl | null) => void;
+  readonly tools?: FileDiffTools;
 }) {
   const [localSelection, setSelection] = useState<DiffSelection | null>(null);
   const selection = controlledSelection === undefined ? localSelection : controlledSelection;
@@ -26,8 +41,13 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
   const [query, setQuery] = useState("");
   const [matchIndex, setMatchIndex] = useState(-1);
   const [hunkIndex, setHunkIndex] = useState(-1);
-  const [options, showOptions] = useState(false);
-  const [wrap, setWrap] = useState(false);
+  /** 이전/다음 변경으로 간 줄이다. 선택이 아니다: 원문과 피드백 단추를 열지 않는다. */
+  const [mark, setMark] = useState<SelectedLineRange | null>(null);
+  /** diff 엔진은 우리가 넣은 줄도 사람이 고른 것처럼 알린다. 같은 객체이면 무시한다. */
+  const marked = useRef<SelectedLineRange | null>(null);
+  const root = useRef<HTMLElement>(null);
+  const [ownWrap, setWrap] = useState(false);
+  const wrap = tools?.wrap ?? ownWrap;
   const [whitespace, setWhitespace] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [revealSelection, setRevealSelection] = useState(false);
@@ -50,7 +70,7 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
         return;
       }
     }
-    setSelection(value); setRevealSelection(reveal); onSelectionChange?.(value); setNotice(null);
+    setMark(null); setSelection(value); setRevealSelection(reveal); onSelectionChange?.(value); setNotice(null);
     if (value) { setSide(value.side); setStart(value.startLine); setEnd(value.endLine); }
   }, [snapshot, onSelectionChange]);
   useLayoutEffect(() => {
@@ -85,8 +105,26 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
     if (kind === "hunk") setHunkIndex(index); else setMatchIndex(index);
     visit(rows[index]);
   };
+  const stepHunk = (delta: number) => {
+    const index = (Math.max(hunkIndex, 0) + delta + hunks.length) % hunks.length;
+    setHunkIndex(index);
+    const head = hunks[index]!;
+    // 줄을 그대로 그린 표시에는 찾아갈 줄 번호가 없다. 그때는 원문으로 보인다.
+    if (!root.current?.querySelector(DIFF_ELEMENT)) return visit(head);
+    const changed = coordinates.slice(coordinates.indexOf(head) + 1).find((row) => row.oldLine === null || row.newLine === null) ?? head;
+    const line = changed.newLine ?? changed.oldLine;
+    if (line === null) return;
+    choose(null, false);
+    marked.current = { side: changed.newLine === null ? "deletions" : "additions", start: line, end: line };
+    setMark(marked.current);
+  };
+  useEffect(() => {
+    if (!mark) return;
+    root.current?.querySelector(DIFF_ELEMENT)?.shadowRoot?.querySelector("[data-selected-line]")?.scrollIntoView({ block: "center" });
+  }, [mark]);
   const fromEngine = useCallback((range: SelectedLineRange | null) => {
     if (range === null) return choose(null, false);
+    if (range === marked.current) return;
     if (range.endSide && range.side !== range.endSide) { setNotice("한 면의 연속 범위를 선택하십시오."); return; }
     choose(selectionAt(snapshot, { side: range.side === "deletions" ? "old" : "new",
       startLine: Math.min(range.start, range.end), endLine: Math.max(range.start, range.end) }), false);
@@ -94,7 +132,7 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
   const selectedLines = useMemo<SelectedLineRange | null>(() => selection ? {
     side: selection.side === "old" ? "deletions" : "additions",
     start: selection.startLine, end: selection.endLine,
-  } : null, [selection]);
+  } : mark, [selection, mark]);
   const interaction = useMemo(() => ({ selectedLines, onLineSelected: fromEngine, wrap }), [selectedLines, fromEngine, wrap]);
   const rangeIsValid = typeof start === "number" && typeof end === "number" &&
     Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 1 && end >= start;
@@ -102,11 +140,18 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
     selection.path !== snapshot.path)) {
     return <p role="status">다른 snapshot의 선택입니다. 원래 파일과 snapshot을 여십시오.</p>;
   }
-  return <section className="snapshot-diff" data-testid="snapshot-diff">
-    <div className="review-toolbar snapshot-toolbar">
-      <button type="button" className="button" onClick={() => move("hunk", -1)} disabled={!hunks.length}>이전 hunk</button>
-      <button type="button" className="button" onClick={() => move("hunk", 1)} disabled={!hunks.length}>다음 hunk</button>
-      <span>{hunkIndex + 1}/{hunks.length}</span>
+  return <section ref={root} className="snapshot-diff" data-testid="snapshot-diff" data-source={snapshot.source}>
+    {tools?.stepper && hunks.length > 1 && createPortal(<span className="diff-stepper" onClick={(event) => event.preventDefault()}>
+      <button type="button" className="icon-button" title="이전 변경" aria-label="이전 변경" onClick={() => stepHunk(-1)}><Icon name="chevronLeft" size={14} /></button>
+      <span>변경 {Math.max(hunkIndex, 0) + 1}/{hunks.length}</span>
+      <button type="button" className="icon-button" title="다음 변경" aria-label="다음 변경" onClick={() => stepHunk(1)}><Icon name="chevronRight" size={14} /></button>
+    </span>, tools.stepper)}
+    <div className="review-toolbar snapshot-toolbar" hidden={tools && !tools.shown}>
+      {!tools && <>
+        <button type="button" className="button" onClick={() => move("hunk", -1)} disabled={!hunks.length}>이전 hunk</button>
+        <button type="button" className="button" onClick={() => move("hunk", 1)} disabled={!hunks.length}>다음 hunk</button>
+        <span>{hunkIndex + 1}/{hunks.length}</span>
+      </>}
       <input aria-label="읽은 파일 변경 내용 찾기" placeholder="읽은 파일 변경 내 찾기" value={query}
         onChange={(event) => { setQuery(event.target.value); setMatchIndex(-1); }}
         onKeyDown={(event) => { if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
@@ -114,10 +159,8 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
       <button type="button" className="button" onClick={() => move("match", -1)} disabled={!matches.length}>이전 결과</button>
       <button type="button" className="button" onClick={() => move("match", 1)} disabled={!matches.length}>다음 결과</button>
       <span className="muted" title="이 파일의 읽은 patch만 검색 · Enter 다음, Shift+Enter 이전">{matches.length}개</span>
-      {onLineControl && <button type="button" className="button review-option-toggle" aria-expanded={options}
-        onClick={() => showOptions(!options)}>원문 범위·줄바꿈</button>}
     </div>
-    <div className="review-toolbar snapshot-toolbar" data-range-expanded={onLineControl ? options : undefined}>
+    <div className="review-toolbar snapshot-toolbar" hidden={tools && !tools.shown}>
       <label>면 <select aria-label="선택 면" value={side} onChange={(event) => {
         const value = event.target.value; if (value === "old" || value === "new") setSide(value);
       }}><option value="old">이전</option><option value="new">이후</option></select></label>
@@ -125,7 +168,7 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
       <label>끝 <input aria-label="선택 끝 행" type="number" min={start || 1} value={end} onChange={(event) => setEnd(Number.isFinite(event.target.valueAsNumber) ? event.target.valueAsNumber : "")} /></label>
       <button type="button" className="button" disabled={!rangeIsValid}
         onClick={() => { if (rangeIsValid) choose(selectionAt(snapshot, { side, startLine: start, endLine: end })); }}>원문 범위 보기</button>
-      <label><input type="checkbox" checked={wrap} onChange={(event) => setWrap(event.target.checked)} />줄바꿈</label>
+      {!tools && <label><input type="checkbox" checked={wrap} onChange={(event) => setWrap(event.target.checked)} />줄바꿈</label>}
       <label><input type="checkbox" checked={whitespace} onChange={(event) => setWhitespace(event.target.checked)} />원문 공백 표시</label>
     </div>
     {(["old", "new"] as const).map((contentSide) => {
