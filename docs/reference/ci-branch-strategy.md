@@ -86,7 +86,9 @@ root 모듈 선별에는 최소 깊이와 선택 시험 수 상한을 둔다. �
 목록에 있으면 계약을 그 package에서만 찾고, 없으면 root에서만 찾는다. 정한 곳에서 0개이면
 실패한다. 바뀌지 않은 member는 맡은 계약만 실행하고, 바뀐 member는 전체 단위 시험을 실행한다.
 `rootDeferredFilters`는 member에도 적용한다. `rootFileContracts`에는 옮기기 전과 후의 경로를
-함께 적는다.
+함께 적는다. `node scripts/ci-dev-contract-acceptance.mjs`는 현재 정책으로 작은 Cargo workspace를
+만들어 옮기기 전과 후에 같은 계약이 실행되는지 확인한다. 정책이나 등록한 package를 바꿀 때
+실행한다. 0개 판정은 옮긴 시험의 이름과 개수가 보존됐는지 증명하지 않으므로 따로 비교한다.
 
 이 최적화는 각 dev 단계의 검사 범위를 줄이는 정책이다. 변경하지 않은 모든 코드가 정상이라는
 보장을 주장하지 않는다. `prerelease`에서는 전체 Rust workspace, 기능 조합, 세 OS, Desktop
