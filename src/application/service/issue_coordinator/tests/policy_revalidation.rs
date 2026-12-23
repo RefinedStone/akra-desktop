@@ -159,7 +159,7 @@ pub(super) fn seed_approved_work_checkpoint(
     };
     let context = StoredCommandContext {
         human_confirmation: Some(
-            VerifiedHumanConfirmation::from_verified(
+            VerifiedHumanConfirmation::verified_in_test(
                 preview.target,
                 format!("desktop-confirmation:{}", "f".repeat(32)),
             )

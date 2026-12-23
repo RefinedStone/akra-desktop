@@ -4,7 +4,8 @@ use crate::adapter::inbound::desktop_confirmation_bridge::protocol::{
 };
 use crate::adapter::inbound::desktop_confirmation_bridge::storage::{SessionRecord, read_session};
 use crate::application::port::inbound::stored_command_port::issue_confirmation::{
-    IssueConfirmationBinding, IssueConfirmationIntent, VerifiedHumanConfirmation,
+    BrokerVerifiedAction, IssueConfirmationBinding, IssueConfirmationIntent,
+    IssueConfirmationTarget, VerifiedHumanConfirmation,
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -95,25 +96,52 @@ impl ConfirmationRegistration {
         // Revalidate the credential file for every action. Revocation removes it.
         let current = read_session(&self.path, &self.binding.registration_id, &self.run_dir)?;
         ensure!(current == self.session, "confirmation registration changed");
+        let action = ConsumedAction::request(&self.session, proof_id, intent).await?;
+        ensure!(self.available(), "confirmation connection ended");
+        VerifiedHumanConfirmation::from_verified(action).map_err(Into::into)
+    }
+}
+
+/// broker가 `Consume`에 성공으로 답한 행동이다. 그 응답을 받는 `request`만 만든다.
+struct ConsumedAction {
+    target: IssueConfirmationTarget,
+    confirmation_ref: String,
+}
+
+impl ConsumedAction {
+    async fn request(
+        session: &SessionRecord,
+        proof_id: &str,
+        intent: &IssueConfirmationIntent,
+    ) -> Result<Self> {
         let reply = exchange(
-            &self.session.endpoint,
+            &session.endpoint,
             &ClientRequest::Consume {
-                registration_id: self.binding.registration_id.clone(),
-                token: self.session.token.clone(),
+                registration_id: intent.binding.registration_id.clone(),
+                token: session.token.clone(),
                 proof_id: proof_id.to_owned(),
                 intent: Box::new(intent.clone()),
             },
         )
         .await?;
-        ensure!(self.available(), "confirmation connection ended");
-        let reference = reply
+        let confirmation_ref = reply
             .get("confirmation_ref")
             .and_then(Value::as_str)
-            .context("invalid confirmation response")?;
-        VerifiedHumanConfirmation::from_verified(intent.target.clone(), reference.to_owned())
-            .map_err(Into::into)
+            .context("invalid confirmation response")?
+            .to_owned();
+        Ok(Self {
+            target: intent.target.clone(),
+            confirmation_ref,
+        })
     }
 }
+
+impl BrokerVerifiedAction for ConsumedAction {
+    fn into_verified_parts(self) -> (IssueConfirmationTarget, String) {
+        (self.target, self.confirmation_ref)
+    }
+}
+
 impl Drop for ConfirmationRegistration {
     fn drop(&mut self) {
         self.alive.store(false, Ordering::SeqCst);

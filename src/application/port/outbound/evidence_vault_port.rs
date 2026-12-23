@@ -4,6 +4,7 @@ use anyhow::Result;
 use ring::hmac;
 use zeroize::Zeroize;
 
+pub use crate::application::port::vault_unlock_grant::VaultUserConfirmation;
 use crate::domain::issue_work::{IssueProvider, IssueReference};
 
 /*
@@ -68,38 +69,6 @@ impl Drop for VaultKey {
 impl fmt::Debug for VaultKey {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("VaultKey(<redacted>)")
-    }
-}
-
-/// 사용자가 이 이슈의 복원을 확인했다는 증거이다. 전송 형식에서 만들 수 없다. 로컬 확인 경로만 만든다.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VaultUserConfirmation {
-    issue: IssueReference,
-    session_id: u64,
-}
-
-impl VaultUserConfirmation {
-    /// 사용자가 `issue` 의 복원을 확인한 뒤에만 부른다. application 밖에서는 만들 수 없다: 잠금 해제 서비스
-    /// (`evidence_vault_unlock`)가 살아 있는 열람 세션의 권한에서만 만든다 (#2422).
-    pub(in crate::application) fn for_issue(issue: IssueReference, session_id: u64) -> Self {
-        Self { issue, session_id }
-    }
-
-    pub(in crate::application) fn session_id(&self) -> u64 {
-        self.session_id
-    }
-
-    /// 시험에서만 확인 없이 만든다.
-    #[cfg(test)]
-    pub(crate) fn for_issue_in_test(issue: IssueReference) -> Self {
-        Self {
-            issue,
-            session_id: 0,
-        }
-    }
-
-    pub fn issue(&self) -> &IssueReference {
-        &self.issue
     }
 }
 

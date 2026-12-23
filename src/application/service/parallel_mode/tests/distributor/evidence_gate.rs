@@ -313,7 +313,7 @@ impl Fixture {
         let preview = self.evidence.prepare_waiver(&request).unwrap();
         let mut context = command_context();
         context.human_confirmation = Some(
-            VerifiedHumanConfirmation::from_verified(
+            VerifiedHumanConfirmation::verified_in_test(
                 preview.target,
                 format!("desktop-confirmation:{}", "a".repeat(32)),
             )
