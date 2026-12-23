@@ -1,6 +1,6 @@
 # 50. 루트 crate 를 계층 crate 로 나누기
 
-상태: **결정됨**. 사람이 Q-50-1 – Q-50-3 을 모두 권장안으로 골랐다 (2026-12-23, §9). C0, C1, C2a 는 `dev` 에 있다. C2b 는 `dev` PR 단계이다. `akra-domain` 으로 옮긴 시험 561 개, `akra-platform` 으로 옮긴 118 개, `akra-ports` 로 옮긴 102 개의 이름, 개수, ignored 상태가 이동 전과 같다. · 기준일: 2026-12-23 (Asia/Seoul) · 기준 커밋: `40d2628c5` (`origin/dev`) ·
+상태: **결정됨**. 사람이 Q-50-1 – Q-50-3 을 모두 권장안으로 골랐다 (2026-12-23, §9). C0, C1, C2a, C2b 는 `dev` 에 있다. C3 은 `dev` PR 단계이다. `akra-domain` 으로 옮긴 시험 561 개, `akra-platform` 으로 옮긴 118 개, `akra-ports` 로 옮긴 102 개, `akra-outbound` 로 옮긴 1,912 개 (Windows. Linux 는 2,057 개) 의 이름, 개수, ignored 상태가 이동 전과 같다. · 기준일: 2026-12-23 (Asia/Seoul) · 기준 커밋: `40d2628c5` (`origin/dev`) ·
 관련: [crate 경계](../reference/ci-crate-boundaries.md), [Workspace 결정 기록](../reference/ci-workspace-decision.md), [CI 빌드 비용](../validation/ci-build-cost.md), [실행 소유권 A0](../validation/execution-ownership-a0.md), [아키텍처](../reference/architecture.md)
 
 ## 한 줄 요약
@@ -196,6 +196,20 @@ C2b 에서 옮긴 코드의 `cfg(test)` (2026-12-24):
 - enum 의 variant 에는 `cfg(test)` 를 두지 않는다. 다른 crate 의 `match` 가 다른 목록을 보게 된다.
 - feature 로 여는 trait method 에는 기본 구현이 있어야 한다. `cargo test` 는 feature 만 켜진 루트 library 도 만든다.
 
+C3 에서 옮긴 코드의 `cfg(test)` (2026-12-24):
+
+- 상대 경로 실행 파일 (`app_server/connection.rs`) 과 리뷰 조회의 실행 파일 (`github/review_poller.rs`) 의 보안 검사는
+  outbound 자신의 단위 시험에서만 느슨하다. 루트의 단위 시험은 제품 규칙을 쓴다.
+- 로컬 저장소로의 push (`github/automation.rs`) 도 같다. 필요한 루트 시험 두 개만 `LocalPushTestGuard` 로 자기 thread 에서
+  허용한다. guard 가 없으면 `test-support` 가 켜져 있어도 제품 규칙이다.
+- `configuration::akra_home_dir()` 를 직접 부르던 곳을 `runtime_roots::akra_home()` 으로 바꾸었다. 제품의 값은 같다. 단위
+  시험은 실제 홈 대신 시험용 임시 홈을 읽는다. 정책 파일을 읽기만 하는 두 곳 (`filesystem/issue_policy.rs`,
+  `filesystem/issue_automation_policy.rs`) 은 그대로 둔다. 시험이 `AKRA_HOME` 으로 격리하고, 함께 쓰는 임시 홈은 정책 파일의
+  폴더 권한 검사를 통과하지 못한다.
+- 저장소 루트가 기준인 경로는 `akra-outbound` 의 `source_checkout()` 한 곳에서 얻는다. 실행 파일을 거부하는 폴더 목록이 전과 같은지
+  시험이 확인한다.
+- service 나 composition 이 필요한 시험은 루트의 `src/adapter/outbound/` 에 남는다 (Windows 121 개, Linux 122 개). 시험의 이름은 같다.
+
 ### 6.2 확인 증거의 생성 제한이 풀린다
 
 `pub(in crate::...)` 와 `pub(crate)` 는 crate 를 넘지 못한다. port 만 옮기면 생성자를 `pub` 으로 열어야 하고, 그러면 어느
@@ -268,6 +282,14 @@ C3 전의 시험 선별 (2026-12-24 측정):
 - 그래서 `boundedPackages` 로 계약과 바뀐 모듈만 실행한다 ([CI 운영 계약](../reference/ci-branch-strategy.md)). 위 26 건의 변경
   목록을 C3 뒤의 경로로 바꾸어 계산하면 시험 155 개 (중앙값, 최대 268 개) 이다. Windows 에서 잰 시험별 시간으로 전체의
   0.1% (최대 2.8%) 이다. 실제 job 으로는 아직 재지 않았다.
+
+C3 에서 정한 native 시험의 범위 (2026-12-24):
+
+- `run_native_rust_contracts.mjs --include-members` 는 새 member 의 나머지 시험을 Windows 와 macOS 에서 모두 실행한다. outbound 에는
+  맞지 않다. 제외 목록이 Windows 명령줄 한계 (32,767 자) 를 넘고, 옮기기 전에는 두 OS 가 계약 필터만 실행했다.
+- 그래서 소유 표에 `"nativeTests": "contracts"` 를 적은 package 는 루트처럼 계약 필터만 실행한다. 필터 126 개 (Windows) 가 고르는
+  시험은 옮기기 전과 같은 1,121 개이다. 나머지는 전과 같이 Linux 의 workspace 전체 검사가 실행한다. C4 의 `akra-services` 도 같은
+  표시가 필요하다.
 
 모든 조각의 공통 조건:
 

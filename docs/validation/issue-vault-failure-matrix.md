@@ -148,6 +148,6 @@ npm run test -- test/vaultRestoreWindow.test.ts test/vaultRestorePower.test.ts t
 node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/e2e/vault-restore.mjs
 ```
 
-종료·저장 실패 fixture에서도 기존 확정판이 남았고, 결과 미확정 게시의 재조회와 동일 binding의 명시적 재시도가 작동했다. 원격 쓰기는 각 실패 경계에서 0회 또는 1회였다. 일반 Gateway 응답과 일반 창에서 합성 원문이 발견되지 않았고 새 binding은 확인한 게시 또는 동일 토큰에만 확정됐다. [게시 응답 유실 회귀](../../src/adapter/inbound/gateway/tests/issue_flow.rs) · [binding 저장 실패 회귀](../../src/adapter/outbound/filesystem/evidence_vault_store/binding/tests/storage_failures.rs)
+종료·저장 실패 fixture에서도 기존 확정판이 남았고, 결과 미확정 게시의 재조회와 동일 binding의 명시적 재시도가 작동했다. 원격 쓰기는 각 실패 경계에서 0회 또는 1회였다. 일반 Gateway 응답과 일반 창에서 합성 원문이 발견되지 않았고 새 binding은 확인한 게시 또는 동일 토큰에만 확정됐다. [게시 응답 유실 회귀](../../src/adapter/inbound/gateway/tests/issue_flow.rs) · [binding 저장 실패 회귀](../../crates/outbound/src/adapter/outbound/filesystem/evidence_vault_store/binding/tests/storage_failures.rs)
 
 [#2414](https://github.com/RefinedStone/akra-desktop/issues/2414)에 반영할 수정 근거는 [잠금·절전 중 복원 차단 #2963](https://github.com/RefinedStone/akra-desktop/pull/2963), [이전 화면 세대의 재연결 차단 #2976](https://github.com/RefinedStone/akra-desktop/pull/2976), [이슈 삭제 후 재연결 원문 정리 #3155](https://github.com/RefinedStone/akra-desktop/pull/3155)다. 실제 Windows 승인과 키 저장소는 #2724에 남아 있다. 실제 OS 잠금·권한 만료와 지연된 native 응답을 같은 Desktop 실행에서 확인하는 범위는 #2705에 남긴다.

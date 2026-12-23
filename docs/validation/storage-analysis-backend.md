@@ -65,7 +65,7 @@ git diff --exit-code c690571b HEAD -- src/domain/storage_analysis src/applicatio
 | [S5 #2609](https://github.com/RefinedStone/codex-exec-loop/issues/2609) | 정수 threshold, 최종 폴더와 remainder partition, `included_bytes` 분리, 잠정 표시, 동일 색인의 threshold 재계산을 구현했습니다. | 요약은 포함량 내림차순입니다. 이름 필터·이름 정렬을 요약에 적용한다고 주장하지 않습니다. |
 | [S6 #2610](https://github.com/RefinedStone/codex-exec-loop/issues/2610) | 공통 등록 스키마, 명시적 scan job, 켜기만 했을 때 순회 0, 진행 중 dedupe, host worker에서 스캐너 실행, 비활성화·취소·정리를 연결했습니다. | 스캐너는 thread 기반입니다. native crash가 별도 스캐너 프로세스에 격리된다는 보장은 없습니다. |
 
-소스: [스캐너](../../src/adapter/outbound/storage_analysis/scanner.rs), [native 메타데이터](../../src/adapter/outbound/storage_analysis/native.rs), [색인](../../src/adapter/outbound/storage_analysis/index.rs), [live 배정](../../src/adapter/outbound/storage_analysis/live.rs), [확장 조립](../../src/composition/storage_extension.rs).
+소스: [스캐너](../../crates/outbound/src/adapter/outbound/storage_analysis/scanner.rs), [native 메타데이터](../../crates/outbound/src/adapter/outbound/storage_analysis/native.rs), [색인](../../crates/outbound/src/adapter/outbound/storage_analysis/index.rs), [live 배정](../../crates/outbound/src/adapter/outbound/storage_analysis/live.rs), [확장 조립](../../src/composition/storage_extension.rs).
 
 ### G — Git과 런타임 보호
 
@@ -76,7 +76,7 @@ git diff --exit-code c690571b HEAD -- src/domain/storage_analysis src/applicatio
 | [G2 #2614](https://github.com/RefinedStone/codex-exec-loop/issues/2614) | 기존 cached index/HEAD·로컬 upstream·활성 세션/슬롯 보호 근거에, cached stat과 안전한 파일 메타데이터의 없음·크기·유형·시각 차이, Git 작업 잠금 경로, 저장소 ignore 규칙 적용 미추적 관측을 추가했습니다. 검증한 제어 파일의 제한된 복사본을 Git check-ignore로 평가하며 일반 작업 파일의 본문은 대조하지 않습니다. | 같은 stat은 내용 동일성·clean을 증명하지 않습니다. 특수 인덱스 항목·링크·placeholder·조회 한도는 unknown이며, 사용자 전역 exclude와 스캔 후 변경은 전체 검증 범위가 아닙니다. 기존 보호 근거와 status_unknown을 함께 유지하고 삭제 가능 boolean을 만들지 않습니다. |
 | [G3 #2615](https://github.com/RefinedStone/codex-exec-loop/issues/2615) | `target/Cargo.toml`, `node_modules/package.json`, `Library/ProjectSettings`의 이름·표식 분류를 원래 노드에 부착합니다. 동일 바이트를 별도 회수량으로 합산하지 않습니다. | 이름·표식만으로 안전한 삭제를 판단하지 않습니다. 빌드 명령, dependency manager, 외부 tree 스캔을 실행하지 않습니다. |
 
-소스: [Git 관측](../../src/adapter/outbound/storage_analysis/worktree.rs), [Git metadata 가드](../../src/adapter/outbound/storage_analysis/worktree/git_metadata.rs), [cached 인덱스 대조](../../src/adapter/outbound/storage_analysis/worktree/tracked.rs), [런타임 관찰](../../src/composition/repository_kernel/storage.rs).
+소스: [Git 관측](../../crates/outbound/src/adapter/outbound/storage_analysis/worktree.rs), [Git metadata 가드](../../crates/outbound/src/adapter/outbound/storage_analysis/worktree/git_metadata.rs), [cached 인덱스 대조](../../crates/outbound/src/adapter/outbound/storage_analysis/worktree/tracked.rs), [런타임 관찰](../../src/composition/repository_kernel/storage.rs).
 
 #### G2의 추가 관측과 회귀 범위
 
@@ -87,7 +87,7 @@ git diff --exit-code c690571b HEAD -- src/domain/storage_analysis src/applicatio
 - 기존 index 바이트·config·다른 작업의 index.lock을 보존하는지 확인합니다. assume-unchanged/skip-worktree를 삭제로 오인하지 않고, upstream 누락·로컬 ahead·detached·외부 런타임 소유 미확인이 확인된 보호 사유와 함께 남는지 검증합니다.
 - Windows에서는 작업 파일의 데이터 읽기를 공유 잠금으로 거절한 상태에서도 attributes만으로 크기 변화를 관측하는 회귀를 추가했습니다. 이 시험은 내용 읽기에 성공한 뒤 결과만 숨기는 구현을 허용하지 않습니다.
 
-소스와 재현 대상: [stat 관측](../../src/adapter/outbound/storage_analysis/worktree/stat.rs), [ignore 복사본](../../src/adapter/outbound/storage_analysis/worktree/ignore.rs), [실제 Git/native 회귀](../../src/adapter/outbound/storage_analysis/worktree/g2_tests.rs). 이 절은 추가된 검증 범위이며 실행 결과와 환경은 해당 PR의 로컬 검증 기록으로 연결합니다.
+소스와 재현 대상: [stat 관측](../../crates/outbound/src/adapter/outbound/storage_analysis/worktree/stat.rs), [ignore 복사본](../../crates/outbound/src/adapter/outbound/storage_analysis/worktree/ignore.rs), [실제 Git/native 회귀](../../crates/outbound/src/adapter/outbound/storage_analysis/worktree/g2_tests.rs). 이 절은 추가된 검증 범위이며 실행 결과와 환경은 해당 PR의 로컬 검증 기록으로 연결합니다.
 
 ### A — 공동 탐색
 
@@ -99,7 +99,7 @@ git diff --exit-code c690571b HEAD -- src/domain/storage_analysis src/applicatio
 | [A3 #2633](https://github.com/RefinedStone/codex-exec-loop/issues/2633) | 동일 스키마·CLI 경로, `--thread-id` 서버 확인, scope-first 조회·hotspot 계산, HMAC cursor, 기본 10/요청 최대 100, 실제 페이지 최대 20·64KiB, 생략 표시를 구현했습니다. | 전용 신규 MCP 어댑터는 없습니다. CLI는 발급된 grant를 읽으며 preview와 create를 서로 다른 단발 연결에서 이어 붙이지 않습니다. |
 | [A4 #2634](https://github.com/RefinedStone/codex-exec-loop/issues/2634) | 근거 참조의 host/thread/grant/snapshot/revision/node를 검사하고 허용 조상을 반환합니다. 같은 이름 검색으로 대체하지 않습니다. | 최신 사용자 탐색만 선택·초점을 변경하는 Desktop 동작과 키보드 왕복은 Desktop 검증 기록에서 따로 확인합니다. backend resolve 성공만으로 UI 검증을 통과시키지 않습니다. |
 
-소스: [공유 서비스](../../src/application/service/storage_sharing/mod.rs), [공유 projection](../../src/application/service/storage_sharing/projection.rs), [공유 테스트](../../src/application/service/storage_sharing/tests.rs), [실제 등록 서비스 통합 시험](../../src/composition/storage_extension/tests.rs), [CLI thread 확인](../../src/adapter/outbound/extension_gateway_client.rs).
+소스: [공유 서비스](../../src/application/service/storage_sharing/mod.rs), [공유 projection](../../src/application/service/storage_sharing/projection.rs), [공유 테스트](../../src/application/service/storage_sharing/tests.rs), [실제 등록 서비스 통합 시험](../../src/composition/storage_extension/tests.rs), [CLI thread 확인](../../crates/outbound/src/adapter/outbound/extension_gateway_client.rs).
 
 ### V — 증거와 측정
 
@@ -121,13 +121,13 @@ git diff --exit-code c690571b HEAD -- src/domain/storage_analysis src/applicatio
 - 다른 host/thread/activation, 범위 밖·없는 node, 변조·다른 grant cursor, 외부 부모·사유 문자열, 긴 이름과 응답 예산을 검사합니다.
 - 조회 I/O 및 최종 snapshot 확인 중 revoke, preview 도중 새 scan, 대화 이동, 이전 snapshot 정리를 barrier로 재현합니다.
 
-근거: [domain 시험](../../crates/domain/src/domain/storage_analysis/mod.rs), [threshold 시험](../../crates/domain/src/domain/storage_analysis/hotspots.rs), [adapter fixture](../../src/adapter/outbound/storage_analysis/tests.rs), [공유 fixture](../../src/application/service/storage_sharing/tests.rs).
+근거: [domain 시험](../../crates/domain/src/domain/storage_analysis/mod.rs), [threshold 시험](../../crates/domain/src/domain/storage_analysis/hotspots.rs), [adapter fixture](../../crates/outbound/src/adapter/outbound/storage_analysis/tests.rs), [공유 fixture](../../src/application/service/storage_sharing/tests.rs).
 
 ### 실제 작은 Windows fixture
 
 - 실제 메타데이터·하드링크와 directory junction을 테스트 전용 임시 트리에 생성합니다. 사용자 데이터 트리에 장애를 만들지 않습니다.
 - 원본 트리를 fixture가 명시적으로 제거한 후에도 완료 색인 조회가 같은 결과를 반환하는지 확인합니다. 이 제거는 “원본을 재열거하지 않음”을 검증하기 위한 테스트 동작이며 분석기 동작이 아닙니다.
-- 최초 루트 핸들의 volume GUID를 선택한 ID와 대조합니다. 불일치 시 첫 progress·루트 파일 ID 기록·열거 전에 거절하며, fixture 문자열로 production 검사를 우회하지 못하는지 확인합니다. [볼륨 바인딩 회귀](../../src/adapter/outbound/storage_analysis/volume_tests.rs)를 실제 장치 교체 시험과 구분합니다.
+- 최초 루트 핸들의 volume GUID를 선택한 ID와 대조합니다. 불일치 시 첫 progress·루트 파일 ID 기록·열거 전에 거절하며, fixture 문자열로 production 검사를 우회하지 못하는지 확인합니다. [볼륨 바인딩 회귀](../../crates/outbound/src/adapter/outbound/storage_analysis/volume_tests.rs)를 실제 장치 교체 시험과 구분합니다.
 - 일반 드라이브 표기로 저장한 SQLite 루트와 Windows 최종 경로를 함께 검증합니다. Git metadata가 없어도 알려진 root와 child 두 곳에 활성 세션·기존 저장소 보호 근거가 붙는지 확인하며, 수정 전에는 두 조회가 모두 누락되는 실패를 재현했습니다.
 - reveal 시 같은 경로가 다른 파일 ID로 교체되면 거절합니다.
 - cleanup 경로에 분석기가 소유하지 않은 항목이 있으면 보존하고 오류를 반환합니다.
@@ -139,7 +139,7 @@ git diff --exit-code c690571b HEAD -- src/domain/storage_analysis src/applicatio
 - 미관측 외부 Git dir 및 reparse `.git`가 Git 명령으로 넘어가지 않는지 확인합니다.
 - 오류 코드 분류 시험은 실제 물리 드라이브를 분리한 시험과 구분합니다. 실제 cloud hydration 방지의 모든 provider를 이 fixture가 증명하지는 않습니다.
 
-근거: [native fixture와 읽기 전용 회귀](../../src/adapter/outbound/storage_analysis/tests.rs), [등록·런타임 근거 회귀](../../src/adapter/outbound/storage_analysis/evidence_tests.rs), [Git metadata guard 시험](../../src/adapter/outbound/storage_analysis/worktree/git_metadata.rs).
+근거: [native fixture와 읽기 전용 회귀](../../crates/outbound/src/adapter/outbound/storage_analysis/tests.rs), [등록·런타임 근거 회귀](../../crates/outbound/src/adapter/outbound/storage_analysis/evidence_tests.rs), [Git metadata guard 시험](../../crates/outbound/src/adapter/outbound/storage_analysis/worktree/git_metadata.rs).
 
 ### 통합과 실행 중 탐색
 
@@ -147,7 +147,7 @@ git diff --exit-code c690571b HEAD -- src/domain/storage_analysis src/applicatio
 
 live 페이지는 SQL 인덱스 기반의 bounded keyset 조회이며 TEMP B-TREE를 사용하지 않는지 검사합니다. 실행 중 실제 스캔에서 발견 디렉터리를 조회하고 우선순위를 넣는 fixture, 64개 상한·중복·3:1 FIFO 공정성·중복 재배정 방지 시험이 있습니다. live revision 0은 공유 근거로 승격하지 않습니다.
 
-근거: [등록 통합 시험](../../src/composition/storage_extension/tests.rs), [live 시험](../../src/adapter/outbound/storage_analysis/tests.rs), [대화 문맥 시험](../../src/adapter/inbound/gateway/storage_context.rs).
+근거: [등록 통합 시험](../../src/composition/storage_extension/tests.rs), [live 시험](../../crates/outbound/src/adapter/outbound/storage_analysis/tests.rs), [대화 문맥 시험](../../src/adapter/inbound/gateway/storage_context.rs).
 
 ## 4. 재현 명령
 
@@ -171,7 +171,7 @@ ignored benchmark는 일반 단위 시험 성공 개수에 포함하지 않습�
 
 2026-11-26의 후속 [SSD/HDD 성능·초기 기본값 검증](storage-analysis-performance.md)에는 정상36개·취소12개, 실제 native 부하 중 Desktop4개, 계층형 threshold6개 실행과 별도 source/executable 해시를 기록했습니다. 아래 하위절은 2026-11-23 `c690571b` 실행 당시의 이력이며, 당시 미측정 범위를 후속 실행 결과로 소급 변경하지 않습니다.
 
-새 기준은 [comparison benchmark](../../src/adapter/outbound/storage_analysis/benchmark.rs)의 세 독립 데이터셋입니다. 각 데이터셋에서 concurrency 1과 4를 각각 3회 실행하고, 같은 파일 수·논리량·할당량·완전성·오류 수를 확인한 실행끼리 비교합니다.
+새 기준은 [comparison benchmark](../../crates/outbound/src/adapter/outbound/storage_analysis/benchmark.rs)의 세 독립 데이터셋입니다. 각 데이터셋에서 concurrency 1과 4를 각각 3회 실행하고, 같은 파일 수·논리량·할당량·완전성·오류 수를 확인한 실행끼리 비교합니다.
 
 | case | 구성 | 기대 파일 수 | 기대 디렉터리 수 | 반복 |
 | --- | --- | ---: | ---: | --- |

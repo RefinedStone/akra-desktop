@@ -69,7 +69,7 @@ AKRA_STORAGE_ROUNDTRIP_EVIDENCE="$PWD/docs/validation/storage-analysis/service-r
 
 [실행기](../../../desktop/scripts/run-storage-service-e2e.mjs)는 Desktop을 빌드한 뒤 `cargo test --locked --lib storage_desktop_fixture --no-run --message-format=json`의 `compiler-artifact.executable`을 사용한다. 운영체제별 확장자, target 경로, 실행 파일 해시를 가정하지 않는다. `CARGO_TARGET_DIR`와 선택적인 `CARGO` 실행 파일 설정을 그대로 존중한다. 별도로 빌드한 동일 소스의 라이브러리 시험 실행 파일은 `AKRA_STORAGE_FIXTURE_BIN`으로 지정할 수 있다. 직접 `.mjs`를 실행할 때 이 변수가 없으면 명시적으로 실패한다.
 
-Rust helper는 [desktop_bridge.rs](../../../src/composition/storage_extension/tests/desktop_bridge.rs)의 `storage_desktop_fixture_bridge`와 [storage_desktop_fixture.rs](../../../src/adapter/outbound/extension_gateway_client/tests/storage_desktop_fixture.rs)의 `storage_desktop_fixture_cli`이다. 두 함수는 기본 Rust 단위 검사에서 ignored이며 전용 실행기가 환경을 설정해 각각 정확한 이름으로 실행한다. fixture가 만든 임시 디렉터리와 자체 프로세스만 정리한다.
+Rust helper는 [desktop_bridge.rs](../../../src/composition/storage_extension/tests/desktop_bridge.rs)의 `storage_desktop_fixture_bridge`와 [storage_desktop_fixture.rs](../../../crates/outbound/src/adapter/outbound/extension_gateway_client/tests/storage_desktop_fixture.rs)의 `storage_desktop_fixture_cli`이다. 두 함수는 기본 Rust 단위 검사에서 ignored이며 전용 실행기가 환경을 설정해 각각 정확한 이름으로 실행한다. fixture가 만든 임시 디렉터리와 자체 프로세스만 정리한다.
 
 ## V3: fake Gateway 실행 중 Desktop 관측
 

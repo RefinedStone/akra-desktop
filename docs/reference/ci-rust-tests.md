@@ -49,7 +49,7 @@ c63bec6e59b8c20e7247eb2ba597376d24805369이며 이 검토의 prerelease와 같�
 이를 nextest 전환의 개선율이나 현재 실행 시간으로 사용하지 않는다.
 
 nextest는 시험마다 별도 프로세스를 사용한다. 현재 libtest 안의 mutex가 보장하는 격리는
-프로세스 사이로 확장되지 않는다. src/adapter/outbound/github/review_poller.rs와
+프로세스 사이로 확장되지 않는다. crates/outbound/src/adapter/outbound/github/review_poller.rs와
 src/application/service/parallel_mode/tests.rs의 환경변수 변경, Vault 초기화의 실제
 자식 프로세스/OS 키 저장소, tests/native_validation_scripts.rs의 subprocess,
 tests/cli_terminal_entry.rs의 PTY 비대화식 종료를 별도로 확인해야 한다.

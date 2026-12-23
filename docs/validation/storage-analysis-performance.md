@@ -123,7 +123,7 @@ Electron process-lifetime peak는 각 실행마다 main 124,796 / 129,700 / 134,
 
 기본 행렬의 얕은 트리는 세 후보 모두 작은 파일16행·큰 파일5행을 반환하므로, 그 값만으로 임계값을 선택할 수 없습니다. 원래 큰 파일 fixture의 32MiB 파일12개를 새 계층 안에 각각 한 번씩 hardlink로 연결해 별도로 native scan했습니다. 새 데이터는 루트 포함5개 폴더이며 giant=320MiB(256MiB child_big, 32MiB child_small, 직속32MiB), moderate=64MiB입니다. 실제 파일 바이트는 재작성하지 않고, 기존 fixture와 물리 저장 공간을 공유합니다. 각 분석 범위 안에서는 파일ID가 한 번씩만 나타납니다.
 
-원자료: [SSD 계층형](storage-analysis-performance/2026-11-26-ssd-threshold.json), [HDD 계층형](storage-analysis-performance/2026-11-26-hdd-threshold.json). 별도 [threshold worker](../../src/adapter/outbound/storage_analysis/benchmark/thresholds.rs)를 빌드해 concurrency1로 장치별3회 실행했습니다. 기존 [행렬 worker](../../src/adapter/outbound/storage_analysis/benchmark/performance.rs)는 당시 SHA-256과 바이트 단위 동일하게 보존했습니다. threshold 추가 후 실행 파일은 달라졌으므로 각각의 원자료에 별도 executable/source 해시를 남겼고, 기존 전체 행렬을 새 실행 파일에서 다시 측정했다고 표시하지 않습니다.
+원자료: [SSD 계층형](storage-analysis-performance/2026-11-26-ssd-threshold.json), [HDD 계층형](storage-analysis-performance/2026-11-26-hdd-threshold.json). 별도 [threshold worker](../../crates/outbound/src/adapter/outbound/storage_analysis/benchmark/thresholds.rs)를 빌드해 concurrency1로 장치별3회 실행했습니다. 기존 [행렬 worker](../../crates/outbound/src/adapter/outbound/storage_analysis/benchmark/performance.rs)는 당시 SHA-256과 바이트 단위 동일하게 보존했습니다. threshold 추가 후 실행 파일은 달라졌으므로 각각의 원자료에 별도 executable/source 해시를 남겼고, 기존 전체 행렬을 새 실행 파일에서 다시 측정했다고 표시하지 않습니다.
 
 | 후보(절대 / 상대 최소 / 부모 비율) | 반환행과 포함량 MiB | 행 수 | SSD query 중앙값 ms | HDD query 중앙값 ms |
 | --- | --- | ---: | ---: | ---: |

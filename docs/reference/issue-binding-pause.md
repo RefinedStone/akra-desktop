@@ -132,7 +132,7 @@ Gateway를 다시 켰을 때 client 없이 저장소 커널을 시작하고 이�
 - [Pause 서비스](../../src/application/service/issue_binding_pause.rs),
   [복구와 권한 회수](../../src/application/service/issue_binding_pause/recovery.rs),
   [공유 admission](../../src/application/service/issue_binding_admission.rs)
-- [영속 명령과 완료](../../src/adapter/outbound/db/sqlite_issue_automation_store/binding_pause/commands.rs),
+- [영속 명령과 완료](../../crates/outbound/src/adapter/outbound/db/sqlite_issue_automation_store/binding_pause/commands.rs),
   [Native outbox](../../src/composition/native_client_runtime/binding_pause.rs)
 - [Native 시작 capture](../../src/composition/core_turn_submission.rs),
   [작업 계보와 generation](../../src/application/service/parallel_mode/binding_action.rs)

@@ -43,7 +43,7 @@ unsupported 오류를 계속 반환한다. 새 adapter는 실제 동작과 일�
 
 ## 검증 범위
 
-`cargo test --locked --lib runtime_capabilities`는 정적 Codex 선언과 생성 schema 기준선,
+`cargo test --locked --workspace --lib runtime_capabilities`는 정적 Codex 선언과 생성 schema 기준선,
 non-Codex fake의 선언 부재와 optional 요청 거절, 서비스 위임, DTO round-trip 및
 버전 2 DTO의 다음 입력 선언 부재를 확인한다.
 모델을 호출하지 않는다. 생성 schema에 필드가 있다는 것만으로 실행기 적합성을 입증하지 않는다.

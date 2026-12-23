@@ -19,7 +19,7 @@
 | Release 제목 | `Akra ADE <tag>` | R1에서 변경 |
 | protocol snapshot URN | `urn:akra-ade:app-server-protocol:*` | R1에서 변경 |
 | 운영 명령 | `akra`, `akra-gateway`, `akra-admin`, `akra-telegram` | 유지 |
-| 로그 target 접두사 | `akra_ade::...` | N1에서 변경. `AKRA_TRACE`·`RUST_LOG`의 `codex_exec_loop_native` 값은 `akra_ade`로 바꿔 적용한다 |
+| 로그 target 접두사 | `akra_ade::...` | N1에서 변경. `AKRA_TRACE`·`RUST_LOG`의 `codex_exec_loop_native` 값은 `akra_ade`로 바꿔 적용한다. 계층 crate로 옮긴 모듈의 접두사는 그 crate 이름이다: `akra_outbound::adapter::outbound::...` (plan 50) |
 | GitHub API User-Agent | `akra-ade/<version>` | N1에서 변경 |
 | 루트 npm manifest 이름 | `akra-ade` | N1에서 변경. npm 배포 package는 `npm/`의 `@refinedstone/akra`이며 이름을 바꾸지 않았다 |
 

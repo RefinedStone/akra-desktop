@@ -18,7 +18,8 @@ GitHub delivery workflow. `AGENTS.md` remains the compact instruction entrypoint
 - `crates/ports/src/application/port/outbound/`: application-owned integration capability contracts
 - `src/adapter/inbound/{cli,gateway,admin_api,telegram_bot}/`: operator adapters
 - `desktop/`: Electron client of the Gateway
-- `src/adapter/outbound/{app_server,db,filesystem,git,github,telegram}/`: concrete boundaries
+- `crates/outbound/src/adapter/outbound/{app_server,db,filesystem,git,github,telegram}/`: concrete boundaries (package `akra-outbound`)
+- `src/adapter/outbound/`: only the outbound adapter tests that need services or composition
 - `src/composition/`: production dependency wiring
 - `schema/`: checked-in app-server protocol snapshot and provenance, and the exported Akra kernel spec
   `akra-kernel-spec.json` (rewrite it with `bash scripts/refresh_akra_kernel_spec.sh` after a kernel
