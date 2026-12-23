@@ -155,9 +155,9 @@ export function Consent({ model }: { model: ComposerModel }) {
   );
 }
 
-/** 입력창의 틀이다. 시안은 막대에 놓을 것과 입력창 아래에 놓을 것만 준다. */
-export function Frame({ model, goTo, left, right, below }: {
-  model: ComposerModel; goTo: VariantProps["goTo"]; left: ReactNode; right?: ReactNode; below?: ReactNode;
+/** 입력창의 틀이다. 시안은 막대에 놓을 것만 준다. */
+export function Frame({ model, goTo, left, right }: {
+  model: ComposerModel; goTo: VariantProps["goTo"]; left: ReactNode; right?: ReactNode;
 }) {
   const { state, change, needsConsent } = model;
   const empty = !state.draft.trim() && state.files.length === 0;
@@ -194,13 +194,7 @@ export function Frame({ model, goTo, left, right, below }: {
             </button>
           </div>
         </div>
-        {below}
       </div>
     </div>
   );
-}
-
-/** 지금 화면이다. 비교용이고 고르는 시안이 아니다. */
-export function Today({ children }: VariantProps) {
-  return <>{children}</>;
 }
