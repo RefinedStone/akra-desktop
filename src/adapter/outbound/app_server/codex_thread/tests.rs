@@ -16,7 +16,11 @@ fn codex_thread_capabilities_do_not_claim_defensive_isolation() {
 #[ignore = "requires pinned stock Codex; opens an ephemeral thread without starting a turn"]
 fn real_no_turn_empty_profile_isolation() {
     crate::test_utils::install_test_runtime_roots();
-    fs::create_dir_all(crate::runtime_roots::codex_home().unwrap()).unwrap();
+    // 시험용 임시 홈은 실행 사이에 남는다. 빈 profile 을 보려면 먼저 비운다.
+    let home = crate::runtime_roots::codex_home().unwrap();
+    assert!(home.starts_with(crate::test_utils::platform_safe_temp_dir()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
     CodexThreadBackend::default().probe().unwrap();
 }
 
