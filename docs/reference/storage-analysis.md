@@ -67,7 +67,7 @@
 
 노드 종류는 `directory/file/direct_files/shared_files`입니다. 하드링크의 경로는 파일 목록에 모두 남지만, 볼륨·파일 ID가 같은 파일의 합계는 공통 조상에 한 번만 귀속합니다. 나중에 형제 경로의 링크를 발견하면 이전 귀속을 공통 조상으로 옮깁니다. 직속 파일·공유 파일 묶음과 상세 파일 목록을 동시에 합산하면 중복되므로, 폴더 합계 또는 겹치지 않는 요약을 기준으로 사용합니다.
 
-근거: [공통 DTO](../../src/domain/storage_analysis/mod.rs), [집계·페이지 색인](../../src/adapter/outbound/storage_analysis/index.rs), [임계값 연산](../../src/domain/storage_analysis/hotspots.rs).
+근거: [공통 DTO](../../crates/domain/src/domain/storage_analysis/mod.rs), [집계·페이지 색인](../../src/adapter/outbound/storage_analysis/index.rs), [임계값 연산](../../crates/domain/src/domain/storage_analysis/hotspots.rs).
 
 ## 4. 일반 조회 API
 
@@ -116,7 +116,7 @@ live 응답은 `revision: 0`이며 루트는 `n1`입니다. 확정 바이트·�
 
 현재 보수적인 자원 정책은 **호스트 전체에서 scan job을 직렬화하고, 한 job 내부의 디렉터리 작업을 1~4개로 제한**하는 것입니다. 기본값은 1입니다. 물리 장치별 SSD/HDD 자동 최적값은 확정하지 않았습니다. 단일 거대 디렉터리의 개별 파일 처리를 별도 병렬 파이프라인으로 나누지는 않으므로 동시 수 4가 모든 데이터 구조에서 빠르다고 보장하지 않습니다.
 
-근거: [live DTO](../../src/domain/storage_analysis/live.rs), [SQLite live 조회·공정 배정](../../src/adapter/outbound/storage_analysis/live.rs), [스캐너](../../src/adapter/outbound/storage_analysis/scanner.rs).
+근거: [live DTO](../../crates/domain/src/domain/storage_analysis/live.rs), [SQLite live 조회·공정 배정](../../src/adapter/outbound/storage_analysis/live.rs), [스캐너](../../src/adapter/outbound/storage_analysis/scanner.rs).
 
 ## 6. Git·Akra 보호 근거
 

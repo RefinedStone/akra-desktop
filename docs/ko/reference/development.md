@@ -8,7 +8,7 @@
 ## 저장소 지도
 
 - `src/core/`: headless app command/effect/completion/snapshot runtime
-- `src/domain/`: 순수 conversation, session, planning, parallel, terminal, review model
+- `crates/domain/src/domain/`: 순수 conversation, session, planning, parallel, terminal, review model (package `akra-domain`)
 - `src/application/service/`: use-case orchestration과 control-plane service
 - `src/application/port/`: adapter와 독립적인 application 경계 계약
 - `src/application/port/inbound/`: adapter-facing use-case interface와 request/response 계약

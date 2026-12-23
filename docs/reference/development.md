@@ -8,7 +8,8 @@ GitHub delivery workflow. `AGENTS.md` remains the compact instruction entrypoint
 ## Repository Map
 
 - `src/core/`: headless app command/effect/completion/snapshot runtime
-- `src/domain/`: pure conversation, session, planning, parallel, terminal, and review models
+- `crates/domain/src/domain/`: pure conversation, session, planning, parallel, terminal, and review models
+  (package `akra-domain`)
 - `src/application/service/`: use-case orchestration and control-plane services
 - `src/application/port/`: adapter-independent boundary contracts
 - `src/application/port/inbound/`: adapter-facing use-case interfaces and request/response contracts

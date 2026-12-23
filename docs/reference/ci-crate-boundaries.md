@@ -8,6 +8,7 @@
 
 | 소유 package | 코드와 시험 | root에 남는 책임 |
 | --- | --- | --- |
+| akra-domain | 순수 규칙과 상태 (`crates/domain/src/domain/`) 와 함께 있는 단위시험 | `crate::domain` 재노출 한 줄. 다른 crate의 타입에 붙는 변환과 저장·전송 형식 |
 | akra-issue-core | issue_work/policy/template/markdown/validation/masking/secret_spans/review/publish_intent/creation와 함께 있는 단위시험 | 파일 읽기 Port, provider/DB/Vault adapter, 게시/승인 서비스 |
 | akra-native | 프로세스 생존, 신뢰 실행 파일, private 파일/디렉터리 identity 원시부와 OS 계약시험 | SQLite schema/transaction, provider 의미, 제품 설정·조립 |
 | akra-verification | 독립 가능한 evidence/verification 규칙·요청·결과와 fake Port 시험 | pool/issue admission/Kernel owner 및 저장소 조립 |
@@ -25,6 +26,14 @@
 
 ## 의존 및 공개 API 계약
 
+- `akra-domain`은 `akra-issue-core`와 `akra-verification`만 소비한다. root는 `src/lib.rs`의
+  `pub(crate) use akra_domain::domain;` 한 줄로만 이 package를 부른다. 다른 파일은 `crate::domain::...`을
+  쓴다. 경계 시험이 이 경로를 읽기 때문이다.
+- `akra-domain`의 `test-support` feature는 다른 crate의 시험이 쓰는 표본을 더하기만 한다. 동작을 바꾸지
+  않는다. root는 dev-dependency에서만 켠다.
+- 제품 버전은 root `Cargo.toml`의 `[workspace.package]`가 정한다. root와 계층 crate는
+  `version.workspace = true`로 받는다. `akra-domain`의 버전이 `THIRD_PARTY_NOTICES/rust-crates.txt`에
+  있으므로 버전을 올리면 `node scripts/third-party-notices.mjs`도 실행한다.
 - root는 기능 crate를 소비한다. 기능 crate는 root를 normal/dev/build dependency로
   되가져오지 않는다. optional/rename dependency에도 같은 제약이 적용된다.
 - `check_crate_boundaries.mjs`는 Cargo의 실제 member/manifest/선언 의존성과

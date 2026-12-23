@@ -481,7 +481,7 @@ parallel, Git, GitHub 권위를 바꾸지 않고 재생하며 PR 검증 복구 �
 - Desktop (개발 중, 계획 P2): `desktop/` — 창마다 `akra-gateway` 에 접속하는 Electron 앱. `desktop/AGENTS.md` 참고.
   "Akra" 옆 패널은 열려 있는 동안만 열린 스레드 폴더의 저장소 커널에 붙고, 일이 남은 대화, 자동 후속, 병렬 작업,
   planning 큐를 보인다 (`desktop/src/renderer/kernel/`)
-- Planning: `src/application/service/planning/`, `src/domain/planning/`
-- Parallel: `src/application/service/parallel_mode/`, `src/domain/parallel_mode/`
+- Planning: `src/application/service/planning/`, `crates/domain/src/domain/planning/`
+- Parallel: `src/application/service/parallel_mode/`, `crates/domain/src/domain/parallel_mode/`
 - App-server adapter: `src/adapter/outbound/app_server/`
 - SQLite authority: `src/adapter/outbound/db/sqlite_planning_authority_adapter.rs`

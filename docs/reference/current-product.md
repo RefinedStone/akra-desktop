@@ -1329,7 +1329,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   messages, commands, and MCP tool arguments, stores them, and returns
   `{ resources: [{ kind, key, url, title, source, firstSeenAt }] }`. Command output and tool results are
   not read.
-- Recognizers (`src/domain/work_context.rs`): Notion pages, Jira issues (`<site>/browse/KEY-123`), and
+- Recognizers (`crates/domain/src/domain/work_context.rs`): Notion pages, Jira issues (`<site>/browse/KEY-123`), and
   GitHub pull requests and issues. A new service is one `ExternalResourceRecognizer`; the ledger, the
   Gateway, and Desktop handle only the kind name.
 - Ledger: `$AKRA_HOME/work-context/ledger.sqlite` with documents, document-to-scope links (`thread`,
@@ -1394,7 +1394,7 @@ The Gateway records the external documents that a thread mentions, without a mod
 - Admin: `src/adapter/inbound/admin_api/`
 - Telegram: `src/adapter/inbound/telegram_bot/`
 - Gateway: `src/adapter/inbound/gateway/`, `src/adapter/outbound/app_server/gateway_upstream.rs`
-- Work context: `src/domain/work_context.rs`, `src/application/service/work_context.rs`,
+- Work context: `crates/domain/src/domain/work_context.rs`, `src/application/service/work_context.rs`,
   `src/adapter/inbound/gateway/context.rs`, `desktop/src/renderer/work/threadDocuments.ts`
 - MCP hub: `src/adapter/inbound/cli/mcp.rs`, `src/application/service/mcp_hub.rs`,
   `src/adapter/outbound/mcp_hub/`
@@ -1670,7 +1670,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   A changed response displays the existing per-thread "바뀜" mark until read.
   No reverse Desktop version request or credential transfer is used
   (`src/application/service/provider_work.rs`, `desktop/src/renderer/work/LinearPanel.tsx`,
-  `src/domain/work_context.rs`).
+  `crates/domain/src/domain/work_context.rs`).
   The "Projects" view reads one GitHub Project (`owner/number` or its address, kept in the renderer's local
   storage) with `gh api graphql` (`ProjectV2`, `read:project` scope, at most 500 items). It shows the open
   issues, pull requests, and drafts grouped by the Status field and counts the closed ones. The repository
@@ -1770,8 +1770,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   a connection closes, the Gateway forgets what it saw on it. Operations wait in one queue per
   repository (all worktrees of a repository share it), so a long operation in one repository does
   not hold another. "되돌리기" of a reset or a checkout shows only in the worktree that ran it.
-- Planning: `src/application/service/planning/`, `src/domain/planning/`
-- Parallel: `src/application/service/parallel_mode/`, `src/domain/parallel_mode/`
+- Planning: `src/application/service/planning/`, `crates/domain/src/domain/planning/`
+- Parallel: `src/application/service/parallel_mode/`, `crates/domain/src/domain/parallel_mode/`
 - App-server adapter: `src/adapter/outbound/app_server/`
 - SQLite authority: `src/adapter/outbound/db/sqlite_planning_authority_adapter.rs`
 

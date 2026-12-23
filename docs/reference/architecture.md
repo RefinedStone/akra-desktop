@@ -41,7 +41,7 @@ pre-refactor call sites, writers, test obligations and criteria for extracting a
 | `application/service` | implementations of inbound use cases, orchestration, ordering gates, transactions, control-plane handles | widgets, terminal events, transport DTOs |
 | `application/port/inbound` | adapter-facing use-case interfaces plus request/response contracts | service implementations, transport-specific mapping |
 | `application/port/outbound` | integration capabilities required by application services | service implementations, concrete integration details |
-| `domain` | pure invariants, validation, decisions, state transitions | async runtime, IO, logging, UI, database, filesystem, or Git calls |
+| `domain` (package `akra-domain`) | pure invariants, validation, decisions, state transitions | async runtime, IO, logging, UI, database, filesystem, or Git calls |
 | `adapter/outbound` | app-server, DB, filesystem, Git, GitHub, and Telegram integration | business policy |
 | `composition` | dependency construction and concrete wiring | domain decisions |
 
@@ -70,7 +70,9 @@ filesystem object checks.
 The architecture suite enforces this split across production application sources. Direct
 filesystem, process, environment, trusted-executable, and Git-helper references—including direct
 `Path::exists()` and `Path::symlink_metadata()` calls—fail the boundary guard. The guarded roots
-must cover at least 90% of Rust sources, so adding an unguarded layer also fails the suite.
+must cover at least 90% of Rust sources, so adding an unguarded layer also fails the suite. The
+domain layer is the package `akra-domain` (`crates/domain/`), so the compiler rejects a domain
+reference to an outer layer. The root names it only as `crate::domain`.
 
 The process-lifetime parallel control-plane handle and completion channel belong to the
 `ParallelModeAdminPort` implementation. Browser requests map transport actions to typed admin
