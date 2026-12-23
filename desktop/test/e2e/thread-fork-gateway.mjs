@@ -67,7 +67,7 @@ try {
   const source = row("Fork fixture source");
   const deleted = row("Deleted fork fixture child");
   await source.click();
-  await page.getByTestId("writer-elsewhere-banner").waitFor();
+  await page.getByTestId("writer-elsewhere-card").waitFor();
   const fork = page.getByTestId("writer-elsewhere-fork");
 
   await fork.click();
@@ -78,7 +78,7 @@ try {
   await page.getByText(/새 대화로 분기했습니다/).waitFor();
   assert.equal(await deleted.count(), 0, "a successful reply must not resurrect the deleted child");
   assert.equal(await page.getByTestId("forked-from-banner").count(), 0);
-  assert(await page.getByTestId("writer-elsewhere-banner").isVisible(), "the locked source must stay selected");
+  assert(await page.getByTestId("writer-elsewhere-card").isVisible(), "the locked source must stay selected");
   console.log("PASS production Gateway delivered deletion before delayed success; Desktop did not restore or select the child");
 
   await fork.click();
@@ -88,7 +88,7 @@ try {
   assert(await unknown.isVisible(), "a wrong-worktree reply must not open the child");
   assert.equal(await row("Wrong worktree fixture child").count(), 0);
   assert.equal(await page.getByTestId("forked-from-banner").count(), 0);
-  assert(await page.getByTestId("writer-elsewhere-banner").isVisible());
+  assert(await page.getByTestId("writer-elsewhere-card").isVisible());
   assert.equal(await page.locator(`.project-header[title="${root}/second"]`).count(), 0);
   assert.equal(await page.locator(`.project-header[title="${root}/first"]`).count(), 1);
   const calls = (await control("requests")).trim().split(/\r?\n/).map(line => JSON.parse(line));
