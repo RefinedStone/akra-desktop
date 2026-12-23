@@ -98,6 +98,7 @@ fn run_new(
     let (sender, _receiver) = conversation_stream_channel();
     test_adapter_with_fake(fake).run_authorized_isolated_new_thread_stream(
         ParallelAgentWorkerStreamRequest {
+            engine: Default::default(),
             cwd: "/repo",
             evidence_incoming_root: None,
             prompt: "accepted work",
@@ -129,6 +130,7 @@ fn pause_after_new_or_resume_preparation_prevents_the_actual_turn_start() {
                     evidence_incoming_root: None,
                     thread_id: "waiting-thread",
                     prompt: "accepted answer",
+                    developer_instructions: "",
                     service_name: "pause-fixture",
                 },
                 sender,

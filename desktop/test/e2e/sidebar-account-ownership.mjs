@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 import * as fake from "../fake-gateway/fakeGateway.ts";
+import { acceptConfirms } from "./fixtures/confirm.mjs";
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const electronPath = createRequire(import.meta.url)("electron");
@@ -34,7 +35,7 @@ const launch = async () => {
   app = await electron.launch({ executablePath: electronPath, args: [desktop, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15000);
-  page.on("dialog", dialog => void dialog.accept());
+  await acceptConfirms(page);
   return page;
 };
 const click = locator => locator.evaluate(element => element.click());

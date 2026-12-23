@@ -1,7 +1,7 @@
 import { CHAT_CONVERSATION, type DelegatedChatSession } from "../../shared/delegatedChat";
 import { KERNEL_METHOD } from "../kernel/protocol";
 import type { DelegationActions, DelegationSummary } from "./DelegationPanel";
-import { backendHint, delegationReasonHint } from "./delegationHints";
+import { backendHint, delegationReasonHint, delegationWord } from "./delegationHints";
 
 function hintField(hint: string | undefined) {
   return hint ? { hint } : {};
@@ -119,12 +119,12 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
         jobs: list.delegations.map(summary),
         backends: backends.map(([key, value]) => ({
           name: backendName(key),
-          status: value.state,
+          status: delegationWord(value.state),
           ...hintField(backendHint(value.reason)),
-          details: [value.reason, value.circuit, value.tunnel?.readiness, value.account_match,
+          details: [value.reason, value.circuit === "closed" ? null : value.circuit, value.tunnel?.readiness, value.account_match,
             value.tunnel?.install && `설치 ${value.tunnel.install}`, value.tunnel?.connection && `연결 ${value.tunnel.connection}`].filter(
             (item): item is string => typeof item === "string" && item.length > 0,
-          ),
+          ).map(delegationWord),
         })),
         myTurn: attention.items,
       };
@@ -141,7 +141,7 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
         canCancel: delegation.can_cancel === true,
         canRetry: delegation.can_retry === true,
         conversationUrl: url && CHAT_CONVERSATION.test(url) ? url : undefined,
-        reason: [delegation.outcome_unknown ? "전달 여부를 확인하지 못했습니다." : null, delegation.reason].filter(Boolean).join(" "),
+        reason: [delegation.outcome_unknown ? "전달 여부를 확인하지 못했습니다." : null, delegation.reason && delegationWord(delegation.reason)].filter(Boolean).join(" "),
         ...hintField(delegationReasonHint(delegation.reason)),
         result: text ?? undefined,
         attempts: delegation.attempts?.map((item) => [

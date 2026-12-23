@@ -17,6 +17,7 @@ use crate::adapter::outbound::app_server::thread_transcript::AppServerThreadTran
 use crate::adapter::outbound::app_server::{
     AppServerPlanningWorkerAdapter, CodexAppServerAdapter, SharedAppServer,
 };
+use crate::adapter::outbound::claude_cli::ClaudeCliWorkerAdapter;
 use crate::adapter::outbound::db::sqlite_planning_authority_adapter::PlanningLegacyNamespaceAdapter;
 use crate::adapter::outbound::db::sqlite_work_context_store::SqliteWorkContextStore;
 use crate::adapter::outbound::db::{
@@ -40,6 +41,9 @@ use crate::adapter::outbound::github::{
 };
 use crate::adapter::outbound::mcp_hub::{
     CodexMcpHubBackend, GatewayRoutedMcpHubBackend, NotionResourceVersionAdapter,
+};
+use crate::adapter::outbound::parallel_worker_engine::{
+    ParallelWorkerEngineAdapter, planning_thread_launcher,
 };
 use crate::adapter::outbound::telegram::CurlTelegramBotAdapter;
 use crate::application::port::inbound::admin_debug_port::{
@@ -662,6 +666,7 @@ pub(crate) fn build_gateway_backend(
     let (chatgpt, host_recovered) =
         crate::composition::chatgpt_shim::build_host(delegations.clone(), chats.clone());
     let mut other_hosts = build_other_hosts()?;
+    other_hosts.extend(crate::composition::claude_host::build_host());
     if let Some(host) = chatgpt.as_ref() {
         other_hosts.push((
             crate::composition::chatgpt_shim::CHATGPT_SHIM_HOST_ID.into(),
@@ -1733,9 +1738,16 @@ fn build_shared_ports_with_app_server(
             planning_authority_adapter.clone(),
         ));
     let planning_worker_port: Arc<dyn PlanningWorkerPort> = Arc::new(
-        AppServerPlanningWorkerAdapter::new(app_server_adapter.clone()),
+        AppServerPlanningWorkerAdapter::new(planning_thread_launcher(&app_server_adapter)),
     );
-    let parallel_agent_worker_port: Arc<dyn ParallelAgentWorkerPort> = app_server_adapter.clone();
+    let parallel_agent_worker_port: Arc<dyn ParallelAgentWorkerPort> =
+        Arc::new(ParallelWorkerEngineAdapter::new(
+            app_server_adapter.clone(),
+            Arc::new(ClaudeCliWorkerAdapter::new(
+                app_server_adapter.worker_execution_policy(),
+                app_server_adapter.worker_stop_signal(),
+            )),
+        ));
     let parallel_agent_profile_repository_port: Arc<dyn ParallelAgentProfileRepositoryPort> =
         Arc::new(FilesystemParallelAgentProfileRepositoryAdapter::new());
     ProductionSharedPorts {

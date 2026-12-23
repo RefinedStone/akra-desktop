@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { ConnectionState } from "../../shared/bridge";
 import { Icon } from "../design/icons";
+import { CLAUDE_HOST } from "../session/desktopSession";
 import { executionGroups, executionText, toolHostText, type ToolHostList } from "../session/akraExecution";
 import { remoteHostKey, remoteHostStore, useDesktopStore, type WorkspaceFolder, type WorkspaceThread } from "../session/desktopStore";
 import { accountServiceHost, closeChat, closeDot, isDotDockVisible, MOD_KEY, showChat, showDot, showHome, shownRemoteHosts, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
@@ -198,7 +199,7 @@ function dotRowNote(dot: DotRow, mark: ThreadMark): string {
   return mark === "running" ? "답하는 중…" : "";
 }
 
-function RemoteThreadRow({ thread, selected, onOpen, testId, title }: { thread: WorkspaceThread; selected: boolean; onOpen(): void; testId: string; title: string }) {
+function RemoteThreadRow({ thread, selected, onOpen, testId, title, folder }: { thread: WorkspaceThread; selected: boolean; onOpen(): void; testId: string; title: string; folder?: string | undefined }) {
   return (
     <li className="thread-row">
       <button type="button" className={selected ? "thread selected" : "thread"} onClick={onOpen} title={title} data-testid={testId}>
@@ -206,6 +207,7 @@ function RemoteThreadRow({ thread, selected, onOpen, testId, title }: { thread: 
         <span className="thread-text">
           <span className="thread-title">{thread.title}</span>
           {thread.execution && <span className="thread-sub" data-testid="remote-thread-execution">{executionText(thread.execution)}</span>}
+          {folder && <span className="thread-sub">{folder}</span>}
         </span>
         <span className="thread-age">{relativeAge(thread.updatedAt, Date.now())}</span>
       </button>
@@ -221,7 +223,7 @@ function useRemoteHost(host: string) {
   const folders = useStore((state) => state.folders);
   const openThreadId = useStore((state) => state.openThreadId);
   const showing = useUiStore((state) => state.view === "remote" && state.remoteHost === host);
-  const threads = useMemo(() => folders.flatMap((folder) => folder.threads).sort((left, right) => right.updatedAt - left.updatedAt), [folders]);
+  const threads = useMemo(() => folders.flatMap((folder) => folder.threads.map((thread) => ({ ...thread, cwd: folder.cwd }))).sort((left, right) => right.updatedAt - left.updatedAt), [folders]);
   return { useStore, phase, problem, threads, openThreadId, showing };
 }
 
@@ -397,16 +399,23 @@ function useToolHostChoice(host: string, connected: boolean, load?: LoadToolHost
   return { status, list: status === "ready" ? list : null, chosen: chosen ?? "", setChosen, toolHost };
 }
 
-function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts }: { host: string; onOpenThread(host: string, threadId: string): void; onStartThread?: StartRemoteThread; onLoadToolHosts?: LoadToolHosts }) {
+/** 처음에 보이는 대화의 수이다. 목록이 길면 아래의 로컬 프로젝트가 화면 밖으로 밀린다. */
+const REMOTE_THREADS_SHOWN = 5;
+
+function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts, onReload }: { host: string; onOpenThread(host: string, threadId: string): void; onStartThread?: StartRemoteThread; onLoadToolHosts?: LoadToolHosts; onReload(host: string): Promise<void> }) {
   const { phase, problem, threads, openThreadId, showing } = useRemoteHost(host);
   const [open, setOpen] = useState(true);
   const [starting, setStarting] = useState(false);
+  const [all, setAll] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const poc = host === "chatgpt-poc";
+  const claude = host === CLAUDE_HOST;
   const toolHosts = useToolHostChoice(host, phase === "connected" && !!onStartThread, onLoadToolHosts);
   const cloudThreads = useMemo(() => threads.filter((thread) => thread.agentThread !== true), [threads]);
   const groups = useMemo(() => executionGroups(cloudThreads), [cloudThreads]);
-  const row = (thread: WorkspaceThread) => (
-    <RemoteThreadRow key={thread.id} thread={thread} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-thread-entry" title={onStartThread ? `원격 호스트 ${host} 의 대화 (제한된 쓰기)` : "사용자가 만든 클라우드 대화 (읽기 전용)"} />
+  const row = (thread: WorkspaceThread & { cwd: string }) => (
+    <RemoteThreadRow key={thread.id} thread={thread} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-thread-entry" folder={claude ? folderName(thread.cwd) : undefined}
+      title={claude ? thread.cwd : onStartThread ? `원격 호스트 ${host} 의 대화 (제한된 쓰기)` : "사용자가 만든 클라우드 대화 (읽기 전용)"} />
   );
   const access = onStartThread ? "제한된 쓰기" : "읽기 전용";
   return (
@@ -415,9 +424,15 @@ function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts }: {
         <button type="button" className="project-name" onClick={() => setOpen(!open)} aria-expanded={open}>
           <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
           <Icon name="globe" size={14} />
-          <span className="project-fixed">{poc ? "ChatGPT PoC" : host === "cloud" ? "클라우드" : host}</span>
+          <span className="project-fixed">{poc ? "ChatGPT PoC" : host === "cloud" ? "클라우드" : claude ? "Claude Code" : host}</span>
           <span className="project-note">{access}</span>
         </button>
+        {claude && (
+          <button type="button" className="icon-button" title="터미널에서 새로 한 대화를 다시 읽기" aria-label="Claude 대화 다시 읽기" disabled={phase !== "connected" || reloading}
+            onClick={() => { setReloading(true); void onReload(host).finally(() => setReloading(false)); }} data-testid="remote-reload">
+            <Icon name="refresh" size={14} />
+          </button>
+        )}
         {onStartThread && (
           <button type="button" className={poc ? "poc-new" : "icon-button"} title={`${host} 에 새 대화`} aria-label={`${host} 에 새 대화`} disabled={phase !== "connected" || starting || toolHosts.status === "loading"}
             onClick={() => { setStarting(true); void onStartThread(host, toolHosts.toolHost).finally(() => setStarting(false)); }} data-testid="remote-new-thread">
@@ -448,8 +463,13 @@ function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts }: {
       {open && !problem && phase === "connected" && cloudThreads.length === 0 && <p className="empty-row">대화가 없습니다.</p>}
       {open && (
         <ul>
-          {groups.ungrouped.map(row)}
+          {(all ? groups.ungrouped : groups.ungrouped.slice(0, REMOTE_THREADS_SHOWN)).map(row)}
         </ul>
+      )}
+      {open && groups.ungrouped.length > REMOTE_THREADS_SHOWN && (
+        <button type="button" className="empty-row subtle-button" onClick={() => setAll(!all)} data-testid="remote-show-all">
+          {all ? "접기" : `모두 보기 (${groups.ungrouped.length})`}
+        </button>
       )}
       {open && groups.remote.map((group) => (
         <div key={group.id} data-testid="remote-execution-group" data-tool-host={group.id}>
@@ -461,7 +481,7 @@ function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts }: {
   );
 }
 
-export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread, onLoadToolHosts, onReloadChats, threadActions }: {
+export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread, onLoadToolHosts, onReloadChats, onReloadRemoteThreads, threadActions }: {
   onOpenThread(threadId: string): void;
   onOpenRemoteThread(host: string, threadId: string): void;
   /** 쓰기를 허용한 원격 호스트에 새 대화를 만든다 (plan 37 A2). `toolHost` 는 plan 38 의 선택이다. */
@@ -469,6 +489,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   /** tool host 를 고를 수 있는 host 의 목록이다 (plan 38). 없으면 선택을 보이지 않는다. */
   onLoadToolHosts?: LoadToolHosts;
   onReloadChats(host: string): void;
+  onReloadRemoteThreads(host: string): Promise<void>;
   /** 로컬 스레드의 이름 바꾸기·보관이다 (#2841). 없으면 메뉴를 보이지 않는다. */
   threadActions?: ThreadActions;
 }) {
@@ -536,7 +557,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
         {accountHost && <DotsSection key={`dots:${accountHost}`} host={accountHost} onOpenThread={onOpenRemoteThread} />}
         {accountHost && <ChatsSection key={`chats:${accountHost}`} host={accountHost} onReload={onReloadChats} />}
         {sectionHosts.map((host) => <RemoteSection key={host} host={host} onOpenThread={onOpenRemoteThread}
-          onStartThread={writeHosts.includes(host) ? onStartRemoteThread : undefined} onLoadToolHosts={onLoadToolHosts} />)}
+          onStartThread={writeHosts.includes(host) ? onStartRemoteThread : undefined} onLoadToolHosts={onLoadToolHosts} onReload={onReloadRemoteThreads} />)}
         {folders.length === 0 && <p className="empty-row">아직 스레드가 없습니다. 새 스레드에서 작업 폴더를 고르세요.</p>}
         {archived && threadActions && (
           <div className="archived-notice" role="status" data-testid="archived-notice">

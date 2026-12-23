@@ -1,3 +1,2 @@
-.thread-compaction { padding: 7px 16px; border-top: 1px solid var(--line); font-size: var(--text-s); }
-.thread-compaction-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.thread-compaction p { margin: 6px 0 0; overflow-wrap: anywhere; }
+.thread-compaction { display: flex; align-items: center; gap: 8px; font-size: var(--text-s); }
+.thread-compaction p { flex: 1; margin: 0; overflow-wrap: anywhere; }

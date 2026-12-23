@@ -388,7 +388,7 @@ impl Fixture {
             None
         } else {
             Some(
-                VerifiedHumanConfirmation::from_verified(
+                VerifiedHumanConfirmation::verified_in_test(
                     autonomy
                         .prepare_confirmation(&command, level)
                         .unwrap()

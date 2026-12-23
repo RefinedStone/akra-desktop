@@ -234,7 +234,7 @@ fn binding_resume_policy_drift_keeps_the_binding_closed_and_preserves_human_cont
         .prepare_confirmation("resume", &fixture.binding, false, 1)
         .unwrap();
     // Only the existing verified-capability fixture is used; this is not a native broker proof test.
-    let verified = VerifiedHumanConfirmation::from_verified(
+    let verified = VerifiedHumanConfirmation::verified_in_test(
         preview.target,
         format!("desktop-confirmation:{}", "b".repeat(32)),
     )
@@ -352,7 +352,7 @@ fn binding_resume_committed_without_a_response_reopens_only_from_its_exact_compl
     let preview = service
         .prepare_confirmation("resume", &fixture.binding, false, 1)
         .unwrap();
-    let verified = VerifiedHumanConfirmation::from_verified(
+    let verified = VerifiedHumanConfirmation::verified_in_test(
         preview.target,
         format!("desktop-confirmation:{}", "c".repeat(32)),
     )

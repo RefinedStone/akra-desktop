@@ -38,7 +38,9 @@ button:disabled {
 }
 
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -131,6 +133,66 @@ kbd {
 .button.primary:hover {
   filter: brightness(1.08);
 }
+
+/*
+ * class 가 없는 조작 칸의 기본 모양이다. 화면마다 다시 정하지 않는다. 글자가 길면 줄을 바꾼다.
+ * 앞의 목록은 단추가 줄이나 탭인 곳이다. 그곳의 단추는 자기 규칙을 쓴다. `agent-armed` 는 모델이 누르기를 준비한 표시이다.
+ */
+button:where(:not([class]), [class="agent-armed"]):where(:not(:is(.menu, .thread-menu, .conversation-menu, .mention-list, .blog-menu,
+  .blog-articles, .segmented, .goal-mode, .issues-tabs, .panel-tab-items, .row-actions, .review-files, .recent, .palette, .terminal-tab,
+  .storage-panel) *)) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  background: var(--bg-elevated);
+  font-size: var(--text-s);
+  font-weight: 500;
+}
+
+button:where(:not([class]), [class="agent-armed"]):hover:where(:enabled:not(:is(.goal-mode, .segmented, .palette, .panel-tab-items) *)) {
+  background: var(--bg-hover);
+}
+
+.button:disabled,
+button:where(:not([class])):disabled,
+select:disabled {
+  opacity: 0.55;
+}
+
+select,
+textarea:where(:not(.xterm-helper-textarea)),
+input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])) {
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-s);
+}
+
+/* 답을 기다리는 작은 창이다 (`askConfirm`, 자동 실행, 새 대화). */
+.confirm-dialog {
+  width: min(440px, 90vw);
+  max-height: 85vh;
+  padding: var(--space-5);
+  color: var(--text);
+  background: var(--bg-elevated);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.confirm-dialog::backdrop { background: rgb(0 0 0 / 35%); }
+.confirm-dialog #confirm-message { max-height: 50vh; overflow-y: auto; color: var(--text); white-space: pre-line; }
+.confirm-dialog :is(.confirm-actions, .goal-actions) { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
 
 .button.primary kbd {
   border-color: transparent;
@@ -597,12 +659,13 @@ kbd {
 }
 
 .tool-menu {
-  position: fixed; inset: 50px 12px auto auto; margin: 0; padding: 6px;
+  position: fixed; inset: auto; margin: 0; padding: 6px;
   width: min(300px, 92vw); max-height: min(74vh, 600px); overflow: auto;
   color: var(--text); background: var(--bg-elevated); border: 1px solid var(--line);
   border-radius: var(--radius-l); box-shadow: var(--shadow); -webkit-app-region: no-drag;
 }
 .tool-menu .palette-input { position: sticky; top: -6px; background: var(--bg-elevated); }
+.tool-menu h4 { padding: 8px 12px 2px; color: var(--text-2); font-size: var(--text-s); font-weight: 500; }
 .tool-row, .tool-launch { display: flex; align-items: center; gap: var(--space-2); }
 .tool-launch { padding: 8px 12px; flex: 1; min-height: 34px; border-radius: var(--radius-s); }
 .tool-launch:hover { background: var(--bg-hover); }
@@ -801,8 +864,7 @@ kbd {
 .settings-modal .settings-row > :last-child { max-width: 100%; min-width: 0; }
 .settings-modal .settings-row :is(select, input) { max-width: 100%; }
 .settings-modal .settings-row .zoom-control { flex-wrap: wrap; }
-.settings-modal .muted, .settings-modal .settings-body h4,
-.next-turn-settings [data-testid="next-turn-policy-current"] { color: var(--text); }
+.settings-modal .muted, .settings-modal .settings-body h4 { color: var(--text); }
 .settings-modal [role="alert"] { color: var(--text); border-inline-start: 3px solid var(--bad); padding-left: var(--space-2); font-weight: 600; }
 .settings-body {
   max-height: 62vh;
@@ -931,7 +993,7 @@ kbd {
   font-weight: 600;
 }
 
-.markdown a {
+a {
   color: var(--accent);
 }
 
@@ -1446,6 +1508,172 @@ kbd {
   background: var(--bg-hover);
 }
 
+/* 단추 아래에 뜨는 메뉴이다 (`PopMenu`). 자리를 잰 뒤에 보인다. */
+.pop-menu {
+  position: fixed;
+  inset: auto;
+  visibility: hidden;
+  /* 처음 그릴 때의 위치와 상관없이 같은 크기를 잰다. */
+  width: max-content;
+  min-width: 200px;
+  margin: 0;
+  padding: 6px;
+  color: var(--text);
+  font-size: var(--text-s);
+}
+
+.pop-menu h4 {
+  padding: 6px 8px 2px;
+  color: var(--text-2);
+  font-size: var(--text-s);
+  font-weight: 500;
+}
+
+.pop-menu hr {
+  margin: 6px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.pop-menu p {
+  max-width: 260px;
+  margin: 4px 0 0;
+  padding: 6px 8px 2px;
+  border-top: 1px solid var(--line);
+}
+
+/* 단추 위에 뜨는 창이다 (`PopButton`). */
+.pop-panel {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 11;
+  width: max-content;
+  min-width: 220px;
+  max-width: min(340px, 80vw);
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-m);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow);
+  text-align: left;
+}
+
+.pop-panel h4 {
+  padding: 6px 8px 2px;
+  color: var(--text-2);
+  font-size: var(--text-s);
+  font-weight: 500;
+}
+
+.pop-panel p {
+  padding: 4px 8px;
+  font-size: var(--text-s);
+  overflow-wrap: anywhere;
+}
+
+.pop-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--radius-s);
+  text-align: left;
+}
+
+.pop-row:hover:enabled {
+  background: var(--bg-hover);
+}
+
+.pop-row:disabled {
+  color: var(--text-3);
+}
+
+.pop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 8px;
+}
+
+.pop-form fieldset {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 8px;
+  border: 0;
+}
+
+.pop-form legend {
+  display: none;
+}
+
+.pop-form fieldset > button {
+  justify-self: start;
+}
+
+.pop-form label {
+  display: grid;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: var(--text-s);
+}
+
+.pop-form input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.pop-form-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+/* 입력창 안의 알림이다: 보내기 전에 사람이 정할 것이 있다. */
+.composer-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 8px 8px 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-s);
+  background: var(--warn-bg);
+  font-size: var(--text-s);
+}
+
+.composer-notice > span {
+  flex: 1 1 220px;
+}
+
+.next-turn-chips {
+  display: contents;
+}
+
+.chip-label {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-bar .chip-pending {
+  color: var(--accent);
+}
+
+.composer-bar .chip-policy {
+  color: var(--warn);
+}
+
 .menu-check {
   display: inline-flex;
   width: 12px;
@@ -1629,10 +1857,11 @@ kbd {
 .panel-tabs {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
-  height: 40px;
-  padding: 0 8px;
+  min-height: 40px;
+  padding: 5px 8px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -1641,9 +1870,20 @@ kbd {
   flex: 1;
   align-items: center;
   gap: 2px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: thin;
+  overflow: hidden;
+}
+
+/* 줄이 넘친 것을 자르므로 포커스 테두리는 단추 안쪽에 그린다. */
+.panel-tab-items > button:focus-visible {
+  outline-offset: -2px;
+}
+
+.panel-tab-ruler {
+  display: flex;
+  position: absolute;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
 }
 
 .panel-tabs > .icon-button {
@@ -1651,7 +1891,8 @@ kbd {
 }
 
 .panel-tabs > button:not(.icon-button),
-.panel-tab-items > button {
+.panel-tab-items > button,
+.panel-tab-ruler > span {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -2104,14 +2345,31 @@ kbd {
 
 .fleet-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 12px;
+  gap: 8px 12px;
   margin-bottom: 8px;
+}
+
+.fleet-header h1 {
+  flex: none;
+}
+
+.fleet-header label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fleet-header select {
+  min-width: 0;
+  max-width: 320px;
 }
 
 .fleet-columns {
   display: grid;
-  grid-template-columns: repeat(4, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 14px;
 }
 
@@ -2480,17 +2738,26 @@ kbd {
   }
 }
 
+/* 위 막대 다음 칸이다. 높이가 0 이라서 화면을 밀지 않고, 막대가 두 줄이거나 확대되어도 막대를 가리지 않는다.
+   창의 아래쪽에 띄우면 입력창의 보내기 단추를 가린다. */
 .toasts {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
+  position: relative;
+  top: 8px;
   z-index: 60;
   display: grid;
+  flex: none;
+  justify-items: end;
+  align-content: start;
   gap: 8px;
+  height: 0;
+  margin-right: 16px;
+  pointer-events: none;
 }
 
 .toast {
+  max-width: min(420px, 65vw);
   padding: 9px 14px;
+  overflow-wrap: anywhere;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-m);
   background: var(--bg-elevated);
@@ -2533,6 +2800,10 @@ kbd {
   margin: 0;
   padding: 0;
   border: 0;
+}
+
+.agent-ask form > .button {
+  justify-self: start;
 }
 
 .agent-ask-warning {

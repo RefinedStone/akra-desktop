@@ -13,6 +13,7 @@ import { _electron as electron } from "playwright-core";
 import { agentUiMcp } from "./fixtures/agentUiMcp.mjs";
 import { isolatedGitEnvironment } from "./fixtures/isolatedGit.ts";
 import { APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
+import { compare } from "./fixtures/reviewMenu.mjs";
 
 const gatewayBin = process.env.AKRA_GATEWAY_BIN;
 assert.ok(gatewayBin, "AKRA_GATEWAY_BIN must point to the built native gateway (the broker)");
@@ -82,7 +83,7 @@ try {
 
   // 사람이 검토에서 줄을 고르고 "AI에게 피드백"을 연다. 모델은 그 폼만 다룬다.
   await page.getByTestId("review-toggle").click();
-  await page.getByLabel("비교", { exact: true }).selectOption("index_worktree");
+  await compare(page, "index_worktree");
   const file = page.getByTestId("git-file").filter({ has: page.locator('summary > code[title="review.txt"]') });
   await file.locator("summary").first().click();
   const view = file.getByTestId("snapshot-diff");

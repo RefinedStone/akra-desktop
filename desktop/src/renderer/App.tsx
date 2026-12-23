@@ -1,3 +1,4 @@
+import { askConfirm } from "./design/askConfirm";
 import { useAttentionSignals } from "./kernel/useAttentionSignals";
 // 화면 틀이다 (R10): 사이드바, 위 막대, 본문(새 스레드 · 현황판 · 대화와 입력창), 터미널, 오른쪽 패널.
 // 모양은 UX 블루프린트(`blueprint/`)를 따른다. 대화 상태는 `DesktopSession` 과 `desktopStore` 가 가진다.
@@ -10,6 +11,7 @@ import { type BlogActivity, activityTitle, didStop } from "./extensions/techBlog
 import { ExtensionPanel } from "./extensions/ExtensionPanel";
 import { panelForExtension, registeredPanel } from "./extensions/registry";
 import { useFeedbackOpen } from "./conversation/DiffFeedbackSelection";
+import { PanelTabs } from "./views/PanelTabs";
 import { ToolMenu, useToolPins } from "./views/ToolMenu";
 import { panels as PANELS, isPanelId } from "./extensions/panelDefinitions";
 import { STORAGE_EVIDENCE_EVENT, isStorageReference, queueStorageEvidence, clearStorageEvidence } from "./storage/storageEvidence";
@@ -36,7 +38,6 @@ import { pullRequestBadgeClass } from "./conversation/BranchCommits";
 import { deliveryProgress } from "./conversation/deliveryProgress";
 import { Composer, type ComposerActions } from "./conversation/Composer";
 import { ConversationView } from "./conversation/ConversationView";
-import { ThreadCompactionControl } from "./conversation/ThreadCompactionControl";
 import { isTurnInProgress } from "./conversation/transcript";
 import { useWorkingTree, type WorkingTree, workingTreeCounts, WorkingTreePanel } from "./conversation/WorkingTreePanel";
 import { Icon } from "./design/icons";
@@ -46,7 +47,7 @@ import { TaskEditor, type TaskDraftSource } from "./kernel/TaskEditor";
 import { IssuePanel } from "./kernel/IssuePanel";
 import type { IssueDecisionAttention, KernelInterest } from "./kernel/kernelConnection";
 import { executionText, isRemoteExecution } from "./session/akraExecution";
-import { CHATGPT_POC_HOST, DesktopSession, type ForkThreadOutcome, remoteHostBridge } from "./session/desktopSession";
+import { CHATGPT_POC_HOST, CLAUDE_HOST, DesktopSession, type ForkThreadOutcome, remoteHostBridge } from "./session/desktopSession";
 import { reconcileRemoteSessions } from "./session/remoteSessions";
 import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
 import { ConversationStoreContext, desktopSessionStore, openThreadCwd, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
@@ -115,7 +116,24 @@ function ExecutionNote() {
   return execution ? <span data-testid="remote-execution">{executionText(execution)}</span> : null;
 }
 
+/** 새 Claude 대화의 작업 폴더이다. 지금 보는 화면의 폴더를 쓰고, 없으면 사용자에게 묻는다. */
+async function claudeFolder(): Promise<string | null> {
+  const { view, remoteHost, homeCwd } = useUiStore.getState();
+  const shown = view === "remote" && remoteHost === CLAUDE_HOST ? openThreadCwd(remoteHostStore(CLAUDE_HOST).getState())
+    : view === "home" ? homeCwd : null;
+  return shown ?? openThreadCwd(useDesktopStore.getState()) ?? homeCwd ?? await window.akra.chooseFolder();
+}
+
 function WritableRemoteBanner({ host }: { host: string }) {
+  const cwd = useConversationStore(openThreadCwd);
+  if (host === CLAUDE_HOST) return (
+    <div className="banner" data-testid="remote-banner" data-remote-writes="limited">
+      <span data-testid="remote-source">
+        <strong>Claude Code</strong>{cwd && <> · 작업 폴더 <code>{cwd}</code></>} · 파일은 묻지 않고 고칩니다. 명령은 이 폴더만
+        쓸 수 있고 네트워크가 없는 sandbox 에서 실행합니다. sandbox 밖에서 실행하기 전에는 묻습니다.
+      </span>
+    </div>
+  );
   if (host === CHATGPT_POC_HOST) return (
     <div className="banner poc-banner" data-testid="remote-banner" data-remote-writes="limited">
       <div data-testid="remote-source">
@@ -197,7 +215,7 @@ function forkOutcomeText(outcome: ForkThreadOutcome): string {
 }
 
 /** 열린 로컬 대화를 분기하는 단추이다. 누르면 끝날 때까지 다시 누를 수 없다. */
-function ThreadForkButton({ label, onFork, testId }: { label: string; onFork(): Promise<void>; testId: string }) {
+function ThreadForkButton({ onFork, testId }: { onFork(): Promise<void>; testId: string }) {
   const [forking, setForking] = useState(false);
   const connected = useDesktopStore((state) => state.connection?.phase === "connected");
   const loaded = useDesktopStore((state) => state.transcript !== null && state.transcript.threadId === state.openThreadId);
@@ -206,9 +224,9 @@ function ThreadForkButton({ label, onFork, testId }: { label: string; onFork(): 
     void onFork().catch((error: unknown) => toast(errorText(error))).finally(() => setForking(false));
   };
   return (
-    <button type="button" className="chip-button" onClick={fork} disabled={forking || !connected || !loaded} title={FORK_HINT} aria-label={`${label}. ${FORK_HINT}`} data-testid={testId}>
+    <button type="button" className="chip-button" onClick={fork} disabled={forking || !connected || !loaded} title={FORK_HINT} aria-label={`채팅 브랜치. ${FORK_HINT}`} data-testid={testId}>
       <Icon name="branch" size={12} />
-      {forking ? "분기하는 중…" : label}
+      {forking ? "분기하는 중…" : "채팅 브랜치"}
     </button>
   );
 }
@@ -247,7 +265,8 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
   const pinned = useToolPins();
   const dotShown = useDotJobs((state) => state.status !== null);
   const tools = PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (id !== "dot-jobs" || dotShown) && (!panelForExtension(id) || enabledExtensions.includes(id)));
-  const visible = ({ id }: typeof PANELS[number]) => id === "review" || id === "tunnel" || id === panel
+  // 열린 패널의 이름은 패널 머리의 탭에 있다. 위 막대에는 고정한 도구와 알릴 것이 있는 도구만 둔다.
+  const visible = ({ id }: typeof PANELS[number]) => id === "review"
     || pinned.pins.includes(id) || (id === "docs" && !!documentCount)
     || (id === "akra.tech-blog" && !!(blog.running || blog.unread));
   const zoom = useZoomFactor("topbar");
@@ -282,11 +301,12 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
               PR #{pullRequest.number}
             </span>
           )}
-          {/* 잠긴 대화에서는 배너에 이어쓰기 단추를 둔다. */}
-          {!writerElsewhere && <ThreadForkButton label="새 대화에서 이어쓰기" onFork={onFork} testId="thread-fork" />}
+          {/* 잠긴 대화에서는 입력창 자리의 카드에 이 단추를 둔다. */}
+          {!writerElsewhere && <ThreadForkButton onFork={onFork} testId="thread-fork" />}
         </div>
       )}
       <span className="bar-spacer" />
+      <Slot name="top-tools">
       {tools.filter(visible).map((item) => {
         if (item.id === "review" && paused) return <button key={item.id} type="button"
           className="chip-button" data-testid={item.testId} aria-pressed={false}
@@ -303,10 +323,6 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
               {nextDelivery && <span className="delivery-chip-label">다음: {nextDelivery.label}</span>}
             </button>
           );
-        }
-        if (item.id === "tunnel") {
-          return <button key={item.id} type="button" className={selected ? "chip-button selected" : "chip-button"}
-            title={item.label} aria-label={item.label} onClick={() => togglePanel(item.id)} aria-pressed={selected} data-testid={item.testId}>Tunnel</button>;
         }
         if (item.id === "docs" && documentCount) {
           return (
@@ -336,7 +352,8 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
           </button>
         );
       })}
-      <ToolMenu tools={tools} visible={visible} pinned={pinned} />
+      <ToolMenu tools={tools} name="도구" testId="tools-more" className="chip-button" label={<><Icon name="grid" size={14} />도구</>} top={{ visible, pinned }} />
+      </Slot>
       <button type="button" className={terminalOpen ? "chip-button selected" : "chip-button"} title={`터미널 (${MOD_KEY}J)`} aria-label="터미널" onClick={toggleTerminal} aria-pressed={terminalOpen} data-testid="terminal-toggle">
         <Icon name="terminal" size={14} /><span className="terminal-label">터미널</span>
       </button>
@@ -363,24 +380,26 @@ function SessionBanner() {
 }
 
 /**
- * 다른 Codex 앱이 열린 스레드의 쓰기 잠금을 가지고 있어서 읽기만 했을 때 보인다. "다시 연결"은 다시 구독을
- * 시도하고, 잠금이 아직 있으면 최신 기록을 다시 읽는다.
+ * 다른 Codex 앱이 열린 스레드의 쓰기 잠금을 가지고 있어서 읽기만 했을 때 입력창 자리에 보인다. "다시 시도"는 다시
+ * 구독을 시도하고, 잠금이 아직 있으면 최신 기록을 다시 읽는다.
  */
-function WriterElsewhereBanner({ onReconnect, onFork }: { onReconnect(): Promise<void>; onFork(): Promise<void> }) {
-  const writerElsewhere = useDesktopStore((state) => state.writerElsewhere);
+function WriterElsewhereCard({ onReconnect, onFork }: { onReconnect(): Promise<void>; onFork(): Promise<void> }) {
   const [reconnecting, setReconnecting] = useState(false);
-  if (!writerElsewhere) return null;
   const reconnect = () => {
     setReconnecting(true);
     void onReconnect().finally(() => setReconnecting(false));
   };
   return (
-    <div className="banner" data-testid="writer-elsewhere-banner">
-      <span className="warning">다른 Codex 앱이 이 스레드를 쓰고 있습니다. 다시 연결하면 최신 기록을 읽습니다. 새 대화에서 이어쓰면 마지막으로 끝난 턴까지 복사합니다. 작업 폴더는 원본과 공유합니다.</span>
+    <div className="composer composer-locked" role="group" aria-label="다른 앱에서 열려 있습니다" data-testid="writer-elsewhere-card">
+      <Icon name="lock" size={18} />
+      <div className="composer-locked-text">
+        <strong>다른 앱에서 열려 있습니다</strong>
+        <span className="muted">여기서 계속하려면 해당 위치에서 닫으세요. 채팅 브랜치는 마지막으로 끝난 턴까지 복사하고 같은 작업 폴더를 씁니다.</span>
+      </div>
       <button type="button" className="chip-button" onClick={reconnect} disabled={reconnecting} data-testid="writer-elsewhere-reconnect">
-        {reconnecting ? "연결하는 중…" : "다시 연결"}
+        {reconnecting ? "연결하는 중…" : "다시 시도"}
       </button>
-      <ThreadForkButton label="새 대화에서 이어쓰기" onFork={onFork} testId="writer-elsewhere-fork" />
+      <ThreadForkButton onFork={onFork} testId="writer-elsewhere-fork" />
     </div>
   );
 }
@@ -399,10 +418,13 @@ function RightPanel({ panel, maximized, allowReviewSplit, delegationEnabled, ena
   const zoom = useZoomFactor(panelZoomScope(panel));
   const agentOpened = useAgentUi((state) => state.openedPanel === panel);
   const dotShown = useDotJobs((state) => state.status !== null);
+  const tools = PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (id !== "dot-jobs" || dotShown || id === panel) && (!panelForExtension(id) || enabledExtensions.includes(id)));
   return (
     <aside className="right-panel" inert={paused} style={paused ? { display: "none" } : maximized ? undefined : { width }} data-testid="right-panel" data-panel={panel} data-maximized={maximized}>
       {!maximized && <div className="resize-handle" onPointerDown={startResize} />}
       <header className="panel-tabs">
+        <Slot name="panel-tabs">
+        <PanelTabs panel={panel} tools={tools} />
         {review && <button type="button" className="button review-back" data-testid="review-back" onClick={() => {
           useUiStore.setState({ reviewLayout: "conversation", panelMaximized: false });
           requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="review-toggle"]')?.focus());
@@ -411,14 +433,7 @@ function RightPanel({ panel, maximized, allowReviewSplit, delegationEnabled, ena
           onClick={() => useUiStore.setState({ reviewLayout: layout === "split" ? "auto" : "split" })}>
           {layout === "split" ? "넓게 보기" : "나란히 보기"}
         </button>}
-        <nav className="panel-tab-items" aria-label="오른쪽 패널">
-          {PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (id !== "dot-jobs" || dotShown || id === panel) && (!panelForExtension(id) || enabledExtensions.includes(id))).map((item) => (
-            <button key={item.id} type="button" className={item.id === panel ? "selected" : undefined} aria-pressed={item.id === panel} onClick={() => openPanel(item.id)}>
-              <Icon name={item.icon} size={14} />
-              {item.label}
-            </button>
-          ))}
-        </nav>
+        </Slot>
         {agentOpened && <span className="agent-ui-opened" data-testid="agent-ui-opened">AI 가 열었음</span>}
         {(extension || panel === "issues" || panel === "delegation" || panel === "graph") && (
           <button type="button" className="icon-button" title={`${maximizeLabel} ${maximized ? "복원" : "최대화"}`} aria-label={`${maximizeLabel} ${maximized ? "복원" : "최대화"}`} aria-expanded={maximized} onClick={() => useUiStore.setState({ panelMaximized: !maximized })} data-testid={`${panel}-${maximized ? "restore" : "maximize"}`}>
@@ -526,6 +541,7 @@ export function App() {
         }, CLIENT_VERSION, undefined, true);
         if (writable) created.allowLimitedWrites();
         if (host === CHATGPT_POC_HOST) created.allowChatgptApprovals();
+        if (host === CLAUDE_HOST) created.allowClaudeApprovals();
         created.start();
         return created;
       },
@@ -621,6 +637,7 @@ export function App() {
     async (id: string) => { if (chatDockHost) await remoteSessions.current.get(chatDockHost)?.readChat(id); },
     [chatDockHost],
   );
+  const reloadRemoteThreads = useCallback(async (host: string) => { await remoteSessions.current.get(host)?.reloadThreads(); }, []);
   const reloadChats = useCallback((host: string) => void remoteSessions.current.get(host)?.reloadChats(), []);
   // 로컬 스레드의 이름 바꾸기와 보관은 열린 세션으로 보낸다 (#2841).
   const threadActions = useMemo<ThreadActions>(() => {
@@ -644,7 +661,7 @@ export function App() {
     if (state.openThreadId === threadId && state.transcript?.threadId === threadId) return;
     void remoteSessions.current.get(host)?.openThread(threadId);
   }, []);
-  // 쓰기를 허용한 원격 호스트에 새 대화를 만든다 (plan 37 A2). 로컬 폴더는 보내지 않는다.
+  // 쓰기를 허용한 원격 호스트에 새 대화를 만든다 (plan 37 A2). 로컬 폴더는 Claude host 에만 보낸다.
   const [chatStart, setChatStart] = useState<ChatStart | null>(null);
   const [setup, setSetup] = useState<ChatStart["mode"] | null>(null);
   const chatConnected = remoteHostStore(CHATGPT_POC_HOST)(s => s.connection?.phase === "connected");
@@ -685,7 +702,9 @@ export function App() {
     const current = remoteSessions.current.get(host);
     if (!current || !useUiStore.getState().remoteWriteHosts.includes(host)) return;
     try {
-      const threadId = await current.startThread(null, undefined, toolHost);
+      const cwd = host === CLAUDE_HOST ? await claudeFolder() : null;
+      if (host === CLAUDE_HOST && !cwd) return;
+      const threadId = await current.startThread(cwd, undefined, toolHost);
       visit({ view: "remote", host, threadId });
     } catch (error) {
       toast(`새 대화를 만들지 못했습니다: ${errorText(error)}`);
@@ -863,7 +882,7 @@ export function App() {
       toast("분기 결과 기록을 읽을 수 없어 요청을 보내지 않았습니다.");
       return;
     }
-    if (approvedSnapshot !== "[]" && !window.confirm(FORK_RETRY_WARNING)) return;
+    if (approvedSnapshot !== "[]" && !await askConfirm(FORK_RETRY_WARNING, "다시 분기")) return;
     const revision = useUiStore.getState().navigationRevision;
     const outcome = await current.forkThread(sourceThreadId, (threadId) => {
       const ui = useUiStore.getState();
@@ -1056,6 +1075,7 @@ export function App() {
     return { review, mode };
   }, []);
   const openThreadId = useDesktopStore((state) => state.openThreadId);
+  const writerElsewhere = useDesktopStore((state) => state.writerElsewhere);
   // 열린 대화의 dot 일이다 (plan 45). 붙은 kernel 이 그 대화의 작업공간일 때만 읽는다.
   useDotJobsFeed(connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? dot : undefined,
     view === "thread" ? openThreadId : null, delegationsRevision);
@@ -1200,6 +1220,7 @@ export function App() {
       return cwd && session.current ? session.current.searchFiles(cwd, query) : [];
     },
     modelSettings: session.current?.nextTurnSettings,
+    compaction: session.current?.compaction,
     nextPrompt: session.current?.nextPrompt,
     canPredict: source => session.current?.canPredict(source.threadId, source.turnId, source) === true,
     queue: session.current?.nextTurnQueue,
@@ -1224,10 +1245,11 @@ export function App() {
 
   return (
     <div className="shell">
-      {sidebarOpen && <AreaBoundary area="사이드바"><Slot name="sidebar"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onLoadToolHosts={loadToolHosts} onReloadChats={reloadChats} threadActions={threadActions} /></Slot></AreaBoundary>}
+      {sidebarOpen && <AreaBoundary area="사이드바"><Slot name="sidebar"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onLoadToolHosts={loadToolHosts} onReloadChats={reloadChats} onReloadRemoteThreads={reloadRemoteThreads} threadActions={threadActions} /></Slot></AreaBoundary>}
       <div className="workspace">
         <Slot name="top-bar"><TopBar onNavigate={navigate} onFork={forkOpenThread} tree={tree} documentCount={documents.phase === "loaded" ? documents.documents.length : null} changedDocumentCount={documents.phase === "loaded" ? changedCount(documents.documents) : 0} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions} blog={blog} /></Slot>
         <SessionBanner />
+        <Toasts />
         <div className={panelMaximized ? "workspace-body with-maximized-panel" : "workspace-body"}>
           <main className="main">
             {/* 본문 보기만 확대한다. 터미널은 자기 배율을 글자 크기로 쓰므로 이 칸 밖에 둔다. */}
@@ -1276,13 +1298,12 @@ export function App() {
             }} />}
             {view === "thread" && (
               <>
-                <WriterElsewhereBanner onReconnect={async () => session.current?.reopenThread()} onFork={forkOpenThread} />
                 <ForkedFromBanner onOpenThread={openThread} />
                 {/* 대화가 그리다 실패해도 입력창과 초안은 남는다. */}
                 <AreaBoundary resetKey={openThreadId ?? ""} area="대화">
                   <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()}
                     onDraftTask={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? openTaskEditor : undefined}
-                    onQuote={quoteIntoDraft} onFork={() => void forkOpenThread()}
+                    onQuote={writerElsewhere ? undefined : quoteIntoDraft} onFork={() => void forkOpenThread()}
                     onAnswer={(text) => {
                       const sender = session.current;
                       return submitAgentAnswer(window.akra.agentUi, openThreadId, text,
@@ -1290,10 +1311,10 @@ export function App() {
                         (beforeSend) => sender ? sender.sendMessage(text, [], beforeSend) : Promise.resolve(undefined));
                     }} />
                 </AreaBoundary>
-                {session.current && <ThreadCompactionControl key={openThreadId ?? ""} controller={session.current.compaction} />}
                 {/* 스레드마다 새로 만든다. 전송 중 표시와 오류가 다른 스레드의 입력창으로 넘어가지 않는다. 초안은 `uiStore` 에 남는다. */}
                 <Slot name="composer">
                 <Composer key={openThreadId ?? ""} actions={composerActions}
+                  editor={writerElsewhere && <WriterElsewhereCard onReconnect={async () => session.current?.reopenThread()} onFork={forkOpenThread} />}
                   after={(draft) => <DotSendButton draft={draft} />} above={<>
                   <DotJobsLine />
                   {mergedPr && cleanupIdentity && openThreadId && tree.cwd && <MergedThreadOffer
@@ -1335,11 +1356,11 @@ export function App() {
           </main>
           <Slot name="right-panel">
           {panel && (
-            <RightPanel panel={panel} maximized={panelMaximized} allowReviewSplit={canExpandReview} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions}>
+            <RightPanel panel={panel} maximized={panelMaximized} allowReviewSplit={compact && canExpandReview} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions}>
               {panel === "tunnel" && <TunnelMonitor key={delegationWorkspace} bridge={window.akra.tunnel} delegationSettings={delegationSettings}
                 readAccount={delegationEnabled && delegationWorkspace && connected && kernelPhase === "attached" && attachedWorkspace === delegationWorkspace ? delegation.accountStatus : undefined}
                 openDelegation={delegationEnabled ? () => openPanel("delegation") : undefined} />}
-              {panel === "dot-jobs" && <DotJobsPanel onQuote={quoteIntoDraft} />}
+              {panel === "dot-jobs" && <DotJobsPanel onQuote={writerElsewhere ? undefined : quoteIntoDraft} />}
               {panel === "delegation" && delegationEnabled && (
                 <DelegationPanel
                   key={delegationWorkspace}
@@ -1351,12 +1372,14 @@ export function App() {
                 />
               )}
               {panel === "review" && (
-                <WorkingTreePanel tree={tree} git={window.akra} onOpenUrl={(url) => window.akra.github.openExternal(url)}
-                  verification={verify?.info} onVerify={() => { void handOffVerification(); }}>
-                  {reviewPr && connected && kernelPhase === "attached" && attachedWorkspace === tree.cwd && (
-                    <PrReviewResult key={`${tree.cwd}:${reviewPr.number}`} number={reviewPr.number} read={readPrReview} />
-                  )}
-                </WorkingTreePanel>
+                <Slot name="review-panel">
+                  <WorkingTreePanel tree={tree} git={window.akra} onOpenUrl={(url) => window.akra.github.openExternal(url)}
+                    verification={verify?.info} onVerify={() => { void handOffVerification(); }}>
+                    {reviewPr && connected && kernelPhase === "attached" && attachedWorkspace === tree.cwd && (
+                      <PrReviewResult key={`${tree.cwd}:${reviewPr.number}`} number={reviewPr.number} read={readPrReview} />
+                    )}
+                  </WorkingTreePanel>
+                </Slot>
               )}
               {selectedRegistered && <ExtensionPanel key={`${selectedRegistered.id}:${selectedExtensions.kernel}:${endpoint}`} id={selectedRegistered.id}
                 call={registeredCall} epoch={selectedExtensions.epoch} scopeKey={`${endpoint}:${selectedExtensions.kernel}:${selectedExtension?.scope === "local_user" ? localExtensions.generation : "repository"}`}
@@ -1450,7 +1473,6 @@ export function App() {
           void session.current?.refreshKernel();
         }} />}
       <McpWriteApprovals onAnswer={async (id, approve) => session.current?.answerMcpWrite(id, approve)} />
-      <Toasts />
     </div>
   );
 }

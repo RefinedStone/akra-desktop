@@ -1,3 +1,4 @@
+import { askConfirm } from "../design/askConfirm";
 import { useState } from "react";
 import type { Goal, GoalCommand, HostCapacity } from "../session/goalControl";
 
@@ -20,7 +21,7 @@ export function GoalHost({ goal, send }: Props) {
   const limits = { room: Number(room), managed: Number(managed), total: Number(total) };
   const valid = Object.values(limits).every(n => Number.isInteger(n) && n >= 1 && n <= 1024)
     && limits.room <= limits.managed && limits.managed <= limits.total;
-  function change(operation: "limits" | "reset" | "stop" | "resume") {
+  async function change(operation: "limits" | "reset" | "stop" | "resume") {
     if (!c?.token || c.revision === undefined) return;
     const request = {
       stop: "새 배정을 모두 중지합니다. 실행 중인 작업은 유지됩니다.",
@@ -28,7 +29,7 @@ export function GoalHost({ goal, send }: Props) {
       limits: "대화 " + room + " · ADE " + managed + " · 호스트 " + total + " 한도를 적용합니다.",
       reset: "호스트 파일의 기본 한도를 사용합니다.",
     };
-    if (window.confirm(goal.host + " · 이 호스트를 공유하는 모든 대화에 적용합니다.\n" + request[operation])) {
+    if (await askConfirm(goal.host + " · 이 호스트를 공유하는 모든 대화에 적용합니다.\n" + request[operation], "적용")) {
       void send({ action: "capacity", id: goal.id, revision: goal.revision, confirmed: true,
         token: c.token, hostRevision: c.revision, operation, ...(operation === "limits" ? limits : {}) });
     }
@@ -75,10 +76,10 @@ export function GoalPullControl({ goal, send }: Props) {
   if (!canLink && !previous) return null;
   const valid = /^[\w.-]+\/[\w.-]+$/.test(repo) && /^[a-f\d]{40}$/i.test(head) && base.trim()
     && Number.isSafeInteger(Number(number)) && Number(number) > 0 && merge !== "" && review !== merge;
-  function connect() {
-    if (!valid || !window.confirm(repo + "#" + number + " → " + base + "\n" + head + "\n머지 조건 · " + criteria[Number(merge)]
+  async function connect() {
+    if (!valid || !await askConfirm(repo + "#" + number + " → " + base + "\n" + head + "\n머지 조건 · " + criteria[Number(merge)]
       + (review !== "" ? "\n독립 승인 조건 · " + criteria[Number(review)] : "")
-      + "\n이 단계의 추가 전송을 중단하고 GitHub에서 확인합니다. 조건을 모두 충족하면 단계를 완료합니다.")) return;
+      + "\n이 단계의 추가 전송을 중단하고 GitHub에서 확인합니다. 조건을 모두 충족하면 단계를 완료합니다.", "연결")) return;
     void send({ action: "linkPr", id: goal.id, revision: goal.revision, confirmed: true,
       link: { repository: repo, number: Number(number), head: head.toLowerCase(), base: base.trim(),
         mergeIndex: Number(merge), ...(review !== "" ? { reviewIndex: Number(review) } : {}) } });

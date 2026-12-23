@@ -7,6 +7,7 @@ import { type AppSettings, DEFAULT_SETTINGS, type FontArea, type KeepAwakeMode, 
 import { Icon } from "../design/icons";
 import type { RepositoryExtensions } from "../extensions/repositoryExtensions";
 import { extensionPanels, panelForExtension } from "../extensions/registry";
+import { CLAUDE_HOST } from "../session/desktopSession";
 import { updateSettings, useSettings } from "../session/settingsStore";
 import { matchesSetting } from "../session/settingsView";
 import { DOTS_CLOUD_HOST, MOD_KEY, openPanel, setRemoteHostWrites, toggleTheme, useUiStore } from "../session/uiStore";
@@ -333,8 +334,9 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
   const writeHosts = useUiStore((state) => state.remoteWriteHosts);
   for (const host of remoteHosts ? remoteHosts.split(",") : []) {
     if (host === DOTS_CLOUD_HOST) continue;
-    entries.push({ id: `remote-write-${host}`, section: "원격 호스트", label: host === "chatgpt-poc" ? "ChatGPT 대화와 목표 · chatgpt-poc 쓰기 허용" : `${host} 쓰기 허용`,
-      hint: host === "chatgpt-poc" ? "대화 전송·중단과 목표 실행을 허용합니다. 도구는 Akra의 승인과 sandbox 없이 실행됩니다. GitHub 이슈 발행은 미리보기 후 별도로 확인합니다." : "이 호스트에 새 대화, 보내기, 중단만 보낸다. 승인 요청에는 답하지 않는다. 이 호스트의 도구는 Akra 의 승인과 sandbox 없이 실행된다. Dots 와 따로 켠다",
+    entries.push({ id: `remote-write-${host}`, section: host === CLAUDE_HOST ? "Claude Code" : "원격 호스트",
+      label: host === "chatgpt-poc" ? "ChatGPT 대화와 목표 · chatgpt-poc 쓰기 허용" : host === CLAUDE_HOST ? "Claude Code 대화 허용" : `${host} 쓰기 허용`,
+      hint: host === CLAUDE_HOST ? "이 PC 에 로그인한 claude CLI 로 대화한다. 그 계정의 사용량을 쓴다. 파일은 묻지 않고 고친다. 명령은 작업 폴더만 쓸 수 있고 네트워크가 없는 sandbox 에서 실행하고, 밖에서 실행하기 전에는 묻는다" : host === "chatgpt-poc" ? "대화 전송·중단과 목표 실행을 허용합니다. 도구는 Akra의 승인과 sandbox 없이 실행됩니다. GitHub 이슈 발행은 미리보기 후 별도로 확인합니다." : "이 호스트에 새 대화, 보내기, 중단만 보낸다. 승인 요청에는 답하지 않는다. 이 호스트의 도구는 Akra 의 승인과 sandbox 없이 실행된다. Dots 와 따로 켠다",
       control: <input type="checkbox" checked={writeHosts.includes(host)} onChange={(event) => setRemoteHostWrites(host, event.target.checked)}
         aria-label={`${host} 쓰기 허용`} data-testid={`settings-remote-write-${host}`} /> });
   }

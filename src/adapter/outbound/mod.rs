@@ -7,6 +7,8 @@ pub(crate) mod akra_issue_work_steering;
 pub mod app_server;
 // chatgpt_shim 은 ChatGPT PoC 의 app-server 대역 host 이다 (plan 37). 임시 기능이고 composition 만 쓴다.
 pub(crate) mod chatgpt_shim;
+// claude_cli 는 작업자의 턴과 Desktop 대화를 `claude -p` 로 실행한다 (plan 17 R7).
+pub(crate) mod claude_cli;
 // db는 sqlite 같은 영속 저장소 접근을 담당한다.
 pub mod db;
 // filesystem은 planning workspace와 로컬 파일 배치를 port 계약에 맞게 읽고 쓴다.
@@ -22,7 +24,9 @@ pub mod issue_work_fake;
 pub(crate) mod issue_assessment_model;
 pub mod issue_review_model_fake;
 pub(crate) mod openai_auxiliary;
+// parallel_worker_engine 은 작업자 엔진(Codex, Claude)마다 맞는 adapter 를 고른다.
 pub(crate) mod openai_review;
+pub(crate) mod parallel_worker_engine;
 // vault_key_store 는 Vault 키를 OS 키 저장소에 두는 구현과 메모리 가짜 구현이다 (#2422).
 pub mod vault_key_store;
 // MCP hub backend 는 hub 전용 codex app-server 로 MCP 서버에 필요할 때만 연결한다.

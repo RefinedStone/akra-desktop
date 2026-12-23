@@ -1,3 +1,4 @@
+import { askConfirm } from "../design/askConfirm";
 import { useRef, useState } from "react";
 import type { DesktopSession } from "../session/desktopSession";
 import type { Goal, GoalPublication, GoalPublish } from "../session/goalControl";
@@ -28,7 +29,7 @@ export function GoalPublicationPanel({ goal, session }: { goal: Goal; session: D
   const missingPrerequisite = chosen.some(task => task.dependsOn.some(id => !selected.has(id)));
   const run = async (confirmed: boolean) => {
     if (lock.current || !repository.trim() || hasInvalidNumber || missingPrerequisite || (confirmed && (!preview?.preview || published))) return;
-    if (confirmed && !window.confirm(repository + " 저장소에 미리 본 이슈를 발행할까요? 외부에 공개될 수 있습니다.")) return;
+    if (confirmed && !await askConfirm(repository + " 저장소에 미리 본 이슈를 발행할까요? 외부에 공개될 수 있습니다.", "발행")) return;
     lock.current = true;
     setBusy(true);
     setError("");

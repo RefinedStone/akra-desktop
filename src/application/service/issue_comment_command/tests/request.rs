@@ -130,7 +130,7 @@ fn native_confirmation_applies_once_and_links_only_the_selected_comment() {
             .all(|item| item.status == IssueCommentRequestStatus::Pending)
     );
     assert_eq!(execution.control.lock().unwrap().authorization_epoch, 0);
-    let verified = VerifiedHumanConfirmation::from_verified(
+    let verified = VerifiedHumanConfirmation::verified_in_test(
         service.prepare_confirmation(&second.key).unwrap().target,
         format!("desktop-confirmation:{}", "a".repeat(32)),
     )

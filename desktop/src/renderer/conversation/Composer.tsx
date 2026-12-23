@@ -33,7 +33,12 @@ import { contextPercent, isTurnInProgress } from "./transcript";
 import type { NextTurnQueue, QueuedAttachment } from "../session/nextTurnQueue";
 import { QueuedInputs } from "./QueuedInputs";
 import type { NextTurnSettingsController } from "../session/nextTurnSettings";
+import type { ThreadCompactionController } from "../session/threadCompaction";
+import { ComposerAddMenu } from "./ComposerAddMenu";
+import { FileRangeForm } from "./FileRangeForm";
+import { NextTurnChips, NextTurnNotice } from "./NextTurnChips";
 import { NextTurnSettings } from "./NextTurnSettings";
+import { CompactionStatus, ContextButton } from "./ThreadCompactionControl";
 import { AgentArmedMark } from "../agentUi/AgentArmedMark";
 import { AgentFillMark } from "../agentUi/AgentFillMark";
 import { isAgentFilling } from "../agentUi/fill";
@@ -46,6 +51,8 @@ export interface ComposerActions {
   /** 대화 폴더의 파일을 찾는다 (#2837). 없으면 `@` 후보를 보이지 않는다. */
   searchFiles?(query: string): Promise<string[]>;
   modelSettings?: NextTurnSettingsController;
+  /** 수동 문맥 압축이다. 로컬 대화에만 있다. */
+  compaction?: ThreadCompactionController;
   nextPrompt?: NextPromptController;
   canPredict?(source: PromptSource): boolean;
   /** false 이면 다음 턴 설정에 승인·sandbox 정책을 보이지 않는다. ChatGPT PoC host 는 모델과 추론 수준만 고른다. */
@@ -121,7 +128,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   // 원격 보기에서는 그 호스트의 저장소를 읽는다 (plan 37 A2). 로컬에서는 기본값인 로컬 저장소이다.
   const connected = useConversationStore((state) => state.connection?.phase === "connected");
   const transcript = useConversationStore((state) => (home ? null : state.transcript));
-  // 다른 Codex 앱이 쓰기 잠금을 가진 스레드는 읽기만 한다. 보내기는 위의 배너에서 다시 연결한 뒤에 된다.
+  // 다른 Codex 앱이 쓰기 잠금을 가진 스레드는 읽기만 한다. 로컬 대화는 `editor` 자리에 잠금 카드를 보인다.
   const writerElsewhere = useConversationStore((state) => !home && state.writerElsewhere);
   const inProgress = isTurnInProgress(transcript);
   const steerBlocked = inProgress && actions.steer === false;
@@ -532,6 +539,11 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   };
 
   const poc = !!remoteDraftKey && actions.policySettings === false;
+  const threadId = home ? undefined : transcript?.threadId;
+  const nextTurn = threadId && !poc && actions.modelSettings ? { controller: actions.modelSettings, threadId, disabled: !connected || writerElsewhere } : null;
+  const compaction = threadId && actions.compaction ? { controller: actions.compaction, threadId } : null;
+  // 목표를 고치는 동안에는 입력창이 없다. 변경 패널의 피드백을 계속 받도록 그 위에 보인다.
+  const fileCards = target && actions.manifestRequest && <FileAttachments key={draftKey} target={target} request={actions.manifestRequest} disabled={readOnly} viewing={sentViewing} />;
   const sendTitle = steerBlocked ? "응답 대기 중" : inProgress ? "진행 중인 작업에 추가" : "지금 보내기";
   const sendArmed = useArmedAction("composer/send");
   const reserve = () => {
@@ -582,25 +594,17 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
         {error && <p className="error">{error}</p>}
         {target && <AttachmentReceipts scope={draftKey} target={target} />}
         {memoryOnly && <p role="alert">이 창에만 보관됨: 저장 공간 또는 본문 한도(20,000자)를 확인하세요.</p>}
-        {target && actions.manifestRequest && <FileAttachments key={draftKey} target={target} request={actions.manifestRequest}
-          turnId={transcript?.turns.at(-1)?.id ?? null} disabled={readOnly} viewing={sentViewing} />}
-        {target && !inProgress && connected && actions.proposeTurnContext && <div data-agent-deny style={{ display: "contents" }}>
-          <TurnContextReview key={draftKey}
-            threadId={target.threadId} revision={revision}
-            attachedPaths={(files ?? []).filter(item => item.included && targetKey(item.origin) === draftKey).map(item => item.filePath)}
-            disabled={disabled || hasReservation}
-            canSend={Boolean(draft.trim() || attachments.length || files?.some(item => item.included))}
-            propose={actions.proposeTurnContext} send={send} />
+        {compaction && <CompactionStatus key={compaction.threadId} {...compaction} />}
+        {poc && !editor && transcript && actions.modelSettings && <div data-agent-deny style={{ display: "contents" }}>
+          <NextTurnSettings key={transcript.threadId} controller={actions.modelSettings} threadId={transcript.threadId} disabled={!connected || writerElsewhere} />
         </div>}
-        {!editor && !home && transcript && actions.modelSettings && <div data-agent-deny style={{ display: "contents" }}>
-          <NextTurnSettings key={transcript.threadId} controller={actions.modelSettings} threadId={transcript.threadId}
-            policies={actions.policySettings !== false}
-            disabled={!connected || writerElsewhere} />
-        </div>}
+        {editor && fileCards}
         {editor && <div data-agent-deny style={{ display: "contents" }}>{editor}</div>}
-        {editor && inProgress && <button type="button" className="button" disabled={!connected || sending}
+        {editor && inProgress && !writerElsewhere && <button type="button" className="button" disabled={!connected || sending}
           onClick={() => void run(actions.interrupt)} data-testid="composer-interrupt">진행 중인 턴 중단</button>}
         {!editor && <div className="composer">
+          {nextTurn && <div data-agent-deny style={{ display: "contents" }}><NextTurnNotice key={nextTurn.threadId} {...nextTurn} /></div>}
+          {fileCards}
           {visibleSlash && (
             <ul ref={slashList} id="composer-slash-commands" className="mention-list slash-command-list" role="listbox" aria-label="앱 명령" data-testid="slash-command-list">
               {visibleSlash.commands.map((spec, index) => (
@@ -699,6 +703,18 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
           </div>}
           {!home && <AgentFillMark name="composer/message" />}
           <div className="composer-bar">
+            {target && actions.manifestRequest && <div data-agent-deny style={{ display: "contents" }}>
+              <ComposerAddMenu key={draftKey} disabled={readOnly} items={{
+                images: attachFiles,
+                fileRange: (done) => <FileRangeForm target={target} request={actions.manifestRequest!} turnId={transcript?.turns.at(-1)?.id ?? null} disabled={readOnly} done={done} />,
+                documents: !inProgress && actions.proposeTurnContext ? <TurnContextReview threadId={target.threadId} revision={revision}
+                  attachedPaths={(files ?? []).filter(item => item.included && targetKey(item.origin) === draftKey).map(item => item.filePath)}
+                  disabled={disabled || hasReservation}
+                  canSend={Boolean(draft.trim() || attachments.length || files?.some(item => item.included))}
+                  propose={actions.proposeTurnContext} send={send} /> : null,
+              }} />
+            </div>}
+            {nextTurn && <div data-agent-deny style={{ display: "contents" }}><NextTurnChips key={nextTurn.threadId} {...nextTurn} /></div>}
             {mode && <div data-agent-deny style={{ display: "contents" }}>{mode}</div>}
             {!home && canFocusApproval && <button type="button" className="subtle-button" data-agent-deny
               onClick={() => input.current?.closest(".composer-area")?.querySelector<HTMLElement>("[data-approval-decisions]")?.focus()}>
@@ -709,7 +725,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
                 {queueHasItems ? "대기열 끝에 추가" : inProgress ? "끝나면 보내기" : "대기열로 즉시 전송"}
               </button>}
             <span className="bar-spacer" />
-            {percent !== null && <ContextRing percent={percent} />}
+            {compaction ? <div data-agent-deny style={{ display: "contents" }}><ContextButton key={compaction.threadId} {...compaction} percent={percent} ring={percent === null ? null : <ContextRing percent={percent} />} /></div>
+              : percent !== null && <ContextRing percent={percent} />}
             {inProgress && (
               <button type="button" className="round-button stop" title="중단" onClick={() => void run(actions.interrupt)} disabled={!connected || sending} data-testid="composer-interrupt">
                 <span className="stop-square" />{poc && "중단"}

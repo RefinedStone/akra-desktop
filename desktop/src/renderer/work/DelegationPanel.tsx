@@ -3,6 +3,7 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from "react"
 import { CHAT_CONVERSATION, type DelegatedChatSession } from "../../shared/delegatedChat";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { useAction } from "./useAction";
+import { delegationWord } from "./delegationHints";
 
 export interface DelegationSummary {
   id: string;
@@ -243,7 +244,7 @@ export function DelegationPanel({ actions, ready, message }: { actions: Delegati
                   <button type="button" className="work-link" aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>
                     {item.id}
                   </button>
-                  <div className="work-meta muted">{item.reason === "login_required" ? "ChatGPT 계정 확인 필요" : item.reason}</div>
+                  <div className="work-meta muted">{item.reason === "login_required" ? "ChatGPT 계정 확인 필요" : delegationWord(item.reason)}</div>
                 </li>
               ))}</ul>
             )}

@@ -630,7 +630,7 @@ fn human_caller(service: &IssueDecisionService, id: &str, option: &str) -> Store
     let preview = service.prepare_confirmation(id, option).unwrap();
     let mut context = caller();
     context.human_confirmation = Some(
-        VerifiedHumanConfirmation::from_verified(
+        VerifiedHumanConfirmation::verified_in_test(
             preview.target,
             format!("desktop-confirmation:{}", "e".repeat(32)),
         )
@@ -790,7 +790,7 @@ fn verified_confirmation_cannot_move_to_another_choice_request_workspace_or_revi
         }
         let mut context = caller();
         context.human_confirmation = Some(
-            VerifiedHumanConfirmation::from_verified(
+            VerifiedHumanConfirmation::verified_in_test(
                 altered,
                 format!("desktop-confirmation:{}", "f".repeat(32)),
             )

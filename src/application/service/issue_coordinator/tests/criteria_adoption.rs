@@ -45,7 +45,7 @@ fn confirmation(h: &Harness, criteria: &[IssueWorkCriterion]) -> StoredCommandCo
     assert!(preview.display.detail.contains("명령"));
     StoredCommandContext {
         human_confirmation: Some(
-            VerifiedHumanConfirmation::from_verified(
+            VerifiedHumanConfirmation::verified_in_test(
                 preview.target,
                 format!("desktop-confirmation:{}", "c".repeat(32)),
             )

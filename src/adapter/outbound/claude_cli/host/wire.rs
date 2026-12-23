@@ -1,0 +1,124 @@
+//! 저장한 기록을 Codex v2 app-server 의 JSON 모양으로 바꾼다. 시험이 v2 스키마로 검사한다.
+use serde_json::{Value, json};
+
+use super::PendingTurn;
+use super::approvals::ToolRequest;
+use super::store::{StoredThread, StoredTurn, TurnStatus};
+
+const MODEL_PROVIDER: &str = "anthropic";
+/// 첫 `init` 전에는 모델을 모른다. 사용자의 `claude` 기본 모델로 실행한다.
+const DEFAULT_MODEL: &str = "claude";
+/// sandbox 안의 명령은 묻지 않고 실행한다. 그래서 묻는 명령은 밖에서 실행할 수 있다.
+const UNSANDBOXED: &str =
+    "허용하면 sandbox 밖에서 실행할 수 있습니다. 이 PC 의 파일과 네트워크에 접근합니다.";
+const HOST_VERSION: &str = concat!("akra-claude-host/", env!("CARGO_PKG_VERSION"));
+
+pub(super) fn initialize(home: &str) -> Value {
+    json!({
+        "userAgent": HOST_VERSION,
+        "codexHome": home,
+        "platformFamily": std::env::consts::FAMILY,
+        "platformOs": std::env::consts::OS,
+    })
+}
+
+pub(super) fn thread(thread: &StoredThread, include_turns: bool) -> Value {
+    let record = &thread.record;
+    let turns: Vec<Value> = thread
+        .turns
+        .iter()
+        .filter(|_| include_turns)
+        .map(turn)
+        .collect();
+    json!({
+        "id": record.id,
+        "sessionId": record.session_id,
+        "preview": record.preview,
+        "ephemeral": false,
+        "modelProvider": MODEL_PROVIDER,
+        "model": record.model,
+        "createdAt": record.created_at,
+        "updatedAt": record.updated_at,
+        "status": thread_status(thread),
+        "cwd": record.cwd,
+        "cliVersion": HOST_VERSION,
+        "source": "appServer",
+        "name": thread.name,
+        "turns": turns,
+    })
+}
+
+pub(super) fn thread_status(thread: &StoredThread) -> Value {
+    match thread.turns.last().map(|turn| turn.record.status) {
+        Some(TurnStatus::InProgress) => json!({ "type": "active", "activeFlags": [] }),
+        Some(TurnStatus::Failed) => json!({ "type": "systemError" }),
+        _ => json!({ "type": "idle" }),
+    }
+}
+
+pub(super) fn turn(turn: &StoredTurn) -> Value {
+    let record = &turn.record;
+    json!({
+        "id": record.id,
+        "items": turn.items,
+        "status": record.status,
+        "startedAt": record.started_at_ms / 1000,
+        "completedAt": record.completed_at_ms.map(|at| at / 1000),
+        "durationMs": record.completed_at_ms.map(|at| (at - record.started_at_ms).max(0)),
+        "error": record.error.as_ref().map(|message| json!({ "message": message })),
+    })
+}
+
+/// `thread/start` 와 `thread/resume` 의 응답이다. 정책은 `super::conversation_policy` 와 같아야 한다.
+pub(super) fn thread_session(stored: &StoredThread, include_turns: bool) -> Value {
+    json!({
+        "thread": thread(stored, include_turns),
+        "model": stored.record.model.as_deref().unwrap_or(DEFAULT_MODEL),
+        "modelProvider": MODEL_PROVIDER,
+        "cwd": stored.record.cwd,
+        "approvalPolicy": "on-request",
+        "approvalsReviewer": "user",
+        "sandbox": { "type": "workspaceWrite", "writableRoots": [], "networkAccess": false },
+    })
+}
+
+pub(super) fn user_message(id: &str, text: &str) -> Value {
+    json!({
+        "type": "userMessage", "id": id,
+        "content": [{ "type": "text", "text": text, "text_elements": [] }],
+    })
+}
+
+/// 승인 카드의 요청이다. 파일 변경은 같은 `item_id` 의 아이템이 내용을 보인다.
+pub(super) fn approval_request(
+    id: &str,
+    turn: &PendingTurn,
+    item_id: &str,
+    request: &ToolRequest,
+) -> Value {
+    let mut params = json!({
+        "threadId": turn.thread_id,
+        "turnId": turn.turn_id,
+        "itemId": item_id,
+        "startedAtMs": chrono::Utc::now().timestamp_millis(),
+    });
+    let method = if let Some(path) = request.edited_path() {
+        params["reason"] = json!(format!("{path} 을(를) 고치려고 합니다."));
+        "item/fileChange/requestApproval"
+    } else {
+        params["kind"] = json!("command");
+        params["environmentId"] = Value::Null;
+        params["command"] = json!(request.command());
+        params["cwd"] = json!(request.cwd.as_ref().unwrap_or(&turn.cwd));
+        params["reason"] = json!(match request.command() {
+            Some(_) => UNSANDBOXED.to_string(),
+            None => format!("{} 도구: {}", request.tool, request.input),
+        });
+        "item/commandExecution/requestApproval"
+    };
+    json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+}
+
+pub(super) fn notification(method: &str, params: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "method": method, "params": params })
+}

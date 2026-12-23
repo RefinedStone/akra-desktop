@@ -16,6 +16,16 @@ const SANDBOX_PARAMS: Record<SandboxChoice, SandboxPolicy> = {
   workspaceWrite: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
   dangerFullAccess: { type: "dangerFullAccess" },
 };
+/**
+ * 지금의 sandbox 와 똑같은 선택지이다. 네트워크, 추가 쓰기 폴더, 임시 폴더 중 하나라도 다르면 null 이다. 그때 같은 종류를 고르는
+ * 것은 "그대로 두기"가 아니라 기본 제한값으로 바꾸기이다.
+ */
+export function matchingSandboxChoice(current: SandboxPolicy | null): SandboxChoice | null {
+  const choice = SANDBOX_CHOICES.find((value) => value === current?.type);
+  if (!current || !choice) return null;
+  const values = current as unknown as Record<string, unknown>;
+  return Object.entries(SANDBOX_PARAMS[choice]).every(([field, value]) => JSON.stringify(values[field]) === JSON.stringify(value)) ? choice : null;
+}
 const rank = (choices: readonly string[], value: unknown): number => typeof value === "string" ? choices.indexOf(value) : -1;
 const UNKNOWN_POLICY: ThreadPolicy = { approvalPolicy: null, sandbox: null };
 const NO_POLICY_DRAFT: PolicyDraft = { approvalPolicy: null, sandbox: null, widerConfirmed: false };
@@ -236,12 +246,12 @@ export class NextTurnSettingsController {
 
   validationReason(threadId: string): string | null {
     const state = this.snapshot(threadId);
-    if (this.needsPolicyConsent(threadId)) return "다음 턴의 승인·sandbox 정책이 현재 확인한 값보다 넓거나 현재 값을 모릅니다. 넓은 권한 적용을 확인하거나 현재 설정을 상속하세요.";
+    if (this.needsPolicyConsent(threadId)) return "다음 턴의 승인·sandbox 정책이 현재 확인한 값보다 넓거나 현재 값을 모릅니다. 넓은 권한 적용을 확인하거나 지금 설정으로 되돌리세요.";
     if (state.draft.model === null && state.draft.effort === null) return null;
-    if (!this.connected || this.catalog.phase !== "ready") return "모델 목록을 확인한 뒤 다음 턴 설정을 적용하세요. 현재 설정 상속으로 되돌릴 수도 있습니다.";
+    if (!this.connected || this.catalog.phase !== "ready") return "모델 목록을 확인한 뒤 다음 턴 설정을 적용하세요. 지금 설정으로 되돌릴 수도 있습니다.";
     const model = state.draft.model ?? state.current?.model;
     const choice = this.catalog.models.find((entry) => entry.model === model);
-    if (!choice) return "다음 턴의 모델이 현재 지원 목록에 없습니다. 모델을 다시 선택하거나 현재 설정을 상속하세요.";
+    if (!choice) return "다음 턴의 모델이 현재 지원 목록에 없습니다. 모델을 다시 선택하거나 지금 설정으로 되돌리세요.";
     if (state.draft.effort !== null && !choice.efforts.some((entry) => entry.value === state.draft.effort)) return "다음 턴의 추론 수준이 현재 모델의 지원 목록에 없습니다. 다시 선택하세요.";
     if (state.draft.model !== null && choice.efforts.length && state.draft.effort === null) return "새 모델의 지원 추론 수준을 선택하세요.";
     return null;

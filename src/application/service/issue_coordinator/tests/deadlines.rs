@@ -42,7 +42,7 @@ fn human_answer_at(h: &Harness, initial: &StoredIssueDecision, option: &str, at:
         .unwrap();
     let context = StoredCommandContext {
         human_confirmation: Some(
-            VerifiedHumanConfirmation::from_verified(
+            VerifiedHumanConfirmation::verified_in_test(
                 preview.target,
                 format!("desktop-confirmation:{}", "d".repeat(32)),
             )
