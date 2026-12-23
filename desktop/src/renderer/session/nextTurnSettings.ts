@@ -16,6 +16,16 @@ const SANDBOX_PARAMS: Record<SandboxChoice, SandboxPolicy> = {
   workspaceWrite: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
   dangerFullAccess: { type: "dangerFullAccess" },
 };
+/**
+ * 지금의 sandbox 와 똑같은 선택지이다. 네트워크, 추가 쓰기 폴더, 임시 폴더 중 하나라도 다르면 null 이다. 그때 같은 종류를 고르는
+ * 것은 "그대로 두기"가 아니라 기본 제한값으로 바꾸기이다.
+ */
+export function matchingSandboxChoice(current: SandboxPolicy | null): SandboxChoice | null {
+  const choice = SANDBOX_CHOICES.find((value) => value === current?.type);
+  if (!current || !choice) return null;
+  const values = current as unknown as Record<string, unknown>;
+  return Object.entries(SANDBOX_PARAMS[choice]).every(([field, value]) => JSON.stringify(values[field]) === JSON.stringify(value)) ? choice : null;
+}
 const rank = (choices: readonly string[], value: unknown): number => typeof value === "string" ? choices.indexOf(value) : -1;
 const UNKNOWN_POLICY: ThreadPolicy = { approvalPolicy: null, sandbox: null };
 const NO_POLICY_DRAFT: PolicyDraft = { approvalPolicy: null, sandbox: null, widerConfirmed: false };

@@ -22,7 +22,7 @@ writeFileSync(recording, [
   line("client", { id: 900, method: "turn/start", params: { threadId } }),
   line("gateway", { id: 900, result: { turn } }),
   line("gateway", { method: "thread/settings/updated", params: { threadId, threadSettings: {
-    model: "gpt-6-luna", effort: "low", approvalPolicy: "untrusted", sandboxPolicy: workspaceWrite } } }),
+    model: "gpt-6-luna", effort: "low", approvalPolicy: "untrusted", sandboxPolicy: { ...workspaceWrite, networkAccess: true } } } }),
   line("gateway", { method: "turn/completed", params: { threadId, turn } }),
 ].join("\n") + "\n");
 
@@ -87,7 +87,9 @@ try {
   await openPop(page, "next-turn-policy");
   await page.waitForFunction(() => document.querySelector('[data-testid="next-turn-policy-current"]')?.textContent?.includes("설정 변경 알림"));
   assert.match(await current.textContent(), /\(untrusted\).*\(workspaceWrite\)/);
-  assert.equal(await option(policies, "workspaceWrite").getAttribute("aria-pressed"), "true");
+  // 알림의 값은 같은 종류이지만 네트워크를 허용한다. 그래서 기본 "작업 폴더 쓰기"와 같지 않다.
+  assert.equal(await option(policies, "workspaceWrite").getAttribute("aria-pressed"), "false");
+  assert.match(await settings.getByTestId("next-turn-policy").textContent(), /작업 폴더 쓰기 · 네트워크 허용/);
   assert.equal(await settings.locator(".chip-policy").count(), 0, "nothing is pending after the turn took the policy");
   await closePop(page, "next-turn-policy");
 
@@ -96,6 +98,18 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "");
   assert.equal(starts().length, 2);
   assert.equal("approvalPolicy" in starts()[1].params || "sandboxPolicy" in starts()[1].params, false);
+
+  // 같은 종류를 다시 고르면 기본 제한값을 보낸다. 넓은 세부 권한이 조용히 남지 않는다.
+  gateway.sendAppServerNotification("turn/completed", { threadId, turn: { ...turn, id: "policy-turn-2" } });
+  await page.waitForFunction(() => !document.querySelector('[data-testid="composer-interrupt"]'));
+  await option(await openPop(page, "next-turn-policy"), "workspaceWrite").click();
+  await closePop(page, "next-turn-policy");
+  assert.equal(await page.getByTestId("next-turn-notice").count(), 0, "a narrower policy needs no consent");
+  await page.getByTestId("composer-input").fill("네트워크 없이 이어서");
+  await page.getByTestId("composer-send").click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "");
+  assert.equal(starts().length, 3);
+  assert.deepEqual(starts()[2].params.sandboxPolicy, workspaceWrite);
   console.log("PASS current policy and source, consent before a wider sandbox, policy only in the next turn/start, unchanged steer and inheritance; no model calls");
 } finally {
   const exited = new Promise(resolve => app.process().once("exit", resolve));
