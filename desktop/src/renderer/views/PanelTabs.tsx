@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../design/icons";
 import type { Panel, PanelId } from "../extensions/panelDefinitions";
 import { openPanel } from "../session/uiStore";
-import { fittingTabs } from "./fittingTabs";
+import { fittingTabs, TAB_GAP_PX } from "./fittingTabs";
 import { ToolMenu } from "./ToolMenu";
 
 const face = (item: Panel) => <><Icon name={item.icon} size={14} />{item.label}</>;
@@ -27,11 +27,14 @@ export function PanelTabs({ tools, panel }: { tools: readonly Panel[]; panel: Pa
     return () => observer.disconnect();
     // 패널이 바뀌면 옆의 단추(대화로 돌아가기, 최대화)도 바뀐다. 그리기 전에 다시 잰다.
   }, [ids, panel]);
+  const selected = tools.findIndex(({ id }) => id === panel);
+  // 고른 탭과 "+N" 의 자리이다. 옆의 단추 때문에 이 자리가 없으면 머리가 두 줄이 된다 (`.panel-tabs`).
+  const minWidth = size.more + (size.widths[selected] ?? 0) + TAB_GAP_PX;
   const shown = size.widths.length === tools.length
-    ? fittingTabs(size.widths, tools.findIndex(({ id }) => id === panel), size.room, size.more).map((index) => tools[index]!) : [];
+    ? fittingTabs(size.widths, selected, size.room, size.more).map((index) => tools[index]!) : [];
   const rest = tools.filter((item) => !shown.includes(item));
   return (
-    <nav ref={row} className="panel-tab-items" aria-label="오른쪽 패널">
+    <nav ref={row} className="panel-tab-items" style={{ minWidth }} aria-label="오른쪽 패널">
       {shown.map((item) => (
         <button key={item.id} type="button" className={item.id === panel ? "selected" : undefined} aria-pressed={item.id === panel} onClick={() => openPanel(item.id)}>{face(item)}</button>
       ))}
