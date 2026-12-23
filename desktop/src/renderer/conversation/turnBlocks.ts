@@ -1,4 +1,5 @@
 // 턴의 아이템을 화면 덩어리로 묶는다. 이어진 도구 호출(명령, 파일 변경, MCP 도구, 웹 검색)은 작업 묶음 하나가 된다. 순수 함수이다.
+import { shownUserText } from "../../shared/agentAnswer";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
 import { isAskItem } from "./agentAsk";
@@ -76,8 +77,9 @@ function isStep(item: ThreadItem): item is StepItem {
   return (STEP_TYPES as readonly string[]).includes(item.type);
 }
 
-function userText(item: Extract<ThreadItem, { type: "userMessage" }>): string {
-  return item.content.map((input) => (input.type === "text" ? input.text : `[${input.type}]`)).join("\n");
+/** 말풍선에 보이는 사용자 글이다. 찾기도 이 글에서 찾는다. */
+export function userText(item: Extract<ThreadItem, { type: "userMessage" }>): string {
+  return shownUserText(item.content.map((input) => (input.type === "text" ? input.text : `[${input.type}]`)).join("\n"));
 }
 
 export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
