@@ -2104,14 +2104,31 @@ kbd {
 
 .fleet-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 12px;
+  gap: 8px 12px;
   margin-bottom: 8px;
+}
+
+.fleet-header h1 {
+  flex: none;
+}
+
+.fleet-header label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fleet-header select {
+  min-width: 0;
+  max-width: 320px;
 }
 
 .fleet-columns {
   display: grid;
-  grid-template-columns: repeat(4, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 14px;
 }
 
@@ -2480,17 +2497,26 @@ kbd {
   }
 }
 
+/* 위 막대 다음 칸이다. 높이가 0 이라서 화면을 밀지 않고, 막대가 두 줄이거나 확대되어도 막대를 가리지 않는다.
+   창의 아래쪽에 띄우면 입력창의 보내기 단추를 가린다. */
 .toasts {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
+  position: relative;
+  top: 8px;
   z-index: 60;
   display: grid;
+  flex: none;
+  justify-items: end;
+  align-content: start;
   gap: 8px;
+  height: 0;
+  margin-right: 16px;
+  pointer-events: none;
 }
 
 .toast {
+  max-width: min(420px, 65vw);
   padding: 9px 14px;
+  overflow-wrap: anywhere;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-m);
   background: var(--bg-elevated);

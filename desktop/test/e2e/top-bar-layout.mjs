@@ -138,6 +138,25 @@ try {
     const capture = await captureViewport({ path: join(evidence, `${name}.png`), caret: "initial", stage: `${name} capture` });
     receipt.cases.push({ name, mode, ...capture, ...bounds, focusOrder: labels, exactSelection: true });
   }
+  // 알림은 위 막대가 두 줄이거나 확대되어도 막대와 입력창의 보내기 단추를 가리지 않는다. 가장 작은 창에서 본다.
+  await targetWindow.evaluate(window => window.setSize(800, 600));
+  await assertHidden("toast resize");
+  for (const zoom of [1, 2]) {
+    const toast = await page.evaluate(async (zoom) => {
+      const header = document.querySelector(".top-bar"), item = document.createElement("div");
+      header.style.zoom = String(zoom);
+      item.className = "toast";
+      item.textContent = "스레드를 보관했습니다.";
+      document.querySelector(".toasts").append(item);
+      await Promise.all(item.getAnimations().map(animation => animation.finished));
+      const box = item.getBoundingClientRect(), hit = document.elementFromPoint(box.x + 1, box.y + 1);
+      const result = { headerBottom: header.getBoundingClientRect().bottom, top: box.top, bottom: box.bottom, right: box.right, passes: !item.contains(hit) };
+      item.remove();
+      header.style.zoom = "";
+      return result;
+    }, zoom);
+    assert.ok(toast.top >= toast.headerBottom && toast.bottom < 400 && toast.right <= 800 && toast.passes, `toast at top-bar zoom ${zoom}: ${JSON.stringify(toast)}`);
+  }
   assert.equal(await git("write-tree"), indexBefore);
   assert.equal(await git("diff", "--binary"), diffBefore);
   receipt.modelTurns = gateway.receivedMethods.filter(method => method === "turn/start" || method === "turn/steer").length;
