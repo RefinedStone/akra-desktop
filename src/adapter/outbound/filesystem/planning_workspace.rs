@@ -343,11 +343,10 @@ impl PlanningWorkspacePort for FilesystemPlanningWorkspaceAdapter {
                 let manifest: PlanningFileSyncManifest = serde_json::from_str(&manifest)
                     .context("failed to decode planning file-sync manifest; export again")?;
                 // A manifest exported before #2588 still names the `.codex-exec-loop/` path.
-                let exported_path =
-                    crate::domain::planning::workspace_contract::relocate_legacy_workspace_path(
-                        &manifest.relative_path,
-                    )
-                    .unwrap_or(manifest.relative_path);
+                let exported_path = crate::domain::planning::relocate_legacy_workspace_path(
+                    &manifest.relative_path,
+                )
+                .unwrap_or(manifest.relative_path);
                 if exported_path != relative_path {
                     bail!(
                         "planning file-sync manifest does not match the exported path; export again"

@@ -141,7 +141,6 @@ pub fn default_direction_detail_doc_path(direction_id: &str) -> String {
  * 이전 이후에도 남아 있을 수 있는 기록(예: file-sync manifest)을 읽을 때 쓴다.
  */
 // Only the Unix direct-filesystem file-sync manifest reads it; Windows keeps that baseline in SQLite.
-#[cfg_attr(windows, allow(dead_code))]
 pub fn relocate_legacy_workspace_path(path: &str) -> Option<String> {
     let rest = path
         .strip_prefix(LEGACY_WORKSPACE_DIRECTORY)?

@@ -103,7 +103,7 @@ pub struct Report {
 }
 
 impl Report {
-    pub(crate) fn parse(answer: &str, expected: &str) -> Option<Self> {
+    pub fn parse(answer: &str, expected: &str) -> Option<Self> {
         let r: WireReport = serde_json::from_str(strip_fence(answer)).ok()?;
         if r.task_id != expected || r.checkpoint.trim().is_empty() || r.checkpoint.len() > 8192 {
             return None;
