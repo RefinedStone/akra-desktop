@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { _electron as electron } from "playwright-core";
-import { pickFile, pickView } from "./fixtures/reviewMenu.mjs";
+import { pickFile, pickView, refreshReview } from "./fixtures/reviewMenu.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
@@ -108,6 +108,13 @@ try {
   await page.getByTestId("git-hunks").waitFor({ state: "detached" });
   assert.equal(await git("diff", "--", "example.txt"), "");
   assert.equal(await git("diff", "--cached"), staged);
+  // 스테이지한 뒤 작업 파일을 HEAD 로 되돌리면 HEAD 기준 diff 는 비어 있다. 스테이지 전 변경은 그래도 부분으로 다룬다.
+  await writeFile(file, await git("show", "HEAD:example.txt"));
+  await refreshReview(page);
+  await entry.locator("summary").first().click();
+  await pickFile(page, entry, "git-parts");
+  await page.getByTestId("git-hunk").first().waitFor();
+  assert.equal(await entry.getByTestId("snapshot-diff").count(), 0);
   console.log("PASS hunk stage preserves earlier staged content; cancel keeps the hunk; discard changes only the chosen unstaged hunk");
 } finally {
   const exited = once(app.process(), "exit", { signal: AbortSignal.timeout(10_000) });
