@@ -689,8 +689,9 @@ mod platform {
 
     use crate::private_fs::{
         WINDOWS_FILE_FLAG_OPEN_REPARSE_POINT, WINDOWS_FILE_SHARE_ALL, WINDOWS_GENERIC_READ,
-        WINDOWS_GENERIC_WRITE, WINDOWS_READ_CONTROL, WINDOWS_WRITE_DAC, set_windows_private_acl,
-        validate_windows_path_identity, validate_windows_private_owner_and_acl,
+        WINDOWS_GENERIC_WRITE, WINDOWS_READ_CONTROL, WINDOWS_WRITE_DAC, retry_identity,
+        set_windows_private_acl, validate_windows_path_identity,
+        validate_windows_private_owner_and_acl,
     };
 
     use super::*;
@@ -774,18 +775,6 @@ mod platform {
             validate_windows_path_identity(path, file, false)?;
             validate_windows_private_owner_and_acl(path, file)
         })
-    }
-
-    fn retry_identity(mut check: impl FnMut() -> Result<()>) -> Result<()> {
-        for attempt in 0..TRANSIENT_ATTEMPTS {
-            match check() {
-                Err(_) if attempt + 1 < TRANSIENT_ATTEMPTS => {
-                    std::thread::sleep(TRANSIENT_DELAY);
-                }
-                result => return result,
-            }
-        }
-        unreachable!("bounded identity validation returns")
     }
 
     pub(super) fn read_at(file: &File, buffer: &mut [u8], offset: u64) -> std::io::Result<usize> {

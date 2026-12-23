@@ -12,3 +12,18 @@ pub use akra_native::private_fs::{
     windows_file_identity_key, windows_file_identity_snapshot, windows_file_link_count,
     windows_local_app_data_path,
 };
+
+const IDENTITY_ATTEMPTS: usize = 8;
+const IDENTITY_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(5);
+
+/// The identity check compares timestamps too, so a concurrent writer can fail it once. A replaced object
+/// fails every attempt.
+pub(crate) fn retry_identity(mut check: impl FnMut() -> anyhow::Result<()>) -> anyhow::Result<()> {
+    for _ in 1..IDENTITY_ATTEMPTS {
+        if check().is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(IDENTITY_RETRY_DELAY);
+    }
+    check()
+}

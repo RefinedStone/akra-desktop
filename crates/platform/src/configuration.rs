@@ -1847,7 +1847,10 @@ fn validate_config_parent_for_read(path: &Path, scope: ConfigScope) -> Result<()
                     parent.display()
                 )
             })?;
-        crate::private_fs::validate_windows_path_identity_only(parent, &directory, true)?;
+        // 다른 writer 가 이 폴더에 파일을 만들면 폴더의 수정 시각이 바뀌어 확인이 한 번 실패할 수 있다.
+        crate::private_fs::retry_identity(|| {
+            crate::private_fs::validate_windows_path_identity_only(parent, &directory, true)
+        })?;
         if scope == ConfigScope::Global {
             crate::private_fs::validate_windows_private_owner_and_acl(parent, &directory)?;
         }
@@ -2130,7 +2133,10 @@ fn ensure_config_parent(path: &Path, scope: ConfigScope) -> Result<()> {
                     parent.display()
                 )
             })?;
-        crate::private_fs::validate_windows_path_identity_only(parent, &directory, true)?;
+        // 다른 writer 가 이 폴더에 파일을 만들면 폴더의 수정 시각이 바뀌어 확인이 한 번 실패할 수 있다.
+        crate::private_fs::retry_identity(|| {
+            crate::private_fs::validate_windows_path_identity_only(parent, &directory, true)
+        })?;
         crate::private_fs::set_windows_private_acl(&directory, true)?;
     }
     Ok(())
@@ -2531,6 +2537,14 @@ fn validate_config_write_lock_file(path: &Path, file: &File) -> Result<()> {
     Ok(())
 }
 
+/// 기다리는 다른 writer 가 잠금 파일의 ACL 을 다시 쓰면 변경 시각이 바뀌어 확인이 한 번 실패할 수 있다.
+#[cfg(windows)]
+fn validate_config_lock_identity(path: &Path, file: &File) -> Result<()> {
+    crate::private_fs::retry_identity(|| {
+        crate::private_fs::validate_windows_path_identity_only(path, file, false)
+    })
+}
+
 #[cfg(windows)]
 fn try_acquire_config_write_lock(path: &Path) -> Result<Option<File>> {
     use std::os::windows::fs::OpenOptionsExt;
@@ -2581,14 +2595,14 @@ fn try_acquire_config_write_lock(path: &Path) -> Result<Option<File>> {
             });
         }
     };
-    crate::private_fs::validate_windows_path_identity_only(path, &file, false)?;
+    validate_config_lock_identity(path, &file)?;
     // A competing writer can observe a just-created file before its creator
     // protects the inherited ACL. The private lock root confines that file to
     // the current user; verify that owner before repairing its ACL ourselves.
     crate::private_fs::validate_windows_owner(path, &file)?;
     crate::private_fs::set_windows_private_acl(&file, false)?;
     crate::private_fs::validate_windows_private_owner_and_acl(path, &file)?;
-    crate::private_fs::validate_windows_path_identity_only(path, &file, false)?;
+    validate_config_lock_identity(path, &file)?;
     // SAFETY: LockFile receives the valid owned handle and locks one byte at
     // offset zero. Windows releases the byte-range lock on process exit.
     if unsafe { LockFile(file.as_raw_handle() as HANDLE, 0, 0, 1, 0) } == 0 {
@@ -2603,7 +2617,7 @@ fn try_acquire_config_write_lock(path: &Path) -> Result<Option<File>> {
             )
         });
     }
-    crate::private_fs::validate_windows_path_identity_only(path, &file, false)?;
+    validate_config_lock_identity(path, &file)?;
     crate::private_fs::validate_windows_private_owner_and_acl(path, &file)?;
     Ok(Some(file))
 }
