@@ -7,7 +7,7 @@
 // 쓰기: 기본은 읽기 전용이다. 사용자가 이 dot 에 보내기를 한 번 허락하면 입력창이 나타나고 `akra/dots/send` 로
 // 보낸다 ("세션 한 번 허용").
 import { askConfirm } from "../design/askConfirm";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useReducer, useRef, useState } from "react";
 
 import { Markdown } from "../conversation/Markdown";
 import { Icon } from "../design/icons";
@@ -57,7 +57,9 @@ export function DotChat({ dot, live, replies, request, visible = true, onSeen, o
   const zoom = useZoomFactor(zoomScope);
   const [state, setState] = useState<ChatState>({ phase: "loading" });
   const [refresh, setRefresh] = useState(0);
-  const [canSend, setCanSend] = useState(() => isDotSendingAllowed(dot.id));
+  // 허락은 dot 의 id 로만 읽는다. 확인을 기다리는 사이 dot 이 바뀌어도 답은 물은 dot 에만 적용된다.
+  const canSend = isDotSendingAllowed(dot.id);
+  const [, showPermission] = useReducer((count: number) => count + 1, 0);
   // 쓰던 글은 dot 마다 화면 밖에 둔다. 다른 dot 이나 작업 대화를 보고 돌아와도 남는다. 보내면 지운다.
   const draftKey = dotDraftKey(dot.id);
   const draft = useUiStore((ui) => ui.drafts[draftKey] ?? "");
@@ -76,7 +78,6 @@ export function DotChat({ dot, live, replies, request, visible = true, onSeen, o
   const working = liveConnected && live.working;
 
   useEffect(() => {
-    setCanSend(isDotSendingAllowed(dot.id));
     setSendError(null);
     setWaitingSince(null);
     previousLive.current = undefined;
@@ -87,7 +88,7 @@ export function DotChat({ dot, live, replies, request, visible = true, onSeen, o
       (allowed) => {
         if (!allowed) return;
         markDotSendingAllowed(dot.id);
-        if (current) setCanSend(true);
+        if (current) showPermission();
       },
       () => undefined,
     );
@@ -98,7 +99,7 @@ export function DotChat({ dot, live, replies, request, visible = true, onSeen, o
   const allowSending = async () => {
     const allowed = await allowDotSending(dot.id, (message) => askConfirm(message, "허용"));
     if (allowed) window.akra.dots.allowSend(dot.id);
-    setCanSend(allowed);
+    showPermission();
   };
 
   // 중간 메시지는 완료 근거가 아니다. 연결된 상태의 working → idle 만 대기를 끝낸다.
