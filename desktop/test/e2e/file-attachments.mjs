@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { _electron as electron } from "playwright-core";
 import { APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
+import { compare, openDiffTools } from "./fixtures/reviewMenu.mjs";
 
 const root = await mkdtemp(join(tmpdir(), "akra-attachment-"));
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -93,10 +94,11 @@ try {
       assert.equal(payload.quotedContext[0].startLine, 2);
       assert.equal(await page.getByTestId("composer-input").inputValue(), "review this");
       await page.getByTestId("review-toggle").click();
-      await page.getByLabel("비교", { exact: true }).selectOption("index_worktree");
+      await compare(page, "index_worktree");
       for (const [path, side, code] of [[oldPath, "old", "INDEX_ONLY\r\nold tail\r\n"], [newPath, "new", "WORKTREE_ONLY\nnew tail\n"]]) {
         const entry = page.getByTestId("git-file").filter({ has: page.locator(`summary > code[title="${path}"]`) });
         await entry.locator("summary").first().click();
+        await openDiffTools(page, entry);
         await entry.getByLabel("선택 면").selectOption(side);
         await entry.getByLabel("선택 시작 행").fill("2");
         await entry.getByLabel("선택 끝 행").fill("3");

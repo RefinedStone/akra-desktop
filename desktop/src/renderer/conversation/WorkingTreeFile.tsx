@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AkraBridge, GitChangedFile, GitFileAction, GitDiffSource, GitDiffSnapshot } from "../../shared/bridge";
 import { isConflictStatus, stageState } from "../../shared/gitChange";
 import type { ReviewLineControl } from "../agentUi/desktopAgentReview";
 import { Icon, type IconName } from "../design/icons";
+import { MenuItem, PopMenu } from "../design/PopMenu";
 import { toast } from "../session/uiStore";
 import type { ActionLock } from "./BranchCommits";
 import { type DiffFile, fileFromDiff } from "./diff";
-import { DiffBody, DiffCounts } from "./DiffView";
+import { DiffBody, DiffCounts, selectablePatch } from "./DiffView";
 import { HunkChanges } from "./HunkChanges";
 import { SnapshotDiffView } from "./SnapshotDiffView";
 
@@ -16,6 +17,11 @@ type FileState = { phase: "loading" } | { phase: "loaded"; diff: DiffFile | null
 
 const STATUS_LABEL: Record<string, string> = { M: "수정", A: "추가", D: "삭제", R: "이동", C: "복사", U: "충돌", "?": "새 파일" };
 
+function FilePath({ path }: { path: string }) {
+  const name = path.lastIndexOf("/") + 1;
+  return <code title={path}><span className="muted">{path.slice(0, name)}</span>{path.slice(name)}</code>;
+}
+
 function statusLabel(file: GitChangedFile): string {
   const letter = [...file.status].find((character) => character !== " ") ?? "?";
   return STATUS_LABEL[letter] ?? file.status;
@@ -24,8 +30,11 @@ function statusLabel(file: GitChangedFile): string {
 const ACTION_LABEL: Record<GitFileAction, string> = { stage: "스테이지", unstage: "스테이지 취소", discard: "변경 버리기" };
 const ACTION_ICON: Record<GitFileAction, IconName> = { stage: "plus", unstage: "minus", discard: "undo" };
 
-/** 파일 줄의 동작 버튼이다. 줄(`summary`) 안에 있으므로 누를 때 줄이 펼쳐지지 않게 한다. */
-function FileActions({ cwd, file, git, lock, onChanged }: { cwd: string; file: GitChangedFile; git: GitAccess; lock: ActionLock; onChanged(): void }) {
+/** 파일 하나의 동작이다. `diff` 는 펼친 파일의 diff 를 다루는 항목이다. */
+function FileMenu({ cwd, file, git, lock, onChanged, diff }: {
+  cwd: string; file: GitChangedFile; git: GitAccess; lock: ActionLock; onChanged(): void;
+  diff: { tools: boolean; onTools(): void; onParts: (() => void) | null; snapshot: GitDiffSnapshot | undefined } | null;
+}) {
   const { busy, setBusy } = lock;
   const { staged, unstaged } = stageState(file);
   // 충돌 상태의 파일은 여기서 스테이지하거나 버리지 않는다. main 도 거절한다.
@@ -43,44 +52,33 @@ function FileActions({ cwd, file, git, lock, onChanged }: { cwd: string; file: G
       )
       .finally(() => setBusy(false));
   };
-  const button = (action: GitFileAction) => (
-    <button
-      type="button"
-      className="icon-button"
-      title={ACTION_LABEL[action]}
-      aria-label={ACTION_LABEL[action]}
-      disabled={busy}
-      onClick={(event) => {
-        event.preventDefault();
-        run(action);
-      }}
-      data-testid={`git-${action}`}
-    >
-      <Icon name={ACTION_ICON[action]} size={13} />
-    </button>
-  );
+  const openFile = () => {
+    git.gitOpenFile(cwd, file.path).catch((error: unknown) => toast(`열지 못했습니다: ${error instanceof Error ? error.message : String(error)}`));
+  };
   return (
-    <span className="file-actions">
-      {!file.directory && (
-        <button
-          type="button"
-          className="icon-button"
-          title="편집기로 열기"
-          aria-label="편집기로 열기"
-          onClick={(event) => {
-            event.preventDefault();
-            git.gitOpenFile(cwd, file.path).catch((error: unknown) => toast(`열지 못했습니다: ${error instanceof Error ? error.message : String(error)}`));
-          }}
-          data-testid="git-open"
-        >
-          <Icon name="pencil" size={13} />
-        </button>
-      )}
-      {!conflict && !file.directory && button("discard")}
-      {!conflict && staged && button("unstage")}
-      {!conflict && unstaged && button("stage")}
-    </span>
+    <PopMenu name={`${file.path} 메뉴`} icon="more" testId="git-file-menu">{(close) => {
+      const pick = (act: () => void) => () => { close(); act(); };
+      const action = (each: GitFileAction) => <MenuItem icon={ACTION_ICON[each]} disabled={busy} testId={`git-${each}`} onClick={pick(() => run(each))}>{ACTION_LABEL[each]}</MenuItem>;
+      return <>
+        {!file.directory && <MenuItem icon="pencil" testId="git-open" onClick={pick(openFile)}>편집기로 열기</MenuItem>}
+        {!conflict && unstaged && action("stage")}
+        {!conflict && staged && action("unstage")}
+        {diff?.onParts && <MenuItem icon="stack" testId="git-parts" onClick={pick(diff.onParts)}>일부만 스테이지</MenuItem>}
+        {diff && <MenuItem on={diff.tools} icon="search" testId="git-diff-tools" onClick={pick(diff.onTools)}>찾기와 줄 범위</MenuItem>}
+        {!conflict && !file.directory && action("discard")}
+        {diff?.snapshot && <p className="muted" data-testid="git-diff-snapshot">
+          {SOURCE_LABELS[diff.snapshot.source]} · {diff.snapshot.headOid?.slice(0, 8) ?? "첫 커밋 전"} · snapshot {diff.snapshot.snapshotId.slice(0, 12)}
+        </p>}
+      </>;
+    }}</PopMenu>
   );
+}
+
+/** diff 가 전부가 아니면 그 이유이다. */
+function partialNote({ contentStatus, contents }: GitDiffSnapshot): string | null {
+  if (contentStatus === "truncated") return "부분 표시";
+  if (contentStatus !== "patch_only") return null;
+  return contents ? "patch 먼저 표시 · 원문 범위 조회" : "변경 문맥만 제공";
 }
 
 export const SOURCE_LABELS: Record<GitDiffSource, string> = {
@@ -91,25 +89,25 @@ export const SOURCE_LABELS: Record<GitDiffSource, string> = {
   untracked: "추적하지 않는 새 파일",
 };
 
-function FileHunkControls({ cwd, path, git, lock, onChanged, localOnly }: {
-  cwd: string; path: string; git: GitAccess; lock: ActionLock; onChanged(): void; localOnly?: boolean;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  return <details className="diff-file" onToggle={(event) => setExpanded(event.currentTarget.open)}>
-    <summary>스테이지 전 부분 변경 작업</summary>
-    {(!localOnly || expanded) && <HunkChanges cwd={cwd} path={path} git={git} lock={lock} onChanged={onChanged}>{null}</HunkChanges>}
-  </details>;
-}
-
-export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChange, source, localOnly, onLineControl, reviewed, onToggleReviewed }: {
+export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChange, source, wrap, localOnly, onLineControl, reviewed, onToggleReviewed }: {
   cwd: string; file: GitChangedFile; git: GitAccess; lock: ActionLock; onChanged(): void;
-  open: boolean; onOpenChange(open: boolean): void; source: Exclude<GitDiffSource, "untracked">;
+  open: boolean; onOpenChange(open: boolean): void; source: Exclude<GitDiffSource, "untracked">; wrap: boolean;
   localOnly?: boolean; onLineControl?(path: string, control: ReviewLineControl | null): void;
   reviewed?: boolean; onToggleReviewed?(snapshotId: string | null): void;
 }) {
   const [state, setState] = useState<FileState>({ phase: "loading" });
   const comparison = file.untracked ? "untracked" : source;
   const conflict = isConflictStatus(file.status);
+  const [stepper, setStepper] = useState<HTMLElement | null>(null);
+  /** 사람이 고르기 전에는 null 이다. 줄을 직접 고를 수 없는 표시이면 줄 범위의 칸을 처음부터 보인다. */
+  const [toolsPicked, setTools] = useState<boolean | null>(null);
+  const [parts, setParts] = useState(false);
+  const partsSection = useRef<HTMLElement>(null);
+  const details = useRef<HTMLDetailsElement>(null);
+  // 메뉴로 연 때에는 그 칸으로 간다. diff 를 읽던 자리에서는 보이지 않을 수 있다.
+  useEffect(() => { if (toolsPicked) details.current?.querySelector<HTMLElement>(".snapshot-toolbar input")?.focus(); }, [toolsPicked]);
+  useEffect(() => { if (parts) partsSection.current?.scrollIntoView({ block: "nearest" }); }, [parts]);
+  useEffect(() => { if (!open) setParts(false); }, [open]);
   const reportLine = useCallback((control: ReviewLineControl | null) => onLineControl?.(file.path, control), [file.path, onLineControl]);
   useEffect(() => {
     if (!open || file.directory) {
@@ -128,25 +126,45 @@ export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChang
 
   const currentSnapshot = open && state.phase === "loaded" && state.source === comparison &&
     (comparison === "head_worktree" || comparison === "untracked") ? state.snapshot?.snapshotId ?? null : null;
+  const shown = open && state.phase === "loaded" && state.source === comparison ? state : null;
+  const shownDiff = shown?.diff ?? null;
+  const needsRange = useMemo(() => shownDiff !== null && selectablePatch(shownDiff) === null, [shownDiff]);
+  const tools = toolsPicked ?? needsRange;
+  // 전체 변경(HEAD 기준)을 보는 때만 본 것으로 표시한다. 접은 파일은 누를 때 지금 내용의 번호를 읽는다.
+  const canMark = !conflict && !file.directory && (comparison === "head_worktree" || comparison === "untracked");
+  const toggleReviewed = () => {
+    if (reviewed || currentSnapshot) return onToggleReviewed?.(currentSnapshot);
+    git.gitFileDiff(cwd, file.path, file.untracked, comparison, true)
+      .then((diff) => onToggleReviewed?.(diff.snapshot?.snapshotId ?? null), () => onToggleReviewed?.(null));
+  };
+  const status = statusLabel(file);
   const summary = (
     <summary>
-      <span className={`diff-kind git-status-${file.untracked ? "new" : "changed"}`}>{statusLabel(file)}</span>
+      <Icon name={open ? "chevronDown" : "chevronRight"} size={13} />
       {file.originalPath && (
         <>
           <code>{file.originalPath}</code>
           {" → "}
         </>
       )}
-      <code title={file.path}>{file.path}</code>
-      {isConflictStatus(file.status) ? <span className="badge badge-bad">충돌</span> : stageState(file).staged && <span className="badge badge-ok">스테이지</span>}
+      <FilePath path={file.path} />
+      {/* 보통의 수정은 표시하지 않는다. 표시가 있으면 다른 종류의 변경이다. */}
+      {status !== STATUS_LABEL.M && !conflict && <span className={`diff-kind git-status-${file.untracked ? "new" : "changed"}`}>{status}</span>}
+      {conflict ? <span className="badge badge-bad">충돌</span> : stageState(file).staged && <span className="badge badge-ok">스테이지</span>}
       {file.added !== null && file.removed !== null && <DiffCounts added={file.added} removed={file.removed} />}
-      {onToggleReviewed && (reviewed || currentSnapshot) && (
-        <button type="button" className="button" aria-pressed={reviewed ?? false} data-testid="git-file-reviewed"
-          onClick={event => { event.preventDefault(); onToggleReviewed(currentSnapshot); }}>
-          {reviewed && <Icon name="check" size={11} />}봤음
-        </button>
-      )}
-      <FileActions cwd={cwd} file={file} git={git} lock={lock} onChanged={onChanged} />
+      <span className="file-actions">
+        {open && <span ref={setStepper} />}
+        {onToggleReviewed && (reviewed || canMark) && (
+          <button type="button" className="chip-button file-reviewed" aria-pressed={reviewed ?? false} data-testid="git-file-reviewed"
+            onClick={event => { event.preventDefault(); toggleReviewed(); }}>
+            {reviewed && <Icon name="check" size={11} />}봤음
+          </button>
+        )}
+        <FileMenu cwd={cwd} file={file} git={git} lock={lock} onChanged={onChanged} diff={shown?.diff ? {
+          tools, onTools: () => setTools(!tools), snapshot: shown.snapshot,
+          onParts: comparison === "head_worktree" && !conflict && stageState(file).unstaged ? () => setParts(true) : null,
+        } : null} />
+      </span>
     </summary>
   );
   if (file.directory) {
@@ -158,28 +176,23 @@ export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChang
     );
   }
   return (
-    <details className="diff-file" data-testid="git-file" open={open} onToggle={(event) => onOpenChange(event.currentTarget.open)}>
+    <details ref={details} className="diff-file" data-testid="git-file" open={open} onToggle={(event) => onOpenChange(event.currentTarget.open)}>
       {summary}
       {open && state.phase === "loading" && <div className="muted diff-hint">읽는 중…</div>}
       {open && state.phase === "failed" && <div className="error diff-hint">{state.message}</div>}
-      {open && state.phase === "loaded" && (() => {
-        if (state.source !== comparison) return <div className="muted diff-hint">읽는 중…</div>;
-        const content = <>
-          {state.snapshot && <div className="muted diff-hint" data-testid="git-diff-snapshot">
-            {SOURCE_LABELS[state.snapshot.source]} · {state.snapshot.headOid?.slice(0, 8) ?? "첫 커밋 전"} · snapshot {state.snapshot.snapshotId.slice(0, 12)}
-            {state.snapshot.contentStatus === "patch_only" && (state.snapshot.contents ? " · patch 먼저 표시 · 원문 범위 조회" : " · 변경 문맥만 제공")}
-            {state.snapshot.contentStatus === "truncated" && " · 부분 표시"}
-          </div>}
-          {conflict && <div className="muted diff-hint">충돌 파일 · 기본 비교</div>}
-          {state.diff && (state.snapshot
-            ? <SnapshotDiffView key={state.snapshot.snapshotId} cwd={cwd} file={state.diff} snapshot={state.snapshot} git={git} onLineControl={reportLine} />
-            : <DiffBody key={file.path} file={state.diff} />)}
-          {state.note && <div className="muted diff-hint">{state.note}</div>}
-        </>;
-        return comparison === "head_worktree" && !conflict
-          ? <>{content}<FileHunkControls cwd={cwd} path={file.path} git={git} lock={lock} onChanged={onChanged} localOnly={localOnly} /></>
-          : content;
-      })()}
+      {open && state.phase === "loaded" && !shown && <div className="muted diff-hint">읽는 중…</div>}
+      {shown && <>
+        {shown.snapshot && partialNote(shown.snapshot) && <div className="muted diff-hint" data-testid="git-diff-partial">{partialNote(shown.snapshot)}</div>}
+        {conflict && <div className="muted diff-hint">충돌 파일 · 기본 비교</div>}
+        {shown.diff && (shown.snapshot
+          ? <SnapshotDiffView key={shown.snapshot.snapshotId} cwd={cwd} file={shown.diff} snapshot={shown.snapshot} git={git} onLineControl={reportLine}
+              tools={{ stepper, shown: tools, wrap }} />
+          : <DiffBody key={file.path} file={shown.diff} />)}
+        {shown.note && <div className="muted diff-hint">{shown.note}</div>}
+        {parts && <section ref={partsSection} aria-label="일부만 스테이지">
+          <HunkChanges cwd={cwd} path={file.path} git={git} lock={lock} onChanged={onChanged} />
+        </section>}
+      </>}
     </details>
   );
 }

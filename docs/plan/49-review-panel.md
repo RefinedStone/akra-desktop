@@ -1,6 +1,6 @@
 # 49. 변경 패널의 조작 줄 줄이기
 
-상태: **결정됨**. 사람이 시안 A 에 찾기 칸과 "안 본 파일만" 을 더한 것을 골랐다 (2026-12-23). 구현 전이다 · 기준일: 2026-12-23 (Asia/Seoul) · 기준 커밋: `33dd2a476` (origin/dev) ·
+상태: **완료** (2026-12-23). 사람이 시안 A 에 찾기 칸과 "안 본 파일만" 을 더한 것을 골랐고 (2026-12-23) §4 의 순서대로 구현했다 · 기준일: 2026-12-23 (Asia/Seoul) · 기준 커밋: `33dd2a476` (origin/dev) ·
 관련: [plan 26 Desktop 사용성](26-akra-desktop-usability.md), [plan 44 화면 시나리오](44-plan-screen-scenarios.md),
 [plan 48 패널 이동](48-panel-navigation.md)
 
@@ -57,6 +57,9 @@
 
 확인: 화면 시험 `diff-navigation`, `diff-snapshot-context`, `diff-feedback-input`, `diff-feedback-committed`, `diff-file-kinds`,
 `branch-publish`, `akra-references`, `agent-review-feedback` 를 새 자리에 맞추고 돌린다. diff 의 첫 줄까지의 높이를 재는 시험을 더한다. 필터의 규칙마다 확인을 더한다.
+
+결과: §1 과 같은 조건(창 1280×800, 둘째 파일)에서 diff 의 첫 줄까지 511px 이던 것이 218px 이다. "전체 접기" 는 "보기" 메뉴의 "파일 모두 접기" 이다.
+"이전 파일", "다음 파일" 단추는 없앴다: 찾기 칸의 Enter 와 Shift+Enter 가 같은 일을 한다. "다음 변경" 은 줄을 표시만 하고 고르지 않는다. 그래서 원문 칸을 열지 않는다.
 
 ## 5. 사용자 화면
 

@@ -66,16 +66,21 @@ class PatchBoundary extends Component<{ fallback: ReactNode; children: ReactNode
   }
 }
 
+/** 문법 색과 줄 선택이 있는 표시로 그릴 patch 이다. 그렇게 그릴 수 없으면 null 이다. */
+export function selectablePatch(file: DiffFile): string | null {
+  return file.lines.length <= PATCH_VIEW_LINE_LIMIT ? patchText(file) : null;
+}
+
 /**
  * 파일 하나의 변경이다. 문법 색과 좌우 비교가 있는 표시로 그린다 (P-12).
  * 줄 번호가 없는 변경, 아주 긴 변경, 표시를 불러오는 동안과 실패한 때는 줄을 그대로 그린다.
  */
 export function DiffBody({ file, interaction }: { file: DiffFile; interaction?: DiffInteraction }) {
   const plain = <>
-    {interaction && <p role="status">이 표시에서는 행을 직접 선택할 수 없습니다. 위의 면과 행 번호를 사용하십시오.</p>}
+    {interaction && <p role="status">이 표시에서는 행을 직접 선택할 수 없습니다. 면과 행 번호를 사용하십시오.</p>}
     <DiffLines key={file.path} lines={file.lines} wrap={interaction?.wrap} />
   </>;
-  const patch = file.lines.length <= PATCH_VIEW_LINE_LIMIT ? patchText(file) : null;
+  const patch = selectablePatch(file);
   if (patch === null) return plain;
   return (
     <PatchBoundary fallback={plain}>
