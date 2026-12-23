@@ -37,7 +37,7 @@ export function TabsC({ stage }: VariantProps) {
     <nav ref={row} className="c48-tabs" aria-label="오른쪽 패널" data-testid="c48-tabs">
       {shown.map((id) => {
         const tool = toolOf(id)!;
-        return <button key={id} type="button" className={id === panel ? "c48-tab selected" : "c48-tab"} aria-pressed={id === panel} onClick={() => openPanel(id)}><Icon name={tool.icon} size={14} />{tool.label}</button>;
+        return <button key={id} type="button" data-testid={`c48-tab-${id}`} className={id === panel ? "c48-tab selected" : "c48-tab"} aria-pressed={id === panel} onClick={() => openPanel(id)}><Icon name={tool.icon} size={14} />{tool.label}</button>;
       })}
       {rest.length > 0 && <Pop testId="c48-more" title={`다른 패널 ${rest.length}개`} className="c48-tab" side="end" startOpen={stage === "switch"} label={<>+{rest.length}<Icon name="chevronDown" size={12} /></>}>
         {(close) => <ToolList close={close} only={rest} />}
