@@ -1,0 +1,27 @@
+/* plan 47 시안의 모양이다. 고른 뒤 제품으로 옮길 때 `design/app.css` 로 간다. */
+.c47-pop { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 11; width: max-content; min-width: 200px; max-width: min(380px, 80vw); padding: 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-m); background: var(--bg-elevated); box-shadow: var(--shadow); text-align: left; }
+.c47-pop.end { left: auto; right: 0; }
+.c47-pop h4 { padding: 6px 8px 2px; color: var(--text-2); font-size: var(--text-s); font-weight: 500; }
+.c47-pop p { padding: 4px 8px; color: var(--text-2); font-size: var(--text-s); }
+.c47-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border-radius: var(--radius-s); text-align: left; }
+.c47-row:hover { background: var(--bg-hover); }
+.c47-hint { margin-left: auto; padding-left: 16px; color: var(--text-2); font-size: var(--text-s); }
+.c47-form { display: grid; gap: 8px; padding: 8px; }
+.c47-form label { display: grid; gap: 4px; color: var(--text-2); font-size: var(--text-s); }
+.c47-form input { padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--bg); color: var(--text); }
+.c47-form-lines { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.c47-form-lines input { width: 100%; min-width: 0; }
+.c47-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px 0; }
+.c47-pending { color: var(--accent); }
+.c47-wide { color: var(--warn); }
+.c47-consent { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 8px 0; padding: 8px 10px; border-radius: var(--radius-s); background: var(--warn-bg); font-size: var(--text-s); }
+.c47-consent span { flex: 1 1 220px; }
+.c47-grid { display: grid; gap: 10px; width: 340px; padding: 8px; }
+.c47-field { display: grid; gap: 4px; }
+.c47-field > span { color: var(--text-2); font-size: var(--text-s); }
+.c47-segments { display: flex; flex-wrap: wrap; gap: 4px; }
+.c47-segments button { padding: 5px 9px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); font-size: var(--text-s); }
+.c47-segments button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
+.c47-status { display: flex; flex-wrap: wrap; align-items: center; gap: 0 2px; margin-top: -4px; padding: 0 6px; }
+.c47-status .chip-button { background: transparent; color: var(--text-2); }
+.c47-status .chip-button:hover { background: var(--bg-hover); }
