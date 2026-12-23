@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 2,
+  "revision": 3,
   "integrationTransfers": [],
   "rootFileContracts": [{
     "paths": [
@@ -15,6 +15,14 @@
     "git_execution_guard::": "akra-platform",
     "adapter::outbound::": "akra-outbound",
     "application::service::": "akra-services"
+  },
+  "boundedPackages": {
+    "akra-outbound": [
+      "adapter::outbound::app_server::protocol::",
+      "adapter::outbound::db::sqlite_provider_credentials::tests::",
+      "adapter::outbound::provider_http::tests::"
+    ],
+    "akra-services": ["application::service::goals::tests::", "application::service::issue_timeline::tests::"]
   },
   "globalPaths": ["AGENTS.md", ".akra/", "schema/", "templates/", "assets/", "npm/", "tests/fixtures/", "desktop/src/shared/protocol/"],
   "nodePrefixes": ["desktop/"],

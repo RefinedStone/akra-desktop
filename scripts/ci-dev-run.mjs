@@ -59,6 +59,16 @@ export function selectMemberTests(plan,name,inventory,ignored=[]) {
   for(const filter of filters) assert(runnable.some(n=>n.startsWith(filter)),'contract matched zero runnable tests in '+name+': '+filter);
   return plan.unitPackages.includes(name)?runnable:runnable.filter(n=>filters.some(filter=>n.startsWith(filter)));
 }
+// A bounded member uses the root rule: contracts, then changed modules within the limits.
+export function selectBoundedTests(plan,{package:name,modules},inventory,ignored=[]) {
+  const contracts=selectMemberTests(plan,name,inventory,ignored);
+  const filters=plan.memberContracts.find(c=>c.package===name)?.filters??[];
+  const {names,deferred}=selectRootTests({...plan,rootFilters:filters,rootModules:modules},inventory,ignored);
+  assert(contracts.length>0&&contracts.every(n=>names.includes(n)),'bounded member dropped its contracts: '+name);
+  const unselected=inventory.length-ignored.length-names.length;
+  return {names,deferred:[...deferred.map(d=>({package:name,...d})),
+    ...(unselected?[{package:name,reason:'bounded-member-tests-left-to-prerelease',unselectedTests:unselected}]:[])]};
+}
 export function execute(file,args,cwd,env=process.env) {
   console.log('CI command: '+file+' '+args.join(' '));
   const result=spawnSync(file,args,{cwd,shell:false,encoding:'utf8',maxBuffer:64*1024*1024,env});
@@ -191,7 +201,9 @@ export function runLane(plan,lane,sourcePath,run=execute,
     const ignored=parseTestInventory(invoke(executable,['--list','--ignored','--format','terse'],env,cwd));
     assert(ignored.every(n=>inventory.includes(n)),'ignored inventory is not a subset');
     if(request.transfer) verifyReplacement(request.transfer,inventory,ignored,previous.get(request.transfer).frozen);
+    const bounded=request.target.kind==='lib'&&plan.memberModules?.find(m=>m.package===request.package);
     const selection=isRoot?selectRootTests(plan,inventory,ignored)
+      :bounded?selectBoundedTests(plan,bounded,inventory,ignored)
       :{names:request.target.kind==='lib'?selectMemberTests(plan,request.package,inventory,ignored):inventory.filter(n=>!ignored.includes(n)),deferred:[]};
     assert(selection.names.length>0,'zero runnable tests in '+request.package+'/'+request.target.name);
     deferred.push(...selection.deferred);
