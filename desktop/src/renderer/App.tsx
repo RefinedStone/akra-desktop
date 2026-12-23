@@ -1360,7 +1360,7 @@ export function App() {
               {panel === "tunnel" && <TunnelMonitor key={delegationWorkspace} bridge={window.akra.tunnel} delegationSettings={delegationSettings}
                 readAccount={delegationEnabled && delegationWorkspace && connected && kernelPhase === "attached" && attachedWorkspace === delegationWorkspace ? delegation.accountStatus : undefined}
                 openDelegation={delegationEnabled ? () => openPanel("delegation") : undefined} />}
-              {panel === "dot-jobs" && <DotJobsPanel onQuote={quoteIntoDraft} />}
+              {panel === "dot-jobs" && <DotJobsPanel onQuote={writerElsewhere ? undefined : quoteIntoDraft} />}
               {panel === "delegation" && delegationEnabled && (
                 <DelegationPanel
                   key={delegationWorkspace}

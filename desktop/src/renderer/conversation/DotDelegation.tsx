@@ -151,7 +151,7 @@ export function DotJobsLine() {
   );
 }
 
-function DotJob({ job, name, actions, onQuote }: { job: Delegation; name: string; actions: DotActions; onQuote(text: string): void }) {
+function DotJob({ job, name, actions, onQuote }: { job: Delegation; name: string; actions: DotActions; onQuote?(text: string): void }) {
   const view = dotCardView(job, name);
   const [result, setResult] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -195,7 +195,8 @@ function DotJob({ job, name, actions, onQuote }: { job: Delegation; name: string
         </>
       )}
       <div className="dot-card-actions">
-        {done && result && <button type="button" className="button primary" data-testid="dot-handoff" onClick={() => onQuote(result)}>Codex 에 넘기기</button>}
+        {done && result && <button type="button" className="button primary" data-testid="dot-handoff" disabled={!onQuote}
+          title={onQuote ? undefined : "다른 앱에서 열려 있는 동안 넘길 수 없습니다"} onClick={() => onQuote?.(result)}>Codex 에 넘기기</button>}
         {done && result && <button type="button" className="button" onClick={() => void navigator.clipboard.writeText(result)}>복사</button>}
         {view.canCancel && (
           <button type="button" className="button" data-testid="dot-cancel" disabled={busy}
@@ -211,8 +212,8 @@ function DotJob({ job, name, actions, onQuote }: { job: Delegation; name: string
   );
 }
 
-/** 옆 패널 "dot 일" 이다: 이 대화의 일, 오래된 것부터. "Codex 에 넘기기" 는 결과를 입력창에 인용한다. */
-export function DotJobsPanel({ onQuote }: { onQuote(text: string): void }) {
+/** 옆 패널 "dot 일" 이다: 이 대화의 일, 오래된 것부터. "Codex 에 넘기기" 는 결과를 입력창에 인용한다. 입력창이 없으면 `onQuote` 도 없다. */
+export function DotJobsPanel({ onQuote }: { onQuote?(text: string): void }) {
   const actions = useDotJobs((state) => state.actions);
   const name = useDotJobs((state) => state.status?.name ?? "dot");
   const jobs = useDotJobs((state) => state.jobs);
