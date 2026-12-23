@@ -61,7 +61,9 @@ fn open(fixture: &Fixture) -> ClaudeGatewayUpstream {
     let mut worker =
         ClaudeCliWorkerAdapter::new(conversation_policy(), WorkerStopSignal::default());
     worker.executable = fixture.adapter.executable.clone();
-    ClaudeGatewayUpstream::with_worker(&fixture.root.0.join("host"), worker).unwrap()
+    let root = &fixture.root.0;
+    ClaudeGatewayUpstream::with_worker(&root.join("host"), root.join("claude-config"), worker)
+        .unwrap()
 }
 
 async fn next_message(client: &mut Client) -> Value {
@@ -459,4 +461,146 @@ fn a_denied_or_unanswered_tool_never_looks_successful() {
     let mut nested = use_tool("nested", "Bash");
     nested["parent_tool_use_id"] = json!("parent");
     assert!(reader.read(&nested).is_empty());
+}
+
+const SESSION: &str = "0b7f2d1c-0000-4000-8000-000000000001";
+
+fn record_line(id: &str, parent: Option<&str>, entrypoint: &str, rest: Value) -> Value {
+    let mut line = json!({
+        "uuid": id, "parentUuid": parent, "entrypoint": entrypoint, "isSidechain": false,
+        "timestamp": "2026-12-01T00:00:00.000Z",
+    });
+    line.as_object_mut()
+        .unwrap()
+        .extend(rest.as_object().unwrap().clone());
+    line
+}
+
+fn user_line(id: &str, parent: Option<&str>, entrypoint: &str, text: &str) -> Value {
+    record_line(
+        id,
+        parent,
+        entrypoint,
+        json!({ "type": "user", "message": { "role": "user", "content": text } }),
+    )
+}
+
+fn answer_line(id: &str, parent: &str, entrypoint: &str, text: &str) -> Value {
+    record_line(
+        id,
+        Some(parent),
+        entrypoint,
+        json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": text }] } }),
+    )
+}
+
+impl Host {
+    fn write_record(&self, session_id: &str, lines: &[Value]) {
+        let directory = self.fixture.root.0.join("claude-config/projects/-work");
+        std::fs::create_dir_all(&directory).unwrap();
+        let text: String = lines
+            .iter()
+            .map(|line| {
+                let mut line = line.clone();
+                line["cwd"] = json!(self.fixture.cwd());
+                format!("{line}\n")
+            })
+            .collect();
+        std::fs::write(directory.join(format!("{session_id}.jsonl")), text).unwrap();
+    }
+}
+
+fn turn_texts(turns: &Value) -> Vec<&str> {
+    turns["result"]["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|turn| turn["items"][0]["content"][0]["text"].as_str().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_terminal_conversation_is_listed_read_and_continued() {
+    let host = Host::new(&format!("{INIT}\n{SUCCESS}"));
+    let mut lines = vec![
+        user_line("u1", None, "cli", "terminal secret"),
+        answer_line("a1", "u1", "cli", "terminal answer"),
+        json!({ "type": "ai-title", "aiTitle": "A title", "sessionId": SESSION }),
+    ];
+    host.write_record(SESSION, &lines);
+    let worker = "0b7f2d1c-0000-4000-8000-000000000002";
+    host.write_record(worker, &[user_line("w1", None, "sdk-cli", "a worker")]);
+    let thread_id = format!("claude-{SESSION}");
+    let mut client = host.connect().await;
+
+    let list = request(&mut client, "thread/list", json!({})).await;
+    assert_schema("ThreadListResponse", &list["result"]);
+    let threads = list["result"]["data"].as_array().unwrap();
+    assert_eq!(threads.len(), 1, "a worker is not a conversation: {list}");
+    assert_eq!(threads[0]["id"], thread_id.as_str());
+    assert_eq!(threads[0]["name"], "A title");
+    let read = json!({ "threadId": format!("claude-{worker}") });
+    let hidden = request(&mut client, "thread/read", read).await;
+    assert!(hidden["error"].is_object());
+    let outside = json!({ "threadId": "claude-../-work/x" });
+    let refused = request(&mut client, "thread/read", outside).await;
+    assert!(refused["error"].is_object());
+
+    let resume = json!({ "threadId": thread_id });
+    let resumed = request(&mut client, "thread/resume", resume).await;
+    assert_schema("ThreadResumeResponse", &resumed["result"]);
+    let turn = &resumed["result"]["thread"]["turns"][0];
+    assert_eq!(turn["items"][1]["text"], "terminal answer");
+
+    start_turn(&mut client, &thread_id, "from Desktop").await;
+    let ended = until_turn_ends(&mut client).await;
+    assert_eq!(ended_turn(&ended)["status"], "completed");
+    assert_eq!(argument(&host.fixture.logged("args"), "--resume"), SESSION);
+    let store = std::fs::read_to_string(host.fixture.root.0.join("host/store.jsonl")).unwrap();
+    assert!(
+        store.contains("from Desktop") && !store.contains("terminal"),
+        "the text of the terminal must stay in the record: {store}"
+    );
+
+    // Claude 는 이 host 의 턴도 기록에 쓴다. 그다음 사용자가 터미널에서 이어 간다.
+    let mut later = user_line("u3", Some("u2"), "cli", "back in the terminal");
+    later["timestamp"] = json!("2100-01-01T00:00:00.000Z");
+    lines.extend([
+        user_line("u2", Some("a1"), "sdk-cli", "from Desktop"),
+        later,
+    ]);
+    host.write_record(SESSION, &lines);
+    let page = json!({ "threadId": thread_id, "sortDirection": "asc" });
+    let turns = request(&mut client, "thread/turns/list", page).await;
+    assert_schema("ThreadTurnsListResponse", &turns["result"]);
+    assert_eq!(
+        turn_texts(&turns),
+        ["terminal secret", "from Desktop", "back in the terminal"]
+    );
+    let list = request(&mut client, "thread/list", json!({})).await;
+    assert_eq!(list["result"]["data"].as_array().unwrap().len(), 1);
+    assert_eq!(list["result"]["data"][0]["name"], "A title");
+}
+
+#[tokio::test]
+async fn a_conversation_that_is_open_in_a_terminal_refuses_a_turn() {
+    let host = Host::new(&format!("{INIT}\n{SUCCESS}"));
+    host.write_record(SESSION, &[user_line("u1", None, "cli", "hello")]);
+    let sessions = host.fixture.root.0.join("claude-config/sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let open = json!({ "pid": std::process::id(), "sessionId": SESSION });
+    let entry = sessions.join("1.json");
+    std::fs::write(&entry, open.to_string()).unwrap();
+    let thread_id = format!("claude-{SESSION}");
+    let mut client = host.connect().await;
+
+    let refused = request(&mut client, "turn/start", text_turn(&thread_id, "hi")).await;
+    let message = refused["error"]["message"].as_str().unwrap();
+    assert!(message.contains("열려 있습니다"), "{message}");
+    assert!(!host.upstream.has_pending_work());
+
+    std::fs::remove_file(entry).unwrap();
+    start_turn(&mut client, &thread_id, "hi").await;
+    let ended = until_turn_ends(&mut client).await;
+    assert_eq!(ended_turn(&ended)["status"], "completed");
 }

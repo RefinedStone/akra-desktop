@@ -1,5 +1,5 @@
 //! Claude host 의 JSONL 저장소이다 (plan 17 R7 §9 의 2). 한 줄이 기록 하나이다. 같은 id 는 마지막 줄이 이긴다.
-//! Claude 의 세션 기록은 비공식 형식이라 읽지 않는다. stream-json 으로 받은 것만 여기에 둔다.
+//! 이 host 가 실행하고 stream-json 으로 받은 턴만 둔다. 터미널의 턴은 `super::records` 가 Claude 의 기록에서 읽는다.
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -58,13 +58,31 @@ pub(super) enum StoreRecord {
     },
 }
 
+#[derive(Clone)]
 pub(super) struct StoredTurn {
     pub record: TurnRecord,
     pub items: Vec<Value>,
 }
 
+impl StoredTurn {
+    /// 같은 id 의 아이템은 제자리에서 바꾼다.
+    pub(super) fn put_item(&mut self, item: Value) {
+        match self
+            .items
+            .iter_mut()
+            .find(|known| known["id"] == item["id"])
+        {
+            Some(known) => *known = item,
+            None => self.items.push(item),
+        }
+    }
+}
+
+#[derive(Clone)]
 pub(super) struct StoredThread {
     pub record: ThreadRecord,
+    /// Claude 의 기록에 있는 제목이다. 파일에 쓰지 않는다.
+    pub name: Option<String>,
     pub turns: Vec<StoredTurn>,
 }
 
@@ -141,6 +159,7 @@ impl ClaudeHostStore {
                 Some(thread) => thread.record = record,
                 None => self.threads.push(StoredThread {
                     record,
+                    name: None,
                     turns: Vec::new(),
                 }),
             },
@@ -165,16 +184,8 @@ impl ClaudeHostStore {
                 turn_id,
                 item,
             } => {
-                let Some(turn) = self.turn_mut(&thread_id, &turn_id) else {
-                    return;
-                };
-                match turn
-                    .items
-                    .iter_mut()
-                    .find(|known| known["id"] == item["id"])
-                {
-                    Some(known) => *known = item,
-                    None => turn.items.push(item),
+                if let Some(turn) = self.turn_mut(&thread_id, &turn_id) {
+                    turn.put_item(item);
                 }
             }
         }

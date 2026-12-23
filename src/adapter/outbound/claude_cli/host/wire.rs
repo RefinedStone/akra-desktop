@@ -38,7 +38,7 @@ pub(super) fn thread(thread: &StoredThread, include_turns: bool) -> Value {
         "cwd": record.cwd,
         "cliVersion": HOST_VERSION,
         "source": "appServer",
-        "name": null,
+        "name": thread.name,
         "turns": turns,
     })
 }
@@ -74,6 +74,13 @@ pub(super) fn thread_session(stored: &StoredThread, include_turns: bool) -> Valu
         "approvalPolicy": "never",
         "approvalsReviewer": "user",
         "sandbox": { "type": "workspaceWrite", "writableRoots": [], "networkAccess": false },
+    })
+}
+
+pub(super) fn user_message(id: &str, text: &str) -> Value {
+    json!({
+        "type": "userMessage", "id": id,
+        "content": [{ "type": "text", "text": text, "text_elements": [] }],
     })
 }
 
