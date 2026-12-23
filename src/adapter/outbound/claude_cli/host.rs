@@ -4,13 +4,14 @@
 //! 지켜보는 사람이 있어도 아직 승인을 물을 길이 없다. 그래서 명령은 작업 폴더만 쓰는 sandbox 에서 돌고, 물어야
 //! 하는 도구 호출은 거절된다.
 mod items;
+mod records;
 mod state;
 mod store;
 #[cfg(all(test, unix))]
 mod tests;
 mod wire;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -22,6 +23,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use self::items::ItemReader;
+use self::records::ClaudeRecords;
 use self::state::{HostState, MAX_MESSAGE_BYTES};
 use self::store::TurnStatus;
 use super::process::{ClaudeProcess, ProcessOutput};
@@ -64,19 +66,27 @@ struct PendingTurn {
 }
 
 impl ClaudeGatewayUpstream {
-    /// `directory` 는 이 host 전용 폴더이다. 없으면 만든다.
-    pub(crate) fn open(directory: &Path) -> Result<Self> {
+    /// `directory` 는 이 host 전용 폴더이다. 없으면 만든다. `claude_config_dir` 은 Claude Code 의 설정 폴더이다.
+    pub(crate) fn open(directory: &Path, claude_config_dir: PathBuf) -> Result<Self> {
         Self::with_worker(
             directory,
+            claude_config_dir,
             ClaudeCliWorkerAdapter::new(conversation_policy(), WorkerStopSignal::default()),
         )
     }
 
-    fn with_worker(directory: &Path, worker: ClaudeCliWorkerAdapter) -> Result<Self> {
+    fn with_worker(
+        directory: &Path,
+        claude_config_dir: PathBuf,
+        worker: ClaudeCliWorkerAdapter,
+    ) -> Result<Self> {
         Ok(Self {
             host: Arc::new(ClaudeHost {
                 worker,
-                state: Mutex::new(HostState::open(directory)?),
+                state: Mutex::new(HostState::open(
+                    directory,
+                    ClaudeRecords::new(claude_config_dir),
+                )?),
             }),
             started_at: chrono::Utc::now().to_rfc3339(),
             generation: watch::channel(0).0,
@@ -150,8 +160,12 @@ async fn serve_connection(stream: tokio::io::DuplexStream, host: Arc<ClaudeHost>
         tokio::select! {
             message = source.next() => match message {
                 Some(Ok(Message::Text(text))) => {
-                    let pending = host.state().handle_text(connection, text.as_str());
-                    if let Some(turn) = pending {
+                    // Claude 의 기록 파일은 수십 MB 일 수 있다. 읽는 동안 Gateway 의 다른 접속을 막지 않는다.
+                    let handler = host.clone();
+                    let pending = tokio::task::spawn_blocking(move || {
+                        handler.state().handle_text(connection, text.as_str())
+                    });
+                    if let Ok(Some(turn)) = pending.await {
                         let host = host.clone();
                         std::thread::spawn(move || host.run_turn(&turn));
                     }

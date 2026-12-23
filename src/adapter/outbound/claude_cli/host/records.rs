@@ -1,0 +1,494 @@
+//! Claude Code 의 세션 기록을 읽는다 (plan 17 R7 C4, §6). 터미널에서 한 대화를 보여 주고 이어 가는 데만 쓴다.
+//! 비공식 형식이므로 모르는 줄은 건너뛴다. 대화 원문이 있으므로 읽기만 하고 다른 곳에 쓰지 않는다.
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use serde_json::Value;
+
+use super::items::{ItemEvent, ItemReader};
+use super::store::{StoredThread, StoredTurn, ThreadRecord, TurnRecord, TurnStatus};
+use super::wire;
+use crate::domain::parallel_agent_profile::claude_thread_id;
+
+/// 목록에 보일 대화의 수이다. 기록은 수백 개, 수 GB 가 될 수 있다.
+const MAX_LISTED: usize = 100;
+/// 목록은 파일의 앞(작업 폴더, 첫 글)과 뒤(제목)만 읽는다.
+const HEAD_BYTES: u64 = 64 << 10;
+const TAIL_BYTES: u64 = 64 << 10;
+const MAX_PREVIEW_CHARS: usize = 512;
+const INTERRUPTED: &str = "[Request interrupted by user";
+
+#[derive(Clone)]
+pub(super) struct RecordThread {
+    pub thread: StoredThread,
+    /// `claude -p` 가 시작한 세션이다. Akra 의 작업자와 이 host 의 턴도 그렇다.
+    pub automated: bool,
+    pub automated_turns: HashSet<String>,
+}
+
+/// 파일이 바뀌었는지 보는 값이다.
+type Stamp = (SystemTime, u64);
+
+pub(super) struct ClaudeRecords {
+    config_dir: PathBuf,
+    /// 보일 것이 없는 파일은 `None` 이다.
+    summaries: HashMap<PathBuf, (Stamp, Option<RecordThread>)>,
+    /// 화면은 한 대화를 여러 쪽으로 나눠 읽는다. 그때마다 파일을 다시 풀지 않는다.
+    last_read: Option<(PathBuf, Stamp, Arc<RecordThread>)>,
+}
+
+impl ClaudeRecords {
+    /// `config_dir` 은 Claude Code 의 설정 폴더이다 (보통 `~/.claude`). 없으면 기록이 없는 것과 같다.
+    pub(super) fn new(config_dir: PathBuf) -> Self {
+        Self {
+            config_dir,
+            summaries: HashMap::new(),
+            last_read: None,
+        }
+    }
+
+    /// 최근에 바뀐 대화부터이다. 자동 실행은 세지 않지만 돌려준다: 이 host 의 대화도 그 안에 있다.
+    pub(super) fn recent(&mut self) -> Vec<RecordThread> {
+        let mut files: Vec<(PathBuf, Stamp)> = project_directories(&self.config_dir)
+            .flat_map(|directory| entries(&directory))
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "jsonl")
+            })
+            .filter_map(|path| Some((path.clone(), stamp(&path)?)))
+            .collect();
+        files.sort_by_key(|(_, (modified, _))| std::cmp::Reverse(*modified));
+        let mut listed = Vec::new();
+        let mut people = 0;
+        for (path, stamp) in files {
+            if people == MAX_LISTED {
+                break;
+            }
+            let known = self
+                .summaries
+                .get(&path)
+                .filter(|(known, _)| *known == stamp);
+            let summary = match known {
+                Some((_, summary)) => summary.clone(),
+                None => {
+                    let summary = read_summary(&path, stamp);
+                    self.summaries.insert(path, (stamp, summary.clone()));
+                    summary
+                }
+            };
+            if let Some(summary) = summary {
+                people += usize::from(!summary.automated);
+                listed.push(summary);
+            }
+        }
+        listed
+    }
+
+    /// 대화 하나를 턴까지 읽는다.
+    pub(super) fn read(&mut self, session_id: &str) -> Option<Arc<RecordThread>> {
+        // 클라이언트가 준 값이 파일 이름이 된다.
+        if session_id.is_empty()
+            || !session_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        {
+            return None;
+        }
+        let path = project_directories(&self.config_dir)
+            .map(|directory| directory.join(format!("{session_id}.jsonl")))
+            .find(|path| path.is_file())?;
+        let stamp = stamp(&path)?;
+        if let Some((known_path, known_stamp, record)) = &self.last_read
+            && *known_path == path
+            && *known_stamp == stamp
+        {
+            return Some(record.clone());
+        }
+        let mut record = read_summary(&path, stamp)?;
+        let bytes = std::fs::read(&path).ok()?;
+        (record.thread.turns, record.automated_turns) =
+            read_turns(&bytes, &record.thread.record.cwd, &record.thread.record.id);
+        let record = Arc::new(record);
+        self.last_read = Some((path, stamp, record.clone()));
+        Some(record)
+    }
+
+    /// 이 세션을 연 다른 Claude Code 의 pid 이다. 두 프로세스가 한 세션에 쓰면 기록이 갈라진다.
+    pub(super) fn open_elsewhere(&self, session_id: &str) -> Option<u32> {
+        entries(&self.config_dir.join("sessions"))
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .filter_map(|path| serde_json::from_slice::<Value>(&std::fs::read(path).ok()?).ok())
+            .filter(|session| session["sessionId"] == session_id)
+            .filter_map(|session| u32::try_from(session["pid"].as_u64()?).ok())
+            // shortcut: pid 만 본다. 남은 파일의 pid 를 다른 프로세스가 다시 쓰면 잘못 막는다. 그때는 시작 시각도 비교한다.
+            .find(|pid| crate::process_liveness::process_is_alive(*pid).unwrap_or(false))
+    }
+}
+
+fn entries(directory: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    std::fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+}
+
+fn project_directories(config_dir: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    entries(&config_dir.join("projects"))
+}
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
+}
+
+fn json_lines(bytes: &[u8]) -> impl DoubleEndedIterator<Item = Value> {
+    bytes
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| serde_json::from_slice(line).ok())
+}
+
+fn read_summary(path: &Path, (modified, length): Stamp) -> Option<RecordThread> {
+    let mut file = File::open(path).ok()?;
+    let mut head = Vec::new();
+    file.by_ref().take(HEAD_BYTES).read_to_end(&mut head).ok()?;
+    let mut tail = Vec::new();
+    file.seek(SeekFrom::Start(length.saturating_sub(TAIL_BYTES)))
+        .ok()?;
+    file.take(TAIL_BYTES).read_to_end(&mut tail).ok()?;
+
+    let head: Vec<Value> = json_lines(&head).collect();
+    let first = |name: &str| head.iter().find_map(|line| line[name].as_str());
+    let prompt = head
+        .iter()
+        .filter(|line| is_conversation(line))
+        .find_map(prompt)?;
+    let title = |kind: &str, name: &str| {
+        json_lines(&tail)
+            .rev()
+            .find(|line| line["type"] == kind)
+            .and_then(|line| Some(line[name].as_str()?.to_string()))
+    };
+    let session_id = path.file_stem()?.to_str()?.to_string();
+    let updated_at = chrono::DateTime::<chrono::Utc>::from(modified).timestamp();
+    Some(RecordThread {
+        thread: StoredThread {
+            record: ThreadRecord {
+                id: claude_thread_id(&session_id),
+                session_id,
+                session_started: true,
+                created_at: head
+                    .iter()
+                    .find_map(millis)
+                    .map_or(updated_at, |at| at / 1000),
+                updated_at,
+                // `--resume` 은 세션을 시작한 폴더에서만 그 세션을 찾는다.
+                cwd: first("cwd")?.to_string(),
+                preview: prompt.text.chars().take(MAX_PREVIEW_CHARS).collect(),
+                model: None,
+            },
+            name: title("custom-title", "customTitle").or_else(|| title("ai-title", "aiTitle")),
+            turns: Vec::new(),
+        },
+        automated: first("entrypoint").is_some_and(is_automated),
+        automated_turns: HashSet::new(),
+    })
+}
+
+fn is_automated(entrypoint: &str) -> bool {
+    entrypoint.starts_with("sdk-")
+}
+
+fn millis(line: &Value) -> Option<i64> {
+    let at = chrono::DateTime::parse_from_rfc3339(line["timestamp"].as_str()?).ok()?;
+    Some(at.timestamp_millis())
+}
+
+/// 하위 에이전트의 줄, 사람에게 안 보이는 줄, 압축 요약을 뺀다.
+fn is_conversation(line: &Value) -> bool {
+    ["isSidechain", "isMeta", "isCompactSummary"]
+        .iter()
+        .all(|flag| line[flag] != Value::Bool(true))
+}
+
+struct Prompt {
+    text: String,
+    /// `/model` 같은 명령이다. 답이 없으면 턴으로 보이지 않는다.
+    command: bool,
+}
+
+/// 사람이 보낸 글이다. 도구 결과, 백그라운드 알림, 명령의 출력은 아니다.
+fn prompt(line: &Value) -> Option<Prompt> {
+    let origin = &line["origin"]["kind"];
+    if line["type"] != "user" || !(origin.is_null() || origin == "human") {
+        return None;
+    }
+    let text = match &line["message"]["content"] {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .map(|block| match block["type"].as_str()? {
+                "text" => block["text"].as_str(),
+                "image" => Some("[이미지]"),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?
+            .join("\n\n"),
+        _ => return None,
+    };
+    if let Some(name) = tag(&text, "command-name") {
+        let arguments = tag(&text, "command-args").unwrap_or_default();
+        return Some(Prompt {
+            text: format!("{name} {arguments}").trim_end().to_string(),
+            command: true,
+        });
+    }
+    let hidden = ["<local-command-", "<bash-stdout>", INTERRUPTED];
+    if text.trim().is_empty() || hidden.iter().any(|prefix| text.starts_with(prefix)) {
+        return None;
+    }
+    Some(Prompt {
+        text,
+        command: false,
+    })
+}
+
+fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let (_, rest) = text.split_once(&format!("<{name}>"))?;
+    Some(rest.split_once(&format!("</{name}>"))?.0.trim())
+}
+
+struct Draft {
+    turn: StoredTurn,
+    items: ItemReader,
+    row: usize,
+    command: bool,
+    automated: bool,
+}
+
+/// 턴과, 그중 `claude -p` 가 실행한 턴의 id 이다.
+fn read_turns(bytes: &[u8], cwd: &str, thread_id: &str) -> (Vec<StoredTurn>, HashSet<String>) {
+    let mut rows: Vec<(String, Option<String>)> = Vec::new();
+    let mut drafts: Vec<Draft> = Vec::new();
+    for line in json_lines(bytes) {
+        let Some(id) = line["uuid"].as_str() else {
+            continue;
+        };
+        if line["isSidechain"] == Value::Bool(true) {
+            continue;
+        }
+        // 압축한 뒤의 첫 줄은 앞 대화를 `logicalParentUuid` 로만 가리킨다.
+        let parent = line["parentUuid"]
+            .as_str()
+            .or(line["logicalParentUuid"].as_str());
+        rows.push((id.to_string(), parent.map(str::to_string)));
+        if !is_conversation(&line) {
+            continue;
+        }
+        let at = millis(&line);
+        if let Some(prompt) = prompt(&line) {
+            drafts.push(Draft {
+                turn: StoredTurn {
+                    record: TurnRecord {
+                        id: id.to_string(),
+                        thread_id: thread_id.to_string(),
+                        status: TurnStatus::Completed,
+                        started_at_ms: at.unwrap_or_default(),
+                        completed_at_ms: at,
+                        error: None,
+                    },
+                    items: vec![wire::user_message(&format!("{id}-prompt"), &prompt.text)],
+                },
+                items: ItemReader::new(cwd.to_string()),
+                row: rows.len() - 1,
+                command: prompt.command,
+                automated: line["entrypoint"].as_str().is_some_and(is_automated),
+            });
+            continue;
+        }
+        let Some(draft) = drafts.last_mut() else {
+            continue;
+        };
+        if is_interruption(&line) {
+            draft.turn.record.status = TurnStatus::Interrupted;
+        }
+        if line["type"] == "user" || line["type"] == "assistant" {
+            draft.turn.record.completed_at_ms = at.or(draft.turn.record.completed_at_ms);
+        }
+        put_events(&mut draft.turn, draft.items.read(&line));
+    }
+
+    let active = active_rows(&rows);
+    let mut automated = HashSet::new();
+    let turns = drafts
+        .into_iter()
+        .filter(|draft| active.contains(&draft.row))
+        .filter_map(|mut draft| {
+            put_events(&mut draft.turn, draft.items.finish());
+            if draft.command && draft.turn.items.len() == 1 {
+                return None;
+            }
+            // 글의 id 는 읽을 때마다 새로 생긴다. 쪽을 나눠 읽는 커서는 바뀌지 않는 id 가 필요하다.
+            for (index, item) in draft.turn.items.iter_mut().enumerate() {
+                if item["type"] == "agentMessage" || item["type"] == "reasoning" {
+                    item["id"] = format!("{}-{index}", draft.turn.record.id).into();
+                }
+            }
+            if draft.automated {
+                automated.insert(draft.turn.record.id.clone());
+            }
+            Some(draft.turn)
+        })
+        .collect();
+    (turns, automated)
+}
+
+fn is_interruption(line: &Value) -> bool {
+    let content = &line["message"]["content"];
+    line["type"] == "user"
+        && content
+            .as_str()
+            .or(content[0]["text"].as_str())
+            .is_some_and(|text| text.starts_with(INTERRUPTED))
+}
+
+fn put_events(turn: &mut StoredTurn, events: Vec<ItemEvent>) {
+    for event in events {
+        if let ItemEvent::Started(item) | ItemEvent::Completed(item) = event {
+            turn.put_item(item);
+        }
+    }
+}
+
+/// 마지막 줄에서 부모를 따라간 줄이다. 사용자가 되돌린(rewind) 가지는 들지 않는다.
+fn active_rows(rows: &[(String, Option<String>)]) -> HashSet<usize> {
+    let index: HashMap<&str, usize> = rows
+        .iter()
+        .enumerate()
+        .map(|(row, (id, _))| (id.as_str(), row))
+        .collect();
+    let mut active = HashSet::new();
+    let mut current = rows.len().checked_sub(1);
+    while let Some(row) = current {
+        if !active.insert(row) {
+            break;
+        }
+        current = match &rows[row].1 {
+            // 모르는 부모이면 바로 앞 줄로 간다. 읽지 못한 한 줄 때문에 앞 대화를 잃지 않는다.
+            Some(parent) => index
+                .get(parent.as_str())
+                .copied()
+                .or_else(|| row.checked_sub(1)),
+            None => None,
+        };
+    }
+    active
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn turns(lines: &[Value]) -> Vec<StoredTurn> {
+        let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        read_turns(text.as_bytes(), "/w", "claude-s").0
+    }
+
+    fn user(id: &str, parent: Option<&str>, content: Value) -> Value {
+        json!({ "type": "user", "uuid": id, "parentUuid": parent, "message": { "content": content } })
+    }
+
+    fn assistant(id: &str, parent: &str, block: Value) -> Value {
+        json!({ "type": "assistant", "uuid": id, "parentUuid": parent, "message": { "content": [block] } })
+    }
+
+    fn prompts(turns: &[StoredTurn]) -> Vec<&str> {
+        turns
+            .iter()
+            .map(|turn| turn.items[0]["content"][0]["text"].as_str().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn parallel_tools_and_their_results_stay_in_the_turn() {
+        let bash = |id: &str| json!({ "type": "tool_use", "id": id, "name": "Bash", "input": { "command": "ls" } });
+        let result =
+            |id: &str| json!([{ "type": "tool_result", "tool_use_id": id, "content": "a.txt" }]);
+        let lines = [
+            user("u1", None, json!("list")),
+            assistant("a1", "u1", bash("t1")),
+            assistant("a2", "a1", bash("t2")),
+            // 두 결과의 부모가 다르다. 다음 줄은 뒤의 결과에만 이어진다.
+            user("r1", Some("a1"), result("t1")),
+            user("r2", Some("a2"), result("t2")),
+            assistant("a3", "r2", json!({ "type": "text", "text": "done" })),
+            user(
+                "i1",
+                Some("a3"),
+                json!([{ "type": "text", "text": "[Request interrupted by user]" }]),
+            ),
+        ];
+        let read = turns(&lines);
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].record.status, TurnStatus::Interrupted);
+        let items = &read[0].items;
+        assert_eq!(items.len(), 4);
+        assert_eq!(items[1]["aggregatedOutput"], "a.txt");
+        assert_eq!(items[2]["status"], "completed");
+        assert_eq!(items[3]["text"], "done");
+        assert_eq!(items[3]["id"], turns(&lines)[0].items[3]["id"]);
+    }
+
+    #[test]
+    fn a_rewound_branch_is_left_out_and_a_compacted_conversation_is_whole() {
+        let lines = [
+            user("u1", None, json!("first")),
+            user("u2", Some("u1"), json!("rewound")),
+            user("u3", Some("u1"), json!("second")),
+            json!({ "type": "system", "uuid": "c1", "parentUuid": null, "logicalParentUuid": "u3" }),
+            json!({ "type": "user", "uuid": "s1", "parentUuid": "c1", "isCompactSummary": true,
+                "message": { "content": "summary" } }),
+            user("u4", Some("s1"), json!("third")),
+        ];
+        assert_eq!(prompts(&turns(&lines)), ["first", "second", "third"]);
+    }
+
+    #[test]
+    fn only_what_a_person_sent_starts_a_turn() {
+        let command = "<command-name>/review</command-name>\n<command-args>12</command-args>";
+        let mut notice = user("n1", Some("a1"), json!("<task-notification>"));
+        notice["origin"] = json!({ "kind": "task-notification" });
+        let mut meta = user("m1", Some("n1"), json!("caveat"));
+        meta["isMeta"] = json!(true);
+        let lines = [
+            user("u1", None, json!(command)),
+            assistant("a1", "u1", json!({ "type": "text", "text": "reviewed" })),
+            notice,
+            meta,
+            user(
+                "u2",
+                Some("m1"),
+                json!("<command-name>/model</command-name>"),
+            ),
+            user(
+                "u3",
+                Some("u2"),
+                json!("<local-command-stdout>set</local-command-stdout>"),
+            ),
+            user(
+                "u4",
+                Some("u3"),
+                json!([{ "type": "image" }, { "type": "text", "text": "look" }]),
+            ),
+        ];
+        assert_eq!(prompts(&turns(&lines)), ["/review 12", "[이미지]\n\nlook"]);
+    }
+}
