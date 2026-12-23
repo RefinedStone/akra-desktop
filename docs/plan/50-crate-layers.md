@@ -1,6 +1,6 @@
 # 50. 루트 crate 를 계층 crate 로 나누기
 
-상태: **결정됨**. 사람이 Q-50-1 – Q-50-3 을 모두 권장안으로 골랐다 (2026-12-23, §9). 다음은 C0 이다. · 기준일: 2026-12-23 (Asia/Seoul) · 기준 커밋: `40d2628c5` (`origin/dev`) ·
+상태: **결정됨**. 사람이 Q-50-1 – Q-50-3 을 모두 권장안으로 골랐다 (2026-12-23, §9). C0 은 `dev` PR 단계이고, `prerelease` 승격 뒤에 C1 을 연다. · 기준일: 2026-12-23 (Asia/Seoul) · 기준 커밋: `40d2628c5` (`origin/dev`) ·
 관련: [crate 경계](../reference/ci-crate-boundaries.md), [Workspace 결정 기록](../reference/ci-workspace-decision.md), [CI 빌드 비용](../validation/ci-build-cost.md), [실행 소유권 A0](../validation/execution-ownership-a0.md), [아키텍처](../reference/architecture.md)
 
 ## 한 줄 요약
@@ -197,8 +197,12 @@ crate 나 "사용자가 확인했다" 는 증거를 만들 수 있다. [crate �
   C1 뒤에는 이 시험이 루트에 없다. `ci-dev-run.mjs` 는 0 건을 실패로 처리한다.
 - `Dev PR Checks` 는 PR 의 base 에 있는 정책을 쓴다. 병합 후 검사는 기본 브랜치 `prerelease` 의 정책을 쓴다. 그래서 C1 의
   PR 에서 정책을 같이 고쳐도 늦다.
-- 대책 (C0): 필터가 루트와 새 package 중 시험이 실제로 있는 곳을 찾게 한다. 두 곳 모두 0 건이면 지금처럼 실패한다. 계약을
-  지우거나 0 건을 허용하지 않는다. `rootAfterFilters`, `rootDeferredFilters`, `rootFileContracts` 도 같다.
+- C1 뒤의 PR 도 막힌다. 루트만 바꾼 PR 도 같은 필수 필터를 쓰기 때문이다. 작은 Cargo workspace 에서 두 경우를 재현했다.
+- 대책 (C0): 정책의 `contractPackages` 가 시험 모듈의 접두사마다 옮겨 갈 package 를 정한다. 그 package 가 workspace 에
+  있으면 거기서, 없으면 루트에서 찾는다. 정한 곳에서 0 건이면 지금처럼 실패한다. 계약을 지우거나 0 건을 허용하지 않는다.
+  `rootAfterFilters`, `rootDeferredFilters`, `rootFileContracts` 도 같다
+  ([CI 운영 계약](../reference/ci-branch-strategy.md)).
+- 승격을 조각마다 기다리지 않도록 C1 – C4 의 네 package 를 C0 에서 한 번에 등록한다.
 - C0 이 `dev` 와 `prerelease` 에 모두 들어간 뒤에 C1 을 연다.
 
 ### 6.4 그 밖의 위험
@@ -220,11 +224,11 @@ crate 나 "사용자가 확인했다" 는 증거를 만들 수 있다. [crate �
 
 | 조각 | 내용 | 완료 기준 |
 | --- | --- | --- |
-| C0 | CI 정책의 시험 필터가 package 를 구분한다. 코드는 옮기지 않는다 (§6.3) | 옛 위치와 새 위치의 fixture 에서 같은 시험을 고른다. 두 곳 모두 0 건이면 실패한다. `prerelease` 까지 들어갔다 |
-| C1 | `akra-domain` | 이동 전후의 시험 이름과 개수가 같다. 루트의 import 를 바꾸지 않는다 |
+| C0 | CI 정책의 시험 필터가 package 를 구분한다. 코드는 옮기지 않는다 (§6.3) | 옛 위치와 새 위치의 fixture 에서 같은 시험을 고른다. 정한 위치에서 0 건이면 실패한다. `prerelease` 까지 들어갔다 |
+| C1 | `akra-domain`. `check_native_pr.ps1` 의 `domain::` 필터 7 개가 새 package 를 찾는지도 확인한다 | 이동 전후의 시험 이름과 개수가 같다. 루트의 import 를 바꾸지 않는다 |
 | C2a | 시험 안전장치를 명시적 설정으로 바꾼다. crate 는 만들지 않는다 | 세 값을 설정하지 않은 시험이 실패한다. 이 코드를 일반 dependency 로 쓰는 시험 crate 에서도 실제 홈과 Gateway 를 열지 않는다 |
 | C2b | `akra-platform`, `akra-ports`, `test-support` | 확인 증거 두 타입의 compile-fail 시험이 통과한다 (§6.2). trace filter 시험이 통과한다. `clientInfo` 의 버전이 그대로이다 |
-| C3 | `akra-outbound` | outbound 만 바꾼 PR 이 루트의 시험 library 를 빌드하지 않는다 |
+| C3 | `akra-outbound`. 바뀐 member 는 단위 시험을 전부 실행하므로, 옮기기 전에 outbound 시험의 실행 시간을 재고 필요하면 모듈 단위 선별을 먼저 넣는다 | outbound 만 바꾼 PR 이 루트의 시험 library 를 빌드하지 않는다 |
 | 판정 | C3 앞뒤의 `Dev Rust` 를 각각 10 건 이상 잰다. 같은 편집 유형, runner 와 OS, feature, 검사 범위끼리만 비교하고 cache 상태 (miss, fallback, exact) 별로 나눈다 | 빌드 중앙값이 줄지 않으면 C4 로 가지 않는다 |
 | C4 | `akra-services` | 두 계층이 필요한 시험만 루트에 남는다 |
 | C5 (조건부) | `akra-outbound` 를 저장소, 에이전트, 외부 제공자로 나눈다 | C4 뒤에도 outbound 시험 빌드가 병목일 때만 한다 |
