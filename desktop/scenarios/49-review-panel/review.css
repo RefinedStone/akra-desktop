@@ -2,13 +2,12 @@
 .c49 { display: flex; flex-direction: column; min-height: 100%; }
 .c49-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 40px; padding: 5px 10px; border-bottom: 1px solid var(--line); background: var(--bg); font-size: var(--text-s); }
 .c49-top { position: sticky; top: 0; z-index: 3; background: var(--bg); }
-.c49-foot { position: sticky; bottom: 0; z-index: 4; margin-top: auto; border-top: 1px solid var(--line); border-bottom: 0; }
 .c49-end { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
 .c49-bar .diff-counts, .c49-row .diff-counts, .c49-menu .diff-counts { margin-left: 0; white-space: nowrap; }
 .c49-row .diff-counts, .c49-item .diff-counts { margin-left: auto; }
 .c49-nowrap { white-space: nowrap; }
 .c49-branch { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font-weight: 600; }
-.c49-find { flex: 1 1 100%; min-width: 0; height: 28px; }
+.c49-find { flex: 1 1 200px; min-width: 0; height: 28px; }
 .c49-steps { flex-wrap: nowrap; gap: 2px; }
 .c49-steps li { padding: 2px 7px; }
 .c49-files { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 8px 10px; }
@@ -26,29 +25,11 @@
 .c49-hunk + .c49-hunk { border-top: 1px solid var(--line); }
 .c49-hunk { border-left: 2px solid transparent; scroll-margin: 90px 0 60px; }
 .c49-hunk.current { border-left-color: var(--accent); }
-.c49-doc article { border-bottom: 1px solid var(--line); }
-.c49-doc .c49-row { background: var(--bg-sunken); }
 .c49-mark { display: inline-flex; flex: none; justify-content: center; width: 16px; color: var(--ok); }
-.c49-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-.c49-list { padding: 4px; }
-.c49-list .c49-row { width: 100%; border-radius: var(--radius-s); text-align: left; }
-.c49-list .c49-row:hover { background: var(--bg-hover); }
-.c49-list .c49-row[aria-current] { background: var(--bg-active); }
 .c49-anchor { position: relative; flex: none; }
 .c49-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 31; width: 220px; padding: 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-m); background: var(--bg-elevated); box-shadow: var(--shadow); font-weight: 400; }
-.c49-menu.up { top: auto; bottom: calc(100% + 6px); }
-.c49-foot > .c49-anchor > .c49-menu { right: auto; left: 0; width: 400px; }
 .c49-menu h4 { padding: 6px 8px 2px; color: var(--text-2); font-size: var(--text-s); font-weight: 500; }
 .c49-menu hr { margin: 6px 0; border: 0; border-top: 1px solid var(--line); }
 .c49-item { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 8px; border-radius: var(--radius-s); font-size: var(--text-s); text-align: left; }
 .c49-item:hover { background: var(--bg-hover); }
 .c49-menu .c49-bar { background: none; }
-/* 시안 B: 좁은 패널은 목록과 파일 가운데 하나만 보인다. 넓은 패널은 둘을 나란히 둔다. */
-.c49-box { container-type: inline-size; }
-.c49-split { display: flex; flex: 1; }
-.c49-side, .c49-main { display: flex; flex: 1; flex-direction: column; min-width: 0; }
-.c49-split[data-open] > .c49-side { display: none; }
-@container (min-width: 720px) {
-  .c49-split[data-open] > .c49-side { display: flex; flex: 0 0 300px; border-right: 1px solid var(--line); }
-  .c49-main .c49-back { display: none; }
-}
