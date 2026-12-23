@@ -5,19 +5,20 @@ import { DiffCounts } from "../../../src/renderer/conversation/DiffView";
 import { Icon } from "../../../src/renderer/design/icons";
 import type { VariantProps } from "../../../src/renderer/scenario/scenarioBridge";
 import { FILES, startAt } from "../core";
-import { Commits, FileMenu, Find, Hunks, Next, Path, Pop, Seen, Stepper, Steps, Tags, useReview, ViewMenu, Where } from "../shared";
+import { Commits, CompareChip, FileMenu, Find, Hunks, Next, Path, Pop, Seen, Stepper, Steps, Tags, useReview, ViewMenu, Where } from "../shared";
 
 export function ReviewC({ stage }: VariantProps) {
   const review = useReview(stage);
   const { files, reviewed } = review;
-  /** 다시 펼친 본 파일이다. 본 파일은 접힌다. */
-  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  /** 사람이 접거나 편 파일이다. 없으면 본 파일은 접히고 안 본 파일은 펼쳐진다. 접는 것은 "봤음" 이 아니다. */
+  const [folds, setFolds] = useState<Readonly<Record<string, boolean>>>({});
+  const fold = (path: string, on: boolean) => setFolds((before) => ({ ...before, [path]: on }));
   const list = useRef<HTMLDivElement>(null);
-  const shown = (path: string) => !reviewed.has(path) || unfolded.has(path);
+  const shown = (path: string) => !(folds[path] ?? reviewed.has(path));
   const stops = files.filter((file) => shown(file.path)).flatMap((file) => file.hunks.map((_, hunk) => ({ path: file.path, hunk })));
   const at = Math.max(0, stops.findIndex((stop) => stop.path === review.open && stop.hunk === review.hunk));
   const scrollTo = (path: string) => requestAnimationFrame(() => list.current?.querySelector(`[data-path="${path}"]`)?.scrollIntoView({ block: "start" }));
-  const jump = (path: string) => { setUnfolded((before) => new Set(before).add(path)); review.show(path); scrollTo(path); };
+  const jump = (path: string) => { fold(path, false); review.show(path); scrollTo(path); };
   useEffect(() => { const { open } = startAt(stage); if (open) scrollTo(open); }, [stage]);
   return (
     <section className="c49" data-testid="c49-c">
@@ -26,11 +27,11 @@ export function ReviewC({ stage }: VariantProps) {
         return <article key={file.path} data-path={file.path}>
           <header className="c49-row c49-top">
             <button type="button" className="c49-name" aria-expanded={open} data-testid={`c49-file-${file.path}`}
-              onClick={() => { if (open) { if (!reviewed.has(file.path)) review.toggle(file.path); setUnfolded((before) => new Set([...before].filter((path) => path !== file.path))); } else jump(file.path); }}>
+              onClick={() => open ? fold(file.path, true) : jump(file.path)}>
               <Icon name={open ? "chevronDown" : "chevronRight"} size={13} /><Path path={file.path} />
             </button>
             <Tags file={file} /><DiffCounts added={file.added} removed={file.removed} />
-            <Seen review={review} path={file.path} onSeen={() => setUnfolded((before) => new Set([...before].filter((path) => path !== file.path)))} />
+            <Seen review={review} path={file.path} onSeen={() => fold(file.path, true)} />
             <FileMenu file={file} />
           </header>
           {open && <Hunks file={file} wrap={review.wrap} current={file.path === review.open ? review.hunk : null} />}
@@ -44,6 +45,7 @@ export function ReviewC({ stage }: VariantProps) {
             <span className="c49-mark">{reviewed.has(file.path) && <Icon name="check" size={13} />}</span><Path path={file.path} /><DiffCounts added={file.added} removed={file.removed} /></button>)}
         </>}</Pop>
         {stops.length > 0 && <Stepper what="변경" at={at} total={stops.length} onGo={(index) => { const stop = stops[index]!; review.show(stop.path, stop.hunk); }} />}
+        <CompareChip review={review} />
         <span className="c49-end"><ViewMenu review={review} stage={stage} up /><Next review={review} onShow={jump} /></span>
       </footer>
     </section>
