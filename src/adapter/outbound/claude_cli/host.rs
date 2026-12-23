@@ -1,8 +1,8 @@
 //! Desktop 대화를 `claude` CLI 로 실행하는 app-server 대역 host 이다 (plan 17 R7 C3). Gateway 는 다른 host 와
 //! 똑같이 중계한다 (D-11). Codex v2 메서드의 일부에만 답하고, 나머지는 JSON-RPC 오류로 답한다.
 //!
-//! 지켜보는 사람이 있어도 아직 승인을 물을 길이 없다. 그래서 명령은 작업 폴더만 쓰는 sandbox 에서 돌고, 물어야
-//! 하는 도구 호출은 거절된다.
+//! 명령은 작업 폴더만 쓰는 sandbox 에서 묻지 않고 실행한다. 그 밖의 권한은 `approvals` 가 사용자에게 묻는다.
+mod approvals;
 mod items;
 mod records;
 mod state;
@@ -22,6 +22,8 @@ use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
+pub(super) use self::approvals::ApprovalInbox;
+pub(crate) use self::approvals::{PERMISSION_COMMAND, ask_permission};
 use self::items::ItemReader;
 use self::records::ClaudeRecords;
 use self::state::{HostState, MAX_MESSAGE_BYTES};
@@ -41,7 +43,7 @@ use crate::domain::turn_terminal::ConversationTurnTerminalOutcome;
 const DUPLEX_BUFFER_BYTES: usize = 1 << 20;
 /// 실행 중인 `claude` 가 자기 명령을 정리할 시간(5초)보다 길다.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(8);
-const CONVERSATION_INSTRUCTION: &str = "The user talks to you in Akra Desktop. Shell commands run in a sandbox that can write only in the working directory and has no network. Nobody can approve a tool request during a turn. When a task needs more access, tell the user the exact command to run.";
+const CONVERSATION_INSTRUCTION: &str = "The user talks to you in Akra Desktop. Shell commands run in a sandbox that can write only in the working directory and has no network. When a command needs more access, run it outside the sandbox: the user sees an approval request and can deny it. Do not work around a denied request.";
 
 pub(crate) struct ClaudeGatewayUpstream {
     host: Arc<ClaudeHost>,
@@ -50,6 +52,7 @@ pub(crate) struct ClaudeGatewayUpstream {
 }
 
 struct ClaudeHost {
+    directory: PathBuf,
     worker: ClaudeCliWorkerAdapter,
     state: Mutex<HostState>,
 }
@@ -82,6 +85,7 @@ impl ClaudeGatewayUpstream {
     ) -> Result<Self> {
         Ok(Self {
             host: Arc::new(ClaudeHost {
+                directory: directory.to_path_buf(),
                 worker,
                 state: Mutex::new(HostState::open(
                     directory,
@@ -97,7 +101,7 @@ impl ClaudeGatewayUpstream {
 /// `wire::thread_session` 이 클라이언트에 같은 정책을 알린다.
 fn conversation_policy() -> WorkerExecutionPolicy {
     WorkerExecutionPolicy {
-        approval: ConversationRuntimeApprovalPolicy::Never,
+        approval: ConversationRuntimeApprovalPolicy::OnRequest,
         sandbox: ConversationRuntimeSandboxPolicy::WorkspaceWrite {
             network_access: None,
             writable_roots: None,
@@ -208,6 +212,7 @@ impl ClaudeHost {
         turn: &PendingTurn,
         items: &mut ItemReader,
     ) -> Result<ConversationTurnTerminalOutcome> {
+        let approvals = ApprovalInbox::open(&self.directory, &turn.turn_id)?;
         let mut command = self.worker.command(
             &Turn {
                 cwd: &turn.cwd,
@@ -226,6 +231,7 @@ impl ClaudeHost {
                 },
                 environment: Vec::new(),
                 continuation_permit: None,
+                approvals: Some(&approvals),
             },
             &turn.session_id,
         )?;
@@ -249,7 +255,14 @@ impl ClaudeHost {
             }
             let line = match process.next()? {
                 ProcessOutput::Line(line) => line,
-                ProcessOutput::Idle => continue,
+                // 앞의 줄을 다 읽은 뒤에 묻는다. 그래야 카드가 가리키는 아이템이 이미 화면에 있다.
+                ProcessOutput::Idle => {
+                    for request in approvals.take() {
+                        let item_id = items.open_tool(&request.tool, &request.input);
+                        self.state().ask(turn, item_id, request);
+                    }
+                    continue;
+                }
                 ProcessOutput::Ended(status) => {
                     return Ok(terminal_outcome(last_result, status, &turn.session_id));
                 }

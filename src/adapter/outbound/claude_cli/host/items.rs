@@ -66,6 +66,16 @@ impl ItemReader {
         events
     }
 
+    /// 결과를 기다리는 도구의 아이템 id 이다. 권한 요청에는 도구의 id 가 없다.
+    pub(super) fn open_tool(&self, tool: &str, input: &Value) -> Option<&str> {
+        let same = |id: &str, item: &Value| {
+            let block = json!({ "id": id, "name": tool, "input": input });
+            tool_item(&block, &self.cwd) == *item
+        };
+        let (id, _) = self.open_tools.iter().find(|(id, item)| same(id, item))?;
+        Some(id)
+    }
+
     fn partial(&mut self, event: &Value) -> Vec<ItemEvent> {
         if event["type"] != "content_block_delta" || event["delta"]["type"] != "text_delta" {
             return Vec::new();

@@ -241,7 +241,7 @@ async fn a_conversation_streams_items_resumes_its_session_and_survives_a_restart
     let session_id = argument(&args, "--session-id");
     assert_eq!(host.fixture.logged("stdin"), "say hello");
     assert!(args.contains("--include-partial-messages"));
-    assert!(args.contains("--restricted") && args.contains("\"allowUnsandboxedCommands\":false"));
+    assert!(args.contains("--restricted"));
 
     host.reopen();
     let mut client = host.connect().await;
@@ -639,4 +639,137 @@ async fn a_conversation_that_is_open_in_a_terminal_refuses_a_turn() {
     start_turn(&mut client, &thread_id, "hi").await;
     let ended = until_turn_ends(&mut client).await;
     assert_eq!(ended_turn(&ended)["status"], "completed");
+}
+
+/// Claude Code 처럼 `--settings` 의 `PermissionRequest` hook 을 실행한다. 프로그램 대신 그 본문을 부른다.
+fn run_permission_hook(args: &str, tool: &str, input: Value) -> std::thread::JoinHandle<Value> {
+    let settings: Value = serde_json::from_str(&argument(args, "--settings")).unwrap();
+    let hook = &settings["hooks"]["PermissionRequest"][0]["hooks"][0];
+    assert_eq!(hook["type"], "command");
+    assert_eq!(hook["args"][0], PERMISSION_COMMAND);
+    let directory = PathBuf::from(hook["args"][1].as_str().unwrap());
+    let request =
+        json!({ "hook_event_name": "PermissionRequest", "tool_name": tool, "tool_input": input });
+    std::thread::spawn(move || {
+        let mut output = Vec::new();
+        ask_permission(&directory, request.to_string().as_bytes(), &mut output).unwrap();
+        serde_json::from_slice(&output).unwrap_or(Value::Null)
+    })
+}
+
+/// 승인 요청이 올 때까지의 알림을 버리고 그 요청을 돌려준다.
+async fn approval_request(client: &mut Client) -> Value {
+    loop {
+        let mut message = next_message(client).await;
+        if message["id"].is_string() {
+            message.as_object_mut().unwrap().remove("jsonrpc");
+            let schema: Value = serde_json::from_str(include_str!(
+                "../../../../../schema/codex_app_server_protocol.server_request.schema.json"
+            ))
+            .unwrap();
+            let validator = jsonschema::draft7::new(&schema).unwrap();
+            assert!(validator.is_valid(&message), "{message}");
+            return message;
+        }
+    }
+}
+
+/// hook 이 받은 결정이다. 결정 없이 끝나면 `null` 이다. 기다리는 동안 host 가 답을 처리하게 한다.
+async fn decision(hook: std::thread::JoinHandle<Value>) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !hook.is_finished() {
+        assert!(Instant::now() < deadline, "the hook must end");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    hook.join().unwrap()["hookSpecificOutput"]["decision"]["behavior"].clone()
+}
+
+async fn decide(client: &mut Client, request: &Value, decision: &str) {
+    let answer = json!({ "id": request["id"], "result": { "decision": decision } });
+    client
+        .send(Message::text(answer.to_string()))
+        .await
+        .unwrap();
+}
+
+async fn until_resolved(client: &mut Client, request: &Value) {
+    loop {
+        let message = notification(client).await;
+        if message["method"] == "serverRequest/resolved" {
+            assert_eq!(message["params"]["requestId"], request["id"]);
+            return;
+        }
+    }
+}
+
+const WAITING_TURN: &str = r#"printf '{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"curl example.com"}},{"type":"tool_use","id":"t2","name":"Write","input":{"file_path":"/x/.git/hooks/a","content":"b"}}]}}\n'
+tries=0; while [ ! -e "$PWD/finish" ] && [ $tries -lt 600 ]; do sleep 0.1; tries=$((tries+1)); done"#;
+
+#[tokio::test]
+async fn a_permission_request_waits_for_the_user_in_every_window() {
+    let host = Host::new(&format!("{INIT}\n{WAITING_TURN}\n{SUCCESS}"));
+    let mut client = host.connect().await;
+    let thread_id = host.start_thread(&mut client).await;
+    let turn_id = start_turn(&mut client, &thread_id, "fetch").await;
+    host.claude_received("fetch").await;
+    let args = host.fixture.logged("args");
+    let curl = json!({ "command": "curl example.com", "description": "Fetch" });
+
+    let hook = run_permission_hook(&args, "Bash", curl.clone());
+    let asked = approval_request(&mut client).await;
+    assert_eq!(asked["method"], "item/commandExecution/requestApproval");
+    assert_eq!(asked["params"]["command"], "curl example.com");
+    assert_eq!(asked["params"]["turnId"], turn_id.as_str());
+    assert_eq!(asked["params"]["itemId"], "t1");
+
+    // 나중에 연 창도 같은 요청을 받고, 어느 창에서 답해도 두 카드가 닫힌다.
+    let mut other = host.connect().await;
+    let resume = json!({ "threadId": thread_id });
+    let resumed = request(&mut other, "thread/resume", resume).await;
+    assert_eq!(resumed["result"]["approvalPolicy"], "on-request");
+    assert_eq!(approval_request(&mut other).await["id"], asked["id"]);
+    decide(&mut other, &asked, "acceptForSession").await;
+    until_resolved(&mut client, &asked).await;
+    until_resolved(&mut other, &asked).await;
+    assert_eq!(decision(hook).await, "allow");
+
+    // 같은 명령은 다시 묻지 않는다. 다른 요청은 묻는다.
+    let hook = run_permission_hook(&args, "Bash", curl);
+    assert_eq!(decision(hook).await, "allow");
+    let write = json!({ "file_path": "/x/.git/hooks/a", "content": "b" });
+    let hook = run_permission_hook(&args, "Write", write);
+    let asked = approval_request(&mut client).await;
+    assert_eq!(asked["method"], "item/fileChange/requestApproval");
+    assert_eq!(asked["params"]["itemId"], "t2");
+    decide(&mut client, &asked, "decline").await;
+    assert_eq!(decision(hook).await, "deny");
+
+    // 답하지 않은 요청은 턴과 함께 끝난다. hook 은 결정을 내지 않는다.
+    let hook = run_permission_hook(&args, "Bash", json!({ "command": "unanswered" }));
+    let asked = approval_request(&mut client).await;
+    std::fs::write(Path::new(&host.fixture.cwd()).join("finish"), "").unwrap();
+    until_resolved(&mut client, &asked).await;
+    assert_eq!(decision(hook).await, Value::Null);
+    let ended = until_turn_ends(&mut client).await;
+    assert_eq!(ended_turn(&ended)["status"], "completed");
+}
+
+#[tokio::test]
+async fn claude_cannot_write_its_own_answer() {
+    let host = Host::new(&format!("{INIT}\n{SUCCESS}"));
+    let mut client = host.connect().await;
+    let thread_id = host.start_thread(&mut client).await;
+    start_turn(&mut client, &thread_id, "hi").await;
+    until_turn_ends(&mut client).await;
+
+    let args = host.fixture.logged("args");
+    let settings: Value = serde_json::from_str(&argument(&args, "--settings")).unwrap();
+    let directory = host.fixture.root.0.join("host").canonicalize().unwrap();
+    let directory = directory.display().to_string();
+    let sandbox = &settings["sandbox"];
+    assert_eq!(sandbox["enabled"], true);
+    assert_eq!(sandbox["allowUnsandboxedCommands"], true);
+    assert_eq!(sandbox["filesystem"]["denyWrite"], json!([directory]));
+    let rule = format!("Edit(/{directory}/**)");
+    assert_eq!(settings["permissions"]["deny"], json!([rule]));
 }

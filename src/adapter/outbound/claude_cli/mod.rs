@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, anyhow, bail};
 use serde_json::json;
 
-pub(crate) use self::host::ClaudeGatewayUpstream;
+use self::host::ApprovalInbox;
+pub(crate) use self::host::{ClaudeGatewayUpstream, PERMISSION_COMMAND, ask_permission};
 pub(crate) use self::planning::ClaudePlanningThreadLauncher;
 use self::process::{ClaudeProcess, ProcessOutput};
 use self::stream::{ClaudeEvent, ClaudeResult, ClaudeToolUse};
@@ -83,6 +84,8 @@ struct Turn<'a> {
     session: Session<'a>,
     environment: Vec<(&'a str, &'a str)>,
     continuation_permit: Option<PostTurnContinuationPermit>,
+    /// 지켜보는 사람이 있을 때만 있다. 없으면 물어야 하는 호출은 거절된다.
+    approvals: Option<&'a ApprovalInbox>,
 }
 
 impl Turn<'_> {
@@ -198,9 +201,9 @@ impl ClaudeCliWorkerAdapter {
             .args(["-p", "--output-format", "stream-json", "--verbose"])
             // Monitor 는 위의 환경 변수로 꺼지지 않는 백그라운드 도구이다.
             .args(["--strict-mcp-config", "--disallowedTools", "Monitor"])
-            // 지켜보는 사람이 없다. 물어야 하는 호출은 기다리지 않고 거절한다.
+            // 물어야 하는 호출은 기다리지 않고 거절한다. `approvals` 의 hook 은 그 앞에서 사용자에게 묻는다.
             .args(["--permission-prompts", "none"])
-            .args(self.permission_args(turn.evidence_root)?)
+            .args(self.permission_args(turn)?)
             .envs(turn.environment.iter().copied());
         let with_guide = |instructions: &str| {
             [
@@ -231,7 +234,7 @@ impl ClaudeCliWorkerAdapter {
 
     /// 저장소의 설정은 항상 읽지 않는다. 저장소가 hook 이나 권한을 넣지 못하게 한다 (Codex 의 untrusted 프로젝트).
     /// 권한이 좁은 정책은 `--restricted` 로 사용자 설정도 읽지 않는다. 사용자의 허용 규칙이 정책을 넓히지 못한다.
-    fn permission_args(&self, evidence_root: Option<&Path>) -> Result<Vec<String>> {
+    fn permission_args(&self, turn: &Turn<'_>) -> Result<Vec<String>> {
         let args = |values: &[&str]| values.iter().map(|value| value.to_string()).collect();
         Ok(match &self.policy.sandbox {
             ConversationRuntimeSandboxPolicy::DangerFullAccess
@@ -251,7 +254,7 @@ impl ClaudeCliWorkerAdapter {
                 "acceptEdits",
             ]),
             ConversationRuntimeSandboxPolicy::WorkspaceWrite { .. } => {
-                let evidence_root = verified_evidence_root(evidence_root)?;
+                let evidence_root = verified_evidence_root(turn.evidence_root)?;
                 let mut args: Vec<String> = args(&[
                     "--restricted",
                     "--tools",
@@ -262,20 +265,20 @@ impl ClaudeCliWorkerAdapter {
                 if let Some(root) = &evidence_root {
                     args.extend(["--add-dir".to_string(), root.clone()]);
                 }
-                args.extend([
-                    "--settings".to_string(),
-                    json!({
-                        "sandbox": {
-                            "enabled": true,
-                            "failIfUnavailable": true,
-                            "autoAllowBashIfSandboxed": true,
-                            "allowUnsandboxedCommands": false,
-                            "filesystem": { "allowWrite": evidence_root.iter().collect::<Vec<_>>() },
-                            "network": { "strictAllowlist": true },
-                        }
-                    })
-                    .to_string(),
-                ]);
+                let mut settings = json!({
+                    "sandbox": {
+                        "enabled": true,
+                        "failIfUnavailable": true,
+                        "autoAllowBashIfSandboxed": true,
+                        "allowUnsandboxedCommands": false,
+                        "filesystem": { "allowWrite": evidence_root.iter().collect::<Vec<_>>() },
+                        "network": { "strictAllowlist": true },
+                    }
+                });
+                if let Some(approvals) = turn.approvals {
+                    approvals.configure(&mut settings)?;
+                }
+                args.extend(["--settings".to_string(), settings.to_string()]);
                 args
             }
             // 모르는 정책은 가장 좁은 권한으로 실행한다.
@@ -620,6 +623,7 @@ impl ParallelAgentWorkerPort for ClaudeCliWorkerAdapter {
                 },
                 environment: Vec::new(),
                 continuation_permit: None,
+                approvals: None,
             },
             &event_sender,
             Some(start_authorization),
@@ -646,5 +650,6 @@ fn new_turn<'a>(request: &ParallelAgentWorkerStreamRequest<'a>) -> Turn<'a> {
         },
         environment: Vec::new(),
         continuation_permit: None,
+        approvals: None,
     }
 }

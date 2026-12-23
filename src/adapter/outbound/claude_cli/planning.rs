@@ -66,6 +66,7 @@ impl PlanningThreadLauncher for ClaudePlanningThreadLauncher {
                 },
                 environment,
                 continuation_permit,
+                approvals: None,
             },
             &event_sender,
             None,
