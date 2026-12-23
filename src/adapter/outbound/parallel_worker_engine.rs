@@ -163,6 +163,7 @@ mod tests {
                     evidence_incoming_root: None,
                     thread_id,
                     prompt: "answer",
+                    developer_instructions: "",
                     service_name: "test",
                 },
                 conversation_stream_channel().0,

@@ -108,6 +108,7 @@ impl Fixture {
                     evidence_incoming_root: None,
                     thread_id,
                     prompt: "the answer",
+                    developer_instructions: "worker contract",
                     service_name: "parallel-answer",
                 },
                 sender,
@@ -211,11 +212,10 @@ fn a_resumed_turn_reuses_the_exact_session_and_rejects_other_ids() {
     let run = fixture.run_resumed(&claude_thread_id(session));
 
     assert_eq!(run.result.unwrap().thread_id, claude_thread_id(session));
-    assert!(
-        fixture
-            .logged("args")
-            .contains(&format!("--resume\n{session}\n"))
-    );
+    // 덧붙인 시스템 프롬프트는 세션에 남지 않으므로 재개할 때도 준다.
+    assert!(fixture.logged("args").contains(&format!(
+        "--resume\n{session}\n--append-system-prompt\nworker contract\n"
+    )));
     assert_eq!(fixture.logged("stdin"), "the answer");
 
     let fixture = Fixture::new(INIT);

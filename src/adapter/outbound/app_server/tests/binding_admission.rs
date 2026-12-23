@@ -130,6 +130,7 @@ fn pause_after_new_or_resume_preparation_prevents_the_actual_turn_start() {
                     evidence_incoming_root: None,
                     thread_id: "waiting-thread",
                     prompt: "accepted answer",
+                    developer_instructions: "",
                     service_name: "pause-fixture",
                 },
                 sender,

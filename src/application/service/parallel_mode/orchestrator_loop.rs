@@ -1002,6 +1002,7 @@ fn run_parallel_dispatch_worker(
                         evidence_incoming_root: evidence_incoming_root.as_deref(),
                         thread_id: &claim.request.question.thread_id,
                         prompt: &service_request.prompt,
+                        developer_instructions: &service_request.developer_instructions,
                         service_name: &service_request.service_name,
                     },
                     event_tx,

@@ -126,6 +126,11 @@ fn sub_session_prompt_heading(agent_prompt: &SubSessionAgentPrompt) -> String {
     }
 }
 
+/// The contract for a turn that continues a waiting sub-session. The persona stays in the first turn prompt.
+pub(crate) fn resumed_sub_session_developer_instructions() -> String {
+    sub_session_developer_instructions(&[], &SubSessionAgentPrompt::default())
+}
+
 fn sub_session_developer_instructions(
     persona_lines: &[String],
     agent_prompt: &SubSessionAgentPrompt,
@@ -275,8 +280,16 @@ mod tests {
 
     use super::{
         MainSessionPromptAssemblyRequest, ManualPromptAssemblyRequest, SubSessionAgentPrompt,
-        SubSessionPromptAssemblyRequest, TurnPromptAssemblyService, sub_session_prompt_heading,
+        SubSessionPromptAssemblyRequest, TurnPromptAssemblyService,
+        resumed_sub_session_developer_instructions, sub_session_prompt_heading,
     };
+
+    #[test]
+    fn a_resumed_sub_session_keeps_the_worker_contract() {
+        let contract = resumed_sub_session_developer_instructions();
+        assert!(contract.contains("Keep changes scoped to that task"));
+        assert!(contract.contains("Do not commit, push, open pull requests"));
+    }
 
     #[derive(Clone)]
     struct CaptureWriter(Arc<Mutex<Vec<u8>>>);
