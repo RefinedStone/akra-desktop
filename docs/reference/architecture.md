@@ -39,8 +39,8 @@ pre-refactor call sites, writers, test obligations and criteria for extracting a
 | `adapter/inbound` | input mapping, rendering, local focus/editor/selection state | domain policy, durable task truth, dispatch policy |
 | `core` | framework-free client runtime: command/event/effect/completion flow, process-local client state, projections, snapshots | business/domain authority, TUI/HTTP/Telegram types, application services, or concrete DB/Git/filesystem adapters |
 | `application/service` | implementations of inbound use cases, orchestration, ordering gates, transactions, control-plane handles | widgets, terminal events, transport DTOs |
-| `application/port/inbound` | adapter-facing use-case interfaces plus request/response contracts | service implementations, transport-specific mapping |
-| `application/port/outbound` | integration capabilities required by application services | service implementations, concrete integration details |
+| `application/port/inbound` (package `akra-ports`) | adapter-facing use-case interfaces plus request/response contracts | service implementations, transport-specific mapping |
+| `application/port/outbound` (package `akra-ports`) | integration capabilities required by application services | service implementations, concrete integration details |
 | `platform` (package `akra-platform`) | configuration, diagnostics, private files, local IPC, subprocesses, and the user resource locations | domain policy, ports, adapters, or composition |
 | `domain` (package `akra-domain`) | pure invariants, validation, decisions, state transitions | async runtime, IO, logging, UI, database, filesystem, or Git calls |
 | `adapter/outbound` | app-server, DB, filesystem, Git, GitHub, and Telegram integration | business policy |
@@ -72,9 +72,10 @@ The architecture suite enforces this split across production application sources
 filesystem, process, environment, trusted-executable, and Git-helper references—including direct
 `Path::exists()` and `Path::symlink_metadata()` calls—fail the boundary guard. The guarded roots
 must cover at least 90% of Rust sources, so adding an unguarded layer also fails the suite. The
-domain layer is the package `akra-domain` (`crates/domain/`) and the host support is the package
-`akra-platform` (`crates/platform/`), so the compiler rejects their references to an outer layer. The
-root names them only through its `crate::` paths.
+domain layer is the package `akra-domain` (`crates/domain/`), the host support is the package
+`akra-platform` (`crates/platform/`), and the ports are the package `akra-ports` (`crates/ports/`), so
+the compiler rejects their references to an outer layer. The root names them only through its `crate::`
+paths.
 
 The process-lifetime parallel control-plane handle and completion channel belong to the
 `ParallelModeAdminPort` implementation. Browser requests map transport actions to typed admin

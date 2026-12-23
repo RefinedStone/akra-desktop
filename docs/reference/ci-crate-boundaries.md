@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | akra-domain | 순수 규칙과 상태 (`crates/domain/src/domain/`) 와 함께 있는 단위시험 | `crate::domain` 재노출 한 줄. 다른 crate의 타입에 붙는 변환과 저장·전송 형식 |
 | akra-platform | 설정, 진단, private 파일·SQLite·IPC, subprocess, Git 실행 감사, Gateway 주소, 사용자 자원 위치와 함께 있는 단위시험 | `crate::` 경로 재노출. `install_runtime_roots`. 단위시험이 쓰는 Git 실행 규칙의 선택 |
+| akra-ports | service와 adapter의 약속: trait, 요청, 응답 (`crates/ports/src/application/port/`), 확인 증거와 발급 장부, 함께 있는 단위시험 | `crate::application::port` 재노출 한 줄. 약속의 구현과 조립 |
 | akra-issue-core | issue_work/policy/template/markdown/validation/masking/secret_spans/review/publish_intent/creation와 함께 있는 단위시험 | 파일 읽기 Port, provider/DB/Vault adapter, 게시/승인 서비스 |
 | akra-native | 프로세스 생존, 신뢰 실행 파일, private 파일/디렉터리 identity 원시부와 OS 계약시험 | 제품 설정·조립. SQLite 연결과 제품 정책은 akra-platform에 있다 |
 | akra-verification | 독립 가능한 evidence/verification 규칙·요청·결과와 fake Port 시험 | pool/issue admission/Kernel owner 및 저장소 조립 |
@@ -23,7 +24,8 @@
 
 순수 template parser 및 policy 해시는 실제 사용하는 좁은 API만 추출한다.
 파일 SourcePort를 새 crate에 가져오기 위해 제품 서비스 전체를 옮기지 않는다.
-큰 공용 core/ports crate로 순환 참조를 숨기지 않는다.
+공용 crate로 순환 참조를 숨기지 않는다. `akra-ports`는 숨기는 순환이 없어서 허용한다: port의 코드와 시험은
+service, adapter, composition, core를 참조하지 않는다 (plan 50 Q-50-1). 큰 공용 core crate는 만들지 않는다.
 
 ## 의존 및 공개 API 계약
 
@@ -34,6 +36,12 @@
   `src/lib.rs`, `src/git_subprocess.rs`, `src/runtime_roots.rs`, `src/test_utils.rs`만 이 package를 부른다.
 - `gateway_endpoint`와 `runtime_roots`는 `akra-platform`에 있다. 둘 다 composition을 읽지 않고, inbound와
   outbound가 함께 쓴다. `install_runtime_roots`는 adapter와 composition을 읽으므로 root에 있다.
+- `akra-ports`는 `akra-domain`, `akra-platform`, `akra-issue-core`, `akra-verification`만 소비한다. root는
+  `src/application/mod.rs` 한 곳에서만 이 package를 부른다.
+- `VaultUserConfirmation`과 `VerifiedHumanConfirmation`은 `akra-ports` 밖에서 만들거나 역직렬화할 수 없다.
+  `crates/ports/src/lib.rs`의 컴파일 실패 시험이 확인한다. 거절되는 예제마다 컴파일되는 대조 예제가 있다.
+- `BrokerVerifiedAction`과 `VaultGrantLedger`는 다른 crate가 쓰므로 `pub`이다. 누가 구현하고 만드는지는
+  컴파일러가 막지 못한다. `tests/architecture_boundaries/gateway_surfaces.rs`가 한 곳으로 고정한다.
 - 계층 crate의 `test-support` feature는 다른 crate의 시험이 쓰는 항목을 더하기만 한다. 동작을 바꾸지
   않는다. 제품 함수 안의 hook은 시험이 자기 thread에 값을 넣을 때만 일한다. root는 dev-dependency에서만 켠다.
 - 의존 crate에서는 `cfg(test)`가 꺼진다. root의 단위시험에만 필요한 규칙은 root의 `cfg(test)`가 고른다
