@@ -3,7 +3,7 @@
 import { Icon } from "../../../src/renderer/design/icons";
 import type { VariantProps } from "../../../src/renderer/scenario/scenarioBridge";
 import { APPROVALS, CONTEXT_PERCENT, CURRENT, EFFORTS, MODELS, SANDBOXES, type Choice } from "../core";
-import { ContextInfo, Frame, Pop, useComposer } from "../shared";
+import { ContextInfo, Frame, Pop, SettingsActions, useComposer } from "../shared";
 
 function Field({ name, choices, value, onPick }: { name: string; choices: readonly Choice[]; value: string; onPick(value: string): void }) {
   return (
@@ -30,7 +30,7 @@ export function ComposerB({ stage, goTo }: VariantProps) {
             <Field name="추론 수준" choices={EFFORTS} value={settings.effort} onPick={(value) => model.set({ effort: value })} />
             <Field name="파일과 명령 (sandbox)" choices={SANDBOXES} value={settings.sandbox} onPick={(value) => model.set({ sandbox: value })} />
             <Field name="승인" choices={APPROVALS} value={settings.approval} onPick={(value) => model.set({ approval: value })} />
-            {model.pending && <button type="button" className="button" onClick={model.reset}>지금 설정으로 되돌리기</button>}
+            <SettingsActions model={model} />
           </div>
           <ContextInfo />
         </Pop>

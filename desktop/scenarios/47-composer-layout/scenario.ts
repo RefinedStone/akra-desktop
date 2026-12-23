@@ -19,7 +19,7 @@ const stage = (name: StageName) => ({
 /** 시안마다 설정을 여는 창의 이름만 다르다. */
 function each(settings: string) {
   const own: Record<StageName, readonly string[]> = {
-    write: [], settings: [settings], attach: ["c47-chips"], wider: ["c47-consent"], busy: ["c47-queue"],
+    write: [], settings: [settings], attach: ["c47-chips"], wider: ["c47-consent"], busy: ["c47-queue", "c47-queue-send"],
   };
   return Object.fromEntries(STAGES.map((name): [string, { steps: readonly ScenarioStep[]; expect: StageExpect }] =>
     [name, { steps: open, expect: { testIds: ["composer-input", "c47-send", ...own[name]], text: [REPLY] } }]));

@@ -131,6 +131,17 @@ export function Ring() {
   </>;
 }
 
+/** 지금 제품의 설정 줄에 있는 두 단추이다: 목록 새로 고침, 지금 설정으로 되돌리기. */
+export function SettingsActions({ model }: { model: ComposerModel }) {
+  const [asked, setAsked] = useState(false);
+  return (
+    <div className="c47-actions">
+      <button type="button" className="subtle-button" disabled={!model.pending} onClick={model.reset}>지금 설정으로 되돌리기</button>
+      <button type="button" className="subtle-button" disabled={asked} onClick={() => setAsked(true)}>{asked ? "새로 고쳤습니다 (시나리오)" : "목록 새로 고침"}</button>
+    </div>
+  );
+}
+
 /** 넓은 권한은 사람이 한 번 더 누른 뒤에 보낸다. 지금 제품의 규칙과 같다. */
 export function Consent({ model }: { model: ComposerModel }) {
   if (!model.needsConsent) return null;
@@ -150,7 +161,10 @@ export function Frame({ model, goTo, left, right, below }: {
 }) {
   const { state, change, needsConsent } = model;
   const empty = !state.draft.trim() && state.files.length === 0;
-  const send = () => (state.running ? change({ queued: [...state.queued, state.draft], draft: "" }) : goTo?.("busy"));
+  const blocked = empty || needsConsent;
+  // 진행 중에는 두 길이 있다. 지금 제품과 같다: 바로 지시(steer)와 끝나면 보내기(대기열).
+  const send = () => (state.running ? change({ draft: "" }) : goTo?.("busy"));
+  const queue = () => change({ queued: [...state.queued, state.draft], draft: "" });
   return (
     <div className="composer-area" data-testid="c47-composer">
       <div className="column">
@@ -167,15 +181,16 @@ export function Frame({ model, goTo, left, right, below }: {
           <Consent model={model} />
           <Chips state={state} change={change} />
           <textarea data-testid="composer-input" rows={1} value={state.draft} onChange={(event) => change({ draft: event.target.value })}
-            placeholder={state.running ? "끝나면 보낼 메시지를 적으세요" : "무엇을 할까요?  @ 파일 · / 명령"} />
+            placeholder={state.running ? "진행 중인 작업에 추가할 내용을 입력하세요" : "무엇을 할까요?  @ 파일 · / 명령"} />
           <div className="composer-bar">
             <AddMenu state={state} change={change} />
             {left}
             <span className="bar-spacer" />
             {right}
             {state.running && <button type="button" className="round-button stop" title="중단" aria-label="중단" onClick={() => goTo?.("write")}><span className="stop-square" /></button>}
-            <button type="button" className="round-button send" data-testid="c47-send" disabled={empty || needsConsent} title={needsConsent ? "먼저 권한을 확인하세요" : undefined} onClick={send}>
-              {state.running ? "끝나면 보내기" : "보내기"}<Icon name="arrowUp" />
+            {state.running && <button type="button" className="subtle-button" data-testid="c47-queue-send" disabled={blocked} onClick={queue}>끝나면 보내기</button>}
+            <button type="button" className="round-button send" data-testid="c47-send" disabled={blocked} title={needsConsent ? "먼저 권한을 확인하세요" : undefined} onClick={send}>
+              {state.running ? "지금 지시" : "보내기"}<Icon name="arrowUp" />
             </button>
           </div>
         </div>

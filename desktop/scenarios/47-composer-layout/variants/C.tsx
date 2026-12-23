@@ -2,7 +2,7 @@
 // 글자를 누르면 바꾼다. 승인 정책까지 항상 보인다.
 import type { VariantProps } from "../../../src/renderer/scenario/scenarioBridge";
 import { APPROVALS, CURRENT, EFFORTS, MODELS, SANDBOXES, type Choice, type TurnSettings } from "../core";
-import { ContextInfo, Frame, Options, Pop, Ring, useComposer } from "../shared";
+import { ContextInfo, Frame, Options, Pop, Ring, SettingsActions, useComposer } from "../shared";
 
 const FIELDS: readonly { key: keyof TurnSettings; title: string; choices: readonly Choice[]; policy: boolean }[] = [
   { key: "model", title: "모델", choices: MODELS, policy: false },
@@ -20,7 +20,7 @@ export function ComposerC({ stage, goTo }: VariantProps) {
         {FIELDS.map(({ key, title, choices, policy }) => (
           <Pop key={key} testId={`c47-${key}`} title={title} startOpen={stage === "settings" && key === "model"}
             className={`chip-button${settings[key] === CURRENT[key] ? "" : policy ? " c47-wide" : " c47-pending"}`} label={settings[key]}>
-            {(close) => <><h4>{title}</h4><Options choices={choices} value={settings[key]} current={CURRENT[key]} onPick={(value) => { model.set({ [key]: value }); close(); }} /></>}
+            {(close) => <><h4>{title}</h4><Options choices={choices} value={settings[key]} current={CURRENT[key]} onPick={(value) => { model.set({ [key]: value }); close(); }} />{key === "model" && <SettingsActions model={model} />}</>}
           </Pop>
         ))}
         <span className="bar-spacer" />

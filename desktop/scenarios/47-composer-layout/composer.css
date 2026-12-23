@@ -6,6 +6,7 @@
 .c47-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border-radius: var(--radius-s); text-align: left; }
 .c47-row:hover { background: var(--bg-hover); }
 .c47-hint { margin-left: auto; padding-left: 16px; color: var(--text-2); font-size: var(--text-s); }
+.c47-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
 .c47-form { display: grid; gap: 8px; padding: 8px; }
 .c47-form label { display: grid; gap: 4px; color: var(--text-2); font-size: var(--text-s); }
 .c47-form input { padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--bg); color: var(--text); }
