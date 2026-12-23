@@ -3,7 +3,7 @@
 import { Icon } from "../../../src/renderer/design/icons";
 import type { VariantProps } from "../../../src/renderer/scenario/scenarioBridge";
 import { APPROVALS, CURRENT, EFFORTS, MODELS, SANDBOXES } from "../core";
-import { ContextInfo, Frame, Options, Pop, Ring, useComposer } from "../shared";
+import { ContextInfo, Frame, Options, Pop, Ring, SettingsActions, useComposer } from "../shared";
 
 export function ComposerA({ stage, goTo }: VariantProps) {
   const model = useComposer(stage);
@@ -16,7 +16,10 @@ export function ComposerA({ stage, goTo }: VariantProps) {
       left={<>
         <span className="bar-divider" />
         <Pop testId="c47-model" title="모델" className={mark(settings.model !== CURRENT.model)} startOpen={stage === "settings"} label={<>{settings.model}{chevron}</>}>
-          {(close) => <Options choices={MODELS} value={settings.model} current={CURRENT.model} onPick={(value) => { model.set({ model: value }); close(); }} />}
+          {(close) => <>
+            <Options choices={MODELS} value={settings.model} current={CURRENT.model} onPick={(value) => { model.set({ model: value }); close(); }} />
+            <SettingsActions model={model} />
+          </>}
         </Pop>
         <Pop testId="c47-effort" title="추론 수준" className={mark(settings.effort !== CURRENT.effort)} label={<><Icon name="sparkle" size={12} />{settings.effort}{chevron}</>}>
           {(close) => <Options choices={EFFORTS} value={settings.effort} current={CURRENT.effort} onPick={(value) => { model.set({ effort: value }); close(); }} />}
