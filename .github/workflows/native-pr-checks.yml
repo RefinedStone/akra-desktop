@@ -497,17 +497,16 @@ jobs:
           retention-days: 14
 
   desktop_e2e:
-    name: Desktop Screen Tests (${{ matrix.shard }}/2)
+    name: Desktop Screen Tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: scope
     if: needs.scope.outputs.node == 'true'
     runs-on: ubuntu-latest
-    # Both screen shards hit the former 20-minute job budget in #3290.
-    # Keep the same required jobs and all specs; allow setup and cleanup headroom.
+    # Two shards reached 25 to 30 minutes with 80 specs (#3905). Add a shard before the budget is near again.
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -567,7 +566,7 @@ jobs:
         env:
           CI: "true"
           XDG_CURRENT_DESKTOP: GNOME
-          AKRA_E2E_SHARD: ${{ matrix.shard }}/2
+          AKRA_E2E_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
           node scripts/ci-performance.mjs run desktop-e2e-${{ matrix.shard }} -- dbus-run-session -- bash -euo pipefail -c '
             printf "%s" "akra-ci-fixture-keyring" | gnome-keyring-daemon --unlock --components=secrets
