@@ -1813,6 +1813,11 @@ button.issues-title:hover {
   container-type: inline-size;
 }
 
+.issues-quota {
+  padding: var(--space-2) var(--space-4) 0;
+  font-size: var(--text-s);
+}
+
 .issues-tabs {
   display: flex;
   flex: none;
