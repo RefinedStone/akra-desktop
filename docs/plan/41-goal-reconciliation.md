@@ -30,7 +30,7 @@ Kernel은 승인한 완료 조건과 관측한 사실을 비교해 남은 작업
 
 | 현재 구현 | 제안 |
 | --- | --- |
-| [계획 검증](../../src/application/service/goals/plan.rs)은 앞에 나온 단계만 의존 대상으로 허용한다. [finish_step](../../src/domain/goal/queue.rs)은 index를 증가시킨다. | 앞선 ID 제약과 계획 순서를 유지한다. 단계별 판정에서 다음 실행 대상을 계산한다. |
+| [계획 검증](../../src/application/service/goals/plan.rs)은 앞에 나온 단계만 의존 대상으로 허용한다. [finish_step](../../crates/domain/src/domain/goal/queue.rs)은 index를 증가시킨다. | 앞선 ID 제약과 계획 순서를 유지한다. 단계별 판정에서 다음 실행 대상을 계산한다. |
 | [GoalService](../../src/application/service/goals.rs)는 시계와 명령으로 목표를 전이한다. [실행 복구](../../src/application/service/goals/verify.rs)는 기존 요청과 종료 보고를 확인한다. | 외부 사실 수집과 요청 복구를 분리한다. 실행권 소유자는 그대로 한 곳에 둔다. |
 | [WorkspaceVerifier](../../src/adapter/outbound/filesystem/goal_verify.rs)는 파일, host-check, ci-check를 검사한다. 자동 모드에서는 일반 사용자 검토 항목이 통과할 수 있다. | 객관적 조건, 명시적 사람 승인, 위임 가능한 정성 판단을 분리한다. 확인할 수 없는 조건은 통과시키지 않는다. |
 | [GitHub 조회 계약](../../src/application/port/outbound/github_pr_validation_port.rs)과 [PR 검증 서비스](../../src/application/service/parallel_mode/pr_validation.rs)는 병합 상태와 증거 SHA를 구분한다. | 조회 계약과 대상 대조 규칙을 재사용한다. 병합 처리나 게시 명령은 호출하지 않는다. |

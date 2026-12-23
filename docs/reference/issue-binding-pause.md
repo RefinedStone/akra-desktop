@@ -127,8 +127,8 @@ Gateway를 다시 켰을 때 client 없이 저장소 커널을 시작하고 이�
 
 ## 구현 근거와 검증 범위
 
-- [상태와 영수증 타입](../../src/domain/issue_automation/binding_pause.rs),
-  [Runtime 명령 분류](../../src/domain/kernel_spec.rs)
+- [상태와 영수증 타입](../../crates/domain/src/domain/issue_automation/binding_pause.rs),
+  [Runtime 명령 분류](../../crates/domain/src/domain/kernel_spec.rs)
 - [Pause 서비스](../../src/application/service/issue_binding_pause.rs),
   [복구와 권한 회수](../../src/application/service/issue_binding_pause/recovery.rs),
   [공유 admission](../../src/application/service/issue_binding_admission.rs)

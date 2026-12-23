@@ -121,7 +121,7 @@ git diff --exit-code c690571b HEAD -- src/domain/storage_analysis src/applicatio
 - 다른 host/thread/activation, 범위 밖·없는 node, 변조·다른 grant cursor, 외부 부모·사유 문자열, 긴 이름과 응답 예산을 검사합니다.
 - 조회 I/O 및 최종 snapshot 확인 중 revoke, preview 도중 새 scan, 대화 이동, 이전 snapshot 정리를 barrier로 재현합니다.
 
-근거: [domain 시험](../../src/domain/storage_analysis/mod.rs), [threshold 시험](../../src/domain/storage_analysis/hotspots.rs), [adapter fixture](../../src/adapter/outbound/storage_analysis/tests.rs), [공유 fixture](../../src/application/service/storage_sharing/tests.rs).
+근거: [domain 시험](../../crates/domain/src/domain/storage_analysis/mod.rs), [threshold 시험](../../crates/domain/src/domain/storage_analysis/hotspots.rs), [adapter fixture](../../src/adapter/outbound/storage_analysis/tests.rs), [공유 fixture](../../src/application/service/storage_sharing/tests.rs).
 
 ### 실제 작은 Windows fixture
 

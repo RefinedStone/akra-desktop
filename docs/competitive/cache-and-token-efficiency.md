@@ -286,7 +286,7 @@ Akra already parses `thread/tokenUsage/updated` into last and cumulative input, 
 output, reasoning output, total tokens, and context window:
 
 - [protocol parser](../../src/adapter/outbound/app_server/protocol/progressive_activity.rs)
-- [domain validation](../../src/domain/conversation_progressive_activity.rs)
+- [domain validation](../../crates/domain/src/domain/conversation_progressive_activity.rs)
 - [protocol schema](../../schema/codex_app_server_protocol.v2.schemas.json)
 
 The TUI exposes raw cached-input facts in the expandable token-usage card and shows context pressure
