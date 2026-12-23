@@ -87,6 +87,16 @@ export function packages(snapshot) {
   for (const p of result) for (const d of p.dependencies) assert(names.has(d), 'missing workspace dependency: ' + d);
   return result;
 }
+function contractPackages(value) {
+  assert(value && typeof value === 'object' && !Array.isArray(value), 'invalid contract package map');
+  const prefixes = Object.keys(value);
+  for (const prefix of prefixes) {
+    assert(/^(?:[a-z0-9_]+::)+$/.test(prefix) && typeof value[prefix] === 'string' &&
+      /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(value[prefix]), 'invalid contract package: ' + prefix);
+    assert(!prefixes.some(other => other !== prefix && other.startsWith(prefix)), 'overlapping contract package prefix: ' + prefix);
+  }
+  return value;
+}
 export function rootModule(pathname) {
   if (!/^src\/.+\.rs$/.test(pathname) || /^src\/(lib|main)\.rs$/.test(pathname) || pathname.startsWith('src/bin/')) return null;
   const parts = pathname.slice(4, -3).split('/');
@@ -120,6 +130,7 @@ export function planDev(input) {
     rootDeferredFilters:list(p.rootDeferredFilters, 'rootDeferredFilters'),
     rootAfterIntegrationTargets:list(p.rootAfterIntegrationTargets ?? [], 'rootAfterIntegrationTargets'),
     integrationTransfers:p.integrationTransfers ?? [],
+    contractPackages:contractPackages(p.contractPackages ?? {}),
     rootFileContracts:(p.rootFileContracts ?? []).map(rule=>({
       paths:list(rule.paths,'contract paths').map(path),filters:list(rule.filters,'contract filters'),
     })),
@@ -179,13 +190,23 @@ export function planDev(input) {
   while(queue.length) for(const consumer of reverse.get(queue.shift()) ?? []) if(!affected.has(consumer)){affected.add(consumer);queue.push(consumer);}
   if(globalChange) for(const name of headNames) {direct.add(name);affected.add(name);}
   const unitPackages = unique([...(stage === 'pre' ? direct : affected)].filter(x=>x !== rootPackage && headNames.has(x)));
-  const rootRequired = globalChange || direct.has(rootPackage) || (stage === 'after' && affected.has(rootPackage));
-  const fileContracts = policy.rootFileContracts
-    .filter(rule => mode === 'bootstrap' || rule.paths.some(file => files.includes(file)));
-  const rootFilters = rootRequired ? unique([
-    ...(stage === 'pre' ? policy.rootPreFilters : policy.rootAfterFilters),
-    ...fileContracts.flatMap(rule => rule.filters),
-  ]) : [];
+  // A contract stays in the root until its registered member exists in the head
+  // workspace. Then it must run there; zero matches fail in either place.
+  const contractOwner = filter => {
+    const prefix = Object.keys(policy.contractPackages).find(x => filter.startsWith(x));
+    return prefix && headNames.has(policy.contractPackages[prefix]) ? policy.contractPackages[prefix] : rootPackage;
+  };
+  const fileFilters = policy.rootFileContracts
+    .filter(rule => mode === 'bootstrap' || rule.paths.some(file => files.includes(file)))
+    .flatMap(rule => rule.filters);
+  const rootRequired = globalChange || direct.has(rootPackage) || (stage === 'after' && affected.has(rootPackage)) ||
+    fileFilters.some(filter => contractOwner(filter) === rootPackage);
+  const filters = unique([
+    ...(rootRequired ? (stage === 'pre' ? policy.rootPreFilters : policy.rootAfterFilters) : []), ...fileFilters,
+  ]);
+  const rootFilters = filters.filter(filter => contractOwner(filter) === rootPackage);
+  const memberContracts = unique(filters.map(contractOwner)).filter(name => name !== rootPackage)
+    .map(name => ({package:name, filters:filters.filter(filter => contractOwner(filter) === name)}));
   const rootModules = unique([...rootPaths].map(rootModule).filter(Boolean));
   const integrationTargets = integrationPlan({ base:bootstrapPolicy ?? base, head, policy, files, stage,
     bootstrap:mode === 'bootstrap', rootRequired, unitPackages });
@@ -201,7 +222,7 @@ export function planDev(input) {
     schemaVersion:1,status:'ready',stage,mode,validationLevel:stage === 'pre' ? 'dev-pre-merge' : 'dev-after-merge',
     sourceSha,sourceTreeSha,baseSha,policyDigest,policyHash,
     rootPackage, integrationTargets, headInventoryHash:digest(head),
-    changedPackages:unique(direct),compilePackages,unitPackages,rootRequired,rootFilters,rootModules,rootIntegrationTargets,
+    changedPackages:unique(direct),compilePackages,unitPackages,memberContracts,rootRequired,rootFilters,rootModules,rootIntegrationTargets,
     rootDeferredFilters:policy.rootDeferredFilters,rootModuleMinimumDepth:policy.rootModuleMinimumDepth,rootMaximumDirectTests:policy.rootMaximumDirectTests,
     platformPackages,nodeRequired,nodeScope,nodeTestFiles,requiredLanes,globalChange,broadenedInputs:unique(broadened),
     docsOnly:!rustRequired && changes.length>0 && docs.length === changes.reduce((n,c)=>n+(c.oldPath?2:1),0),noChanges:changes.length===0 && mode!=='bootstrap',

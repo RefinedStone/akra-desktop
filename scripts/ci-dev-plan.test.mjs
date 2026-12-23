@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { workspaceFixture } from './ci-dev-workspace.fixture.mjs';
 import { planDev,rootModule,digest } from './ci-dev-plan.mjs';
 import { parseNameStatusZ } from './ci-dev-collect.mjs';
-import { verifyPlan,selectRootTests,passedTests,runLane } from './ci-dev-run.mjs';
+import { verifyPlan,selectRootTests,selectMemberTests,passedTests,runLane } from './ci-dev-run.mjs';
 
 const policy=JSON.parse(readFileSync(new URL('./ci-dev-policy.json',import.meta.url),'utf8'));
 const workspace=workspaceFixture(policy);
@@ -384,4 +384,87 @@ test('Goal policy and advance alone require both sibling suites without relaxing
       assert.equal(p.rootMaximumDirectTests,policy.rootMaximumDirectTests);
     }
   }
+});
+
+// Same tests, moved from the root into the member registered for their module prefix.
+const extracted=(...names)=>({packages:[
+  {...workspace.packages[0],dependencies:[...workspace.packages[0].dependencies,...names]},
+  ...workspace.packages.slice(1),
+  ...names.map(name=>{const dir='crates/'+name.replace('akra-','');
+    return {name,dir,dependencies:[],targets:[{kind:'lib',name:name.replaceAll('-','_'),srcPath:dir+'/src/lib.rs',test:true,doctest:true,requiredFeatures:[]}]};}),
+]});
+const contracts=p=>[...p.rootFilters,...p.memberContracts.flatMap(c=>c.filters)].sort();
+test('a contract follows its module into the registered member without being dropped',()=>{
+  const domain=extracted('akra-domain');
+  for(const stage of ['pre','after']) {
+    const before=planDev(input(changed('src/lib.rs'),stage));
+    const after=planDev(input(changed('src/lib.rs'),stage,{base:domain,head:domain}));
+    assert.deepEqual(before.memberContracts,[]);
+    assert.deepEqual(contracts(after),before.rootFilters);
+    assert.deepEqual(after.memberContracts,[{package:'akra-domain',filters:before.rootFilters.filter(f=>f.startsWith('domain::'))}]);
+    assert.ok(after.memberContracts[0].filters.length>0);
+    assert.ok(after.rootFilters.every(f=>!f.startsWith('domain::')));
+    assert.ok(!after.unitPackages.includes('akra-domain'));
+  }
+});
+test('the extraction change itself checks the moved contract in the new member',()=>{
+  const p=planDev(input([{status:'M',path:'Cargo.toml'},{status:'R100',oldPath:'src/domain/mod.rs',path:'crates/domain/src/domain/mod.rs'}],'pre',{head:extracted('akra-domain')}));
+  assert.ok(p.unitPackages.includes('akra-domain'));assert.equal(p.rootRequired,true);
+  const contract=p.memberContracts[0].filters[0];
+  assert.deepEqual(selectMemberTests(p,'akra-domain',[contract+'a','domain::other::b']),[contract+'a','domain::other::b']);
+  assert.throws(()=>selectMemberTests(p,'akra-domain',['domain::other::b']),/zero runnable/);
+  assert.throws(()=>selectMemberTests(p,'akra-domain',[contract+'a','domain::other::b'],[contract+'a']),/zero runnable/);
+});
+test('an unchanged member runs only its contracts and a changed member skips deferred groups',()=>{
+  const services=extracted('akra-domain','akra-services');
+  const root=planDev(input(changed('src/lib.rs'),'pre',{base:services,head:services}));
+  const contract=root.memberContracts.find(c=>c.package==='akra-domain').filters[0];
+  assert.deepEqual(selectMemberTests(root,'akra-domain',['domain::other::b',contract+'a']),[contract+'a']);
+  const direct=planDev(input(changed('crates/services/src/lib.rs'),'pre',{base:services,head:services}));
+  assert.deepEqual(direct.unitPackages,['akra-services']);assert.equal(direct.rootRequired,false);
+  assert.deepEqual(selectMemberTests(direct,'akra-services',['application::service::one::tests::a','application::service::parallel_mode::tests::slow']),['application::service::one::tests::a']);
+});
+test('Goal policy keeps both sibling suites after either side becomes a member',()=>{
+  const domain=extracted('akra-domain'),both=extracted('akra-domain','akra-services');
+  const [goalDomain,goalService]=['domain::goal_orchestration::tests::','application::service::goals::tests::'];
+  const filtersOf=(p,name)=>p.memberContracts.find(c=>c.package===name)?.filters??[];
+  const inDomain=planDev(input(changed('crates/domain/src/domain/goal_orchestration/policy.rs'),'pre',{base:domain,head:domain}));
+  assert.equal(inDomain.rootRequired,true);assert.ok(inDomain.rootFilters.includes(goalService));
+  assert.ok(filtersOf(inDomain,'akra-domain').includes(goalDomain));
+  for(const file of ['crates/domain/src/domain/goal_orchestration/policy.rs','crates/services/src/application/service/goals/advance.rs']) {
+    const p=planDev(input(changed(file),'pre',{base:both,head:both}));
+    assert.equal(p.rootRequired,false);
+    assert.deepEqual(filtersOf(p,'akra-domain'),[goalDomain]);assert.deepEqual(filtersOf(p,'akra-services'),[goalService]);
+  }
+  const other=planDev(input(changed('crates/domain/src/domain/planning.rs'),'pre',{base:domain,head:domain}));
+  assert.equal(other.rootRequired,false);assert.deepEqual(other.memberContracts,[]);
+});
+test('contract owners must be unambiguous and well formed',()=>{
+  const using=contractPackages=>()=>planDev(input(changed('src/lib.rs'),'pre',{policy:{...policy,contractPackages}}));
+  assert.throws(using({'domain::':'akra-domain','domain::planning::':'akra-ports'}),/overlapping contract package prefix/);
+  assert.throws(using({'domain':'akra-domain'}),/invalid contract package/);
+  assert.throws(using({'domain::':'not a package'}),/invalid contract package/);
+  assert.throws(using(['akra-domain']),/invalid contract package/);
+  assert.notEqual(using({})().policyHash,planDev(input(changed('src/lib.rs'))).policyHash);
+});
+test('the Rust lane builds and runs a moved contract for a root-only change',()=>{
+  const head=extracted('akra-domain'),p=planDev(input(changed('src/lib.rs'),'pre',{base:head,head}));
+  const id=name=>name==='akra-ade'?'root':name;
+  const metadata={workspace_root:'/fixture',workspace_members:head.packages.map(x=>id(x.name)),
+    packages:head.packages.map(pkg=>({id:id(pkg.name),name:pkg.name,manifest_path:'/fixture/'+pkg.dir+'/Cargo.toml',
+      dependencies:pkg.dependencies.map(name=>({name,path:'/fixture/'+head.packages.find(x=>x.name===name).dir})),
+      targets:pkg.targets.map(t=>({...t,kind:[t.kind],src_path:'/fixture/'+t.srcPath}))}))};
+  const artifact=name=>JSON.stringify({reason:'compiler-artifact',package_id:id(name),target:{name:name.replaceAll('-','_'),kind:['lib']},profile:{test:true},executable:'/fake/'+name});
+  const ran=[],lane=member=>runLane(p,'rust','/fixture',(file,args)=>{
+    if(args[0]==='metadata')return JSON.stringify(metadata);
+    if(file==='cargo')return args.includes('--lib')?args.filter((_,i)=>args[i-1]==='-p').map(artifact).join('\n'):'';
+    if(args.includes('--ignored'))return '';
+    if(args.includes('--list'))return (file==='/fake/akra-domain'?member:p.rootFilters.map(f=>f+'case')).map(n=>n+': test\n').join('');
+    ran.push([file,args.slice(2)]);return 'test result: ok. '+(args.length-2)+' passed; 0 failed; 0 ignored;';
+  });
+  const contract=p.memberContracts[0].filters[0];
+  const result=lane([contract+'case','domain::unrelated::case']);
+  assert.deepEqual(ran.find(([file])=>file==='/fake/akra-domain')[1],[contract+'case']);
+  assert.equal(result.tests.executed,p.rootFilters.length+1);
+  assert.throws(()=>lane(['domain::unrelated::case']),/zero runnable tests in akra-domain/);
 });
