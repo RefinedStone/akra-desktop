@@ -68,3 +68,4 @@ Plans are not implementation truth. Read each plan's status line and evidence da
 | 46 | [46. 에이전트 하네스 문서 구조: 짧은 지도, 저장소 스킬, 결정적 검사](46-agent-harness-docs.md) | 완료 | 2026-12-18 |
 | 47 | [47. 대화 입력창 정리](47-composer-layout.md) | 완료 | 2026-12-23 |
 | 48 | [48. 패널 이동과 위 막대 정리](48-panel-navigation.md) | 완료 | 2026-12-23 |
+| 49 | [49. 변경 패널의 조작 줄 줄이기](49-review-panel.md) | 제안 | 2026-12-23 |
