@@ -30,6 +30,9 @@ pub(super) struct ClaudeProcess {
     lines: Receiver<std::io::Result<Vec<u8>>>,
     stderr: Receiver<String>,
     exited: Option<(ExitStatus, Instant)>,
+    /// 강제로 끝내고 회수했다. 이때는 `exited` 가 비어 있다.
+    #[cfg(unix)]
+    terminated: bool,
 }
 
 impl ClaudeProcess {
@@ -75,6 +78,8 @@ impl ClaudeProcess {
             lines,
             stderr: stderr_head,
             exited: None,
+            #[cfg(unix)]
+            terminated: false,
         })
     }
 
@@ -120,11 +125,17 @@ impl ClaudeProcess {
         Ok(())
     }
 
+    /// 회수한 PID 는 다른 프로세스가 다시 쓸 수 있다. 그 뒤에는 신호를 보내지 않는다.
+    #[cfg(unix)]
+    fn owns_pid(&self) -> bool {
+        self.exited.is_none() && !self.terminated
+    }
+
     /// Claude 는 셸 명령을 자기와 다른 세션에서 띄운다. macOS 에서는 process group 을 끝내도 그 명령이 남아서,
     /// 먼저 SIGTERM 으로 Claude 가 직접 정리하게 한다.
     pub(super) fn stop(&mut self) {
         #[cfg(unix)]
-        if self.exited.is_none() {
+        if self.owns_pid() {
             // SAFETY: 아직 회수하지 않은 자식이므로 이 PID 는 다른 프로세스가 될 수 없다.
             unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM) };
             let deadline = Instant::now() + GRACEFUL_STOP_TIMEOUT;
@@ -141,6 +152,10 @@ impl ClaudeProcess {
     }
 
     fn terminate(&mut self) {
+        #[cfg(unix)]
+        {
+            self.terminated = true;
+        }
         if let Err(error) = self.child.terminate_and_wait() {
             tracing::warn!(error = %error, "claude process containment cleanup failed");
         }
@@ -190,4 +205,22 @@ pub(super) fn ensure_same_directory(requested: &str, observed: &str) -> Result<(
         bail!("claude did not start in the leased worktree");
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_forced_stop_ends_the_ownership_of_the_pid() {
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        let mut process = ClaudeProcess::spawn(command, "").unwrap();
+        assert!(process.owns_pid());
+
+        process.terminate();
+
+        assert!(process.exited.is_none());
+        assert!(!process.owns_pid());
+    }
 }
