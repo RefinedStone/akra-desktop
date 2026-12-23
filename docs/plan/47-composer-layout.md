@@ -1,6 +1,6 @@
 # 47. 대화 입력창 정리
 
-상태: **설계 중**. 사람이 시안 A 를 골랐다 (2026-12-23). 구현 전이다. 현재 제품 동작을 설명하지 않는다 · 기준일: 2026-12-23 (Asia/Seoul) · 기준 커밋: `7c504cf3b` (origin/dev) ·
+상태: **완료** (2026-12-23). 사람이 시안 A 를 골랐고 (2026-12-23) §4 의 순서대로 구현했다 · 기준일: 2026-12-23 (Asia/Seoul) · 기준 커밋: `7c504cf3b` (origin/dev) ·
 관련: [plan 26 Desktop 사용성](26-akra-desktop-usability.md), [plan 33 사용자 흐름](33-akra-desktop-user-flows.md),
 [plan 44 화면 시나리오](44-plan-screen-scenarios.md), [plan 45 dot 에 보내기](45-dot-composer-send.md)
 
@@ -37,7 +37,7 @@
 3. `ThreadCompactionControl` 을 문맥 표시를 누르면 뜨는 창으로 옮긴다. 진행 중과 실패의 글은 창을 닫아도 보인다.
 
 확인: 화면 시험 `next-turn-settings`, `next-turn-queue`, `file-attachments`, `desktop-basics` 를 새 자리에 맞추고 돌린다. 1200×800 에서
-쉬는 상태의 대화 아래 높이가 130px 이하이다.
+쉬는 상태의 대화 아래 높이가 130px 이하이다 (구현 뒤 잰 값 106px, 화면 시험 `thread-compaction` 이 확인한다).
 
 ## 5. 사용자 화면
 

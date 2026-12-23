@@ -36,7 +36,6 @@ import { pullRequestBadgeClass } from "./conversation/BranchCommits";
 import { deliveryProgress } from "./conversation/deliveryProgress";
 import { Composer, type ComposerActions } from "./conversation/Composer";
 import { ConversationView } from "./conversation/ConversationView";
-import { ThreadCompactionControl } from "./conversation/ThreadCompactionControl";
 import { isTurnInProgress } from "./conversation/transcript";
 import { useWorkingTree, type WorkingTree, workingTreeCounts, WorkingTreePanel } from "./conversation/WorkingTreePanel";
 import { Icon } from "./design/icons";
@@ -1224,6 +1223,7 @@ export function App() {
       return cwd && session.current ? session.current.searchFiles(cwd, query) : [];
     },
     modelSettings: session.current?.nextTurnSettings,
+    compaction: session.current?.compaction,
     nextPrompt: session.current?.nextPrompt,
     canPredict: source => session.current?.canPredict(source.threadId, source.turnId, source) === true,
     queue: session.current?.nextTurnQueue,
@@ -1317,7 +1317,6 @@ export function App() {
                 </AreaBoundary>
                 {/* 스레드마다 새로 만든다. 전송 중 표시와 오류가 다른 스레드의 입력창으로 넘어가지 않는다. 초안은 `uiStore` 에 남는다. */}
                 <Slot name="composer">
-                {session.current && <ThreadCompactionControl key={`compact:${openThreadId ?? ""}`} controller={session.current.compaction} />}
                 <Composer key={openThreadId ?? ""} actions={composerActions}
                   after={(draft) => <DotSendButton draft={draft} />} above={<>
                   <DotJobsLine />

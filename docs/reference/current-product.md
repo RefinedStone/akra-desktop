@@ -1084,7 +1084,11 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   and enum types, or a URL to visit). A form with a field type Desktop cannot draw offers only decline and
   cancel. `serverRequest/resolved` removes a card that another connection answered. Any other server
   request is refused with `-32601`, and Desktop shows a notice that names the method.
-- Desktop next-turn approval and sandbox policy (#2832): the "다음 턴 설정" panel above the composer
+- Desktop composer bar (plan 47): an open local conversation keeps its controls inside the composer. "+" attaches
+  a file line range, images, or related documents; attached ranges show as cards above the text. The bar shows
+  the model, reasoning effort, and permission of the next turn, and the context ring, which opens manual
+  compaction. A compaction status and a choice that blocks sending stay visible while the popups are closed.
+- Desktop next-turn approval and sandbox policy (#2832): the permission button in the composer bar
   shows the thread's current `approvalPolicy` and sandbox policy and where Desktop read them (the
   `thread/start` or `thread/resume` response, or `thread/settings/updated`). A value Desktop cannot read
   (a `thread/read` open, an unknown value, or the time after a turn that sent a new value until the

@@ -1,3 +1,4 @@
+import { attachRange } from "./fixtures/composerBar.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
@@ -79,11 +80,7 @@ try {
   try {
     await windowScenario(async page => {
       await page.getByTestId("composer-input").fill("review this");
-      await page.getByText("파일·행 첨부", { exact: true }).click();
-      await page.locator("details").filter({ has: page.getByText("파일·행 첨부", { exact: true }) }).getByLabel("저장소 상대 경로").fill("sample.txt");
-      await page.getByLabel("시작 줄").fill("2");
-      await page.getByLabel("끝 줄").fill("2");
-      await page.getByRole("button", { name: "선택 첨부" }).click();
+      await attachRange(page, "sample.txt", 2, 2);
       await page.getByText("보낼 정확한 내용 미리보기").click();
       const payload = JSON.parse(await page.getByTestId("file-message-preview").innerText());
       assert.equal(payload.quotedContext[0].selected, original);
@@ -118,10 +115,12 @@ try {
       const excluded = JSON.parse(await page.getByTestId("file-message-preview").innerText());
       assert.deepEqual(excluded.quotedContext.map(item => item.filePath), ["sample.txt", newPath]);
       // Keep an explicitly excluded fourth attachment through submission of the other three.
-      await page.getByLabel("시작 줄", { exact: true }).fill("1");
-      await page.getByLabel("끝 줄", { exact: true }).fill("1");
-      await page.getByRole("button", { name: "선택 첨부" }).click();
+      await attachRange(page, "sample.txt", 1, 1);
       await cards.filter({ hasText: "sample.txt:1–1" }).getByLabel("포함").uncheck();
+      // 붙인 것을 빼면 카드가 없어진다.
+      await attachRange(page, "sample.txt", 3, 3);
+      await cards.filter({ hasText: "sample.txt:3–3" }).getByRole("button", { name: "첨부 삭제" }).click();
+      assert.equal(await cards.filter({ hasText: "sample.txt:3–3" }).count(), 0);
     });
     const otherEndpoint = uniqueTestEndpoint();
     const other = await startFakeGateway(otherEndpoint, recordings);
