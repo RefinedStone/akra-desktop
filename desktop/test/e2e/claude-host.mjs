@@ -97,6 +97,16 @@ try {
   gateway.sendAppServerNotification("item/started", { ...at, item: { type: "agentMessage", id: "a1", text: "" }, startedAtMs: 1 }, HOST);
   gateway.sendAppServerNotification("item/agentMessage/delta", { ...at, itemId: "a1", delta: "Hello from" }, HOST);
   await page.getByText("Hello from").waitFor({ timeout: 10_000 });
+  const approval = { ...at, itemId: "c0", startedAtMs: 1, kind: "command", environmentId: null, command: "curl example.com", cwd: thread.cwd, reason: "허용하면 sandbox 밖에서 실행할 수 있습니다." };
+  gateway.sendServerRequest(HOST, { id: "claude-approval-1", method: "item/commandExecution/requestApproval", params: approval });
+  const card = page.getByTestId("approval");
+  await card.waitFor({ timeout: 10_000 });
+  check("the card shows the command and that it can leave the sandbox", (await card.innerText()).includes("curl example.com") && (await card.innerText()).includes("sandbox 밖"));
+  if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT.replace(".png", "-approval.png"), animations: "disabled" });
+  await page.getByTestId("approval-accept").click();
+  await card.waitFor({ state: "detached", timeout: 10_000 });
+  for (let tries = 0; gateway.serverRequestReplies.length === 0 && tries < 50; tries += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+  check("the answer goes to the Claude host once", JSON.stringify(gateway.serverRequestReplies) === JSON.stringify([{ host: HOST, requestId: "claude-approval-1", result: { decision: "accept" } }]));
   const items = [
     userMessage,
     { type: "agentMessage", id: "a1", text: "Hello from Claude" },

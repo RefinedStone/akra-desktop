@@ -128,7 +128,7 @@ function WritableRemoteBanner({ host }: { host: string }) {
     <div className="banner" data-testid="remote-banner" data-remote-writes="limited">
       <span data-testid="remote-source">
         <strong>Claude Code</strong>{cwd && <> · 작업 폴더 <code>{cwd}</code></>} · 파일은 묻지 않고 고칩니다. 명령은 이 폴더만
-        쓸 수 있고 네트워크가 없는 sandbox 에서 실행합니다. 그 밖의 권한 요청은 자동으로 거절합니다.
+        쓸 수 있고 네트워크가 없는 sandbox 에서 실행합니다. sandbox 밖에서 실행하기 전에는 묻습니다.
       </span>
     </div>
   );
@@ -546,6 +546,7 @@ export function App() {
         }, CLIENT_VERSION, undefined, true);
         if (writable) created.allowLimitedWrites();
         if (host === CHATGPT_POC_HOST) created.allowChatgptApprovals();
+        if (host === CLAUDE_HOST) created.allowClaudeApprovals();
         created.start();
         return created;
       },
