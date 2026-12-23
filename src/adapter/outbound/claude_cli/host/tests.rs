@@ -310,6 +310,26 @@ async fn a_screen_that_opens_during_the_answer_reads_the_text_so_far() {
 }
 
 #[tokio::test]
+async fn a_reconnected_screen_learns_that_a_turn_it_does_not_show_has_ended() {
+    let host = Host::new(&format!("{INIT}\n{WAITING_TURN}\n{SUCCESS}"));
+    let mut client = host.connect().await;
+    let thread_id = host.start_thread(&mut client).await;
+    start_turn(&mut client, &thread_id, "work").await;
+    host.claude_received("work").await;
+    drop(client);
+
+    // 다시 붙은 화면은 다른 대화를 보고 있어서 이 대화를 다시 구독하지 않는다.
+    let mut reconnected = host.connect().await;
+    let listed = request(&mut reconnected, "thread/list", json!({})).await;
+    assert_eq!(listed["result"]["data"][0]["status"]["type"], "active");
+    std::fs::write(Path::new(&host.fixture.cwd()).join("finish"), "").unwrap();
+    let ended = notification(&mut reconnected).await;
+    assert_eq!(ended["method"], "thread/status/changed");
+    assert_eq!(ended["params"]["threadId"], thread_id.as_str());
+    assert_eq!(ended["params"]["status"]["type"], "idle");
+}
+
+#[tokio::test]
 async fn an_interrupt_stops_claude_and_the_next_turn_can_run() {
     let host = Host::new(&format!("{INIT}\nexec sleep 30"));
     let mut client = host.connect().await;

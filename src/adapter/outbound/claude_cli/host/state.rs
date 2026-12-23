@@ -663,7 +663,15 @@ impl HostState {
         json!({ "status": status })
     }
 
+    /// 대화의 상태는 모든 접속이 받는다. 다시 붙은 화면은 열지 않은 대화를 구독하지 않으므로, 구독자에게만 보내면
+    /// 그 대화의 "진행 중" 표시가 끝나지 않는다.
     fn broadcast(&self, thread_id: &str, message: &Value) {
+        if message["method"] == "thread/status/changed" {
+            for connection in self.connections.keys() {
+                self.send(*connection, message.to_string());
+            }
+            return;
+        }
         for connection in self.subscribers.get(thread_id).into_iter().flatten() {
             self.send(*connection, message.to_string());
         }
