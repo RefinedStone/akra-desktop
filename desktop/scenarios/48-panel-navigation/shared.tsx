@@ -69,17 +69,3 @@ export function ReviewActions() {
     </span>
   );
 }
-
-export function PanelTitle() {
-  const tool = toolOf(useUiStore((state) => state.panel));
-  return tool ? <><Icon name={tool.icon} size={14} />{tool.label}</> : null;
-}
-
-/** 지금 화면이다. 비교용이고 고르는 시안이 아니다. */
-export function TodayTools({ stage, children }: VariantProps) {
-  useStagePanel(stage);
-  return <>{children}</>;
-}
-export function TodayTabs({ children }: VariantProps) {
-  return <>{children}</>;
-}

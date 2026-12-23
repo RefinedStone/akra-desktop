@@ -7,16 +7,9 @@
 .c48-menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border-radius: var(--radius-s); text-align: left; }
 .c48-menu button:hover { background: var(--bg-hover); }
 .c48-menu button[aria-pressed="true"] { background: var(--accent-bg); color: var(--accent); }
-.c48-title { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border-radius: var(--radius-s); font-weight: 600; }
-button.c48-title:hover { background: var(--bg-hover); }
 .c48-actions { display: flex; flex: 1; justify-content: flex-end; gap: 2px; min-width: 0; }
 .c48-actions .subtle-button { white-space: nowrap; }
 .c48-tabs { display: flex; flex: 1; align-items: center; gap: 2px; min-width: 0; }
 .c48-tab { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border-radius: var(--radius-s); color: var(--text-2); font-size: var(--text-s); }
 .c48-tab:hover { background: var(--bg-hover); }
 .c48-tab.selected { background: var(--bg-active); color: var(--text); font-weight: 600; }
-.c48-rail { display: flex; flex: none; flex-direction: column; gap: 2px; width: 60px; padding: 6px 4px; overflow-y: auto; scrollbar-width: none; border-left: 1px solid var(--line); background: var(--bg-sidebar); }
-.c48-rail button { display: grid; flex: none; justify-items: center; gap: 2px; padding: 6px 0 4px; border-radius: var(--radius-s); color: var(--text-2); font-size: var(--text-xs); }
-.c48-rail button:hover { background: var(--bg-hover); }
-.c48-rail button[aria-pressed="true"] { background: var(--bg-active); color: var(--text); font-weight: 600; }
-.c48-rail hr { width: 28px; margin: 4px auto; border: 0; border-top: 1px solid var(--line); }
