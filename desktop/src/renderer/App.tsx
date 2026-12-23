@@ -215,7 +215,7 @@ function forkOutcomeText(outcome: ForkThreadOutcome): string {
 }
 
 /** 열린 로컬 대화를 분기하는 단추이다. 누르면 끝날 때까지 다시 누를 수 없다. */
-function ThreadForkButton({ label, onFork, testId }: { label: string; onFork(): Promise<void>; testId: string }) {
+function ThreadForkButton({ onFork, testId }: { onFork(): Promise<void>; testId: string }) {
   const [forking, setForking] = useState(false);
   const connected = useDesktopStore((state) => state.connection?.phase === "connected");
   const loaded = useDesktopStore((state) => state.transcript !== null && state.transcript.threadId === state.openThreadId);
@@ -224,9 +224,9 @@ function ThreadForkButton({ label, onFork, testId }: { label: string; onFork(): 
     void onFork().catch((error: unknown) => toast(errorText(error))).finally(() => setForking(false));
   };
   return (
-    <button type="button" className="chip-button" onClick={fork} disabled={forking || !connected || !loaded} title={FORK_HINT} aria-label={`${label}. ${FORK_HINT}`} data-testid={testId}>
+    <button type="button" className="chip-button" onClick={fork} disabled={forking || !connected || !loaded} title={FORK_HINT} aria-label={`채팅 브랜치. ${FORK_HINT}`} data-testid={testId}>
       <Icon name="branch" size={12} />
-      {forking ? "분기하는 중…" : label}
+      {forking ? "분기하는 중…" : "채팅 브랜치"}
     </button>
   );
 }
@@ -301,8 +301,8 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
               PR #{pullRequest.number}
             </span>
           )}
-          {/* 잠긴 대화에서는 배너에 이어쓰기 단추를 둔다. */}
-          {!writerElsewhere && <ThreadForkButton label="새 대화에서 이어쓰기" onFork={onFork} testId="thread-fork" />}
+          {/* 잠긴 대화에서는 입력창 자리의 카드에 이 단추를 둔다. */}
+          {!writerElsewhere && <ThreadForkButton onFork={onFork} testId="thread-fork" />}
         </div>
       )}
       <span className="bar-spacer" />
@@ -380,24 +380,26 @@ function SessionBanner() {
 }
 
 /**
- * 다른 Codex 앱이 열린 스레드의 쓰기 잠금을 가지고 있어서 읽기만 했을 때 보인다. "다시 연결"은 다시 구독을
- * 시도하고, 잠금이 아직 있으면 최신 기록을 다시 읽는다.
+ * 다른 Codex 앱이 열린 스레드의 쓰기 잠금을 가지고 있어서 읽기만 했을 때 입력창 자리에 보인다. "다시 시도"는 다시
+ * 구독을 시도하고, 잠금이 아직 있으면 최신 기록을 다시 읽는다.
  */
-function WriterElsewhereBanner({ onReconnect, onFork }: { onReconnect(): Promise<void>; onFork(): Promise<void> }) {
-  const writerElsewhere = useDesktopStore((state) => state.writerElsewhere);
+function WriterElsewhereCard({ onReconnect, onFork }: { onReconnect(): Promise<void>; onFork(): Promise<void> }) {
   const [reconnecting, setReconnecting] = useState(false);
-  if (!writerElsewhere) return null;
   const reconnect = () => {
     setReconnecting(true);
     void onReconnect().finally(() => setReconnecting(false));
   };
   return (
-    <div className="banner" data-testid="writer-elsewhere-banner">
-      <span className="warning">다른 Codex 앱이 이 스레드를 쓰고 있습니다. 다시 연결하면 최신 기록을 읽습니다. 새 대화에서 이어쓰면 마지막으로 끝난 턴까지 복사합니다. 작업 폴더는 원본과 공유합니다.</span>
+    <div className="composer composer-locked" role="group" aria-label="다른 앱에서 열려 있습니다" data-testid="writer-elsewhere-card">
+      <Icon name="lock" size={18} />
+      <div className="composer-locked-text">
+        <strong>다른 앱에서 열려 있습니다</strong>
+        <span className="muted">여기서 계속하려면 해당 위치에서 닫으세요. 채팅 브랜치는 마지막으로 끝난 턴까지 복사하고 같은 작업 폴더를 씁니다.</span>
+      </div>
       <button type="button" className="chip-button" onClick={reconnect} disabled={reconnecting} data-testid="writer-elsewhere-reconnect">
-        {reconnecting ? "연결하는 중…" : "다시 연결"}
+        {reconnecting ? "연결하는 중…" : "다시 시도"}
       </button>
-      <ThreadForkButton label="새 대화에서 이어쓰기" onFork={onFork} testId="writer-elsewhere-fork" />
+      <ThreadForkButton onFork={onFork} testId="writer-elsewhere-fork" />
     </div>
   );
 }
@@ -1073,6 +1075,7 @@ export function App() {
     return { review, mode };
   }, []);
   const openThreadId = useDesktopStore((state) => state.openThreadId);
+  const writerElsewhere = useDesktopStore((state) => state.writerElsewhere);
   // 열린 대화의 dot 일이다 (plan 45). 붙은 kernel 이 그 대화의 작업공간일 때만 읽는다.
   useDotJobsFeed(connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? dot : undefined,
     view === "thread" ? openThreadId : null, delegationsRevision);
@@ -1295,13 +1298,12 @@ export function App() {
             }} />}
             {view === "thread" && (
               <>
-                <WriterElsewhereBanner onReconnect={async () => session.current?.reopenThread()} onFork={forkOpenThread} />
                 <ForkedFromBanner onOpenThread={openThread} />
                 {/* 대화가 그리다 실패해도 입력창과 초안은 남는다. */}
                 <AreaBoundary resetKey={openThreadId ?? ""} area="대화">
                   <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()}
                     onDraftTask={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? openTaskEditor : undefined}
-                    onQuote={quoteIntoDraft} onFork={() => void forkOpenThread()}
+                    onQuote={writerElsewhere ? undefined : quoteIntoDraft} onFork={() => void forkOpenThread()}
                     onAnswer={(text) => {
                       const sender = session.current;
                       return submitAgentAnswer(window.akra.agentUi, openThreadId, text,
@@ -1312,6 +1314,7 @@ export function App() {
                 {/* 스레드마다 새로 만든다. 전송 중 표시와 오류가 다른 스레드의 입력창으로 넘어가지 않는다. 초안은 `uiStore` 에 남는다. */}
                 <Slot name="composer">
                 <Composer key={openThreadId ?? ""} actions={composerActions}
+                  editor={writerElsewhere && <WriterElsewhereCard onReconnect={async () => session.current?.reopenThread()} onFork={forkOpenThread} />}
                   after={(draft) => <DotSendButton draft={draft} />} above={<>
                   <DotJobsLine />
                   {mergedPr && cleanupIdentity && openThreadId && tree.cwd && <MergedThreadOffer

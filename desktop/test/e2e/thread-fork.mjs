@@ -1,4 +1,4 @@
-// 화면 시험 (#2625): 다른 Codex 앱이 쓰기 잠금을 가진 대화에서 "새 대화에서 이어쓰기"로 새 대화를 만든다. 실제 codex 와 턴은
+// 화면 시험 (#2625): 다른 Codex 앱이 쓰기 잠금을 가진 대화에서 "채팅 브랜치"로 새 대화를 만든다. 실제 codex 와 턴은
 // 쓰지 않는다 (가짜 Gateway 의 합성 답). userData 는 임시 폴더를 쓴다. AKRA_QA_SCREENSHOT_DIR 이 있으면 화면을 저장한다.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -67,11 +67,13 @@ try {
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
 
   await page.getByTestId("thread-entry").first().click();
-  await page.getByTestId("writer-elsewhere-banner").waitFor({ timeout: 15_000 });
+  await page.getByTestId("writer-elsewhere-card").waitFor({ timeout: 15_000 });
   const forkButton = page.getByTestId("writer-elsewhere-fork");
   await page.waitForFunction(() => !document.querySelector('[data-testid="writer-elsewhere-fork"]')?.hasAttribute("disabled"), null, { timeout: 10_000 });
-  check("the locked thread offers a chat fork next to reconnect", (await forkButton.textContent())?.includes("새 대화에서 이어쓰기") === true);
+  check("the locked thread offers a chat fork next to reconnect", (await forkButton.textContent())?.includes("채팅 브랜치") === true);
   check("the fork button explains that Git files are not separated", ((await forkButton.getAttribute("title")) ?? "").includes("Git 작업 파일과 브랜치는 나뉘지 않고"));
+  check("the locked card replaces the input", (await page.getByTestId("composer-input").count()) === 0 && (await page.getByTestId("composer-interrupt").count()) === 0);
+  check("the locked card offers a retry", (await page.getByTestId("writer-elsewhere-reconnect").textContent()) === "다시 시도");
   check("the top bar does not repeat the fork action on a locked thread", (await page.getByTestId("thread-fork").count()) === 0);
   if (shotDir) await page.screenshot({ path: join(shotDir, "locked-source.png"), animations: "disabled" });
 
@@ -84,16 +86,16 @@ try {
     JSON.stringify(methodsFor(SOURCE).slice(methodsFor(SOURCE).indexOf("thread/fork") - 2)) === JSON.stringify(["thread/read", "thread/turns/list", "thread/fork"]), JSON.stringify(methodsFor(SOURCE)));
   check("the fork is not resumed again", !methodsFor(CHILD).includes("thread/resume"), JSON.stringify(methodsFor(CHILD)));
   check("no turn is started", !requests.some((request) => request.method.startsWith("turn/")));
-  check("the read-only banner does not move to the fork", (await page.getByTestId("writer-elsewhere-banner").count()) === 0);
+  check("the locked card does not move to the fork", (await page.getByTestId("writer-elsewhere-card").count()) === 0);
   check("the fork shows the shared-folder warning", ((await page.getByTestId("forked-from-banner").textContent()) ?? "").includes("같은 작업 폴더"));
   check("the sidebar marks the fork once", (await page.getByTestId("fork-badge").count()) === 1);
   check("the fork shows the inherited history", (await page.getByTestId("turn").count()) === 2);
   check("the fork accepts input", !(await page.getByTestId("composer-input").isDisabled()));
-  check("a normal thread offers the fork action in the top bar", (await page.getByTestId("thread-fork").textContent())?.includes("새 대화에서 이어쓰기") === true);
+  check("a normal thread offers the fork action in the top bar", (await page.getByTestId("thread-fork").textContent())?.includes("채팅 브랜치") === true);
   if (shotDir) await page.screenshot({ path: join(shotDir, "forked-thread.png"), animations: "disabled" });
 
   await page.getByTestId("forked-from-open").click();
-  await page.getByTestId("writer-elsewhere-banner").waitFor({ timeout: 15_000 });
+  await page.getByTestId("writer-elsewhere-card").waitFor({ timeout: 15_000 });
   check("the source opens again from the fork", (await page.getByTestId("forked-from-banner").count()) === 0);
 
   // renderer 를 다시 시작하면 목록은 계보 없는 자식만 준다. 다시 열 때 서버 메타데이터로 복원해야 한다.
@@ -108,7 +110,7 @@ try {
   check("restoring lineage does not create another fork or start a turn", requests.filter((request) => request.method === "thread/fork").length === 1
     && !requests.some((request) => request.method.startsWith("turn/")));
   await page.getByTestId("forked-from-open").click();
-  await page.getByTestId("writer-elsewhere-banner").waitFor({ timeout: 15_000 });
+  await page.getByTestId("writer-elsewhere-card").waitFor({ timeout: 15_000 });
 
   // 결과 불명 뒤의 두 번째 분기는 renderer 재시작 뒤에도 먼저 묻는다.
   malformedFork = true;
@@ -121,7 +123,7 @@ try {
   await page.reload();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
-  await page.getByTestId("writer-elsewhere-banner").waitFor({ timeout: 15_000 });
+  await page.getByTestId("writer-elsewhere-card").waitFor({ timeout: 15_000 });
   await page.waitForFunction(() => !document.querySelector('[data-testid="writer-elsewhere-fork"]')?.hasAttribute("disabled"), null, { timeout: 10_000 });
   await forkButton.click();
   const question = page.getByRole("alertdialog", { name: "다시 분기" });

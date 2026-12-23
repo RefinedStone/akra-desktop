@@ -2525,6 +2525,21 @@ button.issues-title:hover {
   position: relative;
 }
 
+/* 다른 앱이 쓰는 대화의 입력창 자리에 보이는 카드이다. */
+.composer-locked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 14px 16px;
+}
+
+.composer-locked-text {
+  display: grid;
+  flex: 1 1 240px;
+  gap: 2px;
+}
+
 .mention-list {
   position: absolute;
   bottom: 100%;

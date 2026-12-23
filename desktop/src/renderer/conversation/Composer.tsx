@@ -128,7 +128,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   // 원격 보기에서는 그 호스트의 저장소를 읽는다 (plan 37 A2). 로컬에서는 기본값인 로컬 저장소이다.
   const connected = useConversationStore((state) => state.connection?.phase === "connected");
   const transcript = useConversationStore((state) => (home ? null : state.transcript));
-  // 다른 Codex 앱이 쓰기 잠금을 가진 스레드는 읽기만 한다. 보내기는 위의 배너에서 다시 연결한 뒤에 된다.
+  // 다른 Codex 앱이 쓰기 잠금을 가진 스레드는 읽기만 한다. 로컬 대화는 `editor` 자리에 잠금 카드를 보인다.
   const writerElsewhere = useConversationStore((state) => !home && state.writerElsewhere);
   const inProgress = isTurnInProgress(transcript);
   const steerBlocked = inProgress && actions.steer === false;
@@ -600,7 +600,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
         </div>}
         {editor && fileCards}
         {editor && <div data-agent-deny style={{ display: "contents" }}>{editor}</div>}
-        {editor && inProgress && <button type="button" className="button" disabled={!connected || sending}
+        {editor && inProgress && !writerElsewhere && <button type="button" className="button" disabled={!connected || sending}
           onClick={() => void run(actions.interrupt)} data-testid="composer-interrupt">진행 중인 턴 중단</button>}
         {!editor && <div className="composer">
           {nextTurn && <div data-agent-deny style={{ display: "contents" }}><NextTurnNotice key={nextTurn.threadId} {...nextTurn} /></div>}

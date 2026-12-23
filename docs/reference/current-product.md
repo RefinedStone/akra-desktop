@@ -1470,11 +1470,11 @@ The Gateway records the external documents that a thread mentions, without a mod
   button also binds the fields of surfaces nested inside its surface, so preparing `send` locks the attachment cards.
   Codex allows one writer process per thread. When another Codex process (for example the Codex app) holds the
   thread's writer lock, `thread/resume` fails with `already has an active writer`. Desktop then opens the thread
-  read-only with `thread/read` and `thread/turns/list`, shows a banner, and disables the composer. The banner's
-  "다시 연결" tries `thread/resume` again and reads the newest history when the lock is still held
+  read-only with `thread/read` and `thread/turns/list`, and shows a lock card in place of the composer input. A saved
+  draft stays stored and returns with the input. The card's "다시 시도" tries `thread/resume` again and reads the newest history when the lock is still held
   (`desktop/src/renderer/session/desktopSession.ts`).
-  Conversation fork (#2625, first slice): the writer-lock banner and the top bar of a normal local thread both show "새 대화에서 이어쓰기".
-  The locked-thread banner explains that the fork shares the original working directory. Both send one official `thread/fork` through the existing
+  Conversation fork (#2625, first slice): the writer-lock card and the top bar of a normal local thread both show "채팅 브랜치".
+  The lock card explains that the fork shares the original working directory. Both send one official `thread/fork` through the existing
   Gateway path with `lastTurnId` pinned to the newest finished turn (completed, interrupted, or failed) read just
   before the request, `excludeTurns: true`, and `ephemeral: false`. A turn that is still running is not copied.
   The source gets only `thread/read` and `thread/turns/list`: no resume, turn, or unsubscribe. No prompt is sent
