@@ -17,8 +17,8 @@ use crate::domain::planning::ManualPromptMainSessionHandoff;
 
 mod issue_binding_pause;
 pub use issue_binding_pause::IssueBindingPauseReceiptRecord;
-#[cfg(test)]
-pub(crate) use issue_binding_pause::sample_issue_binding_pause_event;
+#[cfg(any(test, feature = "test-support"))]
+pub use issue_binding_pause::sample_issue_binding_pause_event;
 
 mod issue_feedback;
 pub use issue_feedback::{IssueClosureRecordOrigin, IssueFeedbackRecordAction};
@@ -33,14 +33,14 @@ pub use issue_decision::{
 };
 
 mod task_evidence;
-#[cfg(test)]
-pub(crate) use task_evidence::sample_task_evidence_events;
+#[cfg(any(test, feature = "test-support"))]
+pub use task_evidence::sample_task_evidence_events;
 pub use task_evidence::{
     TaskCriterionEvidenceRecord, TaskCriterionWaiverActor, TaskCriterionWaiverRecord,
 };
 mod task_verification;
-#[cfg(test)]
-pub(crate) use task_verification::sample_task_verification_event;
+#[cfg(any(test, feature = "test-support"))]
+pub use task_verification::sample_task_verification_event;
 pub use task_verification::{TaskVerificationAttemptRecord, TaskVerificationRecord};
 
 /*

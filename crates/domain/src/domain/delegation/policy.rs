@@ -5,18 +5,18 @@ use serde::{Deserialize, Serialize};
 
 use super::{DotChoices, DotSettings, Effect, EndReason};
 
-pub(crate) const CHAT: &str = "chatgpt_chat";
-pub(crate) const CODEX: &str = "codex_thread";
-pub(crate) const OPENAI_TEXT: &str = "openai_text";
+pub const CHAT: &str = "chatgpt_chat";
+pub const CODEX: &str = "codex_thread";
+pub const OPENAI_TEXT: &str = "openai_text";
 /// dot 메시지 방에 맡기는 백엔드이다 (plan 43). 저장소의 내용을 클라우드로 보내므로 사용자와 저장소가 모두 켜야 한다.
-pub(crate) const DOT_ROOM: &str = "dot_room";
+pub const DOT_ROOM: &str = "dot_room";
 /// 지금 정책이 `dot_room` 을 켜지 않았다 (또는 dots 계정을 확인하지 못했다). 장애가 아니다: 기다리던 작업은 보내기 전
 /// 검사가 사람에게 넘기고, 다른 경로로 보내지 않는다 (§5.4.1).
-pub(crate) const DOT_BACKEND_DISABLED: &str = "dot_backend_disabled";
-pub(crate) const DEFAULT_DEADLINE_MS: i64 = 30 * 60 * 1000;
+pub const DOT_BACKEND_DISABLED: &str = "dot_backend_disabled";
+pub const DEFAULT_DEADLINE_MS: i64 = 30 * 60 * 1000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct Route {
+pub struct Route {
     pub revision: String,
     pub backends: Vec<Backend>,
     pub fall_back_on: Vec<EndReason>,
@@ -31,7 +31,7 @@ pub(crate) struct Route {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct Backend {
+pub struct Backend {
     pub name: String,
     pub kind: String,
     pub model: Option<String>,
@@ -45,7 +45,7 @@ pub(crate) struct Backend {
 
 /// `dot_room` 경로의 값이다. 작업과 함께 장부에 남아, 보내기 전에 지금 정책과 견준다 (plan 43 §5.4, §5.4.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct DotRoute {
+pub struct DotRoute {
     pub dot_id: String,
     pub workspace: String,
     pub subagent_model: String,
@@ -62,7 +62,7 @@ pub(crate) struct DotRoute {
 }
 
 impl DotRoute {
-    pub(crate) fn choices(&self) -> DotChoices {
+    pub fn choices(&self) -> DotChoices {
         let or_default = |list: &[String], default: &str| {
             if list.is_empty() {
                 vec![default.to_owned()]
@@ -79,7 +79,7 @@ impl DotRoute {
     }
 
     /// 빈 칸을 기본값으로 채운다. 목록에 없는 값은 거절한다: 다른 값으로 바꾸어 보내지 않는다 (§5.2).
-    pub(crate) fn resolve(&self, requested: &DotSettings) -> Result<DotSettings> {
+    pub fn resolve(&self, requested: &DotSettings) -> Result<DotSettings> {
         let resolved = DotSettings {
             model: Some(
                 requested
@@ -99,7 +99,7 @@ impl DotRoute {
     }
 
     /// 값이 지금 목록에 있다. 빈 칸은 기본값이므로 늘 있다.
-    pub(crate) fn allows(&self, settings: &DotSettings) -> bool {
+    pub fn allows(&self, settings: &DotSettings) -> bool {
         let choices = self.choices();
         settings
             .model
@@ -112,7 +112,7 @@ impl DotRoute {
     }
 
     /// 이 경로 값 (계정의 지문, dot, 작업공간, 기본값, 목록) 의 판이다 (plan 45 §5.2). 식별자를 드러내지 않는다.
-    pub(crate) fn target_version(&self) -> String {
+    pub fn target_version(&self) -> String {
         use sha2::{Digest, Sha256};
         let digest = Sha256::digest(serde_json::to_vec(self).unwrap_or_default());
         digest[..8]
@@ -122,7 +122,7 @@ impl DotRoute {
     }
 
     /// 목록을 뺀 결속 값이 같다 (plan 43 §5.4.1).
-    pub(crate) fn same_binding(&self, other: &Self) -> bool {
+    pub fn same_binding(&self, other: &Self) -> bool {
         let bound = |route: &Self| Self {
             subagent_models: Vec::new(),
             subagent_efforts: Vec::new(),
@@ -162,7 +162,7 @@ impl Default for Route {
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct PolicyFile {
+pub struct PolicyFile {
     pub schema_version: Option<u32>,
     #[serde(default)]
     pub backend: BTreeMap<String, BackendFile>,
@@ -174,7 +174,7 @@ pub(crate) struct PolicyFile {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct BackendFile {
+pub struct BackendFile {
     pub kind: Option<String>,
     pub enabled: Option<bool>,
     pub model: Option<String>,
@@ -206,7 +206,7 @@ impl BackendFile {
 
 #[derive(Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum ToolAccess {
+pub enum ToolAccess {
     None,
     LocalRead,
     Tunnel,
@@ -214,14 +214,14 @@ pub(crate) enum ToolAccess {
 
 #[derive(Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Session {
+pub enum Session {
     New,
     Temporary,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Mode {
+pub enum Mode {
     Off,
     Observe,
     On,
@@ -229,7 +229,7 @@ pub(crate) enum Mode {
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct FeatureFile {
+pub struct FeatureFile {
     pub mode: Option<Mode>,
     pub route: Option<Vec<String>>,
     pub fall_back_on: Option<Vec<EndReason>>,
@@ -238,14 +238,14 @@ pub(crate) struct FeatureFile {
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct BudgetFile {
+pub struct BudgetFile {
     pub max_running: Option<u32>,
     pub max_started_per_day: Option<u32>,
 }
 
 /// 작업공간을 모르는 경로이다 (시험용). `dot_room` 은 작업공간 하나에서만 쓰므로 이 경로에는 들지 않는다.
-#[cfg(test)]
-pub(crate) fn resolve(
+#[cfg(any(test, feature = "test-support"))]
+pub fn resolve(
     user: PolicyFile,
     repo: PolicyFile,
     feature: &str,
@@ -256,7 +256,7 @@ pub(crate) fn resolve(
 
 /// `is_this_workspace` 는 사용자 정책이 적은 작업공간 경로가 이 저장소의 작업공간과 같은 실제 폴더인지 답한다.
 /// 확인하지 못하면 false 이다. `dot_room` 은 true 일 때만 경로에 든다 (plan 43 §5.4).
-pub(crate) fn resolve_for(
+pub fn resolve_for(
     user: PolicyFile,
     repo: PolicyFile,
     feature: &str,
@@ -566,12 +566,12 @@ fn dot_route(backend: Option<&BackendFile>) -> Result<DotRoute> {
 }
 
 /// 정책이 아는 백엔드 종류이다.
-pub(crate) fn is_backend_kind(kind: &str) -> bool {
+pub fn is_backend_kind(kind: &str) -> bool {
     matches!(kind, CHAT | CODEX | OPENAI_TEXT | DOT_ROOM)
 }
 
 /// 사용자 정책의 `dot_room` 이 허용한 작업공간이다. 설정이 없으면 없다.
-pub(crate) fn dot_workspace(user: &PolicyFile) -> Option<&str> {
+pub fn dot_workspace(user: &PolicyFile) -> Option<&str> {
     user.backend
         .iter()
         .find(|(name, backend)| backend.kind.as_deref().unwrap_or(name) == DOT_ROOM)

@@ -4,7 +4,7 @@
 
 /// 한 번 읽은 계정 사용량이다 (로컬 app-server `account/rateLimits/read` 의 `codex` 버킷).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct UsageReading {
+pub struct UsageReading {
     /// 계정 지문이다. 같은 계정인지 견주는 데만 쓴다. 기록하지 않는다.
     pub account: String,
     pub limit_id: String,
@@ -13,7 +13,7 @@ pub(crate) struct UsageReading {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct UsageWindow {
+pub struct UsageWindow {
     /// `primary` 나 `secondary` 이다.
     pub slot: &'static str,
     pub minutes: Option<i64>,
@@ -23,7 +23,7 @@ pub(crate) struct UsageWindow {
 
 /// dot 시도 하나의 계정 사용량 변화이다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UsageChange {
+pub enum UsageChange {
     /// 퍼센트 포인트이다. 창 여럿이면 가장 큰 차이이다.
     Points(i32),
     /// 읽지 못했거나, 계정, 버킷, 창이 다르다. 넘음으로도, 넘지 않음으로도 세지 않는다.
@@ -32,10 +32,7 @@ pub(crate) enum UsageChange {
 
 /// 앞뒤 읽기의 차이이다. 계정, 버킷, 창(자리, 길이, 초기화 시각)이 모두 같을 때만 숫자이다. 창이 그 사이에 초기화되면
 /// 차이가 실제보다 작거나 음수이므로 모른다.
-pub(crate) fn usage_change(
-    before: Option<&UsageReading>,
-    after: Option<&UsageReading>,
-) -> UsageChange {
+pub fn usage_change(before: Option<&UsageReading>, after: Option<&UsageReading>) -> UsageChange {
     let (Some(before), Some(after)) = (before, after) else {
         return UsageChange::Unknown;
     };

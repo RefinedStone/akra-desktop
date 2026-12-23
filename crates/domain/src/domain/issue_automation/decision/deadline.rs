@@ -32,7 +32,7 @@ pub struct IssueDecisionReminder {
 
 impl IssueDecisionRequest {
     /// None은 변경할 일이 없는 wait이다. 이미 확정된 답과 낡은 기준을 먼저 처리한다.
-    pub(crate) fn timeout_for_gate(
+    pub fn timeout_for_gate(
         &self,
         current_basis: &IssueDecisionBasis,
         gate_action: IssueAutomationGateAction,

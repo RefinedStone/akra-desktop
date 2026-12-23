@@ -209,7 +209,7 @@ fn validate_conditions(
     Ok(())
 }
 
-pub(crate) fn validate_gate_action(
+pub fn validate_gate_action(
     mode: IssueAutomationAutonomy,
     gate: IssueAutomationGate,
     action: IssueAutomationGateAction,
@@ -233,7 +233,7 @@ pub(crate) fn validate_gate_action(
     Ok(())
 }
 
-pub(crate) fn validate_text_value(
+pub fn validate_text_value(
     value: &str,
     field: &'static str,
 ) -> Result<(), IssueAutomationPolicyValueError> {
@@ -245,7 +245,7 @@ pub(crate) fn validate_text_value(
 
 /// 문법만 검증한다. **는 독립 segment이며 0개 이상의 경로 segment를 뜻한다.
 /// *와 ?는 하나의 segment 안에서만 쓰고, [], {}, !, escape 문법은 지원하지 않는다.
-pub(crate) fn validate_glob(
+pub fn validate_glob(
     value: &str,
     field: &'static str,
 ) -> Result<(), IssueAutomationPolicyValueError> {
@@ -267,7 +267,7 @@ pub(crate) fn validate_glob(
     Ok(())
 }
 
-pub(crate) fn validate_repository(value: &str) -> Result<(), IssueAutomationPolicyValueError> {
+pub fn validate_repository(value: &str) -> Result<(), IssueAutomationPolicyValueError> {
     let invalid_repository = || invalid("binding.github.repository", "owner_and_name_required");
     let Some((owner, name)) = value.split_once('/') else {
         return Err(invalid_repository());

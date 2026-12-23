@@ -1333,7 +1333,7 @@ impl ConversationProgressiveActivityBatch {
         Ok(())
     }
 
-    pub(crate) fn try_merge_from(
+    pub fn try_merge_from(
         &mut self,
         newer: Self,
     ) -> Result<(), ConversationProgressiveActivityRejection> {
@@ -1422,7 +1422,7 @@ impl ConversationProgressiveActivityBatch {
         Ok(())
     }
 
-    pub(crate) fn validate_publication_merge_candidate(
+    pub fn validate_publication_merge_candidate(
         &self,
         newer: &Self,
     ) -> Result<(), ConversationProgressiveActivityRejection> {
@@ -1528,7 +1528,7 @@ impl ConversationProgressiveActivityBatch {
         Ok(())
     }
 
-    pub(crate) fn record_superseded_publication(
+    pub fn record_superseded_publication(
         &mut self,
     ) -> Result<(), ConversationProgressiveActivityRejection> {
         self.superseded_publication_count = self
@@ -1538,7 +1538,7 @@ impl ConversationProgressiveActivityBatch {
         Ok(())
     }
 
-    pub(crate) fn discard_retained_records(&mut self) {
+    pub fn discard_retained_records(&mut self) {
         let discarded = self.records.iter().fold(0u64, |total, record| {
             total.saturating_add(record.observation_count)
         });
@@ -1600,8 +1600,8 @@ impl ConversationProgressiveActivityBatch {
         self.unknown_observation_count
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_incomplete_counters_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_incomplete_counters_for_test(
         &mut self,
         coalesced: u64,
         payload_truncations: u64,

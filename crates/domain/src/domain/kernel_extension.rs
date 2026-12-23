@@ -7,7 +7,7 @@ pub const EXTENSION_API_VERSION: u32 = 1;
 
 /// Server-owned identity for a call through the extension application boundary.
 #[derive(Debug, Clone)]
-pub(crate) struct ExtensionContext {
+pub struct ExtensionContext {
     pub host_id: String,
     pub generation: String,
     pub connection_id: String,

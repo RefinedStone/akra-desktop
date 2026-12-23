@@ -2,17 +2,17 @@ use super::{Action, Activity, GoalConflict, GoalReadiness, Outcome, Sample};
 use crate::domain::delegation::{AccountMatch, Delivery, Phase as PagePhase, TunnelConnection};
 use serde::{Deserialize, Serialize};
 
-pub(crate) const STALL_MS: i64 = 5 * 60 * 1000;
-pub(crate) const PAGE_MAX_AGE_MS: i64 = 30_000;
+pub const STALL_MS: i64 = 5 * 60 * 1000;
+pub const PAGE_MAX_AGE_MS: i64 = 30_000;
 // The existing account health check runs once per minute.
 const TUNNEL_MAX_AGE_MS: i64 = 90_000;
 
-pub(crate) fn observation_is_fresh(at: i64, now: i64) -> bool {
+pub fn observation_is_fresh(at: i64, now: i64) -> bool {
     at > 0 && (0..=PAGE_MAX_AGE_MS).contains(&now.saturating_sub(at))
 }
 
 impl Activity {
-    pub(crate) fn ready_for_followup(&self, now: i64) -> bool {
+    pub fn ready_for_followup(&self, now: i64) -> bool {
         observation_is_fresh(self.observed_at, now)
             && self.marker_is_fresh(now)
             && self.account_match == AccountMatch::Match
@@ -32,7 +32,7 @@ impl Activity {
 
     /// Full automation without a local tool record: the same checks, with the answer's own
     /// processesFinished report as the termination proof.
-    pub(crate) fn ready_for_followup_without_tool_record(&self, now: i64) -> bool {
+    pub fn ready_for_followup_without_tool_record(&self, now: i64) -> bool {
         Self {
             available: true,
             calls: 0,
@@ -41,7 +41,7 @@ impl Activity {
         .ready_for_followup(now)
     }
 
-    pub(crate) fn marker_is_fresh(&self, now: i64) -> bool {
+    pub fn marker_is_fresh(&self, now: i64) -> bool {
         self.room_match == Some(true)
             && self
                 .marker_observed_at
@@ -66,7 +66,7 @@ impl Activity {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum RecoveryState {
+pub enum RecoveryState {
     AwaitingFreshObservation,
     Observing,
     Stalled,
@@ -91,7 +91,7 @@ pub(crate) enum RecoveryState {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum RecoveryAction {
+pub enum RecoveryAction {
     Observe,
     Wait,
     Review,
@@ -103,7 +103,7 @@ pub(crate) enum RecoveryAction {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct RecoveryStatus {
+pub struct RecoveryStatus {
     pub state: RecoveryState,
     pub next_action: RecoveryAction,
     pub page_observed_at: Option<i64>,
@@ -113,14 +113,14 @@ pub(crate) struct RecoveryStatus {
     pub can_stop: bool,
 }
 
-pub(crate) struct RecoveryDecision {
+pub struct RecoveryDecision {
     pub action: Action,
     pub status: RecoveryStatus,
     pub reason: &'static str,
     pub fresh: bool,
 }
 
-pub(crate) fn assess(
+pub fn assess(
     sample: &Sample,
     progress: i64,
     previous_page_at: Option<i64>,

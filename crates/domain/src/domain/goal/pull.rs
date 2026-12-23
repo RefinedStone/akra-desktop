@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct PullLink {
+pub struct PullLink {
     pub repository: String,
     pub number: u64,
     pub base: String,
@@ -36,7 +36,7 @@ impl PullLink {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct PullReceipt {
+pub struct PullReceipt {
     pub merge_commit: String,
     pub merged_at: i64,
     pub merged_by: String,
@@ -50,7 +50,7 @@ pub(crate) struct PullReceipt {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GoalPull {
+pub struct GoalPull {
     pub link: PullLink,
     pub task_id: String,
     pub plan_version: u64,
@@ -60,7 +60,7 @@ pub(crate) struct GoalPull {
     pub next_check_at: i64,
 }
 
-pub(crate) enum PullObservation {
+pub enum PullObservation {
     Loading,
     Unavailable,
     Open,

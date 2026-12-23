@@ -2,7 +2,7 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperatorAlert {
     pub(crate) kind: OperatorAlertKind,
-    pub(crate) title: String,
+    pub title: String,
     pub(crate) detail: String,
     pub(crate) audible: bool,
 }
@@ -13,7 +13,7 @@ pub(crate) enum OperatorAlertKind {
 }
 
 impl OperatorAlert {
-    pub(crate) fn planning_queue_drained() -> Self {
+    pub fn planning_queue_drained() -> Self {
         Self {
             kind: OperatorAlertKind::PlanningQueueDrained,
             title: "All planning tasks complete".to_string(),

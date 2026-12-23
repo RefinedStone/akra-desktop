@@ -21,23 +21,23 @@ pub enum RuntimeWorkspaceStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeProjection {
-    pub(crate) workspace_present: bool,
-    pub(crate) workspace_status: RuntimeWorkspaceStatus,
+    pub workspace_present: bool,
+    pub workspace_status: RuntimeWorkspaceStatus,
     // Accepted planning authority revision observed while this projection was built.
     // This is distinct from the semantic task signature: the revision is the
     // optimistic-concurrency/version fact shared by operator surfaces.
-    pub(crate) planning_revision: Option<i64>,
-    pub(crate) prompt_fragment: Option<String>,
-    pub(crate) queue_summary: Option<String>,
-    pub(crate) proposal_summary: Option<String>,
-    pub(crate) queue_idle_policy: QueueIdlePolicy,
-    pub(crate) queue_idle_prompt_path: Option<String>,
-    pub(crate) queue_head: Option<PriorityQueueTask>,
-    pub(crate) queue_projection: Option<PriorityQueueProjection>,
-    pub(crate) task_authority_signature: Option<u64>,
-    pub(crate) queue_head_task_signature: Option<u64>,
-    pub(crate) failure_reason: Option<String>,
-    pub(crate) auto_follow_pause_reason: Option<String>,
+    pub planning_revision: Option<i64>,
+    pub prompt_fragment: Option<String>,
+    pub queue_summary: Option<String>,
+    pub proposal_summary: Option<String>,
+    pub queue_idle_policy: QueueIdlePolicy,
+    pub queue_idle_prompt_path: Option<String>,
+    pub queue_head: Option<PriorityQueueTask>,
+    pub queue_projection: Option<PriorityQueueProjection>,
+    pub task_authority_signature: Option<u64>,
+    pub queue_head_task_signature: Option<u64>,
+    pub failure_reason: Option<String>,
+    pub auto_follow_pause_reason: Option<String>,
 }
 
 impl RuntimeProjection {
@@ -226,8 +226,8 @@ impl RuntimeProjection {
         projection
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_test_signatures(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_test_signatures(
         &self,
         task_authority_signature: Option<u64>,
         queue_head_task_signature: Option<u64>,
@@ -641,6 +641,16 @@ impl PostTurnContinuationPermit {
         (self.generation.load(Ordering::SeqCst) == self.observed_generation
             && self.request_valid.load(Ordering::SeqCst))
         .then(operation)
+    }
+}
+
+impl akra_verification::continuation::TaskVerificationContinuation for PostTurnContinuationPermit {
+    fn is_current(&self) -> bool {
+        PostTurnContinuationPermit::is_current(self)
+    }
+
+    fn with_current_commit(&self, operation: &mut dyn FnMut()) -> bool {
+        self.with_current(operation).is_some()
     }
 }
 

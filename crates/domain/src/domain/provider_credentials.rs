@@ -566,7 +566,7 @@ fn secret_fingerprint(binding: &[u8; 32], token: &[u8]) -> [u8; 32] {
     digest.finalize().into()
 }
 
-pub(crate) fn encode_secret_capsules(
+pub fn encode_secret_capsules(
     connection: &StoredConnection,
     token: &SecretToken,
 ) -> CredentialResult<Vec<Zeroizing<Vec<u8>>>> {
@@ -590,7 +590,7 @@ pub(crate) fn encode_secret_capsules(
     Ok(capsules)
 }
 
-pub(crate) fn capsule_has_binding(
+pub fn capsule_has_binding(
     connection: &StoredConnection,
     index: u16,
     capsule: &[u8],
@@ -604,7 +604,7 @@ pub(crate) fn capsule_has_binding(
         && capsule[74..76] == connection.part_count.to_le_bytes())
 }
 
-pub(crate) fn decode_secret_capsules(
+pub fn decode_secret_capsules(
     connection: &StoredConnection,
     capsules: &[Zeroizing<Vec<u8>>],
 ) -> CredentialResult<SecretToken> {

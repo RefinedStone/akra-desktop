@@ -1,1 +1,1 @@
-pub(crate) mod tech_blog;
+pub mod tech_blog;

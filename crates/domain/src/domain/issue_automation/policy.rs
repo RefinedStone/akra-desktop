@@ -16,7 +16,7 @@ pub use jira::{IssueAutomationJiraBinding, IssueAutomationJiraCloseTransition};
 pub use linear::{IssueAutomationLinearBinding, IssueAutomationLinearCloseState};
 
 pub use validation::IssueAutomationPolicyValueError;
-pub(crate) use validation::{
+pub use validation::{
     validate_gate_action, validate_glob, validate_repository, validate_text_value,
 };
 
@@ -353,7 +353,7 @@ impl IssueAutomationPolicy {
         policy
     }
 
-    pub(crate) fn normalize(&mut self) {
+    pub fn normalize(&mut self) {
         self.binding.github.mode = self.binding.github.mode.min(self.authority.autonomy_cap);
         if let Some(jira) = &mut self.binding.jira {
             jira.mode = jira

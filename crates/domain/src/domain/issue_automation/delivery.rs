@@ -167,7 +167,7 @@ pub fn assess_delivery_diff(
     Ok(verdict)
 }
 
-pub(crate) fn validate_commit_range(base: &str, source: &str) -> Result<(), String> {
+pub fn validate_commit_range(base: &str, source: &str) -> Result<(), String> {
     let exact_sha = |sha: &str| {
         matches!(sha.len(), 40 | 64)
             && sha

@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-pub(crate) const APP_SERVER_PROMPT_LOG_MAX_ITEMS_PER_DIRECTION: usize = 16;
-pub(crate) const APP_SERVER_PROMPT_LOG_MAX_BODY_CHARS: usize = 16_384;
-pub(crate) const APP_SERVER_PROMPT_LOG_MAX_METADATA_CHARS: usize = 1_024;
+pub const APP_SERVER_PROMPT_LOG_MAX_ITEMS_PER_DIRECTION: usize = 16;
+pub const APP_SERVER_PROMPT_LOG_MAX_BODY_CHARS: usize = 16_384;
+pub const APP_SERVER_PROMPT_LOG_MAX_METADATA_CHARS: usize = 1_024;
 const APP_SERVER_PROMPT_LOG_TRUNCATION_MARKER: &str =
     "\n[truncated by Akra prompt-log retention policy]";
 
@@ -98,7 +98,7 @@ impl AppServerPromptInteractionRecord {
             .sum()
     }
 
-    pub(crate) fn into_bounded(mut self) -> Self {
+    pub fn into_bounded(mut self) -> Self {
         truncate_prompt_log_string(
             &mut self.interaction_id,
             APP_SERVER_PROMPT_LOG_MAX_METADATA_CHARS,
@@ -156,7 +156,7 @@ impl AppServerPromptInteractionRecord {
     }
 }
 
-pub(crate) fn bounded_prompt_log_string(value: &str, max_chars: usize) -> String {
+pub fn bounded_prompt_log_string(value: &str, max_chars: usize) -> String {
     if value.chars().nth(max_chars).is_none() {
         return value.to_string();
     }

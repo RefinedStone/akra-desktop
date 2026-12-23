@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Task {
+pub struct Task {
     pub id: String,
     pub title: String,
     pub depends_on: Vec<String>,
@@ -17,21 +17,21 @@ pub(crate) struct Task {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct PublicationSelection {
+pub struct PublicationSelection {
     pub epic_issue: Option<u64>,
     pub tasks: Vec<PublicationTask>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct PublicationTask {
+pub struct PublicationTask {
     pub task_id: String,
     pub issue_number: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum Phase {
+pub enum Phase {
     Planning,
     Review,
     Queued,
@@ -47,7 +47,7 @@ pub(crate) enum Phase {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Action {
+pub enum Action {
     Wait,
     Inspect,
     Hold(&'static str),
@@ -58,7 +58,7 @@ pub(crate) enum Action {
 /// A live, non-secret admission observation. Ready does not grant send permission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum GoalReadiness {
+pub enum GoalReadiness {
     Ready,
     LoginRequired,
     AccountMismatch,
@@ -69,7 +69,7 @@ pub(crate) enum GoalReadiness {
 }
 
 impl GoalReadiness {
-    pub(crate) fn reason(self) -> &'static str {
+    pub fn reason(self) -> &'static str {
         match self {
             Self::Ready => "ChatGPT 계정 확인 완료",
             Self::LoginRequired => "ChatGPT 로그인이 필요합니다",
@@ -81,7 +81,7 @@ impl GoalReadiness {
         }
     }
 
-    pub(crate) fn code(self) -> &'static str {
+    pub fn code(self) -> &'static str {
         match self {
             Self::Ready => "goal_ready",
             Self::LoginRequired => "goal_login_required",
@@ -95,7 +95,7 @@ impl GoalReadiness {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Activity {
+pub struct Activity {
     pub available: bool,
     pub tool_receipt: ToolReceipt,
     pub terminal: bool,
@@ -124,7 +124,7 @@ pub(crate) struct Activity {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TunnelSignal {
+pub struct TunnelSignal {
     pub observed_at: i64,
     pub connection: TunnelConnection,
 }
@@ -133,7 +133,7 @@ pub(crate) struct TunnelSignal {
 /// transcript text, paths or session fingerprints cross this boundary.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ToolReceipt {
+pub struct ToolReceipt {
     pub state: ToolReceiptState,
     pub observed_at: Option<i64>,
     pub expires_at: Option<i64>,
@@ -143,14 +143,14 @@ pub(crate) struct ToolReceipt {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum ToolReceiptLimit {
+pub enum ToolReceiptLimit {
     LegacyReader,
     UnknownWriter,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum ToolReceiptState {
+pub enum ToolReceiptState {
     #[default]
     Unobserved,
     NoToolHost,
@@ -165,7 +165,7 @@ pub(crate) enum ToolReceiptState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Outcome {
+pub enum Outcome {
     Missing,
     NotSent,
     DriverMissing,
@@ -178,7 +178,7 @@ pub(crate) enum Outcome {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum GoalConflict {
+pub enum GoalConflict {
     Account,
     Conversation,
     ToolHost,
@@ -205,7 +205,7 @@ impl std::fmt::Display for GoalConflict {
 impl std::error::Error for GoalConflict {}
 
 #[derive(Clone, Debug)]
-pub(crate) struct Room {
+pub struct Room {
     pub target: Option<crate::domain::goal_orchestration::model::ExecutionTarget>,
     pub thread_id: String,
     pub host: String,
@@ -217,13 +217,13 @@ pub(crate) struct Room {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Sample {
+pub struct Sample {
     pub state: Outcome,
     pub activity: Activity,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Evidence {
+pub enum Evidence {
     Pass,
     Fail(String),
     Pending,
@@ -232,7 +232,7 @@ pub(crate) enum Evidence {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum CriterionSource {
+pub enum CriterionSource {
     WorkspaceFile,
     HostVerification,
     GithubCheck,
@@ -241,7 +241,7 @@ pub(crate) enum CriterionSource {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum CriterionStatus {
+pub enum CriterionStatus {
     Passed,
     Failed,
     Pending,
@@ -261,14 +261,14 @@ impl From<&Evidence> for CriterionStatus {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct CriterionVerification {
+pub struct CriterionVerification {
     pub index: usize,
     pub source: CriterionSource,
     pub status: CriterionStatus,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct VerificationEvidence {
+pub struct VerificationEvidence {
     pub result: Evidence,
     pub criteria: Vec<CriterionVerification>,
     pub source: Option<GoalVerificationSource>,
@@ -277,14 +277,14 @@ pub(crate) struct VerificationEvidence {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GoalVerificationSource {
+pub struct GoalVerificationSource {
     pub tree: crate::domain::planning::evidence::TaskEvidenceTree,
     pub github_repository: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GoalVerificationRecord {
+pub struct GoalVerificationRecord {
     pub plan_version: u64,
     pub task_id: String,
     pub attempt: u64,
@@ -297,13 +297,13 @@ pub(crate) struct GoalVerificationRecord {
     pub next_check_at: Option<i64>,
 }
 mod recovery;
-pub(crate) use recovery::*;
+pub use recovery::*;
 mod continuation;
-pub(crate) use continuation::*;
+pub use continuation::*;
 mod pull;
-pub(crate) use pull::*;
+pub use pull::*;
 mod autonomy;
 mod project;
-pub(crate) use project::*;
+pub use project::*;
 mod queue;
-pub(crate) use queue::*;
+pub use queue::*;

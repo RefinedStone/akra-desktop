@@ -6,14 +6,14 @@ use serde::{Deserialize, Serialize};
 /// Project membership of one goal. `after` lists goals of the same project that must be done first.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ProjectLink {
+pub struct ProjectLink {
     pub id: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub after: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ProjectGate {
+pub enum ProjectGate {
     /// No prerequisite, or every prerequisite is done.
     Open,
     /// A prerequisite is still in progress.
@@ -22,7 +22,7 @@ pub(crate) enum ProjectGate {
     Broken,
 }
 
-pub(crate) fn project_gate(goals: &[Goal], goal: &Goal) -> ProjectGate {
+pub fn project_gate(goals: &[Goal], goal: &Goal) -> ProjectGate {
     let Some(link) = &goal.project else {
         return ProjectGate::Open;
     };
@@ -43,7 +43,7 @@ pub(crate) fn project_gate(goals: &[Goal], goal: &Goal) -> ProjectGate {
 /// The joined state of one project. Done only when every member goal is done.
 #[derive(Serialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ProjectSummary {
+pub struct ProjectSummary {
     pub id: String,
     pub goals: Vec<String>,
     pub done: usize,
@@ -51,7 +51,7 @@ pub(crate) struct ProjectSummary {
     pub complete: bool,
 }
 
-pub(crate) fn project_summaries(goals: &[Goal]) -> Vec<ProjectSummary> {
+pub fn project_summaries(goals: &[Goal]) -> Vec<ProjectSummary> {
     let mut summaries: Vec<ProjectSummary> = Vec::new();
     for goal in goals {
         let Some(link) = &goal.project else { continue };

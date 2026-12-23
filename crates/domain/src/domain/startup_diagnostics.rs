@@ -14,7 +14,7 @@ const BUNDLED_SCHEMA_SNAPSHOT_PATH: &str = "schema/codex_app_server_protocol.v2.
 // `include_str!`은 schema snapshot 내용을 binary에 embed한다. runtime filesystem에 schema 파일이 없어도
 // startup diagnostics는 빌드 시점 snapshot 크기와 출처를 표시할 수 있다.
 const BUNDLED_SCHEMA_SNAPSHOT_CONTENTS: &str =
-    include_str!("../../schema/codex_app_server_protocol.v2.schemas.json");
+    include_str!("../../../../schema/codex_app_server_protocol.v2.schemas.json");
 
 /*
  * `StartupDiagnostics`는 startup service가 수행한 readiness checks의 domain snapshot이다. application

@@ -11,7 +11,7 @@ use crate::domain::issue_automation::arbiter::{
 use crate::domain::issue_automation::triage::IssueTriageAssessment;
 
 impl IssueDecisionRequest {
-    pub(crate) fn answer_arbiter(
+    pub fn answer_arbiter(
         &self,
         current_basis: &IssueDecisionBasis,
         current: &IssueTriageAssessment,
