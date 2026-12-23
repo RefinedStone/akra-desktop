@@ -638,6 +638,7 @@ export function App() {
     async (id: string) => { if (chatDockHost) await remoteSessions.current.get(chatDockHost)?.readChat(id); },
     [chatDockHost],
   );
+  const reloadRemoteThreads = useCallback(async (host: string) => { await remoteSessions.current.get(host)?.reloadThreads(); }, []);
   const reloadChats = useCallback((host: string) => void remoteSessions.current.get(host)?.reloadChats(), []);
   // 로컬 스레드의 이름 바꾸기와 보관은 열린 세션으로 보낸다 (#2841).
   const threadActions = useMemo<ThreadActions>(() => {
@@ -1243,7 +1244,7 @@ export function App() {
 
   return (
     <div className="shell">
-      {sidebarOpen && <AreaBoundary area="사이드바"><Slot name="sidebar"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onLoadToolHosts={loadToolHosts} onReloadChats={reloadChats} threadActions={threadActions} /></Slot></AreaBoundary>}
+      {sidebarOpen && <AreaBoundary area="사이드바"><Slot name="sidebar"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onLoadToolHosts={loadToolHosts} onReloadChats={reloadChats} onReloadRemoteThreads={reloadRemoteThreads} threadActions={threadActions} /></Slot></AreaBoundary>}
       <div className="workspace">
         <Slot name="top-bar"><TopBar onNavigate={navigate} onFork={forkOpenThread} tree={tree} documentCount={documents.phase === "loaded" ? documents.documents.length : null} changedDocumentCount={documents.phase === "loaded" ? changedCount(documents.documents) : 0} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions} blog={blog} /></Slot>
         <SessionBanner />

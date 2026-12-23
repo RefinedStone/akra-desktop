@@ -1376,6 +1376,11 @@ export class DesktopSession {
     }
   }
 
+  /** 목록에 없던 대화를 더한다. 터미널의 Claude 대화는 알림 없이 생긴다 (plan 17 R7 C4). */
+  async reloadThreads(): Promise<void> {
+    if (this.connected) await this.addThreadsFromRolloutScan(this.listGeneration, this.titleRevision);
+  }
+
   async reloadChats(): Promise<void> {
     if (this.connected) await this.chatHistory?.reload();
   }

@@ -18,15 +18,18 @@ const recordedRequest = messages.find((message) => message.method === "thread/st
 const recordedStart = messages.find((message) => message.id === recordedRequest.id && message.method === undefined).result;
 
 let thread = null;
+let terminalThreads = null;
 const starts = [];
 const turnInputs = [];
 const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING, fake.THREAD_START_RECORDING], {
   hosts: [HOST],
   appServer(method, params) {
+    // 첫 목록은 녹화가 답한다. 다시 읽기에만 터미널 대화를 준다.
+    if (method === "thread/list" && terminalThreads) return { result: { data: terminalThreads, nextCursor: null } };
     if (method === "thread/start") {
       starts.push(params);
-      thread = { ...recordedStart.thread, id: "claude-e2e", cwd: params.cwd, turns: [] };
+      thread = { ...recordedStart.thread, id: "claude-e2e", cwd: params.cwd, updatedAt: 2_000_000_001, turns: [] };
       return { result: { ...recordedStart, cwd: params.cwd, model: "claude", thread } };
     }
     if (method === "turn/start" && params.threadId === thread?.id) {
@@ -63,6 +66,17 @@ try {
 
   const section = page.locator(`[data-testid="remote-host"][data-host="${HOST}"]`);
   await section.getByTestId("remote-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 15_000 });
+  terminalThreads = Array.from({ length: 12 }, (_, index) => ({
+    ...recordedStart.thread, id: `claude-terminal-${index}`, name: `Terminal ${index}`, cwd: "/work/other-app", updatedAt: 2_000_000_000 - index, turns: [],
+  }));
+  await section.getByTestId("remote-reload").click();
+  await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).waitFor({ timeout: 10_000 });
+  check("a reload adds the terminal conversations with their folder, five at first",
+    (await section.getByTestId("remote-thread-entry").count()) === 5 && (await section.innerText()).includes("other-app"));
+  if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT.replace(".png", "-list.png"), animations: "disabled" });
+  await section.getByTestId("remote-show-all").click();
+  check("the whole list can be opened", (await section.getByTestId("remote-thread-entry").count()) >= 12);
+  await section.getByTestId("remote-show-all").click();
   await section.getByTestId("remote-new-thread").click();
   const source = page.getByTestId("remote-source");
   await source.waitFor({ timeout: 10_000 });
