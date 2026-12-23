@@ -619,7 +619,7 @@ impl ParallelAgentWorkerPort for ClaudeCliWorkerAdapter {
                 service_name: request.service_name,
                 session: Session::Resumed {
                     session_id,
-                    developer_instructions: None,
+                    developer_instructions: Some(request.developer_instructions),
                 },
                 environment: Vec::new(),
                 continuation_permit: None,

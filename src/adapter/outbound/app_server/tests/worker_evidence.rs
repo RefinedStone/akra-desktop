@@ -92,6 +92,7 @@ fn resumed_worker_reuses_the_same_generation_root_and_never_starts_another_threa
                 evidence_incoming_root: Some(&root),
                 thread_id: "waiting-thread",
                 prompt: "answer and continue",
+                developer_instructions: "",
                 service_name: "worker-evidence-fixture",
             },
             tx,

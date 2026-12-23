@@ -30,6 +30,8 @@ pub struct ParallelAgentWorkerResumeRequest<'a> {
     pub evidence_incoming_root: Option<&'a Path>,
     pub thread_id: &'a str,
     pub prompt: &'a str,
+    /// For an engine whose session does not keep the instructions of its first turn.
+    pub developer_instructions: &'a str,
     pub service_name: &'a str,
 }
 
