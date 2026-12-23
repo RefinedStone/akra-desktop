@@ -1097,6 +1097,11 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   the next `turn/start` carries the choice (`approvalPolicy`, `sandboxPolicy`); `turn/steer` never does.
   The app-server keeps the value for later turns. A choice wider than the current value, or any choice
   while the current value is "미확인", blocks sending until the user selects "넓은 권한 적용 확인".
+- Desktop panel navigation (plan 48): the right-panel header shows the tabs that fit its width. The selected tab
+  is always shown, and "+N" opens the other panels in a searchable menu. The top-bar "도구" menu and the tabs use
+  the same groups and order (`panelDefinitions.ts`). The top bar shows the review button, the pinned tools, and
+  the tools with something to report (documents, tech blog). The command palette opens every core panel except
+  "dot 일". "위임" opens Tunnel while delegation is off.
 - Desktop installed skills (#2383): the "스킬" panel lists installed skills, one row per runtime, host
   (`local` only), install scope, and install path. Codex rows come from `skills/list`; Claude Code rows
   come from `~/.claude/skills` and `<work folder>/.claude/skills` on disk (install state only). Only a

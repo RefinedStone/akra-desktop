@@ -1,3 +1,4 @@
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -119,7 +120,7 @@ try {
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   assert.equal(await page.getByTestId("delegation-toggle").count(), 0);
 
-  await page.getByTestId("tunnel-toggle").click();
+  await clickTool(page, "tunnel-toggle");
   const monitor = page.getByRole("region", { name: "Tunnel 연결 상태" });
   await monitor.getByText("설치 파일 없음", { exact: true }).waitFor();
   if (env.AKRA_DESKTOP_TUNNEL_RECEIPT) {
@@ -153,7 +154,7 @@ try {
   assert.equal(await preview.evaluate(image => image.decode().then(() => image.naturalWidth)), 1);
   await monitor.getByRole("button", { name: "작업 기록 다시 읽기" }).click();
   await preview.waitFor();
-  await page.getByTestId("tunnel-toggle").click();
+  await clickTool(page, "tunnel-toggle");
 
   // The real IPC showed that a busy response can reject configuration before any write.
   // Exercise the retry in the renderer without starting Tunnel or sending account data.
@@ -173,7 +174,7 @@ try {
       return { status: replies.shift() };
     });
   });
-  await page.getByTestId("tunnel-toggle").click();
+  await clickTool(page, "tunnel-toggle");
   const tunnelId = monitor.getByLabel("Tunnel ID");
   const runtimeApiKey = monitor.getByLabel("Runtime API 키");
   const saveTunnel = monitor.getByRole("button", { name: "Tunnel 설정 저장", exact: true });
@@ -195,7 +196,7 @@ try {
   assert.equal(await runtimeApiKey.count(), 0);
   assert.deepEqual(await app.evaluate(() => globalThis.tunnelConfigureAttempts),
     Array(3).fill({ operation: "configure", tunnelId: fixtureId, runtimeApiKey: fixtureKey }));
-  await page.getByTestId("tunnel-toggle").click();
+  await clickTool(page, "tunnel-toggle");
   console.log("PASS busy Tunnel configuration keeps the form available for retry");
 
   // Replace the login handler in this Electron test process before reloading the renderer.
@@ -215,7 +216,7 @@ try {
   await page.reload();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
-  await page.getByTestId("tunnel-toggle").click();
+  await clickTool(page, "tunnel-toggle");
   await monitor.getByText("로그인 필요", { exact: true }).waitFor();
   await monitor.getByRole("button", { name: "위임에서 계정 확인" }).click();
   const panel = page.getByTestId("delegation-panel");

@@ -66,7 +66,7 @@ try {
   const identity = await context.locator(".muted").textContent();
   const header = page.getByTestId("gateway-info");
   const more = page.getByTestId("tools-more");
-  const menu = page.getByRole("dialog", { name: "도구 더보기" });
+  const menu = page.getByRole("dialog", { name: "도구", exact: true });
   assert.equal(await header.getByTestId("work-toggle").count(), 0);
   await more.click();
   await menu.getByRole("textbox").fill("업무");
@@ -137,6 +137,29 @@ try {
     }
     const capture = await captureViewport({ path: join(evidence, `${name}.png`), caret: "initial", stage: `${name} capture` });
     receipt.cases.push({ name, mode, ...capture, ...bounds, focusOrder: labels, exactSelection: true });
+  }
+  // 1200×800 에서 위 막대는 한 줄이다. 어느 패널을 골라도 그 이름의 탭이 잘리지 않고 보인다 (plan 48).
+  await targetWindow.evaluate(window => window.setSize(1200, 800));
+  await assertHidden("panel tabs resize");
+  const tabs = page.getByRole("navigation", { name: "오른쪽 패널" });
+  const morePanels = page.getByRole("dialog", { name: "다른 패널" });
+  const names = ["그래프", "스킬", "Tunnel", "업무", "이슈", "브라우저", "변경"];
+  for (const name of names) {
+    const tab = tabs.getByRole("button", { name, exact: true });
+    if (await tab.count() === 0) {
+      // 키보드만으로 고른다: 메뉴를 열면 검색 칸에 포커스가 있고, Enter 는 첫 항목을 연다.
+      await page.getByTestId("panel-more").press("Enter");
+      await morePanels.getByRole("textbox").fill(name);
+      await page.keyboard.press("Enter");
+    } else await tab.click();
+    await page.waitForFunction(name => document.querySelector(".panel-tab-items > button.selected")?.textContent === name, name);
+    const fit = await tabs.evaluate(nav => {
+      const clip = nav.getBoundingClientRect();
+      return { cut: [...nav.querySelectorAll(":scope > button")].filter(button => button.getBoundingClientRect().right > clip.right + 0.5).length,
+        header: document.querySelector(".top-bar").getBoundingClientRect().height };
+    });
+    assert.equal(fit.cut, 0, `${name}: every shown tab fits`);
+    assert.ok(fit.header < 60, `${name}: the top bar is one line, ${fit.header}px`);
   }
   // 알림은 위 막대가 두 줄이거나 확대되어도 막대와 입력창의 보내기 단추를 가리지 않는다. 가장 작은 창에서 본다.
   await targetWindow.evaluate(window => window.setSize(800, 600));
