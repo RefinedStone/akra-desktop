@@ -99,6 +99,8 @@ const SLOT_REGIONS = {
   "conversation-end": '[data-slot="conversation-end"]',
   // 대화 위의 줄과 입력창도 시안이 든 칸만 뺀다 (plan 45).
   "conversation-top": '[data-slot="conversation-top"]', composer: '[data-slot="composer"]',
+  // 위 막대와 패널 머리의 일부이다 (plan 48).
+  "top-tools": '[data-slot="top-tools"]', "panel-tabs": '[data-slot="panel-tabs"]',
 };
 
 /**

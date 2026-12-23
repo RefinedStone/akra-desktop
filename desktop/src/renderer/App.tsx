@@ -304,6 +304,7 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
         </div>
       )}
       <span className="bar-spacer" />
+      <Slot name="top-tools">
       {tools.filter(visible).map((item) => {
         if (item.id === "review" && paused) return <button key={item.id} type="button"
           className="chip-button" data-testid={item.testId} aria-pressed={false}
@@ -354,6 +355,7 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
         );
       })}
       <ToolMenu tools={tools} visible={visible} pinned={pinned} />
+      </Slot>
       <button type="button" className={terminalOpen ? "chip-button selected" : "chip-button"} title={`터미널 (${MOD_KEY}J)`} aria-label="터미널" onClick={toggleTerminal} aria-pressed={terminalOpen} data-testid="terminal-toggle">
         <Icon name="terminal" size={14} /><span className="terminal-label">터미널</span>
       </button>
@@ -420,6 +422,7 @@ function RightPanel({ panel, maximized, allowReviewSplit, delegationEnabled, ena
     <aside className="right-panel" inert={paused} style={paused ? { display: "none" } : maximized ? undefined : { width }} data-testid="right-panel" data-panel={panel} data-maximized={maximized}>
       {!maximized && <div className="resize-handle" onPointerDown={startResize} />}
       <header className="panel-tabs">
+        <Slot name="panel-tabs">
         {review && <button type="button" className="button review-back" data-testid="review-back" onClick={() => {
           useUiStore.setState({ reviewLayout: "conversation", panelMaximized: false });
           requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="review-toggle"]')?.focus());
@@ -436,6 +439,7 @@ function RightPanel({ panel, maximized, allowReviewSplit, delegationEnabled, ena
             </button>
           ))}
         </nav>
+        </Slot>
         {agentOpened && <span className="agent-ui-opened" data-testid="agent-ui-opened">AI 가 열었음</span>}
         {(extension || panel === "issues" || panel === "delegation" || panel === "graph") && (
           <button type="button" className="icon-button" title={`${maximizeLabel} ${maximized ? "복원" : "최대화"}`} aria-label={`${maximizeLabel} ${maximized ? "복원" : "최대화"}`} aria-expanded={maximized} onClick={() => useUiStore.setState({ panelMaximized: !maximized })} data-testid={`${panel}-${maximized ? "restore" : "maximize"}`}>
