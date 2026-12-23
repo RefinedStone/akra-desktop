@@ -5,7 +5,9 @@
  */
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
-    if let Err(error) = akra_ade::configuration::reject_removed_environment_variables() {
+    if let Err(error) = akra_ade::install_runtime_roots()
+        .and_then(|()| akra_ade::configuration::reject_removed_environment_variables())
+    {
         eprintln!("{error:#}");
         return std::process::ExitCode::FAILURE;
     }

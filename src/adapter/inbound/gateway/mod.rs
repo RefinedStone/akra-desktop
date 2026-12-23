@@ -142,7 +142,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             return Ok(());
         }
         GatewayCommand::PrintEndpoint => {
-            let endpoint = crate::gateway_endpoint::runtime_endpoint()?;
+            let endpoint = crate::gateway_endpoint::client_endpoint()?;
             anyhow::ensure!(
                 !endpoint.contains(['\r', '\n']),
                 "Gateway endpoint cannot be printed as one line"

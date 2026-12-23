@@ -26,6 +26,8 @@ pub(crate) fn git_command() -> Command {
 fn git_command_with_inherited(
     inherited: impl IntoIterator<Item = (OsString, OsString)>,
 ) -> Command {
+    // 시험 저장소는 planning 저장소를 여는 시험이 쓴다.
+    install_test_runtime_roots();
     let mut command = Command::new("git");
     for (name, _) in inherited {
         if name
@@ -50,6 +52,7 @@ const TEST_GIT_CONFIG_ENVIRONMENT: [(&str, &str); 3] = [
 ];
 
 pub(crate) fn platform_safe_temp_dir() -> PathBuf {
+    install_test_runtime_roots();
     let temp_dir = std::env::temp_dir();
     #[cfg(target_os = "macos")]
     {
@@ -60,6 +63,31 @@ pub(crate) fn platform_safe_temp_dir() -> PathBuf {
     }
     #[cfg(not(target_os = "macos"))]
     temp_dir
+}
+
+/// 단위 시험의 사용자 자원 위치이다. 실제 Akra 홈, Codex 홈, Gateway 대신 임시 값을 정한다 (plan 50 §6.1).
+/// 저장소나 Gateway 클라이언트를 지나는 시험과 fixture 가 부른다. 값은 프로세스에 하나이고 여러 번 불러도 같다.
+pub(crate) fn install_test_runtime_roots() {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        crate::runtime_roots::install(crate::runtime_roots::RuntimeRoots {
+            akra_home: || Ok(test_akra_home()),
+            codex_home: || Ok(test_akra_home().join("codex-home")),
+            // 아무도 듣지 않는 pipe 이름이 된다.
+            #[cfg(windows)]
+            gateway_profile_id: || Ok("0".repeat(64)),
+        })
+        .expect("only this helper sets the runtime roots of the unit tests");
+    });
+}
+
+/*
+ * macOS는 temp_dir를 /private/var 같은 물리 경로의 symlink로 제공한다.
+ * authority store는 SQLITE_OPEN_NOFOLLOW로 경로 전체의 symlink 구성요소를
+ * 거부하므로, 테스트 루트도 물리 경로로 정규화해야 연결이 가능하다.
+ */
+fn test_akra_home() -> PathBuf {
+    platform_safe_temp_dir().join(".akra").join("tests")
 }
 
 pub(crate) fn process_environment_mutex() -> &'static Mutex<()> {

@@ -619,6 +619,10 @@ restart; durable revision and task-token validation remain the application/store
 regular, single-link files. Repository identity is bound to a private incarnation marker so a
 reused checkout path cannot silently adopt an earlier repository's authority.
 
+Each executable sets the locations of the authority home, the Codex home, and the Gateway profile once at its
+start (`akra_ade::install_runtime_roots`, `src/runtime_roots.rs`). Code that reads an unset location gets an
+error; there is no fallback to the real home or to a temporary folder.
+
 ## Parallel Boundary
 
 ```text

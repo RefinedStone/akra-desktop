@@ -222,6 +222,7 @@ fn test_parallel_mode_service_with_github(
     authority: Arc<SqlitePlanningAuthorityAdapter>,
     github_automation: Arc<dyn GithubAutomationPort>,
 ) -> ParallelModeService {
+    crate::test_utils::install_test_runtime_roots();
     ParallelModeService::new(
         authority,
         github_automation,

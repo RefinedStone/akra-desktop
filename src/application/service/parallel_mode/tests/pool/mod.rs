@@ -84,6 +84,7 @@ fn delete_authoritative_session_detail(repo: &TempGitRepo, session_key: &str) {
 // 아니다. exhausted는 사용 가능한 pool 안에서 더 배정할 자리가 없을 때만 켜진다.
 #[test]
 fn unavailable_pool_board_does_not_report_exhausted() {
+    crate::test_utils::install_test_runtime_roots();
     let pool = build_pool_board(&SqlitePlanningAuthorityAdapter::new(), "/tmp/root", None);
 
     assert_eq!(pool.unavailable_slots, DEFAULT_POOL_SIZE);

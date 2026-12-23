@@ -2331,6 +2331,7 @@ impl GithubAutomationPort for GitBackedGithubAutomationPort {
 // 조합한다. 이렇게 해야 application layer contract는 가짜로 통제하면서 worktree
 // 조작은 production adapter 경로와 같은 방식으로 검증된다.
 fn test_parallel_mode_service() -> ParallelModeService {
+    crate::test_utils::install_test_runtime_roots();
     ParallelModeService::new(
         Arc::new(SqlitePlanningAuthorityAdapter::new()),
         Arc::new(FakeGithubAutomationPort::ready()),

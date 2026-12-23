@@ -902,6 +902,7 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn injected_store_does_not_hide_existing_plain_workspace_files() {
+        crate::test_utils::install_test_runtime_roots();
         let unique_suffix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("system clock should be valid")
@@ -1381,6 +1382,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_plain_workspace_uses_private_authority_for_active_and_draft_flows() {
+        crate::test_utils::install_test_runtime_roots();
         let unique_suffix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("system clock should be valid")

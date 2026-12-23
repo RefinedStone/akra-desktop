@@ -355,6 +355,7 @@ pub(crate) fn test_parallel_mode_control_plane_composition_with_worker(
 fn test_parallel_mode_service_with_github(
     github_automation: Arc<dyn GithubAutomationPort>,
 ) -> ParallelModeService {
+    crate::test_utils::install_test_runtime_roots();
     /*
      * The service still uses the real SQLite authority and Git runtime adapters. That keeps pool
      * reconciliation and planning-authority interactions close to production while letting tests
