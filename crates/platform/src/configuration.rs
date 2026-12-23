@@ -31,7 +31,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::domain::planning::delivery_evidence::TaskEvidenceDeliveryMode;
 
-pub(crate) mod integration_branch;
+pub mod integration_branch;
 
 pub const CONFIG_SCHEMA_VERSION: u32 = 1;
 const CONFIG_FILE_NAME: &str = "config.toml";
@@ -326,7 +326,7 @@ impl ConfigPaths {
         Self::discover_with_global(cwd, global_config_path()?)
     }
 
-    pub(crate) fn discover_with_global(cwd: &Path, global: PathBuf) -> Result<Self> {
+    pub fn discover_with_global(cwd: &Path, global: PathBuf) -> Result<Self> {
         let workspace_root = find_git_worktree_root(cwd)?;
         let project = workspace_root
             .as_ref()
@@ -603,9 +603,7 @@ fn reject_removed_environment_values(is_set: &dyn Fn(&str) -> bool) -> Result<()
 
 /// Return the installed snapshot rebound to an explicitly selected workspace.
 /// A missing process snapshot keeps test and standalone fallback paths intact.
-pub(crate) fn current_process_config_for_workspace(
-    cwd: &Path,
-) -> Result<Option<ResolvedAkraConfig>> {
+pub fn current_process_config_for_workspace(cwd: &Path) -> Result<Option<ResolvedAkraConfig>> {
     current_process_config()
         .map(|config| config.resolve_for_workspace(cwd))
         .transpose()
@@ -757,7 +755,7 @@ impl ConfigurationService {
         Self::resolve_with_paths(ConfigPaths::discover(cwd)?, overrides)
     }
 
-    pub(crate) fn resolve_with_paths(
+    pub fn resolve_with_paths(
         paths: ConfigPaths,
         overrides: &[ConfigOverride],
     ) -> Result<ResolvedAkraConfig> {
@@ -850,10 +848,7 @@ impl ConfigurationService {
         Self::path_for_scope_with_paths(ConfigPaths::discover(cwd)?, scope)
     }
 
-    pub(crate) fn path_for_scope_with_paths(
-        paths: ConfigPaths,
-        scope: ConfigScope,
-    ) -> Result<PathBuf> {
+    pub fn path_for_scope_with_paths(paths: ConfigPaths, scope: ConfigScope) -> Result<PathBuf> {
         Ok(paths.path_for_scope(scope)?.to_path_buf())
     }
 
@@ -861,7 +856,7 @@ impl ConfigurationService {
         Self::layer_for_scope_with_paths(ConfigPaths::discover(cwd)?, scope)
     }
 
-    pub(crate) fn layer_for_scope_with_paths(
+    pub fn layer_for_scope_with_paths(
         paths: ConfigPaths,
         scope: ConfigScope,
     ) -> Result<Option<AkraConfigLayer>> {
@@ -877,7 +872,7 @@ impl ConfigurationService {
         Self::set_with_paths(ConfigPaths::discover(cwd)?, scope, key, raw_value)
     }
 
-    pub(crate) fn set_with_paths(
+    pub fn set_with_paths(
         paths: ConfigPaths,
         scope: ConfigScope,
         key: SettingKey,
@@ -898,7 +893,7 @@ impl ConfigurationService {
         Self::unset_with_paths(ConfigPaths::discover(cwd)?, scope, key)
     }
 
-    pub(crate) fn unset_with_paths(
+    pub fn unset_with_paths(
         paths: ConfigPaths,
         scope: ConfigScope,
         key: SettingKey,
@@ -948,7 +943,7 @@ impl ConfigurationService {
         Self::doctor_with_paths(paths, overrides)
     }
 
-    pub(crate) fn doctor_with_paths(
+    pub fn doctor_with_paths(
         paths: ConfigPaths,
         overrides: &[ConfigOverride],
     ) -> ConfigDoctorReport {
@@ -1664,7 +1659,7 @@ fn global_config_path() -> Result<PathBuf> {
 }
 
 /// Akra 의 사용자별 홈 디렉터리이다. `AKRA_HOME` 이 있으면 그 절대 경로를, 없으면 `~/.akra` 를 쓴다.
-pub(crate) fn akra_home_dir() -> Result<PathBuf> {
+pub fn akra_home_dir() -> Result<PathBuf> {
     match std::env::var_os("AKRA_HOME") {
         Some(path) => validate_explicit_akra_home(PathBuf::from(path)),
         None => default_akra_home(),
@@ -1673,7 +1668,7 @@ pub(crate) fn akra_home_dir() -> Result<PathBuf> {
 
 /// An explicitly invalid profile must never select a different profile.
 /// Keep this validation shared by configuration, the Gateway and planning authority.
-pub(crate) fn validate_explicit_akra_home(path: PathBuf) -> Result<PathBuf> {
+pub fn validate_explicit_akra_home(path: PathBuf) -> Result<PathBuf> {
     if path.as_os_str().is_empty() {
         bail!("AKRA_HOME must not be empty; unset it to use the default profile");
     }
@@ -1760,10 +1755,7 @@ fn read_layer_if_present(path: &Path, scope: ConfigScope) -> Result<Option<AkraC
 }
 
 /// `.akra` 아래의 다른 설정 파일(이슈 정책, #2416)도 같은 안전 규칙으로 읽는다.
-pub(crate) fn read_config_file_if_present(
-    path: &Path,
-    scope: ConfigScope,
-) -> Result<Option<String>> {
+pub fn read_config_file_if_present(path: &Path, scope: ConfigScope) -> Result<Option<String>> {
     // Reject a link/reparse-point parent before querying the leaf.  O_NOFOLLOW
     // protects the final component on Unix, but it cannot protect `.akra` (or
     // an operator-provided AKRA_HOME) when that directory itself is a link.
@@ -3090,7 +3082,27 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir_all(&path).expect("temporary directory should create");
+        #[cfg(windows)]
+        restrict_fixture(&path, true);
         path
+    }
+
+    /// Windows 의 임시 폴더는 상속된 ACL 을 준다. 전역 설정의 소유자 전용 검사를 지나도록 fixture 에 그 ACL 을 정한다.
+    #[cfg(windows)]
+    fn restrict_fixture(path: &Path, directory: bool) {
+        use std::os::windows::fs::OpenOptionsExt;
+        let file = OpenOptions::new()
+            .access_mode(
+                crate::private_fs::WINDOWS_GENERIC_READ
+                    | crate::private_fs::WINDOWS_READ_CONTROL
+                    | crate::private_fs::WINDOWS_WRITE_DAC,
+            )
+            .share_mode(crate::private_fs::WINDOWS_FILE_SHARE_ALL)
+            .custom_flags(crate::private_fs::WINDOWS_FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+            .expect("global fixture should open");
+        crate::private_fs::set_windows_private_acl(&file, directory)
+            .expect("global fixture should be owner-only");
     }
 
     fn write_global_fixture(root: &Path, body: &str) {
@@ -3102,6 +3114,11 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
                 .expect("global config fixture should be owner-only");
+        }
+        #[cfg(windows)]
+        {
+            restrict_fixture(root, true);
+            restrict_fixture(&path, false);
         }
     }
 
@@ -3296,20 +3313,10 @@ mod tests {
             &root,
             &[("AKRA_APP_SERVER_RESPONSE_TIMEOUT_SECS", "42")],
         );
-        fs::write(
-            root.join(CONFIG_FILE_NAME),
+        write_global_fixture(
+            &root,
             "schema_version = 1\n[app_server]\nresponse_timeout_secs = 20\n",
-        )
-        .expect("global config fixture should write");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(
-                root.join(CONFIG_FILE_NAME),
-                fs::Permissions::from_mode(0o600),
-            )
-            .expect("global config fixture should be owner-only");
-        }
+        );
 
         let resolved = fixture
             .resolve_read_only(&root, &[])

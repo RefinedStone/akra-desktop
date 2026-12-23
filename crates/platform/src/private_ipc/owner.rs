@@ -2,11 +2,11 @@
 use anyhow::{Result, bail};
 
 #[cfg(unix)]
-pub(crate) type PrivateIpcClientConnection = tokio::net::UnixStream;
+pub type PrivateIpcClientConnection = tokio::net::UnixStream;
 #[cfg(windows)]
-pub(crate) type PrivateIpcClientConnection = tokio::net::windows::named_pipe::NamedPipeClient;
+pub type PrivateIpcClientConnection = tokio::net::windows::named_pipe::NamedPipeClient;
 
-pub(crate) async fn connect_owner_checked(
+pub async fn connect_owner_checked(
     endpoint: &str,
     deadline: tokio::time::Instant,
 ) -> Result<PrivateIpcClientConnection> {
@@ -54,7 +54,7 @@ fn require_same_uid(actual: u32, expected: u32) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn verify_client_owner(stream: &super::ClientConnection) -> Result<()> {
+pub fn verify_client_owner(stream: &super::ClientConnection) -> Result<()> {
     #[cfg(unix)]
     {
         verify_unix_owner(stream)
@@ -84,16 +84,16 @@ fn client_process_id(stream: &super::ClientConnection) -> Result<u32> {
 }
 
 /// Prototype only. Same OS owner is necessary, never sufficient for a Chat account.
-#[cfg(all(test, windows))]
+#[cfg(all(any(test, feature = "test-support"), windows))]
 #[derive(Clone, Eq, PartialEq)]
-pub(crate) struct PairedOwnerProcess {
+pub struct PairedOwnerProcess {
     pid: u32,
     birth: String,
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(any(test, feature = "test-support"), windows))]
 impl PairedOwnerProcess {
-    pub(crate) fn simulated_reused_pid(&self) -> Self {
+    pub fn simulated_reused_pid(&self) -> Self {
         Self {
             pid: self.pid,
             birth: format!("{}:different-synthetic-birth", self.birth),
@@ -101,21 +101,19 @@ impl PairedOwnerProcess {
     }
 }
 
-#[cfg(all(test, windows))]
-pub(crate) fn verify_paired_owner_process(
-    stream: &super::ClientConnection,
-) -> Result<PairedOwnerProcess> {
+#[cfg(all(any(test, feature = "test-support"), windows))]
+pub fn verify_paired_owner_process(stream: &super::ClientConnection) -> Result<PairedOwnerProcess> {
     paired_process(|| client_process_id(stream), || verify_client_owner(stream))
 }
 
-#[cfg(all(test, windows))]
-pub(crate) fn verify_paired_owner_server(
+#[cfg(all(any(test, feature = "test-support"), windows))]
+pub fn verify_paired_owner_server(
     stream: &PrivateIpcClientConnection,
 ) -> Result<PairedOwnerProcess> {
     paired_process(|| server_process_id(stream), || verify_server_owner(stream))
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(any(test, feature = "test-support"), windows))]
 fn paired_process(
     process: impl Fn() -> Result<u32>,
     verify_owner: impl Fn() -> Result<()>,
@@ -165,7 +163,7 @@ fn server_process_id(stream: &PrivateIpcClientConnection) -> Result<u32> {
 }
 
 /// A secret helper never writes to a terminal or an ordinary redirected file.
-pub(crate) fn require_inherited_pipes() -> Result<()> {
+pub fn require_inherited_pipes() -> Result<()> {
     #[cfg(unix)]
     {
         for descriptor in [libc::STDIN_FILENO, libc::STDOUT_FILENO] {

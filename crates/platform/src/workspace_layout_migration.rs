@@ -17,7 +17,7 @@ use crate::domain::planning::{
 
 /// 작업 폴더 이전이 끝나지 못했다. 호출자는 `downcast_ref`로 이 경우를 가리고, 잠금 없이 시작하는 길로 우회하지 않는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WorkspaceLayoutMigrationError(String);
+pub struct WorkspaceLayoutMigrationError(String);
 
 impl fmt::Display for WorkspaceLayoutMigrationError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -29,7 +29,7 @@ impl std::error::Error for WorkspaceLayoutMigrationError {}
 
 /// `workspace_root`의 `.codex-exec-loop/<x>`를 `.akra/<x>`로 옮긴다. 이미 옮겼거나 이전 디렉터리가 없으면
 /// 아무것도 하지 않는다.
-pub(crate) fn migrate_legacy_workspace_layout(
+pub fn migrate_legacy_workspace_layout(
     workspace_root: &Path,
 ) -> Result<(), WorkspaceLayoutMigrationError> {
     migrate_with(workspace_root, |source, target| {

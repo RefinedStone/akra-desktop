@@ -2,29 +2,27 @@
 
 use anyhow::{Context, Result};
 
-pub(crate) mod credential_frames;
-pub(crate) mod credential_prompt;
+pub mod credential_frames;
+pub mod credential_prompt;
 mod owner;
-#[cfg(test)]
-pub(crate) use owner::PrivateIpcClientConnection;
-#[cfg(all(test, windows))]
-pub(crate) use owner::{
-    PairedOwnerProcess, verify_paired_owner_process, verify_paired_owner_server,
-};
-pub(crate) use owner::{connect_owner_checked, require_inherited_pipes, verify_client_owner};
+#[cfg(any(test, feature = "test-support"))]
+pub use owner::PrivateIpcClientConnection;
+#[cfg(all(any(test, feature = "test-support"), windows))]
+pub use owner::{PairedOwnerProcess, verify_paired_owner_process, verify_paired_owner_server};
+pub use owner::{connect_owner_checked, require_inherited_pipes, verify_client_owner};
 
 #[cfg(unix)]
-pub(crate) type ClientConnection = tokio::net::UnixStream;
+pub type ClientConnection = tokio::net::UnixStream;
 #[cfg(windows)]
-pub(crate) type ClientConnection = tokio::net::windows::named_pipe::NamedPipeServer;
+pub type ClientConnection = tokio::net::windows::named_pipe::NamedPipeServer;
 
 #[cfg(unix)]
-pub(crate) fn provider_credential_socket_path(runtime: &std::path::Path) -> std::path::PathBuf {
+pub fn provider_credential_socket_path(runtime: &std::path::Path) -> std::path::PathBuf {
     runtime.join("ipc")
 }
 
 #[cfg(unix)]
-pub(crate) struct PrivateIpcListener {
+pub struct PrivateIpcListener {
     listener: tokio::net::UnixListener,
     path: std::path::PathBuf,
 }
@@ -32,7 +30,7 @@ pub(crate) struct PrivateIpcListener {
 #[cfg(unix)]
 impl PrivateIpcListener {
     /// The caller owns the private parent directory. Never unlink an existing endpoint.
-    pub(crate) fn bind(endpoint: &str) -> Result<Self> {
+    pub fn bind(endpoint: &str) -> Result<Self> {
         use std::os::unix::fs::PermissionsExt;
 
         let path = std::path::PathBuf::from(endpoint);
@@ -49,11 +47,11 @@ impl PrivateIpcListener {
         Ok(listener)
     }
 
-    pub(crate) async fn accept(&mut self) -> std::io::Result<ClientConnection> {
+    pub async fn accept(&mut self) -> std::io::Result<ClientConnection> {
         self.listener.accept().await.map(|(stream, _)| stream)
     }
 
-    pub(crate) fn endpoint(&self) -> String {
+    pub fn endpoint(&self) -> String {
         self.path.display().to_string()
     }
 }
@@ -70,7 +68,7 @@ impl Drop for PrivateIpcListener {
 }
 
 #[cfg(windows)]
-pub(crate) struct PrivateIpcListener {
+pub struct PrivateIpcListener {
     name: String,
     security: crate::private_fs::WindowsOwnerOnlySecurityDescriptor,
     next: ClientConnection,
@@ -78,7 +76,7 @@ pub(crate) struct PrivateIpcListener {
 
 #[cfg(windows)]
 impl PrivateIpcListener {
-    pub(crate) fn bind(endpoint: &str) -> Result<Self> {
+    pub fn bind(endpoint: &str) -> Result<Self> {
         let security = crate::private_fs::WindowsOwnerOnlySecurityDescriptor::for_current_user()?;
         let next = create_pipe_instance(endpoint, &security, true)?;
         Ok(Self {
@@ -88,14 +86,14 @@ impl PrivateIpcListener {
         })
     }
 
-    pub(crate) async fn accept(&mut self) -> std::io::Result<ClientConnection> {
+    pub async fn accept(&mut self) -> std::io::Result<ClientConnection> {
         self.next.connect().await?;
         let next = create_pipe_instance(&self.name, &self.security, false)
             .map_err(std::io::Error::other)?;
         Ok(std::mem::replace(&mut self.next, next))
     }
 
-    pub(crate) fn endpoint(&self) -> String {
+    pub fn endpoint(&self) -> String {
         self.name.clone()
     }
 }

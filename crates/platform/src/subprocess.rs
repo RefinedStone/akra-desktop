@@ -1,9 +1,9 @@
 //! Product configuration facade over explicit-timeout native process containment.
 #[cfg(windows)]
-pub(crate) use akra_native::subprocess::spawn_without_console;
-#[cfg(test)]
-pub(crate) use akra_native::subprocess::wait_with_output_timeout;
-pub(crate) use akra_native::subprocess::{
+pub use akra_native::subprocess::spawn_without_console;
+#[cfg(any(test, feature = "test-support"))]
+pub use akra_native::subprocess::wait_with_output_timeout;
+pub use akra_native::subprocess::{
     ManagedChild, command_output_with_input_and_timeout,
     command_output_with_input_timeout_and_limits, command_output_with_timeout, spawn,
     wait_with_output_timeout_and_limits,
@@ -15,7 +15,7 @@ use std::time::Duration;
 pub(crate) const SUBPROCESS_TIMEOUT_ENV: &str = "AKRA_SUBPROCESS_TIMEOUT_SECS";
 const DEFAULT_SUBPROCESS_TIMEOUT_SECS: u64 = 30;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     // 테스트 전용 제한 시간이다. 프로세스 환경 변수로 바꾸면 동시에 도는 다른 테스트의 하위 프로세스에도
     // 짧은 제한이 걸린다 (plan 18 K-D7). 그래서 그 테스트의 스레드에만 둔다.
@@ -24,29 +24,29 @@ thread_local! {
 }
 
 /// 이 스레드의 하위 프로세스 제한 시간을 guard 가 사는 동안만 바꾼다. 테스트 전용이다.
-#[cfg(test)]
-pub(crate) struct TestSubprocessTimeoutGuard {
+#[cfg(any(test, feature = "test-support"))]
+pub struct TestSubprocessTimeoutGuard {
     previous: Option<Duration>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl TestSubprocessTimeoutGuard {
-    pub(crate) fn set(timeout: Duration) -> Self {
+    pub fn set(timeout: Duration) -> Self {
         Self {
             previous: TEST_SUBPROCESS_TIMEOUT.replace(Some(timeout)),
         }
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Drop for TestSubprocessTimeoutGuard {
     fn drop(&mut self) {
         TEST_SUBPROCESS_TIMEOUT.set(self.previous);
     }
 }
 
-pub(crate) fn configured_subprocess_timeout() -> Duration {
-    #[cfg(test)]
+pub fn configured_subprocess_timeout() -> Duration {
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(timeout) = TEST_SUBPROCESS_TIMEOUT.get() {
         return timeout;
     }
@@ -68,13 +68,13 @@ pub(crate) fn parse_subprocess_timeout_secs(value: Option<&str>) -> u64 {
     }
 }
 
-pub(crate) fn command_output(command: &mut Command, command_label: &str) -> io::Result<Output> {
-    #[cfg(test)]
+pub fn command_output(command: &mut Command, command_label: &str) -> io::Result<Output> {
+    #[cfg(any(test, feature = "test-support"))]
     let _timer = crate::test_utils::NativeTestTimer::new("command_output");
     command_output_with_timeout(command, command_label, configured_subprocess_timeout())
 }
 
-pub(crate) fn command_output_with_input(
+pub fn command_output_with_input(
     command: &mut Command,
     command_label: &str,
     input: &[u8],
@@ -87,8 +87,8 @@ pub(crate) fn command_output_with_input(
     )
 }
 
-#[cfg(test)]
-pub(crate) fn wait_with_output(child: ManagedChild, command_label: &str) -> io::Result<Output> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn wait_with_output(child: ManagedChild, command_label: &str) -> io::Result<Output> {
     wait_with_output_timeout(child, command_label, configured_subprocess_timeout())
 }
 

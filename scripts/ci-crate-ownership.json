@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 4,
+  "revision": 5,
   "baselineSha": "caf1da09aa561d1510b3271cc663b8e5bf3a0690",
   "rootPackage": "akra-ade",
   "packages": [
@@ -12,6 +12,7 @@
         "akra-domain",
         "akra-issue-core",
         "akra-native",
+        "akra-platform",
         "akra-verification",
         "akra-verification-native"
       ],
@@ -65,6 +66,21 @@
       "consumerCoverage": "full",
       "sourcePrefixes": [
         "crates/native/"
+      ],
+      "externalInputs": []
+    },
+    {
+      "name": "akra-platform",
+      "manifest": "crates/platform/Cargo.toml",
+      "state": "active",
+      "workspaceDependencies": [
+        "akra-domain",
+        "akra-native",
+        "akra-verification-native"
+      ],
+      "consumerCoverage": "full",
+      "sourcePrefixes": [
+        "crates/platform/"
       ],
       "externalInputs": []
     },
@@ -372,7 +388,8 @@
           }
         ],
         "retained": []
-      }
+      },
+      "retainedDestination": "crates/platform/src/process_liveness.rs"
     },
     {
       "source": "src/private_directory.rs",
@@ -398,7 +415,8 @@
           }
         ],
         "retained": []
-      }
+      },
+      "retainedDestination": "crates/platform/src/private_directory.rs"
     },
     {
       "source": "src/private_fs.rs",
@@ -434,7 +452,8 @@
           }
         ],
         "retained": []
-      }
+      },
+      "retainedDestination": "crates/platform/src/private_fs.rs"
     },
     {
       "source": "src/private_sqlite.rs",
@@ -450,7 +469,8 @@
       "ignored": "preserve",
       "retainedResponsibilities": [
         "SQLite connection, schema, transaction, journal recovery, POSIX database locks and their integration tests"
-      ]
+      ],
+      "retainedDestination": "crates/platform/src/private_sqlite.rs"
     },
     {
       "source": "src/private_sqlite/pinned_directory.rs",
@@ -650,7 +670,8 @@
           "trusted_executable::tests::codex_launcher_rejects_repository_node_and_unbounded_shebangs",
           "trusted_executable::tests::parses_only_the_standard_windows_npm_codex_cmd_shim"
         ]
-      }
+      },
+      "retainedDestination": "crates/platform/src/trusted_executable.rs"
     },
     {
       "source": "src/trusted_executable/fingerprint.rs",
@@ -867,7 +888,8 @@
           "subprocess::tests::command_output_uses_configured_timeout_and_captures_successful_output",
           "subprocess::tests::wait_with_output_uses_configured_timeout_for_existing_child"
         ]
-      }
+      },
+      "retainedDestination": "crates/platform/src/subprocess.rs"
     },
     {
       "source": "src/subprocess/controlled.rs",
@@ -1294,7 +1316,8 @@
       "ignored": "preserve",
       "oldTestPrefix": "git_subprocess::tests::",
       "newTestPrefix": "git_command::tests::",
-      "retainedRoot": "Root libtest executable fixture selection and NativeTestTimer facade remain in src/git_subprocess/test_support.rs."
+      "retainedRoot": "src/git_subprocess.rs selects the executable fixture policy for the root libtest. The policy is crates/platform/src/git_subprocess/test_support.rs.",
+      "retainedDestination": "crates/platform/src/git_subprocess.rs"
     },
     {
       "source": "src/git_execution_guard.rs",
@@ -1317,7 +1340,8 @@
         "explicit_git_directory_is_the_execution_config_audit_context",
         "effective_worktree_config_is_audited_without_reading_or_executing_the_value"
       ],
-      "retainedRoot": "Repository/submodule identity and containment admission, configured process timeout, inline Git argument context, and real audit integration."
+      "retainedRoot": "Repository/submodule identity and containment admission, configured process timeout, inline Git argument context, and real audit integration.",
+      "retainedDestination": "crates/platform/src/git_execution_guard.rs"
     },
     {
       "source": "src/domain/issue_automation/timeline.rs",
@@ -1398,6 +1422,106 @@
       ],
       "features": "default-and-all",
       "ignored": "preserve"
+    },
+    {
+      "source": "src/configuration.rs",
+      "additionalSources": [
+        "src/diagnostics.rs",
+        "src/gateway_endpoint.rs",
+        "src/git_subprocess/test_support.rs",
+        "src/panic_observation.rs",
+        "src/private_ipc.rs",
+        "src/runtime_roots.rs",
+        "src/secure_fs.rs",
+        "src/shutdown.rs",
+        "src/stable_user_data_root.rs",
+        "src/test_utils.rs",
+        "src/workspace_layout_migration.rs"
+      ],
+      "destination": "crates/platform/src/configuration.rs",
+      "additionalDestinations": [
+        "crates/platform/src/diagnostics.rs",
+        "crates/platform/src/gateway_endpoint.rs",
+        "crates/platform/src/git_subprocess/test_support.rs",
+        "crates/platform/src/panic_observation.rs",
+        "crates/platform/src/private_ipc.rs",
+        "crates/platform/src/runtime_roots.rs",
+        "crates/platform/src/secure_fs.rs",
+        "crates/platform/src/shutdown.rs",
+        "crates/platform/src/stable_user_data_root.rs",
+        "crates/platform/src/test_utils.rs",
+        "crates/platform/src/workspace_layout_migration.rs"
+      ],
+      "owner": "akra-platform",
+      "kind": "production-and-unit-tests",
+      "oldTestPrefix": "configuration::",
+      "newTestPrefix": "configuration::",
+      "testMappings": [
+        {
+          "oldTestPrefix": "diagnostics::",
+          "newTestPrefix": "diagnostics::"
+        },
+        {
+          "oldTestPrefix": "gateway_endpoint::",
+          "newTestPrefix": "gateway_endpoint::"
+        },
+        {
+          "oldTestPrefix": "git_execution_guard::",
+          "newTestPrefix": "git_execution_guard::"
+        },
+        {
+          "oldTestPrefix": "panic_observation::",
+          "newTestPrefix": "panic_observation::"
+        },
+        {
+          "oldTestPrefix": "private_ipc::",
+          "newTestPrefix": "private_ipc::"
+        },
+        {
+          "oldTestPrefix": "private_sqlite::",
+          "newTestPrefix": "private_sqlite::"
+        },
+        {
+          "oldTestPrefix": "runtime_roots::",
+          "newTestPrefix": "runtime_roots::"
+        },
+        {
+          "oldTestPrefix": "secure_fs::",
+          "newTestPrefix": "secure_fs::"
+        },
+        {
+          "oldTestPrefix": "shutdown::",
+          "newTestPrefix": "shutdown::"
+        },
+        {
+          "oldTestPrefix": "stable_user_data_root::",
+          "newTestPrefix": "stable_user_data_root::"
+        },
+        {
+          "oldTestPrefix": "subprocess::",
+          "newTestPrefix": "subprocess::"
+        },
+        {
+          "oldTestPrefix": "test_utils::",
+          "newTestPrefix": "test_utils::"
+        },
+        {
+          "oldTestPrefix": "trusted_executable::",
+          "newTestPrefix": "trusted_executable::"
+        },
+        {
+          "oldTestPrefix": "workspace_layout_migration::",
+          "newTestPrefix": "workspace_layout_migration::"
+        }
+      ],
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "features": "default-and-all",
+      "ignored": "preserve",
+      "retainedRoot": "src/runtime_roots.rs keeps the tests that read outer layers. src/test_utils.rs re-exports the helpers and keeps the fixtures of outer layers."
     }
   ],
   "nativeCandidates": [
@@ -1433,7 +1557,7 @@
     },
     {
       "source": "src/private_ipc.rs",
-      "owner": "akra-ade",
+      "owner": "akra-platform",
       "decision": "retain-provider-meaning"
     },
     {
@@ -1444,7 +1568,7 @@
     {
       "source": "src/git_execution_guard.rs",
       "owner": "akra-verification-native",
-      "decision": "extracted-config-key-rules-retain-root-audit-and-submodule-admission"
+      "decision": "extracted-config-key-rules-retain-platform-audit-and-submodule-admission"
     }
   ],
   "contracts": [

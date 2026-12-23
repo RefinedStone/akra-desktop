@@ -9,12 +9,12 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OpenFlags};
 
-pub(crate) use akra_native::private_path::PinnedPrivateDirectory;
+pub use akra_native::private_path::PinnedPrivateDirectory;
 use akra_native::private_path::{DirectoryChain, entry_appeared, validate_runtime_path};
 
 /// File names owned by one rollback-journal database, all relative to its private runtime.
 #[derive(Clone, Copy)]
-pub(crate) struct DatabaseFiles {
+pub struct DatabaseFiles {
     database: &'static str,
     rollback_journal: &'static str,
     wal: &'static str,
@@ -22,7 +22,7 @@ pub(crate) struct DatabaseFiles {
 }
 
 impl DatabaseFiles {
-    pub(crate) const fn new(
+    pub const fn new(
         database: &'static str,
         rollback_journal: &'static str,
         wal: &'static str,
@@ -81,7 +81,7 @@ fn validate_file_name(name: &str) -> Result<()> {
 
 /// Required SQLite connection synchronization, checked after configuration.
 #[derive(Clone, Copy)]
-pub(crate) enum Synchronous {
+pub enum Synchronous {
     Full,
     Extra,
 }
@@ -112,18 +112,18 @@ const TRANSIENT_ATTEMPTS: usize = 8;
 const TRANSIENT_DELAY: Duration = Duration::from_millis(5);
 
 /// Field order matters: close SQLite before releasing its independently opened file anchor.
-pub(crate) struct PrivateConnection {
+pub struct PrivateConnection {
     connection: Connection,
     guard: PrivateStoreGuard,
 }
 
 impl PrivateConnection {
-    pub(crate) fn parts(&mut self) -> (&mut Connection, &PrivateStoreGuard) {
+    pub fn parts(&mut self) -> (&mut Connection, &PrivateStoreGuard) {
         (&mut self.connection, &self.guard)
     }
 
     #[cfg(windows)]
-    pub(crate) fn verify_identity(&self) -> Result<()> {
+    pub fn verify_identity(&self) -> Result<()> {
         self.guard.verify_identity()
     }
 }
@@ -146,7 +146,7 @@ impl DatabaseAnchor {
     }
 }
 
-pub(crate) struct PrivateStoreGuard {
+pub struct PrivateStoreGuard {
     runtime: PathBuf,
     files: DatabaseFiles,
     directories: DirectoryChain,
@@ -168,7 +168,7 @@ impl PrivateStoreGuard {
             .file
     }
 
-    pub(crate) fn verify_identity(&self) -> Result<()> {
+    pub fn verify_identity(&self) -> Result<()> {
         self.verify_directories()?;
         platform::verify_file(
             &self.runtime.join(self.files.database),
@@ -209,7 +209,7 @@ impl PrivateStoreGuard {
 }
 
 /// Open an existing private runtime without creating or repairing directories.
-pub(crate) fn open(
+pub fn open(
     runtime: &Path,
     files: DatabaseFiles,
     synchronous: Synchronous,
@@ -221,7 +221,7 @@ pub(crate) fn open(
 /// missing directories/database are never created and existing permissions are not repaired.
 /// Dangling links remain errors. Existing rollback-journal handling is retained: Windows
 /// normalizes journal ACLs before SQLite performs native hot-journal recovery.
-pub(crate) fn open_existing(
+pub fn open_existing(
     runtime: &Path,
     files: DatabaseFiles,
     synchronous: Synchronous,
@@ -230,7 +230,7 @@ pub(crate) fn open_existing(
 }
 
 /// Existing-only access with a caller-owned SQLite contention budget.
-pub(crate) fn open_existing_with_busy_timeout(
+pub fn open_existing_with_busy_timeout(
     runtime: &Path,
     files: DatabaseFiles,
     synchronous: Synchronous,
@@ -286,7 +286,7 @@ fn open_existing_once(
 
 /// Bound the complete SQLite acquisition wait before accessing its schema.
 #[cfg(windows)]
-pub(crate) fn open_with_busy_timeout(
+pub fn open_with_busy_timeout(
     runtime: &Path,
     files: DatabaseFiles,
     synchronous: Synchronous,
@@ -297,7 +297,7 @@ pub(crate) fn open_with_busy_timeout(
 
 /// Create missing runtime components privately while keeping every directory pinned.
 /// Existing directory ownership, permissions, and identity must already be acceptable.
-pub(crate) fn open_or_create(
+pub fn open_or_create(
     runtime: &Path,
     files: DatabaseFiles,
     synchronous: Synchronous,
@@ -307,7 +307,7 @@ pub(crate) fn open_or_create(
 
 /// Create privately, but never repair a pre-existing database's permissions.
 /// The legacy entry points retain their historical permission behavior.
-pub(crate) fn open_or_create_strict(
+pub fn open_or_create_strict(
     runtime: &Path,
     files: DatabaseFiles,
     synchronous: Synchronous,
@@ -316,7 +316,7 @@ pub(crate) fn open_or_create_strict(
 }
 
 /// A profile owner lock must reject a live owner without waiting or repairing its files.
-pub(crate) fn open_or_create_strict_with_busy_timeout(
+pub fn open_or_create_strict_with_busy_timeout(
     runtime: &Path,
     files: DatabaseFiles,
     synchronous: Synchronous,

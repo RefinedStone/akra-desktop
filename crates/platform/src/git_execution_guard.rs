@@ -12,7 +12,7 @@ use akra_verification_native::git_config::{
     escaped_config_key_label, validate_host_git_execution_config_keys,
 };
 
-pub(crate) fn ensure_git_command_execution_config_safe(
+pub fn ensure_git_command_execution_config_safe(
     program: &str,
     args: &[&str],
     current_dir: Option<&str>,
@@ -160,11 +160,11 @@ fn resolve_git_context_path(base: Option<&Path>, value: &str) -> Option<PathBuf>
  * isolated GitHub execution context. A future host-owned network Git operation must introduce a
  * separate value-aware policy before it is added to this mutation boundary.
  */
-pub(crate) fn ensure_host_git_execution_config_safe(repo_or_worktree: &Path) -> Result<()> {
+pub fn ensure_host_git_execution_config_safe(repo_or_worktree: &Path) -> Result<()> {
     ensure_host_git_execution_config_safe_with_policy(repo_or_worktree, false)
 }
 
-pub(crate) fn ensure_verified_submodule_git_execution_config_safe(
+pub fn ensure_verified_submodule_git_execution_config_safe(
     repo_or_worktree: &Path,
     verified_canonical_worktree: &Path,
     canonical_parent_root: &Path,

@@ -20,7 +20,7 @@ use crate::private_fs::{
     validate_windows_path_identity, validate_windows_private_owner_and_acl,
 };
 
-pub(crate) const AKRA_EVENT_TARGET: &str = "akra_ade::diagnostics::akra_event";
+pub const AKRA_EVENT_TARGET: &str = "akra_ade::diagnostics::akra_event";
 /// filter 의 target 은 접두사로 비교한다. 이 접두사는 workspace 의 모든 crate 이름을 포함한다 (plan 50 §6.4).
 const WORKSPACE_TARGET_PREFIX: &str = "akra_";
 const TRACE_MAX_FILES_ENV_VAR: &str = "AKRA_TRACE_MAX_FILES";
@@ -2187,6 +2187,7 @@ mod tests {
         let names = workspace_library_names();
         assert!(names.iter().any(|name| name == "akra_ade"));
         assert!(names.iter().any(|name| name == "akra_native"));
+        assert!(names.iter().any(|name| name == "akra_platform"));
         for filter in [
             concise_trace_filter(),
             with_current_crate_target("codex_exec_loop_native=debug,warn"),

@@ -132,19 +132,32 @@ fn domain_layer_has_no_application_core_or_adapter_dependencies() {
 }
 
 #[test]
-fn root_names_the_domain_crate_only_through_its_reexport() {
-    // Other rules match `crate::domain::` paths. A direct `akra_domain::` path would escape them.
+fn root_names_the_layer_crates_only_through_its_reexports() {
+    // Other rules match `crate::domain::` and `crate::subprocess::` paths. A direct crate path would escape them.
     let root = repo_root();
-    let direct = rust_files_under(&root.join("src"))
-        .into_iter()
-        .filter(|path| {
-            fs::read_to_string(path)
-                .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
-                .contains("akra_domain")
-        })
-        .map(|path| relative_path(&root, &path))
-        .collect::<Vec<_>>();
-    assert_eq!(direct, ["src/lib.rs"], "use `crate::domain` instead");
+    for (package, reexports) in [
+        ("akra_domain", &["src/lib.rs"][..]),
+        (
+            "akra_platform",
+            &[
+                "src/git_subprocess.rs",
+                "src/lib.rs",
+                "src/runtime_roots.rs",
+                "src/test_utils.rs",
+            ],
+        ),
+    ] {
+        let direct = rust_files_under(&root.join("src"))
+            .into_iter()
+            .filter(|path| {
+                fs::read_to_string(path)
+                    .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
+                    .contains(package)
+            })
+            .map(|path| relative_path(&root, &path))
+            .collect::<Vec<_>>();
+        assert_eq!(direct, reexports, "use the `crate::` path instead");
+    }
 }
 
 #[test]
@@ -401,29 +414,9 @@ fn application_ports_do_not_depend_on_service_implementations_or_outer_layers() 
     });
 }
 
-/// `akra-platform` 으로 그대로 옮길 모듈이다 (plan 50 §3). 폴더가 있으면 함께 옮긴다.
-const PLATFORM_MODULES: &[&str] = &[
-    "configuration",
-    "diagnostics",
-    "git_execution_guard",
-    "git_subprocess",
-    "panic_observation",
-    "private_directory",
-    "private_fs",
-    "private_ipc",
-    "private_sqlite",
-    "process_liveness",
-    "secure_fs",
-    "shutdown",
-    "stable_user_data_root",
-    "subprocess",
-    "trusted_executable",
-    "workspace_layout_migration",
-];
-
 #[test]
 fn platform_and_port_sources_with_their_tests_do_not_look_outward() {
-    // 위 규칙은 시험을 보지 않는다. crate 로 나누면 시험도 바깥 계층을 쓸 수 없으므로 시험까지 읽는다.
+    // 위 규칙은 시험을 보지 않는다. 다른 crate 의 시험도 바깥 계층을 쓸 수 없으므로 시험까지 읽는다.
     const OUTSIDE_PORTS: &[&str] = &[
         "crate::application::service",
         "crate::adapter",
@@ -441,16 +434,9 @@ fn platform_and_port_sources_with_their_tests_do_not_look_outward() {
         .into_iter()
         .map(|path| (path, OUTSIDE_PORTS))
         .collect::<Vec<_>>();
-    for module in PLATFORM_MODULES {
-        let file = repo_root.join(format!("src/{module}.rs"));
-        assert!(file.is_file(), "missing platform module {module}");
-        let directory = rust_files_under(&repo_root.join(format!("src/{module}")));
-        sources.extend(
-            std::iter::once(file)
-                .chain(directory)
-                .map(|path| (path, OUTSIDE_PLATFORM)),
-        );
-    }
+    let platform = rust_files_under(&repo_root.join("crates/platform/src"));
+    assert!(!platform.is_empty(), "missing platform sources");
+    sources.extend(platform.into_iter().map(|path| (path, OUTSIDE_PLATFORM)));
     let mut violations = Vec::new();
     for (path, outside) in sources {
         let source = fs::read_to_string(&path).expect("rust source should load");
@@ -10185,7 +10171,7 @@ fn git_commands_go_through_one_environment_isolating_builder() {
         ("crates/verification-native/src/git_command.rs", Some(5)),
         ("crates/verification-native/src/test_support.rs", Some(1)),
         // the one test builder per crate
-        ("src/test_utils.rs", Some(1)),
+        ("crates/platform/src/test_utils.rs", Some(1)),
         ("tests/native_validation_scripts.rs", Some(1)),
         ("tests/repository_hygiene.rs", Some(1)),
         // string fixtures for the semantic reference scanner
@@ -10222,7 +10208,7 @@ fn rust_files_under(root: &Path) -> Vec<PathBuf> {
 
 /// The root crate and the layer crates that left it (plan 50).
 fn product_sources(repo_root: &Path) -> Vec<PathBuf> {
-    ["src", "crates/domain/src"]
+    ["src", "crates/domain/src", "crates/platform/src"]
         .iter()
         .flat_map(|root| rust_files_under(&repo_root.join(root)))
         .collect()

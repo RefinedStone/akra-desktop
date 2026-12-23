@@ -4,7 +4,7 @@ use std::io::Write;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Once;
 
-pub(crate) const REDACTED_WORKER_PANIC_MESSAGE: &str = "akra worker panicked (payload redacted)";
+pub const REDACTED_WORKER_PANIC_MESSAGE: &str = "akra worker panicked (payload redacted)";
 
 thread_local! {
     static REDACT_WORKER_PANIC: Cell<bool> = const { Cell::new(false) };
@@ -12,9 +12,7 @@ thread_local! {
 
 static INSTALL_REDACTING_HOOK: Once = Once::new();
 
-pub(crate) fn catch_redacted_worker_unwind<F, T>(
-    operation: F,
-) -> Result<T, Box<dyn Any + Send + 'static>>
+pub fn catch_redacted_worker_unwind<F, T>(operation: F) -> Result<T, Box<dyn Any + Send + 'static>>
 where
     F: FnOnce() -> T,
 {

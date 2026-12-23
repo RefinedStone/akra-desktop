@@ -8,7 +8,7 @@ use anyhow::Result;
 use anyhow::bail;
 
 #[cfg(unix)]
-pub(crate) fn stable_user_data_root() -> Result<PathBuf> {
+pub fn stable_user_data_root() -> Result<PathBuf> {
     use std::ffi::CStr;
     use std::os::unix::ffi::OsStringExt;
 
@@ -54,12 +54,12 @@ pub(crate) fn stable_user_data_root() -> Result<PathBuf> {
 }
 
 #[cfg(windows)]
-pub(crate) fn stable_user_data_root() -> Result<PathBuf> {
+pub fn stable_user_data_root() -> Result<PathBuf> {
     Ok(crate::private_fs::windows_local_app_data_path()?.join("Akra"))
 }
 
 #[cfg(not(any(unix, windows)))]
-pub(crate) fn stable_user_data_root() -> Result<PathBuf> {
+pub fn stable_user_data_root() -> Result<PathBuf> {
     bail!("stable operating-system runtime storage is unsupported on this platform")
 }
 

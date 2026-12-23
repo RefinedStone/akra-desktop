@@ -1,9 +1,9 @@
 //! Resolves the integration branch for both delivery and remote branch protection.
 use std::path::Path;
 
-pub(crate) const DEFAULT_PARALLEL_MODE_INTEGRATION_BRANCH: &str = "prerelease";
+pub const DEFAULT_PARALLEL_MODE_INTEGRATION_BRANCH: &str = "prerelease";
 
-pub(crate) fn for_workspace(
+pub fn for_workspace(
     root: &Path,
     read_environment: impl FnOnce(&str) -> Result<Option<String>, String>,
     read_git_config: impl FnOnce(&str) -> Option<String>,
@@ -21,7 +21,7 @@ pub(crate) fn for_workspace(
     resolve_parallel_mode_integration_branch_strict(environment.as_deref(), configured.as_deref())
 }
 
-pub(crate) fn resolve_parallel_mode_integration_branch_strict(
+pub fn resolve_parallel_mode_integration_branch_strict(
     env_value: Option<&str>,
     config_value: Option<&str>,
 ) -> Result<String, String> {
@@ -40,7 +40,7 @@ pub(crate) fn resolve_parallel_mode_integration_branch_strict(
     Ok(DEFAULT_PARALLEL_MODE_INTEGRATION_BRANCH.to_string())
 }
 
-pub(crate) fn normalize_parallel_mode_integration_branch(value: Option<&str>) -> Option<String> {
+pub fn normalize_parallel_mode_integration_branch(value: Option<&str>) -> Option<String> {
     let raw_value = value?;
     if raw_value.is_empty()
         || raw_value != raw_value.trim()

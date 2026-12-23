@@ -25,46 +25,22 @@ pub(crate) mod composition;
  * import하거나 domain/outbound adapter를 대체하지 않는다.
  */
 pub mod core;
-// configuration owns the small, explicitly allow-listed operator settings surface.  Keeping it
-// outside individual adapters prevents each entrypoint from inventing a different precedence
-// rule for the same setting.
-pub mod configuration;
-// diagnostics는 CLI/app-server stdout을 오염시키지 않는 선택적 tracing JSONL 관측 hook이다.
-pub mod diagnostics;
+// configuration, diagnostics, private 파일, subprocess 는 `akra-platform` 에 있다 (plan 50). 이 crate 의 코드는
+// 전과 같은 `crate::` 경로로 부른다.
+#[cfg(windows)]
+pub(crate) use akra_platform::private_fs;
+pub use akra_platform::{configuration, diagnostics};
+pub(crate) use akra_platform::{
+    gateway_endpoint, git_execution_guard, panic_observation, private_directory, private_ipc,
+    private_sqlite, process_liveness, secure_fs, shutdown, stable_user_data_root, subprocess,
+    trusted_executable, workspace_layout_migration,
+};
 // domain은 planning/parallel-mode의 상태 전이와 값 객체를 framework 없이 표현하는 가장 안쪽 계층이다.
 pub(crate) use akra_domain::domain;
-// Gateway 의 로컬 IPC 이름은 listener 와 Rust 클라이언트가 같이 쓴다.
-pub(crate) mod gateway_endpoint;
-// Windows file identity와 owner-only DACL 처리는 trace/planning 같은 private stores가 공유한다.
-#[cfg(windows)]
-pub(crate) mod private_fs;
-// private_directory는 gateway 실행 디렉터리처럼 현재 사용자 전용이어야 하는 디렉터리를 만든다.
-pub(crate) mod private_directory;
-// SQLite 파일과 sidecar의 소유권·identity 경계를 공유한다.
-pub(crate) mod private_sqlite;
-// 저장소와 환경변수에 독립적인 OS 사용자 데이터 경로를 고른다.
-pub(crate) mod private_ipc;
-pub(crate) mod stable_user_data_root;
-// 사용자 자원(Akra 홈, Codex 홈, Gateway profile)의 위치는 실행 파일의 시작점이 한 번 정한다.
-pub(crate) mod runtime_roots;
-// process liveness is shared by durable local leases that must not reclaim a live owner.
-pub(crate) mod process_liveness;
-pub(crate) mod shutdown;
-// secure_fs는 설정과 파일 저장소가 함께 쓰는 고정된 경로의 원자적 읽기·쓰기다.
-pub(crate) mod secure_fs;
-// workspace_layout_migration 은 커널 잠금 아래에서 `.codex-exec-loop/`를 `.akra/`로 옮긴다 (#2588).
-pub(crate) mod workspace_layout_migration;
-// git_subprocess는 host-owned Git 명령의 repository/config/environment 격리를 강제한다.
-pub(crate) mod git_execution_guard;
 pub(crate) mod git_subprocess;
-// panic_observation은 민감 작업 worker의 panic payload만 가리고 일반 panic은 기존 hook으로 위임한다.
-pub(crate) mod panic_observation;
-// subprocess는 외부 CLI 경계의 non-interactive timeout 실행을 모은 crate-private helper다.
-pub(crate) mod subprocess;
-// trusted executable resolution pins host-owned tools before any repository-controlled PATH entry can run.
+pub(crate) mod runtime_roots;
 #[cfg(test)]
 pub(crate) mod test_utils;
-pub(crate) mod trusted_executable;
 
 /// Every executable calls this once, first in its start point. `run` calls it for the `akra` binaries.
 /// A process that skips it cannot open the user's planning authority store, Codex home, or Gateway.

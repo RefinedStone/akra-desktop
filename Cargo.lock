@@ -49,6 +49,7 @@ dependencies = [
  "akra-domain",
  "akra-issue-core",
  "akra-native",
+ "akra-platform",
  "akra-verification",
  "akra-verification-native",
  "anyhow",
@@ -57,8 +58,6 @@ dependencies = [
  "axum-extra",
  "base64 0.23.1",
  "chrono",
- "console-subscriber",
- "errno",
  "futures-util",
  "http",
  "http-body-util",
@@ -80,7 +79,6 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "sha2",
- "signal-hook",
  "syn 2.0.117",
  "time",
  "tokio",
@@ -91,7 +89,6 @@ dependencies = [
  "toml_edit 0.22.27",
  "tower",
  "tracing",
- "tracing-appender",
  "tracing-subscriber",
  "unicode-segmentation",
  "webpki-roots 1.0.12",
@@ -140,6 +137,34 @@ dependencies = [
  "sha2",
  "tracing",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "akra-platform"
+version = "2.0.0"
+dependencies = [
+ "akra-domain",
+ "akra-native",
+ "akra-verification-native",
+ "anyhow",
+ "chrono",
+ "console-subscriber",
+ "errno",
+ "libc",
+ "rand 0.8.6",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "signal-hook",
+ "tokio",
+ "toml",
+ "toml_edit 0.22.27",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]
