@@ -5,7 +5,7 @@ use crate::domain::provider_credentials::{
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) enum PromptRequest {
+pub enum PromptRequest {
     Token {
         version: u8,
         request: ConnectRequest,
@@ -16,18 +16,18 @@ pub(crate) enum PromptRequest {
     },
 }
 impl PromptRequest {
-    pub(crate) fn version(&self) -> u8 {
+    pub fn version(&self) -> u8 {
         match self {
             Self::Token { version, .. } | Self::MigrationConsent { version, .. } => *version,
         }
     }
-    pub(crate) fn provider(&self) -> Provider {
+    pub fn provider(&self) -> Provider {
         match self {
             Self::Token { request, .. } => request.provider,
             Self::MigrationConsent { offer, .. } => offer.provider,
         }
     }
-    pub(crate) fn operation_id(&self) -> &str {
+    pub fn operation_id(&self) -> &str {
         match self {
             Self::Token { request, .. } => &request.operation_id,
             Self::MigrationConsent { offer, .. } => &offer.operation_id,
@@ -41,7 +41,7 @@ impl PromptRequest {
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-pub(crate) enum PromptResponse {
+pub enum PromptResponse {
     Submitted {
         version: u8,
         operation_id: String,

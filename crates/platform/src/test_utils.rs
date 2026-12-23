@@ -1,13 +1,7 @@
-use serde_json::Value;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
-
-pub(crate) mod instant_replay;
-pub(crate) mod kernel_services;
-pub(crate) mod pr_review_loopback;
-pub(crate) mod vault_binding;
 
 /*
  * 시험의 git 명령이다. 시험을 돌린 셸의 `GIT_*` 를 물려받지 않는다. git hook 이나 일부 에이전트 환경은 `GIT_DIR`
@@ -19,7 +13,7 @@ pub(crate) mod vault_binding;
  * `git fsmonitor--daemon` 이 뜨고, 임시 폴더를 지운 뒤에도 남는다. 한 개발 기기에 데몬이 약 970개 쌓여 git 명령이
  * 멈췄다. production 의 git 도 같은 값을 끈다 (`git_subprocess`).
  */
-pub(crate) fn git_command() -> Command {
+pub fn git_command() -> Command {
     git_command_with_inherited(std::env::vars_os())
 }
 
@@ -51,7 +45,7 @@ const TEST_GIT_CONFIG_ENVIRONMENT: [(&str, &str); 3] = [
     ("GIT_CONFIG_VALUE_0", "false"),
 ];
 
-pub(crate) fn platform_safe_temp_dir() -> PathBuf {
+pub fn platform_safe_temp_dir() -> PathBuf {
     install_test_runtime_roots();
     let temp_dir = std::env::temp_dir();
     #[cfg(target_os = "macos")]
@@ -67,7 +61,7 @@ pub(crate) fn platform_safe_temp_dir() -> PathBuf {
 
 /// 단위 시험의 사용자 자원 위치이다. 실제 Akra 홈, Codex 홈, Gateway 대신 임시 값을 정한다 (plan 50 §6.1).
 /// 저장소나 Gateway 클라이언트를 지나는 시험과 fixture 가 부른다. 값은 프로세스에 하나이고 여러 번 불러도 같다.
-pub(crate) fn install_test_runtime_roots() {
+pub fn install_test_runtime_roots() {
     static INSTALL: std::sync::Once = std::sync::Once::new();
     INSTALL.call_once(|| {
         crate::runtime_roots::install(crate::runtime_roots::RuntimeRoots {
@@ -90,33 +84,20 @@ fn test_akra_home() -> PathBuf {
     platform_safe_temp_dir().join(".akra").join("tests")
 }
 
-pub(crate) fn process_environment_mutex() -> &'static Mutex<()> {
+pub fn process_environment_mutex() -> &'static Mutex<()> {
     static PROCESS_ENVIRONMENT_MUTEX: Mutex<()> = Mutex::new(());
     &PROCESS_ENVIRONMENT_MUTEX
 }
 
-pub(crate) fn json_payload_contains(value: &Value, needle: &str) -> bool {
-    match value {
-        Value::String(value) => value.contains(needle),
-        Value::Array(values) => values
-            .iter()
-            .any(|value| json_payload_contains(value, needle)),
-        Value::Object(values) => values
-            .values()
-            .any(|value| json_payload_contains(value, needle)),
-        _ => false,
-    }
-}
-
 /// Opt-in native fixture phase timings; no command arguments, paths, or environment values are logged.
 /// Spans can be nested or run on separate threads, so their totals are not additive wall time.
-pub(crate) struct NativeTestTimer {
+pub struct NativeTestTimer {
     label: &'static str,
     started: Option<std::time::Instant>,
 }
 
 impl NativeTestTimer {
-    pub(crate) fn new(label: &'static str) -> Self {
+    pub fn new(label: &'static str) -> Self {
         Self {
             label,
             started: std::env::var_os("AKRA_NATIVE_TEST_TIMINGS")

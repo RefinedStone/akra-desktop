@@ -1,5 +1,5 @@
 //! Compatibility path for the native Windows file ownership boundary.
-pub(crate) use akra_native::private_fs::{
+pub use akra_native::private_fs::{
     WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT, WINDOWS_FILE_FLAG_BACKUP_SEMANTICS,
     WINDOWS_FILE_FLAG_OPEN_REPARSE_POINT, WINDOWS_FILE_SHARE_ALL, WINDOWS_GENERIC_READ,
     WINDOWS_GENERIC_WRITE, WINDOWS_READ_CONTROL, WINDOWS_WRITE_DAC, WindowsFileIdentitySnapshot,

@@ -5,12 +5,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use anyhow::Context;
 use anyhow::Result;
 
-pub(crate) struct GracefulShutdown {
+pub struct GracefulShutdown {
     requested: Arc<AtomicBool>,
 }
 
 impl GracefulShutdown {
-    pub(crate) fn install() -> Result<Self> {
+    pub fn install() -> Result<Self> {
         let requested = Arc::new(AtomicBool::new(false));
         #[cfg(unix)]
         for signal in [
@@ -30,7 +30,7 @@ impl GracefulShutdown {
         Ok(Self { requested })
     }
 
-    pub(crate) fn is_requested(&self) -> bool {
+    pub fn is_requested(&self) -> bool {
         self.requested.load(Ordering::Acquire)
     }
 }

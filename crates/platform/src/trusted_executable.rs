@@ -1,5 +1,5 @@
-#[cfg(all(test, unix))]
-pub(crate) use akra_native::trusted_executable::resolve_from_path;
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub use akra_native::trusted_executable::resolve_from_path;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,14 +12,14 @@ use akra_native::trusted_executable::read_launcher_bytes;
 #[cfg(unix)]
 use akra_native::trusted_executable::read_launcher_first_line;
 #[cfg(windows)]
-pub(crate) use akra_native::trusted_executable::windows_process_argument_path;
+pub use akra_native::trusted_executable::windows_process_argument_path;
 use akra_native::trusted_executable::{
     ExecutableTrustPolicy as CodexExecutableTrustPolicy, executable_names,
     path_is_repository_controlled, resolve_native_from_path_with_policy,
     validate_absolute_with_policy, validate_native_executable_with_policy,
     validate_trusted_configuration_path as validate_configuration_path,
 };
-pub(crate) use akra_native::trusted_executable::{
+pub use akra_native::trusted_executable::{
     resolve_native_from_current_path, resolve_native_from_path, sanitized_path, validate_absolute,
     validate_native_executable,
 };
@@ -31,11 +31,11 @@ const MAX_WINDOWS_CODEX_SHIM_BYTES: usize = 16 * 1024;
 const REQUIRE_TRUSTED_CODEX_EXECUTABLE_ENV_VAR: &str = "AKRA_REQUIRE_TRUSTED_CODEX_EXECUTABLE";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct TrustedCommand {
-    pub(crate) program: PathBuf,
-    pub(crate) prefix_args: Vec<OsString>,
-    pub(crate) source_executable: PathBuf,
-    pub(crate) trust_warning: Option<String>,
+pub struct TrustedCommand {
+    pub program: PathBuf,
+    pub prefix_args: Vec<OsString>,
+    pub source_executable: PathBuf,
+    pub trust_warning: Option<String>,
 }
 
 fn resolve_codex_executable_trust_policy(
@@ -58,33 +58,22 @@ fn configured_codex_executable_trust_policy() -> Result<CodexExecutableTrustPoli
     }
 }
 
-pub(crate) fn pinned_codex_command() -> Result<TrustedCommand> {
-    let cwd = std::env::current_dir().context("failed to resolve cwd for Codex executable pin")?;
-    #[cfg(test)]
-    {
-        resolve_codex_command_from_path(
-            &std::env::var_os("PATH").context("PATH is unavailable")?,
-            &cwd,
-        )
-    }
-    #[cfg(not(test))]
-    {
-        use std::sync::OnceLock;
+pub fn pinned_codex_command() -> Result<TrustedCommand> {
+    use std::sync::OnceLock;
 
-        static PINNED_CODEX: OnceLock<Result<TrustedCommand, String>> = OnceLock::new();
-        PINNED_CODEX
-            .get_or_init(|| {
-                let path =
-                    std::env::var_os("PATH").ok_or_else(|| "PATH is unavailable".to_string())?;
-                resolve_codex_command_from_path(&path, &cwd).map_err(|error| format!("{error:#}"))
-            })
-            .clone()
-            .map_err(anyhow::Error::msg)
-    }
+    let cwd = std::env::current_dir().context("failed to resolve cwd for Codex executable pin")?;
+    static PINNED_CODEX: OnceLock<Result<TrustedCommand, String>> = OnceLock::new();
+    PINNED_CODEX
+        .get_or_init(|| {
+            let path = std::env::var_os("PATH").ok_or_else(|| "PATH is unavailable".to_string())?;
+            resolve_codex_command_from_path(&path, &cwd).map_err(|error| format!("{error:#}"))
+        })
+        .clone()
+        .map_err(anyhow::Error::msg)
 }
 
 /// Optional runtimes installed by the operator can use the same strict setting as Codex.
-pub(crate) fn resolve_operator_program(program: &str, cwd: &Path) -> Result<PathBuf> {
+pub fn resolve_operator_program(program: &str, cwd: &Path) -> Result<PathBuf> {
     let path = std::env::var_os("PATH").context("PATH is unavailable")?;
     let executable = resolve_native_from_path_with_policy(
         program,
@@ -102,7 +91,7 @@ pub(crate) fn resolve_operator_program(program: &str, cwd: &Path) -> Result<Path
     Ok(executable)
 }
 
-pub(crate) fn resolve_codex_command_from_path(path: &OsStr, cwd: &Path) -> Result<TrustedCommand> {
+pub fn resolve_codex_command_from_path(path: &OsStr, cwd: &Path) -> Result<TrustedCommand> {
     resolve_codex_command_from_path_with_policy(
         path,
         cwd,
@@ -411,8 +400,8 @@ fn has_codex_package_script_suffix(target: &Path) -> bool {
             .all(|(actual, expected)| actual.eq_ignore_ascii_case(expected))
 }
 
-#[cfg(test)]
-pub(crate) fn copy_native_executable_fixture(path: &Path) -> Result<()> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn copy_native_executable_fixture(path: &Path) -> Result<()> {
     #[cfg(unix)]
     let source = [Path::new("/usr/bin/true"), Path::new("/bin/true")]
         .into_iter()
@@ -438,7 +427,7 @@ pub(crate) fn copy_native_executable_fixture(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn configure_credential_command_environment(
+pub fn configure_credential_command_environment(
     command: &mut Command,
     cwd: &Path,
     include_user_config: bool,
@@ -515,7 +504,7 @@ fn configure_user_config_environment(
     }
 }
 
-pub(crate) fn neutral_user_config_directory(cwd: &Path) -> PathBuf {
+pub fn neutral_user_config_directory(cwd: &Path) -> PathBuf {
     for name in ["HOME", "USERPROFILE", "XDG_CONFIG_HOME"] {
         if let Some(value) = std::env::var_os(name)
             && let Ok(path) = validate_configuration_path(&value, cwd, true)

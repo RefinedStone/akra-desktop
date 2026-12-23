@@ -18,11 +18,11 @@ impl std::fmt::Display for AtomicReplacementCompleted {
 impl std::error::Error for AtomicReplacementCompleted {}
 
 #[cfg(unix)]
-pub(crate) fn atomic_replacement_completed(error: &anyhow::Error) -> bool {
+pub fn atomic_replacement_completed(error: &anyhow::Error) -> bool {
     error.downcast_ref::<AtomicReplacementCompleted>().is_some()
 }
 
-pub(crate) const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 #[cfg(unix)]
 const MAX_TREE_BYTES: usize = 32 * 1024 * 1024;
 #[cfg(unix)]
@@ -36,15 +36,15 @@ const MAX_QUARANTINE_BYTES: u64 = 256 * 1024 * 1024;
 #[cfg(unix)]
 const MAX_QUARANTINE_SCAN_MEMBERS: usize = 8_192;
 
-pub(crate) fn ensure_directory(root: &Path, relative: &Path) -> Result<PathBuf> {
+pub fn ensure_directory(root: &Path, relative: &Path) -> Result<PathBuf> {
     platform::ensure_directory(root, relative)
 }
 
-pub(crate) fn read_optional_file(root: &Path, relative: &Path) -> Result<Option<String>> {
+pub fn read_optional_file(root: &Path, relative: &Path) -> Result<Option<String>> {
     read_optional_file_with_limit(root, relative, MAX_FILE_BYTES)
 }
 
-pub(crate) fn read_optional_file_with_limit(
+pub fn read_optional_file_with_limit(
     root: &Path,
     relative: &Path,
     max_file_bytes: usize,
@@ -53,15 +53,15 @@ pub(crate) fn read_optional_file_with_limit(
     platform::read_optional_file(root, relative, max_file_bytes)
 }
 
-pub(crate) fn read_tree(root: &Path, relative: &Path) -> Result<Vec<(String, String)>> {
+pub fn read_tree(root: &Path, relative: &Path) -> Result<Vec<(String, String)>> {
     platform::read_tree(root, relative)
 }
 
-pub(crate) fn write_file_atomic(root: &Path, relative: &Path, body: &[u8]) -> Result<()> {
+pub fn write_file_atomic(root: &Path, relative: &Path, body: &[u8]) -> Result<()> {
     write_file_atomic_with_limit(root, relative, body, MAX_FILE_BYTES)
 }
 
-pub(crate) fn write_file_atomic_with_limit(
+pub fn write_file_atomic_with_limit(
     root: &Path,
     relative: &Path,
     body: &[u8],
@@ -83,7 +83,7 @@ pub(crate) fn write_file_atomic_with_limit(
 /// cross-process lock and must not create this module's planning-runtime lock
 /// directory below a reviewable `.akra` directory.
 #[cfg(unix)]
-pub(crate) fn write_file_atomic_unlocked_with_limit_and_unix_mode(
+pub fn write_file_atomic_unlocked_with_limit_and_unix_mode(
     root: &Path,
     relative: &Path,
     body: &[u8],
@@ -104,7 +104,7 @@ pub(crate) fn write_file_atomic_unlocked_with_limit_and_unix_mode(
     platform::write_file_atomic_unlocked_with_mode(root, relative, body, unix_mode)
 }
 
-pub(crate) fn compare_and_swap_optional_file(
+pub fn compare_and_swap_optional_file(
     root: &Path,
     relative: &Path,
     observed: Option<&str>,
@@ -127,33 +127,33 @@ fn validate_file_size_limit(max_file_bytes: usize) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, unix))]
-pub(crate) fn install_before_atomic_replace_hook(hook: impl FnOnce() + 'static) {
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub fn install_before_atomic_replace_hook(hook: impl FnOnce() + 'static) {
     platform::install_before_atomic_replace_hook(hook);
 }
 
-#[cfg(all(test, unix))]
-pub(crate) fn install_after_atomic_replace_error_hook(message: impl Into<String>) {
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub fn install_after_atomic_replace_error_hook(message: impl Into<String>) {
     platform::install_after_atomic_replace_error_hook(message.into());
 }
 
-pub(crate) fn remove_entry(root: &Path, relative: &Path) -> Result<()> {
+pub fn remove_entry(root: &Path, relative: &Path) -> Result<()> {
     platform::remove_entry(root, relative)
 }
 
 #[cfg(unix)]
-pub(crate) fn remove_optional_file(root: &Path, relative: &Path) -> Result<()> {
+pub fn remove_optional_file(root: &Path, relative: &Path) -> Result<()> {
     platform::unlink_regular_file(root, relative, None).map(|_| ())
 }
 
 #[cfg(unix)]
-pub(crate) fn remove_observed_file(root: &Path, relative: &Path, observed: &str) -> Result<bool> {
+pub fn remove_observed_file(root: &Path, relative: &Path, observed: &str) -> Result<bool> {
     platform::unlink_regular_file(root, relative, Some(observed))
 }
 
 #[cfg(unix)]
 mod platform {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     use std::cell::RefCell;
     use std::ffi::{CStr, CString, OsStr, OsString};
     use std::fs::File;
@@ -175,7 +175,7 @@ mod platform {
 
     static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
     static PROCESS_MUTATION_LOCK: Mutex<()> = Mutex::new(());
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     thread_local! {
         static BEFORE_ATOMIC_REPLACE_HOOK: RefCell<Option<Box<dyn FnOnce()>>> =
             RefCell::new(None);
@@ -1058,7 +1058,7 @@ mod platform {
             .with_context(|| format!("planning file is not valid UTF-8: {}", path.display()))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn install_before_atomic_replace_hook(hook: impl FnOnce() + 'static) {
         BEFORE_ATOMIC_REPLACE_HOOK.with(|slot| {
             let previous = slot.borrow_mut().replace(Box::new(hook));
@@ -1069,7 +1069,7 @@ mod platform {
         });
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn install_after_atomic_replace_error_hook(message: String) {
         AFTER_ATOMIC_REPLACE_ERROR.with(|slot| {
             let previous = slot.borrow_mut().replace(message);
@@ -1080,7 +1080,7 @@ mod platform {
         });
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn run_before_atomic_replace_hook() {
         BEFORE_ATOMIC_REPLACE_HOOK.with(|slot| {
             if let Some(hook) = slot.borrow_mut().take() {
@@ -1089,10 +1089,10 @@ mod platform {
         });
     }
 
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     fn run_before_atomic_replace_hook() {}
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn run_after_atomic_replace_error_hook() -> Result<()> {
         AFTER_ATOMIC_REPLACE_ERROR.with(|slot| {
             if let Some(message) = slot.borrow_mut().take() {
@@ -1102,7 +1102,7 @@ mod platform {
         })
     }
 
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     fn run_after_atomic_replace_error_hook() -> Result<()> {
         Ok(())
     }
