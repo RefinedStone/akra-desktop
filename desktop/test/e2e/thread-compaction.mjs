@@ -1,4 +1,5 @@
 // A08: 실제 Electron, 가짜 Gateway와 합성 공식 프로토콜만 사용한다. Codex 모델 호출 없음.
+import { closePop, openPop } from "./fixtures/composerBar.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -55,10 +56,16 @@ try {
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("approval").waitFor({ timeout: 15_000 });
+  await openPop(page, "thread-compaction");
   assert.equal(await page.getByTestId("compact-start").isDisabled(), true, "active turn cannot compact");
   assert.equal(requests.filter(request => request.method === "thread/compact/start").length, 0);
   await page.getByTestId("approval-accept").click();
   await page.waitForFunction(() => !document.querySelector('[data-testid="compact-start"]')?.hasAttribute("disabled"));
+  // 쉬는 상태의 입력창은 대화를 가리지 않는다 (plan 47): 늘 보이는 줄이 없고 막대는 한 줄이다.
+  await closePop(page, "thread-compaction");
+  await page.setViewportSize({ width: 1200, height: 800 });
+  const resting = await page.locator(".composer-area").evaluate((area) => area.getBoundingClientRect().height);
+  assert.ok(resting <= 130, `the resting composer is ${resting}px high`);
   // 시간 초과용 가짜 RAF를 설치하기 전에 실제 렌더링 화면을 기록한다.
   if (process.env.AKRA_E2E_ARTIFACT_DIR) {
     // 다른 hidden Windows 화면 시험과 같은 main capture 경계를 사용한다.
@@ -66,11 +73,19 @@ try {
       (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true })).toPNG().toString("base64"));
     writeFileSync(join(process.env.AKRA_E2E_ARTIFACT_DIR, "thread-compaction.png"), Buffer.from(png, "base64"));
   }
+  // 요청하면 창이 닫힌다. 진행 글은 창 밖에 남는다.
+  const startCompaction = async () => {
+    await openPop(page, "thread-compaction");
+    await page.getByTestId("compact-start").click();
+    await page.getByTestId("thread-compaction-pop").waitFor({ state: "detached" });
+  };
   await page.clock.install();
-  await page.getByTestId("compact-start").click();
+  await startCompaction();
   const status = page.getByTestId("compact-status");
   await page.locator('[data-testid="compact-status"][data-phase="running"]').waitFor();
+  await openPop(page, "thread-compaction");
   assert.equal(await page.getByTestId("compact-start").isDisabled(), true);
+  await closePop(page, "thread-compaction");
   await page.getByTestId("composer-input").fill("압축 동안 보내면 안 되는 입력");
   await page.getByTestId("composer-send").click();
   await page.getByText("문맥 압축의 결과를 확인한 뒤 입력을 보내세요.", { exact: true }).waitFor();
@@ -83,18 +98,22 @@ try {
   assert.deepEqual(requests.find(request => request.method === "thread/turns/list" && request.params.limit === 20)?.params,
     { threadId, limit: 20, sortDirection: "desc", itemsView: "full" });
   mode = "success";
-  await page.getByTestId("compact-start").click();
+  await startCompaction();
   await page.locator(`[data-turn-id="${successTurn.id}"][data-status="completed"]`).waitFor();
   await page.locator('[data-testid="compact-status"][data-phase="completed"]').waitFor();
   assert.equal(requests.filter(request => request.method === "thread/compact/start").length, 2);
   mode = "failed";
-  await page.getByTestId("compact-start").click();
+  await startCompaction();
   await page.locator('[data-testid="compact-status"][data-phase="failed"]').waitFor();
   assert.ok((await status.textContent()).includes("거절"));
   mode = "unsupported";
-  await page.getByTestId("compact-start").click();
+  await startCompaction();
   await page.locator('[data-testid="compact-status"][data-phase="unsupported"]').waitFor();
+  await openPop(page, "thread-compaction");
   assert.equal(await page.getByTestId("compact-start").isDisabled(), true);
+  await closePop(page, "thread-compaction");
+  await page.getByRole("button", { name: "압축 결과 닫기" }).click();
+  await status.waitFor({ state: "detached" });
   console.log("PASS active-turn guard, acceptance, input exclusion, unknown/read recovery, completion, failure and unsupported UI");
 } finally {
   await app.close();

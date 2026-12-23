@@ -1100,7 +1100,7 @@ trusted_actors = [{provider="github",server_id="github.com",actor_id="U_decision
             None,
             &StoredCommandContext {
                 human_confirmation: Some(
-                    VerifiedHumanConfirmation::from_verified(
+                    VerifiedHumanConfirmation::verified_in_test(
                         preview.target,
                         format!("desktop-confirmation:{}", "d".repeat(32)),
                     )

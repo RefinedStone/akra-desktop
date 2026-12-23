@@ -219,6 +219,7 @@ notice).
 checkout of the repository; an empty list restores the built-in profiles. The admin profile form
 (`/admin/controls/agent-profiles`) sends it and reads the profiles from the same primary
 checkout; a failure answers the controls page with its cause and a 500. The command fails on Windows, where custom profile files are not written.
+Each profile has an `engine`: `codex` (the default) or `claude`. See [Claude workers](#claude-workers).
 
 The planning reset of the other entrances also goes to the repository kernel. `akra reset`, the
 admin reset (`/api/planning/reset`, `/admin/controls/reset`), and the Telegram `/reset` commands
@@ -758,6 +759,74 @@ scenario clock behind the same dashboard contract. It supports normal delivery, 
 queue pressure, and the ten PR-validation recovery scenarios without mutating real planning,
 parallel, Git, or GitHub authority.
 
+### Claude workers
+
+A parallel agent profile with `"engine": "claude"` runs its new worker turns with the unmodified `claude` CLI
+from `PATH`. All other profiles stay on Codex; for conversations see [Claude conversations](#claude-conversations). It needs a native install of
+Claude Code 2.1.259 or later; the npm `claude.cmd` shim on Windows is not supported.
+
+- One process runs one turn: `claude -p --output-format stream-json`, with the prompt on stdin. The thread id is
+  `claude-<session id>`; a user answer resumes that exact session (`--resume`), whatever the profile says later.
+- `claude` owns the login. Akra does not read its credentials and does not forward `ANTHROPIC_API_KEY` while the
+  process environment is scrubbed. `CLAUDE_CONFIG_DIR` is forwarded; the OpenAI keys never are.
+- The worker gets the active `AKRA_HOME` and the installed `akra` on `PATH`, as a Codex turn does.
+- The worker uses the Codex worker policy. The full-access default is `bypassPermissions`. `workspace-write` is
+  `acceptEdits` with the Claude sandbox required. `read-only` gives only the read tools. A call that needs an
+  approval is denied; nobody is asked.
+- Project and local Claude settings and all external MCP servers are off for the worker. User settings and user
+  hooks apply only with full access; the two narrower policies ignore them (`--restricted`). The worker is told to
+  read `AGENTS.md` and `CLAUDE.md`.
+- Background commands and background subagents are off, so a turn cannot end before its work ends.
+- A turn completes only when the last result reports success and the process exits with 0. A stop request sends
+  SIGTERM, so Claude ends its own shell commands, and kills the process tree after 5 seconds.
+- `AKRA_PLANNING_WORKER_ENGINE=claude` also runs the hidden planning workers with this CLI. The default is `codex`;
+  an unknown value gives a warning and uses `codex`. The contract and the parent identity are the same as on Codex. The
+  skill text comes before the prompt, the session is not saved, and a superseded request stops the process. The model
+  is the default of the `claude` user.
+- Not available: steering a running Claude worker, and the prompt log. Desktop cannot open a Claude worker thread.
+- Tests use a fake `claude`. No run with the real CLI and an account has been recorded.
+
+### Claude conversations
+
+Desktop can hold a conversation with the same `claude` CLI on this computer. Codex conversations do not change.
+
+- Off by default. The Gateway adds the host `claude` (`/host/claude`) at startup when `AKRA_CLAUDE_HOST` is
+  `1`/`true` or the file `$AKRA_HOME/claude-host/enabled` exists. The user then turns on "Claude Code 대화 허용" in the
+  Desktop settings. The sidebar shows the section "Claude Code".
+- A new conversation runs in the folder of the screen that is open; Desktop asks for a folder when there is none. The
+  folder does not change later. The banner shows it.
+- One process runs one turn, as for the workers. The first turn makes the session and each later turn resumes it.
+  Answers stream. Shell commands, file edits, and other tools show as steps of the turn.
+- File edits in the folder run without a question. Shell commands run without a question in the Claude sandbox, which
+  can write only in the folder and has no network. Where Claude has no sandbox (native Windows), a turn fails.
+- When Claude wants to run a command outside the sandbox or change a protected file, the conversation shows the same
+  approval card as for Codex, in every window that has it open. "이 세션 동안 허용" holds for the same command in the
+  same folder, or for the same file, in that conversation until the Gateway stops.
+- A request without an answer waits, also while Desktop is closed. It is denied after 24 hours. An interrupt or the end
+  of the turn withdraws it. Workers have no cards: their requests are denied at once.
+- Claude asks through a `PermissionRequest` hook. The hook starts the executable that holds the Gateway with
+  `claude-permission-request`. The request and the answer are files in `$AKRA_HOME/claude-host/approvals/`. Claude and
+  its sandboxed commands cannot write in `claude-host`. A command that the user let out of the sandbox has the full
+  access of the user.
+- The host answers `initialize`, `model/list` (empty), `thread/list`, `thread/read`, `thread/turns/list`,
+  `thread/items/list`, `thread/start`, `thread/resume`, `thread/unsubscribe`, `turn/start`, `turn/interrupt`, and
+  `thread/stop`. Other requests get `-32601`. It refuses a model, an effort, or a policy, and input that is not text.
+- The host keeps the text of its own turns in `$AKRA_HOME/claude-host/store.jsonl`. Tool output is cut at 65,536
+  characters there. When Claude has deleted its session, the next turn fails and that text stays readable.
+- Conversations from a terminal or another Claude client are in the same list: the 100 that changed last, with the
+  title and the folder. The host reads them from the session files of Claude (`~/.claude/projects`, or
+  `CLAUDE_CONFIG_DIR`), never writes there, and does not copy their text. The format is not official, so an unknown
+  line is skipped. Sessions that `claude -p` started, such as Akra workers, are not in the list.
+- A turn from Desktop continues such a conversation in its own folder. Turns that other Claude clients send later show
+  in the same conversation. Completed turns that the user rewound in a terminal are not shown. A turn is refused while
+  another Claude Code has the conversation open.
+- Desktop reads the list when it connects. The reload button of the section adds new conversations. An open
+  conversation does not follow a terminal live; open it again to read the new turns.
+- A turn goes on when Desktop closes. The Gateway stops running turns when it stops. A turn that a dead Gateway left
+  open is `failed` after the restart.
+- Not available: model choice, images, and steering.
+- Tests use a fake `claude`, as above.
+
 ## Gateway Daemon
 
 `akra-gateway` is a resident daemon that relays local clients (Akra Desktop and the kernel CLI) to a
@@ -1023,7 +1092,11 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   and enum types, or a URL to visit). A form with a field type Desktop cannot draw offers only decline and
   cancel. `serverRequest/resolved` removes a card that another connection answered. Any other server
   request is refused with `-32601`, and Desktop shows a notice that names the method.
-- Desktop next-turn approval and sandbox policy (#2832): the "다음 턴 설정" panel above the composer
+- Desktop composer bar (plan 47): an open local conversation keeps its controls inside the composer. "+" attaches
+  a file line range, images, or related documents; attached ranges show as cards above the text. The bar shows
+  the model, reasoning effort, and permission of the next turn, and the context ring, which opens manual
+  compaction. A compaction status and a choice that blocks sending stay visible while the popups are closed.
+- Desktop next-turn approval and sandbox policy (#2832): the permission button in the composer bar
   shows the thread's current `approvalPolicy` and sandbox policy and where Desktop read them (the
   `thread/start` or `thread/resume` response, or `thread/settings/updated`). A value Desktop cannot read
   (a `thread/read` open, an unknown value, or the time after a turn that sent a new value until the
@@ -1032,6 +1105,11 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   the next `turn/start` carries the choice (`approvalPolicy`, `sandboxPolicy`); `turn/steer` never does.
   The app-server keeps the value for later turns. A choice wider than the current value, or any choice
   while the current value is "미확인", blocks sending until the user selects "넓은 권한 적용 확인".
+- Desktop panel navigation (plan 48): the right-panel header shows the tabs that fit its width. The selected tab
+  is always shown, and "+N" opens the other panels in a searchable menu. The top-bar "도구" menu and the tabs use
+  the same groups and order (`panelDefinitions.ts`). The top bar shows the review button, the pinned tools, and
+  the tools with something to report (documents, tech blog). The command palette opens every core panel except
+  "dot 일". "위임" opens Tunnel while delegation is off.
 - Desktop installed skills (#2383): the "스킬" panel lists installed skills, one row per runtime, host
   (`local` only), install scope, and install path. Codex rows come from `skills/list`; Claude Code rows
   come from `~/.claude/skills` and `<work folder>/.claude/skills` on disk (install state only). Only a
@@ -1392,11 +1470,11 @@ The Gateway records the external documents that a thread mentions, without a mod
   button also binds the fields of surfaces nested inside its surface, so preparing `send` locks the attachment cards.
   Codex allows one writer process per thread. When another Codex process (for example the Codex app) holds the
   thread's writer lock, `thread/resume` fails with `already has an active writer`. Desktop then opens the thread
-  read-only with `thread/read` and `thread/turns/list`, shows a banner, and disables the composer. The banner's
-  "다시 연결" tries `thread/resume` again and reads the newest history when the lock is still held
+  read-only with `thread/read` and `thread/turns/list`, and shows a lock card in place of the composer input. A saved
+  draft stays stored and returns with the input. The card's "다시 시도" tries `thread/resume` again and reads the newest history when the lock is still held
   (`desktop/src/renderer/session/desktopSession.ts`).
-  Conversation fork (#2625, first slice): the writer-lock banner and the top bar of a normal local thread both show "새 대화에서 이어쓰기".
-  The locked-thread banner explains that the fork shares the original working directory. Both send one official `thread/fork` through the existing
+  Conversation fork (#2625, first slice): the writer-lock card and the top bar of a normal local thread both show "채팅 브랜치".
+  The lock card explains that the fork shares the original working directory. Both send one official `thread/fork` through the existing
   Gateway path with `lastTurnId` pinned to the newest finished turn (completed, interrupted, or failed) read just
   before the request, `excludeTurns: true`, and `ephemeral: false`. A turn that is still running is not copied.
   The source gets only `thread/read` and `thread/turns/list`: no resume, turn, or unsubscribe. No prompt is sent
@@ -1614,9 +1692,16 @@ The Gateway records the external documents that a thread mentions, without a mod
   The "변경" side panel lists the working-tree changes of the open thread's folder and can stage, unstage, discard,
   or open one file; the main process reads the file's state from git again before it acts, asks before a discard,
   and refuses conflicted files, files with a content filter (LFS), and discarding a folder
-  (`desktop/src/main/gitStatus.ts`). Expanded tracked text files also show unstaged hunks with individual stage
+  (`desktop/src/main/gitStatus.ts`). "일부만 스테이지" in the "⋯" menu of an expanded tracked text file shows its unstaged hunks with individual stage
   and discard actions. Discard asks for confirmation and preserves staged content. Main reads the diff again
   and rejects stale hunk IDs; unsupported files retain the whole-file actions (`desktop/src/main/gitHunks.ts`).
+  The panel head has the branch, the file count, and the "보기" menu (comparison, split or unified, wrap, fold all,
+  refresh); a comparison other than "모든 변경" stays visible in the head. The path search is always visible.
+  "봤음" marks a file as reviewed and folds it. "안 본 파일만" (off at first, kept in this app's local storage) removes
+  reviewed files from the list; an open file stays until it is folded, and a file that changes after its review comes
+  back. The review count always covers every file. The other file actions, the search inside a diff, and the line
+  range are in the "⋯" menu of each file (`desktop/src/renderer/conversation/WorkingTreePanel.tsx`,
+  `desktop/src/renderer/conversation/WorkingTreeFile.tsx`).
   Below the files it lists the commits that the branch added after its base
   (the PR's base branch, else the branch of `origin/HEAD`), marks the ones that are not pushed, and shows the
   branch's GitHub PR with its CI state through `gh` (`desktop/src/main/gitBranch.ts`). It can push the branch

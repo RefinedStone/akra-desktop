@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 import { isolatedGitEnvironment } from "./fixtures/isolatedGit.ts";
 import { APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
+import { compare, openDiffTools, pickView } from "./fixtures/reviewMenu.mjs";
 
 const root = await mkdtemp(join(tmpdir(), "akra-feedback-input-"));
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -77,7 +78,7 @@ try {
     const notes = () => page.getByLabel("피드백 수정").evaluateAll(list => list.map(note => note.value));
     await composer.fill("keep body");
     await page.getByTestId("review-toggle").click();
-    await page.getByLabel("비교", { exact: true }).selectOption("index_worktree");
+    await compare(page, "index_worktree");
     const file = page.getByTestId("git-file").filter({ has: page.locator('summary > code[title="review.txt"]') });
     await file.locator("summary").first().click();
     const view = file.getByTestId("snapshot-diff");
@@ -86,7 +87,7 @@ try {
     // Split selection survives unified mode and 150% review zoom, then the card keeps the same file row.
     await view.locator('[data-additions] [data-column-number="2"]').click();
     assert.equal(await view.getByLabel("선택 시작 행").inputValue(), "2");
-    await page.getByTestId("diff-style-toggle").click();
+    await pickView(page, "diff-style-toggle");
     await view.locator('[data-diff-style="unified"]').waitFor();
     await page.evaluate(() => { for (let i = 0; i < 3; i += 1) window.akra.zoom.step("panel:review", "in"); });
     await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-zoom-scope="panel:review"]')).zoom === "1.5");
@@ -102,7 +103,7 @@ try {
     await modeCard.locator("summary").filter({ hasText: "원래 선택 보기" }).click();
     assert.equal(await modeCard.locator("mark").textContent(), "candidate\n");
     await page.evaluate(() => window.akra.zoom.step("panel:review", "reset"));
-    await page.getByTestId("diff-style-toggle").click();
+    await pickView(page, "diff-style-toggle");
     await view.locator('[data-diff-style="split"]').waitFor();
     assert.equal(await modeCard.locator("mark").textContent(), "candidate\n");
 
@@ -114,6 +115,7 @@ try {
       }
       assert.fail(`Tab did not reach ${name}`);
     };
+    await openDiffTools(page, file);
     await view.getByLabel("선택 면").focus();
     await page.keyboard.press("Tab");
     await page.keyboard.press("ControlOrMeta+A");
@@ -220,10 +222,9 @@ try {
     // A double click and clicks during the held request send once; a note added in flight stays in the draft.
     await page.getByText("보낼 정확한 내용 미리보기").click();
     const preview = await page.getByTestId("file-message-preview").innerText();
-    if (await page.getByLabel("비교", { exact: true }).inputValue() !== "index_worktree") {
-      await page.getByLabel("비교", { exact: true }).selectOption("index_worktree");
-    }
+    if (await page.getByTestId("review-comparison").count() === 0) await compare(page, "index_worktree");
     if (await view.count() === 0) await file.locator("summary").first().click();
+    await openDiffTools(page, file);
     hold = Promise.withResolvers();
     await page.getByTestId("composer-send").dblclick();
     await page.waitForFunction(() => document.querySelector('[data-testid="composer-send"]')?.disabled === true);
@@ -271,8 +272,9 @@ try {
     assert.equal(git(repoA, "diff"), "");
     assert.deepEqual(indexed.map(({ filePath, selected, useOriginal }) => [filePath, selected, useOriginal]), [["review.txt", "one\n", true]]);
     // 이름을 바꾸면 이전 경로의 선택은 stale 이다.
-    await page.getByLabel("비교", { exact: true }).selectOption("head_index");
-    await file.getByTestId("git-diff-snapshot").filter({ hasText: "HEAD ↔ 스테이지" }).waitFor();
+    await compare(page, "head_index");
+    await file.locator('[data-testid="snapshot-diff"][data-source="head_index"]').waitFor();
+    await openDiffTools(page, file);
     await view.getByLabel("선택 면").selectOption("new");
     await view.getByLabel("선택 시작 행").fill("2");
     await view.getByLabel("선택 끝 행").fill("2");

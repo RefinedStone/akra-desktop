@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 import { APPROVAL_THREAD_LIST_RECORDING, APPROVAL_TURN_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
+import { compare, openDiffTools } from "./fixtures/reviewMenu.mjs";
 
 const root = await mkdtemp(join(tmpdir(), "akra-feedback-reservation-"));
 const cwd = root.replaceAll("\\", "/");
@@ -82,9 +83,10 @@ async function scenario(gateway, action, { quitWithReservation = false } = {}) {
 async function addNote(page, note, first = true) {
   if (first) {
     await page.getByTestId("review-toggle").click();
-    await page.getByLabel("비교", { exact: true }).selectOption("index_worktree");
+    await compare(page, "index_worktree");
     const file = page.getByTestId("git-file").filter({ has: page.locator('summary > code[title="review.txt"]') });
     await file.locator("summary").first().click();
+    await openDiffTools(page, file);
     await file.getByLabel("선택 시작 행").fill("2");
     await file.getByLabel("선택 끝 행").fill("2");
     await file.getByRole("button", { name: "원문 범위 보기" }).click();

@@ -36,15 +36,16 @@
   --line: rgba(0, 0, 0, 0.09);
   --line-strong: rgba(0, 0, 0, 0.17);
   --text: #1b1c1f;
-  --text-2: #5b5f68;
-  --text-3: #8c9099;
+  /* 글자 색은 사이드바와 고른 줄 위에서도 대비 4.5 이상이다 (test/designTokens.test.ts). */
+  --text-2: #4a4e57;
+  --text-3: #5f636c;
   --accent: #4457e6;
   --accent-text: #ffffff;
   --accent-bg: rgba(68, 87, 230, 0.1);
-  --ok: #1f9d61;
-  --warn: #c2760f;
+  --ok: #16734a;
+  --warn: #965800;
   --warn-bg: rgba(194, 118, 15, 0.1);
-  --bad: #d6453f;
+  --bad: #bd342f;
   --bad-bg: rgba(214, 69, 63, 0.09);
   --add-bg: rgba(31, 157, 97, 0.12);
   --del-bg: rgba(214, 69, 63, 0.1);
@@ -71,8 +72,8 @@
   --line: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.16);
   --text: #e9eaed;
-  --text-2: #a5a9b2;
-  --text-3: #6f747e;
+  --text-2: #b6bac3;
+  --text-3: #979ca6;
   --accent: #8794ff;
   --accent-text: #0e0f12;
   --accent-bg: rgba(135, 148, 255, 0.15);

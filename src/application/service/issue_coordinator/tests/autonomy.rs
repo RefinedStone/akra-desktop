@@ -23,7 +23,7 @@ pub(super) fn confirm(
     id: &str,
     level: IssueAutonomyLevel,
 ) -> VerifiedHumanConfirmation {
-    VerifiedHumanConfirmation::from_verified(
+    VerifiedHumanConfirmation::verified_in_test(
         service.prepare_confirmation(id, level).unwrap().target,
         format!("desktop-confirmation:{}", "a".repeat(32)),
     )
@@ -341,7 +341,7 @@ fn pending_and_committed_selection_fence_all_previous_assessment_write_paths() {
         .decisions
         .prepare_confirmation(open.request.id().as_str(), "start")
         .unwrap();
-    let confirmation = VerifiedHumanConfirmation::from_verified(
+    let confirmation = VerifiedHumanConfirmation::verified_in_test(
         preview.target,
         format!("desktop-confirmation:{}", "d".repeat(32)),
     )

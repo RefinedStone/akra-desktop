@@ -2,15 +2,14 @@
  * Evidence Vault 의 잠금 해제 서비스이다 (#2422). 신뢰된 로컬 UI 의 사용자 확인을 받아, 이슈 한 건과 열람 세션
  * 한 개에 묶인 권한(`VaultUnlockGrant`)을 준다. 권한은 세션이 끝나면 무효이다. 세션은 이 프로세스의 메모리에만 있다.
  *
- * 이 서비스만 `VaultUserConfirmation` 을 만든다. 잠금 해제를 못 하면 이유(`VaultSharedCopyReason`)를 돌려주고,
+ * 권한과 확인 증거(`VaultUserConfirmation`)는 port 옆의 장부(`VaultGrantLedger`)만 만든다. 이 서비스만 장부를 가지고,
+ * 사용자 확인과 키 저장소를 거친 뒤에만 권한을 적는다. 잠금 해제를 못 하면 이유(`VaultSharedCopyReason`)를 돌려주고,
  * 부르는 쪽은 공유본만 보여준다. 이 서비스는 암호문 레코드를 읽거나 쓰지 않는다. 그래서 취소와 실패는 레코드를
  * 바꾸지 않는다.
  *
  * 이 파일의 타입은 `Serialize` 를 구현하지 않는다. Kernel 이벤트와 Gateway 응답에 넣지 않는다.
  */
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
@@ -21,15 +20,11 @@ use crate::application::port::outbound::evidence_vault_port::{
 use crate::application::port::outbound::vault_key_store_port::{
     VaultKeyStoreError, VaultKeyStorePort,
 };
+use crate::application::port::vault_unlock_grant::VaultGrantLedger;
+pub use crate::application::port::vault_unlock_grant::{VaultUnlockGrant, VaultViewingSessionId};
 use crate::domain::issue_work::IssueReference;
 
 const KEY_ID_DOMAIN: &[u8] = b"akra-evidence-vault-key-id";
-/// 다른 서비스 인스턴스에 보관 요청을 넘겨도 세션 번호가 겹치지 않는다.
-static NEXT_VIEWING_SESSION: AtomicU64 = AtomicU64::new(1);
-
-/// 로컬 복원본을 여는 열람 세션 한 개이다. 이 프로세스 안에서만 뜻이 있다.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct VaultViewingSessionId(u64);
 
 /// 신뢰된 로컬 UI 에서 사용자가 고른 답이다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,23 +55,6 @@ pub enum VaultSharedCopyReason {
     KeyStoreUnavailable,
 }
 
-/// 이슈 한 건과 열람 세션 한 개에 묶인 잠금 해제 권한이다. 키는 없다. 이 서비스만 만든다.
-#[derive(Debug, PartialEq, Eq)]
-pub struct VaultUnlockGrant {
-    issue: IssueReference,
-    session: VaultViewingSessionId,
-}
-
-impl VaultUnlockGrant {
-    pub fn issue(&self) -> &IssueReference {
-        &self.issue
-    }
-
-    pub fn session(&self) -> &VaultViewingSessionId {
-        &self.session
-    }
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum VaultUnlockOutcome {
     Unlocked(VaultUnlockGrant),
@@ -92,33 +70,30 @@ pub struct VaultUnlockedAccess {
 
 pub struct EvidenceVaultUnlockService {
     key_store: Arc<dyn VaultKeyStorePort>,
-    /// 살아 있는 세션과, 세션마다 권한을 받은 이슈이다.
-    sessions: Mutex<HashMap<VaultViewingSessionId, HashSet<IssueReference>>>,
+    ledger: VaultGrantLedger,
 }
 
 impl EvidenceVaultUnlockService {
     pub fn new(key_store: Arc<dyn VaultKeyStorePort>) -> Self {
         Self {
             key_store,
-            sessions: Mutex::new(HashMap::new()),
+            ledger: VaultGrantLedger::default(),
         }
     }
 
     /// 열람 세션을 연다. 로컬 복원본 화면을 열 때 부른다.
     pub fn begin_session(&self) -> VaultViewingSessionId {
-        let session = VaultViewingSessionId(NEXT_VIEWING_SESSION.fetch_add(1, Ordering::Relaxed));
-        self.sessions().insert(session.clone(), HashSet::new());
-        session
+        self.ledger.begin_session()
     }
 
     /// 열람 세션을 끝낸다. 이 세션의 권한은 모두 무효이다.
     pub fn end_session(&self, session: &VaultViewingSessionId) {
-        self.sessions().remove(session);
+        self.ledger.end_session(session);
     }
 
     /// 사용자의 답으로 이슈 한 건을 잠금 해제한다. 취소하면 키 저장소를 부르지 않는다.
     pub fn unlock(&self, request: VaultUnlockRequest) -> VaultUnlockOutcome {
-        if !self.sessions().contains_key(&request.session) {
+        if !self.ledger.has_session(&request.session) {
             return VaultUnlockOutcome::SharedCopyOnly(VaultSharedCopyReason::SessionExpired);
         }
         if request.decision == VaultUserDecision::Cancelled {
@@ -130,14 +105,8 @@ impl EvidenceVaultUnlockService {
             return VaultUnlockOutcome::SharedCopyOnly(reason);
         }
         // 키 저장소를 기다리는 동안 세션이 끝났을 수 있다.
-        match self.sessions().get_mut(&request.session) {
-            Some(issues) => {
-                issues.insert(request.issue.clone());
-                VaultUnlockOutcome::Unlocked(VaultUnlockGrant {
-                    issue: request.issue,
-                    session: request.session,
-                })
-            }
+        match self.ledger.grant(request.issue, request.session) {
+            Some(grant) => VaultUnlockOutcome::Unlocked(grant),
             None => VaultUnlockOutcome::SharedCopyOnly(VaultSharedCopyReason::SessionExpired),
         }
     }
@@ -147,26 +116,16 @@ impl EvidenceVaultUnlockService {
         &self,
         grant: &VaultUnlockGrant,
     ) -> Result<VaultUnlockedAccess, VaultSharedCopyReason> {
-        let granted = self
-            .sessions()
-            .get(&grant.session)
-            .is_some_and(|issues| issues.contains(&grant.issue));
-        if !granted {
+        if !self.ledger.is_live(grant) {
             return Err(VaultSharedCopyReason::SessionExpired);
         }
         let key = self.existing_key()?;
         // OS 키 저장소 응답을 기다리는 동안 화면이 닫혔으면 권한을 새로 내주지 않는다.
-        let granted = self
-            .sessions()
-            .get(&grant.session)
-            .is_some_and(|issues| issues.contains(&grant.issue));
-        if !granted {
-            return Err(VaultSharedCopyReason::SessionExpired);
-        }
-        Ok(VaultUnlockedAccess {
-            confirmation: VaultUserConfirmation::for_issue(grant.issue.clone(), grant.session.0),
-            key,
-        })
+        let confirmation = self
+            .ledger
+            .confirm(grant)
+            .ok_or(VaultSharedCopyReason::SessionExpired)?;
+        Ok(VaultUnlockedAccess { confirmation, key })
     }
 
     /// 새 레코드를 암호화할 키를 준다. 키 저장소에 키가 없으면 새 키를 만들어 저장한다. 평문을 돌려주지 않으므로
@@ -183,12 +142,7 @@ impl EvidenceVaultUnlockService {
         &self,
         confirmation: &VaultUserConfirmation,
     ) -> Result<(), VaultSharedCopyReason> {
-        let session = VaultViewingSessionId(confirmation.session_id());
-        if self
-            .sessions()
-            .get(&session)
-            .is_some_and(|issues| issues.contains(confirmation.issue()))
-        {
+        if self.ledger.holds(confirmation) {
             Ok(())
         } else {
             Err(VaultSharedCopyReason::SessionExpired)
@@ -201,13 +155,6 @@ impl EvidenceVaultUnlockService {
             .map_err(shared_copy_reason)?
             .map(record_key)
             .ok_or(VaultSharedCopyReason::KeyLost)
-    }
-
-    fn sessions(&self) -> MutexGuard<'_, HashMap<VaultViewingSessionId, HashSet<IssueReference>>> {
-        // 잠금 안에서 panic 할 코드가 없다. 그래도 poison 이면 값은 그대로 쓴다.
-        self.sessions
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -240,6 +187,9 @@ fn record_key(key: VaultKey) -> VaultRecordKey {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+    use std::sync::atomic::Ordering;
+
     use serde::Serialize;
 
     use super::*;
@@ -313,14 +263,8 @@ mod tests {
         let other_session = service.begin_session();
         grant(confirm(&service, &session, "I_1"));
 
-        let other_issue = VaultUnlockGrant {
-            issue: issue("I_2"),
-            session: session.clone(),
-        };
-        let moved_session = VaultUnlockGrant {
-            issue: issue("I_1"),
-            session: other_session,
-        };
+        let other_issue = VaultUnlockGrant::unlisted_in_test(issue("I_2"), session.clone());
+        let moved_session = VaultUnlockGrant::unlisted_in_test(issue("I_1"), other_session);
 
         assert_eq!(
             service.access(&other_issue).unwrap_err(),

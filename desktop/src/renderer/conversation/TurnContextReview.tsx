@@ -42,14 +42,8 @@ export function TurnContextReview({
     }
   };
 
-  return <details className="file-attachments" onToggle={event => {
-    if (!event.currentTarget.open) {
-      ++attempt.current;
-      setBusy(false);
-      setReview(null);
-    }
-  }}>
-    <summary>다음 턴에 관련 문서 보내기</summary>
+  return <section className="pop-form" aria-label="다음 턴에 관련 문서 보내기">
+    <h4>다음 턴에 관련 문서 보내기</h4>
     <fieldset disabled={disabled || busy}>
       <legend>문서 범위</legend>
       <label>작업 ID <input value={task} onChange={event => setTask(event.target.value)} /></label>
@@ -71,5 +65,5 @@ export function TurnContextReview({
           send({ threadId, proposalId: preview.proposalId });
         }}>자료와 함께 보내기</button>}
     </div>}
-  </details>;
+  </section>;
 }

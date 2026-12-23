@@ -1,4 +1,5 @@
 // Real Electron UI with a synthetic Gateway. No provider or model process is used.
+import { closePop, openPop, option } from "./fixtures/composerBar.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -58,17 +59,21 @@ try {
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("approval").waitFor({ timeout: 15_000 });
   const settings = page.getByTestId("next-turn-settings");
-  await settings.locator("summary").click();
-  const modelSelect = settings.getByRole("combobox", { name: "다음 턴 모델", exact: true });
-  const effortSelect = settings.getByRole("combobox", { name: "다음 턴 추론 수준", exact: true });
-  await modelSelect.selectOption(modelId, { timeout: 15_000 });
-  assert.equal(await effortSelect.inputValue(), "medium");
-  assert.deepEqual(await effortSelect.locator("option").evaluateAll(options => options.map(option => option.value)), ["medium", "high"]);
-  assert.equal(await modelSelect.locator('option[value="hidden-test-model"]').count(), 0);
-  await effortSelect.selectOption("high");
+  const model = settings.getByTestId("next-turn-model");
+  const effort = settings.getByTestId("next-turn-effort");
+  const pending = () => page.locator('[data-testid="next-turn-settings"] .chip-pending').count();
+  const models = await openPop(page, "next-turn-model");
+  assert.equal(await option(models, "hidden-test-model").count(), 0);
+  await option(models, modelId).click({ timeout: 15_000 });
+  assert.equal(await option(models, modelId).getAttribute("aria-pressed"), "true");
+  await closePop(page, "next-turn-model");
+  const efforts = await openPop(page, "next-turn-effort");
+  assert.deepEqual(await efforts.locator("[data-value]").evaluateAll(rows => rows.map(row => [row.dataset.value, row.getAttribute("aria-pressed")])), [["medium", "true"], ["high", "false"]]);
+  await option(efforts, "high").click();
   assert.equal(catalogRequests[0]?.includeHidden, false);
   assert.equal(catalogRequests[1]?.cursor, "models-page-2");
-  assert.match(await settings.locator("summary").textContent(), /gpt-6-luna/);
+  assert.match(await effort.textContent(), /high/);
+  assert.equal(await pending(), 2, "both choices are marked as not applied yet");
   assert.match(await settings.textContent(), /이후 턴에도 이어집니다/);
   if (process.env.AKRA_QA_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.AKRA_QA_SCREENSHOT_DIR, "next-turn-settings.png"), animations: "disabled" });
 
@@ -79,8 +84,8 @@ try {
   assert.equal(requests[0].method, "turn/steer");
   assert.equal(requests[0].params.expectedTurnId, activeTurnId);
   assert.equal("model" in requests[0].params || "effort" in requests[0].params, false);
-  assert.equal(await modelSelect.inputValue(), modelId);
-  assert.equal(await effortSelect.inputValue(), "high");
+  assert.match(await effort.textContent(), /high/);
+  assert.equal(await pending(), 2, "a steer keeps the pending choices");
 
   await page.getByTestId("composer-input").fill("설정을 적용할 예약 입력");
   await page.getByTestId("composer-queue").click();
@@ -88,29 +93,33 @@ try {
   assert.equal(requests.length, 1);
   await page.getByTestId("approval-accept").click();
   await page.getByTestId("queued-inputs").waitFor({ state: "detached", timeout: 15_000 });
-  await page.waitForFunction(id => document.querySelector('[data-testid="next-turn-settings"] summary')?.textContent?.includes(id), modelId);
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="next-turn-settings"] .chip-pending').length === 0);
+  assert.match(await model.getAttribute("title"), /다음 턴 모델: /);
   const starts = () => requests.filter(request => request.method === "turn/start");
   assert.equal(starts().length, 1);
   assert.equal(starts()[0].params.model, modelId);
   assert.equal(starts()[0].params.effort, "high");
   assert.equal(starts()[0].params.input[0].text, "설정을 적용할 예약 입력");
   assert.deepEqual(Object.keys(starts()[0].params).sort(), ["effort", "input", "model", "threadId"]);
-  assert.equal(await modelSelect.inputValue(), "");
-  assert.equal(await effortSelect.inputValue(), "");
 
   await page.getByTestId("composer-input").fill("그다음 턴은 설정 상속");
   await page.getByTestId("composer-send").click();
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "");
   assert.equal(starts().length, 2);
   assert.equal("model" in starts()[1].params || "effort" in starts()[1].params, false);
-  await modelSelect.selectOption(modelId);
-  await settings.getByRole("button", { name: "현재 설정 상속", exact: true }).click();
-  assert.equal(await modelSelect.inputValue(), "");
-  assert.equal(await effortSelect.inputValue(), "");
+  const otherModel = await (await openPop(page, "next-turn-model")).locator('[data-value][aria-pressed="false"]').first().getAttribute("data-value");
+  await option(models, otherModel).click();
+  assert.equal(await pending() > 0, true);
+  await models.getByRole("button", { name: "지금 설정으로 되돌리기", exact: true }).click();
+  assert.equal(await pending(), 0);
   unavailable = true;
-  await settings.getByRole("button", { name: "목록 새로고침", exact: true }).click();
-  await settings.getByRole("status").filter({ hasText: "목록을 확인하지 못했습니다" }).waitFor();
-  assert.equal(await modelSelect.isDisabled(), true);
+  await models.getByRole("button", { name: "목록 새로 고침", exact: true }).click();
+  await models.getByRole("status").filter({ hasText: "목록을 확인하지 못했습니다" }).waitFor();
+  assert.equal(await models.locator("[data-value]:enabled").count(), 0);
+  // 키보드: Escape 로 닫으면 포커스가 단추로 돌아온다.
+  await page.keyboard.press("Escape");
+  await models.waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-testid")), "next-turn-model");
   assert.equal(starts().length, 2);
   console.log("PASS paged supported models/efforts, pending/current separation, unchanged steer, queued start options, inheritance/reset and catalog failure; no model calls");
 } finally {

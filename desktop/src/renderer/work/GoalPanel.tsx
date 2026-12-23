@@ -1,3 +1,4 @@
+import { askConfirm } from "../design/askConfirm";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { TunnelObservation } from "../../shared/tunnelMonitor";
 import { CHAT_CONVERSATION } from "../../shared/delegatedChat";
@@ -40,7 +41,7 @@ function AutomationChoice({ title, goal, change }: {
       }}>
       {goal?.auto ? "자동 실행 켜짐 · 끄기" : "자동 실행…"}
     </button>
-    <dialog ref={dialog} className="automation-confirm" aria-label="이 목표의 자동 실행" aria-describedby={description}>
+    <dialog ref={dialog} className="confirm-dialog" aria-label="이 목표의 자동 실행" aria-describedby={description}>
       <h3>이 목표를 자동으로 실행할까요?</h3>
       <div id={description}>
         <strong>{title.trim()}</strong>
@@ -248,14 +249,14 @@ function OtherGoals({ goals, threadId, empty, openThread, send }: {
   const execution = useConversationStore(state => state.transcript?.execution);
   const names = new Map(folders.flatMap(folder => folder.threads.map(thread => [thread.id, thread.title] as const)));
   const room = (id: string) => names.get(id) ? names.get(id) + " · " + id.slice(-8) : id;
-  function handoff(goal: Goal) {
+  async function handoff(goal: Goal) {
     const records = goal.tasks.slice(0, goal.index).map((task, i) =>
       task.id + " · " + Array.from(goal.checkpoints?.[i] ?? "").slice(0, 512).join(""));
     const preview = [goal.goal, "출발 · " + goal.threadId + " · " + goal.host,
       "도착 · " + threadId + " · " + (execution ? executionText(execution) : "실행 위치 미확인"),
       goal.backend + " · 동일 계정 전용", ...records, goal.tasks[goal.index]?.title, goal.report,
       "사용한 자동 재개 " + goal.resumes + "회", "기존 실행 종료와 산출물을 확인하셨습니까? 현재 빈 대화로 남은 작업을 인계합니다."];
-    if (window.confirm(preview.filter(Boolean).join("\n"))) {
+    if (await askConfirm(preview.filter(Boolean).join("\n"), "인계")) {
       void send({ action: "handoff", id: goal.id, revision: goal.revision, threadId, confirmed: true });
     }
   }
@@ -333,8 +334,8 @@ function GoalDetails({ goal, threadId, openThread, send, now, executionReady }: 
     void refresh();
     return () => { closed = true; window.clearTimeout(timer); };
   }, [goal.id, goal.hasActive, remoteObservation]);
-  const action = (kind: GoalAction, prompt?: string) => {
-    if (!prompt || window.confirm(prompt)) void send({ action: kind, id, revision, ...(prompt ? { confirmed: true } : {}) });
+  const action = async (kind: GoalAction, prompt?: string) => {
+    if (!prompt || await askConfirm(prompt, "확인")) void send({ action: kind, id, revision, ...(prompt ? { confirmed: true } : {}) });
   };
   const handoffPending = phase !== "cancelled" && !!goal.handoff && goal.handoff.stage !== "ready";
   return <>
@@ -522,8 +523,8 @@ export function GoalEditor({ session, draftKey, threadId, backendId, mode, newGo
       }} />
     <div className="goal-actions">
       {mode}
-      {draft && <button type="button" className="discard" disabled={busy} onClick={() => {
-        if (window.confirm("이 목표 초안을 삭제할까요?")) {
+      {draft && <button type="button" className="discard" disabled={busy} onClick={async () => {
+        if (await askConfirm("이 목표 초안을 삭제할까요?", "삭제")) {
           setDraft(draftKey, "");
           request.current = null;
           setError("");

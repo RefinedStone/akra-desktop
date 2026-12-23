@@ -45,6 +45,7 @@ try {
   });
   await message.locator("p").click({ button: "right" });
   await page.getByTestId("conversation-menu").waitFor({ timeout: 5_000 });
+  check("the menu covers the text below it", await page.getByTestId("conversation-menu").evaluate((menu) => getComputedStyle(menu).backgroundColor.startsWith("rgb(")));
   check("the menu offers message copy and find", (await page.getByTestId("conversation-menu-copy-message").count()) === 1
     && (await page.getByTestId("conversation-menu-find").count()) === 1);
   await page.getByTestId("conversation-menu-quote").click();

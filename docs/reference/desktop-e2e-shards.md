@@ -20,29 +20,31 @@
 npm --prefix desktop run e2e
 
 # 실행 없이 분배 목록 확인
-node desktop/scripts/run-e2e.mjs --list --shard 1/2
-node desktop/scripts/run-e2e.mjs --list --shard 2/2
+node desktop/scripts/run-e2e.mjs --list --shard 1/3
+node desktop/scripts/run-e2e.mjs --list --shard 2/3
+node desktop/scripts/run-e2e.mjs --list --shard 3/3
 
 # CI에서는 각 명령을 서로 다른 runner에서 실행
-npm --prefix desktop run e2e -- --shard 1/2
-npm --prefix desktop run e2e -- --shard 2/2
+npm --prefix desktop run e2e -- --shard 1/3
+npm --prefix desktop run e2e -- --shard 2/3
+npm --prefix desktop run e2e -- --shard 3/3
 
 # 이미 빌드했다면 중복 build 없이 실행
 node --experimental-strip-types --disable-warning=ExperimentalWarning \
-  --disable-warning=MODULE_TYPELESS_PACKAGE_JSON desktop/scripts/run-e2e.mjs --shard 1/2
+  --disable-warning=MODULE_TYPELESS_PACKAGE_JSON desktop/scripts/run-e2e.mjs --shard 1/3
 ```
 
 `--shard`는 1부터 시작하는 index/total이다. `AKRA_E2E_SHARD`도 같은 값을
 받으며 CLI가 우선한다. 잘못된 값, 빈 목록, 시험 수보다 많은 shard는 실패한다.
 기본은 `1/1`이며 shard 안에서는 한 시험씩 실행한다. 같은 호스트에서 여러 Electron
-시험을 병렬 실행하도록 바꾸지 않는다. 두 CI runner는 서로 다른 display, DBus와
+시험을 병렬 실행하도록 바꾸지 않는다. CI runner들은 서로 다른 display, DBus와
 keyring 세션을 가진다.
 
 시간 표본이 없으면 모든 시험에 같은 가중치를 주고 이름을 기준으로 결정적으로
 분배한다. 따라서 초기 두 shard의 시험 수는 최대 한 개 차이가 나며, 실행 시간이
 같다는 보장은 없다. 이름별 duration 자료를 `--timings path.json` 또는
 `AKRA_E2E_TIMINGS`로 주면 긴 시험부터 누적 시간이 가장 짧은 shard에 넣는다.
-양쪽 shard는 같은 파일을 사용해야 한다. 새 시험은 표본의 중앙값 가중치를 받는다.
+모든 shard는 같은 파일을 사용해야 한다. 새 시험은 표본의 중앙값 가중치를 받는다.
 
 ```json
 {
@@ -105,8 +107,10 @@ report가 남으며 전체 정상 완료가 기록되지 않는다.
 
 ## CI 연결과 완료 조건
 
-Desktop E2E는 Node/Admin 검사와 분리한 두 개의 `desktop_e2e` matrix job으로
-실행한다. 각 job은 Node 의존성과 Electron·xvfb·DBus/keyring을 준비하고
+Desktop E2E는 Node/Admin 검사와 분리한 세 개의 `desktop_e2e` matrix job으로
+실행한다. 기본 시험이 80개가 되자 shard 두 개는 25~30분이 걸렸고, 2/2가 시험을 계속
+진행하다 30분 제한에 취소됐다 (2026-12, 실행 51391250356). 실행 50556339112의 취소는 다르다.
+`diff-feedback-reservation.mjs`가 시작된 뒤 약 21분 동안 출력이 없었고 원인은 확인하지 못했다. shard 수는 workflow의 `matrix.shard` 목록이 정한다. 각 job은 Node 의존성과 Electron·xvfb·DBus/keyring을 준비하고
 위 shard 명령을 실행한다. `fail-fast: false`를 사용해 다른 shard의 진단을 보존한다.
 `Fast Gate`, `CI Gate`, `Post-Merge Gate`는 모든 필수 shard의 성공을 요구하며
 실패·취소·누락을 통과로 처리해서는 안 된다. 로그는 `if: always()`인 artifact

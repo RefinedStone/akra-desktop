@@ -5,7 +5,7 @@
 .storage-panel p { margin: 6px 0; }
 .storage-controls, .storage-filters { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; }
 .storage-controls label, .storage-filters label { display: flex; flex-direction: column; gap: 5px; color: var(--text-2); font-size: var(--text-s); }
-.storage-panel select, .storage-panel input:not([type="checkbox"]) { min-width: 0; padding: 7px 9px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); color: var(--text); background: var(--bg); }
+.storage-panel :is(select, input) { min-width: 0; }
 .storage-panel button { border: 1px solid var(--line-strong); border-radius: var(--radius-s); padding: 6px 9px; color: var(--text); background: var(--bg-elevated); cursor: pointer; }
 .storage-panel button:hover { background: var(--bg-hover); }
 .storage-panel button:disabled { opacity: .5; cursor: default; }

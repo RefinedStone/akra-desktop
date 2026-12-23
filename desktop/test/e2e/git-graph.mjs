@@ -19,6 +19,7 @@ const electronPath = createRequire(import.meta.url)("electron");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
 import { graphFixture } from "./fixtures/gitGraphGateway.mjs";
 import { BACKUP_ONLY_ROW, FIRST_PAGE_ROWS, SECOND_PAGE_ROWS, sha } from "./fixtures/gitGraphPages.mjs";
+import { pickFile, refreshReview } from "./fixtures/reviewMenu.mjs";
 const { handlers, state, planRequests, executeRequests, undoRequests, journal, graphRequests, commitRequests } = graphFixture();
 // IPC의 실제 git status도 읽을 수 있도록 녹화의 cwd를 격리된 빈 저장소로 바꾼다.
 const fixtureRoot = mkdtempSync(join(tmpdir(), "akra-graph-ui-"));
@@ -311,7 +312,7 @@ try {
   writeFileSync(join(workspace, "second.txt"), "second\n");
   await page.getByTestId("review-toggle").click();
   const workingTree = page.getByTestId("working-tree");
-  await workingTree.locator(".review-toolbar").getByRole("button", { name: "새로 고침", exact: true }).click();
+  await refreshReview(page);
   await workingTree.getByTestId("working-tree-summary").filter({ hasText: "파일 2개" }).waitFor({ timeout: 15_000 });
   await clickTool(page, "git-graph-toggle");
   await page.getByTestId("git-graph-count").filter({ hasText: "0개" }).waitFor({ timeout: 15_000 });
@@ -330,11 +331,12 @@ try {
   const stagedPaths = () => execFileSync("git", ["diff", "--cached", "--name-only"], {
     cwd: workspace, windowsHide: true, encoding: "utf8",
   }).trim();
-  await first.getByTestId("git-stage").click();
-  await first.getByTestId("git-unstage").waitFor();
+  const stagedBadge = first.locator("summary .badge").filter({ hasText: "스테이지" });
+  await pickFile(page, first, "git-stage");
+  await stagedBadge.waitFor();
   check("the graph opens the existing stage action for only the selected file", stagedPaths() === "first.txt");
-  await first.getByTestId("git-unstage").click();
-  await first.getByTestId("git-stage").waitFor();
+  await pickFile(page, first, "git-unstage");
+  await stagedBadge.waitFor({ state: "detached" });
   check("unstage leaves the selected file and its neighbor in the worktree",
     stagedPaths() === "" && readFileSync(join(workspace, "first.txt"), "utf8") === "first\n"
       && readFileSync(join(workspace, "second.txt"), "utf8") === "second\n");

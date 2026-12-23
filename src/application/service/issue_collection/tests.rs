@@ -834,7 +834,7 @@ fn mode_confirmation(
     mode: IssueCollectionMode,
 ) -> VerifiedHumanConfirmation {
     let preview = service.prepare_mode_confirmation(mode).unwrap();
-    VerifiedHumanConfirmation::from_verified(
+    VerifiedHumanConfirmation::verified_in_test(
         preview.target,
         format!("desktop-confirmation:{}", "d".repeat(32)),
     )

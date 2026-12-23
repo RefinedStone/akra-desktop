@@ -24,8 +24,16 @@ export const lazyCorePanels = [
   { id: "saved-views", label: "보기", icon: "grid", testId: "saved-views-toggle" },
 ] as const satisfies readonly { id: string; label: string; icon: string; testId: string }[];
 
-export const panels = [...corePanels, ...extensionPanels, ...lazyCorePanels] as const;
-export type PanelId = typeof panels[number]["id"];
+export const allPanels = [...corePanels, ...extensionPanels, ...lazyCorePanels] as const;
+export type Panel = typeof allPanels[number];
+export type PanelId = Panel["id"];
+/** 도구 메뉴와 패널 탭이 같이 쓰는 묶음과 순서이다 (plan 48). */
+export const panelGroups: readonly { readonly name: string; readonly ids: readonly PanelId[] }[] = [
+  { name: "이 저장소", ids: ["review", "graph", "docs", "akra.tech-blog"] },
+  { name: "할 일", ids: ["kernel", "issues", "work", "delegation", "dot-jobs", "saved-views"] },
+  { name: "도구", ids: ["browser", "tunnel", "skills", "akra.storage-analysis"] },
+];
+export const panels: readonly Panel[] = panelGroups.flatMap(({ ids }) => ids.map(id => allPanels.find(panel => panel.id === id)!));
 export type ExtensionPanelId = typeof extensionPanels[number]["id"];
 export type RegisteredPanelId = ExtensionPanelId | typeof lazyCorePanels[number]["id"];
 export const panelForExtension = (id: string | null) => extensionPanels.find(panel => panel.id === id);

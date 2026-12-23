@@ -149,6 +149,13 @@ try {
     await savedWhen(page, (settings) => settings.fonts.reading === 17 && settings.fonts.code === 18 && settings.fonts.terminal === 16 && settings.notifications.mode === "off" && settings.notifications.sound === true));
   await second.close();
 
+  // 설명은 오류처럼 보이지 않는다. 빨간 줄과 굵은 글자는 role="alert" 에만 있다.
+  const hintStyles = await page.locator('.settings-modal .muted:not([role="alert"])').evaluateAll((hints) => hints.map((hint) => {
+    const { borderInlineStartWidth, fontWeight } = getComputedStyle(hint);
+    return `${borderInlineStartWidth} ${fontWeight}`;
+  }));
+  check("setting hints do not look like errors", hintStyles.length > 0 && hintStyles.every((style) => style === "0px 400"), JSON.stringify(hintStyles));
+
   // 설정 찾기.
   await page.getByTestId("settings-search").fill("터미널");
   check("search keeps only the matching setting", (await page.locator('[data-testid^="settings-row-"]').count()) === 1 && (await page.getByTestId("settings-row-font-terminal").count()) === 1);

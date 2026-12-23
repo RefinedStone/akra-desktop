@@ -275,7 +275,8 @@ fn waiver_requires_native_exact_target_and_never_treats_caller_as_confirmation()
     let preview = f.service.prepare_waiver(&request).unwrap();
     let confirmation_ref = format!("desktop-confirmation:{}", "a".repeat(32));
     ctx.human_confirmation = Some(
-        VerifiedHumanConfirmation::from_verified(preview.target, confirmation_ref.clone()).unwrap(),
+        VerifiedHumanConfirmation::verified_in_test(preview.target, confirmation_ref.clone())
+            .unwrap(),
     );
     let mut changed_reason = request.clone();
     changed_reason.reason = "different reason".into();

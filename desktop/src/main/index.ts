@@ -623,7 +623,7 @@ function createWindow(dotQuery?: { dotWindow: string; dot: string }): BrowserWin
     width: dotQuery ? 440 : BLUEPRINT ? 1440 : 1200,
     height: dotQuery ? 680 : BLUEPRINT ? 900 : 800,
     ...(restored ?? {}),
-    ...(dotQuery ? { minWidth: 340, minHeight: 420 } : {}),
+    ...(dotQuery ? { minWidth: 340, minHeight: 420 } : { minWidth: 800, minHeight: 600 }),
     title: BLUEPRINT ? "Akra ADE Blueprint" : "Akra ADE",
     show: false,
     ...(inset ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: windowButtonPosition(null) } : {}),

@@ -41,7 +41,7 @@ fn file_auto_stays_propose_until_exact_native_consent_and_replay_does_not_regran
     ] {
         assert!(preview.display.detail.contains(condition), "{condition}");
     }
-    let confirmation = VerifiedHumanConfirmation::from_verified(
+    let confirmation = VerifiedHumanConfirmation::verified_in_test(
         preview.target,
         format!("desktop-confirmation:{}", "a".repeat(32)),
     )

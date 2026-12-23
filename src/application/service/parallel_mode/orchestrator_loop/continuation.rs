@@ -11,6 +11,8 @@ use crate::application::port::outbound::planning_authority_port::{
     PlanningWorkerContinuationRequest,
 };
 use crate::application::service::planning::{PlanningServices, PlanningTaskHandoff};
+use crate::application::service::turn_prompt_assembly_service::resumed_sub_session_developer_instructions;
+use crate::domain::parallel_agent_profile::ParallelAgentEngine;
 use crate::domain::parallel_mode::ParallelModeSlotLeaseSnapshot;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -74,11 +76,12 @@ pub(super) fn dispatch_queued(
         };
         let task = &claim.task;
         let worker_request = ParallelDispatchWorkerRequest {
+            engine: ParallelAgentEngine::of_thread(&claim.request.question.thread_id),
             planning_workspace_directory: context.workspace.to_string(),
             worktree_directory: claim.lease.worktree_path.clone(),
             automation_epoch_id: context.epoch_id,
             prompt: claim.request.message.clone(),
-            developer_instructions: String::new(),
+            developer_instructions: resumed_sub_session_developer_instructions(),
             service_name: "parallel-answer".into(),
             handoff_task: PlanningTaskHandoff {
                 task_id: task.id.clone(),

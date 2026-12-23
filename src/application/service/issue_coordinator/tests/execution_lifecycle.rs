@@ -82,7 +82,7 @@ fn answer_recovery(h: &Harness, decision: &StoredIssueDecision, option: &str) {
         .unwrap();
     let context = StoredCommandContext {
         human_confirmation: Some(
-            VerifiedHumanConfirmation::from_verified(
+            VerifiedHumanConfirmation::verified_in_test(
                 preview.target,
                 format!("desktop-confirmation:{}", "c".repeat(32)),
             )

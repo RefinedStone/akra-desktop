@@ -1,3 +1,12 @@
+const WORDS: Readonly<Record<string, string>> = {
+  ready: "준비됨", unavailable: "쓸 수 없음", quota: "사용 한도에 닿음", open: "잠시 보내지 않음",
+  login_required: "로그인 필요", challenge: "ChatGPT 확인 필요", match: "계정 일치", mismatch: "계정 불일치",
+  chat_account_mismatch: "계정 불일치", unknown: "미확인",
+};
+
+/** 위임 백엔드가 준 값을 사용자가 읽을 말로 바꾼다. 모르는 값은 그대로 보인다. */
+export const delegationWord = (value: string): string => WORDS[value] ?? value;
+
 /** What the user can do about a backend reason. The Codex backend uses the Codex app's own login. */
 export function backendHint(reason: unknown): string | undefined {
   if (reason === "codex_auth_unavailable") return "Codex에 ChatGPT 계정으로 로그인되어 있지 않습니다. Codex 앱에서 로그인한 뒤 새로 고치세요.";
