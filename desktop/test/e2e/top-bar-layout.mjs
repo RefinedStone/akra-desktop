@@ -161,10 +161,15 @@ try {
     assert.equal(fit.cut, 0, `${name}: every shown tab fits`);
     assert.ok(fit.header < 60, `${name}: the top bar is one line, ${fit.header}px`);
   }
+  // 넓은 창에서는 검토가 저절로 넓어지지 않는다. 그래서 폭을 바꾸는 단추도 없다. 좁은 창에는 있다.
+  const split = page.getByRole("button", { name: /^(나란히|넓게) 보기$/ });
+  assert.equal(await page.getByTestId("review-back").count(), 1, "the review panel is open");
+  assert.equal(await split.count(), 0, "a wide window has no review width button");
   // 가장 좁은 패널에 검토 단추와 "AI 가 열었음" 이 함께 있어도 고른 탭과 "+N" 이 잘리지 않는다. 자리가 없으면 머리가 두 줄이 된다.
   await targetWindow.evaluate(window => window.setSize(800, 600));
   await assertHidden("narrow panel resize");
-  if (await page.getByRole("button", { name: "나란히 보기" }).count()) await page.getByRole("button", { name: "나란히 보기" }).click();
+  await split.waitFor();
+  if (await split.textContent() === "나란히 보기") await split.click();
   for (const badge of [false, true]) {
     const narrow = await page.evaluate(async (badge) => {
       const panel = document.querySelector(".right-panel"), header = panel.querySelector(".panel-tabs"), mark = document.createElement("span");
