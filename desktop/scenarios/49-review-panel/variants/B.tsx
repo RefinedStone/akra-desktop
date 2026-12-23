@@ -3,7 +3,7 @@
 import { DiffCounts } from "../../../src/renderer/conversation/DiffView";
 import { Icon } from "../../../src/renderer/design/icons";
 import type { VariantProps } from "../../../src/renderer/scenario/scenarioBridge";
-import { Commits, FileMenu, Find, Hunks, Next, Path, Stepper, Steps, Tags, useReview, ViewMenu, Where } from "../shared";
+import { Commits, CompareChip, FileMenu, Find, Hunks, Next, Path, Stepper, Steps, Tags, useReview, ViewMenu, Where } from "../shared";
 
 export function ReviewB({ stage }: VariantProps) {
   const review = useReview(stage);
@@ -27,7 +27,7 @@ export function ReviewB({ stage }: VariantProps) {
       {file && <div className="c49-main">
         <header className="c49-bar c49-top">
           <button type="button" className="icon-button c49-back" title="파일 목록" aria-label="파일 목록" data-testid="c49-back" onClick={() => review.show(null)}><Icon name="chevronLeft" size={15} /></button>
-          <Path path={file.path} /><Tags file={file} /><DiffCounts added={file.added} removed={file.removed} />
+          <Path path={file.path} /><Tags file={file} /><DiffCounts added={file.added} removed={file.removed} /><CompareChip review={review} />
           <span className="c49-end">
             {file.hunks.length > 1 && <Stepper what="변경" at={review.hunk} total={file.hunks.length} onGo={review.setHunk} />}
             <ViewMenu review={review} stage={stage} /><FileMenu file={file} />
