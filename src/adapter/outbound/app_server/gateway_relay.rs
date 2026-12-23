@@ -352,6 +352,7 @@ mod tests {
 
     #[tokio::test]
     async fn unit_tests_never_find_the_developers_gateway() {
+        crate::test_utils::install_test_runtime_roots();
         // The test profile resolves an isolated endpoint, never the developer's daemon.
         let endpoint = crate::gateway_endpoint::client_endpoint().expect("test endpoint");
         assert!(!endpoint_accepts(&endpoint).await);

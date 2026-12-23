@@ -897,6 +897,7 @@ mod tests {
     }
 
     fn unique_temp_path(prefix: &str) -> std::path::PathBuf {
+        crate::test_utils::install_test_runtime_roots();
         let unique_suffix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("system clock should be valid")

@@ -201,6 +201,7 @@ impl ParallelModeRuntimePort for ValidationMirrorRuntime {
 }
 
 fn temp_workspace(prefix: &str) -> String {
+    crate::test_utils::install_test_runtime_roots();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("system clock")

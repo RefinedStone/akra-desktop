@@ -15,6 +15,8 @@ fn codex_thread_capabilities_do_not_claim_defensive_isolation() {
 #[test]
 #[ignore = "requires pinned stock Codex; opens an ephemeral thread without starting a turn"]
 fn real_no_turn_empty_profile_isolation() {
+    crate::test_utils::install_test_runtime_roots();
+    fs::create_dir_all(crate::runtime_roots::codex_home().unwrap()).unwrap();
     CodexThreadBackend::default().probe().unwrap();
 }
 

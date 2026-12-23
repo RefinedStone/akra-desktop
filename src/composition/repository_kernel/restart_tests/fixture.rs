@@ -264,6 +264,7 @@ impl Fixture {
     }
 
     fn from_existing(root: PathBuf, cleanup: bool) -> Self {
+        crate::test_utils::install_test_runtime_roots();
         let workspace = root.join("repository").display().to_string();
         let location =
             SqlitePlanningAuthorityAdapter::resolve_existing_repository_kernel_location(&workspace)

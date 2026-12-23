@@ -1193,6 +1193,7 @@ fn pending_dispatch_wake_skips_fresh_running_command_with_matching_lease() {
 
 #[test]
 fn dispatch_tick_blocks_before_claim_when_readiness_fails() {
+    crate::test_utils::install_test_runtime_roots();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock should be monotonic")

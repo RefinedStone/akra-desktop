@@ -728,6 +728,7 @@ fn test_runtime_config(
 }
 
 fn temp_telegram_workspace(prefix: &str) -> String {
+    crate::test_utils::install_test_runtime_roots();
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock should be after unix epoch")

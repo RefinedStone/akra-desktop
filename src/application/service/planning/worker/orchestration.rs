@@ -2694,6 +2694,7 @@ mod tests {
     }
 
     fn workspace(label: &str) -> String {
+        crate::test_utils::install_test_runtime_roots();
         format!(
             "/tmp/akra-planning-worker-orchestration-{label}-{}-{}",
             std::process::id(),

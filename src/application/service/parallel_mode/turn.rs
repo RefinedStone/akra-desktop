@@ -1999,6 +1999,7 @@ mod tests {
         }
     }
     fn test_parallel_mode_service() -> ParallelModeService {
+        crate::test_utils::install_test_runtime_roots();
         ParallelModeService::new(
             Arc::new(SqlitePlanningAuthorityAdapter::new()),
             Arc::new(LocalGithubAutomationPort),

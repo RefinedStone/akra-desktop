@@ -45,6 +45,8 @@ pub(crate) mod private_sqlite;
 // 저장소와 환경변수에 독립적인 OS 사용자 데이터 경로를 고른다.
 pub(crate) mod private_ipc;
 pub(crate) mod stable_user_data_root;
+// 사용자 자원(Akra 홈, Codex 홈, Gateway profile)의 위치는 실행 파일의 시작점이 한 번 정한다.
+pub(crate) mod runtime_roots;
 // process liveness is shared by durable local leases that must not reclaim a live owner.
 pub(crate) mod process_liveness;
 pub(crate) mod shutdown;
@@ -64,8 +66,25 @@ pub(crate) mod subprocess;
 pub(crate) mod test_utils;
 pub(crate) mod trusted_executable;
 
+/// Every executable calls this once, first in its start point. `run` calls it for the `akra` binaries.
+/// A process that skips it cannot open the user's planning authority store, Codex home, or Gateway.
+pub fn install_runtime_roots() -> anyhow::Result<()> {
+    runtime_roots::install(runtime_roots::RuntimeRoots {
+        akra_home: configuration::akra_home_dir,
+        codex_home: || {
+            adapter::outbound::app_server::cloud_upstream::codex_auth_path()?
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .context("Codex home is unknown")
+        },
+        #[cfg(windows)]
+        gateway_profile_id: || Ok(composition::provider_credentials::profile()?.id),
+    })
+}
+
 // Embedded Gateway/relay bytes never pass through the operator CLI formatter.
 pub fn run() -> anyhow::Result<i32> {
+    install_runtime_roots()?;
     // Gateway 내부 명령은 운영자 설정과 CLI 출력 형식을 거치지 않는다.
     let mut args = std::env::args_os().skip(1);
     let first = args.next();

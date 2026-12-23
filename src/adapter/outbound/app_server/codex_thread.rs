@@ -331,31 +331,23 @@ impl CodexThreadBackend {
         Ok((connection, home))
     }
 
+    #[cfg_attr(not(test), allow(unused_variables))]
     fn codex_home(&self, directory: &IsolatedDirectory) -> Result<PathBuf> {
         #[cfg(test)]
-        {
+        if let Some(fixture) = &self.fixture {
             let home = directory.root.join("codex-home");
             fs::create_dir_all(&home)?;
-            if let Some(fixture) = &self.fixture
-                && let Some(parent) = fixture.parent()
-            {
+            if let Some(parent) = fixture.parent() {
                 let config = parent.join("config.toml");
                 if config.try_exists()? {
                     fs::copy(config, home.join("config.toml"))?;
                 }
             }
-            Ok(home)
+            return Ok(home);
         }
-        #[cfg(not(test))]
-        {
-            let _ = directory;
-            let home = super::cloud_upstream::codex_auth_path()?
-                .parent()
-                .map(Path::to_path_buf)
-                .context("Codex home is unknown")?;
-            ensure!(home.is_absolute(), "Codex home must be absolute");
-            Ok(home)
-        }
+        let home = crate::runtime_roots::codex_home()?;
+        ensure!(home.is_absolute(), "Codex home must be absolute");
+        Ok(home)
     }
 
     fn spawn(

@@ -32,12 +32,10 @@ mod legacy_import;
 
 일반 실행에서 `AKRA_HOME`이 있으면 모든 authority store는 그 아래에 모이고, 없으면 사용자 홈의
 `.akra`를 쓴다. unit test는 병렬 테스트가 process-global 환경변수를 바꾸더라도 다른 fixture의
-저장소를 채택하지 않도록 항상 임시 디렉터리의 고정 test root를 쓴다.
+저장소를 채택하지 않도록 임시 디렉터리의 고정 test root를 `runtime_roots`에 설정한다.
 `projects/<repo>-<hash>/runtime` 형태를 택하는 이유는 같은 이름의 repository가 다른 절대 경로에
 여러 개 있어도 충돌하지 않게 하기 위해서다.
 */
-#[cfg(test)]
-const AKRA_HOME_DIRECTORY: &str = ".akra";
 const AKRA_PROJECTS_DIRECTORY: &str = "projects";
 const RUNTIME_DIRECTORY: &str = "runtime";
 const AUTHORITY_STORE_FILE_NAME: &str = "planning-authority.db";
@@ -475,35 +473,21 @@ fn select_repository_project_namespace(
 /*
 authority store 관리 데이터의 최상위 root를 결정한다.
 
-일반 빌드에서는 명시적 환경변수 `AKRA_HOME`의 우선순위가 가장 높고, 없으면
-HOME/USERPROFILE을 찾아 `.akra`를 붙인다. unit-test 빌드는 사용자 홈을 오염시키지 않고 병렬
-configuration fixture의 process-global `AKRA_HOME` 변경에도 휘말리지 않도록 그 환경변수를 읽기
-전에 temp dir 아래의 고정 test root를 반환한다.
+값은 process의 시작점이 `runtime_roots`에 한 번 설정한다. 실행 파일은 명시적 환경변수 `AKRA_HOME`을
+먼저 쓰고, 없으면 HOME/USERPROFILE에 `.akra`를 붙인다. 설정하지 않은 process는 오류를 받는다.
 */
-#[cfg(test)]
 pub(super) fn akra_home_root() -> Result<PathBuf> {
-    /*
-     * macOS는 temp_dir를 /private/var 같은 물리 경로의 symlink로 제공한다.
-     * authority store는 SQLITE_OPEN_NOFOLLOW로 경로 전체의 symlink 구성요소를
-     * 거부하므로, 테스트 루트도 물리 경로로 정규화해야 연결이 가능하다.
-     */
-    Ok(crate::test_utils::platform_safe_temp_dir()
-        .join(AKRA_HOME_DIRECTORY)
-        .join("tests"))
-}
-
-#[cfg(not(test))]
-pub(super) fn akra_home_root() -> Result<PathBuf> {
-    crate::configuration::akra_home_dir()
+    crate::runtime_roots::akra_home()
 }
 
 #[cfg(test)]
 #[test]
 fn unit_test_authority_home_is_process_isolated() {
+    crate::test_utils::install_test_runtime_roots();
     assert_eq!(
         akra_home_root().expect("unit-test authority home should resolve"),
         crate::test_utils::platform_safe_temp_dir()
-            .join(AKRA_HOME_DIRECTORY)
+            .join(".akra")
             .join("tests")
     );
 }

@@ -2244,6 +2244,7 @@ mod tests {
     fn test_parallel_service(
         authority: Arc<SqlitePlanningAuthorityAdapter>,
     ) -> ParallelModeService {
+        crate::test_utils::install_test_runtime_roots();
         ParallelModeService::new(
             authority,
             Arc::new(NoopGithubAutomationPort),

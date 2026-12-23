@@ -125,6 +125,10 @@ recovery boundaries. Primitive-sensitive terminal changes also follow
 [the validation methodology](../validation/terminal-ui-testing-methodology.md) and attach the
 required real-terminal evidence.
 
+A unit test that reaches the planning store or a Gateway client needs `test_utils::install_test_runtime_roots()`.
+The shared fixtures `test_utils::git_command()` and `test_utils::platform_safe_temp_dir()` already call it. Without
+it the test fails with "the runtime roots are not set" and does not open the developer's own home.
+
 ### Desktop screen scenarios
 
 A screen scenario ([plan 44](../plan/44-plan-screen-scenarios.md)) opens the real Desktop renderer
