@@ -3,7 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { Icon } from "../design/icons";
 import { PopButton } from "../design/PopButton";
-import { APPROVAL_CHOICES, SANDBOX_CHOICES, type NextTurnSettingsController, type ThreadPolicy } from "../session/nextTurnSettings";
+import { APPROVAL_CHOICES, matchingSandboxChoice, SANDBOX_CHOICES, type NextTurnSettingsController, type ThreadPolicy } from "../session/nextTurnSettings";
 
 const APPROVAL_LABELS: Record<string, string> = { untrusted: "신뢰하지 않은 명령 승인", "on-request": "요청 시 승인", never: "승인 요청 없음" };
 const SANDBOX_LABELS: Record<string, string> = { readOnly: "읽기 전용", workspaceWrite: "작업 폴더 쓰기", dangerFullAccess: "전체 접근", externalSandbox: "외부 sandbox" };
@@ -13,15 +13,16 @@ function approvalText(value: ThreadPolicy["approvalPolicy"]): string {
   if (value === null) return "미확인";
   return typeof value === "string" ? `${APPROVAL_LABELS[value] ?? value} (${value})` : "세부 승인 (granular)";
 }
-function sandboxText(value: ThreadPolicy["sandbox"]): string {
-  if (value === null) return "미확인";
+/** 이름과 함께 기본 제한보다 넓은 것을 보인다. */
+function sandboxName(value: NonNullable<ThreadPolicy["sandbox"]>): string {
   const network = "networkAccess" in value && (value.networkAccess === true || value.networkAccess === "enabled") ? " · 네트워크 허용" : "";
-  return `${SANDBOX_LABELS[value.type] ?? value.type} (${value.type})${network}`;
+  const roots = value.type === "workspaceWrite" && value.writableRoots.length > 0 ? ` · 추가 폴더 ${value.writableRoots.length}` : "";
+  return `${SANDBOX_LABELS[value.type] ?? value.type}${network}${roots}`;
 }
+const sandboxText = (value: ThreadPolicy["sandbox"]) => value === null ? "미확인" : `${sandboxName(value)} (${value.type})`;
 
 /** 막대에 보일 권한이다. 승인 없이 실행하면 그것도 보인다. */
-function policyLabel(sandbox: string | undefined, approval: ThreadPolicy["approvalPolicy"]): string {
-  const name = sandbox ? SANDBOX_LABELS[sandbox] ?? sandbox : "권한 미확인";
+function policyLabel(name: string, approval: ThreadPolicy["approvalPolicy"]): string {
   return approval === "never" ? `${name} · 승인 없음` : name;
 }
 
@@ -56,7 +57,7 @@ export function NextTurnChips({ controller, threadId, disabled }: NextTurnProps)
   const { draft, policyDraft, currentPolicy } = state;
   const currentModel = state.current?.model ?? null;
   const currentEffort = state.current?.effort ?? null;
-  const currentSandbox = currentPolicy.sandbox?.type ?? null;
+  const currentSandbox = matchingSandboxChoice(currentPolicy.sandbox);
   const currentApproval = typeof currentPolicy.approvalPolicy === "string" ? currentPolicy.approvalPolicy : null;
   const model = draft.model ?? currentModel;
   // 새 모델을 고르면 지금의 추론 수준을 이어 쓰지 않는다.
@@ -88,7 +89,8 @@ export function NextTurnChips({ controller, threadId, disabled }: NextTurnProps)
   const chip = (pending: boolean, className = "chip-pending") => (pending ? `chip-button ${className}` : "chip-button");
   const modelName = choice?.name ?? model ?? "모델 미확인";
   const effortName = effort ?? "추론 기본값";
-  const sandboxName = policyLabel(policyDraft.sandbox ?? currentSandbox ?? undefined, policyDraft.approvalPolicy ?? currentPolicy.approvalPolicy);
+  const sandbox = policyDraft.sandbox ? SANDBOX_LABELS[policyDraft.sandbox]! : currentPolicy.sandbox ? sandboxName(currentPolicy.sandbox) : "권한 미확인";
+  const policyName = policyLabel(sandbox, policyDraft.approvalPolicy ?? currentPolicy.approvalPolicy);
   const unavailable = disabled || catalog.phase !== "ready";
   return (
     <span className="next-turn-chips" data-testid="next-turn-settings">
@@ -107,7 +109,7 @@ export function NextTurnChips({ controller, threadId, disabled }: NextTurnProps)
           {notes}
         </>}
       </PopButton>
-      <PopButton testId="next-turn-policy" title={`다음 턴 권한: ${sandboxName}`} className={chip(policyChanged, "chip-policy")} label={<><Icon name="eye" size={12} />{sandboxName}{chevron}</>}>
+      <PopButton testId="next-turn-policy" title={`다음 턴 권한: ${policyName}`} className={chip(policyChanged, "chip-policy")} label={<><Icon name="eye" size={12} />{policyName}{chevron}</>}>
         {() => <>
           <p className="muted" data-testid="next-turn-policy-current">지금: {approvalText(currentPolicy.approvalPolicy)} · {sandboxText(currentPolicy.sandbox)} (출처: {state.currentSource ? CURRENT_SOURCE[state.currentSource] : "미확인"})</p>
           <h4>파일과 명령 (sandbox)</h4>
