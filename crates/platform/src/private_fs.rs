@@ -27,3 +27,27 @@ pub(crate) fn retry_identity(mut check: impl FnMut() -> anyhow::Result<()>) -> a
     }
     check()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identity_retry_accepts_a_transient_failure_and_returns_a_lasting_one() {
+        let mut calls = 0;
+        let mut fail_first = |failures: usize| {
+            calls = 0;
+            let result = retry_identity(|| {
+                calls += 1;
+                anyhow::ensure!(calls > failures, "identity changed");
+                Ok(())
+            });
+            (result.map_err(|error| error.to_string()), calls)
+        };
+        assert_eq!(fail_first(2), (Ok(()), 3));
+        assert_eq!(
+            fail_first(usize::MAX),
+            (Err("identity changed".into()), IDENTITY_ATTEMPTS)
+        );
+    }
+}
