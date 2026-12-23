@@ -628,6 +628,34 @@ version = "1.3.3"
 }
 
 #[test]
+fn release_version_check_reads_the_version_that_the_root_package_inherits() {
+    let inherited = r#"[workspace.package]
+version = "1.3.4"
+
+[package]
+name = "akra-ade"
+version.workspace = true
+"#;
+    assert_success(
+        &run_release_version_check("v1.3.4", inherited),
+        "inherited release version",
+    );
+    assert!(
+        String::from_utf8_lossy(&run_release_version_check("v1.3.5", inherited).stderr)
+            .contains("Cargo.toml version: 1.3.4")
+    );
+
+    let missing = run_release_version_check(
+        "v1.3.4",
+        "[workspace]\n\n[package]\nname = \"akra-ade\"\nversion.workspace = true\n",
+    );
+    assert!(!missing.status.success());
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains("[package].version must be a string")
+    );
+}
+
+#[test]
 fn release_version_check_rejects_unprefixed_matching_tag() {
     let output = run_release_version_check(
         "1.3.4",
