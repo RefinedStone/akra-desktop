@@ -243,8 +243,8 @@ try {
     }, box);
     await writeFile(output, Buffer.from(png, "base64"));
   };
-  await panel.getByTestId("delegation-backends").getByText("mismatch", { exact: false }).waitFor();
-  await panel.getByTestId("delegation-backends").getByText("open", { exact: false }).waitFor();
+  await panel.getByTestId("delegation-backends").getByText("계정 불일치", { exact: false }).waitFor();
+  await panel.getByTestId("delegation-backends").getByText("잠시 보내지 않음", { exact: false }).waitFor();
   const backendStatus = panel.getByTestId("delegation-backends");
   const refresh = panel.getByRole("button", { name: "새로 고침" });
   for (const [reason, hint] of [
@@ -258,7 +258,7 @@ try {
   }
   migrationReason = undefined;
   await refresh.click();
-  await backendStatus.getByText("mismatch", { exact: false }).waitFor();
+  await backendStatus.getByText("계정 불일치", { exact: false }).waitFor();
   await panel.getByTestId("delegation-my-turn").getByText("ChatGPT 계정 확인 필요").waitFor();
   await capture(process.env.AKRA_E2E_DELEGATION_SCREENSHOT, true);
   await page.getByTestId("delegation-maximize").click();
@@ -279,7 +279,7 @@ try {
   console.log("PASS list, completed detail, multiline result, and no automatic login");
 
   await panel.getByTestId("delegation-my-turn").getByRole("button", { name: running.id, exact: true }).click();
-  await detail.getByText("login_required").waitFor();
+  await detail.getByText("로그인 필요").waitFor();
   await detail.getByRole("button", { name: "이 위임의 계정 확인" }).click();
   const readCount = detailReads.length;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));

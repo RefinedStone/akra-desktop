@@ -560,6 +560,10 @@
   border-bottom: 1px solid var(--line);
 }
 
+.work-link:not(:hover) {
+  text-decoration: none;
+}
+
 .work-link {
   padding: 0;
   text-align: left;

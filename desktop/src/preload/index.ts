@@ -29,6 +29,11 @@ import {
   type TerminalOpenResult,
 } from "../shared/bridge";
 
+/** Electron 이 main 의 오류 앞에 붙이는 channel 이름을 뺀다. 화면은 오류의 글을 그대로 보인다. */
+const invoke: typeof ipcRenderer.invoke = (channel, ...args) => ipcRenderer.invoke(channel, ...args).catch((error: unknown) => {
+  throw new Error((error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ""));
+});
+
 function listen<T extends unknown[]>(channel: string, listener: (...args: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, ...args: unknown[]) => listener(...(args as T));
   ipcRenderer.on(channel, handler);
@@ -37,11 +42,11 @@ function listen<T extends unknown[]>(channel: string, listener: (...args: T) => 
 
 const bridge: AkraBridge = {
   diagnostics: {
-    preview: (versions) => ipcRenderer.invoke(IPC_CHANNELS.diagnosticsPreview, versions),
-    save: (id) => ipcRenderer.invoke(IPC_CHANNELS.diagnosticsSave, id),
-    discard: (id) => ipcRenderer.invoke(IPC_CHANNELS.diagnosticsDiscard, id),
+    preview: (versions) => invoke(IPC_CHANNELS.diagnosticsPreview, versions),
+    save: (id) => invoke(IPC_CHANNELS.diagnosticsSave, id),
+    discard: (id) => invoke(IPC_CHANNELS.diagnosticsDiscard, id),
   },
-  revealStoragePath: (request) => ipcRenderer.invoke(IPC_CHANNELS.storageReveal, request),
+  revealStoragePath: (request) => invoke(IPC_CHANNELS.storageReveal, request),
   send(text: string): void {
     ipcRenderer.send(IPC_CHANNELS.send, text);
   },
@@ -66,56 +71,56 @@ const bridge: AkraBridge = {
     onConnectionState: (listener) => listen<[string, ConnectionState]>(IPC_CHANNELS.remoteState, listener),
   },
   async chooseFolder(): Promise<string | null> {
-    const folder: unknown = await ipcRenderer.invoke(IPC_CHANNELS.chooseFolder);
+    const folder: unknown = await invoke(IPC_CHANNELS.chooseFolder);
     return typeof folder === "string" ? folder : null;
   },
   async openFolder(path: string): Promise<boolean> {
-    return (await ipcRenderer.invoke(IPC_CHANNELS.openFolder, path)) === true;
+    return (await invoke(IPC_CHANNELS.openFolder, path)) === true;
   },
   gitStatus(cwd: string, localOnly?: boolean): Promise<GitStatusResult> {
-    return ipcRenderer.invoke(IPC_CHANNELS.gitStatus, cwd, localOnly) as Promise<GitStatusResult>;
+    return invoke(IPC_CHANNELS.gitStatus, cwd, localOnly) as Promise<GitStatusResult>;
   },
   gitFileDiff(cwd: string, path: string, untracked: boolean, source?: Parameters<AkraBridge["gitFileDiff"]>[3], localOnly?: boolean): Promise<GitFileDiff> {
-    return ipcRenderer.invoke(IPC_CHANNELS.gitFileDiff, cwd, path, untracked, source, localOnly) as Promise<GitFileDiff>;
+    return invoke(IPC_CHANNELS.gitFileDiff, cwd, path, untracked, source, localOnly) as Promise<GitFileDiff>;
   },
   gitFileAction(cwd: string, action: GitFileAction, path: string): Promise<GitActionResult> {
-    return ipcRenderer.invoke(IPC_CHANNELS.gitFileAction, cwd, action, path) as Promise<GitActionResult>;
+    return invoke(IPC_CHANNELS.gitFileAction, cwd, action, path) as Promise<GitActionResult>;
   },
-  gitDiffContext: (cwd, request) => ipcRenderer.invoke(IPC_CHANNELS.gitDiffContext, cwd, request),
+  gitDiffContext: (cwd, request) => invoke(IPC_CHANNELS.gitDiffContext, cwd, request),
   gitHunks(cwd: string, path: string): Promise<GitHunkDiff> {
-    return ipcRenderer.invoke(IPC_CHANNELS.gitHunks, cwd, path);
+    return invoke(IPC_CHANNELS.gitHunks, cwd, path);
   },
   gitHunkAction(cwd: string, action: GitHunkAction, path: string, hunkId: string): Promise<GitActionResult> {
-    return ipcRenderer.invoke(IPC_CHANNELS.gitHunkAction, cwd, action, path, hunkId);
+    return invoke(IPC_CHANNELS.gitHunkAction, cwd, action, path, hunkId);
   },
   gitOpenFile(cwd: string, path: string): Promise<void> {
-    return ipcRenderer.invoke(IPC_CHANNELS.gitOpenFile, cwd, path) as Promise<void>;
+    return invoke(IPC_CHANNELS.gitOpenFile, cwd, path) as Promise<void>;
   },
   openIssueAutomationPolicyFile(request: IssueAutomationPolicyFileRequest): Promise<void> {
-    return ipcRenderer.invoke(IPC_CHANNELS.issueAutomationPolicyOpenFile, request) as Promise<void>;
+    return invoke(IPC_CHANNELS.issueAutomationPolicyOpenFile, request) as Promise<void>;
   },
-  confirmIssueDecision: (request) => ipcRenderer.invoke(IPC_CHANNELS.confirmIssueDecision, request),
-  confirmIssueAutomationMode: (request) => ipcRenderer.invoke(IPC_CHANNELS.confirmIssueAutomationMode, request),
-  confirmIssueAutonomy: (request) => ipcRenderer.invoke(IPC_CHANNELS.confirmIssueAutonomy, request),
-  confirmIssueBindingResume: (request) => ipcRenderer.invoke(IPC_CHANNELS.confirmIssueBindingResume, request),
-  confirmIssueCommentRequest: (request) => ipcRenderer.invoke(IPC_CHANNELS.confirmIssueCommentRequest, request),
-  confirmTaskCriterionWaiver: (request) => ipcRenderer.invoke(IPC_CHANNELS.confirmTaskCriterionWaiver, request),
+  confirmIssueDecision: (request) => invoke(IPC_CHANNELS.confirmIssueDecision, request),
+  confirmIssueAutomationMode: (request) => invoke(IPC_CHANNELS.confirmIssueAutomationMode, request),
+  confirmIssueAutonomy: (request) => invoke(IPC_CHANNELS.confirmIssueAutonomy, request),
+  confirmIssueBindingResume: (request) => invoke(IPC_CHANNELS.confirmIssueBindingResume, request),
+  confirmIssueCommentRequest: (request) => invoke(IPC_CHANNELS.confirmIssueCommentRequest, request),
+  confirmTaskCriterionWaiver: (request) => invoke(IPC_CHANNELS.confirmTaskCriterionWaiver, request),
   gitBranchSummary(cwd: string, fresh: boolean, localOnly?: boolean): Promise<GitBranchSummary> {
-    return ipcRenderer.invoke(IPC_CHANNELS.gitBranchSummary, cwd, fresh, localOnly) as Promise<GitBranchSummary>;
+    return invoke(IPC_CHANNELS.gitBranchSummary, cwd, fresh, localOnly) as Promise<GitBranchSummary>;
   },
   gitCommitDiff(cwd: string, sha: string): Promise<GitCommitDiff> {
-    return ipcRenderer.invoke(IPC_CHANNELS.gitCommitDiff, cwd, sha) as Promise<GitCommitDiff>;
+    return invoke(IPC_CHANNELS.gitCommitDiff, cwd, sha) as Promise<GitCommitDiff>;
   },
-  gitOperator(cwd, action, branch) { return ipcRenderer.invoke(IPC_CHANNELS.gitOperator, cwd, action, branch); },
+  gitOperator(cwd, action, branch) { return invoke(IPC_CHANNELS.gitOperator, cwd, action, branch); },
   gitPush(cwd: string): Promise<GitPublishResult> {
-    return ipcRenderer.invoke(IPC_CHANNELS.gitPush, cwd) as Promise<GitPublishResult>;
+    return invoke(IPC_CHANNELS.gitPush, cwd) as Promise<GitPublishResult>;
   },
   gitCreatePullRequest(cwd: string, draft: PullRequestDraft): Promise<GitPublishResult> {
-    return ipcRenderer.invoke(IPC_CHANNELS.gitCreatePullRequest, cwd, draft) as Promise<GitPublishResult>;
+    return invoke(IPC_CHANNELS.gitCreatePullRequest, cwd, draft) as Promise<GitPublishResult>;
   },
   terminal: {
     open(request: TerminalOpenRequest): Promise<TerminalOpenResult> {
-      return ipcRenderer.invoke(IPC_CHANNELS.terminalOpen, request) as Promise<TerminalOpenResult>;
+      return invoke(IPC_CHANNELS.terminalOpen, request) as Promise<TerminalOpenResult>;
     },
     write(id: number, data: string): void {
       ipcRenderer.send(IPC_CHANNELS.terminalWrite, id, data);
@@ -131,20 +136,20 @@ const bridge: AkraBridge = {
   },
   browser: {
     agent: {
-      prepare: (bundles) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentPrepare, bundles),
-      bind: (id, thread) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentBind, id, thread),
-      claimUi: (thread) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentClaimUi, thread),
-      commitUiClaim: (id) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentCommitUiClaim, id),
-      releaseUiClaim: (id) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentReleaseUiClaim, id),
-      release: (id) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentRelease, id),
-      setActiveThread: (thread) => ipcRenderer.invoke(IPC_CHANNELS.browserAgentActiveThread, thread),
-      pause: () => ipcRenderer.invoke(IPC_CHANNELS.browserAgentPause),
-      resume: () => ipcRenderer.invoke(IPC_CHANNELS.browserAgentResume),
-      status: () => ipcRenderer.invoke(IPC_CHANNELS.browserAgentStatus),
+      prepare: (bundles) => invoke(IPC_CHANNELS.browserAgentPrepare, bundles),
+      bind: (id, thread) => invoke(IPC_CHANNELS.browserAgentBind, id, thread),
+      claimUi: (thread) => invoke(IPC_CHANNELS.browserAgentClaimUi, thread),
+      commitUiClaim: (id) => invoke(IPC_CHANNELS.browserAgentCommitUiClaim, id),
+      releaseUiClaim: (id) => invoke(IPC_CHANNELS.browserAgentReleaseUiClaim, id),
+      release: (id) => invoke(IPC_CHANNELS.browserAgentRelease, id),
+      setActiveThread: (thread) => invoke(IPC_CHANNELS.browserAgentActiveThread, thread),
+      pause: () => invoke(IPC_CHANNELS.browserAgentPause),
+      resume: () => invoke(IPC_CHANNELS.browserAgentResume),
+      status: () => invoke(IPC_CHANNELS.browserAgentStatus),
       onState: (listener) => listen<[BrowserAgentState]>(IPC_CHANNELS.browserAgentState, listener),
     },
     show(profileId: string, bounds: BrowserBounds, url: string | null): Promise<BrowserState> {
-      return ipcRenderer.invoke(IPC_CHANNELS.browserShow, profileId, bounds, url) as Promise<BrowserState>;
+      return invoke(IPC_CHANNELS.browserShow, profileId, bounds, url) as Promise<BrowserState>;
     },
     setBounds(bounds: BrowserBounds): void {
       ipcRenderer.send(IPC_CHANNELS.browserBounds, bounds);
@@ -153,45 +158,45 @@ const bridge: AkraBridge = {
       ipcRenderer.send(IPC_CHANNELS.browserHide);
     },
     navigate(input: string): Promise<boolean> {
-      return ipcRenderer.invoke(IPC_CHANNELS.browserNavigate, input) as Promise<boolean>;
+      return invoke(IPC_CHANNELS.browserNavigate, input) as Promise<boolean>;
     },
     command(command: BrowserCommand): void {
       ipcRenderer.send(IPC_CHANNELS.browserCommand, command);
     },
     onState: (listener) => listen<[BrowserState]>(IPC_CHANNELS.browserState, listener),
     loadSettings(): Promise<BrowserSettings> {
-      return ipcRenderer.invoke(IPC_CHANNELS.browserLoadSettings) as Promise<BrowserSettings>;
+      return invoke(IPC_CHANNELS.browserLoadSettings) as Promise<BrowserSettings>;
     },
     saveSettings(settings: BrowserSettings): Promise<BrowserSettings> {
-      return ipcRenderer.invoke(IPC_CHANNELS.browserSaveSettings, settings) as Promise<BrowserSettings>;
+      return invoke(IPC_CHANNELS.browserSaveSettings, settings) as Promise<BrowserSettings>;
     },
   },
   github: {
     summary(): Promise<GitHubSummary> {
-      return ipcRenderer.invoke(IPC_CHANNELS.githubSummary) as Promise<GitHubSummary>;
+      return invoke(IPC_CHANNELS.githubSummary) as Promise<GitHubSummary>;
     },
     reviewPrompt(url: string): Promise<string> {
-      return ipcRenderer.invoke(IPC_CHANNELS.githubReviewPrompt, url) as Promise<string>;
+      return invoke(IPC_CHANNELS.githubReviewPrompt, url) as Promise<string>;
     },
-    failedChecks: (prUrl, headOid) => ipcRenderer.invoke(IPC_CHANNELS.githubFailedChecks, prUrl, headOid),
-    checkExcerpt: (prUrl, headOid, checkId) => ipcRenderer.invoke(IPC_CHANNELS.githubCheckExcerpt, prUrl, headOid, checkId),
-    reviewComments: (prUrl, headOid) => ipcRenderer.invoke(IPC_CHANNELS.githubReviewComments, prUrl, headOid),
+    failedChecks: (prUrl, headOid) => invoke(IPC_CHANNELS.githubFailedChecks, prUrl, headOid),
+    checkExcerpt: (prUrl, headOid, checkId) => invoke(IPC_CHANNELS.githubCheckExcerpt, prUrl, headOid, checkId),
+    reviewComments: (prUrl, headOid) => invoke(IPC_CHANNELS.githubReviewComments, prUrl, headOid),
     project(project: string): Promise<GitHubProject> {
-      return ipcRenderer.invoke(IPC_CHANNELS.githubProject, project) as Promise<GitHubProject>;
+      return invoke(IPC_CHANNELS.githubProject, project) as Promise<GitHubProject>;
     },
     repository(cwd: string): Promise<string | null> {
-      return ipcRenderer.invoke(IPC_CHANNELS.githubRepository, cwd) as Promise<string | null>;
+      return invoke(IPC_CHANNELS.githubRepository, cwd) as Promise<string | null>;
     },
     openExternal(url: string): void {
       ipcRenderer.send(IPC_CHANNELS.openExternal, url);
     },
   },
   providerCredentials: {
-    legacyStatus: provider => ipcRenderer.invoke(IPC_CHANNELS.providerLegacyStatus, provider),
-    migrateLegacy: target => ipcRenderer.invoke(IPC_CHANNELS.providerMigrateLegacy, target),
-    prepareLegacyDisconnect: request => ipcRenderer.invoke(IPC_CHANNELS.providerPrepareDisconnect, request),
-    cleanupLegacy: request => ipcRenderer.invoke(IPC_CHANNELS.providerCleanupLegacy, request),
-    openExternal: request => ipcRenderer.invoke(IPC_CHANNELS.providerOpenExternal, request),
+    legacyStatus: provider => invoke(IPC_CHANNELS.providerLegacyStatus, provider),
+    migrateLegacy: target => invoke(IPC_CHANNELS.providerMigrateLegacy, target),
+    prepareLegacyDisconnect: request => invoke(IPC_CHANNELS.providerPrepareDisconnect, request),
+    cleanupLegacy: request => invoke(IPC_CHANNELS.providerCleanupLegacy, request),
+    openExternal: request => invoke(IPC_CHANNELS.providerOpenExternal, request),
   },
   notion: {
     openExternal(url: string): void {
@@ -200,19 +205,19 @@ const bridge: AkraBridge = {
   },
   dots: {
     getEnabled(): Promise<boolean> {
-      return ipcRenderer.invoke(IPC_CHANNELS.dotsGetEnabled) as Promise<boolean>;
+      return invoke(IPC_CHANNELS.dotsGetEnabled) as Promise<boolean>;
     },
     setEnabled(enabled: boolean): Promise<boolean> {
-      return ipcRenderer.invoke(IPC_CHANNELS.dotsSetEnabled, enabled) as Promise<boolean>;
+      return invoke(IPC_CHANNELS.dotsSetEnabled, enabled) as Promise<boolean>;
     },
     openWindow(host: string, dotId: string, draft?: string): Promise<boolean> {
-      return ipcRenderer.invoke(IPC_CHANNELS.dotsOpenWindow, host, dotId, draft) as Promise<boolean>;
+      return invoke(IPC_CHANNELS.dotsOpenWindow, host, dotId, draft) as Promise<boolean>;
     },
     takeDraft(host: string, dotId: string): Promise<string | null> {
-      return ipcRenderer.invoke(IPC_CHANNELS.dotsTakeDraft, host, dotId) as Promise<string | null>;
+      return invoke(IPC_CHANNELS.dotsTakeDraft, host, dotId) as Promise<string | null>;
     },
     hasWindow(host: string, dotId: string): Promise<boolean> {
-      return ipcRenderer.invoke(IPC_CHANNELS.dotsHasWindow, host, dotId) as Promise<boolean>;
+      return invoke(IPC_CHANNELS.dotsHasWindow, host, dotId) as Promise<boolean>;
     },
     dock(host: string, dotId: string, draft: string): void {
       ipcRenderer.send(IPC_CHANNELS.dotsDock, host, dotId, draft);
@@ -231,72 +236,72 @@ const bridge: AkraBridge = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.dotsSeen, handler);
     },
     isSendAllowed(dotId: string): Promise<boolean> {
-      return ipcRenderer.invoke(IPC_CHANNELS.dotsSendAllowed, dotId) as Promise<boolean>;
+      return invoke(IPC_CHANNELS.dotsSendAllowed, dotId) as Promise<boolean>;
     },
     allowSend(dotId: string): void {
       ipcRenderer.send(IPC_CHANNELS.dotsAllowSend, dotId);
     },
   },
-  isAppFocused: (scope) => ipcRenderer.invoke(IPC_CHANNELS.appFocused, scope) as Promise<boolean>,
+  isAppFocused: (scope) => invoke(IPC_CHANNELS.appFocused, scope) as Promise<boolean>,
   zoom: {
     get(): Promise<ZoomFactors> {
-      return ipcRenderer.invoke(IPC_CHANNELS.zoomGet) as Promise<ZoomFactors>;
+      return invoke(IPC_CHANNELS.zoomGet) as Promise<ZoomFactors>;
     },
     step: (scope, direction) => ipcRenderer.send(IPC_CHANNELS.zoomStep, scope, direction),
     onChanged: (listener) => listen<[ZoomFactors, ZoomScope, boolean]>(IPC_CHANNELS.zoomChanged, listener),
     onCommand: (listener) => listen<[ZoomDirection]>(IPC_CHANNELS.zoomCommand, listener),
   },
   settings: {
-    get: () => ipcRenderer.invoke(IPC_CHANNELS.settingsGet),
-    set: (settings) => ipcRenderer.invoke(IPC_CHANNELS.settingsSet, settings),
+    get: () => invoke(IPC_CHANNELS.settingsGet),
+    set: (settings) => invoke(IPC_CHANNELS.settingsSet, settings),
     onChanged: (listener) => listen(IPC_CHANNELS.settingsChanged, listener),
     onOpen: (listener) => listen(IPC_CHANNELS.settingsOpen, listener),
     reportWorking: (working, threads) => ipcRenderer.send(IPC_CHANNELS.reportWorking, working, threads),
     reportReservations: count => ipcRenderer.send(IPC_CHANNELS.reportReservations, count),
     reportAttention: (kernel, count) => ipcRenderer.send(IPC_CHANNELS.reportAttention, kernel, count),
   },
-  openEvidencePreview: (target, review) => ipcRenderer.invoke(IPC_CHANNELS.evidencePreview, target, review),
+  openEvidencePreview: (target, review) => invoke(IPC_CHANNELS.evidencePreview, target, review),
   vaultRestore: {
-    open: (target) => ipcRenderer.invoke(IPC_CHANNELS.vaultRestoreOpen, target),
+    open: (target) => invoke(IPC_CHANNELS.vaultRestoreOpen, target),
     projectChanged: () => ipcRenderer.send(IPC_CHANNELS.vaultRestoreProjectChanged),
   },
   reportDesktopAgentScope: (scope) => ipcRenderer.send(IPC_CHANNELS.desktopAgentScope, scope),
   onDesktopAgentAction: (listener) => listen<[import("../shared/desktopAgent").DesktopAgentAction]>(IPC_CHANNELS.desktopAgentAction, listener),
   answerDesktopAgentAction: (id, answer) => ipcRenderer.send(IPC_CHANNELS.desktopAgentAnswer, id, answer),
   agentUi: {
-    claimReply: (threadId, target) => ipcRenderer.invoke(IPC_CHANNELS.agentUiClaimReply, threadId, target),
-    finishReply: (token, dispatched) => ipcRenderer.invoke(IPC_CHANNELS.agentUiFinishReply, token, dispatched),
+    claimReply: (threadId, target) => invoke(IPC_CHANNELS.agentUiClaimReply, threadId, target),
+    finishReply: (token, dispatched) => invoke(IPC_CHANNELS.agentUiFinishReply, token, dispatched),
     onCall: (listener) => listen<[UiCallRequest]>(IPC_CHANNELS.agentUiCall, listener),
     answer: (callId, answer) => ipcRenderer.send(IPC_CHANNELS.agentUiAnswer, callId, answer),
-    state: (threadId) => ipcRenderer.invoke(IPC_CHANNELS.agentUiThreadState, threadId),
-    setEnabled: (threadId, enabled) => ipcRenderer.invoke(IPC_CHANNELS.agentUiSetEnabled, threadId, enabled),
+    state: (threadId) => invoke(IPC_CHANNELS.agentUiThreadState, threadId),
+    setEnabled: (threadId, enabled) => invoke(IPC_CHANNELS.agentUiSetEnabled, threadId, enabled),
     onState: (listener) => listen<[AgentUiThreadState]>(IPC_CHANNELS.agentUiStateChanged, listener),
     onAsked: (listener) => listen<[string]>(IPC_CHANNELS.agentUiAsked, listener),
     turn: (threadId, turnId) => ipcRenderer.send(IPC_CHANNELS.agentUiTurn, threadId, turnId),
   },
   tunnel: {
-    toolHosts: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelToolHosts),
-    observe: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelObserve),
-    install: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelInstall),
-    control: request => ipcRenderer.invoke(IPC_CHANNELS.tunnelControl, request),
-    images: () => ipcRenderer.invoke(IPC_CHANNELS.tunnelImages),
-    preview: (id) => ipcRenderer.invoke(IPC_CHANNELS.tunnelPreview, id),
+    toolHosts: () => invoke(IPC_CHANNELS.tunnelToolHosts),
+    observe: () => invoke(IPC_CHANNELS.tunnelObserve),
+    install: () => invoke(IPC_CHANNELS.tunnelInstall),
+    control: request => invoke(IPC_CHANNELS.tunnelControl, request),
+    images: () => invoke(IPC_CHANNELS.tunnelImages),
+    preview: (id) => invoke(IPC_CHANNELS.tunnelPreview, id),
   },
   delegatedChat: {
     onManualClosed: listener => listen(IPC_CHANNELS.delegatedChatManualClosed, listener),
-    enabled: () => ipcRenderer.invoke(IPC_CHANNELS.delegatedChatEnabled),
-    state: () => ipcRenderer.invoke(IPC_CHANNELS.delegatedChatSettings),
-    setEnabled: (enabled) => ipcRenderer.invoke(IPC_CHANNELS.delegatedChatSetEnabled, enabled),
+    enabled: () => invoke(IPC_CHANNELS.delegatedChatEnabled),
+    state: () => invoke(IPC_CHANNELS.delegatedChatSettings),
+    setEnabled: (enabled) => invoke(IPC_CHANNELS.delegatedChatSetEnabled, enabled),
     onChanged: (listener) => listen<[DelegatedChatSettingsState]>(IPC_CHANNELS.delegatedChatChanged, listener),
-    open: (conversationUrl) => ipcRenderer.invoke(IPC_CHANNELS.delegatedChatOpen, conversationUrl),
+    open: (conversationUrl) => invoke(IPC_CHANNELS.delegatedChatOpen, conversationUrl),
   },
   skills: {
-    list: (request) => ipcRenderer.invoke(IPC_CHANNELS.skillsList, request),
-    link: (identity, source) => ipcRenderer.invoke(IPC_CHANNELS.skillsLink, identity, source),
-    check: (identity) => ipcRenderer.invoke(IPC_CHANNELS.skillsCheck, identity),
-    preview: (identity) => ipcRenderer.invoke(IPC_CHANNELS.skillsPreview, identity),
-    apply: (identity, approval) => ipcRenderer.invoke(IPC_CHANNELS.skillsApply, identity, approval),
-    rollback: (identity, localHash) => ipcRenderer.invoke(IPC_CHANNELS.skillsRollback, identity, localHash),
+    list: (request) => invoke(IPC_CHANNELS.skillsList, request),
+    link: (identity, source) => invoke(IPC_CHANNELS.skillsLink, identity, source),
+    check: (identity) => invoke(IPC_CHANNELS.skillsCheck, identity),
+    preview: (identity) => invoke(IPC_CHANNELS.skillsPreview, identity),
+    apply: (identity, approval) => invoke(IPC_CHANNELS.skillsApply, identity, approval),
+    rollback: (identity, localHash) => invoke(IPC_CHANNELS.skillsRollback, identity, localHash),
   },
 };
 
