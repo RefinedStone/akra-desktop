@@ -31,9 +31,11 @@ const ACTION_LABEL: Record<GitFileAction, string> = { stage: "스테이지", uns
 const ACTION_ICON: Record<GitFileAction, IconName> = { stage: "plus", unstage: "minus", discard: "undo" };
 
 /** 파일 하나의 동작이다. `diff` 는 펼친 파일의 diff 를 다루는 항목이다. */
-function FileMenu({ cwd, file, git, lock, onChanged, diff }: {
+function FileMenu({ cwd, file, git, lock, onChanged, onParts, diff }: {
   cwd: string; file: GitChangedFile; git: GitAccess; lock: ActionLock; onChanged(): void;
-  diff: { tools: boolean; onTools(): void; onParts: (() => void) | null; snapshot: GitDiffSnapshot | undefined } | null;
+  /** HEAD 기준 diff 가 비어 있어도 준다. 스테이지한 뒤 되돌린 파일에는 스테이지 전 변경만 있다. */
+  onParts: (() => void) | null;
+  diff: { tools: boolean; onTools(): void; snapshot: GitDiffSnapshot | undefined } | null;
 }) {
   const { busy, setBusy } = lock;
   const { staged, unstaged } = stageState(file);
@@ -63,7 +65,7 @@ function FileMenu({ cwd, file, git, lock, onChanged, diff }: {
         {!file.directory && <MenuItem icon="pencil" testId="git-open" onClick={pick(openFile)}>편집기로 열기</MenuItem>}
         {!conflict && unstaged && action("stage")}
         {!conflict && staged && action("unstage")}
-        {diff?.onParts && <MenuItem icon="stack" testId="git-parts" onClick={pick(diff.onParts)}>일부만 스테이지</MenuItem>}
+        {onParts && <MenuItem icon="stack" testId="git-parts" onClick={pick(onParts)}>일부만 스테이지</MenuItem>}
         {diff && <MenuItem on={diff.tools} icon="search" testId="git-diff-tools" onClick={pick(diff.onTools)}>찾기와 줄 범위</MenuItem>}
         {!conflict && !file.directory && action("discard")}
         {diff?.snapshot && <p className="muted" data-testid="git-diff-snapshot">
@@ -160,9 +162,9 @@ export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChang
             {reviewed && <Icon name="check" size={11} />}봤음
           </button>
         )}
-        <FileMenu cwd={cwd} file={file} git={git} lock={lock} onChanged={onChanged} diff={shown?.diff ? {
+        <FileMenu cwd={cwd} file={file} git={git} lock={lock} onChanged={onChanged}
+          onParts={shown && comparison === "head_worktree" && !conflict && stageState(file).unstaged ? () => setParts(true) : null} diff={shown?.diff ? {
           tools, onTools: () => setTools(!tools), snapshot: shown.snapshot,
-          onParts: comparison === "head_worktree" && !conflict && stageState(file).unstaged ? () => setParts(true) : null,
         } : null} />
       </span>
     </summary>
