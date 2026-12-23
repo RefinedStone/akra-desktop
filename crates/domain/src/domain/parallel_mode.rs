@@ -41,7 +41,7 @@ pub use self::distributor::{
 };
 #[allow(unused_imports)]
 pub use self::orchestrator::ParallelModeControlPlaneEntryDecision;
-pub(crate) use self::orchestrator::ParallelModeDispatchTaskCandidate;
+pub use self::orchestrator::ParallelModeDispatchTaskCandidate;
 #[allow(unused_imports)]
 pub use self::orchestrator::{
     PARALLEL_DISPATCH_COMMAND_STALE_AFTER_SECS, ParallelModeAutomationTrigger,
@@ -675,9 +675,7 @@ worktree들이 원본 repo 안에 생기면 git status, cargo scan, editor searc
 뒤섞어 볼 수 있기 때문이다. repo 이름과 canonical path hash를 함께 쓰면 같은 이름의
 repo가 다른 위치에 있어도 pool root가 충돌하지 않는다.
 */
-pub(crate) fn default_parallel_pool_root(
-    canonical_repo_root: &std::path::Path,
-) -> std::path::PathBuf {
+pub fn default_parallel_pool_root(canonical_repo_root: &std::path::Path) -> std::path::PathBuf {
     // repository root가 filesystem root처럼 이름을 얻을 수 없는 경로여도 pool
     // 계산은 계속되어야 하므로 표시 이름만 안전한 fallback으로 바꾼다.
     let repo_name = canonical_repo_root
@@ -701,7 +699,7 @@ repo path는 항상 같은 pool root를 얻어야 하고, 서로 다른 checkout
 다른 pool root를 얻어야 한다. 짧은 FNV-1a 값이면 디렉터리 이름을 과하게 길게 만들지
 않으면서 이 목적을 달성할 수 있다.
 */
-pub(crate) fn stable_short_hash(value: &str) -> String {
+pub fn stable_short_hash(value: &str) -> String {
     const FNV_OFFSET: u64 = 0xcbf29ce484222325;
     const FNV_PRIME: u64 = 0x100000001b3;
 

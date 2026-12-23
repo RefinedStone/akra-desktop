@@ -30,7 +30,7 @@ pub struct ReviewResult {
 }
 
 impl ReviewResult {
-    pub(crate) fn parse_json(json: &str) -> Option<Self> {
+    pub fn parse_json(json: &str) -> Option<Self> {
         if json.len() > 48 * 1024 {
             return None;
         }

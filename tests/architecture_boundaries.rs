@@ -58,7 +58,7 @@ struct PatternDebtRule {
 }
 
 const HEXAGONAL_GUARDED_ROOTS: &[&str] = &[
-    "src/domain",
+    "crates/domain/src/domain",
     "src/application/port",
     "src/application/service",
     "src/core",
@@ -125,10 +125,26 @@ fn domain_layer_has_no_application_core_or_adapter_dependencies() {
     // Static guard: dependency direction is a source graph property, not a runtime behavior.
     assert_no_forbidden_references(BoundaryRule {
         name: "domain must stay independent from application, core, and adapters",
-        root: "src/domain",
+        root: "crates/domain/src/domain",
         fix: "move the code that needs an outer layer into src/application, or pass the value into the domain as a domain type",
         forbidden_patterns: &["crate::application::", "crate::core::", "crate::adapter::"],
     });
+}
+
+#[test]
+fn root_names_the_domain_crate_only_through_its_reexport() {
+    // Other rules match `crate::domain::` paths. A direct `akra_domain::` path would escape them.
+    let root = repo_root();
+    let direct = rust_files_under(&root.join("src"))
+        .into_iter()
+        .filter(|path| {
+            fs::read_to_string(path)
+                .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
+                .contains("akra_domain")
+        })
+        .map(|path| relative_path(&root, &path))
+        .collect::<Vec<_>>();
+    assert_eq!(direct, ["src/lib.rs"], "use `crate::domain` instead");
 }
 
 #[test]
@@ -136,7 +152,7 @@ fn domain_layer_has_no_runtime_ui_or_io_dependencies() {
     // Static guard: pure domain code must not gain runtime/framework imports even if behavior tests still pass.
     assert_no_forbidden_references(BoundaryRule {
         name: "domain must stay pure from runtime, UI, and IO infrastructure",
-        root: "src/domain",
+        root: "crates/domain/src/domain",
         fix: "do the IO or runtime work in an application service or adapter and pass its result into the domain",
         forbidden_patterns: &[
             "std::thread",
@@ -152,11 +168,11 @@ fn domain_layer_has_no_runtime_ui_or_io_dependencies() {
 }
 
 const GOAL_HEADLESS_PATHS: &[&str] = &[
-    "src/domain/goal_orchestration",
+    "crates/domain/src/domain/goal_orchestration",
     "src/application/port/outbound/goal_orchestration_port.rs",
     "src/application/service/goal_orchestration.rs",
-    "src/domain/goal.rs",
-    "src/domain/goal",
+    "crates/domain/src/domain/goal.rs",
+    "crates/domain/src/domain/goal",
     "src/application/port/outbound/goal_port.rs",
     "src/application/service/goals.rs",
     "src/application/service/goals",
@@ -354,7 +370,7 @@ fn application_services_have_no_direct_infrastructure_io() {
 #[test]
 fn hexagonal_boundary_guards_cover_at_least_ninety_percent_of_rust_sources() {
     let repo_root = repo_root();
-    let all_sources = rust_files_under(&repo_root.join("src"));
+    let all_sources = product_sources(&repo_root);
     let guarded_sources = HEXAGONAL_GUARDED_ROOTS
         .iter()
         .flat_map(|root| rust_files_under(&repo_root.join(root)))
@@ -474,7 +490,7 @@ mod gateway_surfaces;
 fn web_execution_stays_outside_kernel_and_domain() {
     assert_no_forbidden_references_in_paths(
         "kernel, domain, and application use ports for direct browser execution",
-        &["src/core", "src/domain", "src/application"],
+        &["src/core", "crates/domain/src/domain", "src/application"],
         &[
             "electron::",
             "chromiumoxide::",
@@ -492,7 +508,7 @@ fn only_composition_imports_the_chatgpt_shim_host() {
     let repo_root = repo_root();
     let shim_module = "src/adapter/outbound/chatgpt_shim";
     let mut violations = Vec::new();
-    for path in rust_files_under(&repo_root.join("src")) {
+    for path in product_sources(&repo_root) {
         let relative_path = relative_path(&repo_root, &path);
         if relative_path.starts_with("src/composition/") || relative_path.starts_with(shim_module) {
             continue;
@@ -547,7 +563,7 @@ fn issue_publish_goes_only_through_the_publish_intent_journal() {
 
 // 이슈 자동화는 장부만 떼어내어 다른 실행기와 연결할 수 있어야 한다 (#2536).
 const ISSUE_AUTOMATION_BOUNDARY_PATHS: &[&str] = &[
-    "src/domain/issue_automation",
+    "crates/domain/src/domain/issue_automation",
     "src/application/service/issue_automation",
     "src/application/service/issue_automation_policy.rs",
     "src/application/service/issue_automation_policy",
@@ -631,10 +647,10 @@ fn issue_automation_untyped_contract_payloads(source: &str) -> Vec<String> {
 fn issue_automation_stays_independent_and_stores_only_shared_issue_types() {
     let root = repo_root();
     for required in [
-        "src/domain/issue_automation/mod.rs",
-        "src/domain/issue_automation/policy.rs",
-        "src/domain/issue_automation/triage.rs",
-        "src/domain/issue_automation/decision.rs",
+        "crates/domain/src/domain/issue_automation/mod.rs",
+        "crates/domain/src/domain/issue_automation/policy.rs",
+        "crates/domain/src/domain/issue_automation/triage.rs",
+        "crates/domain/src/domain/issue_automation/decision.rs",
         "src/application/service/issue_triage.rs",
         "src/application/service/issue_decision.rs",
         "src/application/service/issue_automation_policy.rs",
@@ -670,7 +686,8 @@ fn issue_automation_stays_independent_and_stores_only_shared_issue_types() {
             let source = fs::read_to_string(&path)
                 .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
             let mut references = issue_automation_dependency_violations(&source);
-            if boundary.starts_with("src/domain/") || boundary.starts_with("src/application/port/")
+            if boundary.starts_with("crates/domain/src/domain/")
+                || boundary.starts_with("src/application/port/")
             {
                 references.extend(issue_automation_untyped_contract_payloads(&source));
             }
@@ -756,10 +773,10 @@ fn issue_automation_journal_dependency_violations(source: &str) -> Vec<String> {
 fn issue_automation_domain_cannot_read_kernel_journal_even_in_tests() {
     let root = repo_root();
     for required in [
-        "src/domain/issue_automation/timeline.rs",
+        "crates/domain/src/domain/issue_automation/timeline.rs",
         "src/application/service/issue_timeline.rs",
         "src/application/service/issue_timeline/tests.rs",
-        "src/domain/kernel_event/issue_scope.rs",
+        "crates/domain/src/domain/kernel_event/issue_scope.rs",
     ] {
         assert!(
             root.join(required).is_file(),
@@ -767,7 +784,7 @@ fn issue_automation_domain_cannot_read_kernel_journal_even_in_tests() {
         );
     }
     let mut violations = Vec::new();
-    for path in rust_files_for_path(&root.join("src/domain/issue_automation")) {
+    for path in rust_files_for_path(&root.join("crates/domain/src/domain/issue_automation")) {
         let source = fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
         for reference in issue_automation_journal_dependency_violations(&source) {
@@ -928,11 +945,11 @@ fn admin_boundary_contracts_are_not_owned_by_service_modules() {
         .expect("planning admin inbound port should load");
     let debug_port = fs::read_to_string("src/application/port/inbound/admin_debug_port.rs")
         .expect("admin debug inbound port should load");
-    let profile_domain = fs::read_to_string("src/domain/parallel_agent_profile.rs")
+    let profile_domain = fs::read_to_string("crates/domain/src/domain/parallel_agent_profile.rs")
         .expect("parallel agent profile domain should load");
     let profile_service = fs::read_to_string("src/application/service/parallel_agent_profile.rs")
         .expect("parallel agent profile service should load");
-    let prompt_domain = fs::read_to_string("src/domain/app_server_prompt_log.rs")
+    let prompt_domain = fs::read_to_string("crates/domain/src/domain/app_server_prompt_log.rs")
         .expect("app-server prompt-log domain should load");
     let prompt_outbound =
         fs::read_to_string("src/application/port/outbound/app_server_prompt_log_port.rs")
@@ -948,7 +965,7 @@ fn admin_boundary_contracts_are_not_owned_by_service_modules() {
 
 #[test]
 fn review_center_read_models_are_domain_owned() {
-    let domain = fs::read_to_string("src/domain/review_center.rs")
+    let domain = fs::read_to_string("crates/domain/src/domain/review_center.rs")
         .expect("review center domain contracts should load");
     let outbound_port =
         fs::read_to_string("src/application/port/outbound/review_center_repository_port.rs")
@@ -999,7 +1016,7 @@ fn application_layer_has_no_core_runtime_dependencies() {
     assert_no_forbidden_references(BoundaryRule {
         name: "application must not depend on the core app runtime boundary",
         root: "src/application",
-        fix: "move the shared type into src/application or src/domain; core is a client of application, not the reverse",
+        fix: "move the shared type into src/application or crates/domain; core is a client of application, not the reverse",
         forbidden_patterns: &["crate::core::"],
     });
 }
@@ -1877,7 +1894,7 @@ fn future_core_layer_is_application_independent() {
     assert_no_forbidden_references(BoundaryRule {
         name: "future core layer must not depend directly on application modules",
         root: "src/core",
-        fix: "define the contract in src/core or src/domain and let src/composition map it to the application service",
+        fix: "define the contract in src/core or crates/domain and let src/composition map it to the application service",
         forbidden_patterns: &["crate::application::"],
     });
 }
@@ -4831,8 +4848,9 @@ fn post_turn_evaluation_uses_one_core_owned_exact_correlation() {
         "composition must prove malformed post-turn output becomes one correlated safe failure without invalidating a newer permit"
     );
 
-    let planning_contracts = fs::read_to_string("src/domain/planning/runtime_contracts.rs")
-        .expect("planning runtime contracts should load");
+    let planning_contracts =
+        fs::read_to_string("crates/domain/src/domain/planning/runtime_contracts.rs")
+            .expect("planning runtime contracts should load");
     assert!(
         planning_contracts.contains("request_valid: std::sync::Arc<std::sync::atomic::AtomicBool>")
             && planning_contracts.contains("&& self.request_valid.load(Ordering::SeqCst)")
@@ -4849,7 +4867,7 @@ fn outbound_adapters_do_not_depend_on_inbound_adapters() {
     assert_no_forbidden_references(BoundaryRule {
         name: "outbound adapters must not depend on inbound adapters or core runtime",
         root: "src/adapter/outbound",
-        fix: "move the shared type into src/application or src/domain; outbound adapters depend only on ports and domain types",
+        fix: "move the shared type into src/application or crates/domain; outbound adapters depend only on ports and domain types",
         forbidden_patterns: &["crate::adapter::inbound::", "crate::core::"],
     });
 }
@@ -5589,6 +5607,8 @@ fn production_source_before_inline_tests(source: &str) -> String {
 fn assert_no_forbidden_references(rule: BoundaryRule) {
     let repo_root = repo_root();
     let root = repo_root.join(rule.root);
+    // A moved layer must fail here. An empty scan would pass without a check.
+    assert!(root.exists(), "missing guarded source: {}", rule.root);
     let mut violations = Vec::new();
 
     for path in rust_files_under(&root) {
@@ -5621,6 +5641,8 @@ fn assert_no_forbidden_references(rule: BoundaryRule) {
 fn assert_only_allowed_crate_references(rule: AllowedCrateReferenceRule) {
     let repo_root = repo_root();
     let root = repo_root.join(rule.root);
+    // A moved layer must fail here. An empty scan would pass without a check.
+    assert!(root.exists(), "missing guarded source: {}", rule.root);
     let mut violations = Vec::new();
 
     for path in rust_files_under(&root) {
@@ -10196,6 +10218,14 @@ fn rust_files_under(root: &Path) -> Vec<PathBuf> {
     collect_rust_files(root, &mut files);
     files.sort();
     files
+}
+
+/// The root crate and the layer crates that left it (plan 50).
+fn product_sources(repo_root: &Path) -> Vec<PathBuf> {
+    ["src", "crates/domain/src"]
+        .iter()
+        .flat_map(|root| rust_files_under(&repo_root.join(root)))
+        .collect()
 }
 
 fn rust_files_for_path(root: &Path) -> Vec<PathBuf> {

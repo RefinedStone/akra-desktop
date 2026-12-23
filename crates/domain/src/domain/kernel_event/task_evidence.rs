@@ -99,8 +99,8 @@ impl KernelEvent {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn sample_task_evidence_events() -> [TaskEvidenceEvent; 2] {
+#[cfg(any(test, feature = "test-support"))]
+pub fn sample_task_evidence_events() -> [TaskEvidenceEvent; 2] {
     use crate::domain::planning::evidence::{
         TaskCriterionWaiverReceipt, TaskEvidenceAttempt, TaskEvidenceReceipt,
         normalize_waiver_reason,

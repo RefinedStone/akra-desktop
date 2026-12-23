@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
  * 함께 만든다. 그래서 값을 더하면 목록과 설명이 같이 생기고, 이 enum 을 `match` 하는 표는 채울 때까지 컴파일되지
  * 않는다.
  */
+#[macro_export]
 macro_rules! spec_names {
     (
         $(#[$meta:meta])*
@@ -46,7 +47,7 @@ macro_rules! spec_names {
         }
     };
 }
-pub(crate) use spec_names;
+pub use spec_names;
 
 spec_names! {
     /// The state that must be available to execute the command.

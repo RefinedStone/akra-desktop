@@ -378,16 +378,13 @@ impl ParallelModeDispatchEligibility {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ParallelModeDispatchTaskCandidate {
+pub struct ParallelModeDispatchTaskCandidate {
     pub(crate) task_id: String,
     pub(crate) task_updated_at_epoch_millis: Option<i64>,
 }
 
 impl ParallelModeDispatchTaskCandidate {
-    pub(crate) fn new(
-        task_id: impl Into<String>,
-        task_updated_at_epoch_millis: Option<i64>,
-    ) -> Self {
+    pub fn new(task_id: impl Into<String>, task_updated_at_epoch_millis: Option<i64>) -> Self {
         Self {
             task_id: task_id.into(),
             task_updated_at_epoch_millis,
@@ -396,12 +393,12 @@ impl ParallelModeDispatchTaskCandidate {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ParallelModeDispatchCandidateSelection {
-    pub(crate) idle_slot_count: usize,
+pub struct ParallelModeDispatchCandidateSelection {
+    pub idle_slot_count: usize,
     pub(crate) requested_count: usize,
     pub(crate) dispatch_capacity: usize,
-    pub(crate) excluded_task_ids: Vec<String>,
-    pub(crate) selected_task_ids: Vec<String>,
+    pub excluded_task_ids: Vec<String>,
+    pub selected_task_ids: Vec<String>,
 }
 
 pub struct ParallelModeOrchestratorStateMachine;
@@ -469,7 +466,7 @@ impl ParallelModeOrchestratorStateMachine {
         ParallelModeDispatchEligibility::dispatchable()
     }
 
-    pub(crate) fn select_dispatch_candidates(
+    pub fn select_dispatch_candidates(
         idle_slot_count: usize,
         requested_count: usize,
         runtime_owned_task_ids: impl IntoIterator<Item = String>,

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 3,
+  "revision": 4,
   "baselineSha": "caf1da09aa561d1510b3271cc663b8e5bf3a0690",
   "rootPackage": "akra-ade",
   "packages": [
@@ -9,6 +9,7 @@
       "manifest": "Cargo.toml",
       "state": "active",
       "workspaceDependencies": [
+        "akra-domain",
         "akra-issue-core",
         "akra-native",
         "akra-verification",
@@ -25,6 +26,22 @@
         "assets/",
         "npm/",
         "desktop/src/shared/protocol/"
+      ]
+    },
+    {
+      "name": "akra-domain",
+      "manifest": "crates/domain/Cargo.toml",
+      "state": "active",
+      "workspaceDependencies": [
+        "akra-issue-core",
+        "akra-verification"
+      ],
+      "consumerCoverage": "full",
+      "sourcePrefixes": [
+        "crates/domain/"
+      ],
+      "externalInputs": [
+        "schema/codex_app_server_protocol.v2.schemas.json"
       ]
     },
     {
@@ -1141,7 +1158,7 @@
       ],
       "features": "default-and-all",
       "ignored": "preserve",
-      "retainedRoot": "PostTurnContinuationPermit implementation and with_verification_commit serialization helper"
+      "retainedRoot": "with_verification_commit serialization helper. akra-domain implements the trait for PostTurnContinuationPermit"
     },
     {
       "source": "src/application/service/task_verification/execution.rs",
@@ -1306,7 +1323,7 @@
       "source": "src/domain/issue_automation/timeline.rs",
       "destination": "src/application/service/issue_timeline.rs",
       "additionalDestinations": [
-        "src/domain/kernel_event/issue_scope.rs"
+        "crates/domain/src/domain/kernel_event/issue_scope.rs"
       ],
       "owner": "akra-ade",
       "kind": "production-and-unit-tests",
@@ -1366,6 +1383,21 @@
         ],
         "retained": []
       }
+    },
+    {
+      "source": "src/domain/",
+      "destination": "crates/domain/src/domain/",
+      "owner": "akra-domain",
+      "kind": "production-and-unit-tests",
+      "oldTestPrefix": "domain::",
+      "newTestPrefix": "domain::",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "features": "default-and-all",
+      "ignored": "preserve"
     }
   ],
   "nativeCandidates": [

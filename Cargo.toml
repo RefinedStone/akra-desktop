@@ -3,9 +3,13 @@ members = [".", "crates/*"]
 default-members = ["."]
 resolver = "3"
 
+[workspace.package]
+# The release version. Layer crates inherit it, so CARGO_PKG_VERSION is the same in each of them.
+version = "2.0.0"
+
 [package]
 name = "akra-ade"
-version = "2.0.0"
+version.workspace = true
 edition = "2024"
 license-file = "LICENSE"
 default-run = "akra"
@@ -14,6 +18,7 @@ default-run = "akra"
 tokio-console = ["dep:console-subscriber", "tokio/tracing"]
 
 [dependencies]
+akra-domain = { path = "crates/domain" }
 akra-verification-native = { path = "crates/verification-native" }
 akra-verification = { path = "crates/verification" }
 akra-issue-core = { path = "crates/issue-core" }
@@ -94,6 +99,7 @@ windows-sys = { version = "0.61", features = [
 
 
 [dev-dependencies]
+akra-domain = { path = "crates/domain", features = ["test-support"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
 syn = { version = "2", features = ["full", "visit", "visit-mut"] }

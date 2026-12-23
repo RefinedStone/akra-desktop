@@ -5,12 +5,12 @@
 use crate::domain::kernel_extension::{ExtensionOperation, ExtensionOperationKind};
 use serde_json::{Value, json};
 
-pub(crate) const ID: &str = "akra.tech-blog";
-pub(crate) const VERSION: u32 = 3;
+pub const ID: &str = "akra.tech-blog";
+pub const VERSION: u32 = 3;
 /// Model jobs: the host runs the worker stages until none remain.
-pub(crate) const JOBS: [&str; 4] = ["generate", "resume", "revise", "review"];
+pub const JOBS: [&str; 4] = ["generate", "resume", "revise", "review"];
 
-pub(crate) fn operations() -> Vec<ExtensionOperation> {
+pub fn operations() -> Vec<ExtensionOperation> {
     let id = text(64, false);
     let revision = json!({"type":"integer","minimum":1});
     let article_key = json!({"id":id,"revision":revision});

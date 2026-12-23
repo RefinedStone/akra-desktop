@@ -94,7 +94,7 @@ fn end_action(input: &PolicyInput<'_>, observation: &ExecutionObservation) -> Go
 
 /// Only the disposition of already-bound evidence. The caller still owns identity,
 /// freshness, page recovery and dispatch; an intent is never a permission to send.
-pub(crate) fn verified_action(
+pub fn verified_action(
     result: VerificationResult,
     automatic_resume_used: bool,
     repair_authorized: bool,

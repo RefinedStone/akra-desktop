@@ -45,8 +45,8 @@ impl super::KernelEvent {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn sample_issue_binding_pause_event() -> super::KernelEvent {
+#[cfg(any(test, feature = "test-support"))]
+pub fn sample_issue_binding_pause_event() -> super::KernelEvent {
     super::KernelEvent::IssueBindingPauseCompleted {
         event_id: "binding-pause-completed:pause-example".into(),
         receipt: IssueBindingPauseReceiptRecord {

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 /// A single automatic follow-up. Times record independent evidence for the same attempt.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Continuation {
+pub struct Continuation {
     pub task_id: String,
     pub sequence: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -20,13 +20,13 @@ pub(crate) struct Continuation {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ContinuationCheck {
+pub struct ContinuationCheck {
     pub at: i64,
     pub result: ContinuationVerification,
 }
 
 impl Continuation {
-    pub(crate) fn observe(&mut self, activity: &Activity, fresh: bool, now: i64) {
+    pub fn observe(&mut self, activity: &Activity, fresh: bool, now: i64) {
         if let Some(at) = activity
             .send_started_at
             .filter(|at| *at >= self.intent_at && *at <= now)
@@ -52,7 +52,7 @@ impl Continuation {
         }
     }
 
-    pub(crate) fn record_verification(&mut self, result: ContinuationVerification, at: i64) {
+    pub fn record_verification(&mut self, result: ContinuationVerification, at: i64) {
         if self.verification.is_none_or(|check| check.result != result) {
             self.verification = Some(ContinuationCheck { at, result });
         }
@@ -61,7 +61,7 @@ impl Continuation {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum ContinuationVerification {
+pub enum ContinuationVerification {
     Passed,
     Incomplete,
     Unconfirmed,
@@ -96,7 +96,7 @@ fn checkpoint_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::
 }
 
 #[derive(Debug)]
-pub(crate) struct Report {
+pub struct Report {
     pub status: String,
     pub checkpoint: String,
     pub processes_finished: bool,
@@ -145,11 +145,11 @@ impl Report {
             processes_finished: r.processes_finished,
         })
     }
-    pub(crate) fn needs_user(&self) -> bool {
+    pub fn needs_user(&self) -> bool {
         super::autonomy::human_checkpoint(&self.checkpoint)
     }
 
-    pub(crate) fn next(
+    pub fn next(
         &self,
         a: &Activity,
         now: i64,
@@ -176,12 +176,12 @@ impl Report {
 
 impl Goal {
     /// A decision is not retryable work, even under full automation.
-    pub(crate) fn current_report(&self, answer: &str) -> Option<Report> {
+    pub fn current_report(&self, answer: &str) -> Option<Report> {
         Report::parse(answer, &self.tasks.get(self.index)?.id)
     }
 }
 
-pub(crate) fn strip_fence(text: &str) -> &str {
+pub fn strip_fence(text: &str) -> &str {
     let s = text.trim();
     s.strip_prefix("```json")
         .or_else(|| s.strip_prefix("```"))

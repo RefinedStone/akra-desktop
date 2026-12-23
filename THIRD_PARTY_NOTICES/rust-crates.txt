@@ -611,6 +611,7 @@ THE SOFTWARE.
 ==============================================================================
 
 Used by:
+  akra-domain 2.0.0 (license-file)
   akra-issue-core 0.1.0 (license-file)
   akra-native 0.1.0 (license-file)
   akra-verification 0.1.0 (license-file)

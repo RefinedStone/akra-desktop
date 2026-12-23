@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Decision {
+pub struct Decision {
     pub task_id: String,
     pub choice: String,
     pub reason: String,
@@ -15,7 +15,7 @@ pub(crate) struct Decision {
 /// One coordinator request. Saved before the send; a restart reads the same request again.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Coordination {
+pub struct Coordination {
     pub key: String,
     /// The goal revision of the question. An answer applies only to this revision.
     pub revision: u64,
@@ -25,7 +25,7 @@ pub(crate) struct Coordination {
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum CoordinationState {
+pub enum CoordinationState {
     Sent,
     Answered,
     /// The coordinator found the question outside the delegation. A person answers.
@@ -34,12 +34,12 @@ pub(crate) enum CoordinationState {
     Failed,
 }
 
-pub(crate) const COORDINATION_LIMIT: u8 = 2;
+pub const COORDINATION_LIMIT: u8 = 2;
 
 /// One coordinator AI answer to the question of one step and plan version.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Advice {
+pub struct Advice {
     pub task_id: String,
     pub plan_version: u64,
     pub question: String,
@@ -48,14 +48,14 @@ pub(crate) struct Advice {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DeferredStep {
+pub struct DeferredStep {
     pub checkpoint: String,
     pub resumes: u8,
     pub repairs: u8,
 }
 
 #[derive(Default, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Book {
+pub struct Book {
     pub generation: u64,
     pub goals: Vec<Goal>,
     /// Journal format (#3745). A binary never writes a journal newer than `GOAL_BOOK_SCHEMA`:
@@ -69,25 +69,25 @@ pub(crate) struct Book {
 
 /// The key and input digest of one applied control. The oldest go first after `CONTROL_RECEIPTS`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ControlReceipt {
+pub struct ControlReceipt {
     pub key: String,
     pub fingerprint: String,
 }
 
-pub(crate) const CONTROL_RECEIPTS: usize = 256;
+pub const CONTROL_RECEIPTS: usize = 256;
 
 impl Book {
-    pub(crate) fn remember_control(&mut self, receipt: ControlReceipt) {
+    pub fn remember_control(&mut self, receipt: ControlReceipt) {
         self.controls.push(receipt);
         let excess = self.controls.len().saturating_sub(CONTROL_RECEIPTS);
         self.controls.drain(..excess);
     }
 }
 
-pub(crate) const GOAL_BOOK_SCHEMA: u32 = 1;
+pub const GOAL_BOOK_SCHEMA: u32 = 1;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Event {
+pub struct Event {
     pub at: i64,
     pub message: String,
     #[serde(default)]
@@ -96,7 +96,7 @@ pub(crate) struct Event {
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum EventKind {
+pub enum EventKind {
     #[default]
     Status,
     Send,
@@ -109,7 +109,7 @@ pub(crate) enum EventKind {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct RoomHandoff {
+pub struct RoomHandoff {
     pub from: String,
     pub to: String,
     pub stage: RoomHandoffStage,
@@ -121,7 +121,7 @@ pub(crate) struct RoomHandoff {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum RoomHandoffStage {
+pub enum RoomHandoffStage {
     Prepared,
     Attaching,
     Unconfirmed,
@@ -129,7 +129,7 @@ pub(crate) enum RoomHandoffStage {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct VerifiedStepEvidence {
+pub struct VerifiedStepEvidence {
     pub task_id: String,
     pub plan_version: u64,
     pub source: Option<super::GoalVerificationSource>,
@@ -138,7 +138,7 @@ pub(crate) struct VerifiedStepEvidence {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum ArtifactChange {
+pub enum ArtifactChange {
     Changed,
     Unchanged,
     Unavailable,
@@ -146,7 +146,7 @@ pub(crate) enum ArtifactChange {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Goal {
+pub struct Goal {
     #[serde(default)]
     pub host_evidence: HostEvidence,
     #[serde(default)]
@@ -273,7 +273,7 @@ pub(crate) struct Goal {
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum HostEvidence {
+pub enum HostEvidence {
     #[default]
     Legacy,
     Active,
@@ -285,7 +285,7 @@ pub(crate) enum HostEvidence {
 /// attempt's owner from the room currently selected in the client.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ExecutionIntent {
+pub struct ExecutionIntent {
     pub goal: String,
     pub plan_version: u64,
     pub task: String,
@@ -297,15 +297,15 @@ pub(crate) struct ExecutionIntent {
 }
 
 /// Automatic follow-ups per step in full automation. A manual goal keeps one of each.
-pub(crate) const AUTO_FOLLOWUPS: u8 = 3;
+pub const AUTO_FOLLOWUPS: u8 = 3;
 
 impl Goal {
     /// Automatic resumes, and automatic repairs, allowed for the current step.
-    pub(crate) fn followup_limit(&self) -> u8 {
+    pub fn followup_limit(&self) -> u8 {
         if self.auto { AUTO_FOLLOWUPS } else { 1 }
     }
 
-    pub(crate) fn holds_slot(&self) -> bool {
+    pub fn holds_slot(&self) -> bool {
         self.active.is_some()
             || self
                 .coordination
@@ -316,14 +316,14 @@ impl Goal {
             || self.opening_room
     }
 
-    pub(crate) fn handoff_pending(&self) -> bool {
+    pub fn handoff_pending(&self) -> bool {
         self.phase != Phase::Cancelled
             && self
                 .handoff
                 .as_ref()
                 .is_some_and(|handoff| handoff.stage != RoomHandoffStage::Ready)
     }
-    pub(crate) fn create(id: String, goal: String, r: Room, now: i64) -> Self {
+    pub fn create(id: String, goal: String, r: Room, now: i64) -> Self {
         Self {
             id,
             goal,
@@ -403,17 +403,11 @@ impl Goal {
             handoff: None,
         }
     }
-    pub(crate) fn change(&mut self, phase: Phase, message: &str, now: i64) {
+    pub fn change(&mut self, phase: Phase, message: &str, now: i64) {
         self.change_with_event(phase, message, now, EventKind::Status);
     }
 
-    pub(crate) fn change_with_event(
-        &mut self,
-        phase: Phase,
-        message: &str,
-        now: i64,
-        kind: EventKind,
-    ) {
+    pub fn change_with_event(&mut self, phase: Phase, message: &str, now: i64, kind: EventKind) {
         if self.phase == phase && self.reason == message {
             return;
         }
@@ -423,7 +417,7 @@ impl Goal {
         self.record_event(kind, message, now);
     }
 
-    pub(crate) fn record_event(&mut self, kind: EventKind, message: &str, now: i64) {
+    pub fn record_event(&mut self, kind: EventKind, message: &str, now: i64) {
         self.events.push(Event {
             at: now,
             message: message.to_owned(),
@@ -433,7 +427,7 @@ impl Goal {
             self.events.remove(0);
         }
     }
-    pub(crate) fn reserve(&mut self, now: i64) -> String {
+    pub fn reserve(&mut self, now: i64) -> String {
         // A new worker turn can ask a new question. Settings/revision changes
         // alone must not resubmit a failed or escalated coordinator request.
         self.coordination = None;
@@ -489,25 +483,25 @@ impl Goal {
         );
         key
     }
-    pub(crate) fn current_continuation(&mut self) -> Option<&mut Continuation> {
+    pub fn current_continuation(&mut self) -> Option<&mut Continuation> {
         self.continuations
             .last_mut()
             .filter(|attempt| attempt.sequence == Some(self.sequence))
     }
-    pub(crate) fn pending_continuation(&self) -> Option<&Continuation> {
+    pub fn pending_continuation(&self) -> Option<&Continuation> {
         let task = self.tasks.get(self.index)?;
         self.last.as_ref()?;
         self.continuations.last().filter(|attempt| {
             attempt.sequence.is_none() && attempt.remaining.is_some() && attempt.task_id == task.id
         })
     }
-    pub(crate) fn push_pull_history(&mut self, binding: super::GoalPull) {
+    pub fn push_pull_history(&mut self, binding: super::GoalPull) {
         if self.pull_history.len() >= 32 {
             self.pull_history.remove(0);
         }
         self.pull_history.push(binding);
     }
-    pub(crate) fn finish_step(&mut self, now: i64) {
+    pub fn finish_step(&mut self, now: i64) {
         if self.human_boundary_pending() || self.hold_unfinished_goal(now) {
             return;
         }

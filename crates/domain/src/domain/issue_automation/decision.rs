@@ -479,7 +479,7 @@ impl IssueDecisionRequest {
 
     /// 확인 참조는 application이 비직렬화 capability의 대상을 검사한 뒤에만 전달한다.
     /// 낡은 판을 닫는 것은 관문 승인과 별개이므로 human 요구보다 먼저 처리한다.
-    pub(crate) fn answer_for_gate(
+    pub fn answer_for_gate(
         &self,
         current_basis: &IssueDecisionBasis,
         gate_action: IssueAutomationGateAction,
@@ -495,7 +495,7 @@ impl IssueDecisionRequest {
         )
     }
 
-    pub(crate) fn answer_for_gate_with_criteria(
+    pub fn answer_for_gate_with_criteria(
         &self,
         current_basis: &IssueDecisionBasis,
         gate_action: IssueAutomationGateAction,

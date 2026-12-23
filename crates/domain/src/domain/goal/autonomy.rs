@@ -40,7 +40,7 @@ impl Goal {
 
     // An explicit check of a previously closed goal can restore the final
     // checkpoint for review. Never dispatch or reopen a cancelled goal.
-    pub(crate) fn recheck_completion(&mut self, now: i64) {
+    pub fn recheck_completion(&mut self, now: i64) {
         if self.phase != Phase::Done
             || !self.auto
             || !self.approved
@@ -65,7 +65,7 @@ impl Goal {
         self.hold_unfinished_goal(now);
     }
 
-    pub(crate) fn checkpoint_field(&self, key: &str) -> Option<String> {
+    pub fn checkpoint_field(&self, key: &str) -> Option<String> {
         let data: Value = serde_json::from_str(self.report.as_deref()?).ok()?;
         let text = data[key].as_str()?.trim();
         (!text.is_empty()).then(|| text.to_owned())
@@ -73,7 +73,7 @@ impl Goal {
 
     /// Only carry choices backed by the final checkpoint, never a failed repair
     /// or a deferred question. Keep the most recent ones in chronological order.
-    pub(crate) fn verified_decisions(&self) -> Vec<&Decision> {
+    pub fn verified_decisions(&self) -> Vec<&Decision> {
         let mut recent = self
             .tasks
             .iter()
@@ -93,15 +93,15 @@ impl Goal {
         recent
     }
 
-    pub(crate) fn needs_user(&self) -> bool {
+    pub fn needs_user(&self) -> bool {
         self.report.as_deref().is_some_and(human_checkpoint)
     }
 
-    pub(crate) fn human_boundary_pending(&self) -> bool {
+    pub fn human_boundary_pending(&self) -> bool {
         self.needs_user() && (self.awaiting_decision || self.process_unconfirmed)
     }
 
-    pub(crate) fn record_decision(&mut self) {
+    pub fn record_decision(&mut self) {
         if self.needs_user() {
             // A proposed choice awaiting a person is not a decision.
             return;
@@ -149,7 +149,7 @@ impl Goal {
         true
     }
 
-    pub(crate) fn hold_for_decision(&mut self, now: i64) {
+    pub fn hold_for_decision(&mut self, now: i64) {
         if self.auto
             && !self.needs_user()
             && self.deferred.is_none()

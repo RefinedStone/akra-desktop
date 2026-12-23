@@ -24,8 +24,8 @@ pub(crate) mod mutation_refusal;
 pub(crate) mod promotion;
 mod queue;
 pub(crate) mod queue_follow;
-#[cfg(test)]
-pub(crate) mod repair_candidate;
+#[cfg(any(test, feature = "test-support"))]
+pub mod repair_candidate;
 pub(crate) mod runtime_contracts;
 pub(crate) mod task_id;
 pub(crate) mod task_references;
@@ -37,14 +37,12 @@ pub use acceptance::{
     TaskAcceptanceChannel, TaskAcceptanceCriterion, normalize_task_acceptance,
     validate_task_acceptance,
 };
-pub(crate) use direction_policy::{
-    PlanningActiveDirectionPolicy, PlanningActiveDirectionSelectionError,
-};
-pub(crate) use mutation::{PlanningTaskMutationPolicy, TaskDescriptionUpdateDecision};
+pub use direction_policy::{PlanningActiveDirectionPolicy, PlanningActiveDirectionSelectionError};
+pub use mutation::{PlanningTaskMutationPolicy, TaskDescriptionUpdateDecision};
 pub use mutation_refusal::PlanningMutationRefusal;
-pub(crate) use promotion::{PlanningProposalPromotionDecision, PlanningProposalPromotionPolicy};
+pub use promotion::{PlanningProposalPromotionDecision, PlanningProposalPromotionPolicy};
 pub use queue::PriorityQueueService;
-pub(crate) use queue_follow::{
+pub use queue_follow::{
     PlanningQueueFollowBlockReason, PlanningQueueFollowDecision, PlanningQueueFollowFacts,
     PlanningQueueFollowPolicy, PlanningQueueFollowPromptMode,
 };
@@ -52,7 +50,7 @@ pub use runtime_contracts::{
     ACTIVE_PLANNING_FILE_PATHS, QUEUED_TASK_TRANSCRIPT_TEXT, RESULT_OUTPUT_FILE_PATH, TaskHandoff,
     canonical_active_planning_file_path,
 };
-pub(crate) use runtime_contracts::{
+pub use runtime_contracts::{
     ExecutionSnapshot, IssueBindingActionCapture, MainSessionHandoff,
     ManualPlanningBootstrapFailureKind, ManualPlanningBootstrapReview, ManualPromptCorrelation,
     ManualPromptIntakeOutcome, ManualPromptIntakeRequest, ManualPromptMainSessionHandoff,
@@ -64,8 +62,8 @@ pub(crate) use runtime_contracts::{
     PostTurnQueuedPrompt, PostTurnRequest, RuntimeProjection, RuntimeQueuedAutoFollowPrompt,
     RuntimeWorkspaceStatus, SubSessionHandoff, TurnSnapshotCapture, TurnSnapshotCaptureState,
 };
-pub(crate) use task_id::PlanningTaskIdPolicy;
-pub(crate) use task_references::PlanningTaskReferencePolicy;
+pub use task_id::PlanningTaskIdPolicy;
+pub use task_references::PlanningTaskReferencePolicy;
 pub use validation::PlanningSemanticValidationService;
 pub use workspace_contract::{
     AKRA_WORKSPACE_DIRECTORY, DEFAULT_QUEUE_IDLE_PROMPT_FILE_PATH, LEGACY_WORKSPACE_DIRECTORY,

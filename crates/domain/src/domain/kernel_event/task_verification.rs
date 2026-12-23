@@ -56,7 +56,9 @@ impl From<&TaskVerificationReceipt> for TaskVerificationRecord {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+mod fixtures;
+#[cfg(any(test, feature = "test-support"))]
+pub use fixtures::sample_task_verification_event;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-pub(crate) use tests::sample_task_verification_event;

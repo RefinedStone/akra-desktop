@@ -1,14 +1,14 @@
 //! Durable delegation state and routing decisions.
 
-pub(crate) mod policy;
-pub(crate) mod usage;
+pub mod policy;
+pub mod usage;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub(crate) const ISSUE_DRAFT_REVIEW_FEATURE: &str = "issue_draft_review";
-pub(crate) const ISSUE_ASSESSMENT_FEATURE: &str = "issue_assessment";
-pub(crate) const MAX_DELEGATION_DEPTH: u32 = 1;
+pub const ISSUE_DRAFT_REVIEW_FEATURE: &str = "issue_draft_review";
+pub const ISSUE_ASSESSMENT_FEATURE: &str = "issue_assessment";
+pub const MAX_DELEGATION_DEPTH: u32 = 1;
 
 /// Authentication for a child submission. Never project the token into a job or log.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -149,9 +149,9 @@ pub struct DelegationListFilter {
     pub before_id: Option<String>,
 }
 
-pub(crate) const INSTRUCTION_PREVIEW_CHARS: usize = 200;
+pub const INSTRUCTION_PREVIEW_CHARS: usize = 200;
 
-pub(crate) fn instruction_preview(instruction: &str) -> String {
+pub fn instruction_preview(instruction: &str) -> String {
     instruction
         .chars()
         .take(INSTRUCTION_PREVIEW_CHARS)
@@ -195,14 +195,14 @@ pub enum ChatSession {
 }
 
 impl ChatSession {
-    pub(crate) fn selected_url(&self) -> Option<&str> {
+    pub fn selected_url(&self) -> Option<&str> {
         match self {
             Self::New => None,
             Self::Continue { chat_url } => Some(chat_url),
         }
     }
 
-    pub(crate) fn valid(&self) -> bool {
+    pub fn valid(&self) -> bool {
         self.selected_url().is_none_or(|url| {
             url.strip_prefix("https://chatgpt.com/c/")
                 .is_some_and(|id| {
@@ -298,7 +298,7 @@ pub struct Fallback {
 }
 
 impl Attempt {
-    pub(crate) fn record(&mut self, evidence: Evidence) {
+    pub fn record(&mut self, evidence: Evidence) {
         self.delivery = evidence.delivery;
         self.phase = evidence.phase;
         self.observations.push(evidence);
@@ -308,7 +308,7 @@ impl Attempt {
     }
 }
 
-pub(crate) fn can_fall_back(
+pub fn can_fall_back(
     effect: Effect,
     delivery: Delivery,
     recovery_exhausted: bool,
@@ -325,7 +325,7 @@ pub(crate) fn can_fall_back(
     }
 }
 
-pub(crate) fn select_backend<T>(
+pub fn select_backend<T>(
     choices: impl IntoIterator<Item = (T, bool, Option<i64>)>,
     now: i64,
 ) -> Option<T> {
@@ -337,7 +337,7 @@ pub(crate) fn select_backend<T>(
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum NextAction {
+pub enum NextAction {
     Expire,
     Stop,
     Select,
@@ -345,7 +345,7 @@ pub(crate) enum NextAction {
     None,
 }
 
-pub(crate) fn next_action(job: &Delegation, stop_pending: bool, now: i64) -> NextAction {
+pub fn next_action(job: &Delegation, stop_pending: bool, now: i64) -> NextAction {
     if stop_pending {
         NextAction::Stop
     } else if job.state.terminal() {
@@ -360,7 +360,7 @@ pub(crate) fn next_action(job: &Delegation, stop_pending: bool, now: i64) -> Nex
 }
 
 impl Delegation {
-    pub(crate) fn effective_deadline(&self) -> i64 {
+    pub fn effective_deadline(&self) -> i64 {
         self.deadline
             .unwrap_or_else(|| self.created_at.saturating_add(policy::DEFAULT_DEADLINE_MS))
     }
@@ -413,7 +413,7 @@ pub struct ChatBackendStatus {
 }
 
 impl ChatBackendStatus {
-    pub(crate) fn unavailable(reason: &str) -> Self {
+    pub fn unavailable(reason: &str) -> Self {
         Self {
             status: BackendStatus {
                 state: BackendState::Unavailable,
@@ -506,7 +506,7 @@ pub struct CodexBackendStatus {
 }
 
 impl CodexBackendStatus {
-    pub(crate) fn from_status(status: BackendStatus, verified_text_only: bool) -> Self {
+    pub fn from_status(status: BackendStatus, verified_text_only: bool) -> Self {
         Self {
             status,
             local_reads: true,
@@ -515,7 +515,7 @@ impl CodexBackendStatus {
         }
     }
 
-    pub(crate) fn gateway_unavailable() -> Self {
+    pub fn gateway_unavailable() -> Self {
         Self::from_status(
             BackendStatus {
                 state: BackendState::Unavailable,

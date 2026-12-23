@@ -46,6 +46,7 @@ dependencies = [
 name = "akra-ade"
 version = "2.0.0"
 dependencies = [
+ "akra-domain",
  "akra-issue-core",
  "akra-native",
  "akra-verification",
@@ -96,6 +97,23 @@ dependencies = [
  "webpki-roots 1.0.12",
  "which",
  "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
+name = "akra-domain"
+version = "2.0.0"
+dependencies = [
+ "akra-issue-core",
+ "akra-verification",
+ "anyhow",
+ "chrono",
+ "http",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml",
  "zeroize",
 ]
 

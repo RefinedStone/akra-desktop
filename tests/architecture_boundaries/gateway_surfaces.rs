@@ -11,8 +11,8 @@ fn vault_restore_contract_stays_out_of_general_kernel_and_gateway_surfaces() {
     assert_no_forbidden_references_in_paths(
         "general Kernel events, Gateway responses, and Issue Core contracts must not reach the Vault restore contract",
         &[
-            "src/domain/kernel_event.rs",
-            "src/domain/kernel_spec.rs",
+            "crates/domain/src/domain/kernel_event.rs",
+            "crates/domain/src/domain/kernel_spec.rs",
             "crates/issue-core/src/issue_work.rs",
             "src/application/port/outbound/issue_core_port.rs",
             "src/application/port/outbound/kernel_event_log_port.rs",
@@ -52,8 +52,8 @@ fn raw_issue_snapshot_stays_out_of_general_kernel_and_gateway_surfaces() {
     assert_no_forbidden_references_in_paths(
         "general Kernel events, Gateway responses, and Issue Core contracts must not reach the raw issue snapshot contract",
         &[
-            "src/domain/kernel_event.rs",
-            "src/domain/kernel_spec.rs",
+            "crates/domain/src/domain/kernel_event.rs",
+            "crates/domain/src/domain/kernel_spec.rs",
             "crates/issue-core/src/issue_work.rs",
             "src/application/port/outbound/issue_core_port.rs",
             "src/application/port/outbound/kernel_event_log_port.rs",
