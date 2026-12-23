@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::PendingTurn;
+use super::approvals::{ApprovalInbox, ToolRequest};
 use super::items::ItemEvent;
 use super::records::{AutomatedTurn, ClaudeRecords, RecordThread};
 use super::store::{
@@ -45,7 +46,18 @@ pub(super) struct HostState {
     subscribers: HashMap<String, HashSet<ConnectionId>>,
     /// thread id 마다 하나이다. 한 세션에 두 프로세스가 쓰면 Claude 의 기록이 어긋난다.
     running: HashMap<String, RunningTurn>,
+    approvals: Vec<PendingApproval>,
+    /// "이 세션 동안 허용" 한 것이다. thread id 와 범위이다. Gateway 를 다시 시작하면 다시 묻는다.
+    allowed: HashSet<(String, String)>,
     closing: bool,
+}
+
+/// 사용자의 답을 기다리는 요청이다.
+struct PendingApproval {
+    id: String,
+    thread_id: String,
+    message: Value,
+    request: ToolRequest,
 }
 
 struct RequestError {
@@ -56,6 +68,8 @@ struct RequestError {
 /// 응답과, 응답 뒤에 할 일이다.
 struct Reply {
     result: Value,
+    /// 이 접속에만 보낸다.
+    requests: Vec<Value>,
     notifications: Vec<(String, Value)>,
     turn: Option<PendingTurn>,
 }
@@ -64,6 +78,7 @@ impl From<Value> for Reply {
     fn from(result: Value) -> Self {
         Self {
             result,
+            requests: Vec::new(),
             notifications: Vec::new(),
             turn: None,
         }
@@ -91,6 +106,7 @@ fn invalid(message: impl Into<String>) -> RequestError {
 impl HostState {
     pub(super) fn open(directory: &Path, records: ClaudeRecords) -> Result<Self> {
         let mut store = ClaudeHostStore::open(directory)?;
+        ApprovalInbox::remove_stale(directory);
         // 앞선 Gateway 가 턴을 끝내지 못하고 죽었다. 그 `claude` 의 출력은 다시 읽을 수 없다.
         let cut: Vec<TurnRecord> = store
             .threads()
@@ -114,6 +130,8 @@ impl HostState {
             connections: HashMap::new(),
             subscribers: HashMap::new(),
             running: HashMap::new(),
+            approvals: Vec::new(),
+            allowed: HashSet::new(),
             closing: false,
         })
     }
@@ -143,7 +161,7 @@ impl HostState {
         }
     }
 
-    /// 요청 하나에 답한다. 알림과 응답은 버린다: 이 host 는 클라이언트에 묻지 않는다. 돌려준 턴은 부른 쪽이 실행한다.
+    /// 요청 하나에 답한다. 알림은 버린다. 돌려준 턴은 부른 쪽이 실행한다.
     pub(super) fn handle_text(
         &mut self,
         connection: ConnectionId,
@@ -151,7 +169,10 @@ impl HostState {
     ) -> Option<PendingTurn> {
         let message: Value = serde_json::from_str(text).ok()?;
         let id = message.get("id")?;
-        let method = message.get("method")?.as_str()?;
+        let Some(method) = message["method"].as_str() else {
+            self.answer_approval(id, &message["result"]["decision"]);
+            return None;
+        };
         let reply = match self.dispatch(connection, method, &message["params"]) {
             Ok(reply) => reply,
             Err(error) => {
@@ -168,6 +189,9 @@ impl HostState {
             );
         }
         self.send(connection, response);
+        for request in reply.requests {
+            self.send(connection, request.to_string());
+        }
         for (thread_id, notification) in reply.notifications {
             self.broadcast(&thread_id, &notification);
         }
@@ -197,8 +221,14 @@ impl HostState {
                 let thread = self.view(thread_id(params)?)?;
                 let include_turns = params["excludeTurns"] != Value::Bool(true);
                 let session = wire::thread_session(&thread, include_turns);
-                self.subscribe(connection, thread.record.id);
-                Ok(session.into())
+                let id = thread.record.id;
+                let waiting = self.approvals.iter().filter(|known| known.thread_id == id);
+                let requests = waiting.map(|known| known.message.clone()).collect();
+                self.subscribe(connection, id);
+                Ok(Reply {
+                    requests,
+                    ..session.into()
+                })
             }
             "thread/unsubscribe" => Ok(self.unsubscribe(connection, params).into()),
             "turn/start" => self.start_turn(connection, params),
@@ -301,6 +331,7 @@ impl HostState {
         );
         Ok(Reply {
             result: wire::thread_session(thread, false),
+            requests: Vec::new(),
             notifications: vec![(id, started)],
             turn: None,
         })
@@ -384,6 +415,7 @@ impl HostState {
         ];
         Ok(Reply {
             result: json!({ "turn": turn_value }),
+            requests: Vec::new(),
             notifications: notifications
                 .into_iter()
                 .map(|notification| (thread.id.clone(), notification))
@@ -455,6 +487,48 @@ impl HostState {
         }
     }
 
+    /// 보는 사람이 없어도 기다린다. 대화를 여는 클라이언트가 이 요청을 받는다.
+    pub(super) fn ask(&mut self, turn: &PendingTurn, item_id: Option<&str>, request: ToolRequest) {
+        if self
+            .allowed
+            .contains(&(turn.thread_id.clone(), request.scope()))
+        {
+            request.answer(true);
+            return;
+        }
+        let id = new_uuid();
+        let message = wire::approval_request(&id, turn, item_id.unwrap_or(&id), &request);
+        self.broadcast(&turn.thread_id, &message);
+        self.approvals.push(PendingApproval {
+            id,
+            thread_id: turn.thread_id.clone(),
+            message,
+            request,
+        });
+    }
+
+    /// 허용이 아닌 답은 모두 거부이다. 카드를 모르는 클라이언트의 오류 응답도 그렇다.
+    fn answer_approval(&mut self, id: &Value, decision: &Value) {
+        let Some(index) = self.approvals.iter().position(|known| *id == known.id) else {
+            return;
+        };
+        let approval = self.approvals.remove(index);
+        let remembered = decision == "acceptForSession";
+        if remembered {
+            self.allowed
+                .insert((approval.thread_id.clone(), approval.request.scope()));
+        }
+        approval.request.answer(remembered || decision == "accept");
+        self.close_approval(&approval);
+    }
+
+    /// 다른 창의 카드도 지운다.
+    fn close_approval(&self, approval: &PendingApproval) {
+        let params = json!({ "threadId": approval.thread_id, "requestId": approval.id });
+        let resolved = wire::notification("serverRequest/resolved", params);
+        self.broadcast(&approval.thread_id, &resolved);
+    }
+
     pub(super) fn end_turn(
         &mut self,
         turn: &PendingTurn,
@@ -462,6 +536,13 @@ impl HostState {
         error: Option<String>,
     ) {
         self.running.remove(&turn.thread_id);
+        let (unanswered, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.approvals)
+            .into_iter()
+            .partition(|approval| approval.thread_id == turn.thread_id);
+        self.approvals = waiting;
+        for approval in &unanswered {
+            self.close_approval(approval);
+        }
         let Some(record) = self.turn_record(&turn.thread_id, &turn.turn_id) else {
             return;
         };

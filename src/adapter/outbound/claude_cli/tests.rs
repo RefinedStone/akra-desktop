@@ -386,7 +386,19 @@ fn a_stop_request_ends_the_running_turn_and_its_children() {
 #[test]
 fn a_narrower_codex_policy_also_narrows_the_claude_worker() {
     let mut fixture = Fixture::new("");
-    let args = |adapter: &ClaudeCliWorkerAdapter| adapter.permission_args(None).unwrap().join(" ");
+    let turn = Turn {
+        cwd: "/w",
+        evidence_root: None,
+        prompt: "",
+        service_name: "test",
+        session: Session::New {
+            developer_instructions: "",
+        },
+        environment: Vec::new(),
+        continuation_permit: None,
+        approvals: None,
+    };
+    let args = |adapter: &ClaudeCliWorkerAdapter| adapter.permission_args(&turn).unwrap().join(" ");
 
     fixture.adapter.policy.approval = ConversationRuntimeApprovalPolicy::OnRequest;
     assert_eq!(
@@ -475,6 +487,7 @@ fn the_worker_environment_turns_background_work_off_and_drops_openai_keys() {
         },
         environment: Vec::new(),
         continuation_permit: None,
+        approvals: None,
     };
     let command = fixture.adapter.command(&request, "id").unwrap();
     let value = |name: &str| {
