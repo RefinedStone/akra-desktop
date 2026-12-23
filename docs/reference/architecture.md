@@ -43,7 +43,7 @@ pre-refactor call sites, writers, test obligations and criteria for extracting a
 | `application/port/outbound` (package `akra-ports`) | integration capabilities required by application services | service implementations, concrete integration details |
 | `platform` (package `akra-platform`) | configuration, diagnostics, private files, local IPC, subprocesses, and the user resource locations | domain policy, ports, adapters, or composition |
 | `domain` (package `akra-domain`) | pure invariants, validation, decisions, state transitions | async runtime, IO, logging, UI, database, filesystem, or Git calls |
-| `adapter/outbound` | app-server, DB, filesystem, Git, GitHub, and Telegram integration | business policy |
+| `adapter/outbound` (package `akra-outbound`) | app-server, DB, filesystem, Git, GitHub, and Telegram integration | business policy |
 | `composition` | dependency construction and concrete wiring | domain decisions |
 
 Mapping stays in adapters. Policy stays in domain or application services. Inbound adapters retain
@@ -73,9 +73,10 @@ filesystem, process, environment, trusted-executable, and Git-helper references�
 `Path::exists()` and `Path::symlink_metadata()` calls—fail the boundary guard. The guarded roots
 must cover at least 90% of Rust sources, so adding an unguarded layer also fails the suite. The
 domain layer is the package `akra-domain` (`crates/domain/`), the host support is the package
-`akra-platform` (`crates/platform/`), and the ports are the package `akra-ports` (`crates/ports/`), so
-the compiler rejects their references to an outer layer. The root names them only through its `crate::`
-paths.
+`akra-platform` (`crates/platform/`), the ports are the package `akra-ports` (`crates/ports/`), and the
+outbound adapters are the package `akra-outbound` (`crates/outbound/`), so the compiler rejects their
+references to an outer layer. The root names them only through its `crate::` paths.
+`src/adapter/outbound/` in the root holds only the adapter tests that need services or composition.
 
 The process-lifetime parallel control-plane handle and completion channel belong to the
 `ParallelModeAdminPort` implementation. Browser requests map transport actions to typed admin
@@ -747,7 +748,7 @@ Host-owned Git operations:
 
 One process runs the decision loop of a repository. Composition prepares the private planning
 runtime directory and passes it to `RepositoryKernelLockAdapter`
-(`src/adapter/outbound/filesystem/kernel_lock.rs`), which holds an OS file lock on `kernel.lock`
+(`crates/outbound/src/adapter/outbound/filesystem/kernel_lock.rs`), which holds an OS file lock on `kernel.lock`
 there; linked worktrees resolve to the same directory. `build_kernel_for_workspace`
 (`src/composition/repository_kernel.rs`) takes it before assembling the runtime. Dropping the
 kernel releases it after the host thread ends; a legacy owner still blocks a second writer.
@@ -786,7 +787,7 @@ repository lock is free for the next owner; the next attach builds the kernel ag
 work in flight in core, or parallel mode on, an open epoch, a control effect in flight, or a running
 dispatch worker thread in the parallel control plane. Kernels built by
 the Gateway connect their app-server adapter to the Gateway upstream: `AppServerTransport::GatewayProxy`
-spawns `codex app-server proxy --sock …` and `src/adapter/outbound/app_server/proxy_transport.rs`
+spawns `codex app-server proxy --sock …` and `crates/outbound/src/adapter/outbound/app_server/proxy_transport.rs`
 speaks WebSocket over its stdio, mapping one text message to one JSON line, so the line-based
 connection code stays the same. The proxy handshake has a 10 s deadline, and the stderr reader starts
 before it.

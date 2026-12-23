@@ -13,7 +13,7 @@ into this exact destination. Viewing and reconnect confirmations do not grant th
 Code: `EvidenceVaultBackupService` (`src/application/service/evidence_vault_backup.rs`),
 `EvidenceVaultBackupPort` (`crates/ports/src/application/port/outbound/evidence_vault_backup_port.rs`),
 `FilesystemEvidenceVaultBackupAdapter`
-(`src/adapter/outbound/filesystem/evidence_vault_backup.rs`).
+(`crates/outbound/src/adapter/outbound/filesystem/evidence_vault_backup.rs`).
 
 ## Export
 

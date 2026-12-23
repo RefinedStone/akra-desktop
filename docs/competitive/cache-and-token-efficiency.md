@@ -285,7 +285,7 @@ for OmO's OpenCode edition are not evidence that OmO Native enables the same pru
 Akra already parses `thread/tokenUsage/updated` into last and cumulative input, cached input,
 output, reasoning output, total tokens, and context window:
 
-- [protocol parser](../../src/adapter/outbound/app_server/protocol/progressive_activity.rs)
+- [protocol parser](../../crates/outbound/src/adapter/outbound/app_server/protocol/progressive_activity.rs)
 - [domain validation](../../crates/domain/src/domain/conversation_progressive_activity.rs)
 - [protocol schema](../../schema/codex_app_server_protocol.v2.schemas.json)
 

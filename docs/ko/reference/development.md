@@ -16,7 +16,8 @@
 - `crates/ports/src/application/port/outbound/`: application 소유 integration capability 계약
 - `src/adapter/inbound/{cli,gateway,admin_api,telegram_bot}/`: 운영 adapter
 - `desktop/`: Gateway를 사용하는 Electron 앱
-- `src/adapter/outbound/{app_server,db,filesystem,git,github,telegram}/`: concrete boundary
+- `crates/outbound/src/adapter/outbound/{app_server,db,filesystem,git,github,telegram}/`: concrete boundary (package `akra-outbound`)
+- `src/adapter/outbound/`: service나 composition이 필요한 outbound adapter 시험만 둔다
 - `src/composition/`: production dependency wiring
 - `schema/`: app-server protocol snapshot과 provenance
 - `templates/admin/`, `assets/admin/`: Admin UI template과 packaged asset

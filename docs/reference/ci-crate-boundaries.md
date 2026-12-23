@@ -11,6 +11,7 @@
 | akra-domain | 순수 규칙과 상태 (`crates/domain/src/domain/`) 와 함께 있는 단위시험 | `crate::domain` 재노출 한 줄. 다른 crate의 타입에 붙는 변환과 저장·전송 형식 |
 | akra-platform | 설정, 진단, private 파일·SQLite·IPC, subprocess, Git 실행 감사, Gateway 주소, 사용자 자원 위치와 함께 있는 단위시험 | `crate::` 경로 재노출. `install_runtime_roots`. 단위시험이 쓰는 Git 실행 규칙의 선택 |
 | akra-ports | service와 adapter의 약속: trait, 요청, 응답 (`crates/ports/src/application/port/`), 확인 증거와 발급 장부, 함께 있는 단위시험 | `crate::application::port` 재노출 한 줄. 약속의 구현과 조립 |
+| akra-outbound | 바깥 시스템의 adapter: Codex, SQLite, 파일, Git, GitHub 등 (`crates/outbound/src/adapter/outbound/`) 과 함께 있는 단위시험 | `crate::adapter::outbound` 재노출. service나 composition이 필요한 단위시험 (`src/adapter/outbound/`). `install_runtime_roots` |
 | akra-issue-core | issue_work/policy/template/markdown/validation/masking/secret_spans/review/publish_intent/creation와 함께 있는 단위시험 | 파일 읽기 Port, provider/DB/Vault adapter, 게시/승인 서비스 |
 | akra-native | 프로세스 생존, 신뢰 실행 파일, private 파일/디렉터리 identity 원시부와 OS 계약시험 | 제품 설정·조립. SQLite 연결과 제품 정책은 akra-platform에 있다 |
 | akra-verification | 독립 가능한 evidence/verification 규칙·요청·결과와 fake Port 시험 | pool/issue admission/Kernel owner 및 저장소 조립 |
@@ -38,6 +39,12 @@ service, adapter, composition, core를 참조하지 않는다 (plan 50 Q-50-1). 
   outbound가 함께 쓴다. `install_runtime_roots`는 adapter와 composition을 읽으므로 root에 있다.
 - `akra-ports`는 `akra-domain`, `akra-platform`, `akra-issue-core`, `akra-verification`만 소비한다. root는
   `src/application/mod.rs` 한 곳에서만 이 package를 부른다.
+- `akra-outbound`는 계층 아래의 package만 소비한다: `akra-domain`, `akra-platform`, `akra-ports`,
+  `akra-native`, `akra-verification`, `akra-verification-native`. `akra-issue-core`는 `test-support`의 fixture만
+  쓴다. service를 dev-dependency로도 넣지 않는다. root는 `src/adapter/outbound/mod.rs` 한 곳에서만 이 package를
+  부르고, 그 폴더에는 시험만 둔다. 경계 시험이 둘 다 확인한다.
+- `src/adapter/outbound/mod.rs`의 시험 모듈은 재노출한 모듈과 같은 경로를 쓴다. 그래서 나뉜 시험의 이름이 옮기기
+  전과 같다. 두 package에 같은 이름의 시험을 두지 않는다.
 - `VaultUserConfirmation`과 `VerifiedHumanConfirmation`은 `akra-ports` 밖에서 만들거나 역직렬화할 수 없다.
   `crates/ports/src/lib.rs`의 컴파일 실패 시험이 확인한다. 거절되는 예제마다 컴파일되는 대조 예제가 있다.
 - `BrokerVerifiedAction`과 `VaultGrantLedger`는 다른 crate가 쓰므로 `pub`이다. 누가 구현하고 만드는지는

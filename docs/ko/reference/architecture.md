@@ -41,7 +41,7 @@ Desktop / CLI 요청 -> Gateway 또는 로컬 command port
 | `application/port/inbound` | adapter-facing use-case interface와 request/response 계약 | service 구현, transport별 mapping |
 | `application/port/outbound` | application service가 요구하는 integration capability | service 구현, 구체 integration 상세 |
 | `domain` | 순수 invariant, validation, decision, state transition | async runtime, IO, logging, UI, DB, filesystem, Git 호출 |
-| `adapter/outbound` | app-server, DB, filesystem, Git, GitHub, Telegram integration | business policy |
+| `adapter/outbound` (package `akra-outbound`) | app-server, DB, filesystem, Git, GitHub, Telegram integration | business policy |
 | `composition` | dependency 생성과 concrete wiring | domain decision |
 
 Mapping은 adapter에, policy는 domain 또는 application service에 둡니다. Inbound adapter는 inbound
@@ -558,7 +558,7 @@ Host 소유 Git 작업은 다음을 지킵니다.
 - 격리된 credential-free network config와 별도로 검증한 API identity를 사용합니다.
 
 저장소 하나의 결정 고리는 프로세스 하나만 돌립니다. composition 이 사용자 전용 planning runtime 디렉터리를
-준비해서 `RepositoryKernelLockAdapter`(`src/adapter/outbound/filesystem/kernel_lock.rs`)에 넘기고, adapter 는 그
+준비해서 `RepositoryKernelLockAdapter`(`crates/outbound/src/adapter/outbound/filesystem/kernel_lock.rs`)에 넘기고, adapter 는 그
 안의 `kernel.lock`에 OS 파일 잠금을 겁니다. linked worktree도 같은 디렉터리로 갑니다.
 `build_kernel_for_workspace`는 런타임 조립 전에 잠그고 호스트 종료 뒤 풉니다. 구형 버전이 잠금을
 쥐고 있어도 새 프로세스는 두 번째 쓰기 소유자가 될 수 없습니다.
@@ -586,7 +586,7 @@ Gateway 는 끝날 때 upstream app-server 를 멈추기 전에 `RepositoryKerne
 epoch, 진행 중인 제어 효과, 도는 배분 작업 스레드입니다.
 
 Gateway 가 만든 커널은 app-server adapter 를 Gateway upstream 에 붙입니다. `AppServerTransport::GatewayProxy` 가
-`codex app-server proxy --sock …` 을 띄우고, `src/adapter/outbound/app_server/proxy_transport.rs` 가 그 stdio
+`codex app-server proxy --sock …` 을 띄우고, `crates/outbound/src/adapter/outbound/app_server/proxy_transport.rs` 가 그 stdio
 위에서 WebSocket 으로 말합니다. text 메시지 하나를 JSON 한 줄로 바꾸므로 줄 단위 연결 코드는 그대로입니다. proxy
 핸드셰이크는 10초 상한이 있고, stderr 읽기는 핸드셰이크 전에 시작합니다.
 

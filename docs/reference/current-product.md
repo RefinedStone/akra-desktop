@@ -942,7 +942,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   in the UI. When the
   cloud rejects the login (HTTP 401 or 403) the connection closes with `1008` and reason
   `cloud login rejected`. The bridge pings the cloud every 10 seconds and ends the session after 60
-  seconds of silence (`src/adapter/outbound/app_server/cloud_upstream.rs`).
+  seconds of silence (`crates/outbound/src/adapter/outbound/app_server/cloud_upstream.rs`).
 - ChatGPT PoC host (plan 37 A1, temporary): `/host/chatgpt-poc` is an app-server stand-in with no
   child process. It is off by default. The Gateway registers it at startup only when
   `AKRA_CHATGPT_SHIM` is `1`/`true` or the flag file `$AKRA_HOME/chatgpt-shim/enabled` exists. It
@@ -978,10 +978,10 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   minutes (30 seconds after a failure). A connector that fails to read keeps its last entry, and the next read comes 30 seconds later. The last
   list is saved in `$AKRA_HOME/chatgpt-shim/discovered-tools.json` and is the starting list after a
   restart; without it, the Gateway start waits up to 3 seconds for the first read. A `tools.json` that
-  exists, valid or not, replaces this list (`src/adapter/outbound/app_server/cloud_connectors.rs`).
+  exists, valid or not, replaces this list (`crates/outbound/src/adapter/outbound/app_server/cloud_connectors.rs`).
   Desktop treats it like any other remote host: read-only, and shown only while the remote section
   is on. Writes from Desktop come with A2. Only `src/composition/chatgpt_shim.rs`
-  imports the module (`src/adapter/outbound/chatgpt_shim.rs`, boundary test
+  imports the module (`crates/outbound/src/adapter/outbound/chatgpt_shim.rs`, boundary test
   `only_composition_imports_the_chatgpt_shim_host`).
   See [Web Runtime ownership](web-runtime-ownership.md) for lifecycle boundaries and regression checks.
 - Dot list (D-19): while the cloud host is enabled, `akra/dots/list` answers `{ dots }` with the id,
@@ -991,7 +991,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   method is unknown (`-32601`). Desktop asks once per remote connection. Above the local folders,
   "Dots" holds the dots and, folded under "작업 대화",
   the work threads that an agent made (`threadSource` starts with `aeon`); "클라우드 · 읽기 전용" holds
-  the cloud threads that the user made (`src/adapter/outbound/app_server/cloud_dots.rs`,
+  the cloud threads that the user made (`crates/outbound/src/adapter/outbound/app_server/cloud_dots.rs`,
   `src/adapter/inbound/gateway/dots.rs`).
 - The same cloud setting enables read-only access to personal ChatGPT history on remote connections.
   The main window requests `akra/chats/list` once for its remote session. Reconnecting or opening a
@@ -1030,7 +1030,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   Desktop reads the chat again, marks the dot "새 답" in the sidebar until the user opens it, and shows
   an OS notification without the message text when the user is not looking at that chat. While the
   dot works, the chat shows a typing mark and the header shows the service's activity label
-  (`src/adapter/outbound/app_server/cloud_dots_live.rs`). A real send was verified once on 2026-11-14.
+  (`crates/outbound/src/adapter/outbound/app_server/cloud_dots_live.rs`). A real send was verified once on 2026-11-14.
   The header shows "새로 고침" only while the live channel is down or after a failed read
   (`desktop/src/renderer/views/DotChat.tsx`, `desktop/src/renderer/views/dotSend.ts`).
 - Dot side chat (D-19): the chat with a dot is not a main view. A click on the dot in the sidebar opens
@@ -1084,7 +1084,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   The shim stores each card's result in the answer item's `akraToolApprovals`, and Desktop shows these
   lines under the answer. In Desktop only the `chatgpt-poc` host session answers these cards, and only
   while its writes are allowed; other remote hosts and Dots refuse them with `-32601`
-  (`src/adapter/outbound/chatgpt_shim/approval.rs`, `desktop/src/renderer/session/desktopSession.ts`).
+  (`crates/outbound/src/adapter/outbound/chatgpt_shim/approval.rs`, `desktop/src/renderer/session/desktopSession.ts`).
 - Desktop server requests (#2836): above the composer, Desktop shows a card for command and file-change
   approvals, extra-permission approvals (`item/permissions/requestApproval`; accept grants the requested
   profile for the turn or session, decline grants nothing), tool questions (`item/tool/requestUserInput`),
@@ -1393,11 +1393,11 @@ The Gateway records the external documents that a thread mentions, without a mod
 - CLI: `src/adapter/inbound/cli.rs`
 - Admin: `src/adapter/inbound/admin_api/`
 - Telegram: `src/adapter/inbound/telegram_bot/`
-- Gateway: `src/adapter/inbound/gateway/`, `src/adapter/outbound/app_server/gateway_upstream.rs`
+- Gateway: `src/adapter/inbound/gateway/`, `crates/outbound/src/adapter/outbound/app_server/gateway_upstream.rs`
 - Work context: `crates/domain/src/domain/work_context.rs`, `src/application/service/work_context.rs`,
   `src/adapter/inbound/gateway/context.rs`, `desktop/src/renderer/work/threadDocuments.ts`
 - MCP hub: `src/adapter/inbound/cli/mcp.rs`, `src/application/service/mcp_hub.rs`,
-  `src/adapter/outbound/mcp_hub/`
+  `crates/outbound/src/adapter/outbound/mcp_hub/`
 - Desktop (in development, plan P2): `desktop/` — Electron shell that connects each window to `akra-gateway`;
   see `desktop/AGENTS.md`. The "Akra" side panel attaches to the repository kernel of the open thread's
   folder only while it is open, and shows threads with remaining work, auto-follow, parallel work, and the
@@ -1772,8 +1772,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   not hold another. "되돌리기" of a reset or a checkout shows only in the worktree that ran it.
 - Planning: `src/application/service/planning/`, `crates/domain/src/domain/planning/`
 - Parallel: `src/application/service/parallel_mode/`, `crates/domain/src/domain/parallel_mode/`
-- App-server adapter: `src/adapter/outbound/app_server/`
-- SQLite authority: `src/adapter/outbound/db/sqlite_planning_authority_adapter.rs`
+- App-server adapter: `crates/outbound/src/adapter/outbound/app_server/`
+- SQLite authority: `crates/outbound/src/adapter/outbound/db/sqlite_planning_authority_adapter.rs`
 
 ### Desktop provisional thread titles (#2913, initial slice)
 
