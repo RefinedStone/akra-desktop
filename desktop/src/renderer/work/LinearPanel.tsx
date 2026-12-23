@@ -8,8 +8,7 @@ const NO_FILTERS: LinearFilters = { teamId: null, projectId: null, currentCycle:
 const PRIORITY = ["우선순위 없음", "긴급", "높음", "보통", "낮음"];
 
 function message(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
-  return text.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
+  return error instanceof Error ? error.message : String(error);
 }
 
 function IssueRow({

@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { _electron as electron } from "playwright-core";
 import { observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
+import { openDiffTools, pickView } from "./fixtures/reviewMenu.mjs";
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const fake = await import(pathToFileURL(join(desktop, "test/fake-gateway/fakeGateway.ts")).href);
@@ -100,6 +101,7 @@ try {
   await page.keyboard.press("Enter");
   const view = keys.getByTestId("snapshot-diff");
   await view.waitFor();
+  await openDiffTools(page, keys);
   await view.getByLabel("선택 면").selectOption("old");
   const search = view.getByLabel("읽은 파일 변경 내용 찾기");
   await search.fill("line_");
@@ -115,11 +117,13 @@ try {
   await search.press("Enter");
   await search.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
   assert.equal(await view.getByLabel("선택 시작 행").inputValue(), "2");
-  await view.getByRole("button", { name: "다음 hunk", exact: true }).focus();
+  // The stepper sits in the file head. Its keys move between hunks and do not fold the file.
+  await keys.getByRole("button", { name: "다음 변경", exact: true }).focus();
   await page.keyboard.press("Enter");
-  await view.getByText("1/2", { exact: true }).waitFor();
+  await keys.getByText("변경 2/2", { exact: true }).waitFor();
   await page.keyboard.press("Enter");
-  await view.getByText("2/2", { exact: true }).waitFor();
+  await keys.getByText("변경 1/2", { exact: true }).waitFor();
+  assert.equal(await view.getByTestId("snapshot-context").count(), 0, "Moving to a change does not select lines.");
   console.log("STEP keyboard");
 
   // Old-side line 20 stays selected through split/unified, wrapping, and whitespace markers.
@@ -139,22 +143,37 @@ try {
   };
   const unifiedOld = async () => assert.deepEqual(await selectedOld(), ["20", "const line_20 = 20;"]);
   await splitOld();
-  await page.getByTestId("diff-style-toggle").press("Enter");
+  await pickView(page, "diff-style-toggle");
   await view.locator('[data-diff-style="unified"]').waitFor();
   await unifiedOld();
-  await view.getByLabel("줄바꿈", { exact: true }).press("Space");
-  assert.equal(await view.getByLabel("줄바꿈", { exact: true }).isChecked(), true);
+  await pickView(page, "diff-wrap-toggle");
   await view.getByLabel("원문 공백 표시").press("Space");
   await unifiedOld();
   assert.equal(await view.getByLabel("선택 면").inputValue(), "old");
-  await page.getByTestId("diff-style-toggle").press("Enter");
+  await pickView(page, "diff-style-toggle");
   await view.locator('[data-diff-style="split"]').waitFor();
   await splitOld();
   await captureViewport({ path: join(evidence, "old-side-selection.png"), animations: "disabled", stage: "old-side-selection capture" });
   console.log("STEP selection");
 
   await page.getByLabel("변경 파일 경로 찾기").fill("");
-  await page.getByRole("button", { name: "전체 접기", exact: true }).press("Enter");
+  await pickView(page, "review-collapse-all");
+  await page.waitForFunction(() => !document.querySelector('[data-testid="git-file"][open]'));
+  // A file can be marked while folded. The filter then removes it and moves on to the next file.
+  const unread = page.getByTestId("review-unread-only");
+  await unread.click();
+  await fileEntry("keys.ts").getByTestId("git-file-reviewed").click();
+  await fileEntry("keys.ts").waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.activeElement?.closest("[data-git-path]"));
+  await page.getByLabel("변경 파일 경로 찾기").fill("keys");
+  await page.getByText("맞는 파일은 모두 보았습니다.", { exact: true }).waitFor();
+  await page.getByLabel("변경 파일 경로 찾기").fill("no such file");
+  await page.getByText("맞는 파일이 없습니다.", { exact: true }).waitFor();
+  await page.getByLabel("변경 파일 경로 찾기").fill("");
+  await unread.click();
+  await fileEntry("keys.ts").getByTestId("git-file-reviewed").click();
+  await fileEntry("keys.ts").locator('[data-testid="git-file-reviewed"][aria-pressed="false"]').waitFor();
+  console.log("STEP unread filter");
   const opened = async (path, wait) => {
     const entry = fileEntry(path);
     await entry.locator("summary").first().click();
@@ -163,6 +182,7 @@ try {
   };
   const gone = await opened("gone.txt", entry => entry.getByTestId("snapshot-diff").waitFor());
   assert.equal(await gone.getByLabel("선택 면").inputValue(), "old");
+  await openDiffTools(page, gone);
   await gone.getByLabel("읽은 파일 변경 내용 찾기").fill("gone_2");
   await gone.getByLabel("읽은 파일 변경 내용 찾기").press("Enter");
   await gone.getByTestId("snapshot-context").locator('[data-context-line="2"][data-selected="true"]').waitFor();
@@ -189,7 +209,7 @@ try {
   const total = [...numstat.values()].map(text => text.match(/\d+/g).map(Number)).reduce(([a, r], [x, y]) => [a + x, r + y], [0, 0]);
   assert.equal(await page.getByTestId("review-toggle").locator(".counts").innerText(), `+${total[0]} −${total[1]}`);
   const big = await note("big.txt", "부분 표시: 앞 1 MB 만 읽었습니다. 그 뒤의 변경은 보이지 않습니다.");
-  await big.getByTestId("git-diff-snapshot").filter({ hasText: "부분 표시" }).waitFor();
+  await big.getByTestId("git-diff-partial").filter({ hasText: "부분 표시" }).waitFor();
   const fresh = await opened("new.txt", entry => entry.getByTestId("snapshot-diff").waitFor());
   assert.equal(await fresh.getByLabel("선택 면").inputValue(), "new");
   await fresh.locator("summary .diff-kind").filter({ hasText: "새 파일" }).waitFor();

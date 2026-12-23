@@ -62,6 +62,7 @@ mod tests {
         parse_parallel_agent_profile_config_json,
     };
     use crate::application::port::outbound::parallel_agent_profile_repository_port::ParallelAgentProfileRepositoryPort;
+    use crate::domain::parallel_agent_profile::ParallelAgentEngine;
     use anyhow::Result;
     use std::collections::BTreeSet;
     use std::sync::{Arc, Mutex};
@@ -119,6 +120,7 @@ mod tests {
         let loaded = service.load_config("workspace").expect("legacy config");
         assert!(loaded.profiles[0].enabled);
         assert!(loaded.profiles[0].capabilities.is_empty());
+        assert_eq!(loaded.profiles[0].engine, ParallelAgentEngine::Codex);
 
         service
             .save_config("workspace", &loaded)
@@ -146,6 +148,19 @@ mod tests {
             .expect("next profile");
 
         assert_eq!(profile.agent_id, "agent-scribe");
+    }
+
+    #[test]
+    fn profile_selects_the_claude_engine_and_rejects_an_unknown_one() {
+        let body = |engine: &str| {
+            format!(
+                r#"{{"profiles":[{{"agent_id":"a","display_name":"A","role":"Build","persona_prompt":"","avatar_class":"Scribe","engine":"{engine}"}}]}}"#
+            )
+        };
+
+        let config = parse_parallel_agent_profile_config_json(&body("claude")).expect("claude");
+        assert_eq!(config.profiles[0].engine, ParallelAgentEngine::Claude);
+        assert!(parse_parallel_agent_profile_config_json(&body("other")).is_err());
     }
 
     #[test]

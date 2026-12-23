@@ -2253,6 +2253,7 @@ mod tests {
     fn profile_config() -> ParallelAgentProfileConfig {
         ParallelAgentProfileConfig {
             profiles: vec![ParallelAgentProfile {
+                engine: Default::default(),
                 agent_id: "agent-one".to_string(),
                 display_name: "Alpha".to_string(),
                 role: "Builder".to_string(),
@@ -2640,6 +2641,7 @@ mod tests {
         supervisor.roster.entries.clear();
         let mut profiles = ParallelAgentProfileConfig::default();
         profiles.profiles.push(ParallelAgentProfile {
+            engine: Default::default(),
             agent_id: "agent-overflow".to_string(),
             display_name: "오버플로".to_string(),
             role: "예비 담당".to_string(),
@@ -2757,6 +2759,7 @@ mod tests {
         supervisor.roster.entries.clear();
         let profiles = ParallelAgentProfileConfig {
             profiles: vec![ParallelAgentProfile {
+                engine: Default::default(),
                 agent_id: "agent-ranger".to_string(),
                 display_name: "레인저".to_string(),
                 role: "탐색 담당".to_string(),

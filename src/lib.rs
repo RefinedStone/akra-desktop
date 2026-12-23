@@ -89,6 +89,18 @@ pub fn run() -> anyhow::Result<i32> {
             .map_err(|_| anyhow::anyhow!("the Gateway relay endpoint is not UTF-8"))?;
         return adapter::outbound::app_server::gateway_relay::run_relay(&endpoint);
     }
+    // Claude Code runs this hook from the executable that holds the Gateway.
+    if first.as_deref()
+        == Some(std::ffi::OsStr::new(
+            composition::claude_host::PERMISSION_COMMAND,
+        ))
+    {
+        let directory = args
+            .next()
+            .context("the permission request needs a directory")?;
+        composition::claude_host::run_permission_request(std::path::Path::new(&directory))?;
+        return Ok(0);
+    }
     let mut format =
         adapter::inbound::cli::output::Format::for_startup(std::env::args_os().skip(1));
     let result = (|| {

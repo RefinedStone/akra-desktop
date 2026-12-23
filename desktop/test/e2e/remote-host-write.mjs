@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { _electron as electron } from "playwright-core";
+import { acceptConfirms } from "./fixtures/confirm.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const electronPath = createRequire(import.meta.url)("electron");
@@ -97,7 +98,7 @@ const sentToRemote = (method) => gateway.remoteReceivedMethods.includes(method);
 const app = await electron.launch({ executablePath: electronPath, args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
 try {
   const page = await app.firstWindow();
-  page.on("dialog", (dialog) => void dialog.accept());
+  await acceptConfirms(page);
   const pocSection = page.locator(`[data-testid="remote-host"][data-host="${POC_HOST}"]`);
 
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
@@ -159,8 +160,7 @@ try {
   // A local transcript is still cached after switching to ChatGPT.
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("review-toggle").click();
-  const location = page.getByTestId("review-location");
-  await location.filter({ hasText: "이 PC · example-app" }).waitFor({ timeout: 10_000 });
+  await page.locator('[data-testid="review-location"][title^="이 PC · "][title$="example-app"]').waitFor({ timeout: 10_000 });
   await page.getByTestId("review-toggle").click();
 
   // 기존 대화를 열면 thread/resume 으로 구독하고 출처 배너와 입력창이 보인다.

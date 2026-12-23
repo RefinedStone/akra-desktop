@@ -26,6 +26,7 @@ async fn main() -> std::process::ExitCode {
         Some(
             "desktop-chat-home-rename"
                 | "desktop-agent-bridge"
+                | "claude-permission-request"
                 | "provider-credential-prompt"
                 | "provider-credential-migration"
                 | "desktop-backup-preview"

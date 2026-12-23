@@ -33,7 +33,7 @@ export function NewChatDialog({ start, session, create, close }: {
     });
     return () => { active = false; };
   }, [session]);
-  return <dialog ref={dialog} className="automation-confirm chat-start" aria-label={title}
+  return <dialog ref={dialog} className="confirm-dialog chat-start" aria-label={title}
     onCancel={event => { event.preventDefault(); if (!pending) close(); }}>
     <h3>{title}</h3>
     <label>실행 위치

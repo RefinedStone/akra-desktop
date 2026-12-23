@@ -52,6 +52,13 @@ export function selectRootTests(plan,inventory,ignored=[]) {
   assert(selected.size>0,'empty root test selection');
   return {names:[...selected].sort(),deferred};
 }
+export function selectMemberTests(plan,name,inventory,ignored=[]) {
+  const ignoredSet=new Set(ignored);
+  const runnable=inventory.filter(n=>!ignoredSet.has(n)&&!plan.rootDeferredFilters.some(prefix=>n.startsWith(prefix)));
+  const filters=plan.memberContracts.find(c=>c.package===name)?.filters??[];
+  for(const filter of filters) assert(runnable.some(n=>n.startsWith(filter)),'contract matched zero runnable tests in '+name+': '+filter);
+  return plan.unitPackages.includes(name)?runnable:runnable.filter(n=>filters.some(filter=>n.startsWith(filter)));
+}
 export function execute(file,args,cwd,env=process.env) {
   console.log('CI command: '+file+' '+args.join(' '));
   const result=spawnSync(file,args,{cwd,shell:false,encoding:'utf8',maxBuffer:64*1024*1024,env});
@@ -168,7 +175,9 @@ export function runLane(plan,lane,sourcePath,run=execute,
   const head=normalizeMetadata(metadata,sourcePath,{verifyFilesystem:false});
   assert(digest(packages(head))===plan.headInventoryHash,'head Cargo inventory differs from plan');
   const root=plan.rootRequired&&!portable;
-  const selectedPackages=[...pkgNames,...(root?[plan.rootPackage]:[])];
+  // An unchanged member can own a contract that a root change still requires.
+  const contractOnly=portable?[]:plan.memberContracts.map(c=>c.package).filter(name=>!pkgNames.includes(name));
+  const selectedPackages=[...pkgNames,...contractOnly,...(root?[plan.rootPackage]:[])];
   const members=new Set(metadata.workspace_members);
   const requests=selectedPackages.map(name=>{
     const packages=metadata.packages.filter(p=>p.name===name&&members.has(p.id));assert(packages.length===1,'package missing or ambiguous: '+name);
@@ -182,7 +191,8 @@ export function runLane(plan,lane,sourcePath,run=execute,
     const ignored=parseTestInventory(invoke(executable,['--list','--ignored','--format','terse'],env,cwd));
     assert(ignored.every(n=>inventory.includes(n)),'ignored inventory is not a subset');
     if(request.transfer) verifyReplacement(request.transfer,inventory,ignored,previous.get(request.transfer).frozen);
-    const selection=isRoot?selectRootTests(plan,inventory,ignored):{names:inventory.filter(n=>!ignored.includes(n)),deferred:[]};
+    const selection=isRoot?selectRootTests(plan,inventory,ignored)
+      :{names:request.target.kind==='lib'?selectMemberTests(plan,request.package,inventory,ignored):inventory.filter(n=>!ignored.includes(n)),deferred:[]};
     assert(selection.names.length>0,'zero runnable tests in '+request.package+'/'+request.target.name);
     deferred.push(...selection.deferred);
     tests.selected+=selection.names.length;

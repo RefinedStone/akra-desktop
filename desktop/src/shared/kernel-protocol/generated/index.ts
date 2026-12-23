@@ -498,7 +498,9 @@ export type OperationStatus = { readonly "op_id": number; readonly "records": Ar
 
 export type ParallelAgent = { readonly "agent_id": string; readonly "branch": string; readonly "duration": string; readonly "slot_id": string; readonly "state": ParallelAgentState; readonly "summary": string; readonly "task_title": string; readonly "thread_id"?: (string | null); };
 
-export type ParallelAgentProfile = { readonly "agent_id": string; readonly "avatar_class": string; readonly "capabilities"?: Array<string>; readonly "display_name": string; readonly "enabled"?: boolean; readonly "persona_prompt": string; readonly "role": string; };
+export type ParallelAgentEngine = ("codex" | "claude");
+
+export type ParallelAgentProfile = { readonly "agent_id": string; readonly "avatar_class": string; readonly "capabilities"?: Array<string>; readonly "display_name": string; readonly "enabled"?: boolean; readonly "engine"?: ParallelAgentEngine; readonly "persona_prompt": string; readonly "role": string; };
 
 export type ParallelAgentState = ("starting" | "running" | "cleanup_pending" | "reported_complete" | "ledger_refreshing" | "commit_ready" | "merge_queued" | "pushing" | "pr_pending" | "merge_pending" | "integrating" | "official_refresh_recovery_needed" | "failed" | "unknown");
 

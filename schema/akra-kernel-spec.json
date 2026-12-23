@@ -17064,6 +17064,13 @@
       ],
       "type": "object"
     },
+    "ParallelAgentEngine": {
+      "enum": [
+        "codex",
+        "claude"
+      ],
+      "type": "string"
+    },
     "ParallelAgentProfile": {
       "properties": {
         "agent_id": {
@@ -17085,6 +17092,10 @@
         "enabled": {
           "default": true,
           "type": "boolean"
+        },
+        "engine": {
+          "$ref": "#/$defs/ParallelAgentEngine",
+          "default": "codex"
         },
         "persona_prompt": {
           "type": "string"

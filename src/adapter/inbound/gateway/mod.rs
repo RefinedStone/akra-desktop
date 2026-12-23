@@ -49,8 +49,8 @@ use self::hosts::GatewayHosts;
 use self::listener::GatewayListener;
 pub(crate) use self::mcp::GatewayMcpHub;
 use self::recorder::GatewayRecorder;
-use crate::composition::production;
 use crate::composition::repository_kernel::RepositoryKernelRegistry;
+use crate::composition::{claude_host, production};
 use crate::gateway_endpoint::INSTANCE_LOCK_FILE_NAME;
 
 const USAGE: &str = "\
@@ -130,6 +130,11 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
     {
         return production::publish_chat_home_entry(Path::new(from), Path::new(to))
             .map_err(Into::into);
+    }
+    if let [command, directory] = args.as_slice()
+        && command == claude_host::PERMISSION_COMMAND
+    {
+        return claude_host::run_permission_request(Path::new(directory));
     }
     match parse_args(&args)? {
         GatewayCommand::Help => {

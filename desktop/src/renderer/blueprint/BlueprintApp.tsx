@@ -85,6 +85,7 @@ export function BlueprintApp() {
       {sidebarOpen && <Sidebar />}
       <div className="workspace">
         <TopBar />
+        <Toasts />
         <div className="workspace-body">
           <main className="main">
             {view === "home" && <Home />}
@@ -103,7 +104,6 @@ export function BlueprintApp() {
       </div>
       {paletteOpen && <CommandPalette />}
       {shortcutsOpen && <ShortcutsDialog />}
-      <Toasts />
     </div>
   );
 }

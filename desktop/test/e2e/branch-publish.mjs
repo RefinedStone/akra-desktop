@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { once } from "node:events";
 import { _electron as electron } from "playwright-core";
+import { refreshReview } from "./fixtures/reviewMenu.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
@@ -122,7 +123,6 @@ try {
   const merged = page.getByTestId("merged-thread-offer");
   assert.equal(await merged.count(),0,"a merged PR at another head must not prompt");
   const delivery = page.getByTestId("delivery-progress");
-  await delivery.getByText("다음: 푸시", { exact: true }).waitFor();
   await delivery.getByRole("button", { name: "푸시 버튼으로 이동", exact: true }).click();
   assert.equal(await page.getByTestId("branch-push").evaluate(button => document.activeElement === button), true);
   assert.equal(await page.getByTestId("branch-pr-new").count(), 0);
@@ -132,10 +132,9 @@ try {
   console.log("PASS Desktop requests read-only protection state without supplying approval");
   await page.getByTestId("branch-push").click();
   await page.getByText("push 실패: fixture push denied", { exact: true }).waitFor();
-  await delivery.getByText("다음: 푸시", { exact: true }).waitFor();
+  await delivery.getByRole("button", { name: "푸시 버튼으로 이동", exact: true }).waitFor();
   await page.getByTestId("branch-push").click();
   await page.getByTestId("branch-pr-new").waitFor();
-  await delivery.getByText("다음: PR", { exact: true }).waitFor();
   await delivery.getByRole("button", { name: "PR 만들기 버튼으로 이동", exact: true }).click();
   assert.equal(await page.getByTestId("branch-pr-new").evaluate(button => document.activeElement === button), true);
   assert.equal(await page.getByTestId("branch-push").count(), 0);
@@ -175,11 +174,10 @@ try {
   const image = page.getByTestId("attachments").locator("img");
   await image.waitFor();
   const handoff = page.getByTestId("github-handoff");
-  const refresh = page.getByTestId("working-tree").getByRole("button", { name: "새로 고침", exact: true });
   const openChecks = handoff.getByRole("button", { name: "실패 기록 넘기기" });
   const selectCheck = handoff.getByRole("button", { name: "Desktop screen tests" });
   await app.evaluate(() => globalThis.handoffFixture.failChecks());
-  await refresh.click();
+  await refreshReview(page);
   await openChecks.click();
   await app.evaluate(() => globalThis.handoffFixture.failNextRead());
   await selectCheck.click();
@@ -207,7 +205,7 @@ try {
   };
   await startHeldRead();
   await app.evaluate(() => globalThis.handoffFixture.replacePr());
-  await refresh.click();
+  await refreshReview(page);
   await page.getByTestId("branch-pr").getByText("PR #13", { exact: true }).waitFor();
   await app.evaluate(() => globalThis.handoffFixture.finish());
   await startHeldRead();
@@ -231,11 +229,11 @@ try {
   await currentThread.getByRole("img",{name:"읽지 않음",exact:true}).waitFor({state:"detached"});
   if (!(await page.getByTestId("working-tree").isVisible())) await page.getByTestId("review-toggle").click();
   await app.evaluate(() => globalThis.handoffFixture.markMerged());
-  await refresh.click();
+  await refreshReview(page);
   await merged.waitFor();
   await merged.getByRole("button",{name:"나중에",exact:true}).click();
   await merged.waitFor({state:"detached"});
-  await refresh.click();
+  await refreshReview(page);
   assert(!gateway.receivedMethods.includes("thread/archive"));
   await merged.waitFor({state:"detached"});
   await page.evaluate(() => {
