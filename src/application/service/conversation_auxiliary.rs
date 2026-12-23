@@ -178,7 +178,7 @@ impl ConversationAuxiliary {
         if !self.capabilities().supports(request.kind) {
             return AuxiliaryResult::unavailable("unsupported");
         }
-        let Some(mut payload) = request.safe_input_value(&prior_users) else {
+        let Some(mut payload) = safe_input_value(&request, &prior_users) else {
             return AuxiliaryResult::unavailable("ineligible");
         };
         let mut input = payload.to_string();
@@ -293,34 +293,37 @@ fn valid_id(id: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':'))
 }
-impl AuxiliaryRequest {
-    fn safe_input_value(&self, prior_users: &[String]) -> Option<serde_json::Value> {
-        // Context goes only to requests that carry a completed turn (next prompt, title regeneration).
-        if (!prior_users.is_empty() && self.assistant.is_none()) || !valid_prior_users(prior_users)
-        {
-            return None;
-        }
-        if !valid_id(&self.thread_id) || !valid_id(&self.turn_id) || !safe_text(&self.user, 4096) {
-            return None;
-        }
-        let assistant = match (self.kind, &self.assistant) {
-            (AuxiliaryKind::Title, None) => None,
-            (_, Some(text)) if safe_text(text, 8192) => Some(text),
-            _ => return None,
-        };
-        // IDs, workspace and provider metadata are deliberately not sent.
-        let mut input = serde_json::json!({ "user": self.user, "assistant": assistant });
-        if !prior_users.is_empty() {
-            input["priorUserMessages"] = serde_json::json!(prior_users);
-        }
-        Some(input)
+fn safe_input_value(
+    request: &AuxiliaryRequest,
+    prior_users: &[String],
+) -> Option<serde_json::Value> {
+    // Context goes only to requests that carry a completed turn (next prompt, title regeneration).
+    if (!prior_users.is_empty() && request.assistant.is_none()) || !valid_prior_users(prior_users) {
+        return None;
     }
+    if !valid_id(&request.thread_id)
+        || !valid_id(&request.turn_id)
+        || !safe_text(&request.user, 4096)
+    {
+        return None;
+    }
+    let assistant = match (request.kind, &request.assistant) {
+        (AuxiliaryKind::Title, None) => None,
+        (_, Some(text)) if safe_text(text, 8192) => Some(text),
+        _ => return None,
+    };
+    // IDs, workspace and provider metadata are deliberately not sent.
+    let mut input = serde_json::json!({ "user": request.user, "assistant": assistant });
+    if !prior_users.is_empty() {
+        input["priorUserMessages"] = serde_json::json!(prior_users);
+    }
+    Some(input)
+}
 
-    #[cfg(test)]
-    fn safe_input_with_context(&self, prior_users: &[String]) -> Option<String> {
-        let encoded = self.safe_input_value(prior_users)?.to_string();
-        (encoded.len() <= MAX_CONTEXT_INPUT_BYTES).then_some(encoded)
-    }
+#[cfg(test)]
+fn safe_input_with_context(request: &AuxiliaryRequest, prior_users: &[String]) -> Option<String> {
+    let encoded = safe_input_value(request, prior_users)?.to_string();
+    (encoded.len() <= MAX_CONTEXT_INPUT_BYTES).then_some(encoded)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -676,23 +679,14 @@ mod tests {
         let request = req(AuxiliaryKind::NextPrompt, "turn");
         let prior = vec!["리뷰만, 머지하지 마".to_owned()];
         let input: serde_json::Value =
-            serde_json::from_str(&request.safe_input_with_context(&prior).unwrap()).unwrap();
+            serde_json::from_str(&safe_input_with_context(&request, &prior).unwrap()).unwrap();
         assert_eq!(input["priorUserMessages"], serde_json::json!(prior));
+        assert!(safe_input_with_context(&request, &["Vault 복원 원문".to_owned()]).is_none());
         assert!(
-            request
-                .safe_input_with_context(&["Vault 복원 원문".to_owned()])
+            safe_input_with_context(&request, &vec!["prior".to_owned(); MAX_PRIOR_USERS + 1])
                 .is_none()
         );
-        assert!(
-            request
-                .safe_input_with_context(&vec!["prior".to_owned(); MAX_PRIOR_USERS + 1])
-                .is_none()
-        );
-        assert!(
-            req(AuxiliaryKind::Title, "turn")
-                .safe_input_with_context(&prior)
-                .is_none()
-        );
+        assert!(safe_input_with_context(&req(AuxiliaryKind::Title, "turn"), &prior).is_none());
         assert!(
             serde_json::from_value::<AuxiliaryRequest>(serde_json::json!({
                 "kind":"nextPrompt","threadId":"t","turnId":"u","user":"plain",
@@ -775,11 +769,7 @@ mod tests {
         );
         assert_eq!(model.0.load(Ordering::SeqCst), 3);
         let prior = vec!["리뷰만 해줘".to_owned()];
-        assert!(
-            regenerate("turn-3")
-                .safe_input_with_context(&prior)
-                .is_some()
-        );
+        assert!(safe_input_with_context(&regenerate("turn-3"), &prior).is_some());
     }
     #[tokio::test]
     async fn sensitive_and_structured_inputs_never_reach_model() {

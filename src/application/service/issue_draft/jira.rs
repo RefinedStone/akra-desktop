@@ -10,20 +10,6 @@ pub struct JiraDraftEndpoints {
 pub type JiraDraftRouter =
     Arc<dyn Fn(&JiraDraftCoordinate) -> Result<JiraDraftEndpoints> + Send + Sync>;
 
-impl JiraDraftCoordinate {
-    pub(super) fn reference(&self, cwd: &str) -> IssueReference {
-        IssueReference {
-            provider: crate::domain::issue_work::IssueProvider::Jira,
-            server_id: self.cloud_id.clone(),
-            repository_id: self.project_id.clone(),
-            issue_id: self.issue_id.clone(),
-            project_scope: IssueProjectScope {
-                workspace_dir: cwd.to_owned(),
-            },
-        }
-    }
-}
-
 impl IssueDraftService {
     pub(super) fn target_conventions(&self, target: &IssueDraftTarget) -> Result<Conventions> {
         let mut conventions = self.conventions(&target.cwd)?;

@@ -1,5 +1,6 @@
 //! Final response authority is held across the host's activation commit check.
 use super::*;
+use crate::application::service::kernel_extensions::registry::ExtensionResponseGuard;
 use serde_json::Value;
 use std::sync::MutexGuard;
 
@@ -76,5 +77,11 @@ impl StorageSharingService {
             caller: caller.clone(),
             expires_at_ms,
         }))
+    }
+}
+
+impl ExtensionResponseGuard for StorageResponseGuard<'_> {
+    fn validate(&self) -> Result<()> {
+        StorageResponseGuard::validate(self)
     }
 }

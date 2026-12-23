@@ -13,7 +13,9 @@ use crate::domain::issue_automation::triage::{IssueTriageReadiness, IssueTriageR
 
 use crate::domain::issue_policy::{IssueSensitiveSpanAction, IssueSensitiveSpanClass};
 use crate::domain::issue_publish_intent::IssuePublishIntentState;
-use crate::domain::issue_work::{IssueFieldHash, IssueSharedCopy};
+use crate::domain::issue_work::{
+    IssueFieldHash, IssueProjectScope, IssueProvider, IssueReference, IssueSharedCopy,
+};
 
 // 이슈 초안 inbound 계약이다 (#2426). Gateway 의 `akra/issue` 메서드들이 쓴다. 클라이언트는 로컬 글과 민감 구간을
 // 보내고 결과를 그린다. 검증, 마스킹, 승인 검사, 게시 의도 기록은 이 계약 뒤의 서비스가 한다.
@@ -37,6 +39,20 @@ pub struct JiraDraftCoordinate {
     pub cloud_id: String,
     pub project_id: String,
     pub issue_id: String,
+}
+
+impl JiraDraftCoordinate {
+    pub(crate) fn reference(&self, cwd: &str) -> IssueReference {
+        IssueReference {
+            provider: IssueProvider::Jira,
+            server_id: self.cloud_id.clone(),
+            repository_id: self.project_id.clone(),
+            issue_id: self.issue_id.clone(),
+            project_scope: IssueProjectScope {
+                workspace_dir: cwd.to_owned(),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

@@ -267,9 +267,3 @@ fn parse<T: for<'de> Deserialize<'de>>(value: Value) -> Result<T> {
 fn encode(value: impl serde::Serialize) -> Result<Value> {
     Ok(serde_json::to_value(value)?)
 }
-
-impl ExtensionResponseGuard for StorageResponseGuard<'_> {
-    fn validate(&self) -> Result<()> {
-        StorageResponseGuard::validate(self)
-    }
-}

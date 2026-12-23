@@ -1,4 +1,5 @@
 //! Task evidence projections shared by the query and goal verification boundaries.
+use crate::domain::kernel_event::TaskVerificationAttemptRecord;
 use crate::domain::planning::TaskAcceptanceCriterion;
 use crate::domain::planning::evidence::{
     TaskCriterionEvidenceState, TaskEvidenceArtifact, TaskEvidenceError, TaskEvidenceScope,
@@ -91,6 +92,19 @@ impl From<&TaskVerificationAttempt> for TaskVerificationAttemptProjection {
             recipe: attempt.recipe,
             attempt: attempt.attempt,
             requested_at: attempt.requested_at.clone(),
+        }
+    }
+}
+
+impl From<TaskVerificationAttemptProjection> for TaskVerificationAttemptRecord {
+    fn from(value: TaskVerificationAttemptProjection) -> Self {
+        Self {
+            attempt_id: value.attempt_id,
+            scope: value.scope,
+            criterion_id: value.criterion_id,
+            recipe: value.recipe,
+            attempt: value.attempt,
+            requested_at: value.requested_at,
         }
     }
 }
