@@ -2,8 +2,9 @@
 //! It knows the domain and the platform, and no outer layer. The module paths and the libtest names are the
 //! same as before the split.
 //!
-//! Another crate cannot make the evidence that a person confirmed an action (plan 50 §6.2). Each rejected
-//! example has a control that compiles, so that the example fails for the restricted type only.
+//! Another crate cannot construct or deserialize the evidence that a person confirmed an action (plan 50 §6.2).
+//! Boundary tests, not the compiler, restrict who issues it. Each rejected example has a control that compiles,
+//! so that the example fails for the restricted type only.
 //!
 //! `VaultUserConfirmation` comes only from a live grant of `VaultGrantLedger`:
 //!

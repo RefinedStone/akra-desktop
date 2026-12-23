@@ -37,7 +37,7 @@ Follow the `Fix:` line. Other checks name the expected and the found value; chan
 | Failure | Fix |
 | --- | --- |
 | `NativeClientRuntime API must be dispatch/poll or owned read-only projection only` | A new public method on the runtime facade. Use dispatch or a read-only projection; add the method to `expected_facade_api` only when the user wants the new API. |
-| An application service names `std::fs`, `std::process`, or Git | Add an outbound port under `src/application/port/outbound` and an adapter under `src/adapter/outbound`. |
+| An application service names `std::fs`, `std::process`, or Git | Add an outbound port under `crates/ports/src/application/port/outbound` and an adapter under `src/adapter/outbound`. |
 | An inbound adapter names `crate::adapter::outbound::` | Take the port from `src/composition`. |
 | `check_crate_boundaries.mjs` names a package owner | Update `scripts/ci-crate-ownership.json` in the same PR as the new crate. |
 | `temporary ... debt remains` | Remove the use that the message names. These debts must stay empty. |
