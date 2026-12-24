@@ -174,6 +174,7 @@ test("portable native selectors cover host verification through the actual Windo
     "subprocess::controlled::tests::",
     "adapter::outbound::git::task_verification::tests::",
     "adapter::outbound::git::workspace::tests::",
+    "adapter::outbound::storage_analysis::volume_tests::storage_analysis_scan_of_a_drive_path_skips_its_own_index",
     "parallel_mode::tests::pool::lease::task_verification::",
   ]) {
     assert.ok(windows.includes(`'${filter}'`), `Windows Bash omits ${filter}`);

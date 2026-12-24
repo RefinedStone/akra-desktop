@@ -94,6 +94,7 @@ node scripts/run_native_rust_contracts.mjs --include-members --all-features --ta
   'subprocess::controlled::tests::' \
   'adapter::outbound::git::task_verification::tests::' \
   'adapter::outbound::git::workspace::tests::' \
+  'adapter::outbound::storage_analysis::volume_tests::storage_analysis_scan_of_a_drive_path_skips_its_own_index' \
   'parallel_mode::tests::pool::lease::task_verification::' \
   'trace_event_log::tests::exact_trace_file_rejects_windows_' \
   'trace_event_log::tests::windows_trace_file_and_rolling_directory_receive_private_owner_acl' \
