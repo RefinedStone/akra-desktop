@@ -1605,9 +1605,9 @@ impl PrReviewSettings {
 pub(crate) fn query_pr_review(
     workspace: &str,
     number: Option<u64>,
-) -> Result<crate::adapter::inbound::kernel_protocol::KernelQueryAnswer> {
-    use crate::adapter::inbound::kernel_protocol::KernelQueryAnswer;
+) -> Result<crate::kernel_protocol::KernelQueryAnswer> {
     use crate::application::port::outbound::pr_review_port::PrReviewJournalPort;
+    use crate::kernel_protocol::KernelQueryAnswer;
     let PrReviewSettings {
         repository,
         journal,

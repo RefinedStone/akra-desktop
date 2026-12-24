@@ -1,5 +1,5 @@
 use crate::adapter::outbound::db::sqlite_planning_authority_adapter::test_support::task_evidence::delivery::*;
-use crate::adapter::inbound::kernel_protocol::AttentionCause;
+use crate::kernel_protocol::AttentionCause;
 use crate::application::port::outbound::task_delivery_evidence_repository_port::TaskDeliveryEvidenceOperation;
 use crate::composition::attention::stored_items;
 use crate::domain::planning::delivery_evidence::{TaskDeliveryEvidenceReason, TaskEvidenceDeliveryMode};

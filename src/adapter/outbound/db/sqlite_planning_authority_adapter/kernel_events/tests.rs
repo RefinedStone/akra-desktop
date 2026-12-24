@@ -35,9 +35,9 @@ fn record(sequence: i64, event: KernelEvent) -> RecordedKernelEvent {
 
 #[test]
 fn attention_reopens_terminal_receipts_and_clears_only_the_retried_thread() {
-    use crate::adapter::inbound::kernel_protocol::AttentionCause;
     use crate::composition::attention::stored_items;
     use crate::domain::kernel_event::TurnEndOutcome;
+    use crate::kernel_protocol::AttentionCause;
     let directory = Workspace::new("attention-retry");
     let workspace = directory.name();
     let store = SqlitePlanningAuthorityAdapter::new();

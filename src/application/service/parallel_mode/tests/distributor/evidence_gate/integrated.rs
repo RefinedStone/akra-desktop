@@ -1,6 +1,6 @@
 use super::*;
-use crate::adapter::inbound::kernel_protocol::TaskResultReadStatus;
 use crate::domain::planning::verification::TaskVerificationCurrentState as Host;
+use crate::kernel_protocol::TaskResultReadStatus;
 
 /// All four cases start from the same accepted task and the same local bare remote shape.
 /// Worker reports, host observations, PR metadata and the integration ref are independent facts.

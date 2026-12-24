@@ -788,7 +788,7 @@ async fn a_client_attaches_commands_and_receives_kernel_events() {
     .await;
     assert_eq!(
         attached["result"]["protocol_version"],
-        json!(crate::adapter::inbound::kernel_protocol::PROTOCOL_VERSION),
+        json!(crate::kernel_protocol::PROTOCOL_VERSION),
         "{attached}"
     );
     assert!(

@@ -5,7 +5,6 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::adapter::inbound::kernel_protocol::{IssueState, IssuesState};
 use crate::adapter::outbound::db::SqliteIssueAutomationStoreAdapter;
 use crate::application::port::outbound::issue_automation_policy_source_port::IssueAutomationPolicySourcePort;
 use crate::application::port::outbound::issue_collection_origin_port::{
@@ -37,6 +36,7 @@ use crate::domain::issue_work::{
     IssueComparisonBasis, IssueFieldHash, IssueProjectScope, IssueProvider, IssueReference,
     IssueSharedCopy,
 };
+use crate::kernel_protocol::{IssueState, IssuesState};
 
 const WAIT: Duration = Duration::from_secs(10);
 const TITLE: &str = "제어 가능한 판정 회귀";

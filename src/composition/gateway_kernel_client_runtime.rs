@@ -1,6 +1,5 @@
 //! Test-only client fixture for Gateway reads, recovery and at-most-once mutations.
 
-use crate::adapter::inbound::kernel_protocol::{AutoFollowSettings, SessionsState, ThreadActivity};
 use crate::adapter::outbound::gateway_kernel_client::KernelValueUpdate as KernelClientUpdate;
 use crate::core::app::{
     AppEvent, AppSnapshot, ConversationLoadCorrelation, ConversationReadySnapshot,
@@ -9,6 +8,7 @@ use crate::core::app::{
     ThreadActivitySummary,
 };
 use crate::core::native_client_port::NativeClientDispatchOutcome;
+use crate::kernel_protocol::{AutoFollowSettings, SessionsState, ThreadActivity};
 use serde_json::Value;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;

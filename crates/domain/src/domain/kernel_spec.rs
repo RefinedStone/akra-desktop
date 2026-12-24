@@ -2,7 +2,7 @@
 //!
 //! 명령의 종류와 성질, 이유 코드, 기록의 종류를 여기서 한 번 정한다. 커널은 이 표로 명령을 기록할지 정한다
 //! (`is_recorded`). 효과와 전제 조건을 커널이 검사하는 일은 K4-5 이다. 전송 모양(serde 타입)과 조회·이벤트·오류의
-//! 표는 inbound adapter `kernel_protocol` 에 있고, 그 adapter 가 두 표와 스키마를 묶어 `describe` 의 답을 만든다.
+//! 표는 `kernel_protocol` 에 있고, 그 모듈이 두 표와 스키마를 묶어 `describe` 의 답을 만든다.
 //! 설명(`summary`)은 클라이언트와 에이전트가 읽으므로 영어로 쓴다.
 
 use schemars::JsonSchema;

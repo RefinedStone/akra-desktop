@@ -1,8 +1,4 @@
 use super::*;
-use crate::adapter::inbound::kernel_protocol::tests::{assert_matches_spec, schema_errors};
-use crate::adapter::inbound::kernel_protocol::{
-    CommandResult, KernelCommand, KernelCommandInput, TaskEvidenceState, describe,
-};
 use crate::application::port::inbound::stored_command_port::{StoredCommand, StoredCommandResult};
 use crate::domain::kernel_event::{KernelEvent, sample_task_verification_event};
 use crate::domain::kernel_spec::{
@@ -10,6 +6,10 @@ use crate::domain::kernel_spec::{
 };
 use crate::domain::planning::evidence::{TaskCriterionEvidenceState, TaskEvidenceEvent};
 use crate::domain::planning::verification::{TaskVerificationNotRunReason, TaskVerificationResult};
+use crate::kernel_protocol::tests::{assert_matches_spec, schema_errors};
+use crate::kernel_protocol::{
+    CommandResult, KernelCommand, KernelCommandInput, TaskEvidenceState, describe,
+};
 use serde_json::{Value, json};
 
 fn request() -> Value {

@@ -1,7 +1,6 @@
 use std::time::Instant;
 
 use super::GatewayKernelClientRuntime;
-use crate::adapter::inbound::kernel_protocol::{SessionsState, SessionsStatus, ThreadActivity};
 use crate::core::app::{
     ActiveTurnPhase, ActiveTurnSnapshot, ApprovalAuthorityPhase, ApprovalAuthoritySnapshot,
     ConversationSnapshot, CorePromptOrigin, SessionCatalogReadySnapshot, SessionCatalogSnapshot,
@@ -10,6 +9,7 @@ use crate::core::app::{
 use crate::domain::conversation::{ConversationApprovalRequest, ConversationApprovalRequestKind};
 use crate::domain::recent_sessions::{RecentSessions, SessionCatalog, SessionCatalogTier};
 use crate::domain::session_summary::SessionSummary;
+use crate::kernel_protocol::{SessionsState, SessionsStatus, ThreadActivity};
 
 impl GatewayKernelClientRuntime {
     pub(super) fn refresh_conversation_activity(&mut self) {

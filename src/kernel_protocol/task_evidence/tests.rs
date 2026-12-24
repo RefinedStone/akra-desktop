@@ -1,13 +1,13 @@
 use super::*;
-use crate::adapter::inbound::kernel_protocol::tests::assert_matches_spec;
-use crate::adapter::inbound::kernel_protocol::{
-    CommandResult, KernelCommand, KernelCommandInput, KernelQuery, KernelQueryAnswer,
-    PlanningState, describe,
-};
 use crate::application::port::inbound::stored_command_port::StoredCommandResult;
 use crate::domain::kernel_event::sample_task_evidence_events;
 use crate::domain::planning::RuntimeProjection;
 use crate::domain::planning::evidence::{TaskEvidenceEvent, TaskEvidenceStatus};
+use crate::kernel_protocol::tests::assert_matches_spec;
+use crate::kernel_protocol::{
+    CommandResult, KernelCommand, KernelCommandInput, KernelQuery, KernelQueryAnswer,
+    PlanningState, describe,
+};
 use serde_json::{Value, json};
 
 fn prepare_command() -> Value {
