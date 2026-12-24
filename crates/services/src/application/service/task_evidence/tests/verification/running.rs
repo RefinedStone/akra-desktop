@@ -382,17 +382,8 @@ impl ParallelModeRuntimePort for RunningRuntime {
     fn current_timestamp(&self) -> String {
         AT.into()
     }
-    fn find_executable(&self, _: &str) -> Option<PathBuf> {
-        panic!("query must not resolve an executable");
-    }
     fn command_succeeds(&self, _: &str, _: &[&str]) -> bool {
         panic!("unexpected process execution");
-    }
-    fn run_command_with_stdin(&self, _: &str, _: &[&str], _: &str) -> Option<String> {
-        panic!("unexpected process execution");
-    }
-    fn gh_auth_status(&self, _: Option<&str>) -> bool {
-        panic!("query must not contact GitHub");
     }
     fn ensure_directory_exists(&self, _: &Path) -> std::io::Result<()> {
         panic!("query must not create directories");

@@ -373,9 +373,6 @@ pub(super) fn summarize_pool_reconcile_status(
     let mut prefix = String::new();
     if let Some(execution) = execution.filter(|execution| execution.has_actions()) {
         let mut action_parts = Vec::new();
-        if execution.created_baseline_branch {
-            action_parts.push(format!("created `{baseline_branch}`"));
-        }
         if execution.created_pool_root {
             action_parts.push("created pool root".to_string());
         }

@@ -73,23 +73,6 @@ impl ParallelModeRuntimePort for MirrorRuntime {
         None
     }
 
-    fn run_command_with_stdin(
-        &self,
-        _program: &str,
-        _args: &[&str],
-        _stdin_body: &str,
-    ) -> Option<String> {
-        None
-    }
-
-    fn find_executable(&self, _program: &str) -> Option<PathBuf> {
-        None
-    }
-
-    fn gh_auth_status(&self, _repo_root: Option<&str>) -> bool {
-        false
-    }
-
     fn current_timestamp(&self) -> String {
         "2026-05-23T00:00:00Z".to_string()
     }
@@ -507,13 +490,6 @@ fn utility_helpers_cover_pool_ids_heads_and_reconcile_action_flags() {
     assert_eq!(short_sha("abcdef1234567890"), "abcdef1");
 
     assert!(!PoolReconcileExecution::default().has_actions());
-    assert!(
-        PoolReconcileExecution {
-            created_baseline_branch: true,
-            ..Default::default()
-        }
-        .has_actions()
-    );
     assert!(
         PoolReconcileExecution {
             created_pool_root: true,

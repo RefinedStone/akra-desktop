@@ -319,15 +319,6 @@ impl ParallelModeRuntimePort for Git {
     fn run_command(&self, _: &str, _: &[&str], _: Option<&str>) -> Option<String> {
         panic!("unexpected external command")
     }
-    fn run_command_with_stdin(&self, _: &str, _: &[&str], _: &str) -> Option<String> {
-        panic!("unexpected external command")
-    }
-    fn find_executable(&self, _: &str) -> Option<PathBuf> {
-        None
-    }
-    fn gh_auth_status(&self, _: Option<&str>) -> bool {
-        panic!("query must not contact GitHub")
-    }
     fn current_timestamp(&self) -> String {
         AT.into()
     }

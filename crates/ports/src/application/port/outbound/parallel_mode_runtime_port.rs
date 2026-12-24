@@ -237,32 +237,6 @@ pub trait ParallelModeRuntimePort: Send + Sync {
         current_dir: Option<&str>,
     ) -> Option<String>;
 
-    // stdin을 요구하는 command 실행 primitive이다. GitHub fallback script처럼 token/credentials를
-    // stdin으로 넘겨야 하는 흐름이 command line argument에 민감 정보를 남기지 않도록 이 경로를 쓴다.
-    // 유일한 호출자가 test-only readiness probe이고 timeout이 없으므로 production build에서 제외한다. 기본 구현은
-    // feature 만 켜진 build 의 adapter 가 이 method 없이도 컴파일되게 한다.
-    #[cfg(any(test, feature = "test-support"))]
-    fn run_command_with_stdin(
-        &self,
-        // 실행할 binary 이름이다.
-        program: &str,
-        // command arguments이다.
-        args: &[&str],
-        // command stdin으로 전달할 본문이다.
-        stdin_body: &str,
-    ) -> Option<String> {
-        let _ = (program, args, stdin_body);
-        None
-    }
-
-    // 특정 executable이 PATH나 adapter가 정한 탐색 경로에 있는지 찾는다. readiness projection은
-    // 이 값으로 기능 가능/불가능을 설명하고, service는 binary 탐색 규칙을 직접 알 필요가 없다.
-    fn find_executable(&self, program: &str) -> Option<PathBuf>;
-
-    // GitHub CLI 인증이 현재 repo/root 문맥에서 유효한지 확인한다. distributor delivery와 review
-    // polling은 gh auth가 없으면 진행할 수 없으므로 readiness가 이 primitive를 사용한다.
-    fn gh_auth_status(&self, repo_root: Option<&str>) -> bool;
-
     // A parallel model session runs without Git metadata write access. After a clean
     // TurnCompleted event, the host owns the bounded local-only staging and commit step.
     // Runtime adapters must fail closed unless they implement the full guarded operation.

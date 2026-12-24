@@ -477,15 +477,6 @@ impl ParallelModeRuntimePort for Runtime {
     fn run_command(&self, _: &str, _: &[&str], _: Option<&str>) -> Option<String> {
         panic!("no external command")
     }
-    fn run_command_with_stdin(&self, _: &str, _: &[&str], _: &str) -> Option<String> {
-        panic!("no external command")
-    }
-    fn find_executable(&self, _: &str) -> Option<PathBuf> {
-        None
-    }
-    fn gh_auth_status(&self, _: Option<&str>) -> bool {
-        panic!("no GitHub access")
-    }
     fn canonicalize_best_effort(&self, value: &Path) -> PathBuf {
         value.to_path_buf()
     }

@@ -53,15 +53,6 @@ impl ParallelModeRuntimePort for Runtime {
     fn run_command(&self, _: &str, _: &[&str], _: Option<&str>) -> Option<String> {
         panic!("unexpected command")
     }
-    fn run_command_with_stdin(&self, _: &str, _: &[&str], _: &str) -> Option<String> {
-        panic!("unexpected command")
-    }
-    fn find_executable(&self, _: &str) -> Option<PathBuf> {
-        panic!("unexpected executable probe")
-    }
-    fn gh_auth_status(&self, _: Option<&str>) -> bool {
-        panic!("unexpected remote probe")
-    }
     fn current_timestamp(&self) -> String {
         panic!("unexpected timestamp")
     }

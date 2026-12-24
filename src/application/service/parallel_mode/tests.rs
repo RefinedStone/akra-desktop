@@ -52,9 +52,8 @@ use crate::application::service::parallel_mode::pool::{
     resolve_workspace_slot_lease, slot_id,
 };
 use crate::application::service::parallel_mode::readiness::{
-    command_succeeds, inspect_akra_branch, inspect_authority_store, inspect_gh_auth,
-    inspect_gh_binary, inspect_git_worktree, inspect_planning_projection, inspect_push_remote,
-    parse_https_remote, run_command,
+    command_succeeds, inspect_authority_store, inspect_git_worktree, inspect_planning_projection,
+    run_command,
 };
 use crate::application::service::parallel_mode::session_detail::store::{
     agent_session_detail_record_path, read_agent_session_detail_record,
@@ -517,75 +516,23 @@ fn sample_lease_request(
     ParallelModeSlotLeaseRequest::new(task_id, task_title, agent_id, task_slug)
 }
 
-// readiness 검사는 trusted `gh` binary와 auth 상태만 통제한다. repository script는 실행
-// capability가 아니며 production embedded helper 검증은 GithubAutomationAdapter가 담당한다.
+/// 모든 Git 명령이 실패하는 runtime 이다.
 #[derive(Debug, Default)]
-struct FakeReadinessRuntime {
-    gh_path: Option<PathBuf>,
-    gh_auth_ok: bool,
-    git_worktree_list_available: bool,
-    standard_ref_present: bool,
-    push_remote_ok: bool,
-    head_present: bool,
-    push_url: Option<String>,
-    credential_fill: Option<String>,
-    current_branch: Option<String>,
-    push_dry_run_ok: bool,
-}
+struct FakeReadinessRuntime;
 impl ParallelModeRuntimePort for FakeReadinessRuntime {
     fn detect_git_repo_root(&self, _workspace_dir: &str) -> Option<String> {
         None
     }
     fn command_succeeds(&self, _program: &str, _args: &[&str]) -> bool {
-        if _program != "git" {
-            return false;
-        }
-        if _args.contains(&"show-ref") || _args.contains(&"ls-remote") {
-            return self.standard_ref_present;
-        }
-        if _args.starts_with(&["-C"]) && _args.contains(&"remote") && _args.contains(&"get-url") {
-            return self.push_remote_ok || self.push_url.is_some();
-        }
-        if _args.contains(&"rev-parse") && _args.contains(&"HEAD") {
-            return self.head_present;
-        }
-        if _args.contains(&"push") && _args.contains(&"--dry-run") {
-            return self.push_dry_run_ok;
-        }
         false
     }
     fn run_command(
         &self,
-        program: &str,
-        args: &[&str],
-        _current_dir: Option<&str>,
-    ) -> Option<String> {
-        if program == "git" && args.contains(&"worktree") && args.contains(&"list") {
-            return self
-                .git_worktree_list_available
-                .then(|| "worktree /tmp/repo".to_string());
-        }
-        if program == "git" && args.contains(&"remote") && args.contains(&"get-url") {
-            return self.push_url.clone();
-        }
-        if program == "git" && args.contains(&"branch") && args.contains(&"--show-current") {
-            return self.current_branch.clone();
-        }
-        None
-    }
-    fn run_command_with_stdin(
-        &self,
         _program: &str,
         _args: &[&str],
-        _stdin_body: &str,
+        _current_dir: Option<&str>,
     ) -> Option<String> {
-        self.credential_fill.clone()
-    }
-    fn find_executable(&self, program: &str) -> Option<PathBuf> {
-        (program == "gh").then(|| self.gh_path.clone()).flatten()
-    }
-    fn gh_auth_status(&self, _repo_root: Option<&str>) -> bool {
-        self.gh_auth_ok
+        None
     }
     fn current_timestamp(&self) -> String {
         "2026-05-01T00:00:00Z".to_string()
@@ -631,16 +578,6 @@ impl ParallelModeRuntimePort for FakeReadinessRuntime {
     }
 }
 
-#[test]
-fn readiness_never_treats_a_repository_script_as_a_github_executable() {
-    let runtime = FakeReadinessRuntime::default();
-    let gh_binary = inspect_gh_binary(&runtime);
-    assert_eq!(gh_binary.state, ParallelModeCapabilityState::Degraded);
-    assert!(gh_binary.detail.contains("trusted gh"));
-    let gh_auth = inspect_gh_auth(&runtime, &gh_binary, Some("/tmp/repo"));
-    assert_eq!(gh_auth.state, ParallelModeCapabilityState::Degraded);
-}
-
 fn capability(
     key: ParallelModeCapabilityKey,
     state: ParallelModeCapabilityState,
@@ -649,143 +586,14 @@ fn capability(
 }
 
 #[test]
-fn readiness_inspectors_cover_git_branch_and_push_remote_edges() {
-    let missing_worktree = inspect_git_worktree(&FakeReadinessRuntime::default(), "/tmp/repo");
+fn readiness_blocks_when_the_worktree_list_is_unavailable() {
+    let missing_worktree = inspect_git_worktree(&FakeReadinessRuntime, "/tmp/repo");
     assert_eq!(missing_worktree.state, ParallelModeCapabilityState::Blocked);
     assert!(missing_worktree.detail.contains("unavailable"));
-
-    let agent_repo = TempGitRepo::new("readiness-agent-branch");
-    run_git(
-        &agent_repo.repo_root,
-        &["checkout", "-qb", "akra-agent/slot-1"],
-    );
-    let agent_branch = inspect_akra_branch(
-        &FakeReadinessRuntime::default(),
-        &agent_repo.workspace_dir(),
-    );
-    assert_eq!(agent_branch.state, ParallelModeCapabilityState::Blocked);
-    assert!(
-        agent_branch
-            .next_action
-            .as_deref()
-            .unwrap_or_default()
-            .contains("create `prerelease`")
-    );
-
-    let no_head_runtime = FakeReadinessRuntime {
-        push_remote_ok: true,
-        ..Default::default()
-    };
-    let no_head_branch = inspect_akra_branch(&no_head_runtime, "/tmp/not-a-git-repo");
-    assert_eq!(no_head_branch.state, ParallelModeCapabilityState::Blocked);
-    assert!(
-        no_head_branch
-            .detail
-            .contains("origin/prerelease` is unavailable")
-    );
-
-    let missing_credentials = FakeReadinessRuntime {
-        push_url: Some("https://github.com/owner/repo.git".to_string()),
-        ..Default::default()
-    };
-    let missing_credentials = inspect_push_remote(&missing_credentials, "/tmp/repo");
-    assert_eq!(
-        missing_credentials.state,
-        ParallelModeCapabilityState::Degraded
-    );
-    assert!(
-        missing_credentials
-            .detail
-            .contains("credentials are not available")
-    );
-
-    let missing_username = FakeReadinessRuntime {
-        push_url: Some("https://github.com/owner/repo.git".to_string()),
-        credential_fill: Some("password=token\n".to_string()),
-        ..Default::default()
-    };
-    let missing_username = inspect_push_remote(&missing_username, "/tmp/repo");
-    assert_eq!(
-        missing_username.state,
-        ParallelModeCapabilityState::Degraded
-    );
-    assert!(missing_username.detail.contains("no username"));
-
-    let dry_run_failed = FakeReadinessRuntime {
-        push_url: Some("https://github.com/owner/repo.git".to_string()),
-        credential_fill: Some("username=akra\npassword=token\n".to_string()),
-        current_branch: Some("feature/readiness".to_string()),
-        ..Default::default()
-    };
-    let dry_run_failed = inspect_push_remote(&dry_run_failed, "/tmp/repo");
-    assert_eq!(dry_run_failed.state, ParallelModeCapabilityState::Degraded);
-    assert!(dry_run_failed.detail.contains("dry-run failed"));
-
-    let configured_without_branch = FakeReadinessRuntime {
-        push_url: Some("git@github.com:owner/repo.git".to_string()),
-        ..Default::default()
-    };
-    let configured_without_branch = inspect_push_remote(&configured_without_branch, "/tmp/repo");
-    assert_eq!(
-        configured_without_branch.state,
-        ParallelModeCapabilityState::Ready
-    );
-    assert!(
-        configured_without_branch
-            .detail
-            .contains("no branch was available")
-    );
-
-    let credential_without_branch = FakeReadinessRuntime {
-        push_url: Some("https://github.com/owner/repo.git".to_string()),
-        credential_fill: Some("username=akra\npassword=token\n".to_string()),
-        ..Default::default()
-    };
-    let credential_without_branch = inspect_push_remote(&credential_without_branch, "/tmp/repo");
-    assert_eq!(
-        credential_without_branch.state,
-        ParallelModeCapabilityState::Ready
-    );
-    assert!(
-        credential_without_branch
-            .detail
-            .contains("credential user: akra")
-    );
 }
 
 #[test]
-fn readiness_inspectors_cover_gh_planning_authority_and_command_edges() {
-    let missing_binary = inspect_gh_binary(&FakeReadinessRuntime::default());
-    assert_eq!(missing_binary.state, ParallelModeCapabilityState::Degraded);
-    let auth_waiting = inspect_gh_auth(&FakeReadinessRuntime::default(), &missing_binary, None);
-    assert_eq!(auth_waiting.state, ParallelModeCapabilityState::Degraded);
-    assert!(auth_waiting.detail.contains("unavailable"));
-
-    let gh_installed = FakeReadinessRuntime {
-        gh_path: Some(PathBuf::from("/usr/bin/gh")),
-        ..Default::default()
-    };
-    let gh_binary = inspect_gh_binary(&gh_installed);
-    let gh_unauthenticated = inspect_gh_auth(&gh_installed, &gh_binary, Some("/tmp/repo"));
-    assert_eq!(
-        gh_unauthenticated.state,
-        ParallelModeCapabilityState::Degraded
-    );
-
-    let forced_ready_binary = capability(
-        ParallelModeCapabilityKey::GhBinary,
-        ParallelModeCapabilityState::Ready,
-    );
-    let missing_fallback = inspect_gh_auth(
-        &FakeReadinessRuntime::default(),
-        &forced_ready_binary,
-        Some("/tmp/repo"),
-    );
-    assert_eq!(
-        missing_fallback.state,
-        ParallelModeCapabilityState::Degraded
-    );
-
+fn readiness_inspectors_cover_planning_authority_and_command_edges() {
     let missing_planning =
         inspect_planning_projection(&PlanningApplicationProjection::from_runtime_projection(
             &PlanningRuntimeProjection::uninitialized(),
@@ -836,8 +644,6 @@ fn readiness_inspectors_cover_gh_planning_authority_and_command_edges() {
     assert_eq!(authority_ready.state, ParallelModeCapabilityState::Ready);
     assert!(authority_ready.detail.contains("shadow store in sync"));
 
-    assert_eq!(parse_https_remote("https:///owner/repo"), None);
-    assert_eq!(parse_https_remote("https://github.com/"), None);
     // adapter 는 다른 crate 의 제품 규칙을 쓴다. 이름만 준 `sh` 는 거부하므로 git 으로 출력을 확인한다.
     assert_eq!(
         run_command(
@@ -2213,7 +2019,7 @@ mod runtime_events;
 mod supervisor;
 
 #[test]
-fn inspect_akra_branch_uses_repo_configured_push_remote() {
+fn push_remote_name_comes_from_the_repository_configuration() {
     let _guard = crate::test_utils::process_environment_mutex()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2225,13 +2031,12 @@ fn inspect_akra_branch_uses_repo_configured_push_remote() {
         &["config", "akra.githubPushRemote", "upstream"],
     );
 
-    let capability = inspect_akra_branch(&test_parallel_runtime(), &repo.workspace_dir());
-
-    assert_eq!(capability.state, ParallelModeCapabilityState::Ready);
-    assert!(
-        capability
-            .detail
-            .contains("upstream/prerelease is available")
+    assert_eq!(
+        crate::application::service::parallel_mode::try_push_remote_name_with_runtime(
+            &test_parallel_runtime(),
+            &repo.workspace_dir()
+        ),
+        Ok("upstream".to_string())
     );
 }
 

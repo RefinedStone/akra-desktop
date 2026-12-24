@@ -99,8 +99,6 @@ pub use self::pr_validation_scheduler::{
 use self::pr_validation_store::{
     persist_pr_validation_record, recover_pr_validation_record_mirror,
 };
-#[cfg(test)]
-use self::readiness::parse_https_remote;
 use self::readiness::{
     blocked_prerequisite_capability, command_succeeds_with_runtime, inspect_authority_store,
     inspect_git_worktree, inspect_planning, inspect_planning_projection, run_command_with_runtime,
@@ -180,16 +178,6 @@ pub fn try_parallel_mode_integration_branch_for_repo_with_runtime(
     repo_root: &str,
 ) -> Result<String, String> {
     runtime.integration_branch_for_workspace(repo_root)
-}
-
-#[cfg(test)]
-fn resolve_parallel_mode_integration_branch(
-    env_value: Option<&str>,
-    config_value: Option<&str>,
-) -> String {
-    normalize_parallel_mode_integration_branch(env_value)
-        .or_else(|| normalize_parallel_mode_integration_branch(config_value))
-        .unwrap_or_else(|| DEFAULT_PARALLEL_MODE_INTEGRATION_BRANCH.to_string())
 }
 
 pub fn try_push_remote_name_with_runtime(
