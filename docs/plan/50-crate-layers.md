@@ -1,6 +1,6 @@
 # 50. 루트 crate 를 계층 crate 로 나누기
 
-상태: **결정됨**. 사람이 Q-50-1 – Q-50-3 을 모두 권장안으로 골랐다 (2026-12-23, §9). C0 – C3 은 `dev` 에 있다. 판정을 통과했다 (§7). C4 는 `dev` PR 단계이다. `akra-domain` 으로 옮긴 시험 561 개, `akra-platform` 으로 옮긴 118 개, `akra-ports` 로 옮긴 102 개, `akra-outbound` 로 옮긴 1,912 개 (Windows. Linux 는 2,057 개), `akra-services` 로 옮긴 982 개 (macOS) 의 이름, 개수, ignored 상태가 이동 전과 같다. · 기준일: 2026-12-23 (Asia/Seoul) · 기준 커밋: `40d2628c5` (`origin/dev`) ·
+상태: **완료**. C0 – C4 가 `dev` 에 있다. 조건부인 C5 는 시작하지 않았다 (§7). 사람이 Q-50-1 – Q-50-3 을 모두 권장안으로 골랐다 (2026-12-23, §9). 판정을 통과했다 (§7). `akra-domain` 으로 옮긴 시험 561 개, `akra-platform` 으로 옮긴 118 개, `akra-ports` 로 옮긴 102 개, `akra-outbound` 로 옮긴 1,912 개 (Windows. Linux 는 2,057 개), `akra-services` 로 옮긴 982 개 (macOS) 의 이름, 개수, ignored 상태가 이동 전과 같다. · 기준일: 2026-12-24 (Asia/Seoul) · 기준 커밋: `40d2628c5` (`origin/dev`) ·
 관련: [crate 경계](../reference/ci-crate-boundaries.md), [Workspace 결정 기록](../reference/ci-workspace-decision.md), [CI 빌드 비용](../validation/ci-build-cost.md), [실행 소유권 A0](../validation/execution-ownership-a0.md), [아키텍처](../reference/architecture.md)
 
 ## 한 줄 요약
@@ -241,7 +241,9 @@ crate 나 "사용자가 확인했다" 는 증거를 만들 수 있다. [crate �
   한 곳으로 고정한다.
 
 - C4 의 결과: composition 이 부르던 `VerifiedWorkOrderAcceptance::from_verified_receipt` 는 `pub` 이다. `akra-services` 를 소비하는
-  package 는 루트뿐이므로 부를 수 있는 범위는 전과 같다. 필드는 private 이다. 병렬 pool 의 `FreshPoolIntegrationTargetProof` 는
+  package 는 루트뿐이므로 부를 수 있는 범위는 전과 같다. 필드는 private 이다. Vault 키를 읽는
+  `EvidenceVaultUnlockService::existing_key` 와 키를 담는 `LocalVaultMaintenance` 도 composition 이 쓰므로 `pub` 이다. 이 셋을 쓰는
+  제품 파일은 경계 시험이 고정한다. 병렬 pool 의 `FreshPoolIntegrationTargetProof` 는
   필드를 열지 않고, 시험용 생성자만 `test-support` 에서 연다.
 - 병렬 pool 의 slot 정리와 lease 기록 함수 (`PoolSlotCleanupLeaseAuthority`, `write_slot_lease` 등) 는 루트에 남은 시험이 쓰므로
   `pub` 이다. 실행 중의 확인 (변경 lock, worktree 동일성) 은 그대로이다. 루트의 제품 코드가 pool 을 직접 부르지 못하게 경계 시험
@@ -327,6 +329,9 @@ C3 에서 정한 native 시험의 범위 (2026-12-24):
   51453645012, 51453869841, 51454558802, 51454732588.
 - 실행 번호 (뒤): 51475550766, 51475567869, 51476239858, 51476250152, 51476863147, 51476930354, 51477604461, 51477616770,
   51478156794, 51478361430, 51478846347, 51479218222.
+
+C5 는 시작하지 않는다 (2026-12-24). C3 뒤의 측정에서 outbound 만 바꾼 PR 의 시험 빌드는 중앙값 79.5초이다. C4 뒤의 시간은 재지 않았다.
+일반 PR 에서 outbound 시험 빌드가 다시 병목으로 보일 때 이 표의 조건으로 정한다.
 
 모든 조각의 공통 조건:
 
