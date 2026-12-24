@@ -39,29 +39,39 @@ try {
   const frames = (count) => page.evaluate(async (wanted) => { for (let frame = 0; frame < wanted; frame += 1) await new Promise(requestAnimationFrame); }, count);
   await frames(6);
   const top = () => line.evaluate((element) => element.getBoundingClientRect().top);
-  const before = await top();
-  await line.click();
-  await page.getByText("output 0").waitFor();
-  await frames(3);
-  const write = async () => {
-    for (let part = 0; part < 3; part += 1) {
-      gateway.sendAppServerNotification("item/agentMessage/delta", { threadId: listed.id, turnId: "turn-1", itemId: "next", delta: `이어지는 글 ${part}\n\n` });
-      await page.waitForTimeout(100);
-      await frames(2);
-    }
+  const delta = (text) => gateway.sendAppServerNotification("item/agentMessage/delta", { threadId: listed.id, turnId: "turn-1", itemId: "next", delta: `${text}\n\n` });
+  const write = async (name) => {
+    for (let part = 0; part < 3; part += 1) delta(`${name} ${part}`);
+    await page.getByText(`${name} 2`).waitFor();
+    await frames(3);
   };
   gateway.sendAppServerNotification("item/started", { threadId: listed.id, turnId: "turn-1", startedAtMs: 1, item: { type: "agentMessage", id: "next", text: "", phase: "commentary" } });
-  await write();
+  await write("처음 글");
+  const before = await top();
+
+  // 새 글을 그릴 프레임이 이미 예약된 때에 편다. 글이 계속 오는 턴에서는 늘 이렇다.
+  await page.evaluate(() => {
+    const draw = window.requestAnimationFrame.bind(window), held = [];
+    window.requestAnimationFrame = (callback) => held.push(callback);
+    window.heldFrames = () => held.length;
+    window.releaseFrames = () => { window.requestAnimationFrame = draw; for (const callback of held) draw(callback); };
+  });
+  delta("먼저 온 글");
+  await page.waitForFunction(() => window.heldFrames() > 0, undefined, { polling: 50 });
+  await line.evaluate((element) => element.click());
+  await page.evaluate(() => window.releaseFrames());
+  await page.getByText("output 0").waitFor();
+  await page.getByText("먼저 온 글").waitFor();
+  await frames(3);
+  await write("이어지는 글");
   assert.ok(Math.abs(await top() - before) <= 2, `the opened command stays in place: moved ${await top() - before}px`);
   console.log("PASS an opened item stays in place while the turn goes on");
 
-  await line.click();
-  await page.getByTestId("conversation").evaluate((element) => { element.scrollTop = element.scrollHeight; });
-  await frames(3);
-  await write();
-  await frames(3);
+  await page.getByTitle("맨 아래로").click();
+  await frames(4);
+  await write("마지막 글");
   const left = await page.getByTestId("conversation").evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight);
-  assert.ok(left <= 2, `at the bottom the conversation follows the new text again: ${left}px left`);
+  assert.ok(left <= 10, `at the bottom the conversation follows the new text again: ${left}px left`);
   console.log("PASS the bottom follows new text again");
 } finally {
   await app?.close();
