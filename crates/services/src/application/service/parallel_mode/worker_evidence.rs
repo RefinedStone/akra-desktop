@@ -13,7 +13,7 @@ use super::{
     ParallelModeService, acquire_pool_mutation_lock, resolve_workspace_slot_lease_with_runtime,
 };
 
-pub(crate) const EVIDENCE_PREPARATION_NOTICE: &str =
+pub const EVIDENCE_PREPARATION_NOTICE: &str =
     "완료 기준 증거를 기록할 준비가 되지 않았습니다. 작업 실행은 계속합니다.";
 
 #[derive(Clone)]
@@ -23,7 +23,7 @@ pub(super) struct WorkerEvidenceConfiguration {
 }
 
 impl ParallelModeService {
-    pub(crate) fn prepare_worker_evidence_incoming(
+    pub fn prepare_worker_evidence_incoming(
         &self,
         workspace: &str,
         expected: &ParallelModeSlotLeaseSnapshot,

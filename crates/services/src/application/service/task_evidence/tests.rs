@@ -14,8 +14,7 @@ use crate::domain::planning::evidence::*;
 
 use super::*;
 
-pub(crate) mod fixtures;
-use fixtures::*;
+use super::test_support::*;
 mod verification;
 
 #[test]

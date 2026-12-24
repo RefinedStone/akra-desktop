@@ -18,7 +18,8 @@ use crate::application::port::outbound::issue_form_repository_port::{
     StoredIssueFormInstall,
 };
 
-pub const ISSUE_FORM_ASSET: &str = include_str!("../../../assets/issue-automation/akra-work.yml");
+pub const ISSUE_FORM_ASSET: &str =
+    include_str!("../../../../../assets/issue-automation/akra-work.yml");
 
 pub struct IssueFormInstallService {
     git: Arc<dyn IssueFormRepositoryPort>,

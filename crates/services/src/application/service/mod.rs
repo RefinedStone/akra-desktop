@@ -11,12 +11,12 @@ pub mod kernel_command;
 pub mod stored_command;
 pub mod task_delivery_evidence;
 pub mod task_evidence;
-pub(crate) mod task_evidence_maintenance;
+pub mod task_evidence_maintenance;
 pub mod task_verification;
 // conversation_service는 사용자 turn과 app-server 스트림을 대화 단위로 조율한다.
 pub mod conversation_service;
 // github_review_poller_service는 GitHub review thread 상태를 polling 유스케이스로 묶는다.
-pub(crate) mod delegation;
+pub mod delegation;
 pub mod github_review_poller_service;
 pub mod pr_review;
 // review_center는 approval/review inbox와 thread/history 조회를 application read facade로 묶는다.
@@ -66,13 +66,13 @@ pub mod parallel_agent_profile;
 // parallel_mode는 여러 worktree/agent lane을 만들고 배분하는 application 흐름이다.
 pub mod parallel_mode;
 // post_turn_decision은 턴 완료 후 auto-follow, parallel continuation, operator alert를 분리해 결정한다.
-pub(crate) mod post_turn_decision;
+pub mod post_turn_decision;
 // post_turn_evaluation은 완료된 turn 뒤 planning/parallel 후속 평가를 UI 없는 application effect로 실행한다.
 pub mod post_turn_evaluation;
 // planning은 작업 방향, queue, worker 실행, control 명령을 한 도메인 흐름으로 묶는다.
 pub mod planning;
 // prompt_component는 사용자에게 보이지 않는 prompt 조각을 service 내부에서 재사용하게 한다.
-pub(crate) mod prompt_component;
+pub mod prompt_component;
 // pr_validation_query는 durable validation authority를 bounded operator projection으로 조회한다.
 pub mod pr_validation_command;
 pub mod pr_validation_query;
@@ -95,27 +95,27 @@ pub mod work_context;
 // evidence_vault_unlock 은 사용자 확인 뒤에 이슈와 열람 세션에 묶인 Vault 잠금 해제 권한을 준다 (#2422).
 pub mod evidence_vault_unlock;
 // evidence_vault_restore 는 최신 게시본이 저장한 연결과 같을 때만 복원하고, 다르면 보류하고 재연결을 받는다 (#2425).
-pub(crate) mod evidence_vault_lifecycle;
+pub mod evidence_vault_lifecycle;
 pub mod evidence_vault_restore;
 // evidence_vault_backup 은 사용자 승인 뒤에 복구 키로 Vault 백업을 내보내고 가져온다 (#2432).
 pub mod evidence_vault_backup;
 pub mod issue_form_install;
 pub mod issue_source_provenance;
 
-pub(crate) mod desktop_vault_restore;
+pub mod desktop_vault_restore;
 pub mod issue_intervention;
-pub(crate) mod kernel_extensions;
+pub mod kernel_extensions;
 pub mod storage_analysis;
-pub(crate) mod storage_sharing;
+pub mod storage_sharing;
 
 pub mod provider_credentials;
 
 pub mod provider_work;
 
-pub(crate) mod conversation_auxiliary;
+pub mod conversation_auxiliary;
 pub mod conversation_workspace;
 
 pub mod git_operator;
 
-pub(crate) mod goals;
+pub mod goals;
 pub mod pr_creation_offer;

@@ -3,16 +3,16 @@ use crate::domain::operator_alert::OperatorAlert;
 use crate::domain::parallel_mode::ParallelModePostTurnQueueSignal;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PostTurnAutoFollowStopReason {
+pub enum PostTurnAutoFollowStopReason {
     PlanningQueueDrained,
     ParallelSessionCompleted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PostTurnDecision {
+pub struct PostTurnDecision {
     pub(crate) auto_follow_stop_reason: PostTurnAutoFollowStopReason,
     pub(crate) parallel_queue_signal: Option<ParallelModePostTurnQueueSignal>,
-    pub(crate) operator_alerts: Vec<OperatorAlert>,
+    pub operator_alerts: Vec<OperatorAlert>,
 }
 
 pub(crate) fn decide_parallel_official_completion_post_turn(

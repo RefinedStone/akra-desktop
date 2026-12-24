@@ -15,7 +15,7 @@ fn slot_lease_relative_path(slot_id: &str) -> PathBuf {
 
 // 특정 slot lease mirror 파일의 최종 경로를 계산한다. pool inspector와 테스트가 같은 helper를
 // 쓰므로 실제 저장 위치와 검증 위치가 갈라지지 않는다.
-pub(in crate::application::service::parallel_mode) fn slot_lease_file_path(
+pub fn slot_lease_file_path(
     // pool_root는 병렬 worktree pool의 루트이다. slot worktree 자체가 아니라 root 아래
     // `.leases`에 기록해야 cleanup 중 worktree 내용 변화와 lease metadata가 분리된다.
     pool_root: &Path,
@@ -42,7 +42,7 @@ FD-anchored private atomic mirror capability로 기록한다. application은 임
 */
 // 새 slot generation의 최초 lease를 영속화한다. 기존 generation의 lifecycle state 변경은
 // `transition_slot_lease`가 양쪽 store에 exact previous-snapshot CAS를 적용한다.
-pub(in crate::application::service::parallel_mode) fn write_slot_lease(
+pub fn write_slot_lease(
     // planning_authority는 runtime projection의 source of truth이다. SQLite adapter든
     // 테스트 fake든 같은 port를 통해 lease row를 갱신한다.
     planning_authority: &dyn PlanningAuthorityPort,
@@ -96,7 +96,7 @@ pub(in crate::application::service::parallel_mode) fn write_slot_lease(
         .map_err(|error| format!("failed to persist slot lease `{}`: {error}", lease.slot_id))
 }
 
-pub(in crate::application::service::parallel_mode) fn transition_slot_lease(
+pub fn transition_slot_lease(
     planning_authority: &dyn PlanningAuthorityPort,
     runtime: &dyn ParallelModeRuntimePort,
     workspace_dir: &str,

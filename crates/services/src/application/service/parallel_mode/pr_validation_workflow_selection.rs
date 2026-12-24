@@ -309,7 +309,7 @@ mod tests {
     #[test]
     fn shared_collector_fixture_selects_the_same_run_and_attempt() {
         let fixture: SelectionFixture = serde_json::from_str(include_str!(
-            "../../../../tests/fixtures/pr_validation_workflow_selection.json"
+            "../../../../../../tests/fixtures/pr_validation_workflow_selection.json"
         ))
         .unwrap();
 

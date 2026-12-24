@@ -32,7 +32,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-pub(crate) struct DesktopVaultRestoreDependencies {
+pub struct DesktopVaultRestoreDependencies {
     pub supported: bool,
     pub snapshots: Arc<dyn IssueSnapshotPort>,
     pub unlock: Arc<EvidenceVaultUnlockService>,
@@ -75,7 +75,7 @@ enum RestoreWork {
     Final(SessionAccess),
 }
 
-pub(crate) struct DesktopVaultRestoreService {
+pub struct DesktopVaultRestoreService {
     dependencies: DesktopVaultRestoreDependencies,
     cancelled: AtomicBool,
     deadline: Instant,
@@ -84,7 +84,7 @@ pub(crate) struct DesktopVaultRestoreService {
 }
 
 impl DesktopVaultRestoreService {
-    pub(crate) fn new(dependencies: DesktopVaultRestoreDependencies, lifetime: Duration) -> Self {
+    pub fn new(dependencies: DesktopVaultRestoreDependencies, lifetime: Duration) -> Self {
         let session = dependencies.unlock.begin_session();
         Self {
             dependencies,

@@ -1854,6 +1854,8 @@ fn with_current_crate_target(filter: &str) -> String {
             "akra_ade::adapter::outbound",
             "akra_outbound::adapter::outbound",
         )
+        // 루트의 application 계층에는 제품 코드가 없다.
+        .replace("akra_ade::application", "akra_services::application")
 }
 
 fn concise_trace_settings() -> TraceSettings {
@@ -1884,7 +1886,7 @@ fn concise_trace_filter() -> String {
 fn planning_trace_filter() -> String {
     format!(
         "{AKRA_EVENT_TARGET}=debug,\
-         akra_ade::application::service::planning=trace,\
+         akra_services::application::service::planning=trace,\
          akra_ade::adapter::inbound::tui::app::turn_submission_runtime::post_turn_execution=trace,\
          akra_outbound::adapter::outbound::app_server::planning_worker=trace,\
          akra_outbound::adapter::outbound::app_server=debug,\
@@ -2194,6 +2196,7 @@ mod tests {
         assert!(names.iter().any(|name| name == "akra_native"));
         assert!(names.iter().any(|name| name == "akra_outbound"));
         assert!(names.iter().any(|name| name == "akra_platform"));
+        assert!(names.iter().any(|name| name == "akra_services"));
         for filter in [
             concise_trace_filter(),
             with_current_crate_target("codex_exec_loop_native=debug,warn"),
@@ -2240,6 +2243,15 @@ mod tests {
             assert_eq!(
                 trace_filter_from_rust_log_value(&format!("{old}::adapter::outbound::git=debug")),
                 Some("akra_outbound::adapter::outbound::git=debug".to_string())
+            );
+            assert_eq!(
+                trace_filter_from_rust_log_value(&format!(
+                    "{old}::application::service::planning=debug,{old}::application=info"
+                )),
+                Some(
+                    "akra_services::application::service::planning=debug,akra_services::application=info"
+                        .to_string()
+                )
             );
         }
         assert_eq!(

@@ -49,7 +49,7 @@ pub type PlanningRuntimeProjection = RuntimeProjection;
 pub type PlanningRuntimeWorkspaceStatus = RuntimeWorkspaceStatus;
 
 impl PlanningPromptService {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn new(
         planning_workspace_port: Arc<dyn PlanningWorkspacePort>,
         planning_validation_service: PlanningValidationService,

@@ -26,7 +26,7 @@ type DelegationStore = Arc<dyn DelegationStorePort>;
 type SelectedAccount<'a> = BoxFuture<'a, Option<(String, [u8; 32])>>;
 
 #[derive(Clone, Copy)]
-pub(crate) struct InteractiveBackends<'a> {
+pub struct InteractiveBackends<'a> {
     pub chat: &'a dyn AgentBackendPort,
     pub codex: &'a dyn AgentBackendPort,
     /// dot 메시지 방 백엔드이다 (plan 43). dots 클라우드가 꺼졌으면 없다.
@@ -46,7 +46,7 @@ impl<'a> InteractiveBackends<'a> {
     }
 }
 
-pub(crate) struct DelegationCoordinator {
+pub struct DelegationCoordinator {
     now: Box<dyn Fn() -> i64 + Send + Sync>,
 }
 
@@ -57,11 +57,11 @@ enum Source<'a> {
 }
 
 impl DelegationCoordinator {
-    pub(crate) fn new(now: impl Fn() -> i64 + Send + Sync + 'static) -> Self {
+    pub fn new(now: impl Fn() -> i64 + Send + Sync + 'static) -> Self {
         Self { now: Box::new(now) }
     }
 
-    pub(crate) async fn reconcile<'a>(
+    pub async fn reconcile<'a>(
         &'a self,
         store: &'a DelegationStore,
         job: Job,

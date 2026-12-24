@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 impl DelegationCoordinator {
     /// Only a matching PR journal entry can revoke this watcher's earlier revision.
-    pub(crate) fn cancel_superseded_reviews(
+    pub fn cancel_superseded_reviews(
         store: &DelegationStore,
         target: &GithubPullRequestTarget,
         record: impl Fn(&str) -> Result<Option<ReviewRecord>>,
@@ -30,7 +30,7 @@ impl DelegationCoordinator {
         Ok(())
     }
 
-    pub(crate) async fn drive_review(
+    pub async fn drive_review(
         &self,
         store: &DelegationStore,
         route: Route,

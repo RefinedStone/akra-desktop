@@ -1,7 +1,7 @@
 use super::*;
 use std::sync::Mutex;
 
-use crate::application::service::issue_feedback::tests::support::{
+use crate::application::service::issue_feedback::test_support::{
     FakePolicy, FakeStore, pending_record,
 };
 use crate::domain::issue_automation::feedback::{

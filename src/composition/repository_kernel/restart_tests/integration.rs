@@ -197,7 +197,7 @@ fn completed_and_pending_binding_pauses_close_both_graphs_before_clientless_star
 fn clientless_restart_and_manual_attach_keep_one_host_verification_owner() {
     let f = Fixture::new();
     f.select(IssueAutonomyLevel::Gated);
-    let host = crate::application::service::task_verification::tests::Fixture::new();
+    let host = crate::application::service::task_verification::test_support::Fixture::new();
     let service = host.service.clone();
     let handle = TaskVerificationHandle::default();
     let attached_handle = handle.clone();

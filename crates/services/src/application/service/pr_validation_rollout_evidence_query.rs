@@ -1588,7 +1588,7 @@ mod tests {
 
     const CHECKED_IN_EVIDENCE: &[u8] = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/docs/validation/artifacts/post-merge-validation-rollout-2026-08-10/evidence.json"
+        "/../../docs/validation/artifacts/post-merge-validation-rollout-2026-08-10/evidence.json"
     ));
 
     #[derive(Default)]

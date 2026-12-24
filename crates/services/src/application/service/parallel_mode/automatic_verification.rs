@@ -59,20 +59,20 @@ impl TaskVerificationContinuation for AutomaticCompletionContinuation {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static BEFORE_COMPLETION_COMMIT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(test)]
-pub(crate) fn set_before_automatic_completion_commit_hook(hook: impl FnOnce() + 'static) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_before_automatic_completion_commit_hook(hook: impl FnOnce() + 'static) {
     BEFORE_COMPLETION_COMMIT.with(|slot| {
         assert!(slot.replace(Some(Box::new(hook))).is_none());
     });
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn run_before_automatic_completion_commit_hook() {
     BEFORE_COMPLETION_COMMIT.with(|slot| {
         if let Some(hook) = slot.take() {
@@ -198,12 +198,12 @@ impl ParallelModeService {
             result,
             AutomaticTaskVerificationOutcome::AwaitingUser { .. }
         ) {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             run_before_automatic_completion_commit_hook();
             return Ok(result);
         }
         self.require_automatic_completion_current(workspace, expected, continuation.as_ref())?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         run_before_automatic_completion_commit_hook();
         Ok(result)
     }

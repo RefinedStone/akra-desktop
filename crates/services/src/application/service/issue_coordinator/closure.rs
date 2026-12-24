@@ -14,7 +14,7 @@ use crate::domain::issue_work::IssueReference;
 use anyhow::Result;
 
 /// 승인 요청만 생성한다. 실행 permit·재구현·provider 쓰기를 수행하지 않는다.
-pub(super) fn reconcile(
+pub fn reconcile(
     service: &IssueCoordinatorService,
     issue: &IssueReference,
     cancel: &IssueCollectionCancellation,

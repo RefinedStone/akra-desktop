@@ -1,7 +1,7 @@
 //! Host-owned extension admission, activation and durable job lifetime.
 mod inbound;
 mod jobs;
-pub(crate) mod registry;
+pub mod registry;
 mod retention;
 #[cfg(test)]
 mod tests;
@@ -26,7 +26,7 @@ const MAX_JOBS: usize = 128;
 const MAX_RECEIPTS: usize = 512;
 const MAX_ACTIVE_JOBS: usize = 8;
 
-pub(crate) struct ExtensionJobContext {
+pub struct ExtensionJobContext {
     pub context: ExtensionContext,
     pub job_id: String,
     cancel: Arc<AtomicBool>,
@@ -55,7 +55,7 @@ struct RuntimeState {
     cleanup_claims: BTreeSet<String>,
     stopped: bool,
 }
-pub(crate) struct ExtensionService {
+pub struct ExtensionService {
     registry: ExtensionRegistry,
     store: Arc<dyn ExtensionStateStorePort>,
     scope: ExtensionScope,

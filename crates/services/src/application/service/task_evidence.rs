@@ -30,8 +30,10 @@ use super::parallel_mode::evidence::{snapshot_worker_tree, with_running_worker};
 mod human_review;
 mod preview;
 mod query;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;
 mod verification;
 
 pub struct TaskEvidenceService {

@@ -8,10 +8,8 @@ use crate::domain::parallel_mode::{
 };
 use chrono::Utc;
 use std::path::Path;
-mod store;
-pub(super) use self::store::agent_session_detail_record_path;
-#[cfg(test)]
-pub(super) use self::store::read_agent_session_detail_record;
+pub mod store;
+pub use self::store::agent_session_detail_record_path;
 use self::store::{
     AgentSessionDetailStoreWriteOutcome, push_session_history, update_agent_session_detail_record,
     update_agent_session_detail_record_with_outcome, write_agent_session_detail_record,
@@ -29,7 +27,7 @@ slot id만으로는 같은 slot을 재사용한 과거 이력과 현재 lease를
 복구 중 변경될 수 있다. lease가 제공하는 session_key를 공통 키로 쓰면 supervisor,
 distributor, store가 같은 agent 실행을 추적할 수 있다.
 */
-pub(super) fn lease_session_key(lease: &ParallelModeSlotLeaseSnapshot) -> String {
+pub fn lease_session_key(lease: &ParallelModeSlotLeaseSnapshot) -> String {
     lease.session_key()
 }
 
@@ -50,7 +48,7 @@ pub(super) fn build_assigned_session_detail(
         },
     )
 }
-pub(super) fn record_assigned_session_detail(
+pub fn record_assigned_session_detail(
     planning_authority: &dyn PlanningAuthorityPort,
     runtime: &dyn ParallelModeRuntimePort,
     workspace_dir: &str,
@@ -83,7 +81,7 @@ thread prepared 기록은 app-server가 thread id를 알려준 시점의 흔적�
 slot 작업에 연결되었는지 추적할 수 있어야 한다. 그래서 state_label은 starting으로 두고
 history에 thread id를 남긴다.
 */
-pub(super) fn record_thread_prepared_session_detail(
+pub fn record_thread_prepared_session_detail(
     planning_authority: &dyn PlanningAuthorityPort,
     runtime: &dyn ParallelModeRuntimePort,
     workspace_dir: &str,
@@ -111,7 +109,7 @@ pub(super) fn record_thread_prepared_session_detail(
         },
     )
 }
-pub(super) fn record_running_session_detail(
+pub fn record_running_session_detail(
     planning_authority: &dyn PlanningAuthorityPort,
     runtime: &dyn ParallelModeRuntimePort,
     workspace_dir: &str,

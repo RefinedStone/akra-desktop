@@ -3,7 +3,7 @@ use super::*;
 use crate::application::port::inbound::task_delivery_evidence_port::TaskDeliveryEvidenceIntegration;
 use crate::domain::planning::delivery_evidence::TaskEvidenceDeliveryStage;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::cell::RefCell;
 
 use crate::application::service::parallel_mode::git_sequence::{GitCommandStep, run_git_sequence};
@@ -24,16 +24,14 @@ use self::integration::{
     format_conflict_file_suffix, prepare_distributor_integration_worktree,
 };
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static BEFORE_DISTRIBUTOR_CLEANUP_LOCK_HOOK: RefCell<Option<Box<dyn FnOnce()>>> =
         RefCell::new(None);
 }
 
-#[cfg(test)]
-pub(in crate::application::service::parallel_mode) fn install_before_distributor_cleanup_lock_hook(
-    hook: impl FnOnce() + 'static,
-) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn install_before_distributor_cleanup_lock_hook(hook: impl FnOnce() + 'static) {
     BEFORE_DISTRIBUTOR_CLEANUP_LOCK_HOOK.with(|slot| {
         let previous = slot.borrow_mut().replace(Box::new(hook));
         assert!(
@@ -43,7 +41,7 @@ pub(in crate::application::service::parallel_mode) fn install_before_distributor
     });
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn run_before_distributor_cleanup_lock_hook() {
     BEFORE_DISTRIBUTOR_CLEANUP_LOCK_HOOK.with(|slot| {
         if let Some(hook) = slot.borrow_mut().take() {
@@ -52,7 +50,7 @@ fn run_before_distributor_cleanup_lock_hook() {
     });
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn run_before_distributor_cleanup_lock_hook() {}
 
 /*

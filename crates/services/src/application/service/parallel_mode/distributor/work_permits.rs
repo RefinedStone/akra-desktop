@@ -104,7 +104,7 @@ pub(super) fn permit_wait_is_ready(
         .is_ok_and(|decision| decision.blocked_reason().is_none())
 }
 
-pub(super) enum WorkOrderPermitWaitRecheck {
+pub enum WorkOrderPermitWaitRecheck {
     NotWaiting,
     Waiting,
     Retry(String),
@@ -112,7 +112,7 @@ pub(super) enum WorkOrderPermitWaitRecheck {
 
 /// Only a work-order permit wait or typed evidence wait may yield its place in the queue.
 /// Existing operator, conflict, and cleanup blocks retain their previous ordering.
-pub(super) fn select_permitted_queue_head(
+pub fn select_permitted_queue_head(
     authority: &dyn PlanningAuthorityPort,
     runtime: &dyn ParallelModeRuntimePort,
     evidence_gate: &dyn TaskDeliveryEvidenceGatePort,

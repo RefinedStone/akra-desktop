@@ -36,7 +36,7 @@ use crate::domain::issue_work::{IssueProjectScope, IssueProvider, IssueReference
 pub const ISSUE_DISCOVERY_PAGE_SIZE: u16 = 25;
 pub const ISSUE_RESYNC_BATCH_SIZE: u16 = 10;
 const MODE_CAS_ATTEMPTS: usize = 3;
-pub(crate) mod jira;
+pub mod jira;
 mod linear;
 
 /// One explicitly selected connected source and the policy version that selected it.
@@ -78,7 +78,7 @@ impl ConnectedSelection {
 
 /// 서로 독립적인 저장 장부를 조립하는 동안 사실이 바뀌었다. 조회 전체만 한 번 다시 읽는다.
 #[derive(Debug)]
-pub(super) struct IssueDetailSnapshotChanged;
+pub struct IssueDetailSnapshotChanged;
 
 impl std::fmt::Display for IssueDetailSnapshotChanged {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -239,7 +239,7 @@ impl IssueCollectionService {
         self
     }
 
-    pub(crate) fn automation_store(&self) -> Arc<dyn IssueAutomationStorePort> {
+    pub fn automation_store(&self) -> Arc<dyn IssueAutomationStorePort> {
         self.store.clone()
     }
 
@@ -552,8 +552,8 @@ impl IssueCollectionService {
     }
 
     /// 기존 fixture가 실제 검증 완료 분기를 거치게 하는 시험 전용 준비다.
-    #[cfg(test)]
-    pub(crate) fn set_mode_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_mode_for_test(
         &self,
         mode: IssueCollectionMode,
     ) -> Result<IssueCollectionModeChange> {
@@ -1051,6 +1051,3 @@ fn mode_label(mode: Option<IssueCollectionMode>) -> &'static str {
         None => "기본 관찰",
     }
 }
-
-#[cfg(test)]
-mod tests;

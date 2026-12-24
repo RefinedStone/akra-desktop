@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 
 /// Off/Observe/Propose inheritance preserves the legacy file hash. Automatic starts require a runtime choice.
-pub(crate) fn effective_policy(
+pub fn effective_policy(
     mut file: ResolvedIssueAutomationPolicy,
     selection: &IssueAutonomySelection,
 ) -> ResolvedIssueAutomationPolicy {
@@ -47,7 +47,7 @@ pub(crate) fn effective_policy(
     }
     file
 }
-pub(crate) fn resolve_runtime_policy(
+pub fn resolve_runtime_policy(
     workspace: &str,
     store: &dyn IssueAutomationStorePort,
     policy: &IssueAutomationPolicyService,

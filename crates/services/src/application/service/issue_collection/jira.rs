@@ -21,7 +21,7 @@ pub(super) struct ConnectedSourceContext {
 
 /// Prefer the existing tracked owner, then the collection's binding and existing source binding.
 /// The derived ID is byte-for-byte the existing collection store's first-discovery ID.
-pub(crate) fn binding_for_source(
+pub fn binding_for_source(
     workspace: &str,
     store: &dyn IssueAutomationStorePort,
     repository: &IssueSourceRepository,

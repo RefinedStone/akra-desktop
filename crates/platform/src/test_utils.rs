@@ -118,6 +118,19 @@ impl Drop for NativeTestTimer {
     }
 }
 
+pub fn json_payload_contains(value: &serde_json::Value, needle: &str) -> bool {
+    match value {
+        serde_json::Value::String(value) => value.contains(needle),
+        serde_json::Value::Array(values) => values
+            .iter()
+            .any(|value| json_payload_contains(value, needle)),
+        serde_json::Value::Object(values) => values
+            .values()
+            .any(|value| json_payload_contains(value, needle)),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

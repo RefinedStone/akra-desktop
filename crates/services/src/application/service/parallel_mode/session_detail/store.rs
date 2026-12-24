@@ -197,7 +197,7 @@ root 아래의 JSON mirror를 통해 runtime session history를 빠르게 복원
 깨졌으면 `None`으로 접어 caller가 새 detail을 만들거나 authority-backed snapshot을 계속 쓰게
 한다.
 */
-pub(crate) fn read_agent_session_detail_record(
+pub fn read_agent_session_detail_record(
     runtime: &dyn ParallelModeRuntimePort,
     pool_root: &Path,
     session_key: &str,
@@ -299,7 +299,7 @@ session_key는 slot/task/agent/branch 정보가 섞인 logical key라서 파일�
 문자와 `-`, `_`만 남겨 platform-neutral JSON filename을 만든다. 같은 sanitization을 read와
 write가 공유하므로 mirror lookup이 안정적으로 맞물린다.
 */
-pub(crate) fn agent_session_detail_record_path(pool_root: &Path, session_key: &str) -> PathBuf {
+pub fn agent_session_detail_record_path(pool_root: &Path, session_key: &str) -> PathBuf {
     let mut filename = String::new();
     // session_key의 의미 있는 ASCII segment는 보존하고 path separator나 기호는 `_`로 접는다.
     for ch in session_key.chars() {

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::cell::RefCell;
 
 use chrono::Utc;
@@ -40,16 +40,14 @@ use crate::domain::parallel_mode::{
 };
 use crate::domain::planning::TaskStatus;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static BEFORE_DISTRIBUTOR_ATTESTATION_PERSIST_HOOK: RefCell<Option<Box<dyn FnOnce()>>> =
         RefCell::new(None);
 }
 
-#[cfg(test)]
-pub(in crate::application::service::parallel_mode) fn install_before_distributor_attestation_persist_hook(
-    hook: impl FnOnce() + 'static,
-) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn install_before_distributor_attestation_persist_hook(hook: impl FnOnce() + 'static) {
     BEFORE_DISTRIBUTOR_ATTESTATION_PERSIST_HOOK.with(|slot| {
         let previous = slot.borrow_mut().replace(Box::new(hook));
         assert!(
@@ -59,7 +57,7 @@ pub(in crate::application::service::parallel_mode) fn install_before_distributor
     });
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn run_before_distributor_attestation_persist_hook() {
     BEFORE_DISTRIBUTOR_ATTESTATION_PERSIST_HOOK.with(|slot| {
         if let Some(hook) = slot.borrow_mut().take() {
@@ -68,7 +66,7 @@ fn run_before_distributor_attestation_persist_hook() {
     });
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn run_before_distributor_attestation_persist_hook() {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -294,7 +292,7 @@ pub(super) fn register_distributor_pr_validation_with_ports(
     }
 }
 
-pub(super) fn attest_distributor_pr_validation_with_ports(
+pub fn attest_distributor_pr_validation_with_ports(
     planning_authority: &dyn PlanningAuthorityPort,
     runtime: &dyn ParallelModeRuntimePort,
     workspace_dir: &str,
@@ -1038,7 +1036,7 @@ fn actionable_findings(
     Ok(findings)
 }
 
-pub(crate) fn remediation_key(
+pub fn remediation_key(
     record_key: &PrValidationRecordKey,
     finding: &PrValidationFinding,
 ) -> PrValidationRemediationKey {

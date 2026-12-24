@@ -140,7 +140,7 @@ impl IssueBindingAdmission {
     }
 
     /// 저장과 메모리 차단 사이에 새 guard가 들어오지 못하게 한다.
-    pub(crate) fn begin_transition<T>(
+    pub fn begin_transition<T>(
         &self,
         binding_id: &IssueAutomationBindingId,
         persist: impl FnOnce() -> Result<(T, IssueBindingPauseState)>,
@@ -197,7 +197,7 @@ impl IssueBindingAdmission {
     }
 
     /// 이미 시작한 효과의 ACK/Unknown이 확정될 때까지 완료 영수증을 만들지 않는다.
-    pub(crate) fn finish_if_drained<T>(
+    pub fn finish_if_drained<T>(
         &self,
         binding_id: &IssueAutomationBindingId,
         generation: u64,

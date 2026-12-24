@@ -9,12 +9,12 @@ use crate::application::port::inbound::planning_recovery_port::{
 use crate::application::port::outbound::planning_legacy_namespace_port::PlanningLegacyNamespacePort;
 
 /// 쓰기 가능한 planning 서비스 그래프를 초기화하지 않고 복구 진단과 구형 DB 가져오기를 제공한다.
-pub(crate) struct PlanningRecoveryService {
+pub struct PlanningRecoveryService {
     legacy_namespace: Arc<dyn PlanningLegacyNamespacePort>,
 }
 
 impl PlanningRecoveryService {
-    pub(crate) fn new(legacy_namespace: Arc<dyn PlanningLegacyNamespacePort>) -> Self {
+    pub fn new(legacy_namespace: Arc<dyn PlanningLegacyNamespacePort>) -> Self {
         Self { legacy_namespace }
     }
 }

@@ -4,7 +4,7 @@ use anyhow::{Result, bail};
 
 /// 확인된 외부 승인으로부터 composition이 만드는 비직렬화 capability다.
 /// 일반 System mutation의 사용자 기준 소유권 검사는 바꾸지 않는다.
-pub(crate) struct VerifiedWorkOrderAcceptance {
+pub struct VerifiedWorkOrderAcceptance {
     workspace: String,
     work_order_id: String,
     pub(super) receipt_digest: String,
@@ -12,7 +12,7 @@ pub(crate) struct VerifiedWorkOrderAcceptance {
 }
 
 impl VerifiedWorkOrderAcceptance {
-    pub(crate) fn from_verified_receipt(
+    pub fn from_verified_receipt(
         workspace: &str,
         work_order_id: &str,
         receipt_digest: String,

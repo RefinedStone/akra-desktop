@@ -22,8 +22,6 @@ use super::super::{
     branch_exists, current_timestamp, record_cleaned_session_detail,
     record_failed_start_dispatch_block, record_failed_start_session_detail,
 };
-#[cfg(test)]
-use super::acquire_pool_mutation_lock;
 use super::{
     AKRA_AGENT_BRANCH_PREFIX, DEFAULT_POOL_SIZE, GitWorktreeRecord, PoolMutationLock,
     SlotGitStatus, current_branch_name, derive_default_pool_root, git_command_directory,
@@ -35,7 +33,7 @@ use super::{
 
 const STALE_LEASED_SLOT_RELEASE_AFTER_SECS: i64 = 120;
 
-pub(in crate::application::service::parallel_mode) enum PoolSlotCleanupLeaseAuthority<'a> {
+pub enum PoolSlotCleanupLeaseAuthority<'a> {
     CleanupPending(&'a ParallelModeSlotLeaseSnapshot),
     UnstartedWorkOrder(&'a ParallelModeSlotLeaseSnapshot),
     NoLease,
@@ -86,17 +84,17 @@ impl PoolSlotCleanupLeaseAuthority<'_> {
     }
 }
 
-pub(in crate::application::service::parallel_mode) struct PoolSlotCleanupIdentity<'a> {
-    repo_root: &'a str,
+pub struct PoolSlotCleanupIdentity<'a> {
+    pub repo_root: &'a str,
     canonical_repo_root: &'a Path,
     pool_root: &'a Path,
-    slot_id: &'a str,
+    pub slot_id: &'a str,
     slot_path: &'a Path,
     branch_name: &'a str,
 }
 
 impl<'a> PoolSlotCleanupIdentity<'a> {
-    pub(in crate::application::service::parallel_mode) fn new(
+    pub fn new(
         repo_root: &'a str,
         canonical_repo_root: &'a Path,
         pool_root: &'a Path,
@@ -114,10 +112,7 @@ impl<'a> PoolSlotCleanupIdentity<'a> {
         }
     }
 
-    pub(in crate::application::service::parallel_mode) fn validate(
-        &self,
-        runtime: &dyn ParallelModeRuntimePort,
-    ) -> Result<(), String> {
+    pub fn validate(&self, runtime: &dyn ParallelModeRuntimePort) -> Result<(), String> {
         self.validate_worktree_registration(runtime, true)
     }
 
@@ -822,7 +817,7 @@ pub(in crate::application::service::parallel_mode) fn cleanup_slot_to_ref_locked
     )
 }
 
-fn cleanup_slot_to_ref_with_hooks_locked<BeforeDetach, AfterDetach>(
+pub fn cleanup_slot_to_ref_with_hooks_locked<BeforeDetach, AfterDetach>(
     planning_authority: &dyn PlanningAuthorityPort,
     runtime: &dyn ParallelModeRuntimePort,
     identity: &PoolSlotCleanupIdentity<'_>,
@@ -994,48 +989,6 @@ where
         .is_ok_and(SlotGitStatus::is_clean_baseline)
 }
 
-#[cfg(test)]
-pub(in crate::application::service::parallel_mode) fn cleanup_slot_to_ref_with_hooks<
-    BeforeDetach,
-    AfterDetach,
->(
-    planning_authority: &dyn PlanningAuthorityPort,
-    runtime: &dyn ParallelModeRuntimePort,
-    identity: &PoolSlotCleanupIdentity<'_>,
-    baseline_ref: &str,
-    before_detach: BeforeDetach,
-    after_detach: AfterDetach,
-) -> bool
-where
-    BeforeDetach: FnOnce(),
-    AfterDetach: FnOnce(),
-{
-    let Ok(mutation_lock) =
-        acquire_pool_mutation_lock(planning_authority, runtime, identity.repo_root)
-    else {
-        return false;
-    };
-    let Ok(projection) = planning_authority.load_runtime_projections(identity.repo_root) else {
-        return false;
-    };
-    let authority = match projection.slot_leases.get(identity.slot_id) {
-        Some(lease) if lease.state == ParallelModeSlotLeaseState::CleanupPending => {
-            PoolSlotCleanupLeaseAuthority::CleanupPending(lease)
-        }
-        None => PoolSlotCleanupLeaseAuthority::NoLease,
-        Some(_) => return false,
-    };
-    cleanup_slot_to_ref_with_hooks_locked(
-        planning_authority,
-        runtime,
-        identity,
-        baseline_ref,
-        authority,
-        &mutation_lock,
-        (before_detach, after_detach),
-    )
-}
-
 fn resolve_commit_oid(
     runtime: &dyn ParallelModeRuntimePort,
     repo_root: &str,
@@ -1187,7 +1140,7 @@ pub(in crate::application::service::parallel_mode) fn branch_patch_is_integrated
             .all(|line| line.trim_start().starts_with('-'))
 }
 
-pub(in crate::application::service::parallel_mode) fn delete_cleaned_slot_branch_if_unchanged(
+pub fn delete_cleaned_slot_branch_if_unchanged(
     runtime: &dyn ParallelModeRuntimePort,
     repo_root: &str,
     branch_name: &str,
@@ -1215,7 +1168,7 @@ branch를 직접 checkout하지 않고 detached baseline으로 두는 이유는 
 branch를 소유하지 않는 중립 상태여야 다음 lease가 새 agent branch를 안전하게 만들 수 있기
 때문이다.
 */
-pub(in crate::application::service::parallel_mode) fn reset_slot_worktree_to_ref(
+pub fn reset_slot_worktree_to_ref(
     runtime: &dyn ParallelModeRuntimePort,
     slot_path: &Path,
     baseline_ref: &str,

@@ -1,4 +1,4 @@
-pub(crate) mod acceptance;
+pub mod acceptance;
 mod supplemental;
 use acceptance::VerifiedWorkOrderAcceptance;
 use std::sync::Arc;
@@ -73,7 +73,7 @@ impl PlanningWorkOrderService {
         self.register_work_order_at(request, Utc::now())
     }
 
-    pub(crate) fn register_work_order_with_acceptance(
+    pub fn register_work_order_with_acceptance(
         &self,
         request: PlanningWorkOrderRequest,
         acceptance: VerifiedWorkOrderAcceptance,

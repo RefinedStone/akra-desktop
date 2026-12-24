@@ -38,7 +38,7 @@ pub struct TurnActivityRegistry {
 }
 
 impl TurnActivityRegistry {
-    pub(crate) fn with_observed_turns(observed_turns: Arc<dyn ObservedTurnPort>) -> Self {
+    pub fn with_observed_turns(observed_turns: Arc<dyn ObservedTurnPort>) -> Self {
         Self {
             inner: Mutex::default(),
             observed_turns: Some(observed_turns),
@@ -47,7 +47,7 @@ impl TurnActivityRegistry {
     }
 
     /// 클라이언트 턴의 `gh pr create` 명령을 그 폴더의 커널에 넘긴다 (#2819).
-    pub(crate) fn with_observed_commands(
+    pub fn with_observed_commands(
         mut self,
         observed_commands: Arc<dyn ObservedCommandPort>,
     ) -> Self {

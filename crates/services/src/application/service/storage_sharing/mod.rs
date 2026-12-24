@@ -4,7 +4,7 @@ mod model;
 mod projection;
 mod prompt;
 mod response_guard;
-pub(crate) use model::*;
+pub use model::*;
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -43,7 +43,7 @@ struct Store {
     previews: BTreeMap<String, PreviewRecord>,
     grants: BTreeMap<String, GrantRecord>,
 }
-pub(crate) struct StorageSharingService {
+pub struct StorageSharingService {
     storage: StorageAnalysisService,
     store: Mutex<Store>,
     cursor_key: hmac::Key,
@@ -57,7 +57,7 @@ struct SharedCursor {
 }
 
 impl StorageSharingService {
-    pub(crate) fn new(storage: StorageAnalysisService) -> Self {
+    pub fn new(storage: StorageAnalysisService) -> Self {
         Self {
             storage,
             store: Mutex::new(Store::default()),
@@ -65,7 +65,7 @@ impl StorageSharingService {
         }
     }
 
-    pub(crate) fn preview(
+    pub fn preview(
         &self,
         caller: &StorageShareCaller,
         request: SharePreviewRequest,
@@ -119,7 +119,7 @@ impl StorageSharingService {
         Ok(value)
     }
 
-    pub(crate) fn create(
+    pub fn create(
         &self,
         caller: &StorageShareCaller,
         request: ShareCreateRequest,
@@ -183,7 +183,7 @@ impl StorageSharingService {
         Ok(grant)
     }
 
-    pub(crate) fn revoke(&self, caller: &StorageShareCaller, grant_id: &str) -> Result<()> {
+    pub fn revoke(&self, caller: &StorageShareCaller, grant_id: &str) -> Result<()> {
         caller.check()?;
         let mut store = self.store.lock().unwrap();
         if let Some(grant) = store.grants.get(grant_id) {
@@ -198,7 +198,7 @@ impl StorageSharingService {
 
     /// Called before a new scan is admitted and after disable/cleanup. Existing conversation text
     /// cannot be recalled, but every later query/reference resolution fails closed.
-    pub(crate) fn invalidate(&self) {
+    pub fn invalidate(&self) {
         let mut store = self.store.lock().unwrap();
         store.epoch = store.epoch.wrapping_add(1);
         store.previews.clear();
@@ -206,7 +206,7 @@ impl StorageSharingService {
     }
 
     /// Retention of one old job must not revoke a newer snapshot\'s shares.
-    pub(crate) fn invalidate_snapshot(&self, snapshot_id: &str) {
+    pub fn invalidate_snapshot(&self, snapshot_id: &str) {
         let mut store = self.store.lock().unwrap();
         store.epoch = store.epoch.wrapping_add(1);
         store
@@ -217,7 +217,7 @@ impl StorageSharingService {
             .retain(|_, record| record.value.snapshot_id != snapshot_id);
     }
 
-    pub(crate) fn get_node(
+    pub fn get_node(
         &self,
         caller: &StorageShareCaller,
         request: SharedNodeRequest,
@@ -237,7 +237,7 @@ impl StorageSharingService {
         Ok(answer)
     }
 
-    pub(crate) fn list_children(
+    pub fn list_children(
         &self,
         caller: &StorageShareCaller,
         request: SharedQueryRequest,
@@ -245,7 +245,7 @@ impl StorageSharingService {
         self.page(caller, request, false)
     }
 
-    pub(crate) fn find_hotspots(
+    pub fn find_hotspots(
         &self,
         caller: &StorageShareCaller,
         request: SharedQueryRequest,
@@ -351,7 +351,7 @@ impl StorageSharingService {
         Ok(response)
     }
 
-    pub(crate) fn resolve(
+    pub fn resolve(
         &self,
         caller: &StorageShareCaller,
         request: ResolveEvidenceRequest,

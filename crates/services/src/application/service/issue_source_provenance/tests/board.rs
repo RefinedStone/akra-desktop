@@ -6,7 +6,7 @@ use crate::application::port::outbound::issue_board_field_port::{
     IssueBoardField, IssueBoardFieldWriteRequest, IssueBoardFieldWriteResponse, IssueBoardItem,
     IssueBoardItemsReadRequest, IssueBoardItemsResponse,
 };
-use crate::application::service::issue_feedback::tests::support::{
+use crate::application::service::issue_feedback::test_support::{
     FakePolicy, FakeStore, pending_record,
 };
 use crate::domain::issue_automation::feedback::{

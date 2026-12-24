@@ -55,11 +55,8 @@ impl IssueCoordinatorService {
         self
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_arbiter_clock(
-        mut self,
-        clock: Arc<dyn Fn() -> Instant + Send + Sync>,
-    ) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_arbiter_clock(mut self, clock: Arc<dyn Fn() -> Instant + Send + Sync>) -> Self {
         self.arbiter
             .as_mut()
             .expect("the arbiter is configured")

@@ -218,12 +218,8 @@ where
         self.automation_guard.dispatch_workers_running()
     }
 
-    #[cfg(test)]
-    pub(crate) fn automation_epoch_is_active(
-        &self,
-        workspace_directory: &str,
-        epoch_id: u64,
-    ) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn automation_epoch_is_active(&self, workspace_directory: &str, epoch_id: u64) -> bool {
         self.automation_guard
             .is_active(workspace_directory, epoch_id)
     }

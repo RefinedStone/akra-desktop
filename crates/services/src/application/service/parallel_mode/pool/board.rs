@@ -94,7 +94,7 @@ pub(super) fn build_unavailable_pool_board(
     ParallelModePoolBoardSnapshot::new(DEFAULT_POOL_SIZE, pool_root_label, reconcile_status, slots)
 }
 
-pub(super) fn build_blocked_pool_board(
+pub fn build_blocked_pool_board(
     // blocked 상태에서도 pool root label을 가능한 만큼 실제 값으로 계산하기 위한 포트이다.
     planning_authority: &dyn PlanningAuthorityPort,
     // canonical repo root를 찾을 기준 workspace이다.

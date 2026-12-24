@@ -9,7 +9,7 @@ use crate::domain::storage_analysis::{HotspotThresholds, StorageNode, StorageSor
 
 /// Created from the server's successful upstream thread binding, never deserialized from RPC.
 #[derive(Clone)]
-pub(crate) struct StorageShareCaller {
+pub struct StorageShareCaller {
     pub host_id: String,
     pub activation_generation: u64,
     pub connection_id: String,
@@ -31,14 +31,14 @@ impl StorageShareCaller {
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct SharePreviewRequest {
+pub struct SharePreviewRequest {
     pub snapshot_id: String,
     pub node_id: String,
     pub thread_id: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct StorageSharePreview {
+pub struct StorageSharePreview {
     pub id: String,
     pub snapshot_id: String,
     pub revision: u64,
@@ -51,13 +51,13 @@ pub(crate) struct StorageSharePreview {
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ShareCreateRequest {
+pub struct ShareCreateRequest {
     pub preview_id: String,
     pub thread_id: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct StorageShareGrant {
+pub struct StorageShareGrant {
     pub id: String,
     pub host_id: String,
     pub thread_id: String,
@@ -71,20 +71,20 @@ pub(crate) struct StorageShareGrant {
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ShareRevokeRequest {
+pub struct ShareRevokeRequest {
     pub grant_id: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct SharedNodeRequest {
+pub struct SharedNodeRequest {
     pub grant_id: String,
     pub node_id: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct SharedQueryRequest {
+pub struct SharedQueryRequest {
     pub grant_id: String,
     pub node_id: String,
     #[serde(default = "default_limit")]
@@ -103,7 +103,7 @@ fn default_limit() -> usize {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct SharedNodeResponse {
+pub struct SharedNodeResponse {
     pub schema_version: u32,
     pub grant_id: String,
     pub snapshot_id: String,
@@ -116,7 +116,7 @@ pub(crate) struct SharedNodeResponse {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct SharedHotspotContribution {
+pub struct SharedHotspotContribution {
     pub reason: String,
     pub included_bytes: String,
     pub role: String,
@@ -124,7 +124,7 @@ pub(crate) struct SharedHotspotContribution {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct SharedPageResponse {
+pub struct SharedPageResponse {
     pub schema_version: u32,
     pub grant_id: String,
     pub snapshot_id: String,
@@ -138,12 +138,12 @@ pub(crate) struct SharedPageResponse {
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ResolveEvidenceRequest {
+pub struct ResolveEvidenceRequest {
     pub reference: String,
     pub thread_id: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct StorageEvidenceTarget {
+pub struct StorageEvidenceTarget {
     pub snapshot_id: String,
     pub revision: u64,
     pub node_id: String,

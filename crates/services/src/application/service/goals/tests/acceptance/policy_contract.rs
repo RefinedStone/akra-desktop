@@ -66,7 +66,7 @@ fn policy_for_sample(goal: &Goal, driver: &Driver, now: i64) -> GoalAction {
 #[test]
 fn plan40_policy_and_tick_share_the_same_request_and_never_double_dispatch() {
     let contract: Value = serde_json::from_str(include_str!(
-        "../../../../../../tests/fixtures/goal_contract_v1.json"
+        "../../../../../../../../tests/fixtures/goal_contract_v1.json"
     ))
     .unwrap();
     let scenarios = contract["scenarios"].as_array().unwrap();

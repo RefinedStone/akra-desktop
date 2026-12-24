@@ -805,10 +805,9 @@ mod tests {
         let fixture = Fixture::new(WriteBehavior::Answer);
         let mut feedback_owner = issue();
         feedback_owner.project_scope.workspace_dir = "/same-runtime-alias".into();
-        let feedback =
-            crate::application::service::issue_feedback::tests::support::pending_feedback(
-                feedback_owner,
-            );
+        let feedback = crate::application::service::issue_feedback::test_support::pending_feedback(
+            feedback_owner,
+        );
         let service = fixture.service().with_feedback_store(feedback);
 
         let error = service.publish(request()).unwrap_err();

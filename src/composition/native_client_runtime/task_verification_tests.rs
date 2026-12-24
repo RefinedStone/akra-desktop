@@ -7,7 +7,7 @@ use crate::domain::planning::evidence::TaskEvidenceError;
 
 #[test]
 fn verification_finish_and_outbox_retries_keep_the_kernel_alive_without_rerunning() {
-    let fixture = crate::application::service::task_verification::tests::Fixture::new();
+    let fixture = crate::application::service::task_verification::test_support::Fixture::new();
     let log = Arc::new(crate::composition::task_evidence_outbox::tests::Log::default());
     let (mut runtime, _) = tests::recording_runtime_for_test();
     runtime.attach_kernel_event_log(log.clone(), "/repo");
@@ -79,8 +79,8 @@ fn verification_finish_and_outbox_retries_keep_the_kernel_alive_without_rerunnin
 
 #[test]
 fn native_attachment_binds_the_existing_handle_once_and_refuses_owner_replacement() {
-    let fixture = crate::application::service::task_verification::tests::Fixture::new();
-    let other = crate::application::service::task_verification::tests::Fixture::new();
+    let fixture = crate::application::service::task_verification::test_support::Fixture::new();
+    let other = crate::application::service::task_verification::test_support::Fixture::new();
     let (mut runtime, _) = tests::recording_runtime_for_test();
     let handle = TaskVerificationHandle::default();
     let earlier_clone = handle.clone();
@@ -121,9 +121,9 @@ fn native_attachment_binds_the_existing_handle_once_and_refuses_owner_replacemen
 
 #[test]
 fn failed_owner_initialization_does_not_bind_the_shared_handle() {
-    let closed = crate::application::service::task_verification::tests::Fixture::new();
+    let closed = crate::application::service::task_verification::test_support::Fixture::new();
     closed.service.shutdown();
-    let fixture = crate::application::service::task_verification::tests::Fixture::new();
+    let fixture = crate::application::service::task_verification::test_support::Fixture::new();
     let (mut runtime, _) = tests::recording_runtime_for_test();
     let handle = TaskVerificationHandle::default();
 
@@ -146,7 +146,7 @@ fn failed_owner_initialization_does_not_bind_the_shared_handle() {
 
 #[test]
 fn native_drop_revokes_a_retained_service_without_database_writes_or_git_preparation() {
-    let fixture = crate::application::service::task_verification::tests::Fixture::new();
+    let fixture = crate::application::service::task_verification::test_support::Fixture::new();
     let (mut runtime, _) = tests::recording_runtime_for_test();
     runtime
         .attach_task_verification(fixture.service.clone(), &TaskVerificationHandle::default())

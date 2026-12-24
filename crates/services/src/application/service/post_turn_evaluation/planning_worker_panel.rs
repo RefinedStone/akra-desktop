@@ -32,7 +32,7 @@ impl PostTurnEvaluationExecutor {
     // Fold a successful worker RPC into the panel cache.
     // A syntactically successful response can still be a failed post-turn outcome when it requests repair or
     // produces a runtime projection that blocks auto-follow, so the status is corrected before rendering sees it.
-    pub(super) fn record_planning_worker_outcome(
+    pub fn record_planning_worker_outcome(
         &mut self,
         success_status: PlanningWorkerStatus,
         outcome: &PlanningWorkerRunOutcome,

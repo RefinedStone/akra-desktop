@@ -401,8 +401,9 @@ fn empty_selection_is_distinct_from_all_open_and_counts_allow_zero() {
 
 #[test]
 fn schema_examples_resolve_with_the_documented_restrictions() {
-    let user = include_str!("../../../../schema/akra-issue-automation.user.example.toml");
-    let project = include_str!("../../../../schema/akra-issue-automation.project.example.toml");
+    let user = include_str!("../../../../../../schema/akra-issue-automation.user.example.toml");
+    let project =
+        include_str!("../../../../../../schema/akra-issue-automation.project.example.toml");
     resolve_issue_automation_policy(Some(user), None).expect("user example");
     resolve_issue_automation_policy(None, Some(project)).expect("project example");
     let resolved =

@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Default)]
-pub(crate) struct ParallelModeAutomationGuard {
+pub struct ParallelModeAutomationGuard {
     active_epochs: Arc<Mutex<BTreeMap<String, u64>>>,
     /// epoch 가 닫히거나 바뀔 때마다 한 칸 나아간다. 오래 걸리는 planning 갱신은 이 gate 의 permit 으로 결과를
     /// 적용하므로, 갱신 중에 epoch 가 닫히면 결과를 적용하지 않는다.
@@ -14,7 +14,7 @@ pub(crate) struct ParallelModeAutomationGuard {
 
 /// 배분된 작업 스레드 하나가 도는 동안 쥔다. 버리면 수가 줄어든다.
 #[derive(Debug)]
-pub(crate) struct ParallelDispatchWorkerActivity {
+pub struct ParallelDispatchWorkerActivity {
     running_dispatch_workers: Arc<AtomicUsize>,
 }
 
@@ -26,10 +26,10 @@ impl Drop for ParallelDispatchWorkerActivity {
 
 /// 확인한 automation epoch 가 이미 닫혔다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ParallelModeAutomationEpochClosed;
+pub struct ParallelModeAutomationEpochClosed;
 
 #[derive(Clone, Debug)]
-pub(crate) struct ParallelModeAutomationPermit {
+pub struct ParallelModeAutomationPermit {
     guard: ParallelModeAutomationGuard,
     workspace_directory: String,
     epoch_id: u64,
@@ -46,7 +46,7 @@ impl ParallelModeAutomationPermit {
                 .is_none_or(|permit| permit.is_current())
     }
 
-    pub(crate) fn with_continuation_permit(
+    pub fn with_continuation_permit(
         mut self,
         permit: crate::domain::planning::PostTurnContinuationPermit,
     ) -> Self {
@@ -93,7 +93,7 @@ impl ParallelModeAutomationGuard {
         self.running_dispatch_workers.load(Ordering::SeqCst) > 0
     }
 
-    pub(crate) fn activate(&self, workspace_directory: impl Into<String>, epoch_id: u64) {
+    pub fn activate(&self, workspace_directory: impl Into<String>, epoch_id: u64) {
         let previous = self
             .active_epochs
             .lock()
@@ -104,7 +104,7 @@ impl ParallelModeAutomationGuard {
         }
     }
 
-    pub(crate) fn cancel(&self, workspace_directory: &str) {
+    pub fn cancel(&self, workspace_directory: &str) {
         let removed = self
             .active_epochs
             .lock()
@@ -177,7 +177,7 @@ impl ParallelModeAutomationGuard {
             .then(operation)
     }
 
-    pub(crate) fn permit(
+    pub fn permit(
         &self,
         workspace_directory: impl Into<String>,
         epoch_id: u64,

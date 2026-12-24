@@ -6,7 +6,7 @@ use super::ParallelModeService;
 impl ParallelModeService {
     /// The composition caller supplies the current task/lease/queue's verified worktree and OIDs.
     /// This read does not refresh a remote, select a mutable branch, or issue a delivery permit.
-    pub(crate) fn inspect_work_order_delivery_diff(
+    pub fn inspect_work_order_delivery_diff(
         &self,
         worktree: &str,
         base_sha: &str,

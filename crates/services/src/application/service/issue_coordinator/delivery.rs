@@ -204,7 +204,7 @@ impl IssueCoordinatorService {
 
     /// 정책 파일이나 수집 상태에 의존하지 않는 감권 전용 CAS로 판정을 폐기한다.
     /// revision floor는 남겨 같은 범위로 회복해도 과거 사람 답을 재사용하지 않는다.
-    pub(super) fn invalidate_delivery(
+    pub fn invalidate_delivery(
         &self,
         work: &mut IssueWorkCheckpoint,
         reason: IssueWorkBlockReason,
@@ -235,7 +235,7 @@ impl IssueCoordinatorService {
     }
 }
 
-pub(super) fn delivery_decision_id(basis: &IssueDecisionBasis) -> Result<IssueDecisionId> {
+pub fn delivery_decision_id(basis: &IssueDecisionBasis) -> Result<IssueDecisionId> {
     let digest = Sha256::digest(serde_json::to_vec(basis)?);
     Ok(IssueDecisionId::new(format!(
         "issue-delivery-v1-{digest:x}"

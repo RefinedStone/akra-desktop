@@ -14,9 +14,9 @@ const MAX_UNSETTLED_DISPATCH_CLEANUPS: usize = 64;
 const CANCEL_DISPATCH_COMMAND_IDENTITY: &str = "cancel_runtime_dispatch_commands";
 
 mod composition;
-mod controller;
-mod effect_runner;
-mod host;
+pub mod controller;
+pub mod effect_runner;
+pub mod host;
 
 pub use composition::{
     ParallelModeControlPlaneComposition, ParallelModeControlPlaneDashboardSnapshot,
@@ -50,7 +50,7 @@ pub struct ParallelModeControlPlaneEffectId {
 }
 
 impl ParallelModeControlPlaneEffectId {
-    fn new(sequence: u64, kind: ParallelModeControlPlaneEffectKind) -> Self {
+    pub fn new(sequence: u64, kind: ParallelModeControlPlaneEffectKind) -> Self {
         Self { sequence, kind }
     }
 }
@@ -715,7 +715,7 @@ impl ParallelModeControlPlaneRuntime {
         self.store.last_orchestrator_tick_signature = None;
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_epoch_for_test(&mut self, workspace_directory: impl Into<String>, epoch_id: u64) {
         self.store.workspace_directory = Some(workspace_directory.into());
         self.store.mode_enabled = true;
@@ -727,7 +727,7 @@ impl ParallelModeControlPlaneRuntime {
         self.store.mode_enabled
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_mode_for_test(&mut self, workspace_directory: impl Into<String>, enabled: bool) {
         let workspace_directory = workspace_directory.into();
         if enabled {
@@ -745,12 +745,12 @@ impl ParallelModeControlPlaneRuntime {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_initial_pool_reset_completed_for_test(&mut self, completed: bool) {
         self.store.initial_pool_reset_completed = completed;
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_supervisor_refresh_in_flight_for_test(
         &mut self,
         workspace_directory: impl Into<String>,
@@ -762,7 +762,7 @@ impl ParallelModeControlPlaneRuntime {
         effect_id
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_parallel_entry_in_flight_for_test(
         &mut self,
         workspace_directory: impl Into<String>,

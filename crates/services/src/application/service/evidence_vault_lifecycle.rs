@@ -11,11 +11,11 @@ use crate::application::port::outbound::issue_publish_intent_journal_port::Issue
 use crate::domain::issue_publish_intent::IssuePublishIntentState;
 use crate::domain::issue_work::IssueReference;
 
-pub(crate) struct LocalVaultMaintenance {
-    pub(crate) workspace: String,
-    pub(crate) vault: Arc<dyn EvidenceVaultStorePort>,
-    pub(crate) journal: Arc<dyn IssuePublishIntentJournalPort>,
-    pub(crate) key: VaultRecordKey,
+pub struct LocalVaultMaintenance {
+    pub workspace: String,
+    pub vault: Arc<dyn EvidenceVaultStorePort>,
+    pub journal: Arc<dyn IssuePublishIntentJournalPort>,
+    pub key: VaultRecordKey,
 }
 
 impl VaultMaintenancePort for LocalVaultMaintenance {

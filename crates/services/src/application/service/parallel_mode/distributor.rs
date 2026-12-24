@@ -33,7 +33,7 @@ use crate::domain::parallel_mode::{
     ParallelModeSlotLeaseState,
 };
 use chrono::{DateTime, TimeDelta, Utc};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -48,55 +48,36 @@ const DISTRIBUTOR_RETRY_MAX_ATTEMPTS: u32 = 8;
 const MAX_DISTRIBUTOR_SOURCE_COMMITS: usize = 128;
 const DISTRIBUTOR_ENQUEUE_LOCK_TIMEOUT: Duration = Duration::from_secs(120);
 const DISTRIBUTOR_ENQUEUE_LOCK_RETRY: Duration = Duration::from_millis(25);
-pub(super) type ParallelModeDistributorQueueRecord = PlanningAuthorityDistributorQueueRecord;
-mod delivery;
+pub type ParallelModeDistributorQueueRecord = PlanningAuthorityDistributorQueueRecord;
+pub mod delivery;
 mod evidence;
-mod work_permits;
+pub mod work_permits;
 
 use self::evidence::{is_evidence_wait, recheck_evidence_wait};
 
-#[cfg(test)]
-pub(super) use self::delivery::install_before_distributor_cleanup_lock_hook;
 use self::work_permits::{
     WorkOrderPermitWaitRecheck, block_if_work_order_permit_denied, recheck_work_order_permit_wait,
     select_permitted_queue_head, work_order_delivery_gate, work_order_permit_decision,
 };
 
-#[cfg(test)]
-pub(super) fn test_select_permitted_queue_head(
-    authority: &dyn PlanningAuthorityPort,
-    runtime: &dyn ParallelModeRuntimePort,
-    evidence_gate: &dyn TaskDeliveryEvidenceGatePort,
-    context: &mut PoolRuntimeContext,
-    allow_cleanup_probe: bool,
-) -> Result<Option<usize>, String> {
-    select_permitted_queue_head(
-        authority,
-        runtime,
-        evidence_gate,
-        None,
-        context,
-        allow_cleanup_probe,
-    )
-}
 use crate::application::port::outbound::planning_work_order_repository_port::PlanningWorkPermitStage;
 mod queue_keys;
 mod snapshot;
-mod store;
+pub mod store;
 use self::delivery::process_distributor_queue_record;
 use self::queue_keys::distributor_claim_owner_token;
 use self::snapshot::{
     build_distributor_snapshot_from_context, build_placeholder_distributor_snapshot,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use self::store::install_before_evidence_mirror_hook;
 use self::store::{
     block_distributor_queue_record, distributor_queue_item_id, queue_order_key_from_timestamp,
     write_distributor_queue_record,
 };
-#[cfg(test)]
-pub(super) use self::store::{install_before_evidence_mirror_hook, load_distributor_queue_records};
 use crate::application::port::outbound::parallel_mode_runtime_port::ParallelModeRuntimePort;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static AFTER_DISTRIBUTOR_ENQUEUE_PREFLIGHT_HOOK: RefCell<Option<Box<dyn FnOnce()>>> =
         RefCell::new(None);
@@ -106,8 +87,8 @@ thread_local! {
         RefCell::new(None);
 }
 
-#[cfg(test)]
-pub(super) fn install_before_work_order_permit_rearm_hook(hook: impl FnOnce() + 'static) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn install_before_work_order_permit_rearm_hook(hook: impl FnOnce() + 'static) {
     BEFORE_WORK_ORDER_PERMIT_REARM_HOOK.with(|slot| {
         let previous = slot.borrow_mut().replace(Box::new(hook));
         assert!(
@@ -117,7 +98,7 @@ pub(super) fn install_before_work_order_permit_rearm_hook(hook: impl FnOnce() + 
     });
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn run_before_work_order_permit_rearm_hook() {
     BEFORE_WORK_ORDER_PERMIT_REARM_HOOK.with(|slot| {
         let hook = slot.borrow_mut().take();
@@ -127,11 +108,11 @@ fn run_before_work_order_permit_rearm_hook() {
     });
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn run_before_work_order_permit_rearm_hook() {}
 
-#[cfg(test)]
-pub(super) fn install_after_distributor_enqueue_preflight_hook(hook: impl FnOnce() + 'static) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn install_after_distributor_enqueue_preflight_hook(hook: impl FnOnce() + 'static) {
     AFTER_DISTRIBUTOR_ENQUEUE_PREFLIGHT_HOOK.with(|slot| {
         let previous = slot.borrow_mut().replace(Box::new(hook));
         assert!(
@@ -141,8 +122,8 @@ pub(super) fn install_after_distributor_enqueue_preflight_hook(hook: impl FnOnce
     });
 }
 
-#[cfg(test)]
-pub(super) fn install_after_distributor_enqueue_pool_busy_hook(hook: impl FnOnce() + 'static) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn install_after_distributor_enqueue_pool_busy_hook(hook: impl FnOnce() + 'static) {
     AFTER_DISTRIBUTOR_ENQUEUE_POOL_BUSY_HOOK.with(|slot| {
         let previous = slot.borrow_mut().replace(Box::new(hook));
         assert!(
@@ -152,7 +133,7 @@ pub(super) fn install_after_distributor_enqueue_pool_busy_hook(hook: impl FnOnce
     });
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn run_after_distributor_enqueue_preflight_hook() {
     AFTER_DISTRIBUTOR_ENQUEUE_PREFLIGHT_HOOK.with(|slot| {
         if let Some(hook) = slot.borrow_mut().take() {
@@ -161,7 +142,7 @@ fn run_after_distributor_enqueue_preflight_hook() {
     });
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn run_after_distributor_enqueue_pool_busy_hook() {
     AFTER_DISTRIBUTOR_ENQUEUE_POOL_BUSY_HOOK.with(|slot| {
         if let Some(hook) = slot.borrow_mut().take() {
@@ -170,10 +151,10 @@ fn run_after_distributor_enqueue_pool_busy_hook() {
     });
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn run_after_distributor_enqueue_preflight_hook() {}
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn run_after_distributor_enqueue_pool_busy_hook() {}
 
 fn fetch_distributor_integration_target(
@@ -393,7 +374,7 @@ fn resolve_linear_distributor_source_range(
     Ok(commits)
 }
 
-pub(super) fn distributor_source_cherry_states(
+pub fn distributor_source_cherry_states(
     runtime: &dyn ParallelModeRuntimePort,
     repo_root: &str,
     upstream: &str,
@@ -672,7 +653,7 @@ distributor service는 병렬 agent가 만든 commit-ready 결과를 `prerelease
 `PlanningAuthorityPort`는 queue record와 session detail 같은 로컬 실행 원장을
 담당한다. 이 둘을 주입받는 구조 덕분에 distributor 정책은 adapter 구현과 분리된다.
 */
-pub(super) struct ParallelModeDistributorService {
+pub struct ParallelModeDistributorService {
     github_automation: Arc<dyn GithubAutomationPort>,
     planning_authority: Arc<dyn PlanningAuthorityPort>,
     parallel_runtime: Arc<dyn ParallelModeRuntimePort>,
@@ -723,7 +704,7 @@ queue head claim은 "이 프로세스가 지금 queue head를 처리 중"이라�
 오류로 함수가 빠져나가도 claim이 남아 다음 tick을 영구히 막지 않는다. Rust의 RAII
 패턴을 application-level 분산 락에 적용한 예이다.
 */
-struct DistributorQueueHeadClaimPermit {
+pub struct DistributorQueueHeadClaimPermit {
     planning_authority: Arc<dyn PlanningAuthorityPort>,
     workspace_directory: String,
     queue_item_id: String,
@@ -1554,10 +1535,7 @@ impl ParallelModeDistributorService {
     이 복구가 process_queue 앞에 있는 이유는 delivery 로직이 "현재 record가 현실을
     충분히 반영한다"는 전제 위에서 단순한 상태 전이를 수행할 수 있게 하기 위해서이다.
     */
-    pub(super) fn recover_runtime_state(
-        &self,
-        workspace_dir: &str,
-    ) -> Result<PoolRuntimeContext, String> {
+    pub fn recover_runtime_state(&self, workspace_dir: &str) -> Result<PoolRuntimeContext, String> {
         let context = load_pool_runtime_context_with_runtime(
             self.parallel_runtime.as_ref(),
             self.planning_authority.as_ref(),

@@ -86,7 +86,7 @@ impl IssueCoordinatorService {
         Ok(())
     }
 
-    pub(super) fn sync_issue_feedback(
+    pub fn sync_issue_feedback(
         &self,
         issue: &IssueReference,
         now_unix_ms: u64,

@@ -22,17 +22,19 @@ use crate::domain::planning::evidence::TaskEvidenceError;
 use crate::domain::planning::verification::{TaskVerificationNotRunReason, TaskVerificationResult};
 
 mod authority;
-mod automatic;
+pub mod automatic;
 mod binding;
 mod continuation;
 mod execution;
-mod handle;
+pub mod handle;
 pub use automatic::AutomaticTaskVerificationOutcome;
 pub use continuation::TaskVerificationContinuation;
 pub(crate) use continuation::with_verification_commit;
 pub use handle::TaskVerificationHandle;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;
 
 pub type VerificationJob = Box<dyn FnOnce() + Send + 'static>;
 pub type VerificationSpawn =

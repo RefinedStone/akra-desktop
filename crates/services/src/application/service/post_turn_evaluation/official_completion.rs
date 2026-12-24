@@ -43,7 +43,7 @@ impl PostTurnEvaluationExecutor {
      * it carries final response copy, changed planning-file context, and the task
      * identity later used by the official refresh worker.
      */
-    pub(super) fn begin_official_completion_if_needed(
+    pub fn begin_official_completion_if_needed(
         &mut self,
         // Context supplies the latest committed agent reply and current runtime projection.
         context: &PostTurnEvaluationContext,
@@ -205,7 +205,7 @@ impl PostTurnEvaluationExecutor {
      * supervisor reservation state before returning a snapshot to post-turn action
      * selection.
      */
-    pub(super) fn run_official_completion_refresh(
+    pub fn run_official_completion_refresh(
         &mut self,
         // Source context supplies transcript context and previous handoff data.
         context: &PostTurnEvaluationContext,

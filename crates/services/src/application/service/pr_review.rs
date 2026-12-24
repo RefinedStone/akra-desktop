@@ -180,6 +180,3 @@ fn render_comment(result: &ReviewResult) -> String {
         counts[3], counts[2], counts[1], counts[0]
     )
 }
-
-#[cfg(test)]
-mod tests;

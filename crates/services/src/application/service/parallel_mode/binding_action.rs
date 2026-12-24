@@ -18,21 +18,19 @@ impl AgentActionGuard for IssueBindingActionGuard {
 }
 
 #[derive(Clone)]
-pub(crate) struct IssueBindingActionConfiguration {
+pub struct IssueBindingActionConfiguration {
     pub admission: Arc<IssueBindingAdmission>,
     pub store: Arc<dyn IssueAutomationStorePort>,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct CapturedTaskAction {
+pub struct CapturedTaskAction {
     pub identity: Option<PlanningWorkerActionIdentity>,
     binding: Option<(Arc<IssueBindingAdmission>, IssueAutomationBindingId, u64)>,
 }
 
 impl CapturedTaskAction {
-    pub(crate) fn issue_capture(
-        &self,
-    ) -> Option<crate::domain::planning::IssueBindingActionCapture> {
+    pub fn issue_capture(&self) -> Option<crate::domain::planning::IssueBindingActionCapture> {
         let (_, binding, generation) = self.binding.as_ref()?;
         let identity = self.identity.as_ref()?;
         Some(crate::domain::planning::IssueBindingActionCapture {
@@ -61,7 +59,7 @@ impl CapturedTaskAction {
     }
 }
 
-pub(crate) fn restore_issue_capture(
+pub fn restore_issue_capture(
     authority: &dyn PlanningAuthorityPort,
     configuration: Option<&IssueBindingActionConfiguration>,
     workspace: &str,
@@ -90,7 +88,7 @@ pub(crate) fn restore_issue_capture(
     Ok(action)
 }
 
-pub(crate) fn capture(
+pub fn capture(
     authority: &dyn PlanningAuthorityPort,
     configuration: Option<&IssueBindingActionConfiguration>,
     workspace: &str,
@@ -119,7 +117,7 @@ pub(crate) fn capture(
     Ok(CapturedTaskAction { identity, binding })
 }
 
-pub(crate) fn validate(
+pub fn validate(
     authority: &dyn PlanningAuthorityPort,
     configuration: Option<&IssueBindingActionConfiguration>,
     workspace: &str,
@@ -151,7 +149,7 @@ pub(crate) fn validate(
     Ok(())
 }
 
-pub(super) fn paused(
+pub fn paused(
     authority: &dyn PlanningAuthorityPort,
     configuration: Option<&IssueBindingActionConfiguration>,
     workspace: &str,

@@ -20,7 +20,7 @@ tracking/live remote branch를 모두 확인한다. slug 후보는 task_slug, ta
 동시에 같은 task slug를 배정해도 같은 source branch를 장시간 공유하지 않는다.
 */
 #[allow(clippy::too_many_arguments)]
-pub(super) fn allocate_agent_branch_name(
+pub fn allocate_agent_branch_name(
     runtime: &dyn ParallelModeRuntimePort,
     repo_root: &str,
     slot_id: &str,
@@ -151,7 +151,7 @@ fn bounded_agent_branch_slug(slug: &str, max_len: usize) -> String {
     format!("{prefix}-{hash}")
 }
 
-pub(super) fn short_branch_slug_hash(input: &str) -> String {
+pub fn short_branch_slug_hash(input: &str) -> String {
     const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
     const FNV_PRIME: u64 = 0x100000001b3;
 
@@ -190,7 +190,7 @@ task slug는 git ref path에 들어가므로 ASCII alphanumeric과 dash만 남�
 구두점, 한글 같은 문자는 dash separator로 축약하고, 연속 dash와 끝 dash를 제거한다.
 slug가 완전히 비면 caller가 task_id나 title fallback을 시도한다.
 */
-pub(super) fn sanitize_task_slug(input: &str) -> Option<String> {
+pub fn sanitize_task_slug(input: &str) -> Option<String> {
     let mut slug = String::new();
     let mut previous_was_dash = false;
 
@@ -216,7 +216,7 @@ pub(super) fn sanitize_task_slug(input: &str) -> Option<String> {
     (!slug.is_empty()).then_some(slug)
 }
 
-pub(super) fn branch_exists(
+pub fn branch_exists(
     runtime: &dyn ParallelModeRuntimePort,
     repo_root: &str,
     branch_name: &str,

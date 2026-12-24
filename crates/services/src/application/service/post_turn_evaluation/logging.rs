@@ -33,14 +33,14 @@ where
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) struct PostTurnWorkerLogContext<'a> {
+pub struct PostTurnWorkerLogContext<'a> {
     pub(super) thread_id: &'a str,
     pub(super) completed_turn_id: &'a str,
     pub(super) workspace_directory: &'a str,
 }
 
 impl<'a> PostTurnWorkerLogContext<'a> {
-    pub(super) fn new(
+    pub fn new(
         thread_id: &'a str,
         completed_turn_id: &'a str,
         workspace_directory: &'a str,

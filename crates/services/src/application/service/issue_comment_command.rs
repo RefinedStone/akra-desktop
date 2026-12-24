@@ -184,7 +184,7 @@ impl IssueCommentCommandService {
 }
 
 /// 댓글 계정은 사람 확인이 아니다. 확인 값은 언제나 없다.
-fn comment_context(at_unix_ms: u64) -> StoredCommandContext {
+pub fn comment_context(at_unix_ms: u64) -> StoredCommandContext {
     let at = i64::try_from(at_unix_ms)
         .ok()
         .and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis)
@@ -209,5 +209,3 @@ fn is_open_tracked_github_issue(item: &IssueCollectionItem) -> bool {
 }
 
 mod request;
-#[cfg(test)]
-mod tests;

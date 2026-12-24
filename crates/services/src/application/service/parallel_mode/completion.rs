@@ -28,9 +28,9 @@ use super::{
     pool_baseline_branch_for_repo,
 };
 
-pub(crate) struct ParallelModeCommitReadyPersistenceOutcome {
+pub struct ParallelModeCommitReadyPersistenceOutcome {
     pub(crate) lease: ParallelModeSlotLeaseSnapshot,
-    pub(crate) notices: Vec<String>,
+    pub notices: Vec<String>,
 }
 
 // 이 impl 조각은 parallel slot이 "작업 실행 완료"에서 "ledger 반영, queue 통합, cleanup"으로
@@ -337,7 +337,7 @@ impl ParallelModeService {
     `enqueue_workspace_commit_ready_result`를 호출해 queue record를 만든다.
     */
     // official ledger refresh 성공 후 slot session을 commit_ready로 표시한다.
-    pub(crate) fn mark_workspace_commit_ready(
+    pub fn mark_workspace_commit_ready(
         &self,
         // commit_ready 상태로 표시할 parallel slot workspace이다.
         workspace_dir: &str,
@@ -347,7 +347,7 @@ impl ParallelModeService {
         self.mark_workspace_commit_ready_inner(workspace_dir, None, authority_refresh_outcome)
     }
 
-    pub(crate) fn mark_workspace_commit_ready_for_lease(
+    pub fn mark_workspace_commit_ready_for_lease(
         &self,
         expected_lease: &ParallelModeSlotLeaseSnapshot,
         authority_refresh_outcome: &str,
@@ -445,7 +445,7 @@ impl ParallelModeService {
             .enqueue_workspace_commit_ready_result(workspace_dir)
     }
 
-    pub(crate) fn enqueue_workspace_commit_ready_result_for_lease(
+    pub fn enqueue_workspace_commit_ready_result_for_lease(
         &self,
         expected_lease: &ParallelModeSlotLeaseSnapshot,
     ) -> Result<Option<crate::domain::parallel_mode::ParallelModeDistributorQueueItem>, String>
@@ -454,7 +454,7 @@ impl ParallelModeService {
             .enqueue_workspace_commit_ready_result_for_lease(expected_lease)
     }
 
-    pub(crate) fn enqueue_workspace_commit_ready_result_for_lease_guarded(
+    pub fn enqueue_workspace_commit_ready_result_for_lease_guarded(
         &self,
         expected_lease: &ParallelModeSlotLeaseSnapshot,
         permit: &super::ParallelModeAutomationPermit,
@@ -493,7 +493,7 @@ impl ParallelModeService {
         self.mark_workspace_official_completion_failed_inner(workspace_dir, None, failure_detail)
     }
 
-    pub(crate) fn mark_workspace_official_completion_failed_for_lease(
+    pub fn mark_workspace_official_completion_failed_for_lease(
         &self,
         expected_lease: &ParallelModeSlotLeaseSnapshot,
         failure_detail: &str,

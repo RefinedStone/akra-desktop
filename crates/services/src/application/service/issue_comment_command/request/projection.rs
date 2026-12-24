@@ -37,7 +37,7 @@ impl IssueCommentCommandService {
         }))
     }
 
-    pub(in crate::application::service) fn recorded_requests(
+    pub fn recorded_requests(
         &self,
         item: &IssueCollectionItem,
     ) -> Result<Vec<IssueCommentRequestDetail>> {

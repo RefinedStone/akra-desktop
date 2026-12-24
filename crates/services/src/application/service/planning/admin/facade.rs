@@ -20,7 +20,7 @@ use crate::domain::planning::PriorityQueueService;
 use super::PlanningAdminDraftKind;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct PlanningAdminDraftStageMetadata {
+pub struct PlanningAdminDraftStageMetadata {
     pub(super) kind: PlanningAdminDraftKind,
     pub(super) direction_id: Option<String>,
     pub(super) source_planning_revision: i64,
@@ -35,11 +35,11 @@ pub struct PlanningAdminFacadeService {
     pub(super) workspace_dir: String,
     // planning은 broader planning service bundle이다. admin facade가 runtime/control summary를
     // 다시 조립하지 않고 기존 use-case surface를 호출하게 한다.
-    pub(super) planning: PlanningServices,
+    pub planning: PlanningServices,
     // workspace port는 admin draft load/save와 supporting file sync에서 사용된다.
     pub(super) planning_workspace_port: Arc<dyn PlanningWorkspacePort>,
     // authority port는 reset/overview/direction mutation이 accepted authority state를 다룰 때 사용한다.
-    pub(super) planning_authority_port: Arc<dyn PlanningAuthorityPort>,
+    pub planning_authority_port: Arc<dyn PlanningAuthorityPort>,
     // task repository port는 admin task ledger view와 mutation path의 persistence handle이다.
     pub(super) planning_task_repository_port: Arc<dyn PlanningTaskRepositoryPort>,
     // validation service는 admin edits가 accepted planning state로 promotion될 수 있는지 확인한다.

@@ -1,23 +1,16 @@
 use super::*;
-use std::sync::atomic::AtomicUsize;
 
 use crate::application::port::outbound::planning_work_order_repository_port::{
     PlanningWorkPermitBlockReason, PlanningWorkPermitDecision,
 };
-use crate::application::port::outbound::task_evidence_repository_port::*;
 use crate::application::port::outbound::task_verification_repository_port::*;
 use crate::domain::planning::evidence::*;
 use crate::domain::planning::verification::*;
 
 mod automatic;
-mod binding_pause;
 mod cancellation;
 mod capture;
-mod fixtures;
-mod repository;
-pub(crate) use fixtures::Fixture;
-use fixtures::{AT, context, request};
-pub(crate) use repository::Repository;
+use super::test_support::{self as fixtures, AT, Fixture, context, request};
 
 #[test]
 fn host_verification_construction_is_inert_and_only_explicit_owner_initialization_recovers() {
