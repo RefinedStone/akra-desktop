@@ -44,7 +44,10 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       const id = `new-thread-${newThreads.length + 1}`;
       return held(newThreads, { id }, { result: { thread: { id, cwd: "/work/example-app", name: id, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 } } });
     }
-    if (method !== "turn/start" || !params.threadId.startsWith("new-thread")) return undefined;
+    if (!params?.threadId?.startsWith?.("new-thread")) return undefined;
+    if (method === "thread/resume") return { result: { thread: { id: params.threadId, cwd: "/work/example-app", name: params.threadId, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 } } };
+    if (method === "thread/turns/list") return { result: { data: [], nextCursor: null, backwardsCursor: null } };
+    if (method !== "turn/start") return undefined;
     return held(firstTurns, { params }, params.threadId === "new-thread-1" ? { result: { turn: { id: "first-turn" } } } : { error: { code: -32600, message: "synthetic refusal" } });
   },
 });
@@ -213,7 +216,24 @@ try {
   await page.getByTestId("new-folder-thread").click();
   await page.getByTestId("home").waitFor();
   check("the refused text stays on the new-thread view", (await input.inputValue()) === "거절될 첫 메시지", await input.inputValue());
-  check("neither first message is sent twice", newThreads.length === 2 && firstTurns.length === 2);
+
+  // 옮긴 뒤에 새 스레드를 열어 글을 써도, 늦게 거절된 첫 메시지는 처음 화면에 남는다.
+  await startFromHome("뒤에서 거절될 첫 메시지");
+  await until(() => newThreads.length === 3);
+  await page.getByTestId("thread-entry").filter({ hasText: "new-thread-1" }).click();
+  await page.getByTestId("home").waitFor({ state: "detached" });
+  newThreads[2].release();
+  await until(() => firstTurns.length === 3);
+  await page.getByTestId("thread-entry").filter({ hasText: "new-thread-3" }).click();
+  await page.getByTestId("gateway-info").getByText("new-thread-1").waitFor({ state: "detached" });
+  await input.fill("나중에 연 새 스레드의 글");
+  firstTurns[2].release();
+  await page.waitForTimeout(500);
+  check("a late refusal keeps the text of the reopened new thread", (await input.inputValue()) === "나중에 연 새 스레드의 글", await input.inputValue());
+  await page.getByTestId("new-thread").first().click();
+  await page.getByTestId("home").waitFor();
+  check("the late refused text is still on the new-thread view", (await input.inputValue()) === "뒤에서 거절될 첫 메시지", await input.inputValue());
+  check("no first message is sent twice", newThreads.length === 3 && firstTurns.length === 3);
 
   // 창 크기를 바꾸면 그 크기를 저장한다.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1000, 700));
