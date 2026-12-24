@@ -8,7 +8,7 @@ pub(super) fn run(
     start_authorization: Option<&dyn ParallelAgentWorkerStartAuthorization>,
 ) -> Result<ConversationTurnTerminalReceipt> {
     // Parallel worker sessions use isolated processes but persist app-server threads so `:peek` can read them later.
-    let result = adapter.with_isolated_streaming_runtime(|connection| {
+    let result = adapter.with_isolated_streaming_runtime(false, |connection| {
         let mut workspace = protected_thread_workspace(request.cwd)?;
         let evidence_root = worker_evidence::WorkerEvidenceRoot::prepare(
             request.evidence_incoming_root,

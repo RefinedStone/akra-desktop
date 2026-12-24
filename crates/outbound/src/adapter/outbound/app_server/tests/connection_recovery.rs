@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::super::runtime::SharedAppServerRuntime;
-use super::super::{InteractiveTurnRuntimePort, SharedAppServer};
+use super::super::{InteractiveTurnRuntimePort, PlanningThreadLauncher, SharedAppServer};
 use super::{AppServerConnectionConfig, AppServerExecutionPolicy, CodexAppServerAdapter};
 use crate::application::port::conversation_stream::{
     ConversationStreamEvent, conversation_stream_channel,
@@ -287,6 +287,22 @@ fn a_shared_turn_without_proof_of_its_end_is_stopped_again_before_the_next_turn(
         event,
         ConversationStreamEvent::StatusUpdated { text } if text.contains("may still be running")
     )));
+}
+
+#[test]
+fn a_failed_planning_turn_on_the_shared_app_server_is_stopped_by_its_interrupt() {
+    let fake = FakeAppServer::start_shared("stream_contract_violation_ephemeral");
+    let cwd = std::env::current_dir().unwrap();
+    let (sender, _receiver) = conversation_stream_channel();
+
+    let error = fake
+        .adapter
+        .run_hidden_planning_thread(cwd.to_str().unwrap(), "prompt", None, None, sender, None)
+        .expect_err("an unscoped item must fail the stream");
+
+    assert!(error.to_string().contains("has ended"), "{error:#}");
+    assert!(fake.adapter.lock_unfinished_shared_turns().is_empty());
+    assert_eq!(fake.requests().last().unwrap()["method"], "turn/interrupt");
 }
 
 #[test]
