@@ -7,7 +7,7 @@ use crate::domain::issue_work::IssueReference;
 
 impl NativeClientRuntime {
     pub(super) fn issue_timeline(&self, issue: &IssueReference) -> IssueTimelineProjection {
-        let Some((log, workspace_dir)) = &self.kernel_event_log else {
+        let Some((log, workspace_dir)) = self.journal.log() else {
             return IssueTimelineProjection::Unavailable;
         };
         let Ok(Some(records)) =
@@ -15,7 +15,7 @@ impl NativeClientRuntime {
         else {
             return IssueTimelineProjection::Unavailable;
         };
-        project_issue_timeline(issue, &records, &self.recent_kernel_records)
+        project_issue_timeline(issue, &records, self.journal.recent())
     }
 }
 
@@ -90,8 +90,9 @@ mod tests {
             fail: false,
             reads: AtomicUsize::new(0),
         });
-        runtime.kernel_event_log = Some((log.clone(), "/workspace".into()));
-        runtime.recent_kernel_records.extend([record(1), record(2)]);
+        runtime.journal.attach(log.clone(), "/workspace", 2);
+        runtime.journal.publish(vec![record(1), record(2)]);
+        runtime.take_published_kernel_records();
         let IssueTimelineProjection::Ready { entries, has_older } =
             runtime.issue_timeline(&reference())
         else {
@@ -107,27 +108,28 @@ mod tests {
         assert!(!has_older);
         assert_eq!(log.reads.load(Ordering::SeqCst), 1);
         assert!(turns.lock().unwrap().is_empty());
-        assert!(runtime.published_kernel_records.is_empty());
+        assert!(runtime.take_published_kernel_records().is_empty());
         assert!(runtime.issue_observer.is_none());
     }
 
     #[test]
     fn issue_timeline_runtime_does_not_present_partial_history_as_ready_after_read_failure() {
         let (mut runtime, _) = recording_runtime_for_test();
-        runtime.recent_kernel_records.push_back(record(1));
+        runtime.journal.publish(vec![record(1)]);
         assert_eq!(
             runtime.issue_timeline(&reference()),
             IssueTimelineProjection::Unavailable
         );
         for (records, fail) in [(None, false), (Some(Vec::new()), true)] {
-            runtime.kernel_event_log = Some((
+            runtime.journal.attach(
                 Arc::new(TimelineLog {
                     records,
                     fail,
                     reads: AtomicUsize::new(0),
                 }),
-                "/workspace".into(),
-            ));
+                "/workspace",
+                1,
+            );
             assert_eq!(
                 runtime.issue_timeline(&reference()),
                 IssueTimelineProjection::Unavailable

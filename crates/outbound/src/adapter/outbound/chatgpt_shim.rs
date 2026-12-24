@@ -8,6 +8,8 @@
 //! - `model/list` 와 `turn/start` 의 `model`, `effort` 는 `model.rs` 의 표를 따른다 (B6, Q-37-6).
 //! - ChatGPT 의 도구 승인 카드는 thread 의 승인 카드(server request)로 보이고, 선택은 "Allow once" 또는 "Deny"
 //!   로만 누른다 (C3, `approval.rs`).
+//! - 목표는 목표 호스트가 진행한다 (#3927). 이 host 는 실행 port 만 준다 (`goal_executor.rs`). `goal/*` 는 Gateway 가
+//!   목표 호스트로 보낸다.
 //! - 지원하지 않는 메서드(`turn/steer`, `thread/compact/start`, `thread/fork` 등)는 JSON-RPC 오류로 답한다.
 //!
 //! 제거 단위이다 (plan 37 §9). 이 모듈을 쓰는 곳은 `crate::composition::chatgpt_shim` 하나이다
@@ -15,6 +17,7 @@
 
 mod admission;
 mod approval;
+mod goal_executor;
 mod host;
 mod model;
 mod observation;
@@ -43,6 +46,7 @@ use crate::application::port::outbound::chats_port::ChatsPort;
 use crate::application::port::outbound::gateway_upstream_port::{
     GatewayUpstreamPort, GatewayUpstreamSnapshot, GatewayUpstreamStream,
 };
+use crate::application::port::outbound::goal_port::GoalTurnGuardPort;
 use host::{ChatgptShimState, PendingTurn};
 pub use tools::ChatgptToolSource;
 use turn::TurnLinks;
@@ -77,15 +81,9 @@ impl ChatgptShimGatewayUpstream {
         Self::with_links(directory, links)
     }
 
-    pub fn has_goal_journal(&self) -> bool {
-        lock(&self.state).goals.is_some()
-    }
-
-    pub fn with_goals(
-        self,
-        service: Arc<dyn crate::application::port::outbound::goal_port::GoalControllerPort>,
-    ) -> Self {
-        lock(&self.state).goals = Some(service);
+    /// The goal journal, read-only. This host asks it before a person's turn. The goal host moves the goals.
+    pub fn with_goal_guard(self, guard: Arc<dyn GoalTurnGuardPort>) -> Self {
+        lock(&self.state).goals = Some(guard);
         self
     }
 
@@ -114,22 +112,6 @@ impl ChatgptShimGatewayUpstream {
         if !self.resumed.swap(true, Ordering::SeqCst) {
             let unfinished = lock(&self.state).unfinished_turns();
             spawn_turns(&self.state, &self.links, unfinished);
-            if lock(&self.state).goals.is_some() {
-                let weak = Arc::downgrade(&self.state);
-                let links = self.links.clone();
-                tokio::spawn(async move {
-                    loop {
-                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                        let Some(state) = weak.upgrade() else { break };
-                        let worker = state.clone();
-                        if let Ok(turns) =
-                            tokio::task::spawn_blocking(move || lock(&worker).tick_goals()).await
-                        {
-                            spawn_turns(&state, &links, turns);
-                        }
-                    }
-                });
-            }
         }
     }
 }
@@ -190,23 +172,12 @@ async fn serve_connection(
     let (mut sink, mut source) = websocket.split();
     let (outbox, mut outbox_receiver) = mpsc::unbounded_channel::<String>();
     let connection = lock(&state).connect(outbox);
-    let mut checks = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
-            _ = checks.join_next(), if !checks.is_empty() => {}
             message = source.next() => match message {
                 Some(Ok(Message::Text(text))) => {
-                    if let Some((id, thread, plan)) = readiness_request(text.as_str()) {
-                        let state = state.clone();
-                        let links = links.clone();
-                        checks.spawn(async move {
-                            let reply = checked_goal_reply(&state, &links, &id, &thread, plan).await;
-                            lock(&state).send(connection, &reply);
-                        });
-                    } else {
-                        let started = lock(&state).handle_text(connection, text.as_str());
-                        spawn_turns(&state, &links, started);
-                    }
+                    let started = lock(&state).handle_text(connection, text.as_str());
+                    spawn_turns(&state, &links, started);
                 }
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                 Some(Ok(_)) => {}
@@ -219,65 +190,6 @@ async fn serve_connection(
         }
     }
     lock(&state).disconnect(connection);
-}
-
-// The account and browser checks must complete outside the host mutex.
-fn readiness_request(text: &str) -> Option<(serde_json::Value, String, Option<serde_json::Value>)> {
-    let message: serde_json::Value = serde_json::from_str(text).ok()?;
-    let plan = match message["method"].as_str()? {
-        "goal/readiness" => None,
-        "goal/plan" => Some(message["params"].clone()),
-        _ => return None,
-    };
-    let id = message.get("id")?.clone();
-    let thread = message["params"]["threadId"].as_str()?.to_owned();
-    Some((id, thread, plan))
-}
-
-/// Never hold the store mutex during a driver RPC. Plan admission validates
-/// the current room and installs its private binding under one host lock.
-async fn checked_goal_reply(
-    state: &Mutex<ChatgptShimState>,
-    links: &TurnLinks,
-    id: &serde_json::Value,
-    thread: &str,
-    plan: Option<serde_json::Value>,
-) -> serde_json::Value {
-    use crate::domain::goal::GoalReadiness;
-    use serde_json::json;
-    let host = links.driver.web_host_id();
-    let check = tokio::time::timeout(std::time::Duration::from_secs(8), async {
-        let account = links.driver.account_id().await;
-        let status = links.driver.status(account.as_deref()).await;
-        (account, status.backend)
-    })
-    .await;
-    let mut owner = lock(state);
-    let (gate, account) = match check {
-        Ok((account, status)) => (
-            owner.goal_readiness(thread, account.as_deref(), &status),
-            account,
-        ),
-        Err(_) => (GoalReadiness::AccountUnverified, None),
-    };
-    let Some(params) = plan else {
-        return wire::result(id, json!({"state":gate}));
-    };
-    if gate != GoalReadiness::Ready {
-        return wire::error(
-            id,
-            -32602,
-            format!("goal dispatch refused: {}", json!(gate)),
-        );
-    }
-    let Some(account) = account.filter(|_| host.is_some() && host == links.driver.web_host_id())
-    else {
-        return wire::error(id, -32602, "web_host_unavailable".into());
-    };
-    match owner.admit_owner_plan(&params, &account) {
-        Ok(result) => wire::result(id, result),
-        Err(error) => wire::error(id, -32602, error.to_string()),
-    }
 }
 
 /// A turn outlives the connection that started it: the page keeps answering after a client leaves.

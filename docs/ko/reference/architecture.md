@@ -9,10 +9,11 @@
 뜻이며 command의 실행 순서를 뜻하지 않습니다.
 
 ```text
-adapter/inbound/{cli,gateway,admin_api,telegram_bot} -> application inbound port + domain/core 계약
+adapter/inbound/{cli,gateway,admin_api,telegram_bot} -> kernel_protocol, application inbound port + domain/core 계약
+kernel_protocol -> core + application port + domain
 application services -> inbound ports + outbound ports + domain
 adapter/outbound -> application ports + domain
-composition -> core + application + adapter/outbound
+composition -> kernel_protocol + core + application + adapter/outbound
 ```
 
 클라이언트의 **런타임 실행 흐름**은 다음과 같습니다.
@@ -37,6 +38,7 @@ Desktop / CLI 요청 -> Gateway 또는 로컬 command port
 | --- | --- | --- |
 | `adapter/inbound` | 입력 mapping, rendering, local focus/editor/selection state | domain 정책, durable task truth, dispatch 정책 |
 | `core` | framework와 독립된 client runtime: command/event/effect/completion 흐름, process-local client state, projection, snapshot | business/domain 권한, TUI/HTTP/Telegram type, application service, 구체 DB/Git/filesystem adapter |
+| `kernel_protocol` | `akra/kernel/*` wire type과 core type 변환. Inbound adapter와 composition이 같이 사용 | transport, application service, composition, adapter |
 | `application/service` (package `akra-services`) | inbound use case 구현, orchestration, ordering gate, transaction, control-plane handle | widget, terminal event, transport DTO |
 | `application/port/inbound` | adapter-facing use-case interface와 request/response 계약 | service 구현, transport별 mapping |
 | `application/port/outbound` | application service가 요구하는 integration capability | service 구현, 구체 integration 상세 |
@@ -44,7 +46,9 @@ Desktop / CLI 요청 -> Gateway 또는 로컬 command port
 | `adapter/outbound` (package `akra-outbound`) | app-server, DB, filesystem, Git, GitHub, Telegram integration | business policy |
 | `composition` | dependency 생성과 concrete wiring | domain decision |
 
-Mapping은 adapter에, policy는 domain 또는 application service에 둡니다. Inbound adapter는 inbound
+Mapping은 adapter와 `kernel_protocol`에 둡니다. Composition에서 inbound adapter를 부르는 파일은 Gateway
+process를 조립하는 둘(`production.rs`, `production/gateway_startup.rs`)뿐이며 architecture test가 세 번째 파일을
+거절합니다. Policy는 domain 또는 application service에 둡니다. Inbound adapter는 inbound
 port capability만 보유하고 composition이 그 trait 뒤에 service/use-case 구현을 주입합니다. 여러
 adapter가 공유하는 stream 계약은 service 구현 안이 아니라 application 경계에 두고, concrete
 integration capability는 outbound port로 유지합니다. CLI와 Telegram은 전체 service graph 대신

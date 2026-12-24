@@ -6,15 +6,17 @@ import { Icon } from "../design/icons";
 import { CLAUDE_HOST } from "../session/desktopSession";
 import { executionGroups, executionText, toolHostText, type ToolHostList } from "../session/akraExecution";
 import { remoteHostKey, remoteHostStore, useDesktopStore, type WorkspaceFolder, type WorkspaceThread } from "../session/desktopStore";
-import { accountServiceHost, closeChat, closeDot, isDotDockVisible, MOD_KEY, showChat, showDot, showHome, shownRemoteHosts, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
+import { accountServiceHost, closeChat, closeDot, isDotDockVisible, MOD_KEY, openSettings, showChat, showDot, showHome, shownRemoteHosts, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
 import { limitWindows, resetLabel, useAccountLimits, windowLabel } from "../session/accountLimits";
 import { DotAvatar } from "../views/DotChat";
 import { DiagnosticsDialog } from "../views/DiagnosticsDialog";
 import { useZoomFactor, zoomStyle } from "../views/useZoom";
 import { type ThreadActions, ThreadMenu, ThreadRenameInput } from "./ThreadMenu";
 import { ATTENTION_GROUPS, attentionThreads, type AttentionThread } from "./threadAttention";
+import { useThreadMarks } from "./threadMarks";
 import { useThreadPins } from "./threadPins";
-import { allThreads, archiveBlocked, folderName, needsAttention, relativeAge, threadMark, type ThreadMark, type ThreadMarkSource } from "./threadStatus";
+import { useFleetRows } from "../kernel/fleetFeed";
+import { allThreads, archiveBlocked, folderName, relativeAge, threadMark, type ThreadMark } from "./threadStatus";
 
 export type { ThreadActions } from "./ThreadMenu";
 
@@ -41,13 +43,10 @@ export function StatusMark({ mark }: { mark: ThreadMark }) {
   return <span className={`status-mark status-mark-${mark}`} role="img" aria-label={MARK_LABEL[mark]} title={MARK_LABEL[mark]} />;
 }
 
-/** 상태 계산에 쓰는 저장소 값이다. 대화 내용이 바뀔 때는 새 객체를 만들지 않는다. */
-export function useThreadMarks(): ThreadMarkSource {
-  const activeThreadIds = useDesktopStore((state) => state.activeThreadIds);
-  const unreadThreadIds = useDesktopStore((state) => state.unreadThreadIds);
-  const pendingApprovals = useDesktopStore((state) => state.pendingApprovals);
-  const askThreadIds = useDesktopStore((state) => state.askThreadIds);
-  return useMemo(() => ({ activeThreadIds, unreadThreadIds, pendingApprovals, askThreadIds }), [activeThreadIds, unreadThreadIds, pendingApprovals, askThreadIds]);
+/** 현황판의 "할 일 N개" 와 같은 수이다. */
+function FleetBadge() {
+  const count = useFleetRows().rows.filter((row) => !row.snoozed).length;
+  return count > 0 ? <span className="badge badge-warn" data-testid="fleet-badge">{count}</span> : null;
 }
 
 function ThreadRow({ thread, folder, row, pinned, onTogglePin, actions, onArchived, onOpenThread }: {
@@ -327,7 +326,7 @@ function ChatsSection({ host, onReload }: { host: string; onReload(host: string)
           <span>ChatGPT</span>
         </button>
         {phase !== "connected" && <span className="connection">{PHASE_LABEL[phase]}</span>}
-        <button type="button" className="icon-button" title="ChatGPT 대화 목록 다시 읽기" aria-label="ChatGPT 대화 목록 다시 읽기" onClick={() => onReload(host)} disabled={phase !== "connected"} data-testid="chats-reload">
+        <button type="button" className="icon-button" title="ChatGPT 대화 목록 새로 고침" aria-label="ChatGPT 대화 목록 새로 고침" onClick={() => onReload(host)} disabled={phase !== "connected"} data-testid="chats-reload">
           <Icon name="refresh" size={14} />
         </button>
       </header>
@@ -428,7 +427,7 @@ function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts, onR
           <span className="project-note">{access}</span>
         </button>
         {claude && (
-          <button type="button" className="icon-button" title="터미널에서 새로 한 대화를 다시 읽기" aria-label="Claude 대화 다시 읽기" disabled={phase !== "connected" || reloading}
+          <button type="button" className="icon-button" title="Claude 대화 목록 새로 고침 · 터미널에서 한 대화도 찾습니다" aria-label="Claude 대화 목록 새로 고침" disabled={phase !== "connected" || reloading}
             onClick={() => { setReloading(true); void onReload(host).finally(() => setReloading(false)); }} data-testid="remote-reload">
             <Icon name="refresh" size={14} />
           </button>
@@ -519,12 +518,6 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
     <ThreadRow key={row.thread.id} thread={row.thread} folder={row.thread.cwd} row={row} pinned={pinned.has(row.thread.id)}
       onTogglePin={togglePin} actions={connection?.phase === "connected" ? threadActions : undefined}
       onArchived={setArchived} onOpenThread={onOpenThread} />;
-  const attention = useMemo(() => {
-    const items = kernel.phase === "attached" ? kernel.attentionItems ?? [] : [];
-    const kernelThreads = new Set(items.filter(item => item.subject.kind === "thread").map(item => item.subject.id));
-    // Turn failures come from kernel items (#2818). Only approvals still come from the thread store.
-    return items.length + allThreads(folders).filter(thread => !kernelThreads.has(thread.id) && needsAttention(threadMark(thread, marks))).length;
-  }, [folders, marks, kernel.phase, kernel.attentionItems]);
   const view = useUiStore((state) => state.view);
   const theme = useUiStore((state) => state.theme);
   const phase = connection?.phase ?? "connecting";
@@ -541,10 +534,10 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
           <span>새 스레드</span>
           <kbd>{MOD_KEY}N</kbd>
         </button>
-        <button type="button" className={view === "fleet" ? "nav-item selected" : "nav-item"} onClick={() => showView("fleet")}>
+        <button type="button" className={view === "fleet" ? "nav-item selected" : "nav-item"} onClick={() => showView("fleet")} data-testid="fleet-open">
           <Icon name="grid" />
           <span>현황판</span>
-          {attention > 0 && <span className="badge badge-warn">{attention}</span>}
+          <FleetBadge />
         </button>
         <button type="button" className="nav-item" onClick={() => useUiStore.setState({ overlay: "palette" })}>
           <Icon name="search" />
@@ -606,7 +599,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
         <button type="button" className="icon-button" title="단축키" onClick={() => useUiStore.setState({ overlay: "shortcuts" })}>
           <Icon name="keyboard" />
         </button>
-        <button type="button" className="icon-button" title={`설정 (${MOD_KEY},)`} onClick={() => useUiStore.setState({ overlay: "settings" })} data-testid="settings-open">
+        <button type="button" className="icon-button" title={`설정 (${MOD_KEY},)`} onClick={() => openSettings()} data-testid="settings-open">
           <Icon name="sliders" />
         </button>
         <button type="button" className="icon-button" title="밝은 화면 / 어두운 화면" onClick={toggleTheme}>

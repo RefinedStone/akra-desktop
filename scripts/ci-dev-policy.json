@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 3,
+  "revision": 6,
   "integrationTransfers": [],
   "rootFileContracts": [{
     "paths": [
@@ -29,15 +29,27 @@
   "platformPackages": ["akra-native", "akra-verification-native"],
   "rootPreFilters": [
     "composition::kernel_host::simulation::kernel_simulation_keeps_the_invariants_for_every_seed",
-    "domain::kernel_event::task_verification::tests::"
+    "domain::kernel_event::task_verification::tests::",
+    "kernel_protocol::",
+    "composition::native_client_runtime::",
+    "composition::repository_observer::"
   ],
   "rootAfterFilters": [
     "composition::kernel_host::simulation::",
     "domain::kernel_event::task_verification::tests::",
     "domain::parallel_mode::pr_validation::recovery_tests::",
     "application::service::issue_timeline::tests::",
-    "git_execution_guard::tests::"
+    "git_execution_guard::tests::",
+    "kernel_protocol::",
+    "composition::native_client_runtime::",
+    "composition::repository_observer::"
   ],
+  "rootFilterRenames": {
+    "composition::kernel_host::simulation::kernel_simulation_keeps_the_invariants_for_every_seed": "kernel::kernel_host::simulation::kernel_simulation_keeps_the_invariants_for_every_seed",
+    "composition::kernel_host::simulation::": "kernel::kernel_host::simulation::",
+    "composition::native_client_runtime::": "kernel::native_client_runtime::",
+    "composition::repository_observer::": "kernel::repository_observer::"
+  },
   "rootDeferredFilters": [
     "application::service::parallel_mode::",
     "application::service::post_turn_evaluation::tests::automatic_verification::",

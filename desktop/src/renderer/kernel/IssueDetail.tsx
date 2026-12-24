@@ -88,7 +88,7 @@ function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, bus
     <article className="issues-detail" aria-label="이슈 상세" data-testid="issues-detail" aria-busy={loading}>
       <div className="issues-detail-toolbar">
         <button type="button" className="issues-back" onClick={onBack} data-testid="issues-detail-back"><Icon name="chevronLeft" size={14} />목록으로</button>
-        <button type="button" className="issues-file-open" disabled={loading} onClick={() => void onRefresh()} data-testid="issue-execution-refresh"><Icon name="refresh" size={14} />다시 확인</button>
+        <button type="button" className="issues-file-open" disabled={loading} onClick={() => void onRefresh()} data-testid="issue-execution-refresh"><Icon name="refresh" size={14} />새로 고침</button>
       </div>
       {error && <p className="issues-inline-notice error" role="alert" data-testid="issues-detail-error">{error}</p>}
       {loading && <p className="issues-inline-notice muted" role="status" data-testid="issues-detail-loading">현재 이슈 상세를 확인하고 있습니다.</p>}

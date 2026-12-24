@@ -113,3 +113,19 @@ pub enum CoreEffect {
         request: Box<PostTurnRequest>,
     },
 }
+
+impl CoreEffect {
+    /*
+     * 그 판단의 기록이 저장된 뒤에만 나가는 효과이다 (#3934). 모델이 같은 일을 두 번 받으면 되돌릴 수 없으므로, 강제
+     * 종료 뒤의 재전송과 되돌린 프롬프트를 기록으로 가려야 한다. 준비의 취소는 준비보다 먼저 나가면 안 되어 함께 기다린다.
+     */
+    pub(crate) fn waits_for_its_record(&self) -> bool {
+        matches!(
+            self,
+            Self::PrepareManualPrompt(_)
+                | Self::CancelManualPromptPreparation { .. }
+                | Self::SubmitTurn { .. }
+                | Self::SteerTurn { .. }
+        )
+    }
+}

@@ -35,7 +35,7 @@ export function NextTurnSettings({ controller, threadId, disabled }: {
         {state.draft.effort && !choice?.efforts.some((effort) => effort.value === state.draft.effort) && <option value={state.draft.effort} disabled>{state.draft.effort} (지원 미확인)</option>}
         {choice?.efforts.map((effort) => <option key={effort.value} value={effort.value}>{effort.value} · {effort.description}</option>)}
       </select></label>
-      <button type="button" className="subtle-button" disabled={disabled || catalog.phase === "loading"} onClick={() => void controller.refresh()}>목록 새로고침</button>
+      <button type="button" className="subtle-button" disabled={disabled || catalog.phase === "loading"} onClick={() => void controller.refresh()}>목록 새로 고침</button>
       <button type="button" className="subtle-button" disabled={!override} onClick={() => run(() => controller.reset(threadId))} title="대기 중인 변경을 취소하고 현재 설정을 유지합니다">초기화</button>
     </div>
     {override && <p className="muted" role="status">다음 메시지부터 선택한 설정을 유지합니다.</p>}

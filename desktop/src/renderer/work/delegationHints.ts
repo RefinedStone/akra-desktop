@@ -2,6 +2,15 @@ const WORDS: Readonly<Record<string, string>> = {
   ready: "준비됨", unavailable: "쓸 수 없음", quota: "사용 한도에 닿음", open: "잠시 보내지 않음",
   login_required: "로그인 필요", challenge: "ChatGPT 확인 필요", match: "계정 일치", mismatch: "계정 불일치",
   chat_account_mismatch: "계정 불일치", unknown: "미확인",
+  // 보낸 단계
+  not_sent: "보내기 전", sending: "보내는 중", accepted: "접수됨", observed: "전달 확인됨", uncertain: "전달 여부 모름",
+  // 일의 단계
+  working: "작업 중", complete: "완료", stopped: "중단됨", failed: "실패", disconnected: "연결 끊김", blocked: "막힘", unreachable: "연결할 수 없음",
+  // 끝난 이유와 복구
+  transient: "일시적 오류", interrupted: "중단됨", needs_human: "사람의 확인 필요", rejected: "거절됨", result_invalid: "결과를 읽을 수 없음",
+  in_progress: "진행 중", exhausted: "횟수를 모두 씀",
+  // 확인한 곳
+  browser: "ChatGPT 화면", stream: "응답 흐름", callback: "완료 알림", coordinator: "Akra",
 };
 
 /** 위임 백엔드가 준 값을 사용자가 읽을 말로 바꾼다. 모르는 값은 그대로 보인다. */

@@ -2,9 +2,10 @@
 import { askConfirm } from "../design/askConfirm";
 import { isPanelId, type PanelId } from "../extensions/panelDefinitions";
 export type { PanelId } from "../extensions/panelDefinitions";
-import { create } from "zustand";
+import { create, type StoreApi } from "zustand";
 
 import { INITIAL_NAV, type NavEntry, type NavHistory, pushNav } from "./navHistory";
+import { unsavedQuestion } from "./unsavedEdits";
 import { saveDraft, storedDraftRecords } from "./draftStorage";
 import { checkBundle, type FileAttachment } from "../conversation/fileAttachment";
 export { storedDrafts } from "./draftStorage";
@@ -14,6 +15,8 @@ export { DOTS_CLOUD_HOST } from "../../shared/bridge";
 
 export type View = "home" | "thread" | "fleet" | "remote";
 export type Theme = "light" | "dark";
+/** 설정의 묶음이다 (plan 52). */
+export type SettingsGroupId = "screen" | "chat" | "connect" | "notify" | "extensions";
 export type Overlay = "palette" | "shortcuts" | "settings" | "diagnostics";
 
 /** 단축키 표시에 쓰는 보조 키 이름이다. macOS 는 ⌘, 나머지는 Ctrl 이다. */
@@ -37,6 +40,8 @@ export interface UiState {
   terminalOpen: boolean;
   /** 화면을 덮는 창은 한 번에 하나만 열린다. */
   overlay: Overlay | null;
+  /** 설정을 열 때 처음 볼 묶음이다. null 이면 맨 위이다. */
+  settingsGroup: SettingsGroupId | null;
   /** 대화 안 찾기 막대가 열려 있다 (plan 26 R1). */
   findOpen: boolean;
   /** 이 창의 이동 기록이다 (plan 26 N1). */
@@ -140,8 +145,60 @@ export function chosenTheme(): Theme {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
+let discardAllowed = false;
+
+/** 사용자가 이미 버리겠다고 답했다. `run` 이 바로 하는 패널 변경은 다시 묻지 않는다. */
+export function discardingUnsaved(run: () => void): void {
+  discardAllowed = true;
+  try { run(); } finally { discardAllowed = false; }
+}
+
+/** 버릴지 묻는 동안 기다리는 일이다. 그사이에 다른 패널을 부르면 마지막 것으로 바뀐다. */
+let leaving: (() => void) | null = null;
+
+function askToLeave(question: string, go: () => void): void {
+  const asking = leaving !== null;
+  leaving = go;
+  if (asking) return;
+  void askConfirm(question, "닫기").then((discard) => {
+    const next = leaving!;
+    leaving = null;
+    if (discard) discardingUnsaved(next);
+    // 남은 패널과 그사이에 열린 옆 칸이 좁은 창에 함께 있지 않게 한다.
+    else fitSideColumns();
+  });
+}
+
+/**
+ * 패널에서 볼 자리를 정하고 여는 일은 이것으로 한다. 버릴 글이 있으면 답을 들은 뒤에 `run` 을 한다. 그래서 취소한 자리가 남지 않고,
+ * 오래 생각해도 자리를 잃지 않는다.
+ */
+export function openingPanel(panel: PanelId, run: () => void): void {
+  const question = unsavedQuestion();
+  if (question === null || discardAllowed || useUiStore.getState().panel === panel) run();
+  else askToLeave(question, run);
+}
+
+/**
+ * 버릴 글이 있는 패널을 바꾸거나 닫기 전에 묻는다. 패널을 바꾸는 곳이 많아서 저장소에서 한 번만 막는다. 함께 바뀌는 보기와 나머지는
+ * 바로 바꾸고 패널만 답을 기다린다.
+ */
+function askBeforeLeavingPanel(store: StoreApi<UiState>): void {
+  const apply = store.setState;
+  const guarded = (partial: Parameters<typeof apply>[0]): void => {
+    const state = store.getState();
+    const change = typeof partial === "function" ? partial(state) : partial;
+    const question = unsavedQuestion();
+    if (question === null || discardAllowed || change.panel === undefined || change.panel === state.panel) { apply(change); return; }
+    apply({ ...change, panel: state.panel, panelMaximized: state.panelMaximized });
+    const { panel } = change;
+    askToLeave(question, () => apply({ panel, panelMaximized: false }));
+  };
+  store.setState = guarded as typeof apply;
+}
+
 const restoredRecords = storedDraftRecords();
-export const useUiStore = create<UiState>(() => ({
+export const useUiStore = create<UiState>((_set, _get, store) => { askBeforeLeavingPanel(store); return ({
   theme: chosenTheme(),
   themeRevision: 0,
   view: "home",
@@ -152,6 +209,7 @@ export const useUiStore = create<UiState>(() => ({
   panelMaximized: false,
   terminalOpen: false,
   overlay: null,
+  settingsGroup: null,
   findOpen: false,
   nav: INITIAL_NAV,
   navigationRevision: 0,
@@ -171,7 +229,7 @@ export const useUiStore = create<UiState>(() => ({
   dotDock: null,
   chatDock: null,
   sendingDotIds: [],
-}));
+}); });
 
 const set = useUiStore.setState;
 
@@ -298,6 +356,11 @@ export function fitSideColumns(): void {
     if (state.dotDock !== null) set({ dotDock: null });
     if (state.chatDock !== null) set({ chatDock: null });
   }
+}
+
+/** 설정을 연다. 묶음을 주면 그 묶음부터 보인다 (plan 52). */
+export function openSettings(settingsGroup: SettingsGroupId | null = null): void {
+  set({ overlay: "settings", settingsGroup });
 }
 
 /** 오른쪽 패널을 연다. 패널을 여는 곳은 모두 이것을 쓴다: 좁은 창에서는 옆 칸을 닫아 자리를 만든다. */

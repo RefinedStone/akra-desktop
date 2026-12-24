@@ -5,10 +5,16 @@ pub mod usage;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 pub const ISSUE_DRAFT_REVIEW_FEATURE: &str = "issue_draft_review";
 pub const ISSUE_ASSESSMENT_FEATURE: &str = "issue_assessment";
 pub const MAX_DELEGATION_DEPTH: u32 = 1;
+
+/// What a ledger keeps instead of the account id.
+pub fn account_fingerprint(account: &str) -> [u8; 32] {
+    Sha256::digest(account.as_bytes()).into()
+}
 
 /// Authentication for a child submission. Never project the token into a job or log.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -1,7 +1,7 @@
 // Actual Desktop transcript reduction and rendering; only the Gateway transport is a replay.
+import { closeApp } from "./fixtures/closeApp.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -155,9 +155,7 @@ try {
           await assertHidden(`${mode}-${pass} narrow resize`);
           await captureViewport({ path: join(evidence, `${mode}-${pass}-unavailable.png`), animations: "disabled", stage: `${mode}-${pass} unavailable capture` });
         } finally {
-          const exited = once(app.process(), "exit", { signal: AbortSignal.timeout(10_000) });
-          for (const window of app.windows()) await window.close();
-          await exited;
+          await closeApp(app);
         }
       }
       assert.equal(gateway.receivedMethods.filter(method => method === "turn/start" || method === "turn/steer").length, 0);

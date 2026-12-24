@@ -161,6 +161,8 @@ fn same_prepared_task_starts_once_or_yields_to_the_epoch_opened_while_waiting() 
             }
         });
         assert!(sim.host.run_once());
+        // 턴 제출은 기록이 저장된 뒤에 나간다 (#3934).
+        sim.finish_writes();
         let effects = sim.effects.take();
         if switched {
             assert!(
@@ -321,4 +323,42 @@ fn shutdown_preempts_another_wake_and_a_restarted_kernel_replays_the_refusal() {
         (first.op_id, first.rejection)
     );
     assert!(sim.effects.take().is_empty());
+}
+
+#[test]
+fn a_finished_write_wakes_the_kernel_to_send_the_effect_it_held() {
+    // 디스크가 멈춘 동안 커널은 기다리지 않고 주기를 돈다. 쓰기가 끝나면 기록기가 커널을 깨우고, 커널이 효과를 낸다 (#3934).
+    run_script(|simulation| {
+        let cycle = Duration::from_millis(10);
+        start_scripted_session(simulation, cycle)?;
+        simulation.stall_disk(true);
+        simulation.submit_thread_prompt();
+        simulation.run_host_cycle(cycle)?;
+        assert!(simulation.pending.is_empty(), "the preparation left early");
+        assert!(simulation.host.runtime.has_remaining_work());
+
+        let log = simulation.kernel_log.clone();
+        let disk = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            log.1.set(false);
+        });
+        let started = Instant::now();
+        let effect = loop {
+            simulation
+                .host
+                .run_cycle(simulation.started_at, Duration::from_secs(30));
+            if let Some(effect) = simulation.effects.take().pop() {
+                break effect;
+            }
+        };
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "nothing woke the kernel"
+        );
+        disk.join().expect("the disk thread should end");
+        simulation.disk_stalled = false;
+        assert!(matches!(effect, CoreEffect::PrepareManualPrompt(_)));
+        simulation.accept_effect(effect)?;
+        simulation.settle()
+    });
 }

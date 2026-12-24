@@ -52,10 +52,10 @@ export function PrCreationOfferActions({ item, onDecide }: { item: AttentionItem
   }, [item.expires_at]);
   const outcome = answer?.revision === String(item.revision) ? answer.outcome : null;
   if (outcome === null && expired(item, now)) {
-    return <div className="fleet-card-meta" data-testid="pr-offer-actions"><span className="muted">만료됨</span></div>;
+    return <div className="offer-actions" data-testid="pr-offer-actions"><span className="muted">만료됨</span></div>;
   }
   if (outcome !== null) {
-    return <div className="fleet-card-meta" data-testid="pr-offer-actions"><span role="status">{describe(outcome)}</span></div>;
+    return <div className="offer-actions" data-testid="pr-offer-actions"><span role="status">{describe(outcome)}</span></div>;
   }
   const decide = (decision: PrCreationOfferDecision) => {
     // 렌더 전에 온 두 번째 누름도 막는다.
@@ -69,7 +69,7 @@ export function PrCreationOfferActions({ item, onDecide }: { item: AttentionItem
         (reason: unknown) => setError("결정을 보내지 못했습니다: " + (reason instanceof Error ? reason.message : String(reason))))
       .finally(() => { sending.current = false; setPending(null); });
   };
-  return <div className="fleet-card-meta" data-testid="pr-offer-actions">
+  return <div className="offer-actions" data-testid="pr-offer-actions">
     <button type="button" className="button" disabled={pending !== null} onClick={() => decide("register")}>등록</button>
     <button type="button" className="button" disabled={pending !== null} onClick={() => decide("ignore_once")}>이번만 무시</button>
     {error && <span role="alert">{error}</span>}

@@ -812,6 +812,17 @@ export class DesktopSession {
     return displayGoals(parseGoalSnapshot(reply));
   }
 
+  /** 목표가 바뀌면 `goal/changed` 를 보내는 Gateway 인가 (#3929). 이전 Gateway 는 이 값이 없거나 요청을 거절한다. */
+  async announcesGoalChanges(): Promise<boolean> {
+    return this.client.requestBounded<{ announcesChanges?: unknown } | null>("goal/capabilities", {}, 10_000)
+      .then(reply => reply?.announcesChanges === true, () => false);
+  }
+
+  /** 목표가 바뀌었다는 신호이다. 내용이 없으므로 받은 쪽이 목록을 다시 읽는다. */
+  onGoalsChanged(listener: () => void): () => void {
+    return this.client.onNotification(method => { if (method === "goal/changed") listener(); });
+  }
+
   async publishGoal(input: GoalPublish): Promise<GoalPublication> {
     this.requireGoalAccess();
     return this.client.request<GoalPublication>("goal/publish", input);

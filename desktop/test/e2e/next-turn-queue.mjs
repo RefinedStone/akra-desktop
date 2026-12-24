@@ -1,4 +1,5 @@
 // Real Electron UI, synthetic Gateway only: reserving input never calls Codex.
+import { closeApp } from "./fixtures/closeApp.mjs";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -80,9 +81,7 @@ try {
   await app.evaluate(({ dialog }) => {
     dialog.showMessageBoxSync = (...args) => args.at(-1).buttons.length - 1;
   });
-  const exited = new Promise((resolve) => app.process().once("exit", resolve));
-  for (const window of app.windows()) await window.close();
-  await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000))]);
+  await closeApp(app);
   await gateway.close();
   rmSync(userData, { recursive: true, force: true, maxRetries: 5 });
 }

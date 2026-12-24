@@ -11,28 +11,28 @@ import {
   type IssueSpanClass,
 } from "./issueDraft";
 
-const CLASS_LABEL: Record<IssueSpanClass, string> = { secret: "비밀값", name: "이름", path: "경로", log: "로그" };
-const ACTION_LABEL: Record<IssueSpanAction, string> = { remove: "제거", restorable_mask: "표식으로 가림", user_confirm: "사용자가 정함" };
+export const CLASS_LABEL: Record<IssueSpanClass, string> = { secret: "비밀값", name: "이름", path: "경로", log: "로그" };
+export const ACTION_LABEL: Record<IssueSpanAction, string> = { remove: "제거", restorable_mask: "표식으로 가림", user_confirm: "사용자가 정함" };
 const FIELD_LABEL: Record<IssueDraftField, string> = { title: "제목", body: "본문" };
 const TEMPLATE_PROBLEM: Record<string, string> = {
   missing: "정책이 가리킨 템플릿 파일이 없습니다.",
   unreadable: "템플릿 파일을 읽지 못했습니다.",
   invalid: "템플릿 파일을 해석하지 못했습니다.",
 };
+/** 템플릿을 읽지 못하면 검증할 수 없다. 그때는 게시도 만들기도 하지 않는다. */
+export function TemplateProblem({ template }: { template: IssueDraftOpened["template"] }) {
+  const problem = TEMPLATE_PROBLEM[template.status];
+  return problem ? <div className="error" data-testid="issue-draft-template-problem">
+    {problem} 검증할 수 없어서 게시를 막습니다. {template.path} {template.reason}
+  </div> : null;
+}
+
 export function IssueDraftRequirements({ opened }: { opened: Pick<IssueDraftOpened, "template" | "requiredSections"> }) {
   const { template, requiredSections } = opened;
-  const problem = TEMPLATE_PROBLEM[template.status];
   return (
     <section className="work-section" data-testid="issue-draft-requirements">
       <h3>요구 사항</h3>
-      {template.status === "recovery_only" && <p className="muted" data-testid="issue-draft-recovery-only">
-        기록된 생성 요청의 결과를 확인하는 화면입니다. 새 게시에는 새 초안의 규약을 다시 검사합니다.
-      </p>}
-      {problem && (
-        <div className="error" data-testid="issue-draft-template-problem">
-          {problem} 검증할 수 없어서 게시를 막습니다. {template.path} {template.reason}
-        </div>
-      )}
+      <TemplateProblem template={template} />
       {template.status === "not_configured" && requiredSections.length === 0 && <p className="muted">이 프로젝트는 템플릿과 필수 섹션이 없습니다. 제목만 검사합니다.</p>}
       <ul>
         {template.requiredInputs.map((input, index) => (
@@ -53,7 +53,7 @@ export function IssueDraftRequirements({ opened }: { opened: Pick<IssueDraftOpen
   );
 }
 
-export function IssueDraftPreviewView({ preview, showMarkers = true }: { preview: IssueDraftPreview | null; showMarkers?: boolean }) {
+export function IssueDraftPreviewView({ preview }: { preview: IssueDraftPreview | null }) {
   if (!preview) return <p className="muted work-section">미리보기를 만드는 중…</p>;
   if (preview.status === "needs_confirmation") {
     return (
@@ -74,20 +74,18 @@ export function IssueDraftPreviewView({ preview, showMarkers = true }: { preview
       <pre className="issue-draft-shared" data-testid="issue-draft-shared-body">
         {preview.sharedCopy.body}
       </pre>
-      {showMarkers && <>
-        <h3>남는 가림 표식 ({preview.markers.length})</h3>
-        {preview.markers.length === 0 ? (
-          <p className="muted">표식이 없습니다.</p>
-        ) : (
-          <ul data-testid="issue-draft-markers">
-            {preview.markers.map((marker) => (
-              <li key={marker.marker}>
-                <code>{marker.marker}</code> <span className="muted">{FIELD_LABEL[marker.field]}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </>}
+      <h3>남는 가림 표식 ({preview.markers.length})</h3>
+      {preview.markers.length === 0 ? (
+        <p className="muted">표식이 없습니다.</p>
+      ) : (
+        <ul data-testid="issue-draft-markers">
+          {preview.markers.map((marker) => (
+            <li key={marker.marker}>
+              <code>{marker.marker}</code> <span className="muted">{FIELD_LABEL[marker.field]}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {preview.validatorAbsent && <div className="error">검증기가 없어서 게시할 수 없습니다. 템플릿을 고치세요.</div>}
       {preview.errors.length > 0 && (
         <ul className="error" data-testid="issue-draft-errors">

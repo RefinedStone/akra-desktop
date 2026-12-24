@@ -52,3 +52,9 @@ pub mod vault_restore_session_port;
 pub mod conversation_workspace_port;
 
 pub mod git_operator_port;
+
+// goal host port 는 목표 요청의 입구이다 (#3927).
+pub mod goal_host_port;
+
+// delegation host port 는 위임 장부의 변경을 알리는 입구이다 (#3930).
+pub mod delegation_host_port;

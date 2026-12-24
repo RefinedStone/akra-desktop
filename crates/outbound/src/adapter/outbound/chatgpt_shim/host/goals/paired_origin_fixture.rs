@@ -3,7 +3,7 @@
 //! the fresh identity samples. Neither is accepted as a frontend/RPC field.
 
 use super::*;
-use crate::application::port::outbound::goal_port::GoalControllerPort;
+use crate::application::port::outbound::goal_port::GoalTurnGuardPort;
 use crate::domain::delegation::BackendState;
 use crate::domain::goal::ExecutionIntent;
 
@@ -49,21 +49,12 @@ fn candidate(
 }
 
 struct ReadOnlyGoalFixture(ExecutionIntent);
-impl GoalControllerPort for ReadOnlyGoalFixture {
+impl GoalTurnGuardPort for ReadOnlyGoalFixture {
     fn active_execution(&self, thread: &str, request: &str) -> Option<ExecutionIntent> {
         (self.0.thread == thread && self.0.request == request).then(|| self.0.clone())
     }
-    fn control(&self, _: &mut dyn GoalExecutorPort, _: &Value, _: i64) -> Result<Value> {
-        anyhow::bail!("fixture is read only")
-    }
-    fn tick(&self, _: &mut dyn GoalExecutorPort, _: i64) -> Result<()> {
-        anyhow::bail!("fixture is read only")
-    }
     fn turn_blocker(&self, _: Option<&str>) -> Result<Option<Value>> {
         Ok(None)
-    }
-    fn publish(&self, _: &Value) -> Result<Value> {
-        anyhow::bail!("fixture is read only")
     }
 }
 

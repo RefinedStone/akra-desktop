@@ -185,11 +185,11 @@ export async function fetchFirstGraphPage(request: GatewayRequest, cwd: string, 
     const page = await fetchGraphPage(request, cwd, null, limit);
     if (!page.stale) return page;
   }
-  throw new Error("커밋 그래프를 읽는 사이에 저장소가 바뀌었습니다. 다시 읽어 주십시오.");
+  throw new Error("커밋 그래프를 읽는 사이에 저장소가 바뀌었습니다. 새로 고치십시오.");
 }
 
 export function loadedFromFirstPage(cwd: string, page: GitGraphPage): LoadedGitGraph {
-  if (page.stale) throw new Error("커밋 그래프를 읽는 사이에 저장소가 바뀌었습니다. 다시 읽어 주십시오.");
+  if (page.stale) throw new Error("커밋 그래프를 읽는 사이에 저장소가 바뀌었습니다. 새로 고치십시오.");
   return {
     phase: "loaded",
     cwd,

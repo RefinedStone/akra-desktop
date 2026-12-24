@@ -62,7 +62,7 @@ try {
   await filter.fill("ChatGPT");
   const delegated = page.getByTestId("settings-row-delegated-chat");
   const separated = await delegated.evaluate(row => {
-    const panel = row.closest(".settings");
+    const panel = row.closest(".settings-body");
     panel.style.width = "320px";
     panel.style.fontSize = "20px";
     const text = row.firstElementChild.getBoundingClientRect();
@@ -93,13 +93,52 @@ try {
   const prediction = page.getByTestId("settings-row-next-prompt");
   await prediction.waitFor();
   check("prediction support is visible without a toggle promising an unsafe route",
-    (await prediction.getByText("미지원 / 설정 안 됨", { exact: true }).count()) === 1 && (await prediction.getByRole("button").count()) === 0);
+    (await prediction.getByText("미지원 / 설정 안 됨", { exact: true }).count()) === 1 && (await prediction.getByRole("button").allInnerTexts()).join() === "자세히");
   await page.getByTestId("settings-search").fill("AI 대화 제목");
   const autoTitle = page.getByTestId("settings-row-auto-title");
   await autoTitle.waitFor();
   check("title generation support is visible without a toggle promising an unsafe route",
-    (await autoTitle.getByText("미지원 / 설정 안 됨", { exact: true }).count()) === 1 && (await autoTitle.getByRole("button").count()) === 0);
+    (await autoTitle.getByText("미지원 / 설정 안 됨", { exact: true }).count()) === 1 && (await autoTitle.getByRole("button").allInnerTexts()).join() === "자세히");
   await page.getByTestId("settings-search").fill("");
+
+  // 설정은 앱 창을 모두 쓴다. 목차로 가고, 스크롤하면 목차가 따라온다 (plan 52).
+  const size = await page.getByTestId("settings").evaluate((node) => {
+    const { x, y, width, height } = node.getBoundingClientRect();
+    return [x, y, width - innerWidth, height - innerHeight, document.querySelector(".settings-body").scrollWidth - document.querySelector(".settings-body").clientWidth];
+  });
+  check("the settings fill the window without side scrolling", size.join() === "0,0,0,0,0", size.join());
+  const currentGroup = () => page.locator(".settings-nav [aria-current]").innerText();
+  const inBody = (id) => page.getByTestId(id).evaluate((node) => {
+    const box = node.closest(".settings-body").getBoundingClientRect(), own = node.getBoundingClientRect();
+    return own.top >= box.top && own.bottom <= box.bottom;
+  });
+  for (const [group, name, row] of [["connect", "연결", "delegated-chat"], ["extensions", "확장", "akra.tech-blog"], ["screen", "화면", "theme"]]) {
+    await page.getByTestId(`settings-nav-${group}`).click();
+    await page.waitForTimeout(100);
+    check(`the contents go to ${group}`, (await currentGroup()) === name && (await inBody(`settings-row-${row}`)));
+  }
+  // Linux 의 숨긴 창은 요청이 없으면 프레임을 그리지 않고, 프레임이 없으면 스크롤 이벤트도 오지 않는다.
+  const drawn = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await drawn();
+  await page.locator(".settings-body").evaluate((node) => { node.scrollTop = node.scrollHeight; });
+  await drawn();
+  check("the contents follow the scroll", (await currentGroup()) === "확장");
+  // 느린 화면에서는 목차의 이동과 다음 스크롤이 한 프레임에 합쳐져 이벤트가 하나만 온다.
+  await page.getByTestId("settings-nav-screen").evaluate((node) => {
+    node.click();
+    const box = document.querySelector(".settings-body");
+    box.scrollTop = box.scrollHeight;
+  });
+  await drawn();
+  check("the contents follow a scroll in the same frame as a jump", (await currentGroup()) === "확장");
+  const longText = page.getByText("서버 이름은 직접 검토·저장할 때만 바뀝니다", { exact: false });
+  check("the full explanation is folded at first", (await longText.count()) === 0);
+  await autoTitle.getByRole("button", { name: "자세히" }).click();
+  check("자세히 opens the full explanation", await longText.isVisible());
+  if (process.platform === "darwin") {
+    check("the title leaves room for the macOS window buttons", (await page.locator(".settings header strong").evaluate((node) => node.getBoundingClientRect().left)) >= 84);
+  }
+
   const detail = page.getByTestId("settings-conversation-detail");
   check("conversation detail defaults to normal", (await detail.locator(".selected").getAttribute("data-value")) === "normal");
   await detail.getByRole("button",{name:"자세히",exact:true}).click();
@@ -155,6 +194,36 @@ try {
     return `${borderInlineStartWidth} ${fontWeight}`;
   }));
   check("setting hints do not look like errors", hintStyles.length > 0 && hintStyles.every((style) => style === "0px 400"), JSON.stringify(hintStyles));
+
+  // 가장 작은 창, 어두운 화면, 가장 큰 UI 글자와 위 막대에서도 모든 묶음과 닫기를 쓸 수 있다 (plan 52).
+  const window = await app.browserWindow(page);
+  const [fullWidth, fullHeight] = await window.evaluate((own) => own.getSize());
+  await window.evaluate((own) => own.setSize(800, 600));
+  await page.getByTestId("settings-theme").locator('[data-value="dark"]').click();
+  await page.evaluate(async () => {
+    await window.akra.settings.set({ fonts: { ui: 24 } });
+    for (let step = 0; step < 10; step += 1) window.akra.zoom.step("topbar", "in");
+  });
+  await page.waitForFunction(() => innerWidth <= 800 && document.documentElement.style.getPropertyValue("--text-m") === "24px");
+  await page.waitForFunction(async () => (await window.akra.zoom.get()).topbar === 2);
+  await page.waitForTimeout(200);
+  const tight = await page.getByTestId("settings").evaluate((node) => {
+    const inside = (own) => { const box = own.getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight; };
+    return {
+      wide: [node, ...node.querySelectorAll(".settings-body, .settings-nav, .settings-row")].filter((own) => own.scrollWidth > own.clientWidth + 1).map((own) => own.dataset.testid ?? own.className),
+      hidden: [...node.querySelectorAll("header button, .settings-nav > button")].filter((own) => !inside(own)).map((own) => own.textContent || own.title),
+      header: node.querySelector("header").getBoundingClientRect().height,
+    };
+  });
+  check("the smallest window with the largest text hides nothing", tight.wide.length === 0 && tight.hidden.length === 0, JSON.stringify(tight));
+  // main 은 창 단추를 배율을 곱한 막대의 가운데에 둔다: 200% 이면 아래 끝이 52px 이다.
+  if (process.platform === "darwin") check("the header covers the lowered macOS window buttons", tight.header >= 88, String(tight.header));
+  await page.getByTestId("settings-nav-extensions").click();
+  await page.waitForTimeout(100);
+  check("the contents still work in the smallest window", (await currentGroup()) === "확장" && (await page.getByTestId("settings-row-akra.tech-blog").isVisible()));
+  await page.evaluate(async () => { window.akra.zoom.step("topbar", "reset"); await window.akra.settings.set({ fonts: { ui: 12 } }); });
+  await page.getByTestId("settings-theme").locator('[data-value="light"]').click();
+  await window.evaluate((own, [width, height]) => own.setSize(width, height), [fullWidth, fullHeight]);
 
   // 설정 찾기.
   await page.getByTestId("settings-search").fill("터미널");

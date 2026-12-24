@@ -48,8 +48,8 @@ describe("app settings", () => {
     expect(fontTokens({ ui: 15, reading: 18, code: 12, terminal: 13 })).toMatchObject({ "--text-xs": "14px", "--text-m": "15px", "--text-reading": "18px", "--text-code": "12px" });
   });
 
-  it("finds a setting by its name, hint or section", () => {
-    const row = { section: "전원", label: "잠자기 방지", hint: "에이전트가 일하는 동안" };
+  it("finds a setting by its group, name or hint", () => {
+    const row = ["전원", "잠자기 방지", "에이전트가 일하는 동안"];
     expect([matchesSetting(row, ""), matchesSetting(row, "잠자기"), matchesSetting(row, "전원"), matchesSetting(row, "에이전트"), matchesSetting(row, "글자")]).toEqual([true, true, true, true, false]);
   });
 });

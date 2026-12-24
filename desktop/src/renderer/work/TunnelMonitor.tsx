@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { createTunnelRefresh } from "./tunnelRefresh";
 import type { DelegatedChatSettingsState } from "../../shared/delegatedChatSettings";
-import { useUiStore } from "../session/uiStore";
+import { openSettings } from "../session/uiStore";
 import { delegatedChatSettingsText } from "../views/useDelegatedChatSettings";
 import type { TunnelControlRequest, TunnelImageJob, TunnelMonitorBridge, TunnelObservation } from "../../shared/tunnelMonitor";
 
@@ -50,7 +50,7 @@ function ImageJobs({ bridge }: { bridge: TunnelMonitorBridge }) {
   return <section className="work-section">
     <h3>이미지 작업</h3>
     <p className="muted">이 PC의 현재 사용자 · Tunnel 작업자가 마지막으로 기록한 상태입니다.</p>
-    <button type="button" onClick={() => setRevision(value => value + 1)}>작업 기록 다시 읽기</button>
+    <button type="button" onClick={() => setRevision(value => value + 1)}>작업 기록 새로 고침</button>
     {failed ? <p role="alert">작업 기록을 읽을 수 없습니다. Tunnel 작업자 폴더를 확인하세요.</p>
       : !list ? <p role="status">작업 기록 읽는 중…</p> : <>
         {list.skipped > 0 && <p className="warning">읽을 수 없는 기록 {list.skipped}개</p>}
@@ -172,7 +172,7 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationS
   const loading = phase === "loading";
   return <section className="work-panel" aria-label="Tunnel 연결 상태">
     <div className="work-header"><strong>Tunnel 연결 상태</strong>
-      <button type="button" disabled={loading} onClick={() => refreshRef.current?.()}>연결 상태 다시 확인</button></div>
+      <button type="button" disabled={loading} onClick={() => refreshRef.current?.()}>연결 상태 새로 고침</button></div>
     <div className="work-scroll"><section className="work-section">
       {phase === "loading" && <p role="status">상태 확인 중…</p>}
       {phase === "failed" && <p role="alert">현재 상태를 읽을 수 없습니다. Tunnel Launcher에서 연결을 확인하세요.</p>}
@@ -208,7 +208,7 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationS
             </li>)}</ul>}
       </section>
       {openDelegation && <button type="button" onClick={openDelegation}>위임에서 계정 확인</button>}
-      <button type="button" onClick={() => useUiStore.setState({ overlay: "settings" })}>ChatGPT 위임 설정</button>
+      <button type="button" onClick={() => openSettings("connect")}>ChatGPT 위임 설정</button>
     </section><section className="work-section">
       <button type="button" aria-expanded={imagesOpen} onClick={() => setImagesOpen(!imagesOpen)}>{imagesOpen ? "이미지 작업 닫기" : "이미지 작업 보기"}</button>
     </section>{imagesOpen && <ImageJobs bridge={bridge} />}</div>

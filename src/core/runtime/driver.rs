@@ -16,6 +16,8 @@ pub(crate) struct CoreRuntime<E> {
     input_receiver: CoreInputReceiver,
     // A read-only binding, not another command bus or an execution authority.
     parallel_mode_source: Option<Box<dyn Fn() -> bool + Send>>,
+    // 기록의 저장을 기다리는 효과이다 (#3934). 기록이 없는 호스트는 `None` 이고 효과를 바로 낸다.
+    held_effects: Option<Vec<CoreEffect>>,
 }
 
 pub(crate) trait CoreEffectExecutor {
@@ -67,6 +69,7 @@ where
             effect_executor,
             input_receiver,
             parallel_mode_source: None,
+            held_effects: None,
         }
     }
 
@@ -106,6 +109,23 @@ where
     /// core 가 쌓은 판단 사건을 꺼낸다 (plan 19 Q3-2). 호스트가 dispatch 뒤에 꺼내 사건 기록에 쓴다.
     pub(crate) fn take_kernel_records(&mut self) -> Vec<crate::core::app::KernelEvent> {
         self.controller.take_kernel_records()
+    }
+
+    /// 이제부터 `waits_for_its_record` 인 효과를 내지 않고 모은다 (#3934). 호스트가 기록을 저장한 뒤에 낸다.
+    pub(crate) fn hold_effects_until_recorded(&mut self) {
+        self.held_effects.get_or_insert_default();
+    }
+
+    pub(crate) fn take_held_effects(&mut self) -> Vec<CoreEffect> {
+        self.held_effects
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    /// 모아 둔 효과 하나를 낸다. 바로 끝난 효과의 완료는 호스트가 다시 dispatch 한다.
+    pub(crate) fn run_held_effect(&self, effect: CoreEffect) -> Option<CoreInput> {
+        self.effect_executor.run_effect(effect)
     }
 
     pub(crate) fn dispatch_command(&mut self, command: AppCommand) -> CoreDispatchOutcome {
@@ -149,6 +169,12 @@ where
         let mut outcome = self.controller.handle_input(input);
         let effects = outcome.effects.clone();
         for effect in effects {
+            if let Some(held) = &mut self.held_effects
+                && effect.waits_for_its_record()
+            {
+                held.push(effect);
+                continue;
+            }
             let Some(immediate_input) = self.effect_executor.run_effect(effect) else {
                 continue;
             };

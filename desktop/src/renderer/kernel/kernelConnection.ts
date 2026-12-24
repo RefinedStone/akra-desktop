@@ -130,6 +130,8 @@ export interface ParallelControlView {
   uncertain: boolean;
 }
 
+/** 더 알릴 것이 없는 성공이다. 다른 화면으로 가면 숨긴다. */
+export const ISSUE_DONE_NOTICE = "요청을 처리했습니다.";
 const EMPTY_PARALLEL_CONTROL: ParallelControlView = { pending: null, notice: null, error: null, uncertain: false };
 
 export interface KernelView {
@@ -153,6 +155,8 @@ export interface KernelView {
   issueAttention: IssueDecisionAttention[];
   /** null means not yet read or unavailable; never pretend it is empty. */
   attentionItems: readonly AttentionItem[] | null;
+  /** 마지막 조회가 실패했다. 저장소를 옮기거나 아직 읽지 않아서 null 인 것과 구별한다. */
+  attentionFailed?: boolean;
   /** 현재 조회로 검증한 중재 결과 알림이다. 열린 결정 목록과 별도로 보관한다. */
   issueArbiterNotices: IssueDecisionAttention[];
 }
@@ -394,7 +398,7 @@ export class KernelConnection {
     this.interests = next;
     if (attentionChanged || !sameWorkspace) {
       this.attentionRequest += 1;
-      this.store.setKernel({ ...this.store.getKernel(), attentionItems: null });
+      this.store.setKernel({ ...this.store.getKernel(), attentionItems: null, attentionFailed: false });
     }
     if (overviewChanged || !sameWorkspace) {
       this.overviewGeneration += 1;
@@ -503,7 +507,7 @@ export class KernelConnection {
       const latestStateRead = stateRequest === null || (stateRequest === this.overviewRequest
         && (this.eventCounts.get("parallel") ?? 0) === stateEvents);
       if (this.overviewScopeCurrent(generation, interest) && latestStateRead) {
-        this.updateParallelControl({ uncertain: true, error: "병렬 실행 요청의 처리 결과를 확인하지 못했습니다: " + failureMessage(error) + " 현재 상태를 다시 읽어 주세요." });
+        this.updateParallelControl({ uncertain: true, error: "병렬 실행 요청의 처리 결과를 확인하지 못했습니다: " + failureMessage(error) + " 새로 고침으로 현재 상태를 확인하세요." });
       }
     } finally {
       if (this.overviewScopeCurrent(generation, interest)) this.updateParallelControl({ pending: null });
@@ -558,7 +562,7 @@ export class KernelConnection {
 
   private interruptTaskVerificationRequests(): void {
     for (const attempt of this.taskCriterionWaiverAttempts.values()) {
-      if (attempt.view.status === "confirming") attempt.view = { status: "unknown", message: "연결이 바뀌어 면제 결과를 확인하지 못했습니다. 현재 상태를 다시 읽어 주세요." };
+      if (attempt.view.status === "confirming") attempt.view = { status: "unknown", message: "연결이 바뀌어 면제 결과를 확인하지 못했습니다. 새로 고침으로 현재 상태를 확인하세요." };
     }
     for (const attempt of this.taskVerificationAttempts.values()) {
       if (attempt.view.status === "sending") attempt.view = { ...attempt.view, status: "unknown",
@@ -1178,9 +1182,9 @@ export class KernelConnection {
       const result = await this.client.request<Extract<KernelQueryAnswer, { type: "attention" }>>(KERNEL_METHOD.query, { query: { type: "attention" } });
       if (!current()) return;
       if (result.type !== "attention" || !Array.isArray(result.items)) throw new Error("invalid attention response");
-      this.store.setKernel({ ...this.store.getKernel(), attentionItems: result.items });
+      this.store.setKernel({ ...this.store.getKernel(), attentionItems: result.items, attentionFailed: false });
     } catch {
-      if (current()) this.store.setKernel({ ...this.store.getKernel(), attentionItems: null });
+      if (current()) this.store.setKernel({ ...this.store.getKernel(), attentionItems: null, attentionFailed: true });
     }
   }
 
@@ -1359,7 +1363,7 @@ export class KernelConnection {
     if (restart && this.issueCurrent(token, this.issuePageRequest)) {
       this.updateIssues({ stale: this.store.getKernel().issues.page !== null, canGoBack: false });
       if (retried) {
-        this.issuePageError = "이슈 목록이 조회 중 바뀌었습니다. 첫 페이지를 다시 읽어 주세요.";
+        this.issuePageError = "이슈 목록이 조회 중 바뀌었습니다. 새로 고침을 누르세요.";
         this.updateIssues({});
       } else {
         await this.readIssuesPage(null, [], null, true);
@@ -1448,7 +1452,7 @@ export class KernelConnection {
     }
     if (restart && this.detailCurrent(token, issue)) {
       if (retried) {
-        this.updateIssues({ detailError: "이슈 상세가 조회 중 바뀌었습니다. 다시 읽어 주세요.", detailStale: true });
+        this.updateIssues({ detailError: "이슈 상세가 조회 중 바뀌었습니다. 새로 고침을 누르세요.", detailStale: true });
       } else {
         await this.readIssueDetail(issue, true);
       }
@@ -1521,7 +1525,7 @@ export class KernelConnection {
           : `커널이 요청을 거절했습니다: ${response.rejection.message}`);
       }
       if (response.failure) throw new Error(response.failure);
-      if (!response.processed) throw new Error("커널이 요청을 처리하지 못했습니다. 상태를 다시 읽어 주세요.");
+      if (!response.processed) throw new Error("커널이 요청을 처리하지 못했습니다. 새로 고침으로 상태를 확인하세요.");
       const resolved = response.result?.type === "issue_decision_resolved" ? response.result : null;
       if (submittedDecision && submittedDetail?.status === "ready" && resolved
         && typeof resolved.changed === "boolean" && isRevision(resolved.catalog_revision)
@@ -1567,7 +1571,7 @@ export class KernelConnection {
           : receipt?.delivery === "sent" ? "실행 중인 작업자에게 추가 지시를 전달했습니다."
             : response.result?.type === "issue_decision_resolved" && response.result.outcome === "superseded"
               ? "판정 기준이 바뀌어 이전 결정에 답하지 않았습니다. 현재 결정을 확인해 주세요."
-              : "요청을 처리했습니다.");
+              : ISSUE_DONE_NOTICE);
       if (unknownIntervention || pauseNotice?.known === false) this.rememberUncertainIssueOutcome(notice);
       await this.refreshIssues();
       if (!this.issueCurrent(token, this.issueCommandRequest)) return "unavailable";

@@ -57,6 +57,8 @@ async function start(): Promise<void> {
     for (const step of runtime.stage.steps ?? []) {
       if ("click" in step) (await visible(step.click)).click();
       else (await visible(step.scroll)).scrollIntoView({ block: "center" });
+      // 누른 결과가 그려진 뒤에 다음 요소를 찾는다. 바로 찾으면 곧 사라질 요소를 누른다.
+      await new Promise((resolve) => setTimeout(resolve, 0));
     }
     runtime.steps.status = "done";
   } catch (error) {
@@ -87,14 +89,14 @@ function slotTable(variant: ScenarioVariant | null, stage: string, playing: bool
   );
 }
 
-/** `data-testid` 가 화면에 보일 때까지 기다린다. */
+/** `data-testid` 가 화면에 보일 때까지 기다린다. 끈 단추는 눌러도 아무 일이 없으므로, 켜질 때까지 기다린다. */
 function visible(testId: string): Promise<HTMLElement> {
   const started = performance.now();
   return new Promise((resolve, reject) => {
     const look = () => {
-      const found = [...document.querySelectorAll<HTMLElement>(`[data-testid="${CSS.escape(testId)}"]`)].find((element) => element.checkVisibility());
+      const found = [...document.querySelectorAll<HTMLElement>(`[data-testid="${CSS.escape(testId)}"]`)].find((element) => element.checkVisibility() && !element.matches(":disabled"));
       if (found) resolve(found);
-      else if (performance.now() - started > STEP_WAIT_MS) reject(new Error(`step: ${testId} is not visible`));
+      else if (performance.now() - started > STEP_WAIT_MS) reject(new Error(`step: ${testId} is not visible or stays disabled`));
       else setTimeout(look, 50);
     };
     look();

@@ -202,7 +202,7 @@ fn clientless_restart_and_manual_attach_keep_one_host_verification_owner() {
     let handle = TaskVerificationHandle::default();
     let attached_handle = handle.clone();
     let kernels = f.kernels_with_runtime_hook(move |runtime, _| {
-        runtime.attach_task_verification(service.clone(), &attached_handle)
+        crate::composition::task_verification::attach(runtime, service.clone(), &attached_handle)
     });
     assert_eq!(
         f.restore(&kernels).unwrap(),

@@ -1,10 +1,10 @@
-.snapshot-toolbar { flex-wrap: wrap; gap: 6px; }
-.snapshot-toolbar label { display: inline-flex; align-items: center; gap: 4px; }
+.snapshot-toolbar { flex-wrap: wrap; gap: var(--space-1-half); }
+.snapshot-toolbar label { display: inline-flex; align-items: center; gap: var(--space-1); }
 .snapshot-toolbar input[type="number"] { width: 64px; min-width: 0; }
 .snapshot-toolbar input:not([type]) { min-width: 120px; max-width: 100%; flex: 1 1 160px; }
 .snapshot-diff { min-width: 0; max-width: 100%; }
 .snapshot-diff .diff-lines { min-width: 0; max-width: 100%; }
-.snapshot-context { margin: 8px 0; border: 1px solid var(--line); padding: 8px; min-width: 0; }
+.snapshot-context { margin: var(--space-2) 0; border: 1px solid var(--line); padding: var(--space-2); min-width: 0; }
 .snapshot-context pre { overflow: auto; max-height: 400px; font: inherit; font-family: var(--font-mono, monospace); }
 .snapshot-context pre > div { display: flex; white-space: pre; min-height: 1.5em; }
 .snapshot-context [data-selected="true"] { background: color-mix(in srgb, currentColor 12%, transparent); }
@@ -15,23 +15,23 @@
 .panel-tabs > .review-back { color: var(--accent); font-weight: 600; }
 
 /* 변경 패널이다 (plan 49). 머리 한 줄, 전달 단계 한 줄, 찾기 한 줄이고 그 아래가 파일이다. */
-.review-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 40px; padding: 5px 10px; border-bottom: 1px solid var(--line); font-size: var(--text-s); }
+.review-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-half) var(--space-2); min-height: 40px; padding: var(--space-1) var(--space-2-half); border-bottom: 1px solid var(--line); font-size: var(--text-s); }
 .review-row > * { flex: none; }
 .review-row > input { flex: 1 1 160px; min-width: 0; }
 .review-row > .bar-spacer { flex: 1; }
 .review-row .diff-counts { margin-left: 0; }
 .review-head { position: sticky; top: 0; z-index: 3; background: var(--bg); }
-.review-row > .review-branch { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 5px; min-width: 60px; font-weight: 600; }
+.review-row > .review-branch { display: inline-flex; flex: 0 1 auto; align-items: center; gap: var(--space-1); min-width: 60px; font-weight: 600; }
 .review-branch > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.working-tree .delivery { padding: 6px 10px; }
-.delivery-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; min-height: 28px; font-size: var(--text-s); }
+.working-tree .delivery { padding: var(--space-1-half) var(--space-2-half); }
+.delivery-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1-half); min-height: 28px; font-size: var(--text-s); }
 .working-tree [data-git-path] { scroll-margin-top: 44px; }
-.working-tree [data-git-path] > .diff-file > summary { flex-wrap: nowrap; min-height: 36px; padding: 3px 6px 3px 8px; list-style: none; }
+.working-tree [data-git-path] > .diff-file > summary { flex-wrap: nowrap; min-height: 36px; padding: var(--space-1) var(--space-1-half) var(--space-1) var(--space-2); list-style: none; }
 .working-tree [data-git-path] > .diff-file > summary > * { flex: none; }
 .working-tree [data-git-path] > .diff-file > summary > code { overflow: hidden; flex: 0 1 auto; min-width: 40px; text-overflow: ellipsis; white-space: nowrap; }
 .working-tree [data-git-path] > .diff-file[open] > summary { position: sticky; top: 40px; z-index: 2; border-bottom: 1px solid var(--line); border-radius: var(--radius-s) var(--radius-s) 0 0; background: var(--bg-sunken); }
 .working-tree .diff-counts + .file-actions { margin-left: 0; }
-.working-tree .file-actions { align-items: center; gap: 4px; }
+.working-tree .file-actions { align-items: center; gap: var(--space-1); }
 .working-tree .file-actions .icon-button { width: 24px; height: 24px; }
 .diff-stepper { display: inline-flex; align-items: center; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .file-reviewed { border: 1px solid var(--line-strong); background: transparent; }

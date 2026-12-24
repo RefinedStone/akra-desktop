@@ -5,10 +5,6 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::adapter::inbound::kernel_protocol::{
-    CommandRequest, IssueDecisionChangedState, IssueState, KernelCommand as WireCommand,
-    KernelCommandInput, KernelEvent as WireEvent,
-};
 use crate::adapter::outbound::db::SqliteIssueAutomationStoreAdapter;
 use crate::application::port::inbound::stored_command_port::{
     StoredCommandOutcome, StoredCommandResult,
@@ -50,6 +46,10 @@ use crate::domain::issue_work::{
     IssueComparisonBasis, IssueFieldHash, IssueProvider, IssueReference, IssueSharedCopy,
 };
 use crate::domain::kernel_event::{OperationReceipt, ReasonCode};
+use crate::kernel_protocol::{
+    CommandRequest, IssueDecisionChangedState, IssueState, KernelCommand as WireCommand,
+    KernelCommandInput, KernelEvent as WireEvent,
+};
 
 const WAIT: Duration = Duration::from_secs(10);
 const READY_BODY: &str = "## 완료 기준\n- [ ] 답은 한 번만 적용된다\n";

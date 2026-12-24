@@ -19,8 +19,18 @@ export function PopButton({ label, title, testId, className = "chip-button", dis
     const outside = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
+    // 누른 단추가 꺼지면 포커스가 body 로 가서 아래의 onKeyDown 이 Escape 를 받지 못한다.
+    const unfocused = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.target !== document.body) return;
+      event.stopPropagation();
+      close();
+    };
     document.addEventListener("pointerdown", outside, true);
-    return () => document.removeEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", unfocused, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("keydown", unfocused, true);
+    };
   }, [open]);
   // 좁은 칸에서는 창이 입력창의 오른쪽 끝을 넘지 않게 왼쪽으로 옮긴다.
   useLayoutEffect(() => {
