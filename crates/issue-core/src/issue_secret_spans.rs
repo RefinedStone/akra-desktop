@@ -63,7 +63,8 @@ fn secret_ranges(text: &str) -> Vec<Range<usize>> {
     }
 
     for (start, matched) in lower.match_indices("bearer ") {
-        let value = value_range(text, start + matched.len());
+        let value_text = text[start + matched.len()..].trim_start_matches(['`', '"', '\'']);
+        let value = value_range(text, text.len() - value_text.len());
         if value.len() >= MIN_SECRET_VALUE_CHARS {
             ranges.push(value);
         }
@@ -88,12 +89,12 @@ fn secret_ranges(text: &str) -> Vec<Range<usize>> {
 
     for key in SECRET_KEYS {
         for (start, _) in lower.match_indices(key) {
-            let after_key = text[start + key.len()..].trim_start_matches(['"', '\'', ' ']);
+            let after_key =
+                text[start + key.len()..].trim_start_matches(['"', '\'', '`', '*', '\\', ' ']);
             let Some(after_separator) = after_key.strip_prefix(['=', ':']) else {
                 continue;
             };
-            let value_text = after_separator.trim_start();
-            let value = quoted_value_range(text, text.len() - value_text.len());
+            let value = assigned_value_range(text, text.len() - after_separator.len());
             if text[value.clone()].chars().count() >= MIN_SECRET_VALUE_CHARS {
                 ranges.push(value);
             }
@@ -123,6 +124,48 @@ fn secret_ranges(text: &str) -> Vec<Range<usize>> {
     ranges
 }
 
+/// 구분자 바로 뒤(`start`)에서 시작하는 값의 범위이다. Markdown 표시와 여는 인용 부호는 값이 아니다.
+fn assigned_value_range(text: &str, start: usize) -> Range<usize> {
+    let line_start = text[..start].rfind('\n').map_or(0, |offset| offset + 1);
+    let inside_code = text[line_start..start].matches('`').count() % 2 == 1;
+    let mut rest = &text[start..];
+    // `키:` 값, **키:** 값: 키를 닫는 표시를 건너뛴다.
+    if let Some(after_mark) = ["**", "__", "`"]
+        .iter()
+        .find_map(|mark| rest.strip_prefix(mark))
+        .filter(|after_mark| after_mark.starts_with(char::is_whitespace))
+    {
+        rest = after_mark;
+    }
+    let value_text = rest.trim_start();
+    let value_start = text.len() - value_text.len();
+    if value_text.starts_with('`') && !inside_code {
+        let content = value_text.trim_start_matches('`');
+        let end = content.find('`').unwrap_or(content.len());
+        let content_start = text.len() - content.len();
+        return content_start..content_start + end;
+    }
+    if let Some(content) = value_text.strip_prefix('\\')
+        && let Some(quote @ ('"' | '\'')) = content.chars().next()
+    {
+        return escaped_quote_value_range(text, text.len() - content.len() + 1, quote);
+    }
+    quoted_value_range(text, value_start)
+}
+
+/// 문자열 안에 든 JSON 처럼 `\"` 로 연 값이다. 역사선 하나와 인용 부호가 값을 닫는다.
+fn escaped_quote_value_range(text: &str, start: usize, quote: char) -> Range<usize> {
+    let mut backslashes = 0;
+    for (offset, character) in text[start..].char_indices() {
+        match character {
+            '\\' => backslashes += 1,
+            _ if character == quote && backslashes == 1 => return start..start + offset - 1,
+            _ => backslashes = 0,
+        }
+    }
+    start..text.len()
+}
+
 /// 인용 값은 공백이나 쉼표를 포함할 수 있다. 닫히지 않은 인용 값은 나머지 전체를 가린다.
 fn quoted_value_range(text: &str, start: usize) -> Range<usize> {
     let Some(quote @ ('"' | '\'')) = text[start..].chars().next() else {
@@ -150,4 +193,55 @@ fn value_range(text: &str, start: usize) -> Range<usize> {
         })
         .map_or(text.len(), |offset| start + offset);
     start..end
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn masked(text: &str) -> String {
+        let mut copy = text.to_string();
+        let mut ranges = secret_ranges(text);
+        ranges.sort_by_key(|range| std::cmp::Reverse(range.start));
+        ranges.dedup();
+        for range in ranges {
+            copy.replace_range(range, "***");
+        }
+        copy
+    }
+
+    #[test]
+    fn markdown_and_escaped_json_values_are_masked() {
+        for text in [
+            "password: `hunter2hunter2`",
+            "password: ``hunter2 hunter2``",
+            "`password`: `hunter2hunter2`",
+            "`password:` hunter2hunter2",
+            "`password: hunter2hunter2`",
+            "`password=\"hunter2 hunter2\"`",
+            "**password**: hunter2hunter2",
+            "**password:** hunter2hunter2",
+            "**password:** `hunter2hunter2`",
+            "password: `hunter2hunter2",
+            "Authorization: Bearer `hunter2hunter2`",
+            "Authorization: Bearer \"hunter2hunter2\"",
+            r#"{\"token\":\"hunter2 \\\"hunter2\"}"#,
+            r#"{\"token\":\"it\'s hunter2\"}"#,
+        ] {
+            let copy = masked(text);
+            assert!(!copy.contains("hunter2"), "{text} -> {copy}");
+            assert!(copy.contains("***"), "{text} -> {copy}");
+        }
+    }
+
+    #[test]
+    fn prose_after_an_inline_code_key_stays_readable() {
+        for text in [
+            "`token:`을 확인하고 `other-value-here` 를 본다",
+            "`password` 칸과 `other-value-here` 칸",
+            "Set `token` to the value from the vault",
+        ] {
+            assert_eq!(masked(text), text);
+        }
+    }
 }
