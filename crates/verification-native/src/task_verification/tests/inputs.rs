@@ -23,6 +23,64 @@ fn binary_and_oversized_blobs_are_not_misrepresented_as_passing_text() {
 }
 
 #[test]
+fn hundreds_of_changed_files_are_inspected_before_the_deadline() {
+    let fixture = Fixture::new();
+    for index in 0..400 {
+        fs::write(
+            fixture.root.join(format!("{index}.txt")),
+            format!("{index}\n"),
+        )
+        .unwrap();
+    }
+    fixture.commit();
+    fixture.prepare(&fixture.source());
+
+    // One bad file between the good ones is still found.
+    fs::write(fixture.root.join("200.txt"), b"\xff\n").unwrap();
+    fixture.commit();
+    assert!(matches!(
+        prepare(fixture.request(&fixture.source()), &|| false),
+        Err(Reason::InvalidInput)
+    ));
+}
+
+#[test]
+fn changed_blobs_over_the_total_limit_are_rejected() {
+    let fixture = Fixture::new();
+    let blobs = environment::MAX_TOTAL_BYTES as usize / environment::MAX_BLOB_BYTES + 1;
+    for index in 0..blobs {
+        let mut text = vec![b'x'; environment::MAX_BLOB_BYTES];
+        text[0] = b'a' + index as u8;
+        fs::write(fixture.root.join(format!("{index}.txt")), text).unwrap();
+    }
+    fixture.commit();
+    assert!(matches!(
+        prepare(fixture.request(&fixture.source()), &|| false),
+        Err(Reason::InvalidInput)
+    ));
+}
+
+#[test]
+fn a_changed_blob_that_is_not_in_the_repository_is_unavailable() {
+    let fixture = Fixture::new();
+    let entry = format!("100644,{},missing.txt", "1".repeat(40));
+    git(
+        &fixture.root,
+        &["update-index", "--add", "--cacheinfo", &entry],
+    );
+    let tree = git(&fixture.root, &["write-tree", "--missing-ok"]);
+    let commit = git(
+        &fixture.root,
+        &["commit-tree", &tree, "-p", "HEAD", "-m", "missing blob"],
+    );
+    git(&fixture.root, &["update-ref", "HEAD", &commit]);
+    assert!(matches!(
+        prepare(fixture.request(&fixture.source()), &|| false),
+        Err(Reason::Unavailable)
+    ));
+}
+
+#[test]
 fn symlink_and_gitlink_diff_modes_are_rejected_on_every_platform() {
     for mode in ["120000", "160000"] {
         let fixture = Fixture::new();

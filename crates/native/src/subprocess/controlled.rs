@@ -52,6 +52,7 @@ pub fn wait_with_output_controlled(
         if Instant::now() >= deadline {
             break ControlledTermination::TimedOut;
         }
+        let before = stdout.retained.len() + stderr.retained.len();
         let overflow = match (stdout.drain_available(), stderr.drain_available()) {
             (Ok(a), Ok(b)) => a || b,
             _ => break ControlledTermination::IoFailure,
@@ -70,6 +71,11 @@ pub fn wait_with_output_controlled(
             && stderr.is_complete()
         {
             break ControlledTermination::Exited(completed);
+        }
+        // More bytes usually follow. A wait after each pipe buffer limits Windows to about 4 MB/s.
+        if stdout.retained.len() + stderr.retained.len() > before {
+            std::thread::yield_now();
+            continue;
         }
         if child
             .wait_for_progress(
