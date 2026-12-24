@@ -332,6 +332,58 @@ fn stale_guarded_enqueue_preflight_does_not_block_or_mutate_replacement_generati
 }
 
 #[test]
+fn an_unavailable_pool_lock_keeps_the_reason_of_a_blocked_delivery() {
+    let repo = TempGitRepo::new("recovery-pool-lock-unavailable");
+    let github = FakeGithubAutomationPort::with_inspect_state("CLOSED");
+    let inspect_state = github.inspect_state.clone();
+    // Recovery reads the closed pull request again just before it takes the lock.
+    // A folder in place of the lock file makes that attempt fail at once.
+    let lock_path = repo.pool_root().join(".allocation-lock");
+    let blocked_lock_path = lock_path.clone();
+    github.set_boundary_hook(
+        FakeGithubAutomationBoundary::IntegrationPushReadiness,
+        move || {
+            fs::remove_file(&blocked_lock_path).expect("the pool lock file should be free");
+            fs::create_dir(&blocked_lock_path).expect("the pool lock blocker should be created");
+        },
+    );
+    let service = test_parallel_mode_service_with_github(Arc::new(github));
+    super::blocked::enqueue_single_commit_ready_result(&service, &repo, "turn-pool-lock");
+    let load = || {
+        SqlitePlanningAuthorityAdapter::load_runtime_projections(&repo.workspace_dir())
+            .expect("authoritative runtime projection should remain readable")
+            .distributor_queue_records
+            .remove(0)
+    };
+    service
+        .process_distributor_queue(&repo.workspace_dir())
+        .expect("the delivery should wait for the closed pull request");
+    let mut waiting = load();
+    waiting.retry_attempts = 1;
+    waiting.retry_not_before = Some("2999-01-01T00:00:00Z".to_string());
+    SqlitePlanningAuthorityAdapter::upsert_runtime_distributor_queue_record(
+        &repo.workspace_dir(),
+        &waiting,
+    )
+    .expect("deferred fixture should persist");
+    *inspect_state.lock().unwrap() = Some("OPEN".to_string());
+
+    service
+        .distributor_service
+        .recover_runtime_state(&repo.workspace_dir())
+        .expect("recovery should continue without the lock");
+
+    assert!(lock_path.is_dir(), "the lock attempt must have failed");
+    let kept = load();
+    assert!(
+        kept.integration_note.contains("is not open"),
+        "{}",
+        kept.integration_note
+    );
+    assert_eq!(kept.integration_note, waiting.integration_note);
+}
+
+#[test]
 fn guarded_enqueue_pool_busy_stops_within_one_retry_interval_after_gate_advance() {
     let repo = TempGitRepo::new("enqueue-pool-busy-retry");
     let service =
