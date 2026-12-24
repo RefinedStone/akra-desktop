@@ -19,8 +19,8 @@ const threads = Array.from({ length: 10 }, (_, index) => ({ ...listed, id: `t${i
 const sent = [];
 const opened = [];
 let refused = "t5";
-/** 되돌리기의 응답을 늦춘다. */
-let slowUndo;
+/** 되돌리기와 보관의 응답을 늦춘다. */
+let slowUndo, slowArchive;
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : threads, nextCursor: null, backwardsCursor: null } };
@@ -32,7 +32,8 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method !== "thread/archive" && method !== "thread/unarchive") return undefined;
     sent.push(`${method} ${params.threadId}`);
     if (method === "thread/archive" && params.threadId === refused) return { error: { code: -32000, message: "보관 오류" } };
-    return { ...(method === "thread/unarchive" && slowUndo ? { replyAfter: slowUndo.promise } : {}), result: method === "thread/unarchive" ? { thread: threads.find(({ id }) => id === params.threadId) } : {} };
+    const slow = method === "thread/unarchive" ? slowUndo : slowArchive;
+    return { ...(slow ? { replyAfter: slow.promise } : {}), result: method === "thread/unarchive" ? { thread: threads.find(({ id }) => id === params.threadId) } : {} };
   },
 });
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
@@ -90,9 +91,9 @@ try {
   assert.equal((await chosen()).length, 8, "closing the menu keeps the chosen threads");
   await row(4).click({ button: "right" });
   await page.getByTestId("thread-menu-archive").click();
-  await bar.getByText("2개 고름").waitFor();
+  await bar.getByText("1개 고름").waitFor();
   assert.deepEqual(sent, ["t1", "t2", "t4", "t5", "t6", "t7", "t8"].map((id) => `thread/archive ${id}`), "a running thread is not archived");
-  assert.deepEqual(await chosen(), ["t3", "t5"], "the threads that stay are still chosen");
+  assert.deepEqual(await chosen(), ["t5"], "the thread that failed is still chosen");
   await page.getByText("보관하지 못했습니다: 보관 오류").waitFor();
   console.log("PASS one action archives the chosen threads and keeps the others");
 
@@ -134,6 +135,19 @@ try {
   await page.locator("[data-testid=archived-undo]:enabled").waitFor();
   assert.equal(await notice.count(), 1);
   console.log("PASS a late undo keeps the notice of a newer archive");
+
+  // 보관하는 동안 다음 것을 고르면, 끝난 보관이 새로 고른 것을 지우지 않는다.
+  slowArchive = Promise.withResolvers();
+  await row(1).click({ modifiers: ["Control"] });
+  await page.getByTestId("chosen-archive").click();
+  await page.keyboard.press("Escape");
+  await bar.waitFor({ state: "detached" });
+  await row(4).click({ modifiers: ["Control"] });
+  slowArchive.resolve();
+  await row(1).waitFor({ state: "detached" });
+  await page.locator("[data-testid=chosen-archive]:enabled").waitFor();
+  assert.deepEqual(await chosen(), ["t4"]);
+  console.log("PASS a finished archive keeps the threads chosen meanwhile");
 } finally {
   await app?.close();
   await gateway.close();

@@ -544,7 +544,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const [archived, setArchived] = useState<readonly WorkspaceThread[]>([]);
   /** 보관하거나 되돌리는 중이다. */
   const [moving, setMoving] = useState(0);
-  const { chosen, choose, clear, listProps } = useThreadChoice();
+  const { chosen, choose, clear, drop, listProps } = useThreadChoice();
   const [grouping, setGrouping] = useState<"project" | "status">("project");
   const diagnosticOpen = useUiStore(state => state.overlay === "diagnostics");
   const listed = useDesktopStore((state) => state.folders);
@@ -587,7 +587,8 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
     const left = await move(threads, threadActions.archive, "보관하지 못했습니다");
     const done = threads.filter(thread => !left.includes(thread));
     if (done.length > 0) setArchived(done);
-    if (left.length === 0) clear();
+    // 그동안 새로 고른 것은 남긴다. 실패한 것도 남겨 다시 시킬 수 있게 한다.
+    drop(targets.map(row => row.thread.id).filter(id => !left.some(thread => thread.id === id)));
   };
   const usual = useMemo(() => new Map(listed.map((folder) => [folder.cwd, usualBranch(folder.threads)])), [listed]);
   const renderThread = (row: AttentionThread, showFolder = true) =>
