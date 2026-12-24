@@ -57,7 +57,8 @@ pub trait TelegramUpdateLedgerPort: Send + Sync {
         owner_token: &str,
     ) -> Result<Option<i64>>;
 
-    /// Monotonically persists a cursor floor before polling.
+    /// Returns the durable cursor. With an offset, which an observed update gave, it moves the cursor
+    /// first. The cursor moves back only after the numbers of the old sequence expired.
     fn advance_cursor(
         &self,
         workspace_dir: &str,
