@@ -2,7 +2,8 @@ use super::*;
 use crate::adapter::outbound::filesystem::FilesystemPlanningWorkspaceAdapter;
 use crate::application::port::outbound::planning_authority_port::NoopPlanningAuthorityPort;
 use crate::application::port::outbound::planning_task_repository_port::{
-    NoopPlanningTaskRepositoryPort, PlanningDirectionAuthorityCommit, PlanningTaskRepositoryPort,
+    NoopPlanningTaskRepositoryPort, PlanningDirectionAuthorityCommit, PlanningTaskAuthorityCommit,
+    PlanningTaskRepositoryPort,
 };
 use crate::application::port::outbound::planning_worker_port::{
     NoopPlanningWorkerPort, PlanningWorkerPort, PlanningWorkerRequest, PlanningWorkerResponse,
@@ -29,8 +30,9 @@ use crate::application::service::planning::worker::orchestration::{
 use crate::domain::parallel_agent_profile::ParallelAgentProfile;
 use crate::domain::planning::{
     DirectionCatalogDocument, DirectionDefinition, DirectionState, ManualPromptIntakeOutcome,
-    ManualPromptIntakeRequest, PLANNING_FORMAT_VERSION, PriorityQueueTask, QueueIdleConfig,
-    QueueIdlePolicy, RESULT_OUTPUT_FILE_PATH, TaskStatus,
+    ManualPromptIntakeRequest, PLANNING_FORMAT_VERSION, PriorityQueueProjection, PriorityQueueTask,
+    QueueIdleConfig, QueueIdlePolicy, RESULT_OUTPUT_FILE_PATH, TaskActor, TaskAuthorityDocument,
+    TaskDefinition, TaskStatus,
 };
 use anyhow::{Result, anyhow};
 use std::collections::VecDeque;
@@ -186,15 +188,19 @@ fn runtime_facade_wrappers_delegate_prompt_handoff_preview_status_and_manual_int
         });
     assert!(matches!(intake, ManualPromptIntakeOutcome::Rejected { .. }));
 
+    let queued_workspace = TempPlanningWorkspace::new("planning-use-cases-queued-task");
+    seed_queue_head(&queued_workspace);
     let queued = planning
         .runtime
-        .build_queued_task_handoff(&projection)
+        .build_queued_task_handoff(queued_workspace.path_str(), &projection)
+        .expect("the queued task should load")
         .expect("ready queue head should build a main handoff");
     assert_eq!(queued.task.task_id, "task-1");
     assert_eq!(
         planning
             .runtime
-            .build_main_session_task_handoff(&sample_queue_head())
+            .build_main_session_task_handoff(queued_workspace.path_str(), &sample_queue_head())
+            .expect("the queued task should load")
             .task
             .task_title,
         "Queue head"
@@ -202,7 +208,8 @@ fn runtime_facade_wrappers_delegate_prompt_handoff_preview_status_and_manual_int
     assert_eq!(
         planning
             .runtime
-            .build_sub_session_task_handoff(&sample_queue_head())
+            .build_sub_session_task_handoff(queued_workspace.path_str(), &sample_queue_head())
+            .expect("the queued task should load")
             .task
             .task_id,
         "task-1"
@@ -220,12 +227,18 @@ fn runtime_facade_wrappers_delegate_prompt_handoff_preview_status_and_manual_int
     };
     let profiled = planning
         .runtime
-        .build_sub_session_task_handoff_with_agent_profile(&sample_queue_head(), &profile);
+        .build_sub_session_task_handoff_with_agent_profile(
+            queued_workspace.path_str(),
+            &sample_queue_head(),
+            &profile,
+        )
+        .expect("the queued task should load");
     assert!(profiled.developer_instructions.contains("Check edge cases"));
 
     let decision = planning
         .runtime
         .decide_auto_follow(PlanningRuntimeAutoFollowRequest {
+            workspace_directory: queued_workspace.path_str(),
             stop_keyword: "stop",
             last_message: "completed",
             projection: &projection,
@@ -239,6 +252,7 @@ fn runtime_facade_wrappers_delegate_prompt_handoff_preview_status_and_manual_int
         planning
             .runtime
             .build_auto_follow_preview(PlanningRuntimeAutoFollowPreviewRequest {
+                workspace_directory: queued_workspace.path_str(),
                 stop_keyword: "stop",
                 last_message: Some("completed"),
                 projection: &projection,
@@ -691,6 +705,49 @@ fn planning_services(
     )
 }
 
+fn seed_queue_head(workspace: &TempPlanningWorkspace) {
+    let repository = NoopPlanningTaskRepositoryPort;
+    seed_direction_catalog(&repository, workspace.path_str(), QueueIdlePolicy::Stop, "");
+    let queue_head = sample_queue_head();
+    repository
+        .commit_task_authority_snapshot(
+            workspace.path_str(),
+            PlanningTaskAuthorityCommit {
+                observed_planning_revision: None,
+                task_authority: &TaskAuthorityDocument {
+                    version: PLANNING_FORMAT_VERSION,
+                    tasks: vec![TaskDefinition {
+                        id: queue_head.task_id.clone(),
+                        direction_id: queue_head.direction_id.clone(),
+                        direction_relation_note: "covers direction".to_string(),
+                        title: queue_head.task_title.clone(),
+                        description: "Queue head description".to_string(),
+                        acceptance: Vec::new(),
+                        acceptance_revision: 0,
+                        status: queue_head.status,
+                        base_priority: queue_head.combined_priority,
+                        dynamic_priority_delta: 0,
+                        priority_reason: String::new(),
+                        depends_on: Vec::new(),
+                        blocked_by: Vec::new(),
+                        created_by: TaskActor::System,
+                        last_updated_by: TaskActor::System,
+                        source_turn_id: None,
+                        provenance: Default::default(),
+                        updated_at: queue_head.updated_at.clone(),
+                    }],
+                },
+                queue_projection: &PriorityQueueProjection {
+                    next_task: Some(queue_head),
+                    active_tasks: Vec::new(),
+                    proposed_tasks: Vec::new(),
+                    skipped_tasks: Vec::new(),
+                },
+            },
+        )
+        .expect("task authority should seed");
+}
+
 fn seed_direction_catalog(
     repository: &NoopPlanningTaskRepositoryPort,
     workspace_dir: &str,
@@ -744,6 +801,7 @@ fn decide_post_turn_skip(
             stop_keyword: "stop",
             stop_keyword_matched: false,
             no_file_changes_stop_matched: false,
+            workspace_directory: "/unused",
             runtime_projection: projection,
         }) {
         PlanningPostTurnAutoFollowDecision::Skip(reason) => reason,

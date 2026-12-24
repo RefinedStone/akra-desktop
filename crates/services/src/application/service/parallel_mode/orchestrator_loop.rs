@@ -479,20 +479,22 @@ pub fn dispatch_parallel_queue_pool(
         if let Some(profile) = selected_profile.as_ref() {
             used_agent_ids.insert(profile.agent_id.clone());
         }
-        let handoff = selected_profile
-            .as_ref()
-            .map(|profile| {
-                context
-                    .planning
-                    .runtime
-                    .build_sub_session_task_handoff_with_agent_profile(&task, profile)
-            })
-            .unwrap_or_else(|| {
-                context
-                    .planning
-                    .runtime
-                    .build_sub_session_task_handoff(&task)
-            });
+        let runtime = &context.planning.runtime;
+        let handoff = match selected_profile.as_ref() {
+            Some(profile) => runtime.build_sub_session_task_handoff_with_agent_profile(
+                workspace_directory,
+                &task,
+                profile,
+            ),
+            None => runtime.build_sub_session_task_handoff(workspace_directory, &task),
+        };
+        let handoff = match handoff {
+            Ok(handoff) => handoff,
+            Err(error) => {
+                blocked_details.push(format!("{}: {error:#}", task.task_id));
+                continue;
+            }
+        };
         let lease_request = if let Some(profile) = selected_profile.as_ref() {
             ParallelModeSlotLeaseRequest::from_task_identity_with_agent_id(
                 &handoff.task.task_id,

@@ -2085,7 +2085,12 @@ fn dispatch_hands_the_leased_task_document_manifest_to_the_worker() {
         Arc::new(NoopPlanningWorkerPort),
     )
     .with_work_order_repository(authority.clone());
-    commit_ready_queue_task(&planning, &workspace);
+    // intake 는 첫 문장만 제목으로 쓴다.
+    commit_ready_queue_task_with_prompt(
+        &planning,
+        &workspace,
+        "Update the retry code. Keep the old API and set the retry limit to 5",
+    );
     let projection = planning
         .runtime
         .load_runtime_projection_or_invalid(&workspace);
@@ -2152,6 +2157,13 @@ fn dispatch_hands_the_leased_task_document_manifest_to_the_worker() {
         .recv_timeout(WORKER_FINALIZATION_TIMEOUT)
         .unwrap();
 
+    assert!(
+        launches[0].prompt.contains(
+            "[description]\nUser prompt:\n\nUpdate the retry code. Keep the old API and set the retry limit to 5"
+        ),
+        "{}",
+        launches[0].prompt
+    );
     let (_, manifest) = launches[0]
         .prompt
         .split_once("Task document manifest (observed ledger metadata):\n")

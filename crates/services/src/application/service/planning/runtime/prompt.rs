@@ -122,6 +122,24 @@ impl PlanningPromptService {
         self.build_runtime_projection(workspace_dir, workspace_record)
     }
 
+    /// queue projection은 짧은 제목만 가진다. 실행 prompt에 넣을 전체 요청은 여기서 읽는다.
+    pub fn load_task_definition(
+        &self,
+        workspace_dir: &str,
+        task_id: &str,
+    ) -> Result<TaskDefinition> {
+        self.planning_task_repository_port
+            .load_task_authority_snapshot(workspace_dir)?
+            .and_then(|snapshot| {
+                snapshot
+                    .task_authority
+                    .tasks
+                    .into_iter()
+                    .find(|task| task.id.trim() == task_id.trim())
+            })
+            .with_context(|| format!("queued task `{task_id}` is not in the task authority"))
+    }
+
     fn build_runtime_projection(
         &self,
         workspace_dir: &str,

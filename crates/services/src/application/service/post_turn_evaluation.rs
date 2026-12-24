@@ -962,6 +962,7 @@ impl PostTurnEvaluationExecutor {
                 stop_keyword: context.stop_keyword.as_str(),
                 stop_keyword_matched: context.stop_keyword_matched,
                 no_file_changes_stop_matched: context.no_file_changes_stop_matched,
+                workspace_directory: request.workspace_directory.as_str(),
                 runtime_projection,
             },
         ) {
