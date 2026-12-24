@@ -386,6 +386,17 @@ test('Goal policy and advance alone require both sibling suites without relaxing
   }
 });
 
+// #3931: a top-level layer is shallower than the module depth limit, so its tests are a named contract.
+test('a kernel protocol change always runs the wire contract tests',()=>{
+  const wire=['tests::the_desktop_schema_matches','confirmation::tests::one','task_acceptance::tests::one'].map(n=>'kernel_protocol::'+n);
+  for (const stage of ['pre','after']) for (const file of ['tests.rs','confirmation.rs','task_acceptance.rs']) {
+    const p=planDev(input(changed('src/kernel_protocol/'+file),stage));
+    const others=p.rootFilters.filter(f=>f!=='kernel_protocol::').map(f=>f+'smoke');
+    assert.deepEqual(selectRootTests(p,[...others,...wire]).names,[...others,...wire].sort());
+    assert.throws(()=>selectRootTests(p,others),/zero runnable/);
+  }
+});
+
 // Same tests, moved from the root into the member registered for their module prefix.
 const extracted=(...names)=>({packages:[
   {...workspace.packages[0],dependencies:[...workspace.packages[0].dependencies,...names]},
