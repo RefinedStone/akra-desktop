@@ -13,6 +13,9 @@ const userData = await mkdtemp(join(tmpdir(), "akra-title-regenerate-"));
 const listed = loadReplayTable(APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const sourceThread = { ...listed, id: "title-fixture", name: null, preview: "", turns: [], status: { type: "idle" } };
 const historyThread = { ...listed, name: "Listed fixture", turns: [], status: { type: "idle" } };
+/** 제목을 다시 만들 대화보다 새로운 대화이다. 다섯 개가 넘으면 그 대화는 열려 있을 때만 목록에 보인다. */
+const newerThreads = Array.from({ length: 6 }, (_, index) => ({ ...historyThread, id: "newer-" + index, name: "새 대화 " + index, updatedAt: Math.floor(Date.now() / 1000) + 3_600 + index }));
+let heldTitle = null;
 const turns = [], generated = [], renamed = [];
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
@@ -21,7 +24,8 @@ const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LI
       hosts: [{ id: "local" }], conversationAuxiliary: { title: true, nextPrompt: false, backend: "codex" },
     } };
     // One listed thread gives the sidebar its working folder, so "new thread" is available.
-    if (method === "thread/list") return { result: { data: [historyThread], nextCursor: null } };
+    if (method === "thread/list") return { result: { data: params.archived ? [] : [historyThread, ...newerThreads], nextCursor: null } };
+    if (method === "thread/resume" && params.threadId.startsWith("newer-")) return { result: { thread: newerThreads.find(({ id }) => id === params.threadId) } };
     if (method === "thread/start") return { result: { thread: sourceThread } };
     if (method === "turn/start") {
       const turn = { id: "turn-" + (turns.length + 1), status: "inProgress", error: null, items: [] };
@@ -34,7 +38,7 @@ const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LI
     }
     if (method === "akra/auxiliary/generate") {
       generated.push(params);
-      return { result: { status: "completed", candidate: params.assistant ? "Kafka 중복 처리 멱등 키 적용" : "Kafka 중복 처리" } };
+      return { ...(heldTitle ? { replyAfter: heldTitle.promise } : {}), result: { status: "completed", candidate: params.assistant ? "Kafka 중복 처리 멱등 키 적용" : "Kafka 중복 처리" } };
     }
   },
 });
@@ -72,8 +76,13 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-interrupt"]') === null, null, { timeout: 10_000 });
   await page.getByText("멱등 키로 고쳤습니다.", { exact: true }).waitFor();
 
+  heldTitle = Promise.withResolvers();
   await (await menuItem()).click();
+  // 기다리는 동안 다른 대화를 열면 이 대화는 짧은 목록에서 빠진다. 후보가 오면 그 줄이 돌아온다.
+  await page.getByTestId("thread-entry").filter({ hasText: "새 대화 5" }).click();
+  await entry.waitFor({ state: "detached", timeout: 10_000 });
   const input = page.getByTestId("thread-rename-input");
+  heldTitle.resolve();
   await input.waitFor({ timeout: 10_000 });
   assert.deepEqual(generated.at(-1), { kind: "title", threadId: sourceThread.id, turnId: turns[0].id, user: text, assistant: "멱등 키로 고쳤습니다." });
   assert.equal(await input.inputValue(), "Kafka 중복 처리 멱등 키 적용", "the suggestion is only the starting text");
@@ -84,6 +93,7 @@ try {
   const deadline = Date.now() + 5_000;
   while (renamed.length === 0 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
   assert.deepEqual(renamed, ["Kafka 멱등 처리"], "the person's edited name is saved");
+  await page.getByTestId("threads-show-all").click();
   assert.equal(await (await menuItem()).isDisabled(), true, "once per completed turn");
   await page.keyboard.press("Escape");
   assert.deepEqual(generated.map(request => request.kind), ["title", "title"], "only the initial and requested title can generate after the live turn");
