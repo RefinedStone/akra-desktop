@@ -23,7 +23,9 @@ const MESSAGE_LIMIT: usize = 4096;
 // A bubblewrap setup error may also exit with 1; it must not be treated as
 // a validator's rejection. Keep stdout bounded including this frame.
 const START_FRAME: &[u8] = b"AKRA_VALIDATOR_STARTED_V1\n";
-const SHELL_ENTRY: &str = "printf 'AKRA_VALIDATOR_STARTED_V1\\n'; exec /validator";
+// RLIMIT_NPROC counts every thread of the real user, so it is set only inside the
+// new user namespace, where the count starts at zero. bash names it -u, dash -p.
+const SHELL_ENTRY: &str = "ulimit -u 64 2>/dev/null || ulimit -p 64; printf 'AKRA_VALIDATOR_STARTED_V1\\n'; exec /validator";
 const SYSTEM_DIRS: &[&str] = &[
     "/usr/bin",
     "/usr/lib",
@@ -186,7 +188,6 @@ fn sandbox_command(program: &Path, validator: &Path) -> io::Result<Command> {
             }
             for (resource, maximum) in [
                 (libc::RLIMIT_AS, 512 * 1024 * 1024),
-                (libc::RLIMIT_NPROC, 64),
                 (libc::RLIMIT_FSIZE, 16 * 1024 * 1024),
                 (libc::RLIMIT_NOFILE, 128),
                 (libc::RLIMIT_CORE, 0),

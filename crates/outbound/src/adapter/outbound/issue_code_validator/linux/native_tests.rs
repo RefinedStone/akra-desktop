@@ -90,6 +90,24 @@ fn native_profile_bounds_output_and_rejects_changed_hash() {
 
 #[test]
 #[ignore = "requires native Linux, system bubblewrap, Python 3 and all declared namespaces"]
+fn native_profile_limits_its_own_processes_and_not_those_of_the_user() {
+    let mut others = (0..80)
+        .map(|_| Command::new("/bin/sleep").arg("60").spawn().unwrap())
+        .collect::<Vec<_>>();
+    let (_plain, plain) = fixture("#!/bin/sh\n/bin/true\nexit $?\n");
+    let (_many, many) = fixture(
+        "#!/usr/bin/python3\nimport os, time\ntry:\n    for _ in range(100):\n        if os.fork() == 0:\n            time.sleep(5)\n            os._exit(0)\nexcept OSError:\n    raise SystemExit(0)\nraise SystemExit(1)\n",
+    );
+    let outcomes = (run(&plain), run(&many));
+    for child in &mut others {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    assert_eq!(outcomes, (Outcome::Passed, Outcome::Passed));
+}
+
+#[test]
+#[ignore = "requires native Linux, system bubblewrap, Python 3 and all declared namespaces"]
 fn native_profile_timeout_removes_observed_detached_descendants() {
     let (_fixture, mut request) = fixture(
         "#!/usr/bin/python3\nimport os, signal, time\nif os.fork() == 0:\n    os.setsid()\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nwhile True: time.sleep(10)\n",
