@@ -1964,6 +1964,41 @@ a {
   padding-top: var(--space-1-half);
 }
 
+.thread-notices-head {
+  display: flex;
+  align-items: center;
+  padding-right: var(--space-1-half);
+  color: var(--warn);
+}
+
+.thread-notices-head .plan-strip-line {
+  flex: 1;
+  min-width: 0;
+}
+
+.thread-notices-head .icon-button {
+  flex: none;
+}
+
+.thread-notices ul {
+  display: grid;
+  gap: var(--space-2);
+  max-height: 200px;
+  padding: 0 var(--space-3) var(--space-2-half);
+  overflow-y: auto;
+  font-size: var(--text-s);
+}
+
+.thread-notices li p,
+.thread-notices li code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.thread-notices li code {
+  color: var(--text-3);
+}
+
 .queued {
   display: grid;
   gap: var(--space-1);
