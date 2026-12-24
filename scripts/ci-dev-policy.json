@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 3,
+  "revision": 4,
   "integrationTransfers": [],
   "rootFileContracts": [{
     "paths": [
@@ -29,14 +29,16 @@
   "platformPackages": ["akra-native", "akra-verification-native"],
   "rootPreFilters": [
     "composition::kernel_host::simulation::kernel_simulation_keeps_the_invariants_for_every_seed",
-    "domain::kernel_event::task_verification::tests::"
+    "domain::kernel_event::task_verification::tests::",
+    "kernel_protocol::"
   ],
   "rootAfterFilters": [
     "composition::kernel_host::simulation::",
     "domain::kernel_event::task_verification::tests::",
     "domain::parallel_mode::pr_validation::recovery_tests::",
     "application::service::issue_timeline::tests::",
-    "git_execution_guard::tests::"
+    "git_execution_guard::tests::",
+    "kernel_protocol::"
   ],
   "rootDeferredFilters": [
     "application::service::parallel_mode::",
