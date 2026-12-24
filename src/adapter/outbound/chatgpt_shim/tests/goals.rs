@@ -571,7 +571,12 @@ async fn a_goal_change_of_one_connection_tells_the_others_to_read_again_without_
     // The host moves the goal without a request.
     shim.goals.step();
     assert_eq!(stored(&directory).goals[0].phase, Phase::Planning);
-    assert_eq!(next_message(&mut desktop).await, changed);
+    // The status of the started turn also reaches every connection, before or after the signal.
+    let mut signal = next_message(&mut desktop).await;
+    while signal["method"] == "thread/status/changed" {
+        signal = next_message(&mut desktop).await;
+    }
+    assert_eq!(signal, changed);
 }
 
 #[tokio::test]
