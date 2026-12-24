@@ -20,8 +20,10 @@ test('the Node surface gate and CI Scope run every script test', () => {
   assert.ok(tests.length > 40);
   assert.deepEqual(tests.filter(file => !globs.some(glob => glob.test(file))), []);
   assert.match(job(full, 'scope'), /run: node --test scripts\/\*\.test\.mjs\n/);
-  for (const command of ['python3 -I -B tests/test_tech_blog.py', 'python3 -I -B tests/test_tech_blog_studio.py',
+  for (const command of ['"${blog_python}" -I -B tests/test_tech_blog.py', '"${blog_python}" -I -B tests/test_tech_blog_studio.py',
     'npm --prefix desktop test', 'npm --prefix desktop/packaging test']) assert.ok(surfaces.includes(`\n${command}\n`), command);
+  // Without this install the image tests of the tech blog skip in CI, and the gate still passes.
+  assert.match(surfaces, /if \[\[ -n "\$\{CI:-\}" \]\]; then[\s\S]*?--require-hashes --requirement scripts\/ci-python-requirements\.txt\nfi\n/);
   const desktop = JSON.parse(readFileSync(new URL('../desktop/package.json', import.meta.url), 'utf8'));
   assert.match(desktop.scripts.posttest, /"scripts\/\*\.test\.mjs"/);
 });

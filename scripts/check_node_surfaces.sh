@@ -57,8 +57,17 @@ node --test \
 python3 -I -B scripts/sonar-unpack-report.test.py
 
 printf '\n==> tech blog worker tests\n'
-python3 -I -B tests/test_tech_blog.py
-python3 -I -B tests/test_tech_blog_studio.py
+blog_python=python3
+if [[ -n "${CI:-}" ]]; then
+  # The image tests skip without Pillow, and a runner has none. A venv keeps the system Python unchanged.
+  blog_venv="$(mktemp -d)"
+  python3 -m venv "${blog_venv}"
+  blog_python="${blog_venv}/bin/python"
+  "${blog_python}" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary :all: \
+    --require-hashes --requirement scripts/ci-python-requirements.txt
+fi
+"${blog_python}" -I -B tests/test_tech_blog.py
+"${blog_python}" -I -B tests/test_tech_blog_studio.py
 
 printf '\n==> admin browser behavior tests\n'
 node --test assets/admin/scripts/*.test.mjs
