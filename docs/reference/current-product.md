@@ -1565,8 +1565,12 @@ The Gateway records the external documents that a thread mentions, without a mod
   A failed shutdown or host-lease release reports `stop_failed` and requires restarting the app; it does not
   replace an old runtime whose shutdown could not be confirmed.
   In the work panel, open **ChatGPT 위임**, enter a text instruction, and select **텍스트 위임**.
-  Open an item to see its status, the last recorded delivery and phase, and the result when it succeeds.
-  **위임 취소** cancels an active item. **ChatGPT 로그인 열기** opens the dedicated login view.
+  The upper half lists the jobs: the ones that wait for you first, each with the start of its instruction.
+  The lower half shows the selected job, or the form for a new one (**새 위임**). The two halves scroll apart.
+  A job shows its status and result; **기록 정보** holds its id, attempts, fallbacks and observations.
+  The panel reads again when the kernel reports a change, so a finished job appears without **새로 고침**.
+  **위임 취소** cancels an active item. The status line opens by itself when a backend needs you;
+  it holds **ChatGPT 로그인 열기**, which opens the dedicated login view.
   Desktop reports when the connected Gateway does not support delegation.
   Select a conversation to continue it under the matching ChatGPT account. The panel shows
   backend status and jobs waiting for your action. A retry creates a new job for an eligible item.

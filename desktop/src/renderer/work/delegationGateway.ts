@@ -39,7 +39,9 @@ interface DelegationRecord {
   phase: string;
   outcome_unknown: boolean;
   updated_at: number;
+  instruction_preview?: string;
   current_backend?: string | null;
+  requested_backend?: string;
   conversation_url?: string | null;
   session?: { mode: "new" } | { mode: "continue"; chat_url: string };
   can_cancel?: boolean;
@@ -73,12 +75,17 @@ interface CommandResponse {
 
 const backendName = (key: string) => key === "chatgpt_chat" ? "ChatGPT" : key === "codex_thread" ? "Codex" : key === "dot_room" ? "dot" : key;
 
+/** 커널은 지시의 앞 200 자만 준다. */
+const PREVIEW_CHARS = 200;
+
 function summary(record: DelegationRecord): DelegationSummary {
+  const preview = record.instruction_preview?.trim();
   return {
     id: record.id,
-    label: record.id.slice(0, 12),
+    label: preview ? preview + (preview.length >= PREVIEW_CHARS ? "…" : "") : `위임 ${record.id.slice(0, 12)}`,
     status: STATE_LABELS[record.state] ?? record.state,
-    backend: backendName(record.current_backend ?? "—"),
+    backend: backendName(record.current_backend ?? record.requested_backend ?? "—"),
+    updatedAt: record.updated_at,
   };
 }
 
@@ -89,8 +96,8 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
   const read = <T>(query: Query) => request<T>(KERNEL_METHOD.query, { query });
   const run = async (command: Command, key: string) => {
     const response = await request<CommandResponse>(KERNEL_METHOD.command, { command, idempotency_key: key });
-    if (response.rejection) throw new Error(response.rejection.message);
-    if (response.failure) throw new Error(response.failure);
+    if (response.rejection) throw new Error(delegationWord(response.rejection.message));
+    if (response.failure) throw new Error(delegationWord(response.failure));
     const expected = command.type === "submit_delegation" ? "delegation_submitted"
       : command.type === "retry_delegation" ? "delegation_retried" : "delegation_cancelled";
     if (!response.processed || response.result?.type !== expected) throw new Error("Gateway 에서 위임 요청의 결과를 확인할 수 없습니다.");
@@ -119,7 +126,9 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
         jobs: list.delegations.map(summary),
         backends: backends.map(([key, value]) => ({
           name: backendName(key),
-          status: delegationWord(value.state),
+          status: value.tunnel?.readiness === "login_required" ? delegationWord("login_required")
+            : value.account_match === "mismatch" ? delegationWord("mismatch") : delegationWord(value.state),
+          needsLogin: value.tunnel?.readiness === "login_required" || value.account_match === "mismatch",
           ...hintField(backendHint(value.reason)),
           details: [value.reason, value.circuit === "closed" ? null : value.circuit, value.tunnel?.readiness, value.account_match,
             value.tunnel?.install && `설치 ${value.tunnel.install}`, value.tunnel?.connection && `연결 ${value.tunnel.connection}`].filter(
@@ -136,7 +145,6 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
       const url = delegation.conversation_url ?? (delegation.session?.mode === "continue" ? delegation.session.chat_url : undefined);
       return {
         ...summary(delegation),
-        label: id,
         loginRequired: delegation.state === "awaiting_human" && delegation.reason === "login_required",
         canCancel: delegation.can_cancel === true,
         canRetry: delegation.can_retry === true,

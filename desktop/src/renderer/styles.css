@@ -519,6 +519,92 @@
   resize: vertical;
 }
 
+/* 위에 목록, 아래에 고른 위임이나 새 위임을 둔다. 둘은 따로 스크롤한다 (커밋 그래프, 저장 공간과 같은 모양). */
+.delegation-list,
+.delegation-lower {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.delegation-list {
+  padding: var(--space-1) var(--space-3);
+}
+
+.delegation-list h3 {
+  margin: var(--space-1) 0;
+  color: var(--text-3);
+  font-size: var(--text-s);
+}
+
+.delegation-lower {
+  border-top: 1px solid var(--line-strong);
+}
+
+.delegation-backends {
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-s);
+}
+
+.delegation-backends summary,
+[data-testid="delegation-trace"] > summary {
+  cursor: pointer;
+}
+
+.delegation-backends button {
+  margin-top: var(--space-1);
+}
+
+.work-panel button.delegation-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-1-half) var(--space-2);
+  border-color: transparent;
+  background: transparent;
+  text-align: left;
+}
+
+.work-panel button.delegation-row:hover {
+  background: var(--bg-hover);
+}
+
+.work-panel button.delegation-row[aria-pressed="true"] {
+  background: var(--bg-active);
+}
+
+.delegation-row-title {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--text-m);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.delegation-row > :last-child {
+  flex: none;
+}
+
+.delegation-instruction {
+  max-height: 6em;
+  margin: 0;
+  overflow-y: auto;
+  font-weight: 600;
+}
+
+.delegation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-half);
+  margin: var(--space-2) 0;
+}
+
+.delegation-actions:empty {
+  display: none;
+}
+
 .delegation-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

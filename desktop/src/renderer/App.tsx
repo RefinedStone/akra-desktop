@@ -1394,6 +1394,7 @@ export function App() {
                 <DelegationPanel
                   key={delegationWorkspace}
                   actions={delegation}
+                  changes={delegationsRevision}
                   ready={connected && kernelPhase === "attached" && attachedWorkspace === delegationWorkspace}
                   message={delegationWorkspace
                     ? kernelMessage ?? "저장소 커널에 연결하는 중…"
