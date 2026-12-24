@@ -28,6 +28,8 @@ export class DelegatedChatWindow {
   private window: BaseWindow | undefined;
   private view: WebContentsView | undefined;
   private manual = false;
+  /** The view shows Chromium's error page. `getURL()` still names the page that did not load. */
+  private loadFailed = false;
   private generation = 0;
   private automationAbort = new AbortController();
   private policyInstalled = false;
@@ -118,6 +120,11 @@ export class DelegatedChatWindow {
     };
     contents.on("render-process-gone", clearEmulation);
     contents.once("destroyed", clearEmulation);
+    this.loadFailed = false;
+    contents.on("did-fail-load", (_event, _code, _description, _url, mainFrame) => {
+      if (mainFrame) this.loadFailed = true;
+    });
+    contents.on("did-navigate", () => { this.loadFailed = false; });
     // A manual login or challenge keeps control until the operator closes the window.
     window.on("close", (event) => {
       if (this.window !== window) return;
@@ -161,22 +168,19 @@ export class DelegatedChatWindow {
     }
     // Inspect the live document rather than reloading it. Even an apparently
     // empty composer is not proof that navigation preserves a draft or a
-    // running request. Only a blank, non-navigating view can load automatically.
+    // running request. Only an error page or a blank, non-navigating view can load automatically.
     const current = contents.getURL();
     const blank = current === "" || current === "about:blank";
     const target = conversationUrl ?? this.startUrl;
-    const generation = this.generation;
-    const manualWindow = this.window;
-    const load = blank && !contents.isLoadingMainFrame() ? contents.loadURL(target) : undefined;
+    const load = this.loadFailed || (blank && !contents.isLoadingMainFrame());
+    if (load) {
+      this.loadFailed = false;
+      // The window is open whatever the page does, and it shows a failed load itself.
+      contents.loadURL(target).catch(() => {});
+    }
     this.window?.show();
     contents.focus();
-    if (load) {
-      await load;
-      if (!this.manual || this.generation !== generation || this.window !== manualWindow || contents.isDestroyed()) return false;
-      manualWindow?.show();
-      contents.focus();
-      return true;
-    }
+    if (load) return true;
     // If another document is present, leave it in the user's hands. The
     // caller must not claim the requested conversation was opened.
     return conversationUrl === undefined || current === conversationUrl;

@@ -123,3 +123,40 @@ test.each([
     window.close();
   }
 });
+
+test("a failed first load still reports the open window, and the next click loads the page again", async () => {
+  const window = new DelegatedChatWindow();
+  const contents = window.getContents() as unknown as import("node:events").EventEmitter & {
+    url: string; loadURL: ReturnType<typeof vi.fn>;
+  };
+  contents.url = "about:blank";
+  contents.loadURL.mockImplementationOnce(async (url: string) => {
+    // Chromium commits its error page under the requested URL.
+    contents.url = url;
+    contents.emit("did-fail-load", {}, -106, "ERR_INTERNET_DISCONNECTED", url, true);
+    throw new Error("ERR_INTERNET_DISCONNECTED");
+  });
+  try {
+    expect(await window.openForManualUse()).toBe(true);
+    expect(window.isManual).toBe(true);
+    expect(await window.openForManualUse()).toBe(true);
+    expect(contents.loadURL).toHaveBeenCalledTimes(2);
+    contents.emit("did-navigate", {}, contents.url);
+    await window.openForManualUse();
+    expect(contents.loadURL).toHaveBeenCalledTimes(2);
+  } finally {
+    window.close();
+  }
+});
+
+test("a slow first load does not hold the answer", async () => {
+  const window = new DelegatedChatWindow();
+  const contents = window.getContents() as unknown as { url: string; loadURL: ReturnType<typeof vi.fn> };
+  contents.url = "";
+  contents.loadURL.mockReturnValueOnce(new Promise(() => {}));
+  try {
+    expect(await window.openForManualUse()).toBe(true);
+  } finally {
+    window.close();
+  }
+});
