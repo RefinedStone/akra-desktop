@@ -287,7 +287,7 @@ pub(super) fn inspect_pool_slot(
                     annotate_worktree_label(
                         base_worktree_label,
                         &format!(
-                            "interrupted work cannot be archived because Git does not move a worktree with submodules; save the submodule changes, run `git submodule deinit --all --force` in this folder, then delete `{}`",
+                            "interrupted work cannot be archived because Git does not move a worktree with submodules; save the submodule changes and their local commits, run `git submodule deinit --all --force` in this folder, then delete `{}`",
                             modules.display()
                         ),
                     ),
