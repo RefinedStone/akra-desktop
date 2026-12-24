@@ -1537,6 +1537,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   the answer into one line with the number of commands and failures. A click or a search opens it. It stays open when the turn
   ends while the user reads above, and when the setting "대화 보기 수준" is "자세히". A turn without a marked answer, and a turn that runs, failed
   or was stopped, shows all its work. "복사" below a turn leaves out the text that the model marked as `commentary`.
+  Opening a thread: a thread whose turn ended while the user did not look at it opens at the start of its last answer, and so does
+  a click on the notification of a finished turn. When whole turns are new, it opens at the line "새 내용". A thread that the user has
+  read opens at the place where the user left it.
   A code block has "줄 바꿈" next to "복사".
   Turns that end without an answer: a failed or stopped turn says why and what to do next in Korean, with the text of the
   server below it (`desktop/src/renderer/conversation/turnEnding.ts`; an error of an unclear kind shows only the server text).

@@ -789,7 +789,7 @@ export function App() {
     // 이미 열려서 기록이 있는 스레드는 다시 읽지 않는다. 다시 읽으면 실시간으로만 오는 값(턴 diff, 계획, 사용량)을 잃는다.
     const state = useDesktopStore.getState();
     if (state.openThreadId === threadId && state.transcript?.threadId === threadId) {
-      if (state.unreadThreadIds.includes(threadId)) useDesktopStore.setState({ unreadThreadIds: state.unreadThreadIds.filter(id => id !== threadId) });
+      state.readThread(threadId);
       return;
     }
     void session.current?.openThread(threadId);
@@ -931,7 +931,11 @@ export function App() {
         }
         for (const event of attentionEvents(previous, state)) {
           const title = state.folders.flatMap((folder) => folder.threads).find((thread) => thread.id === event.threadId)?.title ?? "Akra";
-          notifyOs(title, ATTENTION_TEXT[event.kind], () => openThread(event.threadId), `akra:${event.kind}:${event.threadId}`);
+          notifyOs(title, ATTENTION_TEXT[event.kind], () => {
+            openThread(event.threadId);
+            // 창이 뒤에 있는 동안 끝난 턴은 읽지 않음이 아니다. 알림을 누른 사람은 그 답을 보러 왔다.
+            if (event.kind === "finished") useDesktopStore.setState({ showAnswer: true });
+          }, `akra:${event.kind}:${event.threadId}`);
         }
       }),
     [openThread],
@@ -940,10 +944,9 @@ export function App() {
   // 대화가 화면에 있는지 저장소에 알린다. 다른 보기에 있는 동안 끝난 턴은 읽지 않음이 된다. 대화로 돌아오면 지운다.
   useEffect(() => {
     const threadVisible = view === "thread" && !panelMaximized;
-    useDesktopStore.setState((state) => ({
-      threadVisible,
-      unreadThreadIds: threadVisible ? state.unreadThreadIds.filter((id) => id !== state.openThreadId) : state.unreadThreadIds,
-    }));
+    useDesktopStore.setState({ threadVisible });
+    const { openThreadId, readThread } = useDesktopStore.getState();
+    if (threadVisible && openThreadId) readThread(openThreadId);
   }, [view, panelMaximized]);
 
   /** 업무 패널이 만든 글을 새 스레드 화면의 입력창에 채운다. 폴더는 열린 스레드의 것을 먼저 고른다. 보내기는 사용자가 한다. */
