@@ -105,7 +105,7 @@ fn target_not_found() -> anyhow::Error {
     anyhow!("GitHub does not have this issue")
 }
 
-/// `-f` 는 값을 글자 그대로 보낸다. `-F` 는 번호를 정수로 보낸다.
+/// `-f` 는 글자 값이고 `-F` 는 정수 값이다. `run_gh_api` 가 JSON 으로 바꿔 stdin 으로 보낸다.
 pub(super) fn graphql_arguments(
     query: &str,
     fields: &[(&str, &str)],
@@ -125,16 +125,55 @@ pub(super) fn graphql_arguments(
     arguments
 }
 
+/// GraphQL 요청은 stdin 으로 보낸다. Windows 는 명령줄을 32,767자로 제한해서, 긴 이슈 본문을 인자로 보내면
+/// `gh` 가 시작하지 못한다. 인자로 보낸 본문은 같은 기기의 프로세스 목록에도 보인다.
+fn graphql_input(arguments: &[String]) -> Result<Option<Vec<u8>>> {
+    let Some(("graphql", fields)) = arguments
+        .split_first()
+        .map(|(endpoint, fields)| (endpoint.as_str(), fields))
+    else {
+        return Ok(None);
+    };
+    let mut query = None;
+    let mut variables = serde_json::Map::new();
+    for field in fields.chunks(2) {
+        let [kind, pair] = field else {
+            bail!("the GraphQL request is not complete")
+        };
+        let (name, value) = pair
+            .split_once('=')
+            .context("the GraphQL request is not complete")?;
+        match (kind.as_str(), name) {
+            ("-f", "query") => query = Some(value),
+            ("-f", _) => drop(variables.insert(name.to_owned(), value.into())),
+            ("-F", _) => drop(variables.insert(name.to_owned(), value.parse::<u64>()?.into())),
+            _ => bail!("the GraphQL request has an unknown field"),
+        }
+    }
+    let request = serde_json::json!({ "query": query, "variables": variables });
+    Ok(Some(serde_json::to_vec(&request)?))
+}
+
 pub(super) fn run_gh_api(working_directory: &Path, arguments: &[String]) -> Result<Vec<u8>> {
     let gh = crate::trusted_executable::resolve_native_from_current_path("gh", working_directory)
         .context("gh is not available")?;
     let mut command = gh_api_command(working_directory, &gh)?;
-    command.args(arguments);
-    let output = subprocess::command_output_with_timeout(
-        &mut command,
-        "gh api issue snapshot",
-        SNAPSHOT_REQUEST_TIMEOUT,
-    )
+    let label = "gh api issue snapshot";
+    let output = match graphql_input(arguments)? {
+        Some(input) => {
+            command.args(["graphql", "--input", "-"]);
+            subprocess::command_output_with_input_and_timeout(
+                &mut command,
+                label,
+                &input,
+                SNAPSHOT_REQUEST_TIMEOUT,
+            )
+        }
+        None => {
+            command.args(arguments);
+            subprocess::command_output_with_timeout(&mut command, label, SNAPSHOT_REQUEST_TIMEOUT)
+        }
+    }
     .context("gh did not answer")?;
     if !output.status.success() {
         // stderr 에는 저장소 이름과 계정이 들어갈 수 있다. 남기지 않는다.
@@ -494,6 +533,28 @@ mod tests {
 
         assert!(adapter.read(read_request()).is_err());
         assert!(adapter.resolve(resolve_request("octo", "repo", 7)).is_err());
+    }
+
+    #[test]
+    fn a_graphql_request_goes_to_stdin_with_its_exact_values() {
+        let body = format!("@body = \"quoted\"\n{}", "가".repeat(40_000));
+        let mut arguments =
+            graphql_arguments("query($id: ID!) { x }", &[("body", &body)], Some("7"));
+        arguments.extend(["-F".to_string(), "first=20".to_string()]);
+
+        let input = graphql_input(&arguments).unwrap().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&input).unwrap(),
+            serde_json::json!({
+                "query": "query($id: ID!) { x }",
+                "variables": { "body": body, "number": 7, "first": 20 }
+            })
+        );
+        // REST 요청은 인자 그대로 간다.
+        assert_eq!(
+            graphql_input(&["repos/o/r/issues/1".to_string()]).unwrap(),
+            None
+        );
     }
 
     #[test]

@@ -46,9 +46,6 @@ impl IssueUpdatePort for GithubIssueUpdateAdapter {
             bail!("the issue is not on github.com")
         }
         ensure_node_id(&issue.issue_id)?;
-        // shortcut: 제목과 본문이 `gh` 의 인자로 간다 (같은 기기의 프로세스 목록에 보인다, 인자 길이 한도가 있다).
-        // 공유본이라서 받아들인다. 한도에 닿으면 `gh api --input -` 로 바꾼다.
-        // `-f` 는 값을 글자 그대로 보낸다. `@` 로 시작하는 값도 파일로 읽지 않는다.
         let stdout = (self.run_gh_api)(&graphql_arguments(
             UPDATE_MUTATION,
             &[
