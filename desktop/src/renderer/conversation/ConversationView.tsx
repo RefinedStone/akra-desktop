@@ -28,7 +28,7 @@ import { Slot } from "../slots";
 import { Markdown } from "./Markdown";
 import type { TurnView } from "./transcript";
 import { CONTINUE_PROMPT, turnInput, turnProblem } from "./turnEnding";
-import { activitySummary, advisoryResult, answerText, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, writtenText } from "./turnBlocks";
+import { activitySummary, advisoryResult, answerText, foldsWork, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, writtenText } from "./turnBlocks";
 
 const ESTIMATED_TURN_HEIGHT = 320;
 const BOTTOM_THRESHOLD_PX = 64;
@@ -252,21 +252,30 @@ const FindNeedleContext = createContext("");
 /** 맨 아래를 보고 있는지이다. */
 const FollowBottomContext = createContext<{ readonly current: boolean }>({ current: true });
 
-/** 답에 이르는 과정을 한 줄로 접는다 (plan 58). `keepOpen` 은 위의 글을 읽는 중에 턴이 끝났을 때이다: 읽던 글이 사라지지 않게 편 채로 둔다. */
-function Work({ block, turnStatus, keepOpen, children }: { block: WorkBlock; turnStatus: TurnStatus; keepOpen: boolean; children: ReactNode }) {
+/** 답에 이르는 과정을 한 줄로 접는다 (plan 58). `fold` 가 거짓이면 묶지 않은 것과 같게 보인다. */
+function Work({ block, turnStatus, fold, children }: { block: WorkBlock; turnStatus: TurnStatus; fold: boolean; children: ReactNode }) {
   const detailed = useSettings((state) => state.conversationDetail === "detailed");
   const needle = useContext(FindNeedleContext);
   const found = needle !== "" && block.blocks.some((each) => each.type === "agent" && each.text.toLowerCase().includes(needle));
-  const [chosen, setChosen] = useState<boolean | null>(keepOpen || null);
-  const open = found || (chosen ?? detailed);
+  const [chosen, setChosen] = useState<{ detailed: boolean; open: boolean } | null>(null);
+  // 위의 글을 읽는 중에 턴이 끝나면 편 채로 둔다. 읽던 글이 사라지면 안 된다.
+  const followBottom = useContext(FollowBottomContext);
+  const [watched, setWatched] = useState(!fold);
+  if (watched && fold) {
+    setWatched(false);
+    if (!followBottom.current) setChosen({ detailed, open: true });
+  }
+  const open = !fold || found || (chosen?.detailed === detailed ? chosen.open : detailed);
   const steps = block.blocks.flatMap((each) => (each.type === "activity" ? each.steps : []));
   const failed = steps.filter((step) => stepStatus(step, turnStatus) === "failed").length;
   return (
-    <div className="turn-work">
-      <button type="button" className="activity-summary" aria-expanded={open} disabled={found} onClick={() => setChosen(!open)} data-testid="turn-work">
-        <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
-        <span>{["작업 과정", activitySummary(steps), failed > 0 && `실패 ${failed}`].filter(Boolean).join(" · ")}</span>
-      </button>
+    <div className={fold ? "turn-work" : "turn-work turn-work-flat"}>
+      {fold && (
+        <button type="button" className="activity-summary" aria-expanded={open} disabled={found} onClick={() => setChosen({ detailed, open: !open })} data-testid="turn-work">
+          <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
+          <span>{["작업 과정", activitySummary(steps), failed > 0 && `실패 ${failed}`].filter(Boolean).join(" · ")}</span>
+        </button>
+      )}
       {open && <div className="turn-work-open">{children}</div>}
     </div>
   );
@@ -325,15 +334,14 @@ function TurnEnding({ turn, onDraft }: { turn: TurnView; onDraft?: ((text: strin
 }
 
 const Turn = memo(function Turn({ turn, onDraft }: { turn: TurnView; onDraft?: ((text: string) => void) | undefined }) {
-  const blocks = useMemo(() => groupWork(turn, turnBlocks(turn.items)), [turn]);
+  const blocks = useMemo(() => groupWork(turnBlocks(turn.items)), [turn.items]);
+  const fold = foldsWork(turn);
   const draw = (block: TurnBlock) => <Block key={block.id} block={block} turnStatus={turn.status} />;
-  const followBottom = useContext(FollowBottomContext);
-  const watched = useRef(turn.status === "inProgress");
   return (
     <article className="turn" data-testid="turn" data-turn-id={turn.id} data-status={turn.status}>
       {blocks.map((block) => (block.type === "work" ? (
         <Slot key={block.id} name="turn-work">
-          <Work block={block} turnStatus={turn.status} keepOpen={watched.current && !followBottom.current}>{block.blocks.map(draw)}</Work>
+          <Work block={block} turnStatus={turn.status} fold={fold && block.blocks.length > 1}>{block.blocks.map(draw)}</Work>
         </Slot>
       ) : draw(block)))}
       {turn.plan && turn.plan.length > 0 && (
