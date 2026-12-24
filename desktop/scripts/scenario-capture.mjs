@@ -110,6 +110,8 @@ const SLOT_REGIONS = {
   settings: ".settings-modal",
   // 작업 편집 창 (plan 54) 과 새 이슈 화면 (plan 55) 이다.
   "task-editor": '[data-slot="task-editor"]', "issue-create": '[data-slot="issue-create"]', "issue-panel": '[data-slot="issue-panel"]',
+  // 새 스레드 화면의 제목 아래이다 (plan 57).
+  "home-start": '[data-slot="home-start"]',
 };
 
 /**
