@@ -104,6 +104,7 @@ node scripts/run_native_rust_contracts.mjs --include-members --all-features --ta
   'admin_json_mutations_require_header_csrf_and_share_reset_guard' \
   'application::service::parallel_mode::pool::paths::tests::' \
   'reconcile_provisions_missing_slots_into_idle_baselines' \
+  'reconcile_archives_a_running_slot_when_its_owner_and_children_are_gone' \
   'host_owned_worker_commit_' \
   'configuration::tests::evidence::' \
   'adapter::inbound::cli::tests::config_evidence_mode_' \
