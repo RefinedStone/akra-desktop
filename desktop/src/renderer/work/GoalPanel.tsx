@@ -1,7 +1,7 @@
 // 목표 패널이다 (plan 51 시안 C). 단계와 상세는 스크롤하고, 지금 할 일은 늘 패널 아래에 있다. 가끔 쓰는 일은 "⋯" 메뉴에 있다.
 import { askConfirm } from "../design/askConfirm";
 import { MenuItem, PopMenu } from "../design/PopMenu";
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { TunnelObservation } from "../../shared/tunnelMonitor";
 import type { DesktopSession } from "../session/desktopSession";
 import { executionText } from "../session/akraExecution";
@@ -33,6 +33,12 @@ function useAutomation({ title, goal, change }: {
   const device = goal?.host || (execution ? executionText(execution) : "실행 위치 미확인");
   const start = !goal || goal.phase === "review";
   const label = start ? "자동 승인하고 시작" : "자동 승인 켜기";
+  // 동의는 지금 보이는 계획에만 적용한다. 다른 창이나 갱신이 목표를 바꾸면 열린 창을 닫고 다시 묻게 한다.
+  useLayoutEffect(() => {
+    if (!dialog.current?.open) return;
+    dialog.current.close();
+    toast("목표가 바뀌었습니다. 내용을 확인하고 자동 실행을 다시 켜세요.");
+  }, [goal?.id, goal?.revision]);
   const toggle = () => {
     if (goal?.auto) { change(false); return; }
     dialog.current?.showModal();
@@ -257,8 +263,8 @@ function GoalDecision({ goal, send, ready }: { goal: Goal; send: Send; ready: bo
       <textarea aria-label="목표 결정 답변" rows={2} value={answer} maxLength={1000}
         placeholder="진행 범위나 선택한 대안을 입력하세요" onChange={event => setAnswer(event.currentTarget.value)} />
     </label>
-    <div className="goal-actions">
-      <span>이 목표의 남은 단계에 적용합니다. 비밀번호나 키는 입력하지 마세요.</span>
+    <span>이 목표의 남은 단계에 적용합니다. 비밀번호나 키는 입력하지 마세요.</span>
+    <div className="goal-actions goal-moves">
       <button type="submit" disabled={!ready || !answer.trim()} className="primary">답변하고 계속</button>
     </div>
   </form>;
@@ -514,13 +520,13 @@ function GoalDetails({ goal, head, tail, account, accountItem, error, newGoal, o
           {report && goal.report && <pre>{goal.report}</pre>}
         </>}
         {main === "answer" && <GoalDecision key={goal.index + "/" + goal.decisionQuestion} goal={goal} send={send} ready={executionReady} />}
-        {(main !== null && main !== "answer" || side.length > 0 || !newGoal.menu) && <div className="goal-actions">
+        {!goal.decisionQuestion && !goal.pull && ["blocked", "stopped"].includes(phase) && !pending &&
+          <small>같은 기기의 빈 대화에서 ‘다른 대화의 목표’를 열어 인계할 수 있습니다.</small>}
+        {(main !== null && main !== "answer" || side.length > 0 || !newGoal.menu) && <div className="goal-actions goal-moves">
           {main && button(main)}{side.map(button)}
           {!newGoal.menu && <button type="button" onClick={newGoal.start}>{newGoal.label}</button>}
           {phase === "verify" && goal.report && <button type="button" className="goal-link" aria-expanded={report} onClick={() => setReport(!report)}>{report ? "보고 접기" : "보고 보기"}</button>}
         </div>}
-        {!goal.decisionQuestion && !goal.pull && ["blocked", "stopped"].includes(phase) && !pending &&
-          <small>같은 기기의 빈 대화에서 ‘다른 대화의 목표’를 열어 인계할 수 있습니다.</small>}
       </footer>
     </>}
   </>;

@@ -47,6 +47,12 @@ async function pickMove(page, name) {
 }
 /** 스크롤 영역과 지금 할 일이 옆으로 넘치지 않는다. */
 const fitsAcross = panel => panel.evaluate(el => [el, ...el.querySelectorAll(".goal-scroll, .goal-next, .goal-head")].every(e => e.scrollWidth <= e.clientWidth));
+/** 단추가 창 안에 있고 다른 것에 가려지지 않는다. */
+const reachable = button => button.evaluate(el => {
+  const box = el.getBoundingClientRect();
+  return box.top >= 0 && box.bottom <= window.innerHeight
+    && el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+});
 const publications = [];
 const tasks = Array.from({ length: 8 }, (_, i) => ({
   id: "T" + (i + 1), title: ["Diff 구조 분석", "Diff 표시 개선", "회귀 시험"][i] ?? "작업 " + (i + 1),
@@ -582,13 +588,20 @@ try {
   await restored.getByRole("button", { name: "계획 승인 및 실행" }).waitFor();
   await (await openMenu(restarted)).getByTestId("goal-auto-toggle").click();
   const permission = restarted.getByRole("dialog", { name: "이 목표의 자동 실행" });
+  // 확인 창이 열린 동안 계획이 바뀌면 그 동의를 새 계획에 쓰지 않는다.
+  const agreed = writes.length;
+  Object.assign(goals[0], { revision: 13, reason: "다른 창에서 계획 수정" });
+  await permission.waitFor({ state: "hidden" });
+  assert.equal(writes.length, agreed);
+  await (await openMenu(restarted)).getByTestId("goal-auto-toggle").click();
+  await permission.waitFor();
   await permission.getByRole("button", { name: "자동 승인하고 시작" }).click();
   const automatic = restored.locator(".goal-head").getByText("자동", { exact: true });
   await automatic.waitFor();
-  assert.deepEqual(writes.at(-1), { action: "auto", id: writes[0].requestId, revision: 12, enabled: true });
+  assert.deepEqual(writes.at(-1), { action: "auto", id: writes[0].requestId, revision: 13, enabled: true });
   await pickMove(restarted, "자동 실행 끄기");
   await automatic.waitFor({ state: "detached" });
-  assert.deepEqual(writes.at(-1), { action: "auto", id: writes[0].requestId, revision: 13, enabled: false });
+  assert.deepEqual(writes.at(-1), { action: "auto", id: writes[0].requestId, revision: 14, enabled: false });
   Object.assign(goals[0], { phase: "done", revision: 15, index: tasks.length });
   await restored.getByRole("button", { name: "초안 계속", exact: true }).waitFor();
   assert.equal(await (await openMenu(restarted)).getByTestId("goal-auto-toggle").count(), 0);
@@ -642,6 +655,9 @@ try {
   assert.equal(await restored.locator(".goal-steps > li").count(), 32);
   assert.ok(await restored.getByRole("button", { name: "계획 승인 및 실행" }).evaluate(el => el.getBoundingClientRect().bottom <= window.innerHeight), "a long plan does not push the next move away");
   await restored.getByRole("button", { name: "계획 수정", exact: true }).click();
+  await restored.evaluate(el => { el.style.height = "360px"; });
+  assert.ok(await reachable(restored.getByRole("button", { name: "수정 저장" })), "saving stays in view while the fields scroll");
+  await restored.evaluate(el => el.style.removeProperty("height"));
   await restored.getByLabel("편집할 단계").selectOption("T16");
   assert.equal(await restored.locator(".goal-fields").count(), 1);
   await restored.getByLabel("T16 · 작업명").fill("검수");
@@ -656,6 +672,23 @@ try {
   const edited = writes.at(-1).tasks;
   assert.deepEqual(edited, longPlan.map(task => task.id === "T16" ? { ...task, title: "검수" } : task));
   assert.equal(await composer.inputValue(), "차단 해제 후 직접 전송할 초안");
+  // 근거, 보고, 질문이 길어도 단추 줄은 보인다.
+  const many = Array.from({ length: 24 }, (_, i) => `긴 완료 기준 ${i + 1} · ` + "확인할 내용 ".repeat(12));
+  const reviewed = structuredClone(goals);
+  await restored.evaluate(el => { el.style.height = "420px"; });
+  goals = [{ ...reviewed[0], revision: 20, phase: "verify", approved: true, processUnconfirmed: false, pendingEvidence: false, turnBlock: undefined,
+    reason: "긴 근거 확인", report: "긴 보고\n".repeat(200), tasks: [{ ...longPlan[0], acceptanceCriteria: many }, ...longPlan.slice(1)] }];
+  await restored.locator(".goal-reason").getByText("긴 근거 확인").waitFor();
+  assert.ok(await restored.getByTestId("goal-next").evaluate(el => el.scrollHeight > el.clientHeight), "the evidence itself scrolls");
+  assert.ok(await reachable(restored.getByRole("button", { name: "검증 통과 확인" })));
+  await restored.getByRole("button", { name: "보고 보기" }).click();
+  for (const name of ["검증 통과 확인", "보완 요청", "보고 접기"]) assert.ok(await reachable(restored.getByRole("button", { name })), name);
+  goals = [{ ...goals[0], revision: 21, phase: "blocked", reason: "결정 대기", decisionQuestion: "긴 질문 ".repeat(200) }];
+  await restored.getByRole("button", { name: "답변하고 계속" }).waitFor();
+  assert.ok(await reachable(restored.getByRole("button", { name: "답변하고 계속" })));
+  await restored.evaluate(el => el.style.removeProperty("height"));
+  goals = reviewed;
+  await restored.getByRole("button", { name: "계획 승인 및 실행" }).waitFor();
   await restarted.getByRole("group", { name: "입력 방식" }).getByRole("button", { name: "목표", exact: true }).click();
   const copyDraft = restarted.getByTestId("goal-input");
   await copyDraft.fill("선택한 목표만");
