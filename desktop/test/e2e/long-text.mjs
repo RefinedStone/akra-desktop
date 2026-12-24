@@ -20,6 +20,8 @@ const code = `\`\`\`ts\n${"const answer = await client.request(payload); ".repea
 const message = (id, text) => ({ type: "userMessage", id, content: [{ type: "text", text, text_elements: [] }] });
 const turn = (id, items) => ({ id, status: "completed", items, error: null, startedAt: 1, completedAt: 2, durationMs: 1_000 });
 const turns = [
+  // 20줄과 2,000자는 아직 접지 않는다. 한 줄이어도 2,000자를 넘으면 접는다.
+  turn("limits", [message("l1", Array.from({ length: 20 }, () => "줄").join("\n")), message("l2", "가".repeat(2_000)), message("l3", "나".repeat(2_001))]),
   turn("first", [message("u1", "짧은 부탁"), { type: "agentMessage", id: "a1", text: "답\n\n".repeat(30), phase: null }]),
   turn("second", [message("u2", `이 기록을 봐 줘\n${log}`), { type: "agentMessage", id: "a2", text: `고칠 줄입니다.\n\n${code}`, phase: null }]),
 ];
@@ -40,9 +42,8 @@ try {
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
   const long = page.getByTestId("item-user").filter({ hasText: "이 기록을 봐 줘" });
-  const more = page.getByTestId("message-more");
+  const more = long.getByTestId("message-more");
   await more.filter({ hasText: "모두 보기 · 301줄" }).waitFor();
-  assert.equal(await more.count(), 1, "a short message has nothing to unfold");
   const height = () => long.evaluate((element) => element.offsetHeight);
   assert.ok(await height() < 500, `the folded message is short: ${await height()}`);
   await page.getByText("고칠 줄입니다.").waitFor();
@@ -68,13 +69,20 @@ try {
 
   await page.getByTestId("conversation").focus();
   await page.keyboard.press("ControlOrMeta+f");
-  await page.getByTestId("find-input").fill("attempt=250 ");
-  await page.waitForFunction(() => {
+  const shown = (wanted) => page.waitForFunction((text) => {
     const [range] = CSS.highlights.get("akra-find-current") ?? [];
-    if (!range) return false;
+    if (range?.toString() !== text) return false;
     const view = document.querySelector("[data-testid=conversation]").getBoundingClientRect(), box = range.getBoundingClientRect();
     return box.height > 0 && box.top >= view.top && box.bottom <= view.bottom;
-  }, null, { timeout: 5_000 });
+  }, wanted, { timeout: 5_000 });
+  await page.getByTestId("find-input").fill("attempt=250");
+  await shown("attempt=250");
+  // 본문을 확대하거나 줄여도 찾은 곳이 보인다.
+  for (const [zoom, wanted] of [[1.5, "attempt=40"], [0.5, "attempt=299"], [2, "attempt=120"], [1, "attempt=200"]]) {
+    await page.locator('[data-zoom-scope="thread"]').evaluate((element, value) => { element.style.zoom = String(value); }, zoom);
+    await page.getByTestId("find-input").fill(wanted);
+    await shown(wanted);
+  }
   await page.keyboard.press("Escape");
   await more.filter({ hasText: "모두 보기" }).waitFor();
   assert.ok(await height() < 500, "the message folds again after the search");
@@ -90,6 +98,13 @@ try {
   await wrap.click();
   assert.equal(await overflows(), true);
   console.log("PASS a wide code line wraps on request");
+
+  await page.getByTestId("conversation").evaluate((element) => { element.scrollTop = 0; });
+  await page.getByTestId("message-more").filter({ hasText: "모두 보기 · 2,001자" }).waitFor();
+  const limits = page.locator('.turn-row[data-index="0"]');
+  assert.equal(await limits.getByTestId("item-user").count(), 3);
+  assert.equal(await limits.getByTestId("message-more").count(), 1, "a message at the limit has nothing to unfold");
+  console.log("PASS only a message over a limit folds");
 } finally {
   await app?.close();
   await gateway.close();
