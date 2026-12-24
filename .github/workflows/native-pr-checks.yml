@@ -501,12 +501,13 @@ jobs:
     needs: scope
     if: needs.scope.outputs.node == 'true'
     runs-on: ubuntu-latest
-    # Two shards reached 25 to 30 minutes with 80 specs (#3905). Add a shard before the budget is near again.
+    # Three shards took 16 to 30 minutes, and shard 1 was cancelled twice at the limit (2026-12-24).
+    # Add a shard before the budget is near again.
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
