@@ -185,7 +185,17 @@ try {
   await chooser.waitFor();
   await chooser.getByRole("button", { name: "닫기" }).click();
   await page.keyboard.press(mod + "+k");
-  await page.getByTestId("palette").getByRole("button", { name: /선택한 커밋 작업/ }).click();
+  const palette = page.getByTestId("palette");
+  await palette.waitFor();
+  const selectedRowVisible = () => palette.locator("ul").evaluate((list) => {
+    const outer = list.getBoundingClientRect(), row = list.querySelector(".selected").getBoundingClientRect();
+    return row.top >= outer.top - 1 && row.bottom <= outer.bottom + 1;
+  });
+  for (let press = 0; press < 20; press += 1) await page.keyboard.press("ArrowDown");
+  check("the palette scrolls with the keyboard selection", await selectedRowVisible() && await palette.locator("ul").evaluate((list) => list.scrollTop > 0));
+  await page.keyboard.type("커밋");
+  check("a new search shows the first result again", await selectedRowVisible());
+  await palette.getByRole("button", { name: /선택한 커밋 작업/ }).click();
   await chooser.waitFor();
 
   const reset = page.getByTestId("git-action-reset");
