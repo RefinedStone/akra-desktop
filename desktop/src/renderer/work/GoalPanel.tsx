@@ -543,7 +543,8 @@ export function GoalEditor({ session, draftKey, threadId, backendId, mode, newGo
   const request = useRef<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const tooLong = new TextEncoder().encode(draft.trim()).length > 16_000;
-  const occupied = goals?.some(g => g.threadId === threadId && !["done", "cancelled"].includes(g.phase));
+  const hasActive = (list: Goal[] | null) => list?.some(g => g.threadId === threadId && !["done", "cancelled"].includes(g.phase));
+  const occupied = hasActive(goals);
   const unavailable = occupied || busy || !!offline || !goals || tooLong || !draft.trim();
   useEffect(() => { input.current?.focus(); }, []);
   async function plan(auto: boolean) {
@@ -555,7 +556,9 @@ export function GoalEditor({ session, draftKey, threadId, backendId, mode, newGo
     try {
       const gate = await session.goalReadiness(threadId);
       if (!canDispatchGoal(gate)) return setError(goalReadinessLabels[gate]);
-      if (useGoalFeed.getState().goals !== goals || useUiStore.getState().draftTextRevisions[draftKey] !== revision) return;
+      // 확인하는 동안 목록을 다시 읽으면 배열은 늘 새것이다. 이 대화에 새 목표가 생겼는지만 본다.
+      if (hasActive(useGoalFeed.getState().goals)) return setError("그사이에 이 대화에 진행 중인 목표가 생겼습니다. 목표 패널을 확인하세요.");
+      if (useUiStore.getState().draftTextRevisions[draftKey] !== revision) return setError("그사이에 목표 초안이 바뀌었습니다. 내용을 확인하고 다시 요청하세요.");
       const result = await changeGoal(session, { action: "plan", backendId, threadId, goal: draft.trim(), requestId, auto });
       const accepted = result.find(item => item.id === requestId && item.threadId === threadId);
       if (!accepted) throw new Error("목표 접수를 확인하지 못했습니다. 초안을 유지합니다.");

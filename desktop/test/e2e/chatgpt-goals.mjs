@@ -17,6 +17,8 @@ const host = "chatgpt-poc";
 const userData = mkdtempSync(join(tmpdir(), "akra-e2e-goals-"));
 const writes = [];
 let listUnavailable = false;
+let lists = 0;
+let heldReadiness = null;
 let editRefused = false;
 const waitingLists = [];
 function holdGoalList() {
@@ -76,7 +78,7 @@ const starts = [];
 const gatewayOptions = {
   hosts: [host], dots: [], chats: [],
   appServer(method, params) {
-    if (method === "goal/readiness") return { result: { state: authState } };
+    if (method === "goal/readiness") return { result: { state: authState }, ...(heldReadiness && { replyAfter: heldReadiness.promise }) };
     if (method === "goal/capabilities") return announcesChanges
       ? { result: { version: 1, backendId: host, announcesChanges } }
       : { error: { code: -32601, message: "모의 이전 Gateway" } };
@@ -117,6 +119,7 @@ const gatewayOptions = {
     }
     if (method !== "goal/control" && method !== "goal/plan") return;
     assert.equal(method, params.action === "plan" ? "goal/plan" : "goal/control");
+    if (params.action === "list") lists++;
     if (params.action === "list" && listUnavailable) return { error: { code: -32000, message: "모의 연결 끊김" } };
     if (params.action === "list" && waitingLists.length) {
       const { requested, release } = waitingLists.shift();
@@ -272,7 +275,13 @@ try {
   await confirmAutomation.waitFor({ state: "hidden" });
   assert.equal(writes.length, 0);
   assert.equal(await page.getByTestId("goal-input").inputValue(), "Diff 가독성 개선");
+  // 준비 상태를 확인하는 동안 목표 목록을 다시 읽어도 계획 요청은 나간다.
+  heldReadiness = Promise.withResolvers();
   await page.getByTestId("goal-input").press("Control+Enter");
+  for (const seen = lists; lists < seen + 2;) await delay(50);
+  await delay(200);
+  heldReadiness.resolve();
+  heldReadiness = null;
   // 새 목표가 생기면 패널이 저절로 열리고 모든 단계가 바로 보인다.
   await panel.getByRole("button", { name: "계획 승인 및 실행" }).waitFor();
   assert.equal(await panel.locator(".goal-steps > li").count(), 8);
