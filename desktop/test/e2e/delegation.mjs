@@ -43,7 +43,13 @@ let migrationReason;
 let attachRefused = false;
 /** 조회의 종류마다 부른 수이다. `held` 에 약속을 넣으면 그 종류의 답을 그때까지 미룬다. */
 const reads = {}, held = {};
+const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result;
+const otherThread = { ...listed.data[0], id: "other-thread", name: "다른 폴더의 대화", cwd: "/work/other-app", updatedAt: 1, turns: [] };
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method, params) {
+    if (method === "thread/list" && !params.archived) return { result: { ...listed, data: [...listed.data, otherThread] } };
+    if (method === "thread/resume" && params.threadId === otherThread.id) return { result: { thread: otherThread } };
+  },
   kernel: {
     kernel: "fixture-repo",
     queries: {},
@@ -82,7 +88,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
           if (submissions.length === 1) return { result: { processed: true, failure: "fixture request failed" } };
           const delegation = record("fixture-submitted", "queued");
           records.set(delegation.id, delegation);
-          return { result: { processed: true, result: { type: "delegation_submitted", delegation } } };
+          return { replyAfter: held.submit, result: { processed: true, result: { type: "delegation_submitted", delegation } } };
         }
         if (command?.type === "cancel_delegation") {
           cancellations.push(command.id);
@@ -396,6 +402,17 @@ try {
   await submit.click();
   await panel.getByText("fixture request failed").waitFor();
   assert.equal(await input.inputValue(), instruction);
+  // 다른 폴더의 대화에 다녀오거나 패널을 닫았다 열어도 쓰던 지시와 대상이 남는다.
+  const typed = (value) => page.waitForFunction((wanted) => document.querySelector(".delegation-form textarea")?.value === wanted, value);
+  await page.getByTestId("thread-entry").filter({ hasText: otherThread.name }).click();
+  await typed("");
+  await page.getByTestId("thread-entry").filter({ hasNotText: otherThread.name }).first().click();
+  await typed(instruction);
+  await clickTool(page, "delegation-toggle");
+  await panel.waitFor({ state: "detached" });
+  await clickTool(page, "delegation-toggle");
+  await typed(instruction);
+  assert.equal(await chatInput.inputValue(), conversationUrl);
   await submit.click();
   await detail.getByText("Task of fixture-submitted").waitFor();
   await panel.getByRole("button", { name: "새 위임", exact: true }).click();
@@ -406,10 +423,24 @@ try {
   assert.ok(submissions[0].idempotency_key);
   assert.equal(submissions[0].idempotency_key, submissions[1].idempotency_key);
   assert.ok(!gateway.receivedMethods.some((method) => method === "turn/start" || method === "turn/steer"));
-  console.log("PASS text submit, failure preserves draft, and retry reuses the request key");
+  console.log("PASS text submit, failure and navigation preserve the draft, and retry reuses the request key");
+
+  // 접수를 기다리는 동안 패널을 닫아도, 접수된 지시는 다시 나오지 않는다.
+  const releaseSubmit = hold("submit");
+  await input.fill("닫은 뒤에 접수되는 지시");
+  await submit.click();
+  await panel.getByRole("button", { name: "접수 중…" }).waitFor();
+  await clickTool(page, "delegation-toggle");
+  await panel.waitFor({ state: "detached" });
+  await clickTool(page, "delegation-toggle");
+  await typed("닫은 뒤에 접수되는 지시");
+  releaseSubmit();
+  await typed("");
+  assert.equal(submissions.length, 3);
+  console.log("PASS a submission that ends after the panel was closed clears its draft");
   console.log(await panel.innerText());
 } finally {
   if (app) await app.close();
   await gateway.close();
-  await rm(userData, { recursive: true, force: true });
+  await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

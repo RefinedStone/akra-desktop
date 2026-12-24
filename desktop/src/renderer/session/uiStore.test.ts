@@ -240,6 +240,23 @@ describe("drafts that survive a restart (#2839)", () => {
     } finally { now.mockRestore(); Object.assign(window, { localStorage: original }); }
   });
 
+  it("keeps a form in the same store and reads an unreadable record as no form", () => {
+    const storage = memory();
+    const original = window.localStorage;
+    Object.assign(window, { localStorage: storage });
+    try {
+      ui.setFormDraft("delegation:/work", { text: "instruction", mode: "new" });
+      expect(ui.formDraft("delegation:/work")).toEqual({ text: "instruction", mode: "new" });
+      expect(Object.keys(ui.storedDrafts())).toEqual(["delegation:/work"]);
+      ui.setFormDraft("delegation:/work", null);
+      expect(ui.formDraft("delegation:/work")).toBeNull();
+      expect(ui.storedDrafts()).toEqual({});
+      ui.setDraft("delegation:/work", "{broken");
+      expect(ui.formDraft("delegation:/work")).toBeNull();
+      ui.setDraft("delegation:/work", "");
+    } finally { Object.assign(window, { localStorage: original }); }
+  });
+
   it("keeps typing in memory when persistent storage rejects writes", () => {
     const storage = memory();
     storage.setItem = () => { throw new Error("QuotaExceededError"); };

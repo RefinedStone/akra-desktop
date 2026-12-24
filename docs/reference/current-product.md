@@ -1122,6 +1122,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   running goal has none. The result check shows the result of each acceptance criterion above "검증 통과 확인". The "⋯"
   menu has the rest: automation, plan edit, state and account checks, pull request link, GitHub issues, a goal in a new
   conversation, and "목표 취소" last. Account problems and a blocked host allocation show without opening a menu.
+  An unsaved plan edit and an unsent answer to a goal question stay when the panel closes; the panel opens again in the
+  plan editor until the edit is saved or cancelled.
 - ChatGPT tool approval cards (plan 37 C3, ChatGPT PoC): when the delegated page shows a ChatGPT tool
   approval card, the shim sends an `mcpServer/elicitation/request` to each subscriber of the thread. The text
   says that ChatGPT wants to call `<app>`'s `<tool>`, that Akra clicks the ChatGPT card, and that the tool
@@ -1643,6 +1645,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   A failed shutdown or host-lease release reports `stop_failed` and requires restarting the app; it does not
   replace an old runtime whose shutdown could not be confirmed.
   In the work panel, open **ChatGPT 위임**, enter a text instruction, and select **텍스트 위임**.
+  An instruction that was not submitted stays with its target for that working folder, also when another panel or thread opens.
   The upper half lists the jobs: the ones that wait for you first, each with the start of its instruction.
   The lower half shows the selected job, or the form for a new one (**새 위임**). The two halves scroll apart.
   A job shows its status and result; **기록 정보** holds its id, attempts, fallbacks and observations.

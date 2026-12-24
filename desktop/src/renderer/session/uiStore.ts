@@ -2,6 +2,7 @@
 import { askConfirm } from "../design/askConfirm";
 import { isPanelId, type PanelId } from "../extensions/panelDefinitions";
 export type { PanelId } from "../extensions/panelDefinitions";
+import { useMemo } from "react";
 import { create, type StoreApi } from "zustand";
 
 import { INITIAL_NAV, type NavEntry, type NavHistory, pushNav } from "./navHistory";
@@ -307,6 +308,26 @@ export function dotDraftKey(dotId: string): string {
 
 export function setDraft(key: string, text: string): void {
   saveContents(key, text, useUiStore.getState().fileLists[key] ?? []);
+}
+
+/** 칸이 여럿인 양식의 초안이다. 글 초안과 같은 저장소에 JSON 으로 둔다. 패널을 닫거나 다른 대화로 옮겨도 남는다. */
+export function useFormDraft<T extends object>(key: string): T | null {
+  const text = useUiStore((state) => state.drafts[key]);
+  return useMemo(() => parseForm<T>(text), [text]);
+}
+
+/** 지금 저장된 양식이다. 늦게 온 답이 그사이에 고친 양식을 덮지 않게 할 때 쓴다. */
+export function formDraft<T extends object>(key: string): T | null {
+  return parseForm<T>(useUiStore.getState().drafts[key]);
+}
+
+/** `null` 이면 지운다. */
+export function setFormDraft(key: string, form: object | null): void {
+  setDraft(key, form ? JSON.stringify(form) : "");
+}
+
+function parseForm<T extends object>(text: string | undefined): T | null {
+  try { return text ? JSON.parse(text) as T : null; } catch { return null; }
 }
 
 export function migrateThreadDraft(legacyKey: string, scopedKey: string): void {

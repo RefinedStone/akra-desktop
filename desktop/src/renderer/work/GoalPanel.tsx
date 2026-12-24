@@ -14,7 +14,7 @@ import {
 import { goalMoves, handoffPending, planComplete, type GoalMove } from "../session/goalMoves";
 import { changeGoal, refreshGoals, revealGoal, useGoalFeed } from "../session/goalFeed";
 import { Icon } from "../design/icons";
-import { isDockOpen, openPanel, setDraft, toast, useUiStore } from "../session/uiStore";
+import { isDockOpen, openPanel, setDraft, setFormDraft, toast, useFormDraft, useUiStore } from "../session/uiStore";
 import { goalDraftKey, remoteComposerKey } from "../conversation/composerAction";
 import { GoalPublicationPanel } from "./GoalPublicationPanel";
 import { GoalHost, GoalPullControl } from "./GoalHost";
@@ -104,37 +104,43 @@ function PlanChanges({ before, after, reason }: { before: GoalTask[]; after: Goa
   </details>;
 }
 
+/** 쓰던 계획 수정이다. `revision` 과 `index` 는 고치기 시작한 계획의 것이다. */
+type PlanEdit = { revision: number; index: number; tasks: GoalTask[]; reason: string };
+const planDraftKey = (goal: Goal) => `goal-plan:${goal.id}`;
+
 function PlanEditor({ goal, send, close }: { goal: Goal; send: Send; close(): void }) {
   // 고치기 시작한 계획이다. 그사이에 계획이 바뀌면 이 글은 남기고 저장만 막는다.
-  const [base] = useState(goal);
-  const [draft, setDraft] = useState<GoalTask[]>(base.tasks);
-  const [reason, setReason] = useState("");
-  const [selected, select] = useState((goal.tasks[goal.index] ?? goal.tasks[0])?.id ?? "");
+  const [opened] = useState(goal);
+  const stored = useFormDraft<PlanEdit>(planDraftKey(goal));
+  const edit: PlanEdit = stored ?? { revision: opened.revision, index: opened.index, tasks: opened.tasks, reason: "" };
+  const { tasks: draft, reason, index: completed } = edit;
+  const update = (value: Partial<PlanEdit>) => setFormDraft(planDraftKey(goal), { ...edit, ...value });
+  const setDraft = (tasks: GoalTask[]) => update({ tasks });
+  const [selected, select] = useState((draft[completed] ?? draft[0])?.id ?? "");
   const picker = useRef<HTMLSelectElement>(null);
   useEffect(() => { picker.current?.focus(); }, []);
-  const outdated = goal.revision !== base.revision;
-  const untouched = draft === base.tasks && !reason;
+  const outdated = goal.revision !== edit.revision;
+  const untouched = !stored;
   useEffect(() => { if (outdated && untouched) close(); }, [outdated, untouched]);
-  const issued = useRef(new Set([...goal.tasks, ...(goal.planBeforeEdit ?? [])].map(task => task.id)));
-  const key = { id: base.id, revision: base.revision };
-  const completed = base.index;
+  const issued = useRef(new Set([...goal.tasks, ...(goal.planBeforeEdit ?? []), ...draft].map(task => task.id)));
+  const key = { id: goal.id, revision: edit.revision };
   const lines = (text: string) => text.split("\n").map(value => value.trim()).filter(Boolean);
-  const change = (index: number, value: Partial<GoalTask>) => setDraft(tasks =>
-    tasks.map((task, i) => i === index ? { ...task, ...value } : task));
-  const move = (index: number, offset: number) => setDraft(tasks => {
-    if (index < completed || index + offset < completed || index + offset >= tasks.length) return tasks;
-    const next = [...tasks];
+  const change = (index: number, value: Partial<GoalTask>) => setDraft(
+    draft.map((task, i) => i === index ? { ...task, ...value } : task));
+  const move = (index: number, offset: number) => {
+    if (index < completed || index + offset < completed || index + offset >= draft.length) return;
+    const next = [...draft];
     const [task] = next.splice(index, 1);
     if (task) next.splice(index + offset, 0, task);
-    return next;
-  });
+    setDraft(next);
+  };
   const add = () => {
     let number = 1;
     while (issued.current.has("T" + number)) number += 1;
     const id = "T" + number;
     issued.current.add(id);
     select(id);
-    setDraft(tasks => [...tasks, { id, title: "", scope: "", deliverables: [], dependsOn: [], acceptanceCriteria: [] }]);
+    setDraft([...draft, { id, title: "", scope: "", deliverables: [], dependsOn: [], acceptanceCriteria: [] }]);
   };
   return <>
     <div className="goal-edit-picker">
@@ -170,12 +176,12 @@ function PlanEditor({ goal, send, close }: { goal: Goal; send: Send; close(): vo
         <button type="button" aria-label={task.id + " 삭제"} disabled={draft.length === completed + 1}
           onClick={() => {
             select((draft[i + 1] ?? draft[i - 1])?.id ?? "");
-            setDraft(tasks => tasks.filter(value => value.id !== task.id));
+            setDraft(draft.filter(value => value.id !== task.id));
           }}>삭제</button>
       </div>}
     </fieldset>)}
     <label>계획 변경 이유
-      <input value={reason} onChange={event => setReason(event.target.value)} />
+      <input value={reason} onChange={event => update({ reason: event.target.value })} />
     </label>
     {outdated && !untouched && <p role="alert">그사이에 목표가 바뀌어 이 수정은 저장할 수 없습니다. 필요한 글을 복사하고 ‘수정 취소’를 누른 뒤 다시 수정하세요.</p>}
     <div className="goal-actions goal-edit-actions">
@@ -259,15 +265,17 @@ function OtherGoals({ goals, threadId, empty, openThread, send }: {
 }
 
 function GoalDecision({ goal, send, ready }: { goal: Goal; send: Send; ready: boolean }) {
-  const [answer, setAnswer] = useState("");
+  const key = `goal-answer:${goal.id}/${goal.index}/${goal.decisionQuestion}`;
+  const answer = useUiStore(state => state.drafts[key] ?? "");
   return <form className="goal-decision" onSubmit={event => {
     event.preventDefault();
     if (!ready || !answer.trim()) return;
-    void send({ action: "answer", id: goal.id, revision: goal.revision, answer: answer.trim(), confirmed: true });
+    void send({ action: "answer", id: goal.id, revision: goal.revision, answer: answer.trim(), confirmed: true })
+      .then(ok => { if (ok) setDraft(key, ""); });
   }}>
     <label><strong>{goal.decisionQuestion}</strong>
       <textarea aria-label="목표 결정 답변" rows={2} value={answer} maxLength={1000}
-        placeholder="진행 범위나 선택한 대안을 입력하세요" onChange={event => setAnswer(event.currentTarget.value)} />
+        placeholder="진행 범위나 선택한 대안을 입력하세요" onChange={event => setDraft(key, event.currentTarget.value)} />
     </label>
     <span>이 목표의 남은 단계에 적용합니다. 비밀번호나 키는 입력하지 마세요.</span>
     <div className="goal-actions goal-moves">
@@ -426,7 +434,8 @@ function GoalDetails({ goal, head, tail, account, accountItem, error, newGoal, o
   const current = goal.tasks[goal.index];
   const finished = phase === "done" || phase === "cancelled";
   const [section, setSection] = useState<Section | null>(null);
-  const [editing, setEditing] = useState(false);
+  // 쓰던 수정이 있으면 그 화면으로 연다.
+  const [editing, setEditing] = useState(() => !!useUiStore.getState().drafts[planDraftKey(goal)]);
   const [report, setReport] = useState(false);
   // 메뉴에서 연 칸만 닫는다. 읽고 있는 정보와 기록은 상태가 바뀌어도 남는다.
   useEffect(() => { setSection(open => open === "linkPr" || open === "publish" ? null : open); setReport(false); }, [phase]);
@@ -480,7 +489,7 @@ function GoalDetails({ goal, head, tail, account, accountItem, error, newGoal, o
       </div>
     </header>
     {editing ? <>
-      <div className="goal-scroll"><PlanEditor goal={goal} send={send} close={() => setEditing(false)} /></div>
+      <div className="goal-scroll"><PlanEditor goal={goal} send={send} close={() => { setFormDraft(planDraftKey(goal), null); setEditing(false); }} /></div>
       {error && <footer className="goal-next">{error}</footer>}
     </> : <>
       <div className="goal-scroll">

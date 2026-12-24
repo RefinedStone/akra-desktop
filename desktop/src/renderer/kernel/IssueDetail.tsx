@@ -1,13 +1,13 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { isVaultRestoreTarget } from "../../shared/vaultRestore";
 import { Markdown } from "../conversation/Markdown";
 import { Icon } from "../design/icons";
+import { formDraft, setFormDraft, useFormDraft } from "../session/uiStore";
 import { IssueTriageView } from "./IssueTriageView";
 import { IssueDecisionCards, IssueDecisionHistory } from "./IssueDecisionCards";
 import { IssueInterventions } from "./IssueInterventions";
 import { IssueExecutionTracking } from "./IssueExecutionTracking";
 import {
-  EMPTY_ISSUE_DECISION_DRAFT, EMPTY_ISSUE_INTERVENTION_DRAFT,
   decisionDraftIdentity, interventionDraftIdentity, issueDraftIdentity,
   type IssueCommandOutcome, type IssueDecisionDraft, type IssueInterventionName, type ReadyIssueDetail,
 } from "./issueInteractions";
@@ -50,6 +50,13 @@ export function IssueDetail(props: IssueDetailProps) {
   return <SelectedIssueDetail key={issueDraftIdentity(props.selectedIssue)} {...props} />;
 }
 
+/** 이 이슈에 쓰던 글이다. 결정의 키와 지시의 `basis` 가 지금 기준과 같을 때만 보인다. */
+interface IssueDrafts {
+  readonly decisions: readonly (readonly [string, IssueDecisionDraft])[];
+  readonly steer: { readonly basis: string; readonly message: string } | null;
+}
+const NO_DRAFTS: IssueDrafts = { decisions: [], steer: null };
+
 /** 현재 선택과 일치하는 최신 응답에서만 공유본을 읽는다. 저장된 판정의 stale 여부는 본문과 별개다. */
 function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, busy, onAnswer, onIntervene, onConfirmCommentRequest, onOpenConversation, onRefresh, onBack, onOpenUrl, children }: IssueDetailProps) {
   const current = !stale && detail?.status === "ready" && sameIssue(selectedIssue, detail.item.issue) ? detail : null;
@@ -57,32 +64,32 @@ function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, bus
   const [lastReady, setLastReady] = useState<ReadyIssueDetail | null>(null);
   if (!stale && lastReady !== current) setLastReady(current);
   const form = stale ? lastReady : current;
-  // 재조회 중에는 서버의 과거 표시값을 숨기되 사용자 초안만 이슈 상세 수명에 보관한다.
-  const [storedDrafts, setDrafts] = useState(() => ({
-    basis: "",
-    decisions: new Map<string, IssueDecisionDraft>(),
-    interventionBasis: "",
-    intervention: EMPTY_ISSUE_INTERVENTION_DRAFT,
-  }));
-  let drafts = storedDrafts;
-  if (current) {
-    const decisionKeys = (current.open_decisions ?? []).map(decisionDraftIdentity);
-    const interventionBasis = interventionDraftIdentity(current);
-    const basis = JSON.stringify([decisionKeys, interventionBasis]);
-    if (basis !== drafts.basis) {
-      drafts = {
-        basis,
-        decisions: new Map<string, IssueDecisionDraft>(decisionKeys.map((key) => [key, drafts.decisions.get(key) ?? EMPTY_ISSUE_DECISION_DRAFT])),
-        interventionBasis,
-        intervention: interventionBasis === drafts.interventionBasis ? drafts.intervention : EMPTY_ISSUE_INTERVENTION_DRAFT,
-      };
-      // 새 기준의 첫 표시부터 오래된 선택을 쓰지 않고, 사라진 결정의 초안도 폐기한다.
-      setDrafts(drafts);
-    }
-  } else if (!stale && detail?.status === "not_found" && drafts.basis !== "") {
-    drafts = { basis: "", decisions: new Map<string, IssueDecisionDraft>(), interventionBasis: "", intervention: EMPTY_ISSUE_INTERVENTION_DRAFT };
-    setDrafts(drafts);
-  }
+  // 재조회 중에는 서버의 과거 표시값을 숨기되 사용자 초안은 보관한다. 패널을 닫아도 남는다.
+  const draftKey = `issue:${issueDraftIdentity(selectedIssue)}`;
+  const drafts = useFormDraft<IssueDrafts>(draftKey) ?? NO_DRAFTS;
+  const saveDrafts = (next: IssueDrafts) => setFormDraft(draftKey, next.decisions.length > 0 || next.steer ? next : null);
+  const basis = form ? interventionDraftIdentity(form) : "";
+  const message = drafts.steer?.basis === basis ? drafts.steer.message : "";
+  // 패널을 다시 열었을 때 쓰던 지시가 있으면 그 칸을 펴 둔다.
+  const [controls, setControls] = useState({ basis: "", steering: false, cancelling: false });
+  const { steering, cancelling } = controls.basis === basis ? controls : { steering: message !== "", cancelling: false };
+  const missing = !stale && detail?.status === "not_found";
+  useEffect(() => {
+    if (!current && !missing) return;
+    // 사라진 결정과 바뀐 기준의 초안은 폐기한다.
+    const open = new Set((current?.open_decisions ?? []).map(decisionDraftIdentity));
+    const decisions = drafts.decisions.filter(([key]) => open.has(key));
+    const steer = current && drafts.steer?.basis === basis ? drafts.steer : null;
+    if (decisions.length !== drafts.decisions.length || steer !== drafts.steer) saveDrafts({ decisions, steer });
+    setControls((previous) => previous.basis === basis ? previous : { basis, steering, cancelling });
+  }, [current, missing, basis, drafts]);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  // 패널을 닫은 뒤에 온 답은 `unavailable` 이다. 접수된 지시가 다시 연 칸에 남아 두 번 나가지 않게 보낸 것으로 본다.
+  const intervene: typeof onIntervene = async (action, text, confirm) => {
+    const outcome = await onIntervene(action, text, confirm);
+    return outcome === "unavailable" && !mounted.current ? "succeeded" : outcome;
+  };
   const [openingOriginal, setOpeningOriginal] = useState(false);
   const [originalError, setOriginalError] = useState<string | null>(null);
   const item = current?.item ?? null;
@@ -142,14 +149,8 @@ function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, bus
           <div className="issues-detail-lead">
             {item && <h2 data-testid="issues-detail-title">{item.presentation.title ?? "제목을 확인할 수 없습니다."}</h2>}
             {item && <p className="issues-detail-reason">{item.presentation.reason.summary}</p>}
-            <IssueDecisionCards decisions={form.open_decisions ?? []} asOfUnixMs={form.as_of_unix_ms} busy={busy} stale={stale} onAnswer={onAnswer} drafts={drafts.decisions} onDraftChange={(key, draft) => {
-              setDrafts((previous) => {
-                if (!previous.decisions.has(key)) return previous;
-                const decisions = new Map(previous.decisions);
-                decisions.set(key, draft);
-                return { ...previous, decisions };
-              });
-            }} />
+            <IssueDecisionCards decisions={form.open_decisions ?? []} asOfUnixMs={form.as_of_unix_ms} busy={busy} stale={stale} onAnswer={onAnswer} drafts={new Map(drafts.decisions)} onDraftChange={(key, draft) =>
+              saveDrafts({ ...drafts, decisions: [...drafts.decisions.filter(([other]) => other !== key), [key, draft]] })} />
             {pending.length > 0 && <section aria-label="적용할 댓글 요청" className="issues-detail-section issues-comment-requests">
               <h3>적용할 댓글 요청</h3>
               <p className="issues-section-description">댓글은 승인이 아닙니다. 적용하기 전에 시스템 확인 창에서 한 번 더 확인합니다.</p>
@@ -192,11 +193,13 @@ function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, bus
         </div>
       )}
       </div>
-      {form && <IssueInterventions detail={form} busy={busy} stale={stale} onIntervene={onIntervene} onOpenConversation={onOpenConversation} draft={drafts.intervention} onDraftChange={(draft, submitted) => {
-        // 늦은 성공은 같은 기준의 새 입력이나 다시 연 확인 폼도 덮지 않는다.
-        const expected = drafts.interventionBasis;
-        setDrafts((previous) => previous.interventionBasis === expected && (!submitted || previous.intervention === submitted)
-          ? { ...previous, intervention: draft } : previous);
+      {form && <IssueInterventions detail={form} busy={busy} stale={stale} onIntervene={intervene} onOpenConversation={onOpenConversation} draft={{ message, steering, cancelling }} onDraftChange={(draft, submitted) => {
+        // 늦은 성공은 새 입력이나 다시 연 확인 폼을 덮지 않는다. 그사이에 패널을 닫았어도 보낸 지시는 지운다.
+        const latest = formDraft<IssueDrafts>(draftKey) ?? NO_DRAFTS;
+        if (!submitted || (latest.steer?.basis === basis && latest.steer.message === submitted.message)) {
+          saveDrafts({ ...latest, steer: draft.message ? { basis, message: draft.message } : null });
+        }
+        setControls((previous) => submitted && previous !== controls ? previous : { basis, steering: draft.steering, cancelling: draft.cancelling });
       }} />}
     </article>
   );

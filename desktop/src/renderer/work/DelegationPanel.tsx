@@ -2,6 +2,7 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from "react"
 
 import { CHAT_CONVERSATION, type DelegatedChatSession } from "../../shared/delegatedChat";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
+import { setFormDraft, useFormDraft, useUiStore } from "../session/uiStore";
 import { useAction } from "./useAction";
 import { delegationWord } from "./delegationHints";
 
@@ -196,15 +197,21 @@ function DelegationRow({ task, note, selected, select }: { task: DelegationSumma
   );
 }
 
+type DelegationTarget = { mode: DelegatedChatSession["mode"]; chatUrl: string };
+/** `sent` 는 마지막으로 낸 요청이다. 답을 잃은 뒤 같은 글을 같은 대상에 다시 내면 같은 키를 쓴다. */
+type DelegationForm = DelegationTarget & { text: string; sent?: { text: string; target: string; key: string } };
+
 /** `changes` 는 커널이 위임이 바뀔 때마다 올리는 수이다. 바뀌면 목록과 고른 위임을 다시 읽는다. `retry` 는 커널에 붙지 못했을 때만 있다. */
-export function DelegationPanel({ actions, changes, ready, message, retry }: { actions: DelegationActions; changes: number; ready: boolean; message: string; retry?: (() => void) | undefined }) {
-  const [draft, setDraft] = useState("");
-  const [mode, setMode] = useState<DelegatedChatSession["mode"]>("new");
-  const [chatUrl, setChatUrl] = useState("");
+export function DelegationPanel({ workspace, actions, changes, ready, message, retry }: { workspace: string | null; actions: DelegationActions; changes: number; ready: boolean; message: string; retry?: (() => void) | undefined }) {
+  const draftKey = `delegation:${workspace ?? ""}`;
+  // 접수한 뒤에도 고른 대상은 패널을 닫을 때까지 남는다.
+  const [lastTarget, setLastTarget] = useState<DelegationTarget>({ mode: "new", chatUrl: "" });
+  const form: DelegationForm = useFormDraft<DelegationForm>(draftKey) ?? { ...lastTarget, text: "" };
+  const { text: draft, mode, chatUrl } = form;
+  const edit = (change: Partial<DelegationForm>) => setFormDraft(draftKey, { ...form, ...change });
   const [selected, setSelected] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
   const [refreshes, setRefreshes] = useState(0);
-  const submission = useRef<{ text: string; target: string; key: string } | null>(null);
   const submitAction = useAction();
   const loginAction = useAction();
   const reload = useCallback(() => setReloads((value) => value + 1), []);
@@ -231,13 +238,14 @@ export function DelegationPanel({ actions, changes, ready, message, retry }: { a
     const target = mode === "continue" ? chatUrl.trim() : "";
     if (mode === "continue" && !CHAT_CONVERSATION.test(target)) return;
     void submitAction.run(async () => {
-      if (submission.current?.text !== text || submission.current.target !== target) {
-        submission.current = { text, target, key: crypto.randomUUID() };
-      }
+      const sent = form.sent?.text === text && form.sent.target === target ? form.sent : { text, target, key: crypto.randomUUID() };
+      edit({ sent });
+      const submitted = useUiStore.getState().drafts[draftKey];
       const session: DelegatedChatSession = mode === "continue" ? { mode, chatUrl: target } : { mode };
-      const id = await actions.submit(text, session, submission.current.key);
-      submission.current = null;
-      setDraft("");
+      const id = await actions.submit(text, session, sent.key);
+      setLastTarget({ mode, chatUrl });
+      // 기다리는 동안 패널을 다시 열고 고친 글은 지우지 않는다.
+      if (useUiStore.getState().drafts[draftKey] === submitted) setFormDraft(draftKey, null);
       setSelected(id);
       reload();
     });
@@ -299,18 +307,18 @@ export function DelegationPanel({ actions, changes, ready, message, retry }: { a
           : <form className="work-section work-form delegation-form" onSubmit={submit}>
             <label>
               위임 지시
-              <textarea value={draft} rows={4} disabled={submitAction.busy || unsupported} onChange={(event) => setDraft(event.target.value)} />
+              <textarea value={draft} rows={4} disabled={submitAction.busy || unsupported} onChange={(event) => edit({ text: event.target.value })} />
             </label>
             <label>
               대상 대화
-              <select value={mode} disabled={submitAction.busy || unsupported} onChange={(event) => setMode(event.target.value === "continue" ? "continue" : "new")}>
+              <select value={mode} disabled={submitAction.busy || unsupported} onChange={(event) => edit({ mode: event.target.value === "continue" ? "continue" : "new" })}>
                 <option value="new">새 ChatGPT 대화</option>
                 <option value="continue">기존 ChatGPT 대화</option>
               </select>
             </label>
             {mode === "continue" && <label>
               ChatGPT 대화 주소
-              <input type="url" value={chatUrl} disabled={submitAction.busy || unsupported} onChange={(event) => setChatUrl(event.target.value)} required />
+              <input type="url" value={chatUrl} disabled={submitAction.busy || unsupported} onChange={(event) => edit({ chatUrl: event.target.value })} required />
               <span className="muted">대화 주소를 지정하세요. 계정이 확인되어야 전송됩니다.</span>
             </label>}
             <button type="submit" disabled={!ready || !validTarget || !draft.trim() || submitAction.busy || list.phase !== "ready"}>

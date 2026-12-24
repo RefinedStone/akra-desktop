@@ -601,6 +601,11 @@ try {
   const proceed = restored.getByRole("button", { name: "답변하고 계속" });
   assert.ok(await proceed.isDisabled());
   await reply.fill("기존 대상만");
+  await toggleGoals(restarted);
+  await restored.waitFor({ state: "detached" });
+  await toggleGoals(restarted);
+  await reply.waitFor();
+  assert.equal(await reply.inputValue(), "기존 대상만", "closing the panel keeps the answer");
   await proceed.click();
   await reply.waitFor({ state: "detached" });
   assert.deepEqual(writes.at(-1), { action: "answer", id: goals[0].id, revision: goals[0].revision, answer: "기존 대상만", confirmed: true });
@@ -683,6 +688,12 @@ try {
   assert.equal(await restored.locator(".goal-fields").count(), 1);
   await restored.getByLabel("T16 · 작업명").fill("검수");
   await restored.getByLabel("계획 변경 이유").fill("검수 범위 구체화");
+  await toggleGoals(restarted);
+  await restored.waitFor({ state: "detached" });
+  await toggleGoals(restarted);
+  await restored.getByLabel("편집할 단계").selectOption("T16");
+  assert.equal(await restored.getByLabel("T16 · 작업명").inputValue(), "검수", "closing the panel keeps the plan edit");
+  assert.equal(await restored.getByLabel("계획 변경 이유").inputValue(), "검수 범위 구체화");
   gateway.disconnectClients();
   await restored.getByRole("alert").filter({ hasText: "연결 끊김" }).waitFor();
   assert.ok(await restored.getByRole("button", { name: "수정 저장" }).isDisabled(), "a lost connection locks the plan editor");
