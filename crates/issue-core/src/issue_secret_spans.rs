@@ -23,6 +23,8 @@ const TOKEN_PREFIXES: &[&str] = &[
     "sk-",
     "AKIA",
 ];
+/// `desk-`, `highs_` 처럼 보통 낱말에도 있는 접두사이다. 이 접두사만 앞 글자를 확인한다.
+const PREFIXES_INSIDE_WORDS: &[&str] = &["sk-", "ghs_", "AKIA"];
 const SECRET_KEYS: &[&str] = &["password", "passwd", "secret", "token", "api_key", "apikey"];
 
 pub fn secret_spans(field: IssueTextField, text: &str) -> Vec<IssueSensitiveSpan> {
@@ -47,10 +49,8 @@ fn secret_ranges(text: &str) -> Vec<Range<usize>> {
 
     for prefix in TOKEN_PREFIXES {
         for (start, _) in text.match_indices(prefix) {
-            let inside_word = text[..start]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_alphanumeric);
+            let inside_word =
+                PREFIXES_INSIDE_WORDS.contains(prefix) && ends_inside_word(&text[..start]);
             let tail_start = start + prefix.len();
             let tail = text[tail_start..]
                 .bytes()
@@ -122,6 +122,41 @@ fn secret_ranges(text: &str) -> Vec<Range<usize>> {
     }
 
     ranges
+}
+
+/// 글이 영문 낱말의 가운데에서 끝나면 참이다. 이스케이프(`\n`, `\u003d`, `%3D`)와 터미널 색 코드의 마지막
+/// 글자는 낱말이 아니다.
+fn ends_inside_word(before: &str) -> bool {
+    let bytes = before.as_bytes();
+    let Some((last, head)) = bytes.split_last() else {
+        return false;
+    };
+    if !last.is_ascii_alphabetic() {
+        return false;
+    }
+    let hex_escape = |mark: &[u8], digits: usize| {
+        bytes.len().checked_sub(digits).is_some_and(|at| {
+            bytes[..at].ends_with(mark) && bytes[at..].iter().all(u8::is_ascii_hexdigit)
+        })
+    };
+    let escape = head.ends_with(b"\\") && matches!(last, b'n' | b'r' | b't' | b'b' | b'f')
+        || hex_escape(b"%", 2)
+        || hex_escape(b"\\x", 2)
+        || hex_escape(b"\\u", 4);
+    !escape && !ends_with_color_code(&before[..head.len()])
+}
+
+/// 색 코드(`ESC[1;32m`)에서 마지막 글자를 뺀 부분이면 참이다. 로그가 ESC 글자를 지웠으면 숫자가 있어야 한다.
+fn ends_with_color_code(head: &str) -> bool {
+    let intro = head.trim_end_matches(|character: char| {
+        character.is_ascii_digit() || matches!(character, ';' | ':' | '?')
+    });
+    intro.strip_suffix('[').is_some_and(|before| {
+        intro.len() < head.len()
+            || ["\u{1b}", "1b", "1B", "033", "\\e"]
+                .iter()
+                .any(|escape| before.ends_with(escape))
+    })
 }
 
 /// 구분자 바로 뒤(`start`)에서 시작하는 값의 범위이다. Markdown 표시와 여는 인용 부호는 값이 아니다.
@@ -286,6 +321,52 @@ mod tests {
             let copy = masked(text);
             assert!(!copy.contains("hunter2"), "{text} -> {copy}");
             assert!(copy.contains("***"), "{text} -> {copy}");
+        }
+    }
+
+    #[test]
+    fn a_token_next_to_text_or_an_escape_is_masked() {
+        const TAIL: &str = "0123456789abcdefghijABCDEFGHIJ012345";
+        for prefix in TOKEN_PREFIXES {
+            for before in [
+                "토큰은",
+                "값２",
+                r#"{"log":"login ok\n"#,
+                r"ok\\n",
+                r"q\u003d",
+                "\u{1b}[32m",
+                "\u{1b}[01;31m\u{1b}[K",
+                "\u{1b}[m",
+                r"\u001b[1;32m",
+                r"\x1b[m",
+                "[0K",
+                "?k=%20",
+                "?k%3D",
+                "%EC%9D%80",
+                "?k=%2520",
+            ] {
+                let text = format!("{before}{prefix}{TAIL} 뒤");
+                assert_eq!(masked(&text), format!("{before}*** 뒤"));
+            }
+        }
+        // 낱말에 들어갈 수 없는 접두사는 앞 글자를 보지 않는다.
+        assert_eq!(masked(&format!("xghp_{TAIL}")), "x***");
+    }
+
+    #[test]
+    fn a_word_that_contains_a_token_prefix_stays_readable() {
+        for text in [
+            "desk-booking-page-for-visitors",
+            "책상은desk-booking-page-for-visitors",
+            r#"{"log":"ok\nrisk-assessment-for-the-release"}"#,
+            r"C:\task-runner-output-directory",
+            "\u{1b}[32mdesk-booking-page-for-visitors\u{1b}[0m",
+            "?page=%20desk-booking-page-for-visitors",
+            "[ask-the-owner-of-this-module]",
+            "[msk-cluster-of-the-seoul-region]",
+            "highs_and_lows_of_the_market",
+        ] {
+            assert_eq!(masked(text), text);
         }
     }
 
