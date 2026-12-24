@@ -68,23 +68,6 @@ impl SessionSummary {
             // preview가 완전히 비어도 UI가 빈 줄로 무너지는 대신 명시적인 placeholder를 보여 준다.
             .unwrap_or_else(|| "(empty preview)".to_string())
     }
-
-    // workspace_label은 긴 cwd 중 마지막 path component를 session row에 보여 주는 display helper다.
-    // session search/filter는 원본 cwd를 쓰지만, 화면 row는 프로젝트 이름만 보여 주는 편이 스캔하기 쉽다.
-    pub fn workspace_label(&self) -> String {
-        self.cwd
-            // path separator를 기준으로 뒤에서부터 나눠 `/home/me/project`의 `project`를 얻는다.
-            // 현재 데이터는 provider 문자열이라 Path API 대신 표시용 문자열 분해로 충분하다.
-            .rsplit('/')
-            .next()
-            // cwd가 `/tmp/project/`처럼 trailing slash로 끝나면 마지막 segment가 빈 문자열일 수 있다.
-            // 그런 경우에는 fallback으로 전체 cwd를 보여 오해의 소지를 줄인다.
-            .filter(|value| !value.is_empty())
-            .unwrap_or(self.cwd.as_str())
-            // renderer가 owned String을 받도록 변환한다. SessionSummary 자체를 오래 borrow하지 않고도
-            // list entry DTO를 구성할 수 있다.
-            .to_string()
-    }
 }
 
 #[cfg(test)]
@@ -107,25 +90,21 @@ mod tests {
     }
 
     #[test]
-    fn display_helpers_preserve_provider_identity_and_workspace_tail() {
+    fn display_helpers_preserve_the_provider_name_and_the_first_preview_line() {
         let mut summary = summary_with("  first line  \nsecond line");
         summary.name = Some(" Provider title ".to_string());
-        summary.cwd = "/tmp/workspace/project-name".to_string();
 
         assert_eq!(summary.title(), " Provider title ");
         assert_eq!(summary.first_preview_line(), "first line");
-        assert_eq!(summary.workspace_label(), "project-name");
     }
 
     #[test]
     fn blank_name_and_preview_use_visible_placeholders() {
         let mut summary = summary_with("   \nsecond line");
         summary.name = Some("   ".to_string());
-        summary.cwd = "/tmp/workspace/".to_string();
 
         assert_eq!(summary.title(), "(empty preview)");
         assert_eq!(summary.first_preview_line(), "(empty preview)");
-        assert_eq!(summary.workspace_label(), "/tmp/workspace/");
     }
 
     #[test]
