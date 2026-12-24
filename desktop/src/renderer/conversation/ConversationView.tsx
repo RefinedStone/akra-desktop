@@ -28,7 +28,7 @@ import { Slot } from "../slots";
 import { Markdown } from "./Markdown";
 import type { TurnView } from "./transcript";
 import { CONTINUE_PROMPT, turnInput, turnProblem } from "./turnEnding";
-import { activitySummary, advisoryResult, formatDuration, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, writtenText } from "./turnBlocks";
+import { activitySummary, advisoryResult, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, writtenText } from "./turnBlocks";
 
 const ESTIMATED_TURN_HEIGHT = 320;
 const BOTTOM_THRESHOLD_PX = 64;
@@ -300,12 +300,11 @@ function TurnEnding({ turn, onDraft }: { turn: TurnView; onDraft?: ((text: strin
 }
 
 const Turn = memo(function Turn({ turn, onDraft }: { turn: TurnView; onDraft?: ((text: string) => void) | undefined }) {
-  const blocks = useMemo(() => turnBlocks(turn.items), [turn.items]);
+  const blocks = useMemo(() => groupWork(turn, turnBlocks(turn.items)), [turn]);
+  const draw = (block: TurnBlock) => <Block key={block.id} block={block} turnStatus={turn.status} />;
   return (
     <article className="turn" data-testid="turn" data-turn-id={turn.id} data-status={turn.status}>
-      {blocks.map((block) => (
-        <Block key={block.id} block={block} turnStatus={turn.status} />
-      ))}
+      {blocks.map((block) => (block.type === "work" ? <Slot key={block.id} name="turn-work">{block.blocks.map(draw)}</Slot> : draw(block)))}
       {turn.plan && turn.plan.length > 0 && (
         <div className="plan-card">
           <header>
