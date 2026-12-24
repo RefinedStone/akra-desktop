@@ -1,0 +1,111 @@
+// 화면 시험: 사이드바에서 스레드를 여러 개 골라 한 번에 보관하고 되돌린다. 턴을 보내지 않는다 (가짜 Gateway).
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const userData = await mkdtemp(join(tmpdir(), "akra-archive-many-"));
+const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+// 폴더는 스레드 다섯 개까지 바로 보인다.
+const threads = Array.from({ length: 10 }, (_, index) => ({ ...listed, id: `t${index}`, name: `일 ${index}`, cwd: index < 5 ? "/work/shop" : "/work/admin",
+  updatedAt: 1_000 - index, status: index === 3 ? { type: "active", activeFlags: [] } : { type: "idle" } }));
+const sent = [];
+const opened = [];
+let refused = "t5";
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method, params) {
+    if (method === "thread/list") return { result: { data: params.archived ? [] : threads, nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/resume" || method === "thread/read") {
+      opened.push(params.threadId);
+      return { result: { thread: { ...threads.find(({ id }) => id === params.threadId), turns: [] } } };
+    }
+    if (method === "thread/turns/list") return { result: { data: [], nextCursor: null, backwardsCursor: null } };
+    if (method !== "thread/archive" && method !== "thread/unarchive") return undefined;
+    sent.push(`${method} ${params.threadId}`);
+    if (method === "thread/archive" && params.threadId === refused) return { error: { code: -32000, message: "보관 오류" } };
+    return { result: method === "thread/unarchive" ? { thread: threads.find(({ id }) => id === params.threadId) } : {} };
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(10_000);
+  const row = (index) => page.getByTestId("thread-entry").filter({ has: page.getByText(`일 ${index}`, { exact: true }) });
+  const bar = page.getByTestId("chosen-threads");
+  const chosen = () => page.locator(".thread.chosen").evaluateAll((rows) => rows.map((each) => each.dataset.threadId));
+  const top = (index) => row(index).evaluate((element) => element.getBoundingClientRect().top);
+  await row(9).waitFor({ timeout: 30_000 });
+
+  // 고르는 클릭은 스레드를 열지 않고, 고르는 동안 줄이 움직이지 않는다.
+  const before = await top(4);
+  await row(0).click({ modifiers: ["Control"] });
+  await bar.getByText("1개 고름").waitFor();
+  await row(2).click({ modifiers: ["Control"] });
+  await bar.getByText("2개 고름").waitFor();
+  assert.deepEqual(await chosen(), ["t0", "t2"]);
+  assert.equal(await top(4), before, "choosing does not move the rows");
+  await page.keyboard.press("Escape");
+  await bar.waitFor({ state: "detached" });
+  assert.deepEqual(opened, [], "choosing does not open a thread");
+  console.log("PASS choosing threads opens nothing and moves nothing");
+
+  // 메뉴에서 시작해 Shift 로 폴더를 넘어 고른다.
+  await row(1).click({ button: "right" });
+  await page.getByTestId("thread-menu-choose").click();
+  await row(8).click({ modifiers: ["Shift"] });
+  await bar.getByText("8개 고름 · 1개는 진행 중").waitFor();
+  assert.deepEqual(await chosen(), ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"]);
+  // 고른 줄의 메뉴는 고른 것 모두에게 하는 일만 보인다. 고르지 않은 줄의 메뉴를 열면 고른 것을 놓는다.
+  await row(4).click({ button: "right" });
+  assert.equal(await page.getByTestId("thread-menu").innerText(), "고른 스레드 7개 보관");
+  await page.keyboard.press("Escape");
+  await page.getByTestId("thread-menu").waitFor({ state: "detached" });
+  assert.equal((await chosen()).length, 8, "closing the menu keeps the chosen threads");
+  await row(4).click({ button: "right" });
+  await page.getByTestId("thread-menu-archive").click();
+  await bar.getByText("2개 고름").waitFor();
+  assert.deepEqual(sent, ["t1", "t2", "t4", "t5", "t6", "t7", "t8"].map((id) => `thread/archive ${id}`), "a running thread is not archived");
+  assert.deepEqual(await chosen(), ["t3", "t5"], "the threads that stay are still chosen");
+  await page.getByText("보관하지 못했습니다: 보관 오류").waitFor();
+  console.log("PASS one action archives the chosen threads and keeps the others");
+
+  await row(9).click({ button: "right" });
+  await page.getByTestId("thread-menu-rename").waitFor();
+  assert.deepEqual(await chosen(), []);
+  await page.keyboard.press("Escape");
+  sent.length = 0;
+  await page.getByTestId("archived-notice").getByText("6개를 보관했습니다.").waitFor();
+  await page.getByTestId("archived-undo").click();
+  await row(8).waitFor();
+  await page.getByTestId("archived-notice").waitFor({ state: "detached" });
+  assert.deepEqual(sent, ["t1", "t2", "t4", "t6", "t7", "t8"].map((id) => `thread/unarchive ${id}`));
+  assert.equal(await page.getByTestId("thread-entry").count(), 10);
+  console.log("PASS one undo brings all of them back");
+
+  // 그냥 누르면 전처럼 연다. 그 줄에서 Shift 로 이어서 고른다.
+  refused = null;
+  await row(7).click();
+  await page.waitForFunction(() => document.querySelector(".thread.selected")?.getAttribute("data-thread-id") === "t7");
+  assert.deepEqual(opened, ["t7"]);
+  await row(9).click({ modifiers: ["Shift"] });
+  assert.deepEqual(await chosen(), ["t7", "t8", "t9"]);
+  await page.getByTestId("chosen-archive").click();
+  await row(9).waitFor({ state: "detached" });
+  await page.getByTestId("archived-notice").getByText("3개를 보관했습니다.").waitFor();
+  console.log("PASS the open thread starts a range");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}

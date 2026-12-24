@@ -60,3 +60,15 @@ export function relativeAge(updatedAtSeconds: number, nowMs: number): string {
   if (seconds < DAY) return `${Math.floor(seconds / HOUR)}시간`;
   return `${Math.floor(seconds / DAY)}일`;
 }
+
+/** 여러 개 고르기에서 누른 뒤에 고른 것이다. `order` 는 화면에 보이는 순서이고 `anchor` 는 Shift 로 고를 때의 처음이다. */
+export function nextChoice(chosen: ReadonlySet<string>, id: string, keys: { mod: boolean; shift: boolean }, order: readonly string[], anchor: string | null): Set<string> {
+  if (keys.shift) {
+    const to = order.indexOf(id);
+    const from = anchor === null || !order.includes(anchor) ? to : order.indexOf(anchor);
+    return new Set([...(keys.mod ? chosen : []), ...order.slice(Math.min(from, to), Math.max(from, to) + 1)]);
+  }
+  const next = new Set(chosen);
+  if (!next.delete(id)) next.add(id);
+  return next;
+}

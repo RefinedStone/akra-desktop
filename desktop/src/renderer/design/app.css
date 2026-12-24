@@ -490,6 +490,11 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   background: var(--bg-active);
 }
 
+/* 여러 개 고르기에서 고른 줄이다. */
+.thread.chosen {
+  background: var(--accent-bg);
+}
+
 .status-mark {
   flex: none;
   width: 10px;
