@@ -81,12 +81,8 @@ function Criteria({ goal }: { goal: Goal }) {
   })}</ul>;
 }
 
-function PlanSteps({ goal }: { goal: Goal }) {
-  return <ol className="c51-plan">{goal.tasks.map((task) => <li key={task.id}><span>{task.title}</span><span className="muted">{task.scope}</span></li>)}</ol>;
-}
-
-/** 지금 할 일이다: 무엇을 정하는지, 정할 때 필요한 것, 단추 둘. 상태마다 강조한 단추는 하나이다. `plan` 이 false 이면 단계는 옆에 이미 있다. */
-export function Decision({ goal, goTo, plan = true }: { goal: Goal; goTo: GoTo; plan?: boolean }) {
+/** 지금 할 일이다: 무엇을 정하는지, 정할 때 필요한 것, 단추 둘. 상태마다 강조한 단추는 하나이다. */
+export function Decision({ goal, goTo }: { goal: Goal; goTo: GoTo }) {
   const [answer, setAnswer] = useState("");
   const [report, setReport] = useState(false);
   const task = currentOf(goal);
@@ -94,7 +90,6 @@ export function Decision({ goal, goTo, plan = true }: { goal: Goal; goTo: GoTo; 
     return <section className="c51-decision" data-testid="c51-decision">
       <strong>이 계획으로 시작할까요?</strong>
       <p className="muted">{goal.host}에서 {goal.tasks.length}단계를 차례로 합니다. 단계마다 결과를 확인합니다. 도구 승인과 GitHub 발행은 따로 묻습니다.</p>
-      {plan && <PlanSteps goal={goal} />}
       <div className="c51-actions">
         <button type="button" className="button primary" data-testid="c51-primary" onClick={() => goTo?.("running")}>계획 승인 및 실행</button>
         <button type="button" className="button" onClick={() => mock("계획 수정")}>계획 수정</button>
@@ -164,14 +159,13 @@ export function Log({ goal }: { goal: Goal }) {
     <span className="muted">{eventLabels[event.kind ?? "status"]}</span><span>{event.message}</span></li>)}</ol>;
 }
 
-/** 단계, 실행 정보, 기록이다. 한 번에 하나만 보인다. */
-export function Details({ goal, start = null, steps = true }: { goal: Goal; start?: "steps" | null; steps?: boolean }) {
-  const [tab, setTab] = useState<"steps" | "info" | "log" | null>(start);
-  const tabs = [...(steps ? [["steps", `단계 ${goal.tasks.length}`] as const] : []), ["info", "실행 정보"] as const, ["log", `기록 ${goal.events.length}`] as const];
-  return <div className="c51-details">
+/** 실행 정보와 기록이다. 한 번에 하나만 보인다. */
+export function Details({ goal }: { goal: Goal }) {
+  const [tab, setTab] = useState<"info" | "log" | null>(null);
+  const tabs = [["info", "실행 정보"], ["log", `기록 ${goal.events.length}`]] as const;
+  return <div>
     <div className="c51-tabs" role="group" aria-label="목표 상세">{tabs.map(([id, label]) =>
       <button key={id} type="button" aria-expanded={tab === id} data-testid={`c51-tab-${id}`} onClick={() => setTab(tab === id ? null : id)}>{label}</button>)}</div>
-    {tab === "steps" && <Steps goal={goal} />}
     {tab === "info" && <RunInfo goal={goal} />}
     {tab === "log" && <Log goal={goal} />}
   </div>;

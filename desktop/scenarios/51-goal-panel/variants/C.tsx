@@ -1,5 +1,4 @@
 // 시안 C · 옆 패널: 목표가 오른쪽 패널을 쓴다. 단계가 세로로 모두 보이고, 지금 할 일은 패널 아래에 늘 같은 자리에 있다.
-import { useState } from "react";
 import { create } from "zustand";
 
 import { Icon } from "../../../src/renderer/design/icons";
@@ -28,10 +27,9 @@ export function GoalSideC({ goTo, children }: VariantProps) {
   const goal = useGoal();
   const { open } = useSide();
   const other = useUiStore((state) => state.panel !== null);
-  const [width] = useState(400);
   if (other || !open || !goal) return <>{children}</>;
   const asks = needsPerson(goal);
-  return <aside className="right-panel c51 c51-side" style={{ width }} data-testid="c51-c">
+  return <aside className="right-panel c51 c51-side" style={{ width: 400 }} data-testid="c51-c">
     <header className="c51-bar">
       <Icon name="stack" size={14} /><b>목표</b><State goal={goal} />
       <span className="c51-end"><GoalMenu goal={goal} />
@@ -41,10 +39,10 @@ export function GoalSideC({ goTo, children }: VariantProps) {
       <h3>{goal.goal}</h3>
       <p className="muted">{goal.host} <Progress goal={goal} /></p>
       <Steps goal={goal} />
-      <Details goal={goal} steps={false} />
+      <Details goal={goal} />
     </div>
     <footer className="c51-foot">
-      {asks ? <Decision key={goal.phase} goal={goal} goTo={goTo} plan={false} /> : <div className="c51-actions"><RunActions /></div>}
+      {asks ? <Decision key={goal.phase} goal={goal} goTo={goTo} /> : <div className="c51-actions"><RunActions /></div>}
     </footer>
   </aside>;
 }
