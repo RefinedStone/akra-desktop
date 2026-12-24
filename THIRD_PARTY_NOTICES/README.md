@@ -18,7 +18,8 @@ their root.
 node scripts/third-party-notices.mjs
 ```
 
-`node scripts/third-party-notices.mjs --check` fails when the committed file is out of date.
+`node scripts/third-party-notices.mjs --check` fails when the committed file is out of date. The Rust
+lane of a dev PR runs it for each manifest or lock file change.
 Both fail when a shipped crate has no license text in its package. For such a crate, add the
 upstream license file at the crate's published commit to
 [`../scripts/rust-license-fallbacks/`](../scripts/rust-license-fallbacks/index.json), keyed by
