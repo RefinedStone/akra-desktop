@@ -269,6 +269,9 @@ pub fn append_hardening_arguments(command: &mut Command) {
         .args(["-c", "gc.auto=0"])
         .args(["-c", "gc.autoDetach=false"])
         .args(["-c", "fetch.writeCommitGraph=false"]);
+    // The user's configuration, where Git for Windows keeps this key, is not read here.
+    #[cfg(windows)]
+    command.args(["-c", "core.longpaths=true"]);
 }
 
 #[cfg(windows)]
@@ -584,6 +587,45 @@ mod tests {
             !injected_hook_marker.exists(),
             "injected hook/fsmonitor command must not execute"
         );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_worktree_can_hold_a_path_longer_than_the_windows_limit() {
+        let root = unique_temp_dir("git-long-path");
+        let repository = root.join("repository");
+        fs::create_dir_all(&repository).expect("repository directory should be created");
+        initialize_repository(&repository, "seed.txt");
+        let blob = git_stdout(&repository, &["rev-parse", "HEAD:seed.txt"]);
+        let path = format!("{0}/{0}/{0}/file.txt", "d".repeat(90));
+        run_fixture_git(
+            &repository,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("100644,{blob},{path}"),
+            ],
+        );
+        run_fixture_git(&repository, &["commit", "-qm", "long path"]);
+
+        let worktree = root.join("slot");
+        let mut command = super::command(["worktree", "add", "--quiet", "--detach"]);
+        command.arg(&worktree).current_dir(&repository);
+        let output = subprocess::command_output_with_timeout(
+            &mut command,
+            "git worktree add",
+            std::time::Duration::from_secs(30),
+        )
+        .expect("git worktree add should finish");
+
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(worktree.join(&path).is_file());
         let _ = fs::remove_dir_all(root);
     }
 
