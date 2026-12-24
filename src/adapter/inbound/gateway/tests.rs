@@ -195,6 +195,22 @@ async fn connect_client(upstream: Arc<EchoUpstream>) -> WebSocketStream<DuplexSt
     websocket
 }
 
+/// 원격 host 하나와 그 목표 호스트를 가진 실제 세션이다. host 의 시험이 `gateway_side` 의 반대쪽에 붙는다 (#3927).
+pub(crate) fn spawn_goal_session(
+    gateway_side: DuplexStream,
+    (host_id, goals): super::goals::GoalRoute,
+    upstream: Arc<dyn GatewayUpstreamPort>,
+) {
+    let hosts = GatewayHosts::new(EchoUpstream::new(true), vec![(host_id.clone(), upstream)]);
+    let services = super::session::GatewayServices {
+        goals: Some((host_id, goals)),
+        ..Default::default()
+    };
+    tokio::spawn(async move {
+        let _ = run_session(gateway_side, hosts, Arc::default(), services, None).await;
+    });
+}
+
 async fn next_text(websocket: &mut WebSocketStream<DuplexStream>) -> String {
     loop {
         let message = tokio::time::timeout(TEST_TIMEOUT, websocket.next())

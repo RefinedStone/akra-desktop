@@ -1,10 +1,11 @@
 //! Real local listener and shutdown path, private fake Codex process with no live turns.
 use super::super::{
-    GatewayListener, IdleClock, acquire_instance_lock, finish_gateway, serve,
+    GatewayListener, IdleClock, acquire_instance_lock, finish_gateway, lifecycle::no_work, serve,
     session::GatewayServices,
 };
 use super::*;
 use crate::adapter::outbound::app_server::thread_transcript::confirmed_idle;
+use crate::application::port::inbound::goal_host_port::{GoalHostPort, GoalRequestError};
 use crate::composition::production::acquire_repository_kernel_lock;
 use crate::composition::repository_kernel::{KERNEL_IDLE_UNLOAD_AFTER, RepositoryKernelRegistry};
 use crate::gateway_endpoint::{STOP_PATH, STOP_REQUEST};
@@ -163,6 +164,38 @@ async fn last_relay_disconnect_does_not_kill_active_or_approval_waiting_local_pr
     })
     .await
     .unwrap();
+}
+
+struct GoalsBetweenTurns(AtomicBool);
+
+impl GoalHostPort for GoalsBetweenTurns {
+    fn request(
+        self: Arc<Self>,
+        _: String,
+        _: Value,
+    ) -> futures_util::future::BoxFuture<'static, Result<Value, GoalRequestError>> {
+        panic!("the idle check only reads")
+    }
+    fn has_pending_work(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+// The ChatGPT host reports only its running turns. A goal between two turns has none (#3927).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_goal_that_waits_for_its_next_turn_keeps_the_gateway() {
+    let process = local_process();
+    *process.status.lock().unwrap() = json!({"type":"idle"});
+    let hosts = GatewayHosts::new(process, vec![]);
+    let goals = Arc::new(GoalsBetweenTurns(AtomicBool::new(true)));
+    let services = GatewayServices {
+        goals: Some(("chatgpt-poc".into(), goals.clone())),
+        ..Default::default()
+    };
+    let kernels = Arc::default();
+    assert!(!no_work(&hosts, &kernels, &services).await);
+    goals.0.store(false, Ordering::SeqCst);
+    assert!(no_work(&hosts, &kernels, &services).await);
 }
 
 // Acknowledge a virtual tick only when the listener has completed the sweep and

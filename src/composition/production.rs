@@ -476,6 +476,11 @@ pub(crate) fn build_telegram_application(workspace_dir: String) -> ProductionTel
 /// Gateway 가 쓰는 upstream app-server 와 저장소 커널 목록이다. 커널은 같은 upstream 에 붙는다 (K3-5).
 pub(crate) struct GatewayBackend {
     pub(crate) host_recovered: bool,
+    /// 목표를 실행하는 host 의 id 와 그 목표 호스트이다 (#3927).
+    pub(crate) goals: Option<(
+        String,
+        Arc<dyn crate::application::port::inbound::goal_host_port::GoalHostPort>,
+    )>,
     pub(crate) upstream: Arc<dyn GatewayUpstreamPort>,
     /// `local` 외의 호스트이다. 지금은 `AKRA_DOTS_CLOUD` 이 켜졌을 때의 `cloud`(dots) 하나이다 (D-19).
     pub(crate) other_hosts: Vec<(String, Arc<dyn GatewayUpstreamPort>)>,
@@ -665,19 +670,27 @@ pub(crate) fn build_gateway_backend(
     let dots = build_dots()?;
     let delegations = Arc::new(build_delegations(dots.clone()));
     let chats = build_chats()?;
-    let (chatgpt, host_recovered) =
-        crate::composition::chatgpt_shim::build_host(delegations.clone(), chats.clone());
+    let chatgpt = crate::composition::chatgpt_shim::build_host(delegations.clone(), chats.clone());
     let mut other_hosts = build_other_hosts()?;
     other_hosts.extend(crate::composition::claude_host::build_host());
-    if let Some(host) = chatgpt.as_ref() {
+    if let Some(host) = chatgpt.host.as_ref() {
         other_hosts.push((
             crate::composition::chatgpt_shim::CHATGPT_SHIM_HOST_ID.into(),
             host.clone(),
         ));
     }
-    let web_conversation = chatgpt.map(crate::composition::chatgpt_shim::web_conversation);
+    let goals = chatgpt.goals.map(|goals| {
+        (
+            crate::composition::chatgpt_shim::CHATGPT_SHIM_HOST_ID.into(),
+            goals,
+        )
+    });
+    let web_conversation = chatgpt
+        .host
+        .map(crate::composition::chatgpt_shim::web_conversation);
     Ok(GatewayBackend {
-        host_recovered,
+        host_recovered: chatgpt.recovered,
+        goals,
         upstream,
         other_hosts,
         web_conversation,

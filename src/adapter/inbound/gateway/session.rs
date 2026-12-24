@@ -82,6 +82,8 @@ pub(super) struct GatewayServices {
     pub(super) auxiliary: Option<AuxiliaryService>,
     pub(super) configured_auxiliary: Option<Arc<OnceLock<Option<AuxiliaryService>>>>,
     pub(super) delegations: Arc<super::delegation::Delegations>,
+    /// 목표 호스트이다 (#3927). 그 host 의 접속이 보낸 `goal/*` 에만 답한다.
+    pub(super) goals: Option<super::goals::GoalRoute>,
     pub(super) web_conversation: Option<Arc<dyn crate::application::port::inbound::web_conversation_port::WebConversationPort>>,
     pub(super) providers: Option<crate::composition::provider_credentials::ProviderServices>,
     pub(super) mcp_hub: Option<Arc<GatewayMcpHub>>,
@@ -342,6 +344,16 @@ where
                                 if let Some(provider) = &provider_session {
                                     provider.answer(&id, text.as_str());
                                 }
+                                continue;
+                            }
+                            if services
+                                .goals
+                                .as_ref()
+                                .filter(|(goal_host, _)| goal_host == host_id)
+                                .is_some_and(|(_, goals)| {
+                                    super::goals::accept(goals, text.as_str(), &outbox)
+                                })
+                            {
                                 continue;
                             }
                             let (text, approved_context) = match turn_context

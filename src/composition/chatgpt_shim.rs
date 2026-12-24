@@ -14,10 +14,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use futures_util::future::BoxFuture;
+
 use crate::adapter::outbound::app_server::cloud_chats::CloudChatsRestAdapter;
 use crate::adapter::outbound::app_server::cloud_connectors::CloudConnectorsRestAdapter;
 use crate::adapter::outbound::app_server::cloud_upstream::chats_auth_path;
 use crate::adapter::outbound::chatgpt_shim::{ChatgptShimGatewayUpstream, ChatgptToolSource};
+use crate::application::port::inbound::goal_host_port::{GoalHostPort, GoalRequestError};
 use crate::application::port::inbound::web_conversation_port::{
     WebConversationApprovalRequest, WebConversationPort, WebConversationTarget,
     WebConversationThread, WebConversationTurnReceipt, WebConversationTurnRequest,
@@ -25,6 +28,8 @@ use crate::application::port::inbound::web_conversation_port::{
 use crate::application::port::outbound::chat_page_driver_port::ChatPageDriverPort;
 use crate::application::port::outbound::chats_port::ChatsPort;
 use crate::application::service::conversation_service::ConversationService;
+use crate::application::service::goal_host::GoalHost;
+use crate::application::service::goals::GoalService;
 use crate::domain::goal::STALL_MS;
 
 /// Gateway 의 host id 이다 (`/host/chatgpt-poc`). 사이드바의 "ChatGPT" 칸(`akra/chats`)과 겹치지 않는다.
@@ -81,46 +86,89 @@ impl WebConversationPort for TaskWebConversation {
     }
 }
 
+/// Gateway 가 받는 shim host 와 그 위에서 목표를 진행하는 목표 호스트이다 (#3927).
+#[derive(Default)]
+pub(crate) struct ChatgptBackend {
+    pub(crate) host: Option<Arc<ChatgptShimGatewayUpstream>>,
+    pub(crate) goals: Option<Arc<dyn GoalHostPort>>,
+    /// 켜져 있는데 저장한 일을 읽지 못하면 false 이다. 이때 Gateway 는 유휴 종료하지 않는다.
+    pub(crate) recovered: bool,
+}
+
+/// 목표 저장소를 열지 못한 Gateway 의 답이다. 대화는 계속 쓸 수 있다.
+struct MissingGoalJournal;
+
+impl GoalHostPort for MissingGoalJournal {
+    fn request(
+        self: Arc<Self>,
+        _: String,
+        _: serde_json::Value,
+    ) -> BoxFuture<'static, Result<serde_json::Value, GoalRequestError>> {
+        Box::pin(async {
+            Err(GoalRequestError::Refused(
+                "목표 실행 저장소를 사용할 수 없습니다.".into(),
+            ))
+        })
+    }
+
+    fn has_pending_work(&self) -> bool {
+        false
+    }
+}
+
 /// 켜져 있으면 shim host 를 만든다. 저장소를 열지 못하면 Gateway 는 이 host 없이 시작한다. `chats` 는 사이드바의
 /// reader 이다. 있으면 같은 429 재시도 시각을 함께 지킨다. 없으면 shim 이 같은 토큰으로 자기 reader 를 만든다.
 pub(crate) fn build_host(
     driver: Arc<dyn ChatPageDriverPort>,
     chats: Option<Arc<dyn ChatsPort>>,
-) -> (Option<Arc<ChatgptShimGatewayUpstream>>, bool) {
+) -> ChatgptBackend {
     let Ok(home) = crate::configuration::akra_home_dir() else {
-        return (None, false);
+        return ChatgptBackend::default();
     };
     let directory = shim_directory_in(&home);
     let enabled = if env_enabled() {
         true
     } else {
         let Ok(enabled) = enable_flag_in(&directory).try_exists() else {
-            return (None, false);
+            return ChatgptBackend::default();
         };
         enabled
     };
     recovered_host(enabled, || build_enabled_host(directory, driver, chats))
 }
 
+/// The host and its goals. The goals are absent when their journal did not open.
+type EnabledHost = (Arc<ChatgptShimGatewayUpstream>, Option<Arc<GoalHost>>);
+
 // Intentionally disabled is different from enabled but unable to inspect work.
 // A partially initialized host can still serve manual clients.
-fn recovered_host(
-    enabled: bool,
-    open: impl FnOnce() -> Option<Arc<ChatgptShimGatewayUpstream>>,
-) -> (Option<Arc<ChatgptShimGatewayUpstream>>, bool) {
+fn recovered_host(enabled: bool, open: impl FnOnce() -> Option<EnabledHost>) -> ChatgptBackend {
     if !enabled {
-        return (None, true);
+        return ChatgptBackend {
+            recovered: true,
+            ..ChatgptBackend::default()
+        };
     }
-    let host = open();
-    let ready = host.as_ref().is_some_and(|host| host.has_goal_journal());
-    (host, ready)
+    let Some((host, goals)) = open() else {
+        return ChatgptBackend::default();
+    };
+    let recovered = goals.is_some();
+    let goals: Arc<dyn GoalHostPort> = match goals {
+        Some(goals) => goals,
+        None => Arc::new(MissingGoalJournal),
+    };
+    ChatgptBackend {
+        host: Some(host),
+        goals: Some(goals),
+        recovered,
+    }
 }
 
 fn build_enabled_host(
     directory: std::path::PathBuf,
     driver: Arc<dyn ChatPageDriverPort>,
     chats: Option<Arc<dyn ChatsPort>>,
-) -> Option<Arc<ChatgptShimGatewayUpstream>> {
+) -> Option<EnabledHost> {
     let chats = match chats {
         Some(chats) => chats,
         None => match chats_auth_path() {
@@ -140,9 +188,12 @@ fn build_enabled_host(
         discovered.wait_for_first_list(FIRST_DISCOVERY_WAIT);
     }
     let tools = tool_source_for(&directory, discovered.as_ref());
-    let host = host_for(true, &directory, driver, chats, tools, discovered)?;
+    let (host, goals) = host_for(true, &directory, driver, chats, tools, discovered)?;
     host.resume_saved_turns();
-    Some(host)
+    if let Some(goals) = &goals {
+        goals.start();
+    }
+    Some((host, goals))
 }
 
 fn host_for(
@@ -152,7 +203,7 @@ fn host_for(
     chats: Arc<dyn ChatsPort>,
     tools: Option<ChatgptToolSource>,
     discovered: Option<Arc<CloudConnectorsRestAdapter>>,
-) -> Option<Arc<ChatgptShimGatewayUpstream>> {
+) -> Option<EnabledHost> {
     if !enabled {
         return None;
     }
@@ -162,47 +213,47 @@ fn host_for(
             let upstream = upstream.with_tool_source_loader(move || {
                 tool_source_for(&tool_directory, discovered.as_ref())
             });
-            use crate::adapter::outbound::db::goal_store::SqliteGoals;
-            use crate::adapter::outbound::filesystem::goal_verify::WorkspaceVerifier;
-            use crate::adapter::outbound::github::goal_publish::GoalPublisher;
-            use crate::adapter::outbound::github::pr_validation::GithubPrValidationAdapter;
-            use crate::application::port::outbound::github_pr_validation_port::GithubPrValidationPort;
-            use crate::application::service::goals::GoalService;
-            let host = match SqliteGoals::open(directory) {
-                Ok(db) => upstream.with_goals(Arc::new(
-                    GoalService::new(
-                        Box::new(db),
-                        Box::new(WorkspaceVerifier::new(
-                            |workspace, thread_id| {
-                                super::task_evidence::build(workspace)
-                                    .conversation_snapshot(thread_id)
-                            },
-                            |workspace, request| {
-                                GithubPrValidationAdapter::for_local_github_credentials(workspace)
-                                    .load_validation_snapshot(request)
-                            },
-                        )),
-                    )
-                    .with_stall_threshold(stall_threshold(
-                        std::env::var("AKRA_GOAL_STALL_SECONDS").ok().as_deref(),
-                    ))
-                    .with_pulls(Box::new(
-                        crate::adapter::outbound::github::pr_validation::GoalPullReader::default(),
-                    ))
-                    .with_publisher(Box::new(GoalPublisher(directory.to_owned()))),
-                )),
-                Err(_) => {
-                    tracing::warn!("goal journal unavailable");
-                    upstream
-                }
+            let Some(service) = goal_service(directory) else {
+                return Some((Arc::new(upstream), None));
             };
-            Some(Arc::new(host))
+            let host = Arc::new(upstream.with_goal_guard(service.clone()));
+            let goals = GoalHost::new(service, host.clone());
+            Some((host, Some(goals)))
         }
         Err(error) => {
             tracing::warn!(error = %format!("{error:#}"), "chatgpt shim host is disabled: its store did not open");
             None
         }
     }
+}
+
+fn goal_service(directory: &Path) -> Option<Arc<GoalService>> {
+    use crate::adapter::outbound::db::goal_store::SqliteGoals;
+    use crate::adapter::outbound::filesystem::goal_verify::WorkspaceVerifier;
+    use crate::adapter::outbound::github::goal_publish::GoalPublisher;
+    use crate::adapter::outbound::github::pr_validation::{
+        GithubPrValidationAdapter, GoalPullReader,
+    };
+    use crate::application::port::outbound::github_pr_validation_port::GithubPrValidationPort;
+    let Ok(journal) = SqliteGoals::open(directory) else {
+        tracing::warn!("goal journal unavailable");
+        return None;
+    };
+    let verifier = WorkspaceVerifier::new(
+        |workspace, thread_id| {
+            super::task_evidence::build(workspace).conversation_snapshot(thread_id)
+        },
+        |workspace, request| {
+            GithubPrValidationAdapter::for_local_github_credentials(workspace)
+                .load_validation_snapshot(request)
+        },
+    );
+    let stall = std::env::var("AKRA_GOAL_STALL_SECONDS").ok();
+    let service = GoalService::new(Box::new(journal), Box::new(verifier))
+        .with_stall_threshold(stall_threshold(stall.as_deref()))
+        .with_pulls(Box::new(GoalPullReader::default()))
+        .with_publisher(Box::new(GoalPublisher(directory.to_owned())));
+    Some(Arc::new(service))
 }
 
 fn stall_threshold(value: Option<&str>) -> i64 {
@@ -279,8 +330,7 @@ mod tests {
     fn a_persisted_dom_goal_result_can_park_without_becoming_an_original() {
         use crate::adapter::outbound::db::goal_store::SqliteGoals;
         use crate::adapter::outbound::filesystem::goal_verify::WorkspaceVerifier;
-        use crate::application::port::outbound::goal_port::{GoalControllerPort, GoalStorePort};
-        use crate::application::service::goals::GoalService;
+        use crate::application::port::outbound::goal_port::GoalStorePort;
         use crate::domain::goal::{Book, Goal, Outcome, Phase, Task};
         use serde_json::json;
 
@@ -360,15 +410,22 @@ mod tests {
 
     #[test]
     fn gateway_recovery_distinguishes_disabled_failed_and_missing_journal() {
-        assert!(recovered_host(false, || panic!("must not open")).1);
-        assert!(!recovered_host(true, || None).1);
+        assert!(recovered_host(false, || panic!("must not open")).recovered);
+        assert!(!recovered_host(true, || None).recovered);
         let home = temp_home("unobserved-journal");
         let (driver, chats) = links();
         let host = Arc::new(ChatgptShimGatewayUpstream::open(&home, driver, chats, None).unwrap());
-        let (unobserved, ready) = recovered_host(true, || Some(host));
-        assert!(unobserved.is_some());
-        assert!(!ready);
-        drop(unobserved);
+        let unobserved = recovered_host(true, || Some((host, None)));
+        assert!(unobserved.host.is_some());
+        assert!(!unobserved.recovered);
+        let goals = unobserved.goals.expect("goal requests still get an answer");
+        assert!(!goals.has_pending_work());
+        let refused = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(goals.request("goal/control".into(), serde_json::json!({"action": "list"})));
+        assert!(matches!(refused, Err(GoalRequestError::Refused(_))));
+        drop(unobserved.host);
         let _ = std::fs::remove_dir_all(home);
     }
 
@@ -384,8 +441,10 @@ mod tests {
     fn an_enabled_shim_opens_its_store() {
         let home = temp_home("on");
         let (driver, chats) = links();
-        let upstream = host_for(true, &shim_directory_in(&home), driver, chats, None, None)
-            .expect("enabled host");
+        let (upstream, goals) =
+            host_for(true, &shim_directory_in(&home), driver, chats, None, None)
+                .expect("enabled host");
+        assert!(goals.is_some_and(|goals| !goals.has_pending_work()));
         assert_eq!(upstream.snapshot().restarts, 0);
         assert!(shim_directory_in(&home).is_dir());
         let _ = std::fs::remove_dir_all(&home);

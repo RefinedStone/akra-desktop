@@ -479,29 +479,14 @@ async fn driver_disconnect_does_not_extend_the_approval_window() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
-/// Full automation: a goal controller that owns every turn and allows its tool cards.
+/// Full automation: every turn belongs to a goal that allows its tool cards.
 struct AutoGoals(Arc<std::sync::atomic::AtomicBool>);
-impl crate::application::port::outbound::goal_port::GoalControllerPort for AutoGoals {
-    fn control(
-        &self,
-        _: &mut dyn crate::application::port::outbound::goal_port::GoalExecutorPort,
-        _: &Value,
-        _: i64,
-    ) -> anyhow::Result<Value> {
-        Ok(json!({"goals": []}))
-    }
-    fn tick(
-        &self,
-        _: &mut dyn crate::application::port::outbound::goal_port::GoalExecutorPort,
-        _: i64,
-    ) -> anyhow::Result<()> {
-        Ok(())
+impl crate::application::port::outbound::goal_port::GoalTurnGuardPort for AutoGoals {
+    fn active_execution(&self, _: &str, _: &str) -> Option<crate::domain::goal::ExecutionIntent> {
+        None
     }
     fn turn_blocker(&self, _: Option<&str>) -> anyhow::Result<Option<Value>> {
         Ok(None)
-    }
-    fn publish(&self, _: &Value) -> anyhow::Result<Value> {
-        anyhow::bail!("unused")
     }
     fn auto_approves_tools(&self, _: &str) -> bool {
         self.0.load(std::sync::atomic::Ordering::SeqCst)
@@ -514,7 +499,7 @@ async fn full_automation_clicks_allow_once_without_an_answer() {
     let shim = Shim {
         upstream: shim
             .upstream
-            .with_goals(Arc::new(AutoGoals(Arc::new(true.into())))),
+            .with_goal_guard(Arc::new(AutoGoals(Arc::new(true.into())))),
         ..shim
     };
     *shim.driver.card.lock().unwrap() = Some(card("card-1"));
@@ -539,7 +524,7 @@ async fn full_automation_switched_on_answers_a_card_that_already_waits() {
     let shim = Shim {
         upstream: shim
             .upstream
-            .with_goals(Arc::new(AutoGoals(enabled.clone()))),
+            .with_goal_guard(Arc::new(AutoGoals(enabled.clone()))),
         ..shim
     };
     *shim.driver.card.lock().unwrap() = Some(card("card-1"));

@@ -1608,7 +1608,6 @@ async fn a_send_the_page_did_not_click_ends_failed_without_waiting() {
 
 #[tokio::test]
 async fn refused_legacy_default_retries_the_same_model_and_effort() {
-    use crate::application::port::outbound::goal_port::GoalExecutorPort;
     let directory = temp_directory("legacy-retry");
     let shim = open_shim(&directory);
     shim.driver.script([json!({
@@ -1661,7 +1660,6 @@ async fn a_refused_model_choice_falls_back_to_the_page_model_on_the_next_turn() 
     };
     assert_eq!(refused["status"], json!("failed"));
     {
-        use crate::application::port::outbound::goal_port::GoalExecutorPort;
         let state = super::lock(&shim.upstream.state);
         assert_eq!(
             state.model_fallback(&thread_id).as_deref(),
@@ -1945,7 +1943,6 @@ async fn tunnel_observation_binds_once_and_annotates_matching_requests_as_adviso
 #[tokio::test]
 async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
     use super::store::{ChatgptShimStore, StoreRecord, ThreadRecord, TurnRecord};
-    use crate::application::port::outbound::goal_port::GoalExecutorPort;
     use crate::domain::goal::{GoalConflict, Outcome};
     use sha2::{Digest, Sha256};
 

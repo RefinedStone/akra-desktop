@@ -117,5 +117,7 @@ pub mod conversation_workspace;
 
 pub mod git_operator;
 
+// goal host 는 목표의 시계, 요청, 전송 순서를 맡는 하나뿐인 주체이다 (#3927). 판단은 goals 에 있다.
+pub mod goal_host;
 pub mod goals;
 pub mod pr_creation_offer;

@@ -201,6 +201,8 @@ struct Driver {
     handoff_calls: usize,
     fresh_account: Option<String>,
     lost: bool,
+    /// A person's turn came first. The next send is refused before it is stored.
+    room_changed: bool,
     unsent: bool,
     answer: Option<String>,
     stopped: bool,
@@ -274,7 +276,8 @@ impl GoalExecutorPort for Driver {
             busy: false,
         })
     }
-    fn submit(&mut self, room: &str, key: &str, text: &str, planning: bool) -> Result<()> {
+    fn submit(&mut self, room: &Room, key: &str, text: &str, planning: bool) -> Result<()> {
+        ensure!(!std::mem::take(&mut self.room_changed), RoomChanged);
         assert_eq!(
             planning,
             self.sends.is_empty()
@@ -283,7 +286,7 @@ impl GoalExecutorPort for Driver {
         );
         assert!(!self.sends.iter().any(|s| s.0 == key));
         self.sends.push((key.into(), text.into()));
-        self.send_rooms.push(room.to_owned());
+        self.send_rooms.push(room.thread_id.clone());
         if let Some(fallback) = self.fallback.take() {
             self.room_backend = Some(fallback);
         }
@@ -388,6 +391,56 @@ fn ready(j: &Journal, d: &mut Driver) {
             .is_ok()
     );
     assert_eq!(item(j), approved);
+}
+
+#[test]
+fn a_refused_send_gives_the_reservation_back_and_uses_its_key_again() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let host = service(&journal);
+    let before = item(&journal);
+    driver.room_changed = true;
+    host.tick(&mut driver, 12).unwrap();
+    let released = item(&journal);
+    assert_eq!(driver.sends.len(), 1, "only the planning turn");
+    assert_eq!(released.phase, before.phase);
+    assert_eq!(released.active, None);
+    assert_eq!(released.sequence, before.sequence);
+    assert!(
+        released.revision > before.revision + 1,
+        "a client saw the reservation"
+    );
+    let block = host.turn_blocker(Some("other")).unwrap();
+    assert_eq!(block, None, "the slot is free for another room");
+
+    host.tick(&mut driver, 13).unwrap();
+    assert_eq!(driver.sends.len(), 2);
+    assert_eq!(item(&journal).active.as_ref(), Some(&driver.sends[1].0));
+}
+
+#[test]
+fn a_journal_with_two_slot_owners_is_never_used() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    service(&journal).tick(&mut driver, 12).unwrap();
+    let mut second = item(&journal);
+    assert!(second.holds_slot());
+    second.id = "two".into();
+    journal.0.lock().unwrap().goals.push(second);
+    let host = service(&journal);
+    assert!(host.tick(&mut driver, 13).is_err());
+    assert!(
+        host.control(&mut driver, &json!({"action":"list"}), 13)
+            .is_err()
+    );
+    assert!(
+        host.turn_blocker(None).is_err(),
+        "a person's turn must wait"
+    );
+    assert!(host.has_pending_work());
+    assert_eq!(driver.sends.len(), 2);
 }
 
 #[test]
