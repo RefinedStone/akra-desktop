@@ -192,13 +192,31 @@ fn is_permanently_invalid_restart_candidate(error: &anyhow::Error) -> bool {
         format!("{error:#}").contains("restart workspace has no existing repository incarnation");
     missing_workspace || replaced_repository
 }
+
+fn running_inbox(
+    kernel: &Option<RepositoryKernel>,
+) -> Result<crate::kernel::kernel_host::KernelInbox> {
+    Ok(kernel
+        .as_ref()
+        .context("repository kernel is not running")?
+        .host
+        .reader())
+}
+
 impl RepositoryKernelRegistry {
     /// Resolve existing authority only. A fleet read must never create an entry or retain a client.
     pub(crate) fn fleet_attention_sources(
         &self,
         workspace: &str,
     ) -> Result<RepositoryAttentionSources> {
-        let (target, reader) = self.running_kernel(workspace)?;
+        let (target, entry) = self.running_entry(workspace)?;
+        // A person waits for this answer, so a busy entry is an error and not a wait.
+        let reader = running_inbox(
+            &*entry
+                .kernel
+                .try_lock()
+                .map_err(|_| anyhow::anyhow!("repository kernel is transitioning"))?,
+        )?;
         let (view, live) = reader.attention_view(Duration::from_secs(2))?;
         Ok(RepositoryAttentionSources {
             repository_key: target.repository_key,
@@ -210,7 +228,8 @@ impl RepositoryKernelRegistry {
             recent_turns: live.recent_turns,
         })
     }
-    /// Record a client turn end in an already running kernel (#2818). Never starts a kernel or waits for it.
+    /// Record a client turn end in an already running kernel (#2818). Never starts a kernel. Call it on a worker:
+    /// it waits while another call holds the repository entry, because nothing repeats a dropped observation.
     pub(crate) fn record_observed_turn_end(
         &self,
         workspace: &str,
@@ -218,30 +237,30 @@ impl RepositoryKernelRegistry {
         turn_id: String,
         outcome: crate::domain::kernel_event::TurnEndOutcome,
     ) -> Result<()> {
-        let (_, inbox) = self.running_kernel(workspace)?;
+        let (_, entry) = self.running_entry(workspace)?;
+        let inbox = running_inbox(&entry.lock())?;
         inbox.record_observed_turn_end(thread_id, turn_id, outcome)?;
         Ok(())
     }
 
     /// Record correlated PR creation evidence in an already running kernel (#2819). Never starts a kernel.
+    /// It waits for a busy entry in the same way as `record_observed_turn_end`.
     pub(crate) fn record_pr_creation_observed(
         &self,
         workspace: &str,
         observation: crate::domain::pr_creation_offer::PrCreationObservation,
         poll: crate::domain::pr_creation_offer::PrPollEvidence,
     ) -> Result<()> {
-        let (_, inbox) = self.running_kernel(workspace)?;
+        let (_, entry) = self.running_entry(workspace)?;
+        let inbox = running_inbox(&entry.lock())?;
         inbox.record_pr_creation_observed(observation, poll)?;
         Ok(())
     }
 
-    fn running_kernel(
+    fn running_entry(
         &self,
         workspace: &str,
-    ) -> Result<(
-        crate::application::port::outbound::issue_automation_restart_registry_port::IssueAutomationRestartEntry,
-        crate::kernel::kernel_host::KernelInbox,
-    )>{
+    ) -> Result<(IssueAutomationRestartEntry, Arc<RepositoryKernelEntry>)> {
         self.ensure_running()?;
         let target = production::issue_automation_restart_target(workspace)?
             .context("repository kernel identity unavailable")?;
@@ -252,15 +271,7 @@ impl RepositoryKernelRegistry {
             .get(&target.repository_key)
             .cloned()
             .context("repository kernel is not running")?;
-        let reader = entry
-            .kernel
-            .try_lock()
-            .map_err(|_| anyhow::anyhow!("repository kernel is transitioning"))?
-            .as_ref()
-            .context("repository kernel is not running")?
-            .host
-            .reader();
-        Ok((target, reader))
+        Ok((target, entry))
     }
 
     /// Restore one discovered repository without creating a client. The registry is only a locator.
@@ -1231,6 +1242,54 @@ pub(crate) mod tests {
             .expect("another repository attaches while the first one is still starting");
         assert!(result.is_ok(), "{result:?}");
         drop(release);
+    }
+
+    #[test]
+    fn an_observed_turn_end_waits_for_a_busy_repository_entry() {
+        let folder = temp_folder("observed-turn-busy");
+        let repo = git_repository(&folder).display().to_string();
+        let registry = std::sync::Arc::new(RepositoryKernelRegistry::default());
+        let (client, _) = registry.attach(&repo).expect("a client attaches");
+        let release = hold_repository_for_test(&registry, &repo);
+
+        let (recorded, finished) = std::sync::mpsc::channel();
+        let recording = registry.clone();
+        let workspace = repo.clone();
+        std::thread::spawn(move || {
+            let _ = recorded.send(recording.record_observed_turn_end(
+                &workspace,
+                "thread-1".to_string(),
+                "turn-1".to_string(),
+                crate::domain::kernel_event::TurnEndOutcome::Failed,
+            ));
+        });
+        assert!(
+            finished
+                .recv_timeout(std::time::Duration::from_millis(500))
+                .is_err(),
+            "the observation must not be dropped while the entry is busy"
+        );
+        drop(release);
+        finished
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the wait ends with the entry lock")
+            .expect("the running kernel takes the observation");
+
+        // The host answers in input order, so the event is recorded before this answer.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let sources = loop {
+            match registry.fleet_attention_sources(&repo) {
+                Ok(sources) => break sources,
+                Err(error) => assert!(std::time::Instant::now() < deadline, "{error:#}"),
+            }
+        };
+        assert!(
+            sources
+                .recent_turns
+                .iter()
+                .any(|record| record.event.thread_id() == "thread-1")
+        );
+        drop(client);
     }
 
     #[test]
