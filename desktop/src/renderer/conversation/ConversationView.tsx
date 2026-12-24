@@ -409,6 +409,8 @@ const threadViewMemory = new Map<string, ThreadViewMemory>();
 /** 스레드마다 새로 만든다. 스크롤 자리와 "이전 턴" 읽기의 상태(읽는 중, 오류)가 다른 스레드로 넘어가지 않는다. */
 interface ConversationViewProps {
   onLoadOlder(): Promise<void>;
+  /** 열지 못한 대화를 다시 연다. */
+  onReopen(): Promise<void>;
   onDraftTask?(source: TaskDraftSource): void;
   /** 고른 글을 입력창 초안에 인용으로 붙인다 (#2842). 입력창이 없는 대화(원격)에는 주지 않는다. */
   onQuote?(text: string): void;
@@ -419,12 +421,28 @@ interface ConversationViewProps {
   /** 모델의 묻기에 답을 보낸다 (plan 36 §5.7). 보낼 수 없는 대화(원격)에는 주지 않는다. */
   onAnswer?(text: string): Promise<void>;
 }
-export function ConversationView({ onLoadOlder, onDraftTask, onQuote, onDraft, onFork, onAnswer }: ConversationViewProps) {
+/** 대화를 열지 못했다. 다른 스레드에 갔다 오지 않고 여기서 다시 연다. */
+function OpenError({ reason, onReopen }: { reason: string; onReopen(): Promise<void> }) {
+  const [reopening, setReopening] = useState(false);
+  const reopen = () => {
+    setReopening(true);
+    void onReopen().finally(() => setReopening(false));
+  };
+  return (
+    <div role="alert" className="column empty open-error" data-testid="thread-open-error">
+      <strong>이 대화를 열지 못했습니다.</strong>
+      <p className="muted">{reason}</p>
+      <button type="button" className="button" onClick={reopen} disabled={reopening} data-testid="thread-reopen">{reopening ? "여는 중…" : "다시 시도"}</button>
+    </div>
+  );
+}
+
+export function ConversationView({ onLoadOlder, onReopen, onDraftTask, onQuote, onDraft, onFork, onAnswer }: ConversationViewProps) {
   const openThreadId = useConversationStore((state) => state.openThreadId);
   if (!openThreadId) {
     return <p className="muted empty">왼쪽에서 스레드를 고르세요.</p>;
   }
-  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onFork={onFork} onAnswer={onAnswer} />;
+  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onReopen={onReopen} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onFork={onFork} onAnswer={onAnswer} />;
 }
 
 // Only message bodies contribute to a task. A DOM selection can span controls,
@@ -470,7 +488,7 @@ function selectedTaskSource(root: HTMLElement, threadId: string, selection: Sele
   return pieces.length ? { text: pieces.join("\n\n"), threadId, turnIds: [...turnIds] } : null;
 }
 
-function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDraft, onFork, onAnswer }: ConversationViewProps & { threadId: string }) {
+function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQuote, onDraft, onFork, onAnswer }: ConversationViewProps & { threadId: string }) {
   const [menu, setMenu] = useState<(ConversationMenuTarget & { taskEpoch?: number }) | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const transcript = useConversationStore((state) => state.transcript);
@@ -764,7 +782,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
   findInOlderRef.current = findInOlder;
 
   if (transcriptError) {
-    return <p className="error empty">{transcriptError}</p>;
+    return <OpenError reason={transcriptError} onReopen={onReopen} />;
   }
   if (!transcript) {
     return <p className="muted empty">불러오는 중…</p>;
