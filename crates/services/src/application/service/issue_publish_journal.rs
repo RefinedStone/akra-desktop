@@ -14,7 +14,9 @@ use crate::application::port::outbound::issue_publish_intent_journal_port::Issue
 use crate::application::port::outbound::issue_snapshot_port::{
     IssueSnapshotPort, IssueSnapshotReadRequest,
 };
-use crate::application::port::outbound::issue_update_port::{IssueUpdatePort, IssueUpdateRequest};
+use crate::application::port::outbound::issue_update_port::{
+    IssueUpdateNotWritten, IssueUpdatePort, IssueUpdateRequest,
+};
 use crate::application::service::issue_publish::{
     IssueApprovedPublishRequest, IssuePublishRefusal, approval_refusal,
 };
@@ -34,6 +36,7 @@ use crate::domain::issue_work::{IssueComparisonBasis, IssueFieldHash, IssueRefer
  *    "공유본만 게시"를 확인한 요청은 Vault 를 쓰지 않는다.
  * 4. 의도(`Recorded`)를 저장한다. 원격을 읽는다. 편집 기준과 다르면 충돌이다.
  * 5. `Sent` 를 저장하고 쓰기를 한 번 보낸다.
+ *    공급자 쪽이 쓰지 않았다고 확인한 거절은 `Abandoned` 로 끝내고 까닭을 오류로 준다.
  * 6. 원격을 다시 읽는다. 쓰기의 답과 재조회가 모두 승인한 글과 같으면 `Confirmed` 이다. 답을 잃었으면 재조회만으로
  *    정한다. 그 밖은 `NeedsConfirmation` 이다.
  *
@@ -110,8 +113,8 @@ impl IssueJournaledPublishService {
         self
     }
 
-    /// 승인한 글을 기존 이슈에 쓴다. `Err` 는 일지나 쓰기 전 원격 읽기의 실패이다. `Err` 일 때 쓰기는 보내지
-    /// 않았다. 단, 쓰기 뒤의 상태를 일지에 저장하지 못한 `Err` 는 예외이다: 일지에 `Sent` 가 남고 `reconcile` 이 정한다.
+    /// 승인한 글을 기존 이슈에 쓴다. `Err` 는 일지나 쓰기 전 원격 읽기의 실패, 또는 공급자의 거절
+    /// (`IssueUpdateNotWritten`)이다. `Err` 일 때 원격의 글은 바뀌지 않았다. 단, 쓰기 뒤의 상태를 일지에 저장하지 못한 `Err` 는 예외이다: 일지에 `Sent` 가 남고 `reconcile` 이 정한다.
     pub fn publish(
         &self,
         request: IssueJournaledPublishRequest,
@@ -238,6 +241,14 @@ impl IssueJournaledPublishService {
             shared_copy: publish.validated.shared_copy().clone(),
         });
         lease.verify_identity()?;
+        if let Err(error) = &answer
+            && let Some(refusal) = error.downcast_ref::<IssueUpdateNotWritten>()
+        {
+            record.state = IssuePublishIntentState::Abandoned;
+            record.write_attempted = Some(false);
+            self.journal.save(&workspace_dir, &record)?;
+            return Err(refusal.clone().into());
+        }
         // 답이 있는데 대상이나 글이 다르면 재조회가 같아도 확인하지 않는다. 답을 잃었으면 재조회가 정한다.
         let answer_differs = answer.is_ok_and(|response| {
             response.issue != record.issue
@@ -525,6 +536,8 @@ mod tests {
         ApplyAndLoseAnswer,
         /// 쓰지 못하고 오류를 준다. 부르는 쪽은 앞의 경우와 구별하지 못한다.
         FailWithoutApply,
+        /// 쓰지 않았음을 알고 거절한다.
+        Refuse,
     }
 
     /// 메모리에 원격 이슈 한 건을 가진 가짜이다. 읽기와 쓰기의 횟수를 센다. 네트워크가 없다.
@@ -567,6 +580,9 @@ mod tests {
             request: IssueUpdateRequest,
         ) -> Result<IssueUpdateResponse> {
             request.ensure_authorized()?;
+            if self.write_behavior == WriteBehavior::Refuse {
+                return Err(IssueUpdateNotWritten("권한이 없습니다.".into()).into());
+            }
             *self.writes.lock().unwrap() += 1;
             if self.write_behavior != WriteBehavior::FailWithoutApply {
                 *self.fields.lock().unwrap() = request.shared_copy.clone();
@@ -1021,6 +1037,33 @@ mod tests {
                 IssuePublishIntentState::Abandoned
             ]
         );
+    }
+
+    #[test]
+    fn a_refused_write_gives_its_reason_and_leaves_no_unresolved_intent() {
+        let fixture = Fixture::new(WriteBehavior::Refuse);
+        let service = fixture.service();
+
+        let error = service.publish(request()).unwrap_err();
+
+        assert_eq!(
+            format!("{error:#}"),
+            "이슈를 고치지 않았습니다. 권한이 없습니다."
+        );
+        assert_eq!(
+            fixture.saved_states(),
+            [
+                IssuePublishIntentState::Recorded,
+                IssuePublishIntentState::Sent,
+                IssuePublishIntentState::Abandoned
+            ]
+        );
+        assert_eq!(
+            fixture.journal.records.lock().unwrap()[0].write_attempted,
+            Some(false)
+        );
+        // 다음 게시는 앞의 거절에 막히지 않는다.
+        assert!(service.publish(request()).is_err());
     }
 
     #[test]

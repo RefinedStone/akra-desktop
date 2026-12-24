@@ -1,4 +1,5 @@
 use super::*;
+use crate::application::port::outbound::issue_update_port::IssueUpdateNotWritten;
 use crate::application::port::outbound::jira_issue_feedback_api_port::*;
 use crate::application::port::outbound::provider_credential_mutation_port::ProviderMutationSendGuardPort;
 use crate::application::port::outbound::provider_credentials_port::ProviderCredentialLease;
@@ -69,6 +70,31 @@ fn jira_draft_put_requires_current_send_authority_and_sends_only_approved_fields
     assert_eq!(calls[0].method, HttpMethod::Put);
     assert_eq!(calls[0].expected, ExpectedResponse::NoContent);
     assert_eq!(calls[0].body.as_ref(), Some(&shared));
+}
+
+#[test]
+fn jira_draft_put_reports_only_a_definitive_rejection_as_not_written() {
+    let (_, _, token) = fixture();
+    let lease = lease(token);
+    let bytes =
+        serde_json::to_vec(&json!({"fields":{"summary":"title","description":body()}})).unwrap();
+    for (status, not_written) in [
+        (400, true),
+        (401, true),
+        (403, true),
+        (404, true),
+        (409, false),
+        (429, false),
+        (503, false),
+    ] {
+        let adapter = ProviderHttpAdapter {
+            transport: Arc::new(StatusHttp(status)),
+        };
+        let error = adapter
+            .put_jira_draft(&lease, "100", &bytes, authorization(true))
+            .unwrap_err();
+        assert_eq!(error.is::<IssueUpdateNotWritten>(), not_written, "{status}");
+    }
 }
 
 #[test]

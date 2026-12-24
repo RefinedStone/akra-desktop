@@ -13,7 +13,7 @@ use crate::domain::issue_work::{
  * 덮어쓴다. 이 경쟁은 남는다.
  *
  * 오류는 "쓰지 않았다"는 뜻이 아니다. 요청이 공급자에 닿은 뒤 답을 잃으면 (시간 초과, 연결 끊김) 쓰기가 되었는지
- * 모른다. 부르는 쪽은 다시 쓰기 전에 원격을 읽어서 확인한다.
+ * 모른다. 부르는 쪽은 다시 쓰기 전에 원격을 읽어서 확인한다. 예외는 `IssueUpdateNotWritten` 하나이다.
  */
 
 /// 이 계약의 판이다. 요청이나 응답의 뜻이 바뀌면 올린다.
@@ -48,12 +48,26 @@ pub struct IssueUpdateResponse {
     pub published_copy: IssueSharedCopy,
 }
 
+/// 쓰지 않았음을 구현이 아는 오류이다: 쓰기 요청을 보내기 전에 멈췄거나, 공급자가 거절한다고 답했다. 답을 잃은
+/// 경우에는 쓰지 않는다. 값은 사용자가 읽는 까닭이다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueUpdateNotWritten(pub String);
+
+impl std::fmt::Display for IssueUpdateNotWritten {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "이슈를 고치지 않았습니다. {}", self.0)
+    }
+}
+
+impl std::error::Error for IssueUpdateNotWritten {}
+
 pub trait IssueUpdatePort: Send + Sync {
     /// 구현이 따르는 계약의 판이다.
     fn contract_version(&self) -> u32 {
         ISSUE_UPDATE_CONTRACT_VERSION
     }
 
-    /// 이슈의 제목과 본문을 고친다. 승인이 맞지 않으면 원격을 부르지 않고 오류를 준다.
+    /// 이슈의 제목과 본문을 고친다. 승인이 맞지 않으면 원격을 부르지 않고 오류를 준다. 쓰지 않았음이 확실한 오류는
+    /// `IssueUpdateNotWritten` 이다.
     fn update_title_and_body(&self, request: IssueUpdateRequest) -> Result<IssueUpdateResponse>;
 }

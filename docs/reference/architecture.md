@@ -804,13 +804,16 @@ The fullscreen TUI was removed in #3553. Its old design is in
   the reader escapes Markdown syntax found in Jira text and does not depend on mark order, text
   node splits, or attributes outside the subset. A body is written only when its ADF form reads
   back as the same Markdown; a body with an `[unsupported: <type>]` place, an unclosed mark, or
-  `\r` is refused before any remote call. Before the write the adapter checks the cloud ID, the
+  `\r` is refused before any remote call. The same applies to a form that Jira refuses: a `code`
+  mark with a mark other than `link`, a heading in a list item, or an empty list item. Before the
+  write the adapter checks the cloud ID, the
   edit metadata (`summary` and `description` must be editable), and the current description; an
   unsupported node or mark there refuses the write, because the write would remove it. The write
   is one `PUT /rest/api/3/issue/{id}` with `summary` and `description` only, sent once through an
   injected function, and the answer is a re-read of the issue. Jira has no conditional update, so
-  the same read-to-write race remains. A refusal after the intent is `sent` leaves the intent in
-  `needs_confirmation` with the remote unchanged; the user reviews and abandons it. The Jira
+  the same read-to-write race remains. A refusal before the `PUT`, and a 400, 401, 403 or 404
+  answer to it, ends the intent as `abandoned` and gives the user the reason; the remote is
+  unchanged. A lost answer stays in `needs_confirmation`. The Jira
   draft service (`src/composition/jira_draft.rs`) uses it.
 - A board field write (`issue_board_field_port`, implemented by `GithubIssueBoardFieldAdapter`) is a
   separate operation from an issue body write: it needs an `IssueWriteApproval` with
