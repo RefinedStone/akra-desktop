@@ -73,6 +73,7 @@ const HEXAGONAL_GUARDED_ROOTS: &[&str] = &[
     "src/application/service",
     "src/core",
     "src/kernel_protocol",
+    "src/kernel",
     "src/adapter/inbound",
     "crates/outbound/src/adapter/outbound",
     "src/composition",
@@ -226,7 +227,7 @@ fn only_the_parallel_service_uses_the_slot_pool() {
     // product code of the root must go through `ParallelModeService`.
     assert_no_forbidden_references_in_paths(
         "the root must use the slot pool only through ParallelModeService",
-        &["src/adapter", "src/composition", "src/core"],
+        &["src/adapter", "src/composition", "src/core", "src/kernel"],
         &["crate::application::service::parallel_mode::pool"],
     );
 }
@@ -810,6 +811,7 @@ fn issue_publish_goes_only_through_the_publish_intent_journal() {
         &[
             "src/composition",
             "src/core",
+            "src/kernel",
             "src/adapter/inbound",
             "src/kernel_protocol",
         ],
@@ -1655,7 +1657,7 @@ fn raw_core_runtime_api_is_crate_private_and_native_facade_is_bounded() {
         .expect("runtime driver source should load");
     let mailbox = fs::read_to_string("src/core/runtime/input_mailbox.rs")
         .expect("runtime mailbox source should load");
-    let native_facade = fs::read_to_string("src/composition/native_client_runtime.rs")
+    let native_facade = fs::read_to_string("src/kernel/native_client_runtime.rs")
         .expect("native client facade source should load");
 
     verify_client_runtime_api_boundary(
@@ -1804,7 +1806,7 @@ fn native_kernel_uses_one_composition_owned_client_runtime_ingress() {
         &[
             "crate::core::runtime",
             "CoreRuntime",
-            "crate::composition::core_effect_runner",
+            "crate::kernel::core_effect_runner",
             "CoreEffectRunner",
             "core_input_channel",
             ".dispatch_command(",
@@ -1816,21 +1818,21 @@ fn native_kernel_uses_one_composition_owned_client_runtime_ingress() {
         &["src/adapter/inbound/cli.rs", "src/adapter/inbound/cli"],
         &[
             "crate::core::runtime",
-            "crate::composition::core_effect_runner",
+            "crate::kernel::core_effect_runner",
             "ratatui",
             "crossterm",
         ],
         &["CoreRuntime", "CoreEffectRunner", "core_input_channel"],
     );
 
-    let composition_module = fs::read_to_string("src/composition/mod.rs")
-        .expect("composition module source should load");
+    let kernel_module =
+        fs::read_to_string("src/kernel/mod.rs").expect("kernel module source should load");
     assert!(
-        composition_module.contains("pub(crate) mod native_client_runtime;"),
-        "composition must expose the crate-private native client-runtime facade"
+        kernel_module.contains("pub(crate) mod native_client_runtime;"),
+        "the kernel must expose the crate-private native client-runtime facade"
     );
 
-    let facade_path = "src/composition/native_client_runtime.rs";
+    let facade_path = "src/kernel/native_client_runtime.rs";
     let facade_source =
         fs::read_to_string(facade_path).expect("native client-runtime facade source should load");
     let production_facade = production_lines(&facade_source)
@@ -1941,7 +1943,7 @@ fn native_kernel_uses_one_composition_owned_client_runtime_ingress() {
         "bind_parallel_mode_source(",
     ] {
         let mut owners = Vec::new();
-        for path in rust_files_under(&repo_root().join("src/composition")) {
+        for path in kernel_and_composition_files() {
             if is_test_only_path(&path) {
                 continue;
             }
@@ -1959,7 +1961,7 @@ fn native_kernel_uses_one_composition_owned_client_runtime_ingress() {
         assert_eq!(
             owners.as_slice(),
             std::slice::from_ref(&expected_owner),
-            "raw native client-runtime assembly must have one composition owner: {assembly_call}"
+            "raw native client-runtime assembly must have one owner: {assembly_call}"
         );
     }
 }
@@ -1968,7 +1970,7 @@ fn native_kernel_uses_one_composition_owned_client_runtime_ingress() {
 fn native_client_event_routing_is_exhaustive() {
     let client_contract = fs::read_to_string("src/core/native_client_port.rs")
         .expect("native client port source should load");
-    let facade = fs::read_to_string("src/composition/native_client_runtime.rs")
+    let facade = fs::read_to_string("src/kernel/native_client_runtime.rs")
         .expect("native client runtime source should load");
 
     verify_native_client_event_contract(&client_contract, &facade)
@@ -2394,9 +2396,9 @@ fn core_runtime_worker_modules_stay_private_to_effect_boundary() {
     let source = fs::read_to_string(&runtime_mod_path).unwrap_or_else(|error| {
         panic!("failed to read {}: {error}", runtime_mod_path.display());
     });
-    let composition_mod_path = repo_root.join("src/composition/mod.rs");
-    let composition_source = fs::read_to_string(&composition_mod_path).unwrap_or_else(|error| {
-        panic!("failed to read {}: {error}", composition_mod_path.display());
+    let kernel_mod_path = repo_root.join("src/kernel/mod.rs");
+    let kernel_source = fs::read_to_string(&kernel_mod_path).unwrap_or_else(|error| {
+        panic!("failed to read {}: {error}", kernel_mod_path.display());
     });
 
     assert!(
@@ -2404,26 +2406,26 @@ fn core_runtime_worker_modules_stay_private_to_effect_boundary() {
         "turn submission worker module must not live under core/runtime"
     );
     assert!(
-        composition_source.contains("pub(crate) mod core_turn_submission;"),
-        "turn submission worker module must stay crate-private behind composition CoreEffectRunner"
+        kernel_source.contains("pub(crate) mod core_turn_submission;"),
+        "turn submission worker module must stay crate-private behind the kernel CoreEffectRunner"
     );
     assert!(
-        !composition_source.contains("pub mod core_turn_submission;"),
+        !kernel_source.contains("pub mod core_turn_submission;"),
         "turn submission worker module must not become part of a public composition contract"
     );
 }
 
 #[test]
 fn core_effect_workers_share_one_redacted_panic_totality_boundary() {
-    let runner = fs::read_to_string("src/composition/core_effect_runner.rs")
+    let runner = fs::read_to_string("src/kernel/core_effect_runner.rs")
         .expect("core effect runner source should load");
-    let turn_submission = fs::read_to_string("src/composition/core_turn_submission.rs")
+    let turn_submission = fs::read_to_string("src/kernel/core_turn_submission.rs")
         .expect("turn submission worker source should load");
-    let worker = fs::read_to_string("src/composition/core_effect_worker.rs")
+    let worker = fs::read_to_string("src/kernel/core_effect_worker.rs")
         .expect("shared core effect worker source should load");
 
     let mut raw_spawn_owners = Vec::new();
-    for path in rust_files_under(&repo_root().join("src/composition")) {
+    for path in kernel_and_composition_files() {
         if is_test_only_path(&path) {
             continue;
         }
@@ -2435,11 +2437,11 @@ fn core_effect_workers_share_one_redacted_panic_totality_boundary() {
     }
     // plan 18 K3-2: the long-lived kernel host thread is the one other spawn. It runs the kernel
     // loop, not effect work, so it stays outside the effect worker boundary.
-    raw_spawn_owners.retain(|owner| !owner.contains("src/composition/kernel_host.rs:"));
+    raw_spawn_owners.retain(|owner| !owner.contains("src/kernel/kernel_host.rs:"));
     assert!(
         raw_spawn_owners.len() == 1
-            && raw_spawn_owners[0].contains("src/composition/core_effect_worker.rs:"),
-        "the shared worker boundary must own the only production thread spawn in composition: {raw_spawn_owners:?}"
+            && raw_spawn_owners[0].contains("src/kernel/core_effect_worker.rs:"),
+        "the shared worker boundary must own the only production thread spawn in the kernel and composition: {raw_spawn_owners:?}"
     );
     assert!(
         worker.contains("catch_redacted_worker_unwind(work)")
@@ -2482,9 +2484,9 @@ fn core_effect_workers_share_one_redacted_panic_totality_boundary() {
 fn core_effect_dispatch_is_ast_exhaustive_and_completion_total() {
     let effect_source =
         fs::read_to_string("src/core/app/effect.rs").expect("CoreEffect source should load");
-    let runner_source = fs::read_to_string("src/composition/core_effect_runner.rs")
+    let runner_source = fs::read_to_string("src/kernel/core_effect_runner.rs")
         .expect("CoreEffectRunner source should load");
-    let turn_submission_source = fs::read_to_string("src/composition/core_turn_submission.rs")
+    let turn_submission_source = fs::read_to_string("src/kernel/core_turn_submission.rs")
         .expect("turn submission worker source should load");
 
     verify_core_effect_totality_contract(&effect_source, &runner_source, &turn_submission_source)
@@ -2495,9 +2497,9 @@ fn core_effect_dispatch_is_ast_exhaustive_and_completion_total() {
 fn core_effect_totality_analyzer_rejects_dispatch_and_sink_bypasses() {
     let effect_source =
         fs::read_to_string("src/core/app/effect.rs").expect("CoreEffect source should load");
-    let runner_source = fs::read_to_string("src/composition/core_effect_runner.rs")
+    let runner_source = fs::read_to_string("src/kernel/core_effect_runner.rs")
         .expect("CoreEffectRunner source should load");
-    let turn_submission_source = fs::read_to_string("src/composition/core_turn_submission.rs")
+    let turn_submission_source = fs::read_to_string("src/kernel/core_turn_submission.rs")
         .expect("turn submission worker source should load");
     let reject_runner = |source: String, expected| {
         assert_core_effect_totality_rejects(
@@ -2566,7 +2568,7 @@ fn core_effect_totality_analyzer_rejects_dispatch_and_sink_bypasses() {
 
 #[test]
 fn manual_prompt_and_stop_provider_io_never_run_inline_in_core_effect_dispatch() {
-    let runner = fs::read_to_string("src/composition/core_effect_runner.rs")
+    let runner = fs::read_to_string("src/kernel/core_effect_runner.rs")
         .expect("core effect runner source should load");
     let run_effect = runner
         .split_once("pub fn run_effect(&self, effect: CoreEffect) -> Option<CoreInput> {")
@@ -2992,7 +2994,7 @@ fn parallel_post_turn_continuation_reuses_the_accepted_runtime_projection() {
 
     // plan 19 Q2-2: core offers a route only when exactly one evaluation awaits it; the host routes that
     // state-owned execution and reuses its accepted queue-head projection.
-    let native_runtime = fs::read_to_string("src/composition/native_client_runtime.rs")
+    let native_runtime = fs::read_to_string("src/kernel/native_client_runtime.rs")
         .expect("native client runtime source should load");
     let route = top_level_impl_method_source(&native_runtime, "route_post_turn_continuation");
     let compact_route = rust_code_without_comments_and_literals(&route)
@@ -3042,7 +3044,7 @@ fn prompt_log_maintenance_runs_only_inside_the_startup_worker() {
         );
     }
 
-    let runner = fs::read_to_string("src/composition/core_effect_runner.rs")
+    let runner = fs::read_to_string("src/kernel/core_effect_runner.rs")
         .expect("core effect runner source should load");
     let startup_worker_calls =
         named_function_call_expression_names(&runner, "spawn_startup_checks");
@@ -4173,7 +4175,7 @@ fn planning_runtime_projection_refreshes_enter_through_core_runtime() {
             && planning_reducer.contains(".restart_if_matches("),
         "planning projection writers must supersede and replace, never settle, an exact refresh operation"
     );
-    let effect_runner = fs::read_to_string("src/composition/core_effect_runner.rs").unwrap();
+    let effect_runner = fs::read_to_string("src/kernel/core_effect_runner.rs").unwrap();
     assert!(
         effect_runner.contains(".inspect_runtime_projection(")
             && !effect_runner.contains(".has_planning_workspace("),
@@ -4236,7 +4238,7 @@ fn planning_reset_enters_through_one_core_owned_async_coordinator() {
         );
     }
 
-    let effect_runner = fs::read_to_string("src/composition/core_effect_runner.rs").unwrap();
+    let effect_runner = fs::read_to_string("src/kernel/core_effect_runner.rs").unwrap();
     let reset_worker = effect_runner
         .split_once("fn spawn_planning_workspace_reset(")
         .and_then(|(_, body)| body.split_once("fn spawn_simple_planning_draft_stage("))
@@ -4579,6 +4581,7 @@ fn kernel_protocol_only_maps_wire_types_to_core() {
             "crate::application::service",
             "crate::application::port::outbound::review_center_repository_port",
             "crate::composition",
+            "crate::kernel::",
             "crate::adapter",
             "crate::core::app::CoreController",
             "crate::core::app::AppState",
@@ -4617,13 +4620,64 @@ fn composition_reaches_inbound_adapters_only_to_assemble_the_gateway() {
     assert!(violations.is_empty(), "{}", format_violations(&violations));
 }
 
+fn kernel_and_composition_files() -> Vec<PathBuf> {
+    ["src/kernel", "src/composition"]
+        .iter()
+        .flat_map(|root| rust_files_under(&repo_root().join(root)))
+        .collect()
+}
+
+#[test]
+fn kernel_execution_knows_neither_its_assembly_nor_an_adapter() {
+    // #3933: composition builds the kernel and joins it to adapters. A kernel module that names either of them
+    // brings back the cycle, so it takes a port or a function from composition instead.
+    let repo_root = repo_root();
+    let mut violations = Vec::new();
+    for path in rust_files_under(&repo_root.join("src/kernel")) {
+        let relative_path = relative_path(&repo_root, &path);
+        // The simulation is a test module that runs the kernel with real local stores.
+        if is_test_only_path(&path)
+            || relative_path.starts_with("src/kernel/kernel_host/simulation")
+        {
+            continue;
+        }
+        collect_forbidden_references(
+            &fs::read_to_string(&path).expect("kernel source should load"),
+            &relative_path,
+            "the kernel must not depend on composition or an adapter",
+            &["crate::composition", "crate::adapter", "tokio"],
+            &mut violations,
+        );
+    }
+    assert!(violations.is_empty(), "{}", format_violations(&violations));
+}
+
+#[test]
+fn inbound_adapters_use_only_the_kernel_client_interface() {
+    // #3933: `src/kernel/mod.rs` reexports the names a client needs. Its modules are for composition, which builds
+    // the kernel, so an inbound adapter that names one of them reaches around the kernel host.
+    let kernel = fs::read_to_string("src/kernel/mod.rs").expect("kernel module should load");
+    let modules = kernel
+        .lines()
+        .filter_map(|line| line.strip_prefix("pub(crate) mod ")?.strip_suffix(';'))
+        // The rule table takes static patterns. A test process can keep these few strings.
+        .map(|module| &*format!("crate::kernel::{module}").leak())
+        .collect::<Vec<&'static str>>();
+    assert!(modules.len() > 5, "the kernel modules must be found");
+    assert_no_forbidden_references_in_paths(
+        "inbound adapters must use only the names that crate::kernel reexports",
+        CLIENT_INGRESS_PATHS,
+        &modules,
+    );
+}
+
 #[test]
 fn kernel_host_owns_the_kernel_thread_without_transport_types() {
     // plan 18 K3-2: the kernel host meets async transports only through channels, so core,
     // application, and the host itself stay free of tokio and inbound adapter types.
     assert_no_forbidden_references_in_paths(
         "kernel host must not depend on transports or inbound adapters",
-        &["src/composition/kernel_host.rs"],
+        &["src/kernel/kernel_host.rs"],
         &["tokio", "crate::adapter::inbound", "async fn"],
     );
 }
@@ -4731,7 +4785,7 @@ fn inbound_adapters_do_not_drive_the_runtime_host_or_its_internal_decisions() {
         .is_empty(),
         "the guard must detect a tuple-variant command constructor"
     );
-    let native_runtime = fs::read_to_string("src/composition/native_client_runtime.rs").unwrap();
+    let native_runtime = fs::read_to_string("src/kernel/native_client_runtime.rs").unwrap();
     // #3797: the host binds the owner once. It must not send a cached mode as a
     // second command before waiting, including a direct reference to the variant constructor.
     assert_eq!(
@@ -4770,7 +4824,7 @@ fn github_review_polling_enters_through_core_runtime() {
             "maybe_start_github_review_polling_setup",
         ],
     );
-    let native_runtime = fs::read_to_string("src/composition/native_client_runtime.rs")
+    let native_runtime = fs::read_to_string("src/kernel/native_client_runtime.rs")
         .expect("native client runtime source should load");
     assert!(
         native_runtime.contains("fn start_github_review_polling_setup_when_due")
@@ -4922,8 +4976,7 @@ fn post_turn_execution_uses_core_owned_planning_history() {
         compact_post_turn_request.contains("planning_worker_panel_state:Default::default()"),
         "the Core-built request must carry only a neutral panel placeholder until admission binds its history seed"
     );
-    let native_runtime_source =
-        fs::read_to_string("src/composition/native_client_runtime.rs").unwrap();
+    let native_runtime_source = fs::read_to_string("src/kernel/native_client_runtime.rs").unwrap();
     assert!(
         native_runtime_source.contains("AppCommand::EvaluateCompletedTurn"),
         "the host must start post-turn evaluation after Core reports a due completed turn"
@@ -5166,7 +5219,7 @@ fn post_turn_evaluation_uses_one_core_owned_exact_correlation() {
         );
     }
 
-    let runner = fs::read_to_string("src/composition/core_effect_runner.rs")
+    let runner = fs::read_to_string("src/kernel/core_effect_runner.rs")
         .expect("Core effect runner source should load");
     let production_runner = production_source_before_inline_tests(&runner);
     assert!(
@@ -5609,17 +5662,17 @@ fn inbound_port_modules_follow_port_naming_contract() {
 }
 
 #[test]
-fn headless_runtime_construction_stays_private_to_composition() {
-    let composition_source = fs::read_to_string("src/composition/native_client_runtime.rs")
-        .expect("native client composition should load");
-    let composition_syntax =
-        syn::parse_file(&composition_source).expect("native client composition must parse as Rust");
+fn only_composition_constructs_the_headless_runtime() {
+    let runtime_source = fs::read_to_string("src/kernel/native_client_runtime.rs")
+        .expect("native client runtime should load");
+    let runtime_syntax =
+        syn::parse_file(&runtime_source).expect("native client runtime must parse as Rust");
     for struct_name in [
         "NativeTuiApplicationComposition",
         "BoundNativeTuiApplication",
     ] {
         assert!(
-            named_struct_fields(&composition_syntax, struct_name)
+            named_struct_fields(&runtime_syntax, struct_name)
                 .iter()
                 .all(|field| matches!(field.vis, syn::Visibility::Inherited)),
             "{struct_name} must keep its raw capabilities private"
@@ -5633,7 +5686,7 @@ fn headless_runtime_construction_stays_private_to_composition() {
         "NativeTuiApplicationComposition",
         "BoundNativeTuiApplication",
     ] {
-        let declaration = composition_syntax
+        let declaration = runtime_syntax
             .items
             .iter()
             .find_map(|item| {
@@ -5648,7 +5701,7 @@ fn headless_runtime_construction_stays_private_to_composition() {
             "{name} must not be compiled into the headless production runtime"
         );
     }
-    let tui_impl = composition_syntax
+    let tui_impl = runtime_syntax
         .items
         .iter()
         .find_map(|item| {
@@ -5682,25 +5735,31 @@ fn headless_runtime_construction_stays_private_to_composition() {
         matches!(
             &test_builders[0].vis,
             syn::Visibility::Restricted(visibility)
-                if path_is_simple(&visibility.path, &["crate", "composition"])
+                if path_is_simple(&visibility.path, &["crate", "kernel"])
         ),
-        "legacy TUI fixture construction must remain limited to composition"
+        "legacy TUI fixture construction must remain limited to the kernel tests"
     );
     let live_builders =
-        inherent_impl_methods(&composition_syntax, "NativeClientRuntime", "from_services");
+        inherent_impl_methods(&runtime_syntax, "NativeClientRuntime", "from_services");
     assert_eq!(
         live_builders.len(),
         1,
         "one direct headless production constructor"
     );
-    assert!(
-        matches!(
-            &live_builders[0].vis,
-            syn::Visibility::Restricted(visibility)
-                if path_is_simple(&visibility.path, &["crate", "composition"])
-        ),
-        "headless construction must remain private to composition"
-    );
+    // #3933: the kernel is a sibling of composition, so Rust visibility cannot name composition alone.
+    let callers = kernel_and_composition_files()
+        .into_iter()
+        .chain(rust_files_under(&repo_root().join("src/adapter/inbound")))
+        .chain(rust_files_under(&repo_root().join("src/kernel_protocol")))
+        .filter(|path| !is_test_only_path(path))
+        .filter(|path| {
+            fs::read_to_string(path)
+                .expect("root source should load")
+                .contains("NativeClientRuntime::from_services(")
+        })
+        .map(|path| relative_path(&repo_root(), &path))
+        .collect::<Vec<_>>();
+    assert_eq!(callers, ["src/composition/production.rs"]);
 }
 
 #[test]
@@ -7001,17 +7060,28 @@ fn verify_client_runtime_api_boundary(
 
     let facade_syntax = syn::parse_file(native_facade)
         .map_err(|error| format!("native client facade must parse: {error}"))?;
-    // #3552: repository binding, workspace lookup and supervisor subscription stay
-    // inside composition. None belongs to the crate-wide client interface.
+    // #3552: workspace lookup and supervisor subscription stay inside the kernel.
+    // #3933: composition is a sibling of the kernel, so the methods it assembles with are crate-visible. A client
+    // cannot reach them: `inbound_adapters_use_only_the_kernel_client_interface` hides the runtime type.
     let expected_facade_api = [
+        // Assembly: composition joins a feature that only records events in the host cycle.
+        "attach_feature",
+        // Assembly: the repository kernel owns one issue collection.
+        "attach_issue_collection",
         // plan 19 Q3-1: the repository kernel attaches its event log and restores queued prompts.
         "attach_kernel_event_log",
         // plan 18 K4-9d: the repository kernel holds the lock, so it attaches the stored command executor.
         "attach_stored_commands",
+        // Assembly: the repository kernel fixes its primary checkout.
+        "bind_repository_workspace",
         "current_parallel_epoch_id_for_workspace",
         // plan 19 Q3-6: the kernel host dispatches a client command with its record and idempotency key.
         "dispatch_client_command",
         "dispatch_client_event",
+        // Assembly: the one headless constructor.
+        "from_services",
+        // Assembly: a feature with one owner refuses a second attachment.
+        "has_feature",
         // plan 18 K3-5: read-only check before the gateway unloads an idle kernel.
         "has_remaining_work",
         // plan 19 Q2-4: the kernel host wakes the host wait when a client input arrives.
@@ -7034,6 +7104,7 @@ fn verify_client_runtime_api_boundary(
     ];
     let read_only_facade_api = [
         "current_parallel_epoch_id_for_workspace",
+        "has_feature",
         "has_remaining_work",
         "host_waker",
         "kernel_event_history",

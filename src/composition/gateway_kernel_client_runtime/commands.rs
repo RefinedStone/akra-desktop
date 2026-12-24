@@ -60,7 +60,7 @@ impl GatewayCommands {
         let stop = stop::StopCommands::new(gateway.clone(), updates.clone())?;
         let (requests, incoming) = mpsc::channel::<Mutation>();
         let stopped = updates.clone();
-        super::super::core_effect_worker::try_spawn_worker_with_panic_fallback(
+        crate::kernel::core_effect_worker::try_spawn_worker_with_panic_fallback(
             move || {
                 for command in incoming {
                     let (outcome, accepted_prompt) = match command {

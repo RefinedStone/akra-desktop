@@ -6,7 +6,7 @@
 
 ## 실행과 저장
 
-기본 사례는 `src/composition/kernel_host/simulation/replay/fixtures/manual-turn-v1.json`이다.
+기본 사례는 `src/kernel/kernel_host/simulation/replay/fixtures/manual-turn-v1.json`이다.
 수동 턴 하나를 시작·완료한 뒤 평가기가 자동 후속을 멈추는 경로를 고정한다.
 
 ```bash
@@ -69,7 +69,7 @@ Remove-Item Env:AKRA_SIM_SCENARIO
 병렬 모드가 켜지면, 준비된 작업은 슬롯에 맡기고 주 세션 턴을 별도로 내지 않는다.
 잠금은 투영을 읽고 놓는다. 효과 실행까지 잠그거나 이미 보낸 일을 취소하는 보장은 아니다.
 
-`cargo test --locked --lib composition::kernel_host::simulation::host_cycle_tests`
+`cargo test --locked --lib kernel::kernel_host::simulation::host_cycle_tests`
 는 별도의 JSON 단계나 실엔진 없이 기존 커널의 한 주기를 검사한다. 입력함과 효과를
 둘 다 두드리는 깨움, 입력 없이 겹친 깨움의 한 번 복귀, 즉시 완료, 미룬 답의 만료,
 마지막 구독자 이탈과 재연결, 종료 후 멱등 재전송을 검증한다. 대기 중 큐에 들어온 종료는

@@ -14,7 +14,9 @@ adapter/inbound/{cli,gateway,admin_api,telegram_bot} -> kernel_protocol, applica
 kernel_protocol -> core + application ports + domain
 application services -> inbound ports + outbound ports + domain
 adapter/outbound -> application ports + domain
-composition -> kernel_protocol + core + application + adapter/outbound
+kernel -> core + application + kernel_protocol + domain
+adapter/inbound/gateway -> kernel (only the names that `src/kernel/mod.rs` reexports)
+composition -> kernel + kernel_protocol + core + application + adapter/outbound
 ```
 
 The normal client **runtime flow** is:
@@ -40,6 +42,7 @@ pre-refactor call sites, writers, test obligations and criteria for extracting a
 | `adapter/inbound` | input mapping, rendering, local focus/editor/selection state | domain policy, durable task truth, dispatch policy |
 | `core` | framework-free client runtime: command/event/effect/completion flow, process-local client state, projections, snapshots | business/domain authority, TUI/HTTP/Telegram types, application services, or concrete DB/Git/filesystem adapters |
 | `kernel_protocol` | `akra/kernel/*` wire types and their conversion to and from core types; inbound adapters and composition both use it | transport, application services, composition, or adapters |
+| `kernel` | the running repository kernel: host thread, runtime, effect execution, event journal, observers, and the features attached to the host cycle | object construction, adapters, transport, or composition |
 | `application/service` (package `akra-services`) | implementations of inbound use cases, orchestration, ordering gates, transactions, control-plane handles | widgets, terminal events, transport DTOs |
 | `application/port/inbound` (package `akra-ports`) | adapter-facing use-case interfaces plus request/response contracts | service implementations, transport-specific mapping |
 | `application/port/outbound` (package `akra-ports`) | integration capabilities required by application services | service implementations, concrete integration details |
@@ -244,12 +247,12 @@ an end as `turn_ended` with `lost`, and every other open operation as `command_c
 the latest records the runtime keeps in memory, because the recorder may not have written them yet.
 The table
 is created on first use, without a schema version change, so older binaries still open the store.
-`RepositoryObserver` (`src/composition/repository_observer.rs`) reads the workspace git state through
+`RepositoryObserver` (`src/kernel/repository_observer.rs`) reads the workspace git state through
 `RepositoryStatePort` on its own thread, so the kernel thread never waits for git. Each host cycle
 takes the latest state; `RepositoryState::change_from` in the domain decides whether it is a
 `repository_changed` record. The last state comes from the log when the log attaches.
 
-`KernelJournal` (`src/composition/native_client_runtime/journal.rs`) owns the record numbers, the recorder,
+`KernelJournal` (`src/kernel/native_client_runtime/journal.rs`) owns the record numbers, the recorder,
 the latest records, and the records the host still has to publish. Every kernel record goes through it, so one
 place gives the sequence. `KernelFeature` (`feature.rs` beside it) is the shape of a feature that only records
 events in the host cycle: the runtime calls each attached feature with the journal and does not know which

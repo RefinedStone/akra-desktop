@@ -127,10 +127,7 @@ fn domain_application_and_core_never_import_concrete_ui_even_in_tests() {
 #[test]
 fn kernel_assembly_stays_ui_independent() {
     for root in [
-        "src/composition/kernel_host.rs",
-        "src/composition/kernel_host",
-        "src/composition/native_client_runtime.rs",
-        "src/composition/native_client_runtime",
+        "src/kernel",
         "src/composition/repository_kernel.rs",
         "src/composition/repository_kernel",
     ] {
@@ -178,7 +175,7 @@ fn unjournaled_issue_publisher_is_not_constructed_by_kernel_or_composition() {
         }
     }
     use quote::ToTokens;
-    for location in ["src/core", "src/composition"] {
+    for location in ["src/core", "src/kernel", "src/composition"] {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(location);
         for file in rust_files(&root) {
             let mut check = PublisherAudit(Vec::new());

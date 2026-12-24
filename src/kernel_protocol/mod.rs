@@ -1,6 +1,6 @@
 //! Akra 커널 응용 프로토콜 (plan 18 K3-1 의 v0, K4-1 부터 판 1). JSON-RPC `akra/kernel/*` 메서드의 직렬화 타입과, 그 타입과
 //! core 타입 사이의 변환을 둔다. core 는 직렬화를 모르므로 변환은 이 모듈만 한다. 커널 호스트는
-//! `src/composition/kernel_host.rs` 이다. 전송(Gateway)은 K3-5 에서 붙인다.
+//! `src/kernel/kernel_host.rs` 이다. 전송(Gateway)은 K3-5 에서 붙인다.
 
 use crate::application::port::inbound::planning_admin_port::PlanningAdminDraftKind;
 use crate::application::port::inbound::stored_command_port::task_evidence::{

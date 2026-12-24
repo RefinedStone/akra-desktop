@@ -82,16 +82,18 @@ impl PrFlowReviewPort for BackgroundPrReview {
         let worktree = worktree.to_owned();
         let target = GithubPullRequestTarget::new(pr.repository().to_owned(), pr.number());
         // 리뷰 서비스 조립도 자격 증명과 git 을 읽으므로 worker 에서 한다.
-        drop(super::core_effect_worker::spawn_worker_with_panic_fallback(
-            move || {
-                let poll = super::production::build_pr_review_service(Path::new(&worktree))
-                    .and_then(|review| review.poll(&target));
-                if let Err(error) = poll {
-                    tracing::warn!(error = %error, "registered PR review did not finish");
-                }
-            },
-            || tracing::warn!("registered PR review stopped after a panic"),
-        ));
+        drop(
+            crate::kernel::core_effect_worker::spawn_worker_with_panic_fallback(
+                move || {
+                    let poll = super::production::build_pr_review_service(Path::new(&worktree))
+                        .and_then(|review| review.poll(&target));
+                    if let Err(error) = poll {
+                        tracing::warn!(error = %error, "registered PR review did not finish");
+                    }
+                },
+                || tracing::warn!("registered PR review stopped after a panic"),
+            ),
+        );
     }
 }
 
@@ -120,7 +122,7 @@ pub(crate) fn attention_items(runtime_dir: std::path::PathBuf) -> Result<Vec<Att
         .map(|stored| {
             pr_creation_offer_item(
                 stored,
-                super::native_client_runtime::unix_seconds_text(stored.offer.expires_at),
+                crate::kernel::native_client_runtime::unix_seconds_text(stored.offer.expires_at),
             )
         })
         .collect())
@@ -135,16 +137,18 @@ impl ObservedCommandRecorder {
     pub(crate) fn new(kernels: Arc<super::repository_kernel::RepositoryKernelRegistry>) -> Self {
         let (commands, received) = std::sync::mpsc::channel::<(String, ObservedCommand)>();
         // 핸들은 버린다. 보내는 쪽이 사라지면 worker 도 끝난다.
-        drop(super::core_effect_worker::spawn_worker_with_panic_fallback(
-            move || {
-                for (folder, command) in received {
-                    if let Err(error) = record(&kernels, &folder, &command) {
-                        tracing::debug!(error = %error, "observed PR creation was not recorded");
+        drop(
+            crate::kernel::core_effect_worker::spawn_worker_with_panic_fallback(
+                move || {
+                    for (folder, command) in received {
+                        if let Err(error) = record(&kernels, &folder, &command) {
+                            tracing::debug!(error = %error, "observed PR creation was not recorded");
+                        }
                     }
-                }
-            },
-            || tracing::warn!("observed PR creation recording stopped after a panic"),
-        ));
+                },
+                || tracing::warn!("observed PR creation recording stopped after a panic"),
+            ),
+        );
         Self {
             commands: std::sync::Mutex::new(commands),
         }

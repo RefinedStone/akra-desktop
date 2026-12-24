@@ -13,7 +13,9 @@ adapter/inbound/{cli,gateway,admin_api,telegram_bot} -> kernel_protocol, applica
 kernel_protocol -> core + application port + domain
 application services -> inbound ports + outbound ports + domain
 adapter/outbound -> application ports + domain
-composition -> kernel_protocol + core + application + adapter/outbound
+kernel -> core + application + kernel_protocol + domain
+adapter/inbound/gateway -> kernel (`src/kernel/mod.rs` 가 다시 내보내는 이름만)
+composition -> kernel + kernel_protocol + core + application + adapter/outbound
 ```
 
 클라이언트의 **런타임 실행 흐름**은 다음과 같습니다.
@@ -44,6 +46,7 @@ Desktop / CLI 요청 -> Gateway 또는 로컬 command port
 | `application/port/outbound` | application service가 요구하는 integration capability | service 구현, 구체 integration 상세 |
 | `domain` | 순수 invariant, validation, decision, state transition | async runtime, IO, logging, UI, DB, filesystem, Git 호출 |
 | `adapter/outbound` (package `akra-outbound`) | app-server, DB, filesystem, Git, GitHub, Telegram integration | business policy |
+| `kernel` | 실행 중인 저장소 커널: 호스트 스레드, 런타임, effect 실행, 사건 기록, 관찰자, 호스트 주기에 붙은 기능 | 객체 조립, adapter, transport, composition |
 | `composition` | dependency 생성과 concrete wiring | domain decision |
 
 Mapping은 adapter와 `kernel_protocol`에 둡니다. Composition에서 inbound adapter를 부르는 파일은 Gateway

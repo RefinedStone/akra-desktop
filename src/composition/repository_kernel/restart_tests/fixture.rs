@@ -24,7 +24,6 @@ use crate::application::service::issue_decision::IssueDecisionService;
 use crate::application::service::issue_intervention::IssueInterventionService;
 use crate::application::service::issue_policy::{IssuePolicyService, issue_policy_version};
 use crate::application::service::issue_triage::IssueTriageService;
-use crate::composition::native_client_runtime::tests::{RecordedTurns, recording_runtime_for_test};
 use crate::domain::issue_automation::IssueAutomationSnapshot;
 use crate::domain::issue_automation::autonomy::IssueAutonomyLevel;
 use crate::domain::issue_automation::coordinator::{IssueWorkCheckpoint, IssueWorkOrder};
@@ -35,6 +34,7 @@ use crate::domain::issue_work::{
     IssueComparisonBasis, IssueFieldHash, IssueProjectScope, IssueProvider, IssueReference,
     IssueSharedCopy,
 };
+use crate::kernel::native_client_runtime::tests::{RecordedTurns, recording_runtime_for_test};
 
 const GATED_POLICY: &str = r#"
 [binding.github]

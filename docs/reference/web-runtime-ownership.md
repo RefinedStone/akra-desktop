@@ -226,7 +226,7 @@ cargo test --locked --lib common_web_conversation_port
 npm --prefix desktop test -- test/tunnelUserService.test.ts test/managedTunnelControl.test.ts test/delegatedChatDriverLifecycle.test.ts test/delegatedChatController.test.ts
 cargo test --locked --lib delegation_driver_registration_and_replies_are_connection_bound
 cargo test --locked --lib delegation_lost_submit_ack_is_observed_without_resend_and_result_survives_restart
-cargo test --locked --lib composition::kernel_host::simulation
+cargo test --locked --lib kernel::kernel_host::simulation
 cargo test --locked --test architecture_boundaries -- --exact web_execution_stays_outside_kernel_and_domain only_composition_imports_the_chatgpt_shim_host
 ```
 
