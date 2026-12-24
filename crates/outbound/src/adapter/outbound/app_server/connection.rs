@@ -1914,6 +1914,37 @@ impl AppServerConnection {
         self.send_request("turn/interrupt", serde_json::to_value(params)?)
     }
 
+    /// 턴을 멈추고 `thread/read` 가 그 턴의 끝을 보일 때까지 제한된 시간만 기다린다. interrupt 의 응답은 끝난 증거로 쓰지 않는다.
+    pub(super) fn interrupt_turn_until_ended(
+        &mut self,
+        thread_id: &str,
+        turn_id: &str,
+    ) -> Result<()> {
+        // 이미 끝난 턴의 interrupt 는 실패한다. 그래서 실패해도 끝났는지 읽어 본다.
+        let interrupted = self.interrupt_turn(TurnInterruptParams {
+            thread_id: thread_id.to_string(),
+            turn_id: turn_id.to_string(),
+        });
+        let deadline = Instant::now() + self.config.interrupt_total_timeout;
+        let mut delay = self.config.interrupt_retry_backoff;
+        loop {
+            if self
+                .read_thread(thread_id, true)?
+                .thread
+                .shows_ended_turn(turn_id)
+            {
+                return Ok(());
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                interrupted?;
+                bail!("app-server did not show the end of the turn in time");
+            }
+            thread::sleep(delay.min(remaining));
+            delay *= 2;
+        }
+    }
+
     fn interrupt_turn_with_event_sender_classified(
         &mut self,
         params: TurnInterruptParams,

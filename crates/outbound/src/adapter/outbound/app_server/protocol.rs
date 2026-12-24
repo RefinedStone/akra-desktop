@@ -774,6 +774,18 @@ pub(super) struct ThreadRecord {
     pub(super) turns: Vec<ThreadTurnRecord>,
 }
 
+impl ThreadRecord {
+    pub(super) fn shows_ended_turn(&self, turn_id: &str) -> bool {
+        self.turns.iter().any(|turn| {
+            turn.id == turn_id
+                && matches!(
+                    turn.status.as_str(),
+                    Some("completed" | "interrupted" | "failed")
+                )
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SessionSourceValue {
     Cli,
@@ -881,6 +893,8 @@ pub(super) struct ThreadTurnRecord {
     // item schemas are varied and evolving, so raw Value is parsed by turn_notifications::to_conversation_message.
     #[serde(default)]
     items: Vec<Value>,
+    #[serde(default)]
+    status: Value,
 }
 
 #[derive(Debug, Clone, Deserialize)]
