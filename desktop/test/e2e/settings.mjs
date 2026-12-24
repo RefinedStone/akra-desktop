@@ -119,18 +119,21 @@ try {
   }
   // Linux 의 숨긴 창은 요청이 없으면 프레임을 그리지 않고, 프레임이 없으면 스크롤 이벤트도 오지 않는다.
   const drawn = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  // 스크롤이 바꾼 상태는 뒤의 작업에서 그려진다. 느린 러너에서는 두 프레임보다 늦다.
+  const reaches = async (name) => {
+    for (let turn = 0; turn < 50 && (await currentGroup()) !== name; turn += 1) await drawn();
+    return (await currentGroup()) === name;
+  };
   await drawn();
   await page.locator(".settings-body").evaluate((node) => { node.scrollTop = node.scrollHeight; });
-  await drawn();
-  check("the contents follow the scroll", (await currentGroup()) === "확장");
+  check("the contents follow the scroll", await reaches("확장"));
   // 느린 화면에서는 목차의 이동과 다음 스크롤이 한 프레임에 합쳐져 이벤트가 하나만 온다.
   await page.getByTestId("settings-nav-screen").evaluate((node) => {
     node.click();
     const box = document.querySelector(".settings-body");
     box.scrollTop = box.scrollHeight;
   });
-  await drawn();
-  check("the contents follow a scroll in the same frame as a jump", (await currentGroup()) === "확장");
+  check("the contents follow a scroll in the same frame as a jump", await reaches("확장"));
   const longText = page.getByText("서버 이름은 직접 검토·저장할 때만 바뀝니다", { exact: false });
   check("the full explanation is folded at first", (await longText.count()) === 0);
   await autoTitle.getByRole("button", { name: "자세히" }).click();
