@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 use std::sync::{Condvar, Mutex, mpsc};
 use std::thread::ThreadId;
 
-pub(super) const RESTART_WAIT: Duration = Duration::from_secs(10);
-pub(super) const HOST_WAIT: Duration = Duration::from_secs(5);
+// Watchdogs with room for a slow CI runner. No test waits for their end.
+pub(super) const RESTART_WAIT: Duration = Duration::from_secs(30);
+pub(super) const HOST_WAIT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Phase {
