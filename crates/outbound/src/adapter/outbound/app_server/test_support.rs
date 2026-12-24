@@ -139,6 +139,7 @@ pub fn fake_codex_script() -> &'static str {
 import json
 import os
 import sys
+import time
 
 log_path = os.environ.get("AKRA_FAKE_APP_SERVER_LOG")
 scenario = os.environ.get("AKRA_FAKE_APP_SERVER_SCENARIO", "")
@@ -240,6 +241,11 @@ for line in sys.stdin:
     request = json.loads(line)
     log_request(request)
     method = request.get("method")
+    if method == "initialized" and should_fail_once("invalid_utf8_once"):
+        # Let the client finish its handshake before the connection fails.
+        time.sleep(0.1)
+        sys.stdout.buffer.write(b"\xff\n")
+        sys.stdout.flush()
     if "id" not in request:
         continue
 
