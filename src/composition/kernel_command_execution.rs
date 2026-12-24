@@ -86,7 +86,7 @@ pub(crate) fn build_with_gateway(
         UnreachableAnswers {
             no_gateway: unreachable_answer("The Akra Gateway is not running. Start it.")?,
             held_elsewhere: unreachable_answer(
-                "Another process (a TUI) runs the kernel of this repository. Use that process, or close it.",
+                "Another Akra process runs the kernel of this repository. Use that process, or close it.",
             )?,
             gateway_too_old: unreachable_answer(
                 "The running Akra Gateway is an older version than this program. Restart the Gateway.",
@@ -318,7 +318,7 @@ impl KernelCommandPort for CommandOnlyKernel {
                     .is_some_and(|held| held.owner == Some(KernelLockHolder::LegacyTui)) =>
             {
                 return unreachable_answer(
-                    "The repository kernel owns this workspace. Stop the legacy TUI and send this command through the Akra Gateway.",
+                    "An older Akra version runs the kernel of this repository. Close it and send this command through the Akra Gateway.",
                 );
             }
             /*
@@ -758,7 +758,7 @@ fn reset_failure(state: OperationState, records: &[RecordedKernelEvent]) -> anyh
 }
 
 /// The start of the error of a query that only a running Gateway kernel can answer.
-const UNREACHABLE_QUERY: &str = "kernel_unreachable: no kernel that the Akra Gateway runs answers this query (the Gateway is not running, or a TUI runs the kernel)";
+const UNREACHABLE_QUERY: &str = "kernel_unreachable: no kernel that the Akra Gateway runs answers this query (the Gateway is not running, or another Akra process runs the kernel)";
 
 fn protocol_error(error: KernelProtocolError) -> anyhow::Error {
     KernelCallError {

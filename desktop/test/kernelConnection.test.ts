@@ -147,14 +147,14 @@ describe("kernel connection", () => {
     expect(h.requests("akra/kernel/query").length - before).toBe(4);
   });
 
-  it("explains a refused attach when the TUI holds the repository", async () => {
+  it("shows the cause that the server gives for a refused attach", async () => {
     const h = harness();
     h.connection.connectionChanged(true);
     const attached = h.connection.show("/repo");
-    h.fail(h.requests("akra/kernel/attach")[0], -32012, "the repository kernel runs in another process (pid 42)");
+    h.fail(h.requests("akra/kernel/attach")[0], -32012, "`/repo` is an Akra parallel slot worktree");
     await attached;
     expect(h.view().phase).toBe("failed");
-    expect(h.view().message).toContain("pid 42");
+    expect(h.view().message).toBe("`/repo` is an Akra parallel slot worktree");
   });
 
   it("attaches again when a panel opens or refreshes after a failed attach, and then reads the attention list", async () => {

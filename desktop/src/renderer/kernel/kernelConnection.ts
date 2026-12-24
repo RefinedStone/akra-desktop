@@ -1,6 +1,6 @@
 // 같은 Gateway 접속에서 저장소 커널에 한 번 붙고, 열린 패널의 관심 영역만 읽는다.
 // 개요와 이슈 목록은 서로 다른 조회 계약을 쓰며, 이슈를 읽는 동안 모델 턴을 만들지 않는다.
-import { JsonRpcError, type JsonRpcClient } from "../rpc/jsonRpcClient";
+import type { JsonRpcClient } from "../rpc/jsonRpcClient";
 import { verificationBlockReason, verificationTargetKey, type TaskVerificationRequests, type TaskVerificationRequestView, type TaskVerificationTarget } from "./taskVerificationActions";
 import type { ConfirmTaskCriterionWaiverRequest, ConfirmIssueBindingResumeRequest, ConfirmIssueAutonomyRequest, ConfirmIssueAutomationModeRequest, ConfirmIssueDecisionRequest, IssueConfirmationResponse } from "../../shared/issueConfirmation";
 import type { ConfirmIssueCommentRequest } from "../../shared/issueConfirmation";
@@ -21,7 +21,6 @@ import {
   type IssueEventReference,
   type IssuesPageAnswer,
   KERNEL_METHOD,
-  KERNEL_UNAVAILABLE,
   KERNEL_VIEW_QUERIES,
   type KernelCommand,
   type KernelEvent,
@@ -206,9 +205,6 @@ const CLIENT_NAME = "akra-desktop";
 const ISSUE_PAGE_SIZE = 50;
 
 function failureMessage(error: unknown): string {
-  if (error instanceof JsonRpcError && error.code === KERNEL_UNAVAILABLE) {
-    return `커널에 붙을 수 없습니다. 같은 저장소에서 TUI 가 실행 중이면 TUI 를 닫으세요. (${error.message})`;
-  }
   return error instanceof Error ? error.message : String(error);
 }
 

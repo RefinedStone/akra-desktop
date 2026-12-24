@@ -6370,7 +6370,7 @@
   "reasons": [
     {
       "name": "kernel_unreachable",
-      "summary": "No kernel that the Akra Gateway runs can take the command. `message` gives the cause: the Gateway is not running, or another process (a TUI) runs the kernel of this repository.",
+      "summary": "No kernel that the Akra Gateway runs can take the command. `message` gives the cause: the Gateway is not running, or another Akra process runs the kernel of this repository.",
       "next": [
         {
           "step": "ask_user"
@@ -7026,7 +7026,7 @@
     {
       "name": "kernel_unavailable",
       "code": -32012,
-      "summary": "The kernel cannot be reached. Another process (a TUI) may run the kernel of that repository, or the kernel stopped.",
+      "summary": "The kernel cannot be reached. Another Akra process may run the kernel of that repository, or the kernel stopped.",
       "next": [
         {
           "step": "ask_user"
