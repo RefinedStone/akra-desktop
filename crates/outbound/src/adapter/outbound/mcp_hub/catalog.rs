@@ -37,6 +37,7 @@ impl CodexMcpHubBackend {
         };
         let identity = format!("{fingerprint}:{generation:?}");
         let mut catalogs = Vec::new();
+        let mut answered = false;
         let mut failure = None;
         for server in registered_servers_in(&document) {
             if document
@@ -56,6 +57,7 @@ impl CodexMcpHubBackend {
             if let Some(key) = &key {
                 match cache.lookup(key, now) {
                     Ok(Some(catalog)) => {
+                        answered = true;
                         catalogs.push(catalog);
                         continue;
                     }
@@ -100,10 +102,12 @@ impl CodexMcpHubBackend {
                     tracing::warn!(error = %error, "MCP catalog cache write failed");
                 }
             }
+            answered |= successful || !catalog.tools.is_empty();
             catalogs.push(catalog);
         }
+        // 실패한 서버의 빈 목록은 답이 아니다. 답한 서버가 없으면 "검색 결과 없음" 이 아니라 오류이다.
         match failure {
-            Some(error) if catalogs.is_empty() => Err(error),
+            Some(error) if !answered => Err(error),
             _ => Ok(catalogs),
         }
     }
