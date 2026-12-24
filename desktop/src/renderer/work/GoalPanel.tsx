@@ -105,14 +105,19 @@ function PlanChanges({ before, after, reason }: { before: GoalTask[]; after: Goa
 }
 
 function PlanEditor({ goal, send, close }: { goal: Goal; send: Send; close(): void }) {
-  const [draft, setDraft] = useState<GoalTask[]>(goal.tasks);
+  // 고치기 시작한 계획이다. 그사이에 계획이 바뀌면 이 글은 남기고 저장만 막는다.
+  const [base] = useState(goal);
+  const [draft, setDraft] = useState<GoalTask[]>(base.tasks);
   const [reason, setReason] = useState("");
   const [selected, select] = useState((goal.tasks[goal.index] ?? goal.tasks[0])?.id ?? "");
   const picker = useRef<HTMLSelectElement>(null);
   useEffect(() => { picker.current?.focus(); }, []);
+  const outdated = goal.revision !== base.revision;
+  const untouched = draft === base.tasks && !reason;
+  useEffect(() => { if (outdated && untouched) close(); }, [outdated, untouched]);
   const issued = useRef(new Set([...goal.tasks, ...(goal.planBeforeEdit ?? [])].map(task => task.id)));
-  const key = { id: goal.id, revision: goal.revision };
-  const completed = goal.index;
+  const key = { id: base.id, revision: base.revision };
+  const completed = base.index;
   const lines = (text: string) => text.split("\n").map(value => value.trim()).filter(Boolean);
   const change = (index: number, value: Partial<GoalTask>) => setDraft(tasks =>
     tasks.map((task, i) => i === index ? { ...task, ...value } : task));
@@ -172,10 +177,11 @@ function PlanEditor({ goal, send, close }: { goal: Goal; send: Send; close(): vo
     <label>계획 변경 이유
       <input value={reason} onChange={event => setReason(event.target.value)} />
     </label>
+    {outdated && !untouched && <p role="alert">그사이에 목표가 바뀌어 이 수정은 저장할 수 없습니다. 필요한 글을 복사하고 ‘수정 취소’를 누른 뒤 다시 수정하세요.</p>}
     <div className="goal-actions goal-edit-actions">
       <button type="button" disabled={draft.length >= 32} onClick={add}>단계 추가</button>
       <button type="button" onClick={close}>수정 취소</button>
-      <button className="primary" type="button" onClick={() => void send({
+      <button className="primary" type="button" disabled={outdated} onClick={() => void send({
         action: "edit", ...key, reason: reason.trim(), tasks: draft.map((task, index) => index < completed ? task : ({
           ...task, title: task.title.trim(), scope: (task.scope ?? "").trim(),
           deliverables: lines((task.deliverables ?? []).join("\n")),
@@ -424,7 +430,6 @@ function GoalDetails({ goal, head, tail, account, accountItem, error, newGoal, o
   const [report, setReport] = useState(false);
   // 메뉴에서 연 칸만 닫는다. 읽고 있는 정보와 기록은 상태가 바뀌어도 남는다.
   useEffect(() => { setSection(open => open === "linkPr" || open === "publish" ? null : open); setReport(false); }, [phase]);
-  useEffect(() => { setEditing(false); }, [revision]);
   const automation = useAutomation({ title: goal.goal, goal, change: enabled => void send({ action: "auto", id, revision, enabled }) });
   const act = async (move: GoalMove) => {
     if (move === "edit") return setEditing(true);
@@ -475,7 +480,7 @@ function GoalDetails({ goal, head, tail, account, accountItem, error, newGoal, o
       </div>
     </header>
     {editing ? <>
-      <div className="goal-scroll"><PlanEditor key={revision} goal={goal} send={send} close={() => setEditing(false)} /></div>
+      <div className="goal-scroll"><PlanEditor goal={goal} send={send} close={() => setEditing(false)} /></div>
       {error && <footer className="goal-next">{error}</footer>}
     </> : <>
       <div className="goal-scroll">

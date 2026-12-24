@@ -698,6 +698,20 @@ try {
   await restored.getByTestId("goal-plan-changes").waitFor();
   const edited = writes.at(-1).tasks;
   assert.deepEqual(edited, longPlan.map(task => task.id === "T16" ? { ...task, title: "검수" } : task));
+  // 고치는 동안 목표가 바뀌면 쓰던 글은 남고 저장만 막힌다. 고친 것이 없으면 새 계획으로 돌아간다.
+  const saved = writes.length;
+  await restored.getByRole("button", { name: "계획 수정", exact: true }).click();
+  await restored.getByLabel("T1 · 작업명").fill("쓰던 작업명");
+  change({ revision: 3 });
+  await restored.getByRole("alert").filter({ hasText: "그사이에 목표가 바뀌어" }).waitFor();
+  assert.equal(await restored.getByLabel("T1 · 작업명").inputValue(), "쓰던 작업명");
+  assert.ok(await restored.getByRole("button", { name: "수정 저장" }).isDisabled());
+  await restored.getByRole("button", { name: "수정 취소" }).click();
+  await restored.getByRole("button", { name: "계획 수정", exact: true }).click();
+  await restored.getByLabel("T1 · 작업명").waitFor();
+  change({ revision: 4 });
+  await restored.getByLabel("T1 · 작업명").waitFor({ state: "detached" });
+  assert.equal(writes.length, saved);
   assert.equal(await composer.inputValue(), "차단 해제 후 직접 전송할 초안");
   // 근거, 보고, 질문이 길어도 단추 줄은 보인다.
   const many = Array.from({ length: 24 }, (_, i) => `긴 완료 기준 ${i + 1} · ` + "확인할 내용 ".repeat(12));
