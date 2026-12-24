@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
@@ -9,6 +10,17 @@ const job = (text, name) => text.match(new RegExp('^  ' + name + ':\\n([\\s\\S]*
 const pr = workflow('dev-pr-checks');
 const after = workflow('dev-after-merge');
 const full = workflow('native-pr-checks');
+
+test('the Node surface gate and CI Scope run every script test', () => {
+  const surfaces = readFileSync(new URL('./check_node_surfaces.sh', import.meta.url), 'utf8');
+  const globs = [...surfaces.matchAll(/^\s*(?:python3 -I -B )?(scripts\/\S+\.test\.(?:mjs|py))/gm)]
+    .map(([, glob]) => new RegExp('^' + glob.replaceAll('.', '\\.').replaceAll('*', '[^/]*') + '$'));
+  const tests = execFileSync('git', ['ls-files', 'scripts/*.test.*'], { cwd: new URL('..', import.meta.url), encoding: 'utf8' })
+    .trim().split('\n');
+  assert.ok(tests.length > 40);
+  assert.deepEqual(tests.filter(file => !globs.some(glob => glob.test(file))), []);
+  assert.match(job(full, 'scope'), /run: node --test scripts\/\*\.test\.mjs\n/);
+});
 
 test('small dev PR runs cancel only the same PR and always create the required gate', () => {
   assert.match(events(pr), /pull_request:/);

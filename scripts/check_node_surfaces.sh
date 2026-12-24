@@ -4,7 +4,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"
 
-for command_name in node npm; do
+for command_name in node npm python3; do
   if ! command -v "${command_name}" >/dev/null 2>&1; then
     echo "check_node_surfaces: ${command_name} is required" >&2
     exit 1
@@ -49,29 +49,12 @@ printf '\n==> validation tool argument checks\n'
 node --test docs/plan/17-akra-desktop/scripts/client_count_validation.test.mjs
 
 printf '\n==> CI, agent planning, and approval-package tests\n'
+# Globs, so a new script test joins the gate without a second list.
 node --test \
   .agents/skills/akra-deliver/scripts/pr-review-state.test.mjs \
-  scripts/agent/check-agent-docs.test.mjs \
-  scripts/agent/guard-tool-use.test.mjs \
-  scripts/ci-scope.test.mjs \
-  scripts/ci-quality-bench.test.mjs \
-  scripts/ci-quality-cargo-deny.test.mjs \
-  scripts/agent-plan.test.mjs \
-  scripts/ci-plan-inputs.test.mjs \
-  scripts/ci-impact-plan.test.mjs \
-  scripts/ci-dev-plan.test.mjs \
-  scripts/ci-dev-execution.test.mjs \
-  scripts/ci-dev-control.test.mjs \
-  scripts/ci-dev-workflows.test.mjs \
-  scripts/configure-release-tags.test.mjs \
-  scripts/ci-rust-test-profile.test.mjs \
-  scripts/ci-quality-codeql.test.mjs \
-  scripts/ci-quality-codeql-sarif.test.mjs \
-  scripts/ci-quality-dependency-review.test.mjs \
-  scripts/npm-audit-gate.test.mjs \
-  scripts/pr-validation-approval-package.test.mjs \
-  scripts/pr-validation-rollout-evidence.test.mjs \
-  scripts/windows-vault-live.test.mjs
+  scripts/agent/*.test.mjs \
+  scripts/*.test.mjs
+python3 -I -B scripts/sonar-unpack-report.test.py
 
 printf '\n==> admin browser behavior tests\n'
 node --test assets/admin/scripts/*.test.mjs
