@@ -1858,6 +1858,8 @@ pub(super) fn load_review_center_pending_inbox_rows(
         .context("failed to decode review center inbox rows")
 }
 
+const RECENT_REVIEW_HISTORY_LIMIT: i64 = 100;
+
 pub(super) fn load_review_center_recent_history_rows(
     connection: &Connection,
     workspace_root: &str,
@@ -1867,19 +1869,23 @@ pub(super) fn load_review_center_recent_history_rows(
             "SELECT review_id, thread_id, event_kind, summary, recorded_at
              FROM review_center_history
              WHERE workspace_root = ?1
-             ORDER BY recorded_at DESC, sequence DESC",
+             ORDER BY recorded_at DESC, sequence DESC
+             LIMIT ?2",
         )
         .context("failed to prepare review center history query")?;
     let rows = statement
-        .query_map(params![workspace_root], |row| {
-            Ok(ReviewCenterHistoryEntry {
-                review_id: row.get(0)?,
-                thread_id: row.get(1)?,
-                event_kind: row.get(2)?,
-                summary: row.get(3)?,
-                recorded_at: row.get(4)?,
-            })
-        })
+        .query_map(
+            params![workspace_root, RECENT_REVIEW_HISTORY_LIMIT],
+            |row| {
+                Ok(ReviewCenterHistoryEntry {
+                    review_id: row.get(0)?,
+                    thread_id: row.get(1)?,
+                    event_kind: row.get(2)?,
+                    summary: row.get(3)?,
+                    recorded_at: row.get(4)?,
+                })
+            },
+        )
         .context("failed to iterate review center history rows")?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .context("failed to decode review center history rows")
