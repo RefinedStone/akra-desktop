@@ -1666,6 +1666,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   the browser panel. Each window keeps a navigation history of views and opened threads (top-bar buttons,
   `Cmd/Ctrl` `[` `]`, mouse back and forward buttons; a deleted thread is skipped). `Cmd/Ctrl+F` finds text
   in the user and agent messages of the open thread, turn by turn. Messages and code blocks have copy buttons.
+  In the terminal, `Ctrl+C` on Windows copies the selection when there is one and interrupts otherwise; `Ctrl+V` pastes.
+  `Ctrl+Shift+C` and `Ctrl+Shift+V` do the same on Windows and Linux. **고른 출력을 대화에 넣기** adds the selected
+  output to the draft of the open thread as a code block; it does not send.
   In an empty composer the arrow keys recall sent prompts (kept in the window's local storage). While the
   window is not focused, a finished or failed turn and a new approval request raise an OS notification that
   names the thread and opens it on click. The taskbar overlay (Windows) or Dock badge (macOS)

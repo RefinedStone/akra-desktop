@@ -16,11 +16,13 @@ interface TerminalTab {
   exited: boolean;
 }
 
-export function TerminalDock({ bridge }: { bridge: TerminalBridge }) {
+/** `onQuote` 는 고른 출력을 열린 대화의 초안에 넣는다. 넣을 대화가 없으면 없다. */
+export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQuote?(text: string): void }) {
   const threadCwd = useDesktopStore((state) => state.transcript?.cwd ?? null);
   const open = useUiStore((state) => state.terminalOpen);
   const [tabs, setTabs] = useState<TerminalTab[]>([]);
   const [activeKey, setActiveKey] = useState<number | null>(null);
+  const [selection, setSelection] = useState<{ key: number; text: string } | null>(null);
   const nextKey = useRef(1);
 
   const addTab = () => {
@@ -62,6 +64,9 @@ export function TerminalDock({ bridge }: { bridge: TerminalBridge }) {
           <Icon name="plus" size={14} />
         </button>
         <span className="bar-spacer" />
+        {onQuote && selection?.key === activeKey && selection.text.trim() && (
+          <button type="button" className="subtle-button" onClick={() => onQuote(selection.text)} data-testid="terminal-quote">고른 출력을 대화에 넣기</button>
+        )}
         <button type="button" className="icon-button" title="터미널 숨기기" onClick={() => useUiStore.setState({ terminalOpen: false })}>
           <Icon name="close" size={14} />
         </button>
@@ -75,6 +80,7 @@ export function TerminalDock({ bridge }: { bridge: TerminalBridge }) {
             visible={open && tab.key === activeKey}
             onOpened={({ cwd }) => updateTab(tab.key, { title: folderName(cwd) })}
             onExited={() => updateTab(tab.key, { exited: true })}
+            onSelection={(text) => setSelection(text ? { key: tab.key, text } : null)}
           />
         ))}
       </div>
