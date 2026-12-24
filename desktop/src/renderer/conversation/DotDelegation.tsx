@@ -153,16 +153,22 @@ export function DotJobsLine() {
 
 function DotJob({ job, name, actions, onQuote }: { job: Delegation; name: string; actions: DotActions; onQuote?(text: string): void }) {
   const view = dotCardView(job, name);
-  const [result, setResult] = useState<string | null>(null);
+  /** 결과 읽기의 끝이다. `null` 은 아직 읽는 중이다. */
+  const [read, setRead] = useState<{ text: string | null; error: string | null } | null>(null);
+  const [reads, setReads] = useState(0);
+  const result = read?.text;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const done = view.tone === "result";
   useEffect(() => {
     if (!done) return;
     let live = true;
-    void actions.result(job.id).then((text) => { if (live) setResult(text); }, () => undefined);
+    setRead(null);
+    void actions.result(job.id).then((text) => { if (live) setRead({ text, error: null }); }, (failure: unknown) => {
+      if (live) setRead({ text: null, error: failureText(failure instanceof Error ? failure.message : String(failure)) });
+    });
     return () => { live = false; };
-  }, [actions, job.id, done]);
+  }, [actions, job.id, done, reads]);
 
   const act = async (work: () => Promise<string | null>) => {
     setBusy(true);
@@ -190,11 +196,14 @@ function DotJob({ job, name, actions, onQuote }: { job: Delegation; name: string
       {view.message && <p className="muted">{view.message}</p>}
       {done && (
         <>
-          <p className="delegation-text dot-job-result" data-testid="dot-job-result">{result ?? "결과를 읽는 중…"}</p>
+          {read?.error
+            ? <p className="error" role="alert">결과를 읽지 못했습니다. {read.error}</p>
+            : <p className="delegation-text dot-job-result" data-testid="dot-job-result">{!read ? "결과를 읽는 중…" : result || "결과 글이 없습니다."}</p>}
           {view.usage && <p className="muted">{view.usage}</p>}
         </>
       )}
       <div className="dot-card-actions">
+        {read?.error && <button type="button" className="button" onClick={() => setReads((count) => count + 1)}>다시 시도</button>}
         {done && result && <button type="button" className="button primary" data-testid="dot-handoff" disabled={!onQuote}
           title={onQuote ? undefined : "다른 앱에서 열려 있는 동안 넘길 수 없습니다"} onClick={() => onQuote?.(result)}>Codex 에 넘기기</button>}
         {done && result && <button type="button" className="button" onClick={() => void navigator.clipboard.writeText(result)}>복사</button>}
