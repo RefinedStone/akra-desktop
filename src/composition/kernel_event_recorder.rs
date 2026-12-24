@@ -380,4 +380,58 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn an_effect_waits_for_its_own_batch_and_a_dropped_batch_never_blocks_it() {
+        struct NoEffects;
+        impl crate::core::runtime::CoreEffectExecutor for NoEffects {
+            fn run_effect(
+                &self,
+                _: crate::core::app::CoreEffect,
+            ) -> Option<crate::core::app::CoreInput> {
+                None
+            }
+        }
+        let (_inputs, receiver) = crate::core::runtime::core_input_channel();
+        let waker = crate::core::runtime::CoreRuntime::new(NoEffects, receiver).input_waker();
+        let record = |sequence| {
+            vec![RecordedKernelEvent {
+                sequence,
+                ..started("turn")
+            }]
+        };
+        let wait_for = |recorder: &KernelEventRecorder, sequence| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !recorder.has_finished(sequence, &waker) {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the write should finish"
+                );
+                std::thread::yield_now();
+            }
+        };
+        let (permit, permits) = mpsc::channel();
+        let log = Arc::new(SlowLog {
+            permits: Mutex::new(permits),
+            stored: Mutex::new(Vec::new()),
+        });
+        let one_batch = serde_json::to_vec(&record(1)).unwrap().len() as u64;
+        let recorder =
+            KernelEventRecorder::start_with_limit(log.clone(), "/repo".to_string(), one_batch * 2);
+        recorder.record(record(1));
+        recorder.record(record(2));
+        // The backlog is full: this batch is dropped.
+        recorder.record(record(3));
+        assert!(!recorder.has_finished(1, &waker));
+
+        permit.send(()).unwrap();
+        wait_for(&recorder, 1);
+        assert!(!recorder.has_finished(2, &waker));
+        assert!(!recorder.has_finished(3, &waker));
+
+        permit.send(()).unwrap();
+        wait_for(&recorder, 3);
+        assert!(recorder.health().degraded);
+        assert_eq!(log.stored.lock().expect("log should lock").len(), 2);
+    }
 }
