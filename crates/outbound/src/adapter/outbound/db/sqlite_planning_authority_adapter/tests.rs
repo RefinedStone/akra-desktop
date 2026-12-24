@@ -9054,6 +9054,44 @@ fn concurrent_review_updates_keep_every_inbox_item() {
 }
 
 #[test]
+fn recent_review_history_returns_only_the_newest_entries() {
+    let workspace_dir = temp_workspace("review-center-recent-history-limit");
+    let adapter = SqlitePlanningAuthorityAdapter::new();
+    let entry = |review_id: &str| {
+        ReviewCenterHistoryEntry::new(
+            review_id,
+            "thread-a",
+            "review_requested",
+            "needs review",
+            "2026-07-06T00:30:00Z",
+        )
+    };
+    adapter
+        .append_history_entry(&workspace_dir, &entry("oldest"))
+        .expect("first history entry should persist");
+    authority_connection(&workspace_dir)
+        .execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 150)
+             INSERT INTO review_center_history
+                 (workspace_root, review_id, thread_id, event_kind, summary, recorded_at)
+             SELECT workspace_root, 'filler-' || i, thread_id, event_kind, summary, recorded_at
+             FROM review_center_history, n",
+            [],
+        )
+        .expect("filler history should persist");
+    adapter
+        .append_history_entry(&workspace_dir, &entry("newest"))
+        .expect("last history entry should persist");
+
+    let history = adapter
+        .load_recent_history(&workspace_dir)
+        .expect("history should load");
+    assert_eq!(history.len(), 100);
+    assert_eq!(history[0].review_id, "newest");
+    assert!(history.iter().all(|entry| entry.review_id != "oldest"));
+}
+
+#[test]
 fn same_review_id_in_two_threads_keeps_both_inbox_items() {
     // Regression: the inbox key was (workspace_root, review_id), so a second thread whose approval had the
     // same target item id overwrote the first thread's pending row.
