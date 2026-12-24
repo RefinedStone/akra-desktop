@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -239,6 +239,35 @@ describe("git file actions", () => {
     expect(await runGitFileAction(root, "discard", "renamed.txt")).toEqual({ ok: true });
     expect(await statuses()).toEqual({});
     expect([existsSync(join(root, "a.txt")), existsSync(join(root, "renamed.txt"))]).toEqual([true, false]);
+  });
+
+  it("discards an unstaged rename and keeps what was staged at the old path", async () => {
+    const lines = Array.from({ length: 20 }, (_, index) => `line ${index}\n`).join("");
+    const { root, git, write, text, statuses } = repository({ "old.txt": lines, "a.txt": "a\n" });
+    const rename = (from: string, to: string) => {
+      renameSync(join(root, from), join(root, to));
+      git("add", "-N", to);
+    };
+    rename("old.txt", "new.txt");
+    expect(await statuses()).toEqual({ "new.txt": " R" });
+    expect(await runGitFileAction(root, "discard", "new.txt")).toEqual({ ok: true });
+    expect([text("old.txt"), existsSync(join(root, "new.txt"))]).toEqual([lines, false]);
+    expect(await statuses()).toEqual({});
+
+    write("old.txt", lines + "staged\n");
+    git("add", "old.txt");
+    rename("old.txt", "new.txt");
+    expect(await runGitFileAction(root, "discard", "new.txt")).toEqual({ ok: true });
+    expect(text("old.txt")).toBe(lines + "staged\n");
+    expect(await statuses()).toEqual({ "old.txt": "M " });
+
+    // 스테이지한 이름 바꾸기 다음의 이름 바꾸기이다. 이전 경로(new.txt)는 HEAD 에 없고 index 에만 있다.
+    git("reset", "-q", "--hard");
+    git("mv", "old.txt", "new.txt");
+    rename("new.txt", "newer.txt");
+    expect(await runGitFileAction(root, "discard", "newer.txt")).toEqual({ ok: true });
+    expect([text("new.txt"), existsSync(join(root, "newer.txt"))]).toEqual([lines, false]);
+    expect(await statuses()).toEqual({ "new.txt": "R " });
   });
 
   it("discards a detected copy without changing its existing source", async () => {

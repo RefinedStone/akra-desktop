@@ -307,6 +307,8 @@ export function discardCommands(status: string, pathspec: string, originalPathsp
   if (status.startsWith("A") || status.startsWith("C")) return [["rm", "-f", "-q", "--", pathspec]];
   // 이름을 바꾼 파일은 새 경로를 지우고 이전 경로를 되살린다.
   if (status.startsWith("R") && originalPathspec) return [["rm", "-f", "-q", "--", pathspec], restore(originalPathspec)];
+  // 스테이지하지 않은 이름 바꾸기이다. 이전 경로는 index 에 남아 있다. HEAD 로 되살리면 스테이지한 변경을 잃는다.
+  if (status.endsWith("R") && originalPathspec) return [["rm", "-f", "-q", "--", pathspec], ["restore", "--worktree", "--", originalPathspec]];
   return [restore(pathspec)];
 }
 
@@ -397,7 +399,7 @@ export async function planGitFileAction(cwdInput: unknown, action: unknown, path
   if (await anyContentFilter(file.root, [file.relativePath, ...(original ? [original.relativePath] : [])])) return refuse(FILTER_MESSAGE);
   if (action === "stage") return plan([["add", "-A", "--", file.pathspec]]);
   // 이전 경로에 새 파일이 생겼으면 되살릴 때 그 파일을 덮어쓴다.
-  if (change.status.startsWith("R") && original && (await pathFingerprint(original.target))) {
+  if (change.status.includes("R") && original && (await pathFingerprint(original.target))) {
     return refuse(`이전 경로(${change.originalPath})에 다른 파일이 있습니다. 그 파일을 옮긴 뒤에 다시 하십시오.`);
   }
   return plan(discardCommands(change.status, file.pathspec, original?.pathspec ?? null));
@@ -452,7 +454,7 @@ export async function executeGitFilePlan(plan: GitFilePlan): Promise<GitActionRe
   // Reject a stale plan before even the first destructive command executes.
   if (!(await gitFilePlanIsCurrent(plan))) return { ok: false, message: CHANGED_SINCE_CONFIRMATION };
   for (const args of plan.commands) {
-    if (plan.action === "discard" && plan.status.startsWith("R") && plan.originalPath) {
+    if (plan.action === "discard" && plan.status.includes("R") && plan.originalPath) {
       const original = await repositoryFile(plan.cwd, plan.originalPath);
       // A new file at the former name must not be clobbered by rename restore.
       if (await pathFingerprint(original.target)) return { ok: false, message: CHANGED_SINCE_CONFIRMATION };
