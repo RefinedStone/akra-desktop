@@ -2833,7 +2833,7 @@ fn an_interrupted_slot_with_submodules_shows_how_to_release_it() {
     .expect("submodule folder should resolve");
     assert!(
         slot.worktree_label
-            .contains("git submodule deinit --all --force"),
+            .contains("their local commits, run `git submodule deinit --all --force`"),
         "{slot:?}"
     );
     assert!(
