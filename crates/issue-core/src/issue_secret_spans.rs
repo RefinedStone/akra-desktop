@@ -94,7 +94,7 @@ fn secret_ranges(text: &str) -> Vec<Range<usize>> {
             let Some(after_separator) = after_key.strip_prefix(['=', ':']) else {
                 continue;
             };
-            let value = assigned_value_range(text, text.len() - after_separator.len());
+            let value = assigned_value_range(text, start, text.len() - after_separator.len());
             if text[value.clone()].chars().count() >= MIN_SECRET_VALUE_CHARS {
                 ranges.push(value);
             }
@@ -160,13 +160,14 @@ fn ends_with_color_code(head: &str) -> bool {
 }
 
 /// 구분자 바로 뒤(`start`)에서 시작하는 값의 범위이다. Markdown 표시와 여는 인용 부호는 값이 아니다.
-fn assigned_value_range(text: &str, start: usize) -> Range<usize> {
+fn assigned_value_range(text: &str, key_start: usize, start: usize) -> Range<usize> {
     let line_start = text[..start].rfind('\n').map_or(0, |offset| offset + 1);
-    let mut open_code = open_code_run(&text[line_start..start]);
+    let line_code = open_code_run(&text[line_start..start]);
+    let key_code = key_code_run(text, line_start, key_start, start).unwrap_or(line_code);
     let mut rest = &text[start..];
     // `키:` 값, **키:** 값: 키를 닫는 표시를 건너뛴다. 코드 표시를 닫으면 그 뒤는 코드가 아니다.
     let mut after_marks = rest;
-    let mut code_after_marks = open_code;
+    let mut code_after_marks = key_code;
     loop {
         if code_after_marks > 0 && backtick_run(after_marks) == code_after_marks {
             after_marks = &after_marks[code_after_marks..];
@@ -179,7 +180,6 @@ fn assigned_value_range(text: &str, start: usize) -> Range<usize> {
     }
     if after_marks.starts_with(char::is_whitespace) {
         rest = after_marks;
-        open_code = code_after_marks;
     }
     let mut value_text = rest.trim_start();
     // 값을 감싼 강조 표시는 인용 부호나 코드 표시 앞에 있을 때만 건너뛴다.
@@ -193,15 +193,11 @@ fn assigned_value_range(text: &str, start: usize) -> Range<usize> {
         let code = code_value_range(text, value_start + run, run);
         // 앞 문장의 홀수 백틱(Don`t)도 열린 코드로 보인다. 표시가 구분자에 붙어 있고 그 뒤가 문장일 때만 키를 닫은
         // 것으로 본다.
-        let closes_key = open_code == run
+        let closes_key = line_code == run
+            && key_code == run
             && !text[start..value_start].contains(char::is_whitespace)
             && text[code.clone()].contains(char::is_whitespace);
         if !closes_key {
-            let blank = |mark: char| mark.is_whitespace() || matches!(mark, '*' | '_');
-            if text[code.clone()].chars().all(blank) {
-                // `키:` `값`: 첫 표시는 키를 닫았고 다음 표시가 값을 연다.
-                return code_value_range(text, (code.end + run).min(text.len()), run);
-            }
             return code;
         }
     }
@@ -211,6 +207,16 @@ fn assigned_value_range(text: &str, start: usize) -> Range<usize> {
         return escaped_quote_value_range(text, text.len() - content.len() + 1, quote);
     }
     quoted_value_range(text, value_start)
+}
+
+/// 키 바로 앞의 백틱이 연 코드가 구분자(`start`)에서 아직 열려 있으면 그 길이이다. 앞 문장의 홀수 백틱(Don`t)은
+/// 세지 않는다. 키 바로 앞에 백틱이 없으면 답하지 않는다.
+fn key_code_run(text: &str, line_start: usize, key_start: usize, start: usize) -> Option<usize> {
+    let before_key = text[line_start..key_start.max(line_start)].trim_end_matches(|mark: char| {
+        mark.is_ascii_alphanumeric() || matches!(mark, '*' | '_' | '-' | '.' | '"' | '\'')
+    });
+    let opening = line_start + before_key.trim_end_matches('`').len();
+    (opening < line_start + before_key.len()).then(|| open_code_run(&text[opening..start]))
 }
 
 fn backtick_run(text: &str) -> usize {
@@ -338,6 +344,10 @@ mod tests {
             "Don`t share `password:` `hunter2 hunter2`",
             "Don`t share **`password:`** `hunter2hunter2`",
             "Don`t share `password:` hunter2hunter2",
+            "Don`t share `**password:**` `hunter2 hunter2`",
+            "Don`t share `access_password:` `hunter2 hunter2`",
+            "Don`t share `password`:`hunter2 hunter2`",
+            "`비밀`password:`hunter2 hunter2`",
             "비밀번호는 ` 없이 쓴다. password: `hunter2hunter2` 이다",
             "Authorization: Bearer **`hunter2hunter2`**",
             "Authorization: Bearer `hunter2hunter2`",
@@ -348,6 +358,32 @@ mod tests {
             let copy = masked(text);
             assert!(!copy.contains("hunter2"), "{text} -> {copy}");
             assert!(copy.contains("***"), "{text} -> {copy}");
+        }
+    }
+
+    #[test]
+    fn a_code_value_ends_at_its_own_mark() {
+        for (text, copy) in [
+            ("password: `________` 를 쓴다", "password: `***` 를 쓴다"),
+            ("password: `____ ____` 를 쓴다", "password: `***` 를 쓴다"),
+            (
+                "`password:` `********` 를 쓴다",
+                "`password:` `***` 를 쓴다",
+            ),
+            (
+                "Don`t share `password:` `hunter2hunter2` 뒤의 설명",
+                "Don`t share `password:` `***` 뒤의 설명",
+            ),
+            (
+                "password: ` ` 는 비운다. 다음 단계는 `other-value-here` 이다",
+                "password: ` ` 는 비운다. 다음 단계는 `other-value-here` 이다",
+            ),
+            (
+                "password:` ` 는 비운다. 다음 단계는 `other-value-here` 이다",
+                "password:` ` 는 비운다. 다음 단계는 `other-value-here` 이다",
+            ),
+        ] {
+            assert_eq!(masked(text), copy);
         }
     }
 
