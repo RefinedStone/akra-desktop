@@ -66,6 +66,20 @@ try {
   assert.deepEqual(await rows("billing"), ["작업 25번", "작업 1번", "작업 3번", "작업 5번", "작업 7번"], "a thread that just finished stays in the short list");
   console.log("PASS a thread that just worked is a recent thread");
 
+  // 위의 줄에 둘째 줄이 생겨도 포인터 밑의 줄은 제자리에 있다. 포인터가 떠나면 둘째 줄이 보인다.
+  const target = folder("shop").getByTestId("thread-entry").nth(1), done = folder("billing").getByTestId("thread-entry").filter({ hasText: "작업 3번" });
+  status("thread-3", "active");
+  await done.locator(".status-mark-running").waitFor();
+  await target.hover();
+  const place = await target.boundingBox();
+  assert.ok(place.y > (await done.boundingBox()).y, "the thread that finishes is above the pointer");
+  status("thread-3", "idle");
+  await done.locator(".status-mark-unread").waitFor();
+  assert.deepEqual(await target.boundingBox(), place, "a row does not move under the pointer when a row above it changes");
+  await page.mouse.move(900, 400);
+  await done.getByText("읽지 않음", { exact: true }).waitFor();
+  console.log("PASS rows keep their height while the pointer is over the list");
+
   await folder("shop").getByTestId("project-toggle").click();
   await folder("shop").getByTestId("thread-entry").first().waitFor({ state: "detached" });
   gateway.sendServerRequest("local", { id: "approval-1", method: "item/commandExecution/requestApproval",

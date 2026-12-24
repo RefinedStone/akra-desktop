@@ -51,11 +51,18 @@ function FleetBadge() {
   return count > 0 ? <span className="badge badge-warn" data-testid="fleet-badge">{count}</span> : null;
 }
 
-function ThreadRow({ thread, folder, showFolder, usual, row, pinned, onTogglePin, actions, onArchived, onOpenThread }: {
+/** 폴더 안의 줄에 이유나 다른 브랜치가 있어서 둘째 줄이 필요한지이다. */
+function needsSecondLine({ thread, group }: AttentionThread, usual: string | null | undefined): boolean {
+  return group === "mine" || group === "read" || (thread.branch !== null && thread.branch !== usual);
+}
+
+function ThreadRow({ thread, folder, showFolder, secondLine, usual, row, pinned, onTogglePin, actions, onArchived, onOpenThread }: {
   thread: WorkspaceThread;
   folder: string;
   /** 폴더로 묶지 않은 목록에서는 줄에 폴더 이름을 쓴다. */
   showFolder: boolean;
+  /** 둘째 줄의 자리이다. 포인터가 목록 위에 있는 동안은 내용이 바뀌어도 자리를 지킨다. */
+  secondLine: boolean;
   /** 폴더의 흔한 브랜치이다. 같은 것은 줄에 쓰지 않는다. */
   usual: string | null;
   row?: AttentionThread;
@@ -112,7 +119,7 @@ function ThreadRow({ thread, folder, showFolder, usual, row, pinned, onTogglePin
             {thread.forkedFromId && <span className="badge badge-fork" title="다른 대화에서 분기한 대화입니다" data-testid="fork-badge">분기</span>}
             {thread.title}
           </span>
-          {(showFolder || reason || branch) && (
+          {secondLine && (
             <span className="thread-sub">
               {showFolder && <span className="thread-folder">{folderName(folder)}</span>}
               {reason && <span className="thread-reason" title={reason} data-testid="thread-reason">{reason}</span>}
@@ -547,7 +554,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const items = useFleetItems();
   const recent = useMemo(() => attentionThreads(listed, marks, items), [listed, marks, items]);
   // 누르려는 순간에 줄이 바뀌지 않도록, 포인터가 목록 위에 있으면 순서를 지킨다 (현황판과 같다).
-  const [frozen, setFrozen] = useState<{ folders: string[]; threads: string[] } | null>(null);
+  const [frozen, setFrozen] = useState<{ folders: string[]; threads: string[]; tall: Set<string> } | null>(null);
   const folders = useMemo(() => (frozen ? [...listed].sort(inOrder(frozen.folders, folder => folder.cwd)) : listed), [frozen, listed]);
   const rows = useMemo(() => (frozen ? [...recent].sort(inOrder(frozen.threads, row => row.thread.id)) : recent), [frozen, recent]);
   const { pinned, toggle } = useThreadPins(connection?.endpoint ?? null, rows);
@@ -555,7 +562,8 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const pinnedRows = rows.filter(row => pinned.has(row.thread.id));
   const usual = useMemo(() => new Map(listed.map((folder) => [folder.cwd, usualBranch(folder.threads)])), [listed]);
   const renderThread = (row: AttentionThread, showFolder = true) =>
-    <ThreadRow key={row.thread.id} thread={row.thread} folder={row.thread.cwd} showFolder={showFolder} usual={usual.get(row.thread.cwd) ?? null} row={row} pinned={pinned.has(row.thread.id)}
+    <ThreadRow key={row.thread.id} thread={row.thread} folder={row.thread.cwd} showFolder={showFolder}
+      secondLine={showFolder || (frozen ? frozen.tall.has(row.thread.id) : needsSecondLine(row, usual.get(row.thread.cwd)))} usual={usual.get(row.thread.cwd) ?? null} row={row} pinned={pinned.has(row.thread.id)}
       onTogglePin={togglePin} actions={connection?.phase === "connected" ? threadActions : undefined}
       onArchived={setArchived} onOpenThread={onOpenThread} />;
   const view = useUiStore((state) => state.view);
@@ -586,7 +594,8 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
         </button>
       </div>
       <div className="sidebar-scroll" onMouseLeave={() => setFrozen(null)}
-        onMouseEnter={() => setFrozen({ folders: listed.map(folder => folder.cwd), threads: recent.map(row => row.thread.id) })}>
+        onMouseEnter={() => setFrozen({ folders: listed.map(folder => folder.cwd), threads: recent.map(row => row.thread.id),
+          tall: new Set(recent.filter(row => needsSecondLine(row, usual.get(row.thread.cwd))).map(row => row.thread.id)) })}>
         {/* 원격 구역은 맨 위에 둔다. 로컬 스레드가 많으면 아래에 둔 구역은 스크롤해야 보여서 없는 것처럼 보인다. */}
         {accountHost && <DotsSection key={`dots:${accountHost}`} host={accountHost} onOpenThread={onOpenRemoteThread} />}
         {accountHost && <ChatsSection key={`chats:${accountHost}`} host={accountHost} onReload={onReloadChats} />}
