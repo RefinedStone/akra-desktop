@@ -40,22 +40,27 @@ const detailReads = [];
 const cancellations = [];
 const retries = [];
 let migrationReason;
+/** 조회의 종류마다 부른 수이다. `held` 에 약속을 넣으면 그 종류의 답을 그때까지 미룬다. */
+const reads = {}, held = {};
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   kernel: {
     kernel: "fixture-repo",
     queries: {},
     onRequest(method, params) {
       if (method === "akra/kernel/query") {
+        // 입력창 옆의 dot 일은 대화를 정해서 같은 조회를 따로 부른다. 패널의 읽기와 섞지 않는다.
+        const type = params.query?.source_thread_id ? "dot" : params.query?.type, replyAfter = held[type];
+        reads[type] = (reads[type] ?? 0) + 1;
         switch (params.query?.type) {
           case "delegations":
-            return { result: { type: "delegations", delegations: [...records.values()] } };
+            return { replyAfter, result: { type: "delegations", delegations: [...records.values()] } };
           case "delegation":
             detailReads.push(params.query.id);
             return { result: { type: "delegation", delegation: records.get(params.query.id) ?? null } };
           case "delegation_result":
             return { result: { type: "delegation_result", text: params.query.id === finished.id ? "First line.\nSecond line." : null } };
           case "delegation_backends":
-            return { result: { type: "delegation_backends",
+            return { replyAfter, result: { type: "delegation_backends",
               chatgpt_chat: migrationReason
                 ? { state: "unavailable", reason: migrationReason, account_match: "unknown", tunnel: { host: false, manual: false } }
                 : { state: "ready", account_match: "mismatch", tunnel: { host: true, readiness: "login_required", manual: false } },
@@ -312,6 +317,39 @@ try {
   await detail.getByText("완료", { exact: false }).first().waitFor();
   await panel.getByTestId("delegation-job-fixture-retried").getByText("완료", { exact: true }).waitFor();
   console.log("PASS a kernel event updates the list and the open delegation without a refresh");
+
+  // 백엔드의 확인은 Gateway 가 Codex 를 띄우는 비싼 조회이다. 이벤트가 몰려도 부르지 않고, 장부 읽기도 쌓이지 않는다.
+  const hold = (type) => { let release; held[type] = new Promise((resolve) => { release = () => { delete held[type]; resolve(); }; }); return release; };
+  const settle = () => page.waitForTimeout(300);
+  await settle();
+  const busy = record("fixture-busy", "queued");
+  records.set(busy.id, busy);
+  gateway.sendKernelEvent({ type: "delegations", revision: 8 });
+  await panel.getByTestId("delegation-job-fixture-busy").click();
+  await detail.getByRole("button", { name: "위임 취소" }).waitFor();
+  await settle();
+  const before = { ...reads };
+  const releaseList = hold("delegations");
+  for (let revision = 9; revision < 29; revision += 1) gateway.sendKernelEvent({ type: "delegations", revision });
+  await settle();
+  assert.equal(reads.delegations, before.delegations + 1, "changes during a read do not queue more reads");
+  await detail.getByRole("button", { name: "위임 취소" }).click();
+  await detail.getByText("취소됨", { exact: false }).waitFor();
+  assert.deepEqual(cancellations, [running.id, busy.id], "the person can cancel while the list is still being read");
+  releaseList();
+  await panel.getByTestId("delegation-job-fixture-busy").getByText("취소됨", { exact: true }).waitFor();
+  await settle();
+  assert.equal(reads.delegations, before.delegations + 2, "one read after the held one brings the latest list");
+  assert.equal(reads.delegation_backends, before.delegation_backends, "events and commands never check the backends");
+
+  const releaseBackends = hold("delegation_backends");
+  await refresh.click();
+  records.set("fixture-late", record("fixture-late", "queued"));
+  gateway.sendKernelEvent({ type: "delegations", revision: 30 });
+  await panel.getByTestId("delegation-job-fixture-late").waitFor();
+  assert.equal(reads.delegation_backends, before.delegation_backends + 1, "the person's refresh checks the backends once");
+  releaseBackends();
+  console.log("PASS bursts of events coalesce, never start a backend check, and never block a cancel");
 
   await panel.getByRole("button", { name: "새 위임", exact: true }).click();
   await input.fill(instruction);
