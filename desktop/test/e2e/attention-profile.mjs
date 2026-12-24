@@ -42,6 +42,8 @@ async function choices(view, marked) {
     assert.equal(await row.getByText(/^고정 · /).count(), 0);
   }
   assert.equal(await row.count(), 1);
+  // 배지는 "할 일 N개" 와 같다: 미룬 일은 세지 않는다.
+  assert.equal(await view.getByTestId("fleet-badge").count(), marked ? 0 : 1);
 }
 async function choose(view, name) {
   await view.getByTestId("fleet-menu").click();

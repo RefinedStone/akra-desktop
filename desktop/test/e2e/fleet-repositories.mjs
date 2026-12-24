@@ -52,6 +52,9 @@ try {
   await page.getByTestId("thread-entry").first().waitFor();
   await page.getByTestId("thread-entry").first().click();
   await page.waitForFunction(() => document.querySelector('[data-testid="kernel-identity"], [data-testid="composer-input"]'));
+  // 현황판을 열지 않아도 배지가 모든 저장소의 할 일을 센다.
+  const badge = page.getByTestId("fleet-badge");
+  await badge.filter({hasText:/^2$/}).waitFor();
   await page.getByTestId("fleet-open").click();
   const row = path => page.getByTestId("fleet-row").and(page.locator(`[data-workspace="${path.replaceAll("\\","\\\\")}"]`));
   const selected = row(a), other = row(b);
@@ -85,6 +88,7 @@ try {
   await page.getByRole("button",{name:"새로 고침",exact:true}).click();
   await unknown.getByText("second 의 할 일은 모릅니다. 커널이 답하지 않습니다.").waitFor();
   await total.getByText("할 일 1개").waitFor();
+  await badge.filter({hasText:/^1$/}).waitFor();
   assert.equal(await other.count(),0,"an unanswered repository is unknown, not an old list");
   await selected.getByText("Changed in the attached repository").waitFor({timeout:5000});
   assert.deepEqual(attaches,[a],"background reads never attach another kernel");

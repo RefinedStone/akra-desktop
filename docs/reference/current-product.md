@@ -1646,19 +1646,18 @@ The Gateway records the external documents that a thread mentions, without a mod
 - Fleet is one list of what the user must do in every listed workspace folder (plan 53). It joins kernel attention,
   unanswered approvals and questions, failed turns, and ChatGPT goals that need the user, in three groups:
   "답을 기다리는 일" (work stands still until an answer), "확인할 결과" (failed or unconfirmed), and "제안". Chips filter the
-  whole page by repository. Below it are unread and running threads; other threads stay in the sidebar. When fleet opens, and on
-  **새로 고침**, it reads the folders that are not attached through `akra/kernel/fleet_attention`;
-  **새로 고침** also reads the attached kernel again. The Gateway reads only
+  whole page by repository. Below it are unread and running threads; other threads stay in the sidebar. Folders that are not
+  attached are read through `akra/kernel/fleet_attention` on connection, when fleet opens, every minute while the
+  window is visible, and on **새로 고침**, which also reads the attached kernel again. The Gateway reads only
   existing kernels: it does not attach, create a repository identity or start a kernel. Folders that share a kernel
   count once. A folder whose kernel does not answer is listed as unknown with **연결**, never as empty.
   An approval row shows the command and reason and is answered in place. Failure details and the PR registration
   decision work only for the attached repository; a row of another repository offers to connect first. Opening an item
   selects that workspace and checks the kernel, item ID and revision against the attached kernel before navigating.
   Pin and "1시간 미루기" are in the row menu, stay kernel-scoped on this device, and send no answer: a snoozed item moves
-  to "미룬 일 N" and still counts in the badge. The sidebar badge counts only the attached repository's kernel items
-  plus approval marks. A task opens its exact ID; a decision opens its issue coordinate. The PR link shows
+  to "미룬 일 N". The sidebar badge shows the same number as "할 일 N개": every repository, without snoozed items. A task opens its exact ID; a decision opens its issue coordinate. The PR link shows
   the requested PR number and reports when the current validation record no longer matches it.
-  (`desktop/src/renderer/kernel/fleetDemands.ts`, `desktop/src/renderer/views/Fleet.tsx`)
+  (`desktop/src/renderer/kernel/fleetFeed.ts`, `desktop/src/renderer/kernel/fleetDemands.ts`, `desktop/src/renderer/views/Fleet.tsx`)
 - Desktop settings (plan 26 U2): the settings dialog opens from the app menu ("설정…", `Cmd/Ctrl+,`), the
   sidebar footer, and the command palette. It fills the app window (plan 52). The contents on the left list five groups
   ("화면", "대화와 AI", "연결", "알림과 전원", "확장") and follow the scroll; all groups are in one scrolling page. "확장 관리" in the
