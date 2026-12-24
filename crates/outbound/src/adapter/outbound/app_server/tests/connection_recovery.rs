@@ -302,7 +302,14 @@ fn a_failed_planning_turn_on_the_shared_app_server_is_stopped_by_its_interrupt()
 
     assert!(error.to_string().contains("has ended"), "{error:#}");
     assert!(fake.adapter.lock_unfinished_shared_turns().is_empty());
-    assert_eq!(fake.requests().last().unwrap()["method"], "turn/interrupt");
+    let methods = fake.requests();
+    let methods = methods.iter().map(|request| &request["method"]);
+    let after_interrupt = methods.skip_while(|method| *method != "turn/interrupt");
+    assert_eq!(
+        after_interrupt.collect::<Vec<_>>(),
+        ["turn/interrupt", "thread/read", "thread/read"],
+        "the end is confirmed only after the thread is no longer active"
+    );
 }
 
 #[test]

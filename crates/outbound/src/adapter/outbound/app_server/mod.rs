@@ -1648,17 +1648,7 @@ impl CodexAppServerAdapter {
         )
         .and_then(|mut connection| {
             connection.initialize()?;
-            if ephemeral_thread {
-                // app-server 는 ephemeral thread 의 턴을 읽어 주지 않는다. interrupt 의 성공 응답이 유일한 증거이다.
-                connection
-                    .interrupt_turn(protocol::TurnInterruptParams {
-                        thread_id: thread_id.to_string(),
-                        turn_id: turn_id.to_string(),
-                    })
-                    .map(|_| ())
-            } else {
-                connection.interrupt_turn_until_ended(thread_id, turn_id)
-            }
+            connection.interrupt_turn_until_ended(thread_id, turn_id, ephemeral_thread)
         });
         let Err(error) = ended else {
             return format!("turn {turn_id} has ended; a new connection confirmed it");

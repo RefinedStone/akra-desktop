@@ -341,9 +341,14 @@ for line in sys.stdin:
         if scenario == "stream_contract_violation_unreadable" and params.get("includeTurns"):
             send_error(request_id, "forced thread/read failure")
             continue
-        if scenario == "stream_contract_violation_ephemeral" and params.get("includeTurns"):
-            send_error(request_id, "ephemeral threads do not support includeTurns")
-            continue
+        if scenario == "stream_contract_violation_ephemeral":
+            if params.get("includeTurns"):
+                send_error(request_id, "ephemeral threads do not support includeTurns")
+                continue
+            # The interrupt answer comes before the turn ends.
+            reads_after_interrupt += 1
+            if reads_after_interrupt == 1:
+                record["status"] = {"type": "active", "activeFlags": []}
         if interrupted_turn and params.get("includeTurns"):
             # The interrupt answer comes before the turn ends.
             reads_after_interrupt += 1
