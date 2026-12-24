@@ -9,6 +9,7 @@ const GH_TIMEOUT_MS = 20_000;
 const OUTPUT_LIMIT = 8 << 20;
 const MAX_COMMENT_CHARS = 2_000;
 const MAX_PROMPT_CHARS = 20_000;
+const MAX_CHECK_NAME_CHARS = 240;
 /** Project 항목을 한 번에 읽는 수이다 (GraphQL 의 상한). */
 const PROJECT_PAGE_SIZE = 100;
 /** Project 항목을 읽는 최대 페이지 수이다. 넘으면 뒤의 항목은 읽지 않는다. */
@@ -87,6 +88,10 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       url title
+      commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) {
+        totalCount
+        nodes { ... on CheckRun { name conclusion detailsUrl } ... on StatusContext { context state targetUrl } }
+      } } } } }
       reviewThreads(first: 100) {
         totalCount
         nodes { isResolved path line comments(first: 20) { totalCount nodes { author { login } body } } }
@@ -150,7 +155,18 @@ function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…(생략)` : text;
 }
 
-/** 해결되지 않은 리뷰 코멘트로 새 스레드의 첫 메시지를 만든다. 보내기는 사용자가 한다. */
+interface RawCheckContext {
+  name?: string;
+  conclusion?: string | null;
+  detailsUrl?: string | null;
+  context?: string;
+  state?: string;
+  targetUrl?: string | null;
+}
+
+const FAILED_CONTEXTS = new Set(["FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "CANCELLED"]);
+
+/** 실패한 CI 검사와 해결되지 않은 리뷰 코멘트로 새 스레드의 첫 메시지를 만든다. 보내기는 사용자가 한다. */
 export function reviewPrompt(json: string): string {
   const pull = (JSON.parse(json) as {
     data?: {
@@ -158,6 +174,7 @@ export function reviewPrompt(json: string): string {
         pullRequest?: {
           url?: string;
           title?: string;
+          commits?: { nodes?: Array<{ commit?: { statusCheckRollup?: { contexts?: { totalCount?: number; nodes?: RawCheckContext[] } } | null } }> };
           reviewThreads?: {
             totalCount?: number;
             nodes?: Array<{
@@ -174,7 +191,16 @@ export function reviewPrompt(json: string): string {
   if (!pull?.url) throw new Error("PR 을 찾을 수 없습니다.");
   const threads = pull.reviewThreads?.nodes ?? [];
   const open = threads.filter((thread) => thread.isResolved === false);
-  const lines = [`다음 PR 의 해결되지 않은 리뷰 코멘트를 확인하고 반영해 주세요.`, `PR: ${pull.url} (${pull.title ?? ""})`, ""];
+  const contexts = pull.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts;
+  const checks = contexts?.nodes ?? [];
+  const failed = checks.filter((check) => FAILED_CONTEXTS.has(check.conclusion ?? check.state ?? ""));
+  const asks = [...(failed.length ? ["실패한 CI 검사의 원인을 찾아 고쳐 주세요."] : []), ...(open.length || !failed.length ? ["해결되지 않은 리뷰 코멘트를 확인하고 반영해 주세요."] : [])];
+  const lines = [`다음 PR 의 ${asks.join(" ")}`, `PR: ${pull.url} (${pull.title ?? ""})`, ""];
+  if (failed.length) {
+    lines.push("실패한 CI 검사:", ...failed.map((check) => `- ${clip(check.name ?? check.context ?? "?", MAX_CHECK_NAME_CHARS)} ${check.detailsUrl ?? check.targetUrl ?? ""}`.trim()));
+    if ((contexts?.totalCount ?? checks.length) > checks.length) lines.push(`(검사 ${contexts?.totalCount}개 중 앞의 ${checks.length}개만 읽었습니다. 나머지는 PR 에서 확인하세요.)`);
+    lines.push("");
+  }
   if (open.length === 0) lines.push("(해결되지 않은 리뷰 코멘트가 없습니다.)");
   open.forEach((thread, index) => {
     lines.push(`${index + 1}. ${thread.path ?? "(파일 없음)"}${thread.line ? `:${thread.line}` : ""}`);

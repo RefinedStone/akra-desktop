@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { command, type CommandId, COMMANDS, commandForKey, PALETTE_ORDER } from "../../shared/commands";
+import { command, type CommandId, COMMANDS, commandForKey, commandMatches, PALETTE_ORDER } from "../../shared/commands";
 import { Icon, type IconName } from "../design/icons";
+import type { Panel } from "../extensions/panelDefinitions";
 import { openCommitActions } from "../git/openCommitActions";
 import { nextAttentionPlace, type AttentionPlace } from "../kernel/attentionNavigation";
 import { currentFleet } from "../kernel/fleetFeed";
@@ -13,6 +14,7 @@ interface PaletteEntry {
   icon: IconName;
   label: string;
   hint: string;
+  matches?(needle: string): boolean;
   run(): void;
 }
 
@@ -76,13 +78,15 @@ function paletteCommands(onOpenThread: (id: string) => void): PaletteEntry[] {
       icon: (spec.paletteIcon ?? "bolt") as IconName,
       label: spec.paletteTitle ?? spec.title,
       hint: spec.keyLabel ? `${MOD_KEY}${spec.keyLabel}` : "",
+      matches: (needle) => commandMatches(spec, needle),
       run: () => handlers[id]?.(),
     };
   });
 }
 
-export function CommandPalette({ onOpenThread, startChat }: {
-  onOpenThread(threadId: string): void; startChat(mode: "chat" | "goal"): void;
+/** `panels` 는 지금 쓸 수 있는 패널이다. 명령 표에 없는 것(목표, dot 일, 확장)도 이름으로 연다. */
+export function CommandPalette({ onOpenThread, startChat, panels }: {
+  panels: readonly Panel[]; onOpenThread(threadId: string): void; startChat(mode: "chat" | "goal"): void;
 }) {
   const folders = useDesktopStore((state) => state.folders);
   const [query, setQuery] = useState("");
@@ -93,10 +97,13 @@ export function CommandPalette({ onOpenThread, startChat }: {
       { id: "chatgpt-goal", icon: "stack", label: "목표 시작 · ChatGPT", hint: "새 목표", run: () => startChat("goal") },
     ];
     const dots: PaletteEntry[] = [{ id: "dots-cloud", icon: "sparkle", label: "Dots 켜기 / 끄기", hint: "", run: () => void toggleDotsCloud() }];
+    const tools = panels.filter(({ id }) => !COMMANDS.some((spec) => spec.id === id))
+      .map<PaletteEntry>(({ id, icon, label }) => ({ id, icon, label: `${label} 패널`, hint: "", run: () => togglePanel(id) }));
     const threads = allThreads(folders).map<PaletteEntry>((thread) => ({ id: thread.id, icon: "message", label: thread.title, hint: folderName(thread.cwd), run: () => onOpenThread(thread.id) }));
     const needle = query.trim().toLowerCase();
-    return [...paletteCommands(onOpenThread), ...chat, ...dots, ...threads].filter((entry) => entry.label.toLowerCase().includes(needle)).slice(0, PALETTE_LIMIT);
-  }, [folders, query, onOpenThread, startChat]);
+    return [...paletteCommands(onOpenThread), ...tools, ...chat, ...dots, ...threads]
+      .filter((entry) => entry.label.toLowerCase().includes(needle) || entry.matches?.(needle)).slice(0, PALETTE_LIMIT);
+  }, [folders, query, onOpenThread, startChat, panels]);
   const close = () => useUiStore.setState({ overlay: null });
   const run = (entry: PaletteEntry | undefined) => {
     if (!entry) return;

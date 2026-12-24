@@ -148,7 +148,6 @@ export function Home({ startChat, actions, request, onChooseFolder, onOpenThread
           <button type="button" className="button" onClick={() => startChat("chat")}><Icon name="message" size={15} />ChatGPT로 대화</button>
           <button type="button" className="button" onClick={() => startChat("goal")}><Icon name="stack" size={15} />목표 시작</button>
         </div>
-        {homeCwd && <WorkspaceRecovery key={`recovery:${homeCwd}`} cwd={homeCwd} request={request} />}
         {recent.length > 0 && <h3>이어서 하기</h3>}
         <ul className="recent" data-testid="resume-threads">
           {recent.map(({ thread, mark, reason }) => (
@@ -164,6 +163,7 @@ export function Home({ startChat, actions, request, onChooseFolder, onOpenThread
             </li>
           ))}
         </ul>
+        {homeCwd && <WorkspaceRecovery key={`recovery:${homeCwd}`} cwd={homeCwd} request={request} />}
       </div>
     </div>
   );

@@ -74,6 +74,19 @@ describe("hand-off prompt", () => {
     expect(prompt).not.toContain("resolved");
   });
 
+  it("asks to fix failed CI checks, with or without review comments", () => {
+    const json = (threads: unknown[], nodes: unknown[]) => JSON.stringify({ data: { repository: { pullRequest: { url: "https://github.com/acme/app/pull/7", title: "t", reviewThreads: { nodes: threads },
+      commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { totalCount: nodes.length + 1, nodes } } } }] } } } } });
+    const checks = [{ name: "unit", conclusion: "FAILURE", detailsUrl: "https://ci.example/1" }, { name: "lint", conclusion: "SUCCESS" }, { context: "legacy", state: "ERROR", targetUrl: null }, { name: "slow", conclusion: null }];
+    const only = reviewPrompt(json([], checks));
+    expect(only.split("\n")[0]).toBe("다음 PR 의 실패한 CI 검사의 원인을 찾아 고쳐 주세요.");
+    expect(only).toContain("실패한 CI 검사:\n- unit https://ci.example/1\n- legacy\n(검사 5개 중 앞의 4개만");
+    expect(only).not.toContain("lint");
+    const both = reviewPrompt(json([{ isResolved: false, path: "a.ts", line: 1, comments: { nodes: [{ author: { login: "k" }, body: "fix" }] } }], checks));
+    expect(both.split("\n")[0]).toContain("리뷰 코멘트를 확인하고");
+    expect(both).toContain("1. a.ts:1\nk: fix");
+  });
+
   it("says when a thread or the PR has more than one page", () => {
     const json = JSON.stringify({
       data: {
