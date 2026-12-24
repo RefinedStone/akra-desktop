@@ -1614,7 +1614,7 @@ export class DesktopSession {
       const summary = this.store.getWorkspaceThread(threadId);
       // Recovery of a missing fork origin must not overwrite a newer sidebar title
       // with metadata from an older thread/read or thread/resume response.
-      const olderThanSummary = summary !== undefined && summary.updatedAt > opened.thread.updatedAt;
+      const olderThanSummary = summary !== undefined && (summary.titleAt ?? summary.updatedAt) > opened.thread.updatedAt;
       if (opened.thread.id === threadId && !olderThanSummary) this.observeThreadName(opened.thread, titleReadRevision);
       const title = this.renamedThreads.get(threadId) ?? (olderThanSummary ? summary.title : undefined);
       if (uiClaim && opened.thread.id === threadId && !this.removedThreadIds.has(threadId) && this.agentUi?.enabled()) {

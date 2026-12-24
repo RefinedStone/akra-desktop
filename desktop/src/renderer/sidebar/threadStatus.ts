@@ -37,6 +37,13 @@ const MINUTE = 60;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
+/** `order` 의 차례로 놓는 비교이다. 거기에 없는 것은 뒤에 둔다. 포인터가 목록 위에 있는 동안 줄의 순서를 지킬 때 쓴다. */
+export function inOrder<T>(order: readonly string[], key: (item: T) => string): (left: T, right: T) => number {
+  const places = new Map(order.map((id, index) => [id, index]));
+  const place = (item: T) => places.get(key(item)) ?? order.length;
+  return (left, right) => place(left) - place(right);
+}
+
 /** `updatedAt`(Unix 초)에서 지금까지 지난 시간을 짧게 쓴다. */
 export function relativeAge(updatedAtSeconds: number, nowMs: number): string {
   const seconds = Math.max(0, Math.floor(nowMs / 1000) - updatedAtSeconds);

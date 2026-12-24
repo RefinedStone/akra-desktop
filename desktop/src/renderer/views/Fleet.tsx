@@ -18,7 +18,7 @@ import { useGoalFeed } from "../session/goalFeed";
 import { toast } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
 import { useThreadMarks } from "../sidebar/threadMarks";
-import { folderName, relativeAge, type ListedThread } from "../sidebar/threadStatus";
+import { folderName, inOrder, relativeAge, type ListedThread } from "../sidebar/threadStatus";
 import { FleetApproval, FleetFailure, useFailureReader, type FleetApprovalDecision, type ReadAttentionFailure } from "./FleetAttentionActions";
 
 /** shortcut: 작업 중과 읽을 것은 최근 30개까지만 그린다. 스레드가 수천 개일 때 화면이 느려지지 않게 한다. */
@@ -159,7 +159,7 @@ export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }
   const [picked, setPicked] = useState<string | null>(null);
   const open = rows.filter((row) => !row.snoozed), snoozed = rows.filter((row) => row.snoozed);
   open.sort((a, b) => Number(b.pinned) - Number(a.pinned));
-  if (frozen) open.sort((a, b) => place(frozen, a.demand.key) - place(frozen, b.demand.key));
+  if (frozen) open.sort(inOrder(frozen, (row) => row.demand.key));
   const repos = [...new Set(open.flatMap((row) => row.demand.workspace ?? []))];
   const repo = picked !== null && repos.includes(picked) ? picked : null;
   // 거르기는 화면 전체에 적용한다: 할 일, 미룬 일, 읽을 것, 작업 중.
@@ -227,10 +227,4 @@ export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }
       </div>
     </div>
   );
-}
-
-/** 새로 온 줄은 마지막에 놓는다. */
-function place(order: readonly string[], key: string): number {
-  const index = order.indexOf(key);
-  return index < 0 ? order.length : index;
 }
