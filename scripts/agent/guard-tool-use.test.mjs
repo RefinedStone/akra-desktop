@@ -122,7 +122,14 @@ test("the hook matchers send every edit tool to the guard", () => {
   const codex = matcher(".codex/hooks.json", (config) => config.hooks.PreToolUse[0].matcher);
   for (const tool of ["Bash", "Edit", "Write", "apply_patch"]) assert.match(tool, codex);
   const claude = matcher(".claude/settings.json", (config) => config.hooks.PreToolUse[0].matcher);
-  for (const tool of ["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit"]) assert.match(tool, claude);
+  for (const tool of ["Bash", "PowerShell", "Edit", "Write", "MultiEdit", "NotebookEdit"]) assert.match(tool, claude);
+});
+
+test("a PowerShell git push is checked the same way as Bash", () => {
+  const push = { tool_name: "PowerShell", tool_input: { command: "git push origin main" }, cwd: root };
+  assert.equal(decide(push, { root, identity: repoAccount, branch: onFeature }).block, true);
+  const status = { tool_name: "PowerShell", tool_input: { command: "git status" }, cwd: root };
+  assert.equal(decide(status, { root, identity: repoAccount, branch: onFeature }).block, false);
 });
 
 test("a generated file in a linked worktree is blocked when the session runs in the main checkout", () => {
