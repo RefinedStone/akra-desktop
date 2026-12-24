@@ -385,6 +385,111 @@ fn distributor_rechecks_visibility_after_final_pr_round_trip_before_integration_
     );
 }
 
+fn authority_queue_record(repo: &TempGitRepo) -> PlanningAuthorityDistributorQueueRecord {
+    SqlitePlanningAuthorityAdapter::load_runtime_projections(&repo.workspace_dir())
+        .expect("authoritative runtime projection should remain readable")
+        .distributor_queue_records
+        .into_iter()
+        .next()
+        .expect("queue record should persist")
+}
+
+#[test]
+fn an_unavailable_visibility_check_keeps_the_finished_delivery_active() {
+    let repo = TempGitRepo::new("distributor-visibility-unavailable");
+    let github = FakeGithubAutomationPort::ready();
+    let operations = github.operations.clone();
+    let visibility_error = github.repository_visibility_error.clone();
+    let service = test_parallel_mode_service_with_github(Arc::new(github));
+    enqueue_single_commit_ready_result(&service, &repo, "turn-visibility-unavailable");
+    let set_error = |error: Option<&str>| {
+        *visibility_error
+            .lock()
+            .expect("fake github visibility error mutex poisoned") = error.map(str::to_string);
+    };
+
+    set_error(Some("gh is offline"));
+    let _ = service.inspect_readiness(
+        &repo.workspace_dir(),
+        &PlanningRuntimeProjection::ready("prompt".into(), "queue".into(), None)
+            .with_workspace_present(true),
+    );
+    let offline = service
+        .process_distributor_queue(&repo.workspace_dir())
+        .expect("an unavailable check should be reported");
+
+    assert!(
+        offline
+            .iter()
+            .any(|notice| notice.contains("gh is offline")),
+        "the notice must name the failed check: {offline:?}"
+    );
+    assert!(
+        operations
+            .lock()
+            .expect("fake github operations mutex poisoned")
+            .is_empty(),
+        "nothing may be pushed while the target check cannot run"
+    );
+    let record = authority_queue_record(&repo);
+    assert_eq!(record.queue_state, ParallelModeQueueItemState::Queued);
+
+    set_error(None);
+    let online = service
+        .process_distributor_queue(&repo.workspace_dir())
+        .expect("the delivery should continue");
+    assert!(
+        online
+            .iter()
+            .any(|notice| notice.contains("distributor integrated queue head")),
+        "{online:?}"
+    );
+}
+
+#[test]
+fn a_visibility_check_that_fails_during_delivery_is_retried() {
+    let repo = TempGitRepo::new("distributor-visibility-unavailable-midway");
+    let github = FakeGithubAutomationPort::ready();
+    let operations = github.operations.clone();
+    let visibility_error = github.repository_visibility_error.clone();
+    let hook_error = visibility_error.clone();
+    github.set_boundary_hook(FakeGithubAutomationBoundary::SourcePushed, move || {
+        *hook_error
+            .lock()
+            .expect("fake github visibility error mutex poisoned") =
+            Some("gh is offline".to_string());
+    });
+    let service = test_parallel_mode_service_with_github(Arc::new(github));
+    enqueue_single_commit_ready_result(&service, &repo, "turn-visibility-midway");
+
+    service
+        .process_distributor_queue(&repo.workspace_dir())
+        .expect("the failed check should stop the delivery");
+    assert!(
+        operations
+            .lock()
+            .expect("fake github operations mutex poisoned")
+            .iter()
+            .all(|operation| operation.starts_with("push:")),
+        "no later remote effect may start after the failed check"
+    );
+    let record = authority_queue_record(&repo);
+    assert_eq!(record.queue_state, ParallelModeQueueItemState::Blocked);
+
+    *visibility_error
+        .lock()
+        .expect("fake github visibility error mutex poisoned") = None;
+    let retried = service
+        .process_distributor_queue(&repo.workspace_dir())
+        .expect("the delivery should be retried");
+    assert!(
+        retried
+            .iter()
+            .any(|notice| notice.contains("distributor integrated queue head")),
+        "{retried:?}"
+    );
+}
+
 // PR workflow가 required인 상태에서 `gh` 실행과 인증이 degraded라면 distributor는
 // branch push까지는 진행하되 PR 자동화를 이어갈 수 없으므로 queue head를
 // blocked로 남기고, slot lease와 session history를 실패 상태로 보존해야 한다.

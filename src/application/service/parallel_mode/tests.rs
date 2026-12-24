@@ -903,6 +903,7 @@ struct FakeGithubAutomationPort {
     repository_identity: Arc<Mutex<String>>,
     repository_visibility: GithubRepositoryVisibility,
     repository_visibility_after_inspection: Arc<Mutex<Option<(usize, GithubRepositoryVisibility)>>>,
+    repository_visibility_error: Arc<Mutex<Option<String>>>,
     ensured_pull_request: GithubAutomationPullRequest,
     base_branch: Arc<Mutex<Option<String>>>,
     head_branch: Arc<Mutex<Option<String>>>,
@@ -959,6 +960,7 @@ impl FakeGithubAutomationPort {
             ),
             repository_visibility: GithubRepositoryVisibility::Private,
             repository_visibility_after_inspection: Arc::new(Mutex::new(None)),
+            repository_visibility_error: Arc::new(Mutex::new(None)),
             repository_identity: Arc::new(Mutex::new("RefinedStone/codex-exec-loop".to_string())),
             ensured_pull_request: GithubAutomationPullRequest::new(
                 77,
@@ -1309,6 +1311,14 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
         &self,
         _repo_root: &str,
     ) -> anyhow::Result<GithubRepositoryVisibility> {
+        if let Some(error) = self
+            .repository_visibility_error
+            .lock()
+            .expect("fake github visibility error mutex poisoned")
+            .clone()
+        {
+            anyhow::bail!(error);
+        }
         if let Some((required_inspections, visibility)) = *self
             .repository_visibility_after_inspection
             .lock()
