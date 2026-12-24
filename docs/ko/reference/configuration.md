@@ -59,6 +59,8 @@ TOML table은 통째로 바꾸지 않고 leaf별로 병합합니다. unset은 �
 
     akra -c parallel.integration_branch=dev -c github.push_remote=origin parallel-tick
 
+`akra kernel`, `web`, `gateway`, `evidence`는 프로세스 설정 없이 실행하므로 `-c/--config`을 거절합니다. 같은 이유로 설정 파일의 `subprocess.timeout_secs`는 `akra kernel workspace`에 적용되지 않습니다. `AKRA_SUBPROCESS_TIMEOUT_SECS`를 쓰십시오.
+
 ## Task 전달 증거
 
 `parallel.evidence_mode`는 정확히 `observe` 또는 `enforce`를 받습니다. 기본 `observe`는

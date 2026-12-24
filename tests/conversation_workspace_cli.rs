@@ -75,6 +75,28 @@ impl Fixture {
 }
 
 #[test]
+fn a_command_without_process_configuration_refuses_an_override() {
+    let fixture = Fixture::new();
+    for command in [
+        &["kernel", "goal", "list"][..],
+        &["kernel", "workspace", "inventory", "--workspace", "."],
+        &["web", "watch", "one", "--human"],
+        &["gateway", "stop", "--json"],
+        &["evidence", "cleanup", "history", "."],
+    ] {
+        let args = [&["-c", "subprocess.timeout_secs=300"], command].concat();
+        let output = fixture.cli(&args).output().unwrap();
+        assert!(!output.status.success(), "{args:?} {output:?}");
+        let text = String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr);
+        assert!(
+            text.contains("-c/--config has no effect"),
+            "{args:?} {text}"
+        );
+    }
+}
+
+#[test]
 fn conversation_workspace_contract_and_non_mutating_inputs() {
     let fixture = Fixture::new();
     let spec: Value =
