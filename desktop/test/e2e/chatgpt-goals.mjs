@@ -61,6 +61,8 @@ const tasks = Array.from({ length: 8 }, (_, i) => ({
   acceptanceCriteria: [i === 3 ? "ci-check:17:Dev Gate" : "회귀 검증"],
 }));
 let authState = "loginRequired";
+// The first Gateway is an older one: Desktop has to read the goals on its own.
+let announcesChanges = false;
 // The first real preload/IPC round-trip uses the same synthetic list as the Rust service test.
 // The Gateway is still fake; subsequent state transitions are scripted below.
 const initial = JSON.parse(readFileSync(join(desktop, "../tests/fixtures/goal_contract_v1.json"), "utf8")).snapshot;
@@ -75,6 +77,9 @@ const gatewayOptions = {
   hosts: [host], dots: [], chats: [],
   appServer(method, params) {
     if (method === "goal/readiness") return { result: { state: authState } };
+    if (method === "goal/capabilities") return announcesChanges
+      ? { result: { version: 1, backendId: host, announcesChanges } }
+      : { error: { code: -32601, message: "모의 이전 Gateway" } };
     if (method === "thread/start") {
       starts.push(params);
       const lines = readFileSync(fake.THREAD_START_RECORDING, "utf8").trim().split("\n").map(line => JSON.parse(JSON.parse(line).text));
@@ -499,7 +504,10 @@ try {
   await gateway.close();
   gateway = null;
 
+  announcesChanges = true;
   gateway = await startGateway();
+  const announce = () => gateway.sendAppServerNotification("goal/changed", {}, host);
+  const change = fields => { Object.assign(goals[0], fields); announce(); };
   app = await launch();
   const restarted = await app.firstWindow();
   if (process.env.AKRA_QA_CAPACITY_DIR) {
@@ -516,7 +524,7 @@ try {
   await restored.getByText("자동 재개 1회", { exact: true }).waitFor();
   await restored.getByRole("button", { name: /^실행 기록/ }).click();
   await restored.getByTestId("goal-timeline").getByText("후속 요청", { exact: true }).waitFor();
-  Object.assign(goals[0], {
+  change({
     revision: 11, phase: "blocked", reason: "인계 대상 대화 확인 필요",
     handoff: { stage: "unconfirmed", to: "synthetic-empty-room" },
   });
@@ -546,7 +554,7 @@ try {
     } finally { await handle.dispose(); }
   };
   await captureHost("handoff");
-  Object.assign(goals[0], { capacity: { token: "host-token", revision: 0, stopped: false, reason: "external", room: 1, managed: 2,
+  change({ capacity: { token: "host-token", revision: 0, stopped: false, reason: "external", room: 1, managed: 2,
     total: 3, local: 1, ade: 1, external: 5, used: 6, waiting: 2, meter: true } });
   // 배정이 막히면 상세를 열지 않아도 보이고, 풀리면 실행 정보 안에 있다.
   const capacity = restored.getByTestId("goal-capacity");
@@ -566,13 +574,13 @@ try {
   await capacity.getByText(/한도 여유/).waitFor();
   assert.deepEqual(writes.slice(-2).map(item => item.operation), ["stop", "resume"]);
   await captureHost("resumed");
-  Object.assign(goals[0], { capacity: null, handoff: null, reason: "머지 확인 · 같은 변경의 독립 승인 미확인",
+  change({ capacity: null, handoff: null, reason: "머지 확인 · 같은 변경의 독립 승인 미확인",
     pull: { taskId: "T4", link: { repository: "example/app", number: 17, base: "dev", head: "a".repeat(40), mergeIndex: 0, reviewIndex: 1 },
       nextCheckAt: Date.now() + 10000, receipt: { mergeCommit: "b".repeat(40), mergedBy: "tester", mergedAt: Date.now(), observedAt: Date.now() } } });
   await restored.getByText(/머지 확인 · bbbbbbbbbbbb/).waitFor();
   assert.equal(await restored.getByRole("button", { name: "재개", exact: true }).count(), 0);
   await captureHost("missing-review");
-  Object.assign(goals[0], { pull: null, decisionQuestion: "어떤 배포 대상을 사용할까요?",
+  change({ pull: null, decisionQuestion: "어떤 배포 대상을 사용할까요?",
     decisions: [{ taskId: "T1", choice: "기존 PR 검증", reason: "중복 구현 방지" }] });
   const reply = restored.getByRole("textbox", { name: "목표 결정 답변" });
   await reply.waitFor();
@@ -585,13 +593,13 @@ try {
   await proceed.click();
   await reply.waitFor({ state: "detached" });
   assert.deepEqual(writes.at(-1), { action: "answer", id: goals[0].id, revision: goals[0].revision, answer: "기존 대상만", confirmed: true });
-  Object.assign(goals[0], { pull: null, phase: "review", revision: 12, approved: false, handoff: null, index: 0 });
+  change({ pull: null, phase: "review", revision: 12, approved: false, handoff: null, index: 0 });
   await restored.getByRole("button", { name: "계획 승인 및 실행" }).waitFor();
   await (await openMenu(restarted)).getByTestId("goal-auto-toggle").click();
   const permission = restarted.getByRole("dialog", { name: "이 목표의 자동 실행" });
   // 확인 창이 열린 동안 계획이 바뀌면 그 동의를 새 계획에 쓰지 않는다.
   const agreed = writes.length;
-  Object.assign(goals[0], { revision: 13, reason: "다른 창에서 계획 수정" });
+  change({ revision: 13, reason: "다른 창에서 계획 수정" });
   await permission.waitFor({ state: "hidden" });
   assert.equal(writes.length, agreed);
   await (await openMenu(restarted)).getByTestId("goal-auto-toggle").click();
@@ -603,7 +611,7 @@ try {
   await pickMove(restarted, "자동 실행 끄기");
   await automatic.waitFor({ state: "detached" });
   assert.deepEqual(writes.at(-1), { action: "auto", id: writes[0].requestId, revision: 14, enabled: false });
-  Object.assign(goals[0], { phase: "done", revision: 15, index: tasks.length });
+  change({ phase: "done", revision: 15, index: tasks.length });
   await restored.getByRole("button", { name: "초안 계속", exact: true }).waitFor();
   assert.equal(await (await openMenu(restarted)).getByTestId("goal-auto-toggle").count(), 0);
   await restarted.keyboard.press("Escape");
@@ -652,6 +660,7 @@ try {
   }));
   goals = [{ ...goals[0], threadId: writes[0].threadId, id: "long", approved: false,
     revision: 1, phase: "review", tasks: longPlan, goal: "긴 계획 편집" }];
+  announce();
   await restored.getByRole("heading", { name: "긴 계획 편집" }).waitFor();
   assert.equal(await restored.locator(".goal-steps > li").count(), 32);
   assert.ok(await restored.getByRole("button", { name: "계획 승인 및 실행" }).evaluate(el => el.getBoundingClientRect().bottom <= window.innerHeight), "a long plan does not push the next move away");
@@ -679,16 +688,19 @@ try {
   await restored.evaluate(el => { el.style.height = "420px"; });
   goals = [{ ...reviewed[0], revision: 20, phase: "verify", approved: true, processUnconfirmed: false, pendingEvidence: false, turnBlock: undefined,
     reason: "긴 근거 확인", report: "긴 보고\n".repeat(200), tasks: [{ ...longPlan[0], acceptanceCriteria: many }, ...longPlan.slice(1)] }];
+  announce();
   await restored.locator(".goal-reason").getByText("긴 근거 확인").waitFor();
   assert.ok(await restored.getByTestId("goal-next").evaluate(el => el.scrollHeight > el.clientHeight), "the evidence itself scrolls");
   assert.ok(await reachable(restored.getByRole("button", { name: "검증 통과 확인" })));
   await restored.getByRole("button", { name: "보고 보기" }).click();
   for (const name of ["검증 통과 확인", "보완 요청", "보고 접기"]) assert.ok(await reachable(restored.getByRole("button", { name })), name);
   goals = [{ ...goals[0], revision: 21, phase: "blocked", reason: "결정 대기", decisionQuestion: "긴 질문 ".repeat(200) }];
+  announce();
   await restored.getByRole("button", { name: "답변하고 계속" }).waitFor();
   assert.ok(await reachable(restored.getByRole("button", { name: "답변하고 계속" })));
   await restored.evaluate(el => el.style.removeProperty("height"));
   goals = reviewed;
+  announce();
   await restored.getByRole("button", { name: "계획 승인 및 실행" }).waitFor();
   await restarted.getByRole("group", { name: "입력 방식" }).getByRole("button", { name: "목표", exact: true }).click();
   const copyDraft = restarted.getByTestId("goal-input");
