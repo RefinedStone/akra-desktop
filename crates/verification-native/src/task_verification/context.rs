@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::Instant;
@@ -248,7 +249,14 @@ impl PrivateGitContext {
             if arguments[0] == "checkout-index" {
                 command.arg(&prefix);
             }
-            let output = checked_output(binary, &mut command, 64 * 1024, deadline, cancelled)?;
+            let output = checked_output(
+                binary,
+                &mut command,
+                Stdio::null(),
+                64 * 1024,
+                deadline,
+                cancelled,
+            )?;
             if !output.status.success() {
                 bail!("frozen source materialization failed");
             }
@@ -316,10 +324,47 @@ impl PrivateGitContext {
         deadline: Instant,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Output> {
+        self.inspect(binary, arguments, Stdio::null(), limit, deadline, cancelled)
+    }
+
+    /// The command reads `input` from a private file. A pipe would need a second writer
+    /// while the bounded capture runs.
+    pub(super) fn output_with_input(
+        &mut self,
+        binary: &PinnedNativeExecutable,
+        arguments: &[&str],
+        input: &[u8],
+        limit: usize,
+        deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Output> {
+        self.verify()?;
+        let path = self.pins[TEMP].path().join("inspection-input");
+        let mut file = fs::File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        file.write_all(input)?;
+        file.rewind()?;
+        let output = self.inspect(binary, arguments, file.into(), limit, deadline, cancelled);
+        fs::remove_file(&path)?;
+        output
+    }
+
+    fn inspect(
+        &mut self,
+        binary: &PinnedNativeExecutable,
+        arguments: &[&str],
+        stdin: Stdio,
+        limit: usize,
+        deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Output> {
         self.verify()?;
         let mut command = self.command(binary)?;
         command.args(arguments);
-        let output = checked_output(binary, &mut command, limit, deadline, cancelled)?;
+        let output = checked_output(binary, &mut command, stdin, limit, deadline, cancelled)?;
         self.verify()?;
         if !output.status.success() {
             bail!("fixed verification Git inspection failed");
@@ -344,6 +389,7 @@ impl PrivateGitContext {
         checked_output(
             binary,
             &mut command,
+            Stdio::null(),
             MAX_METADATA_BYTES,
             deadline,
             cancelled,
@@ -384,6 +430,7 @@ impl Drop for PrivateGitContext {
 fn checked_output(
     binary: &PinnedNativeExecutable,
     command: &mut Command,
+    stdin: Stdio,
     limit: usize,
     deadline: Instant,
     cancelled: &dyn Fn() -> bool,
@@ -393,7 +440,7 @@ fn checked_output(
     }
     binary.verify_identity()?;
     command
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let output = wait_with_output_controlled(

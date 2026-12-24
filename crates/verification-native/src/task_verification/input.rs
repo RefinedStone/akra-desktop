@@ -88,34 +88,84 @@ pub(super) fn inspect_changed_inputs(
         )
         .map_err(|error| super::preparation_unavailable("inspect_changed_tree_entries", error))?;
     let blobs = parse_changed_blobs(&diff.stdout, source.len())?;
-    let mut total = 0_u64;
-    for oid in blobs {
-        let size = context
-            .output(binary, &["cat-file", "-s", &oid], 128, deadline, cancelled)
-            .map_err(|error| super::preparation_unavailable("inspect_blob_size", error))?;
-        let size = text_line(&size.stdout).map_err(|_| Reason::InvalidInput)?;
-        let size: u64 = size.parse().map_err(|_| Reason::InvalidInput)?;
-        total = total.checked_add(size).ok_or(Reason::InvalidInput)?;
-        if size > MAX_BLOB_BYTES as u64 || total > MAX_TOTAL_BYTES {
-            return Err(Reason::InvalidInput);
-        }
-        let output = context
-            .output(
-                binary,
-                &["cat-file", "blob", &oid],
-                MAX_BLOB_BYTES,
-                deadline,
-                cancelled,
-            )
-            .map_err(|error| super::preparation_unavailable("inspect_blob_bytes", error))?;
-        if output.stdout.len() as u64 != size
-            || output.stdout.contains(&0)
-            || std::str::from_utf8(&output.stdout).is_err()
-        {
-            return Err(Reason::InvalidInput);
-        }
+    if blobs.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    inspect_blobs(context, binary, &blobs, deadline, cancelled)
+}
+
+/// Two commands read all blobs: one process for each blob uses up the deadline after a few
+/// hundred files on Windows. All sizes are checked before Git prints any content, and the
+/// content capture stops at exactly those sizes.
+fn inspect_blobs(
+    context: &mut PrivateGitContext,
+    binary: &PinnedNativeExecutable,
+    blobs: &BTreeSet<String>,
+    deadline: Instant,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), Reason> {
+    let requests = blobs
+        .iter()
+        .map(|oid| format!("{oid}\n"))
+        .collect::<String>();
+    let headers = context
+        .output_with_input(
+            binary,
+            &["cat-file", "--batch-check"],
+            requests.as_bytes(),
+            MAX_DIFF_METADATA_BYTES,
+            deadline,
+            cancelled,
+        )
+        .map_err(|error| super::preparation_unavailable("inspect_blob_sizes", error))?;
+    let headers = std::str::from_utf8(&headers.stdout).map_err(|_| Reason::InvalidInput)?;
+    let mut lines = headers.split_inclusive('\n');
+    let mut sizes = Vec::with_capacity(blobs.len());
+    let mut total = 0_usize;
+    for oid in blobs {
+        let header = lines.next().ok_or(Reason::InvalidInput)?;
+        let answer = header.strip_prefix(oid).ok_or(Reason::InvalidInput)?;
+        if answer == " missing\n" {
+            return Err(Reason::Unavailable);
+        }
+        let size = answer
+            .strip_prefix(" blob ")
+            .and_then(|size| size.strip_suffix('\n'))
+            .and_then(|size| size.parse::<usize>().ok())
+            .ok_or(Reason::InvalidInput)?;
+        total = total.checked_add(size).ok_or(Reason::InvalidInput)?;
+        if size > MAX_BLOB_BYTES || total as u64 > MAX_TOTAL_BYTES {
+            return Err(Reason::InvalidInput);
+        }
+        sizes.push((header, size));
+    }
+    // Git prints the same header, the content and a line feed for each blob.
+    let output = context
+        .output_with_input(
+            binary,
+            &["cat-file", "--batch"],
+            requests.as_bytes(),
+            headers.len() + total + blobs.len(),
+            deadline,
+            cancelled,
+        )
+        .map_err(|error| super::preparation_unavailable("inspect_blob_bytes", error))?;
+    let mut rest = output.stdout.as_slice();
+    for (header, size) in sizes {
+        let (content, after) = rest
+            .strip_prefix(header.as_bytes())
+            .and_then(|body| body.split_at_checked(size))
+            .ok_or(Reason::InvalidInput)?;
+        if content.contains(&0) || std::str::from_utf8(content).is_err() {
+            return Err(Reason::InvalidInput);
+        }
+        rest = after.strip_prefix(b"\n").ok_or(Reason::InvalidInput)?;
+    }
+    if rest.is_empty() {
+        Ok(())
+    } else {
+        Err(Reason::InvalidInput)
+    }
 }
 
 pub(super) fn parse_changed_blobs(
