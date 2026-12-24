@@ -1,7 +1,7 @@
-.task-criteria { display: grid; gap: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-width: 0; }
-.task-criteria label { display: grid; gap: 6px; }
+.task-criteria { display: grid; gap: var(--space-3); border: 1px solid var(--line); border-radius: 8px; padding: var(--space-3); min-width: 0; }
+.task-criteria label { display: grid; gap: var(--space-1-half); }
 .task-criteria textarea, .task-criteria select { width: 100%; box-sizing: border-box; }
-.task-criterion { display: grid; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.task-criterion { display: grid; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: 1px solid var(--line); }
 .task-criterion small { overflow-wrap: anywhere; }
-.task-criterion-options { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.task-criterion-options label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.task-criterion-options { display: flex; flex-wrap: wrap; gap: var(--space-2-half); align-items: center; }
+.task-criterion-options label { display: flex; align-items: center; gap: var(--space-1-half); white-space: nowrap; }
