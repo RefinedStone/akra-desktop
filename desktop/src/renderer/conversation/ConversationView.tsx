@@ -764,7 +764,6 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
   const readOlder = async () => {
     setOlderError(null);
     setLoadingOlder(true);
-    followBottom.current = false;
     try {
       await onLoadOlder();
     } catch (error) {
