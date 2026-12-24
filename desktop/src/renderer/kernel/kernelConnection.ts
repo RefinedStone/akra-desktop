@@ -396,7 +396,8 @@ export class KernelConnection {
     const overviewChanged = next.has("overview") !== this.interests.has("overview");
     const issuesChanged = next.has("issues") !== this.interests.has("issues");
     const attentionChanged = next.has("issue_attention") !== this.interests.has("issue_attention");
-    if (sameWorkspace && !overviewChanged && !issuesChanged && !attentionChanged) return;
+    // 붙지 못했으면 관심 영역이 같아도 다시 붙는다: 패널을 다시 여는 것이 다시 시도이다.
+    if (sameWorkspace && !overviewChanged && !issuesChanged && !attentionChanged && this.store.getKernel().phase !== "failed") return;
 
     const previous = this.wanted;
     if (!sameWorkspace) { this.uncertainIssueOutcome = null; this.interruptTaskVerificationRequests(); }
@@ -469,14 +470,13 @@ export class KernelConnection {
     this.scheduleAttentionRead();
   }
 
-  /** 개요를 요청한 패널에서만 planning 큐를 다시 읽게 한다. */
+  /** 붙지 못했으면 어느 패널에서나 다시 붙는다. 붙어 있으면 개요를 요청한 패널에서만 planning 큐를 다시 읽게 한다. */
   async refresh(): Promise<void> {
-    if (!this.interests.has("overview")) return;
     if (this.store.getKernel().phase !== "attached") {
       if (this.connected && this.store.getKernel().phase !== "attaching") await this.attach();
       return;
     }
-    await this.readOverview(true);
+    if (this.interests.has("overview")) await this.readOverview(true);
   }
 
   async reviewEvidence(confirm: () => Promise<void>): Promise<void> {

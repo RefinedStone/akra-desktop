@@ -196,8 +196,8 @@ function DelegationRow({ task, note, selected, select }: { task: DelegationSumma
   );
 }
 
-/** `changes` 는 커널이 위임이 바뀔 때마다 올리는 수이다. 바뀌면 목록과 고른 위임을 다시 읽는다. */
-export function DelegationPanel({ actions, changes, ready, message }: { actions: DelegationActions; changes: number; ready: boolean; message: string }) {
+/** `changes` 는 커널이 위임이 바뀔 때마다 올리는 수이다. 바뀌면 목록과 고른 위임을 다시 읽는다. `retry` 는 커널에 붙지 못했을 때만 있다. */
+export function DelegationPanel({ actions, changes, ready, message, retry }: { actions: DelegationActions; changes: number; ready: boolean; message: string; retry?: (() => void) | undefined }) {
   const [draft, setDraft] = useState("");
   const [mode, setMode] = useState<DelegatedChatSession["mode"]>("new");
   const [chatUrl, setChatUrl] = useState("");
@@ -255,7 +255,8 @@ export function DelegationPanel({ actions, changes, ready, message }: { actions:
         <strong>ChatGPT 위임</strong>
         <div className="work-actions">
           {selected && <button type="button" onClick={() => setSelected(null)}>새 위임</button>}
-          <button type="button" disabled={!ready || list.phase === "loading"} onClick={refresh}>새로 고침</button>
+          {retry ? <button type="button" onClick={retry}>다시 시도</button>
+            : <button type="button" disabled={!ready || list.phase === "loading"} onClick={refresh}>새로 고침</button>}
         </div>
       </div>
       {!ready && <p className="muted work-section" role="status">{message}</p>}

@@ -157,6 +157,32 @@ describe("kernel connection", () => {
     expect(h.view().message).toContain("pid 42");
   });
 
+  it("attaches again when a panel opens or refreshes after a failed attach, and then reads the attention list", async () => {
+    const h = harness();
+    h.connection.connectionChanged(true);
+    const refuse = async (action: Promise<void>, count: number) => {
+      expect(h.requests("akra/kernel/attach")).toHaveLength(count);
+      h.fail(h.requests("akra/kernel/attach").at(-1), -32012, "the repository kernel runs in another process (pid 42)");
+      await action;
+      expect(h.view().phase).toBe("failed");
+    };
+    await refuse(h.connection.show("/repo", ["issue_attention"]), 1);
+    // 위임 패널을 연다. 관심 영역의 비교에는 위임이 없지만 실패한 붙기는 다시 한다.
+    await refuse(h.connection.show("/repo", ["delegation", "issue_attention"]), 2);
+    const refreshed = h.connection.refresh();
+    expect(h.requests("akra/kernel/attach")).toHaveLength(3);
+    h.reply(h.requests("akra/kernel/attach").at(-1), { client_id: "1", protocol_version: 1, kernel: "codex-exec-loop-abc" });
+    await refreshed;
+    expect(h.view()).toMatchObject({ phase: "attached", kernel: "codex-exec-loop-abc", message: null });
+    await h.when(() => h.query("attention") !== undefined);
+    h.reply(h.query("attention"), { type: "attention", items: [] });
+    await h.when(() => h.view().attentionItems !== null);
+    // 붙은 뒤에는 개요를 보이지 않는 패널의 새로 고침이 커널 명령을 보내지 않는다.
+    await h.connection.refresh();
+    expect(h.requests("akra/kernel/attach")).toHaveLength(3);
+    expect(h.requests("akra/kernel/command")).toHaveLength(0);
+  });
+
   it("detaches when the panel closes and ignores later events", async () => {
     const h = harness();
     h.connection.connectionChanged(true);
