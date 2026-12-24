@@ -111,7 +111,7 @@ impl NativeClientRuntime {
             return;
         };
         match offers.service.observe(observation, &poll) {
-            Ok(Some(offered)) => self.record_kernel_events(vec![KernelEvent::PrCreationOffered {
+            Ok(Some(offered)) => self.journal.record(vec![KernelEvent::PrCreationOffered {
                 thread_id: offered.thread_id,
                 repository: offered.pr.repository().to_owned(),
                 number: offered.pr.number(),
@@ -210,7 +210,7 @@ impl NativeClientRuntime {
             match item {
                 PrCreationWork::Recovered(recovered) => {
                     let events = recovered.into_iter().filter_map(resolved_event).collect();
-                    self.record_kernel_events(events);
+                    self.journal.record(events);
                 }
                 PrCreationWork::Evidence { ticket, evidence } => {
                     if let Some(dispatch) = self.run_pending_pr_decision(ticket, *evidence) {
@@ -271,7 +271,7 @@ impl NativeClientRuntime {
                 review: *review,
             },
         };
-        self.record_kernel_events(vec![event]);
+        self.journal.record(vec![event]);
     }
 
     /// 마감이 지난 제안을 만료로 닫고 기록한다. 주기마다 부르지만 간격마다 한 번만 읽는다.
@@ -290,7 +290,7 @@ impl NativeClientRuntime {
                     .filter_map(resolved_event)
                     .collect::<Vec<_>>();
                 if !events.is_empty() {
-                    self.record_kernel_events(events);
+                    self.journal.record(events);
                 }
             }
             Err(error) => tracing::warn!(error = %error, "PR creation offers could not expire"),

@@ -1,5 +1,7 @@
 mod binding_pause;
+pub(in crate::composition) mod feature;
 mod issue_timeline;
+pub(in crate::composition) mod journal;
 mod pr_creation_offer;
 #[cfg(test)]
 pub(crate) use pr_creation_offer::PrCreationWorker;
@@ -23,7 +25,6 @@ use crate::application::port::outbound::conversation_thread_turn_options_port::C
 #[cfg(test)]
 use crate::application::port::outbound::conversation_thread_turn_options_port::NoopConversationThreadTurnOptionsPort;
 use crate::application::port::outbound::kernel_event_log_port::KernelEventLogPort;
-use crate::application::port::outbound::repository_state_port::RepositoryStatePort;
 use crate::application::service::conversation_service::ConversationService;
 #[cfg(test)]
 use crate::application::service::github_review_poller_service::GithubReviewPollerService;
@@ -48,8 +49,6 @@ use crate::composition::core_effect_runner::CoreEffectRunner;
 use crate::composition::issue_observer::{
     IssueCollectionHostView, IssueObserver, IssueObserverCommittedFact,
 };
-use crate::composition::kernel_event_recorder::KernelEventRecorder;
-use crate::composition::repository_observer::RepositoryObserver;
 use crate::composition::stored_command_recording::{self, StoredCommandRecordEnd};
 use crate::core::app::{
     AppCommand, AppEvent, AppSnapshot, ConversationRuntimeSnapshot, CoreDispatchOutcome, CoreInput,
@@ -74,14 +73,15 @@ use crate::domain::issue_work::IssueReference;
 use crate::domain::kernel_event::{
     APPROVAL_KINDS, AUTO_FOLLOW_KINDS, ApprovalResolution, CALLER_NAME_MAX_CHARS, COMMAND_KINDS,
     CommandMemory, CommandRecall, KernelCommandDescriptor, KernelEvent, KernelEventPage,
-    KernelEventStream, MAX_KERNEL_EVENT_PAGE, OPERATION_KINDS, OperationReceipt, OperationStatus,
-    REPOSITORY_KINDS, ReasonCode, RecordedKernelEvent, RepositoryState, THREAD_PROMPT_QUEUE_KINDS,
-    command_failure_detail, last_repository_state, open_approvals, open_queued_thread_prompts,
+    OPERATION_KINDS, OperationReceipt, OperationStatus, ReasonCode, RecordedKernelEvent,
+    THREAD_PROMPT_QUEUE_KINDS, command_failure_detail, open_approvals, open_queued_thread_prompts,
     restart_closures,
 };
 #[cfg(test)]
 use crate::domain::parallel_mode::ParallelModeAutomationTrigger;
 use crate::domain::planning::PostTurnContinuationAction;
+use feature::KernelFeature;
+use journal::KernelJournal;
 
 /*
  * 클라이언트가 커널에 낸 명령이다. core 명령, 로컬 데이터를 바꾸는 저장 명령, 관찰을 요청하는 명령을 나눈다.
@@ -170,21 +170,14 @@ pub(crate) struct NativeClientRuntime {
     github_review_setup_workspace: Option<String>,
     #[cfg(test)]
     next_wait: Option<Box<dyn FnOnce(Duration) + Send>>,
-    // 판단 사건 기록기이다 (plan 19 Q3-1). 화면 없는 커널만 붙인다. 없으면 기록용 사건은 버린다.
-    kernel_events: Option<KernelEventRecorder>,
-    // 판단 사건 기록과 그 작업 공간이다 (plan 19 Q3-3). 클라이언트의 기록 조회가 읽는다.
-    kernel_event_log: Option<(Arc<dyn KernelEventLogPort>, String)>,
-    /// 기록을 붙인 이 커널 실행의 cursor 범위이다 (#3738).
-    kernel_stream: Option<KernelEventStream>,
+    // 판단 사건 기록이다 (plan 19 Q3-1). 화면 없는 커널만 저장소를 붙인다. 붙이지 않으면 사건을 버린다.
+    journal: KernelJournal,
+    /// 붙은 순서로 주기마다 부르는 기능이다 (#3932). 커널 본체는 어떤 기능인지 모른다.
+    features: Vec<Box<dyn KernelFeature>>,
     // 저장 명령의 실행기와 그 작업 공간이다 (plan 18 K4-9d). 저장소 커널만 붙인다. 없으면 저장 명령은 실패한다.
     stored_commands: Option<(Arc<dyn StoredCommandPort>, String)>,
     // PR 생성 제안, 만료 확인, 증거를 기다리는 등록 결정이다 (#2819). 저장소 커널만 붙인다.
     pr_creation_offers: Option<pr_creation_offer::PrCreationOffers>,
-    // 마지막으로 정한 기록 sequence 이다 (plan 19 Q3-3b). 저장소 커널은 잠금으로 하나뿐이라 커널이 정한다.
-    last_kernel_sequence: i64,
-    // 작업 공간의 git 관찰자와 마지막으로 기록한 상태이다 (plan 20 §4.1). 기록이 붙은 커널만 관찰한다.
-    repository_observer: Option<RepositoryObserver>,
-    repository_state: Option<RepositoryState>,
     issue_collection: Option<Arc<IssueCollectionService>>,
     issue_observer: Option<IssueObserver>,
     task_evidence: Option<Arc<TaskEvidenceService>>,
@@ -198,13 +191,6 @@ pub(crate) struct NativeClientRuntime {
     // Only controls idle lifetime. Execution always revalidates live policy and durable authority.
     issue_automation_keepalive: Cell<bool>,
     published_issue_change: bool,
-    // 클라이언트에 아직 보내지 않은 기록이다 (plan 19 Q3-3b). 커널 호스트가 꺼내 `recorded` 이벤트로 보낸다.
-    published_kernel_records: Vec<RecordedKernelEvent>,
-    /*
-     * 방금 낸 기록이다 (plan 18 K4-4). 기록기는 따로 쓰므로 방금 낸 사건은 아직 저장소에 없을 수 있다. 연산 조회는
-     * 저장소에서 읽은 기록 뒤에 이 값을 잇는다. 그래서 명령의 답을 받자마자 조회해도 그 명령이 보인다.
-     */
-    recent_kernel_records: std::collections::VecDeque<RecordedKernelEvent>,
     /// 멱등 키로 기억하는 처리한 명령이다 (plan 19 Q3-6). 기록의 투영이고, 기록을 붙일 때 다시 만든다.
     command_memory: CommandMemory,
     // 마지막 주기가 입력 상한에서 멈췄다 (plan 19 Q3-4). 입력함에 남은 입력은 호스트를 다시 깨우지 않으므로, 다음
@@ -273,9 +259,6 @@ enum NativeClientPollLane {
 
 /// 한 dispatch 에서 호스트가 하는 턴 뒤 단계의 최대 수이다. 단계마다 상태가 바뀌므로 보통 1~3 개로 끝난다.
 const MAX_POST_TURN_HOST_STEPS: usize = 8;
-
-/// 연산 조회가 저장소 뒤에 잇는 최근 기록의 수이다 (plan 18 K4-4). 기록기가 아직 쓰지 못한 기록을 덮을 만큼이면 된다.
-const RECENT_KERNEL_RECORDS: usize = 2048;
 
 /*
  * 턴 뒤 단계의 결과를 넣을 자리이다 (plan 19 Q2-2). core 는 그 단계가 생긴 사건의 결과 안에 표시 이벤트를 둔다.
@@ -651,14 +634,10 @@ impl NativeClientRuntime {
             github_review_setup_workspace: None,
             #[cfg(test)]
             next_wait: None,
-            kernel_events: None,
-            kernel_event_log: None,
-            kernel_stream: None,
+            journal: KernelJournal::default(),
+            features: Vec::new(),
             stored_commands: None,
             pr_creation_offers: None,
-            last_kernel_sequence: 0,
-            repository_observer: None,
-            repository_state: None,
             issue_collection: None,
             issue_observer: None,
             task_evidence: None,
@@ -669,8 +648,6 @@ impl NativeClientRuntime {
             binding_pause_outbox_deadline: None,
             issue_automation_keepalive: Cell::new(false),
             published_issue_change: false,
-            published_kernel_records: Vec::new(),
-            recent_kernel_records: std::collections::VecDeque::new(),
             command_memory: CommandMemory::default(),
             inputs_left_after_cycle: false,
         }
@@ -894,7 +871,7 @@ impl NativeClientRuntime {
         strip_post_turn_markers(&mut core_outcome);
         // 판단 사건은 화면용 이벤트와 따로 꺼낸다. 기록기가 없으면(TUI) 버린다 (plan 19 Q3-2).
         let events = self.core.runtime.take_kernel_records();
-        self.record_kernel_events(events);
+        self.journal.record(events);
         if !routed {
             return NativeClientDispatchOutcome::Core(core_outcome);
         }
@@ -1164,13 +1141,6 @@ impl NativeClientRuntime {
         if let Some(outcome) = self.start_github_review_polling_setup_when_due() {
             outcomes.push(outcome);
         }
-        if let Some(current) = self
-            .repository_observer
-            .as_ref()
-            .and_then(RepositoryObserver::latest)
-        {
-            self.record_repository_state(current);
-        }
         self.poll_binding_pause(now);
         self.poll_issue_observer(now);
         self.expire_pr_creation_offers(now);
@@ -1186,6 +1156,9 @@ impl NativeClientRuntime {
             .is_some_and(|deadline| deadline <= now)
         {
             self.drain_task_evidence_outbox(now);
+        }
+        for feature in &mut self.features {
+            feature.run(now, &mut self.journal);
         }
         (now, outcomes)
     }
@@ -1227,42 +1200,13 @@ impl NativeClientRuntime {
         self.core.runtime.input_waker()
     }
 
-    /*
-     * `after` 뒤의 판단 사건을 읽는다 (plan 19 Q3-3). 기록이 없는 커널은 빈 쪽을 돌려준다.
-     * 방금 발행한 사건은 기록기보다 먼저 보일 수 있으므로 연산 조회와 같은 최근 기록을 합친다.
-     */
+    /// `after` 뒤의 판단 사건을 읽는다 (plan 19 Q3-3). 기록이 없는 커널은 빈 쪽을 돌려준다.
     pub(crate) fn kernel_event_history(
         &self,
         after: i64,
         limit: usize,
     ) -> anyhow::Result<KernelEventPage> {
-        let Some((log, workspace_dir)) = &self.kernel_event_log else {
-            return Ok(KernelEventPage {
-                records: Vec::new(),
-                next_after: after,
-                recorder: None,
-                stream: None,
-            });
-        };
-        let limit = limit.clamp(1, MAX_KERNEL_EVENT_PAGE);
-        // Read the durable boundary first. A writer completing between these reads cannot
-        // make the query lose the recent records that woke an event waiter.
-        let stored_end = log.last_kernel_event_sequence(workspace_dir)?;
-        let mut page = log.load_kernel_events_after(workspace_dir, after, limit)?;
-        if page.next_after >= stored_end {
-            for record in &self.recent_kernel_records {
-                if page.records.len() == limit {
-                    break;
-                }
-                if record.sequence > page.next_after {
-                    page.next_after = record.sequence;
-                    page.records.push(record.clone());
-                }
-            }
-        }
-        page.recorder = self.kernel_events.as_ref().map(KernelEventRecorder::health);
-        page.stream = self.kernel_stream.clone();
-        Ok(page)
+        self.journal.history(after, limit)
     }
 
     /*
@@ -1474,7 +1418,7 @@ impl NativeClientRuntime {
             _ => {}
         }
         if !records.follow_up.is_empty() {
-            self.record_kernel_events(records.follow_up);
+            self.journal.record(records.follow_up);
         }
         if matches!(
             &end,
@@ -1592,7 +1536,7 @@ impl NativeClientRuntime {
      * 실행하지 않는다. 가릴 수 없는 재전송을 조용히 두 번 실행하지 않기 위해서이다.
      */
     fn admit_command(&mut self, descriptor: &KernelCommandDescriptor) -> CommandAdmission {
-        if self.kernel_events.is_none() {
+        if !self.journal.is_attached() {
             return match descriptor.idempotency_key {
                 Some(_) => CommandAdmission::KeyUnavailable,
                 None => CommandAdmission::Unrecorded,
@@ -1600,7 +1544,7 @@ impl NativeClientRuntime {
         }
         // 기록이 지운 범위의 명령은 잊는다. 다시 조립한 커널이 기억하는 범위와 같다.
         self.command_memory
-            .forget_trimmed(self.last_kernel_sequence);
+            .forget_trimmed(self.journal.last_sequence());
         if let Some(key) = &descriptor.idempotency_key {
             match self.command_memory.recall(key, &descriptor.fingerprint) {
                 CommandRecall::Same(receipt) => return CommandAdmission::Replayed(receipt),
@@ -1608,8 +1552,8 @@ impl NativeClientRuntime {
                 CommandRecall::Unknown => {}
             }
         }
-        let op_id = self.last_kernel_sequence + 1;
-        self.record_kernel_events(vec![KernelEvent::CommandReceived {
+        let op_id = self.journal.last_sequence() + 1;
+        self.journal.record(vec![KernelEvent::CommandReceived {
             op_id,
             command: descriptor.command.name().to_string(),
             thread_id: descriptor.thread_id.clone(),
@@ -1642,75 +1586,12 @@ impl NativeClientRuntime {
         if let KernelEvent::CommandRejected { op_id, reason, .. } = &event {
             self.command_memory.reject(*op_id, *reason);
         }
-        self.record_kernel_events(vec![event]);
+        self.journal.record(vec![event]);
     }
 
-    /// 사건에 번호를 붙여 기록기에 넘기고, 클라이언트에 보낼 자리에 둔다. 기록기가 없으면(TUI) 버린다.
-    fn record_kernel_events(&mut self, events: Vec<KernelEvent>) {
-        if self.kernel_events.is_none() {
-            return;
-        }
-        let records = self.number_kernel_records(events);
-        if let Some(recorder) = &self.kernel_events {
-            recorder.record(records.clone());
-        }
-        self.recent_kernel_records.extend(records.iter().cloned());
-        while self.recent_kernel_records.len() > RECENT_KERNEL_RECORDS {
-            self.recent_kernel_records.pop_front();
-        }
-        self.published_kernel_records.extend(records);
-    }
-
-    /*
-     * 연산 하나의 상태와 기록을 읽는다 (plan 18 K4-4). 상태는 저장하지 않고 그 연산의 기록에서 계산한다. 기록이 없는
-     * 커널은 `unknown` 을 답한다.
-     *
-     * shortcut: 연산 id 뒤의 기록을 모두 읽어 거른다 (보존 한도는 10,000개, 한 쪽은 500개). 연산 조회가 잦아지면
-     * 저장소에 연산 id 로 읽는 조회를 더한다.
-     */
+    /// 연산 하나의 상태와 기록을 읽는다 (plan 18 K4-4). 기록이 없는 커널은 `unknown` 을 답한다.
     pub(crate) fn kernel_operation(&self, op_id: i64) -> anyhow::Result<OperationStatus> {
-        // 연산 id 는 기록의 sequence 이고 1 부터이다. 그보다 작은 값은 기록을 읽지 않고 답한다.
-        if op_id < 1 {
-            return Ok(OperationStatus::from_records(op_id, Vec::new()));
-        }
-        let mut records = Vec::new();
-        if let Some((log, workspace_dir)) = &self.kernel_event_log {
-            let mut after = op_id - 1;
-            loop {
-                let page =
-                    log.load_kernel_events_after(workspace_dir, after, MAX_KERNEL_EVENT_PAGE)?;
-                let read_to_the_end = page.next_after == after;
-                after = page.next_after;
-                records.extend(page.records);
-                if read_to_the_end {
-                    break;
-                }
-            }
-        }
-        let stored_to = records.last().map_or(op_id - 1, |record| record.sequence);
-        records.extend(
-            self.recent_kernel_records
-                .iter()
-                .filter(|record| record.sequence > stored_to)
-                .cloned(),
-        );
-        Ok(OperationStatus::from_records(op_id, records))
-    }
-
-    /// 사건에 기록 sequence 와 시각을 붙인다 (plan 19 Q3-3b). 기록과 실시간 이벤트가 같은 sequence 를 쓴다.
-    fn number_kernel_records(&mut self, events: Vec<KernelEvent>) -> Vec<RecordedKernelEvent> {
-        let recorded_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
-        events
-            .into_iter()
-            .map(|event| {
-                self.last_kernel_sequence += 1;
-                RecordedKernelEvent {
-                    sequence: self.last_kernel_sequence,
-                    recorded_at: recorded_at.clone(),
-                    event,
-                }
-            })
-            .collect()
+        self.journal.operation(op_id)
     }
 
     /*
@@ -1723,7 +1604,7 @@ impl NativeClientRuntime {
         turn_id: String,
         outcome: crate::domain::kernel_event::TurnEndOutcome,
     ) {
-        self.record_kernel_events(vec![KernelEvent::ObservedTurnEnded {
+        self.journal.record(vec![KernelEvent::ObservedTurnEnded {
             thread_id,
             turn_id,
             outcome,
@@ -1732,7 +1613,7 @@ impl NativeClientRuntime {
 
     /// 클라이언트에 보낼 새 기록을 꺼낸다 (plan 19 Q3-3b). 커널 호스트가 dispatch 결과를 나눈 뒤 부른다.
     pub(crate) fn take_published_kernel_records(&mut self) -> Vec<RecordedKernelEvent> {
-        std::mem::take(&mut self.published_kernel_records)
+        self.journal.take_published()
     }
 
     /*
@@ -1802,27 +1683,21 @@ impl NativeClientRuntime {
                 return;
             }
         };
-        self.last_kernel_sequence = last_sequence;
-        self.kernel_stream = Some(KernelEventStream {
-            id: format!("{:032x}", rand::random::<u128>()),
-            base: last_sequence,
-        });
-        self.kernel_events = Some(KernelEventRecorder::start(
-            log.clone(),
-            workspace_dir.to_string(),
-        ));
-        self.kernel_event_log = Some((log, workspace_dir.to_string()));
-        self.record_kernel_events(
+        self.journal.attach(log, workspace_dir, last_sequence);
+        self.journal.record(
             lost_approvals
                 .iter()
                 .map(|approval| approval.resolved(ApprovalResolution::Lost))
                 .collect(),
         );
         // 열린 턴과 연산도 잃은 것으로 닫는다 (K4-4). 되돌린 프롬프트를 다시 내기 전에 적는다.
-        self.record_kernel_events(lost_work);
+        self.journal.record(lost_work);
         self.drain_issue_work_outbox();
         self.drain_task_evidence_outbox(Instant::now());
         self.drain_binding_pause_outbox(Instant::now());
+        for feature in &mut self.features {
+            feature.catch_up(&mut self.journal);
+        }
         if !open.is_empty() {
             // 아직 클라이언트가 없다. 결과는 조회로 보인다. 기록용 사건은 이 dispatch 안에서 기록된다.
             let _ = self.dispatch_core_input(CoreInput::Command(
@@ -1831,20 +1706,10 @@ impl NativeClientRuntime {
         }
     }
 
-    /*
-     * 작업 공간의 git 상태를 관찰한다 (plan 20 §4.1). 기록이 붙은 뒤에 부른다. 기록이 없는 커널은 관찰하지 않는다.
-     * 기록의 마지막 상태에서 시작하므로 커널이 꺼진 동안의 변화도 사건 하나가 된다. 그 기록을 읽지 못하면 첫 관찰로
-     * 시작한다.
-     */
-    pub(crate) fn attach_repository_observer(&mut self, port: Arc<dyn RepositoryStatePort>) {
-        let Some((log, workspace_dir)) = &self.kernel_event_log else {
-            return;
-        };
-        self.repository_state = log
-            .load_kernel_events(workspace_dir, &REPOSITORY_KINDS)
-            .ok()
-            .and_then(last_repository_state);
-        self.repository_observer = Some(RepositoryObserver::start(port, workspace_dir.clone()));
+    /// 커널 주기에 기능을 붙인다 (#3932). 기록의 저장소보다 먼저 붙여도 된다.
+    pub(in crate::composition) fn attach_feature(&mut self, mut feature: Box<dyn KernelFeature>) {
+        feature.catch_up(&mut self.journal);
+        self.features.push(feature);
     }
 
     /// 공급자 호출 없이 저장된 기본 설정을 읽은 뒤 관찰자를 붙인다.
@@ -1912,34 +1777,21 @@ impl NativeClientRuntime {
     }
 
     fn drain_task_evidence_outbox(&mut self, now: Instant) {
-        let (Some(service), Some((log, workspace))) =
-            (self.task_evidence.clone(), self.kernel_event_log.clone())
+        // 이 메서드와 recorder enqueue는 같은 kernel thread가 호출한다. 이 검사부터 직접 append까지
+        // 앞선 sequence의 새 enqueue는 없다. 기존 writer를 기다리거나 별도 스레드를 만들지 않는다.
+        let caught_up = self.journal.is_caught_up();
+        let (Some(service), Some((log, workspace, last_sequence))) =
+            (&self.task_evidence, self.journal.direct_append())
         else {
             self.task_evidence_outbox_deadline = None;
             return;
         };
-        // 이 메서드와 recorder enqueue는 같은 kernel thread가 호출한다. 이 검사부터 직접 append까지
-        // 앞선 sequence의 새 enqueue는 없다. 기존 writer를 기다리거나 별도 스레드를 만들지 않는다.
-        if self
-            .kernel_events
-            .as_ref()
-            .is_some_and(|recorder| !recorder.is_caught_up())
-        {
+        if !caught_up {
             self.task_evidence_outbox_deadline = now.checked_add(Duration::from_secs(1));
             return;
         }
-        let result = super::task_evidence_outbox::drain(
-            &service,
-            log.as_ref(),
-            &workspace,
-            &mut self.last_kernel_sequence,
-        );
-        self.recent_kernel_records
-            .extend(result.records.iter().cloned());
-        while self.recent_kernel_records.len() > RECENT_KERNEL_RECORDS {
-            self.recent_kernel_records.pop_front();
-        }
-        self.published_kernel_records.extend(result.records);
+        let result = super::task_evidence_outbox::drain(service, log, workspace, last_sequence);
+        self.journal.publish(result.records);
         self.task_evidence_outbox_deadline = if result.retry {
             tracing::warn!("task evidence remains in the durable outbox");
             now.checked_add(Duration::from_secs(1))
@@ -2002,7 +1854,8 @@ impl NativeClientRuntime {
             .ok_or_else(|| anyhow::anyhow!("issue collection is unavailable"))?
             .open_decisions()?;
         let recent_turns = self
-            .recent_kernel_records
+            .journal
+            .recent()
             .iter()
             .filter(|record| {
                 matches!(
@@ -2099,9 +1952,10 @@ impl NativeClientRuntime {
         revision: u64,
     ) {
         self.notify_issue_decision();
-        self.record_kernel_events(vec![stored_command_recording::live_issue_decision(
-            fact, revision,
-        )]);
+        self.journal
+            .record(vec![stored_command_recording::live_issue_decision(
+                fact, revision,
+            )]);
     }
 
     fn record_issue_committed(&mut self, committed: Vec<IssueObserverCommittedFact>) {
@@ -2170,7 +2024,7 @@ impl NativeClientRuntime {
             if record.issue_work_event_id().is_some() {
                 self.record_issue_work_event(record);
             } else {
-                self.record_kernel_events(vec![record]);
+                self.journal.record(vec![record]);
             }
         }
     }
@@ -2210,18 +2064,13 @@ impl NativeClientRuntime {
         let Some(event_id) = event.issue_work_event_id().map(str::to_owned) else {
             return;
         };
-        let Some((log, workspace)) = self.kernel_event_log.clone() else {
+        let Some((log, workspace)) = self.journal.log() else {
             return;
         };
+        let stored = log.has_issue_work_event(workspace, &event_id);
         let result = (|| -> anyhow::Result<()> {
-            if !log.has_issue_work_event(&workspace, &event_id)? {
-                let records = self.number_kernel_records(vec![event]);
-                log.append_kernel_events(&workspace, &records)?;
-                self.recent_kernel_records.extend(records.iter().cloned());
-                while self.recent_kernel_records.len() > RECENT_KERNEL_RECORDS {
-                    self.recent_kernel_records.pop_front();
-                }
-                self.published_kernel_records.extend(records);
+            if !stored? {
+                self.journal.append_now(event)?;
             }
             if let Some(coordinator) = self
                 .issue_collection
@@ -2246,14 +2095,6 @@ impl NativeClientRuntime {
         }
         // 로컬 읽기 실패를 낡은 투영으로 감추지 않는다. 명시 조회는 오류를 반환한다.
         self.issue_collection_view(now).ok()
-    }
-
-    /// 관찰한 상태가 지난 기록과 다르면 사건을 기록한다. 같은 상태는 기록하지 않는다.
-    fn record_repository_state(&mut self, current: RepositoryState) {
-        if let Some(event) = current.change_from(self.repository_state.as_ref()) {
-            self.repository_state = Some(current);
-            self.record_kernel_events(vec![event]);
-        }
     }
 
     /// 커널에 남은 일이 있다 (plan 18 K3-5). core 의 턴·승인·자동 후속·평가·planning 작업, 또는 병렬 제어부의
@@ -3401,16 +3242,14 @@ pub(crate) mod tests {
 
     #[test]
     fn each_kernel_run_names_its_history_cursor_range() {
-        let state = |head: &str| RepositoryState {
-            head: head.to_string(),
-            branch: None,
-        };
+        use crate::domain::kernel_event::TurnEndOutcome;
         let log = Arc::new(MemoryKernelEventLog::default());
         let (mut first, _turns) = recording_runtime_for_test();
         assert_eq!(first.kernel_event_history(0, 10).unwrap().stream, None);
         first.attach_kernel_event_log(log.clone(), "/workspace");
-        first.record_repository_state(state("a"));
-        first.record_repository_state(state("b"));
+        for turn in ["turn-a", "turn-b"] {
+            first.record_observed_turn_end("thread".into(), turn.into(), TurnEndOutcome::Completed);
+        }
         let before = first.kernel_event_history(0, 10).unwrap().stream.unwrap();
         assert_eq!(before.base, 0);
         drop(first);
@@ -3423,70 +3262,6 @@ pub(crate) mod tests {
         assert_ne!(stream.id, before.id);
         assert_eq!(stream.base, 2);
         assert_eq!(after.next_after, 2);
-    }
-
-    #[test]
-    fn a_repository_change_is_recorded_once_and_a_restart_continues_from_the_log() {
-        use crate::domain::kernel_event::KernelEvent;
-        // plan 20 §4.1: the observer thread only reads. This test gives the kernel the states directly.
-        struct NoRepository;
-        impl RepositoryStatePort for NoRepository {
-            fn repository_state(
-                &self,
-                _workspace: &str,
-            ) -> anyhow::Result<Option<RepositoryState>> {
-                Ok(None)
-            }
-        }
-        let state = |head: &str| RepositoryState {
-            head: head.to_string(),
-            branch: Some("main".to_string()),
-        };
-        let changes = |runtime: &mut NativeClientRuntime| {
-            runtime
-                .take_published_kernel_records()
-                .into_iter()
-                .map(|record| match record.event {
-                    KernelEvent::RepositoryChanged {
-                        head,
-                        previous_head,
-                        ..
-                    } => (record.sequence, head, previous_head),
-                    other => panic!("unexpected record {other:?}"),
-                })
-                .collect::<Vec<_>>()
-        };
-        let log = Arc::new(MemoryKernelEventLog::default());
-        let (mut runtime, _turns) = recording_runtime_for_test();
-        runtime.attach_repository_observer(Arc::new(NoRepository));
-        assert!(
-            runtime.repository_observer.is_none(),
-            "a kernel without a log does not observe"
-        );
-        runtime.attach_kernel_event_log(log.clone(), "/workspace");
-        runtime.attach_repository_observer(Arc::new(NoRepository));
-        runtime.record_repository_state(state("a"));
-        runtime.record_repository_state(state("a"));
-        runtime.record_repository_state(state("b"));
-        assert_eq!(
-            changes(&mut runtime),
-            [
-                (1, "a".to_string(), None),
-                (2, "b".to_string(), Some("a".to_string())),
-            ]
-        );
-        drop(runtime);
-
-        // The next kernel starts from the last recorded state. A change made while no kernel ran is one record.
-        let (mut restarted, _turns) = recording_runtime_for_test();
-        restarted.attach_kernel_event_log(log.clone(), "/workspace");
-        restarted.attach_repository_observer(Arc::new(NoRepository));
-        restarted.record_repository_state(state("b"));
-        restarted.record_repository_state(state("c"));
-        assert_eq!(
-            changes(&mut restarted),
-            [(3, "c".to_string(), Some("b".to_string()))]
-        );
     }
 
     #[test]
