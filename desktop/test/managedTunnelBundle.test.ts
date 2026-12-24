@@ -1,16 +1,18 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { ManagedTunnelBundle } from "../src/main/managedTunnelBundle";
+import { copyVerifiedRelease } from "../src/main/verifiedReleaseDownload";
 
 const roots: string[] = [];
 const sourceCommit = "1".repeat(40);
 
 afterEach(async () => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
 
@@ -75,4 +77,43 @@ test("fails before contacting a redirect that downgrades from HTTPS", async () =
   await expect(bundle.install()).rejects.toThrow("Invalid Tunnel release source");
   expect(download).toHaveBeenCalledTimes(1);
   expect(await readdir(store)).toEqual([]);
+});
+
+test("a slow download continues while bytes arrive and stops when they do not", async () => {
+  const root = await mkdtemp(join(tmpdir(), "akra-tunnel-bundle-test-"));
+  roots.push(root);
+  const chunks = ["one", "two", "three", "four"].map(text => Buffer.from(text));
+  const bytes = Buffer.concat(chunks);
+  const receipt = { source: "https://releases.example.test/runtime.tar.gz", bytes: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex") };
+  let body!: ReadableStreamDefaultController<Uint8Array>;
+  vi.stubGlobal("fetch", async () => new Response(new ReadableStream<Uint8Array>({ start(controller) { body = controller; } })));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const download = async (name: string) => {
+    const output = join(root, name);
+    const copy = copyVerifiedRelease(receipt, root, output);
+    copy.catch(() => {});
+    let sent = 0;
+    const send = async (chunk: Buffer) => {
+      while (!body) await new Promise(resolve => setImmediate(resolve));
+      body.enqueue(new Uint8Array(chunk));
+      sent += chunk.length;
+      while ((await stat(output).catch(() => ({ size: 0 }))).size < sent) await new Promise(resolve => setImmediate(resolve));
+    };
+    return { copy, output, send };
+  };
+
+  const slow = await download("slow");
+  for (const chunk of chunks) {
+    await slow.send(chunk);
+    vi.advanceTimersByTime(60_000);
+  }
+  body.close();
+  await slow.copy;
+  expect(await readFile(slow.output)).toEqual(bytes);
+
+  const stalled = await download("stalled");
+  await stalled.send(chunks[0]!);
+  vi.advanceTimersByTime(90_000);
+  await expect(stalled.copy).rejects.toThrow();
 });
