@@ -7,7 +7,7 @@ use super::connection::AppServerTurnInterruptSignal;
 use super::protocol::SandboxModeValue;
 use super::{
     CodexAppServerAdapter, PLANNING_WORKER_DEVELOPER_INSTRUCTIONS, PLANNING_WORKER_SERVICE_NAME,
-    worker_evidence::WorkerEvidenceRoot,
+    planning_worker_skill::PLANNING_QUEUE_MUTATION_SKILL, worker_evidence::WorkerEvidenceRoot,
 };
 use crate::domain::conversation_runtime_envelope::{
     ConversationRuntimeApprovalPolicy, ConversationRuntimeSandboxPolicy,
@@ -23,7 +23,7 @@ pub struct WorkerExecutionPolicy {
 pub(crate) struct PlanningWorkerContract {
     pub service_name: &'static str,
     pub developer_instructions: &'static str,
-    pub skill_path: String,
+    pub skill: &'static str,
 }
 
 #[derive(Clone, Default)]
@@ -73,9 +73,7 @@ impl CodexAppServerAdapter {
         PlanningWorkerContract {
             service_name: PLANNING_WORKER_SERVICE_NAME,
             developer_instructions: PLANNING_WORKER_DEVELOPER_INSTRUCTIONS,
-            skill_path: self
-                .planning_worker_skill_adapter
-                .queue_mutation_skill_path(),
+            skill: PLANNING_QUEUE_MUTATION_SKILL,
         }
     }
 

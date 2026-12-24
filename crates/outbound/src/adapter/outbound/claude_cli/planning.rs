@@ -1,7 +1,5 @@
 //! 숨은 계획 작업자의 턴을 Claude 로 실행한다. 계약과 지침은 Codex 계획 작업자와 같다.
-use std::path::PathBuf;
-
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use super::{ClaudeCliWorkerAdapter, Session, Turn};
 use crate::adapter::outbound::app_server::{
@@ -29,11 +27,8 @@ impl ClaudePlanningThreadLauncher {
     }
 
     /// Claude 에는 skill 파일을 턴 입력으로 붙이는 방법이 없다. 내용을 프롬프트 앞에 넣는다.
-    fn prompt_with_skill(&self, prompt: &str) -> Result<String> {
-        let path = PathBuf::from(&self.contract.skill_path);
-        let skill = std::fs::read_to_string(&path)
-            .with_context(|| format!("failed to read the planning skill {}", path.display()))?;
-        Ok(format!("{skill}\n\n{prompt}"))
+    fn prompt_with_skill(&self, prompt: &str) -> String {
+        format!("{}\n\n{prompt}", self.contract.skill)
     }
 }
 
@@ -59,7 +54,7 @@ impl PlanningThreadLauncher for ClaudePlanningThreadLauncher {
             Turn {
                 cwd: workspace_directory,
                 evidence_root: None,
-                prompt: &self.prompt_with_skill(prompt)?,
+                prompt: &self.prompt_with_skill(prompt),
                 service_name: self.contract.service_name,
                 session: Session::Ephemeral {
                     developer_instructions: self.contract.developer_instructions,

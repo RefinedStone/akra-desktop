@@ -69,7 +69,7 @@ use self::connection::{
 use self::execution_policy::AppServerExecutionPolicy;
 pub use self::planning_worker::AppServerPlanningWorkerAdapter;
 pub(crate) use self::planning_worker::PlanningThreadLauncher;
-use self::planning_worker_skill::PlanningWorkerSkillAdapter;
+use self::planning_worker_skill::queue_mutation_skill_input;
 use self::protocol::{
     ApprovalPolicyValue, ApprovalsReviewerValue, ReasoningEffortValue, SandboxModeValue,
     ThreadListParams, ThreadResumeParams, ThreadSetNameParams, ThreadStartParams, TurnInputItem,
@@ -232,6 +232,18 @@ fn protected_thread_workspace(cwd: &str) -> Result<ProtectedThreadWorkspace> {
         cwd: normalized_cwd,
         config: BTreeMap::from([("projects".to_string(), Value::Object(projects))]),
     })
+}
+
+fn planning_worker_turn_input(prompt: &str) -> Result<Vec<TurnInputItem>> {
+    /*
+     * Skill first, text second: app-server must load the evaluator contract before
+     * interpreting the worker prompt. This is the enforcement point that keeps
+     * hidden planning workers on task-command output instead of free-form prose.
+     */
+    Ok(vec![
+        queue_mutation_skill_input()?,
+        TurnInputItem::text(prompt),
+    ])
 }
 
 fn planning_worker_models(connection: &mut AppServerConnection) -> Result<BTreeSet<String>> {
@@ -750,7 +762,6 @@ pub struct CodexAppServerAdapter {
     approval_broker: Arc<AppServerApprovalBroker>,
     turn_steer_broker: Arc<AppServerTurnSteerBroker>,
     parallel_turn_steer_registry: Arc<AppServerParallelTurnSteerRegistry>,
-    planning_worker_skill_adapter: PlanningWorkerSkillAdapter,
     prompt_log_port: Arc<dyn AppServerPromptLogPort>,
     thread_turn_options_port: Arc<dyn ConversationThreadTurnOptionsPort>,
 }
@@ -1100,7 +1111,6 @@ impl CodexAppServerAdapter {
             approval_broker: Arc::new(AppServerApprovalBroker::default()),
             turn_steer_broker: Arc::new(AppServerTurnSteerBroker::default()),
             parallel_turn_steer_registry: Arc::new(AppServerParallelTurnSteerRegistry::default()),
-            planning_worker_skill_adapter: PlanningWorkerSkillAdapter::new(),
             prompt_log_port,
             thread_turn_options_port,
         }
@@ -1297,9 +1307,6 @@ impl CodexAppServerAdapter {
          * ephemeral/service_name/developer_instructions identify the sub-session, and planning_worker_turn_input puts
          * the queue-mutation skill before the prompt so the worker returns planning task mutations instead of prose.
          */
-        let skill_path = self
-            .planning_worker_skill_adapter
-            .queue_mutation_skill_path();
         event_log::emit_lazy("hidden_planning_thread_starting", || {
             json!({
                 "workspace_directory": workspace_directory,
@@ -1308,7 +1315,6 @@ impl CodexAppServerAdapter {
                 "decision": "start_hidden_thread",
                 "service_name": PLANNING_WORKER_SERVICE_NAME,
                 "prompt_chars": prompt.chars().count(),
-                "skill_path": skill_path,
             })
         });
         let result = self.with_isolated_streaming_runtime(true, |connection| {
@@ -1417,7 +1423,7 @@ impl CodexAppServerAdapter {
             );
             self.start_turn_and_wait_for_stream_with_policy(
                 connection,
-                self.planning_worker_turn_input(prompt),
+                planning_worker_turn_input(prompt)?,
                 Some(&applied_model),
                 Some(ReasoningEffortValue::Medium),
                 &event_sender,
@@ -2037,19 +2043,6 @@ impl CodexAppServerAdapter {
         });
 
         stream_result
-    }
-
-    fn planning_worker_turn_input(&self, prompt: &str) -> Vec<TurnInputItem> {
-        /*
-         * Skill first, text second: app-server must load the evaluator contract before
-         * interpreting the worker prompt. This is the enforcement point that keeps
-         * hidden planning workers on task-command output instead of free-form prose.
-         */
-        vec![
-            self.planning_worker_skill_adapter
-                .queue_mutation_skill_input(),
-            TurnInputItem::text(prompt),
-        ]
     }
 
     fn reset_shared_runtime(&self, notice: Option<String>) {
@@ -2787,10 +2780,10 @@ mod tests {
         PLANNING_WORKER_DEVELOPER_INSTRUCTIONS, PLANNING_WORKER_SERVICE_NAME,
         PlanningWorkerContinuationWatcher, STREAM_TRUNCATION_MARKER,
         bounded_app_server_stream_event, codex_raw_trust_key, finish_stream_result,
-        persisted_error_summary, prompt_log_input_records, prompt_log_output_record,
-        prompt_log_stream_forwarder, prompt_log_terminal_error, prompt_log_terminal_status,
-        protected_planning_thread_workspace, protected_thread_workspace, reasoning_effort_label,
-        send_required_app_server_event,
+        persisted_error_summary, planning_worker_turn_input, prompt_log_input_records,
+        prompt_log_output_record, prompt_log_stream_forwarder, prompt_log_terminal_error,
+        prompt_log_terminal_status, protected_planning_thread_workspace,
+        protected_thread_workspace, reasoning_effort_label, send_required_app_server_event,
     };
     #[cfg(unix)]
     use super::{ConversationTurnTerminalOutcome, PREFERRED_PLANNING_WORKER_MODEL};
@@ -4711,8 +4704,8 @@ mod tests {
     #[test]
     fn planning_worker_turn_input_attaches_queue_mutation_skill_before_prompt() {
         // The first input item must be the queue mutation skill; otherwise the hidden worker sees prompt text first.
-        let adapter = CodexAppServerAdapter::new("test-client", "test-version");
-        let input = adapter.planning_worker_turn_input("refresh queue");
+        crate::test_utils::install_test_runtime_roots();
+        let input = planning_worker_turn_input("refresh queue").expect("skill should install");
         let serialized = serde_json::to_value(input).expect("turn input should serialize");
         let input_items = serialized
             .as_array()
@@ -4720,6 +4713,10 @@ mod tests {
 
         assert_eq!(input_items[0]["type"], "skill");
         assert_eq!(input_items[0]["name"], "akra-planning-queue-mutation");
+        // An installed program does not have the checkout that it was built from.
+        let skill = std::path::Path::new(input_items[0]["path"].as_str().unwrap());
+        assert!(skill.starts_with(crate::runtime_roots::akra_home().unwrap()));
+        assert!(skill.is_file());
         assert_eq!(input_items[1]["type"], "text");
         assert_eq!(input_items[1]["text"], "refresh queue");
     }
