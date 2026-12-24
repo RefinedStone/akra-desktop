@@ -887,7 +887,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   do not terminate an existing Gateway automatically.
 - Upstream: the Gateway runs `codex app-server --listen unix://$AKRA_HOME/run/codex-app-server.sock`
   with the pinned executable, `-c` security overrides, and scrubbed environment. When it finds no Codex, it
-  looks again with the same backoff; the search uses the `PATH` that the Gateway started with. It
+  looks again with the same backoff; the search uses the `PATH` that the Gateway started with. When an
+  upgrade removes the pinned files, the next Codex start (upstream, session, or kernel) searches again. It
   restarts an exited upstream with 1 s to 30 s backoff and reports the count in `akra/gateway/info`.
   It records the upstream pid in `$AKRA_HOME/run/gateway-upstream.pid`; on unix a new Gateway stops an
   upstream that a crashed Gateway left behind (only when that process is still an `app-server` for the

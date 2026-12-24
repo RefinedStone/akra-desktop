@@ -137,7 +137,7 @@ impl GatewayUpstreamPort for AppServerGatewayUpstream {
             .config
             .get()
             .context("Codex executable is unavailable")?;
-        let mut command = codex_command(config);
+        let mut command = codex_command(config)?;
         command
             .arg("app-server")
             .arg("proxy")
@@ -238,9 +238,7 @@ fn supervise_upstream(shared: &UpstreamShared) {
     }
     stop_stale_upstream(&shared.socket_path);
     let Some(config) = wait_for_codex(shared, || {
-        let config = AppServerConnectionConfig::from_environment();
-        config.ensure_executable_is_pinned()?;
-        Ok(config)
+        AppServerConnectionConfig::from_environment().with_current_codex()
     }) else {
         return;
     };
@@ -370,7 +368,7 @@ fn spawn_upstream(
     stopping: &AtomicBool,
 ) -> Result<ManagedChild> {
     remove_stale_socket(socket_path)?;
-    let mut command = app_server_command(config);
+    let mut command = app_server_command(config)?;
     command
         .arg("--listen")
         .arg(format!("unix://{}", codex_socket_argument(socket_path)))
@@ -629,7 +627,7 @@ fn codex_socket_argument(socket_path: &Path) -> String {
 }
 
 fn read_codex_version(config: &AppServerConnectionConfig) -> Option<String> {
-    let mut command = codex_command(config);
+    let mut command = codex_command(config).ok()?;
     command.arg("--version");
     let output = subprocess::command_output_with_timeout(
         &mut command,

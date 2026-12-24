@@ -297,8 +297,7 @@ fn start_process(
         &overrides,
     )
     .ok()?;
-    config.ensure_executable_is_pinned().ok()?;
-    let mut command = app_server_command(&config);
+    let mut command = app_server_command(&config).ok()?;
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
