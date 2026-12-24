@@ -108,6 +108,59 @@ fn late_push_permit_changes_the_supervisor_tick_signature() {
     );
 }
 
+#[test]
+fn a_worker_that_cannot_read_its_issue_binding_frees_the_unstarted_slot() {
+    use crate::application::port::outbound::parallel_agent_worker_port::NoopParallelAgentWorkerPort;
+    use crate::application::port::outbound::planning_worker_port::NoopPlanningWorkerPort;
+    use crate::application::service::parallel_mode::orchestrator_loop::run_parallel_dispatch_worker;
+    use crate::application::service::parallel_mode::turn::ParallelModeTurnService;
+    use crate::application::service::planning::PlanningServices;
+
+    let fixture = FlowFixture::new("issue-flow-binding-unreadable");
+    let services = fixture.services();
+    services.collect_and_triage().unwrap();
+    services.tick(10).unwrap();
+    services.approve_start().unwrap();
+    services.tick(20).unwrap();
+    let task_ids = services.task_ids().unwrap();
+    let lease = services
+        .parallel
+        .acquire_slot_lease(
+            &services.workspace,
+            sample_lease_request(&task_ids[0], "Issue work", "flow-worker", "flow-result"),
+        )
+        .unwrap();
+
+    // 이 서비스에는 issue binding 저장소가 없다. 배분한 뒤 binding 을 읽지 못하는 경우와 같다.
+    let result = run_parallel_dispatch_worker(
+        super::super::orchestrator_loop::unstarted_worker_request(&services.workspace, &lease),
+        Arc::new(NoopParallelAgentWorkerPort),
+        ParallelModeTurnService::new(test_parallel_mode_service()),
+        PlanningServices::from_ports(
+            Arc::new(
+                crate::adapter::outbound::filesystem::FilesystemPlanningWorkspaceAdapter::new(),
+            ),
+            services.planning.clone(),
+            services.planning.clone(),
+            Arc::new(NoopPlanningWorkerPort),
+        ),
+    );
+
+    assert!(
+        result.notices[0].contains("issue binding"),
+        "{:?}",
+        result.notices
+    );
+    let projection =
+        SqlitePlanningAuthorityAdapter::load_runtime_projections(&services.workspace).unwrap();
+    assert!(
+        !projection.slot_leases.contains_key(&lease.slot_id),
+        "{:?}",
+        result.notices
+    );
+    assert!(projection.task_dispatch_blocks.is_empty());
+}
+
 pub(crate) fn exercise_interrupted_issue_completion() {
     let fixture = FlowFixture::new("issue-flow-official-completion-failed");
     let services = fixture.services();
