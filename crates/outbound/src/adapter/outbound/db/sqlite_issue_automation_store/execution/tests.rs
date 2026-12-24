@@ -480,6 +480,44 @@ fn only_rework_exhausts_execution_and_cancelled_work_is_not_reactivated() {
 }
 
 #[test]
+fn a_retry_after_an_interrupted_attempt_moves_the_failed_issue_back_to_running() {
+    let fixture = Fixture::new("execution-interrupted-retry");
+    let work = seed(&fixture);
+    let adapter = fixture.adapter();
+    let state = || {
+        adapter
+            .get_issue(fixture.cwd(), &work.order.issue)
+            .unwrap()
+            .unwrap()
+            .state()
+    };
+    let mut observed = running(&work);
+    observed.phase = IssueExecutionPhase::Failed;
+    let failed = saved(
+        adapter
+            .apply_issue_execution(fixture.cwd(), &work, 0, &observed, Some(2))
+            .unwrap(),
+    );
+    assert!(!failed.progress.attempts_exhausted);
+    assert_eq!(state(), IssueAutomationState::Failed);
+
+    observed.phase = IssueExecutionPhase::Running;
+    let retried = saved(
+        adapter
+            .apply_issue_execution(
+                fixture.cwd(),
+                &work,
+                failed.progress.revision,
+                &observed,
+                Some(2),
+            )
+            .unwrap(),
+    );
+    assert_eq!(retried.progress.state, IssueExecutionState::Running);
+    assert_eq!(state(), IssueAutomationState::Running);
+}
+
+#[test]
 fn integration_after_exhaustion_completes_failed_work_once_and_preserves_cancelled_work() {
     for cancelled in [false, true] {
         let fixture = Fixture::new(if cancelled {

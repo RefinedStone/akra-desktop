@@ -343,8 +343,10 @@ fn project_tracked(
         bail!("the execution work has no tracked issue");
     };
     use IssueAutomationState as State;
+    // 한도를 다 쓴 실행의 진행 상태는 항상 Failed 이다. 그래서 다른 상태는 허용된 재시도이다.
+    let retried = next.progress.state != IssueExecutionState::Failed;
     if matches!(tracked.state(), State::Done | State::Cancelled)
-        || (tracked.state() == State::Failed && next.progress.integration.is_none())
+        || (tracked.state() == State::Failed && !retried)
     {
         // 취소는 보존한다. 한도 소진 뒤에도 신뢰된 통합 사실은 재시도 없이 완료로 반영한다.
         return Ok(false);
@@ -361,6 +363,9 @@ fn project_tracked(
     }
     if tracked.state() == State::AwaitingDecision {
         return Ok(changed);
+    }
+    if tracked.state() == State::Failed && retried && next.progress.integration.is_none() {
+        changed |= transition(tx, &mut tracked, IssueTransition::ResumeExecution)?;
     }
     if tracked.state() == State::Ready {
         changed |= transition(tx, &mut tracked, IssueTransition::Queue)?;
