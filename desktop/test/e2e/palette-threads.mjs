@@ -45,7 +45,8 @@ try {
   // 7번은 보지 않는 동안 끝난다.
   status("thread-7", "active");
   status("thread-7", "idle");
-  await page.getByTestId("thread-entry").filter({ hasText: "작업 7번" }).getByText("읽지 않음").waitFor();
+  // 포인터가 목록 위에 있으면 이유의 줄은 새로 생기지 않는다. 상태의 점은 바로 바뀐다.
+  await page.getByTestId("thread-entry").filter({ hasText: "작업 7번" }).getByRole("img", { name: "읽지 않음" }).waitFor();
   await page.getByTestId("thread-entry").filter({ hasText: "작업 9번" }).getByText("승인", { exact: true }).waitFor();
 
   await openPalette();
