@@ -7986,7 +7986,7 @@ fn pr_validation_board_pages_active_before_recent_terminal_with_stable_cursor_re
             &PrValidationAuthorityPageRequest {
                 limit: 2,
                 terminal_since: "2026-08-01T00:00:00+00:00".to_string(),
-                stale_before: "2026-01-01T00:00:00+00:00".to_string(),
+                stale_before: "2026-08-11T00:00:00+00:00".to_string(),
                 after: None,
                 expected_revision: None,
             },
@@ -8003,6 +8003,7 @@ fn pr_validation_board_pages_active_before_recent_terminal_with_stable_cursor_re
     assert_eq!(first.summary.active, 2);
     assert_eq!(first.summary.verified, 1);
     assert_eq!(first.summary.blocked, 1);
+    assert_eq!(first.summary.stale, 2, "terminal records are never polled");
     let after = first
         .next_position
         .clone()

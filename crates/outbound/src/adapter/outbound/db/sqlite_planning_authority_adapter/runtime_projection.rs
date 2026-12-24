@@ -1571,7 +1571,9 @@ impl SqlitePlanningAuthorityAdapter {
                     SUM(CASE WHEN validation_phase = 'Blocked' THEN 1 ELSE 0 END),
                     SUM(CASE WHEN validation_phase = 'Failed' THEN 1 ELSE 0 END),
                     SUM(CASE
-                        WHEN validation_phase <> 'Settled'
+                        WHEN validation_phase IN (
+                                 'Registered', 'PreMergeObservation', 'PostMergeObservation'
+                             )
                          AND operator_paused = 0
                          AND COALESCE(last_polled_at, updated_at) < ?2
                         THEN 1 ELSE 0 END)
