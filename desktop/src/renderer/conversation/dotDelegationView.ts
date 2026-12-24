@@ -206,7 +206,8 @@ export function dotActions(request: KernelRequest): DotActions {
     if (!response.processed || response.result?.type !== expected) throw new Error("Gateway 에서 위임 요청의 결과를 확인할 수 없습니다.");
     return response.result;
   };
-  let unconfirmed: { input: string; key: string } | null = null;
+  /** 접수를 확인하지 못한 요청의 키이다. 그사이에 다른 대화에서 보낸 요청이 앞의 키를 지우지 않게 요청마다 둔다. */
+  const unconfirmed = new Map<string, string>();
   return {
     async status() {
       return (await read<{ dot_room?: DotBackendStatus | null }>({ type: "dot_backend" })).dot_room ?? null;
@@ -220,14 +221,14 @@ export function dotActions(request: KernelRequest): DotActions {
     },
     async send(threadId, instruction, settings, target) {
       const input = JSON.stringify([threadId, instruction, settings, target]);
-      const sent = unconfirmed?.input === input ? unconfirmed : { input, key: crypto.randomUUID() };
-      unconfirmed = sent;
+      const key = unconfirmed.get(input) ?? crypto.randomUUID();
+      unconfirmed.set(input, key);
       const { delegation } = await run({
-        type: "submit_delegation", instruction, idempotency_key: sent.key, session: { mode: "new" },
+        type: "submit_delegation", instruction, idempotency_key: key, session: { mode: "new" },
         source_thread_id: threadId, backend: "dot_room",
         ...(settings ? { dot_settings: settings } : {}), ...(target ? { expected_dot_target: target } : {}),
-      }, sent.key, "delegation_submitted");
-      if (unconfirmed === sent) unconfirmed = null;
+      }, key, "delegation_submitted");
+      unconfirmed.delete(input);
       return delegation;
     },
     async retry(id) {
