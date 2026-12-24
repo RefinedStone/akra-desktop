@@ -6,7 +6,8 @@ import { createContext, createElement, Fragment, useContext, type ComponentType,
 // dot 일은 옆 패널에 있다 (plan 45 시안 B). `composer` 는 열린 대화의 입력창이다. `top-tools` 는 위 막대의 도구 단추들이고,
 // `panel-tabs` 는 오른쪽 패널 머리의 탭들이다 (plan 48). `review-panel` 은 변경 패널의 내용이다 (plan 49). `goal-panel` 은 ChatGPT 대화
 // 위의 목표 한 줄이다 (plan 51). `settings` 는 설정 창의 찾는 칸과 목록이다 (plan 52).
-export const SLOT_NAMES = ["sidebar", "top-bar", "main", "right-panel", "conversation-end", "conversation-top", "composer", "top-tools", "panel-tabs", "review-panel", "goal-panel", "settings"] as const;
+// `task-editor` 는 작업 편집 창이고 (plan 54) `issue-create` 는 새 이슈 화면이다 (plan 55).
+export const SLOT_NAMES = ["sidebar", "top-bar", "main", "right-panel", "conversation-end", "conversation-top", "composer", "top-tools", "panel-tabs", "review-panel", "goal-panel", "settings", "task-editor", "issue-create"] as const;
 export type SlotName = (typeof SLOT_NAMES)[number];
 
 /** 자리의 이름에서 시안으로 가는 표이다. 시안은 그 자리의 기존 화면(`children`)을 바꾸거나, 감싸거나, 옆에 더한다. */

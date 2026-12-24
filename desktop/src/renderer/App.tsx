@@ -1474,7 +1474,7 @@ export function App() {
         if (path) { showView("home"); useUiStore.setState({ homeCwd: path }); }
       }}/>}
       <ZoomNotice />
-      {taskEditor && session.current && <TaskEditor key={taskEditor.workspace} initialTaskId={taskEditor.initialTaskId}
+      {taskEditor && session.current && <Slot name="task-editor"><TaskEditor key={taskEditor.workspace} initialTaskId={taskEditor.initialTaskId}
         workspace={taskEditor.workspace} source={taskEditor.source} controller={session.current.taskAuthoring}
         onClose={() => setTaskEditor(null)} onSaved={(taskId, createdFromSource) => {
           const source = taskEditor.source;
@@ -1486,7 +1486,7 @@ export function App() {
           }
           refreshVerification(value => value + 1);
           void session.current?.refreshKernel();
-        }} />}
+        }} /></Slot>}
       <McpWriteApprovals onAnswer={async (id, approve) => session.current?.answerMcpWrite(id, approve)} />
     </div>
   );

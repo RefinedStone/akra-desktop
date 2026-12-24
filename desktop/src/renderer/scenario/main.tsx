@@ -87,14 +87,14 @@ function slotTable(variant: ScenarioVariant | null, stage: string, playing: bool
   );
 }
 
-/** `data-testid` 가 화면에 보일 때까지 기다린다. */
+/** `data-testid` 가 화면에 보일 때까지 기다린다. 끈 단추는 눌러도 아무 일이 없으므로, 켜질 때까지 기다린다. */
 function visible(testId: string): Promise<HTMLElement> {
   const started = performance.now();
   return new Promise((resolve, reject) => {
     const look = () => {
-      const found = [...document.querySelectorAll<HTMLElement>(`[data-testid="${CSS.escape(testId)}"]`)].find((element) => element.checkVisibility());
+      const found = [...document.querySelectorAll<HTMLElement>(`[data-testid="${CSS.escape(testId)}"]`)].find((element) => element.checkVisibility() && !element.matches(":disabled"));
       if (found) resolve(found);
-      else if (performance.now() - started > STEP_WAIT_MS) reject(new Error(`step: ${testId} is not visible`));
+      else if (performance.now() - started > STEP_WAIT_MS) reject(new Error(`step: ${testId} is not visible or stays disabled`));
       else setTimeout(look, 50);
     };
     look();
