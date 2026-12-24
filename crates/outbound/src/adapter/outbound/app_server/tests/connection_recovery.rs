@@ -3,8 +3,58 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use serde_json::Value;
+
 use super::super::runtime::SharedAppServerRuntime;
+use super::super::{InteractiveTurnRuntimePort, SharedAppServer};
 use super::{AppServerConnectionConfig, AppServerExecutionPolicy, CodexAppServerAdapter};
+use crate::application::port::conversation_stream::{
+    ConversationStreamEvent, conversation_stream_channel,
+};
+use crate::domain::conversation::ConversationTurnOptions;
+
+/// `codex app-server proxy` 처럼 stdio 로 WebSocket 을 말하게 한다. JSON 한 줄이 text 메시지 하나이다.
+const WEBSOCKET_STDIO: &str = r#"
+import base64, hashlib, struct, sys
+
+class WebSocketStdio:
+    def __init__(self):
+        self.source, self.sink, self.pending = sys.stdin.buffer, sys.stdout.buffer, ""
+        key = ""
+        while header := self.source.readline().strip().decode():
+            if header.lower().startswith("sec-websocket-key:"):
+                key = header.split(":", 1)[1].strip()
+        digest = hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+        self.sink.write(b"HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: " + base64.b64encode(digest) + b"\r\n\r\n")
+        self.sink.flush()
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        head = self.source.read(2)
+        if len(head) < 2 or head[0] & 15 == 8:
+            raise StopIteration
+        size = head[1] & 127
+        if size == 126:
+            size = struct.unpack(">H", self.source.read(2))[0]
+        elif size == 127:
+            size = struct.unpack(">Q", self.source.read(8))[0]
+        mask = self.source.read(4)
+        return bytes(byte ^ mask[index % 4] for index, byte in enumerate(self.source.read(size))).decode()
+
+    def write(self, text):
+        self.pending += text
+
+    def flush(self):
+        body, self.pending = self.pending.strip().encode(), ""
+        if body:
+            size = bytes([len(body)]) if len(body) < 126 else bytes([126]) + struct.pack(">H", len(body))
+            self.sink.write(b"\x81" + size + body)
+            self.sink.flush()
+
+sys.stdin = sys.stdout = WebSocketStdio()
+"#;
 
 struct FakeAppServer {
     adapter: CodexAppServerAdapter,
@@ -13,6 +63,21 @@ struct FakeAppServer {
 
 impl FakeAppServer {
     fn start(scenario: &str) -> Self {
+        Self::start_script(scenario, super::fake_codex_script())
+    }
+
+    /// Gateway 의 app-server 를 함께 쓰는 adapter 이다. 연결마다 가짜 proxy 가 하나 뜬다.
+    fn start_shared(scenario: &str) -> Self {
+        let script = format!("{WEBSOCKET_STDIO}{}", super::fake_codex_script());
+        let mut fake = Self::start_script(scenario, &script);
+        fake.adapter = fake
+            .adapter
+            .clone()
+            .through_shared_app_server(SharedAppServer::Upstream("fixture".to_string()));
+        fake
+    }
+
+    fn start_script(scenario: &str, body: &str) -> Self {
         let program = if cfg!(windows) { "python" } else { "python3" };
         let interpreter = Command::new(program)
             .args(["-c", "import sys; print(sys.executable)"])
@@ -24,12 +89,16 @@ impl FakeAppServer {
             std::process::id(),
             rand::random::<u64>()
         ));
-        std::fs::write(&script, super::fake_codex_script()).unwrap();
+        std::fs::write(&script, body).unwrap();
         let mut environment = vec![
             ("AKRA_FAKE_APP_SERVER_SCENARIO".into(), scenario.into()),
             (
                 "AKRA_FAKE_APP_SERVER_MARKER".into(),
                 script.with_extension("marker").into_os_string(),
+            ),
+            (
+                "AKRA_FAKE_APP_SERVER_LOG".into(),
+                script.with_extension("log").into_os_string(),
             ),
             ("PYTHONIOENCODING".into(), "utf-8".into()),
         ];
@@ -52,13 +121,74 @@ impl FakeAppServer {
             script,
         }
     }
+
+    fn requests(&self) -> Vec<Value> {
+        std::fs::read_to_string(self.script.with_extension("log"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
 }
 
 impl Drop for FakeAppServer {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(self.script.with_extension("marker"));
+        let _ = std::fs::remove_file(self.script.with_extension("log"));
         let _ = std::fs::remove_file(&self.script);
     }
+}
+
+#[test]
+fn a_failed_stream_on_the_shared_app_server_interrupts_its_turn_over_a_new_connection() {
+    let fake = FakeAppServer::start_shared("stream_contract_violation");
+    let cwd = std::env::current_dir().unwrap();
+    let (sender, receiver) = conversation_stream_channel();
+
+    let error = fake
+        .adapter
+        .run_new_thread_stream(
+            cwd.to_str().unwrap(),
+            "prompt",
+            &[],
+            ConversationTurnOptions::default(),
+            sender,
+        )
+        .expect_err("an unscoped item must fail the stream");
+
+    let turn_id = receiver
+        .try_iter()
+        .find_map(|event| match event {
+            ConversationStreamEvent::TurnStarted { turn_id, .. } => Some(turn_id),
+            _ => None,
+        })
+        .expect("the turn was started");
+    let requests = fake.requests();
+    let methods = requests
+        .iter()
+        .map(|request| request["method"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        methods,
+        [
+            "initialize",
+            "initialized",
+            "thread/start",
+            "turn/start",
+            "initialize",
+            "initialized",
+            "turn/interrupt",
+        ]
+    );
+    let interrupt = &requests.last().unwrap()["params"];
+    assert_eq!(interrupt["threadId"], "started-thread");
+    assert_eq!(interrupt["turnId"], turn_id.as_str());
+    assert!(
+        error
+            .to_string()
+            .contains("was interrupted over a new connection"),
+        "{error:#}"
+    );
 }
 
 #[test]

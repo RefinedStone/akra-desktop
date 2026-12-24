@@ -1493,6 +1493,8 @@ pub(super) struct AppServerConnection {
     initialized: bool,
     config: AppServerConnectionConfig,
     terminal_recovery_write_deadline: Option<Instant>,
+    // 함께 쓰는 app-server 에서 시작을 확인했지만 끝을 보지 못한 `(thread id, turn id)` 이다. 그 턴은 이 연결이 끊겨도 계속된다.
+    unfinished_shared_turn: Option<(String, String)>,
     approval_broker: Arc<AppServerApprovalBroker>,
     approval_mode: AppServerApprovalMode,
     interrupt_signal: AppServerTurnInterruptSignal,
@@ -1606,6 +1608,7 @@ impl AppServerConnection {
             initialized: false,
             config,
             terminal_recovery_write_deadline: None,
+            unfinished_shared_turn: None,
             approval_broker,
             approval_mode,
             interrupt_signal,
@@ -1853,7 +1856,8 @@ impl AppServerConnection {
         observed_interrupt_generation: u64,
     ) -> Result<TurnStartResponse> {
         self.ensure_initialized()?;
-        self.send_request_with_event_sender_and_interrupt(
+        let thread_id = params.thread_id.clone();
+        let response: TurnStartResponse = self.send_request_with_event_sender_and_interrupt(
             "turn/start",
             serde_json::to_value(params)?,
             event_sender,
@@ -1861,11 +1865,18 @@ impl AppServerConnection {
                 signal: interrupt_signal,
                 observed_generation: observed_interrupt_generation,
             },
-        )
+        )?;
+        if self.config.uses_shared_gateway() {
+            self.unfinished_shared_turn = Some((thread_id, response.turn.id.clone()));
+        }
+        Ok(response)
+    }
+
+    pub(super) fn take_unfinished_shared_turn(&mut self) -> Option<(String, String)> {
+        self.unfinished_shared_turn.take()
     }
 
     #[tracing::instrument(level = "trace", skip(self, params))]
-    #[cfg(test)]
     pub(super) fn interrupt_turn(
         &mut self,
         params: TurnInterruptParams,
@@ -2500,7 +2511,9 @@ impl AppServerConnection {
             params,
             Some(event_sender),
             None,
-            Some(RequestInterruptContext {
+            // 함께 쓰는 app-server 는 받은 turn/start 를 연결이 끊겨도 실행한다. 여기서 끊으면 턴 id 를 잃으므로,
+            // 응답을 받은 뒤 stream loop 가 같은 stop 을 보고 그 턴에 interrupt 를 보낸다.
+            (!self.config.uses_shared_gateway()).then_some(RequestInterruptContext {
                 signal: interrupt_context.signal,
                 observed_generation: interrupt_context.observed_generation,
                 method,
@@ -2571,13 +2584,27 @@ impl AppServerConnection {
         )
         .map_err(ResponseWaitFailure::correlation_unknown)?;
 
-        let response_value = self.wait_for_response_with_event_sender_classified(
-            request_id,
-            event_sender,
-            approval_context,
-            response_interrupt_context,
-            response_timeout,
-        )?;
+        let response_value = self
+            .wait_for_response_with_event_sender_classified(
+                request_id,
+                event_sender,
+                approval_context,
+                response_interrupt_context,
+                response_timeout,
+            )
+            .map_err(|failure| {
+                if method != "turn/start"
+                    || failure.kind != ResponseWaitFailureKind::CorrelationUnknown
+                    || !self.config.uses_shared_gateway()
+                {
+                    return failure;
+                }
+                let message = format!(
+                    "{}; the shared app-server may still run this turn",
+                    failure.error
+                );
+                ResponseWaitFailure::correlation_unknown(failure.error.context(message))
+            })?;
         serde_json::from_value(response_value)
             .with_context(|| format!("failed to deserialize app-server response for `{method}`"))
             .map_err(ResponseWaitFailure::correlation_unknown)
@@ -3897,6 +3924,7 @@ impl AppServerConnection {
         notification_state: &mut ActiveTurnNotificationState,
         event_sender: &dyn AppServerEventSender,
     ) -> ConversationTurnTerminalReceipt {
+        self.unfinished_shared_turn = None;
         let receipt = bounded_terminal_receipt(receipt);
         let confirmed_receipt = receipt
             .clone()
@@ -9298,6 +9326,82 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
     }
 
     #[test]
+    fn stop_during_shared_turn_start_interrupts_the_acknowledged_turn() {
+        let mut harness = TestConnection::new(true).on_shared_app_server();
+        harness.connection.config.response_timeout = Duration::from_secs(30);
+        harness.connection.config.interrupt_total_timeout = Duration::from_secs(5);
+        let signal = AppServerTurnInterruptSignal::default();
+        let observed_generation = signal.current_generation();
+        let stop_signal = signal.clone();
+        let peer = harness.tx.clone();
+        let peer_thread = thread::spawn(move || {
+            let send = |value: Value| {
+                peer.send(AppServerLine::Stdout(value.to_string()))
+                    .expect("test channel should accept stdout JSON");
+            };
+            thread::sleep(Duration::from_millis(20));
+            stop_signal.request_stop_all_sessions();
+            thread::sleep(Duration::from_millis(100));
+            send(json!({ "id": 1, "result": { "turn": { "id": "turn-late" } } }));
+            send(json!({ "id": 2, "result": {} }));
+            send(completed_turn_notification("thread-1", "turn-late"));
+        });
+        let (event_sender, _event_receiver) = mpsc::channel();
+
+        let started = harness
+            .connection
+            .start_turn_with_event_sender(
+                TurnStartParams {
+                    thread_id: "thread-1".to_string(),
+                    input: vec![TurnInputItem::text("prompt")],
+                    approval_policy: None,
+                    approvals_reviewer: None,
+                    sandbox_policy: None,
+                    model: None,
+                    effort: None,
+                },
+                &event_sender,
+                &signal,
+                observed_generation,
+            )
+            .expect("the shared app-server runs the turn, so its id must not be lost");
+        harness
+            .connection
+            .wait_for_turn_stream(
+                "thread-1",
+                &started.turn.id,
+                &signal,
+                observed_generation,
+                &event_sender,
+            )
+            .expect("the interrupted turn should reach its terminal event");
+        peer_thread.join().expect("peer thread should finish");
+
+        let logged = harness.logged_json_lines(2);
+        assert_eq!(logged[1]["method"], "turn/interrupt");
+        assert_eq!(
+            logged[1]["params"],
+            json!({ "threadId": "thread-1", "turnId": "turn-late" })
+        );
+        assert_eq!(harness.connection.take_unfinished_shared_turn(), None);
+    }
+
+    #[test]
+    fn unconfirmed_shared_turn_start_reports_that_the_turn_may_still_run() {
+        let mut harness = TestConnection::new(true).on_shared_app_server();
+        let (event_sender, _event_receiver) = mpsc::channel();
+
+        let error = harness
+            .connection
+            .send_request_with_event_sender::<Value>("turn/start", json!({}), Some(&event_sender))
+            .expect_err("a silent peer should time out");
+
+        let message = error.to_string();
+        assert!(message.contains("timed out waiting"), "{message}");
+        assert!(message.contains("may still run this turn"), "{message}");
+    }
+
+    #[test]
     fn shared_stop_interrupts_unattended_pre_stream_response_waits() {
         for method in ["initialize", "thread/start", "thread/resume"] {
             let signal = AppServerTurnInterruptSignal::default();
@@ -9394,6 +9498,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             initialized: true,
             config,
             terminal_recovery_write_deadline: None,
+            unfinished_shared_turn: None,
             approval_broker: Arc::new(AppServerApprovalBroker::default()),
             approval_mode: AppServerApprovalMode::Interactive,
             interrupt_signal: AppServerTurnInterruptSignal::default(),
@@ -9527,6 +9632,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             initialized: true,
             config: test_config(),
             terminal_recovery_write_deadline: None,
+            unfinished_shared_turn: None,
             approval_broker: Arc::new(AppServerApprovalBroker::default()),
             approval_mode: AppServerApprovalMode::Interactive,
             interrupt_signal: AppServerTurnInterruptSignal::default(),
@@ -9588,6 +9694,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             initialized: true,
             config,
             terminal_recovery_write_deadline: None,
+            unfinished_shared_turn: None,
             approval_broker: Arc::new(AppServerApprovalBroker::default()),
             approval_mode: AppServerApprovalMode::Interactive,
             interrupt_signal: AppServerTurnInterruptSignal::default(),
@@ -10004,6 +10111,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
                     initialized,
                     config: test_config(),
                     terminal_recovery_write_deadline: None,
+                    unfinished_shared_turn: None,
                     approval_broker: Arc::new(AppServerApprovalBroker::default()),
                     approval_mode,
                     interrupt_signal,
