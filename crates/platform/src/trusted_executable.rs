@@ -4,6 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, PoisonError};
 
 use anyhow::{Context, Result, bail};
 
@@ -59,17 +60,32 @@ fn configured_codex_executable_trust_policy() -> Result<CodexExecutableTrustPoli
 }
 
 pub fn pinned_codex_command() -> Result<TrustedCommand> {
-    use std::sync::OnceLock;
+    static PINNED_CODEX: Mutex<Option<TrustedCommand>> = Mutex::new(None);
 
     let cwd = std::env::current_dir().context("failed to resolve cwd for Codex executable pin")?;
-    // Pin only a success, so that a later start can find a Codex that was missing or being replaced.
-    static PINNED_CODEX: OnceLock<TrustedCommand> = OnceLock::new();
-    if let Some(command) = PINNED_CODEX.get() {
+    pinned_or_found(&PINNED_CODEX, || {
+        let path = std::env::var_os("PATH").context("PATH is unavailable")?;
+        resolve_codex_command_from_path(&path, &cwd)
+    })
+}
+
+/// Pin only a success, so that a later start can find a Codex that was missing or being replaced.
+/// An upgrade can remove the folder of the pinned version, so a pin without its files is found again.
+fn pinned_or_found(
+    pin: &Mutex<Option<TrustedCommand>>,
+    find: impl FnOnce() -> Result<TrustedCommand>,
+) -> Result<TrustedCommand> {
+    let mut pin = pin.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(command) = pin.as_ref()
+        && command.program.exists()
+        && command
+            .prefix_args
+            .iter()
+            .all(|arg| Path::new(arg).exists())
+    {
         return Ok(command.clone());
     }
-    let path = std::env::var_os("PATH").context("PATH is unavailable")?;
-    let command = resolve_codex_command_from_path(&path, &cwd)?;
-    Ok(PINNED_CODEX.get_or_init(|| command).clone())
+    Ok(pin.insert(find()?).clone())
 }
 
 /// Optional runtimes installed by the operator can use the same strict setting as Codex.
@@ -594,6 +610,50 @@ mod tests {
         .unwrap();
         assert!(!error.contains("unsafe"), "{error}");
         assert!(error.contains("`codex` was not found"), "{error}");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_pin_is_found_again_only_after_its_program_or_script_is_gone() {
+        let root = fixture_root("pin-upgrade");
+        fs::create_dir_all(&root).unwrap();
+        let version = |name: &str| {
+            let file = |kind: &str| {
+                let path = root.join(format!("{name}-{kind}"));
+                fs::write(&path, name).unwrap();
+                path
+            };
+            let script = file("codex.js");
+            super::TrustedCommand {
+                program: file("node"),
+                prefix_args: vec![script.clone().into_os_string()],
+                source_executable: script,
+                trust_warning: None,
+            }
+        };
+        let pin = std::sync::Mutex::new(None);
+        super::pinned_or_found(&pin, || anyhow::bail!("not installed")).unwrap_err();
+        let (first, second, third) = (version("1"), version("2"), version("3"));
+        assert_eq!(
+            super::pinned_or_found(&pin, || Ok(first.clone())).unwrap(),
+            first
+        );
+        assert_eq!(
+            super::pinned_or_found(&pin, || panic!("the pin still has its files")).unwrap(),
+            first
+        );
+
+        fs::remove_file(&first.program).unwrap();
+        super::pinned_or_found(&pin, || anyhow::bail!("being replaced")).unwrap_err();
+        assert_eq!(
+            super::pinned_or_found(&pin, || Ok(second.clone())).unwrap(),
+            second
+        );
+        fs::remove_file(&second.source_executable).unwrap();
+        assert_eq!(
+            super::pinned_or_found(&pin, || Ok(third.clone())).unwrap(),
+            third
+        );
         let _ = fs::remove_dir_all(root);
     }
 

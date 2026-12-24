@@ -37,6 +37,7 @@ use crate::domain::turn_terminal::{
     ConversationTurnTerminalUncertainty,
 };
 use crate::subprocess::{self, ManagedChild};
+use crate::trusted_executable::{TrustedCommand, pinned_codex_command};
 
 use super::approval::{
     AppServerApprovalBroker, AppServerApprovalSpec, EXPLICITLY_DECLINED_APPROVAL_METHODS,
@@ -268,12 +269,14 @@ pub(super) enum AppServerTransport {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct AppServerConnectionConfig {
     transport: AppServerTransport,
     executable: PathBuf,
     executable_prefix_args: Vec<OsString>,
-    executable_resolution_error: Option<String>,
+    // Codex can be installed or upgraded after this config is made, so each start asks for the pin again.
+    find_codex: Option<fn() -> Result<TrustedCommand>>,
+    codex_options: Vec<OsString>,
     command_environment: Vec<(OsString, OsString)>,
     isolated_cwd: Option<PathBuf>,
     shell_environment_inherit: ShellEnvironmentInherit,
@@ -300,7 +303,8 @@ impl Default for AppServerConnectionConfig {
             transport: AppServerTransport::OwnProcess,
             executable: PathBuf::from("codex"),
             executable_prefix_args: Vec::new(),
-            executable_resolution_error: None,
+            find_codex: None,
+            codex_options: Vec::new(),
             command_environment: Vec::new(),
             isolated_cwd: None,
             shell_environment_inherit: ShellEnvironmentInherit::Core,
@@ -332,7 +336,7 @@ impl AppServerConnectionConfig {
         codex_home: &Path,
         disable: &[String],
     ) -> Result<Self> {
-        let binary = crate::trusted_executable::pinned_codex_command()?;
+        let binary = pinned_codex_command()?;
         let mut config = Self::isolated_delegation_process(cwd, home);
         config.executable = binary.program;
         config.executable_prefix_args = binary.prefix_args;
@@ -353,8 +357,8 @@ impl AppServerConnectionConfig {
             .push(("CODEX_HOME".into(), codex_home.as_os_str().to_owned()));
         // Root-level `-c` values apply to the `app-server` subcommand.
         for value in disable {
-            self.executable_prefix_args.push("-c".into());
-            self.executable_prefix_args.push(value.into());
+            self.codex_options.push("-c".into());
+            self.codex_options.push(value.into());
         }
     }
 
@@ -436,17 +440,9 @@ impl AppServerConnectionConfig {
             Ok(root) => config.extra_skill_roots.push(root),
             Err(error) => tracing::warn!(%error, "failed to install the kernel skill"),
         }
-        match crate::trusted_executable::pinned_codex_command() {
-            Ok(command) => {
-                config.executable = command.program;
-                config.executable_prefix_args = command.prefix_args;
-            }
-            Err(error) => {
-                config.executable = unresolved_codex_executable_path();
-                config.executable_resolution_error = Some(format!("{error:#}"));
-            }
-        }
-        // 고정한 codex 의 앞 인자 뒤에 붙인다.
+        config.find_codex = Some(pinned_codex_command);
+        // 시작할 때의 codex 를 고정한다. 지금 없으면 연결할 때 다시 찾는다.
+        let _ = pinned_codex_command();
         config.add_akra_cli_environment(
             std::env::current_exe().ok(),
             crate::runtime_roots::akra_home().ok(),
@@ -469,8 +465,8 @@ impl AppServerConnectionConfig {
             self.command_environment.push(("PATH".into(), joined));
         }
         if let Some(home) = akra_home.as_deref().and_then(Path::to_str) {
-            self.executable_prefix_args.push("-c".into());
-            self.executable_prefix_args.push(
+            self.codex_options.push("-c".into());
+            self.codex_options.push(
                 format!(
                     "shell_environment_policy.set.AKRA_HOME={}",
                     toml::Value::String(home.to_owned())
@@ -506,7 +502,7 @@ impl AppServerConnectionConfig {
     ) -> Self {
         self.executable = executable.into();
         self.executable_prefix_args.clear();
-        self.executable_resolution_error = None;
+        self.find_codex = None;
         self.command_environment = command_environment.into_iter().collect();
         self
     }
@@ -569,14 +565,18 @@ impl AppServerConnectionConfig {
         self.transport = transport;
     }
 
-    pub(super) fn ensure_executable_is_pinned(&self) -> Result<()> {
-        if let Some(error) = &self.executable_resolution_error {
-            bail!("Codex executable could not be pinned safely at startup: {error}")
+    pub(super) fn with_current_codex(mut self) -> Result<Self> {
+        if let Some(find_codex) = self.find_codex {
+            let codex = find_codex().map_err(|error| {
+                anyhow::anyhow!("Codex executable could not be pinned safely: {error:#}")
+            })?;
+            self.executable = codex.program;
+            self.executable_prefix_args = codex.prefix_args;
         }
         if !self.executable.is_absolute() && !cfg!(test) {
             bail!("Codex executable pin is not an absolute path")
         }
-        Ok(())
+        Ok(self)
     }
 }
 
@@ -587,16 +587,6 @@ pub(super) fn gateway_relay_command(relay_executable: &Path, endpoint: &str) -> 
         .arg(super::gateway_relay::GATEWAY_RELAY_COMMAND)
         .arg(endpoint);
     command
-}
-
-#[cfg(unix)]
-fn unresolved_codex_executable_path() -> PathBuf {
-    PathBuf::from("/__akra_unresolved_codex_executable__")
-}
-
-#[cfg(windows)]
-fn unresolved_codex_executable_path() -> PathBuf {
-    PathBuf::from(r"C:\__akra_unresolved_codex_executable__.exe")
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -977,13 +967,13 @@ fn configured_shell_environment_inherit() -> ShellEnvironmentInherit {
     resolution.inherit
 }
 
-pub(super) fn app_server_command(config: &AppServerConnectionConfig) -> Command {
-    app_server_command_with_environment(
-        config,
+pub(super) fn app_server_command(config: &AppServerConnectionConfig) -> Result<Command> {
+    Ok(app_server_command_with_environment(
+        &config.clone().with_current_codex()?,
         config.shell_environment_inherit,
         config.process_environment_policy,
         std::env::vars_os(),
-    )
+    ))
 }
 
 fn app_server_command_with_environment(
@@ -1045,14 +1035,14 @@ fn app_server_command_with_environment(
 }
 
 /// 고정된 codex 실행 파일과 정리된 환경만 담은 command 이다. 하위 명령과 인자는 호출자가 붙인다.
-pub(super) fn codex_command(config: &AppServerConnectionConfig) -> Command {
+pub(super) fn codex_command(config: &AppServerConnectionConfig) -> Result<Command> {
     let mut command = codex_command_with_environment(
-        config,
+        &config.clone().with_current_codex()?,
         config.process_environment_policy,
         std::env::vars_os(),
     );
     command.envs(config.command_environment.iter().cloned());
-    command
+    Ok(command)
 }
 
 fn codex_command_with_environment(
@@ -1061,7 +1051,9 @@ fn codex_command_with_environment(
     process_environment: impl IntoIterator<Item = (OsString, OsString)>,
 ) -> Command {
     let mut command = Command::new(&config.executable);
-    command.args(&config.executable_prefix_args);
+    command
+        .args(&config.executable_prefix_args)
+        .args(&config.codex_options);
     apply_app_server_process_environment(
         &mut command,
         process_environment_policy,
@@ -1542,14 +1534,10 @@ impl AppServerConnection {
          * stdout/stderr는 blocking read가 필요하므로 reader thread가 mpsc sender로 AppServerLine을 넘기고,
          * 이 connection object는 request id matching과 stream notification reduction만 수행한다.
          */
-        // relay 자식은 codex 를 띄우지 않는다. codex 는 Gateway 의 upstream 이 띄운다.
-        if !config.uses_gateway_relay() {
-            config.ensure_executable_is_pinned()?;
-        }
         let mut command = match &config.transport {
-            AppServerTransport::OwnProcess => app_server_command(&config),
+            AppServerTransport::OwnProcess => app_server_command(&config)?,
             AppServerTransport::GatewayProxy { socket_argument } => {
-                let mut command = codex_command(&config);
+                let mut command = codex_command(&config)?;
                 command
                     .arg("app-server")
                     .arg("proxy")
@@ -1557,6 +1545,7 @@ impl AppServerConnection {
                     .arg(socket_argument);
                 command
             }
+            // relay 자식은 codex 를 띄우지 않는다. codex 는 Gateway 의 upstream 이 띄운다.
             AppServerTransport::GatewayRelay {
                 relay_executable,
                 endpoint,
@@ -1569,7 +1558,7 @@ impl AppServerConnection {
         let mut child = subprocess::spawn(&mut command).with_context(|| {
             format!(
                 "failed to spawn `{} app-server`",
-                config.executable.display()
+                Path::new(command.get_program()).display()
             )
         })?;
 
@@ -4848,7 +4837,7 @@ mod tests {
         let config = AppServerConnectionConfig::default()
             .with_test_process(pinned.clone(), std::iter::empty::<(OsString, OsString)>());
 
-        let command = super::app_server_command(&config);
+        let command = super::app_server_command(&config).unwrap();
         assert_eq!(command.get_program(), pinned.as_os_str());
         assert!(Path::new(command.get_program()).is_absolute());
         let _ = fs::remove_dir_all(install);
@@ -4857,17 +4846,47 @@ mod tests {
     #[test]
     fn unsafe_codex_resolution_is_reported_before_spawn() {
         let config = AppServerConnectionConfig {
-            executable: super::unresolved_codex_executable_path(),
-            executable_resolution_error: Some(
-                "PATH selected a repository-controlled codex".to_string(),
-            ),
+            find_codex: Some(|| anyhow::bail!("PATH selected a repository-controlled codex")),
             ..AppServerConnectionConfig::default()
         };
-        let error = config
-            .ensure_executable_is_pinned()
+        let error = super::app_server_command(&config)
             .expect_err("unsafe Codex resolution must fail before process creation");
         assert!(error.to_string().contains("could not be pinned safely"));
         assert!(error.to_string().contains("repository-controlled"));
+    }
+
+    #[test]
+    fn a_codex_that_was_installed_or_upgraded_later_is_used_by_the_next_connection() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static SEARCHES: AtomicUsize = AtomicUsize::new(0);
+        let mut config = AppServerConnectionConfig {
+            find_codex: Some(|| match SEARCHES.fetch_add(1, Ordering::SeqCst) {
+                0 => anyhow::bail!("`codex` was not found"),
+                version => Ok(crate::trusted_executable::TrustedCommand {
+                    program: format!("node-{version}").into(),
+                    prefix_args: vec![format!("codex-{version}.js").into()],
+                    source_executable: PathBuf::new(),
+                    trust_warning: None,
+                }),
+            }),
+            ..AppServerConnectionConfig::default()
+        };
+        config.add_akra_cli_environment(None, Some(PathBuf::from("akra-home")), None);
+
+        super::codex_command(&config).expect_err("Codex is not installed yet");
+        for version in 1..=2 {
+            let command = super::codex_command(&config).unwrap();
+            assert_eq!(command.get_program(), format!("node-{version}").as_str());
+            assert_eq!(
+                command.get_args().collect::<Vec<_>>(),
+                [
+                    format!("codex-{version}.js").as_str(),
+                    "-c",
+                    "shell_environment_policy.set.AKRA_HOME=\"akra-home\"",
+                ]
+            );
+        }
     }
 
     #[test]
@@ -5427,6 +5446,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             Some(std::env::join_paths(["/usr/bin", "/bin"]).unwrap()),
         );
         let output = super::app_server_command(&config)
+            .unwrap()
             .stdin(Stdio::null())
             .output()
             .unwrap();
@@ -5473,7 +5493,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             path[1..],
             [PathBuf::from("/usr/bin"), PathBuf::from("/bin")]
         );
-        let command = super::app_server_command(&config);
+        let command = super::app_server_command(&config).unwrap();
         let args: Vec<String> = command
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
@@ -10500,7 +10520,8 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             transport: super::AppServerTransport::OwnProcess,
             executable: PathBuf::from("codex"),
             executable_prefix_args: Vec::new(),
-            executable_resolution_error: None,
+            find_codex: None,
+            codex_options: Vec::new(),
             command_environment: Vec::new(),
             isolated_cwd: None,
             shell_environment_inherit: ShellEnvironmentInherit::Core,
