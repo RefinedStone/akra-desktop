@@ -108,3 +108,102 @@ fn a_checkout_never_overwrites_an_ignored_file() {
     }
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+/// 폴더와 파일의 자리가 바뀌어도 무시된 파일은 남는다. 겹치지 않는 무시된 파일은 이동을 막지 않는다.
+#[test]
+fn a_checkout_refuses_only_the_ignored_files_in_its_way() {
+    let directory = temp_repository("switch-ignored-places");
+    commit_file(&directory, ".gitignore", "local*\ncache/\n", "base");
+    git(&directory, &["switch", "--quiet", "-c", "next"]);
+    for path in [
+        "local/tracked",
+        "local-folder",
+        "cache/tracked",
+        "plain/new",
+    ] {
+        let path = directory.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "from the branch\n").unwrap();
+    }
+    git(&directory, &["add", "--force", "."]);
+    git(&directory, &["commit", "--quiet", "-m", "next"]);
+    git(&directory, &["switch", "--quiet", "main"]);
+    let path = directory.to_str().unwrap();
+
+    // 무시된 파일이 새 폴더의 자리에 있거나, 새 파일의 자리인 폴더 안에 있다.
+    for mine in ["local", "local-folder/note", "cache/tracked"] {
+        let file = directory.join(mine);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "mine\n").unwrap();
+        let error = GitWorkspaceAdapter
+            .switch_branch(path, "next")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("ignored file would be overwritten"),
+            "{mine}: {error}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine\n");
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    std::fs::remove_dir(directory.join("local-folder")).unwrap();
+    std::fs::write(directory.join("cache/mine"), "mine\n").unwrap();
+    GitWorkspaceAdapter.switch_branch(path, "next").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(directory.join("cache/mine")).unwrap(),
+        "mine\n"
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_checkout_protects_an_ignored_file_whose_name_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let directory = temp_repository("switch-ignored-bytes");
+    let file = directory.join(std::ffi::OsStr::from_bytes(b"\xb0\xa1.local"));
+    commit_file(&directory, ".gitignore", "*.local\n", "base");
+    git(&directory, &["switch", "--quiet", "-c", "next"]);
+    std::fs::write(&file, "from the branch\n").unwrap();
+    git(&directory, &["add", "--force", "."]);
+    git(&directory, &["commit", "--quiet", "-m", "next"]);
+    git(&directory, &["switch", "--quiet", "main"]);
+    std::fs::write(&file, "mine\n").unwrap();
+
+    let error = GitWorkspaceAdapter
+        .switch_branch(directory.to_str().unwrap(), "next")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("ignored file would be overwritten"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine\n");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+/// macOS 의 경로는 1024 바이트까지라서, 같은 크기의 목록에 파일이 훨씬 많이 필요하다.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_big_ignored_folder_does_not_stop_a_checkout() {
+    let directory = temp_repository("switch-big-ignored");
+    commit_file(&directory, ".gitignore", "cache/\n", "base");
+    git(&directory, &["switch", "--quiet", "-c", "next"]);
+    commit_file(&directory, "next.txt", "next\n", "next");
+    git(&directory, &["switch", "--quiet", "main"]);
+    let mut folder = directory.join("cache");
+    folder.extend(std::iter::repeat_n("d".repeat(200), 17));
+    std::fs::create_dir_all(&folder).unwrap();
+    // 경로 하나가 3400 바이트를 넘으므로, 무시된 파일의 목록은 명령 출력의 한도인 16 MiB 보다 길다.
+    for index in 0..5_000 {
+        std::fs::File::create(folder.join(index.to_string())).unwrap();
+    }
+
+    GitWorkspaceAdapter
+        .switch_branch(directory.to_str().unwrap(), "next")
+        .unwrap();
+    assert!(directory.join("next.txt").is_file());
+    let _ = std::fs::remove_dir_all(&directory);
+}

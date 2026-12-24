@@ -1,6 +1,9 @@
 use super::*;
 use std::collections::BTreeSet;
 
+/// Windows 의 명령줄은 32,767 자까지이다.
+const PATHS_PER_COMMAND: usize = 64;
+
 pub(super) fn tree(repo: &Path, tree: &str) -> Result<()> {
     let incoming = tree_paths(repo, tree)?;
     ensure_preserved(repo, &incoming)
@@ -25,13 +28,17 @@ pub(super) fn stash_patch(repo: &Path, stash: &str) -> Result<()> {
     ensure_preserved(repo, &incoming)
 }
 
+/// `tree` 에 있고 index 에는 없는 파일이다. index 에 있는 파일은 무시된 파일이 아니다.
 fn tree_paths(repo: &Path, tree: &str) -> Result<String> {
     read(
         repo,
         &[
-            "ls-tree",
-            "--full-tree",
-            "-r",
+            "diff-index",
+            "--cached",
+            "-R",
+            "--no-relative",
+            "--no-renames",
+            "--diff-filter=A",
             "--name-only",
             "-z",
             tree,
@@ -61,53 +68,70 @@ fn ensure_preserved(repo: &Path, incoming: &str) -> Result<()> {
     if incoming.is_empty() {
         return Ok(());
     }
-    let untracked = read(
-        repo,
-        &[
-            "ls-files",
-            "--others",
-            "--ignored",
-            "--exclude-standard",
-            "--full-name",
-            "-z",
-            "--",
-            ":/",
-        ],
-    )?;
-    if untracked.is_empty() {
+    let root = read(repo, &["rev-parse", "--show-toplevel"])?;
+    let root = Path::new(root.trim_end_matches(['\r', '\n']));
+    // 무시된 파일을 모두 나열하면 큰 `node_modules` 에서 출력 한도를 넘는다. 들어올 자리만 묻는다.
+    let occupied = incoming
+        .split('\0')
+        .filter_map(|path| occupied(root, path))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    if occupied.is_empty() {
         return Ok(());
     }
     let ignore_case = cfg!(windows)
         || run(repo, &["config", "--type=bool", "--get", "core.ignoreCase"])?
             .is_ok_and(|value| value.trim() == "true");
-    let ignored = path_list(&untracked, ignore_case).collect::<BTreeSet<_>>();
-    if path_list(incoming, ignore_case).any(|path| collides(&ignored, &path)) {
-        bail!("an ignored file would be overwritten");
+    let magic = if ignore_case {
+        ":(top,literal,icase)"
+    } else {
+        ":(top,literal)"
+    };
+    for paths in occupied.chunks(PATHS_PER_COMMAND) {
+        let pathspecs = paths
+            .iter()
+            .map(|path| {
+                if path.contains(char::REPLACEMENT_CHARACTER) {
+                    // 읽지 못한 바이트의 자리에는 어느 글자나 맞는다.
+                    let pattern = path.replace(char::REPLACEMENT_CHARACTER, "?*");
+                    return format!(":(top,glob){pattern}");
+                }
+                format!("{magic}{path}")
+            })
+            .collect::<Vec<_>>();
+        let mut args = vec![
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "-z",
+            "--",
+        ];
+        args.extend(pathspecs.iter().map(String::as_str));
+        if !read(repo, &args)?.is_empty() {
+            bail!("an ignored file would be overwritten");
+        }
     }
     Ok(())
 }
 
-fn path_list(paths: &str, ignore_case: bool) -> impl Iterator<Item = String> {
-    paths
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .map(move |path| {
-            if ignore_case {
-                path.to_lowercase()
-            } else {
-                path.to_owned()
-            }
-        })
-}
-
-fn collides(ignored: &BTreeSet<String>, incoming: &str) -> bool {
-    let prefix = format!("{incoming}/");
-    ignored.contains(incoming)
-        || ignored
-            .range(prefix.clone()..)
-            .next()
-            .is_some_and(|path| path.starts_with(&prefix))
-        || incoming
-            .match_indices('/')
-            .any(|(end, _)| ignored.contains(&incoming[..end]))
+/// `path` 를 쓰면 없어지는 것의 경로이다. 그 자리의 파일이나 폴더, 또는 상위 폴더 자리에 있는 파일이나 symlink 이다.
+fn occupied<'path>(root: &Path, path: &'path str) -> Option<&'path str> {
+    // UTF-8 이 아닌 이름은 이 글로 열 수 없다. git 에 바로 묻는다.
+    if path.contains(char::REPLACEMENT_CHARACTER) {
+        return Some(path);
+    }
+    let folders = path.match_indices('/').map(|(end, _)| &path[..end]);
+    for folder in folders {
+        match root.join(folder).symlink_metadata() {
+            Ok(metadata) if metadata.is_dir() => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+            _ => return Some(folder),
+        }
+    }
+    match root.join(path).symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        _ => Some(path).filter(|path| !path.is_empty()),
+    }
 }
