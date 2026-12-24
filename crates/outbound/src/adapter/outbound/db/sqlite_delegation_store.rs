@@ -140,6 +140,9 @@ impl DelegationStore {
             view.state = State::Succeeded;
             view.reason = None;
             tx.execute("DELETE FROM delegation_callback WHERE id = ?1", [id])?;
+            if let Some(attempt) = view.attempts.last() {
+                reset_failures(&tx, &attempt.backend)?;
+            }
         }
         tx.execute(
             "UPDATE delegation SET view = ?2, active = ?3, result = ?4 WHERE id = ?1",
@@ -639,10 +642,7 @@ impl DelegationStorePort for DelegationStore {
             if next.state == State::Succeeded
                 && let Some(attempt) = next.attempts.last()
             {
-                tx.execute(
-                    "UPDATE delegation_circuit SET failures = 0 WHERE backend = ?1",
-                    [&attempt.backend],
-                )?;
+                reset_failures(&tx, &attempt.backend)?;
             }
         }
         tx.commit()?;
@@ -902,6 +902,15 @@ fn load_route(db: &Connection, id: &str) -> Result<Route> {
         .map(serde_json::from_str)
         .transpose()?
         .unwrap_or_default())
+}
+
+/// 성공하면 연속 실패가 끝난다.
+fn reset_failures(db: &Connection, backend: &str) -> Result<()> {
+    db.execute(
+        "UPDATE delegation_circuit SET failures = 0 WHERE backend = ?1",
+        [backend],
+    )?;
+    Ok(())
 }
 
 fn circuit_until(db: &Connection, backend: &str) -> Result<Option<i64>> {
@@ -1750,6 +1759,75 @@ mod tests {
             assert!(claimed, "{index}");
             finish(&job);
         }
+    }
+
+    #[test]
+    fn a_reported_result_resets_the_failure_count_of_its_backend() {
+        use crate::domain::delegation::Attempt;
+        use crate::domain::delegation::policy::{Backend, CHAT};
+
+        let (_directory, store) = ledger();
+        let route = Route {
+            backends: vec![Backend {
+                name: "chat".into(),
+                kind: CHAT.into(),
+                model: None,
+                max_concurrent: 1,
+                max_resumes: None,
+                dot: None,
+            }],
+            max_running: 16,
+            max_started_per_day: 64,
+            ..Route::default()
+        };
+        let start = |key: &str| {
+            let job = store
+                .submit_with_route(key, "text", "test", Ok(route.clone()))
+                .unwrap();
+            let mut next = job.clone();
+            next.state = State::Dispatching;
+            next.attempts.push(Attempt {
+                id: job.id.clone(),
+                backend: "chat".into(),
+                backend_kind: CHAT.into(),
+                model: None,
+                delivery: Delivery::Uncertain,
+                phase: Phase::Unknown,
+                reason: None,
+                retry_at: None,
+                observations: vec![],
+                recovery: None,
+                resumes: None,
+            });
+            assert!(store.update(&job, &mut next, None, false).unwrap());
+            next
+        };
+        for round in 1..=3 {
+            let failing = start(&format!("failure-{round}"));
+            let mut failed = failing.clone();
+            failed.state = State::Failed;
+            failed.attempts[0].reason = Some(EndReason::Transient);
+            assert!(store.update(&failing, &mut failed, None, false).unwrap());
+
+            if round < 3 {
+                let reported = start(&format!("success-{round}"));
+                let token = store
+                    .issue_callback_capability(&reported.id)
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    store
+                        .report(&reported.id, &token, "result")
+                        .unwrap()
+                        .is_some()
+                );
+            }
+        }
+        assert_eq!(
+            store.circuit_until("chat").unwrap(),
+            None,
+            "only failures in a row close a backend"
+        );
     }
 
     #[test]
