@@ -25,6 +25,7 @@ import { useUnsavedEditsHold } from "../session/unsavedEdits";
 /** 입력이 멈춘 뒤 미리보기를 다시 만들 때까지의 시간이다. */
 const PREVIEW_DELAY_MS = 300;
 const DISCARD_QUESTION = "고친 글은 저장되지 않습니다. 닫을까요?";
+const SENT_QUESTION = "이미 보낸 게시는 닫아도 취소되지 않습니다. 고친 글은 저장되지 않습니다. 닫을까요?";
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -92,10 +93,6 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
   }, [request, target]);
 
   const loaded = openState.phase === "loaded";
-  const dirty = loaded && (title !== openState.opened.title || body !== openState.opened.body || spans.length > 0);
-  useUnsavedEditsHold(dirty ? DISCARD_QUESTION : null);
-  const close = async () => { if (!dirty || await askConfirm(DISCARD_QUESTION, "닫기")) onClose(); };
-
   useEffect(() => {
     const requestId = ++previewRequest.current;
     const generation = epoch.current;
@@ -205,6 +202,12 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
       setApproval(null);
       setNotice("결과 확인을 그만두었습니다. 다시 게시하려면 원격 글을 다시 읽고 승인하세요.");
     });
+
+  const dirty = loaded && (title !== openState.opened.title || body !== openState.opened.body || spans.length > 0);
+  const sent = validationId !== null || status?.kind === "needs_confirmation";
+  const question = !dirty ? null : sent ? SENT_QUESTION : DISCARD_QUESTION;
+  useUnsavedEditsHold(question);
+  const close = async () => { if (question === null || await askConfirm(question, "닫기")) onClose(); };
 
   const name = "jira" in target ? target.displayKey : `${target.owner}/${target.repository}#${target.number}`;
   if (openState.phase !== "loaded") return <IssueDraftOpening name={name} state={openState} onClose={onClose} />;
