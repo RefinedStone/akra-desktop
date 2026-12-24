@@ -72,6 +72,8 @@ const ALLOWED_CLIENT_METHODS: &[&str] = &[
 const READ_ONLY_REFUSAL_CODE: i64 = -32601;
 /// 클라우드가 로그인을 거절했을 때의 close 이유이다. Desktop 이 이 글자로 안내문을 고른다.
 const LOGIN_REJECTED_REASON: &str = "cloud login rejected";
+/// TCP 만 붙고 TLS 나 WebSocket 핸드셰이크가 멈춘 접속을 포기하는 시간이다.
+pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// 공식 앱과 같은 keepalive 이다: 10초마다 ping, 60초 동안 클라우드가 조용하면 끊는다.
 const KEEPALIVE: Keepalive = Keepalive {
     ping_every: Duration::from_secs(10),
@@ -79,9 +81,9 @@ const KEEPALIVE: Keepalive = Keepalive {
 };
 
 #[derive(Clone, Copy)]
-struct Keepalive {
-    ping_every: Duration,
-    silence_limit: Duration,
+pub(super) struct Keepalive {
+    pub(super) ping_every: Duration,
+    pub(super) silence_limit: Duration,
 }
 
 /// rustls 0.23 은 암호화 provider 를 자동으로 고르지 않는다. 첫 클라우드 접속 전에 ring 을 한 번 설치한다.
@@ -124,7 +126,7 @@ impl GatewayUpstreamPort for CloudGatewayUpstream {
         let credentials = load_credentials(&self.auth_path)?;
         let request = build_cloud_request(&credentials, &self.user_agent)?;
         let (gateway_side, bridge_side) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
-        tokio::spawn(run_bridge(bridge_side, request));
+        tokio::spawn(run_bridge(bridge_side, request, CONNECT_TIMEOUT));
         Ok(Box::new(gateway_side))
     }
 
@@ -146,7 +148,11 @@ impl GatewayUpstreamPort for CloudGatewayUpstream {
 }
 
 /// Gateway 의 안쪽 WS 를 server 로 받고, 클라우드 WS 에 client 로 붙어 양방향으로 중계한다.
-async fn run_bridge(bridge_side: tokio::io::DuplexStream, request: Request) {
+async fn run_bridge(
+    bridge_side: tokio::io::DuplexStream,
+    request: Request,
+    connect_timeout: Duration,
+) {
     let mut inner =
         match tokio_tungstenite::accept_async_with_config(bridge_side, Some(websocket_config()))
             .await
@@ -157,15 +163,16 @@ async fn run_bridge(bridge_side: tokio::io::DuplexStream, request: Request) {
                 return;
             }
         };
-    let cloud = match tokio_tungstenite::connect_async_with_config(
-        request,
-        Some(websocket_config()),
-        false,
-    )
-    .await
-    {
-        Ok((cloud, _response)) => cloud,
-        Err(error) => {
+    let connecting =
+        tokio_tungstenite::connect_async_with_config(request, Some(websocket_config()), false);
+    let cloud = match tokio::time::timeout(connect_timeout, connecting).await {
+        Ok(Ok((cloud, _response))) => cloud,
+        Err(_) => {
+            tracing::warn!("dots cloud upstream did not connect in time");
+            let _ = inner.close(None).await;
+            return;
+        }
+        Ok(Err(error)) => {
             // 토큰·신원은 로그에 넣지 않는다. 오류 자체(상태 코드 등)만 남긴다.
             tracing::warn!(error = %error, "dots cloud upstream connect failed");
             let _ = inner.close(connect_failure_close(&error)).await;
@@ -1477,6 +1484,25 @@ mod tests {
 
         client.close(None).await.unwrap();
         relay_task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_bridge_closes_when_the_cloud_never_answers_the_handshake() {
+        // TCP 접속만 받고 아무것도 답하지 않는다.
+        let silent_cloud = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let request = format!("ws://{}/", silent_cloud.local_addr().unwrap())
+            .into_client_request()
+            .unwrap();
+        let (gateway_side, bridge_side) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
+        tokio::spawn(run_bridge(bridge_side, request, Duration::from_millis(50)));
+        let (mut client, _response) =
+            tokio_tungstenite::client_async("ws://localhost/rpc", gateway_side)
+                .await
+                .unwrap();
+        let frame = tokio::time::timeout(Duration::from_secs(5), client.next())
+            .await
+            .expect("the bridge must close by itself");
+        assert!(matches!(frame, Some(Ok(Message::Close(None)))), "{frame:?}");
     }
 
     #[tokio::test]

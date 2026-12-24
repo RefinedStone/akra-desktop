@@ -1047,7 +1047,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   gets a signed WebSocket address from `GET /celsius/ws/user`, sends `connect` (presence `background`)
   and `subscribe` to topic `calpico-room-live:<room>`, then holds `POST /messaging/rooms/{id}/live`
   (SSE, through curl) open; the service pushes `calpico-room-live-state` on the WebSocket while that
-  stream is open. It reconnects after 5 to 60 seconds and reports `connected: false` in between. It reports
+  stream is open. It ends a connection that is silent for more than 60 seconds. It reconnects after 5 to 60
+  seconds and reports `connected: false` in between. It reports
   `connected: true` only with a real room state: it sends nothing on its own when the channel comes
   up, and it skips a state whose threads are all still `attaching`, because that state does not know
   the turn status yet.

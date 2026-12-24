@@ -20,7 +20,7 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::cloud_dots::CloudDotsRestAdapter;
-use super::cloud_upstream::ensure_crypto_provider;
+use super::cloud_upstream::{CONNECT_TIMEOUT, Keepalive, ensure_crypto_provider};
 use crate::application::port::outbound::dots_port::{DotLiveListener, DotLiveState};
 
 const LIVE_SOCKET_URL: &str = "https://chatgpt.com/backend-api/celsius/ws/user";
@@ -29,7 +29,11 @@ const LIVE_TOPIC_PREFIX: &str = "calpico-room-live:";
 const CONNECT_COMMAND_ID: u64 = 1;
 const SUBSCRIBE_COMMAND_ID: u64 = 2;
 const SUBSCRIBE_TIMEOUT: Duration = Duration::from_secs(15);
-const PING_EVERY: Duration = Duration::from_secs(25);
+/// 잠에서 깬 컴퓨터처럼 끊긴 줄 모르는 연결은 답이 없다. 그대로 두면 마지막 상태("일하는 중")가 남는다.
+const KEEPALIVE: Keepalive = Keepalive {
+    ping_every: Duration::from_secs(25),
+    silence_limit: Duration::from_secs(60),
+};
 /// 다시 붙기 전에 기다리는 시간이다. 실패가 이어지면 두 배씩 늘려 상한에서 멈춘다.
 const RECONNECT_FIRST: Duration = Duration::from_secs(5);
 const RECONNECT_MAX: Duration = Duration::from_secs(60);
@@ -93,8 +97,10 @@ async fn watch_once(
     };
     let socket_url = parse_socket_url(&descriptor)?;
     ensure_crypto_provider();
-    let (mut socket, _response) = tokio_tungstenite::connect_async(socket_url.as_str())
+    let connecting = tokio_tungstenite::connect_async(socket_url.as_str());
+    let (mut socket, _response) = tokio::time::timeout(CONNECT_TIMEOUT, connecting)
         .await
+        .map_err(|_| anyhow!("the dots live socket did not connect in time"))?
         .map_err(|_| anyhow!("the dots live socket did not connect"))?;
     socket
         .send(Message::text(connect_batch(room_id)))
@@ -125,7 +131,15 @@ async fn watch_once(
         let status = live_stream.wait().await;
         status.map(|status| status.to_string()).unwrap_or_default()
     };
-    follow_live_states(socket, room_id, on_state, live_seen, stream_ended).await
+    follow_live_states(
+        socket,
+        room_id,
+        on_state,
+        live_seen,
+        stream_ended,
+        KEEPALIVE,
+    )
+    .await
 }
 
 /// 연결이 끊길 때까지 방의 상태를 알린다. 상태를 하나라도 받았으면 `live_seen` 을 켠다.
@@ -135,15 +149,17 @@ async fn follow_live_states<S>(
     on_state: &DotLiveListener,
     live_seen: &mut bool,
     stream_ended: impl Future<Output = String>,
+    keepalive: Keepalive,
 ) -> Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     tokio::pin!(stream_ended);
-    let mut ping = tokio::time::interval(PING_EVERY);
+    let mut ping = tokio::time::interval(keepalive.ping_every);
+    let mut heard_at = tokio::time::Instant::now();
     loop {
         tokio::select! {
-            frame = socket.next() => match frame {
+            frame = socket.next() => match frame.inspect(|_| heard_at = tokio::time::Instant::now()) {
                 Some(Ok(Message::Text(text))) => {
                     // plan 43 M0 조사: 숨은 subagent 의 thread 가 live 상태에 나오는지 원래 프레임을 본다.
                     #[cfg(test)]
@@ -161,6 +177,9 @@ where
             },
             status = &mut stream_ended => bail!("the dots live stream ended ({status})"),
             _ = ping.tick() => {
+                if heard_at.elapsed() > keepalive.silence_limit {
+                    bail!("the dots live socket is silent");
+                }
                 if socket.send(Message::Ping(Default::default())).await.is_err() {
                     bail!("the dots live socket closed");
                 }
@@ -534,11 +553,43 @@ mod tests {
             "exit status: 22".to_string()
         };
         let mut live_seen = false;
-        let error = follow_live_states(watch, ROOM, &on_state, &mut live_seen, stream_ended)
-            .await
-            .unwrap_err();
+        let error = follow_live_states(
+            watch,
+            ROOM,
+            &on_state,
+            &mut live_seen,
+            stream_ended,
+            KEEPALIVE,
+        )
+        .await
+        .unwrap_err();
         assert!(error.to_string().contains("exit status: 22"), "{error:#}");
         live_seen
+    }
+
+    #[tokio::test]
+    async fn a_silent_live_socket_ends_the_watch() {
+        let (near, _far) = tokio::io::duplex(4096);
+        let watch = WebSocketStream::from_raw_socket(near, Role::Client, None).await;
+        let on_state: DotLiveListener = Box::new(|_| {});
+        let keepalive = Keepalive {
+            ping_every: Duration::from_millis(10),
+            silence_limit: Duration::from_millis(50),
+        };
+        let mut live_seen = false;
+        let watching = follow_live_states(
+            watch,
+            ROOM,
+            &on_state,
+            &mut live_seen,
+            std::future::pending(),
+            keepalive,
+        );
+        let error = tokio::time::timeout(Duration::from_secs(5), watching)
+            .await
+            .expect("the watch must end by itself")
+            .unwrap_err();
+        assert!(error.to_string().contains("silent"), "{error:#}");
     }
 
     #[tokio::test]
