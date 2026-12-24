@@ -199,11 +199,11 @@ test("Windows portable entrypoint retains the complete inventory including Vault
   const powershell = readFileSync(new URL("./check_native_pr.ps1", import.meta.url), "utf8");
   assert.ok(powershell.includes('"scripts/native-rust-contracts.test.mjs"'));
   const filters = [...shell.matchAll(/^\s+'([^']+)'/gm)].map((match) => match[1]);
-  assert.equal(filters.length, 128);
+  assert.equal(filters.length, 129);
   assert.ok(filters.includes("filesystem::issue_creation_journal::"));
   assert.ok(filters.includes("application::service::parallel_mode::tests::issue_automation_flow::"));
   assert.ok(filters.includes("adapter::outbound::issue_code_validator::windows::"));
-  assert.equal(new Set(filters).size, 128);
+  assert.equal(new Set(filters).size, 129);
   assert.ok(filters.includes("process_liveness::tests::"));
   assert.ok(filters.includes("adapter::outbound::github::automation::tests::windows_temp::"));
   assert.ok(filters.includes("private_fs::shared_directory_tests::"));

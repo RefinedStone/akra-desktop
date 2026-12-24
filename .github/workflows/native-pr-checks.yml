@@ -794,6 +794,7 @@ jobs:
             'subprocess::controlled::tests::' \
             'adapter::outbound::git::task_verification::tests::' \
             'adapter::outbound::git::workspace::tests::' \
+            'adapter::outbound::storage_analysis::volume_tests::storage_analysis_scan_of_a_drive_path_skips_its_own_index' \
             'parallel_mode::tests::pool::lease::task_verification::' \
             'application::service::parallel_mode::orchestrator_loop::tests::automatic_verification::' \
             'application::service::post_turn_evaluation::tests::automatic_verification::' \
