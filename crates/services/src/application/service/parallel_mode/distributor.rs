@@ -2500,7 +2500,7 @@ fn is_retryable_distributor_block(detail: &str) -> bool {
         || detail.contains("push capability is unavailable for distributor delivery")
         || (detail.contains("source branch `") && detail.contains("` could not be pushed to `"))
         || detail.contains("source branch was pushed but GitHub automation is unavailable")
-        || detail.contains("source branch was pushed but pull request workflow is unavailable")
+        || detail.contains("pull request workflow is unavailable: ")
         || detail.contains("pull request workflow is required but unavailable")
         || detail.contains("has not received an explicit APPROVED review decision")
         || detail.contains("merge state is not explicitly CLEAN")
