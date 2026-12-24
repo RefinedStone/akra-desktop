@@ -116,7 +116,7 @@ try {
     JSON.stringify({ before: beforeWheel, after: afterWheel }));
 
   // A native menu can take key focus from the BrowserWindow. Reproduce the missing isFocused() signal.
-  const chooseZoomMenu = (id, surface) => app.evaluate(({ BrowserWindow, Menu }, request) => {
+  const chooseMenu = (id, surface) => app.evaluate(({ BrowserWindow, Menu }, request) => {
     const owner = BrowserWindow.getAllWindows()[0];
     const contents = owner.contentView.children.find(child => child.webContents).webContents;
     const wasFocused = contents.isFocused;
@@ -133,19 +133,38 @@ try {
     }
   }, { id, surface });
   for (const [menu, expected] of [["zoom-in", 1], ["zoom-out", 0.9], ["zoom-reset", 1]]) {
-    await chooseZoomMenu(menu, "page");
+    await chooseMenu(menu, "page");
     const factors = await page.evaluate(() => window.akra.zoom.get());
     const factor = (await pageState()).factor;
     check(`${menu} still targets the browser page when the native menu has focus`,
       (factors["browser-page"] ?? 1) === expected && Math.abs(factor - expected) < 0.001
       && Object.keys(factors).every(scope => scope === "browser-page"), JSON.stringify({ factors, factor }));
   }
+  const pageRuns = (code) => app.evaluate(({ BrowserWindow }, source) =>
+    BrowserWindow.getAllWindows()[0].contentView.children.find(child => child.webContents).webContents.executeJavaScript(source), code);
+  await pageRuns("window.beforeReload = true");
+  await page.evaluate(() => { window.beforeReload = true; });
+  await chooseMenu("reload", "page");
+  let pageReloaded = false;
+  for (let tries = 0; tries < 50 && !pageReloaded; tries += 1) {
+    await page.waitForTimeout(100);
+    pageReloaded = await pageRuns("document.readyState === 'complete' && !window.beforeReload").catch(() => false);
+  }
+  check("reload from the menu reloads the focused browser page and keeps the app document",
+    pageReloaded && await page.evaluate(() => window.beforeReload === true));
+  check("reload from the menu reaches the focused page of a window that is not an app window", await app.evaluate(({ Menu, webContents }) => {
+    const original = webContents.getFocusedWebContents;
+    let reloads = 0;
+    webContents.getFocusedWebContents = () => ({ reload: () => { reloads += 1; } });
+    try { Menu.getApplicationMenu().getMenuItemById("reload").click({}, undefined); } finally { webContents.getFocusedWebContents = original; }
+    return reloads === 1;
+  }));
   await page.getByTestId("composer-input").focus();
-  await chooseZoomMenu("zoom-in", "app");
+  await chooseMenu("zoom-in", "app");
   await page.waitForFunction(async () => Object.entries(await window.akra.zoom.get()).some(([scope, value]) =>
     scope !== "browser-page" && value === 1.1));
   check("a click in the app restores app zoom commands", (await pageState()).factor === 1);
-  await chooseZoomMenu("zoom-reset");
+  await chooseMenu("zoom-reset");
   await page.waitForFunction(async () => Object.keys(await window.akra.zoom.get()).length === 0);
 
   await page.getByTestId("browser-add-profile").click();

@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, type MenuItemConstructorOptions, net, powerMonitor, powerSaveBlocker, safeStorage, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents, utilityProcess } from "electron";
+import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, type MenuItemConstructorOptions, net, powerMonitor, powerSaveBlocker, safeStorage, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents, utilityProcess, webContents } from "electron";
 
 import { command } from "../shared/commands";
 import { type BrowserBounds, IPC_CHANNELS, isDotId, isRemoteHostId, type TerminalOpenRequest } from "../shared/bridge";
@@ -275,6 +275,17 @@ function stepZoom(scope: ZoomScope, direction: ZoomDirection, source: WebContent
 }
 
 /** 메뉴나 단축키의 확대이다. 브라우저 패널의 페이지에 포커스가 있으면 그 페이지를, 아니면 창에 맡긴다. */
+/** Electron 의 `reload` 항목처럼 포커스가 있는 페이지를 새로 읽는다. 앱 화면을 새로 읽을 때만 쓰던 글을 묻는다. */
+function reloadFromMenu(window: BaseWindow | undefined): void {
+  if (!(window instanceof BrowserWindow) || !mainWindows.has(window)) {
+    webContents.getFocusedWebContents()?.reload();
+    return;
+  }
+  const id = window.webContents.id;
+  if (browsers.hasPageFocus(id)) browsers.command(id, "reload");
+  else if (exitGuard.allowReload(window)) window.reload();
+}
+
 function zoomFromMenu(window: BaseWindow | undefined, direction: ZoomDirection): void {
   const target = window instanceof BrowserWindow ? window : BrowserWindow.getFocusedWindow();
   if (!target || target.isDestroyed()) return;
@@ -1330,9 +1341,7 @@ function installApplicationMenu(): void {
         { id: "zoom-out", label: "축소", accelerator: command("zoom-out").accelerator, click: (_item, window) => zoomFromMenu(window, "out") },
         { id: "zoom-reset", label: "실제 크기", accelerator: command("zoom-reset").accelerator, click: (_item, window) => zoomFromMenu(window, "reset") },
         { type: "separator" },
-        { id: "reload", label: "새로 고침", accelerator: "CmdOrCtrl+R", click: (_item, window) => {
-          if (window instanceof BrowserWindow && exitGuard.allowReload(window)) window.reload();
-        } },
+        { id: "reload", label: "새로 고침", accelerator: "CmdOrCtrl+R", click: (_item, window) => reloadFromMenu(window) },
         { role: "toggleDevTools" },
         { type: "separator" },
         { role: "togglefullscreen" },
