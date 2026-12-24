@@ -93,6 +93,7 @@ node scripts/run_native_rust_contracts.mjs --include-members --all-features --ta
   'trusted_executable::fingerprint::tests::' \
   'subprocess::controlled::tests::' \
   'adapter::outbound::git::task_verification::tests::' \
+  'adapter::outbound::git::workspace::tests::' \
   'parallel_mode::tests::pool::lease::task_verification::' \
   'trace_event_log::tests::exact_trace_file_rejects_windows_' \
   'trace_event_log::tests::windows_trace_file_and_rolling_directory_receive_private_owner_acl' \

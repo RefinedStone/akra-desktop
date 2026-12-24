@@ -301,6 +301,7 @@ function Invoke-WindowsPortableChecks {
             "parallel_mode::tests::pool::lease::task_evidence::",
             "trusted_executable::fingerprint::tests::",
             "adapter::outbound::git::task_verification::tests::",
+            "adapter::outbound::git::workspace::tests::",
             "parallel_mode::tests::pool::lease::task_verification::",
             "application::service::parallel_mode::orchestrator_loop::tests::automatic_verification::",
             "application::service::post_turn_evaluation::tests::automatic_verification::",
