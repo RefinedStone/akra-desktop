@@ -240,6 +240,20 @@ describe("drafts that survive a restart (#2839)", () => {
     } finally { now.mockRestore(); Object.assign(window, { localStorage: original }); }
   });
 
+  it("does not delete the draft that another window wrote after this window's last one", () => {
+    const storage = memory();
+    const original = window.localStorage;
+    Object.assign(window, { localStorage: storage });
+    try {
+      ui.setDraft("delegation:/two-windows", "sent from this window");
+      const [[, mine]] = [...storage.values] as [[string, string]];
+      storage.setItem("akra.draft-record:other-window", JSON.stringify({ ...JSON.parse(mine), text: "typed in the other window", revision: JSON.parse(mine).revision + 1 }));
+      ui.setDraft("delegation:/two-windows", "");
+      expect(ui.useUiStore.getState().drafts["delegation:/two-windows"]).toBe("");
+      expect(ui.storedDrafts()).toEqual({ "delegation:/two-windows": "typed in the other window" });
+    } finally { Object.assign(window, { localStorage: original }); }
+  });
+
   it("keeps a form in the same store and reads an unreadable record as no form", () => {
     const storage = memory();
     const original = window.localStorage;

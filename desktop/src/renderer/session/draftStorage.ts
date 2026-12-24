@@ -6,6 +6,9 @@ const RECORD_PREFIX = "akra.draft-record:";
 const MAX_SAVED_DRAFTS = 50;
 const MAX_SAVED_DRAFT_CHARS = 20_000;
 
+/** 이 창이 초안마다 마지막으로 읽거나 쓴 레코드이다. */
+const seen = new Map<string, string>();
+
 interface DraftRecord {
   storageKey: string;
   key: string;
@@ -76,8 +79,10 @@ function migrateLegacy(storage: Storage): void {
 /** 조회도 50개로 제한한다. 쓰기가 겹쳐 정리가 아직 끝나지 않았어도 오래된 초안을 다시 보여 주지 않는다. */
 export function storedDraftRecords(): readonly DraftRecord[] {
   try {
-    return [...latestRecords(readRecords(window.localStorage)).values()]
+    const records = [...latestRecords(readRecords(window.localStorage)).values()]
       .filter((record) => record.text.length > 0 || record.attachments?.length).sort(compareRecords).slice(-MAX_SAVED_DRAFTS);
+    for (const record of records) seen.set(record.key, record.storageKey);
+    return records;
   } catch { return []; }
 }
 
@@ -108,6 +113,10 @@ export function saveDraft(key: string, text: string, attachments: readonly FileA
     const storage = window.localStorage;
     migrateLegacy(storage);
     const records = readRecords(storage);
+    const latest = latestRecords(records).get(key);
+    // 다른 창이 그 뒤에 쓴 글은 지우지 않는다. 이 창의 글은 이미 그 레코드에 밀려났다.
+    if (!text.trim() && !attachments.length && (latest?.text || latest?.attachments?.length)
+        && seen.has(key) && seen.get(key) !== latest.storageKey) return true;
     const active = [...latestRecords(records).values()].filter((record) => record.text.length || record.attachments?.length);
     // Keep the existing newest-50 text policy, but never evict a captured
     // file snapshot to make room: the old content may no longer exist on disk.
@@ -119,6 +128,7 @@ export function saveDraft(key: string, text: string, attachments: readonly FileA
       text: text.trim().length > 0 ? text : "", attachments,
     };
     writeRecord(storage, record);
+    seen.set(key, record.storageKey);
     trimRecords(storage, [...records, record]);
     return true;
   } catch {

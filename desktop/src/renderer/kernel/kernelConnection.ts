@@ -385,6 +385,8 @@ export class KernelConnection {
   private issueCommandError: string | null = null;
   /** 끊기기 전에 붙어 있던 커널이다. 다시 붙은 커널이 같을 때만 고른 이슈를 이어 간다. */
   private disconnectedKernel: string | null = null;
+  /** 답을 기다리는 이슈 개입이다. 패널을 닫았다 열어도 같은 개입을 다시 보내지 못하게 한다. */
+  private sentIntervention: IssueRequestToken | null = null;
   /** 같은 저장소·커널의 결과 불명 안내만 재접속 뒤 유지한다. 명령이나 본문은 저장하지 않는다. */
   private uncertainIssueOutcome: { workspace: string; kernel: string; notice: string } | null = null;
 
@@ -407,7 +409,7 @@ export class KernelConnection {
     if (sameWorkspace && !overviewChanged && !issuesChanged && !attentionChanged && this.store.getKernel().phase !== "failed") return;
 
     const previous = this.wanted;
-    if (!sameWorkspace) { this.uncertainIssueOutcome = null; this.interruptTaskVerificationRequests(); }
+    if (!sameWorkspace) { this.uncertainIssueOutcome = null; this.sentIntervention = null; this.interruptTaskVerificationRequests(); }
     this.wanted = wanted;
     this.interests = next;
     if (attentionChanged || !sameWorkspace) {
@@ -466,6 +468,7 @@ export class KernelConnection {
     this.eventCounts.clear();
     const { kernel, issues: { selectedIssue } } = this.store.getKernel();
     this.disconnectedKernel = kernel ?? this.disconnectedKernel;
+    this.sentIntervention = null;
     this.invalidateIssues();
     // 잠깐 끊겨도 상세를 닫지 않는다. 닫으면 쓰던 답변을 잃는다.
     if (selectedIssue) this.updateIssues({ selectedIssue, detailStale: true });
@@ -1276,7 +1279,7 @@ export class KernelConnection {
     this.issueStateError = null;
     this.issuePageError = null;
     this.issueCommandError = null;
-    this.updateIssues(EMPTY_KERNEL_ISSUES);
+    this.updateIssues({ ...EMPTY_KERNEL_ISSUES, commandPending: this.sentIntervention ? "intervention" : null });
   }
 
   private issueToken(request: number): IssueRequestToken {
@@ -1488,6 +1491,8 @@ export class KernelConnection {
       ? submittedDetail.comment_requests?.find((record) => record.comment_id === command.comment_id) : undefined;
     let failureOutcome: IssueCommandOutcome = "failed";
     const token = this.issueToken(++this.issueCommandRequest);
+    // 보낸 개입은 패널을 닫았다 열어도 살아 있다. 거절을 보낸 것으로 보면 쓰던 글을 잃는다.
+    const live = () => this.sentIntervention === token || this.issueCurrent(token, this.issueCommandRequest);
     this.uncertainIssueOutcome = null;
     this.issueCommandError = null;
     this.updateIssues({ commandPending: pending, notice: null });
@@ -1535,9 +1540,10 @@ export class KernelConnection {
         }
         response = confirmation.response;
       } else {
+        if (pending === "intervention") this.sentIntervention = token;
         response = await sendKernelCommand(this.client, command);
       }
-      if (!this.issueCurrent(token, this.issueCommandRequest)) return "unavailable";
+      if (!live()) return "unavailable";
       if (response.rejection) {
         failureOutcome = "rejected";
         throw new Error(response.rejection.reason === "issue_automation_off"
@@ -1594,11 +1600,11 @@ export class KernelConnection {
               : ISSUE_DONE_NOTICE);
       if (unknownIntervention || pauseNotice?.known === false) this.rememberUncertainIssueOutcome(notice);
       await this.refreshIssues();
-      if (!this.issueCurrent(token, this.issueCommandRequest)) return "unavailable";
+      if (!live()) return "unavailable";
       this.updateIssues({ notice });
       return unknownIntervention || pauseNotice?.known === false ? "unknown" : "succeeded";
     } catch (error) {
-      if (this.issueCurrent(token, this.issueCommandRequest)) {
+      if (live()) {
         // 정책·결정·control이 확인 창 동안 바뀌었을 수 있다. 읽기만 다시 하고 명령은 재전송하지 않는다.
         const refresh = pending === "binding_pause" || pending === "autonomy" || pending === "decision" || pending === "intervention" || pending === "quota"
           ? this.refreshIssues() : Promise.resolve();
@@ -1608,7 +1614,8 @@ export class KernelConnection {
       }
       return failureOutcome;
     } finally {
-      if (this.issueCurrent(token, this.issueCommandRequest)) this.updateIssues({ commandPending: null });
+      if (live()) this.updateIssues({ commandPending: null });
+      if (this.sentIntervention === token) this.sentIntervention = null;
     }
   }
 

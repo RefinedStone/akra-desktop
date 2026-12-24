@@ -1577,6 +1577,29 @@ describe("issue decisions and interventions", () => {
     expect(h.requests("akra/kernel/command")).toHaveLength(1);
   });
 
+  it.each(["succeeded", "rejected"] as const)("keeps a sent instruction pending in a reopened panel and returns the late %s outcome", async (outcome) => {
+    const h = harness();
+    await h.openIssues();
+    await selectInteraction(h);
+    const pending = h.connection.interveneIssue("steer_issue", "패널을 닫기 전에 보낸 지시");
+    const request = h.requests("akra/kernel/command").at(-1);
+    await h.connection.show("/repo", ["issue_attention"]);
+    const reopened = h.connection.show("/repo", ["issues", "issue_attention"]);
+    h.answerIssueReads();
+    await reopened;
+    await selectInteraction(h);
+    expect(h.view().issues.commandPending).toBe("intervention");
+    expect(await h.connection.interveneIssue("steer_issue", "패널을 닫기 전에 보낸 지시")).toBe("unavailable");
+    const before = h.queries("issues").length;
+    h.reply(request, outcome === "succeeded" ? interventionResponse(request, "sent")
+      : { processed: false, rejection: { reason: "issue_automation_off", message: "수집이 꺼졌습니다.", next: [] } });
+    await completeInteractionRefresh(h, before);
+    expect(await pending).toBe(outcome);
+    expect(h.view().issues.commandPending).toBeNull();
+    expect(h.view().issues.error === null).toBe(outcome === "succeeded");
+    expect(h.requests("akra/kernel/command")).toHaveLength(1);
+  });
+
   it("does not report a successful old submission after the selected detail lifetime is replaced", async () => {
     const h = harness();
     await h.openIssues();

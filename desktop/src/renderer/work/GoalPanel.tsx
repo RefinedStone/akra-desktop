@@ -271,7 +271,8 @@ function GoalDecision({ goal, send, ready }: { goal: Goal; send: Send; ready: bo
     event.preventDefault();
     if (!ready || !answer.trim()) return;
     void send({ action: "answer", id: goal.id, revision: goal.revision, answer: answer.trim(), confirmed: true })
-      .then(ok => { if (ok) setDraft(key, ""); });
+      // 기다리는 동안 고친 답은 지우지 않는다.
+      .then(ok => { if (ok && useUiStore.getState().drafts[key] === answer) setDraft(key, ""); });
   }}>
     <label><strong>{goal.decisionQuestion}</strong>
       <textarea aria-label="목표 결정 답변" rows={2} value={answer} maxLength={1000}
