@@ -1133,6 +1133,84 @@ async fn admin_json_mutations_require_header_csrf_and_share_reset_guard() {
 }
 
 #[tokio::test]
+async fn a_failed_reset_or_draft_change_shows_its_cause() {
+    let workspace = TempAdminWorkspace::new("failure-cause");
+    let router = admin_test_router(&workspace);
+    let (cookie, csrf_token) = bootstrap_admin_json_session(&router).await;
+    let created = router
+        .clone()
+        .oneshot(json_request(
+            Method::POST,
+            "/api/planning/tasks",
+            json!({ "title": "Keep me", "status": "ready" }),
+            Some(&cookie),
+            Some(&csrf_token),
+        ))
+        .await
+        .expect("task create should be served");
+    assert_eq!(created.status(), StatusCode::OK);
+
+    for (uri, body, cause) in [
+        (
+            "/api/planning/reset",
+            json!({ "target": "directions", "confirm": true }),
+            "live tasks",
+        ),
+        (
+            "/api/planning/drafts",
+            json!({ "kind": "direction_detail" }),
+            "direction",
+        ),
+    ] {
+        let failed = router
+            .clone()
+            .oneshot(json_request(
+                Method::POST,
+                uri,
+                body,
+                Some(&cookie),
+                Some(&csrf_token),
+            ))
+            .await
+            .expect("the failed JSON change should be served");
+        assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR, "{uri}");
+        let body = json_body(failed).await;
+        assert!(
+            body["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(cause)),
+            "{uri}: {body}"
+        );
+    }
+
+    for (uri, field, cause) in [
+        (
+            "/admin/controls/reset",
+            ("target", "directions"),
+            "live tasks",
+        ),
+        ("/admin/drafts", ("kind", "direction_detail"), "direction"),
+    ] {
+        let failed = router
+            .clone()
+            .oneshot(html_form_request(
+                uri,
+                encoded_form(&[
+                    ("csrf_token", csrf_token.as_str()),
+                    ("confirm", "true"),
+                    field,
+                ]),
+                Some(&cookie),
+            ))
+            .await
+            .expect("the failed form should be served");
+        assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR, "{uri}");
+        let page = text_body(failed).await;
+        assert!(page.contains(cause), "{uri}: {page}");
+    }
+}
+
+#[tokio::test]
 async fn admin_json_draft_routes_round_trip_through_router() {
     let workspace = TempAdminWorkspace::new_git("draft-routes");
     let router = admin_test_router(&workspace);
