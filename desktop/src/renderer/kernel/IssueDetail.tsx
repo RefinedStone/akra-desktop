@@ -53,6 +53,10 @@ export function IssueDetail(props: IssueDetailProps) {
 /** 현재 선택과 일치하는 최신 응답에서만 공유본을 읽는다. 저장된 판정의 stale 여부는 본문과 별개다. */
 function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, busy, onAnswer, onIntervene, onConfirmCommentRequest, onOpenConversation, onRefresh, onBack, onOpenUrl, children }: IssueDetailProps) {
   const current = !stale && detail?.status === "ready" && sameIssue(selectedIssue, detail.item.issue) ? detail : null;
+  // 재조회 중에도 쓰던 입력 칸은 남겨 포커스와 한글 조합을 지킨다. 서버의 과거 표시값은 각 카드가 숨긴다.
+  const [lastReady, setLastReady] = useState<ReadyIssueDetail | null>(null);
+  if (!stale && lastReady !== current) setLastReady(current);
+  const form = stale ? lastReady : current;
   // 재조회 중에는 서버의 과거 표시값을 숨기되 사용자 초안만 이슈 상세 수명에 보관한다.
   const [storedDrafts, setDrafts] = useState(() => ({
     basis: "",
@@ -133,12 +137,12 @@ function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, bus
       {!loading && stale && !error && <p className="issues-inline-notice muted" role="status">새로 고침으로 현재 이슈 상세를 확인하세요.</p>}
       {!loading && !stale && detail?.status === "not_found" && <p className="issues-inline-notice muted" role="status">현재 저장소에서 이 이슈를 찾을 수 없습니다.</p>}
       {!loading && !stale && detail?.status === "unavailable" && <p className="issues-inline-notice error" role="alert">이슈 상세를 읽을 수 없습니다. 새로 고침으로 다시 확인하세요.</p>}
-      {item && current && (
+      {form && (
         <div className="issues-detail-body">
           <div className="issues-detail-lead">
-            <h2 data-testid="issues-detail-title">{item.presentation.title ?? "제목을 확인할 수 없습니다."}</h2>
-            <p className="issues-detail-reason">{item.presentation.reason.summary}</p>
-            <IssueDecisionCards decisions={current.open_decisions ?? []} asOfUnixMs={current.as_of_unix_ms} busy={busy || loading} onAnswer={onAnswer} drafts={drafts.decisions} onDraftChange={(key, draft) => {
+            {item && <h2 data-testid="issues-detail-title">{item.presentation.title ?? "제목을 확인할 수 없습니다."}</h2>}
+            {item && <p className="issues-detail-reason">{item.presentation.reason.summary}</p>}
+            <IssueDecisionCards decisions={form.open_decisions ?? []} asOfUnixMs={form.as_of_unix_ms} busy={busy} stale={stale} onAnswer={onAnswer} drafts={drafts.decisions} onDraftChange={(key, draft) => {
               setDrafts((previous) => {
                 if (!previous.decisions.has(key)) return previous;
                 const decisions = new Map(previous.decisions);
@@ -152,7 +156,7 @@ function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, bus
               <ul>{pending.map(commentRequest)}</ul>
             </section>}
           </div>
-          <div className="issues-detail-rest">
+          {item && current && <div className="issues-detail-rest">
             <nav className="issues-tabs" aria-label="이슈 상세 보기">
               {DETAIL_TABS.map(({ id, label }) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => setTab(id)} data-testid={"issue-detail-tab-" + id}>{label}{id === "triage" && item.triage?.stale ? " · 확인 필요" : ""}</button>)}
             </nav>
@@ -184,11 +188,11 @@ function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, bus
               )}
             </section>
             <div hidden={tab !== "triage"}><IssueTriageView triage={item.triage} /></div>
-          </div>
+          </div>}
         </div>
       )}
       </div>
-      {current && <IssueInterventions detail={current} busy={busy || loading} onIntervene={onIntervene} onOpenConversation={onOpenConversation} draft={drafts.intervention} onDraftChange={(draft, submitted) => {
+      {form && <IssueInterventions detail={form} busy={busy} stale={stale} onIntervene={onIntervene} onOpenConversation={onOpenConversation} draft={drafts.intervention} onDraftChange={(draft, submitted) => {
         // 늦은 성공은 같은 기준의 새 입력이나 다시 연 확인 폼도 덮지 않는다.
         const expected = drafts.interventionBasis;
         setDrafts((previous) => previous.interventionBasis === expected && (!submitted || previous.intervention === submitted)
