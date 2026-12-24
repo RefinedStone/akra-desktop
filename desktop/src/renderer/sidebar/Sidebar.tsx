@@ -15,7 +15,7 @@ import { type ThreadActions, ThreadMenu, ThreadRenameInput } from "./ThreadMenu"
 import { ATTENTION_GROUPS, attentionThreads, type AttentionThread } from "./threadAttention";
 import { useThreadMarks } from "./threadMarks";
 import { useThreadPins } from "./threadPins";
-import { useFleetRows } from "../kernel/fleetFeed";
+import { useFleetItems, useFleetRows } from "../kernel/fleetFeed";
 import { allThreads, archiveBlocked, folderName, relativeAge, threadMark, type ThreadMark } from "./threadStatus";
 
 export type { ThreadActions } from "./ThreadMenu";
@@ -507,9 +507,8 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const connection = useDesktopStore((state) => state.connection);
   const codexVersion = useDesktopStore((state) => state.gateway?.codexVersion ?? null);
   const marks = useThreadMarks();
-  const kernel = useDesktopStore((state) => state.kernel);
-  const rows = useMemo(() => attentionThreads(folders, marks, kernel.phase === "attached" ? kernel.attentionItems ?? [] : []),
-    [folders, marks, kernel.phase, kernel.attentionItems]);
+  const items = useFleetItems();
+  const rows = useMemo(() => attentionThreads(folders, marks, items), [folders, marks, items]);
   const byThread = useMemo(() => new Map(rows.map(row => [row.thread.id, row])), [rows]);
   const { pinned, toggle } = useThreadPins(connection?.endpoint ?? null, rows);
   const togglePin = (id: string) => { if (!toggle(id)) toast("스레드 고정 상태를 저장하지 못했습니다."); };

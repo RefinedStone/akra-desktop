@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { KERNEL_PROTOCOL_VERSION, type AttentionItem } from "../../shared/kernel-protocol/generated";
 import { JsonRpcClient } from "../rpc/jsonRpcClient";
 import { useDesktopStore } from "../session/desktopStore";
-import { FLEET_READ_MS, observeFleet, refreshFleet, useFleetFeed } from "./fleetFeed";
+import { currentFleet, FLEET_READ_MS, observeFleet, refreshFleet, useFleetFeed } from "./fleetFeed";
 import { KernelConnection } from "./kernelConnection";
 
 vi.mock("../session/uiStore", () => ({ toast: vi.fn() }));
@@ -129,6 +129,20 @@ test("답하지 않는 저장소는 null 이고, 새로 고침이 다시 읽는�
   refreshFleet();
   await settle();
   expect(known()["/a"]).toEqual(["read-/a"]);
+});
+
+test("화면 밖에서도 모든 저장소의 할 일을 주고, 모두 읽기 전에는 끝났다고 하지 않는다", async () => {
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  const now = () => { const { rows, complete } = currentFleet(); return { items: rows.map((row) => row.demand.workspace), complete }; };
+  request.mockRejectedValueOnce(new Error("unavailable"));
+  stop = observeFleet(request as never);
+  expect(now()).toEqual({ items: [], complete: false });
+  await settle();
+  expect(now()).toEqual({ items: ["/b"], complete: false });
+  request.mockResolvedValueOnce({ kernel: "k-a", items: [item("task-a")] });
+  refreshFleet();
+  await settle();
+  expect(now()).toEqual({ items: ["/a", "/b"], complete: true });
 });
 
 test("새 폴더만 더 읽고, 연결이 끊기면 늦은 답을 버린다", async () => {

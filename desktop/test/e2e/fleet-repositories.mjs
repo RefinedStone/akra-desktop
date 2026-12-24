@@ -56,7 +56,8 @@ try {
   // 현황판을 열지 않아도 배지가 모든 저장소의 할 일을 센다.
   const badge = page.getByTestId("fleet-badge");
   await badge.filter({hasText:/^2$/}).waitFor();
-  await page.getByTestId("fleet-open").click();
+  // 대화가 아닌 할 일만 있으면 다음 할 일 단축키가 현황판을 연다.
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+y" : "Control+y");
   const row = path => page.getByTestId("fleet-row").and(page.locator(`[data-workspace="${path.replaceAll("\\","\\\\")}"]`));
   const selected = row(a), other = row(b);
   const total = page.getByTestId("fleet-total");

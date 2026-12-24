@@ -1,4 +1,4 @@
-// 모든 저장소의 확인 항목을 한 곳에 모아 읽는다 (plan 53). 현황판과 사이드바의 배지가 같은 값을 쓴다.
+// 모든 저장소의 확인 항목을 한 곳에 모아 읽는다 (plan 53). 현황판, 사이드바의 배지와 상태 묶음, 홈, 다음 할 일 단축키가 같은 값을 쓴다.
 // 연결된 저장소의 항목은 커널이 알릴 때마다 옮겨 적는다. 다른 저장소는 이미 켜진 커널에서만 읽는다: 연결을 바꾸거나 커널을 켜지 않는다.
 import { useEffect, useMemo, useState } from "react";
 import { create } from "zustand";
@@ -6,6 +6,7 @@ import { useDesktopStore, type WorkspaceFolder } from "../session/desktopStore";
 import { useGoalFeed } from "../session/goalFeed";
 import { useThreadMarks } from "../sidebar/threadMarks";
 import type { GatewayRequest } from "../work/notionHub";
+import type { AttentionItem } from "../../shared/kernel-protocol/generated";
 import { isAttentionPreferenceEvent, readAttentionPreference } from "./attentionPreferences";
 import { fleetDemands, type FleetDemand, type RepositoryItems } from "./fleetDemands";
 import { KERNEL_METHOD, type FleetAttention } from "./protocol";
@@ -119,13 +120,49 @@ export function observeFleet(request: GatewayRequest): () => void {
 
 export interface FleetRow { demand: FleetDemand; pinned: boolean; snoozed: boolean }
 
+/** 답을 읽은 저장소이다. 연결된 저장소가 앞이다. */
+function readRepositories(attached: string | null, folders: readonly WorkspaceFolder[], reads: Feed["reads"]): RepositoryItems[] {
+  return [...new Set([...(attached ? [attached] : []), ...paths(folders)])]
+    .flatMap((workspace) => { const read = reads.get(workspace); return read ? [{ ...read, workspace }] : []; });
+}
+
+function useRepositories(): RepositoryItems[] {
+  const folders = useDesktopStore((state) => state.folders);
+  const attached = useDesktopStore((state) => state.kernel.workspace);
+  const reads = useFleetFeed((state) => state.reads);
+  return useMemo(() => readRepositories(attached, folders, reads), [attached, folders, reads]);
+}
+
+/** 모든 저장소의 확인 항목이다. */
+export function useFleetItems(): AttentionItem[] {
+  const repositories = useRepositories();
+  return useMemo(() => repositories.flatMap((each) => each.items), [repositories]);
+}
+
+function toRow(demand: FleetDemand): FleetRow {
+  if (demand.kind !== "item") return { demand, pinned: false, snoozed: false };
+  const { pinned, snoozedUntil } = readAttentionPreference(localStorage, demand.kernel, demand.item);
+  return { demand, pinned, snoozed: snoozedUntil !== null && snoozedUntil > Date.now() };
+}
+
+/** 지금의 할 일이다. 화면 밖에서 (단축키) 쓴다. `complete` 가 아니면 할 일이 없다고 말하지 않는다. */
+export function currentFleet(): { rows: FleetRow[]; complete: boolean } {
+  const state = useDesktopStore.getState();
+  const { reads, reading } = useFleetFeed.getState();
+  const repositories = readRepositories(state.kernel.workspace, state.folders, reads);
+  return {
+    rows: fleetDemands({ folders: state.folders, marks: state, goals: useGoalFeed.getState().goals ?? [], repositories }).map(toRow),
+    complete: connected(state) && !reading && [state.kernel.workspace, ...paths(state.folders)].every((path) => !path || reads.get(path)),
+  };
+}
+
 /** 할 일의 줄이다. 배지의 수는 미루지 않은 줄의 수이고, 현황판의 "할 일 N개" 와 같다. */
 export function useFleetRows(): { rows: FleetRow[]; repositories: RepositoryItems[] } {
   const folders = useDesktopStore((state) => state.folders);
-  const attached = useDesktopStore((state) => state.kernel.workspace);
   const marks = useThreadMarks();
   const goals = useGoalFeed((state) => state.goals);
-  const { reads, preferences } = useFleetFeed();
+  const preferences = useFleetFeed((state) => state.preferences);
+  const repositories = useRepositories();
   // 미룬 시간이 지나면 다시 센다. 다른 창이 바꾼 것도 받는다.
   const [clock, redraw] = useState(0);
   useEffect(() => {
@@ -134,16 +171,7 @@ export function useFleetRows(): { rows: FleetRow[]; repositories: RepositoryItem
     const timer = window.setInterval(() => redraw((value) => value + 1), 30_000);
     return () => { window.removeEventListener("storage", changed); window.clearInterval(timer); };
   }, []);
-  const repositories = useMemo(() => [...new Set([...(attached ? [attached] : []), ...paths(folders)])]
-    .flatMap((workspace) => { const read = reads.get(workspace); return read ? [{ ...read, workspace }] : []; }), [attached, folders, reads]);
   const demands = useMemo(() => fleetDemands({ folders, marks, goals: goals ?? [], repositories }), [folders, marks, goals, repositories]);
-  const rows = useMemo(() => {
-    const now = Date.now();
-    return demands.map((demand): FleetRow => {
-      if (demand.kind !== "item") return { demand, pinned: false, snoozed: false };
-      const { pinned, snoozedUntil } = readAttentionPreference(localStorage, demand.kernel, demand.item);
-      return { demand, pinned, snoozed: snoozedUntil !== null && snoozedUntil > now };
-    });
-  }, [demands, preferences, clock]);
+  const rows = useMemo(() => demands.map(toRow), [demands, preferences, clock]);
   return { rows, repositories };
 }

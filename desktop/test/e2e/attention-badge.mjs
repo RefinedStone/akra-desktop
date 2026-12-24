@@ -101,7 +101,7 @@ try {
   gateway.sendKernelEvent({type:"resync"});
   for (const page of [first,second]) await page.getByTestId("fleet").getByTestId("fleet-current").waitFor();
   await second.keyboard.press(process.platform === "darwin" ? "Meta+y" : "Control+y");
-  await second.getByText("현재 저장소의 응답 필요 항목을 읽지 못했습니다.").waitFor();
+  await second.getByText("할 일을 모두 읽지 못했습니다. 현황판에서 확인하세요.").waitFor();
   // 저장소가 하나뿐이고 커널의 새 알림이 없어도 새로 고침이 다시 읽는다.
   answer = {result:{type:"attention",items:[]}};
   await second.getByTestId("fleet").getByRole("button",{name:"새로 고침",exact:true}).click();
@@ -110,7 +110,7 @@ try {
   gateway.sendKernelEvent({type:"resync"});
   for (const page of [first,second]) await page.getByTestId("fleet").getByText("지금 할 일이 없습니다",{exact:true}).waitFor();
   await second.keyboard.press(process.platform === "darwin" ? "Meta+y" : "Control+y");
-  await second.getByText("응답이 필요한 스레드가 없습니다.").waitFor();
+  await second.getByText("지금 할 일이 없습니다.",{exact:true}).waitFor();
   const cleared = await app.evaluate(() => globalThis.badgeReports.at(-1));
   if (process.platform === "win32") assert.deepEqual(cleared.slice(1), ["",false]); else assert.equal(cleared,0);
   console.log("PASS native badge + focus owner across two windows, no double counting, next/empty/unavailable command");
