@@ -10,7 +10,7 @@ use crate::domain::issue_work::IssueReference;
 pub struct IssueCreationProvenanceSnapshot {
     pub repository: IssueSourceRepository,
     pub created_issue_ids: BTreeSet<String>,
-    /// 원격 전송 뒤 안정 ID를 확인하지 못한 시도가 이 저장소에 남아 있다.
+    /// 원격 전송 뒤 안정 ID를 확인하지 못했고 사용자가 새 시도로 넘기지 않은 시도가 이 저장소에 남아 있다.
     pub unresolved: bool,
 }
 
