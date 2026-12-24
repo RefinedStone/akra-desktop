@@ -518,7 +518,8 @@ pub(super) fn ensure_schema(
 
 /*
 현재 schema version과 repository binding marker가 이미 모두 기록된 store인지 한 번의 read로 확인한다.
-하나라도 다르면 기존 IMMEDIATE migration 경로가 그대로 실행된다.
+하나라도 다르면 기존 IMMEDIATE migration 경로가 그대로 실행된다. `workspace_root`는 보지 않는다. 연결된 worktree들이
+한 store를 쓰므로 그 값은 마지막에 쓴 worktree를 뜻할 뿐이다.
 */
 fn authority_schema_is_current(
     connection: &Connection,
@@ -532,13 +533,12 @@ fn authority_schema_is_current(
         ("mode", AUTHORITY_STORE_MODE.to_string()),
         ("canonical_repo_root", location.canonical_repo_root.clone()),
         ("repository_identity", location.repository_identity.clone()),
-        ("workspace_root", location.workspace_root.clone()),
     ];
     let mut statement = connection
         .prepare(
             "SELECT key, value FROM authority_metadata
              WHERE key IN ('schema_version', 'mode', 'canonical_repo_root',
-                           'repository_identity', 'workspace_root')",
+                           'repository_identity')",
         )
         .context("failed to prepare authority-store schema marker read")?;
     let stored = statement
