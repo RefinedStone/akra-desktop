@@ -13,6 +13,7 @@ const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
 const listReply = (await readFile(fake.APPROVAL_THREAD_LIST_RECORDING,"utf8")).trim().split("\n").map(line => JSON.parse(JSON.parse(line).text)).at(-1);
 const threadId = listReply.result.data[0].id;
+let reviewedHead = "a".repeat(40);
 const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   kernel: { kernel: "fixture-repo", queries: {}, onRequest(method, params) {
@@ -26,7 +27,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     }
     assert.equal(params.query.number, 12);
     return { result: { type: "pr_review_result", number: 12, review: {
-      head: "a".repeat(40),
+      head: reviewedHead,
       result: { status: "reviewed", backend: "fixture-review", result: {
         summary: "One issue in the fixture.",
         findings: [{ path: "src/example.rs", line: 23, severity: "medium", body: "<b>Keep this finding as text.</b>" }],
@@ -100,9 +101,13 @@ try {
       pullRequest: created ? { number: prNumber, title: "Add example", url: prUrl(), state: prState, isDraft: prState === "OPEN", baseBranch: "main", headOid: head, checks }
         : { number: 8, title: "Previous PR", url: "https://github.com/sample/widgets/pull/8", state: "MERGED", isDraft: false, baseBranch: "main", headOid: "b".repeat(40), checks: "SUCCESS" },
     }));
-    ipcMain.handle("akra:git-operator", (_event, _cwd, action, branch) => {
-      if(action!=="list" || typeof branch!=="string") throw new Error("expected a read-only G5 list request");
-      return "reviewed=false; automatic=main, prerelease";
+    const policy = { reviewed: false, rules: [], disabled_automatic: [] };
+    ipcMain.handle("akra:git-operator", (_event, _cwd, action, name) => {
+      if (action === "review") policy.reviewed = true;
+      else if (action === "add") policy.rules.push(name);
+      else if (action === "force-push") throw new Error("destination " + name + " is automatically protected");
+      else if (action !== "list") throw new Error("unexpected operator action " + action);
+      return action === "list" ? JSON.stringify({ remote: "origin", url: "https://github.com/sample/widgets", automatic: ["main", "prerelease"], policy }) : "보호 설정을 저장했습니다.";
     });
     ipcMain.handle("akra:git-push", () => {
       if (++pushAttempts === 1) return { ok: false, message: "fixture push denied" };
@@ -126,10 +131,22 @@ try {
   await delivery.getByRole("button", { name: "푸시 버튼으로 이동", exact: true }).click();
   assert.equal(await page.getByTestId("branch-push").evaluate(button => document.activeElement === button), true);
   assert.equal(await page.getByTestId("branch-pr-new").count(), 0);
-  await page.getByText("보호 브랜치 및 lease push",{exact:true}).click();
-  await page.getByRole("button",{name:"목록 보기"}).click();
-  await page.getByRole("status").filter({hasText:"automatic=main"}).waitFor();
-  console.log("PASS Desktop requests read-only protection state without supplying approval");
+  const protectedPush = page.getByTestId("protected-push");
+  await protectedPush.getByText("강제 push 와 보호 브랜치", { exact: true }).click();
+  await protectedPush.locator('[data-testid="protected-branch"][data-kind="automatic"]').filter({ hasText: "prerelease" }).waitFor();
+  const force = protectedPush.getByRole("button", { name: "강제 push…" });
+  assert.equal(await force.isDisabled(), true, "an unreviewed list must not allow a force push");
+  await protectedPush.getByRole("button", { name: "이 목록으로 검토 완료" }).click();
+  await protectedPush.getByRole("status").filter({ hasText: "보호 목록을 저장했습니다." }).waitFor();
+  await protectedPush.getByLabel("보호할 브랜치나 패턴").fill("release/*");
+  await protectedPush.getByRole("button", { name: "보호 추가" }).click();
+  await protectedPush.locator('[data-testid="protected-branch"][data-kind="added"]').filter({ hasText: "release/*" }).waitFor();
+  const destination = protectedPush.getByLabel("강제로 push 할 origin 의 브랜치");
+  assert.equal(await destination.inputValue(), "feat/example");
+  await destination.fill("main");
+  await force.click();
+  await protectedPush.getByRole("alert").filter({ hasText: "main 은(는) 보호 브랜치입니다." }).waitFor();
+  console.log("PASS opening the section lists the protected branches, and a refusal says what to do");
   await page.getByTestId("branch-push").click();
   await page.getByText("push 실패: fixture push denied", { exact: true }).waitFor();
   await delivery.getByRole("button", { name: "푸시 버튼으로 이동", exact: true }).waitFor();
@@ -156,10 +173,13 @@ try {
   const review = page.getByTestId("pr-review-result");
   await review.getByText("One issue in the fixture.").waitFor();
   await review.getByText("src/example.rs:23").waitFor();
-  await review.getByText("medium", { exact: true }).waitFor();
-  await review.getByText("저장소 설정 · observe").waitFor();
+  await review.getByText("보통", { exact: true }).waitFor();
+  await review.getByText("결과는 이 컴퓨터에만 저장 · 검토한 곳: fixture-review").waitFor();
   await review.getByText("<b>Keep this finding as text.</b>").waitFor();
   assert.equal(await review.locator("b").count(), 0);
+  reviewedHead = "d".repeat(40);
+  await review.getByRole("button", { name: "검토 새로 고침" }).click();
+  await review.getByText("이전 커밋 ddddddd 의 검토입니다.").waitFor();
   assert.ok(!gateway.receivedMethods.includes("akra/kernel/command"));
   console.log("PASS stored PR review shows summary, severity, and plain-text findings");
   console.log("PASS push refreshes the panel, PR form sends the draft, and the created PR replaces the form");

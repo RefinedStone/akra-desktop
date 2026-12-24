@@ -62,7 +62,7 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
           </button>
         )}
       </div>
-      <ProtectedPush key={cwd} cwd={cwd} branch={summary.branch} git={git} refresh={onChanged} />
+      <ProtectedPush key={`${cwd}:${summary.branch}`} cwd={cwd} branch={summary.branch} git={git} refresh={onChanged} />
       {creatable && form && (
         <form
           className="work-form publish-form"

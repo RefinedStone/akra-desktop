@@ -33,6 +33,9 @@ it("runs the Gateway bundled with an installed app", async () => {
     expect(await gitOperator(event, launch, { cwd: install, action: "list", branch: undefined })).toBe("main");
     expect(execute.mock.calls[0]!.slice(0, 2)).toEqual([gateway, ["git-operator", "protect", "list"]]);
     expect(execute.mock.calls[0]![2]).toMatchObject({ cwd: install, env: launch.env });
+
+    execute.mockImplementation((file, _args, _options, done) => done(Object.assign(new Error(`Command failed: ${file}\nrefused`), { stderr: "refused\n" })));
+    await expect(gitOperator(event, launch, { cwd: install, action: "list", branch: undefined })).rejects.toThrow(/^refused$/);
   } finally {
     rmSync(install, { recursive: true, force: true });
   }

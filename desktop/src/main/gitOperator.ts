@@ -19,5 +19,8 @@ export async function gitOperator(event:IpcMainInvokeEvent, launch:Pick<GatewayL
  const controller=new AbortController();const cancel=()=>controller.abort();
  event.sender.once("destroyed",cancel);event.sender.once("did-start-navigation",cancel);
  try{const {stdout}=await exec(launch.executable,["git-operator",...args],{cwd,env:launch.env,windowsHide:true,timeout:180000,maxBuffer:64*1024,signal:controller.signal});return stdout.trim();}
+ catch(error){const {stderr,killed}=error as {stderr?:string;killed?:boolean};
+  // execFile 의 글은 실행 파일의 경로와 인자로 시작한다. 화면에는 명령이 적은 이유만 보낸다.
+  throw killed?new Error("3분 안에 끝나지 않아서 멈췄습니다. 원격의 상태를 확인하십시오."):stderr?.trim()?new Error(stderr.trim()):error;}
  finally{event.sender.removeListener("destroyed",cancel);event.sender.removeListener("did-start-navigation",cancel);}
 }

@@ -1397,7 +1397,7 @@ export function App() {
                   <WorkingTreePanel tree={tree} git={window.akra} onOpenUrl={(url) => window.akra.github.openExternal(url)}
                     verification={verify?.info} onVerify={() => { void handOffVerification(); }}>
                     {reviewPr && connected && kernelPhase === "attached" && attachedWorkspace === tree.cwd && (
-                      <PrReviewResult key={`${tree.cwd}:${reviewPr.number}`} number={reviewPr.number} read={readPrReview} />
+                      <PrReviewResult key={`${tree.cwd}:${reviewPr.number}`} number={reviewPr.number} head={reviewPr.headOid} read={readPrReview} />
                     )}
                   </WorkingTreePanel>
                 </Slot>

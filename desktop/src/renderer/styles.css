@@ -457,6 +457,10 @@
   border-bottom: 1px solid var(--line);
 }
 
+.work-section > .work-header {
+  padding-inline: 0;
+}
+
 .work-header > button,
 .work-actions {
   margin-left: auto;
