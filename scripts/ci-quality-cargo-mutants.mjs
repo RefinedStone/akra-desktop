@@ -20,7 +20,7 @@ const DEADLINE_RESERVE_SECONDS = 120;
 const MINIMUM_PACKAGE_SECONDS = 60;
 // A mutant can make a loop that adds to a buffer without an end. The limit ends that process before it takes
 // the memory of the hosted runner (16 GiB). It is for each process, not for the sum of all processes.
-const MEMORY_LIMIT_KIB = 8 * 1024 * 1024;
+const MEMORY_LIMIT_BYTES = 8 * 1024 ** 3;
 const SUMMARIES = ["Success", "CaughtMutant", "MissedMutant", "Unviable", "Timeout", "Failure"];
 
 const findTool = (policy) => findPolicyTool(policy, "cargo-mutants");
@@ -46,10 +46,10 @@ export function mutantsArgs({ packageName, shard, outputDirectory, testTimeoutSe
     "--package", packageName, ...(shard ? ["--shard", shard, "--sharding", "round-robin"] : []), "--output", outputDirectory];
 }
 
-/** Command with a memory limit for each process. Only Linux has a dependable `ulimit -v`. */
+/** Command with a memory limit for each process. `prlimit` is a Linux program (util-linux). */
 export function limitedCommand(binary, args, platform = process.platform) {
   if (platform !== "linux") return [binary, args];
-  return ["/bin/sh", ["-c", `ulimit -v ${MEMORY_LIMIT_KIB} && exec "$0" "$@"`, binary, ...args]];
+  return ["prlimit", [`--as=${MEMORY_LIMIT_BYTES}`, binary, ...args]];
 }
 
 /**

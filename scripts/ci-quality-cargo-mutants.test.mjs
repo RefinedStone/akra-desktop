@@ -70,7 +70,7 @@ test("arguments ignore the tree's mutants config, test one package and shard rou
 test("each process of a scan has a memory limit on Linux", () => {
   assert.deepEqual(limitedCommand("tool", ["a"], "win32"), ["tool", ["a"]]);
   const [command, args] = limitedCommand("/bin/sh", ["-c", "ulimit -v"], "linux");
-  assert.equal(command, "/bin/sh");
+  assert.deepEqual([command, args[0]], ["prlimit", `--as=${8 * 1024 ** 3}`]);
   if (process.platform === "linux") assert.equal(execFileSync(command, args, { encoding: "utf8" }).trim(), String(8 * 1024 * 1024));
 });
 
