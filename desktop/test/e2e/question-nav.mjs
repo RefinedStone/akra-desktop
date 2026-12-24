@@ -22,7 +22,9 @@ const turn = (number) => ({
   ],
 });
 const newestFirst = Array.from({ length: 24 }, (_, index) => turn(24 - index));
-const threads = { long: newestFirst, single: [turn(1)] };
+/** 한 줄의 답이다. 둘이 한 화면에 들어가서 스크롤이 없다. */
+const brief = (number) => ({ ...turn(number), items: [turn(number).items[0], { type: "agentMessage", id: `a-${number}`, phase: "final_answer", text: `짧은 답 ${number}` }] });
+const threads = { long: newestFirst, single: [turn(1)], brief: [brief(1)] };
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : Object.keys(threads).map((id, index) => ({ ...listed, id, name: id, updatedAt: 100 - index })), nextCursor: null, backwardsCursor: null } };
@@ -55,6 +57,16 @@ try {
   await open("single");
   await page.getByText("답 1 줄 31", { exact: true }).waitFor();
   assert.equal(await page.getByTestId("question-bar").count(), 0, "one question is already the title of the thread");
+
+  await open("brief");
+  await page.getByText("짧은 답 1", { exact: true }).waitFor();
+  const { items, ...second } = brief(2);
+  gateway.sendAppServerNotification("turn/started", { threadId: "brief", turn: { ...second, items: [], status: "inProgress", completedAt: null, durationMs: null } });
+  for (const item of items) gateway.sendAppServerNotification("item/completed", { threadId: "brief", turnId: second.id, item, completedAtMs: Date.now() });
+  gateway.sendAppServerNotification("turn/completed", { threadId: "brief", turn: { ...second, items: [] } });
+  await page.getByText("짧은 답 2", { exact: true }).waitFor();
+  await reads(1);
+  console.log("PASS without a scroll bar the line shows the question at the top");
 
   await open("long");
   await page.getByText("답 24 줄 19", { exact: true }).waitFor();
