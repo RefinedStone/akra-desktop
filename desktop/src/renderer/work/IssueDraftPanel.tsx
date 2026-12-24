@@ -2,10 +2,11 @@
 // 승인한 뒤 게시한다. 검증, 마스킹, 승인 검사, 게시 의도 기록은 Gateway 가 한다. 이 패널은 답을 그리고 명령을 보낸다.
 //
 // 이 패널의 입력은 민감 입력 경로이다. 로컬 글은 이 컴포넌트의 상태에만 있다. 대화 입력창의 초안, 자동 저장,
-// localStorage, 콘솔에 쓰지 않는다. 패널을 닫으면 사라진다.
+// localStorage, 콘솔에 쓰지 않는다. 패널을 닫으면 사라진다. 고친 글이 있으면 닫기 전에 묻는다.
 import { useEffect, useRef, useState } from "react";
 
 import "./IssueDraftPanel.css";
+import { askConfirm } from "../design/askConfirm";
 import type { DelegationActions } from "./DelegationPanel";
 import { IssueDraftReview } from "./IssueDraftReview";
 import { IssueDraftOpening } from "./IssueDraftOpening";
@@ -23,8 +24,7 @@ import { useUnsavedEditsHold } from "../session/unsavedEdits";
 
 /** 입력이 멈춘 뒤 미리보기를 다시 만들 때까지의 시간이다. */
 const PREVIEW_DELAY_MS = 300;
-
-
+const DISCARD_QUESTION = "고친 글은 저장되지 않습니다. 닫을까요?";
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -33,7 +33,6 @@ function message(error: unknown): string {
 type OpenState = { phase: "loading" } | { phase: "failed"; message: string } | { phase: "loaded"; opened: IssueDraftOpened };
 
 export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { readonly target: IssueDraftTarget; readonly request: GatewayRequest; readonly reviewJobs: Pick<DelegationActions, "detail" | "cancel">; onClose(): void }) {
-  useUnsavedEditsHold();
   const [openState, setOpenState] = useState<OpenState>({ phase: "loading" });
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -93,6 +92,10 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
   }, [request, target]);
 
   const loaded = openState.phase === "loaded";
+  const dirty = loaded && (title !== openState.opened.title || body !== openState.opened.body || spans.length > 0);
+  useUnsavedEditsHold(dirty ? DISCARD_QUESTION : null);
+  const close = async () => { if (!dirty || await askConfirm(DISCARD_QUESTION, "닫기")) onClose(); };
+
   useEffect(() => {
     const requestId = ++previewRequest.current;
     const generation = epoch.current;
@@ -217,7 +220,7 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
     <aside className="work-panel issue-draft" data-testid="issue-draft-panel">
       <div className="work-header">
         <strong>이슈 수정 {name}</strong>
-        <button type="button" onClick={onClose} data-testid="issue-draft-close">
+        <button type="button" onClick={() => void close()} data-testid="issue-draft-close">
           닫기
         </button>
       </div>
@@ -266,7 +269,7 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
             </div>
           )}
         </section>
-        {status && <IssueDraftPublishResult status={status} busy={busy} canShare={approval !== null} onClose={onClose}
+        {status && <IssueDraftPublishResult status={status} busy={busy} canShare={approval !== null} onClose={() => void close()}
           onRecheck={() => void recheck()} onReload={() => void run(async () => void (await open(true)))} onDiscard={() => void open(false)}
           onAbandon={id => void abandon(id)} onSharedOnly={() => void publish(true)} onDismiss={() => setStatus(null)} />}
       </div>
