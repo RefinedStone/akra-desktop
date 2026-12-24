@@ -3,7 +3,7 @@
 //! 스트림으로 돌려준다 (P-03, P-09). tokio 는 Windows 에서 unix 소켓 클라이언트를 제공하지 않으므로
 //! macOS 와 Windows 가 같은 proxy 경로를 쓴다.
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
@@ -18,7 +18,10 @@ use tokio::io::{AsyncRead, AsyncWrite, Join, ReadBuf};
 use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::watch;
 
-use super::connection::{AppServerConnectionConfig, app_server_command, codex_command};
+use super::connection::{
+    AppServerConnectionConfig, BoundedLineRead, MAX_STDERR_LINE_BYTES, app_server_command,
+    codex_command, read_lossy_stderr_line,
+};
 use crate::application::port::outbound::gateway_upstream_port::{
     GatewayUpstreamPort, GatewayUpstreamReadiness, GatewayUpstreamSnapshot, GatewayUpstreamStream,
 };
@@ -616,10 +619,20 @@ fn log_child_stderr(label: &'static str, stderr: impl Read + Send + 'static) {
     let _ = thread::Builder::new()
         .name("akra-gateway-child-stderr".to_string())
         .spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            for_each_stderr_line(stderr, |line| {
                 tracing::debug!(source = label, line = %line, "gateway child stderr");
-            }
+            });
         });
+}
+
+/// UTF-8 이 아닌 줄(예: CP949)도 넘긴다. 거기서 멈추면 pipe 가 닫혀 자식의 다음 stderr 쓰기가 모두 실패한다.
+fn for_each_stderr_line(stderr: impl Read, mut log: impl FnMut(&str)) {
+    let mut reader = BufReader::new(stderr);
+    while let Ok(BoundedLineRead::Line(line)) =
+        read_lossy_stderr_line(&mut reader, MAX_STDERR_LINE_BYTES)
+    {
+        log(&line);
+    }
 }
 
 #[cfg(test)]
@@ -632,7 +645,7 @@ mod tests {
 
     use super::{
         MAX_UNIX_SOCKET_PATH_BYTES, RESTART_BACKOFF_INITIAL, RESTART_BACKOFF_MAX,
-        ensure_socket_path_fits, next_restart_backoff,
+        ensure_socket_path_fits, for_each_stderr_line, next_restart_backoff,
     };
     #[cfg(unix)]
     use super::{
@@ -652,6 +665,15 @@ mod tests {
             next_restart_backoff(RESTART_BACKOFF_MAX, Duration::from_secs(61)),
             RESTART_BACKOFF_INITIAL
         );
+    }
+
+    #[test]
+    fn child_stderr_is_read_past_a_line_that_is_not_utf8() {
+        // "\xC7\xD1" is CP949 for a Korean syllable and is not valid UTF-8.
+        let stderr: &[u8] = b"before\n\xC7\xD1\nafter\n";
+        let mut lines = Vec::new();
+        for_each_stderr_line(stderr, |line| lines.push(line.to_string()));
+        assert_eq!(lines, ["before", "\u{FFFD}\u{FFFD}", "after"]);
     }
 
     #[test]
