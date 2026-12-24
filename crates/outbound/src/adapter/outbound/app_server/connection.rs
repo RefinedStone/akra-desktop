@@ -4043,7 +4043,13 @@ impl AppServerConnection {
         notification_state: &mut ActiveTurnNotificationState,
         event_sender: &dyn AppServerEventSender,
     ) -> ConversationTurnTerminalReceipt {
-        self.unfinished_shared_turn = None;
+        // Unknown 은 턴의 끝을 본 것이 아니므로, 새 연결이 그 턴을 멈추고 확인하도록 남긴다.
+        if !matches!(
+            receipt.outcome,
+            ConversationTurnTerminalOutcome::Unknown { .. }
+        ) {
+            self.unfinished_shared_turn = None;
+        }
         let receipt = bounded_terminal_receipt(receipt);
         let confirmed_receipt = receipt
             .clone()

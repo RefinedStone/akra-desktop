@@ -143,6 +143,14 @@ const MAX_STREAM_PATH_BYTES: usize = 16 * 1024;
 const MAX_SNAPSHOT_MESSAGES: usize = 2_048;
 const MAX_SNAPSHOT_TOTAL_TEXT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_UNFINISHED_SHARED_TURNS: usize = 64;
+fn with_stop_result(error: anyhow::Error, stopped: Option<String>) -> anyhow::Error {
+    let Some(stopped) = stopped else {
+        return error;
+    };
+    let message = format!("{error}; {stopped}");
+    error.context(message)
+}
+
 fn same_cli_thread_workspace(actual: &str, expected: &str) -> bool {
     actual == expected
         || (Path::new(actual).is_absolute()
@@ -1607,24 +1615,17 @@ impl CodexAppServerAdapter {
         connection.initialize()?;
         let result = operation(&mut connection);
         let _ = connection.take_warnings();
-        result.map_err(|error| self.interrupt_unfinished_shared_turn(&mut connection, error))
+        let stopped = self.stop_unfinished_shared_turn(&mut connection);
+        result.map_err(|error| with_stop_result(error, stopped))
     }
 
     /*
-     * 함께 쓰는 app-server 의 턴은 이 연결이 끊겨도 끝까지 실행된다. 끝을 보지 못하고 실패한 턴은 새 연결로 멈춘 뒤에
-     * 실패를 알린다. 끝난 증거를 찾지 못했으면 아직 실행 중일 수 있다고 적는다.
+     * 함께 쓰는 app-server 의 턴은 이 연결이 끊겨도 끝까지 실행된다. 끝을 보지 못한 턴은 새 연결로 멈춘 뒤에
+     * 결과를 알린다. 끝난 증거를 찾지 못했으면 아직 실행 중일 수 있다고 적는다.
      */
-    fn interrupt_unfinished_shared_turn(
-        &self,
-        failed_connection: &mut AppServerConnection,
-        error: anyhow::Error,
-    ) -> anyhow::Error {
-        let Some((thread_id, turn_id)) = failed_connection.take_unfinished_shared_turn() else {
-            return error;
-        };
-        let stopped = self.stop_shared_turn(&thread_id, &turn_id);
-        let message = format!("{error}; {stopped}");
-        error.context(message)
+    fn stop_unfinished_shared_turn(&self, connection: &mut AppServerConnection) -> Option<String> {
+        let (thread_id, turn_id) = connection.take_unfinished_shared_turn()?;
+        Some(self.stop_shared_turn(&thread_id, &turn_id))
     }
 
     fn stop_shared_turn(&self, thread_id: &str, turn_id: &str) -> String {
@@ -1694,16 +1695,20 @@ impl CodexAppServerAdapter {
             .map_err(|_| anyhow!("shared app-server runtime mutex was poisoned"))?;
         runtime.ensure_connected(self)?;
 
-        let (result, warnings) = {
+        let (result, warnings, stopped) = {
             let connection = runtime.connection_mut()?;
             let result = operation(connection);
             let warnings = connection.take_warnings();
-            (result, warnings)
+            let stopped = self.stop_unfinished_shared_turn(connection);
+            (result, warnings, stopped)
         };
         runtime.push_notices(warnings);
 
         match result {
-            Ok(value) => Ok(value),
+            Ok(value) => {
+                runtime.push_notices(stopped.into_iter().collect());
+                Ok(value)
+            }
             Err(error) => {
                 /*
                  * A stream failure may leave the shared child's protocol state
@@ -1711,7 +1716,7 @@ impl CodexAppServerAdapter {
                  * child close in progress. Resetting forces the next short request to
                  * reconnect and keeps the original stream error visible as a notice.
                  */
-                let error = self.interrupt_unfinished_shared_turn(runtime.connection_mut()?, error);
+                let error = with_stop_result(error, stopped);
                 runtime.reset();
                 runtime.push_notice(format!(
                     "shared runtime reset after turn stream failure; the next request will reconnect ({error})"

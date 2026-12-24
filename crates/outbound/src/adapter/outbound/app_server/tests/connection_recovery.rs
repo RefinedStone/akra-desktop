@@ -12,6 +12,7 @@ use crate::application::port::conversation_stream::{
     ConversationStreamEvent, conversation_stream_channel,
 };
 use crate::domain::conversation::ConversationTurnOptions;
+use crate::domain::turn_terminal::ConversationTurnTerminalOutcome;
 
 /// `codex app-server proxy` 처럼 stdio 로 WebSocket 을 말하게 한다. JSON 한 줄이 text 메시지 하나이다.
 const WEBSOCKET_STDIO: &str = r#"
@@ -195,6 +196,42 @@ fn a_failed_stream_on_the_shared_app_server_interrupts_its_turn_over_a_new_conne
             .to_string()
             .contains(&format!("turn {turn_id} has ended")),
         "{error:#}"
+    );
+}
+
+#[test]
+fn a_shared_turn_that_ends_as_unknown_is_stopped_over_a_new_connection() {
+    let fake = FakeAppServer::start_shared("non_retry_error_without_end");
+    let cwd = std::env::current_dir().unwrap();
+    let (sender, _receiver) = conversation_stream_channel();
+
+    let receipt = fake
+        .adapter
+        .run_new_thread_stream(
+            cwd.to_str().unwrap(),
+            "prompt",
+            &[],
+            ConversationTurnOptions::default(),
+            sender,
+        )
+        .expect("the grace period ends with an unknown receipt");
+
+    assert!(matches!(
+        receipt.outcome,
+        ConversationTurnTerminalOutcome::Unknown { .. }
+    ));
+    let requests = fake.requests();
+    let interrupt = requests
+        .iter()
+        .find(|request| request["method"] == "turn/interrupt")
+        .expect("no terminal event was seen, so the turn must be stopped");
+    assert_eq!(interrupt["params"]["turnId"], receipt.turn_id.as_str());
+    assert_eq!(requests.last().unwrap()["method"], "thread/read");
+    let notices = fake.adapter.shared_runtime.lock().unwrap().take_notices();
+    let ended = format!("turn {} has ended", receipt.turn_id);
+    assert!(
+        notices.iter().any(|notice| notice.contains(&ended)),
+        "{notices:?}"
     );
 }
 

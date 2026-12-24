@@ -438,6 +438,11 @@ for line in sys.stdin:
                 },
             },
         })
+        if scenario == "non_retry_error_without_end":
+            send({"method": "error", "params": {
+                "threadId": thread_id, "turnId": turn_id, "willRetry": False,
+                "error": {"message": "forced stream failure"}}})
+            continue
         if scenario.startswith("stream_contract_violation"):
             send({"method": "item/completed", "params": {"item": {"id": "unscoped"}}})
             continue
