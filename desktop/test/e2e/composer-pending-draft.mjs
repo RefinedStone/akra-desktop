@@ -66,6 +66,24 @@ try {
     assert.equal(await input.inputValue(), scenario.expected, scenario.name);
     console.log("PASS " + scenario.name);
   }
+  for (const [name, elsewhere] of [["another input", true], ["the composer", false]]) {
+    await input.fill(text);
+    const request = { entered: Promise.withResolvers(), reply: Promise.withResolvers() };
+    held = request;
+    await send.click();
+    await request.entered.promise;
+    if (elsewhere) {
+      await page.keyboard.press("ControlOrMeta+f");
+      await page.getByTestId("find-input").fill("typed elsewhere");
+    }
+    request.reply.resolve();
+    await completed.waitFor({ timeout: 5_000 });
+    await page.waitForTimeout(200);
+    const focused = await page.evaluate(() => document.activeElement?.getAttribute("data-testid"));
+    assert.equal(focused, elsewhere ? "find-input" : "composer-input", "a late send reply keeps the focus on " + name);
+    if (elsewhere) await page.keyboard.press("Escape");
+    console.log("PASS a late send reply keeps the focus on " + name);
+  }
 } finally {
   held?.reply.resolve();
   if (app) await app.close();

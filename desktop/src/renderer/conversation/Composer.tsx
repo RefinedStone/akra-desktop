@@ -160,9 +160,18 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   const hasReservation = useSyncExternalStore(actions.queue?.subscribe ?? noQueueSubscription, () =>
     actions.queue?.snapshot(transcript?.threadId ?? "").items.some(item => item.attachment?.scope === draftKey) ?? false);
 
+  /** 이 대화를 열 때 포커스가 있던 곳이다. 첫 포커스는 거기에서 가져온다. */
+  const opener = useRef<Element | null>(null);
+  useEffect(() => { opener.current = document.activeElement; }, [transcript?.threadId, home]);
   useEffect(() => {
+    if (disabled) return;
+    const active = document.activeElement;
+    // 전송 답이나 재접속으로 다시 쓸 수 있게 됐을 때, 사용자가 다른 칸에 둔 포커스를 가져오지 않는다.
+    const free = !active || active === document.body || active === opener.current
+      || (active.closest(".composer") !== null && !active.matches("input, textarea, select"));
+    opener.current = null;
     // 현황판에서 목표를 직접 열면 목표 조작에 둔 포커스를 유지한다.
-    if (!disabled && !document.activeElement?.closest(".goal-panel")) input.current?.focus();
+    if (free && !active?.closest(".goal-panel")) input.current?.focus();
   }, [transcript?.threadId, home, disabled]);
 
   // 대화 영역에서 글자를 치면 입력창으로 옮긴다 (#2839). 입력 칸, 단추, 터미널, 패널, 대화 상자의 키는 그대로 둔다.
