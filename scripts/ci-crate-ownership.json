@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 3,
+  "revision": 8,
   "baselineSha": "caf1da09aa561d1510b3271cc663b8e5bf3a0690",
   "rootPackage": "akra-ade",
   "packages": [
@@ -9,8 +9,12 @@
       "manifest": "Cargo.toml",
       "state": "active",
       "workspaceDependencies": [
-        "akra-issue-core",
+        "akra-domain",
         "akra-native",
+        "akra-outbound",
+        "akra-platform",
+        "akra-ports",
+        "akra-services",
         "akra-verification",
         "akra-verification-native"
       ],
@@ -25,6 +29,22 @@
         "assets/",
         "npm/",
         "desktop/src/shared/protocol/"
+      ]
+    },
+    {
+      "name": "akra-domain",
+      "manifest": "crates/domain/Cargo.toml",
+      "state": "active",
+      "workspaceDependencies": [
+        "akra-issue-core",
+        "akra-verification"
+      ],
+      "consumerCoverage": "full",
+      "sourcePrefixes": [
+        "crates/domain/"
+      ],
+      "externalInputs": [
+        "schema/codex_app_server_protocol.v2.schemas.json"
       ]
     },
     {
@@ -50,6 +70,86 @@
         "crates/native/"
       ],
       "externalInputs": []
+    },
+    {
+      "name": "akra-outbound",
+      "manifest": "crates/outbound/Cargo.toml",
+      "state": "active",
+      "workspaceDependencies": [
+        "akra-domain",
+        "akra-issue-core",
+        "akra-native",
+        "akra-platform",
+        "akra-ports",
+        "akra-verification",
+        "akra-verification-native"
+      ],
+      "consumerCoverage": "full",
+      "nativeTests": "contracts",
+      "sourcePrefixes": [
+        "crates/outbound/"
+      ],
+      "externalInputs": [
+        "assets/app-server/",
+        "schema/codex_app_server_protocol.server_request.schema.json",
+        "schema/codex_app_server_protocol.v2.schemas.json"
+      ]
+    },
+    {
+      "name": "akra-platform",
+      "manifest": "crates/platform/Cargo.toml",
+      "state": "active",
+      "workspaceDependencies": [
+        "akra-domain",
+        "akra-native",
+        "akra-verification-native"
+      ],
+      "consumerCoverage": "full",
+      "sourcePrefixes": [
+        "crates/platform/"
+      ],
+      "externalInputs": []
+    },
+    {
+      "name": "akra-ports",
+      "manifest": "crates/ports/Cargo.toml",
+      "state": "active",
+      "workspaceDependencies": [
+        "akra-domain",
+        "akra-issue-core",
+        "akra-platform",
+        "akra-verification"
+      ],
+      "consumerCoverage": "full",
+      "sourcePrefixes": [
+        "crates/ports/"
+      ],
+      "externalInputs": []
+    },
+    {
+      "name": "akra-services",
+      "manifest": "crates/services/Cargo.toml",
+      "state": "active",
+      "workspaceDependencies": [
+        "akra-domain",
+        "akra-issue-core",
+        "akra-platform",
+        "akra-ports",
+        "akra-verification"
+      ],
+      "consumerCoverage": "full",
+      "nativeTests": "contracts",
+      "sourcePrefixes": [
+        "crates/services/"
+      ],
+      "externalInputs": [
+        "assets/app-server/skills/akra-issue-draft-review/SKILL.md",
+        "assets/issue-automation/akra-work.yml",
+        "docs/reference/issue-jira-cloud.md",
+        "docs/validation/artifacts/post-merge-validation-rollout-2026-08-10/evidence.json",
+        "schema/akra-issue-automation.project.example.toml",
+        "schema/akra-issue-automation.user.example.toml"
+      ]
     },
     {
       "name": "akra-verification",
@@ -355,7 +455,8 @@
           }
         ],
         "retained": []
-      }
+      },
+      "retainedDestination": "crates/platform/src/process_liveness.rs"
     },
     {
       "source": "src/private_directory.rs",
@@ -381,7 +482,8 @@
           }
         ],
         "retained": []
-      }
+      },
+      "retainedDestination": "crates/platform/src/private_directory.rs"
     },
     {
       "source": "src/private_fs.rs",
@@ -417,7 +519,8 @@
           }
         ],
         "retained": []
-      }
+      },
+      "retainedDestination": "crates/platform/src/private_fs.rs"
     },
     {
       "source": "src/private_sqlite.rs",
@@ -433,7 +536,8 @@
       "ignored": "preserve",
       "retainedResponsibilities": [
         "SQLite connection, schema, transaction, journal recovery, POSIX database locks and their integration tests"
-      ]
+      ],
+      "retainedDestination": "crates/platform/src/private_sqlite.rs"
     },
     {
       "source": "src/private_sqlite/pinned_directory.rs",
@@ -633,7 +737,8 @@
           "trusted_executable::tests::codex_launcher_rejects_repository_node_and_unbounded_shebangs",
           "trusted_executable::tests::parses_only_the_standard_windows_npm_codex_cmd_shim"
         ]
-      }
+      },
+      "retainedDestination": "crates/platform/src/trusted_executable.rs"
     },
     {
       "source": "src/trusted_executable/fingerprint.rs",
@@ -850,7 +955,8 @@
           "subprocess::tests::command_output_uses_configured_timeout_and_captures_successful_output",
           "subprocess::tests::wait_with_output_uses_configured_timeout_for_existing_child"
         ]
-      }
+      },
+      "retainedDestination": "crates/platform/src/subprocess.rs"
     },
     {
       "source": "src/subprocess/controlled.rs",
@@ -1141,7 +1247,7 @@
       ],
       "features": "default-and-all",
       "ignored": "preserve",
-      "retainedRoot": "PostTurnContinuationPermit implementation and with_verification_commit serialization helper"
+      "retainedRoot": "with_verification_commit serialization helper. akra-domain implements the trait for PostTurnContinuationPermit"
     },
     {
       "source": "src/application/service/task_verification/execution.rs",
@@ -1277,7 +1383,8 @@
       "ignored": "preserve",
       "oldTestPrefix": "git_subprocess::tests::",
       "newTestPrefix": "git_command::tests::",
-      "retainedRoot": "Root libtest executable fixture selection and NativeTestTimer facade remain in src/git_subprocess/test_support.rs."
+      "retainedRoot": "src/git_subprocess.rs selects the executable fixture policy for the root libtest. The policy is crates/platform/src/git_subprocess/test_support.rs.",
+      "retainedDestination": "crates/platform/src/git_subprocess.rs"
     },
     {
       "source": "src/git_execution_guard.rs",
@@ -1300,15 +1407,16 @@
         "explicit_git_directory_is_the_execution_config_audit_context",
         "effective_worktree_config_is_audited_without_reading_or_executing_the_value"
       ],
-      "retainedRoot": "Repository/submodule identity and containment admission, configured process timeout, inline Git argument context, and real audit integration."
+      "retainedRoot": "Repository/submodule identity and containment admission, configured process timeout, inline Git argument context, and real audit integration.",
+      "retainedDestination": "crates/platform/src/git_execution_guard.rs"
     },
     {
       "source": "src/domain/issue_automation/timeline.rs",
-      "destination": "src/application/service/issue_timeline.rs",
+      "destination": "crates/services/src/application/service/issue_timeline.rs",
       "additionalDestinations": [
-        "src/domain/kernel_event/issue_scope.rs"
+        "crates/domain/src/domain/kernel_event/issue_scope.rs"
       ],
-      "owner": "akra-ade",
+      "owner": "akra-services",
       "kind": "production-and-unit-tests",
       "oldTestPrefix": "domain::issue_automation::timeline::tests::",
       "newTestPrefix": "application::service::issue_timeline::tests::",
@@ -1366,6 +1474,180 @@
         ],
         "retained": []
       }
+    },
+    {
+      "source": "src/domain/",
+      "destination": "crates/domain/src/domain/",
+      "owner": "akra-domain",
+      "kind": "production-and-unit-tests",
+      "oldTestPrefix": "domain::",
+      "newTestPrefix": "domain::",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "features": "default-and-all",
+      "ignored": "preserve"
+    },
+    {
+      "source": "src/configuration.rs",
+      "additionalSources": [
+        "src/diagnostics.rs",
+        "src/gateway_endpoint.rs",
+        "src/git_subprocess/test_support.rs",
+        "src/panic_observation.rs",
+        "src/private_ipc.rs",
+        "src/runtime_roots.rs",
+        "src/secure_fs.rs",
+        "src/shutdown.rs",
+        "src/stable_user_data_root.rs",
+        "src/test_utils.rs",
+        "src/workspace_layout_migration.rs"
+      ],
+      "destination": "crates/platform/src/configuration.rs",
+      "additionalDestinations": [
+        "crates/platform/src/diagnostics.rs",
+        "crates/platform/src/gateway_endpoint.rs",
+        "crates/platform/src/git_subprocess/test_support.rs",
+        "crates/platform/src/panic_observation.rs",
+        "crates/platform/src/private_ipc.rs",
+        "crates/platform/src/runtime_roots.rs",
+        "crates/platform/src/secure_fs.rs",
+        "crates/platform/src/shutdown.rs",
+        "crates/platform/src/stable_user_data_root.rs",
+        "crates/platform/src/test_utils.rs",
+        "crates/platform/src/workspace_layout_migration.rs"
+      ],
+      "owner": "akra-platform",
+      "kind": "production-and-unit-tests",
+      "oldTestPrefix": "configuration::",
+      "newTestPrefix": "configuration::",
+      "testMappings": [
+        {
+          "oldTestPrefix": "diagnostics::",
+          "newTestPrefix": "diagnostics::"
+        },
+        {
+          "oldTestPrefix": "gateway_endpoint::",
+          "newTestPrefix": "gateway_endpoint::"
+        },
+        {
+          "oldTestPrefix": "git_execution_guard::",
+          "newTestPrefix": "git_execution_guard::"
+        },
+        {
+          "oldTestPrefix": "panic_observation::",
+          "newTestPrefix": "panic_observation::"
+        },
+        {
+          "oldTestPrefix": "private_ipc::",
+          "newTestPrefix": "private_ipc::"
+        },
+        {
+          "oldTestPrefix": "private_sqlite::",
+          "newTestPrefix": "private_sqlite::"
+        },
+        {
+          "oldTestPrefix": "runtime_roots::",
+          "newTestPrefix": "runtime_roots::"
+        },
+        {
+          "oldTestPrefix": "secure_fs::",
+          "newTestPrefix": "secure_fs::"
+        },
+        {
+          "oldTestPrefix": "shutdown::",
+          "newTestPrefix": "shutdown::"
+        },
+        {
+          "oldTestPrefix": "stable_user_data_root::",
+          "newTestPrefix": "stable_user_data_root::"
+        },
+        {
+          "oldTestPrefix": "subprocess::",
+          "newTestPrefix": "subprocess::"
+        },
+        {
+          "oldTestPrefix": "test_utils::",
+          "newTestPrefix": "test_utils::"
+        },
+        {
+          "oldTestPrefix": "trusted_executable::",
+          "newTestPrefix": "trusted_executable::"
+        },
+        {
+          "oldTestPrefix": "workspace_layout_migration::",
+          "newTestPrefix": "workspace_layout_migration::"
+        }
+      ],
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "features": "default-and-all",
+      "ignored": "preserve",
+      "retainedRoot": "src/runtime_roots.rs keeps the tests that read outer layers. src/test_utils.rs re-exports the helpers and keeps the fixtures of outer layers."
+    },
+    {
+      "source": "src/application/port/",
+      "destination": "crates/ports/src/application/port/",
+      "owner": "akra-ports",
+      "kind": "production-and-unit-tests",
+      "oldTestPrefix": "application::port::",
+      "newTestPrefix": "application::port::",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "features": "default-and-all",
+      "ignored": "preserve"
+    },
+    {
+      "source": "src/adapter/outbound/",
+      "destination": "crates/outbound/src/adapter/outbound/",
+      "owner": "akra-outbound",
+      "kind": "production-and-split-unit-tests",
+      "oldTestPrefix": "adapter::outbound::",
+      "newTestPrefix": "adapter::outbound::",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "features": "default-and-all",
+      "ignored": "preserve",
+      "retainedRoot": "src/adapter/outbound keeps the unit tests that need services or composition, with the same test names. It has no product code."
+    },
+    {
+      "source": "src/application/service/",
+      "additionalSources": [
+        "src/test_utils/instant_replay.rs"
+      ],
+      "destination": "crates/services/src/application/service/",
+      "additionalDestinations": [
+        "crates/services/src/test_utils/instant_replay.rs"
+      ],
+      "owner": "akra-services",
+      "kind": "production-and-split-unit-tests",
+      "oldTestPrefix": "application::service::",
+      "newTestPrefix": "application::service::",
+      "testMappings": [
+        {
+          "oldTestPrefix": "test_utils::instant_replay::",
+          "newTestPrefix": "test_utils::instant_replay::"
+        }
+      ],
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "features": "default-and-all",
+      "ignored": "preserve",
+      "retainedRoot": "src/application/service keeps the unit tests that need outbound adapters or composition, with the same test names. It has no product code."
     }
   ],
   "nativeCandidates": [
@@ -1401,7 +1683,7 @@
     },
     {
       "source": "src/private_ipc.rs",
-      "owner": "akra-ade",
+      "owner": "akra-platform",
       "decision": "retain-provider-meaning"
     },
     {
@@ -1412,7 +1694,7 @@
     {
       "source": "src/git_execution_guard.rs",
       "owner": "akra-verification-native",
-      "decision": "extracted-config-key-rules-retain-root-audit-and-submodule-admission"
+      "decision": "extracted-config-key-rules-retain-platform-audit-and-submodule-admission"
     }
   ],
   "contracts": [
@@ -1701,10 +1983,10 @@
     },
     {
       "id": "dirty-snapshot-verification",
-      "owner": "akra-ade",
+      "owner": "akra-outbound",
       "target": {
         "kind": "lib",
-        "name": "akra_ade"
+        "name": "akra_outbound"
       },
       "filter": "adapter::outbound::git::task_verification::tests::a_real_dirty_snapshot_is_checked_and_the_source_index_is_preserved",
       "platforms": [
@@ -1714,7 +1996,7 @@
       ],
       "features": "all",
       "isolation": "process-per-filter",
-      "classification": "root-integration",
+      "classification": "native-contract",
       "reason": "Real parallel worker snapshot plus independent Git verification; source index and worktree preservation",
       "coverage": "retain-full"
     }
@@ -1734,8 +2016,8 @@
     },
     {
       "name": "VaultUserConfirmation",
-      "owner": "akra-ade",
-      "source": "src/application/port/vault_unlock_grant.rs",
+      "owner": "akra-ports",
+      "source": "crates/ports/src/application/port/vault_unlock_grant.rs",
       "privateFields": [
         "issue",
         "session_id"
@@ -1743,13 +2025,13 @@
       "forbiddenDerives": [
         "Deserialize"
       ],
-      "construction": "VaultGrantLedger::confirm from a live grant; EvidenceVaultUnlockService owns the only ledger",
+      "construction": "VaultGrantLedger::confirm from a live grant; EvidenceVaultUnlockService owns the only ledger; compile-fail external construction and deserialization contract",
       "boundary": "retain restricted constructors, no serialization of plaintext/key, zeroize"
     },
     {
       "name": "VerifiedHumanConfirmation",
-      "owner": "akra-ade",
-      "source": "src/application/port/inbound/stored_command_port/issue_confirmation/mod.rs",
+      "owner": "akra-ports",
+      "source": "crates/ports/src/application/port/inbound/stored_command_port/issue_confirmation/mod.rs",
       "privateFields": [
         "target",
         "confirmation_ref"
@@ -1757,12 +2039,12 @@
       "forbiddenDerives": [
         "Deserialize"
       ],
-      "construction": "from_verified with the private broker reply value of gateway/confirmation.rs"
+      "construction": "from_verified with the private broker reply value of gateway/confirmation.rs; compile-fail external construction and deserialization contract"
     },
     {
       "name": "verification-owner-run-token",
-      "owner": "akra-ade",
-      "boundary": "Retained in the root repository port: private construction, redacted Debug and no external deserialization. Independent verification facts and capture do not create owner/run authority."
+      "owner": "akra-ports",
+      "boundary": "Retained in the akra-ports repository port: private construction, redacted Debug and no external deserialization. Independent verification facts and capture do not create owner/run authority."
     },
     {
       "name": "PinnedNativeExecutable",

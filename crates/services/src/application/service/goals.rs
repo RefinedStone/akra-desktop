@@ -1,0 +1,768 @@
+//! A host clock drives this use case. Reading the UI never dispatches work.
+mod advance;
+mod handoff;
+mod pull;
+mod wire;
+use crate::application::port::outbound::goal_port::GoalPullReaderPort;
+mod reconciliation;
+use crate::application::port::outbound::goal_port::PublishGoalPort;
+use std::sync::Mutex;
+mod commands;
+mod coordinate;
+use crate::application::port::outbound::goal_port::{
+    GoalControllerPort, GoalExecutorPort, GoalStorePort, GoalVerifierPort, StaleGoalBook,
+};
+use crate::domain::delegation::AccountMatch;
+use crate::domain::goal::*;
+use anyhow::{Result, anyhow, ensure};
+use serde_json::{Value, json};
+
+pub struct GoalService {
+    store: Box<dyn GoalStorePort>,
+    verifier: Box<dyn GoalVerifierPort>,
+    stall_ms: i64,
+    pulls: Option<Box<dyn GoalPullReaderPort>>,
+    publisher: Option<Box<dyn PublishGoalPort>>,
+    publishing: Mutex<Option<String>>,
+}
+impl GoalService {
+    pub fn new(store: Box<dyn GoalStorePort>, verifier: Box<dyn GoalVerifierPort>) -> Self {
+        Self {
+            store,
+            verifier,
+            stall_ms: STALL_MS,
+            publisher: None,
+            pulls: None,
+            publishing: Mutex::new(None),
+        }
+    }
+    pub fn with_stall_threshold(mut self, stall_ms: i64) -> Self {
+        self.stall_ms = stall_ms;
+        self
+    }
+
+    pub fn with_pulls(mut self, reader: Box<dyn GoalPullReaderPort>) -> Self {
+        self.pulls = Some(reader);
+        self
+    }
+    pub fn with_publisher(mut self, publisher: Box<dyn PublishGoalPort>) -> Self {
+        self.publisher = Some(publisher);
+        self
+    }
+
+    fn register_plan(
+        &self,
+        executor: &mut dyn GoalExecutorPort,
+        p: &Value,
+        now: i64,
+    ) -> Result<Value> {
+        let mut retries = 2;
+        loop {
+            let mut book = self.store.load()?;
+            if !plan::create(&mut book, executor, p, now)? {
+                return Ok(Self::snapshot(&book));
+            }
+            match self.store.save(&mut book) {
+                Ok(()) => return Ok(Self::snapshot(&book)),
+                Err(error) if retries > 0 && error.is::<StaleGoalBook>() => retries -= 1,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    // Only expose the routing information needed to resolve a blocked manual send.
+    fn turn_block(goal: &Goal) -> Option<Value> {
+        let global = goal.holds_slot();
+        if !(global || goal.approved && matches!(goal.phase, Phase::Queued | Phase::Verify)) {
+            return None;
+        }
+        let reason = if goal.handoff_pending() {
+            "handoff"
+        } else if goal.process_unconfirmed && goal.active.is_none() {
+            "processUnconfirmed"
+        } else if goal.active.is_some() {
+            match goal.recovery.map(|status| status.state) {
+                Some(RecoveryState::NotSent) => "notSent",
+                Some(RecoveryState::DeliveryUnknown) => "deliveryUnknown",
+                _ if goal.phase == Phase::Uncertain => "uncertain",
+                _ => "running",
+            }
+        } else if goal.phase == Phase::Verify {
+            "verify"
+        } else {
+            "queued"
+        };
+        Some(json!({
+            "goalId": goal.id, "reason": reason, "global": global,
+            "canCheck": !matches!(goal.phase, Phase::Done | Phase::Cancelled),
+            "canRetryNotSent": commands::can_retry_not_sent(goal),
+        }))
+    }
+}
+
+/// The receipt of a keyed change (#3737). `list` reads and `plan` uses its own `requestId`.
+fn control_receipt(p: &Value) -> Result<Option<ControlReceipt>> {
+    use sha2::{Digest, Sha256};
+    let Some(key) = p.get("requestKey") else {
+        return Ok(None);
+    };
+    // The same key rule as the web host's `requestKey`.
+    let key = key.as_str().filter(|key| {
+        (16..=128).contains(&key.len())
+            && key
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte))
+    });
+    let key = key.ok_or_else(|| anyhow!("요청 키 형식을 확인하세요."))?;
+    if p["action"] == "list" {
+        return Ok(None);
+    }
+    // Capacity changes the host store, not the journal. Its own `hostRevision` check guards a resend.
+    ensure!(
+        p["action"] != "capacity",
+        "capacity 변경은 requestKey 대신 hostRevision으로 재전송을 검사합니다."
+    );
+    let mut input = p.clone();
+    if let Some(fields) = input.as_object_mut() {
+        fields.remove("requestKey");
+    }
+    let digest = Sha256::digest(input.to_string().as_bytes());
+    Ok(Some(ControlReceipt {
+        key: key.to_owned(),
+        fingerprint: format!("{digest:x}"),
+    }))
+}
+
+impl GoalControllerPort for GoalService {
+    fn active_execution(&self, thread: &str, request: &str) -> Option<ExecutionIntent> {
+        self.store
+            .load()
+            .ok()?
+            .goals
+            .into_iter()
+            .find(|g| g.thread_id == thread && g.active.as_deref() == Some(request))?
+            .execution
+            .filter(|intent| intent.request == request && intent.thread == thread)
+    }
+
+    fn control(&self, executor: &mut dyn GoalExecutorPort, p: &Value, now: i64) -> Result<Value> {
+        let sending = self
+            .publishing
+            .lock()
+            .map_err(|_| anyhow!("게시 상태 확인 실패"))?;
+        // A stop, pause or cancel blocks new work at once (#3742). The publish in flight ends on its own.
+        let urgent = matches!(
+            p["action"].as_str(),
+            Some("list" | "pause" | "stop" | "cancel")
+        );
+        if !urgent && sending.as_ref().is_some_and(|s| p["id"] == *s) {
+            anyhow::bail!("GitHub 게시를 마친 뒤 다시 시도하세요.");
+        }
+        if p["action"] == "plan" {
+            return self.register_plan(executor, p, now);
+        }
+        let receipt = control_receipt(p)?;
+        let mut book = self.store.load()?;
+        let replayed = receipt
+            .as_ref()
+            .is_some_and(|receipt| book.controls.iter().any(|old| old.key == receipt.key));
+        if let Some(receipt) = receipt.as_ref().filter(|_| replayed) {
+            ensure!(
+                book.controls.contains(receipt),
+                "다른 목표 명령이 이 요청 키를 이미 사용했습니다."
+            );
+        }
+        if p["action"] != "list" && !replayed {
+            let before = book.clone();
+            commands::apply(self, &mut book, executor, p, now)?;
+            if p["action"] == "check"
+                && let Some(g) = book.goals.iter_mut().find(|g| p["id"] == g.id)
+            {
+                if g.phase == Phase::Queued && g.process_unconfirmed && g.active.is_none() {
+                    reconciliation::recheck_queue(executor, g, now);
+                } else if g.handoff_pending()
+                    && g.handoff
+                        .as_ref()
+                        .is_some_and(|handoff| handoff.stage == RoomHandoffStage::Unconfirmed)
+                {
+                    handoff::reconcile(executor, self.verifier.as_ref(), g, now);
+                } else if g.active.is_some() && g.phase != Phase::Paused {
+                    self.observe(executor, g, now)?;
+                } else if g.phase == Phase::Verify
+                    && (g.pending_evidence || g.verification.is_some())
+                {
+                    self.recheck_pending_evidence(executor, g, now)?;
+                }
+            }
+            // A step that waits only for user-review criteria passes them now. The tick never
+            // rechecks a finished verification without pending evidence.
+            if p["action"] == "auto"
+                && p["enabled"] == true
+                && let Some(g) = book.goals.iter_mut().find(|g| p["id"] == g.id)
+                && g.phase == Phase::Verify
+                && g.active.is_none()
+                && g.verification.is_some()
+            {
+                // A changed room keeps the step in review, as a manual check would.
+                let _ = self.recheck_pending_evidence(executor, g, now);
+            }
+            // A keyed control is remembered even when it changed nothing, so a resend replays it.
+            if let Some(receipt) = receipt.clone() {
+                book.remember_control(receipt);
+            }
+            if book != before {
+                self.store.save(&mut book)?;
+            }
+        }
+        let mut view = Self::snapshot(&book);
+        if receipt.is_some() {
+            view["replayed"] = Value::Bool(replayed);
+        }
+        if let Some(items) = view["goals"].as_array_mut() {
+            for (goal, item) in book.goals.iter().rev().zip(items) {
+                item["capacity"] = wire::capacity(executor.capacity(&goal.thread_id, now));
+                item["remaining"] = json!({"probes":256u16.saturating_sub(goal.probes),
+                    "reconnects":12u8.saturating_sub(goal.reconnects),
+                    "resumes":goal.followup_limit().saturating_sub(goal.resumes),
+                    "repairs":goal.followup_limit().saturating_sub(goal.repairs)});
+                if goal.host_evidence != HostEvidence::Legacy
+                    && let Some(intent) = &goal.execution
+                {
+                    item["toolDenial"] = json!(executor.tool_denial(intent));
+                }
+            }
+        }
+        Ok(view)
+    }
+    fn advise(&self, executor: &mut dyn GoalExecutorPort, p: &Value, now: i64) -> Result<Value> {
+        let mut book = self.store.load()?;
+        commands::advise(&mut book, executor, p, now)?;
+        self.store.save(&mut book)?;
+        Ok(Self::snapshot(&book))
+    }
+    fn publish(&self, p: &Value) -> Result<Value> {
+        let publisher = self
+            .publisher
+            .as_ref()
+            .ok_or_else(|| anyhow!("게시 기능을 사용할 수 없습니다."))?;
+        let repo = p["repository"]
+            .as_str()
+            .ok_or_else(|| anyhow!("대상 저장소를 확인하세요."))?;
+        let confirmed = p["confirmed"]
+            .as_bool()
+            .ok_or_else(|| anyhow!("명시적 확인이 필요합니다."))?;
+        let selection = p
+            .get("selection")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?;
+        let goal = {
+            let mut guard = self
+                .publishing
+                .lock()
+                .map_err(|_| anyhow!("게시 상태 확인 실패"))?;
+            ensure!(guard.is_none(), "다른 게시가 진행 중입니다.");
+            let g = self
+                .store
+                .load()?
+                .goals
+                .into_iter()
+                .find(|g| p["id"] == g.id && p["revision"] == g.revision)
+                .ok_or_else(|| anyhow!("목표 또는 버전이 변경됐습니다."))?;
+            ensure!(
+                g.approved
+                    && g.plan_version > 0
+                    && matches!(
+                        g.phase,
+                        Phase::Verify | Phase::Paused | Phase::Blocked | Phase::Done
+                    ),
+                "안정된 승인 계획만 게시할 수 있습니다."
+            );
+            *guard = Some(g.id.clone());
+            g
+        };
+        let result = publisher.publish(&goal, repo, confirmed, selection.as_ref());
+        *self
+            .publishing
+            .lock()
+            .map_err(|_| anyhow!("게시 상태 확인 실패"))? = None;
+        result
+    }
+    fn auto_approves_tools(&self, turn_id: &str) -> bool {
+        self.store.load().is_ok_and(|book| {
+            // A stop or pause is the person's decision. It takes effect before the next tick.
+            book.goals.iter().any(|goal| {
+                goal.auto
+                    && goal.host_evidence == HostEvidence::Legacy
+                    && goal.approved
+                    && goal.phase == Phase::Running
+                    && !goal.stop_requested
+                    && goal.active.as_deref() == Some(turn_id)
+            })
+        })
+    }
+    fn has_pending_work(&self) -> bool {
+        // Do not run a tick, dispatch a turn or inspect the external PR during shutdown.
+        // A queued continuation or a pending review may currently have no active turn.
+        if !self
+            .publishing
+            .try_lock()
+            .is_ok_and(|owner| owner.is_none())
+        {
+            return true;
+        }
+        let Ok(book) = self.store.load() else {
+            return true;
+        };
+        book.goals.iter().any(|goal| {
+            goal.holds_slot()
+                || match goal.phase {
+                    Phase::Done | Phase::Stopped | Phase::Cancelled => false,
+                    Phase::Paused | Phase::Blocked => {
+                        (goal.phase == Phase::Blocked && goal.pull.is_some())
+                            || goal.awaiting_decision
+                            || goal.deferred.is_some()
+                            || goal.pending_continuation().is_some()
+                    }
+                    _ => true,
+                }
+        })
+    }
+
+    fn turn_blocker(&self, manual_thread: Option<&str>) -> Result<Option<Value>> {
+        let book = self.store.load()?;
+        Ok(book
+            .goals
+            .iter()
+            .filter(|goal| goal.holds_slot() || manual_thread == Some(goal.thread_id.as_str()))
+            .find_map(Self::turn_block))
+    }
+    fn tick(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<()> {
+        let mut book = self.store.load()?;
+        if let Some(index) = book.goals.iter().position(|g| g.opening_room) {
+            let goal = &mut book.goals[index];
+            if !executor.may_dispatch(&goal.thread_id) {
+                return Ok(());
+            }
+            goal.opening_room = false;
+            if handoff::open(executor, self.verifier.as_ref(), goal, now).is_err() {
+                goal.change(
+                    Phase::Blocked,
+                    "자동 인계 중단 · 기존 대화와 새 방을 확인하세요",
+                    now,
+                );
+            }
+            return self.store.save(&mut book);
+        }
+        if let Some(index) = book.goals.iter().position(Goal::handoff_pending) {
+            let g = &mut book.goals[index];
+            if !executor.may_dispatch(&g.thread_id) {
+                return Ok(());
+            }
+            let handoff = g.handoff.as_ref().expect("pending handoff").clone();
+            match handoff.stage {
+                RoomHandoffStage::Prepared => {
+                    if handoff::begin(executor, self.verifier.as_ref(), g, now).is_err() {
+                        handoff::hold(g, now);
+                        return self.store.save(&mut book);
+                    }
+                    // The target binding is an external state change. No second call is made
+                    // after a crash at this boundary. The next tick checks the same room.
+                    self.store.save(&mut book)?;
+                    let _ = executor.transfer(&handoff.from, &handoff.to);
+                }
+                RoomHandoffStage::Attaching => {}
+                RoomHandoffStage::Unconfirmed | RoomHandoffStage::Ready => return Ok(()),
+            }
+            handoff::reconcile(
+                executor,
+                self.verifier.as_ref(),
+                &mut book.goals[index],
+                now,
+            );
+            return self.store.save(&mut book);
+        }
+        // Stop takes precedence over any provider read. A slow lookup must
+        // not consume the tick used to observe another conversation.
+        if !book
+            .goals
+            .iter()
+            .any(|g| g.active.is_some() && g.stop_requested)
+            && let Some(g) = book
+                .goals
+                .iter_mut()
+                .filter(|g| {
+                    g.phase == Phase::Blocked
+                        && !g.stop_requested
+                        && g.pull.as_ref().is_some_and(|b| b.next_check_at <= now)
+                })
+                .min_by_key(|g| g.pull.as_ref().map(|b| b.next_check_at))
+        {
+            pull::reconcile(self, executor, g, now);
+            self.store.save(&mut book)?;
+        }
+        if let Some(index) = book.goals.iter().position(|g| {
+            g.coordination
+                .as_ref()
+                .is_some_and(|c| c.state == CoordinationState::Sent)
+        }) {
+            if coordinate::observe(&mut book, index, executor, now) {
+                self.store.save(&mut book)?;
+            }
+            return Ok(());
+        }
+        if let Some(g) = book.goals.iter_mut().find(|g| g.active.is_some()) {
+            if !g.stop_requested && g.probe_after.is_some_and(|at| now < at) {
+                return Ok(());
+            }
+            if g.phase == Phase::Paused {
+                return Ok(());
+            }
+            // Full automation sends a step again once when the page refused its model before
+            // sending. The retry keeps the page's model, so it cannot be refused the same way.
+            if g.auto
+                && commands::can_retry_not_sent(g)
+                && executor.model_fallback(&g.thread_id).is_some()
+            {
+                let before = g.clone();
+                if commands::retry_unsent(g, executor, now).is_err() {
+                    *g = before;
+                    return Ok(());
+                }
+                return self.store.save(&mut book);
+            }
+            let before = g.clone();
+            self.observe(executor, g, now)?;
+            if *g != before {
+                self.store.save(&mut book)?;
+            }
+            return Ok(());
+        }
+        // A terminal page with no evidence of host termination still owns the slot.
+        if let Some(g) = book.goals.iter_mut().find(|goal| {
+            goal.phase == Phase::Verify
+                && goal.pending_evidence
+                && goal
+                    .verification
+                    .as_ref()
+                    .and_then(|record| record.next_check_at)
+                    .is_some_and(|at| at <= now)
+        }) {
+            if let Some(record) = &mut g.verification {
+                record.next_check_at = Some(now.saturating_add(30_000));
+            }
+            if self.recheck_pending_evidence(executor, g, now).is_err() {
+                g.change(
+                    Phase::Verify,
+                    "기존 요청의 검증 대상을 다시 확인하는 중",
+                    now,
+                );
+            }
+            self.store.save(&mut book)?;
+            return Ok(());
+        }
+        // Full automation confirms a step whose current verification passed, as a person would.
+        if let Some(g) = book.goals.iter_mut().find(|g| {
+            g.auto
+                && g.phase == Phase::Verify
+                && g.active.is_none()
+                && !g.process_unconfirmed
+                && !g.human_boundary_pending()
+                && !g.pending_evidence
+                && !g.stop_requested
+                && !g.handoff_pending()
+                && g.verification.as_ref().is_some_and(|record| {
+                    record.status == CriterionStatus::Passed
+                        && record.plan_version == g.plan_version
+                        && record.attempt == g.sequence
+                        && g.tasks
+                            .get(g.index)
+                            .is_some_and(|task| task.id == record.task_id)
+                        && record
+                            .criteria
+                            .iter()
+                            .all(|criterion| criterion.status == CriterionStatus::Passed)
+                })
+        }) {
+            g.finish_step(now);
+            return self.store.save(&mut book);
+        }
+        // Full automation does not wait for a person to confirm that the answer's processes ended.
+        if let Some(g) = book.goals.iter_mut().find(|g| {
+            g.auto
+                && g.phase == Phase::Verify
+                && g.process_unconfirmed
+                && g.active.is_none()
+                && !g.pending_evidence
+                && g.verification.is_none()
+                && !g.stop_requested
+                && !g.handoff_pending()
+        }) {
+            let before = g.clone();
+            // A failed check leaves the step as it was. A person can still confirm it.
+            if self
+                .recheck_processes(executor, g, now, verify::ProcessCheck::Automatic)
+                .is_err()
+            {
+                *g = before.clone();
+            }
+            if *g != before {
+                self.store.save(&mut book)?;
+            }
+            return Ok(());
+        }
+        if let Some(g) = book.goals.iter_mut().find(|g| {
+            g.phase == Phase::Queued
+                && g.process_unconfirmed
+                && g.active.is_none()
+                && g.probe_after.is_none_or(|at| at <= now)
+        }) {
+            reconciliation::recheck_queue(executor, g, now);
+            return self.store.save(&mut book);
+        }
+        if book.goals.iter().any(Goal::holds_slot) {
+            return Ok(());
+        }
+        // A blocked question goes to the coordinator before a person (#3744). Saved before the send.
+        if let Some((index, text)) = book.goals.iter_mut().enumerate().find_map(|(index, g)| {
+            if !executor.may_dispatch(&g.thread_id) {
+                return None;
+            }
+            coordinate::start(executor, g, now).map(|text| (index, text))
+        }) {
+            self.store.save(&mut book)?;
+            let g = &book.goals[index];
+            let key = g
+                .coordination
+                .as_ref()
+                .map(|c| c.key.clone())
+                .unwrap_or_default();
+            // A failed send leaves the request open. The next tick reads it; it is never sent twice.
+            let _ = executor.submit(&g.thread_id, &key, &text, true);
+            return Ok(());
+        }
+        // A project goal runs only after its prerequisites in other repositories are done (#3739).
+        let gates: Vec<ProjectGate> = book
+            .goals
+            .iter()
+            .map(|g| project_gate(&book.goals, g))
+            .collect();
+        if let Some(g) = book.goals.iter_mut().zip(&gates).find_map(|(g, gate)| {
+            (g.phase == Phase::Queued && g.approved && *gate == ProjectGate::Broken).then_some(g)
+        }) {
+            g.change(
+                Phase::Blocked,
+                "선행 목표가 취소되었거나 없습니다 · 프로젝트 확인 필요",
+                now,
+            );
+            return self.store.save(&mut book);
+        }
+        let Some(idx) = book.goals.iter().zip(&gates).position(|(g, gate)| {
+            (!g.approved || *gate == ProjectGate::Open)
+                && g.phase == Phase::Queued
+                && executor.may_dispatch(&g.thread_id)
+                && (!g.approved
+                    || executor.allocation_ready(
+                        &g.thread_id,
+                        g.execution.as_ref().is_some_and(|intent| {
+                            intent.plan_version == g.plan_version
+                                && g.tasks
+                                    .get(g.index)
+                                    .is_some_and(|task| task.id == intent.task)
+                        }),
+                    ))
+                && !executor.room(&g.thread_id).is_ok_and(|room| {
+                    room.busy
+                        // A settled coordinator's room cursor can show up before its
+                        // terminal receipt. Recheck it without taking another goal's turn.
+                        || (room.last != g.last
+                            && coordinate::pending_cursor(executor, g, &room, now))
+                })
+        }) else {
+            return Ok(());
+        };
+        let g = &mut book.goals[idx];
+        if let Err(reason) = backend_matches(executor, g) {
+            g.change(Phase::Blocked, &reason.to_string(), now);
+            return self.store.save(&mut book);
+        }
+        if let Err(reason) = plan::prepare_stage(g) {
+            g.change(Phase::Blocked, &reason.to_string(), now);
+            return self.store.save(&mut book);
+        }
+        if let Err(reason) = executor.goal_support() {
+            g.change(Phase::Blocked, &reason.to_string(), now);
+            return self.store.save(&mut book);
+        }
+        let room = match executor.room(&g.thread_id) {
+            Ok(r) if r.busy => return Ok(()),
+            Ok(r)
+                if (r.last == g.last || coordinate::terminal_cursor(executor, g, &r, now))
+                    && r.host == g.host
+                    && r.cwd == g.scope
+                    && (r.backend == g.backend
+                        || executor.model_fallback(&g.thread_id).as_ref() == Some(&g.backend))
+                    && r.target == g.target =>
+            {
+                r
+            }
+            // After the user answered, this known stopped coordinator might
+            // appear in the room before its terminal receipt. Wait, don't send.
+            Ok(r) if coordinate::pending_cursor(executor, g, &r, now) => return Ok(()),
+            Err(error) if error.is::<GoalConflict>() => {
+                g.change(Phase::Blocked, &error.to_string(), now);
+                return self.store.save(&mut book);
+            }
+            _ => {
+                g.change(Phase::Blocked, "방 또는 최근 턴 변경 · 대상 확인 필요", now);
+                return self.store.save(&mut book);
+            }
+        };
+        if g.approved
+            && g.execution.as_ref().is_some_and(|intent| {
+                intent.plan_version == g.plan_version
+                    && g.tasks.get(g.index).is_some_and(|t| t.id == intent.task)
+            })
+            && !reconciliation::may_continue(executor, g)
+        {
+            g.process_unconfirmed = true;
+            reconciliation::recheck_queue(executor, g, now);
+            return self.store.save(&mut book);
+        }
+        // The validated late cursor is saved atomically with the next turn.
+        g.last = room.last.clone();
+        let continuing = g.pending_continuation().is_some();
+        if (continuing || g.repairs > 0)
+            && let Some(source) = g
+                .verification
+                .as_ref()
+                .and_then(|record| record.source.as_ref())
+            && !self.verifier.same_verification_source(&room, source)
+        {
+            g.change(
+                Phase::Blocked,
+                "검증 뒤 작업 트리 변경 · 완료 기준 재검토 필요",
+                now,
+            );
+            return self.store.save(&mut book);
+        }
+        if continuing || (g.resumes > 0 && g.repairs == 0 && g.last.is_some()) {
+            let last = g
+                .last
+                .as_deref()
+                .ok_or_else(|| anyhow!("이전 실행이 없습니다."))?;
+            let current = executor.sample(&g.thread_id, last, now);
+            let same_result = match current.state {
+                Outcome::Complete {
+                    exact: true,
+                    answer,
+                } => g.current_report(&answer).is_some_and(|report| {
+                    report.status == "incomplete"
+                        && (report.processes_finished
+                            || (g.auto && verify::terminal_receipt(&current.activity, now)))
+                        && Some(report.checkpoint.trim()) == g.report.as_deref().map(str::trim)
+                }),
+                _ => false,
+            };
+            let ready = if g.auto && !current.activity.available {
+                current.activity.ready_for_followup_without_tool_record(now)
+            } else {
+                current.activity.ready_for_followup(now)
+            };
+            // Full automation waits for the page to be observed again, as after a restart.
+            // A mismatched account or conversation still holds the goal for a person.
+            let a = &current.activity;
+            if g.auto
+                && continuing
+                && !g.stop_requested
+                && same_result
+                && !ready
+                && a.account_match != AccountMatch::Mismatch
+                && a.room_match != Some(false)
+            {
+                let revision = g.revision;
+                g.change(
+                    Phase::Queued,
+                    "완전 자동화 · 이어가기 전 대화 관측 대기",
+                    now,
+                );
+                if g.revision != revision {
+                    self.store.save(&mut book)?;
+                }
+                return Ok(());
+            }
+            if g.stop_requested || !same_result || !ready {
+                if let Some(recovery) = &mut g.recovery {
+                    recovery.next_action = RecoveryAction::Confirm;
+                    recovery.next_check_at = None;
+                }
+                g.change(Phase::Blocked, "이어가기 직전 재확인 실패", now);
+                return self.store.save(&mut book);
+            }
+        }
+        // The page refused the room's model, as on a plan without the picker. The next turn keeps
+        // the page's model: full automation records the change, a person confirms it first.
+        if let Some(fallback) = executor
+            .model_fallback(&g.thread_id)
+            .filter(|backend| *backend != g.backend)
+        {
+            if !g.auto {
+                g.change(Phase::Blocked, MODEL_FALLBACK_HOLD, now);
+                return self.store.save(&mut book);
+            }
+            g.record_event(
+                EventKind::Status,
+                &format!("완전 자동화 · 모델 대체 · {fallback}"),
+                now,
+            );
+            g.backend = fallback;
+        }
+        let planning = !g.approved;
+        let text = advance::instruction(g)?;
+        if !planning {
+            g.artifact_baseline = self.verifier.artifact_digest(&room, &g.tasks[g.index]);
+            g.artifact_change = None;
+        }
+        let key = g.reserve(now);
+        if let Some(intent) = &g.execution {
+            g.host_evidence = executor.host_evidence(intent);
+        }
+        if continuing && let Some(attempt) = g.continuations.last_mut() {
+            attempt.sequence = Some(g.sequence);
+            attempt.remaining = None;
+        }
+        // A lost reply leaves a single observable intent, never a second submit.
+        self.store.save(&mut book)?;
+        let submitted = if planning {
+            executor.submit(&room.thread_id, &key, &text, true)
+        } else {
+            let intent = book.goals[idx]
+                .execution
+                .as_ref()
+                .ok_or_else(|| anyhow!("실행 식별자 없음"))?;
+            executor.submit_execution(intent, &text)
+        };
+        if submitted.is_err() {
+            book.goals[idx].change(Phase::Uncertain, "전송 결과 불명 · 기존 요청 재조회", now);
+            self.store.save(&mut book)?;
+        }
+        Ok(())
+    }
+}
+
+const MODEL_FALLBACK_HOLD: &str =
+    "선택한 모델을 페이지에서 고를 수 없음 · 재개하면 페이지 현재 모델로 보냅니다";
+
+fn backend_matches(executor: &dyn GoalExecutorPort, goal: &Goal) -> Result<()> {
+    ensure!(
+        goal.backend_id
+            .as_deref()
+            .is_none_or(|id| id == executor.goal_backend().id),
+        "승인한 실행 백엔드를 확인하세요. 기존 요청을 보류합니다."
+    );
+    Ok(())
+}
+mod plan;
+#[cfg(test)]
+mod tests;
+mod verify;

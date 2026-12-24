@@ -1,6 +1,7 @@
 //! Model-free planning and parallel services shared by kernel tests.
 
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
+use crate::adapter::outbound::filesystem::FilesystemParallelAgentProfileRepositoryAdapter;
 use crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter;
 use crate::application::port::outbound::github_automation_port::{
     GithubAutomationCapabilities, GithubAutomationPort, GithubAutomationPullRequest,
@@ -16,6 +17,7 @@ use crate::application::port::outbound::planning_task_repository_port::{
 };
 use crate::application::port::outbound::planning_worker_port::NoopPlanningWorkerPort;
 use crate::application::port::outbound::planning_workspace_port::PlanningWorkspacePort;
+use crate::application::service::parallel_agent_profile::ParallelAgentProfileService;
 use crate::application::service::parallel_mode::ParallelModeService;
 use crate::application::service::parallel_mode::control_plane::ParallelModeControlPlaneComposition;
 use crate::application::service::planning::PlanningServices;
@@ -355,6 +357,7 @@ pub(crate) fn test_parallel_mode_control_plane_composition_with_worker(
 fn test_parallel_mode_service_with_github(
     github_automation: Arc<dyn GithubAutomationPort>,
 ) -> ParallelModeService {
+    crate::test_utils::install_test_runtime_roots();
     /*
      * The service still uses the real SQLite authority and Git runtime adapters. That keeps pool
      * reconciliation and planning-authority interactions close to production while letting tests
@@ -365,4 +368,12 @@ fn test_parallel_mode_service_with_github(
         github_automation,
         Arc::new(GitParallelModeRuntimeAdapter::new()),
     )
+    .with_parallel_agent_profile_service(workspace_agent_profiles())
+}
+
+/// Worker dispatch needs the profile repository, as in production. A workspace without a file has the default profiles.
+pub(crate) fn workspace_agent_profiles() -> ParallelAgentProfileService {
+    ParallelAgentProfileService::new(Arc::new(
+        FilesystemParallelAgentProfileRepositoryAdapter::new(),
+    ))
 }

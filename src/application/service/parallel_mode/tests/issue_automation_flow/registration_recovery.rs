@@ -6,12 +6,12 @@ use crate::application::port::outbound::planning_work_order_repository_port::Pla
 use crate::application::service::issue_coordinator::IssueCoordinatorFact;
 use crate::domain::issue_automation::coordinator::{IssueWorkBlockReason, IssueWorkCheckpoint};
 use crate::domain::kernel_event::{KernelEvent, RETAINED_KERNEL_EVENTS, RecordedKernelEvent};
+use fault_execution::{InterruptedSubmission, SubmissionFault, SubmissionProbe};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 mod fault_execution;
-use fault_execution::{InterruptedSubmission, SubmissionFault, SubmissionProbe};
 
 fn authority_task_ids(services: &FlowServices) -> Vec<String> {
     services

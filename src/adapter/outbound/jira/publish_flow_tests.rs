@@ -1,12 +1,5 @@
 //! Jira Cloud 이슈의 게시와 로컬 복원을 실제 서비스와 Jira 어댑터로 잇는 시험이다 (#2434). Jira 는 메모리 가짜이다.
 //! 네트워크가 없다. 값은 시험용으로 만든 것이다.
-
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-
-use anyhow::{Result, bail};
-use serde_json::{Value, json};
-
 use super::{JiraIssueSnapshotAdapter, JiraIssueUpdateAdapter};
 use crate::adapter::outbound::vault_key_store::FakeVaultKeyStoreAdapter;
 use crate::application::port::outbound::evidence_vault_port::{
@@ -38,6 +31,10 @@ use crate::domain::issue_work::{
     IssueFieldHash, IssueProjectScope, IssueProvider, IssuePublishApproval, IssueReference,
     IssueWriteApproval, IssueWriteOperation,
 };
+use anyhow::{Result, bail};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 const WORKSPACE: &str = "/work/project";
 const CLOUD_ID: &str = "11111111-2222-3333-4444-555555555555";

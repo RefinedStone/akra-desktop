@@ -1,13 +1,19 @@
-use super::*;
 use crate::adapter::outbound::db::sqlite_issue_automation_store::SqliteIssueAutomationStoreAdapter;
+use crate::adapter::outbound::jira::issue_feedback::{test_support::*, *};
 use crate::application::port::outbound::issue_automation_policy_source_port::IssueAutomationPolicySourcePort;
 use crate::application::port::outbound::issue_automation_store_port::IssueAutomationStorePort;
+use crate::application::port::outbound::issue_feedback_port::*;
 use crate::application::port::outbound::issue_policy_source_port::IssuePolicySourcePort;
+use crate::application::port::outbound::jira_issue_feedback_api_port::JiraIssueFeedbackReadRequest;
 use crate::application::service::issue_automation_policy::IssueAutomationPolicyService;
 use crate::application::service::issue_autonomy::resolve_runtime_policy;
 use crate::application::service::issue_feedback::validate_send_policy;
 use crate::application::service::issue_policy::{IssuePolicyService, issue_policy_version};
 use crate::domain::issue_automation::autonomy::{IssueAutonomyIntent, IssueAutonomyLevel};
+use crate::domain::issue_automation::feedback::{IssueFeedbackIntent, IssueFeedbackOperation};
+use anyhow::{Result, bail};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 const POLICY: &str = r#"
 [binding.jira]
@@ -98,15 +104,21 @@ impl PolicyFixture {
         let selected_workspace = workspace.clone();
         let selected_store = store.clone();
         let mut base = Fixture::new();
-        base.adapter.validate_send_policy = Arc::new(move |intent| {
-            validate_send_policy(
-                &selected_workspace,
-                selected_store.as_ref(),
-                &automation,
-                &disclosure,
-                intent,
-            )
-        });
+        let binding = base.policy.clone();
+        base.adapter = JiraIssueFeedbackAdapter::new(
+            base.credentials.clone(),
+            base.api.clone(),
+            Arc::new(move || Ok(binding.lock().unwrap().clone())),
+            Arc::new(move |intent| {
+                validate_send_policy(
+                    &selected_workspace,
+                    selected_store.as_ref(),
+                    &automation,
+                    &disclosure,
+                    intent,
+                )
+            }),
+        );
         Self {
             base,
             policies,
@@ -150,7 +162,7 @@ impl PolicyFixture {
                     self.base.adapter.write(&first).unwrap(),
                     IssueFeedbackWriteResult::Acknowledged { .. }
                 ));
-                self.stamp(comment_cases::update(&self.base, &first, "1000"))
+                self.stamp(comment_update(&self.base, &first, "1000"))
             }
             2 => self.stamp(self.base.close_intent()),
             _ => unreachable!(),

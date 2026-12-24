@@ -1,9 +1,15 @@
-use super::*;
+use crate::adapter::outbound::chatgpt_shim::test_support::*;
 use crate::adapter::outbound::db::goal_store::SqliteGoals;
 use crate::adapter::outbound::filesystem::goal_verify::WorkspaceVerifier;
+use crate::application::port::outbound::chats_port::ChatRecord;
+use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamPort;
 use crate::application::port::outbound::goal_port::{GoalExecutorPort, GoalStorePort};
 use crate::application::service::goals::GoalService;
+use crate::domain::delegation::AccountMatch;
 use crate::domain::goal::Phase;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::Duration;
 
 fn open_goal_shim(directory: &std::path::Path) -> Shim {
     open_goal_shim_with(directory, FakeDriver::new())
@@ -28,7 +34,7 @@ fn open_goal_shim_with(directory: &std::path::Path, driver: FakeDriver) -> Shim 
 async fn plan40_gateway_restart_observes_the_original_request_before_releasing_the_queue() {
     let directory = temp_directory("goal-queue-restart");
     let shim = open_goal_shim(&directory);
-    let state = &shim.upstream.state;
+    let state = shim_state(&shim.upstream);
     let (outbox, mut replies) = tokio::sync::mpsc::unbounded_channel();
     let connection = state.lock().unwrap().connect(outbox);
     let mut call = |method: &str, params: Value| {
@@ -84,9 +90,9 @@ async fn plan40_gateway_restart_observes_the_original_request_before_releasing_t
         }
     }
     let (thread, request) = (turn.thread_id.clone(), turn.turn_id.clone());
-    let runner = tokio::spawn(super::super::turn::run(
+    let runner = tokio::spawn(drive_turn(
         state.clone(),
-        shim.upstream.links.clone(),
+        shim_links(&shim.upstream).clone(),
         turn,
     ));
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -113,7 +119,7 @@ async fn plan40_gateway_restart_observes_the_original_request_before_releasing_t
     drop(shim);
 
     let shim = open_goal_shim(&directory);
-    let state = &shim.upstream.state;
+    let state = shim_state(&shim.upstream);
     let (outbox, _replies) = tokio::sync::mpsc::unbounded_channel();
     state.lock().unwrap().connect(outbox);
     assert!(state.lock().unwrap().tick_goals().is_empty());
@@ -139,7 +145,7 @@ async fn plan40_gateway_restart_observes_the_original_request_before_releasing_t
     });
     tokio::time::timeout(
         Duration::from_secs(5),
-        super::super::turn::run(state.clone(), shim.upstream.links.clone(), resumed),
+        drive_turn(state.clone(), shim_links(&shim.upstream).clone(), resumed),
     )
     .await
     .expect("the shim must read the existing answer");
@@ -167,7 +173,7 @@ async fn managed_execution_missing_host_stays_unsent_after_restart() {
     let thread = start_thread(&mut client, 1).await;
     let key = "goal-test-1";
     let mut turn = {
-        let mut state = shim.upstream.state.lock().unwrap();
+        let mut state = shim_state(&shim.upstream).lock().unwrap();
         state.submit(&thread, key, "one step", false).unwrap();
         state.tick_goals().pop().unwrap()
     };
@@ -183,18 +189,16 @@ async fn managed_execution_missing_host_stays_unsent_after_restart() {
         request: key.into(),
         thread: thread.clone(),
         scope: "repo".into(),
-        target: shim
-            .upstream
-            .state
+        target: shim_state(&shim.upstream)
             .lock()
             .unwrap()
             .room(&thread)
             .unwrap()
             .target,
     });
-    super::super::turn::run(
-        shim.upstream.state.clone(),
-        shim.upstream.links.clone(),
+    drive_turn(
+        shim_state(&shim.upstream).clone(),
+        shim_links(&shim.upstream).clone(),
         turn,
     )
     .await;
@@ -202,9 +206,7 @@ async fn managed_execution_missing_host_stays_unsent_after_restart() {
     drop(client);
     drop(shim);
     let reopened = open_shim(&directory);
-    let sample = reopened
-        .upstream
-        .state
+    let sample = shim_state(&reopened.upstream)
         .lock()
         .unwrap()
         .sample(&thread, key, 0);
@@ -248,8 +250,7 @@ async fn plan40_goal_readiness_reports_login_and_pinned_account_without_sending(
         request(&mut client, 4, "goal/readiness", json!({"threadId":id})).await["result"],
         json!({"state":"ready"})
     );
-    shim.upstream
-        .state
+    shim_state(&shim.upstream)
         .lock()
         .unwrap()
         .pin_goal_account(id, &format!("{:x}", Sha256::digest(b"other-account")))
@@ -270,7 +271,7 @@ async fn plan40_goal_readiness_reports_login_and_pinned_account_without_sending(
 async fn two_connections_get_the_same_goal_control_result_and_refusal() {
     let directory = temp_directory("goal-control-conformance");
     let shim = open_goal_shim(&directory);
-    let state = &shim.upstream.state;
+    let state = shim_state(&shim.upstream);
     let (desktop_out, mut desktop_in) = tokio::sync::mpsc::unbounded_channel();
     let (cli_out, mut cli_in) = tokio::sync::mpsc::unbounded_channel();
     let desktop = state.lock().unwrap().connect(desktop_out);
@@ -329,15 +330,13 @@ async fn two_connections_get_the_same_goal_control_result_and_refusal() {
 
 #[tokio::test]
 async fn cli_and_ade_share_room_selection_goal_receipts_and_owner_checks() {
-    use crate::adapter::goal_protocol::Request;
     use crate::adapter::outbound::gateway_kernel_client::goals::over_socket;
+    use crate::application::port::goal_protocol::Request;
 
     let directory = temp_directory("cli-goal-ade");
     let shim = open_goal_shim(&directory);
     // This test drives the host over the real socket protocol but never starts its goal clock.
-    shim.upstream
-        .resumed
-        .store(true, std::sync::atomic::Ordering::SeqCst);
+    set_resumed(&shim.upstream, true);
     let mut ade = connect(&shim.upstream).await;
     let mut cli = connect(&shim.upstream).await;
     let room = json!({"requestKey":"cli-empty-goal-room-1","akraToolHost":null,
@@ -480,15 +479,13 @@ async fn cli_and_ade_share_room_selection_goal_receipts_and_owner_checks() {
 
 #[tokio::test]
 async fn owner_alone_can_tick_an_admitted_goal_but_a_different_matching_account_cannot_send() {
-    use crate::adapter::goal_protocol::Request;
     use crate::adapter::outbound::gateway_kernel_client::goals::over_socket;
+    use crate::application::port::goal_protocol::Request;
     for (switch, stop) in [(false, false), (true, false), (false, true)] {
         // Each Windows socket task can retain the prior database until the next poll.
         let directory = temp_directory(&format!("cli-owner-only-{switch}-{stop}"));
         let shim = open_goal_shim(&directory);
-        shim.upstream
-            .resumed
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        set_resumed(&shim.upstream, true);
         let mut cli = connect(&shim.upstream).await;
         let opened = over_socket(
             &mut cli,
@@ -535,18 +532,13 @@ async fn owner_alone_can_tick_an_admitted_goal_but_a_different_matching_account_
         missing.has_owner = false;
         let offline = open_goal_shim_with(&directory, missing);
         assert!(
-            offline
-                .upstream
-                .state
+            shim_state(&offline.upstream)
                 .lock()
                 .unwrap()
                 .tick_goals()
                 .is_empty()
         );
-        offline
-            .upstream
-            .resumed
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        set_resumed(&offline.upstream, true);
         let mut offline_cli = connect(&offline.upstream).await;
         assert!(
             over_socket(&mut offline_cli, Request::Control(plan.clone()))
@@ -564,17 +556,14 @@ async fn owner_alone_can_tick_an_admitted_goal_but_a_different_matching_account_
             driver.account = Some("account-2".into());
         }
         let owner = open_goal_shim_with(&directory, driver);
-        let state = &owner.upstream.state;
+        let state = shim_state(&owner.upstream);
         let mut turns = state.lock().unwrap().tick_goals();
         assert_eq!(turns.len(), 1);
         let pending = turns.pop().unwrap();
         assert_eq!(pending.thread_id, thread);
         let key = pending.turn_id.clone();
         if stop {
-            owner
-                .upstream
-                .resumed
-                .store(true, std::sync::atomic::Ordering::SeqCst);
+            set_resumed(&owner.upstream, true);
             let mut stopper = connect(&owner.upstream).await;
             let current = over_socket(&mut stopper, Request::List).await.unwrap();
             let stopped = over_socket(
@@ -589,7 +578,7 @@ async fn owner_alone_can_tick_an_admitted_goal_but_a_different_matching_account_
             drop(stopper);
             drop(owner);
             let restarted = open_goal_shim(&directory);
-            let mut host = restarted.upstream.state.lock().unwrap();
+            let mut host = shim_state(&restarted.upstream).lock().unwrap();
             assert!(host.tick_goals().is_empty());
             assert!(host.stop_requested(&key));
             assert!(restarted.driver.submits().is_empty());
@@ -597,7 +586,7 @@ async fn owner_alone_can_tick_an_admitted_goal_but_a_different_matching_account_
         }
         tokio::time::timeout(
             Duration::from_secs(5),
-            super::super::turn::run(state.clone(), owner.upstream.links.clone(), pending),
+            drive_turn(state.clone(), shim_links(&owner.upstream).clone(), pending),
         )
         .await
         .unwrap();
@@ -621,12 +610,10 @@ async fn owner_alone_can_tick_an_admitted_goal_but_a_different_matching_account_
 // no direct calls to tick_goals, and no exception to the account or approval gates.
 #[tokio::test]
 async fn ade_exit_keeps_the_owner_clock_and_restores_both_turns_without_resending() {
-    use std::sync::atomic::Ordering;
-
     let directory = temp_directory("ade-exit");
     let shim = open_goal_shim(&directory);
     // Hold the real two-second owner clock until we know the ADE socket has gone away.
-    shim.upstream.resumed.store(true, Ordering::SeqCst);
+    set_resumed(&shim.upstream, true);
     let mut ade = connect(&shim.upstream).await;
     let opened = request(&mut ade, 1, "thread/start", json!({"akraToolHost":null})).await;
     let thread = opened["result"]["thread"]["id"].clone();
@@ -635,7 +622,7 @@ async fn ade_exit_keeps_the_owner_clock_and_restores_both_turns_without_resendin
     let reply = request(&mut ade, 2, "goal/plan", plan.clone()).await;
     assert_eq!(reply["result"]["goals"][0]["id"], "ade-exit", "{reply}");
     drop(ade);
-    let state = &shim.upstream.state;
+    let state = shim_state(&shim.upstream);
     tokio::time::timeout(Duration::from_secs(5), async {
         // A nonexistent thread is dispatchable only while there is a client connection.
         while state.lock().unwrap().may_dispatch("no-such-thread") {
@@ -658,7 +645,7 @@ async fn ade_exit_keeps_the_owner_clock_and_restores_both_turns_without_resendin
         ],
         truncated: false,
     });
-    shim.upstream.resumed.store(false, Ordering::SeqCst);
+    set_resumed(&shim.upstream, false);
     shim.upstream.resume_saved_turns();
     tokio::time::timeout(Duration::from_secs(20), async {
         while shim.driver.submits().len() < 2 {
@@ -711,7 +698,6 @@ async fn ade_exit_keeps_the_owner_clock_and_restores_both_turns_without_resendin
 
 #[tokio::test]
 async fn first_authenticated_chat_is_eligible_but_legacy_url_cannot_inherit_current_login() {
-    use std::sync::atomic::Ordering;
     for legacy in [false, true] {
         let directory = temp_directory(&format!("first-chat-goal-{legacy}"));
         let thread = {
@@ -720,14 +706,13 @@ async fn first_authenticated_chat_is_eligible_but_legacy_url_cannot_inherit_curr
             } else {
                 open_goal_shim(&directory)
             };
-            shim.upstream.resumed.store(true, Ordering::SeqCst);
+            set_resumed(&shim.upstream, true);
             let mut ade = connect(&shim.upstream).await;
             let thread = start_thread(&mut ade, 1).await;
             let first = turn_end(&mut ade, 2, &thread, "Hello").await;
             assert_eq!(first["status"], "completed", "{first}");
             assert!(
-                shim.upstream
-                    .state
+                shim_state(&shim.upstream)
                     .lock()
                     .unwrap()
                     .conversation_url(&thread)
@@ -736,7 +721,7 @@ async fn first_authenticated_chat_is_eligible_but_legacy_url_cannot_inherit_curr
             thread
         };
         let shim = open_goal_shim(&directory);
-        shim.upstream.resumed.store(true, Ordering::SeqCst);
+        set_resumed(&shim.upstream, true);
         let mut ade = connect(&shim.upstream).await;
         let readiness = request(&mut ade, 3, "goal/readiness", json!({"threadId":thread})).await;
         let admitted = request(&mut ade, 4,"goal/plan",json!({"action":"plan","requestId":"after-chat","goal":"Draft notes","threadId":thread})).await;
@@ -762,17 +747,16 @@ async fn first_authenticated_chat_is_eligible_but_legacy_url_cannot_inherit_curr
 #[tokio::test]
 async fn handoff_to_ade_blank_room_persists_both_pins_before_owner_only_restart() {
     use sha2::{Digest, Sha256};
-    use std::sync::atomic::Ordering;
     for switched in [false, true] {
         let directory = temp_directory(&format!("ade-manual-handoff-{switched}"));
         let to = {
             let shim = open_goal_shim(&directory);
-            shim.upstream.resumed.store(true, Ordering::SeqCst);
+            set_resumed(&shim.upstream, true);
             let mut ade = connect(&shim.upstream).await;
             let from = start_thread(&mut ade, 1).await;
             let to = start_thread(&mut ade, 2).await;
             // Model a verified source and the actual empty, unkeyed ADE destination.
-            let mut host = shim.upstream.state.lock().unwrap();
+            let mut host = shim_state(&shim.upstream).lock().unwrap();
             host.pin_goal_account(&from, &format!("{:x}", Sha256::digest(b"account-1")))
                 .unwrap();
             host.transfer(&from, &to).unwrap();
@@ -783,7 +767,7 @@ async fn handoff_to_ade_blank_room_persists_both_pins_before_owner_only_restart(
             driver.account = Some("account-2".into());
         }
         let shim = open_goal_shim_with(&directory, driver);
-        let state = &shim.upstream.state;
+        let state = shim_state(&shim.upstream);
         let turn = {
             let mut host = state.lock().unwrap();
             assert!(!host.may_dispatch("no-such-thread"));
@@ -796,7 +780,7 @@ async fn handoff_to_ade_blank_room_persists_both_pins_before_owner_only_restart(
         };
         tokio::time::timeout(
             Duration::from_secs(5),
-            super::super::turn::run(state.clone(), shim.upstream.links.clone(), turn),
+            drive_turn(state.clone(), shim_links(&shim.upstream).clone(), turn),
         )
         .await
         .unwrap();

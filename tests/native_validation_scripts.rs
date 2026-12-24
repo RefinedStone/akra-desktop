@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// 시험의 git 명령이다. 시험을 돌린 셸의 `GIT_*`(예: git hook 의 `GIT_DIR`)를 물려받지 않는다. 물려받으면 시험
-/// 폴더가 아니라 실제 작업 저장소에 `init`, `config`, `commit` 이 실행된다 (`src/test_utils.rs::git_command`).
+/// 폴더가 아니라 실제 작업 저장소에 `init`, `config`, `commit` 이 실행된다 (`crates/platform/src/test_utils.rs::git_command`).
 /// 파일 감시(`core.fsmonitor`)도 끈다. 켜져 있으면 임시 저장소마다 감시 데몬이 뜨고 남는다.
 fn git_command() -> Command {
     command_without_git_env("git")
@@ -625,6 +625,34 @@ version = "1.3.3"
     assert!(stderr.contains("release tag and Cargo.toml version do not match"));
     assert!(stderr.contains("tag version: 1.3.4"));
     assert!(stderr.contains("Cargo.toml version: 1.3.3"));
+}
+
+#[test]
+fn release_version_check_reads_the_version_that_the_root_package_inherits() {
+    let inherited = r#"[workspace.package]
+version = "1.3.4"
+
+[package]
+name = "akra-ade"
+version.workspace = true
+"#;
+    assert_success(
+        &run_release_version_check("v1.3.4", inherited),
+        "inherited release version",
+    );
+    assert!(
+        String::from_utf8_lossy(&run_release_version_check("v1.3.5", inherited).stderr)
+            .contains("Cargo.toml version: 1.3.4")
+    );
+
+    let missing = run_release_version_check(
+        "v1.3.4",
+        "[workspace]\n\n[package]\nname = \"akra-ade\"\nversion.workspace = true\n",
+    );
+    assert!(!missing.status.success());
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains("[package].version must be a string")
+    );
 }
 
 #[test]

@@ -89,7 +89,7 @@ try {
   await page.getByTestId("composer-send").click();
   gateway.sendAppServerNotification("turn/started", { threadId: thread.id, turn: { id: "turn-1", status: "inProgress", error: null, items: [] } }, HOST);
   await page.getByTestId("composer-interrupt").waitFor({ timeout: 10_000 });
-  // Claude host 가 보내는 모양이다 (src/adapter/outbound/claude_cli/host/items.rs).
+  // Claude host 가 보내는 모양이다 (crates/outbound/src/adapter/outbound/claude_cli/host/items.rs).
   const at = { threadId: thread.id, turnId: "turn-1" };
   const userMessage = { type: "userMessage", id: "u1", content: [{ type: "text", text: "hello Claude", text_elements: [] }] };
   gateway.sendAppServerNotification("item/started", { ...at, item: userMessage, startedAtMs: 1 }, HOST);

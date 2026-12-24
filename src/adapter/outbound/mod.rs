@@ -1,59 +1,175 @@
-pub(crate) mod akra_issue_work_steering;
-/*
- * outbound adapter들은 application port를 실제 I/O로 옮기는 위치다.
- * service는 이 파일 아래 구현체 대신 port trait만 바라보므로, app-server나 GitHub 같은
- * 외부 계약 변경은 이 계층에서 흡수하는 것이 기본 방향이다.
- */
-pub mod app_server;
-// chatgpt_shim 은 ChatGPT PoC 의 app-server 대역 host 이다 (plan 37). 임시 기능이고 composition 만 쓴다.
-pub(crate) mod chatgpt_shim;
-// claude_cli 는 작업자의 턴과 Desktop 대화를 `claude -p` 로 실행한다 (plan 17 R7).
-pub(crate) mod claude_cli;
-// db는 sqlite 같은 영속 저장소 접근을 담당한다.
-pub mod db;
-// filesystem은 planning workspace와 로컬 파일 배치를 port 계약에 맞게 읽고 쓴다.
-pub mod filesystem;
-pub(crate) mod gateway_kernel_client;
-// git은 worktree, branch, merge 같은 로컬 Git 런타임 조작을 캡슐화한다.
-pub mod git;
-// issue_code_validator 는 승인한 코드 검증기를 격리된 임시 작업 공간에서 실행한다 (#2431).
-pub mod issue_code_validator;
-// issue_work_fake 는 Issue Core 와 Evidence Vault 계약의 메모리 가짜 구현이다 (#2415).
-pub mod issue_work_fake;
-// issue_review_model_fake 는 이슈 초안 검토 모델의 메모리 가짜 구현이다 (#2430).
-pub(crate) mod issue_assessment_model;
-pub mod issue_review_model_fake;
-pub(crate) mod openai_auxiliary;
-// parallel_worker_engine 은 작업자 엔진(Codex, Claude)마다 맞는 adapter 를 고른다.
-pub(crate) mod openai_review;
-pub(crate) mod parallel_worker_engine;
-// vault_key_store 는 Vault 키를 OS 키 저장소에 두는 구현과 메모리 가짜 구현이다 (#2422).
-pub mod vault_key_store;
-// MCP hub backend 는 hub 전용 codex app-server 로 MCP 서버에 필요할 때만 연결한다.
-pub mod mcp_hub;
-// github은 PR, review, issue 상태를 원격 GitHub API 호출로 연결한다.
-pub mod github;
-// jira 는 Jira Cloud 이슈의 안정 ID, 본문, 필수 필드를 읽고 (#2433), 승인한 공유본으로 제목과 본문을 고친다 (#2434).
-pub mod jira;
-pub mod linear;
-// telegram은 inbound bot runner가 사용할 Telegram HTTP API 경계를 구현한다.
-pub(crate) mod extension_gateway_client;
-pub(crate) mod native_vault_confirmation;
-pub(crate) mod tech_blog_worker;
-pub mod telegram;
+//! outbound adapter 는 `akra-outbound` package 에 있다 (plan 50). 이 crate 의 코드는 전과 같은 경로로 부른다.
+//!
+//! 여기에 남은 것은 adapter 와 서비스, 또는 adapter 와 조립을 함께 돌리는 시험뿐이다. outbound 는 서비스를 알지
+//! 못하므로 그 시험은 이 crate 에 둔다. 모듈 나무는 시험의 이름을 전과 같게 지킨다.
+pub use akra_outbound::adapter::outbound::*;
 
-pub mod storage_analysis;
+#[cfg(test)]
+pub mod app_server {
+    pub use akra_outbound::adapter::outbound::app_server::*;
 
-pub(crate) mod native_credential_prompt;
+    mod capabilities {
+        mod tests;
+    }
+    pub mod codex_thread {
+        pub use akra_outbound::adapter::outbound::app_server::codex_thread::*;
 
-pub mod provider_key_store;
+        pub mod auxiliary {
+            pub use akra_outbound::adapter::outbound::app_server::codex_thread::auxiliary::*;
 
-pub(crate) mod provider_http;
+            mod tests;
+        }
+        #[cfg(unix)]
+        mod tests {
+            mod binding_admission;
+        }
+    }
+    mod planning_worker_skill {
+        mod tests;
+    }
+    #[cfg(unix)]
+    mod tests {
+        mod binding_admission;
+    }
+}
 
-fn ring_provider() -> rustls::crypto::CryptoProvider {
-    #[expect(
-        deprecated,
-        reason = "rustls 0.23.48 deprecates ring for lack of post-quantum support. Keep the pinned backend until a cross-platform migration."
-    )]
-    rustls::crypto::ring::default_provider()
+#[cfg(test)]
+pub mod chatgpt_shim {
+    pub use akra_outbound::adapter::outbound::chatgpt_shim::*;
+
+    mod tests {
+        mod goals;
+        mod runtime;
+    }
+}
+
+#[cfg(test)]
+pub mod db {
+    pub use akra_outbound::adapter::outbound::db::*;
+
+    pub mod conversation_workspace_store {
+        pub use akra_outbound::adapter::outbound::db::conversation_workspace_store::*;
+
+        mod tests;
+    }
+    pub mod sqlite_issue_automation_store {
+        pub use akra_outbound::adapter::outbound::db::sqlite_issue_automation_store::*;
+
+        mod binding_pause {
+            mod tests {
+                mod service;
+            }
+        }
+    }
+    pub mod sqlite_planning_authority_adapter {
+        pub use akra_outbound::adapter::outbound::db::sqlite_planning_authority_adapter::*;
+
+        mod kernel_events {
+            mod tests;
+        }
+        mod tests;
+        mod work_orders {
+            mod tests {
+                mod publication_reference;
+                mod remediation;
+                mod task_authority_version;
+                mod validation_recovery;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub mod filesystem {
+    pub use akra_outbound::adapter::outbound::filesystem::*;
+
+    pub mod evidence_vault_store {
+        pub use akra_outbound::adapter::outbound::filesystem::evidence_vault_store::*;
+
+        #[cfg(any(unix, windows))]
+        mod binding {
+            mod tests {
+                mod publication;
+            }
+        }
+        #[cfg(any(unix, windows))]
+        mod tests {
+            mod restore;
+        }
+    }
+    pub mod issue_creation_journal {
+        pub use akra_outbound::adapter::outbound::filesystem::issue_creation_journal::*;
+
+        #[cfg(unix)]
+        mod tests;
+        #[cfg(windows)]
+        mod windows {
+            mod tests;
+        }
+    }
+}
+
+#[cfg(test)]
+pub mod git {
+    pub use akra_outbound::adapter::outbound::git::*;
+
+    pub mod history {
+        pub use akra_outbound::adapter::outbound::git::history::*;
+
+        mod tests {
+            mod filter_tests;
+        }
+    }
+    pub mod issue_form_repository {
+        pub use akra_outbound::adapter::outbound::git::issue_form_repository::*;
+
+        mod tests;
+    }
+    pub mod workspace {
+        pub use akra_outbound::adapter::outbound::git::workspace::*;
+
+        #[path = "../workspace_tests.rs"]
+        mod tests;
+    }
+}
+
+#[cfg(test)]
+pub mod github {
+    pub use akra_outbound::adapter::outbound::github::*;
+
+    pub mod automation {
+        pub use akra_outbound::adapter::outbound::github::automation::*;
+
+        mod tests {
+            mod protected_lease;
+        }
+    }
+}
+
+#[cfg(test)]
+pub mod issue_code_validator {
+    pub use akra_outbound::adapter::outbound::issue_code_validator::*;
+
+    #[cfg(target_os = "linux")]
+    mod linux {
+        mod native_tests;
+    }
+    #[cfg(windows)]
+    mod windows {
+        mod service_tests;
+    }
+}
+
+#[cfg(test)]
+pub mod jira {
+    pub use akra_outbound::adapter::outbound::jira::*;
+
+    pub mod issue_feedback {
+        pub use akra_outbound::adapter::outbound::jira::issue_feedback::*;
+
+        mod tests {
+            mod policy_cases;
+        }
+    }
+    mod publish_flow_tests;
 }

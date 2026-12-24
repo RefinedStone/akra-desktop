@@ -7,14 +7,13 @@ use crate::domain::issue_automation::collection::IssueExternalState;
 use crate::domain::issue_automation::execution::{IssueExecutionDetail, IssueExecutionState};
 use crate::domain::issue_automation::feedback::IssueFeedbackOperation;
 use std::sync::atomic::Ordering;
+use support::{FlowFixture, ISSUE_URL, PULL_REQUEST_URL};
 
 mod control_boundaries;
 pub(super) mod delivery_ordering;
 mod feedback_recovery;
 mod registration_recovery;
 mod support;
-
-use support::{FlowFixture, ISSUE_URL, PULL_REQUEST_URL};
 
 #[test]
 fn propose_flow_collects_approves_creates_pr_and_returns_one_status_comment() {

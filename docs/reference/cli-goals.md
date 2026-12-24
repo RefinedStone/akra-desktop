@@ -83,7 +83,7 @@ Gateway가 조회 요청을 거절하면 RPC 오류 코드와 CLI 공통 안내�
 
 ### 목록과 표시 상태의 경계
 
-- 호스트는 저장된 목표를 통째로 반환하지 않는다. [허용한 조회 필드](../../src/application/service/goals/wire.rs)만
+- 호스트는 저장된 목표를 통째로 반환하지 않는다. [허용한 조회 필드](../../crates/services/src/application/service/goals/wire.rs)만
   최근 목표부터 반환한다. 저장된 `target`·`active`·`last`와 이어가기의 `remaining`·`sequence`는 제외한다. 사용자가 작성한 목표·단계·결정·이력은
   목록에 포함되므로 외부 공유용 요약이 아니다.
 - `goals`는 필수다. `projects`는 프로젝트가 있을 때의 집계이고, `replayed`는 해당 요청 키로 변경을 이미 반영했는지 나타낸다.

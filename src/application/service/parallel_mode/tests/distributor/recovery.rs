@@ -1,7 +1,6 @@
 use super::super::*;
-use crate::application::service::parallel_mode::{
-    ParallelModeAutomationGuard, ParallelModeOrchestratorTrigger,
-};
+use crate::application::service::parallel_mode::ParallelModeOrchestratorTrigger;
+use crate::application::service::parallel_mode::automation_guard::ParallelModeAutomationGuard;
 
 const TEST_COORDINATION_TIMEOUT: Duration = Duration::from_secs(10);
 

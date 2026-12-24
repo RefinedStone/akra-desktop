@@ -34,19 +34,6 @@ impl From<projection::TaskVerificationProjection> for TaskVerificationState {
     }
 }
 
-impl From<projection::TaskVerificationAttemptProjection> for TaskVerificationAttemptRecord {
-    fn from(value: projection::TaskVerificationAttemptProjection) -> Self {
-        Self {
-            attempt_id: value.attempt_id,
-            scope: value.scope,
-            criterion_id: value.criterion_id,
-            recipe: value.recipe,
-            attempt: value.attempt,
-            requested_at: value.requested_at,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TaskVerificationReceiptState {

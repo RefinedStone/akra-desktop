@@ -906,7 +906,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   or `commit: null` for an unknown sha. `commit` must be a full sha (40 or 64 hexadecimal characters). A diff over
   2 MiB is not read; the answer has `diffTooLarge: true` and an empty `diff`.
   Since plan 27 G3 the Gateway also changes a repository, only through the operation engine
-  (`src/application/service/git_operation.rs`). The operations are `reset` (move the checked-out
+  (`crates/services/src/application/service/git_operation.rs`). The operations are `reset` (move the checked-out
   branch and its worktree to a commit), `move_branch` (move a branch that no worktree has checked
   out), `checkout_branch`, and `checkout_commit` (detached). `akra/git/plan` with `{ cwd, operation }`
   returns a plan and changes nothing: `expectation` (the HEAD position and, for `move_branch` and
@@ -942,7 +942,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   in the UI. When the
   cloud rejects the login (HTTP 401 or 403) the connection closes with `1008` and reason
   `cloud login rejected`. The bridge pings the cloud every 10 seconds and ends the session after 60
-  seconds of silence (`src/adapter/outbound/app_server/cloud_upstream.rs`).
+  seconds of silence (`crates/outbound/src/adapter/outbound/app_server/cloud_upstream.rs`).
 - ChatGPT PoC host (plan 37 A1, temporary): `/host/chatgpt-poc` is an app-server stand-in with no
   child process. It is off by default. The Gateway registers it at startup only when
   `AKRA_CHATGPT_SHIM` is `1`/`true` or the flag file `$AKRA_HOME/chatgpt-shim/enabled` exists. It
@@ -978,10 +978,10 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   minutes (30 seconds after a failure). A connector that fails to read keeps its last entry, and the next read comes 30 seconds later. The last
   list is saved in `$AKRA_HOME/chatgpt-shim/discovered-tools.json` and is the starting list after a
   restart; without it, the Gateway start waits up to 3 seconds for the first read. A `tools.json` that
-  exists, valid or not, replaces this list (`src/adapter/outbound/app_server/cloud_connectors.rs`).
+  exists, valid or not, replaces this list (`crates/outbound/src/adapter/outbound/app_server/cloud_connectors.rs`).
   Desktop treats it like any other remote host: read-only, and shown only while the remote section
   is on. Writes from Desktop come with A2. Only `src/composition/chatgpt_shim.rs`
-  imports the module (`src/adapter/outbound/chatgpt_shim.rs`, boundary test
+  imports the module (`crates/outbound/src/adapter/outbound/chatgpt_shim.rs`, boundary test
   `only_composition_imports_the_chatgpt_shim_host`).
   See [Web Runtime ownership](web-runtime-ownership.md) for lifecycle boundaries and regression checks.
 - Dot list (D-19): while the cloud host is enabled, `akra/dots/list` answers `{ dots }` with the id,
@@ -991,7 +991,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   method is unknown (`-32601`). Desktop asks once per remote connection. Above the local folders,
   "Dots" holds the dots and, folded under "작업 대화",
   the work threads that an agent made (`threadSource` starts with `aeon`); "클라우드 · 읽기 전용" holds
-  the cloud threads that the user made (`src/adapter/outbound/app_server/cloud_dots.rs`,
+  the cloud threads that the user made (`crates/outbound/src/adapter/outbound/app_server/cloud_dots.rs`,
   `src/adapter/inbound/gateway/dots.rs`).
 - The same cloud setting enables read-only access to personal ChatGPT history on remote connections.
   The main window requests `akra/chats/list` once for its remote session. Reconnecting or opening a
@@ -1030,7 +1030,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   Desktop reads the chat again, marks the dot "새 답" in the sidebar until the user opens it, and shows
   an OS notification without the message text when the user is not looking at that chat. While the
   dot works, the chat shows a typing mark and the header shows the service's activity label
-  (`src/adapter/outbound/app_server/cloud_dots_live.rs`). A real send was verified once on 2026-11-14.
+  (`crates/outbound/src/adapter/outbound/app_server/cloud_dots_live.rs`). A real send was verified once on 2026-11-14.
   The header shows "새로 고침" only while the live channel is down or after a failed read
   (`desktop/src/renderer/views/DotChat.tsx`, `desktop/src/renderer/views/dotSend.ts`).
 - Dot side chat (D-19): the chat with a dot is not a main view. A click on the dot in the sidebar opens
@@ -1072,6 +1072,15 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   button is off while a turn runs (`desktop/src/renderer/session/desktopSession.ts` `LIMITED_WRITE_METHODS`).
   Remote composer drafts and pending requests use the gateway endpoint, host ID and thread ID together;
   settings changes reconcile only affected hosts and do not restart unrelated connections.
+- Desktop goal panel (plan 40, plan 51): while a ChatGPT conversation is shown and its host may write, the right panel
+  has a "목표" tab. It opens by itself for a conversation with an unfinished goal, unless another panel or side chat is
+  open, the window is 1152 px wide or less, or the person closed it for that goal in this window. While it is not
+  shown, one line above the conversation has the state, the current step, the progress, and "목표 열기". The steps and
+  the details ("실행 정보", "실행 기록", and "검증 근거" outside the result check) scroll; the next move stays at the
+  bottom of the panel. A state has at most one emphasized button (`desktop/src/renderer/session/goalMoves.ts`); a
+  running goal has none. The result check shows the result of each acceptance criterion above "검증 통과 확인". The "⋯"
+  menu has the rest: automation, plan edit, state and account checks, pull request link, GitHub issues, a goal in a new
+  conversation, and "목표 취소" last. Account problems and a blocked host allocation show without opening a menu.
 - ChatGPT tool approval cards (plan 37 C3, ChatGPT PoC): when the delegated page shows a ChatGPT tool
   approval card, the shim sends an `mcpServer/elicitation/request` to each subscriber of the thread. The text
   says that ChatGPT wants to call `<app>`'s `<tool>`, that Akra clicks the ChatGPT card, and that the tool
@@ -1084,7 +1093,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   The shim stores each card's result in the answer item's `akraToolApprovals`, and Desktop shows these
   lines under the answer. In Desktop only the `chatgpt-poc` host session answers these cards, and only
   while its writes are allowed; other remote hosts and Dots refuse them with `-32601`
-  (`src/adapter/outbound/chatgpt_shim/approval.rs`, `desktop/src/renderer/session/desktopSession.ts`).
+  (`crates/outbound/src/adapter/outbound/chatgpt_shim/approval.rs`, `desktop/src/renderer/session/desktopSession.ts`).
 - Desktop server requests (#2836): above the composer, Desktop shows a card for command and file-change
   approvals, extra-permission approvals (`item/permissions/requestApproval`; accept grants the requested
   profile for the turn or session, decline grants nothing), tool questions (`item/tool/requestUserInput`),
@@ -1109,7 +1118,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   is always shown, and "+N" opens the other panels in a searchable menu. The top-bar "도구" menu and the tabs use
   the same groups and order (`panelDefinitions.ts`). The top bar shows the review button, the pinned tools, and
   the tools with something to report (documents, tech blog). The command palette opens every core panel except
-  "dot 일". "위임" opens Tunnel while delegation is off.
+  "dot 일" and "목표". "위임" opens Tunnel while delegation is off.
 - Desktop installed skills (#2383): the "스킬" panel lists installed skills, one row per runtime, host
   (`local` only), install scope, and install path. Codex rows come from `skills/list`; Claude Code rows
   come from `~/.claude/skills` and `<work folder>/.claude/skills` on disk (install state only). Only a
@@ -1329,7 +1338,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   messages, commands, and MCP tool arguments, stores them, and returns
   `{ resources: [{ kind, key, url, title, source, firstSeenAt }] }`. Command output and tool results are
   not read.
-- Recognizers (`src/domain/work_context.rs`): Notion pages, Jira issues (`<site>/browse/KEY-123`), and
+- Recognizers (`crates/domain/src/domain/work_context.rs`): Notion pages, Jira issues (`<site>/browse/KEY-123`), and
   GitHub pull requests and issues. A new service is one `ExternalResourceRecognizer`; the ledger, the
   Gateway, and Desktop handle only the kind name.
 - Ledger: `$AKRA_HOME/work-context/ledger.sqlite` with documents, document-to-scope links (`thread`,
@@ -1393,11 +1402,11 @@ The Gateway records the external documents that a thread mentions, without a mod
 - CLI: `src/adapter/inbound/cli.rs`
 - Admin: `src/adapter/inbound/admin_api/`
 - Telegram: `src/adapter/inbound/telegram_bot/`
-- Gateway: `src/adapter/inbound/gateway/`, `src/adapter/outbound/app_server/gateway_upstream.rs`
-- Work context: `src/domain/work_context.rs`, `src/application/service/work_context.rs`,
+- Gateway: `src/adapter/inbound/gateway/`, `crates/outbound/src/adapter/outbound/app_server/gateway_upstream.rs`
+- Work context: `crates/domain/src/domain/work_context.rs`, `crates/services/src/application/service/work_context.rs`,
   `src/adapter/inbound/gateway/context.rs`, `desktop/src/renderer/work/threadDocuments.ts`
-- MCP hub: `src/adapter/inbound/cli/mcp.rs`, `src/application/service/mcp_hub.rs`,
-  `src/adapter/outbound/mcp_hub/`
+- MCP hub: `src/adapter/inbound/cli/mcp.rs`, `crates/services/src/application/service/mcp_hub.rs`,
+  `crates/outbound/src/adapter/outbound/mcp_hub/`
 - Desktop (in development, plan P2): `desktop/` — Electron shell that connects each window to `akra-gateway`;
   see `desktop/AGENTS.md`. The "Akra" side panel attaches to the repository kernel of the open thread's
   folder only while it is open, and shows threads with remaining work, auto-follow, parallel work, and the
@@ -1669,8 +1678,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   without using its failure budget, and stale credential revisions cannot publish a version.
   A changed response displays the existing per-thread "바뀜" mark until read.
   No reverse Desktop version request or credential transfer is used
-  (`src/application/service/provider_work.rs`, `desktop/src/renderer/work/LinearPanel.tsx`,
-  `src/domain/work_context.rs`).
+  (`crates/services/src/application/service/provider_work.rs`, `desktop/src/renderer/work/LinearPanel.tsx`,
+  `crates/domain/src/domain/work_context.rs`).
   The "Projects" view reads one GitHub Project (`owner/number` or its address, kept in the renderer's local
   storage) with `gh api graphql` (`ProjectV2`, `read:project` scope, at most 500 items). It shows the open
   issues, pull requests, and drafts grouped by the Status field and counts the closed ones. The repository
@@ -1688,7 +1697,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   without a folder, manual reading uses the current applicable AI policy and grants no automatic
   execution authority. See [the approved-copy contract and evidence](../validation/issue-handoff-approved-copy.md)
   (`desktop/src/renderer/work/githubProjects.ts`, `desktop/src/renderer/work/GitHubProjectPanel.tsx`,
-  `src/adapter/inbound/gateway/issue.rs`, `src/application/service/issue_handoff.rs`).
+  `src/adapter/inbound/gateway/issue.rs`, `crates/services/src/application/service/issue_handoff.rs`).
   The "변경" side panel lists the working-tree changes of the open thread's folder and can stage, unstage, discard,
   or open one file; the main process reads the file's state from git again before it acts, asks before a discard,
   and refuses conflicted files, files with a content filter (LFS), and discarding a folder
@@ -1770,10 +1779,10 @@ The Gateway records the external documents that a thread mentions, without a mod
   a connection closes, the Gateway forgets what it saw on it. Operations wait in one queue per
   repository (all worktrees of a repository share it), so a long operation in one repository does
   not hold another. "되돌리기" of a reset or a checkout shows only in the worktree that ran it.
-- Planning: `src/application/service/planning/`, `src/domain/planning/`
-- Parallel: `src/application/service/parallel_mode/`, `src/domain/parallel_mode/`
-- App-server adapter: `src/adapter/outbound/app_server/`
-- SQLite authority: `src/adapter/outbound/db/sqlite_planning_authority_adapter.rs`
+- Planning: `crates/services/src/application/service/planning/`, `crates/domain/src/domain/planning/`
+- Parallel: `crates/services/src/application/service/parallel_mode/`, `crates/domain/src/domain/parallel_mode/`
+- App-server adapter: `crates/outbound/src/adapter/outbound/app_server/`
+- SQLite authority: `crates/outbound/src/adapter/outbound/db/sqlite_planning_authority_adapter.rs`
 
 ### Desktop provisional thread titles (#2913, initial slice)
 

@@ -3,17 +3,15 @@ mod binding;
 mod readiness;
 mod support;
 
-use std::sync::atomic::Ordering;
-
 use super::{FAKE_SECRET, ready, text_with_span};
 use crate::application::port::inbound::issue_draft_port::{
     IssueCreationOpened, IssueCreationPreviewRequest, IssueCreationPublishRequest,
-    IssueCreationPublished,
+    IssueCreationPublished, IssueDraftPort, IssueDraftText,
 };
-use crate::application::port::inbound::issue_draft_port::{IssueDraftPort, IssueDraftText};
 use crate::domain::issue_creation::IssueCreationIntentState;
 use crate::domain::issue_policy::IssueSensitiveSpanClass;
 use crate::domain::issue_work::{IssueFieldHash, IssueSharedCopy};
+use std::sync::atomic::Ordering;
 use support::{CreationFixture, target};
 
 fn prepare(

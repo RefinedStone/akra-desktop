@@ -1,7 +1,6 @@
 use super::*;
-use crate::application::port::inbound::stored_command_port::{
-    StoredCommandContext, issue_confirmation::VerifiedHumanConfirmation,
-};
+use crate::application::port::inbound::stored_command_port::StoredCommandContext;
+use crate::application::port::inbound::stored_command_port::issue_confirmation::VerifiedHumanConfirmation;
 use crate::application::port::outbound::issue_automation_store_port::IssueDecisionFence;
 use crate::domain::issue_automation::closure::{close_approval_matches, close_decision_id};
 use crate::domain::issue_automation::execution::*;
@@ -363,7 +362,7 @@ fn close_approval_store_rejects_unverified_answer_and_changed_integration() {
 #[test]
 fn close_approval_is_not_reopened_after_confirmed_close_even_when_policy_changes() {
     use crate::application::port::outbound::issue_feedback_store_port::IssueFeedbackStorePort;
-    use crate::application::service::issue_feedback::tests::support::{
+    use crate::application::service::issue_feedback::test_support::{
         FakeProvider, FakePublication, FakeStore,
     };
     use crate::domain::issue_automation::feedback::{IssueFeedbackEvidence, IssueFeedbackReceipt};
@@ -450,7 +449,7 @@ fn close_approval_is_not_reopened_after_confirmed_close_even_when_policy_changes
 #[test]
 fn close_approval_arriving_during_feedback_sync_waits_for_a_fresh_source_recheck() {
     use crate::application::port::outbound::issue_feedback_store_port::IssueFeedbackStorePort;
-    use crate::application::service::issue_feedback::tests::support::{
+    use crate::application::service::issue_feedback::test_support::{
         FakeProvider, FakePublication, FakeStore,
     };
 

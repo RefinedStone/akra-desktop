@@ -1,5 +1,5 @@
 use super::*;
-use crate::application::service::task_evidence_maintenance::tests::fixtures::{Fixture, count};
+use crate::application::service::task_evidence_maintenance::test_support::{Fixture, count};
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

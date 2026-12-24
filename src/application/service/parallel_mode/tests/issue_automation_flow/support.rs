@@ -1,9 +1,8 @@
 use super::super::*;
 use crate::adapter::outbound::db::SqliteIssueAutomationStoreAdapter;
 use crate::adapter::outbound::filesystem::issue_publish_intent_journal::IssuePublishIntentJournalAdapter;
-use crate::application::port::inbound::stored_command_port::{
-    StoredCommandContext, issue_confirmation::VerifiedHumanConfirmation,
-};
+use crate::application::port::inbound::stored_command_port::StoredCommandContext;
+use crate::application::port::inbound::stored_command_port::issue_confirmation::VerifiedHumanConfirmation;
 use crate::application::port::outbound::issue_automation_store_port::IssueAutomationStorePort;
 use crate::application::port::outbound::issue_work_execution_port::IssueWorkExecutionPort;
 use crate::application::port::outbound::issue_work_steering_port::UnavailableIssueWorkSteering;
@@ -33,6 +32,7 @@ use crate::domain::planning::{
     QueueIdleConfig,
 };
 use anyhow::{Result, anyhow, ensure};
+use policy::FlowPolicySource;
 
 mod feedback;
 mod policy;
@@ -40,7 +40,6 @@ mod source;
 mod worker;
 
 pub(super) use feedback::FlowFeedbackProvider;
-use policy::FlowPolicySource;
 pub(super) use source::FlowSource;
 
 pub(super) const ISSUE_URL: &str = "https://github.com/RefinedStone/codex-exec-loop/issues/2555";

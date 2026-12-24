@@ -1,28 +1,43 @@
 //! 실제 이슈 SQLite 장부와 가짜 실행/전달 포트로 개입의 영수증·재시작 경계를 검증한다.
 use super::*;
 use crate::adapter::outbound::db::SqliteIssueAutomationStoreAdapter;
-use crate::application::port::outbound::issue_automation_store_port::IssueCollectionApplyResult;
+use crate::application::port::inbound::issue_intervention_port::IssueInterventionPort;
+use crate::application::port::inbound::stored_command_port::StoredCommandContext;
+use crate::application::port::outbound::issue_automation_store_port::{
+    IssueAutomationStorePort, IssueCollectionApplyResult,
+};
 use crate::application::port::outbound::issue_policy_source_port::IssuePolicySourcePort;
 use crate::application::port::outbound::issue_source_port::{
     IssueDiscoveryPage, IssueDiscoveryRequest, IssueDiscoveryTarget,
 };
 use crate::application::port::outbound::issue_work_execution_port::{
-    IssueWorkExecutionSnapshot, IssueWorkPermitRequest,
+    IssueWorkExecutionPort, IssueWorkExecutionSnapshot, IssueWorkPermitRequest,
+};
+use crate::application::port::outbound::issue_work_steering_port::{
+    IssueWorkSteerRequest, IssueWorkSteeringPort,
 };
 use crate::application::service::issue_policy::{IssuePolicyService, issue_policy_version};
 use crate::domain::issue_automation::collection::IssueCollectionMode;
-use crate::domain::issue_automation::coordinator::IssueWorkOrder;
+use crate::domain::issue_automation::coordinator::{IssueWorkOrder, issue_work_order_id};
+use crate::domain::issue_automation::intervention::{
+    IssueInterventionAction, IssueInterventionRequest, IssueSteerDelivery,
+};
 use crate::domain::issue_automation::source::*;
-use crate::domain::issue_automation::work_control::IssueWorkControl;
+use crate::domain::issue_automation::work_control::{
+    IssueWorkControl, IssueWorkControlAction, IssueWorkInstruction, IssueWorkInstructionAdmission,
+};
 use crate::domain::issue_automation::{IssueAutomationSnapshot, TrackedIssue};
 use crate::domain::issue_policy::{IssueDisclosurePolicy, IssuePolicy};
 use crate::domain::issue_work::{
-    IssueComparisonBasis, IssueFieldHash, IssueProjectScope, IssueProvider,
+    IssueComparisonBasis, IssueFieldHash, IssueProjectScope, IssueProvider, IssueReference,
+    IssueSharedCopy,
 };
+use anyhow::{Result, bail};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Default)]

@@ -64,8 +64,11 @@ export interface Scenario {
   label: string;
   /** 단계 목록이다. 첫 단계가 기본이다. */
   stages: readonly [ScenarioStage, ...ScenarioStage[]];
-  /** 요청 하나의 답이다. 답이 없으면 기본 답을 쓰고, 그것도 없으면 JSON-RPC 오류이다. */
-  answer?(method: string, params: unknown, stage: string): GatewayAnswer | undefined;
+  /**
+   * 요청 하나의 답이다. 답이 없으면 기본 답을 쓰고, 그것도 없으면 JSON-RPC 오류이다. `host` 는 `local` 이거나 원격 호스트의
+   * id 이다. 원격 호스트를 보이려면 `akra/gateway/info` 의 답에 `hosts` 를 넣고 `ui.remoteWriteHosts` 를 적는다.
+   */
+  answer?(method: string, params: unknown, stage: string, host: string): GatewayAnswer | undefined;
   bridge?: BridgeFixtures;
   /** 앱을 띄우기 전에 놓을 화면 상태이다. 예: 연 옆 패널, 고른 작업 폴더. */
   ui?: ScenarioUi;
@@ -78,6 +81,7 @@ export interface ScenarioUi {
   panel?: PanelId;
   panelMaximized?: boolean;
   homeCwd?: string;
+  remoteWriteHosts?: string[];
 }
 
 /** 모든 시나리오의 바탕이다: 첫 접속과 앱 시작이 부르는 것의 답이다. */
@@ -214,8 +218,8 @@ export function createScenarioBridge(scenario: Scenario, base: ScenarioBase, sta
       }
     });
   };
-  const answerOf = (method: string, params: unknown): GatewayAnswer => {
-    const found = scenario.answer?.(method, params, stage.name) ?? base.answer(method, params);
+  const answerOf = (method: string, params: unknown, host = "local"): GatewayAnswer => {
+    const found = scenario.answer?.(method, params, stage.name, host) ?? base.answer(method, params);
     if (found) return found;
     // kernel 은 method 하나(`akra/kernel/query`)로 여러 query 를 받는다. 무엇이 빠졌는지 보이게 query 의 종류를 붙인다.
     const kind = (params as { query?: { type?: unknown } } | null)?.query?.type;
@@ -224,12 +228,25 @@ export function createScenarioBridge(scenario: Scenario, base: ScenarioBase, sta
   };
 
   const bridge = build(BRIDGE_KINDS, "") as unknown as AkraBridge;
+  /** 요청만 돌려준다. 알림과 서버 요청의 답은 받기만 한다. */
+  const requestIn = (path: string, text: string) => {
+    const { id, method, params } = JSON.parse(text) as { id?: unknown; method?: unknown; params?: unknown };
+    calls.push({ path, args: [method ?? null] });
+    return id === undefined || id === null || typeof method !== "string" ? null : { id, method, params };
+  };
   bridge.send = (text: string) => {
-    const message = JSON.parse(text) as { id?: unknown; method?: unknown; params?: unknown };
-    calls.push({ path: "send", args: [message.method ?? null] });
-    // 요청에만 답한다. 알림과 서버 요청의 답은 받기만 한다.
-    if (message.id === undefined || message.id === null || typeof message.method !== "string") return;
-    reply(message.id, message.method, answerOf(message.method, message.params));
+    const request = requestIn("send", text);
+    if (request) reply(request.id, request.method, answerOf(request.method, request.params));
+  };
+  bridge.remote.open = (host: string) => {
+    calls.push({ path: "remote.open", args: [host] });
+    later(() => emit("remote.onConnectionState", host, { phase: "connected", endpoint: SCENARIO_ENDPOINT }));
+  };
+  bridge.remote.send = (host: string, text: string) => {
+    const request = requestIn("remote.send", text);
+    if (!request) return;
+    const answer = JSON.stringify({ jsonrpc: "2.0", id: request.id, ...answerOf(request.method, request.params, host) });
+    later(() => emit("remote.onMessage", host, answer));
   };
   bridge.ready = () => {
     calls.push({ path: "ready", args: [] });

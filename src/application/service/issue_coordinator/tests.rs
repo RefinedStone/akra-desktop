@@ -1,29 +1,49 @@
-use std::fs;
-use std::path::PathBuf;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use super::*;
 use crate::adapter::outbound::db::SqliteIssueAutomationStoreAdapter;
 use crate::application::port::outbound::issue_automation_policy_source_port::IssueAutomationPolicySourcePort;
+use crate::application::port::outbound::issue_automation_store_port::{
+    IssueAutomationStorePort, IssueCollectionApplyResult, IssueDecisionFence,
+    IssueDecisionSaveResult, IssueTriageFence, IssueTriageSaveResult, IssueWorkAdmissionResult,
+    IssueWorkSaveResult,
+};
 use crate::application::port::outbound::issue_policy_source_port::IssuePolicySourcePort;
 use crate::application::port::outbound::issue_source_port::{
-    IssueDiscoveryPage, IssueDiscoveryRequest, IssueDiscoveryTarget,
+    IssueDiscoveryPage, IssueDiscoveryRequest, IssueDiscoveryTarget, IssueResyncRequest,
+    IssueSourcePort,
+};
+use crate::application::port::outbound::issue_work_execution_port::{
+    IssueWorkExecutionPort, IssueWorkPermitRequest,
 };
 use crate::application::service::issue_automation_policy::IssueAutomationPolicyService;
 use crate::application::service::issue_collection::IssueCollectionCancellation;
-use crate::application::service::issue_policy::issue_policy_version;
-use crate::application::service::issue_triage::{IssueTriageRunOutcome, IssueTriagedFact};
-use crate::domain::issue_automation::IssueAutomationSnapshot;
+use crate::application::service::issue_coordinator::start::StartAuthorization;
+use crate::application::service::issue_decision::IssueDecisionService;
+use crate::application::service::issue_feedback::IssueFeedbackService;
+use crate::application::service::issue_policy::{IssuePolicyService, issue_policy_version};
+use crate::application::service::issue_triage::{
+    IssueTriageRunOutcome, IssueTriageService, IssueTriagedFact,
+};
 use crate::domain::issue_automation::collection::{
     IssueCollectionMode, IssueCollectionPage, IssueCollectionQuery,
 };
+use crate::domain::issue_automation::coordinator::*;
+use crate::domain::issue_automation::decision::*;
 use crate::domain::issue_automation::policy::IssueAutomationGate;
 use crate::domain::issue_automation::source::*;
+use crate::domain::issue_automation::{
+    IssueAutomationSnapshot, IssueAutomationState, IssueTransition,
+};
 use crate::domain::issue_policy::{IssueDisclosurePolicy, IssuePolicy};
 use crate::domain::issue_work::{
-    IssueComparisonBasis, IssueFieldHash, IssueProjectScope, IssueProvider, IssueSharedCopy,
+    IssueComparisonBasis, IssueFieldHash, IssueProjectScope, IssueProvider, IssueReference,
+    IssueSharedCopy,
 };
+use anyhow::{Result, bail};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
 const AUTO_POLICY: &str = r#"
 [binding.github]
 mode = "propose"

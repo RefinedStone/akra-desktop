@@ -1,11 +1,3 @@
-use std::collections::VecDeque;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use anyhow::{Result, anyhow};
-
 use super::*;
 use crate::adapter::outbound::filesystem::FilesystemPlanningWorkspaceAdapter;
 use crate::application::port::outbound::planning_authority_port::NoopPlanningAuthorityPort;
@@ -17,11 +9,35 @@ use crate::application::port::outbound::planning_worker_port::{
     test_planning_worker_runtime_envelope,
 };
 use crate::application::service::planning::PlanningServices;
+use crate::application::service::planning::repair::prompt::PlanningRepairRetryReason;
+use crate::application::service::planning::repair::reconciliation::{
+    PlanningExecutionSnapshot, PlanningRepairRequest,
+};
+use crate::application::service::planning::runtime::facade::{
+    PlanningRuntimeAutoFollowDecision, PlanningRuntimeAutoFollowPreviewRequest,
+    PlanningRuntimeAutoFollowRequest, PlanningTaskHandoff,
+};
+use crate::application::service::planning::runtime::policy::{
+    PlanningRuntimeStatusProjectionRequest, PlanningRuntimeSummaryLineRequest,
+};
+use crate::application::service::planning::runtime::prompt::{
+    PlanningRuntimeProjection, PlanningRuntimeWorkspaceStatus,
+};
+use crate::application::service::planning::worker::orchestration::{
+    PlanningLedgerRepairRequest, PlanningQueueRefreshMode, PlanningQueueRefreshRequest,
+};
+use crate::domain::parallel_agent_profile::ParallelAgentProfile;
 use crate::domain::planning::{
     DirectionCatalogDocument, DirectionDefinition, DirectionState, ManualPromptIntakeOutcome,
     ManualPromptIntakeRequest, PLANNING_FORMAT_VERSION, PriorityQueueTask, QueueIdleConfig,
     QueueIdlePolicy, RESULT_OUTPUT_FILE_PATH, TaskStatus,
 };
+use anyhow::{Result, anyhow};
+use std::collections::VecDeque;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 struct ScriptedWorkerPort {
     actions: Mutex<VecDeque<ScriptedWorkerAction>>,
@@ -671,30 +687,6 @@ fn queue_refresh_finalization_reports_proposal_promotion_failure() {
     );
 }
 
-#[test]
-fn official_completion_failure_projection_and_repeat_detail_cover_empty_and_changed_edges() {
-    let projection = PlanningRuntimeProjection::ready(
-        "prompt".to_string(),
-        "queue summary".to_string(),
-        Some(sample_queue_head()),
-    );
-    let failure = official_completion_failure_projection(&projection, "   ");
-    assert_eq!(
-        failure.auto_follow_pause_reason(),
-        Some(OFFICIAL_COMPLETION_REFRESH_FAILURE_BLOCK_REASON)
-    );
-
-    let previous = projection_with_signature(Some(7));
-    let current = projection_with_signature(Some(7));
-    let mut different_id = sample_handoff();
-    different_id.task_id = "other-task".to_string();
-    assert!(repeated_queue_head_detail(Some(&different_id), &previous, &current).is_none());
-
-    let mut changed_title = sample_handoff();
-    changed_title.task_title = "Changed title".to_string();
-    assert!(repeated_queue_head_detail(Some(&changed_title), &previous, &current).is_none());
-}
-
 fn planning_services(
     repository: Arc<dyn PlanningTaskRepositoryPort>,
     worker: Arc<dyn PlanningWorkerPort>,
@@ -804,13 +796,4 @@ fn sample_repair_request() -> PlanningRepairRequest {
         rejected_task_authority_json: Some("{}".to_string()),
         rejected_archive_path: Some("rejected/task-authority.json".to_string()),
     }
-}
-
-fn projection_with_signature(signature: Option<u64>) -> PlanningRuntimeProjection {
-    PlanningRuntimeProjection::ready(
-        "prompt".to_string(),
-        "queue summary".to_string(),
-        Some(sample_queue_head()),
-    )
-    .with_test_signatures(None, signature)
 }

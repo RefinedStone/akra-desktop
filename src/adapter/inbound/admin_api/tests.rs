@@ -185,6 +185,7 @@ struct TempAdminWorkspace {
 
 impl TempAdminWorkspace {
     fn new(prefix: &str) -> Self {
+        crate::test_utils::install_test_runtime_roots();
         let unique_suffix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("system clock should be valid")

@@ -1,7 +1,6 @@
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
-use crate::adapter::outbound::db::sqlite_issue_automation_store::{
-    SqliteIssueAutomationStoreAdapter, test_support::seed_issue_work,
-};
+use crate::adapter::outbound::db::sqlite_issue_automation_store::SqliteIssueAutomationStoreAdapter;
+use crate::adapter::outbound::db::sqlite_issue_automation_store::test_support::seed_issue_work;
 use crate::domain::issue_work::{IssueProjectScope, IssueProvider, IssueReference};
 use std::path::PathBuf;
 use std::sync::Arc;

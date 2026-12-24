@@ -10,10 +10,10 @@ destination Vault. A verified archive is **not** a verified current publication.
 install archives: existing native confirmation cannot authorize recovery of this exact archive
 into this exact destination. Viewing and reconnect confirmations do not grant that authority.
 
-Code: `EvidenceVaultBackupService` (`src/application/service/evidence_vault_backup.rs`),
-`EvidenceVaultBackupPort` (`src/application/port/outbound/evidence_vault_backup_port.rs`),
+Code: `EvidenceVaultBackupService` (`crates/services/src/application/service/evidence_vault_backup.rs`),
+`EvidenceVaultBackupPort` (`crates/ports/src/application/port/outbound/evidence_vault_backup_port.rs`),
 `FilesystemEvidenceVaultBackupAdapter`
-(`src/adapter/outbound/filesystem/evidence_vault_backup.rs`).
+(`crates/outbound/src/adapter/outbound/filesystem/evidence_vault_backup.rs`).
 
 ## Export
 

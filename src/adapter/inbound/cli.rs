@@ -921,6 +921,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn unique_temp_path(label: &str) -> PathBuf {
+        crate::test_utils::install_test_runtime_roots();
         std::env::temp_dir().join(format!(
             "{}-{}",
             label,

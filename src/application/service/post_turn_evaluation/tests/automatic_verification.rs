@@ -118,7 +118,7 @@ fn automatic_verification_post_turn_wait_does_not_hold_continuation_commit_lock(
 
 #[test]
 fn automatic_verification_post_turn_cancellation_after_success_creates_no_capture() {
-    use crate::application::service::parallel_mode::ParallelModeAutomationGuard;
+    use crate::application::service::parallel_mode::automation_guard::ParallelModeAutomationGuard;
     use crate::application::service::parallel_mode::set_before_automatic_completion_commit_hook;
 
     for cancel_epoch in [true, false] {
@@ -230,7 +230,7 @@ fn automatic_verification_third_failed_fact_preserves_waiting_worker_without_ref
 
 #[test]
 fn automatic_verification_post_turn_cancellation_after_third_failure_preserves_durable_question() {
-    use crate::application::service::parallel_mode::ParallelModeAutomationGuard;
+    use crate::application::service::parallel_mode::automation_guard::ParallelModeAutomationGuard;
     use crate::application::service::parallel_mode::set_before_automatic_completion_commit_hook;
 
     for cancel_epoch in [true, false] {

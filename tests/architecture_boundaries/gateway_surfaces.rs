@@ -11,18 +11,18 @@ fn vault_restore_contract_stays_out_of_general_kernel_and_gateway_surfaces() {
     assert_no_forbidden_references_in_paths(
         "general Kernel events, Gateway responses, and Issue Core contracts must not reach the Vault restore contract",
         &[
-            "src/domain/kernel_event.rs",
-            "src/domain/kernel_spec.rs",
+            "crates/domain/src/domain/kernel_event.rs",
+            "crates/domain/src/domain/kernel_spec.rs",
             "crates/issue-core/src/issue_work.rs",
-            "src/application/port/outbound/issue_core_port.rs",
-            "src/application/port/outbound/kernel_event_log_port.rs",
-            "src/application/port/outbound/kernel_gateway_port.rs",
-            "src/application/port/inbound/kernel_command_port.rs",
+            "crates/ports/src/application/port/outbound/issue_core_port.rs",
+            "crates/ports/src/application/port/outbound/kernel_event_log_port.rs",
+            "crates/ports/src/application/port/outbound/kernel_gateway_port.rs",
+            "crates/ports/src/application/port/inbound/kernel_command_port.rs",
             "src/composition/kernel_event_recorder.rs",
             "src/adapter/inbound/kernel_protocol",
             "src/adapter/inbound/gateway",
-            "src/adapter/outbound/gateway_kernel_client.rs",
-            "src/adapter/outbound/gateway_kernel_client",
+            "crates/outbound/src/adapter/outbound/gateway_kernel_client.rs",
+            "crates/outbound/src/adapter/outbound/gateway_kernel_client",
         ],
         &[
             "crate::application::port::outbound::evidence_vault_port",
@@ -52,18 +52,18 @@ fn raw_issue_snapshot_stays_out_of_general_kernel_and_gateway_surfaces() {
     assert_no_forbidden_references_in_paths(
         "general Kernel events, Gateway responses, and Issue Core contracts must not reach the raw issue snapshot contract",
         &[
-            "src/domain/kernel_event.rs",
-            "src/domain/kernel_spec.rs",
+            "crates/domain/src/domain/kernel_event.rs",
+            "crates/domain/src/domain/kernel_spec.rs",
             "crates/issue-core/src/issue_work.rs",
-            "src/application/port/outbound/issue_core_port.rs",
-            "src/application/port/outbound/kernel_event_log_port.rs",
-            "src/application/port/outbound/kernel_gateway_port.rs",
-            "src/application/port/inbound/kernel_command_port.rs",
+            "crates/ports/src/application/port/outbound/issue_core_port.rs",
+            "crates/ports/src/application/port/outbound/kernel_event_log_port.rs",
+            "crates/ports/src/application/port/outbound/kernel_gateway_port.rs",
+            "crates/ports/src/application/port/inbound/kernel_command_port.rs",
             "src/composition/kernel_event_recorder.rs",
             "src/adapter/inbound/kernel_protocol",
             "src/adapter/inbound/gateway",
-            "src/adapter/outbound/gateway_kernel_client.rs",
-            "src/adapter/outbound/gateway_kernel_client",
+            "crates/outbound/src/adapter/outbound/gateway_kernel_client.rs",
+            "crates/outbound/src/adapter/outbound/gateway_kernel_client",
         ],
         &["issue_snapshot_port", "IssueRawFields", "IssueSnapshot"],
     );
@@ -94,7 +94,8 @@ fn human_confirmation_evidence_is_issued_only_after_the_broker_reply() {
     // `from_verified` 는 `BrokerVerifiedAction` 값을 요구한다. crate 를 나누면 다른 crate 도 그 trait 을 볼 수 있으므로,
     // 구현과 발급이 broker 응답을 읽는 한 파일에만 있음을 이름으로 고정한다 (plan 50 §6.2).
     let issuer = "src/adapter/inbound/gateway/confirmation.rs";
-    let contract = "src/application/port/inbound/stored_command_port/issue_confirmation/mod.rs";
+    let contract =
+        "crates/ports/src/application/port/inbound/stored_command_port/issue_confirmation/mod.rs";
     assert_eq!(
         code_mentions("BrokerVerifiedAction"),
         [(issuer.to_string(), 2), (contract.to_string(), 2)],
@@ -121,8 +122,46 @@ fn vault_confirmation_evidence_comes_only_from_the_unlock_service_ledger() {
     assert_eq!(
         owners,
         [
-            "src/application/port/vault_unlock_grant.rs",
-            "src/application/service/evidence_vault_unlock.rs",
+            "crates/ports/src/application/port/vault_unlock_grant.rs",
+            "crates/services/src/application/service/evidence_vault_unlock.rs",
         ]
     );
+}
+
+#[test]
+fn vault_key_and_work_order_acceptance_reach_only_their_known_callers() {
+    // composition 이 다른 crate 이므로 이 셋은 `pub` 이다. 제품에서 쓰는 곳은 crate 를 나누기 전과 같다 (plan 50 §6.2).
+    for (item, expected) in [
+        (
+            "existing_key",
+            [
+                "crates/services/src/application/service/evidence_vault_backup.rs",
+                "crates/services/src/application/service/evidence_vault_unlock.rs",
+                "src/composition/desktop_restore.rs",
+            ]
+            .as_slice(),
+        ),
+        (
+            "LocalVaultMaintenance",
+            &[
+                "crates/services/src/application/service/evidence_vault_lifecycle.rs",
+                "src/composition/desktop_restore.rs",
+            ],
+        ),
+        (
+            "from_verified_receipt",
+            &[
+                "crates/services/src/application/service/planning/task_mutation/work_order/acceptance.rs",
+                "src/composition/issue_work_execution/criteria.rs",
+            ],
+        ),
+    ] {
+        let mut owners = code_mentions(item)
+            .into_iter()
+            .map(|(path, _)| path)
+            .filter(|path| !super::is_test_only_path(std::path::Path::new(path)))
+            .collect::<Vec<_>>();
+        owners.sort();
+        assert_eq!(owners, expected, "{item}");
+    }
 }

@@ -1,5 +1,6 @@
 import { askConfirm } from "../design/askConfirm";
 import { useState } from "react";
+import { goalMoves, pullCriteria } from "../session/goalMoves";
 import type { Goal, GoalCommand, HostCapacity } from "../session/goalControl";
 
 type Props = { goal: Goal; send(input: GoalCommand): Promise<boolean> };
@@ -58,22 +59,22 @@ export function GoalHost({ goal, send }: Props) {
   </div>;
 }
 
-export function GoalPullControl({ goal, send }: Props) {
+/** 연결한 PR 은 늘 보인다. 연결하는 칸은 메뉴에서 열 때만 보인다. */
+export function GoalPullControl({ goal, send, open }: Props & { open: boolean }) {
   const task = goal.tasks[goal.index];
   const current = goal.pull;
   const previous = current ?? goal.pullHistory?.at(-1);
   const receipt = previous?.receipt;
   const criteria = task?.acceptanceCriteria ?? [];
-  const choices = criteria.map((text, i) => ({ text, i })).filter(({ text }) => !/^(file|contains|ci-check|host-check):/.test(text));
-  const canLink = goal.approved && choices.length > 0 && !goal.processUnconfirmed && !goal.openingRoom
-    && (!goal.handoff || goal.handoff.stage === "ready") && ["queued", "blocked", "verify", "uncertain"].includes(goal.phase);
+  const choices = pullCriteria(goal);
+  const editing = open && goalMoves(goal).menu.includes("linkPr");
   const [repo, setRepo] = useState(current?.link.repository ?? "");
   const [number, setNumber] = useState(current ? String(current.link.number) : "");
   const [head, setHead] = useState(current?.link.head ?? "");
   const [base, setBase] = useState(current?.link.base ?? "");
   const [merge, setMerge] = useState(String(current?.link.mergeIndex ?? choices.find(x => x.text.startsWith("pr-merge:"))?.i ?? ""));
   const [review, setReview] = useState(String(current?.link.reviewIndex ?? choices.find(x => x.text.startsWith("pr-review:"))?.i ?? ""));
-  if (!canLink && !previous) return null;
+  if (!editing && !previous) return null;
   const valid = /^[\w.-]+\/[\w.-]+$/.test(repo) && /^[a-f\d]{40}$/i.test(head) && base.trim()
     && Number.isSafeInteger(Number(number)) && Number(number) > 0 && merge !== "" && review !== merge;
   async function connect() {
@@ -91,8 +92,8 @@ export function GoalPullControl({ goal, send }: Props) {
         {previous.link.reviewIndex != null && " · 독립 승인 " + (receipt.reviewer ?? "미확인")}</p>}
       {current && goal.phase === "blocked" && <small>추가 전송 중단 · 다음 조회 {new Date(current.nextCheckAt).toLocaleTimeString()}</small>}
     </div>}
-    {canLink && <details>
-      <summary>{current ? "PR 연결 수정" : "기존 PR로 완료 조건 확인"}</summary>
+    {editing && <div className="goal-form">
+      <strong>{current ? "PR 연결 수정" : "기존 PR로 완료 조건 확인"}</strong>
       <div className="goal-actions">
         <label>저장소 <input value={repo} placeholder="owner/repo" onChange={e => setRepo(e.target.value)} /></label>
         <label>PR 번호 <input type="number" min={1} value={number} onChange={e => setNumber(e.target.value)} /></label>
@@ -108,6 +109,6 @@ export function GoalPullControl({ goal, send }: Props) {
         </select></label>
         <button type="button" disabled={!valid} onClick={connect}>PR 연결 확인</button>
       </div>
-    </details>}
+    </div>}
   </div>;
 }

@@ -1,0 +1,31 @@
+[package]
+name = "akra-ports"
+version.workspace = true
+edition = "2024"
+publish = false
+license-file = "../../LICENSE"
+description = "Akra application ports: the contracts between services and adapters"
+
+[features]
+# Adds fakes and fixtures for the tests of other crates. It must never change production behavior.
+# Only dev-dependencies turn it on.
+test-support = ["akra-domain/test-support"]
+
+[dependencies]
+akra-domain = { path = "../domain" }
+akra-issue-core = { path = "../issue-core" }
+akra-platform = { path = "../platform" }
+akra-verification = { path = "../verification" }
+anyhow = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+ring = "0.17"
+schemars = "1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tokio = { version = "1", features = ["net", "sync"] }
+zeroize = "1"
+
+[dev-dependencies]
+akra-domain = { path = "../domain", features = ["test-support"] }

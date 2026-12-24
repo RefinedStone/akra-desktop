@@ -84,7 +84,7 @@ Kernel/Stored/admin 변환은 생략과 빈 배열의 차이를 보존한다. �
 
 ## 구현과 검증 위치
 
-- Domain: `src/domain/planning/acceptance.rs`, `TaskDefinition`, semantic validation.
+- Domain: `crates/domain/src/domain/planning/acceptance.rs`, `TaskDefinition`, semantic validation.
 - 쓰기: `PlanningTaskMutationService`, 기존 Stored/admin/Kernel 경로.
 - 조회: `PlanningTaskToolService::list_tasks`.
 - Kernel 생성 스펙: `schema/akra-kernel-spec.json`; 기존 생성기로 Desktop 타입까지 동기화한다.

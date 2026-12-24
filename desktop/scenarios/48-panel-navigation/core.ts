@@ -14,7 +14,7 @@ export const ADDED = 24;
 export const REMOVED = 8;
 
 /** 지금 제품이 이 상태에서 보이는 패널 열 개이다. 위임, dot 일, 확장은 켠 사람에게만 있다. */
-export const TOOLS = [...corePanels.filter(({ id }) => id !== "delegation" && id !== "dot-jobs"), ...lazyCorePanels];
+export const TOOLS = [...corePanels.filter(({ id }) => id !== "delegation" && id !== "dot-jobs" && id !== "goal"), ...lazyCorePanels];
 export type Tool = typeof TOOLS[number];
 
 /** 메뉴와 레일의 묶음이다. 순서도 이것을 따른다. */

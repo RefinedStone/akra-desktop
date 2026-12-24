@@ -1,12 +1,93 @@
-use super::super::protected_push::GitOperatorRepositoryAdapter;
-use super::*;
 use crate::adapter::outbound::filesystem::git_operation_journal::GitOperationJournalAdapter;
+use crate::adapter::outbound::github::automation::protected_push::GitOperatorRepositoryAdapter;
+use crate::adapter::outbound::github::automation::*;
 use crate::application::port::inbound::git_operator_port::{GitOperatorPort, GitProtectionChange};
+use crate::application::port::outbound::github_automation_port::GithubAutomationPort;
 use crate::application::service::git_operator::GitOperatorService;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+struct GitFixture {
+    repo: PathBuf,
+    remote: PathBuf,
+}
+
+impl GitFixture {
+    fn new(label: &str) -> Self {
+        let root = unique_temp_dir(label);
+        let remote = root.join("origin.git");
+        let repo = root.join("repo");
+        fs::create_dir_all(&repo).expect("repo directory should be created");
+
+        git_in(&root, &["init", "--bare", "origin.git"]);
+        git(&repo, &["init"]);
+        git(&repo, &["config", "user.name", "RefinedStone"]);
+        git(&repo, &["config", "user.email", "chem.en.9273@gmail.com"]);
+        fs::write(repo.join("README.md"), "initial\n").expect("fixture file should be written");
+        git(&repo, &["add", "README.md"]);
+        git(&repo, &["commit", "-m", "Initial commit"]);
+        git(&repo, &["branch", "-M", "main"]);
+        git(&repo, &["remote", "add", "origin", path_str(&remote)]);
+
+        Self { repo, remote }
+    }
+}
+
+fn unique_temp_dir(label: &str) -> PathBuf {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock should be after unix epoch")
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "codex-exec-loop-{label}-{}-{now}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&path).expect("temporary directory should be created");
+    path
+}
+
+fn git(repo: &Path, args: &[&str]) {
+    git_in(repo, args);
+}
+
+fn git_stdout(repo: &Path, args: &[&str]) -> String {
+    let output = crate::test_utils::git_command()
+        .current_dir(repo)
+        .args(args)
+        .output()
+        .unwrap_or_else(|error| panic!("failed to run git {}: {error}", args.join(" ")));
+    assert!(
+        output.status.success(),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+fn git_in(repo: &Path, args: &[&str]) {
+    let output = crate::test_utils::git_command()
+        .current_dir(repo)
+        .args(args)
+        .output()
+        .unwrap_or_else(|error| panic!("failed to run git {}: {error}", args.join(" ")));
+    assert!(
+        output.status.success(),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn path_str(path: &Path) -> &str {
+    path.to_str().expect("test path should be valid UTF-8")
+}
 
 #[test]
 fn reviewed_rule_and_exact_lease_bind_the_disposable_destination() {
+    let _local_push = crate::adapter::outbound::github::automation::LocalPushTestGuard::allow();
     let f = GitFixture::new("protected-lease-g5");
     let cwd = path_str(&f.repo);
     let git_operator = GitOperatorService::new(

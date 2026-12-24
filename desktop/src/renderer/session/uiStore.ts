@@ -285,6 +285,9 @@ export function isNarrowWindow(): boolean {
   return window.innerWidth < TWO_SIDE_COLUMNS_MIN_WIDTH;
 }
 
+/** 옆 칸(dot, ChatGPT 대화)이 열려 있다. */
+export const isDockOpen = (state: Pick<UiState, "dotDock" | "chatDock">): boolean => state.dotDock !== null || state.chatDock !== null;
+
 /**
  * 창이 좁아졌다. 오른쪽 패널과 dot 옆 칸이 둘 다 열려 있으면 옆 칸을 닫는다. 옆 칸은 다시 열기 쉽고, 쓰던 글과
  * 보내기 허락이 남는다.

@@ -38,11 +38,12 @@ pre-refactor call sites, writers, test obligations and criteria for extracting a
 | --- | --- | --- |
 | `adapter/inbound` | input mapping, rendering, local focus/editor/selection state | domain policy, durable task truth, dispatch policy |
 | `core` | framework-free client runtime: command/event/effect/completion flow, process-local client state, projections, snapshots | business/domain authority, TUI/HTTP/Telegram types, application services, or concrete DB/Git/filesystem adapters |
-| `application/service` | implementations of inbound use cases, orchestration, ordering gates, transactions, control-plane handles | widgets, terminal events, transport DTOs |
-| `application/port/inbound` | adapter-facing use-case interfaces plus request/response contracts | service implementations, transport-specific mapping |
-| `application/port/outbound` | integration capabilities required by application services | service implementations, concrete integration details |
-| `domain` | pure invariants, validation, decisions, state transitions | async runtime, IO, logging, UI, database, filesystem, or Git calls |
-| `adapter/outbound` | app-server, DB, filesystem, Git, GitHub, and Telegram integration | business policy |
+| `application/service` (package `akra-services`) | implementations of inbound use cases, orchestration, ordering gates, transactions, control-plane handles | widgets, terminal events, transport DTOs |
+| `application/port/inbound` (package `akra-ports`) | adapter-facing use-case interfaces plus request/response contracts | service implementations, transport-specific mapping |
+| `application/port/outbound` (package `akra-ports`) | integration capabilities required by application services | service implementations, concrete integration details |
+| `platform` (package `akra-platform`) | configuration, diagnostics, private files, local IPC, subprocesses, and the user resource locations | domain policy, ports, adapters, or composition |
+| `domain` (package `akra-domain`) | pure invariants, validation, decisions, state transitions | async runtime, IO, logging, UI, database, filesystem, or Git calls |
+| `adapter/outbound` (package `akra-outbound`) | app-server, DB, filesystem, Git, GitHub, and Telegram integration | business policy |
 | `composition` | dependency construction and concrete wiring | domain decisions |
 
 Mapping stays in adapters. Policy stays in domain or application services. Inbound adapters retain
@@ -70,7 +71,14 @@ filesystem object checks.
 The architecture suite enforces this split across production application sources. Direct
 filesystem, process, environment, trusted-executable, and Git-helper references—including direct
 `Path::exists()` and `Path::symlink_metadata()` calls—fail the boundary guard. The guarded roots
-must cover at least 90% of Rust sources, so adding an unguarded layer also fails the suite.
+must cover at least 90% of Rust sources, so adding an unguarded layer also fails the suite. The
+domain layer is the package `akra-domain` (`crates/domain/`), the host support is the package
+`akra-platform` (`crates/platform/`), the ports are the package `akra-ports` (`crates/ports/`), the
+services are the package `akra-services` (`crates/services/`), and the outbound adapters are the package
+`akra-outbound` (`crates/outbound/`), so the compiler rejects their references to an outer layer.
+Services and outbound adapters do not know each other. The root names them only through its `crate::`
+paths. In the root, `src/application/service/` and `src/adapter/outbound/` hold only the tests that need
+both layers or composition.
 
 The process-lifetime parallel control-plane handle and completion channel belong to the
 `ParallelModeAdminPort` implementation. Browser requests map transport actions to typed admin
@@ -619,6 +627,10 @@ restart; durable revision and task-token validation remain the application/store
 regular, single-link files. Repository identity is bound to a private incarnation marker so a
 reused checkout path cannot silently adopt an earlier repository's authority.
 
+Each executable sets the locations of the authority home, the Codex home, and the Gateway profile once at its
+start (`akra_ade::install_runtime_roots`, `crates/platform/src/runtime_roots.rs`). Code that reads an unset location gets an
+error; there is no fallback to the real home or to a temporary folder.
+
 ## Parallel Boundary
 
 ```text
@@ -738,7 +750,7 @@ Host-owned Git operations:
 
 One process runs the decision loop of a repository. Composition prepares the private planning
 runtime directory and passes it to `RepositoryKernelLockAdapter`
-(`src/adapter/outbound/filesystem/kernel_lock.rs`), which holds an OS file lock on `kernel.lock`
+(`crates/outbound/src/adapter/outbound/filesystem/kernel_lock.rs`), which holds an OS file lock on `kernel.lock`
 there; linked worktrees resolve to the same directory. `build_kernel_for_workspace`
 (`src/composition/repository_kernel.rs`) takes it before assembling the runtime. Dropping the
 kernel releases it after the host thread ends; a legacy owner still blocks a second writer.
@@ -777,7 +789,7 @@ repository lock is free for the next owner; the next attach builds the kernel ag
 work in flight in core, or parallel mode on, an open epoch, a control effect in flight, or a running
 dispatch worker thread in the parallel control plane. Kernels built by
 the Gateway connect their app-server adapter to the Gateway upstream: `AppServerTransport::GatewayProxy`
-spawns `codex app-server proxy --sock …` and `src/adapter/outbound/app_server/proxy_transport.rs`
+spawns `codex app-server proxy --sock …` and `crates/outbound/src/adapter/outbound/app_server/proxy_transport.rs`
 speaks WebSocket over its stdio, mapping one text message to one JSON line, so the line-based
 connection code stays the same. The proxy handshake has a 10 s deadline, and the stderr reader starts
 before it.
@@ -800,7 +812,7 @@ old runtime then stop at their next epoch check:
 A slot turn that already started runs to its end and then changes no queue. The saved parallel mode
 setting does not change.
 
-Subprocesses use `src/subprocess.rs`. Linux uses process-group plus bounded `/proc` descendant
+Subprocesses use `crates/platform/src/subprocess.rs`. Linux uses process-group plus bounded `/proc` descendant
 containment, Windows uses a kill-on-close Job, and other Unix targets guarantee only process-group
 containment. Same-user hostile racing remains outside the filesystem-only threat boundary.
 
