@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import { evaluateAudit, reportedAdvisories, validateExceptions } from "./npm-audit-gate.mjs";
@@ -88,4 +92,18 @@ test("duplicate occurrences of one advisory and package remain one entry", () =>
   const repeated = report(PICOMATCH);
   repeated.vulnerabilities.vite.via.push(PICOMATCH);
   assert.equal(reportedAdvisories(repeated).length, 1);
+});
+
+test("the script runs when the checkout is opened through a junction or a symlink", () => {
+  const scriptsDir = dirname(fileURLToPath(import.meta.url));
+  const place = mkdtempSync(join(tmpdir(), "akra-npm-audit-gate-"));
+  try {
+    const link = join(place, "scripts");
+    symlinkSync(scriptsDir, link, "junction");
+    const result = spawnSync(process.execPath, [join(link, "npm-audit-gate.mjs")], { encoding: "utf8" });
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /usage: node scripts\/npm-audit-gate\.mjs/);
+  } finally {
+    rmSync(place, { recursive: true, force: true });
+  }
 });

@@ -12,6 +12,7 @@ import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, writeF
 import { dirname, join, posix, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixedSystemGit } from "../ci-quality-bench.mjs";
+import { isMain } from "../is-main.mjs";
 
 export const MAX_ROOT_LINES = 100;
 export const MAX_AGENTS_BYTES = 24 * 1024;
@@ -388,7 +389,7 @@ function main(argv) {
   return problems.length === 0 ? 0 : 2;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   try {
     process.exitCode = main(process.argv.slice(2));
   } catch (error) {

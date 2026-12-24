@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixedSystemGit } from "../ci-quality-bench.mjs";
+import { isMain } from "../is-main.mjs";
 
 const PROTECTED_BRANCHES = new Set(["main", "prerelease", "dev"]);
 const GENERATED = [
@@ -242,7 +243,7 @@ function main() {
   return 2;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   try {
     process.exitCode = main();
   } catch (error) {
