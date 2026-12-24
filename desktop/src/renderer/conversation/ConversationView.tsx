@@ -330,6 +330,8 @@ const Turn = memo(function Turn({ turn, onDraft }: { turn: TurnView; onDraft?: (
   );
 });
 
+/** 읽은 턴의 처음이 이 거리 안에 오면 이전 턴을 미리 읽는다. */
+const OLDER_READ_DISTANCE_PX = 400;
 const FIND_ALL = "akra-find";
 const FIND_CURRENT = "akra-find-current";
 /** 찾은 글자의 자리가 멈추기를 기다리는 최대 프레임이다 (약 0.5초). */
@@ -465,8 +467,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
   const [atBottom, setAtBottom] = useState(true);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
-  /** 이전 턴을 붙이기 전의 첫 턴 id 이다. 붙인 뒤 그 턴이 보던 자리에 오도록 스크롤한다. */
-  const anchorTurnId = useRef<string | null>(null);
+  const lastScrollTop = useRef(0);
   const turns = transcript?.turns ?? [];
   const answerChannel = useMemo(() => ({
     answered: answeredAskIds(turns), answeredViews: answeredAgentIds(turns, "view"), latestView: latestViewId(turns), send: onAnswer ?? null,
@@ -478,6 +479,10 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
     estimateSize: () => ESTIMATED_TURN_HEIGHT,
     getItemKey: (index) => turns[index]?.id ?? index,
     overscan: 3,
+    // 이전 턴이 앞에 붙어도 보던 글이 제자리에 있다. 맨 아래를 따라가는 일은 `followBottom` 이 맡으므로 목록의 것은 끈다:
+    // 켜면 맨 아래에서 접힌 항목을 펼 때 누른 줄이 위로 밀려난다.
+    anchorTo: "end",
+    scrollEndThreshold: -1,
   });
 
   const findRequest = useUiStore((state) => state.findRequest);
@@ -499,7 +504,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
     if (memory) threadViewMemory.set(threadId, memory);
   }, [threadId]);
 
-  // 내용이 바뀔 때마다, 맨 아래를 보고 있었으면 맨 아래로 간다. 이전 턴을 붙였으면 보던 턴으로 돌아간다.
+  // 내용이 바뀔 때마다, 맨 아래를 보고 있었으면 맨 아래로 간다.
   useLayoutEffect(() => {
     // 명령 창에서 찾은 자리로 갈 때는 보던 자리를 되살리지 않는다.
     if (!restored.current && findRequest === null && turns.length > 0 && restoreRequestedAt.current !== turns[0]?.id) {
@@ -531,15 +536,6 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
         return;
       }
     }
-    const anchor = anchorTurnId.current;
-    if (anchor) {
-      const index = turns.findIndex((turn) => turn.id === anchor);
-      if (index > 0) {
-        anchorTurnId.current = null;
-        virtualizer.scrollToIndex(index, { align: "start" });
-      }
-      return;
-    }
     if (followBottom.current && turns.length > 0) {
       virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
     }
@@ -548,17 +544,20 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
   // 대화 안 찾기이다 (plan 26 R1). 기록에서 찾은 턴으로 스크롤하고, 화면에 그린 턴 안의 글에 표시한다.
   const findOpen = useUiStore((state) => state.findOpen);
   const [query, setQuery] = useState("");
-  const [findAt, setFindAt] = useState(0);
+  /** 지금 찾은 턴이다. 이전 턴이 앞에 붙으면 순번이 바뀌므로 ID 로 기억한다. */
+  const [foundTurnId, setFoundTurnId] = useState<string | null>(null);
   /** 명령 창에서 온 글이면 처음이 아니라 가장 최근의 자리로 간다. */
   const seekLatest = useRef(false);
   const matches = useMemo(() => (findOpen ? findTurns(turns, query) : []), [findOpen, turns, query]);
   const matchCount = useRef(0);
   matchCount.current = matches.length;
-  const matchAt = Math.min(findAt, Math.max(0, matches.length - 1));
+  const matchAt = Math.max(0, matches.findIndex((index) => turns[index]?.id === foundTurnId));
   const currentTurn = matches[matchAt];
   /** 지금 턴 안의 첫 표시이다. 턴을 아직 그리지 않았으면 null 이다. */
   const firstMatch = useRef<Range | null>(null);
   const reveals = useRef(0);
+  /** 찾은 자리로 옮기는 중이다. 이때의 스크롤은 사람이 위로 올린 것이 아니므로 이전 턴을 읽지 않는다. */
+  const revealing = useRef(false);
   /**
    * 찾은 턴으로 옮긴 뒤, 그 턴 안의 첫 표시가 화면 밖이면 가운데로 옮긴다. 문단은 화면보다 길 수 있으므로 문단이 아니라
    * 글자를 본다. 턴의 높이를 재는 동안에는 자리가 바뀌므로, 두 프레임이 같을 때까지 기다린다.
@@ -567,9 +566,15 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
     const turn = ++reveals.current;
     let last = Number.NaN;
     let frames = REVEAL_FRAMES;
+    revealing.current = true;
+    // 마지막으로 옮긴 자리의 스크롤 이벤트는 다음 프레임에 온다.
+    const finish = () => requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (turn === reveals.current) revealing.current = false;
+    }));
     const step = () => {
       const root = scrollRef.current;
-      if (!root || turn !== reveals.current || frames-- === 0) return;
+      if (!root || turn !== reveals.current) return;
+      if (frames-- === 0) { finish(); return; }
       const rect = firstMatch.current?.getBoundingClientRect();
       if (!rect || rect.top !== last) {
         last = rect?.top ?? Number.NaN;
@@ -579,6 +584,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
       const view = root.getBoundingClientRect();
       // 화면 좌표의 차이를 본문 확대 전의 스크롤 거리로 바꾼다.
       if (rect.top < view.top || rect.bottom > view.bottom) virtualizer.scrollBy((rect.top - view.top - view.height / 2) / root.currentCSSZoom);
+      finish();
     };
     requestAnimationFrame(step);
   };
@@ -588,7 +594,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
     const next = (position + matches.length) % matches.length;
     const index = matches[next];
     if (index === undefined) return;
-    setFindAt(next);
+    setFoundTurnId(turns[index]?.id ?? null);
     followBottom.current = false;
     virtualizer.scrollToIndex(index, { align: "start" });
     revealMatch();
@@ -648,20 +654,17 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
     setOlderError(null);
     setLoadingOlder(true);
     followBottom.current = false;
-    const anchor = conversationStore.getState().transcript?.turns[0]?.id ?? null;
-    anchorTurnId.current = anchor;
     try {
       await onLoadOlder();
     } catch (error) {
       setOlderError(error instanceof Error ? error.message : String(error));
     } finally {
-      // 앞에 붙은 턴이 없으면 돌아갈 자리도 없다. 남겨 두면 새 출력을 더 따라가지 않는다.
-      const index = conversationStore.getState().transcript?.turns.findIndex((turn) => turn.id === anchor) ?? -1;
-      if (index <= 0) anchorTurnId.current = null;
       olderRead.current = null;
       setLoadingOlder(false);
     }
   };
+  /** 이전 턴이 있던 대화이다. 다 읽은 뒤에도 단추의 줄을 남긴다: 줄이 사라지면 보던 글이 밀린다. */
+  const hadOlder = useRef(false);
   /** 이전 쪽을 읽는다. 이미 읽는 중이면 그 읽기를 함께 기다린다. */
   const olderRead = useRef<Promise<void> | null>(null);
   const loadOlder = () => olderRead.current ??= readOlder();
@@ -709,12 +712,17 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
   }
 
   const unreadOlder = query.trim() !== "" && transcript.olderTurnsCursor !== null;
+  if (transcript.olderTurnsCursor) hadOlder.current = true;
 
   const onScroll = () => {
     const element = scrollRef.current;
     if (element) {
       followBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < BOTTOM_THRESHOLD_PX;
       setAtBottom(followBottom.current);
+      // 위로 올려 읽은 턴의 처음에 가까워지면 이전 턴을 읽는다. 읽기에 실패하면 단추로만 다시 읽는다.
+      const upward = element.scrollTop < lastScrollTop.current;
+      lastScrollTop.current = element.scrollTop;
+      if (upward && !revealing.current && element.scrollTop < OLDER_READ_DISTANCE_PX && transcript.olderTurnsCursor && !olderError) void loadOlder();
       // 보던 자리를 기억한다: 화면 맨 위에 걸친 턴과 그 안의 위치이다.
       const offset = virtualizer.scrollOffset ?? element.scrollTop;
       const top = virtualizer.getVirtualItems().find((row) => row.end > offset);
@@ -798,11 +806,13 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
             messageCopy: null, code: null, link: null, taskSource: source, taskEpoch: taskEpoch.current });
         }}>
         <div className="column">
-          {transcript.olderTurnsCursor && (
+          {hadOlder.current && (
             <div className="load-older">
-              <button type="button" className="button" onClick={() => void loadOlder()} disabled={loadingOlder} data-testid="load-older">
-                {loadingOlder ? "불러오는 중…" : "이전 턴 더 보기"}
-              </button>
+              {transcript.olderTurnsCursor ? (
+                <button type="button" className="button" onClick={() => void loadOlder()} disabled={loadingOlder} data-testid="load-older">
+                  {loadingOlder ? "불러오는 중…" : "이전 턴 더 보기"}
+                </button>
+              ) : <span className="muted">대화의 처음입니다.</span>}
               {olderError && <span className="error">{olderError}</span>}
             </div>
           )}

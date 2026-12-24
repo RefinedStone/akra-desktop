@@ -1532,6 +1532,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   than 20 lines or 2,000 characters shows its first 12 lines until the user clicks "모두 보기". A search in the conversation unfolds it.
   The search covers the turns that Desktop has read. When older turns are not read yet, it says so, and Enter or
   "이전 턴에서 찾기" reads them page by page until the text is found.
+  Desktop also reads the next older page when the user scrolls up near the first turn that it has read, and keeps the text
+  in place. After a failed read, only the button "이전 턴 더 보기" reads again. When all turns are read,
+  "대화의 처음입니다." takes the place of the button.
   A code block has "줄 바꿈" next to "복사".
   Turns that end without an answer: a failed or stopped turn says why and what to do next in Korean, with the text of the
   server below it (`desktop/src/renderer/conversation/turnEnding.ts`; an error of an unclear kind shows only the server text).
