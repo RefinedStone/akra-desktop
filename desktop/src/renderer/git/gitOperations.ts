@@ -244,10 +244,10 @@ export function commitActions(commit: string, refs: readonly GitRef[], head: str
 export function operationTitle(operation: GitOperation, branch: string | null): string {
   switch (operation.kind) {
     case "realign": return `base 다시 맞추기: ${branch??"현재 브랜치"} → ${shortSha(operation.base)}`;
-    case "rebase": return `대화형 rebase · ${branch ?? "현재 브랜치"} → ${shortSha(operation.base)}`;
-    case "merge": return `merge · ${shortSha(operation.source)} → ${branch ?? "현재 브랜치"}`;
-    case "stash_save": return "작업 트리 변경을 stash에 저장";
-    case "stash_apply": return `stash 적용 · ${shortSha(operation.source)}`;
+    case "rebase": return `rebase: ${branch ?? "현재 브랜치"} → ${shortSha(operation.base)}`;
+    case "merge": return `merge: ${shortSha(operation.source)} → ${branch ?? "현재 브랜치"}`;
+    case "stash_save": return "stash 에 저장: 작업 트리의 변경";
+    case "stash_apply": return `stash 적용: ${shortSha(operation.source)}`;
     case "cherry_pick": return `cherry-pick: 커밋 ${operation.commits.length}개`;
     case "reset":
       return `reset: ${branch ?? "현재 브랜치"} → ${shortSha(operation.target)}`;
@@ -263,7 +263,7 @@ export function operationTitle(operation: GitOperation, branch: string | null): 
 /** 계획의 영향을 문장들로 쓴다. 브랜치를 옮기지 않는 작업은 자리의 변화만 쓴다. */
 export function planSummary(plan: GitOperationPlan): string[] {
   const lines: string[] = [...(plan.pickLines ?? [])];
-  if(plan.operation.kind==="realign"){lines.unshift(`로컬 reset: ${plan.before?.commit??"?"} → ${plan.operation.base}`);lines.push(plan.operation.publish ? `원격 단계: ${plan.operation.publish.url} ${plan.operation.publish.branch} lease ${plan.operation.publish.sha} (로컬 완료 후 별도 확인)` : "원격 단계 제외 · 로컬만 변경합니다.");}
+  if(plan.operation.kind==="realign"){lines.unshift(`먼저 ${shortSha(plan.operation.base)} 로 옮기고, 그 위에 고른 커밋을 적용합니다.`);lines.push(plan.operation.publish ? `로컬을 끝낸 뒤에 ${plan.operation.publish.url} 의 ${plan.operation.publish.branch} (${shortSha(plan.operation.publish.sha)}) 를 덮어쓸 수 있습니다. 작업 기록에서 따로 확인합니다.` : "원격은 바꾸지 않습니다.");}
   if (plan.before && plan.after) {
     const place = (position: GitHeadPosition) => (plan.branch === null && position.branch ? `${position.branch} (${shortSha(position.commit)})` : shortSha(position.commit));
     lines.push(`${plan.branch ?? "HEAD"}: ${place(plan.before)} → ${place(plan.after)}`);

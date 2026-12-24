@@ -3,8 +3,8 @@
 // 계획을 준다. 끝난 작업은 알림과 작업 기록에서 되돌린다.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { GroupPlanControls } from "./GroupPlanControls";
 import { CommitPlanButtons } from "./CommitPlanButtons";
+import { protectionError } from "./protection";
 import type { GatewayRequest } from "../work/notionHub";
 import { fullTime, type GitRef, type GitWorktree } from "./gitGraph";
 import {
@@ -136,7 +136,7 @@ export function OperationLogView({ request, log, cwd, busyReason }: { request: G
                 <span className="muted">
                   {recordStatus(record)} · {fullTime(record.startedAt)}
                 </span>
-                {record.operation.kind==="realign" && record.operation.publish && record.status==="done" && !record.undoneBy && record.worktree===cwd && <button disabled={blocked} onClick={async()=>{setResolving(true);try{setPublicationNote(await window.akra.gitOperator(cwd,"group-publish",record.opId));}catch(e){setPublicationNote("로컬은 완료됨. 원격 결과를 확인하십시오: "+errorText(e));}finally{setResolving(false);}}}>이 묶음의 원격 단계 확인</button>}
+                {record.operation.kind==="realign" && record.operation.publish && record.status==="done" && !record.undoneBy && record.worktree===cwd && <button disabled={blocked} onClick={async()=>{setResolving(true);try{await window.akra.gitOperator(cwd,"group-publish",record.opId);setPublicationNote("원격에도 반영했습니다.");}catch(e){setPublicationNote("로컬은 끝났습니다. 원격은 반영하지 못했거나 결과를 모릅니다. "+protectionError(e));}finally{setResolving(false);}}}>원격에도 반영…</button>}
                 {(record.operation.kind === "cherry_pick" || record.operation.kind === "realign" || record.operation.kind === "rebase" || record.operation.kind === "merge")
                   && record.worktree === cwd && (record.status === "paused" || record.status === "started")
                   && ([["continue", "계속"], ["skip", "건너뛰기"], ["abort", "전체 중단"]] as const)
@@ -218,8 +218,7 @@ export function CommitActionsView({ picks, request, cwd, commit, refs, head, wor
   if (nothing) return null;
   return (
     <div className="git-actions">
-      {actions.reset && <GroupPlanControls key={JSON.stringify([cwd, actions.reset.branch])} cwd={cwd} branch={actions.reset.branch} base={commit} picks={picks} disabled={running || log.working} plan={plan} />}
-      <CommitPlanButtons picks={picks} actions={actions} running={running} commit={commit} plan={plan}
+      <CommitPlanButtons cwd={cwd} picks={picks} actions={actions} disabled={running || log.working} commit={commit} plan={plan}
         selectedStash={refs.some((ref) => ref.kind === "stash" && ref.target === commit)} />
       {state.phase === "planning" && <p className="muted">{state.title}: 계획을 읽는 중…</p>}
       {state.phase === "failed" && (
@@ -246,7 +245,7 @@ export function CommitActionsView({ picks, request, cwd, commit, refs, head, wor
           </ul>
           <div className="git-action-buttons">
             <button type="button" className="primary" disabled={state.running || log.working || busyReason !== null || state.plan.blockers.length > 0} onClick={() => run(state.plan)} data-testid="git-plan-run">
-              {state.running ? "실행 중…" : state.plan.operation.kind==="realign" ? "확인: 로컬 묶음 실행" : "실행"}
+              {state.running ? "실행 중…" : "실행"}
             </button>
             <button type="button" disabled={state.running} onClick={() => setState({ phase: "idle" })} data-testid="git-plan-cancel">
               취소
