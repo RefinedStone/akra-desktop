@@ -1,6 +1,7 @@
 // 서버 요청을 화면용 값으로 바꾼다 (P3 §6.4, #2836). 명령 실행·파일 변경 승인, 추가 권한 승인, 도구의 사용자 입력,
 // MCP elicitation 을 다룬다. 명령·파일 승인은 응답 타입이 정한 값 중 세 가지만 보여 준다.
 import type { McpServerElicitationRequestResponse } from "../../shared/protocol/generated/v2/McpServerElicitationRequestResponse";
+import type { NetworkApprovalContext } from "../../shared/protocol/generated/v2/NetworkApprovalContext";
 import type { PermissionsRequestApprovalResponse } from "../../shared/protocol/generated/v2/PermissionsRequestApprovalResponse";
 import type { RequestPermissionProfile } from "../../shared/protocol/generated/v2/RequestPermissionProfile";
 import type { ToolRequestUserInputQuestion } from "../../shared/protocol/generated/v2/ToolRequestUserInputQuestion";
@@ -40,6 +41,10 @@ export interface PendingApproval {
   command: string | null;
   cwd: string | null;
   reason: string | null;
+  /** 허용하면 접속할 곳이다. */
+  network?: NetworkApprovalContext;
+  /** 허용하면 이 세션 동안 쓸 수 있는 폴더이다. */
+  grantRoot?: string;
   permissions?: RequestPermissionProfile;
   questions?: ToolRequestUserInputQuestion[];
   elicitation?: ElicitationRequest;
@@ -89,6 +94,10 @@ export function toPendingApproval(method: string, params: unknown, requestId: Js
     cwd: optionalString(fields.cwd),
     reason: optionalString(fields.reason),
   };
+  const network = record(fields.networkApprovalContext);
+  if (typeof network?.host === "string") approval.network = network as NetworkApprovalContext;
+  const grantRoot = optionalString(fields.grantRoot);
+  if (grantRoot) approval.grantRoot = grantRoot;
   if (kind === "permissions") {
     const permissions = record(fields.permissions);
     return permissions ? { ...approval, permissions: permissions as RequestPermissionProfile } : null;

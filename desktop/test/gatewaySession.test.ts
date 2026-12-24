@@ -898,6 +898,18 @@ describe("server request parsing", () => {
     expect(toPendingApproval("mcpServer/elicitation/request", { threadId: "t", message: "m" }, 1)).toBeNull();
     expect(toPendingApproval("item/tool/call", { threadId: "t" }, 1)).toBeNull();
   });
+
+  it("keeps the network host and the write root that the answer allows", () => {
+    const base = { threadId: "t", turnId: "u", itemId: "i" };
+    expect(toPendingApproval("item/commandExecution/requestApproval",
+      { ...base, kind: "command", networkApprovalContext: { host: "example.com", protocol: "https" } }, 1))
+      .toMatchObject({ network: { host: "example.com", protocol: "https" } });
+    expect(toPendingApproval("item/fileChange/requestApproval", { ...base, grantRoot: "/repo/other" }, 2))
+      .toMatchObject({ grantRoot: "/repo/other" });
+    const plain = toPendingApproval("item/fileChange/requestApproval", { ...base, grantRoot: null, networkApprovalContext: null }, 3);
+    expect(plain).not.toHaveProperty("grantRoot");
+    expect(plain).not.toHaveProperty("network");
+  });
 });
 
 describe("MCP hub write approvals (#2830)", () => {

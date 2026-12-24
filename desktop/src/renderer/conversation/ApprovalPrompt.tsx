@@ -56,6 +56,10 @@ export function ApprovalDetails({ approval }: { approval: PendingApproval }) {
   return <>
     {approval.command && <pre className="approval-command"><span className="prompt">$</span> {approval.command}</pre>}
     {approval.reason && <p>{approval.reason}</p>}
+    {(approval.network || approval.grantRoot) && <ul className="approval-permissions" data-testid="approval-scope">
+      {approval.network && <li>네트워크 접속: <code>{approval.network.host}</code> ({approval.network.protocol})</li>}
+      {approval.grantRoot && <li>이 세션 동안 쓰기: <code>{approval.grantRoot}</code></li>}
+    </ul>}
     {approval.kind === "fileChange" && <ApprovalChanges threadId={approval.threadId} turnId={approval.turnId} itemId={approval.itemId} />}
     {approval.permissions && <PermissionsDetail permissions={approval.permissions} />}
   </>;
