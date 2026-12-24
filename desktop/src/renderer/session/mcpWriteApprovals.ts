@@ -37,7 +37,7 @@ export function removeMcpWriteApproval(id: string): void {
   useMcpWriteApprovals.setState((state) => ({ requests: state.requests.filter((item) => item.id !== id) }));
 }
 
-/** 접속이 끊기면 Gateway 쪽 요청도 이 창에서는 답할 수 없다. 목록을 비운다. */
+/** 접속이 끊기면 목록을 비운다. 아직 기다리는 요청은 다시 붙을 때 Gateway 가 다시 보낸다. */
 export function clearMcpWriteApprovals(): void {
   useMcpWriteApprovals.setState({ requests: [] });
 }
