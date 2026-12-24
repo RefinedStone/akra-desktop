@@ -69,9 +69,7 @@ pub use planning_workspace::{
     PlanningWorkspaceOperationAdmission, PlanningWorkspaceOperationCorrelation,
     PlanningWorkspaceResetIntent, PlanningWorkspaceResetSnapshot, PlanningWorkspaceResetTarget,
 };
-pub use projection::{
-    ParallelModeProjection, PlanningParallelProjection, RevisionedPlanningParallelProjection,
-};
+pub use projection::{ParallelModeProjection, PlanningParallelProjection};
 pub use request::{
     ConversationLoadCorrelation, PlanningRuntimeRefreshCorrelation, PostTurnEvaluationCorrelation,
     SESSION_CATALOG_PAGE_SIZE, SessionCatalogLoadCorrelation, SessionCatalogLoadIntent,

@@ -134,12 +134,11 @@ pub use crate::domain::planning::{
 };
 // task mutation 타입은 task 생성/수정 명령 추출, preview, commit 결과를 외부 입력 처리 경로에 제공한다.
 pub use self::task_mutation::{
-    PlanningIdempotentTaskAdmission, PlanningQueueAuthoritySnapshot,
-    PlanningQueueCancellationRequest, PlanningQueueCancellationTarget,
-    PlanningTaskCommandExtraction, PlanningTaskCreateInput, PlanningTaskCreatePreview,
-    PlanningTaskCreatePreviewRequest, PlanningTaskMutationCommand,
-    PlanningTaskMutationCommitResult, PlanningTaskMutationRequest, PlanningTaskMutationService,
-    PlanningTaskMutationSource, PlanningTaskUpdateInput, extract_planning_task_commands,
+    PlanningIdempotentTaskAdmission, PlanningQueueAuthoritySnapshot, PlanningTaskCommandExtraction,
+    PlanningTaskCreateInput, PlanningTaskCreatePreview, PlanningTaskCreatePreviewRequest,
+    PlanningTaskMutationCommand, PlanningTaskMutationCommitResult, PlanningTaskMutationRequest,
+    PlanningTaskMutationService, PlanningTaskMutationSource, PlanningTaskUpdateInput,
+    extract_planning_task_commands,
 };
 // 작업 지시 등록과 계보는 기존 task mutation 검증을 재사용하는 중립 서비스다.
 pub use self::task_mutation::work_order::{
@@ -172,11 +171,10 @@ pub use self::use_cases::{
     PlanningPostTurnReconciliationRequest, PlanningPostTurnRepairAttempt,
     PlanningPostTurnRepairAttemptResult, PlanningPostTurnRepairOutcome,
     PlanningPostTurnRepairRequest, PlanningPreparedOfficialCompletionRefresh,
-    PlanningPreparedQueueRefresh, PlanningQueueAuthorityProjection,
-    PlanningQueueAuthorityRefreshError, PlanningQueueCancellationTransactionResult,
-    PlanningQueueUseCases, PlanningRuntimeUseCases, PlanningTaskToolUseCases,
-    PlanningTurnExecutionSnapshotCapture, PlanningTurnExecutionSnapshotCaptureRequest,
-    PlanningTurnExecutionSnapshotCaptureState, PlanningWorkerUseCases, PlanningWorkspaceUseCases,
+    PlanningPreparedQueueRefresh, PlanningQueueUseCases, PlanningRuntimeUseCases,
+    PlanningTaskToolUseCases, PlanningTurnExecutionSnapshotCapture,
+    PlanningTurnExecutionSnapshotCaptureRequest, PlanningTurnExecutionSnapshotCaptureState,
+    PlanningWorkerUseCases, PlanningWorkspaceUseCases,
 };
 // worker orchestration 타입은 queue refresh, official completion refresh, worker run outcome처럼 app-server worker 경로의
 // 입력과 결과를 공개한다.

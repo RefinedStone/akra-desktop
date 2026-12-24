@@ -102,9 +102,7 @@ read an environment variable or repository config to redefine a resolved setting
 targeted workspace rebinds only its project-TOML and legacy-Git layers while preserving the original
 global, environment, and command-line snapshot. Thread-specific
 conversation options are a durable outbound capability: the app-server adapter records submitted
-options and restores them without rewriting another thread's state. Interactive preference writes
-cross Core as a command/effect/completion and its single-writer coordinator preserves rapid
-model/effort selections in request order while reporting global and thread-store failures separately.
+options and restores them without rewriting another thread's state.
 
 ## Core Runtime
 
@@ -286,8 +284,8 @@ Only `CoreRuntime` drives mutable client-runtime state. Adapters must not constr
 return a completion, but they do not own or mutate runtime state.
 
 `CoreController` is the exhaustive root router, not a bag of per-feature leases. Its private state
-is fixed to eight typed slices: `AppState`, startup, session, conversation/turn, read-model loads,
-planning, GitHub review, and ordered conversation-preference persistence. Each feature reducer owns its generation counters, active
+is fixed to six typed slices: `AppState`, startup, session, conversation/turn, planning, and
+GitHub review. Each feature reducer owns its generation counters, active
 correlations, cancellation flags, and exact-completion checks behind methods; the root only
 coordinates cross-feature ordering and projects accepted results into `AppState`. Rust-aware
 architecture tests reject additional raw controller fields, visible reducer authority fields,
@@ -313,12 +311,6 @@ Startup, session loading, conversation selection, turn submission, stream reduct
 and post-turn evaluation use this flow. Parallel mutation remains application-owned but enters the
 same client-runtime facade; only composition retains `ParallelModeControlPlaneHandle`. Core may copy
 the projection but must not own a second parallel runtime.
-
-The TUI frame hot path calls `revisioned_planning_parallel_projection()` once per terminal
-transaction. Its owned `RevisionedPlanningParallelProjection` carries the matching Core revision
-and planning/parallel state without materializing an `AppSnapshot`; startup, session-catalog, and
-conversation payloads are therefore not cloned for each frame. Full snapshots remain available to
-flows that require their broader adapter-facing read model.
 
 `AppState` keeps that full read model as one `Arc<AppSnapshot>` copy-on-write authority.
 `CoreDispatchOutcome` and the generic `SnapshotChanged` event share the exact snapshot allocation
@@ -457,18 +449,6 @@ exact accepted setup correlation; a poll cannot use another generation's service
 polls from the host `CoreInput::Tick`; the TUI owns `Pending` / `Discovering` / `Active` /
 `Disabled` / `SetupError` presentation only.
 
-Parallel peek loads are core-correlated reads. Core assigns a monotonically increasing generation
-to the requested thread, lets the latest request supersede the previous one, and drops unmatched or
-duplicate completions before they reach the TUI. The TUI owns agent selection, loading/status/scroll
-presentation, and clears that preview when another shell overlay supersedes it. Peek results never
-replace the interactive conversation.
-
-Review Center reads follow the same latest-wins boundary. Core correlates the workspace and optional
-active thread, starts the authority read through its effect runner, and drops stale or duplicate
-completions. Section-level failures remain data in a core-owned snapshot so one unavailable source
-does not hide the other sections. The TUI owns overlay lifecycle and display-only thread context,
-and requests a fresh load when the current workspace or thread identity changes.
-
 An accepted post-turn completion updates the core planning-runtime projection in the same
 correlated dispatch. Core normalizes the evaluator's pause, budget, stop-rule, and continuation
 permit inputs from the current conversation authority rather than trusting a TUI projection. Its
@@ -562,82 +542,23 @@ closed-overlay, workspace-drifted, or newer-UI-intent completions cannot choose 
 replace status. Inspection failures remain distinct from an absent workspace, and reset recovery
 preserves both the reset error and any inspection error.
 
-TUI reset, simple-draft stage/load/promotion, and planning/directions editor staging, save, and
-promotion share one Core-owned planning-workspace operation coordinator. Core assigns a monotonic
-correlation containing the exact workspace and operation kind, plus reset target,
-simple-draft/session identity, editor-stage target, or editor-mutation identity where applicable.
-An editor-mutation identity includes action, planning/directions target, draft, full source editor
-session, session-local buffer revision, and the source planning revision for direction-detail or
-queue-idle maintenance drafts. Editor-stage targets distinguish planning manual,
-direction detail with its exact direction id, and queue-idle prompt. Repeating that exact operation
-coalesces without starting another worker; any different operation is reported as busy.
-Composition executes provider work off the TUI input thread and converts panics into exact
-correlated error completions. These workers use the shared redacting panic boundary, so a provider
-panic payload is not emitted to stderr. Only that exact completion settles the coordinator. Core rejects a
-reset target, editor-stage target/session or empty draft, editor load session, or promotion draft
-that does not match the correlation. Before provider I/O, the runner rejects an editor mutation
-whose operation, workspace, action, target, draft, source session, or buffer revision differs from
-its request, then invokes exactly one existing save or promote use case. Stale, duplicate,
-workspace-drifted, target-drifted, wrong-kind, and ABA completions cannot present a result.
+Planning reset has one Core-owned coordinator. Core assigns a monotonic correlation containing the
+exact workspace, the reset target, and the confirmation. Repeating that exact reset coalesces without
+starting another worker; a different reset is reported as busy. Composition executes provider work
+off the kernel host thread and converts panics into exact correlated error completions. These workers
+use the shared redacting panic boundary, so a provider panic payload is not emitted to stderr. Only
+that exact completion settles the coordinator. Stale, duplicate, workspace-drifted, target-drifted,
+and ABA completions cannot present a result.
 
-An accepted simple stage creates a session identity from its stage generation; an accepted editor
-load replaces it with a load-generation identity. The TUI keeps those identities with review/editor
-state so a late load cannot replace a newer editor and a late promotion cannot close a newer
-overlay. Editor file bodies travel only in typed request/completion payloads and are redacted from
-debug output; they never enter correlation data. Planning manual staging uses the existing planning
-`Loading` step; directions staging uses a distinct `EditorLoading` step that preserves the summary,
-selection, and pending direction. Only an exact completion for the still-current presentation opens
-the editor. Failure returns planning manual staging to detail selection, direction-detail staging to
-its confirmation, and queue-idle staging to directions overview. A coalesced retry rebinds the
-current presentation revision. Closing, workspace drift, or an approval overlay can settle the
-background operation without opening an editor behind newer UI. For an exact reset or promotion completion whose
-workspace is current, the TUI always pauses post-turn continuation and refreshes the Core runtime
-projection, including after an A-to-B-to-A workspace round trip. A separate presentation revision
-gates status and overlay changes: a newer UI intent keeps its copy while authority/runtime
-reconciliation still runs. Closing or changing an overlay does not cancel destructive work.
-Editor buffer revisions start at zero for each session and advance only after an actual body
-mutation. Save keeps the editor interactive and never pauses continuation or refreshes runtime
-authority: an exact completion updates validation and clears dirty state, while a completion for an
-older revision may update validation but preserves the newer body and dirty state. Promote also
-keeps editing available while in flight. A maintenance promotion must still match its staged
-planning revision and its hidden active-file baselines before any active write. It writes only the
-files exposed by that editor, preserves hidden result output in the authority document commit,
-commits active documents and structured authority through one SQLite revision transaction, and
-returns the committed revision so newer in-flight edits can promote again without conflicting with
-their own previous commit. Production uses that private authority for Git workspaces (and for all
-workspaces on Windows). Legacy plain Unix workspaces stay file-backed so existing files are not
-silently replaced without an adoption migration; revision-bound maintenance staging fails closed
-there before it mutates accepted authority. In the current workspace every exact promote completion
-pauses continuation and refreshes runtime authority, even if presentation has since changed; only a
-positive success for the exact current target, session, and buffer revision closes planning or
-returns directions maintenance to overview. Zero-count success keeps the editor open after
-reconciling the saved draft, and errors or stale presentation/session/revision completions never
-close or replace editor state. All four planning/directions save/promote entry points dispatch the
-typed Core mutation command. Production TUI code exposes no direct planning workspace use-case
-handle, and Rust-aware architecture guards reject direct method, UFCS, path, function-pointer, and
-macro callable forms. This remains one coordinator and worker path, not a deferred queue, actor, or
-cancellation abstraction.
-
-Opening the TUI Queue overlay first applies shell chrome, then dispatches a core load command. Core
-assigns a monotonically increasing generation to the workspace and active-thread identity, lets the
-latest request supersede the previous one, and drops stale or duplicate completions. Composition
-executes the coherent application read and maps its runtime projection, planning revision, tasks,
-and typed failure into a core-owned snapshot. Presentation reads only the resulting immutable screen
-model: loading and failed states remain read-only, while a ready state binds visible rows, selection,
-revision, and destructive-action tokens to one snapshot. Workspace, thread, or visible-revision drift
-starts a new correlated load; redraw and resize paths perform no authority I/O.
-
-TUI queue remove and undo intents enter through a core command. Core assigns a monotonically
-increasing generation to the workspace, active-thread identity, base planning revision, and exact
-task status/update tokens, admits only one mutation at a time, and drops stale, duplicate, or ABA
-completions. Composition maps that core-owned intent into `PlanningQueueUseCases`, whose
-cancellation transaction submits the request and performs a coherent runtime and queue-authority
-readback after both success and failure. The TUI controller owns only remove/undo presentation and
-projects settlement from the accepted correlation, including its mutation kind and captured
-receipt; it does not schedule the worker or mint operation IDs. Only the exact accepted correlation
-in the same workspace/thread context may reconcile returned authority into the projection. Closing
-the Queue overlay resets local selection and feedback but does not discard the accepted mutation,
-and duplicate destructive intents remain blocked until Core consumes its completion.
+A maintenance draft promotion must still match its staged planning revision and its hidden
+active-file baselines before any active write. It writes only the files exposed by that editor,
+preserves hidden result output in the authority document commit, commits active documents and
+structured authority through one SQLite revision transaction, and returns the committed revision so
+newer edits can promote again without conflicting with their own previous commit. Production uses
+that private authority for Git workspaces (and for all workspaces on Windows). Legacy plain Unix
+workspaces stay file-backed so existing files are not silently replaced without an adoption
+migration; revision-bound maintenance staging fails closed there before it mutates accepted
+authority.
 
 This is process-local Core correlation, not store-wide idempotency. Generations are not persisted,
 do not yet carry repository incarnation, and do not promise exactly-once execution across process

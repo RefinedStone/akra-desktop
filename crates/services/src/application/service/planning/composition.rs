@@ -96,7 +96,6 @@ impl PlanningFeatureComposition {
         let runtime_dependencies = PlanningRuntimeUseCaseDependencies::new(&self.ports, &services);
         let task_tool_use_cases =
             PlanningTaskToolUseCaseBuilder::new(&self.ports, &services).build();
-        let queue_runtime_facade = runtime_dependencies.runtime_facade.clone();
         let runtime_use_cases = PlanningRuntimeUseCaseBuilder::new(runtime_dependencies).build();
         let queue_use_cases = PlanningQueueUseCases::new(
             PlanningTaskMutationService::new(
@@ -104,7 +103,6 @@ impl PlanningFeatureComposition {
                 services.priority_queue.clone(),
             ),
             self.ports.authority.clone(),
-            queue_runtime_facade,
         );
         let worker_dependencies = PlanningWorkerUseCaseDependencies::new(self.ports, services);
         PlanningFeature {
