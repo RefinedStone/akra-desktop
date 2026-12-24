@@ -60,6 +60,9 @@ validation. `Fast Gate` is not the required context in any of the four current R
 The [branch strategy](ci-branch-strategy.md) defines cumulative baselines, latest-attempt handling,
 exact-SHA publication, and promotion. Default branch and tag-release basis remain `prerelease`.
 
+PR validation requires `Post-Merge Gate` only when a workflow file of the merged commit names it. In a
+repository without that gate, the observed checks and workflow runs decide the result.
+
 ## Current Rulesets and Decision Record
 
 The [public API readback](../validation/artifacts/ci-policy-readback-2026-12-07/rulesets.json) was

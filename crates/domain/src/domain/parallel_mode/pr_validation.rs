@@ -578,6 +578,8 @@ impl PostMergeValidationContract {
         })
     }
 
+    pub const POST_MERGE_GATE: &'static str = "Post-Merge Gate";
+
     pub fn production_v1() -> Self {
         let github_actions = |context: &str| {
             PrValidationCheckContext::new(Some("github-actions".to_string()), context)
@@ -585,7 +587,7 @@ impl PostMergeValidationContract {
         };
         Self::new(
             POST_MERGE_VALIDATION_CONTRACT_VERSION,
-            vec![github_actions("Post-Merge Gate")],
+            vec![github_actions(Self::POST_MERGE_GATE)],
             [
                 "CI Scope",
                 "Rust Tests",
@@ -1333,6 +1335,15 @@ impl PrValidationRecord {
             completion: None,
             terminal_reason: None,
         }
+    }
+
+    /// For a repository whose workflows do not define the built-in gate. Such a check never
+    /// arrives, so waiting for it would block or poll the record forever.
+    pub fn without_required_post_merge_checks(mut self) -> Self {
+        self.post_merge_validation_contract
+            .required_check_contexts
+            .clear();
+        self
     }
 
     /// A new identity starts a fresh observation while retaining the original

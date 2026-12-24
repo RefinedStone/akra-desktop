@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -28,16 +29,17 @@ use crate::application::port::outbound::pr_validation_remediation_port::{
 use crate::application::service::planning::{PlanningQueueUseCases, PlanningTaskCreateInput};
 use crate::domain::github_review::{GithubCommitSha, GithubPullRequestTarget};
 use crate::domain::parallel_mode::{
-    IntegrationAttestation, IntegrationMethod, PrValidationCatchUpState, PrValidationCheckKind,
-    PrValidationCommitSha, PrValidationCompletion, PrValidationEvent, PrValidationFinding,
-    PrValidationFindingKey, PrValidationFindingSource, PrValidationObservationProjection,
-    PrValidationObservedCheck, PrValidationObservedCheckStatus, PrValidationObservedProvider,
-    PrValidationObservedProviderLifecycle, PrValidationObservedProviderStatus,
-    PrValidationObservedRunStatus, PrValidationObservedWorkflow, PrValidationPhase,
-    PrValidationPollErrorClass, PrValidationProviderCompletion, PrValidationProviderKey,
-    PrValidationRecord, PrValidationRecordKey, PrValidationRemediationCorrelation,
-    PrValidationRequiredCheck, PrValidationSchedulerMode, PrValidationTarget,
-    PrValidationTargetShaSnapshot, PrValidationTerminalReason, PrValidationTransitionRejection,
+    IntegrationAttestation, IntegrationMethod, PostMergeValidationContract,
+    PrValidationCatchUpState, PrValidationCheckKind, PrValidationCommitSha, PrValidationCompletion,
+    PrValidationEvent, PrValidationFinding, PrValidationFindingKey, PrValidationFindingSource,
+    PrValidationObservationProjection, PrValidationObservedCheck, PrValidationObservedCheckStatus,
+    PrValidationObservedProvider, PrValidationObservedProviderLifecycle,
+    PrValidationObservedProviderStatus, PrValidationObservedRunStatus,
+    PrValidationObservedWorkflow, PrValidationPhase, PrValidationPollErrorClass,
+    PrValidationProviderCompletion, PrValidationProviderKey, PrValidationRecord,
+    PrValidationRecordKey, PrValidationRemediationCorrelation, PrValidationRequiredCheck,
+    PrValidationSchedulerMode, PrValidationTarget, PrValidationTargetShaSnapshot,
+    PrValidationTerminalReason, PrValidationTransitionRejection,
 };
 use crate::domain::planning::TaskStatus;
 
@@ -283,6 +285,15 @@ pub(super) fn register_distributor_pr_validation_with_ports(
             key.as_str()
         )),
         None => {
+            let registered = if post_merge_gate_is_absent(
+                runtime,
+                workspace_dir,
+                &record.effective_source_commit_sha(),
+            ) {
+                registered.without_required_post_merge_checks()
+            } else {
+                registered
+            };
             super::pr_validation_store::persist_pr_validation_record(
                 planning_authority,
                 runtime,
@@ -294,6 +305,31 @@ pub(super) fn register_distributor_pr_validation_with_ports(
             Ok(key)
         }
     }
+}
+
+/// True only when Git proves it. An unreadable commit keeps the gate required.
+fn post_merge_gate_is_absent(
+    runtime: &dyn ParallelModeRuntimePort,
+    workspace_dir: &str,
+    commit_sha: &str,
+) -> bool {
+    let args = [
+        "-C",
+        workspace_dir,
+        "grep",
+        "--quiet",
+        "--fixed-strings",
+        "-e",
+        PostMergeValidationContract::POST_MERGE_GATE,
+        commit_sha,
+        "--",
+        ":(top).github/workflows",
+    ]
+    .map(OsString::from);
+    const GIT_GREP_NO_MATCH: i32 = 1;
+    runtime
+        .run_git_command(&args, None)
+        .is_ok_and(|output| output.exit_code == Some(GIT_GREP_NO_MATCH))
 }
 
 pub fn attest_distributor_pr_validation_with_ports(
@@ -507,6 +543,22 @@ pub(super) fn transition_pr_validation_remediation_with_ports(
 }
 
 impl ParallelModeService {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn register_distributor_pr_validation(
+        &self,
+        workspace_dir: &str,
+        pool_root: &std::path::Path,
+        record: &PlanningAuthorityDistributorQueueRecord,
+    ) -> Result<PrValidationRecordKey, String> {
+        register_distributor_pr_validation_with_ports(
+            self.planning_authority.as_ref(),
+            self.parallel_runtime.as_ref(),
+            workspace_dir,
+            pool_root,
+            record,
+        )
+    }
+
     /// Executes one poll/trigger delivery. Waiting is represented by returning `Waiting`; this
     /// service never acquires a pool mutation lock, worktree, or slot lease between deliveries.
     pub fn poll_pr_validation_into_normal_queue(

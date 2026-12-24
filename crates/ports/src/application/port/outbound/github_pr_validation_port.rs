@@ -513,11 +513,9 @@ pub struct GithubPostMergeValidationDecision {
 
 impl GithubPostMergeValidationDecision {
     pub fn is_successful(&self) -> bool {
-        !self.required.is_empty()
-            && self
-                .required
-                .iter()
-                .all(|check| check.status == GithubExpectedCheckStatus::Succeeded)
+        self.required
+            .iter()
+            .all(|check| check.status == GithubExpectedCheckStatus::Succeeded)
     }
 
     pub fn has_policy_blocker(&self) -> bool {

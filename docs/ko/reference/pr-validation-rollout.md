@@ -60,6 +60,9 @@ Rail/board snapshot을 조회합니다. 다음 값이 의도한 mode와 일치�
 [브랜치 전략](../../reference/ci-branch-strategy.md)을 따릅니다.
 Default branch와 태그 배포 기준은 `prerelease`로 유지됩니다.
 
+PR 검증은 병합된 커밋의 workflow 파일에 `Post-Merge Gate`가 있을 때만 이 gate를 요구합니다. gate가 없는
+저장소에서는 관찰한 check와 workflow run이 결과를 정합니다.
+
 ## 현재 Ruleset과 결정 기록
 
 [공개 API readback](../../validation/artifacts/ci-policy-readback-2026-12-07/rulesets.json)은
