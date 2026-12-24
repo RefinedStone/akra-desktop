@@ -547,6 +547,8 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 .thread-sub {
   display: flex;
   align-items: center;
+  /* 내용이 없어져도 줄의 자리는 남는다. */
+  min-height: 1lh;
   gap: var(--space-1);
   color: var(--text-3);
   font-size: var(--text-xs);
