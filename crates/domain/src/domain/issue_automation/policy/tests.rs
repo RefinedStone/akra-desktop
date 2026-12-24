@@ -71,7 +71,13 @@ fn repository_globs_use_only_relative_slash_segments_and_closed_wildcards() {
 
 #[test]
 fn github_repository_requires_one_ascii_owner_and_one_name() {
-    for valid in ["a/b", "Some-Owner/a_repo.test", "a/---", "a/.github"] {
+    for valid in [
+        "a/b",
+        "Some-Owner/a_repo.test",
+        "a/---",
+        "a/.github",
+        "octo_acme/widgets",
+    ] {
         validate_repository(valid).expect("valid repository");
     }
     validate_repository(&format!("{}/{}", "a".repeat(39), "b".repeat(100))).expect("max lengths");
@@ -83,6 +89,8 @@ fn github_repository_requires_one_ascii_owner_and_one_name() {
         "owner/repo/extra",
         "-owner/repo",
         "owner-/repo",
+        "_owner/repo",
+        "owner_/repo",
         "owner/.",
         "owner/..",
         "owner/re po",

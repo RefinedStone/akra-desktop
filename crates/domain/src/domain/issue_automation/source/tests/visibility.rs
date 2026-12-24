@@ -63,6 +63,7 @@ fn repository_coordinates_are_explicit_canonical_metadata_and_never_backfilled_f
         "sample/..",
         "/widgets",
         "-sample/widgets",
+        "sample_/widgets",
         "sample/widgets\n",
         " sample/widgets",
     ] {
@@ -76,7 +77,11 @@ fn repository_coordinates_are_explicit_canonical_metadata_and_never_backfilled_f
         direct.repository_name_with_owner = Some(invalid.into());
         assert!(direct.validate_repository_metadata().is_err(), "{invalid}");
     }
-    for name in ["sample-org/widgets.rs", "sample/repository.git"] {
+    for name in [
+        "sample-org/widgets.rs",
+        "sample/repository.git",
+        "octo_acme/widgets",
+    ] {
         let mut current = original.clone();
         current.repository_name_with_owner = Some(name.into());
         current.validate_repository_metadata().unwrap();

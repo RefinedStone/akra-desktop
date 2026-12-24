@@ -57,7 +57,7 @@ fn valid_owner(value: &str) -> bool {
     !value.is_empty()
         && value
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
         && value
             .as_bytes()
             .first()

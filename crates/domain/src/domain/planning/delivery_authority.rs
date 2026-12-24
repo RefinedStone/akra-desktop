@@ -52,7 +52,7 @@ fn valid_repository(value: &str) -> bool {
     !owner.is_empty()
         && owner
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
         && owner
             .as_bytes()
             .first()

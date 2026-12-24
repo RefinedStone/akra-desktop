@@ -278,7 +278,7 @@ pub fn validate_repository(value: &str) -> Result<(), IssueAutomationPolicyValue
         || !owner.as_bytes()[owner.len() - 1].is_ascii_alphanumeric()
         || !owner
             .bytes()
-            .all(|character| character.is_ascii_alphanumeric() || character == b'-')
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, b'_' | b'-'))
         || name.is_empty()
         || name.len() > 100
         || matches!(name, "." | "..")
