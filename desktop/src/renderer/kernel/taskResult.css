@@ -8,10 +8,6 @@
 .task-result section > ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
 .task-result summary { cursor: pointer; }
 .task-result details { min-width: 0; font-size: var(--text-s); }
-.task-result-criteria > li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); padding: var(--space-1) 0; overflow-wrap: anywhere; }
-.task-result-criteria > li > svg { color: var(--text-3); }
-.task-result-criteria > li[data-tone="confirmed"] > svg { color: var(--ok); }
-.task-result-criteria > li[data-tone="failed"] > svg, .task-result-criteria > li[data-tone="failed"] > span:last-child { color: var(--bad); }
 .task-result-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .task-result-line > .button { margin-left: auto; }
 .task-result-pr, .task-result-run { display: grid; gap: var(--space-1); min-width: 0; }

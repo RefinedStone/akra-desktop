@@ -20,6 +20,8 @@ function statusBadge(html: string): string {
   return badge![0];
 }
 
+const tone = (html: string) => html.match(/data-tone="(\w+)"/)?.[1];
+
 function waivedFixture() {
   const snapshot = fixture();
   const task = snapshot.tasks[0]!;
@@ -48,14 +50,14 @@ describe("task evidence view", () => {
     const html = render(fixture());
     expect(html).toContain('data-testid="task-evidence"');
     expect(html).toContain('data-task-id="task-1"');
-    expect(html).toContain("<summary>완료 기준 · 증거 1개</summary>");
+    expect(html).toContain("완료 기준 1개 가운데 0개 확인");
     expect(html).toContain("The expected output exists.");
     expect(html).toContain("criterion with spaces");
-    expect(html).toContain("필수");
-    expect(html).toContain("명령");
+    expect(html).toContain("명령으로 확인");
+    expect(html).not.toContain("필수 아님");
+    // 작업자의 통과 보고만으로는 확인한 것이 아니다 (plan 54).
     expect(statusBadge(html)).toContain("작업자 보고: 통과");
-    expect(statusBadge(html)).toContain("badge-ok");
-    expect(html).toContain("통과·실패·막힘은 작업자가 보고한 결과입니다.");
+    expect(tone(html)).toBe("reported");
     expect(html).toContain("fixture-worker");
     expect(html).toMatch(/<time datetime="2026-11-23T00:00:01Z"/i);
     expect(html).toContain("f".repeat(64));
@@ -67,17 +69,18 @@ describe("task evidence view", () => {
   });
 
   it.each([
-    ["pass", "작업자 보고: 통과", "badge-ok"],
-    ["fail", "작업자 보고: 실패", "badge-bad"],
-    ["blocked", "작업자 보고: 막힘", "badge-warn"],
-  ])("labels a current %s as a worker report", (state, label, tone) => {
+    ["pass", "작업자 보고: 통과", "reported"],
+    ["fail", "작업자 보고: 실패", "failed"],
+    ["blocked", "작업자 보고: 막힘", "failed"],
+  ])("labels a current %s as a worker report", (state, label, expected) => {
     const snapshot = fixture();
     const entry = snapshot.tasks[0]!.criteria[0]!;
     entry.state = state;
     entry.evidence.evidence.status = state;
-    const badge = statusBadge(render(snapshot));
-    expect(badge).toContain(label);
-    expect(badge).toContain(tone);
+    const html = render(snapshot);
+    expect(statusBadge(html)).toContain(label);
+    expect(tone(html)).toBe(expected);
+    expect(html.includes("1개 실패")).toBe(expected === "failed");
   });
 
   it("shows pending criteria without inventing a report", () => {
@@ -89,9 +92,9 @@ describe("task evidence view", () => {
         ...task, criteria: [{ criterion: { ...entry.criterion, essential: false, channel: "screen" }, state: "pending" }],
       }],
     });
-    expect(statusBadge(html)).toContain("보고 대기");
-    expect(html).toContain("선택");
-    expect(html).toContain("화면");
+    expect(statusBadge(html)).toContain("아직 확인 안 함");
+    expect(html).toContain("필수 아님");
+    expect(html).toContain("화면으로 확인");
     expect(html).not.toContain("fixture-worker");
     expect(html).not.toContain("파일 SHA-256");
   });
@@ -102,38 +105,35 @@ describe("task evidence view", () => {
     entry.state = "stale";
     entry.evidence.evidence.scope.scope_id = "0".repeat(64);
     const html = render(snapshot);
-    expect(statusBadge(html)).toContain("이전 범위의 보고");
+    expect(statusBadge(html)).toContain("이전 기준의 보고");
     expect(statusBadge(html)).toContain('data-current="false"');
     expect(statusBadge(html)).not.toContain("통과");
-    expect(html).toContain("<summary>이전 작업자 보고</summary>");
-    expect(html).toContain("이전 보고 결과");
+    expect(html).toContain("이전 작업자 보고: 통과");
     expect(html).toContain("0".repeat(64));
-    expect(html).not.toContain("badge-ok");
+    expect(tone(html)).not.toBe("confirmed");
   });
 
   it("shows native Human waiver metadata without inventing the reason text", () => {
     const html = render(waivedFixture());
-    expect(statusBadge(html)).toContain("사람 면제");
-    expect(html).toContain("<summary>사람 면제 기록</summary>");
-    expect(html).toContain("<summary>이전 작업자 보고</summary>");
-    expect(html).toContain("사유 SHA-256");
+    expect(statusBadge(html)).toContain("사람이 면제");
+    expect(html).toContain("이전 작업자 보고: 통과");
     expect(html).toContain("1".repeat(64));
-    expect(html).toContain("면제 사유 원문은 제공되지 않습니다.");
-    expect(html).not.toContain("badge-ok");
+    expect(html).toContain("원문은 제공되지 않습니다.");
+    expect(tone(html)).not.toBe("confirmed");
   });
 
   it.each([undefined, null])("distinguishes omitted evidence %s from an empty criterion list", (snapshot) => {
     const html = render(snapshot);
     expect(html).toContain("기준·증거 정보가 제공되지 않았습니다.");
     expect(html).toContain('data-testid="task-evidence-unsupported"');
-    expect(html).not.toContain("등록된 완료 기준이 없습니다.");
+    expect(html).not.toContain('data-testid="task-evidence-empty"');
   });
 
   it("does not treat a task outside the first page as having no criteria", () => {
     const snapshot = fixture();
     const html = render({ ...snapshot, truncated: true, next_task_id: "task-1" }, "current", "task-2");
     expect(html).toContain("이 작업은 현재 조회 범위에 포함되지 않았습니다.");
-    expect(html).not.toContain("등록된 완료 기준이 없습니다.");
+    expect(html).not.toContain('data-testid="task-evidence-empty"');
     expect(html).not.toContain("The expected output exists.");
     expect(html).not.toContain('data-testid="task-evidence-status"');
   });
@@ -142,10 +142,10 @@ describe("task evidence view", () => {
     const snapshot = fixture();
     const missing = render(snapshot, "current", "task-2");
     expect(missing).toContain("이 작업의 기준·증거 항목이 반환되지 않았습니다.");
-    expect(missing).not.toContain("등록된 완료 기준이 없습니다.");
+    expect(missing).not.toContain('data-testid="task-evidence-empty"');
     snapshot.tasks[0]!.criteria = [];
     const empty = render(snapshot);
-    expect(empty).toContain("등록된 완료 기준이 없습니다.");
+    expect(empty).toContain("완료 기준 없음");
     expect(empty).toContain('data-testid="task-evidence-empty"');
   });
 
@@ -159,10 +159,10 @@ describe("task evidence view", () => {
   it("shows a sanitized invalid snapshot without retaining a positive state", () => {
     const html = render({ unavailable: "invalid", tasks: [], truncated: false });
     expect(html).toContain("증거 정보의 형식이 올바르지 않습니다.");
-    expect(html).toContain("(invalid)");
+    expect(html).toContain('data-reason="invalid"');
     expect(html).not.toContain('data-testid="task-evidence-status"');
-    expect(html).not.toContain("등록된 완료 기준이 없습니다.");
-    expect(html).not.toContain("badge-ok");
+    expect(html).not.toContain('data-testid="task-evidence-empty"');
+    expect(tone(html)).not.toBe("confirmed");
   });
 
   it("retains only historical metadata when the task source cannot be observed", () => {
@@ -177,8 +177,8 @@ describe("task evidence view", () => {
     expect(statusBadge(html)).toContain("현재 상태 확인 불가");
     expect(statusBadge(html)).toContain('data-current="false"');
     expect(statusBadge(html)).not.toContain("통과");
-    expect(html).toContain("<summary>이전 작업자 보고</summary>");
-    expect(html).not.toContain("badge-ok");
+    expect(html).toContain("이전 작업자 보고: 통과");
+    expect(tone(html)).not.toBe("confirmed");
   });
 
   it.each(["refreshing", "stale"] as const)("marks retained Pass metadata as historical while %s", (freshness) => {
@@ -186,17 +186,17 @@ describe("task evidence view", () => {
     expect(statusBadge(html)).toContain("마지막 조회: ");
     expect(statusBadge(html)).toContain("작업자 보고: 통과");
     expect(statusBadge(html)).toContain('data-current="false"');
-    expect(html).toContain("<summary>이전 작업자 보고</summary>");
+    expect(html).toContain("이전 작업자 보고: 통과");
+    expect(tone(html)).toBe("waiting");
     expect(html).toContain(freshness === "refreshing" ? "다시 확인하는 중입니다." : "현재 상태를 확인하지 못했습니다.");
-    expect(html).not.toContain("badge-ok");
+    expect(tone(html)).not.toBe("confirmed");
   });
 
   it("marks a retained waiver as historical after a failed refresh", () => {
     const html = render(waivedFixture(), "stale");
     expect(statusBadge(html)).toContain("마지막 조회: ");
-    expect(statusBadge(html)).toContain("사람 면제");
-    expect(html).toContain("<summary>이전 사람 면제 기록</summary>");
-    expect(html).not.toContain("<summary>사람 면제 기록</summary>");
+    expect(statusBadge(html)).toContain("사람이 면제");
+    expect(html).toContain("이전 사람 면제");
   });
 
   it("escapes source text and preserves long Korean scenarios and full hashes", () => {

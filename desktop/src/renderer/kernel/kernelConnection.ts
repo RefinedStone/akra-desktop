@@ -527,7 +527,7 @@ export class KernelConnection {
     const attempt = {
       workspace: view.workspace, kernel: view.kernel, target,
       view: { status: "sending", requestId, attemptId: previous?.view.status === "unknown" ? previous.view.attemptId : null,
-        message: "호스트 검증 요청을 보내고 있습니다." } as TaskVerificationRequestView,
+        message: "확인 요청을 보내고 있습니다." } as TaskVerificationRequestView,
     };
     this.taskVerificationAttempts.set(key, attempt);
     this.syncTaskVerificationRequests();

@@ -107,7 +107,7 @@ try {
   await page.getByTestId("task-result-pr").filter({ hasText: "PR #42" }).waitFor();
   assert.equal(await page.getByTestId("task-result-pr").count(), 2);
   // 작업자의 통과 보고가 있어도 Akra 의 확인이 실패하면 실패로 보인다.
-  const criteria = page.getByTestId("task-result-criteria");
+  const criteria = page.getByTestId("task-evidence-criteria");
   const criterionRow = criteria.getByRole("listitem");
   const criteriaHeading = page.getByRole("heading", { name: /^완료 기준/ });
   assert.equal(await criterionRow.getAttribute("data-tone"), "failed");

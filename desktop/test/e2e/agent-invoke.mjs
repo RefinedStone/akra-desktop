@@ -144,7 +144,7 @@ try {
   const discards = await tool("ui_invoke", { action: "task-editor/new-task" });
   check("a draft with unsaved input is not dropped by the model", discards.status === "awaiting_user"
     && await page.locator(".task-criterion textarea").inputValue() === "재시도 결과가 화면에 보인다.", JSON.stringify(discards));
-  await page.locator(".task-criterion textarea").fill("재시도 결과가 화면에 보인다."); // 사용자의 입력이 준비를 푼다.
+  await page.locator(".task-criterion textarea").fill("재시도 결과가 화면에 보인다. 두 번."); // 사용자의 입력이 준비를 푼다. 같은 글을 다시 넣으면 입력 사건이 없다.
 
   const commandsBefore = commands.length;
   mark = requests.length;

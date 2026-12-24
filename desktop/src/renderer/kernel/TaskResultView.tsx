@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { TaskEvidenceView } from "./TaskEvidenceView";
+import { TaskCriteriaList } from "./TaskEvidenceView";
 import { Icon } from "../design/icons";
 import type { PlanningEvidenceFreshness } from "./kernelConnection";
+import type { TaskDeliveryCriterionObservation, TaskDeliveryEvidenceReason, TaskEvidenceDeliveryMode, TaskEvidenceDeliveryStage } from "../../shared/kernel-protocol/generated";
 import type { TaskAuthoringController, TaskResultAnswer } from "./taskAuthoring";
 import { agoLabel, criterionOutcome, TASK_STATUS_LABEL, taskStatus } from "./taskList";
 import { MERGE_STEP, PR_VALIDATION_PHASE, PR_VALIDATION_STATE, WORKER_STEP } from "./workerStatus";
@@ -11,6 +12,15 @@ const RUN_STEP: Record<string, string> = { ...WORKER_STEP, completed: "끝남", 
 const PR_STATE: Record<string, string> = PR_VALIDATION_STATE;
 const PR_PHASE: Record<string, string> = PR_VALIDATION_PHASE;
 const DELIVERY_STEP: Record<string, string> = MERGE_STEP;
+/** 전달하기 전에 완료 기준의 증거를 본 기록이다. */
+const EVIDENCE_STAGE: Record<TaskEvidenceDeliveryStage, string> = { push: "push 전", pull_request: "PR 만들기 전", integrate: "통합 전" };
+const EVIDENCE_MODE: Record<TaskEvidenceDeliveryMode, string> = { observe: "기록만 함", enforce: "충족하지 않으면 막음" };
+const EVIDENCE_STATE: Record<TaskDeliveryCriterionObservation["state"], string> = { host_passed: "Akra 가 확인", human_passed: "사람이 확인", waived: "사람이 면제", blocked: "충족하지 않음" };
+const EVIDENCE_REASON: Record<TaskDeliveryEvidenceReason, string> = {
+  criteria_missing: "완료 기준이 없음", criteria_not_met: "채우지 못한 완료 기준이 있음", evidence_missing: "증거가 없음", evidence_stale: "증거가 지금 소스의 것이 아님",
+  evidence_unavailable: "증거를 읽지 못함", integration_source_mismatch: "통합할 소스가 확인한 소스와 다름",
+  auto_requires_enforce: "자동 전달에는 증거의 강제가 필요함", auto_requires_machine_criterion: "자동 전달에는 Akra 가 확인하는 기준이 필요함",
+};
 const BLOCK_REASON: Record<string, string> = {
   runtime_already_owns_task: "이미 실행 중인 작업입니다.",
   startup_failed_until_task_changes: "시작하지 못했습니다. 작업을 고쳐야 다시 시작합니다.",
@@ -79,18 +89,7 @@ export function TaskResultView({ workspace, taskId, revision, controller, onOpen
     {task && result?.status === "available" && <>
       <section>
         <h3>완료 기준 {criteria.length > 0 && <span className="muted">{evidenceKnown ? criteria.length + "개 가운데 " + confirmed + "개 확인" : "현재 상태 미확인"}</span>}</h3>
-        {!evidenceTask || evidenceTask.unavailable ? <p className="warning">완료 기준의 확인 결과를 읽지 못했습니다.</p>
-          : criteria.length === 0 ? <p className="muted">완료 기준이 없습니다.</p>
-            : <ul className="task-result-criteria" data-testid="task-result-criteria">{criteria.map((entry) => {
-              const outcome = criterionOutcome(entry);
-              const tone = evidenceKnown ? outcome.tone : "waiting";
-              return <li key={entry.criterion.id} data-tone={tone}>
-                <Icon name={tone === "confirmed" || tone === "waived" ? "check" : tone === "failed" ? "close" : "clock"} size={14} />
-                <span>{entry.criterion.scenario}{!entry.criterion.essential && <span className="muted"> · 필수 아님</span>}</span>
-                <span className="muted">{evidenceKnown ? "" : "마지막 조회: "}{outcome.label}</span>
-              </li>;
-            })}</ul>}
-        <TaskEvidenceView taskId={taskId} snapshot={result.evidence} freshness={freshness} runReview={async (confirm) => {
+        <TaskCriteriaList taskId={taskId} snapshot={result.evidence} freshness={freshness} runReview={async (confirm) => {
           const current = reviewScope.current;
           await confirm();
           if (current !== reviewScope.current || controller.resultScope(workspace) !== scope) return;
@@ -149,14 +148,16 @@ export function TaskResultView({ workspace, taskId, revision, controller, onOpen
               <dt>브랜치</dt><dd>{delivery.branch}</dd>
               <dt>원본 커밋</dt><dd><code>{delivery.source_commit_sha || "미제공"}</code></dd>
               <dt>통합 커밋</dt><dd><code>{delivery.integration_commit_sha ?? "미제공"}</code></dd>
-              <dt>대기 단계</dt><dd>{delivery.evidence_wait ?? "기록 없음"}</dd>
+              <dt>대기 단계</dt><dd>{delivery.evidence_wait ? EVIDENCE_STAGE[delivery.evidence_wait] ?? delivery.evidence_wait : "기록 없음"}</dd>
             </dl>
             {delivery.pull_request_url && <button type="button" className="button" onClick={() => window.akra.github.openExternal(delivery.pull_request_url!)}>전달 PR #{delivery.pull_request_number ?? "?"} 열기</button>}
             {!delivery.evidence_available && <p className="warning">전달 증거의 작업 ID가 일치하지 않아 표시하지 않았습니다.</p>}
             {delivery.evidence_observations.map((observation) => <div key={observation.stage}>
-              <p>증거 관찰: {observation.stage} · {observation.mode} · {observation.observed_at}</p>
-              {observation.reasons.length > 0 && <p className="warning">차단 이유: {observation.reasons.join(", ")}</p>}
-              <ul>{observation.criteria.map((criterion) => <li key={criterion.criterion_id}>{criterion.criterion_id}: {criterion.state}{criterion.reason ? " · " + criterion.reason : ""}</li>)}</ul>
+              <p>{EVIDENCE_STAGE[observation.stage] ?? observation.stage}에 증거를 확인 · {EVIDENCE_MODE[observation.mode] ?? observation.mode} · <time dateTime={observation.observed_at} title={observation.observed_at}>{agoLabel(observation.observed_at)}</time></p>
+              {observation.reasons.length > 0 && <p className="warning">{observation.mode === "enforce" ? "막은 이유" : "부족한 것"}: {observation.reasons.map((reason) => EVIDENCE_REASON[reason] ?? reason).join(", ")}</p>}
+              <ul>{observation.criteria.map((criterion) => <li key={criterion.criterion_id}>
+                {criteria.find((entry) => entry.criterion.id === criterion.criterion_id)?.criterion.scenario ?? <code>{criterion.criterion_id}</code>}: {EVIDENCE_STATE[criterion.state] ?? criterion.state}{criterion.reason ? " · " + (EVIDENCE_REASON[criterion.reason] ?? criterion.reason) : ""}
+              </li>)}</ul>
             </div>)}
           </details>)}
         </>}
@@ -171,7 +172,7 @@ export function TaskResultView({ workspace, taskId, revision, controller, onOpen
         <dt>작업 ID</dt><dd><code>{taskId}</code></dd>
         {result.work_order && <><dt>Work order</dt><dd><code>{result.work_order.work_order_id}</code></dd></>}
         <dt>작업 상태</dt><dd>{TASK_STATUS_LABEL[taskStatus(task)]}</dd>
-        <dt>호스트 검증</dt><dd>{evidenceKnown ? "통과 " + hostPass + "개 · 실패 " + hostFail + "개 / 전체 기준 " + criteria.length + "개" : "현재 상태 미확인"}</dd>
+        <dt>Akra 의 확인</dt><dd>{evidenceKnown ? "통과 " + hostPass + "개 · 실패 " + hostFail + "개 / 전체 기준 " + criteria.length + "개" : "현재 상태 미확인"}</dd>
         <dt>작업자 보고</dt><dd>{evidenceKnown ? "통과 보고 " + workerPass + "개" : "현재 상태 미확인"}</dd>
         <dt>사람 면제</dt><dd>{evidenceKnown ? waived + "개" : "현재 상태 미확인"}</dd>
         <dt>이 작업의 PR 머지</dt><dd>{result.pr_lineage_complete

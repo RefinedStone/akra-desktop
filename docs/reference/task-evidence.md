@@ -93,7 +93,7 @@ native 확인 창에서 정확한 task, 기준, scope, tree 및 artifact를 승�
 기존 작업자의 명시적 실패나 막힘은 전달을 차단한다. 사람 통과는 Auto의 기계 검증 조건을 대신하지 않는다.
 독립 helper가 호출자 지정 X/Wayland 서버를 사람 확인으로 믿지 않도록 Linux는 열람만 허용한다.
 
-Desktop에서 기준의 **정제된 증거 열기**를 누르면 main이 해당 scope·revision·criterion 및
+Desktop에서 기준을 펼치고 **증거 열기**를 누르면 main이 해당 scope·revision·criterion 및
 receipt event ID와 hash로 전용 로컬 helper에 요청한다. 읽을 수 있는 대상은 16 KiB 이하의
 sealed UTF-8 텍스트이며, 호스트 capture는 같은 한도 안에서 stdout/stderr를 풀어 보여 준다.
 같은 파일 핸들에서 읽은 bytes의 hash와 크기가 일치해야 한다. 일반 경로·incoming 파일·
@@ -158,7 +158,7 @@ Desktop은 이 선택적 metadata를 검증하며 malformed 응답을 받은 뒤
 
 커널 패널의 planning 큐에서 활성 작업의 완료 기준·증거 영역을 펼치면 기준 문장, 필수 여부,
 검증 채널과 서버가 판정한 상태를 읽을 수 있다. `pass`는 **작업자 보고: 통과**로 표시한다.
-면제는 사람 면제로 구분한다. 보고 상세에는 작업자·기록 시각·시도와 artifact 해시·크기,
+면제는 사람 면제로 구분한다. 기준의 **기록 정보**에는 작업자·기록 시각·시도와 artifact 해시·크기,
 기록 당시 tree를 표시한다. 조회 기준과 보고 당시 기준은 각각의 metadata이며 클라이언트가
 둘을 다시 비교해 상태를 판정하지 않는다.
 
