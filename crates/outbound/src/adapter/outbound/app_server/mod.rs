@@ -1311,7 +1311,7 @@ impl CodexAppServerAdapter {
                 "skill_path": skill_path,
             })
         });
-        let result = self.with_isolated_streaming_runtime(|connection| {
+        let result = self.with_isolated_streaming_runtime(true, |connection| {
             if continuation_permit
                 .as_ref()
                 .is_some_and(|permit| !permit.is_current())
@@ -1601,7 +1601,11 @@ impl CodexAppServerAdapter {
     }
 
     #[tracing::instrument(level = "trace", skip(self, operation))]
-    fn with_isolated_streaming_runtime<T, F>(&self, mut operation: F) -> Result<T>
+    fn with_isolated_streaming_runtime<T, F>(
+        &self,
+        ephemeral_thread: bool,
+        mut operation: F,
+    ) -> Result<T>
     where
         F: FnMut(&mut AppServerConnection) -> Result<T>,
     {
@@ -1615,7 +1619,7 @@ impl CodexAppServerAdapter {
         connection.initialize()?;
         let result = operation(&mut connection);
         let _ = connection.take_warnings();
-        let stopped = self.stop_unfinished_shared_turn(&mut connection);
+        let stopped = self.stop_unfinished_shared_turn(&mut connection, ephemeral_thread);
         result.map_err(|error| with_stop_result(error, stopped))
     }
 
@@ -1623,12 +1627,16 @@ impl CodexAppServerAdapter {
      * 함께 쓰는 app-server 의 턴은 이 연결이 끊겨도 끝까지 실행된다. 끝을 보지 못한 턴은 새 연결로 멈춘 뒤에
      * 결과를 알린다. 끝난 증거를 찾지 못했으면 아직 실행 중일 수 있다고 적는다.
      */
-    fn stop_unfinished_shared_turn(&self, connection: &mut AppServerConnection) -> Option<String> {
+    fn stop_unfinished_shared_turn(
+        &self,
+        connection: &mut AppServerConnection,
+        ephemeral_thread: bool,
+    ) -> Option<String> {
         let (thread_id, turn_id) = connection.take_unfinished_shared_turn()?;
-        Some(self.stop_shared_turn(&thread_id, &turn_id))
+        Some(self.stop_shared_turn(&thread_id, &turn_id, ephemeral_thread))
     }
 
-    fn stop_shared_turn(&self, thread_id: &str, turn_id: &str) -> String {
+    fn stop_shared_turn(&self, thread_id: &str, turn_id: &str, ephemeral_thread: bool) -> String {
         let ended = AppServerConnection::spawn(
             self.client_name.clone(),
             self.client_version.clone(),
@@ -1640,17 +1648,30 @@ impl CodexAppServerAdapter {
         )
         .and_then(|mut connection| {
             connection.initialize()?;
-            connection.interrupt_turn_until_ended(thread_id, turn_id)
+            if ephemeral_thread {
+                // app-server 는 ephemeral thread 의 턴을 읽어 주지 않는다. interrupt 의 성공 응답이 유일한 증거이다.
+                connection
+                    .interrupt_turn(protocol::TurnInterruptParams {
+                        thread_id: thread_id.to_string(),
+                        turn_id: turn_id.to_string(),
+                    })
+                    .map(|_| ())
+            } else {
+                connection.interrupt_turn_until_ended(thread_id, turn_id)
+            }
         });
         let Err(error) = ended else {
             return format!("turn {turn_id} has ended; a new connection confirmed it");
         };
         tracing::warn!(turn_id, %error, "could not confirm the end of a shared app-server turn");
-        let mut unfinished = self.lock_unfinished_shared_turns();
-        if unfinished.len() == MAX_UNFINISHED_SHARED_TURNS {
-            unfinished.pop_front();
+        // 다음 턴 전에 다시 멈추려고 적는다. ephemeral thread 에는 다음 턴이 없다.
+        if !ephemeral_thread {
+            let mut unfinished = self.lock_unfinished_shared_turns();
+            if unfinished.len() == MAX_UNFINISHED_SHARED_TURNS {
+                unfinished.pop_front();
+            }
+            unfinished.push_back((thread_id.to_string(), turn_id.to_string()));
         }
-        unfinished.push_back((thread_id.to_string(), turn_id.to_string()));
         format!(
             "turn {turn_id} may still be running because a new connection could not confirm its end ({error})"
         )
@@ -1673,7 +1694,7 @@ impl CodexAppServerAdapter {
                 !same_thread
             });
         for turn_id in earlier {
-            let text = self.stop_shared_turn(thread_id, &turn_id);
+            let text = self.stop_shared_turn(thread_id, &turn_id, false);
             let _ = event_sender.try_send(ConversationStreamEvent::StatusUpdated { text });
         }
     }
@@ -1716,7 +1737,7 @@ impl CodexAppServerAdapter {
             let connection = runtime.connection_mut()?;
             let result = operation(connection);
             let warnings = connection.take_warnings();
-            let stopped = self.stop_unfinished_shared_turn(connection);
+            let stopped = self.stop_unfinished_shared_turn(connection, false);
             (result, warnings, stopped)
         };
         runtime.push_notices(warnings);

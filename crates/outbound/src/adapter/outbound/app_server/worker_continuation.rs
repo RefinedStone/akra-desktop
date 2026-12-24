@@ -69,7 +69,7 @@ pub(super) fn resume(
     event_sender: ConversationStreamSender,
     start_authorization: &dyn ParallelAgentWorkerStartAuthorization,
 ) -> Result<ConversationTurnTerminalReceipt> {
-    let result = adapter.with_isolated_streaming_runtime(|connection| {
+    let result = adapter.with_isolated_streaming_runtime(false, |connection| {
         let mut workspace = protected_thread_workspace(request.cwd)?;
         let evidence_root = worker_evidence::WorkerEvidenceRoot::prepare(
             request.evidence_incoming_root,
@@ -157,7 +157,7 @@ pub(super) fn resume(
 }
 
 pub(super) fn archive(adapter: &CodexAppServerAdapter, cwd: &str, thread_id: &str) -> Result<()> {
-    adapter.with_isolated_streaming_runtime(|connection| {
+    adapter.with_isolated_streaming_runtime(false, |connection| {
         let thread = connection.read_thread(thread_id, false)?.thread;
         exact_thread(&thread, thread_id, cwd)?;
         connection.archive_thread(thread_id)
