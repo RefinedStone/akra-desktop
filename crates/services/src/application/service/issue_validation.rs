@@ -7,9 +7,9 @@ use crate::domain::issue_validation::{
 use crate::domain::issue_work::IssueSharedCopy;
 
 /*
- * 이슈 검증의 두 진입점이다 (#2418): 초안 검증과 게시 관문. 둘 다 domain 의 `validate_issue` 를 부른다.
+ * 이슈의 게시 관문이다 (#2418). 초안 검증과 같이 domain 의 `validate_issue` 를 부른다.
  *
- * 게시 관문은 외부 쓰기만 막는다. 공유본 조회와 로컬 편집은 이 관문을 지나지 않는다.
+ * 관문은 외부 쓰기만 막는다. 공유본 조회와 로컬 편집은 이 관문을 지나지 않는다.
  */
 
 /// 게시를 막은 이유이다.
@@ -54,14 +54,6 @@ impl fmt::Display for IssuePublishBlocked {
 
 impl std::error::Error for IssuePublishBlocked {}
 
-/// 초안을 검사한다. 결과는 표시용이다. 실패해도 로컬 편집은 이어갈 수 있다.
-pub fn validate_issue_draft(
-    draft: &IssueSharedCopy,
-    requirements: &IssueRequirements,
-) -> Result<IssueValidationPassed, Vec<IssueValidationError>> {
-    validate_issue(draft, requirements)
-}
-
 /// 게시 직전의 관문이다. 외부 쓰기는 이 함수가 준 `IssueValidationPassed` 의 글로만 한다.
 /// `requirements` 가 `None` 이면 검증기가 없는 것이고 게시를 막는다.
 pub fn gate_issue_publish(
@@ -88,20 +80,6 @@ mod tests {
         IssueRequirements {
             template_fields: Vec::new(),
             required_sections: vec!["Steps".to_string()],
-        }
-    }
-
-    #[test]
-    fn draft_and_publish_gate_apply_the_same_rules() {
-        let requirements = requirements();
-        for shared_copy in [
-            copy("Title", "## Steps\n\n1. run\n"),
-            copy("", "no sections"),
-        ] {
-            let draft = validate_issue_draft(&shared_copy, &requirements);
-            let gate = gate_issue_publish(&shared_copy, Some(&requirements));
-
-            assert_eq!(draft.map_err(IssuePublishBlocked::Invalid), gate);
         }
     }
 
@@ -136,17 +114,5 @@ mod tests {
         let passed = gate_issue_publish(&valid, Some(&requirements())).expect("allowed");
 
         assert_eq!(passed.shared_copy(), &valid);
-    }
-
-    #[test]
-    fn blocked_publish_does_not_stop_draft_validation_or_change_the_text() {
-        // 관문은 외부 쓰기만 막는다: 공유본은 그대로이고 초안 검증(로컬 편집)은 계속 답한다.
-        let stored = copy("Title", "## Steps\n\n1. run\n");
-        let before = stored.clone();
-
-        assert!(gate_issue_publish(&stored, None).is_err());
-
-        assert_eq!(stored, before);
-        assert!(validate_issue_draft(&stored, &requirements()).is_ok());
     }
 }

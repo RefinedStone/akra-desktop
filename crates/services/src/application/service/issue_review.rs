@@ -1,22 +1,14 @@
 use serde::{Deserialize, Serialize};
 
-use crate::application::port::outbound::issue_review_model_port::{
-    IssueReviewModelPort, IssueReviewModelRequest,
-};
 use crate::domain::issue_review::IssueReviewSuggestion;
-// 사용자가 고른 권고의 적용이다. 클라이언트는 이 서비스로 검토와 적용을 함께 쓴다.
-pub use crate::domain::issue_review::{
-    IssueReviewAppliedDraft, IssueReviewApplyError, apply_issue_review_suggestion,
-};
 use crate::domain::issue_validation::IssueValidationPassed;
 
 /*
- * 검증된 공유 초안의 품질을 모델로 검토한다 (#2430).
+ * 검증된 공유 초안의 품질 검토에 쓰는 모델의 입력과 답이다 (#2430). 모델은 부르는 쪽이 부른다.
  *
  * 입력은 `IssueValidationPassed` 뿐이다: 가리고 필수 검증을 통과한 글만 모델에 간다. 출력은 권고뿐이다.
  * 이 서비스는 게시, 복원, 검증 규칙 변경을 하지 않고 `IssueValidationPassed` 를 만들지 않는다.
- * 사용자가 권고를 적용하면 (`apply_issue_review_suggestion`) 그 결과는 로컬 초안이고, 마스킹과
- * 정책 검증을 다시 지난다.
+ * 사용자가 권고를 적용한 결과는 로컬 초안이고, 마스킹과 정책 검증을 다시 지난다.
  */
 
 /// 검토 스킬의 지시문이다.
@@ -49,29 +41,14 @@ pub enum IssueReviewOutcome {
     Failed { reason: String },
 }
 
-/// 검증을 통과한 공유 초안을 검토한다. 실패와 거부는 초안, 검증 결과, 게시 상태를 바꾸지 않는다.
-pub fn review_issue_draft(
-    passed: &IssueValidationPassed,
-    model: &dyn IssueReviewModelPort,
-) -> IssueReviewOutcome {
-    match model.review(model_request(passed)) {
-        Ok(reply) => parse_model_reply(&reply),
-        Err(error) => IssueReviewOutcome::Failed {
-            reason: format!("the review model failed: {error:#}"),
-        },
-    }
-}
-
-pub(crate) fn model_request(passed: &IssueValidationPassed) -> IssueReviewModelRequest {
+/// 검토할 초안의 JSON 이다 (`title`, `body`).
+pub(crate) fn draft_json(passed: &IssueValidationPassed) -> String {
     let shared_copy = passed.shared_copy();
-    IssueReviewModelRequest {
-        instructions: ISSUE_DRAFT_REVIEW_SKILL_TEXT.to_owned(),
-        draft_json: serde_json::to_string(&IssueReviewDraftInput {
-            title: &shared_copy.title,
-            body: &shared_copy.body,
-        })
-        .expect("issue review input is plain text fields"),
-    }
+    serde_json::to_string(&IssueReviewDraftInput {
+        title: &shared_copy.title,
+        body: &shared_copy.body,
+    })
+    .expect("issue review input is plain text fields")
 }
 
 pub fn parse_model_reply(reply: &str) -> IssueReviewOutcome {
@@ -96,5 +73,68 @@ pub fn parse_model_reply(reply: &str) -> IssueReviewOutcome {
         Err(error) => IssueReviewOutcome::Failed {
             reason: format!("the review reply is not valid: {error}"),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::issue_review::IssueReviewField;
+    use crate::domain::issue_validation::{IssueRequirements, validate_issue};
+    use crate::domain::issue_work::IssueSharedCopy;
+
+    #[test]
+    fn the_model_input_is_only_the_validated_shared_draft() {
+        let shared_copy = IssueSharedCopy {
+            title: "Crash".to_string(),
+            body: "## Steps\n\n1. Run it with [masked-1]\n".to_string(),
+        };
+        let requirements = IssueRequirements {
+            template_fields: Vec::new(),
+            required_sections: vec!["Steps".to_string()],
+        };
+        let passed = validate_issue(&shared_copy, &requirements).expect("valid draft");
+
+        assert_eq!(
+            draft_json(&passed),
+            r###"{"title":"Crash","body":"## Steps\n\n1. Run it with [masked-1]\n"}"###
+        );
+    }
+
+    #[test]
+    fn a_reply_gives_structured_suggestions_or_the_refusal() {
+        let suggestion = r#"{"suggestions": [{"field": "body", "problem": "p", "originalText": "1. Run it", "suggestedText": "1. Run `akra`"}]}"#;
+        assert_eq!(
+            parse_model_reply(suggestion),
+            IssueReviewOutcome::Suggestions(vec![IssueReviewSuggestion {
+                field: IssueReviewField::Body,
+                problem: "p".to_string(),
+                original_text: "1. Run it".to_string(),
+                suggested_text: "1. Run `akra`".to_string(),
+            }])
+        );
+        assert_eq!(
+            parse_model_reply("```json\n{\"refusal\": \"The draft is not an issue report.\"}\n```"),
+            IssueReviewOutcome::Refused {
+                reason: "The draft is not an issue report.".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn an_invalid_reply_fails() {
+        for reply in [
+            "I think the draft is fine.",
+            "{}",
+            // 권고는 글만 바꾼다. 게시나 검증 변경 같은 다른 칸이 있는 답은 받지 않는다.
+            r#"{"suggestions": [], "publish": true}"#,
+            r#"{"suggestions": [{"field": "labels", "problem": "p", "originalText": "a", "suggestedText": "b"}]}"#,
+            r#"{"suggestions": [{"field": "body", "problem": "p", "originalText": "a", "suggestedText": "b", "requiredValidation": false}]}"#,
+        ] {
+            assert!(
+                matches!(parse_model_reply(reply), IssueReviewOutcome::Failed { .. }),
+                "{reply}"
+            );
+        }
     }
 }

@@ -309,10 +309,9 @@ impl IssueDraftPort for IssueDraftService {
             ai_copy == *passed.shared_copy(),
             "AI handoff requires a different masked copy; update the draft preview before review"
         );
-        let model = super::issue_review::model_request(&passed);
         Ok(PreparedIssueDraftReview {
             workspace: target.cwd,
-            draft_json: model.draft_json,
+            draft_json: super::issue_review::draft_json(&passed),
         })
     }
 

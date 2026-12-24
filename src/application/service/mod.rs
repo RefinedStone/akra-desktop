@@ -64,12 +64,6 @@ pub mod issue_intervention {
     mod tests;
 }
 #[cfg(test)]
-pub mod issue_review {
-    pub use akra_services::application::service::issue_review::*;
-
-    mod tests;
-}
-#[cfg(test)]
 pub mod issue_triage {
     pub use akra_services::application::service::issue_triage::*;
 
