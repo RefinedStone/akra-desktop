@@ -1,6 +1,6 @@
 // 화면 시험 (#2426): 빌드한 앱을 가짜 Gateway 에 붙여 이슈 초안 패널을 확인한다. gh, git, 실제 GitHub 쓰기는 없다.
-// `akra/issue/*` 는 아래의 가짜가 답한다. 요구 사항과 검증 오류, 게시될 공유본과 남는 표식을 보고, 내용이나 정책이 바뀌면
-// 승인이 지워지는지 보고, 게시 확인 / 게시 결과 확인 필요 / 알려진 외부 변경이 서로 다른 상태로 보이는지 본다.
+// `akra/issue/*` 는 아래의 가짜가 답한다. 쓰기와 공유본의 두 단계를 오가고, 내용이나 정책이 바뀌면
+// 공유본을 다시 보게 하는지 보고, 게시함 / 모름 / 외부 변경 / 보류가 서로 다른 화면으로 보이는지 본다.
 // 로컬 글이 localStorage 와 대화 입력창에 가지 않는지도 본다. 턴은 만들지 않는다.
 import { clickTool } from "./fixtures/toolMenu.mjs";
 import { exerciseReview, reviewKernel } from "./fixtures/draft-review.mjs";
@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { _electron as electron } from "playwright-core";
+import { observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
 import { exerciseReadiness } from "./fixtures/issue-readiness.mjs";
 
 const issueScreenshotPath = process.env.AKRA_QA_ISSUE_DRAFT_SCREENSHOT ?? process.env.AKRA_QA_SCREENSHOT;
@@ -72,9 +73,12 @@ try {
   const panel = page.getByTestId("issue-draft-panel");
   const title = panel.getByTestId("issue-draft-title");
   const body = panel.getByTestId("issue-draft-body");
-  const approve = panel.getByTestId("issue-draft-approve");
-  const sharedBody = panel.getByTestId("issue-draft-shared-body");
+  const next = panel.getByTestId("issue-draft-next");
+  const publish = panel.getByTestId("issue-draft-publish");
+  const copy = panel.getByTestId("issue-create-copy");
+  const notice = panel.getByTestId("issue-draft-notice");
   const status = panel.getByTestId("issue-draft-status");
+  const spans = panel.getByTestId("issue-draft-span");
   const until = async (condition) => {
     const deadline = Date.now() + 10_000;
     while (Date.now() < deadline) {
@@ -84,61 +88,70 @@ try {
     return false;
   };
   const statusIs = (kind) => until(async () => (await status.count()) > 0 && (await status.getAttribute("data-status")) === kind);
-  const select = async (text) => {
-    await body.evaluate((element, wanted) => {
-      const start = element.value.indexOf(wanted);
-      element.focus();
-      element.setSelectionRange(start, start + wanted.length);
-    }, text);
+  const noticeSays = (text) => until(async () => (await notice.count()) > 0 && (await notice.innerText()).includes(text));
+  const publishes = () => issue.requests.filter((request) => request.method === "akra/issue/publish").length;
+  /** 지금 글의 공유본을 연다. 게시 단추가 켜질 때까지 기다린다. */
+  const toReview = async () => { await next.click(); await copy.waitFor(); await until(() => publish.isEnabled()); };
+  const toWrite = async () => { await panel.getByTestId("issue-draft-back").click(); await title.waitFor(); };
+  const selectIn = (field, text) => field.evaluate((element, wanted) => {
+    const start = element.value.indexOf(wanted);
+    element.focus();
+    element.setSelectionRange(start, start + wanted.length);
+  }, text);
+  const select = (text) => selectIn(body, text);
+  const mask = (kind) => panel.getByTestId("issue-create-mask").selectOption(kind);
+  const shot = async (name) => {
+    if (!issueScreenshotPath) return;
+    const evidence = await observeHiddenWindow(app, page);
+    for (const _ of [1, 2]) { await page.waitForTimeout(300); await evidence.captureViewport({ path: issueScreenshotPath.replace(/\.png$/, "-" + name + ".png"), stage: name }); }
   };
 
   await title.waitFor({ timeout: 10_000 });
   check("the editor starts with the remote title", await until(async () => (await title.inputValue()) === "Old title"));
-  const requirements = await panel.getByTestId("issue-draft-requirements").innerText();
-  check("template fields and required sections are listed", requirements.includes('"Steps"') && requirements.includes('"Impact"'));
   check("the open request names the issue and the folder", JSON.stringify(issue.requests[0].params) === JSON.stringify({ cwd: "/work/example-app", owner: "sample", repository: "widgets", number: 7 }));
 
   await body.fill(`## Steps\nrun with ${SECRET}\n${LOG_LINE}\n`);
   check("a missing required section is a validation error", await until(async () => (await panel.getByTestId("issue-draft-errors").count()) > 0 && (await panel.getByTestId("issue-draft-errors").innerText()).includes('"Impact"')));
-  check("an invalid draft cannot be approved", await approve.isDisabled());
+  await next.click();
+  check("an invalid draft stays on the first step and goes to the text", (await copy.count()) === 0 && await body.evaluate((element) => element === document.activeElement));
+  await shot("write");
 
   await select(SECRET);
-  await panel.getByTestId("issue-draft-mark-body").click();
-  check("a secret span is removed from the shared copy", await until(async () => (await sharedBody.innerText()).includes("[removed]") && !(await sharedBody.innerText()).includes(SECRET)));
-
+  await mask("secret");
   await select(LOG_LINE);
-  await panel.getByTestId("issue-draft-span-class").selectOption("log");
-  await panel.getByTestId("issue-draft-mark-body").click();
-  check("a masked span leaves one marker that the preview lists", await until(async () => (await panel.getByTestId("issue-draft-markers").count()) > 0 && (await panel.getByTestId("issue-draft-markers").innerText()).includes("[[masked:2]]")));
-  check("the masked text is not in the shared copy", !(await sharedBody.innerText()).includes(LOG_LINE));
-
+  await mask("log");
   await body.fill(`## Steps\nrun with ${SECRET}\n${LOG_LINE}\n\n## Impact\nlogin\n`);
-  check("text added after the spans keeps both spans", await until(async () => (await panel.getByTestId("issue-draft-span").count()) === 2 && (await approve.isEnabled())));
-  check("the shared copy still hides both values", !(await sharedBody.innerText()).includes(SECRET) && !(await sharedBody.innerText()).includes(LOG_LINE));
+  check("text added after the spans keeps both spans", await until(async () => (await spans.count()) === 2));
+  await toReview();
+  check("the shared copy removes the secret and masks the log", (await copy.innerText()).includes("[removed]") && (await copy.innerText()).includes("[[masked:2]]"));
+  check("the shared copy hides both values", !(await copy.innerText()).includes(SECRET) && !(await copy.innerText()).includes(LOG_LINE));
+  await toWrite();
 
-  await exerciseReview({ panel, issue, approve, body, check, until });
+  await exerciseReview({ panel, issue, body, check, until, toReview, toWrite });
 
   issue.confirmLogs = true;
   await title.fill("Policy changed");
   const decision = panel.getByTestId("issue-draft-span-decision");
   check("a changed policy exposes a decision for the existing log span", await until(async () => (await decision.count()) === 1));
+  await next.click();
+  check("an open decision keeps the first step and goes to the decision", (await copy.count()) === 0 && await decision.evaluate((element) => element === document.activeElement));
   await decision.selectOption("restorable_mask");
-  check("the explicit decision stays editable after the preview is ready", await until(async () => (await approve.isEnabled())) && (await decision.count()) === 1);
-  check("choosing the changed policy preserves both sensitive spans", (await panel.getByTestId("issue-draft-span").count()) === 2);
+  await toReview();
+  await toWrite();
+  check("the explicit decision stays editable after the preview is ready", (await decision.count()) === 1);
+  check("choosing the changed policy preserves both sensitive spans", (await spans.count()) === 2);
 
+  await toReview();
+  await shot("review");
+  await panel.getByTestId("issue-create-auto").locator("summary").click();
   await exerciseReadiness({
     page, panel, fixture: readiness, requests: issue.requests, previewMethod: "akra/issue/preview",
-    approval: approve, publish: panel.getByTestId("issue-draft-publish"), errorId: "issue-draft-action-error", until, check,
+    publish, errorId: "issue-draft-action-error", until, check,
   });
-  if (issueScreenshotPath) {
-    await panel.getByTestId("issue-draft-readiness").scrollIntoViewIfNeeded();
-    await page.screenshot({ path: issueScreenshotPath, animations: "disabled" });
-  }
 
-  await approve.check();
+  await toWrite();
+  check("the publish button is only next to the shared copy", (await publish.count()) === 0);
   await title.fill("New title");
-  check("a content change clears the approval", await until(async () => !(await approve.isChecked()) && (await panel.getByTestId("issue-draft-notice").count()) > 0));
-  check("publish is disabled without an approval", await panel.getByTestId("issue-draft-publish").isDisabled());
 
   // 고친 글이 있으면 어느 길로 떠나도 먼저 묻는다. 취소하면 글과 가림이 남는다.
   const discard = page.getByTestId("confirm");
@@ -148,95 +161,88 @@ try {
     const asked = await until(async () => (await discard.count()) === 1) && (await discard.innerText()).includes("저장되지 않습니다");
     await discard.getByRole("button", { name: "취소", exact: true }).click();
     return asked && await until(async () => (await discard.count()) === 0) && (await title.inputValue()) === "New title"
-      && (await body.inputValue()).includes(SECRET) && (await panel.getByTestId("issue-draft-span").count()) === 2;
+      && (await body.inputValue()).includes(SECRET) && (await spans.count()) === 2;
   };
   check("closing an edited draft asks first and cancel keeps it", await asksAndKeeps(() => panel.getByTestId("issue-draft-close").click()));
   check("another panel tab asks first and cancel keeps the draft", await asksAndKeeps(() => rightPanel.locator('.panel-tab-items button[aria-pressed="false"]').first().click()));
   check("closing the side panel asks first and cancel keeps the draft", await asksAndKeeps(() => rightPanel.getByTitle("패널 닫기").click()));
 
   // #2858: 게시 중 실행되는 코드 검증기를 취소한다. 원격 쓰기는 없다.
-  await until(async () => (await panel.getByTestId("issue-draft-shared-title").innerText()) === "New title");
-  await approve.check();
+  await toReview();
+  check("the second step shows the changed title", (await copy.innerText()).includes("New title"));
   issue.holdValidation = true;
   issue.validationFinished = false;
-  await panel.getByTestId("issue-draft-publish").click();
+  await publish.click();
   await panel.getByTestId("issue-draft-cancel-validation").click();
-  check("cancelling a running validator blocks the publish", await until(async () => ((await panel.getByTestId("issue-draft-notice").textContent()) ?? "").includes("검증을 취소해서 게시하지 않았습니다")));
+  check("cancelling a running validator blocks the publish", await noticeSays("검증을 취소해서 게시하지 않았습니다"));
   check("the publish request carried its validation id", typeof issue.requests.filter((request) => request.method === "akra/issue/publish").at(-1)?.params.validationId === "string");
   check("nothing was written after the cancel", issue.remote.title === "Old title");
   check("the cancel button goes away with the result", (await panel.getByTestId("issue-draft-cancel-validation").count()) === 0);
 
-  // 막힌 미리보기를 새로 받는다: 글을 바꿨다가 되돌린다.
-  await title.fill("New title!");
-  await title.fill("New title");
-  await until(async () => await approve.isEnabled());
-  await new Promise((resolve) => setTimeout(resolve, 600));
-  await approve.check();
+  // 막혀도 같은 공유본을 보고 있다. 다시 누르면 새로 검증한다.
+  await until(() => publish.isEnabled());
   issue.holdValidation = true;
   issue.validationFinished = true;
-  await panel.getByTestId("issue-draft-publish").click();
+  await publish.click();
   await panel.getByTestId("issue-draft-cancel-validation").click();
   check("a cancel after the result is final is shown as refused", await until(async () => ((await panel.getByTestId("issue-draft-cancel-validation-state").textContent()) ?? "").includes("취소하지 못했습니다")));
   check("a refused cancel can be retried while the publish runs", await panel.getByTestId("issue-draft-cancel-validation").isEnabled());
   issue.heldPublish?.resolve("failed");
-  check("the finished validation keeps its own result", await until(async () => ((await panel.getByTestId("issue-draft-notice").textContent()) ?? "").includes("검증을 통과하지 못해서")));
-  await title.fill("New title!");
-  await title.fill("New title");
-  await until(async () => await approve.isEnabled());
-  await new Promise((resolve) => setTimeout(resolve, 600));
+  check("the finished validation keeps its own result", await noticeSays("검증을 통과하지 못해서") && (await panel.getByTestId("issue-draft-errors").innerText()).includes("통과하지 못했습니다"));
 
-  await until(async () => (await panel.getByTestId("issue-draft-shared-title").innerText()) === "New title");
-  await approve.check();
+  await until(() => publish.isEnabled());
   issue.policyVersion = "p2";
-  await panel.getByTestId("issue-draft-publish").click();
-  check("an approval of an older policy is refused", await statusIs("refused"));
-  check("the refused approval is cleared", await until(async () => !(await approve.isChecked())));
+  await publish.click();
+  check("an approval of an older policy is refused and returns to writing", await noticeSays("이슈 정책이 바뀌었습니다") && (await publish.count()) === 0);
   check("nothing was written after the refusal", issue.remote.title === "Old title");
 
-  // 거절 뒤의 새 미리보기는 새 정책 판의 승인 값을 가진다.
-  await until(async () => issue.requests.filter((request) => request.method === "akra/issue/preview").at(-1)?.method === "akra/issue/preview" && (await approve.isEnabled()));
-  await new Promise((resolve) => setTimeout(resolve, 600));
-  await approve.check();
-  issue.externalEdit = true;
-  await panel.getByTestId("issue-draft-publish").click();
-  check("an external edit is shown as a known external change", await statusIs("external_change"));
-  check("the external change status names its state", (await status.innerText()).includes("알려진 외부 변경"));
-  await panel.getByTestId("issue-draft-reload").click();
-  check("reload shows the remote text and keeps the local draft", await until(async () => (await panel.getByTestId("issue-draft-remote").count()) > 0) && (await title.inputValue()) === "New title");
-  check("reload clears the approval", !(await approve.isChecked()));
+  await toReview();
+  issue.policyVersion = "p3";
+  await panel.getByTestId("issue-create-auto").locator("summary").click();
+  await panel.getByTestId("issue-draft-readiness-refresh").click();
+  check("a policy change seen by a new check closes the shared copy", await noticeSays("공유본이나 정책이 바뀌었습니다") && (await publish.count()) === 0);
 
-  await approve.check();
-  await panel.getByTestId("issue-draft-publish").click();
+  await toReview();
+  issue.externalEdit = true;
+  await publish.click();
+  check("an external edit is shown as a known external change", await statusIs("external_change"));
+  check("the external change status names its state", (await status.innerText()).includes("쓰는 동안 이슈가 바뀌었습니다"));
+  await panel.getByTestId("issue-draft-reload").click();
+  check("reload shows the remote text and keeps the local draft", await until(async () => (await panel.getByTestId("issue-draft-remote").count()) > 0)
+    && (await panel.getByTestId("issue-draft-remote").innerText()).includes("Edited elsewhere") && (await title.inputValue()) === "New title");
+
+  await toReview();
+  await publish.click();
   check("a restorable mask without a saved record is held", await statusIs("held"));
+  await shot("held");
+  issue.loseAnswer = true;
   await panel.getByTestId("issue-draft-shared-only").click();
-  check("a lost answer is shown as publish result needs confirmation", await statusIs("needs_confirmation"));
-  check("the needs-confirmation status names its state", (await status.innerText()).includes("게시 결과 확인 필요"));
-  check("no new publish can start while the result is unknown", await panel.getByTestId("issue-draft-publish").isDisabled());
+  check("a lost answer is shown as an unknown publish result", await statusIs("needs_confirmation"));
+  check("the unknown status names its state", (await status.innerText()).includes("게시했는지 모릅니다"));
+  check("no new publish or edit can start while the result is unknown", (await publish.count()) === 0 && (await title.count()) === 0);
   await panel.getByTestId("issue-draft-close").click();
   check("closing with an unknown result says that the sent publish is not cancelled", await until(async () => (await discard.count()) === 1)
     && (await discard.innerText()).includes("이미 보낸 게시는 닫아도 취소되지 않습니다"));
   await discard.getByRole("button", { name: "취소", exact: true }).click();
   check("cancel keeps the unknown result on the screen", await until(async () => (await discard.count()) === 0) && await statusIs("needs_confirmation"));
-  check("unknown publish results lock text edits", await title.isDisabled() && await body.isDisabled());
-  check("unknown publish results lock sensitive span edits", await panel.getByTestId("issue-draft-mark-body").isDisabled() && await decision.isDisabled());
-  const publishes = issue.requests.filter((request) => request.method === "akra/issue/publish").length;
+  const sent = publishes();
 
   // #2429: 창을 다시 불러온다. renderer 의 상태는 모두 없어진다. 다시 연 편집기는 `open` 이 준 의도 상태를 보여주고
   // 게시를 다시 보내지 않는다.
   await page.reload();
   await openEditor();
   check("after a reload the editor shows the unknown publish result again", await statusIs("needs_confirmation"));
-  check("after a reload no new publish can start", await panel.getByTestId("issue-draft-publish").isDisabled());
-  check("the reload sent no publish", issue.requests.filter((request) => request.method === "akra/issue/publish").length === publishes);
-  check("the local text did not survive the reload", !(await page.locator("body").innerText()).includes(SECRET) && !(await body.inputValue()).includes(LOG_LINE));
+  check("after a reload no new publish can start", (await publish.count()) === 0 && (await next.count()) === 0);
+  check("the reload sent no publish", publishes() === sent);
+  check("the local text did not survive the reload", !(await page.locator("body").innerText()).includes(SECRET));
 
   await panel.getByTestId("issue-draft-recheck").click();
   check("a recheck that sees the approved copy is publish confirmed", await statusIs("confirmed"));
-  check("the confirmed status names its state", (await status.innerText()).includes("게시 확인"));
-  check("confirmation unlocks draft editing", await until(async () => (await title.isEnabled()) && (await body.isEnabled())));
-  check("the recheck sent no new publish", issue.requests.filter((request) => request.method === "akra/issue/publish").length === publishes);
-  check("after the publish the editor holds the remote shared copy", await until(async () => (await body.inputValue()).includes("[[masked:2]]") && !(await body.inputValue()).includes(SECRET)));
-
+  check("the confirmed status names its state", (await status.innerText()).includes("게시했습니다"));
+  await shot("confirmed");
+  await panel.getByTestId("issue-draft-continue").click();
+  check("after the publish the editor holds the remote shared copy", await until(async () => (await title.count()) > 0 && (await body.inputValue()).includes("[[masked:2]]")));
+  check("the recheck sent no new publish", publishes() === sent);
   const stored = await page.evaluate(() => JSON.stringify({ ...window.localStorage }) + JSON.stringify({ ...window.sessionStorage }));
   check("the local text is not in browser storage", !stored.includes(SECRET) && !stored.includes(LOG_LINE));
   const composer = page.getByTestId("composer-input");
@@ -247,7 +253,7 @@ try {
   console.log(await panel.innerText());
   console.log("------------------------------");
 
-  await panel.getByTestId("issue-draft-done").click();
+  await panel.getByTestId("issue-draft-close").click();
   check("closing returns to the project list", await until(async () => (await page.getByTestId("github-project-panel").count()) > 0));
 
   await editFromProjects();
@@ -261,9 +267,22 @@ try {
   await title.fill(remoteTitle);
   await panel.getByTestId("issue-draft-close").click();
   check("a draft put back to the remote text does not ask", await until(async () => (await panel.count()) === 0) && (await discard.count()) === 0);
+  // GitHub 의 본문은 줄바꿈이 \r\n 일 수 있다. 가리는 자리는 입력창에서 고른 글과 같아야 한다.
+  issue.remote = { title: "Form issue", body: `### Steps\r\n\r\nfirst\r\nsecond\r\nuse ${SECRET} here\r\n\r\n### Impact\r\n\r\nlogin` };
   await editFromProjects();
-  await select("## Steps");
-  await panel.getByTestId("issue-draft-mark-body").click();
+  const sections = panel.getByTestId("issue-create-section");
+  await title.waitFor({ timeout: 10_000 });
+  check("each required section of the remote text has its own field", (await sections.count()) === 2 && (await sections.nth(1).inputValue()) === "login");
+  await next.click();
+  await copy.waitFor();
+  check("an unchanged issue can be read but not published", await publish.isDisabled());
+  await toWrite();
+  await selectIn(sections.first(), SECRET);
+  await mask("secret");
+  await toReview();
+  check("a mask in a body with CRLF covers exactly the selected text", (await copy.innerText()).includes("use [removed] here"));
+  await shot("sections");
+  await toWrite();
   await rightPanel.locator('.panel-tab-items button[aria-pressed="false"]').first().click();
   await discard.getByRole("button", { name: "닫기", exact: true }).click();
   check("confirming discards a draft with only a marked span and opens the chosen panel", await until(async () => (await panel.count()) === 0) && (await rightPanel.getAttribute("data-panel")) !== "work");

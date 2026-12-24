@@ -128,8 +128,8 @@ try {
   const draft = page.getByTestId("issue-draft-panel");
   await draft.getByTestId("issue-draft-body").fill("## Steps\nfixture repro\n## Impact\nfixture only");
   const published = draft.getByTestId("issue-draft-publish");
-  assert.equal(await published.isDisabled(),true);
-  await draft.getByTestId("issue-draft-approve").check(); await published.click();
+  assert.equal(await published.count(),0);
+  await draft.getByTestId("issue-draft-next").click(); await published.click();
   await draft.getByTestId("issue-draft-recheck").click();
   const submissions=draftFixture.requests.filter(r=>r.method==="akra/issue/publish");
   assert.equal(submissions.length,1); assert.equal(submissions[0].params.target.jira.issueId,"10002");

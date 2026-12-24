@@ -1,9 +1,8 @@
-// 새 이슈의 첫 단계이다 (plan 55): 제목과 템플릿의 섹션마다 칸이 있다. 고칠 것은 그 칸에 적는다. 가리기는 마지막으로 글을 고른 칸의 선택을 쓴다.
+// 새 이슈와 이슈 고치기의 첫 단계이다 (plan 55): 제목과 템플릿의 섹션마다 칸이 있다. 고칠 것은 그 칸에 적는다. 가리기는 마지막으로 글을 고른 칸의 선택을 쓴다.
 import { useRef, type ReactNode } from "react";
 import { Icon } from "../design/icons";
-import type { IssueCreationOpened } from "./issueCreation";
 import {
-  addSpan, validationErrorText, type IssueDraftField, type IssueDraftPreview, type IssueDraftSpan, type IssueDraftValidationError, type IssueSpanClass,
+  addSpan, validationErrorText, type IssueDraftField, type IssueDraftOpened, type IssueDraftPreview, type IssueDraftSpan, type IssueDraftValidationError, type IssueSpanClass,
 } from "./issueDraft";
 import { ACTION_LABEL, CLASS_LABEL, TemplateProblem } from "./IssueDraftFields";
 import { sectionStart, type IssueSection } from "./issueSections";
@@ -20,8 +19,19 @@ interface Area { input: TextInput; section: number | null }
 
 const ERROR_LABEL: Partial<Record<IssueDraftValidationError["kind"], string>> = { empty: "비어 있음", missing: "앞 칸의 코드 블록이나 주석을 닫으세요", invalid_format: "형식이 다름" };
 
+/** 바닥 막대의 안내이다. `verb` 는 "만들" 이나 "게시할" 이다. */
+export function writingStatus(draft: IssueDraftPreview | null, strict: boolean, canReview: boolean, verb: string): { text: string; warn: boolean } {
+  if (!draft) return { text: "검사하는 중…", warn: false };
+  if (draft.status === "needs_confirmation") return { text: `가린 글 ${draft.spanIndexes.length}개의 처리를 고르세요.`, warn: true };
+  if (draft.status === "invalid_span") return { text: `가린 글 ${draft.spanIndex + 1}의 범위가 맞지 않습니다. 지우고 다시 가리세요.`, warn: true };
+  if (draft.validatorAbsent) return { text: `검증기가 없어서 ${verb} 수 없습니다. 템플릿을 고치세요.`, warn: true };
+  const count = draft.errors.length;
+  if (count > 0) return strict ? { text: `고칠 것 ${count}개`, warn: true } : { text: `필수 ${count}칸을 채우세요.`, warn: false };
+  return canReview ? { text: `${verb} 수 있습니다. 아직 보내지 않았습니다.`, warn: false } : { text: `지금은 ${verb} 수 없습니다. 이 화면을 닫고 다시 여세요.`, warn: true };
+}
+
 export function IssueWriteStep({ opened, writing, body, preview, strict, disabled, onTitle, onSection, onSpans, onNotice }: {
-  opened: IssueCreationOpened;
+  opened: Pick<IssueDraftOpened, "template" | "spanActions">;
   writing: IssueWriting;
   body: string;
   preview: IssueDraftPreview | null;
@@ -53,7 +63,6 @@ export function IssueWriteStep({ opened, writing, body, preview, strict, disable
   };
 
   return <>
-    {opened.intent.predecessorIntentId && <p className="muted" data-testid="issue-create-predecessor">앞에 쓴 이슈와 별도의 새 이슈를 만듭니다.</p>}
     <TemplateProblem template={template} />
     <label className="issue-create-field"><span>제목{mark(errors.find((error) => error.field === "title"))}</span>
       <input value={title} disabled={disabled} onFocus={(event) => { area.current = { input: event.currentTarget, section: null }; }}

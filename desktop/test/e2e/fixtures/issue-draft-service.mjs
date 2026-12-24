@@ -92,6 +92,7 @@ export function answerIssue(method, params) {
     // 쓰기는 되었지만 답을 잃은 경우이다.
     issue.remote = current.sharedCopy;
     issue.intent = { intentId: "intent-1", state: "needs_confirmation" };
+    if (issue.loseAnswer) throw new Error("synthetic lost answer");
     return { status: "needs_confirmation", intent: issue.intent };
   }
   if (method === "akra/issue/recheck") {

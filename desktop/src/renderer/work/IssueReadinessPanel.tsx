@@ -1,4 +1,20 @@
+import { Icon } from "../design/icons";
 import { issueReadinessDisplay, validationErrorText, type IssueDraftReadiness } from "./issueDraft";
+
+/** 자동화 예상이다. 한 줄로 답하고, 펼치면 관문과 예상 라벨이 있다. */
+export function IssueAutomationForecast({ label, ...props }: { label: string } & Parameters<typeof IssueReadinessPanel>[0]) {
+  return <details className="issue-create-auto" data-testid="issue-create-auto">
+    <summary><Icon name="bolt" size={13} />{label}: {automationLine(props.result, props.pending)}</summary>
+    <IssueReadinessPanel {...props} />
+  </details>;
+}
+
+function automationLine(result: IssueDraftReadiness | undefined, pending: boolean): string {
+  const display = issueReadinessDisplay(result, pending);
+  if (display.status === "pending") return "검사하는 중…";
+  if (display.status === "unavailable") return "결과 없음";
+  return display.status === "assessed" ? display.assessment.modeSummary : display.summary;
+}
 
 export function IssueReadinessPanel({
   result, pending, labels, disabled, onLabelsChange, onRefresh,

@@ -1741,7 +1741,11 @@ The Gateway records the external documents that a thread mentions, without a mod
   stored. When the create request fails, the screen only reads the record again; it returns the written text if the
   record is still `prepared`, and it never sends again by itself. Closing the screen, closing the side panel, or opening another panel asks before it discards text
   (`askBeforeLeavingPanel` in `desktop/src/renderer/session/uiStore.ts`); changing the conversation keeps the screen.
-  The screen that edits an existing issue (`desktop/src/renderer/work/IssueDraftPanel.tsx`) asks in the same way.
+  The screen that edits an existing GitHub or Jira issue (`desktop/src/renderer/work/IssueDraftPanel.tsx`) has the same
+  two steps and asks in the same way. It divides the current text into section fields only when joining them gives
+  the same text; otherwise the body is one field. "이 내용으로 게시" is off until the text differs from the issue. The
+  result replaces the fields: published, unknown, changed elsewhere, or held because the masks cannot be restored
+  (`desktop/src/renderer/work/IssueDraftOutcome.tsx`).
   Closing the window, quitting the app, or "새로 고침" in the menu asks in an OS dialog
   (`desktop/src/main/desktopExitGuard.ts`); on macOS and Windows that dialog can also keep the window in the tray
   (not for a reload). The renderer reports only that text exists, never the text. When the result is unknown, the
