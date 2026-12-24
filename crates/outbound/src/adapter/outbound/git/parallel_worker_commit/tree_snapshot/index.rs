@@ -120,7 +120,7 @@ impl TemporaryIndex {
             .expect("live temporary index directory");
         directory.verify().map_err(|error| error.to_string())?;
         let file = open_index(directory, "index", false)?;
-        validate_index_file(directory, "index", &file)
+        Ok(validate_index_file(directory, "index", &file)?)
     }
 }
 
@@ -144,12 +144,7 @@ impl Drop for TemporaryIndex {
     }
 }
 
-fn read_index(file: &mut File) -> Result<Vec<u8>, WorktreeError> {
-    if file.metadata().map_err(|error| error.to_string())?.len() > MAX_INDEX_BYTES {
-        return Err(Refused(
-            "the Git index exceeds the 16 MiB evidence bound".into(),
-        ));
-    }
+fn read_index(file: &mut File) -> Result<Vec<u8>, String> {
     file.seek(SeekFrom::Start(0))
         .map_err(|error| error.to_string())?;
     let mut bytes = Vec::new();
@@ -157,9 +152,7 @@ fn read_index(file: &mut File) -> Result<Vec<u8>, WorktreeError> {
         .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
     if bytes.is_empty() || bytes.len() as u64 > MAX_INDEX_BYTES {
-        return Err("the Git index is empty or exceeds the evidence bound"
-            .to_string()
-            .into());
+        return Err("the Git index is empty or exceeds the evidence bound".into());
     }
     Ok(bytes)
 }
@@ -168,14 +161,16 @@ fn validate_index_file(
     directory: &PinnedPrivateDirectory,
     name: &str,
     file: &File,
-) -> Result<(), String> {
+) -> Result<(), WorktreeError> {
     directory.verify().map_err(|error| error.to_string())?;
     let path = directory
         .file_path(name)
         .map_err(|error| error.to_string())?;
     let metadata = file.metadata().map_err(|error| error.to_string())?;
     if !metadata.is_file() || metadata.len() > MAX_INDEX_BYTES {
-        return Err("Git index must be a bounded regular file".into());
+        return Err(Refused(
+            "the Git index must be a regular file of at most 16 MiB".into(),
+        ));
     }
     #[cfg(unix)]
     {
@@ -185,14 +180,16 @@ fn validate_index_file(
             || metadata.nlink() != 1
             || metadata.mode() & 0o022 != 0
         {
-            return Err("Git index ownership, links, or permissions are unsafe".into());
+            return Err(Refused(
+                "Git index ownership, links, or permissions are unsafe".into(),
+            ));
         }
         let current = std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
         if current.file_type().is_symlink()
             || metadata.dev() != current.dev()
             || metadata.ino() != current.ino()
         {
-            return Err("Git index path identity changed".into());
+            return Err("Git index path identity changed".to_string().into());
         }
     }
     #[cfg(windows)]
@@ -201,9 +198,10 @@ fn validate_index_file(
     #[cfg(not(any(unix, windows)))]
     {
         let _ = path;
-        return Err("Git index identity is unavailable".into());
+        return Err("Git index identity is unavailable".to_string().into());
     }
-    directory.verify().map_err(|error| error.to_string())
+    directory.verify().map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 fn file_identity(file: &File) -> Result<String, String> {

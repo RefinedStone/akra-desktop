@@ -246,7 +246,7 @@ fn the_send_boundary_rechecks_policy_and_sends_nothing_when_it_changed() {
     fixture.issue(OPEN);
     assert_eq!(
         fixture.adapter.write(&intent).unwrap(),
-        IssueFeedbackWriteResult::Unconfirmed
+        IssueFeedbackWriteResult::NotSent
     );
     assert!(
         !fixture
