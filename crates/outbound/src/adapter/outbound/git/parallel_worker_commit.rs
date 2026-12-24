@@ -12,6 +12,8 @@ mod tree_snapshot;
 pub(super) use tree_snapshot::{read_commit_tree, snapshot_parallel_worker_tree};
 
 const MAX_GIT_STDOUT_BYTES: usize = 1024 * 1024;
+/// The whole-repository lists grow with the tracked files, not with the change of the worker.
+const MAX_GIT_INVENTORY_BYTES: usize = 128 * 1024 * 1024;
 const MAX_GIT_STDERR_BYTES: usize = 256 * 1024;
 const MAX_CHANGED_PATHS: usize = 4096;
 const MAX_CHANGED_PATH_BYTES: usize = 128 * 1024;
@@ -462,8 +464,7 @@ fn reject_unsafe_index_state_with_index(
         );
     }
 
-    let tagged =
-        checked_git_output_with_index(workspace, ["ls-files", "-v", "-z", "--"], None, index)?;
+    let tagged = git_inventory(workspace, &["ls-files", "-v", "-z", "--"], index)?;
     let hidden_entries = count_hidden_index_entries(&tagged.stdout)?;
     if hidden_entries == 0 {
         Ok(())
@@ -603,12 +604,12 @@ fn inspect_tracked_submodules(
 }
 
 fn tracked_gitlink_paths(workspace: &Path) -> Result<Vec<String>, String> {
-    let output = checked_git_output(workspace, ["ls-files", "--stage", "-z", "--"], None)?;
+    let output = git_inventory(workspace, &["ls-files", "--stage", "-z", "--"], None)?;
     parse_tracked_gitlink_paths(&output.stdout)
 }
 
 fn gitlink_entries_at_head(workspace: &Path) -> Result<BTreeMap<String, String>, String> {
-    let output = checked_git_output(workspace, ["ls-tree", "-r", "-z", "HEAD"], None)?;
+    let output = git_inventory(workspace, &["ls-tree", "-r", "-z", "HEAD"], None)?;
     parse_head_gitlink_entries(&output.stdout)
 }
 
@@ -617,8 +618,7 @@ fn ensure_index_gitlinks_match_head(
     head_gitlinks: &BTreeMap<String, String>,
     index: Option<&Path>,
 ) -> Result<(), String> {
-    let output =
-        checked_git_output_with_index(workspace, ["ls-files", "--stage", "-z", "--"], None, index)?;
+    let output = git_inventory(workspace, &["ls-files", "--stage", "-z", "--"], index)?;
     let index_gitlinks = parse_index_gitlink_entries(&output.stdout)?;
     if &index_gitlinks == head_gitlinks {
         Ok(())
@@ -1153,6 +1153,15 @@ where
     S: AsRef<OsStr>,
 {
     let output = git_output_with_index(workspace, args, commit_timestamp, index)?;
+    require_git_success(output)
+}
+
+fn git_inventory(workspace: &Path, args: &[&str], index: Option<&Path>) -> Result<Output, String> {
+    let output = git_output_with_limit(workspace, args, None, index, MAX_GIT_INVENTORY_BYTES)?;
+    require_git_success(output)
+}
+
+fn require_git_success(output: Output) -> Result<Output, String> {
     if output.status.success() {
         Ok(output)
     } else {
@@ -1185,6 +1194,26 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    git_output_with_limit(
+        workspace,
+        args,
+        commit_timestamp,
+        index,
+        MAX_GIT_STDOUT_BYTES,
+    )
+}
+
+fn git_output_with_limit<I, S>(
+    workspace: &Path,
+    args: I,
+    commit_timestamp: Option<&str>,
+    index: Option<&Path>,
+    max_stdout_bytes: usize,
+) -> Result<Output, String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     let mut command = safe_git_command(workspace)?;
     if let Some(index) = index {
         // This path is allocated and pinned by the host. Never inherit a caller's
@@ -1206,7 +1235,7 @@ where
             .map_err(|error| format!("failed to spawn Git for host commit: {error}"))?,
         "git host-owned parallel worker commit",
         subprocess::configured_subprocess_timeout(),
-        MAX_GIT_STDOUT_BYTES,
+        max_stdout_bytes,
         MAX_GIT_STDERR_BYTES,
     )
     .map_err(|error| format!("host-owned parallel worker Git command failed: {error}"))
