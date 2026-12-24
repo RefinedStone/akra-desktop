@@ -140,45 +140,45 @@ impl ActionableFindingPolicy {
         ActionableFindingDecision::Admit(ActionableFindingAdmission { source, summary })
     }
 
-    /// Reduces review history to the latest effective submission per case-insensitive actor and
-    /// target SHA before semantic admission. A paginated review source is deliberately withheld:
-    /// an approval on a later page must be able to supersede an earlier change request before any
-    /// remediation task is created.
+    /// Reduces review history to the latest effective decision per case-insensitive actor and
+    /// target SHA before semantic admission. As on GitHub, a plain comment review never replaces a
+    /// decision. A paginated review source is deliberately withheld: an approval on a later page
+    /// must be able to supersede an earlier change request before any remediation task is created.
     pub fn effective_activities<'a>(
         &self,
         activities: &'a [GithubValidationActivity],
         reviews_complete: bool,
     ) -> Vec<&'a GithubValidationActivity> {
         let mut effective = Vec::new();
-        let mut latest_reviews =
-            BTreeMap::<(String, Option<String>), &'a GithubValidationActivity>::new();
+        let mut reviews = Vec::new();
         for activity in activities {
             if activity.kind != GithubValidationActivityKind::Review {
                 effective.push(activity);
-                continue;
+            } else if reviews_complete {
+                reviews.push(activity);
             }
-            if !reviews_complete {
-                continue;
-            }
-            let Some(actor) = activity.actor.as_ref() else {
-                effective.push(activity);
+        }
+        reviews.sort_by(|left, right| review_activity_order(left, right));
+        let mut latest_reviews =
+            BTreeMap::<(String, Option<&str>), Vec<&'a GithubValidationActivity>>::new();
+        for review in reviews {
+            let Some(actor) = review.actor.as_ref() else {
+                effective.push(review);
                 continue;
             };
             let key = (
                 actor.login.to_ascii_lowercase(),
-                activity
-                    .commit_sha
-                    .as_ref()
-                    .map(|sha| sha.as_str().to_string()),
+                review.commit_sha.as_ref().map(GithubCommitSha::as_str),
             );
-            match latest_reviews.get(&key) {
-                Some(current) if review_activity_order(activity, current) != Ordering::Greater => {}
-                _ => {
-                    latest_reviews.insert(key, activity);
-                }
+            let latest = latest_reviews.entry(key).or_default();
+            if is_review_decision(review) {
+                latest.clear();
+            } else {
+                latest.retain(|earlier| is_review_decision(earlier));
             }
+            latest.push(review);
         }
-        effective.extend(latest_reviews.into_values());
+        effective.extend(latest_reviews.into_values().flatten());
         effective.sort_by(|left, right| {
             left.observed_at
                 .cmp(&right.observed_at)
@@ -187,6 +187,17 @@ impl ActionableFindingPolicy {
         });
         effective
     }
+}
+
+fn is_review_decision(activity: &GithubValidationActivity) -> bool {
+    matches!(
+        activity.review_state,
+        Some(
+            GithubValidationReviewState::Approved
+                | GithubValidationReviewState::ChangesRequested
+                | GithubValidationReviewState::Dismissed
+        )
+    )
 }
 
 fn review_activity_order(
@@ -344,6 +355,51 @@ mod tests {
                 ActionableFindingIgnoreReason::NonActionableReviewState
             )
         );
+    }
+
+    #[test]
+    fn comment_review_keeps_the_earlier_change_request_until_a_new_decision() {
+        let policy = ActionableFindingPolicy::default();
+        let review = |id: &str, minute: u8, state: GithubValidationReviewState| {
+            GithubValidationActivity::new(
+                GithubOpaqueId::new(id),
+                GithubValidationActivityKind::Review,
+                format!("2026-08-10T00:0{minute}:00Z"),
+            )
+            .with_commit_sha(GithubCommitSha::new(SHA))
+            .with_actor(Some(GithubValidationActor::new(
+                "reviewer",
+                GithubValidationActorKind::User,
+            )))
+            .with_review_state(state)
+        };
+        let ids = |activities: &[GithubValidationActivity]| {
+            policy
+                .effective_activities(activities, true)
+                .iter()
+                .map(|activity| activity.id.as_str().to_string())
+                .collect::<Vec<_>>()
+        };
+        let mut activities = vec![
+            review("comment:1", 2, GithubValidationReviewState::Commented),
+            review("changes", 1, GithubValidationReviewState::ChangesRequested),
+            review("comment:2", 3, GithubValidationReviewState::Commented)
+                .with_body_marker(GithubValidationBodyMarker::AkraFix),
+        ];
+
+        assert_eq!(ids(&activities), ["changes", "comment:2"]);
+        assert!(
+            policy
+                .effective_activities(&activities, true)
+                .into_iter()
+                .all(|activity| matches!(
+                    policy.decide(activity, &GithubCommitSha::new(SHA)),
+                    ActionableFindingDecision::Admit(_)
+                ))
+        );
+
+        activities.push(review("approval", 4, GithubValidationReviewState::Approved));
+        assert_eq!(ids(&activities), ["approval"]);
     }
 
     #[test]
