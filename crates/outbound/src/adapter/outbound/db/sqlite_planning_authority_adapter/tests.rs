@@ -8909,6 +8909,21 @@ fn authority_open_skips_the_write_lock_for_a_current_store() {
 }
 
 #[test]
+fn authority_open_from_a_linked_worktree_skips_the_write_lock_for_a_current_store() {
+    let (main_checkout, linked_worktree) = temp_git_repo_with_linked_worktree("schema-current");
+    let lock_connection = authority_connection(&main_checkout);
+    lock_connection
+        .execute_batch("BEGIN IMMEDIATE")
+        .expect("fixture write lock should acquire");
+
+    // An open that needs the write lock fails here, because the lock outlives the busy timeout.
+    drop(authority_connection(&linked_worktree));
+    lock_connection
+        .execute_batch("ROLLBACK")
+        .expect("fixture write lock should release");
+}
+
+#[test]
 fn read_then_write_transaction_waits_for_a_short_write_lock() {
     let workspace_dir = temp_workspace("immediate-read-then-write");
     drop(authority_connection(&workspace_dir));
