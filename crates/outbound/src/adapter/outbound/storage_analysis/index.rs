@@ -258,11 +258,25 @@ impl StorageIndex {
         bail!("storage_disconnected_tree")
     }
     pub fn aggregate(&self) -> Result<()> {
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        if let Err(error) = self.sum_folders() {
+            let _ = self.conn.execute_batch("ROLLBACK");
+            return Err(error);
+        }
+        self.conn.execute_batch("COMMIT")?;
+        Ok(())
+    }
+    fn sum_folders(&self) -> Result<()> {
         let mut dirs = self
             .conn
             .prepare("SELECT id FROM nodes WHERE kind='directory' ORDER BY id DESC")?;
-        for id in dirs.query_map([], |r| r.get::<_, i64>(0))? {
+        for (done, id) in dirs.query_map([], |r| r.get::<_, i64>(0))?.enumerate() {
             let id = id?;
+            // One commit for each folder flushes the disk each time. One commit for all folders locks out
+            // the live readers when the changes no longer fit in the page cache.
+            if done > 0 && done % 4096 == 0 {
+                self.conn.execute_batch("COMMIT; BEGIN IMMEDIATE")?;
+            }
             let mut known = 0_u64;
             let mut logical = 0_u64;
             let mut unknown: bool = self.conn.query_row(
