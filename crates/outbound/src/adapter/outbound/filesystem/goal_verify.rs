@@ -97,7 +97,7 @@ impl GoalVerifierPort for WorkspaceVerifier {
                         {
                             match git.get_or_init(|| linked::current_source(&room.cwd, with_github))
                             {
-                                Some(source) if source_matches(source) => match host_snapshot
+                                Ok(source) if source_matches(source) => match host_snapshot
                                     .get_or_init(|| (self.read_host)(&room.cwd, &room.thread_id))
                                 {
                                     Ok(snapshot) => linked::host_check(
@@ -110,8 +110,8 @@ impl GoalVerifierPort for WorkspaceVerifier {
                                     ),
                                     Err(_) => Evidence::Pending,
                                 },
-                                Some(_) => Evidence::NeedsReview,
-                                None => linked::unreadable_source(&room.cwd),
+                                Ok(_) => Evidence::NeedsReview,
+                                Err(unreadable) => unreadable.clone(),
                             }
                         }
                         _ => Evidence::NeedsReview,
@@ -120,11 +120,11 @@ impl GoalVerifierPort for WorkspaceVerifier {
                 } else if let Some((number, name)) = ci_target(criterion) {
                     let result = if root.is_some() {
                         match git.get_or_init(|| linked::current_source(&room.cwd, with_github)) {
-                            Some(source) if source_matches(source) => self
+                            Ok(source) if source_matches(source) => self
                                 .github
                                 .check(room, source, &attempt, number, name, criterion),
-                            Some(_) => Evidence::NeedsReview,
-                            None => linked::unreadable_source(&room.cwd),
+                            Ok(_) => Evidence::NeedsReview,
+                            Err(unreadable) => unreadable.clone(),
                         }
                     } else {
                         Evidence::NeedsReview
@@ -156,14 +156,14 @@ impl GoalVerifierPort for WorkspaceVerifier {
                 }
             })
             .collect();
-        let mut source = git.into_inner().flatten();
+        let mut source = git.into_inner().and_then(Result::ok);
         let changed = source
             .as_ref()
             .is_some_and(|source| !source_matches(source));
         if !changed
             && !pending
             && source.as_ref().is_some_and(|bound| {
-                linked::current_source(&room.cwd, with_github).as_ref() != Some(bound)
+                linked::current_source(&room.cwd, with_github).as_ref() != Ok(bound)
             })
         {
             for criterion in &mut criteria {
@@ -200,7 +200,7 @@ impl GoalVerifierPort for WorkspaceVerifier {
     fn same_verification_source(&self, room: &Room, source: &GoalVerificationSource) -> bool {
         local_root(room).is_some()
             && linked::current_source(&room.cwd, source.github_repository.is_some()).as_ref()
-                == Some(source)
+                == Ok(source)
     }
 
     fn artifact_digest(&self, room: &Room, task: &Task) -> Option<String> {
@@ -339,7 +339,7 @@ fn check(root: &Path, criterion: &str) -> Evidence {
 }
 
 #[test]
-fn a_worktree_without_a_branch_asks_the_user_instead_of_waiting() {
+fn a_worktree_that_git_state_blocks_asks_the_user_instead_of_waiting() {
     let repository = std::env::temp_dir().join(format!("goal-head-{:x}", rand::random::<u128>()));
     fs::create_dir(&repository).unwrap();
     let git = |args: &[&str]| {
@@ -356,10 +356,26 @@ fn a_worktree_without_a_branch_asks_the_user_instead_of_waiting() {
     git(&["config", "user.email", "test@example.invalid"]);
     git(&["commit", "-q", "--allow-empty", "-m", "base"]);
     let workspace = repository.to_str().unwrap();
-    assert_eq!(linked::unreadable_source(workspace), Evidence::Pending);
+    let source = || linked::current_source(workspace, false).map(|_| ());
+    assert_eq!(source(), Ok(()));
+    fs::write(repository.join("tracked"), "value").unwrap();
+    git(&["add", "tracked"]);
+    git(&["commit", "-q", "-m", "tracked"]);
+    git(&["update-index", "--skip-worktree", "tracked"]);
+    assert_eq!(source(), Err(Evidence::NeedsReview));
+    git(&["update-index", "--no-skip-worktree", "tracked"]);
+    assert_eq!(source(), Ok(()));
+    git(&["config", "merge.custom.driver", "true"]);
+    assert_eq!(source(), Err(Evidence::NeedsReview));
+    git(&["config", "--unset", "merge.custom.driver"]);
+    git(&["update-index", "--split-index"]);
+    assert_eq!(source(), Err(Evidence::NeedsReview));
+    git(&["update-index", "--no-split-index"]);
+    assert_eq!(source(), Ok(()));
     git(&["switch", "-q", "--detach"]);
-    assert!(linked::current_source(workspace, false).is_none());
-    assert_eq!(linked::unreadable_source(workspace), Evidence::NeedsReview);
+    assert_eq!(source(), Err(Evidence::NeedsReview));
+    fs::remove_file(repository.join(".git/HEAD")).unwrap();
+    assert_eq!(source(), Err(Evidence::Pending));
     let _ = fs::remove_dir_all(&repository);
 }
 

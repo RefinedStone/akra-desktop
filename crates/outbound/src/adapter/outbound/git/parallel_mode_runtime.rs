@@ -381,7 +381,7 @@ impl ParallelModeRuntimePort for GitParallelModeRuntimeAdapter {
         &self,
         request: ParallelWorkerTreeRequest<'_>,
     ) -> Result<ParallelWorkerTreeSnapshot, String> {
-        parallel_worker_commit::snapshot_parallel_worker_tree(request)
+        parallel_worker_commit::snapshot_parallel_worker_tree(request).map_err(String::from)
     }
 
     fn read_commit_tree(

@@ -276,7 +276,20 @@ fn ensure_host_git_execution_config_safe_with_policy(
     }
 
     validate_execution_config_keys_with_policy(&output.stdout, allow_verified_core_worktree)
+        .map_err(|error| UnsafeGitConfig(format!("{error:#}")).into())
 }
+
+/// 저장소 설정 자체의 거절이다. 설정을 읽지 못한 실패와 달리 다시 읽어도 같다.
+#[derive(Debug)]
+pub struct UnsafeGitConfig(String);
+
+impl std::fmt::Display for UnsafeGitConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UnsafeGitConfig {}
 
 fn validate_execution_config_keys_with_policy(
     payload: &[u8],
