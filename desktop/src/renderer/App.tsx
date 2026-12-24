@@ -750,7 +750,9 @@ export function App() {
   useEffect(() => { if (panel !== "kernel") setAttentionPr(null); }, [panel]);
   const defaultWorkspace = view === "fleet" ? fleetWorkspace ?? openCwd ?? homeCwd
     : view === "home" && homeCwd ? homeCwd : openCwd;
-  const kernelWorkspace = selectedExtension?.scope === "repository" || overlay === "settings" ? extensionWorkspace
+  const [taskEditor, setTaskEditor] = useState<{ workspace: string; source?: TaskDraftSource; initialTaskId?: string } | null>(null);
+  // 작업 편집 창이 열려 있으면 그 저장소에 붙어 있는다. 알림이 다른 저장소를 열어도 쓰던 글과 저장할 곳이 남는다.
+  const kernelWorkspace = taskEditor ? taskEditor.workspace : selectedExtension?.scope === "repository" || overlay === "settings" ? extensionWorkspace
     : panel === "issues" && issueAttentionTarget ? issueAttentionTarget.workspace
     : (panel === "delegation" || panel === "tunnel") && delegationEnabled ? delegationWorkspace
     : panel === "review" && reviewPr ? tree.cwd : defaultWorkspace;
@@ -758,7 +760,6 @@ export function App() {
     : panel === "issues" ? "issues" : panel === "kernel" ? "overview" : "issue_attention";
   const kernelPhase = useDesktopStore((state) => state.kernel.phase);
   const attachedWorkspace = useDesktopStore((state) => state.kernel.workspace);
-  const [taskEditor, setTaskEditor] = useState<{ workspace: string; source?: TaskDraftSource; initialTaskId?: string } | null>(null);
   const openTaskEditor = useCallback((source?: TaskDraftSource, initialTaskId?: string) => {
     const current = useDesktopStore.getState();
     if (!session.current || !attachedWorkspace || kernelPhase !== "attached"
@@ -768,9 +769,6 @@ export function App() {
     session.current.taskAuthoring.beginDraft(attachedWorkspace);
     setTaskEditor({ workspace: attachedWorkspace, source, initialTaskId });
   }, [attachedWorkspace, kernelPhase]);
-  useEffect(() => {
-    if (taskEditor && kernelWorkspace !== taskEditor.workspace) setTaskEditor(null);
-  }, [kernelWorkspace, taskEditor]);
   const kernelMessage = useDesktopStore((state) => state.kernel.message);
   const reviewLayout = useUiStore(s => s.reviewLayout);
   const terminalVisible = useUiStore(s => s.terminalOpen);
