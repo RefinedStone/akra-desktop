@@ -1,6 +1,8 @@
 
 /** 화면 ID의 유일한 정의. manifest는 실행 코드 경로를 지정하지 않는다. */
 export const corePanels = [
+  // plan 51: 열린 ChatGPT 대화의 목표이다. 다른 화면에는 탭이 없다.
+  { id: "goal", label: "목표", icon: "stack", testId: "goal-toggle" },
   { id: "review", label: "변경", icon: "diff", testId: "review-toggle" },
   { id: "graph", label: "그래프", icon: "branch", testId: "git-graph-toggle" },
   { id: "kernel", label: "Akra", icon: "bolt", testId: "kernel-toggle" },
@@ -30,7 +32,7 @@ export type PanelId = Panel["id"];
 /** 도구 메뉴와 패널 탭이 같이 쓰는 묶음과 순서이다 (plan 48). */
 export const panelGroups: readonly { readonly name: string; readonly ids: readonly PanelId[] }[] = [
   { name: "이 저장소", ids: ["review", "graph", "docs", "akra.tech-blog"] },
-  { name: "할 일", ids: ["kernel", "issues", "work", "delegation", "dot-jobs", "saved-views"] },
+  { name: "할 일", ids: ["goal", "kernel", "issues", "work", "delegation", "dot-jobs", "saved-views"] },
   { name: "도구", ids: ["browser", "tunnel", "skills", "akra.storage-analysis"] },
 ];
 export const panels: readonly Panel[] = panelGroups.flatMap(({ ids }) => ids.map(id => allPanels.find(panel => panel.id === id)!));

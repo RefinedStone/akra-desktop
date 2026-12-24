@@ -1072,6 +1072,15 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   button is off while a turn runs (`desktop/src/renderer/session/desktopSession.ts` `LIMITED_WRITE_METHODS`).
   Remote composer drafts and pending requests use the gateway endpoint, host ID and thread ID together;
   settings changes reconcile only affected hosts and do not restart unrelated connections.
+- Desktop goal panel (plan 40, plan 51): while a ChatGPT conversation is shown and its host may write, the right panel
+  has a "목표" tab. It opens by itself for a conversation with an unfinished goal, unless another panel or side chat is
+  open, the window is 1152 px wide or less, or the person closed it for that goal in this window. While it is not
+  shown, one line above the conversation has the state, the current step, the progress, and "목표 열기". The steps and
+  the details ("실행 정보", "실행 기록", and "검증 근거" outside the result check) scroll; the next move stays at the
+  bottom of the panel. A state has at most one emphasized button (`desktop/src/renderer/session/goalMoves.ts`); a
+  running goal has none. The result check shows the result of each acceptance criterion above "검증 통과 확인". The "⋯"
+  menu has the rest: automation, plan edit, state and account checks, pull request link, GitHub issues, a goal in a new
+  conversation, and "목표 취소" last. Account problems and a blocked host allocation show without opening a menu.
 - ChatGPT tool approval cards (plan 37 C3, ChatGPT PoC): when the delegated page shows a ChatGPT tool
   approval card, the shim sends an `mcpServer/elicitation/request` to each subscriber of the thread. The text
   says that ChatGPT wants to call `<app>`'s `<tool>`, that Akra clicks the ChatGPT card, and that the tool
@@ -1109,7 +1118,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   is always shown, and "+N" opens the other panels in a searchable menu. The top-bar "도구" menu and the tabs use
   the same groups and order (`panelDefinitions.ts`). The top bar shows the review button, the pinned tools, and
   the tools with something to report (documents, tech blog). The command palette opens every core panel except
-  "dot 일". "위임" opens Tunnel while delegation is off.
+  "dot 일" and "목표". "위임" opens Tunnel while delegation is off.
 - Desktop installed skills (#2383): the "스킬" panel lists installed skills, one row per runtime, host
   (`local` only), install scope, and install path. Codex rows come from `skills/list`; Claude Code rows
   come from `~/.claude/skills` and `<work folder>/.claude/skills` on disk (install state only). Only a

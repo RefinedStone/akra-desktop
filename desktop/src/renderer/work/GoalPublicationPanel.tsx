@@ -47,8 +47,8 @@ export function GoalPublicationPanel({ goal, session }: { goal: Goal; session: D
       lock.current = false;
     }
   };
-  return <details>
-    <summary>GitHub 이슈 발행 · 선택 사항</summary>
+  return <section className="goal-host goal-form">
+    <strong>GitHub 이슈 발행 · 선택 사항</strong>
     <fieldset className="goal-fields" disabled={busy}>
       <label>GitHub 저장소
         <input placeholder="owner/repo" value={repository} onChange={event => { setRepository(event.target.value); reset(); }} />
@@ -85,7 +85,7 @@ export function GoalPublicationPanel({ goal, session }: { goal: Goal; session: D
     {error && <p role="alert">{error}</p>}
     {preview && <>
       <pre>{preview.preview}</pre>
-      {preview.links?.length ? <ul className="goal-verification">
+      {preview.links?.length ? <ul className="goal-links">
         {preview.links.map(link => <li key={link.number}>
           <button type="button" onClick={() => void window.akra.github.openExternal(link.url)}>
             {link.taskId ?? "상위 이슈"} · #{link.number}
@@ -94,5 +94,5 @@ export function GoalPublicationPanel({ goal, session }: { goal: Goal; session: D
       </ul> : preview.urls.map(url => <button type="button" key={url} onClick={() => void window.akra.github.openExternal(url)}>{url}</button>)}
       {!published && <button type="button" disabled={busy || !preview.preview} onClick={() => void run(true)}>이슈 발행 확인</button>}
     </>}
-  </details>;
+  </section>;
 }

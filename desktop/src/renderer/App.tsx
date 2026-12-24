@@ -2,7 +2,7 @@ import { askConfirm } from "./design/askConfirm";
 import { useAttentionSignals } from "./kernel/useAttentionSignals";
 // 화면 틀이다 (R10): 사이드바, 위 막대, 본문(새 스레드 · 현황판 · 대화와 입력창), 터미널, 오른쪽 패널.
 // 모양은 UX 블루프린트(`blueprint/`)를 따른다. 대화 상태는 `DesktopSession` 과 `desktopStore` 가 가진다.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { extensionEvent, useRepositoryExtensions, useLocalUserExtensions, type ChangeSubscription, type ExtensionCall } from "./extensions/repositoryExtensions";
 import { useBlogActivity } from "./extensions/blogActivity";
@@ -70,7 +70,7 @@ import type { FleetApprovalDecision, ReadAttentionFailure } from "./views/FleetA
 import type { Goal } from "./session/goalControl";
 import { useObserveGoals, revealGoal, useGoalFeed } from "./session/goalFeed";
 import { NewChatDialog, type ChatStart } from "./work/NewChatDialog";
-import { GoalEditor, GoalPanel } from "./work/GoalPanel";
+import { GoalEditor, GoalLine, GoalPanel } from "./work/GoalPanel";
 import { TunnelMonitor } from "./work/TunnelMonitor";
 import { DelegationPanel } from "./work/DelegationPanel";
 import { PrReviewResult, type PrReviewMode, type StoredPrReview } from "./work/PrReviewResult";
@@ -246,7 +246,7 @@ function ForkedFromBanner({ onOpenThread }: { onOpenThread(threadId: string): vo
   );
 }
 
-function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork, delegationEnabled, enabledExtensions, blog }: { tree: WorkingTree; documentCount: number | null; changedDocumentCount: number; onNavigate(delta: -1 | 1): void; onFork(): Promise<void>; enabledExtensions: string[]; delegationEnabled: boolean; blog: BlogActivity }) {
+function TopBar({ goalVisible, tree, documentCount, changedDocumentCount, onNavigate, onFork, delegationEnabled, enabledExtensions, blog }: { goalVisible: boolean; tree: WorkingTree; documentCount: number | null; changedDocumentCount: number; onNavigate(delta: -1 | 1): void; onFork(): Promise<void>; enabledExtensions: string[]; delegationEnabled: boolean; blog: BlogActivity }) {
   // 스레드 목록이 바뀌면 갈 수 있는 곳도 바뀐다.
   useDesktopStore((state) => state.folders);
   const canGoBack = useUiStore((state) => stepNav(state.nav, -1, navEntryExists) !== null);
@@ -264,7 +264,7 @@ function TopBar({ tree, documentCount, changedDocumentCount, onNavigate, onFork,
   const paused = useUiStore(state => state.panel === "review" && state.reviewLayout === "conversation");
   const pinned = useToolPins();
   const dotShown = useDotJobs((state) => state.status !== null);
-  const tools = PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (id !== "dot-jobs" || dotShown) && (!panelForExtension(id) || enabledExtensions.includes(id)));
+  const tools = PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (id !== "dot-jobs" || dotShown) && (id !== "goal" || goalVisible) && (!panelForExtension(id) || enabledExtensions.includes(id)));
   // 열린 패널의 이름은 패널 머리의 탭에 있다. 위 막대에는 고정한 도구와 알릴 것이 있는 도구만 둔다.
   const visible = ({ id }: typeof PANELS[number]) => id === "review"
     || pinned.pins.includes(id) || (id === "docs" && !!documentCount)
@@ -407,8 +407,11 @@ function WriterElsewhereCard({ onReconnect, onFork }: { onReconnect(): Promise<v
 const MIN_PANEL_WIDTH = 360;
 const MAX_PANEL_WIDTH = 900;
 
-function RightPanel({ panel, maximized, allowReviewSplit, delegationEnabled, enabledExtensions, children }: { panel: PanelId; maximized: boolean; allowReviewSplit: boolean; enabledExtensions: string[]; delegationEnabled: boolean; children: React.ReactNode }) {
-  const [width, startResize] = useResizableWidth(520, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
+function RightPanel({ goalVisible, panel, maximized, allowReviewSplit, delegationEnabled, enabledExtensions, children }: { goalVisible: boolean; panel: PanelId; maximized: boolean; allowReviewSplit: boolean; enabledExtensions: string[]; delegationEnabled: boolean; children: React.ReactNode }) {
+  const wide = useResizableWidth(520, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
+  // 목표는 대화를 읽으면서 본다. 다른 패널보다 좁게 시작하고 폭도 따로 둔다.
+  const goal = useResizableWidth(400, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
+  const [width, startResize] = panel === "goal" ? goal : wide;
   const thread = useUiStore(s => s.view === "thread");
   const review = panel === "review" && thread;
   const layout = useUiStore(s => s.reviewLayout);
@@ -418,7 +421,7 @@ function RightPanel({ panel, maximized, allowReviewSplit, delegationEnabled, ena
   const zoom = useZoomFactor(panelZoomScope(panel));
   const agentOpened = useAgentUi((state) => state.openedPanel === panel);
   const dotShown = useDotJobs((state) => state.status !== null);
-  const tools = PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (id !== "dot-jobs" || dotShown || id === panel) && (!panelForExtension(id) || enabledExtensions.includes(id)));
+  const tools = PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (id !== "dot-jobs" || dotShown || id === panel) && (id !== "goal" || goalVisible) && (!panelForExtension(id) || enabledExtensions.includes(id)));
   return (
     <aside className="right-panel" inert={paused} style={paused ? { display: "none" } : maximized ? undefined : { width }} data-testid="right-panel" data-panel={panel} data-maximized={maximized}>
       {!maximized && <div className="resize-handle" onPointerDown={startResize} />}
@@ -562,6 +565,11 @@ export function App() {
   const remoteWritable = remoteVisible && writeHostKey.split(",").includes(remoteHost);
   const goalsEnabled = sessionHostKey.split(",").includes(CHATGPT_POC_HOST) && writeHostKey.split(",").includes(CHATGPT_POC_HOST);
   useObserveGoals(remoteSessions, goalsEnabled, view === "fleet" || (view === "remote" && remoteHost === CHATGPT_POC_HOST));
+  // 목표 패널은 ChatGPT 대화를 볼 때에만 있다 (plan 51). 그리기 전에 닫아서 빈 패널이 보이지 않게 한다.
+  const goalVisible = goalsEnabled && view === "remote" && remoteHost === CHATGPT_POC_HOST;
+  useLayoutEffect(() => {
+    if (panel === "goal" && !goalVisible) useUiStore.setState({ panel: null, panelMaximized: false });
+  }, [panel, goalVisible]);
   useEffect(() => {
     if (view === "remote" && !remoteVisible) showView("home");
   }, [view, remoteVisible]);
@@ -1247,7 +1255,7 @@ export function App() {
     <div className="shell">
       {sidebarOpen && <AreaBoundary area="사이드바"><Slot name="sidebar"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onLoadToolHosts={loadToolHosts} onReloadChats={reloadChats} onReloadRemoteThreads={reloadRemoteThreads} threadActions={threadActions} /></Slot></AreaBoundary>}
       <div className="workspace">
-        <Slot name="top-bar"><TopBar onNavigate={navigate} onFork={forkOpenThread} tree={tree} documentCount={documents.phase === "loaded" ? documents.documents.length : null} changedDocumentCount={documents.phase === "loaded" ? changedCount(documents.documents) : 0} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions} blog={blog} /></Slot>
+        <Slot name="top-bar"><TopBar goalVisible={goalVisible} onNavigate={navigate} onFork={forkOpenThread} tree={tree} documentCount={documents.phase === "loaded" ? documents.documents.length : null} changedDocumentCount={documents.phase === "loaded" ? changedCount(documents.documents) : 0} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions} blog={blog} /></Slot>
         <SessionBanner />
         <Toasts />
         <div className={panelMaximized ? "workspace-body with-maximized-panel" : "workspace-body"}>
@@ -1340,10 +1348,7 @@ export function App() {
                 )}
                 {remoteWritable && remoteHost === CHATGPT_POC_HOST && (
                   <AreaBoundary resetKey={remoteHost} area="목표 실행">
-                    <Slot name="goal-panel">
-                    <GoalPanel newGoal={newGoal} session={remoteSessions.current.get(remoteHost)} backendId={remoteHost}
-                      openThread={(id) => openRemoteThread(remoteHost, id)} />
-                    </Slot>
+                    <Slot name="goal-panel"><GoalLine /></Slot>
                   </AreaBoundary>
                 )}
                 <AreaBoundary resetKey={remoteHost} area="대화">
@@ -1358,10 +1363,16 @@ export function App() {
           </main>
           <Slot name="right-panel">
           {panel && (
-            <RightPanel panel={panel} maximized={panelMaximized} allowReviewSplit={compact && canExpandReview} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions}>
+            <RightPanel goalVisible={goalVisible} panel={panel} maximized={panelMaximized} allowReviewSplit={compact && canExpandReview} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions}>
               {panel === "tunnel" && <TunnelMonitor key={delegationWorkspace} bridge={window.akra.tunnel} delegationSettings={delegationSettings}
                 readAccount={delegationEnabled && delegationWorkspace && connected && kernelPhase === "attached" && attachedWorkspace === delegationWorkspace ? delegation.accountStatus : undefined}
                 openDelegation={delegationEnabled ? () => openPanel("delegation") : undefined} />}
+              {panel === "goal" && goalVisible && (
+                <ConversationStoreContext.Provider value={remoteHostStore(CHATGPT_POC_HOST)}>
+                  <GoalPanel newGoal={newGoal} session={remoteSessions.current.get(CHATGPT_POC_HOST)} backendId={CHATGPT_POC_HOST}
+                    openThread={(id) => openRemoteThread(CHATGPT_POC_HOST, id)} />
+                </ConversationStoreContext.Provider>
+              )}
               {panel === "dot-jobs" && <DotJobsPanel onQuote={writerElsewhere ? undefined : quoteIntoDraft} />}
               {panel === "delegation" && delegationEnabled && (
                 <DelegationPanel
