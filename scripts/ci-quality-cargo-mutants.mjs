@@ -19,7 +19,7 @@ export const SELF_TEST_SECONDS = 180;
 const DEADLINE_RESERVE_SECONDS = 120;
 const MINIMUM_PACKAGE_SECONDS = 60;
 // A mutant can make a loop that adds to a buffer without an end. The limit ends that process before it takes
-// the memory of the hosted runner (16 GiB); without it the runner stopped and left no record.
+// the memory of the hosted runner (16 GiB). It is for each process, not for the sum of all processes.
 const MEMORY_LIMIT_KIB = 8 * 1024 * 1024;
 const SUMMARIES = ["Success", "CaughtMutant", "MissedMutant", "Unviable", "Timeout", "Failure"];
 
