@@ -1,8 +1,8 @@
 .file-attachments {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 10px 12px 0;
+  gap: var(--space-1-half);
+  padding: var(--space-2-half) var(--space-3) 0;
   font-size: var(--text-s);
   max-height: 34vh;
   overflow: auto;
@@ -15,13 +15,13 @@
 .file-attachments pre { white-space: pre-wrap; user-select: text; }
 .file-attachments:empty { display: none; }
 .file-attachments > :not(.file-attachment-card), .file-attachment-card[data-open="true"] { flex-basis: 100%; }
-.file-attachment-card { min-width: 0; padding: 3px 8px; border-radius: var(--radius-s); background: var(--bg-active); }
-.file-attachment-head { display: flex; align-items: center; gap: 6px; }
-.file-attachment-card .file-attachment-name { display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 0; overflow-wrap: anywhere; text-align: left; }
-.file-attachment-body { display: grid; gap: 4px; padding-block: 6px; }
+.file-attachment-card { min-width: 0; padding: var(--space-1) var(--space-2); border-radius: var(--radius-s); background: var(--bg-active); }
+.file-attachment-head { display: flex; align-items: center; gap: var(--space-1-half); }
+.file-attachment-card .file-attachment-name { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; padding: 0; overflow-wrap: anywhere; text-align: left; }
+.file-attachment-body { display: grid; gap: var(--space-1); padding-block: var(--space-1-half); }
 .file-attachment-card details { margin-block: .25rem; }
 .file-attachment-card button, .diff-feedback-editor button { padding: .25rem .5rem; border-radius: .25rem; }
 .file-attachment-card mark { background: var(--line); color: var(--text); font-weight: 600; }
-.composer .file-attachments textarea { min-height: 3em; padding: 6px 8px; border: 1px solid var(--line-strong); font-size: var(--text-s); background: var(--bg-elevated); resize: vertical; }
+.composer .file-attachments textarea { min-height: 3em; padding: var(--space-1-half) var(--space-2); border: 1px solid var(--line-strong); font-size: var(--text-s); background: var(--bg-elevated); resize: vertical; }
 .file-attachments .diff-feedback-editor { align-items: start; }
 .diff-feedback-editor pre, .diff-feedback-editor p { flex-basis: 100%; margin: 0; }

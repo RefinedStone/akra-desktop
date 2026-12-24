@@ -1,4 +1,4 @@
-// 디자인 토큰의 두 규칙을 확인한다: CSS 는 정의한 토큰만 쓰고, 글자 색은 놓이는 바탕에서 대비 4.5 이상이다 (WCAG AA).
+// 디자인 토큰의 세 규칙을 확인한다: CSS 는 정의한 토큰만 쓰고, 간격은 토큰으로 적고, 글자 색은 놓이는 바탕에서 대비 4.5 이상이다 (WCAG AA).
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -44,6 +44,15 @@ describe("design tokens", () => {
     const unknown = files.filter((path) => path.endsWith(".css")).flatMap((path) =>
       [...read(path).matchAll(/var\((--[a-z0-9-]+)/g)].filter((match) => !defined.has(match[1])).map((match) => `${path}: ${match[1]}`));
     expect(unknown).toEqual([]);
+  });
+
+  it("writes spacing with the space tokens", () => {
+    // 1px 은 테두리에 맞추는 값이고, 16px 보다 큰 값은 아이콘·목록·창 단추에 맞추는 자리이다. 24px 은 토큰이 있다.
+    const spacing = /(?<![\w-])(?:padding|margin|(?:row-|column-)?gap)(?:-[a-z-]+)?\s*:\s*([^;}]+)/g;
+    const raw = files.filter((path) => path.endsWith(".css")).flatMap((path) =>
+      [...read(path).replace(/\/\*[\s\S]*?\*\//g, "").matchAll(spacing)].filter(([, value]) =>
+        [...value!.matchAll(/(?<![\w.])([\d.]+)px/g)].some(([, px]) => (Number(px) > 1 && Number(px) <= 16) || Number(px) === 24)).map(([rule]) => `${path}: ${rule}`));
+    expect(raw).toEqual([]);
   });
 
   it.each(["light", "dark"] as const)("keeps text readable in the %s theme", (theme) => {

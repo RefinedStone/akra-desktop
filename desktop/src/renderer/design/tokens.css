@@ -13,8 +13,12 @@
   --text-reading: 15px;
   --text-code: 13px;
 
+  /* 안쪽 여백, 바깥 여백, 요소 사이의 간격이다. 먼저 1–5 를 쓰고, 촘촘한 줄과 단추에만 half 를 쓴다. */
+  --space-half: 2px;
   --space-1: 4px;
+  --space-1-half: 6px;
   --space-2: 8px;
+  --space-2-half: 10px;
   --space-3: 12px;
   --space-4: 16px;
   --space-5: 24px;

@@ -30,7 +30,7 @@
 .goal-title small { color: var(--text-2); font-size: inherit; }
 .goal-offline { flex: none; color: var(--bad); font-size: var(--text-s); }
 .goal-stale { padding: var(--space-3) var(--space-4); }
-.goal-state, .goal-actions .goal-state { flex: none; padding: 2px var(--space-2); border-radius: var(--radius-s); color: var(--text-2); background: var(--bg-active); font-size: var(--text-s); font-weight: 600; }
+.goal-state, .goal-actions .goal-state { flex: none; padding: var(--space-half) var(--space-2); border-radius: var(--radius-s); color: var(--text-2); background: var(--bg-active); font-size: var(--text-s); font-weight: 600; }
 .goal-state[data-waiting="true"], .goal-actions .goal-state[data-waiting="true"] { color: var(--warn); background: var(--warn-bg); }
 .goal-progress { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); color: var(--text-2); font-size: var(--text-s); font-variant-numeric: tabular-nums; }
 .goal-progress progress { width: 72px; height: 6px; appearance: none; }
@@ -67,7 +67,7 @@
 .goal-criteria { display: grid; gap: var(--space-1); }
 .goal-criteria li { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 0 var(--space-2); }
 .goal-criteria li > :nth-child(n + 3) { grid-column: 2; justify-self: start; }
-.goal-criteria svg { margin-top: 3px; color: var(--bad); }
+.goal-criteria svg { margin-top: var(--space-1); color: var(--bad); }
 .goal-criteria [data-status="passed"] svg { color: var(--ok); }
 .goal-criteria [data-status="pending"] svg { color: var(--text-2); }
 .goal-criteria [data-status="mine"] :is(svg, small) { color: var(--warn); }
@@ -111,12 +111,12 @@
 .confirm-dialog li + li { margin-top: var(--space-1); }
 
 .goal-mode {
-  display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+  display: inline-flex; align-items: center; gap: var(--space-half); padding: var(--space-half);
   background: var(--bg-sunken); border-radius: var(--radius-s);
 }
 .goal-mode button, .goal-panel .goal-mode button {
   cursor: pointer; font: inherit; color: var(--text-2); background: transparent; min-height: 28px;
-  border: 1px solid transparent; padding: 2px 10px; border-radius: var(--radius-s);
+  border: 1px solid transparent; padding: var(--space-half) var(--space-2-half); border-radius: var(--radius-s);
 }
 .goal-mode button[aria-pressed="true"], .goal-panel .goal-mode button[aria-pressed="true"] {
   background: var(--bg-elevated); color: var(--accent); border-color: var(--line); font-weight: 600;
