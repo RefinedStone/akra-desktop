@@ -1156,6 +1156,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   From two characters on, it also asks the local Codex (`thread/search`) for that text in the messages and answers of
   threads that are not archived. It shows up to 20 matching threads with the matching line, and a click opens the thread at that text.
   A match in the first message of a thread that the palette already found by its name is not shown twice.
+  Before the user types, the palette shows 6 threads above the commands: first the threads that wait for the user, then the unread,
+  the running and the recent ones, without the open thread. Their order does not change while the palette is open. A thread is also
+  found by the name of its folder.
   This request needs the experimental app-server API, so Desktop opens a second Gateway connection for it while the
   palette is open; the connection of the window keeps that API off. When the search fails, the palette says so and still shows names and commands.
 - Desktop installed skills (#2383): the "스킬" panel lists installed skills, one row per runtime, host

@@ -2972,6 +2972,11 @@ p.fleet-unknown,
   color: var(--text);
 }
 
+/* 상태의 점은 아이콘(14px)의 가운데에 온다. */
+.palette .status-mark {
+  margin: 0 var(--space-half);
+}
+
 .palette-heading {
   padding: var(--space-2) var(--space-2-half) var(--space-half);
   color: var(--text-3);
