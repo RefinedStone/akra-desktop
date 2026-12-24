@@ -908,6 +908,10 @@ fn resolve_from_path_with_policy(
         bail!("PATH contains no executable directories")
     }
     for directory in entries {
+        // Windows ignores an empty entry. On Unix it means the current folder and stays refused.
+        if cfg!(windows) && directory.as_os_str().is_empty() {
+            continue;
+        }
         if !directory.is_absolute() {
             bail!(
                 "PATH contains a relative executable directory `{}`",
