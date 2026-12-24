@@ -2,7 +2,7 @@
 import { addCriterion, chosenTask, discardEdits, openTask, taskListReady } from "./fixtures/taskEditor.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -92,7 +92,10 @@ const kernel = {
   },
 };
 const endpoint = fake.uniqueTestEndpoint();
+const recordedList = JSON.parse(JSON.parse((await readFile(fake.APPROVAL_THREAD_LIST_RECORDING, "utf8")).trim().split("\n").at(-1)).text).result;
+const otherThread = { ...recordedList.data[0], id: "other-repository-thread", name: "Other repository", cwd: "/work/other-app", updatedAt: 1 };
 gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer: (method) => method === "thread/list" ? { result: { ...recordedList, data: [...recordedList.data, otherThread] } } : undefined,
   kernel, onRequest: (method, params) => requests.push({ method, params: structuredClone(params) }),
 });
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
@@ -101,7 +104,8 @@ const app = await electron.launch({ executablePath: electronPath, args: [desktop
 try {
   const page = await app.firstWindow();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
-  await page.getByTestId("thread-entry").first().click();
+  await page.getByTestId("thread-entry").filter({ hasText: "Other repository" }).click();
+  await page.getByTestId("thread-entry").filter({ hasText: "Run node --version" }).click();
   const selectionButton = page.getByTestId("draft-task-from-selection");
   const conversation = page.getByTestId("conversation");
   await conversation.waitFor();
@@ -192,6 +196,17 @@ try {
   }
   assert.equal(await editorDialog.isVisible(), true);
   assert.equal(await page.locator("#task-editor-task-title").inputValue(), "Unsaved title");
+  // 창 뒤에서 다른 저장소의 대화가 열려도 쓰던 글과 저장할 저장소가 남는다.
+  const attached = () => requests.filter((r) => r.method === "akra/kernel/attach").at(-1).params.workspace;
+  const editedWorkspace = attached();
+  const mouseNavigation = (button) => page.evaluate((button) => window.dispatchEvent(new MouseEvent("mouseup", { button, cancelable: true })), button);
+  await mouseNavigation(3);
+  await page.locator(".thread.selected").filter({ hasText: "Other repository" }).waitFor();
+  assert.equal(await editorDialog.isVisible(), true);
+  assert.equal(await page.locator("#task-editor-task-title").inputValue(), "Unsaved title");
+  assert.equal(attached(), editedWorkspace);
+  await mouseNavigation(4);
+  await page.locator(".thread.selected").filter({ hasText: "Run node --version" }).waitFor();
   await openTask(page, "task-active");
   await discardEdits(page);
   assert.equal(await page.getByTestId("task-editor-save").isDisabled(), true);
