@@ -736,6 +736,8 @@ implementation-plus-planning path has no global one-turn guarantee.
   recorded owner process and its worker processes are proven gone. The end of the owner is that proof
   on Windows. Linux needs a restart of the computer. On macOS, and after a Linux crash without a
   restart, the slot stays in use for a manual check.
+- Git does not move a worktree that has initialized submodules. Such an interrupted slot stays in use, and
+  the pool board shows the steps that release it.
 - Pool, lease, task, session, and distributor mutations are serialized through application and
   durable cross-process gates. Client display state never decides capacity, retry, or dispatch policy.
 - The application control-plane's bounded unsettled-cleanup ledger is the sole cleanup-notice
