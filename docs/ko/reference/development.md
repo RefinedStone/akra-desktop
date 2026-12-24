@@ -20,7 +20,8 @@
 - `crates/outbound/src/adapter/outbound/{app_server,db,filesystem,git,github,telegram}/`: concrete boundary (package `akra-outbound`)
 - `src/adapter/outbound/`: service나 composition이 필요한 outbound adapter 시험만 둔다
 - `src/composition/`: production dependency wiring
-- `schema/`: app-server protocol snapshot과 provenance
+- `schema/`: app-server protocol snapshot과 provenance. Codex를 올린 뒤
+  `bash scripts/refresh_codex_app_server_schema.sh`로 다시 만듭니다
 - `templates/admin/`, `assets/admin/`: Admin UI template과 packaged asset
 - `npm/`: launcher, platform package, Node test
 - `scripts/`: validation, packaging, GitHub identity, planning, cleanup helper
