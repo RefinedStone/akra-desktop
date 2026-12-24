@@ -257,7 +257,8 @@ export function checkSkillLinks(root, files) {
     }
     const path = join(root, link);
     // A checkout without symbolic links stores the target as the file text.
-    const target = lstatSync(path).isSymbolicLink() ? readlinkSync(path) : readFileSync(path, "utf8").trim();
+    // Windows gives a link target with backslashes.
+    const target = (lstatSync(path).isSymbolicLink() ? readlinkSync(path) : readFileSync(path, "utf8").trim()).replaceAll("\\", "/");
     if (target !== expected || !skills.includes(name)) {
       problems.push(`${link} points at ${target}. Fix: link it to ${expected} and keep the skill there.`);
     }

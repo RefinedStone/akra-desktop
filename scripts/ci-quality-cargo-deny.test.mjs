@@ -72,7 +72,8 @@ test("a disabled cargo-deny installs and self-tests nothing", async () => {
   assert.equal(await selfTest(disabled, "/nonexistent"), null);
 });
 
-test("install checks the archive digest and moves the binary out of the release folder", async () => {
+// The pinned build is for Linux runners, and GNU tar in Git Bash reads `C:` as a remote host.
+test("install checks the archive digest and moves the binary out of the release folder", { skip: process.platform === "win32" }, async () => {
   const work = mkdtempSync(join(tmpdir(), "akra-cargo-deny-install-"));
   try {
     const folder = `cargo-deny-${cargoDeny.version}-x86_64-unknown-linux-musl`;

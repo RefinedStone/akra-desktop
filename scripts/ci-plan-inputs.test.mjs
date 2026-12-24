@@ -226,21 +226,23 @@ test("a tracked link inside the repository is recorded by its target, and one ou
   try {
     writeFixtureFile(fixture.cwd, "skills/demo/SKILL.md", "demo\n");
     mkdirSync(join(fixture.cwd, "links"));
+    // Git on Windows records a junction as a folder, so this test needs real links.
+    fixtureGit(fixture.cwd, ["config", "core.symlinks", "true"]);
     try {
-      symlinkSync("../skills/demo", join(fixture.cwd, "links/demo"), process.platform === "win32" ? "junction" : "dir");
+      symlinkSync("../skills/demo", join(fixture.cwd, "links/demo"), "dir");
     } catch (error) {
       if (["EPERM", "EACCES"].includes(error.code)) { context.skip("host cannot create a test symlink"); return; }
       throw error;
     }
     fixtureGit(fixture.cwd, ["add", "skills", "links"]);
     const first = capture(fixture);
-    symlinkSync("../skills", join(fixture.cwd, "links/other"), process.platform === "win32" ? "junction" : "dir");
+    symlinkSync("../skills", join(fixture.cwd, "links/other"), "dir");
     fixtureGit(fixture.cwd, ["add", "links/other"]);
     unlinkSync(join(fixture.cwd, "links/other"));
-    symlinkSync("../skills/demo", join(fixture.cwd, "links/other"), process.platform === "win32" ? "junction" : "dir");
+    symlinkSync("../skills/demo", join(fixture.cwd, "links/other"), "dir");
     assert.notEqual(capture(fixture).filesIdentity, first.filesIdentity, "a changed link target changes the fingerprint");
     unlinkSync(join(fixture.cwd, "links/other"));
-    symlinkSync("../../outside", join(fixture.cwd, "links/other"), process.platform === "win32" ? "junction" : "dir");
+    symlinkSync("../../outside", join(fixture.cwd, "links/other"), "dir");
     assert.throws(() => capture(fixture), /input link points outside the repository: links\/other/);
   } finally { fixture.cleanup(); }
 });
