@@ -318,11 +318,13 @@ impl GitWorkspacePort for GitWorkspaceAdapter {
 
     fn switch_branch(&self, repository_dir: &str, branch: &str) -> Result<()> {
         let target = format!("refs/heads/{branch}");
+        ignored::tree(absolute(repository_dir)?, &target)?;
         // `--no-guess` 는 같은 이름의 원격 브랜치로 새 브랜치를 만들지 않게 한다.
         write_files(repository_dir, &target, &["switch", "--no-guess", branch])
     }
 
     fn switch_detached(&self, repository_dir: &str, commit: &str) -> Result<()> {
+        ignored::tree(absolute(repository_dir)?, commit)?;
         write_files(repository_dir, commit, &["switch", "--detach", commit])
     }
 }
