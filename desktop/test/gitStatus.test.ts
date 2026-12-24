@@ -270,6 +270,21 @@ describe("git file actions", () => {
     expect(await statuses()).toEqual({ "new.txt": "R " });
   });
 
+  it("keeps both files when a new file appears at the old path after the confirmation", async () => {
+    const lines = Array.from({ length: 20 }, (_, index) => `line ${index}\n`).join("");
+    const { root, git, write, text } = repository({ "old.txt": lines });
+    renameSync(join(root, "old.txt"), join(root, "new.txt"));
+    git("add", "-N", "new.txt");
+    const planned = await planGitFileAction(root, "discard", "new.txt");
+    expect(planned.ok).toBe(true);
+    if (!planned.ok) return;
+
+    write("old.txt", "someone else\n");
+
+    expect((await executeGitFilePlan(planned.plan)).ok).toBe(false);
+    expect([text("old.txt"), text("new.txt")]).toEqual(["someone else\n", lines]);
+  });
+
   it("discards a detected copy without changing its existing source", async () => {
     const content = Array.from({ length: 20 }, (_, index) => `original line ${index}\n`).join("");
     const { root, git, write, text, statuses } = repository({ "source.txt": content });
