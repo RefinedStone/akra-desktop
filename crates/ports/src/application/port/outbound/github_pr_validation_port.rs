@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fmt;
 
 use chrono::{DateTime, Utc};
@@ -609,6 +610,12 @@ impl GithubPrValidationSnapshot {
         &self,
         contract: &PostMergeValidationContract,
     ) -> GithubPostMergeValidationDecision {
+        if contract.required_check_contexts().is_empty() {
+            return GithubPostMergeValidationDecision {
+                required: self.evaluate_observed_checks(contract.latest_attempt_only()),
+                optional: Vec::new(),
+            };
+        }
         match contract.completion_source() {
             PrValidationCompletionSource::CheckRuns => GithubPostMergeValidationDecision {
                 required: contract
@@ -627,6 +634,29 @@ impl GithubPrValidationSnapshot {
                     .collect(),
             },
         }
+    }
+
+    /// A contract without a required check accepts only what the repository's own checks report.
+    /// Skipped and neutral checks are normal results of conditional jobs.
+    fn evaluate_observed_checks(
+        &self,
+        latest_attempt_only: bool,
+    ) -> Vec<GithubExpectedCheckEvaluation> {
+        self.check_runs
+            .iter()
+            .filter_map(|run| {
+                PrValidationCheckContext::new(run.app_slug.clone(), run.name.as_str()).ok()
+            })
+            .collect::<BTreeSet<_>>()
+            .iter()
+            .map(|context| self.evaluate_check_context(context, latest_attempt_only))
+            .filter(|check| {
+                check
+                    .selected_run
+                    .as_ref()
+                    .is_none_or(|run| run.status != GithubValidationRunStatus::Skipped)
+            })
+            .collect()
     }
 
     /// Reports explicit successful evidence against the record-owned contract. Workflow runs are
