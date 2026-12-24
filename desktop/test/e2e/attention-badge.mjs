@@ -102,9 +102,13 @@ try {
   for (const page of [first,second]) await page.getByTestId("fleet").getByTestId("fleet-current").waitFor();
   await second.keyboard.press(process.platform === "darwin" ? "Meta+y" : "Control+y");
   await second.getByText("현재 저장소의 응답 필요 항목을 읽지 못했습니다.").waitFor();
+  // 저장소가 하나뿐이고 커널의 새 알림이 없어도 새로 고침이 다시 읽는다.
   answer = {result:{type:"attention",items:[]}};
+  await second.getByTestId("fleet").getByRole("button",{name:"새로 고침",exact:true}).click();
+  await second.getByTestId("fleet-current").waitFor({state:"detached",timeout:5000});
+  await first.getByTestId("fleet-current").waitFor();
   gateway.sendKernelEvent({type:"resync"});
-  await second.getByTestId("fleet").getByText("지금 할 일이 없습니다",{exact:true}).waitFor();
+  for (const page of [first,second]) await page.getByTestId("fleet").getByText("지금 할 일이 없습니다",{exact:true}).waitFor();
   await second.keyboard.press(process.platform === "darwin" ? "Meta+y" : "Control+y");
   await second.getByText("응답이 필요한 스레드가 없습니다.").waitFor();
   const cleared = await app.evaluate(() => globalThis.badgeReports.at(-1));

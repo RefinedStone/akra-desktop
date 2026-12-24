@@ -39,6 +39,8 @@ interface FleetProps {
   onDecidePrCreationOffer(item: AttentionItem, decision: PrCreationOfferDecision): Promise<PrCreationOfferOutcome>;
   onAnswerApproval: FleetApprovalDecision;
   onReadFailure: ReadAttentionFailure;
+  /** 연결된 저장소의 항목을 다시 읽는다. 다른 저장소는 현황판이 직접 읽는다. */
+  onRefresh(): void;
 }
 
 type RowActions = Pick<FleetProps, "onOpenThread" | "onOpenGoal" | "onWorkspace" | "onDecidePrCreationOffer" | "onAnswerApproval" | "onReadFailure"> & {
@@ -139,7 +141,7 @@ function Unknown({ paths, onWorkspace }: { paths: readonly string[]; onWorkspace
   </details>;
 }
 
-export function Fleet({ workspace, onWorkspace, request, onOpenItem, ...rest }: FleetProps) {
+export function Fleet({ workspace, onWorkspace, request, onOpenItem, onRefresh, ...rest }: FleetProps) {
   const folders = useDesktopStore((state) => state.folders);
   const marks = useThreadMarks();
   const kernel = useDesktopStore((state) => state.kernel);
@@ -177,12 +179,14 @@ export function Fleet({ workspace, onWorkspace, request, onOpenItem, ...rest }: 
   const [picked, setPicked] = useState<string | null>(null);
   const now = Date.now();
   const rows = all.map((demand) => ({ demand, mine: personal(demand, now) }));
-  const open = rows.filter((row) => !row.mine.snoozed), later = rows.filter((row) => row.mine.snoozed);
+  const open = rows.filter((row) => !row.mine.snoozed), snoozed = rows.filter((row) => row.mine.snoozed);
   open.sort((a, b) => Number(b.mine.pinned) - Number(a.mine.pinned));
   if (frozen) open.sort((a, b) => place(frozen, a.demand.key) - place(frozen, b.demand.key));
   const repos = [...new Set(open.flatMap((row) => row.demand.workspace ?? []))];
   const repo = picked !== null && repos.includes(picked) ? picked : null;
-  const shown = open.filter((row) => repo === null || row.demand.workspace === repo);
+  // 거르기는 화면 전체에 적용한다: 할 일, 미룬 일, 읽을 것, 작업 중.
+  const inRepo = (row: (typeof rows)[number]) => repo === null || row.demand.workspace === repo;
+  const shown = open.filter(inRepo), later = snoozed.filter(inRepo);
 
   const [target, setTarget] = useState<{ workspace: string; kernel: string; item: AttentionItem } | null>(null);
   useEffect(() => {
@@ -219,9 +223,9 @@ export function Fleet({ workspace, onWorkspace, request, onOpenItem, ...rest }: 
           <p data-testid="fleet-total"><strong>{summary}</strong>
             <span className="muted"> · 저장소 {known}개를 확인했습니다{reading && background.length > 0 ? " · 읽는 중…" : ""}</span></p>
           <span className="bar-spacer" />
-          <button type="button" className="icon-button" title="새로 고침" aria-label="새로 고침" disabled={!connected || reading} onClick={() => setRefresh((value) => value + 1)}><Icon name="refresh" size={15} /></button>
+          <button type="button" className="icon-button" title="새로 고침" aria-label="새로 고침" disabled={!connected || reading || (kernel.phase !== "attached" && background.length === 0)} onClick={() => { onRefresh(); setRefresh((value) => value + 1); }}><Icon name="refresh" size={15} /></button>
         </header>
-        {repos.length > 1 && <div className="fleet-chips" role="group" aria-label="저장소로 거르기">
+        {(repos.length > 1 || repo !== null) && <div className="fleet-chips" role="group" aria-label="저장소로 거르기">
           <button type="button" aria-pressed={repo === null} onClick={() => setPicked(null)}>전체 {open.length}</button>
           {repos.map((path) => <button key={path} type="button" title={path} aria-pressed={repo === path} onClick={() => setPicked(path)}>{folderName(path)} {open.filter((row) => row.demand.workspace === path).length}</button>)}
         </div>}
