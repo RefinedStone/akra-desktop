@@ -23,7 +23,7 @@ let codex = true;
 let seen = 0;
 const otherWorkspace = "/work/blog-other", otherKernel = "blog-other-repository";
 const requests = [];
-let originAttachBarrier;
+let originAttachBarrier, saveBarrier;
 async function until(predicate, label) {
   const deadline = Date.now() + 15_000;
   while (!(await predicate())) {
@@ -118,6 +118,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       Object.assign(article, {draft: article.previous.draft, previous: {draft: current}, edition: article.edition + 1});
       article.revision++;
     } else if (params.action === "save") {
+      if (data.revision !== article.revision) return {error:{code:-32000, message:"다른 창에서 글이 바뀌었습니다. 최신 글을 확인하세요."}};
       article.previous = {draft: article.draft}; article.edition++;
       Object.assign(article, {draft: data.draft, state: "edited", review: null});
       article.revision++;
@@ -127,7 +128,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     // 버전 3의 모델 작업은 공통 호스트의 receipt를 돌려주고, 맡은 글은 progress로 알린다.
     if (["generate", "resume", "revise", "review"].includes(params.action))
       return {result:{id:`job-${params.action}`, extension:"akra.tech-blog", action:params.action, state:"running", progress:{article_id:article.id, stage:article.stage}}};
-    return {result:article};
+    return {result:article, replyAfter:params.action === "save" ? saveBarrier : undefined};
   }},
 });
 const env = {...process.env, AKRA_GATEWAY_ENDPOINT:endpoint, AKRA_DESKTOP_HIDDEN:"1", AKRA_DESKTOP_USER_DATA:userData};
@@ -192,12 +193,38 @@ try {
   await panel.getByText("판 3").waitFor();
   assert.equal(await panel.locator(".blog-preview h1").textContent(), "리뷰를 글로 옮기기");
   await panel.getByRole("button",{name:"직접 고치기"}).click();
-  await panel.getByLabel("원고",{exact:true}).fill("# 사람이 고친 글");
+  const editor = panel.getByLabel("원고",{exact:true});
+  await editor.fill("# 사람이 고친 글");
+  let releaseSave;
+  saveBarrier = new Promise(resolve => { releaseSave = resolve; });
   await panel.getByRole("button",{name:"저장"}).click();
+  await until(() => requests.some(request => request.params.action === "save"), "the save request");
+  assert.equal(await editor.isEditable(), false, "text typed while the save runs would be lost");
+  saveBarrier = undefined;
+  releaseSave();
   await panel.getByText("검수 안 함").waitFor();
   await panel.getByLabel("더 보기").click();
   await panel.getByRole("button",{name:/검수하기/}).click();
   await panel.getByText("검수 통과").waitFor();
+  // 고치는 동안 다른 창이 글을 바꾼다. 쓴 글은 남고, 저장은 고치기 시작한 판으로 가서 그 창의 글을 덮어쓰지 않는다.
+  await panel.getByRole("button",{name:"직접 고치기"}).click();
+  await editor.fill("# 이 창에서 쓰던 글");
+  const startedFrom = article.revision;
+  const changeElsewhere = (change) => { Object.assign(article, change); article.revision++; gateway.sendExtensionChange(kernel); };
+  changeElsewhere({task:"revise", stage:"revise", state:"running", job:{id:"other",started:Math.floor(Date.now() / 1000)}});
+  await panel.getByText("이 글을 다시 쓰거나 검수하는 중입니다.", {exact: false}).waitFor();
+  assert.equal(await editor.inputValue(), "# 이 창에서 쓰던 글");
+  changeElsewhere({stage:null, state:"reviewed", job:null, draft:"# 다른 창의 글"});
+  await panel.getByText("다른 창에서 글이 바뀌었습니다.", {exact: false}).waitFor();
+  assert.equal(await editor.inputValue(), "# 이 창에서 쓰던 글");
+  await panel.getByRole("button",{name:"저장"}).click();
+  await panel.getByText("최신 글을 확인하세요.", {exact: false}).waitFor();
+  assert.equal(requests.filter(request => request.params.action === "save").at(-1).params.input.revision, startedFrom);
+  assert.equal(article.draft, "# 다른 창의 글");
+  assert.equal(await editor.inputValue(), "# 이 창에서 쓰던 글");
+  await panel.getByRole("button",{name:"취소"}).click();
+  await page.getByTestId("confirm").getByRole("button",{name:"버리기"}).click();
+  assert.equal(await panel.locator(".blog-preview h1").textContent(), "다른 창의 글");
   await panel.getByRole("button",{name:"← 글 목록"}).click();
   await clickTool(page, "tech-blog-toggle");
   await clickTool(page, "tech-blog-toggle");

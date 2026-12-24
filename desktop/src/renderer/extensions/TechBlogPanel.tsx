@@ -132,6 +132,7 @@ function ArticleView({ id, call, epoch, workspace, onBack }: { id: string; call:
   const [article, setArticle] = useState<Article | null>(null);
   const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
+  const [editing, setEditing] = useState(false);
   const receive = useCallback((value: Article) => {
     setArticle(current => !current || current.revision <= value.revision ? value : current);
   }, []);
@@ -166,9 +167,11 @@ function ArticleView({ id, call, epoch, workspace, onBack }: { id: string; call:
   const back = <button type="button" className="ghost blog-back" onClick={onBack}>← 글 목록</button>;
   if (!article) return <div className="blog-view">{back}<p role={error ? "alert" : "status"}>{error || "글을 읽는 중…"}</p></div>;
   const errorLine = error && <p role="alert">{error}</p>;
+  // 상태보다 먼저 본다: 다른 창이 작업을 시작해도 쓰던 글이 있는 편집기를 닫지 않는다.
+  if (editing) return <Editor article={article} working={working} act={act} onDone={() => setEditing(false)}>{errorLine}</Editor>;
   if (article.state === "running" || article.state === "stopped")
     return <Progress article={article} back={back} working={working} act={act}>{errorLine}</Progress>;
-  return <Result article={article} back={back} working={working} act={act} workspace={workspace}>{errorLine}</Result>;
+  return <Result article={article} back={back} working={working} act={act} workspace={workspace} onEdit={() => setEditing(true)}>{errorLine}</Result>;
 }
 
 type ViewProps = { article: Article; back: React.ReactNode; working: boolean; act(action: string, extra?: Record<string, unknown>): Promise<boolean>; children: React.ReactNode };
@@ -234,9 +237,8 @@ function FindingItem({ finding, article }: { finding: Finding; article: Article 
   </li>;
 }
 
-function Result({ article, back, working, act, workspace, children }: ViewProps & { workspace: string | null }) {
+function Result({ article, back, working, act, workspace, onEdit, children }: ViewProps & { workspace: string | null; onEdit(): void }) {
   const [raw, setRaw] = useState(false);
-  const [editing, setEditing] = useState(false);
   const [asking, setAsking] = useState(false);
   const [request, setRequest] = useState("");
   const findings = article.review?.findings ?? [];
@@ -244,7 +246,6 @@ function Result({ article, back, working, act, workspace, children }: ViewProps 
   const canRewrite = article.version === 2 && !!article.draft.trim();
   const stale = article.exported && article.exported.edition !== article.edition;
   const rewrite = (instruction: string) => void act("revise", { instruction }).then(ok => { if (ok) { setAsking(false); setRequest(""); } });
-  if (editing) return <Editor article={article} working={working} act={act} onDone={() => setEditing(false)}>{children}</Editor>;
   return <div className="blog-view" data-testid="blog-result">
     {back}
     <div className="blog-row">
@@ -265,7 +266,7 @@ function Result({ article, back, working, act, workspace, children }: ViewProps 
         {article.exported ? "다시 내보내기" : "파일로 내보내기"}</button>
       <button type="button" className="button" disabled={!article.draft} onClick={() => copyText(article.draft, "Markdown 을 복사했습니다")}>Markdown 복사</button>
       {canRewrite && <button type="button" className="button" aria-expanded={asking} onClick={() => setAsking(v => !v)}>다시 쓰기…</button>}
-      <button type="button" className="button" onClick={() => setEditing(true)}>직접 고치기</button>
+      <button type="button" className="button" disabled={working} onClick={onEdit}>직접 고치기</button>
       <details className="blog-more">
         <summary className="button" aria-label="더 보기">⋯</summary>
         <div className="blog-menu">
@@ -326,39 +327,47 @@ async function pngBase64(file: File): Promise<string> {
 }
 
 function Editor({ article, working, act, onDone, children }: Omit<ViewProps, "back"> & { onDone(): void }) {
-  const [text, setText] = useState<string | null>(null);
+  /** 저장하지 않은 글과 고치기 시작한 판이다. 고친 것이 없으면 `null` 이고 최신 글을 보인다. */
+  const [edit, setEdit] = useState<{ text: string; from: Article } | null>(null);
   const [caption, setCaption] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [notice, setNotice] = useState("");
-  const dirty = text !== null && text !== article.draft;
-  const leave = async () => { if (!dirty || await askConfirm("저장하지 않은 글이 있습니다. 버립니까?", "버리기")) onDone(); };
-  const save = () => void act("save", { draft: text ?? article.draft }).then(ok => { if (ok) onDone(); });
+  const from = edit?.from ?? article;
+  const running = article.state === "running";
+  const changed = article.draft !== from.draft;
+  useEffect(() => { if (!edit && running) onDone(); }, [edit, running, onDone]);
+  const leave = async () => { if (!edit || await askConfirm("저장하지 않은 글이 있습니다. 버립니까?", "버리기")) onDone(); };
+  // 원고가 바뀌었으면 고치기 시작한 판으로 보낸다: 서버가 거절하므로 다른 창의 글을 덮어쓰지 않는다.
+  const save = () => void act("save", { draft: edit?.text, revision: (changed ? from : article).revision }).then(ok => { if (ok) onDone(); });
   const attach = async () => {
     if (!file || file.size > 2 * 1024 * 1024) { setNotice("2 MiB 이하 PNG 를 고르세요."); return; }
     setNotice("");
     if (await act("figure", { png: await pngBase64(file), caption: caption.trim() })) {
-      setCaption(""); setFile(null); setText(null);
+      setCaption(""); setFile(null);
     }
   };
   return <div className="blog-view" data-testid="blog-editor">
     <div className="blog-row">
       <button type="button" className="ghost blog-back" onClick={leave}>← 결과로</button>
       <span className="bar-spacer" />
-      <span className="muted">판 {article.edition} 을 고치는 중</span>
+      <span className="muted">판 {from.edition} 을 고치는 중</span>
     </div>
-    <label>원고<textarea className="blog-draft" aria-label="원고" value={text ?? article.draft} onChange={e => setText(e.target.value)} /></label>
+    <label>원고<textarea className="blog-draft" aria-label="원고" readOnly={working} value={edit?.text ?? article.draft}
+      onChange={e => setEdit(e.target.value === from.draft ? null : { text: e.target.value, from })} /></label>
     <div className="blog-row">
-      <button type="button" className="button primary" disabled={working || !dirty} onClick={save}>저장</button>
+      <button type="button" className="button primary" disabled={working || !edit} onClick={save}>저장</button>
       <button type="button" className="button" onClick={leave}>취소</button>
       <span className="muted">저장하면 검수 결과가 지워집니다</span>
     </div>
+    {changed ? <p role="status">다른 창에서 글이 바뀌었습니다. 쓰던 글은 그대로 두었지만 저장할 수 없습니다. 복사한 뒤 "← 결과로"를 눌러 새 글에서 다시 고치세요.</p>
+      : running && <p role="status">이 글을 다시 쓰거나 검수하는 중입니다. 끝난 뒤에 저장하세요.</p>}
     {children}
     <details><summary>그림 ({article.figures.length})</summary>
       <ul>{article.figures.map(f => <li key={f.id}><code>{`![${f.alt}](${f.path})`}</code></li>)}</ul>
       <label>설명<input value={caption} onChange={e => setCaption(e.target.value)} /></label>
       <label>PNG<input type="file" accept="image/png" onChange={e => setFile(e.target.files?.[0] ?? null)} /></label>
-      <button type="button" className="button" disabled={working || dirty || !file || !caption.trim()} onClick={() => void attach()}>그림 등록</button>
-      {dirty && <p className="muted">원고를 저장한 뒤 그림을 등록할 수 있습니다. 그림의 참조는 원고 끝에 붙습니다.</p>}
+      <button type="button" className="button" disabled={working || !!edit || !file || !caption.trim()} onClick={() => void attach()}>그림 등록</button>
+      {edit && <p className="muted">원고를 저장한 뒤 그림을 등록할 수 있습니다. 그림의 참조는 원고 끝에 붙습니다.</p>}
       {notice && <p role="alert">{notice}</p>}
     </details>
   </div>;
