@@ -207,7 +207,8 @@ apply_cleanup() {
     if [[ -d "${path}" ]]; then
       git worktree remove "${path}"
     fi
-    if [[ "${explicit_target}" == "true" ]]; then
+    # `git branch -d` compares with the local HEAD or the upstream, not with the base, so check the base here.
+    if [[ "${explicit_target}" == "true" ]] || branch_is_merged_into_base "${branch_name}"; then
       git branch -D "${branch_name}"
     else
       git branch -d "${branch_name}"
@@ -411,13 +412,14 @@ process_entry() {
     fi
   fi
 
+  if [[ "${path_locked}" == "true" ]]; then
+    # Git does not remove or prune a locked worktree, so its branch cannot be deleted.
+    report_cleanup "skip" "locked worktree; unlock it to clean up" "${path}" "${branch_name}"
+    skipped_count=$((skipped_count + 1))
+    return 0
+  fi
+
   if [[ "${path_missing}" == "true" ]]; then
-    if [[ "${path_locked}" == "true" ]]; then
-      # `git worktree prune` keeps a locked entry, so its branch cannot be deleted.
-      report_cleanup "skip" "locked worktree with a missing path; unlock it to clean up" "${path}" "${branch_name}"
-      skipped_count=$((skipped_count + 1))
-      return 0
-    fi
     if [[ "${apply_mode}" == "true" ]]; then
       pending_paths+=("${path}")
       pending_branches+=("${branch_name}")
