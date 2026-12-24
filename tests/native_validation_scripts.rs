@@ -2134,6 +2134,24 @@ printf '200'
 }
 
 #[test]
+fn gh_akra_writes_valid_json_for_text_with_control_characters() {
+    let output = Command::new("bash")
+        .arg("-c")
+        .arg(r#"eval "$(sed -n '/^json_escape() {$/,/^}$/p' "$1")"; json_escape "$2""#)
+        .arg("json_escape")
+        .arg(repo_root().join("scripts/gh-akra.sh"))
+        .arg("\u{1b}[31m\"작업\"\u{7}\\\tone\r\ntwo\u{7f}")
+        .output()
+        .expect("json_escape should run");
+    assert_success(&output, "gh-akra json_escape");
+    let json = format!("\"{}\"", String::from_utf8_lossy(&output.stdout));
+    assert_eq!(
+        serde_json::from_str::<String>(&json).expect("the payload should be valid JSON"),
+        "[31m\"작업\"\\\tone\r\ntwo"
+    );
+}
+
+#[test]
 fn gh_akra_auth_status_rejects_removed_legacy_file_scan_outside_repo() {
     let root = make_records_dir();
     let bin_dir = root.join("bin");

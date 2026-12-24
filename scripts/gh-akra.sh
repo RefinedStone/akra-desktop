@@ -224,6 +224,8 @@ json_escape() {
   value="${value//$'\n'/\\n}"
   value="${value//$'\r'/\\r}"
   value="${value//$'\t'/\\t}"
+  # JSON refuses the other control characters, for example ESC from pasted terminal text.
+  value="${value//[[:cntrl:]]/}"
   printf '%s' "${value}"
 }
 

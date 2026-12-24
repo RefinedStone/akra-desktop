@@ -2715,9 +2715,9 @@ printf '%s\n' 'trusted-helper-executed'
             .collect::<String>();
         assert_eq!(
             digest,
-            "2899dd07cc925476d72f5a04572b87a030922f6e4f8966890c813e488837fcaa"
+            "cb4cd4555ba21a98bc04b1cfaae51f24e0d31e8b26611305720ce7555a70a82f"
         );
-        assert_eq!(EMBEDDED_GITHUB_HELPER.len(), 41_208);
+        assert_eq!(EMBEDDED_GITHUB_HELPER.len(), 41_331);
     }
 
     #[test]
