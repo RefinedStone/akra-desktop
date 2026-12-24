@@ -292,7 +292,13 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     };
   }, [home, editingGoal]);
 
+  /** 읽는 중인 이미지가 있으면 보내지 않는다. 보내면 그 이미지가 빠지고 다음 초안에 붙는다. */
+  const refuseWhileReading = (): boolean => {
+    if (pendingReads.current > 0) setError("이미지를 읽는 중입니다. 잠시 후 다시 시도하세요.");
+    return pendingReads.current > 0;
+  };
   const send = (approval?: TurnContextApproval) => {
+    if (refuseWhileReading()) return;
     const text = draft;
     const textRevision = useUiStore.getState().draftTextRevisions[draftKey] ?? 0;
     const sent = attachments;
@@ -546,6 +552,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   const sendTitle = steerBlocked ? "응답 대기 중" : inProgress ? "진행 중인 작업에 추가" : "지금 보내기";
   const sendArmed = useArmedAction("composer/send");
   const reserve = () => {
+    if (refuseWhileReading()) return;
     const queue = actions.queueMessage;
     const included = files?.some(item => item.included);
     // 예약은 칩의 위치를 싣지 않는다. 켜 둔 칩이 조용히 빠지지 않게 예약을 막는다.
@@ -579,10 +586,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
         {!editor && blocker && actions.openGoal && (draft.trim() || attachments.length > 0 || rejected) ? <div className="composer-blocked" data-testid="blocked-send">
           <span role="status"><strong title={blocker.goal}>{blocker.goal}</strong> · {blockedSendLabel(blocker)}</span>
           <button type="button" className="button" disabled={sending} onClick={() => {
-            if (pendingReads.current) {
-              setError("이미지를 읽는 중입니다. 잠시 후 다시 시도하세요.");
-              return;
-            }
+            if (refuseWhileReading()) return;
             if (attachments.length && blocker.threadId !== transcript?.threadId) {
               useGoalFeed.setState({ returnImages: { key: draftKey, images: attachments } });
             }
