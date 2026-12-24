@@ -839,7 +839,7 @@ ipcMain.handle(IPC_CHANNELS.gitOperator, (event, cwd:unknown, action:unknown, br
   const window = BrowserWindow.fromWebContents(event.sender);
   const frame = event.senderFrame;
   if (!window || !mainWindows.has(window) || !frame || frame !== event.sender.mainFrame || !isAppUrl(frame.url,event.sender)) throw new Error("앱 기본 창에서 요청하십시오.");
-  return gitOperator(event,repositoryRoot(),{cwd,action,branch});
+  return gitOperator(event,gatewayContext(),{cwd,action,branch});
 });
 ipcMain.handle(IPC_CHANNELS.gitPush, async (event, cwd: unknown) => {
   const planned = await planPush(cwd);
