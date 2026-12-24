@@ -2,7 +2,6 @@ use std::sync::atomic::Ordering;
 
 use super::*;
 use crate::adapter::outbound::db::SqliteIssueAutomationStoreAdapter;
-use crate::adapter::outbound::filesystem::RepositoryKernelLockAdapter;
 use crate::application::port::outbound::issue_automation_policy_source_port::IssueAutomationPolicySourcePort;
 use crate::application::port::outbound::issue_automation_store_port::IssueAutomationStorePort;
 use crate::application::port::outbound::issue_work_execution_port::{
@@ -17,7 +16,6 @@ use crate::domain::issue_automation::binding_pause::{
 use crate::domain::issue_automation::coordinator::IssueWorkOrder;
 use crate::domain::issue_automation::{IssueAutomationBinding, IssueAutomationBindingId};
 use crate::domain::issue_work::{IssueProjectScope, IssueProvider};
-use crate::domain::planning::PlanningAuthorityLocation;
 
 struct NoPolicy;
 impl IssueAutomationPolicySourcePort for NoPolicy {
@@ -63,28 +61,7 @@ impl KernelEventLogPort for Log {
 }
 
 #[test]
-fn tui_attachment_keeps_known_open_binding_and_ordinary_runtime_without_an_issue_observer() {
-    assert_tui_binding_owner(TuiOwnerCase::Matching);
-}
-
-#[test]
-fn tui_without_kernel_owner_keeps_issue_admission_closed_and_pause_facts_unchanged() {
-    assert_tui_binding_owner(TuiOwnerCase::Missing);
-}
-
-#[test]
-fn tui_with_another_repository_owner_keeps_issue_admission_closed_and_pause_facts_unchanged() {
-    assert_tui_binding_owner(TuiOwnerCase::Mismatched);
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TuiOwnerCase {
-    Matching,
-    Missing,
-    Mismatched,
-}
-
-fn assert_tui_binding_owner(owner_case: TuiOwnerCase) {
+fn the_runtime_keeps_a_known_open_binding_until_it_is_dropped_without_an_issue_observer() {
     let root = crate::test_utils::platform_safe_temp_dir()
         .join(format!("pause-tui-{:016x}", rand::random::<u64>()));
     crate::private_directory::ensure_private_directory(&root).unwrap();
@@ -141,61 +118,7 @@ fn assert_tui_binding_owner(owner_case: TuiOwnerCase) {
         Arc::new(NoExecution),
         admission.clone(),
     ));
-    let target = crate::composition::production::RepositoryKernelTarget {
-        repository_key: "a".repeat(64),
-        workspace_root: workspace.clone(),
-        execution_root: workspace.clone(),
-    };
-    let kernel_lock = match owner_case {
-        TuiOwnerCase::Missing => None,
-        TuiOwnerCase::Matching | TuiOwnerCase::Mismatched => {
-            let (lock_workspace, lock_runtime, repository_identity) =
-                if owner_case == TuiOwnerCase::Matching {
-                    (
-                        root.clone(),
-                        runtime_dir.clone(),
-                        target.repository_key.clone(),
-                    )
-                } else {
-                    (
-                        root.join("other-repository"),
-                        root.join("other-runtime"),
-                        "b".repeat(64),
-                    )
-                };
-            crate::private_directory::ensure_private_directory(&lock_workspace).unwrap();
-            crate::private_directory::ensure_private_directory(&lock_runtime).unwrap();
-            let lock_workspace = lock_workspace.to_string_lossy().into_owned();
-            Some(
-                RepositoryKernelLockAdapter::acquire(
-                    PlanningAuthorityLocation {
-                        workspace_root: lock_workspace.clone(),
-                        canonical_repo_root: lock_workspace.clone(),
-                        repository_identity,
-                        runtime_dir: lock_runtime.to_string_lossy().into_owned(),
-                        authority_store_path: lock_runtime
-                            .join("authority.sqlite")
-                            .to_string_lossy()
-                            .into_owned(),
-                    },
-                    &lock_workspace,
-                )
-                .unwrap(),
-            )
-        }
-    };
-    let before_states: Vec<_> = ids.iter().map(|id| service.state(id).unwrap()).collect();
-    let before_events = store
-        .pending_issue_binding_pause_events(&workspace, 64)
-        .unwrap();
-    assert_eq!(before_events.len(), 1);
-    let restored = crate::composition::production::restore_native_tui_issue_bindings(
-        kernel_lock.as_ref(),
-        &target,
-        service.as_ref(),
-        admission.as_ref(),
-    );
-    assert_eq!(restored, owner_case == TuiOwnerCase::Matching);
+    service.recover_before_runtime().unwrap();
     let planning = test_planning_services(Arc::new(FilesystemPlanningWorkspaceAdapter::new()));
     let parallel = ParallelModeControlPlaneComposition::new(
         crate::test_utils::kernel_services::test_parallel_mode_service().with_issue_binding_admission(admission.clone(), store.clone()),
@@ -208,40 +131,21 @@ fn assert_tui_binding_owner(owner_case: TuiOwnerCase) {
         ConversationService::new(port.clone()),
         parallel,
     );
-    let application = if restored {
-        application.with_issue_binding_pause(
+    let mut bound = application
+        .with_issue_binding_pause(
             service.clone(),
             admission.clone(),
             workspace.clone(),
             Arc::new(Log::default()),
         )
-    } else {
-        application
-    };
-    let mut bound = application.bind_client_runtime();
+        .bind_client_runtime();
     assert!(bound.client_runtime.issue_observer.is_none());
-    let active = if restored {
-        assert!(Arc::ptr_eq(
-            bound.client_runtime.binding_admission.as_ref().unwrap(),
-            &admission
-        ));
-        let open = admission.capture(&ids[0]).unwrap();
-        Some(admission.acquire(&ids[0], open).unwrap())
-    } else {
-        assert!(bound.client_runtime.binding_pause.is_none());
-        assert!(bound.client_runtime.binding_admission.is_none());
-        assert!(admission.capture(&ids[0]).is_err());
-        assert!(
-            admission
-                .acquire(&ids[0], before_states[0].revision)
-                .is_err()
-        );
-        assert!(
-            service.recover_before_runtime().is_err(),
-            "a later state read cannot manufacture ownership"
-        );
-        None
-    };
+    assert!(Arc::ptr_eq(
+        bound.client_runtime.binding_admission.as_ref().unwrap(),
+        &admission
+    ));
+    let open = admission.capture(&ids[0]).unwrap();
+    let active = admission.acquire(&ids[0], open).unwrap();
     assert!(admission.capture(&ids[1]).is_err());
     assert!(admission.capture(&ids[2]).is_err());
     assert!(
@@ -249,9 +153,7 @@ fn assert_tui_binding_owner(owner_case: TuiOwnerCase) {
             .capture(&IssueAutomationBindingId::new("unknown").unwrap())
             .is_err()
     );
-    if restored {
-        assert!(bound.client_runtime.has_remaining_work());
-    }
+    assert!(bound.client_runtime.has_remaining_work());
     let _ = bound
         .client_runtime
         .dispatch_client_event(NativeClientEvent::core(CoreInput::Command(
@@ -266,38 +168,19 @@ fn assert_tui_binding_owner(owner_case: TuiOwnerCase) {
             .auto_follow
             .max_auto_turns,
         2,
-        "ordinary TUI input remains available without an issue owner"
+        "ordinary input remains available without an issue observer"
     );
-    if let Some(active) = &active {
-        assert!(
-            active.validate().is_ok(),
-            "ordinary runtime input cannot close another open binding"
-        );
-    }
+    assert!(
+        active.validate().is_ok(),
+        "ordinary runtime input cannot close another open binding"
+    );
     drop(bound);
-    if let Some(active) = &active {
-        assert!(
-            active.validate().is_err(),
-            "TUI Drop closes the shared owner even while a guard survives"
-        );
-    }
+    assert!(
+        active.validate().is_err(),
+        "dropping the runtime closes the shared owner even while a guard survives"
+    );
     drop(active);
-    let after_states: Vec<_> = ids.iter().map(|id| service.state(id).unwrap()).collect();
-    assert!(after_states[1].paused);
-    if !restored {
-        assert_eq!(
-            after_states, before_states,
-            "an unowned TUI preserves durable pause facts"
-        );
-        assert_eq!(
-            store
-                .pending_issue_binding_pause_events(&workspace, 64)
-                .unwrap(),
-            before_events,
-            "an unowned fallback must leave completion ACKs to the actual owner"
-        );
-    }
-    drop(kernel_lock);
+    assert!(service.state(&ids[1]).unwrap().paused);
     drop(service);
     drop(store);
     std::fs::remove_dir_all(root).unwrap();

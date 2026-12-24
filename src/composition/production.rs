@@ -1133,38 +1133,6 @@ mod gateway_startup;
 pub(crate) use gateway_startup::{prepare_cli_gateway, start_local_gateway, stop_local_gateway};
 pub(crate) mod gateway_threads;
 
-/// 잠금 파일 오류(경합이 아닌 오류)는 이전 개입의 planning fence를 복구한 경우에만 우회한다.
-/// 복구 실패는 runtime 시작을 막고, 복구 성공 시 경고를 남긴 뒤 잠금 없이 시작한다.
-#[cfg(test)]
-fn acquire_native_tui_kernel_lock_for_workspace(
-    workspace_dir: &str,
-) -> Result<Option<RepositoryKernelLock>> {
-    match acquire_repository_kernel_lock(workspace_dir) {
-        Ok(lock) => {
-            recover_pending_issue_interventions(workspace_dir)?;
-            Ok(Some(lock))
-        }
-        Err(error) if error.downcast_ref::<RepositoryKernelLockHeld>().is_some() => Err(error),
-        // A blocked workspace move must stop startup; the lockless fallback would read a half-moved layout.
-        Err(error)
-            if error
-                .downcast_ref::<crate::adapter::outbound::filesystem::WorkspaceLayoutMigrationError>()
-                .is_some() =>
-        {
-            Err(error)
-        }
-        Err(error) => {
-            // 잠금 없이 시작하는 기존 fallback도 durable 제어 fence를 건너뛰지는 않는다.
-            recover_pending_issue_interventions(workspace_dir)?;
-            tracing::warn!(
-                error = %format!("{error:#}"),
-                "kernel lock unavailable; the TUI starts without it"
-            );
-            Ok(None)
-        }
-    }
-}
-
 /// 잠금 획득 또는 잠금 파일 오류 fallback에서 runtime을 만들기 전에 호출한다.
 /// 수집 Off에서도 이전 제어 intent의 planning fence가 실행보다 먼저 적용되어야 한다.
 /// 조립/복구는 새 worker나 모델 턴을 시작하지 않는다.
@@ -1209,29 +1177,6 @@ fn recover_issue_interventions_in_primary_checkout(workspace_dir: &str) -> Resul
         Arc::new(crate::application::port::outbound::issue_work_steering_port::UnavailableIssueWorkSteering),
     ).recover_before_runtime()?;
     Ok(workspace)
-}
-
-/// Only the OS owner of this exact repository may restore an open admission graph.
-#[cfg(test)]
-pub(crate) fn restore_native_tui_issue_bindings(
-    kernel_lock: Option<&RepositoryKernelLock>,
-    target: &RepositoryKernelTarget,
-    pause: &crate::application::service::issue_binding_pause::IssueBindingPauseService,
-    admission: &crate::application::service::issue_binding_admission::IssueBindingAdmission,
-) -> bool {
-    if kernel_lock.is_none_or(|lock| lock.repository_key() != target.repository_key.as_str()) {
-        admission.close_all();
-        tracing::warn!("TUI does not own this repository kernel; issue automation remains closed");
-        return false;
-    }
-    if pause.recover_before_runtime().is_err() {
-        admission.close_all();
-        tracing::warn!(
-            "TUI issue binding recovery is unavailable; issue automation remains closed"
-        );
-        return false;
-    }
-    true
 }
 
 /// 커널의 판단 사건 기록이다 (plan 19 Q3-1). planning SQLite 의 `kernel_events` 표이다.
@@ -2726,7 +2671,7 @@ mod tests {
     }
 
     #[test]
-    fn tui_startup_from_linked_worktree_recovers_the_primary_checkout_pending_hold() {
+    fn startup_from_a_linked_worktree_recovers_the_primary_checkout_pending_hold() {
         let workspace = TempWorkspace::new("tui-issue-recovery-primary");
         initialize_git_workspace(&workspace);
         let linked = TempWorkspace::new("tui-issue-recovery-linked");
@@ -2760,116 +2705,53 @@ mod tests {
             canonical
         );
 
-        // This is the production lock/recovery entry. No runtime or app-server is constructed.
-        let lock = acquire_native_tui_kernel_lock_for_workspace(linked_dir)
-            .expect("linked-worktree startup recovers its repository's control intents")
-            .expect("the fixture kernel lock is free");
+        // No runtime or app-server is constructed.
+        recover_pending_issue_interventions(linked_dir)
+            .expect("linked-worktree startup recovers its repository's control intents");
         assert_startup_hold_recovered(&canonical, &store, &request);
-        drop(lock);
     }
 
     #[test]
-    fn tui_startup_lock_file_failure_requires_pending_hold_recovery_to_succeed() {
-        for broken_planning_control in [false, true] {
-            let workspace = TempWorkspace::new("tui-issue-recovery-lock-error");
-            initialize_git_workspace(&workspace);
-            let (canonical, store, request) = pending_issue_hold_for_startup(&workspace);
-            let location =
-                SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(&canonical)
-                    .unwrap();
-            let lock_path = Path::new(&location.runtime_dir).join("kernel.lock");
-            std::fs::create_dir(&lock_path).expect("a directory must block opening kernel.lock");
-            if broken_planning_control {
-                let connection =
-                    rusqlite::Connection::open(&location.authority_store_path).unwrap();
-                connection.execute(
-                    "INSERT INTO planning_work_order_controls (work_order_id, control_json) VALUES (?1, ?2)",
-                    rusqlite::params![issue_work_order_id(&request.issue), "invalid-control-json"],
-                ).unwrap();
-            }
-            let lock_error = acquire_repository_kernel_lock(&canonical)
-                .expect_err("the fixture must take the non-contention lock error path");
-            assert!(
-                lock_error
-                    .downcast_ref::<RepositoryKernelLockHeld>()
-                    .is_none()
-            );
-            assert!(format!("{lock_error:#}").contains("kernel.lock"));
-
-            let result = acquire_native_tui_kernel_lock_for_workspace(&canonical);
-            if broken_planning_control {
-                let error = result.expect_err("a failed planning fence must block runtime startup");
-                assert!(
-                    format!("{error:#}").contains("invalid work control record"),
-                    "{error:#}"
-                );
-                assert!(
-                    store
-                        .get_issue_intervention(&canonical, &request.command_id)
-                        .unwrap()
-                        .unwrap()
-                        .receipt
-                        .is_none()
-                );
-                assert_eq!(
-                    store.pending_issue_interventions(&canonical).unwrap().len(),
-                    1
-                );
-                assert!(
-                    !store
-                        .get_issue(&canonical, &request.issue)
-                        .unwrap()
-                        .unwrap()
-                        .flags()
-                        .held
-                );
-            } else {
-                assert!(
-                    result
-                        .expect("a recovered hold permits the existing lock fallback")
-                        .is_none()
-                );
-                assert_startup_hold_recovered(&canonical, &store, &request);
-            }
-            std::fs::remove_dir(&lock_path).unwrap();
-        }
-    }
-
-    #[test]
-    fn tui_startup_refuses_a_repository_whose_kernel_runs_in_another_process() {
-        // plan 18 K3-4: the TUI shows the reason and exits before it opens the screen.
-        let workspace = TempWorkspace::new("tui-kernel-lock-held");
+    fn startup_fails_when_the_planning_fence_of_a_pending_hold_cannot_be_read() {
+        let workspace = TempWorkspace::new("issue-recovery-broken-control");
         initialize_git_workspace(&workspace);
-        let workspace_dir = workspace.path().display().to_string();
-        let _kernel = acquire_repository_kernel_lock(&workspace_dir).expect("kernel lock");
+        let (canonical, store, request) = pending_issue_hold_for_startup(&workspace);
+        let location =
+            SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(&canonical).unwrap();
+        rusqlite::Connection::open(&location.authority_store_path)
+            .unwrap()
+            .execute(
+                "INSERT INTO planning_work_order_controls (work_order_id, control_json) VALUES (?1, ?2)",
+                rusqlite::params![issue_work_order_id(&request.issue), "invalid-control-json"],
+            )
+            .unwrap();
 
-        let error = acquire_native_tui_kernel_lock_for_workspace(&workspace_dir)
-            .expect_err("the TUI must not start a second kernel for the repository");
+        let error = recover_pending_issue_interventions(&canonical)
+            .expect_err("a failed planning fence must block runtime startup");
 
-        let message = format!("{error:#}");
         assert!(
-            message.starts_with("another Akra kernel already runs for repository")
-                && message.contains("kernel.lock")
-                && message.contains("Close that process and try again"),
-            "{message}"
+            format!("{error:#}").contains("invalid work control record"),
+            "{error:#}"
         );
-    }
-
-    #[test]
-    fn tui_startup_keeps_running_without_the_lock_when_the_lock_file_cannot_open() {
-        let workspace = TempWorkspace::new("tui-kernel-lock-broken");
-        let workspace_dir = workspace.path().display().to_string();
-        let lock_path =
-            SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(&workspace_dir)
-                .map(|location| Path::new(&location.runtime_dir).join("kernel.lock"))
-                .expect("runtime directory should be prepared");
-        let _ = std::fs::remove_file(&lock_path);
-        std::fs::create_dir_all(&lock_path).expect("a directory blocks the lock file");
-
-        let lock = acquire_native_tui_kernel_lock_for_workspace(&workspace_dir)
-            .expect("a broken lock file does not stop the TUI");
-
-        assert!(lock.is_none());
-        let _ = std::fs::remove_dir(&lock_path);
+        assert!(
+            store
+                .get_issue_intervention(&canonical, &request.command_id)
+                .unwrap()
+                .unwrap()
+                .receipt
+                .is_none()
+        );
+        assert_eq!(
+            store.pending_issue_interventions(&canonical).unwrap().len(),
+            1
+        );
+        assert!(
+            !store
+                .get_issue(&canonical, &request.issue)
+                .unwrap()
+                .unwrap()
+                .flags()
+                .held
+        );
     }
 }

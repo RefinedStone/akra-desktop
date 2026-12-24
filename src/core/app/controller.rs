@@ -1832,20 +1832,6 @@ impl CoreController {
         correlation
     }
 
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn test_post_turn_evaluation_is_in_flight(
-        &self,
-        thread_id: &str,
-        completed_turn_id: &str,
-    ) -> bool {
-        self.conversation_turn
-            .active_post_turn_evaluation_correlation()
-            .is_some_and(|active| {
-                active.thread_id == thread_id && active.completed_turn_id == completed_turn_id
-            })
-    }
-
     fn unchanged_outcome(&self) -> CoreDispatchOutcome {
         CoreDispatchOutcome {
             events: Vec::new(),

@@ -72,8 +72,6 @@ use crate::domain::kernel_event::{
     THREAD_PROMPT_QUEUE_KINDS, command_failure_detail, open_approvals, open_queued_thread_prompts,
     restart_closures,
 };
-#[cfg(test)]
-use crate::domain::parallel_mode::ParallelModeAutomationTrigger;
 use crate::domain::planning::PostTurnContinuationAction;
 use crate::kernel::core_effect_runner::CoreEffectRunner;
 use crate::kernel::issue_observer::{
@@ -711,36 +709,6 @@ impl NativeClientRuntime {
             ),
         };
         (Self::from_parts(core, parallel_control_plane), input_sender)
-    }
-
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn new_with_github_review_polling_setup_loader(
-        startup_service: StartupService,
-        session_service: SessionService,
-        conversation_service: ConversationService,
-        planning_feature: PlanningServices,
-        parallel_mode_turn_service: ParallelModeTurnService,
-        parallel_control_plane: ParallelModeControlPlaneComposition,
-        loader: impl Fn(
-            &GithubReviewPollingSetupRequest,
-        )
-            -> anyhow::Result<Option<(GithubPullRequestTarget, GithubReviewPollerService)>>
-        + Send
-        + Sync
-        + 'static,
-    ) -> Self {
-        Self::from_parts(
-            NativeCoreRuntime::new_with_effect_runner_configuration(
-                startup_service,
-                session_service,
-                conversation_service,
-                planning_feature,
-                parallel_mode_turn_service,
-                |runner| runner.with_github_review_polling_setup_loader(loader),
-            ),
-            parallel_control_plane,
-        )
     }
 
     #[must_use = "dispatch outcomes carry projection events that the inbound adapter must apply"]
@@ -2165,26 +2133,8 @@ impl NativeClientRuntime {
     }
 
     #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn last_parallel_automation_trigger(&self) -> Option<ParallelModeAutomationTrigger> {
-        self.parallel_control_plane.last_automation_trigger()
-    }
-
-    #[cfg(test)]
     pub(crate) fn begin_test_turn_submission(&mut self) -> TurnSubmissionCorrelation {
         self.core.runtime.begin_test_turn_submission()
-    }
-
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn test_post_turn_evaluation_is_in_flight(
-        &self,
-        thread_id: &str,
-        completed_turn_id: &str,
-    ) -> bool {
-        self.core
-            .runtime
-            .test_post_turn_evaluation_is_in_flight(thread_id, completed_turn_id)
     }
 
     #[cfg(test)]
@@ -2195,13 +2145,6 @@ impl NativeClientRuntime {
     ) {
         self.parallel_control_plane
             .force_mode_for_test(workspace_directory, enabled);
-    }
-
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn force_parallel_initial_pool_reset_completed_for_test(&self, completed: bool) {
-        self.parallel_control_plane
-            .force_initial_pool_reset_completed_for_test(completed);
     }
 
     #[cfg(test)]
@@ -2224,35 +2167,6 @@ impl NativeClientRuntime {
     {
         self.parallel_control_plane
             .force_supervisor_refresh_in_flight_for_test(workspace_directory, epoch_id)
-    }
-
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn parallel_control_effect_in_flight_for_test(&self) -> bool {
-        self.parallel_control_plane.control_effect_in_flight()
-    }
-
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn parallel_supervisor_refresh_in_flight_for_test(&self) -> bool {
-        self.parallel_control_plane.supervisor_refresh_in_flight()
-    }
-
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn parallel_orchestrator_wake_in_flight_for_test(&self) -> bool {
-        self.parallel_control_plane.orchestrator_wake_in_flight()
-    }
-
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn parallel_supervisor_refresh_due_for_test(
-        &self,
-        now: Instant,
-        activity_pulse_visible: bool,
-    ) -> bool {
-        self.parallel_control_plane
-            .supervisor_refresh_due(now, activity_pulse_visible)
     }
 }
 

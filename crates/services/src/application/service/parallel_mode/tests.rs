@@ -1,6 +1,6 @@
 use super::{
     DEFAULT_PARALLEL_MODE_INTEGRATION_BRANCH, normalize_parallel_mode_integration_branch,
-    parse_https_remote, resolve_parallel_mode_integration_branch, resolve_parent_high_risk_opt_in,
+    resolve_parent_high_risk_opt_in,
 };
 use crate::configuration::integration_branch::resolve_parallel_mode_integration_branch_strict;
 
@@ -19,23 +19,6 @@ fn high_risk_delivery_opt_ins_accept_only_exact_parent_environment_values() {
     }
 }
 
-// HTTPS remote parsing은 git credential fill에 넘길 host/path 정규화의 narrow contract다.
-// SSH remote는 credential fill 대상이 아니므로 push dry-run probe가 별도로 다룬다.
-#[test]
-fn parse_https_remote_extracts_host_and_path() {
-    assert_eq!(
-        parse_https_remote("https://github.com/RefinedStone/codex-exec-loop.git"),
-        Some((
-            "github.com".to_string(),
-            "RefinedStone/codex-exec-loop.git".to_string()
-        ))
-    );
-    assert_eq!(
-        parse_https_remote("git@github.com:RefinedStone/codex-exec-loop.git"),
-        None
-    );
-}
-
 #[test]
 fn parallel_mode_integration_branch_parser_accepts_git_branch_names() {
     assert_eq!(
@@ -51,16 +34,16 @@ fn parallel_mode_integration_branch_parser_accepts_git_branch_names() {
 #[test]
 fn parallel_mode_integration_branch_resolution_prefers_env_then_repo_config_then_default() {
     assert_eq!(
-        resolve_parallel_mode_integration_branch(Some("release/env"), Some("pre-release")),
-        "release/env"
+        resolve_parallel_mode_integration_branch_strict(Some("release/env"), Some("pre-release")),
+        Ok("release/env".to_string())
     );
     assert_eq!(
-        resolve_parallel_mode_integration_branch(None, Some("pre-release")),
-        "pre-release"
+        resolve_parallel_mode_integration_branch_strict(None, Some("pre-release")),
+        Ok("pre-release".to_string())
     );
     assert_eq!(
-        resolve_parallel_mode_integration_branch(None, None),
-        DEFAULT_PARALLEL_MODE_INTEGRATION_BRANCH
+        resolve_parallel_mode_integration_branch_strict(None, None),
+        Ok(DEFAULT_PARALLEL_MODE_INTEGRATION_BRANCH.to_string())
     );
 }
 

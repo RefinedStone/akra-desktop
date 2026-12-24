@@ -202,17 +202,13 @@ reconcile execution은 이번 tick이 실제로 filesystem을 바꿨는지 요�
 */
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PoolReconcileExecution {
-    pub created_baseline_branch: bool,
     pub created_pool_root: bool,
     pub provisioned_slots: usize,
     pub cleaned_slots: usize,
 }
 impl PoolReconcileExecution {
     pub fn has_actions(self) -> bool {
-        self.created_baseline_branch
-            || self.created_pool_root
-            || self.provisioned_slots > 0
-            || self.cleaned_slots > 0
+        self.created_pool_root || self.provisioned_slots > 0 || self.cleaned_slots > 0
     }
 }
 
@@ -1010,13 +1006,7 @@ pub(super) fn reconcile_pool_board_and_context_with_target_locked(
             detail.to_string(),
         ))
     })?;
-    /*
-    pool baseline은 표준 remote branch가 있으면 그 ref에서 갱신한다. fresh repository처럼
-    local/remote 표준 branch가 모두 없으면 reconcile이 현재 workspace HEAD를 표준 branch로
-    seed하고 push한 뒤 slot 출발점을 확정한다.
-    */
     let baseline_head = target.commit_sha.clone();
-    let created_baseline_branch = false;
     let Some(mut worktree_records) = load_worktree_records(runtime, &repo_root) else {
         return Err(Box::new((
             build_blocked_pool_board(
@@ -1229,7 +1219,6 @@ pub(super) fn reconcile_pool_board_and_context_with_target_locked(
             &context.pool_root,
             &target.integration_branch,
             Some(PoolReconcileExecution {
-                created_baseline_branch,
                 created_pool_root,
                 provisioned_slots,
                 cleaned_slots,

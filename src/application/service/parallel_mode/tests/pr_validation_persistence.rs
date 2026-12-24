@@ -84,23 +84,6 @@ impl ParallelModeRuntimePort for ValidationMirrorRuntime {
         None
     }
 
-    fn run_command_with_stdin(
-        &self,
-        _program: &str,
-        _args: &[&str],
-        _stdin_body: &str,
-    ) -> Option<String> {
-        None
-    }
-
-    fn find_executable(&self, _program: &str) -> Option<PathBuf> {
-        None
-    }
-
-    fn gh_auth_status(&self, _repo_root: Option<&str>) -> bool {
-        false
-    }
-
     fn current_timestamp(&self) -> String {
         "2026-08-07T00:00:00Z".to_string()
     }

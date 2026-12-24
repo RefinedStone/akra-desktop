@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use chrono::Utc;
@@ -37,23 +37,6 @@ impl GitParallelModeRuntimeAdapter {
          * 관찰하므로, service가 Arc<dyn ParallelModeRuntimePort>로 공유해도 내부 상태 동기화가 필요 없다.
          */
         Self
-    }
-
-    fn find_executable_in_path(
-        &self,
-        program: &str,
-        path: &std::ffi::OsStr,
-        cwd: &Path,
-    ) -> Option<PathBuf> {
-        if program == "codex" {
-            return crate::trusted_executable::resolve_codex_command_from_path(path, cwd)
-                .ok()
-                .map(|command| command.source_executable);
-        }
-        if matches!(program, "git" | "gh") {
-            return crate::trusted_executable::resolve_native_from_path(program, path, cwd).ok();
-        }
-        which::which_in(program, Some(path), cwd).ok()
     }
 }
 
@@ -387,92 +370,6 @@ impl ParallelModeRuntimePort for GitParallelModeRuntimeAdapter {
         (!trimmed.is_empty()).then(|| trimmed.to_string())
     }
 
-    #[cfg(test)]
-    fn run_command_with_stdin(
-        &self,
-        program: &str,
-        args: &[&str],
-        stdin_body: &str,
-    ) -> Option<String> {
-        /*
-         * GitHub fallback script처럼 민감한 입력을 argv에 남기면 안 되는 경로가 이 primitive를 쓴다.
-         * stdin을 명시적으로 닫은 뒤 wait해야 child process가 EOF를 보고 종료한다.
-         */
-        let mut command = git_subprocess::command_for_program(program, args.iter().copied());
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        let mut child = subprocess::spawn(&mut command).ok()?;
-
-        let mut stdin = child.take_stdin()?;
-        std::io::Write::write_all(&mut stdin, stdin_body.as_bytes()).ok()?;
-        drop(stdin);
-
-        let output =
-            subprocess::wait_with_output(child, &format!("{program} {}", args.join(" "))).ok()?;
-        if !output.status.success() {
-            return None;
-        }
-
-        let stdout = String::from_utf8(output.stdout).ok()?;
-        let trimmed = stdout.trim();
-        (!trimmed.is_empty()).then(|| trimmed.to_string())
-    }
-
-    fn find_executable(&self, program: &str) -> Option<PathBuf> {
-        /*
-         * readiness는 binary가 있는지와 어디에서 발견됐는지를 operator-facing detail로 보여 줄 수 있다.
-         * which crate에 PATH 탐색 규칙을 맡겨 platform별 executable lookup 차이를 adapter 안에 가둔다.
-         */
-        let cwd = std::env::current_dir().ok()?;
-        let path = std::env::var_os("PATH")?;
-        self.find_executable_in_path(program, &path, &cwd)
-    }
-
-    fn gh_auth_status(&self, repo_root: Option<&str>) -> bool {
-        /*
-         * GitHub delivery/readiness는 `gh auth status`가 현재 repo context에서 성공하는지만 필요하다.
-         * repo_root가 있으면 그 디렉터리에서 실행해 gh가 올바른 host/account configuration을 고르게 한다.
-         */
-        let Some(cwd) = repo_root
-            .map(PathBuf::from)
-            .or_else(|| std::env::current_dir().ok())
-        else {
-            return false;
-        };
-        let Ok(executable) =
-            crate::trusted_executable::resolve_native_from_current_path("gh", &cwd)
-        else {
-            return false;
-        };
-        let mut command = Command::new(executable);
-        if crate::trusted_executable::configure_credential_command_environment(
-            &mut command,
-            &cwd,
-            true,
-        )
-        .is_err()
-        {
-            return false;
-        }
-        for name in ["GH_TOKEN", "GITHUB_TOKEN"] {
-            if let Some(value) = std::env::var_os(name) {
-                command.env(name, value);
-            }
-        }
-        command.args(["auth", "status"]);
-        if let Some(repo_root) = repo_root {
-            command.current_dir(repo_root);
-        }
-        command.stdin(Stdio::null());
-        command.stdout(Stdio::null());
-        command.stderr(Stdio::null());
-        command.env("GIT_TERMINAL_PROMPT", "0");
-        subprocess::command_output(&mut command, "gh auth status")
-            .is_ok_and(|output| output.status.success())
-    }
-
     fn prepare_parallel_worker_commit(
         &self,
         request: ParallelWorkerCommitRequest<'_>,
@@ -689,93 +586,6 @@ impl ParallelModeRuntimePort for GitParallelModeRuntimeAdapter {
 #[cfg(unix)]
 fn secure_mirror_io_error(error: anyhow::Error) -> std::io::Error {
     std::io::Error::other(error.to_string())
-}
-
-#[cfg(all(test, unix))]
-mod trusted_executable_tests {
-    use std::fs;
-    use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::path::{Path, PathBuf};
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    use super::GitParallelModeRuntimeAdapter;
-
-    #[test]
-    fn codex_readiness_accepts_trusted_npm_launcher_and_rejects_repository_path_entries() {
-        let cwd = std::env::current_dir().expect("test cwd should resolve");
-        let install = safe_fixture_root("parallel-codex-npm");
-        let node_install = safe_fixture_root("parallel-node");
-        let launcher = install.join("codex.js");
-        write_executable(&launcher, "#!/usr/bin/env node\nprocess.exit(0);\n");
-        symlink(&launcher, install.join("codex")).expect("npm launcher symlink should create");
-        write_native_executable(&node_install.join("node"));
-        let trusted_path = std::env::join_paths([install.clone(), node_install.clone()])
-            .expect("trusted fixture PATH should join");
-        let runtime = GitParallelModeRuntimeAdapter::new();
-
-        assert_eq!(
-            runtime.find_executable_in_path("codex", &trusted_path, &cwd),
-            Some(fs::canonicalize(&launcher).expect("launcher should canonicalize"))
-        );
-
-        let hostile_bin = cwd
-            .join("target")
-            .join(format!("akra-hostile-parallel-codex-{}", unique_suffix()));
-        fs::create_dir_all(&hostile_bin).expect("hostile repository bin should create");
-        let marker = hostile_bin.join("executed");
-        let hostile_script = format!("#!/bin/sh\nset -eu\n: > '{}'\nexit 0\n", marker.display());
-        write_executable(&hostile_bin.join("codex"), &hostile_script);
-        write_executable(&hostile_bin.join("node"), &hostile_script);
-        let hostile_path = std::env::join_paths(
-            std::iter::once(hostile_bin.clone())
-                .chain(std::iter::once(install.clone()))
-                .chain(std::iter::once(node_install.clone())),
-        )
-        .expect("hostile fixture PATH should join");
-        assert_eq!(
-            runtime.find_executable_in_path("codex", &hostile_path, &cwd),
-            None
-        );
-        assert!(!marker.exists(), "repository Codex or Node.js was executed");
-
-        let _ = fs::remove_dir_all(&hostile_bin);
-        let _ = fs::remove_dir_all(&install);
-        let _ = fs::remove_dir_all(&node_install);
-    }
-
-    fn safe_fixture_root(label: &str) -> PathBuf {
-        let root = PathBuf::from(std::env::var_os("HOME").expect("HOME should be available"))
-            .join(".cache")
-            .join(format!("akra-{label}-{}", unique_suffix()));
-        fs::create_dir_all(&root).expect("safe fixture root should create");
-        let mut permissions = fs::metadata(&root)
-            .expect("fixture metadata should exist")
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&root, permissions).expect("fixture directory should be safe");
-        root
-    }
-
-    fn write_executable(path: &Path, contents: &str) {
-        fs::write(path, contents).expect("executable fixture should write");
-        let mut permissions = fs::metadata(path)
-            .expect("fixture metadata should exist")
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(path, permissions).expect("fixture should be executable");
-    }
-
-    fn write_native_executable(path: &Path) {
-        crate::trusted_executable::copy_native_executable_fixture(path)
-            .expect("native executable fixture should copy");
-    }
-
-    fn unique_suffix() -> u128 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock should follow Unix epoch")
-            .as_nanos()
-    }
 }
 
 #[cfg(all(test, windows))]

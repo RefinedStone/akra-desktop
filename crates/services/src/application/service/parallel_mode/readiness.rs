@@ -260,26 +260,6 @@ pub(super) fn blocked_prerequisite_capability(
 }
 
 /*
-credential fill에는 protocol, host, path를 분리해 넘겨야 하므로 HTTPS remote URL을 간단히
-파싱한다. SSH remote는 credential helper가 아니라 `git push --dry-run`으로 검증한다.
-*/
-#[cfg(any(test, feature = "test-support"))]
-pub fn parse_https_remote(push_url: &str) -> Option<(String, String)> {
-    let stripped = push_url.trim().strip_prefix("https://")?;
-    let mut parts = stripped.splitn(2, '/');
-    let host = parts.next()?.trim();
-    let path = parts.next()?.trim();
-    /*
-    The path intentionally keeps the full owner/repo suffix, including `.git` if
-    present, because `git credential fill` keys credentials by host plus path.
-    */
-    if host.is_empty() || path.is_empty() {
-        return None;
-    }
-    Some((host.to_string(), path.to_string()))
-}
-
-/*
 readiness와 pool helper의 low-level command 실행은 interactive prompt를 꺼야 한다.
 `GIT_TERMINAL_PROMPT=0`, null stderr/stdout 정책을 통해 capability check가 사용자 입력을 기다리며
 TUI를 멈추지 않게 한다. 값이 필요한 경우에는 `run_command`, 성공 여부만 필요한 경우에는 이

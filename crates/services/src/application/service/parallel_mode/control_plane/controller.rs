@@ -546,12 +546,6 @@ where
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn force_initial_pool_reset_completed_for_test(&mut self, completed: bool) {
-        self.runtime
-            .force_initial_pool_reset_completed_for_test(completed);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     pub fn force_epoch_for_test(&mut self, workspace_directory: impl Into<String>, epoch_id: u64) {
         let workspace_directory = workspace_directory.into();
         self.runtime

@@ -192,17 +192,6 @@ where
     ) -> crate::core::app::TurnSubmissionCorrelation {
         self.controller.begin_test_turn_submission()
     }
-
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn test_post_turn_evaluation_is_in_flight(
-        &self,
-        thread_id: &str,
-        completed_turn_id: &str,
-    ) -> bool {
-        self.controller
-            .test_post_turn_evaluation_is_in_flight(thread_id, completed_turn_id)
-    }
 }
 
 #[cfg(test)]

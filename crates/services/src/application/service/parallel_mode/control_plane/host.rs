@@ -225,12 +225,6 @@ where
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn force_initial_pool_reset_completed_for_test(&self, completed: bool) {
-        self.service()
-            .force_initial_pool_reset_completed_for_test(completed);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     pub fn force_epoch_for_test(&self, workspace_directory: impl Into<String>, epoch_id: u64) {
         self.service()
             .force_epoch_for_test(workspace_directory, epoch_id);
@@ -270,11 +264,5 @@ where
         &self,
     ) -> Option<crate::domain::parallel_mode::ParallelModeReadinessSnapshot> {
         self.service().readiness_snapshot_for_test()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn supervisor_refresh_due(&self, now: Instant, activity_pulse_visible: bool) -> bool {
-        self.service()
-            .supervisor_refresh_due(now, activity_pulse_visible)
     }
 }
