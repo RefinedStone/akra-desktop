@@ -1592,7 +1592,8 @@ fn distributor_rejects_moved_remote_head_before_integration_attestation() {
     let repo = TempGitRepo::new("dist-moved-head");
     let github =
         FakeGithubAutomationPort::with_integration_remote_head_after_reads(1, MOVED_REMOTE_HEAD);
-    let operations = github.operations.clone();
+    let fake_operations = github.operations.clone();
+    let remote_head_override = github.integration_remote_head_after_reads.clone();
     let service = test_parallel_mode_service_with_github(Arc::new(github));
     enqueue_single_commit_ready_result(&service, &repo, "turn-moved-remote-attestation");
     run_git(&repo.repo_root, &["checkout", "prerelease"]);
@@ -1608,7 +1609,7 @@ fn distributor_rejects_moved_remote_head_before_integration_attestation() {
         }),
         "remote movement after push must fail exact verification: {notices:?}"
     );
-    let operations = operations
+    let operations = fake_operations
         .lock()
         .expect("fake github operations mutex poisoned")
         .clone();
@@ -1645,6 +1646,31 @@ fn distributor_rejects_moved_remote_head_before_integration_attestation() {
         validation.integration_attestation().is_none(),
         "a moved remote head must never acquire integration authority"
     );
+
+    // The fetched target holds the pushed result, so the next pass finishes the delivery.
+    *remote_head_override.lock().unwrap() = None;
+    let recovered = service
+        .process_distributor_queue(&repo.workspace_dir())
+        .expect("the interrupted delivery should finish");
+    assert!(
+        fake_operations
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|operation| operation == "close-pr:77"),
+        "{recovered:?}"
+    );
+    let validation = SqlitePlanningAuthorityAdapter::load_runtime_pr_validation_record_for_pr(
+        &repo.workspace_dir(),
+        77,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(validation.integration_attestation().is_some());
+    assert_eq!(
+        authority_queue_record(&repo).queue_state,
+        ParallelModeQueueItemState::Done
+    );
 }
 
 #[test]
@@ -1652,6 +1678,8 @@ fn distributor_blocks_when_pull_request_close_fails_after_integration_push() {
     let repo = TempGitRepo::new("distributor-pr-close-failure");
     let github = FakeGithubAutomationPort::with_close_error("close rejected by policy");
     let operations = github.operations.clone();
+    let close_error = github.close_error.clone();
+    let source_branch_cleanup_calls = github.source_branch_cleanup_calls.clone();
     let service = test_parallel_mode_service_with_github(Arc::new(github));
     let lease = enqueue_single_commit_ready_result(&service, &repo, "turn-pr-close-failure");
     run_git(&repo.repo_root, &["checkout", "prerelease"]);
@@ -1712,6 +1740,83 @@ fn distributor_blocks_when_pull_request_close_fails_after_integration_push() {
             .method(),
         IntegrationMethod::DistributorCherryPick
     );
+    assert_eq!(*source_branch_cleanup_calls.lock().unwrap(), 0);
+
+    *close_error.lock().unwrap() = None;
+    let recovered = service
+        .process_distributor_queue(&repo.workspace_dir())
+        .expect("the interrupted delivery should finish");
+    let count = |expected: &str| {
+        operations
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|operation| operation.as_str() == expected)
+            .count()
+    };
+    assert_eq!(count("close-pr:77"), 2, "{recovered:?}");
+    assert_eq!(count("push-integration:prerelease"), 1, "{recovered:?}");
+    assert_eq!(*source_branch_cleanup_calls.lock().unwrap(), 1);
+    assert_eq!(
+        authority_queue_record(&repo).queue_state,
+        ParallelModeQueueItemState::Done,
+        "{recovered:?}"
+    );
+}
+
+#[test]
+fn a_pull_request_that_never_closes_releases_its_slot_after_the_last_retry() {
+    let repo = TempGitRepo::new("distributor-pr-close-refused");
+    let github = FakeGithubAutomationPort::with_close_error("close rejected by policy");
+    let operations = github.operations.clone();
+    let source_branch_cleanup_calls = github.source_branch_cleanup_calls.clone();
+    let service = test_parallel_mode_service_with_github(Arc::new(github));
+    enqueue_single_commit_ready_result(&service, &repo, "turn-pr-close-refused");
+    let process = || {
+        service
+            .process_distributor_queue(&repo.workspace_dir())
+            .expect("distributor queue should process")
+    };
+    process();
+    let mut record = authority_queue_record(&repo);
+    record.retry_attempts = 1;
+    record.retry_not_before = Some("2999-01-01T00:00:00Z".to_string());
+    SqlitePlanningAuthorityAdapter::upsert_runtime_distributor_queue_record(
+        &repo.workspace_dir(),
+        &record,
+    )
+    .expect("deferred close fixture should persist");
+    let operations_before = operations.lock().unwrap().len();
+    process();
+    assert_eq!(operations.lock().unwrap().len(), operations_before);
+    assert_eq!(
+        authority_queue_record(&repo).queue_state,
+        ParallelModeQueueItemState::Blocked
+    );
+
+    record.retry_attempts = 8;
+    record.retry_not_before = None;
+    SqlitePlanningAuthorityAdapter::upsert_runtime_distributor_queue_record(
+        &repo.workspace_dir(),
+        &record,
+    )
+    .expect("exhausted close fixture should persist");
+    let released = process();
+
+    let record = authority_queue_record(&repo);
+    assert_eq!(
+        record.queue_state,
+        ParallelModeQueueItemState::Done,
+        "{released:?}"
+    );
+    assert!(
+        record
+            .recovery_note
+            .as_deref()
+            .is_some_and(|note| note.contains("close rejected by policy")),
+        "{record:?}"
+    );
+    assert_eq!(*source_branch_cleanup_calls.lock().unwrap(), 0);
 }
 
 #[test]

@@ -77,6 +77,7 @@ pub(super) fn process_distributor_queue_record(
     automation_permit: Option<&ParallelModeAutomationPermit>,
     claim_permit: &DistributorQueueHeadClaimPermit,
     integration_target_oid: &str,
+    integration_is_published: bool,
     autonomous_delivery_allowed: &Result<bool, String>,
 ) -> Result<Vec<String>, String> {
     if planning_authority
@@ -131,14 +132,15 @@ pub(super) fn process_distributor_queue_record(
         }
     };
 
-    let delivery_window = matches!(
-        record.queue_state,
-        ParallelModeQueueItemState::Queued
-            | ParallelModeQueueItemState::Pushing
-            | ParallelModeQueueItemState::PrPending
-            | ParallelModeQueueItemState::MergePending
-            | ParallelModeQueueItemState::Integrating
-    );
+    let delivery_window = !integration_is_published
+        && matches!(
+            record.queue_state,
+            ParallelModeQueueItemState::Queued
+                | ParallelModeQueueItemState::Pushing
+                | ParallelModeQueueItemState::PrPending
+                | ParallelModeQueueItemState::MergePending
+                | ParallelModeQueueItemState::Integrating
+        );
     if delivery_window
         && let Err(detail) = validate_frozen_source_workspace(runtime, &resolution, record)
     {
@@ -236,6 +238,21 @@ pub(super) fn process_distributor_queue_record(
     )? {
         notices.push(notice);
         return Ok(notices);
+    }
+    if integration_is_published {
+        notices.push(distributor_finish_integrated_delivery(
+            planning_authority,
+            runtime,
+            &resolution,
+            record,
+            github_automation,
+            automation_permit,
+            claim_permit,
+            &resolution.context.repo_root,
+        )?);
+        if record.queue_state == ParallelModeQueueItemState::Blocked {
+            return Ok(notices);
+        }
     }
     // 이미 Cleaning인 record도 이 경로로 들어와 slot cleanup만 재시도할 수 있다.
     let cleanup_notice = distributor_cleanup_integrated_slot(
@@ -999,6 +1016,45 @@ fn distributor_integrate_branch(
             ),
         );
     }
+    distributor_finish_integrated_delivery(
+        planning_authority,
+        runtime,
+        resolution,
+        record,
+        github_automation,
+        automation_permit,
+        claim_permit,
+        &repo_root,
+    )
+}
+
+/*
+integration push가 원격에서 확인된 뒤에 남는 외부 단계이다. push 직후와, 이 단계를 마치지 못하고
+멈춘 record의 복구가 함께 쓴다. 그래서 각 단계는 이미 끝난 상태에서 다시 실행해도 안전해야 한다.
+같은 증거의 attest는 바뀌지 않고, 닫힌 PR은 다시 닫지 않으며, branch는 고정된 SHA일 때만 지운다.
+*/
+#[allow(clippy::too_many_arguments)]
+fn distributor_finish_integrated_delivery(
+    planning_authority: &dyn PlanningAuthorityPort,
+    runtime: &dyn ParallelModeRuntimePort,
+    resolution: &WorkspaceSlotLeaseResolution,
+    record: &mut ParallelModeDistributorQueueRecord,
+    github_automation: &dyn GithubAutomationPort,
+    automation_permit: Option<&ParallelModeAutomationPermit>,
+    claim_permit: &DistributorQueueHeadClaimPermit,
+    repo_root: &str,
+) -> Result<String, String> {
+    let source_branch = record.effective_source_branch();
+    let source_commit_sha = record.effective_source_commit_sha();
+    let target = record
+        .delivery_target
+        .clone()
+        .expect("validated delivery target must be present");
+    let credential_redacted_push_url = target
+        .credential_redacted_push_url
+        .clone()
+        .expect("validated delivery target must contain a credential-redacted push URL");
+    let integration_branch = target.integration_branch.clone();
     if let Err(error) = super::super::pr_validation::attest_distributor_pr_validation_with_ports(
         planning_authority,
         runtime,
@@ -1021,7 +1077,7 @@ fn distributor_integrate_branch(
         // PR close 전 다시 inspect해 URL을 최신화하고, 이미 닫힌 PR은 close 호출을 생략한다.
         claim_permit.renew("post-integration pull request inspection")?;
         let pull_request = match github_automation.inspect_pull_request_for_delivery_target(
-            &repo_root,
+            repo_root,
             &target.push_remote,
             &credential_redacted_push_url,
             pr_number,
@@ -1083,7 +1139,7 @@ fn distributor_integrate_branch(
             claim_permit.validate_binding_authority()?;
             claim_permit.validate_binding_memory()?;
             if let Err(error) = github_automation.close_pull_request_for_delivery_target(
-                &repo_root,
+                repo_root,
                 &target.push_remote,
                 &credential_redacted_push_url,
                 pr_number,
@@ -1132,7 +1188,7 @@ fn distributor_integrate_branch(
         claim_permit.validate_binding_authority()?;
         claim_permit.validate_binding_memory()?;
         match github_automation.delete_branch_if_unchanged_for_delivery_target(
-            &repo_root,
+            repo_root,
             &target.push_remote,
             &credential_redacted_push_url,
             &source_branch,
@@ -1161,7 +1217,7 @@ fn distributor_integrate_branch(
         delivery_completion_note(
             record.pull_request_number.is_some(),
             &integration_branch,
-            &push_remote,
+            &target.push_remote,
         ),
         source_branch_cleanup_note
     );

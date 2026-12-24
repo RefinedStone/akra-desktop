@@ -5,8 +5,9 @@ use super::pool::{
 use super::{
     FreshPoolIntegrationTargetProof, ParallelModeDeliverySafetyPolicy, PoolRuntimeContext,
     PoolSlotCleanupIdentity, PoolSlotCleanupLeaseAuthority, WorkspaceSlotLeaseResolution,
-    branch_exists, cleanup_slot_to_ref_locked, command_succeeds_with_runtime, current_branch_name,
-    current_timestamp, inspect_slot_git_status_with_runtime, lease_session_key,
+    branch_exists, branch_is_integrated_into, cleanup_slot_to_ref_locked,
+    command_succeeds_with_runtime, current_branch_name, current_timestamp,
+    inspect_slot_git_status_with_runtime, lease_session_key,
     load_pool_runtime_context_with_runtime, record_cleaned_session_detail,
     record_cleanup_pending_session_detail, record_integrating_session_detail,
     record_merge_pending_session_detail, record_merge_queued_session_detail,
@@ -1413,14 +1414,23 @@ impl ParallelModeDistributorService {
                 head.agent_id, head.task_id
             )]);
         };
-        let delivery_started_in_window = matches!(
-            head.queue_state,
-            ParallelModeQueueItemState::Queued
-                | ParallelModeQueueItemState::Pushing
-                | ParallelModeQueueItemState::PrPending
-                | ParallelModeQueueItemState::MergePending
-                | ParallelModeQueueItemState::Integrating
-        );
+        // Recovery leaves a published delivery in `Integrating` until its external steps are done.
+        let integration_is_published = head.queue_state == ParallelModeQueueItemState::Integrating
+            && recorded_integration_is_published(
+                self.parallel_runtime.as_ref(),
+                &context.repo_root,
+                head,
+                &integration_target.commit_sha,
+            );
+        let delivery_started_in_window = !integration_is_published
+            && matches!(
+                head.queue_state,
+                ParallelModeQueueItemState::Queued
+                    | ParallelModeQueueItemState::Pushing
+                    | ParallelModeQueueItemState::PrPending
+                    | ParallelModeQueueItemState::MergePending
+                    | ParallelModeQueueItemState::Integrating
+            );
 
         let mut notices = process_distributor_queue_record(
             self.planning_authority.as_ref(),
@@ -1433,6 +1443,7 @@ impl ParallelModeDistributorService {
             permit,
             &claim_permit,
             &integration_target.commit_sha,
+            integration_is_published,
             &self.delivery_safety_policy.allow_autonomous_delivery,
         )?;
         if head.queue_state == ParallelModeQueueItemState::Done
@@ -1685,6 +1696,7 @@ impl ParallelModeDistributorService {
                         &context,
                         matching_lease.as_ref(),
                         &mut record,
+                        integration_target,
                     )?;
                     context.distributor_queue_records[index] = record;
                     continue;
@@ -1778,6 +1790,7 @@ impl ParallelModeDistributorService {
                     &context,
                     None,
                     &mut record,
+                    integration_target,
                 )?;
                 context.distributor_queue_records[index] = record;
                 continue;
@@ -1804,6 +1817,7 @@ impl ParallelModeDistributorService {
                     &context,
                     matching_lease.as_ref(),
                     &mut record,
+                    integration_target,
                 )?;
                 context.distributor_queue_records[index] = record;
                 continue;
@@ -2471,6 +2485,11 @@ fn is_retryable_distributor_block(detail: &str) -> bool {
         || detail.contains("pull request ensure failed")
         || detail.contains("could not be inspected")
         || detail.contains("could not be reinspected immediately before integration push")
+        || detail.contains("could not be reloaded before close")
+        || (detail.contains("pull request #") && detail.contains(" could not be closed: "))
+        || (detail.contains("integration push succeeded but `")
+            && (detail.contains("` could not be verified;")
+                || detail.contains("` could not be remotely verified: ")))
         || detail.contains("could not be fetched from frozen remote")
         || detail.contains("remote source branch head could not be verified")
         || detail.contains("provider_link default branch could not be verified")
@@ -2569,6 +2588,24 @@ fn queue_record_is_integrated_or_patch_equivalent(
     .is_ok_and(|states| states.iter().all(|(_, equivalent)| *equivalent))
 }
 
+/// The reviewed result itself is on the fetched target. Patch equivalence alone is not enough here:
+/// it does not prove that this delivery made the push.
+fn recorded_integration_is_published(
+    runtime: &dyn ParallelModeRuntimePort,
+    repo_root: &str,
+    record: &ParallelModeDistributorQueueRecord,
+    integration_target_oid: &str,
+) -> bool {
+    record
+        .integration_commit_sha
+        .as_deref()
+        .is_some_and(|commit_sha| {
+            branch_is_integrated_into(runtime, repo_root, commit_sha, integration_target_oid)
+        })
+        && distributor_source_cherry_states(runtime, repo_root, integration_target_oid, record)
+            .is_ok_and(|states| states.iter().all(|(_, equivalent)| *equivalent))
+}
+
 /*
 Queue recovery may mutate a live lease, so every immutable identity field must
 still match the session that created the record. A branch name or worktree path
@@ -2639,7 +2676,48 @@ fn recover_integrated_queue_record(
     context: &PoolRuntimeContext,
     matching_lease: Option<&ParallelModeSlotLeaseSnapshot>,
     record: &mut ParallelModeDistributorQueueRecord,
+    integration_target: &IntegrationTargetProof,
 ) -> Result<(), String> {
+    /*
+    push 뒤에 멈춘 배송은 PR 닫기와 원격 branch 정리가 남아 있다. 여기서 lease를 반환 단계로 넘기면
+    이 단계를 실행할 곳이 없어지므로 Integrating으로 두고 delivery가 이어서 끝내게 한다.
+    */
+    let mut unfinished_delivery = None;
+    if matching_lease.is_some()
+        && !record_is_cleanup_recovery_candidate(record)
+        && !record
+            .integration_note
+            .contains("verified integration evidence could not be attested")
+        && recorded_integration_is_published(
+            runtime,
+            &context.repo_root,
+            record,
+            &integration_target.commit_sha,
+        )
+    {
+        let waits_for_retry = record.queue_state == ParallelModeQueueItemState::Blocked
+            && is_retryable_distributor_block(&record.integration_note);
+        if waits_for_retry && record.retry_attempts >= DISTRIBUTOR_RETRY_MAX_ATTEMPTS {
+            // GitHub가 계속 거절하는 PR 하나가 slot과 queue 전체를 붙잡지 않게 한다.
+            unfinished_delivery = Some(record.integration_note.clone());
+        } else if waits_for_retry && !distributor_retry_is_due(record, Utc::now()) {
+            return Ok(());
+        } else {
+            record.queue_state = ParallelModeQueueItemState::Integrating;
+            record.integration_note = format!(
+                "recovered after restart: branch is already integrated into {} and the remaining delivery steps are pending",
+                integration_target.integration_branch
+            );
+            record.updated_at = current_timestamp();
+            return write_distributor_queue_record(
+                planning_authority,
+                runtime,
+                &context.repo_root,
+                &context.pool_root,
+                record,
+            );
+        }
+    }
     if let Some(lease) = matching_lease {
         if lease.state == ParallelModeSlotLeaseState::Running {
             let mutation_lock =
@@ -2704,6 +2782,11 @@ fn recover_integrated_queue_record(
         "recovered after restart: branch is already integrated into {} and cleanup is pending",
         integration_branch
     );
+    if let Some(detail) = unfinished_delivery {
+        record.recovery_note = Some(format!(
+            "the pull request and its remote branch need a manual close: {detail}"
+        ));
+    }
     record.updated_at = current_timestamp();
     write_distributor_queue_record(
         planning_authority,
