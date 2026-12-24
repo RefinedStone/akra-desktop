@@ -31,7 +31,8 @@
 ## 4. 구현 순서
 
 1. main 이 끊긴 까닭을 `ConnectionState.cause` 로 준다: `gateway` (이어서 세 번 붙지 못함) 또는 `codex` (닫힘 코드 1013). 다시 연결하는
-   동안에도 남고, Codex 가 처음 답하면 없어진다. Gateway 는 Codex 를 찾을 때까지 다시 찾는다.
+   동안에도 남고, Codex 가 처음 답하면 없어진다. Gateway 는 Codex 를 찾을 때까지 다시 찾는다. 닫는 까닭은 클라이언트가 읽은 뒤에 닫는다:
+   Windows 의 진짜 Gateway 에서는 1013 이 1006 으로 도착했다.
 2. 연결되면 `account/read` 를 읽는다 (`refreshToken: false`). `account/login/completed` 와 `account/updated` 가 오면 다시 읽는다. 로그인의
    결과는 `loginId` 로 맞춘다: 다시 누르면 앞 로그인의 취소가 실패로 온다.
 3. 새 스레드 화면의 제목 아래(`home-start`)에 고른 시안을 둔다.
