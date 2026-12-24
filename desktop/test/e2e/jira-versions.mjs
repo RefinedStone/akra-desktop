@@ -1,3 +1,4 @@
+import { closeApp } from "./fixtures/closeApp.mjs";
 import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import {answerIssue, issue as draftFixture} from "./fixtures/issue-draft-service.mjs";
@@ -160,7 +161,5 @@ try {
   assert.equal(JSON.stringify(await app.evaluate(() => globalThis.jiraOwnerFixture.ipc)).includes("token"), false);
   console.log("PASS Gateway-owned Jira account/context, no reverse Desktop version provider, changed/mark-read, secret-free UI/IPC and no model turns");
 } finally {
-  const exited = once(app.process(), "close", { signal: AbortSignal.timeout(15_000) });
-  for (const window of app.windows()) await window.close();
-  await exited; await gateway.close(); await rm(userData, { recursive: true, force: true });
+  await closeApp(app); await gateway.close(); await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
 }

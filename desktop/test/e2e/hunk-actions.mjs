@@ -1,7 +1,7 @@
 // 실제 git 과 Electron IPC 를 사용한다. Gateway 대화와 확인 창의 답만 시험에서 제공한다.
+import { closeApp } from "./fixtures/closeApp.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -117,9 +117,7 @@ try {
   assert.equal(await entry.getByTestId("snapshot-diff").count(), 0);
   console.log("PASS hunk stage preserves earlier staged content; cancel keeps the hunk; discard changes only the chosen unstaged hunk");
 } finally {
-  const exited = once(app.process(), "exit", { signal: AbortSignal.timeout(10_000) });
-  for (const window of app.windows()) await window.close();
-  await exited;
+  await closeApp(app);
   await gateway.close();
   // Windows may release directory handles shortly after the child has exited.
   await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });

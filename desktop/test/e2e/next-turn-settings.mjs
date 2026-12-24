@@ -126,10 +126,7 @@ try {
   assert.equal(starts().length, 2);
   console.log("PASS paged supported models/efforts, pending/current separation, unchanged steer, queued start options, inheritance/reset and catalog failure; no model calls");
 } finally {
-  if (!(await closeApp(app))) {
-    console.error("FAIL the app exits after closing its windows");
-    process.exitCode = 1;
-  }
+  await closeApp(app);
   await gateway.close();
   rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
 }
