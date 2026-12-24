@@ -1059,10 +1059,11 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   `connected: true` only with a real room state: it sends nothing on its own when the channel comes
   up, and it skips a state whose threads are all still `attaching`, because that state does not know
   the turn status yet.
-  Desktop watches the room of every dot. A room that goes from working to idle counts as a reply:
-  Desktop reads the chat again, marks the dot "새 답" in the sidebar until the user opens it, and shows
-  an OS notification without the message text when the user is not looking at that chat. While the
-  dot works, the chat shows a typing mark and the header shows the service's activity label
+  Desktop watches the rooms of the first eight dots and the room of the dot that the user opened. To open a
+  dot beyond that limit, it releases one other room, which then has no live state. A watched room that
+  goes from working to idle counts as a reply: Desktop reads the chat again, marks the dot "새 답" in
+  the sidebar until the user opens it, and shows an OS notification without the message text when the
+  user is not looking at that chat. While the dot works, the chat shows a typing mark and the header shows the service's activity label
   (`crates/outbound/src/adapter/outbound/app_server/cloud_dots_live.rs`). A real send was verified once on 2026-11-14.
   The header shows "새로 고침" only while the live channel is down or after a failed read
   (`desktop/src/renderer/views/DotChat.tsx`, `desktop/src/renderer/views/dotSend.ts`).

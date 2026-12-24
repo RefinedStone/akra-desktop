@@ -49,6 +49,7 @@ import { isDefiniteRejection, JsonRpcClient, JsonRpcError, type JsonRpcId, NO_RE
 import { checkCodexVersion } from "./codexVersion";
 import { ChatHistory } from "./chatHistory";
 import { isCodexLoginUrl } from "../../shared/providerLinks";
+import { SerialQueue } from "../../shared/serialQueue";
 import type { LoginAccountResponse } from "../../shared/protocol/generated/v2/LoginAccountResponse";
 import { applyAccountRead, applyLoginNotification, useCodexLogin } from "./codexLogin";
 import { ACCOUNT_LIMITS_READ, applyAccountLimitsNotification, applyAccountLimitsRead, setAccountLimitsStatus, useAccountLimits } from "./accountLimits";
@@ -208,6 +209,7 @@ const GATEWAY_SERVICE_PREFIXES = ["akra/mcp/", "akra/context/", "akra/dots/", "a
 const DOTS_LIST_METHOD = "akra/dots/list";
 /** 방의 실시간 상태를 보기 시작한다. 그 뒤 `akra/dots/live` 알림이 온다. */
 const DOTS_WATCH_METHOD = "akra/dots/watch";
+const DOTS_UNWATCH_METHOD = "akra/dots/unwatch";
 const DOTS_LIVE_NOTIFICATION = "akra/dots/live";
 /** 세션이 쓰는 메시지 버스이다. `local` 은 `window.akra` 이고, 원격 호스트는 `remoteHostBridge` 이다. */
 export type SessionBridge = Pick<AkraBridge, "send" | "onMessage" | "onConnectionState" | "ready"> & Partial<Pick<AkraBridge, "browser" | "confirmIssueAutomationMode" | "confirmIssueDecision" | "confirmIssueAutonomy" | "confirmIssueBindingResume" | "confirmIssueCommentRequest" | "confirmTaskCriterionWaiver">> & {
@@ -294,6 +296,9 @@ export class DesktopSession {
   /** 접속마다 늘어난다. 이전 접속에서 늦게 끝난 전체 검사는 반영하지 않는다. */
   private listGeneration = 0;
   private readonly chatHistory: ChatHistory | undefined;
+  /** 이 접속에서 실시간 상태를 보는 dot 의 방이다. 보기 시작한 순서이다. */
+  private watchedDotRooms = new Set<string>();
+  private readonly dotWatchQueue = new SerialQueue();
   /**
    * 이 접속에서 받은 보관·삭제와 제목 변경이다. 목록 요청보다 늦게 온 알림이 더 새롭다. 그래서 늦게 끝난 목록
    * 결과(첫 목록, rollout 전체 검사)에 덮어 쓴다. 접속마다 비운다.
@@ -1437,15 +1442,41 @@ export class DesktopSession {
       const response = await this.client.request<{ dots: DotSummary[] }>(DOTS_LIST_METHOD);
       this.store.setDots(response.dots);
       // dot 마다 방의 실시간 상태를 본다. 보는 화면이 없어도 본다: 답이 오면 알림과 안 읽음 표시를 만든다.
-      // 접속마다 다시 요청한다. 실패해도(이전 Gateway 등) 대화 읽기는 된다.
-      for (const dot of response.dots) {
-        if (dot.messagingRoomId !== null) {
-          void this.client.request(DOTS_WATCH_METHOD, { roomId: dot.messagingRoomId }).catch(() => undefined);
-        }
-      }
+      // 접속마다 다시 요청한다. 실패해도(이전 Gateway, 접속마다 8개인 한도 등) 대화 읽기는 된다.
+      this.watchedDotRooms = new Set();
+      void this.dotWatchQueue.run(() => Promise.all(response.dots.map((dot) => dot.messagingRoomId !== null && this.watchDotRoom(dot.messagingRoomId))));
     } catch {
       this.store.setDots([]);
     }
+  }
+
+  private async watchDotRoom(roomId: string): Promise<boolean> {
+    const watched = this.watchedDotRooms;
+    try {
+      await this.client.request(DOTS_WATCH_METHOD, { roomId });
+      watched.add(roomId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 사용자가 연 dot 의 방은 한도를 넘어도 실시간으로 본다: 가장 나중에 보기 시작한 다른 방 하나를 놓는다. */
+  watchOpenedDotRoom(roomId: string): Promise<void> {
+    return this.dotWatchQueue.run(async () => {
+      const watched = this.watchedDotRooms;
+      if (!this.connected || watched.has(roomId) || (await this.watchDotRoom(roomId))) return;
+      const released = [...watched].at(-1);
+      if (released === undefined) return;
+      await this.client.request(DOTS_UNWATCH_METHOD, { roomId: released }).catch(() => undefined);
+      watched.delete(released);
+      if (await this.watchDotRoom(roomId)) {
+        this.store.applyDotLive({ roomId: released, connected: false, working: false, activityLabel: null, usingComputer: false });
+      } else {
+        // 한도가 아닌 까닭으로 거절되었다. 놓은 방을 다시 본다.
+        await this.watchDotRoom(released);
+      }
+    });
   }
 
   /** 목록에 없던 대화를 더한다. 터미널의 Claude 대화는 알림 없이 생긴다 (plan 17 R7 C4). */

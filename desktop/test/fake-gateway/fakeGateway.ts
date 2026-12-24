@@ -291,12 +291,12 @@ export async function startFakeGateway(
   const resolvedRequestIds = new Set<string>();
   /** 서버 요청 id → 그 요청을 받은 접속들과 스레드 id */
   const openServerRequests = new Map<string, { threadId: string; sockets: Set<WebSocket> }>();
-  /** `akra/dots/watch` 로 방을 보는 접속이다. 그 접속에만 `akra/dots/live` 를 민다. */
-  const watchedRooms = new Map<WebSocket, string>();
+  /** `akra/dots/watch` 로 방을 보는 접속이다. 그 접속에만, 가장 나중에 보기 시작한 방의 `akra/dots/live` 를 민다. */
+  const watchedRooms = new Map<WebSocket, Set<string>>();
   let dotLiveConnected = true;
   const chats = new FakeChatHistory(options);
   const pushDotLive = (socket: WebSocket, working: boolean) => {
-    const roomId = watchedRooms.get(socket);
+    const roomId = [...(watchedRooms.get(socket) ?? [])].at(-1);
     if (roomId === undefined || socket.readyState !== socket.OPEN) return;
     socket.send(JSON.stringify({ jsonrpc: "2.0", method: "akra/dots/live", params: { roomId, connected: dotLiveConnected, working, activityLabel: working ? "Thinking" : null, usingComputer: false } }));
   };
@@ -408,9 +408,20 @@ export async function startFakeGateway(
       }
       if (remote && hasId && options.dotMessages && message.method === "akra/dots/watch") {
         const roomId = String((message as { params?: { roomId?: unknown } }).params?.roomId ?? "");
-        watchedRooms.set(socket, roomId);
+        const rooms = watchedRooms.get(socket) ?? new Set<string>();
+        // 진짜 Gateway 의 한도이다 (dots.rs 의 MAX_WATCHED_ROOMS).
+        if (rooms.size >= 8 && !rooms.has(roomId)) {
+          socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32000, message: "this connection already watches the most rooms it can" } }));
+          return;
+        }
+        watchedRooms.set(socket, rooms.add(roomId));
         socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { watching: true } }));
         pushDotLive(socket, false);
+        return;
+      }
+      if (remote && hasId && options.dotMessages && message.method === "akra/dots/unwatch") {
+        watchedRooms.get(socket)?.delete(String((message as { params?: { roomId?: unknown } }).params?.roomId ?? ""));
+        socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { watching: false } }));
         return;
       }
       if (remote && hasId && options.dotMessages && message.method === "akra/dots/send") {

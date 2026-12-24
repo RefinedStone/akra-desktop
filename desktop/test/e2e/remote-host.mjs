@@ -411,6 +411,23 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-testid="dot-composer-input"]')?.value === "");
   await page.getByTestId("dot-dock").getByText("to Mika", { exact: true }).waitFor({ timeout: 5_000 });
   check("a late result reaches the dot that was opened again", true);
+
+  // dot 의 방이 접속마다의 한도(8개)보다 많다. 연 dot 이 다른 방 하나의 자리를 받는다.
+  for (let index = 3; index <= 9; index += 1) dots.push({ ...dots[0], id: `dot-${index}`, displayName: `Dot ${index}`, messagingRoomId: `room-${index}` });
+  await toggleRemoteAgents();
+  await page.getByTestId("remote-host").waitFor({ state: "detached", timeout: 10_000 });
+  let callsBefore = gateway.remoteReceivedMethods.length;
+  await toggleRemoteAgents();
+  await dotEntry("Dot 9").click({ timeout: 15_000 });
+  const releasedOneRoom = async () => {
+    const roomCalls = () => gateway.remoteReceivedMethods.slice(callsBefore).filter((method) => /^akra\/dots\/(un)?watch$/.test(method));
+    for (const until = Date.now() + 15_000; roomCalls().length < 12 && Date.now() < until;) await page.waitForTimeout(100);
+    return roomCalls().join() === [...Array(10).fill("akra/dots/watch"), "akra/dots/unwatch", "akra/dots/watch"].join();
+  };
+  check("opening a dot beyond the watch limit releases one other room", await releasedOneRoom());
+  callsBefore = gateway.remoteReceivedMethods.length;
+  gateway.disconnectClients();
+  check("the open dot is watched again after a reconnection", await releasedOneRoom());
   check("no turn, thread start, or kernel request went to the remote host", !gateway.remoteReceivedMethods.some((method) => method.startsWith("turn/") || method === "thread/start" || method.startsWith("akra/kernel/")));
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);

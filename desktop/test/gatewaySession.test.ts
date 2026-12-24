@@ -422,6 +422,35 @@ describe("a remote host over the fake gateway (plan 25)", () => {
     expect(emptyStore.snapshot.sessionError ?? null).toBeNull();
   });
 
+  it("watches the room of an opened dot beyond the Gateway limit by releasing one other room", async () => {
+    const dots = Array.from({ length: 10 }, (_, index) => ({ id: `dot-${index + 1}`, displayName: `Dot ${index + 1}`, status: "active", kind: "orbit", paused: false, rootThreadId: `thread-${index + 1}`, messagingRoomId: `room-${index + 1}` }));
+    const calls: string[] = [];
+    const fake = await startFakeGateway(uniqueTestEndpoint(), BASIC_RECORDING, { hosts: ["cloud"], dots, dotMessages: [],
+      onRequest: (method, params) => { if (/^akra\/dots\/(un)?watch$/.test(method)) calls.push(`${method.slice("akra/dots/".length)} ${String((params as { roomId?: unknown }).roomId)}`); } });
+    cleanups.push(() => fake.close());
+    const { connection, bridge } = connectBridge(fake.endpoint, undefined, "cloud");
+    const lives: { roomId: string; connected: boolean }[] = [];
+    const store = { ...sessionStore(), applyDotLive: (live: { roomId: string; connected: boolean }) => void lives.push(live) };
+    const session = new DesktopSession({ ...bridge, dotCatalog: true }, store, "test", undefined, true);
+    session.start();
+    cleanups.push(() => session.stop());
+    connection.start();
+    await waitFor(() => calls.length === 10);
+    calls.length = 0;
+
+    // 이미 보는 방은 다시 청하지 않는다.
+    await session.watchOpenedDotRoom("room-1");
+    expect(calls).toEqual([]);
+    await session.watchOpenedDotRoom("room-9");
+    expect(calls).toEqual(["watch room-9", "unwatch room-8", "watch room-9"]);
+    expect(lives).toContainEqual(expect.objectContaining({ roomId: "room-8", connected: false }));
+    await waitFor(() => lives.some((live) => live.roomId === "room-9" && live.connected));
+    // 다음에 연 dot 은 앞에 연 dot 의 자리를 쓴다. 처음의 방들은 그대로 본다.
+    calls.length = 0;
+    await session.watchOpenedDotRoom("room-10");
+    expect(calls).toEqual(["watch room-10", "unwatch room-9", "watch room-10"]);
+  });
+
   it("opens a remote thread with thread/read and never resumes it", async () => {
     const fake = await startFakeGateway(uniqueTestEndpoint(), APPROVAL_TURN_RECORDING, { hosts: ["cloud"] });
     cleanups.push(() => fake.close());
