@@ -894,17 +894,20 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-m);
   background: var(--bg-elevated);
+  max-width: calc(100% - 48px);
   box-shadow: var(--shadow);
 }
 
 .find-bar input {
-  width: 200px;
+  flex: 0 1 200px;
+  min-width: 80px;
   border: 0;
   outline: 0;
   background: transparent;
 }
 
 .find-count {
+  flex: none;
   min-width: 56px;
   color: var(--text-3);
   font-size: var(--text-s);

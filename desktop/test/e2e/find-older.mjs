@@ -1,0 +1,86 @@
+// 화면 시험: 대화 안 찾기는 읽은 턴에 없는 글을 "없음"이라고 하지 않고, 이전 턴을 읽으며 찾는다. 턴을 보내지 않는다.
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { writeFileSync } from "node:fs";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const userData = await mkdtemp(join(tmpdir(), "akra-find-older-"));
+const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+// 최신순 40턴이다. 한 페이지는 10턴이다. "rollback"은 3번과 17번 턴에만 있다.
+const turns = Array.from({ length: 40 }, (_, index) => 40 - index).map((number) => ({
+  id: `turn-${number}`, status: "completed", error: null, startedAt: null, completedAt: null, durationMs: null,
+  items: [{ type: "agentMessage", id: `a-${number}`, phase: null,
+    text: `${"앞의 글\n\n".repeat(25)}${number === 3 || number === 17 ? `rollback plan ${number}` : `answer ${number}`}` }],
+}));
+const reads = [];
+let fail = false;
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method, params) {
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, turns: [] } } };
+    if (method !== "thread/turns/list") return undefined;
+    const from = Number(params.cursor ?? 0);
+    reads.push(from);
+    if (fail) return { error: { code: -32000, message: "읽기 실패" } };
+    return { result: { data: turns.slice(from, from + 10), nextCursor: from + 10 < turns.length ? String(from + 10) : null, backwardsCursor: null } };
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(10_000);
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByText("answer 40", { exact: true }).waitFor();
+  const input = page.getByTestId("find-input"), count = page.getByTestId("find-count"), older = page.getByTestId("find-older");
+  const seen = (text) => page.waitForFunction((wanted) => {
+    const [range] = CSS.highlights.get("akra-find-current") ?? [];
+    if (!range?.startContainer.textContent.includes(wanted)) return false;
+    const view = document.querySelector("[data-testid=conversation]").getBoundingClientRect(), box = range.getBoundingClientRect();
+    return box.height > 0 && box.top >= view.top && box.bottom <= view.bottom;
+  }, text);
+
+  await page.getByTestId("conversation").focus();
+  await page.keyboard.press("ControlOrMeta+f");
+  await input.fill("rollback");
+  await count.filter({ hasText: "최근 10턴에 없음" }).waitFor();
+  assert.deepEqual(reads, [0], "typing alone reads nothing");
+  if (process.env.SHOT) for (let shot = 0; shot < 3; shot += 1) {
+    await page.waitForTimeout(150);
+    writeFileSync(process.env.SHOT, Buffer.from(await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64")), "base64"));
+  }
+  await input.press("Enter");
+  await count.filter({ hasText: "턴 1/1" }).waitFor();
+  await seen("rollback plan 17");
+  assert.deepEqual(reads, [0, 10, 20], "it stops at the page with the match");
+  console.log("PASS Enter reads older turns until the text is found");
+
+  fail = true;
+  await older.click();
+  await older.filter({ hasText: "다시 시도" }).waitFor();
+  assert.equal(await input.evaluate((element) => element === document.activeElement), true);
+  fail = false;
+  await older.click();
+  await count.filter({ hasText: "턴 1/2" }).waitFor();
+  await seen("rollback plan 3");
+  assert.deepEqual(reads, [0, 10, 20, 30, 30]);
+  assert.equal(await older.count(), 0, "nothing older is left");
+  await input.fill("no such text");
+  await count.filter({ hasText: /^없음$/ }).waitFor();
+  console.log("PASS a failed read can be repeated, and 없음 is said only when every turn was read");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
