@@ -3,13 +3,17 @@
 import { Icon } from "../design/icons";
 import type { IssuePublishStatus } from "./issueDraft";
 
-export function IssueDraftOutcome({ status, name, busy, onClose, onContinue, onRecheck, onAbandon, onReload, onDiscard, onSharedOnly, onBack }: {
-  status: Exclude<IssuePublishStatus, { kind: "refused" }>;
+/** `unread` 는 답을 잃고 기록도 읽지 못한 것이다. 게시했을 수 있으므로 다시 읽기만 한다. */
+export type IssueDraftOutcomeStatus = Exclude<IssuePublishStatus, { kind: "refused" }> | { kind: "unread" };
+
+export function IssueDraftOutcome({ status, name, busy, onClose, onContinue, onRecheck, onReadAgain, onAbandon, onReload, onDiscard, onSharedOnly, onBack }: {
+  status: IssueDraftOutcomeStatus;
   name: string;
   busy: boolean;
   onClose(): void;
   onContinue(): void;
   onRecheck(): void;
+  onReadAgain(): void;
   onAbandon(intentId: string): void;
   onReload(): void;
   onDiscard(): void;
@@ -28,6 +32,11 @@ export function IssueDraftOutcome({ status, name, busy, onClose, onContinue, onR
       <h3><Icon name="alert" size={15} />게시했는지 모릅니다</h3>
       <p>보낸 요청의 답을 확인하지 못했습니다. 자동으로 다시 보내지 않습니다. 확인을 그만두면 쓰던 글로 돌아갑니다.</p>
       <div className="issue-create-row">{action("지금 이슈를 읽어 확인", onRecheck, "issue-draft-recheck", true)}{action("확인 그만두기", () => onAbandon(status.intentId), "issue-draft-abandon")}</div>
+    </>;
+    case "unread": return <>
+      <h3><Icon name="alert" size={15} />게시했는지 모릅니다</h3>
+      <p>답을 받지 못했고 게시 기록도 읽지 못했습니다. 다시 보내지 않습니다. 연결을 확인하고 기록을 다시 읽으세요.</p>
+      <div className="issue-create-row">{action("기록 다시 읽기", onReadAgain, "issue-draft-read-again", true)}</div>
     </>;
     case "external_change": return <>
       <h3><Icon name="alert" size={15} />쓰는 동안 이슈가 바뀌었습니다</h3>

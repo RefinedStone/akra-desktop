@@ -215,7 +215,7 @@ try {
   await publish.click();
   check("a restorable mask without a saved record is held", await statusIs("held"));
   await shot("held");
-  issue.loseAnswer = true;
+  issue.loseAnswer = "needs_confirmation";
   await panel.getByTestId("issue-draft-shared-only").click();
   check("a lost answer is shown as an unknown publish result", await statusIs("needs_confirmation"));
   check("the unknown status names its state", (await status.innerText()).includes("게시했는지 모릅니다"));
@@ -243,6 +243,37 @@ try {
   await panel.getByTestId("issue-draft-continue").click();
   check("after the publish the editor holds the remote shared copy", await until(async () => (await title.count()) > 0 && (await body.inputValue()).includes("[[masked:2]]")));
   check("the recheck sent no new publish", publishes() === sent);
+
+  // 답을 잃은 뒤의 기록: 보내기 전에 실패했으면 다시 게시할 수 있고, 이미 확인되었으면 끝이고, 읽지 못하면 다시 읽기만 한다.
+  await title.fill("Second title");
+  await toReview();
+  issue.loseAnswer = "unsent";
+  await publish.click();
+  check("a failure before the write keeps the shared copy and can be retried",
+    await until(async () => (await panel.getByTestId("issue-draft-action-error").count()) > 0) && await until(() => publish.isEnabled()));
+  issue.loseAnswer = "confirmed";
+  await publish.click();
+  check("a lost answer whose record is confirmed is shown as published", await statusIs("confirmed"));
+  await panel.getByTestId("issue-draft-continue").click();
+  await until(async () => (await title.count()) > 0 && (await title.inputValue()) === "Second title");
+  await title.fill("Third title");
+  await toReview();
+  const openIssue = issue.requests.length;
+  issue.loseAnswer = "needs_confirmation";
+  issue.failOpen = true;
+  await publish.click();
+  check("a lost answer without a readable record stays unknown", await statusIs("unread") && (await publish.count()) === 0);
+  await panel.getByTestId("issue-draft-read-again").click();
+  check("reading again without a record keeps the unknown result", await noticeSays("아직 읽지 못했습니다") && await statusIs("unread"));
+  issue.failOpen = false;
+  await panel.getByTestId("issue-draft-read-again").click();
+  check("the record decides the result once it can be read", await statusIs("needs_confirmation"));
+  check("only one publish was sent for the unknown result", issue.requests.slice(openIssue).filter((request) => request.method === "akra/issue/publish").length === 1);
+  issue.loseAnswer = undefined;
+  await panel.getByTestId("issue-draft-recheck").click();
+  await statusIs("confirmed");
+  await panel.getByTestId("issue-draft-continue").click();
+  await title.waitFor();
   const stored = await page.evaluate(() => JSON.stringify({ ...window.localStorage }) + JSON.stringify({ ...window.sessionStorage }));
   check("the local text is not in browser storage", !stored.includes(SECRET) && !stored.includes(LOG_LINE));
   const composer = page.getByTestId("composer-input");
@@ -277,10 +308,19 @@ try {
   await copy.waitFor();
   check("an unchanged issue can be read but not published", await publish.isDisabled());
   await toWrite();
+  await title.fill("Form issue renamed");
+  await toReview();
+  check("a title edit keeps the body, also its end",
+    issue.requests.filter((request) => request.method === "akra/issue/preview").at(-1).params.text.body === issue.remote.body.replaceAll("\r\n", "\n"));
+  await toWrite();
   await selectIn(sections.first(), SECRET);
   await mask("secret");
+  await selectIn(sections.nth(1), "login");
+  await mask("name");
+  await sections.first().fill((await sections.first().inputValue()).replace("first", "first line, longer"));
   await toReview();
   check("a mask in a body with CRLF covers exactly the selected text", (await copy.innerText()).includes("use [removed] here"));
+  check("a mask in a later section follows edits in an earlier section", (await copy.innerText()).trimEnd().endsWith("### Impact\n\n[removed]"));
   await shot("sections");
   await toWrite();
   await rightPanel.locator('.panel-tab-items button[aria-pressed="false"]').first().click();

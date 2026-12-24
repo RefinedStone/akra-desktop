@@ -12,7 +12,7 @@ import { Icon } from "../design/icons";
 import { useUnsavedEditsHold } from "../session/unsavedEdits";
 import type { DelegationActions } from "./DelegationPanel";
 import { SharedCopyView } from "./IssueCreationOutcome";
-import { IssueDraftOutcome } from "./IssueDraftOutcome";
+import { IssueDraftOutcome, type IssueDraftOutcomeStatus } from "./IssueDraftOutcome";
 import { IssueDraftReview } from "./IssueDraftReview";
 import { IssueAutomationForecast } from "./IssueReadinessPanel";
 import { composeBody, oneField, splitExisting, templateChanged } from "./issueSections";
@@ -43,8 +43,6 @@ const startWriting = ({ title, body, template, requiredSections }: IssueDraftOpe
   title, sections: splitExisting(template.requiredInputs, requiredSections, body), spans: [],
 });
 
-type Outcome = Exclude<IssuePublishStatus, { kind: "refused" }>;
-
 export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { readonly target: IssueDraftTarget; readonly request: GatewayRequest; readonly reviewJobs: Pick<DelegationActions, "detail" | "cancel">; onClose(): void }) {
   const [opened, setOpened] = useState<IssueDraftOpened | null>(null);
   const [writing, setWriting] = useState(EMPTY);
@@ -52,7 +50,7 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
   const [preview, setPreview] = useState<IssueDraftPreview | null>(null);
   /** 두 번째 단계에서 보고 있는 공유본과 그 승인 값이다. 새 미리보기의 값이 다르면 첫 단계로 돌아간다. */
   const [reviewing, setReviewing] = useState<{ copy: { title: string; body: string }; approval: IssueDraftApproval } | null>(null);
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [outcome, setOutcome] = useState<IssueDraftOutcomeStatus | null>(null);
   // 외부 변경 뒤에 다시 읽은 원격 글이다. 사용자가 자기 글과 견준다.
   const [remoteText, setRemoteText] = useState<{ title: string; body: string } | null>(null);
   const [blocked, setBlocked] = useState<IssueDraftValidationError[]>([]);
@@ -116,11 +114,14 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
   }, [request, target]);
 
   const { title, sections, spans } = writing;
-  const body = composeBody(sections);
-  const text = { title, body, spans };
   const start = useMemo(() => opened && startWriting(opened), [opened]);
-  const dirty = start !== null && outcome?.kind !== "confirmed" && (title !== start.title || body !== composeBody(start.sections) || spans.length > 0);
-  const question = !dirty ? null : validationId !== null || outcome?.kind === "needs_confirmation" ? SENT_QUESTION : DISCARD_QUESTION;
+  const composed = composeBody(sections);
+  const sameBody = start !== null && composed === composeBody(start.sections);
+  // 합친 글은 끝에 줄바꿈을 더한다. 본문을 고치지 않았으면 원격의 글을 그대로 보낸다.
+  const body = opened && sameBody ? opened.body : composed;
+  const text = { title, body, spans };
+  const dirty = start !== null && outcome?.kind !== "confirmed" && (title !== start.title || !sameBody || spans.length > 0);
+  const question = !dirty ? null : validationId !== null || outcome?.kind === "needs_confirmation" || outcome?.kind === "unread" ? SENT_QUESTION : DISCARD_QUESTION;
   useUnsavedEditsHold(question);
 
   useEffect(() => {
@@ -159,7 +160,7 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
   const editTitle = (value: string) => write({ ...writing, title: value, spans: shiftSpans(spans, "title", title, value) });
   const editSection = (index: number, value: string) => {
     const next = sections.map((section, at) => at === index ? { ...section, value } : section);
-    write({ ...writing, sections: next, spans: shiftSpans(spans, "body", body, composeBody(next)) });
+    write({ ...writing, sections: next, spans: shiftSpans(spans, "body", composed, composeBody(next)) });
   };
   /** 검토의 권고를 넣는다. 권고는 본문 전체를 바꾸므로 칸의 경계를 믿지 않고 한 칸으로 고친다. */
   const applyAdvice = (field: IssueDraftField, value: string, reviewed: IssueDraftSpan[]) => {
@@ -168,7 +169,7 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
     setNotice("권고를 넣었습니다. 공유본을 다시 확인하세요.");
   };
 
-  const settle = (next: IssuePublishStatus | null) => {
+  const settle = (next: IssuePublishStatus | IssueDraftOutcomeStatus | null) => {
     if (next?.kind === "refused") {
       setOutcome(null);
       setReviewing(null);
@@ -181,19 +182,31 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
     setOutcome(next);
   };
 
+  /** 답을 잃은 게시를 기록에서 찾는다. 읽기만 한다. 이 화면을 열 때 이미 있던 의도는 이번 게시가 아니다. 없으면 보내지 않은 것이다. */
+  const findSent = async (): Promise<ReturnType<typeof intentStatus> | { kind: "unread" }> => {
+    const now = await request<IssueDraftOpened>(ISSUE_METHOD.open, target).catch(() => null);
+    if (!now) return { kind: "unread" };
+    return now.intent?.intentId === opened?.intent?.intentId ? null : intentStatus(now.intent);
+  };
+
   const publish = (approval: IssueDraftApproval, sharedCopyOnly: boolean) => {
     if (!opened) return;
     const id = newValidationId();
     setValidationId(id);
     setBlocked([]);
-    void perform(() => request<IssueDraftPublished>(ISSUE_METHOD.publish, {
-      target, text, approval, editBasis: opened.editBasis, sharedCopyOnly, validationId: id,
-    }).catch(async (cause: unknown): Promise<IssueDraftPublished> => {
-      // 답을 잃었다. 보냈을 수 있으면 다시 보내는 단추를 보이지 않고 결과부터 확인한다.
-      const intent = await request<IssueDraftOpened>(ISSUE_METHOD.open, target).then((now) => now.intent, () => null);
-      if (!intent || intentStatus(intent)?.kind !== "needs_confirmation") throw cause;
-      return { status: "needs_confirmation", intent };
-    }), (published) => {
+    void perform(async () => {
+      try {
+        return { published: await request<IssueDraftPublished>(ISSUE_METHOD.publish, {
+          target, text, approval, editBasis: opened.editBasis, sharedCopyOnly, validationId: id,
+        }) };
+      } catch (cause) {
+        const sent = await findSent();
+        if (!sent) throw cause;
+        return { sent };
+      }
+    }, (answer) => {
+      if (answer.sent) { settle(answer.sent); return; }
+      const { published } = answer;
       if (published.status !== "blocked") { settle(publishStatus(published)); return; }
       const errors = published.preview.status === "ready" ? published.preview.errors : [];
       setOutcome(null);
@@ -207,6 +220,11 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
     settle(next);
     if (next?.kind === "needs_confirmation") setNotice("아직 모릅니다. 지금 이슈의 글이 보낸 내용과 다릅니다.");
     if (!next) { setReviewing(null); setNotice("확인할 게시가 없습니다. 다시 게시하려면 공유본을 확인하세요."); }
+  });
+  const readAgain = () => perform(findSent, (sent) => {
+    settle(sent);
+    if (sent?.kind === "unread") setNotice("아직 읽지 못했습니다.");
+    if (!sent) { setReviewing(null); setNotice("게시한 기록이 없습니다. 게시하려면 공유본을 다시 확인하세요."); }
   });
   const abandon = (intentId: string) => perform(() => request(ISSUE_METHOD.abandon, { cwd: target.cwd, intentId }), () => {
     setOutcome(null);
@@ -251,7 +269,7 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
       </div>
         : outcome ? <div className="issue-create-body"><div className="issue-create-outcome" data-testid="issue-draft-status" data-status={outcome.kind}>
           <IssueDraftOutcome status={outcome} name={name} busy={busy} onClose={onClose} onContinue={() => void open(false)}
-            onRecheck={() => void recheck()} onAbandon={(id) => void abandon(id)} onReload={() => void open(true)} onDiscard={() => void open(false)}
+            onRecheck={() => void recheck()} onReadAgain={() => void readAgain()} onAbandon={(id) => void abandon(id)} onReload={() => void open(true)} onDiscard={() => void open(false)}
             onSharedOnly={() => { if (reviewing) publish(reviewing.approval, true); }} onBack={() => { setOutcome(null); setReviewing(null); }} />
           <ValidationCancel validationId={validationId} request={request} testId="issue-draft-cancel-validation" />
           {messages}
