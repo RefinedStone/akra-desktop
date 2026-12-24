@@ -29,6 +29,12 @@ let app;
 try {
   app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
   const page = await app.firstWindow();
+  // 진짜 셸은 Windows 에서 사용자 화면에 창을 띄울 수 있다. main 의 터미널 요청을 가짜로 받는다.
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("akra:terminal-open");
+    ipcMain.handle("akra:terminal-open", () => ({ ok: true, id: 1, cwd: "fixture", shell: "fixture" }));
+    for (const channel of ["akra:terminal-write", "akra:terminal-resize", "akra:terminal-close"]) ipcMain.removeAllListeners(channel);
+  });
   page.setDefaultTimeout(20_000);
   const row = (name) => page.getByTestId("thread-entry").filter({ hasText: name });
   const composer = page.getByTestId("composer-input");
@@ -80,7 +86,7 @@ try {
   await page.waitForFunction(() => document.activeElement?.closest(".terminal-body, [data-testid=terminal-view]"));
   await page.keyboard.press("Control+Backquote");
   await focused(composer, "hiding the terminal");
-  // 탭을 닫아 셸을 끝낸다. 셸이 남으면 앱이 끝나지 않는다.
+  // 마지막 탭을 닫아도 같다.
   await page.keyboard.press("Control+Backquote");
   await page.getByTestId("terminal-close").first().click();
   await page.getByTestId("terminal-dock").waitFor({ state: "hidden" });
