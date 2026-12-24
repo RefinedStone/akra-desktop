@@ -63,7 +63,7 @@ fn secret_ranges(text: &str) -> Vec<Range<usize>> {
     }
 
     for (start, matched) in lower.match_indices("bearer ") {
-        let value_text = text[start + matched.len()..].trim_start_matches(['`', '"', '\'']);
+        let value_text = text[start + matched.len()..].trim_start_matches(['`', '"', '\'', '*']);
         let value = value_range(text, text.len() - value_text.len());
         if value.len() >= MIN_SECRET_VALUE_CHARS {
             ranges.push(value);
@@ -127,23 +127,35 @@ fn secret_ranges(text: &str) -> Vec<Range<usize>> {
 /// 구분자 바로 뒤(`start`)에서 시작하는 값의 범위이다. Markdown 표시와 여는 인용 부호는 값이 아니다.
 fn assigned_value_range(text: &str, start: usize) -> Range<usize> {
     let line_start = text[..start].rfind('\n').map_or(0, |offset| offset + 1);
-    let inside_code = text[line_start..start].matches('`').count() % 2 == 1;
+    let mut open_code = open_code_run(&text[line_start..start]);
     let mut rest = &text[start..];
-    // `키:` 값, **키:** 값: 키를 닫는 표시를 건너뛴다.
-    if let Some(after_mark) = ["**", "__", "`"]
-        .iter()
-        .find_map(|mark| rest.strip_prefix(mark))
-        .filter(|after_mark| after_mark.starts_with(char::is_whitespace))
-    {
-        rest = after_mark;
+    // `키:` 값, **키:** 값: 키를 닫는 표시를 건너뛴다. 코드 표시를 닫으면 그 뒤는 코드가 아니다.
+    let mut after_marks = rest;
+    let mut code_after_marks = open_code;
+    loop {
+        if code_after_marks > 0 && backtick_run(after_marks) == code_after_marks {
+            after_marks = &after_marks[code_after_marks..];
+            code_after_marks = 0;
+        } else if let Some(next) = after_marks.strip_prefix(['*', '_']) {
+            after_marks = next;
+        } else {
+            break;
+        }
     }
-    let value_text = rest.trim_start();
+    if after_marks.starts_with(char::is_whitespace) {
+        rest = after_marks;
+        open_code = code_after_marks;
+    }
+    let mut value_text = rest.trim_start();
+    // 값을 감싼 강조 표시는 인용 부호나 코드 표시 앞에 있을 때만 건너뛴다.
+    let inside_emphasis = value_text.trim_start_matches(['*', '_']);
+    if inside_emphasis.starts_with(['`', '"', '\'']) {
+        value_text = inside_emphasis;
+    }
     let value_start = text.len() - value_text.len();
-    if value_text.starts_with('`') && !inside_code {
-        let content = value_text.trim_start_matches('`');
-        let end = content.find('`').unwrap_or(content.len());
-        let content_start = text.len() - content.len();
-        return content_start..content_start + end;
+    let run = backtick_run(value_text);
+    if run > 0 && open_code == 0 {
+        return code_value_range(text, value_start + run, run);
     }
     if let Some(content) = value_text.strip_prefix('\\')
         && let Some(quote @ ('"' | '\'')) = content.chars().next()
@@ -151,6 +163,41 @@ fn assigned_value_range(text: &str, start: usize) -> Range<usize> {
         return escaped_quote_value_range(text, text.len() - content.len() + 1, quote);
     }
     quoted_value_range(text, value_start)
+}
+
+fn backtick_run(text: &str) -> usize {
+    text.len() - text.trim_start_matches('`').len()
+}
+
+/// 줄의 끝에서 아직 닫히지 않은 코드 표시의 길이이다. 같은 길이의 백틱 묶음만 코드를 닫는다.
+fn open_code_run(line: &str) -> usize {
+    let mut open = 0;
+    let mut rest = line;
+    while let Some(offset) = rest.find('`') {
+        rest = &rest[offset..];
+        let run = backtick_run(rest);
+        rest = &rest[run..];
+        if open == 0 {
+            open = run;
+        } else if open == run {
+            open = 0;
+        }
+    }
+    open
+}
+
+/// 코드 표시 안의 값이다. 닫는 묶음이 없으면 글의 끝까지 가린다.
+fn code_value_range(text: &str, start: usize, run: usize) -> Range<usize> {
+    let mut end = start;
+    while let Some(offset) = text[end..].find('`') {
+        end += offset;
+        let closing = backtick_run(&text[end..]);
+        if closing == run {
+            return start..end;
+        }
+        end += closing;
+    }
+    start..text.len()
 }
 
 /// 문자열 안에 든 JSON 처럼 `\"` 로 연 값이다. 역사선 하나와 인용 부호가 값을 닫는다.
@@ -223,6 +270,14 @@ mod tests {
             "**password:** hunter2hunter2",
             "**password:** `hunter2hunter2`",
             "password: `hunter2hunter2",
+            "`password:` `hunter2hunter2`",
+            "``password:`` `hunter2hunter2`",
+            "**`password:`** `hunter2hunter2`",
+            "*password:* hunter2hunter2",
+            "password: **`hunter2hunter2`**",
+            "password: ``hunter2`hunter2``",
+            "`비밀` 뒤의 `password:` `hunter2hunter2`",
+            "Authorization: Bearer **`hunter2hunter2`**",
             "Authorization: Bearer `hunter2hunter2`",
             "Authorization: Bearer \"hunter2hunter2\"",
             r#"{\"token\":\"hunter2 \\\"hunter2\"}"#,
