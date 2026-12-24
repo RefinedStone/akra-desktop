@@ -1,4 +1,5 @@
 use super::{TempGitRepo, run_git, test_parallel_mode_service};
+use crate::application::port::outbound::github_automation_port::GithubRepositoryVisibility;
 use crate::application::port::outbound::github_pr_validation_port::{
     GithubPrMergeState, GithubPrValidationObservationRequest, GithubPrValidationPort,
     GithubPrValidationSnapshot, GithubValidationActivity, GithubValidationActivityKind,
@@ -7,15 +8,19 @@ use crate::application::port::outbound::github_pr_validation_port::{
     GithubValidationRunStatus, GithubValidationSource, GithubValidationSourceObservation,
     GithubValidationSourceStatus, GithubValidationWorkflowRun,
 };
+use crate::application::port::outbound::planning_authority_port::{
+    PlanningAuthorityDistributorDeliveryTarget, PlanningAuthorityDistributorQueueRecord,
+};
 use crate::application::port::outbound::pr_validation_remediation_port::{
     PrValidationRemediationPort, PrValidationRemediationRequest,
 };
 use crate::application::service::parallel_mode::{PrValidationPollRequest, PrValidationPollResult};
 use crate::domain::github_review::{GithubCommitSha, GithubOpaqueId, GithubPullRequestTarget};
 use crate::domain::parallel_mode::{
-    IntegrationAttestation, IntegrationMethod, PrValidationCommitSha, PrValidationEvent,
-    PrValidationObservedRunStatus, PrValidationPhase, PrValidationRecord, PrValidationRecordKey,
-    PrValidationTarget, PrValidationTargetShaSnapshot, PrValidationWorkflowSelectionBasis,
+    IntegrationAttestation, IntegrationMethod, ParallelModeQueueItemState, PrValidationCommitSha,
+    PrValidationEvent, PrValidationObservedRunStatus, PrValidationPhase, PrValidationRecord,
+    PrValidationRecordKey, PrValidationTarget, PrValidationTargetShaSnapshot,
+    PrValidationWorkflowSelectionBasis,
 };
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -191,6 +196,34 @@ fn request(repo: &TempGitRepo, revision: u64, sha: &str) -> PrValidationPollRequ
         target_shas: target_shas(sha),
         delivery_revision: revision,
     }
+}
+
+fn distributor_queue_record(source_sha: &str) -> PlanningAuthorityDistributorQueueRecord {
+    serde_json::from_value(serde_json::json!({
+        "queue_item_id": "queue-42",
+        "session_key": "session-42",
+        "agent_id": "agent-42",
+        "task_id": "task-42",
+        "task_title": "Task 42",
+        "delivery_target": PlanningAuthorityDistributorDeliveryTarget::new(
+            "origin",
+            "acme/widgets",
+            GithubRepositoryVisibility::Private,
+            "prerelease",
+        ),
+        "source_commit_sha": source_sha,
+        "source_base_commit_sha": BASE,
+        "branch_name": "akra-agent/slot-1/task-42",
+        "worktree_path": "",
+        "commit_sha": source_sha,
+        "validation_summary": "",
+        "authority_refresh_outcome": "",
+        "queue_state": ParallelModeQueueItemState::PrPending,
+        "integration_note": "",
+        "enqueued_at": "2026-08-10T00:00:00Z",
+        "updated_at": "2026-08-10T00:00:00Z",
+    }))
+    .unwrap()
 }
 
 fn setup(
@@ -860,6 +893,60 @@ fn required_missing_or_skipped_check_becomes_a_stable_policy_blocker() {
             PrValidationPollResult::Blocked
         );
         assert!(remediation.deliveries.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn registration_requires_the_gate_only_when_the_repository_defines_it() {
+    for (name, workflow, expected) in [
+        ("without-gate", "name: CI", PrValidationPollResult::Settled),
+        (
+            "with-gate",
+            "name: Post-Merge Gate",
+            PrValidationPollResult::Blocked,
+        ),
+    ] {
+        let (repo, mut observation, remediation) = setup(name, Vec::new());
+        let workflows = repo.repo_root.join(".github").join("workflows");
+        std::fs::create_dir_all(&workflows).unwrap();
+        std::fs::write(workflows.join("ci.yml"), workflow).unwrap();
+        run_git(&repo.repo_root, &["add", ".github"]);
+        run_git(&repo.repo_root, &["commit", "-m", "add workflow"]);
+        let head = repo.head_sha();
+        let mut observed = merged_snapshot();
+        observed.target_sha = GithubCommitSha::new(&head);
+        observed.check_runs[0].name = "CI".to_string();
+        observed.workflow_runs = vec![GithubValidationWorkflowRun::new(
+            GithubOpaqueId::new("workflow:ci"),
+            "CI",
+            GithubCommitSha::new(MERGE),
+            GithubValidationRunStatus::Succeeded,
+        )];
+        observation.snapshots = Mutex::new(vec![observed.clone(), observed].into());
+
+        let mut queued = distributor_queue_record(&head);
+        queued.pull_request_number = Some(42);
+        let service = test_parallel_mode_service();
+        let record_key = service
+            .register_distributor_pr_validation(&repo.workspace_dir(), &repo.pool_root(), &queued)
+            .unwrap();
+        let request = |delivery_revision| PrValidationPollRequest {
+            record_key: record_key.clone(),
+            ..request(&repo, delivery_revision, &head)
+        };
+
+        assert_eq!(
+            service
+                .poll_pr_validation(&observation, &remediation, request(1))
+                .unwrap(),
+            PrValidationPollResult::Waiting
+        );
+        assert_eq!(
+            service
+                .poll_pr_validation(&observation, &remediation, request(2))
+                .unwrap(),
+            expected
+        );
     }
 }
 

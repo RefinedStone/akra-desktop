@@ -557,6 +557,13 @@ fn process_distributor_queue_delivers_commit_ready_result_into_akra_and_cleans_s
     .expect("integrated validation authority should load")
     .expect("distributor delivery should persist integration evidence");
     assert_eq!(validation.phase(), PrValidationPhase::PostMergeObservation);
+    assert!(
+        validation
+            .post_merge_validation_contract()
+            .required_check_contexts()
+            .is_empty(),
+        "a repository without the gate must not wait for it"
+    );
     assert_eq!(
         validation
             .integration_attestation()
