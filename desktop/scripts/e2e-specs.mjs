@@ -13,7 +13,7 @@ export const MANUAL_E2E_SPECS = new Map([
   ["desktop-agent-pairing.mjs", "needs Windows or macOS and AKRA_GATEWAY_BIN to point to a built native gateway"],
   ["chatgpt-shim-g2-plumbing.mjs", "needs AKRA_GATEWAY_BIN with the plan 37 B1 shim driver; no running Gateway for this user"],
   ["chatgpt-shim-gate0.mjs", "A1 archival gate only; Windows; AKRA_GATE0_A1=1 and A1 Gateway binary; no running Gateway for this user"],
-  ["storage-service-roundtrip.mjs", "needs AKRA_STORAGE_FIXTURE_BIN to point to a compiled Rust library test executable"],
+  ["storage-service-roundtrip.mjs", "needs AKRA_STORAGE_FIXTURE_BIN and AKRA_STORAGE_CLI_FIXTURE_BIN to point to the compiled bridge and CLI Rust library test executables"],
   ["thread-fork-native.mjs", "needs AKRA_CODEX_ENTRY; uses two real app-servers and a disposable synthetic CODEX_HOME"],
   ["thread-fork-gateway.mjs", "needs Windows Electron, WSL, and a built Linux production Gateway"],
   ["workspace-native.mjs", "runs with Bun; needs AKRA_CODEX_ENTRY and AKRA_WORKSPACE_FIXTURE_BIN"],

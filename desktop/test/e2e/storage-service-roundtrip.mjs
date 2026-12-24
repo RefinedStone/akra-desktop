@@ -1,4 +1,4 @@
-// Manual native adapter evidence. Run with AKRA_STORAGE_FIXTURE_BIN; never builds Rust or calls a model.
+// Manual native adapter evidence. Run with AKRA_STORAGE_FIXTURE_BIN and AKRA_STORAGE_CLI_FIXTURE_BIN; never builds Rust or calls a model.
 import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
