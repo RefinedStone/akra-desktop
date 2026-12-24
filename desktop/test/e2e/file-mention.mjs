@@ -46,6 +46,8 @@ try {
   await input.click();
   await page.keyboard.type("look at @main");
   await page.getByTestId("mention-list").waitFor({ timeout: 5_000 });
+  // 느린 PC 에서는 글자를 다 치기 전에 "m" 의 후보가 먼저 뜬다.
+  for (let tries = 0; tries < 50 && searches.at(-1)?.query !== "main"; tries += 1) await page.waitForTimeout(100);
   check("@ shows candidates from the thread folder", searches.at(-1)?.roots?.[0] === "/work/example-app" && searches.at(-1)?.query === "main", JSON.stringify(searches.at(-1)));
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
