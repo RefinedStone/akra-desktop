@@ -1908,6 +1908,7 @@ impl AppServerConnection {
         &mut self,
         thread_id: &str,
         turn_id: &str,
+        ephemeral_thread: bool,
     ) -> Result<()> {
         // 이미 끝난 턴의 interrupt 는 실패한다. 그래서 실패해도 끝났는지 읽어 본다.
         let interrupted = self.interrupt_turn(TurnInterruptParams {
@@ -1917,11 +1918,17 @@ impl AppServerConnection {
         let deadline = Instant::now() + self.config.interrupt_total_timeout;
         let mut delay = self.config.interrupt_retry_backoff;
         loop {
-            if self
-                .read_thread(thread_id, true)?
-                .thread
-                .shows_ended_turn(turn_id)
-            {
+            let thread = self.read_thread(thread_id, !ephemeral_thread)?.thread;
+            // app-server 는 ephemeral thread 의 턴 목록을 주지 않는다. 그 thread 는 턴을 하나만 실행하므로 상태를 본다.
+            let ended = if ephemeral_thread {
+                matches!(
+                    thread.status.status_type.as_str(),
+                    "idle" | "systemError" | "notLoaded"
+                )
+            } else {
+                thread.shows_ended_turn(turn_id)
+            };
+            if ended {
                 return Ok(());
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
