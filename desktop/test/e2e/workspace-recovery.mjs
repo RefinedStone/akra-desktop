@@ -26,7 +26,8 @@ const first = entry("allocation-1", ["tracked_changes", "thread_ownership_unconf
 const second = entry("allocation-2", ["workspace_missing", "thread_ownership_unconfirmed"]);
 const requests = [];
 let malformed = false;
-const head = "a".repeat(40), branchCommit = "b".repeat(40);
+const head = "a".repeat(40);
+let branchCommit = "b".repeat(40);
 const listResponse = readFileSync(fake.APPROVAL_THREAD_LIST_RECORDING, "utf8").trim().split("\n").map(line => JSON.parse(JSON.parse(line).text)).at(-1);
 const template = listResponse.result.data[0];
 let firstPrepare;
@@ -161,6 +162,8 @@ try {
   await branch.selectOption({label:"origin/feature"});
   const text = "Prepare the isolated fixture";
   await page.getByTestId("composer-input").fill(text);
+  // 홈을 연 뒤에 생긴 커밋에서 시작한다. 다시 시도는 처음 시작한 커밋을 그대로 쓴다.
+  const startCommit = branchCommit = "c".repeat(40);
   let rejectFirst;
   firstPrepare = new Promise(resolve => { rejectFirst = resolve; });
   await page.getByTestId("composer-send").click();
@@ -172,13 +175,14 @@ try {
   rejectFirst();
   await pending.getByRole("alert").filter({hasText:"Synthetic prepare failure"}).waitFor();
   firstPrepare = undefined;
+  branchCommit = "d".repeat(40);
   await pending.getByRole("button",{name:"다시 시도",exact:true}).click();
   await page.getByTestId("thread-entry").getByText("Isolated fixture",{exact:true}).waitFor();
   await page.getByTestId("composer-input").waitFor();
   const prepares = requests.filter(request => request.method === "akra/conversationWorkspace/prepare");
   assert.equal(prepares.length,2);
   assert.deepEqual(prepares[1].params,prepares[0].params);
-  assert.equal(prepares[0].params.baseCommit,branchCommit);
+  assert.equal(prepares[0].params.baseCommit,startCommit);
   assert.equal(gateway.receivedMethods.filter(method => method === "thread/start").length,1);
   await page.getByTestId("new-folder-thread").click();
   assert.equal(await page.getByTestId("composer-input").inputValue(),"");

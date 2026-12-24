@@ -78,7 +78,8 @@ export function Home({ startChat, actions, request, onChooseFolder, onOpenThread
       return false;
     }
     if (!isWorkspaceBaseCommit(baseCommit)) throw new Error("격리 공간의 기준 브랜치를 먼저 확인하세요.");
-    const commit = baseCommit;
+    const key = chosen?.key;
+    let commit: string | undefined;
     let cancelled = false;
     const isCurrent = () => {
       const ui = useUiStore.getState();
@@ -90,6 +91,14 @@ export function Home({ startChat, actions, request, onChooseFolder, onOpenThread
       if (!isCurrent()) return false;
       setStarting(attempt);
       try {
+        // 홈을 연 뒤에 커밋이 생겼을 수 있어 시작할 때 다시 읽는다. 다시 시도는 처음 읽은 커밋을 쓴다.
+        if (!commit) {
+          const graph = await fetchFirstGraphPage(request, isolated, 1);
+          if (!isCurrent()) return false;
+          const tip = key ? graph.refs.find(ref => refKey(ref) === key)?.target : graph.head;
+          if (!isWorkspaceBaseCommit(tip)) throw new Error("기준으로 쓸 커밋이 없습니다. 기준 브랜치를 다시 고르세요.");
+          commit = tip;
+        }
         const accepted = await onStartIsolated(isolated, commit, text, isCurrent);
         if (isCurrent()) setStarting(null);
         if (retry && accepted) acceptRetry?.();
