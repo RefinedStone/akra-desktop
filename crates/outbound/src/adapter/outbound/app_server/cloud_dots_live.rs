@@ -15,7 +15,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::cloud_dots::CloudDotsRestAdapter;
@@ -56,21 +57,22 @@ impl Drop for AbortOnDrop {
 async fn run_watch(adapter: CloudDotsRestAdapter, room_id: String, on_state: DotLiveListener) {
     let mut wait = RECONNECT_FIRST;
     loop {
-        let mut subscribed = false;
-        let outcome = watch_once(&adapter, &room_id, &on_state, &mut subscribed).await;
+        let mut live_seen = false;
+        let outcome = watch_once(&adapter, &room_id, &on_state, &mut live_seen).await;
         if let Err(error) = outcome {
             // 주소(서명)와 토큰은 오류 글자에 넣지 않는다.
             tracing::warn!(error = %format!("{error:#}"), "dots live watch ended");
         }
         on_state(DotLiveState::disconnected(&room_id));
-        wait = next_reconnect_wait(wait, subscribed);
+        wait = next_reconnect_wait(wait, live_seen);
         tokio::time::sleep(wait).await;
     }
 }
 
-/// 구독까지 갔던 연결이 끊겼으면 처음 간격으로 돌아간다. 붙지도 못했으면 간격을 늘린다.
-fn next_reconnect_wait(previous: Duration, was_subscribed: bool) -> Duration {
-    if was_subscribed {
+/// 방의 실제 상태를 준 연결이 끊겼으면 처음 간격으로 돌아간다. 상태를 받지 못했으면 간격을 늘린다: 구독은 되고
+/// live stream 만 거절될 수도 있다.
+fn next_reconnect_wait(previous: Duration, live_seen: bool) -> Duration {
+    if live_seen {
         RECONNECT_FIRST
     } else {
         (previous * 2).min(RECONNECT_MAX)
@@ -81,7 +83,7 @@ async fn watch_once(
     adapter: &CloudDotsRestAdapter,
     room_id: &str,
     on_state: &DotLiveListener,
-    subscribed: &mut bool,
+    live_seen: &mut bool,
 ) -> Result<()> {
     let descriptor = {
         let adapter = adapter.clone();
@@ -115,11 +117,29 @@ async fn watch_once(
     .await
     .map_err(|_| anyhow!("the dots live subscription timed out"))?;
     subscription?;
-    *subscribed = true;
 
     // 붙었다는 것만으로는 상태를 알리지 않는다. 서비스의 첫 실제 상태가 "연결됨"을 알린다. 여기서 "연결됨, 일하지
     // 않음"을 먼저 보내면, 끊기기 전에 일하던 방이 아직 일하는 중이어도 받는 쪽이 답이 끝난 것으로 본다.
     let mut live_stream = start_live_stream(adapter, room_id).await?;
+    let stream_ended = async move {
+        let status = live_stream.wait().await;
+        status.map(|status| status.to_string()).unwrap_or_default()
+    };
+    follow_live_states(socket, room_id, on_state, live_seen, stream_ended).await
+}
+
+/// 연결이 끊길 때까지 방의 상태를 알린다. 상태를 하나라도 받았으면 `live_seen` 을 켠다.
+async fn follow_live_states<S>(
+    mut socket: WebSocketStream<S>,
+    room_id: &str,
+    on_state: &DotLiveListener,
+    live_seen: &mut bool,
+    stream_ended: impl Future<Output = String>,
+) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    tokio::pin!(stream_ended);
     let mut ping = tokio::time::interval(PING_EVERY);
     loop {
         tokio::select! {
@@ -131,6 +151,7 @@ async fn watch_once(
                         eprintln!("m0 live {} {}", chrono::Utc::now().format("%H:%M:%S"), text.as_str());
                     }
                     for state in parse_live_states(text.as_str(), room_id) {
+                        *live_seen = true;
                         on_state(state);
                     }
                 }
@@ -138,9 +159,7 @@ async fn watch_once(
                 Some(Ok(_)) => {}
                 Some(Err(_)) => bail!("the dots live socket failed"),
             },
-            status = live_stream.wait() => {
-                bail!("the dots live stream ended ({})", status.map(|status| status.to_string()).unwrap_or_default());
-            }
+            status = &mut stream_ended => bail!("the dots live stream ended ({status})"),
             _ = ping.tick() => {
                 if socket.send(Message::Ping(Default::default())).await.is_err() {
                     bail!("the dots live socket closed");
@@ -323,6 +342,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
+    use tokio_tungstenite::tungstenite::protocol::Role;
 
     const ROOM: &str = "room1";
 
@@ -491,7 +511,7 @@ mod tests {
     }
 
     #[test]
-    fn reconnect_waits_grow_until_a_subscription_resets_them() {
+    fn reconnect_waits_grow_until_a_live_state_resets_them() {
         let mut wait = RECONNECT_FIRST;
         let mut seen = Vec::new();
         for _ in 0..6 {
@@ -500,6 +520,32 @@ mod tests {
         }
         assert_eq!(seen, vec![10, 20, 40, 60, 60, 60]);
         assert_eq!(next_reconnect_wait(wait, true), RECONNECT_FIRST);
+    }
+
+    /// 서비스가 `frame` 을 보낸 뒤 live stream 이 끝난 연결이다. 방의 상태를 받은 것으로 치는지 돌려준다.
+    async fn live_seen_after(frame: String) -> bool {
+        let (near, far) = tokio::io::duplex(4096);
+        let watch = WebSocketStream::from_raw_socket(near, Role::Client, None).await;
+        let mut service = WebSocketStream::from_raw_socket(far, Role::Server, None).await;
+        service.send(Message::text(frame)).await.unwrap();
+        let on_state: DotLiveListener = Box::new(|_| {});
+        let stream_ended = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            "exit status: 22".to_string()
+        };
+        let mut live_seen = false;
+        let error = follow_live_states(watch, ROOM, &on_state, &mut live_seen, stream_ended)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("exit status: 22"), "{error:#}");
+        live_seen
+    }
+
+    #[tokio::test]
+    async fn a_refused_live_stream_without_a_state_keeps_the_reconnect_wait_growing() {
+        let reply = r#"[{"id":2,"type":"reply","reply":{}}]"#.to_string();
+        assert!(!live_seen_after(reply).await);
+        assert!(live_seen_after(state_frame(ROOM, serde_json::json!([]))).await);
     }
 
     /// 실계정 읽기 확인이다 (조회만, 메시지를 보내지 않는다). 첫 dot 의 방을 12초 본다. 구독과 SSE 가 되면 서비스가
