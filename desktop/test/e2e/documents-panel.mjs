@@ -2,6 +2,7 @@
 // 스레드를 열면 패널을 열지 않아도 그 스레드의 문서를 읽고, 버튼에 개수를 보이고, 패널은 종류별로 보여 준다.
 // 읽은 뒤에 바뀐 문서는 "바뀜"을 보이고, 그 문서를 열면 표시가 사라진다.
 // 창은 숨긴 채로 돌리고 패널의 글을 출력한다 (숨긴 창 텍스트 캡처).
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -29,10 +30,23 @@ const endpoint = fake.uniqueTestEndpoint();
 // 가짜 Gateway 는 버전 확인(`akra/context/refresh`)에서 이 문서가 바뀐 것으로 답한다.
 const CHANGED_KEY = "sample/widgets#42";
 const LINEAR_CHANGED_KEY = "fixture/AKR-1";
-const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+const recordedThread = JSON.parse(JSON.parse(readFileSync(fake.THREAD_START_RECORDING, "utf8").split(/\r?\n/)[1]).text).result.thread;
+const runningTurn = { id: "turn-running", itemsView: "full", status: "inProgress", error: null, startedAt: 1793886755, completedAt: null, durationMs: null,
+  items: [{ type: "userMessage", id: "user-1", clientId: null, content: [{ type: "text", text: "진행 중 질문", text_elements: [] }] }] };
+/** 있으면 대화의 턴이 돌고 있고, 문서 목록의 답은 이 약속 뒤에 온다. */
+let runningDocuments = null;
+const options = {
   threadDocuments,
   changedThreadDocuments: { [THREAD_ID]: [CHANGED_KEY, LINEAR_CHANGED_KEY] },
-});
+  appServer(method) {
+    if (!runningDocuments) return undefined;
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...recordedThread, id: THREAD_ID, sessionId: THREAD_ID, turns: [] } } };
+    if (method === "thread/turns/list") return { result: { data: [runningTurn], nextCursor: null, backwardsCursor: null } };
+    if (method.startsWith("akra/context/")) return { result: { resources: threadDocuments[THREAD_ID] }, replyAfter: runningDocuments.promise };
+    return undefined;
+  },
+};
+const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], options);
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1" };
 delete env.ELECTRON_RUN_AS_NODE;
 
@@ -80,6 +94,16 @@ try {
   await toggle.filter({ hasText: /^문서 5$/ }).waitFor({ timeout: 10_000 });
   check("the button no longer shows a changed count", true);
   check("document checks use no reverse Desktop provider", !gateway.receivedMethods.some(method => method.startsWith("akra/resourceVersion/")));
+
+  options.threadDocuments = undefined;
+  runningDocuments = Promise.withResolvers();
+  await page.reload();
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByTestId("composer-interrupt").waitFor({ timeout: 15_000 });
+  runningDocuments.resolve();
+  await toggle.filter({ hasText: "문서 5" }).waitFor({ timeout: 10_000 });
+  check("a thread with a running turn still shows its documents", true);
   check("the panel never starts a turn", !gateway.receivedMethods.includes("turn/start"));
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
