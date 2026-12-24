@@ -1,10 +1,9 @@
 //! Existing authority reads never create or repair a store, marker, schema or permissions.
 use std::fs::{self, File, OpenOptions};
-use std::io::Read;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, ffi};
 
 use super as authority;
 use crate::domain::planning::PlanningAuthorityLocation;
@@ -13,17 +12,14 @@ pub(super) struct ReadOnlyStore {
     pub connection: Connection,
     // SQLite를 먼저 닫은 뒤 파일과 디렉터리 identity anchor를 해제한다.
     _anchors: Vec<File>,
+    store: authority::AuthorityStoreAnchor,
 }
 
 impl ReadOnlyStore {
     pub(super) fn verify(&self, location: &PlanningAuthorityLocation) -> Result<()> {
-        let store = self
-            ._anchors
-            .last()
-            .context("authority store anchor is missing")?;
         authority::validate_authority_store_path_identity(
             Path::new(&location.authority_store_path),
-            store,
+            &self.store,
         )
     }
 }
@@ -77,27 +73,19 @@ fn runtime_anchors(parent: &Path) -> Result<Vec<File>> {
 
 pub(super) fn open(location: &PlanningAuthorityLocation) -> Result<Option<ReadOnlyStore>> {
     let path = Path::new(&location.authority_store_path);
-    match fs::symlink_metadata(path) {
-        Ok(_) => {}
+    let length = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata.len(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).context("failed to inspect issue timeline store"),
-    }
+    };
     let parent = path
         .parent()
         .context("issue timeline store has no parent")?;
     let mut anchors = runtime_anchors(parent)?;
 
-    let mut store = open_private_handle(path, false)?;
-    let mut header = [0_u8; 20];
-    if store.metadata()?.len() == 0 {
+    let store = private_store_anchor(path)?;
+    if length == 0 {
         return Ok(None);
-    }
-    store
-        .read_exact(&mut header)
-        .context("failed to read issue timeline store header")?;
-    if &header[..16] != b"SQLite format 3\0" || header[18] != 1 || header[19] != 1 {
-        // Authority stores use DELETE journals. A WAL read may write shared memory even with mode=ro.
-        bail!("issue timeline requires an existing rollback-journal authority store");
     }
     anchor_sidecars(path, &mut anchors)?;
     let connection = Connection::open_with_flags(
@@ -107,6 +95,11 @@ pub(super) fn open(location: &PlanningAuthorityLocation) -> Result<Option<ReadOn
             | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )
     .context("failed to open issue timeline store for reading")?;
+    let header = read_header(&connection)?;
+    if &header[..16] != b"SQLite format 3\0" || header[18] != 1 || header[19] != 1 {
+        // Authority stores use DELETE journals. A WAL read may write shared memory even with mode=ro.
+        bail!("issue timeline requires an existing rollback-journal authority store");
+    }
     connection.busy_timeout(authority::AUTHORITY_STORE_BUSY_TIMEOUT)?;
     let journal_mode: String =
         connection.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
@@ -116,11 +109,58 @@ pub(super) fn open(location: &PlanningAuthorityLocation) -> Result<Option<ReadOn
     authority::validate_authority_store_path_identity(path, &store)?;
     authority::validate_authority_store_schema(&connection, location)?;
     anchor_sidecars(path, &mut anchors)?;
-    anchors.push(store);
     Ok(Some(ReadOnlyStore {
         connection,
         _anchors: anchors,
+        store,
     }))
+}
+
+/// Read the header through SQLite's own file handle, before any statement can touch a WAL file. Closing a second
+/// descriptor of the store would release the POSIX locks of every other connection in this process.
+fn read_header(connection: &Connection) -> Result<[u8; 20]> {
+    let mut header = [0_u8; 20];
+    let mut file: *mut ffi::sqlite3_file = std::ptr::null_mut();
+    // SAFETY: SQLite owns the "main" file and its methods while `connection` is borrowed, and `xRead` writes at most
+    // the given length into `header`.
+    let result = unsafe {
+        ffi::sqlite3_file_control(
+            connection.handle(),
+            c"main".as_ptr(),
+            ffi::SQLITE_FCNTL_FILE_POINTER,
+            (&raw mut file).cast(),
+        );
+        match file
+            .as_ref()
+            .and_then(|file| file.pMethods.as_ref())
+            .and_then(|methods| methods.xRead)
+        {
+            Some(read) => read(
+                file,
+                header.as_mut_ptr().cast(),
+                header.len() as std::ffi::c_int,
+                0,
+            ),
+            None => ffi::SQLITE_ERROR,
+        }
+    };
+    if result != ffi::SQLITE_OK {
+        bail!("failed to read issue timeline store header: SQLite code {result}");
+    }
+    Ok(header)
+}
+
+#[cfg(unix)]
+fn private_store_anchor(path: &Path) -> Result<authority::AuthorityStoreAnchor> {
+    let metadata = fs::symlink_metadata(path)
+        .with_context(|| format!("failed to inspect {}", path.display()))?;
+    validate_private_metadata(path, &metadata, false)?;
+    Ok(metadata)
+}
+
+#[cfg(not(unix))]
+fn private_store_anchor(path: &Path) -> Result<authority::AuthorityStoreAnchor> {
+    open_private_handle(path, false)
 }
 
 fn anchor_sidecars(path: &Path, anchors: &mut Vec<File>) -> Result<()> {
@@ -140,7 +180,7 @@ fn anchor_sidecars(path: &Path, anchors: &mut Vec<File>) -> Result<()> {
 
 #[cfg(unix)]
 fn open_private_handle(path: &Path, directory: bool) -> Result<File> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::unix::fs::OpenOptionsExt;
 
     let mut options = OpenOptions::new();
     options.read(true).custom_flags(
@@ -152,15 +192,22 @@ fn open_private_handle(path: &Path, directory: bool) -> Result<File> {
     let file = options
         .open(path)
         .with_context(|| format!("failed to open {} for reading", path.display()))?;
-    let metadata = file.metadata()?;
-    authority::validate_path_identity(path, &metadata, directory)?;
+    validate_private_metadata(path, &file.metadata()?, directory)?;
+    Ok(file)
+}
+
+#[cfg(unix)]
+fn validate_private_metadata(path: &Path, metadata: &fs::Metadata, directory: bool) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    authority::validate_path_identity(path, metadata, directory)?;
     if (!directory && (!metadata.is_file() || metadata.nlink() != 1))
         || (directory && !metadata.is_dir())
         || metadata.mode() & 0o777 != if directory { 0o700 } else { 0o600 }
     {
         bail!("issue timeline path is not private: {}", path.display());
     }
-    Ok(file)
+    Ok(())
 }
 
 #[cfg(windows)]

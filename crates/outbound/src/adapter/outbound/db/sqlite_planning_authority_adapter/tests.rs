@@ -8908,6 +8908,88 @@ fn authority_open_skips_the_write_lock_for_a_current_store() {
     );
 }
 
+#[cfg(unix)]
+const STORE_LOCK_DATABASE: &str = "AKRA_TEST_AUTHORITY_STORE_LOCK_DATABASE";
+
+#[cfg(unix)]
+fn another_process_can_write(location: &PlanningAuthorityLocation) -> bool {
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary path"))
+        .args([
+            "--exact",
+            "adapter::outbound::db::sqlite_planning_authority_adapter::tests::authority_store_lock_subprocess_probe",
+            "--nocapture",
+        ])
+        .env(STORE_LOCK_DATABASE, &location.authority_store_path)
+        .output()
+        .expect("lock probe should run");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    match (
+        stdout.contains("store lock: acquired"),
+        stdout.contains("store lock: blocked"),
+    ) {
+        (true, false) => true,
+        (false, true) => false,
+        _ => panic!("lock probe gave no answer: {stdout}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn authority_store_lock_subprocess_probe() {
+    let Some(database) = std::env::var_os(STORE_LOCK_DATABASE) else {
+        return;
+    };
+    let connection = Connection::open(database).expect("probe should open the store");
+    connection
+        .busy_timeout(std::time::Duration::ZERO)
+        .expect("probe should not wait");
+    match connection.execute_batch("BEGIN IMMEDIATE; ROLLBACK;") {
+        Ok(()) => println!("store lock: acquired"),
+        Err(rusqlite::Error::SqliteFailure(error, _))
+            if error.code == rusqlite::ErrorCode::DatabaseBusy =>
+        {
+            println!("store lock: blocked")
+        }
+        Err(error) => panic!("unexpected probe failure: {error}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn opening_the_authority_store_again_keeps_the_write_lock_of_another_connection() {
+    let workspace_dir = temp_workspace("posix-write-lock");
+    let location =
+        SqlitePlanningAuthorityAdapter::resolve_authority_location_from_workspace(&workspace_dir)
+            .expect("authority location should resolve");
+    let writer = authority_connection(&workspace_dir);
+    writer
+        .execute_batch("BEGIN IMMEDIATE")
+        .expect("fixture write lock should acquire");
+    assert!(!another_process_can_write(&location));
+
+    drop(authority_connection(&workspace_dir));
+    assert!(
+        !another_process_can_write(&location),
+        "a second open must not release the lock"
+    );
+
+    drop(
+        super::read_only::open(&location)
+            .expect("read-only store should open")
+            .expect("store should exist"),
+    );
+    assert!(
+        !another_process_can_write(&location),
+        "a read-only open must not release the lock"
+    );
+
+    writer
+        .execute_batch("ROLLBACK")
+        .expect("fixture write lock should release");
+    assert!(another_process_can_write(&location));
+}
+
 #[test]
 fn authority_open_from_a_linked_worktree_skips_the_write_lock_for_a_current_store() {
     let (main_checkout, linked_worktree) = temp_git_repo_with_linked_worktree("schema-current");
