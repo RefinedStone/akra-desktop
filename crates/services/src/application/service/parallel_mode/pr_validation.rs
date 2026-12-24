@@ -96,7 +96,8 @@ pub enum PrValidationPollResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PrValidationPollExecution {
     pub result: PrValidationPollResult,
-    /// Two polls saw the same finished runs. Only a rerun or a new review can change the result.
+    /// Two polls saw the same finished runs, or the pull request is closed without a merge.
+    /// Only a rerun, a new review or a reopen can change the result.
     pub evidence_is_final: bool,
     pub provider_metadata: GithubValidationProviderMetadata,
 }
@@ -758,11 +759,13 @@ impl ParallelModeService {
             ));
         }
         // 닫힌 PR은 다시 열려 통합될 수 있다. 여기서 끝내면 나중의 통합 증거를 받을 수 없다.
+        // 대신 느린 간격으로만 확인해서 다른 PR의 확인을 늦추지 않는다.
         if snapshot.merge_state == GithubPrMergeState::Closed && next.evidence_sha().is_none() {
-            return Ok(poll_execution(
-                PrValidationPollResult::Waiting,
+            return Ok(PrValidationPollExecution {
+                result: PrValidationPollResult::Waiting,
+                evidence_is_final: true,
                 provider_metadata,
-            ));
+            });
         }
 
         let was_post_merge = next.phase() == PrValidationPhase::PostMergeObservation;

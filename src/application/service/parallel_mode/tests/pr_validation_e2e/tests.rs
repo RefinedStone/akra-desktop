@@ -1268,6 +1268,41 @@ fn scheduler_moves_verified_records_from_active_cadence_to_bounded_review_watch_
 }
 
 #[test]
+fn a_closed_pull_request_uses_the_slow_review_watch_interval() {
+    let repo = temp_repo("pr-validation-closed-cadence");
+    let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
+    let planning = planning(authority.clone());
+    bootstrap(authority.as_ref(), &repo.workspace_dir());
+    let mut closed = snapshot(HEAD_A, GithubValidationRunStatus::Succeeded);
+    closed.merge_state = GithubPrMergeState::Closed;
+    let github = Arc::new(DeterministicGithub {
+        snapshots: Mutex::new(vec![closed].into()),
+        requests: Mutex::new(Vec::new()),
+    });
+    let service = build_service(authority).with_pr_validation_observation(github);
+    service
+        .persist_pr_validation_record(&repo.workspace_dir(), &repo.pool_root(), None, &record())
+        .unwrap();
+    let scheduler = PrValidationSchedulerService::new(
+        service,
+        planning.queue,
+        repo.workspace_dir(),
+        PrValidationSchedulerConfig::default(),
+    )
+    .unwrap();
+
+    let due = Utc::now() + TimeDelta::seconds(1);
+    match scheduler.run_due_once_at(due).unwrap() {
+        PrValidationSchedulerRunOutcome::PollSettled {
+            result: PrValidationPollResult::Waiting,
+            next_poll_at,
+            ..
+        } => assert!(next_poll_at >= due + TimeDelta::seconds(299)),
+        outcome => panic!("unexpected closed pull request outcome: {outcome:?}"),
+    }
+}
+
+#[test]
 fn observe_scheduler_slows_down_after_the_same_final_failure() {
     for status in [
         GithubValidationRunStatus::Failed,
