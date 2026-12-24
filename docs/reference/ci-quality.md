@@ -859,10 +859,12 @@ Windows x64 실제 설치 트리와 SBOM의 대조는 [#3103 측정 기록](../v
     트리에 `.cargo/config(.toml)` 가 있으면 실행하지 않는다. 기존 CI cache 와 target 은 읽거나 바꾸지 않는다.
   - 예약 실행은 package 마다 이번 주의 shard 1개(round-robin, 4개 중 1개, 0부터 셈)만 실행한다. 4주에
     모든 mutant 를 한 번씩 실행한다. 수동 실행은 package 와 shard(`k/n` 또는 `all`)를 고를 수 있다.
-  - 예산: 정책 `timeoutSeconds` 1800초를 package 수로 똑같이 나눈다. job 상한은 40분이다. workflow 는 시작
-    시각 + 37분을 deadline(`AKRA_CI_MUTANTS_DEADLINE`)으로 넘기고, 각 package 예산은 deadline 까지 남은 시간
+  - 예산: 정책 `timeoutSeconds` 1800초를 package 수로 똑같이 나눈다. job 상한은 30분이다. workflow 는 시작
+    시각 + 27분을 deadline(`AKRA_CI_MUTANTS_DEADLINE`)으로 넘기고, 각 package 예산은 deadline 까지 남은 시간
     (2분 예비)을 남은 package 수로 나눈 값보다 크지 않다. 자체 시험은 fixture 마다 최대 3분이다. 그래서 요약과
     artifact 는 job 종료 전에 남는다. 60초보다 적게 남으면 그 package 는 "not run" 기록만 남긴다.
+  - 메모리: 끝나지 않는 loop 가 buffer 를 키우는 mutant 가 있다. 프로세스마다 가상 메모리를 8 GiB 로 제한하고
+    mutant 의 시험은 20초 뒤 멈춘다. 2026-12-16 과 2026-12-22 예약 실행은 제한이 없어 runner 가 멈췄고 기록이 없다.
   - mutated code 는 cargo-mutants 의 temp 복사본에만 있다. `mutants.out` 원본(log, diff)은 실행 뒤 항상
     지우고, 기록에는 정제한 결과만 남긴다.
 - 결과 판정:
