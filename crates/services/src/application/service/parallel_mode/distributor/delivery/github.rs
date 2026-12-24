@@ -479,6 +479,36 @@ pub(super) fn distributor_ensure_pull_request(
     )? {
         return Ok(notice);
     }
+    // ensure는 열린 PR만 찾는다. 사람이 닫은 PR을 새 PR로 바꾸지 않도록 기록된 PR을 먼저 확인한다.
+    if let Some(pr_number) = record.pull_request_number {
+        claim_permit.renew("recorded pull request inspection")?;
+        let detail = match github_automation.inspect_pull_request_for_delivery_target(
+            &repo_root,
+            &push_remote,
+            &credential_redacted_push_url,
+            pr_number,
+        ) {
+            Ok(pull_request) if pull_request.state.eq_ignore_ascii_case("open") => None,
+            Ok(pull_request) => Some(format!(
+                "pull request #{pr_number} is not open (`{}`)",
+                pull_request.state
+            )),
+            Err(error) => Some(format!(
+                "pull request #{pr_number} could not be inspected: {error}"
+            )),
+        };
+        if let Some(detail) = detail {
+            return block_distributor_queue_record(
+                planning_authority,
+                runtime,
+                &resolution.context.repo_root,
+                &resolution.context.pool_root,
+                Some(&resolution.lease),
+                record,
+                detail,
+            );
+        }
+    }
     claim_permit.renew("pull request ensure")?;
     if let Some(notice) = block_if_delivery_gates_denied(
         planning_authority,

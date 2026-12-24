@@ -1224,6 +1224,57 @@ fn a_reopened_pull_request_continues_its_delivery() {
 }
 
 #[test]
+fn a_pull_request_closed_during_the_review_wait_is_not_created_again() {
+    let repo = TempGitRepo::new("distributor-pr-closed-in-review");
+    let github = FakeGithubAutomationPort::with_review_decision("CHANGES_REQUESTED");
+    let operations = github.operations.clone();
+    let inspect_state = github.inspect_state.clone();
+    let inspect_error = github.inspect_error.clone();
+    let service = test_parallel_mode_service_with_github(Arc::new(github));
+    enqueue_single_commit_ready_result(&service, &repo, "turn-pr-closed-in-review");
+    let process = || {
+        service
+            .process_distributor_queue(&repo.workspace_dir())
+            .expect("distributor queue should process");
+        authority_queue_record(&repo)
+    };
+    let waiting = process();
+    assert!(
+        waiting.integration_note.contains("APPROVED"),
+        "{}",
+        waiting.integration_note
+    );
+
+    *inspect_state.lock().unwrap() = Some("CLOSED".to_string());
+    *inspect_error.lock().unwrap() = Some("gh is offline".to_string());
+    let unreadable = process();
+    assert!(
+        unreadable
+            .integration_note
+            .contains("could not be inspected"),
+        "{}",
+        unreadable.integration_note
+    );
+    *inspect_error.lock().unwrap() = None;
+    let closed = process();
+    assert!(
+        closed.integration_note.contains("CLOSED"),
+        "{}",
+        closed.integration_note
+    );
+    assert_eq!(
+        operations
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|operation| operation.starts_with("ensure-pr:"))
+            .count(),
+        1,
+        "only the first delivery may create a pull request"
+    );
+}
+
+#[test]
 fn waiting_for_a_review_does_not_use_up_the_retries_of_a_failed_push() {
     let repo = TempGitRepo::new("distributor-review-then-push-failure");
     let github = FakeGithubAutomationPort::with_review_decision("CHANGES_REQUESTED");
