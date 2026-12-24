@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use futures_util::stream::SplitSink;
+use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -203,9 +203,8 @@ where
     let (mut client_sink, mut client_stream) = client_websocket.split();
     let host_id = host_id_from_path(&request_path);
     let Some(upstream) = hosts.find(host_id) else {
-        let _ = client_sink
-            .send(close_message(CloseCode::Policy, "unknown gateway host"))
-            .await;
+        let message = close_message(CloseCode::Policy, "unknown gateway host");
+        close_client(&mut client_sink, &mut client_stream, message).await;
         return Ok(());
     };
     let is_local = host_id == LOCAL_HOST_ID;
@@ -233,12 +232,9 @@ where
     let upstream_websocket = match open_upstream(upstream.as_ref()).await {
         Ok(websocket) => websocket,
         Err(error) => {
-            let _ = client_sink
-                .send(close_message(
-                    CloseCode::Again,
-                    "codex app-server upstream is unavailable",
-                ))
-                .await;
+            let message =
+                close_message(CloseCode::Again, "codex app-server upstream is unavailable");
+            close_client(&mut client_sink, &mut client_stream, message).await;
             return Err(error);
         }
     };
@@ -1228,6 +1224,22 @@ async fn open_upstream(
     Ok(websocket)
 }
 
+/// 닫는 까닭을 클라이언트가 읽게 한다. 요청을 보내는 중인 클라이언트의 연결을 바로 버리면 쓰기가 먼저 실패해서
+/// 닫힘 코드가 1006 으로 보인다 (Windows named pipe).
+async fn close_client<S>(
+    sink: &mut SplitSink<WebSocketStream<S>, Message>,
+    stream: &mut SplitStream<WebSocketStream<S>>,
+    message: Message,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let closed = async {
+        let _ = sink.send(message).await;
+        while let Some(Ok(_)) = stream.next().await {}
+    };
+    let _ = tokio::time::timeout(CLIENT_CLOSE_FLUSH_TIMEOUT, closed).await;
+}
+
 fn close_message(code: CloseCode, reason: &'static str) -> Message {
     Message::Close(Some(CloseFrame {
         code,
@@ -1241,11 +1253,42 @@ mod writer_shutdown_tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
+    use futures_util::{SinkExt, StreamExt};
     use tokio::io::AsyncWriteExt;
     use tokio::sync::{mpsc, oneshot};
+    use tokio_tungstenite::WebSocketStream;
     use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::protocol::Role;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
-    use super::{CLIENT_CLOSE_FLUSH_TIMEOUT, SessionEnd, finish_client_writer};
+    use super::{
+        CLIENT_CLOSE_FLUSH_TIMEOUT, SessionEnd, close_client, close_message, finish_client_writer,
+    };
+
+    #[tokio::test]
+    async fn a_client_that_is_sending_still_reads_why_the_gateway_closes() {
+        let (server, client) = tokio::io::duplex(1024);
+        let server = WebSocketStream::from_raw_socket(server, Role::Server, None).await;
+        let mut client = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let (mut sink, mut stream) = server.split();
+        client.send(Message::text("initialize")).await.unwrap();
+        let closing = tokio::spawn(async move {
+            let message = close_message(CloseCode::Again, "unavailable");
+            close_client(&mut sink, &mut stream, message).await;
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            !closing.is_finished(),
+            "the connection stays until the client has read the reason"
+        );
+
+        let Some(Ok(Message::Close(Some(frame)))) = client.next().await else {
+            panic!("the client must receive the close reason")
+        };
+        assert_eq!(frame.code, CloseCode::Again);
+        while client.next().await.is_some() {}
+        closing.await.unwrap();
+    }
 
     struct WriterDropWitness(Arc<AtomicBool>);
 
