@@ -13,8 +13,10 @@ import { DiagnosticsDialog } from "../views/DiagnosticsDialog";
 import { useZoomFactor, zoomStyle } from "../views/useZoom";
 import { type ThreadActions, ThreadMenu, ThreadRenameInput } from "./ThreadMenu";
 import { ATTENTION_GROUPS, attentionThreads, type AttentionThread } from "./threadAttention";
+import { useThreadMarks } from "./threadMarks";
 import { useThreadPins } from "./threadPins";
-import { allThreads, archiveBlocked, folderName, needsAttention, relativeAge, threadMark, type ThreadMark, type ThreadMarkSource } from "./threadStatus";
+import { useFleetRows } from "../kernel/fleetFeed";
+import { allThreads, archiveBlocked, folderName, relativeAge, threadMark, type ThreadMark } from "./threadStatus";
 
 export type { ThreadActions } from "./ThreadMenu";
 
@@ -41,13 +43,10 @@ export function StatusMark({ mark }: { mark: ThreadMark }) {
   return <span className={`status-mark status-mark-${mark}`} role="img" aria-label={MARK_LABEL[mark]} title={MARK_LABEL[mark]} />;
 }
 
-/** 상태 계산에 쓰는 저장소 값이다. 대화 내용이 바뀔 때는 새 객체를 만들지 않는다. */
-export function useThreadMarks(): ThreadMarkSource {
-  const activeThreadIds = useDesktopStore((state) => state.activeThreadIds);
-  const unreadThreadIds = useDesktopStore((state) => state.unreadThreadIds);
-  const pendingApprovals = useDesktopStore((state) => state.pendingApprovals);
-  const askThreadIds = useDesktopStore((state) => state.askThreadIds);
-  return useMemo(() => ({ activeThreadIds, unreadThreadIds, pendingApprovals, askThreadIds }), [activeThreadIds, unreadThreadIds, pendingApprovals, askThreadIds]);
+/** 현황판의 "할 일 N개" 와 같은 수이다. */
+function FleetBadge() {
+  const count = useFleetRows().rows.filter((row) => !row.snoozed).length;
+  return count > 0 ? <span className="badge badge-warn" data-testid="fleet-badge">{count}</span> : null;
 }
 
 function ThreadRow({ thread, folder, row, pinned, onTogglePin, actions, onArchived, onOpenThread }: {
@@ -519,12 +518,6 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
     <ThreadRow key={row.thread.id} thread={row.thread} folder={row.thread.cwd} row={row} pinned={pinned.has(row.thread.id)}
       onTogglePin={togglePin} actions={connection?.phase === "connected" ? threadActions : undefined}
       onArchived={setArchived} onOpenThread={onOpenThread} />;
-  const attention = useMemo(() => {
-    const items = kernel.phase === "attached" ? kernel.attentionItems ?? [] : [];
-    const kernelThreads = new Set(items.filter(item => item.subject.kind === "thread").map(item => item.subject.id));
-    // Turn failures come from kernel items (#2818). Only approvals still come from the thread store.
-    return items.length + allThreads(folders).filter(thread => !kernelThreads.has(thread.id) && needsAttention(threadMark(thread, marks))).length;
-  }, [folders, marks, kernel.phase, kernel.attentionItems]);
   const view = useUiStore((state) => state.view);
   const theme = useUiStore((state) => state.theme);
   const phase = connection?.phase ?? "connecting";
@@ -544,7 +537,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
         <button type="button" className={view === "fleet" ? "nav-item selected" : "nav-item"} onClick={() => showView("fleet")} data-testid="fleet-open">
           <Icon name="grid" />
           <span>현황판</span>
-          {attention > 0 && <span className="badge badge-warn">{attention}</span>}
+          <FleetBadge />
         </button>
         <button type="button" className="nav-item" onClick={() => useUiStore.setState({ overlay: "palette" })}>
           <Icon name="search" />

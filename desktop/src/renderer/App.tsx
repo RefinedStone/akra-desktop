@@ -1,4 +1,5 @@
 import { askConfirm } from "./design/askConfirm";
+import { observeFleet } from "./kernel/fleetFeed";
 import { useAttentionSignals } from "./kernel/useAttentionSignals";
 // 화면 틀이다 (R10): 사이드바, 위 막대, 본문(새 스레드 · 현황판 · 대화와 입력창), 터미널, 오른쪽 패널.
 // 모양은 UX 블루프린트(`blueprint/`)를 따른다. 대화 상태는 `DesktopSession` 과 `desktopStore` 가 가진다.
@@ -996,6 +997,7 @@ export function App() {
     [],
   );
 
+  useEffect(() => observeFleet(gatewayRequest), [gatewayRequest]);
   const connected = useDesktopStore((state) => state.connection?.phase === "connected");
   const kernelId = useDesktopStore(s => s.kernel.kernel);
   const subscribeExtension: ChangeSubscription = useCallback((listener) =>
@@ -1274,7 +1276,7 @@ export function App() {
             {view === "fleet" && <Fleet onOpenGoal={goal => {
               revealGoal(goal);
               openRemoteThread(CHATGPT_POC_HOST, goal.threadId);
-            }} request={gatewayRequest} onOpenThread={openThread} workspace={defaultWorkspace}
+            }} onOpenThread={openThread} workspace={defaultWorkspace}
               onAnswerApproval={answerFleetApproval} onReadFailure={readFleetFailure} onRefresh={() => session.current?.refreshAttention()}
               onDecidePrCreationOffer={async (item, decision) => {
                 const current = session.current;

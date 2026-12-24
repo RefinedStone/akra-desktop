@@ -6,19 +6,19 @@ import { attentionFailureTurn } from "../conversation/attentionFailure";
 import { APPROVAL_TITLE } from "../conversation/ApprovalPrompt";
 import { Icon } from "../design/icons";
 import { MenuItem, PopMenu } from "../design/PopMenu";
-import { isAttentionPreferenceEvent, readAttentionPreference, writeAttentionPreference } from "../kernel/attentionPreferences";
+import { writeAttentionPreference } from "../kernel/attentionPreferences";
 import { attentionCauseText } from "../kernel/attentionWords";
-import { FLEET_GROUPS, fleetDemands, fleetFollows, type FleetDemand, type RepositoryItems } from "../kernel/fleetDemands";
+import { FLEET_GROUPS, fleetFollows, type FleetDemand } from "../kernel/fleetDemands";
+import { preferencesChanged, refreshFleet, useFleetFeed, useFleetRows, type FleetRow } from "../kernel/fleetFeed";
 import type { PrCreationOfferDecision, PrCreationOfferOutcome } from "../kernel/kernelConnection";
 import { PrCreationOfferActions } from "../kernel/PrCreationOfferActions";
-import { useFleetAttention } from "../kernel/useFleetAttention";
 import { useDesktopStore } from "../session/desktopStore";
 import { goalStatus, progress, type Goal } from "../session/goalControl";
 import { useGoalFeed } from "../session/goalFeed";
 import { toast } from "../session/uiStore";
-import { StatusMark, useThreadMarks } from "../sidebar/Sidebar";
+import { StatusMark } from "../sidebar/Sidebar";
+import { useThreadMarks } from "../sidebar/threadMarks";
 import { folderName, relativeAge, type ListedThread } from "../sidebar/threadStatus";
-import type { GatewayRequest } from "../work/notionHub";
 import { FleetApproval, FleetFailure, useFailureReader, type FleetApprovalDecision, type ReadAttentionFailure } from "./FleetAttentionActions";
 
 /** shortcut: 작업 중과 읽을 것은 최근 30개까지만 그린다. 스레드가 수천 개일 때 화면이 느려지지 않게 한다. */
@@ -35,7 +35,6 @@ interface FleetProps {
   onOpenGoal(goal: Goal): void;
   workspace: string | null;
   onWorkspace(path: string): void;
-  request: GatewayRequest;
   onDecidePrCreationOffer(item: AttentionItem, decision: PrCreationOfferDecision): Promise<PrCreationOfferOutcome>;
   onAnswerApproval: FleetApprovalDecision;
   onReadFailure: ReadAttentionFailure;
@@ -47,15 +46,7 @@ type RowActions = Pick<FleetProps, "onOpenThread" | "onOpenGoal" | "onWorkspace"
   /** 다른 저장소의 항목이면 그 저장소에 연결한 뒤에 연다. */
   openItem(demand: Extract<FleetDemand, { kind: "item" }>): void;
 };
-interface Personal { pinned: boolean; snoozed: boolean }
 type SavePreference = (demand: Extract<FleetDemand, { kind: "item" }>, field: "pinned" | "snoozedUntil", on: boolean) => void;
-
-const PLAIN: Personal = { pinned: false, snoozed: false };
-function personal(demand: FleetDemand, now: number): Personal {
-  if (demand.kind !== "item") return PLAIN;
-  const { pinned, snoozedUntil } = readAttentionPreference(localStorage, demand.kernel, demand.item);
-  return { pinned, snoozed: snoozedUntil !== null && snoozedUntil > now };
-}
 
 function words(demand: FleetDemand): { title: string; text: string } {
   switch (demand.kind) {
@@ -75,8 +66,8 @@ function where(demand: FleetDemand, title: string): string[] {
   return [folderName(demand.workspace), demand.thread && demand.thread.title !== title ? demand.thread.title : "", Number.isFinite(at) ? (age === "방금" ? age : `${age} 전`) : ""].filter(Boolean);
 }
 
-function DemandRow({ demand, attached, mine, save, actions }: {
-  demand: FleetDemand; attached: boolean; mine: Personal; save: SavePreference; actions: RowActions;
+function DemandRow({ row: { demand, pinned, snoozed }, attached, save, actions }: {
+  row: FleetRow; attached: boolean; save: SavePreference; actions: RowActions;
 }) {
   const failed = demand.kind === "item" && attached && attentionFailureTurn(demand.item) !== null ? demand.item : null;
   const reader = useFailureReader(failed, actions.onReadFailure);
@@ -98,7 +89,7 @@ function DemandRow({ demand, attached, mine, save, actions }: {
       <span className="fleet-dot" aria-hidden />
       <div className="fleet-text">
         <button type="button" className="fleet-title" onClick={open}>{title}</button>
-        <p title={demand.workspace ?? undefined}>{[mine.pinned && "고정", text.replace(/\.$/, ""), ...where(demand, title)].filter(Boolean).join(" · ")}</p>
+        <p title={demand.workspace ?? undefined}>{[pinned && "고정", text.replace(/\.$/, ""), ...where(demand, title)].filter(Boolean).join(" · ")}</p>
         {demand.kind === "approval" && <FleetApproval approval={demand.approval} cwd={demand.thread.cwd} />}
         {failed && <FleetFailure reader={reader} />}
       </div>
@@ -106,8 +97,8 @@ function DemandRow({ demand, attached, mine, save, actions }: {
         {main}
         {demand.kind === "item" && <PopMenu name={`${title}, 다른 동작`} icon="more" testId="fleet-menu">{(close) => <>
           {failed && <MenuItem disabled={reader.preview === "loading"} onClick={() => { close(); reader.show(true); }}>실패 기록 넘기기</MenuItem>}
-          <MenuItem on={mine.pinned} onClick={() => { close(); save(demand, "pinned", !mine.pinned); }}>맨 위에 고정</MenuItem>
-          <MenuItem on={mine.snoozed} onClick={() => { close(); save(demand, "snoozedUntil", !mine.snoozed); }}>1시간 미루기</MenuItem>
+          <MenuItem on={pinned} onClick={() => { close(); save(demand, "pinned", !pinned); }}>맨 위에 고정</MenuItem>
+          <MenuItem on={snoozed} onClick={() => { close(); save(demand, "snoozedUntil", !snoozed); }}>1시간 미루기</MenuItem>
           <p className="muted fleet-menu-note">고정과 미루기는 이 기기의 표시만 바꿉니다. 답을 보내지 않습니다.</p>
         </>}</PopMenu>}
       </div>
@@ -141,51 +132,38 @@ function Unknown({ paths, onWorkspace }: { paths: readonly string[]; onWorkspace
   </details>;
 }
 
-export function Fleet({ workspace, onWorkspace, request, onOpenItem, onRefresh, ...rest }: FleetProps) {
+export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }: FleetProps) {
   const folders = useDesktopStore((state) => state.folders);
   const marks = useThreadMarks();
   const kernel = useDesktopStore((state) => state.kernel);
   const connected = useDesktopStore((state) => state.connection?.phase === "connected");
   const items = kernel.phase === "attached" && kernel.workspace === workspace ? kernel.attentionItems : null;
-  const [refresh, setRefresh] = useState(0);
+  const { reads, reading } = useFleetFeed();
+  const { rows, repositories } = useFleetRows();
+  // 현황판을 열 때 다른 저장소를 다시 읽는다.
+  useEffect(() => refreshFleet(), []);
   const background = useMemo(() => [...new Set(folders.map((folder) => folder.cwd))].filter((path) => path !== workspace), [folders, workspace]);
-  const { reads, reading } = useFleetAttention(background, request, connected, refresh);
-  const repositories = useMemo<RepositoryItems[]>(() => [
-    ...(workspace && kernel.kernel && items ? [{ workspace, kernel: kernel.kernel, items }] : []),
-    ...background.flatMap((path) => { const read = reads.get(path); return read ? [{ ...read, workspace: path }] : []; }),
-  ], [workspace, kernel.kernel, items, background, reads]);
   const unknown = background.filter((path) => reads.get(path) === null);
+  const { checkedAt, offline } = useGoalFeed();
 
-  const { goals, checkedAt, offline } = useGoalFeed();
-  const all = useMemo(() => fleetDemands({ folders, marks, goals: goals ?? [], repositories }), [folders, marks, goals, repositories]);
-
-  // 고정과 미루기는 이 기기에만 저장한다. 다른 창이 바꾸거나 미룬 시간이 지나면 다시 그린다.
-  const [, redraw] = useState(0);
-  useEffect(() => {
-    const changed = (event: StorageEvent) => { if (isAttentionPreferenceEvent(event.key)) redraw((value) => value + 1); };
-    window.addEventListener("storage", changed);
-    const timer = window.setInterval(() => redraw((value) => value + 1), 30_000);
-    return () => { window.removeEventListener("storage", changed); window.clearInterval(timer); };
-  }, []);
+  // 고정과 미루기는 이 기기에만 저장한다.
   const save: SavePreference = ({ kernel: owner, item }, field, on) => {
     const saved = field === "pinned" ? writeAttentionPreference(localStorage, owner, item, field, on)
       : writeAttentionPreference(localStorage, owner, item, field, on ? Date.now() + SNOOZE_MS : null);
-    if (saved) redraw((value) => value + 1);
+    if (saved) preferencesChanged();
     else toast("개인 정리 상태를 저장하지 못했습니다.");
   };
 
   // 누르려는 순간에 줄이 바뀌지 않도록, 포인터가 목록 위에 있으면 순서를 지킨다.
   const [frozen, setFrozen] = useState<readonly string[] | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
-  const now = Date.now();
-  const rows = all.map((demand) => ({ demand, mine: personal(demand, now) }));
-  const open = rows.filter((row) => !row.mine.snoozed), snoozed = rows.filter((row) => row.mine.snoozed);
-  open.sort((a, b) => Number(b.mine.pinned) - Number(a.mine.pinned));
+  const open = rows.filter((row) => !row.snoozed), snoozed = rows.filter((row) => row.snoozed);
+  open.sort((a, b) => Number(b.pinned) - Number(a.pinned));
   if (frozen) open.sort((a, b) => place(frozen, a.demand.key) - place(frozen, b.demand.key));
   const repos = [...new Set(open.flatMap((row) => row.demand.workspace ?? []))];
   const repo = picked !== null && repos.includes(picked) ? picked : null;
   // 거르기는 화면 전체에 적용한다: 할 일, 미룬 일, 읽을 것, 작업 중.
-  const inRepo = (row: (typeof rows)[number]) => repo === null || row.demand.workspace === repo;
+  const inRepo = (row: FleetRow) => repo === null || row.demand.workspace === repo;
   const shown = open.filter(inRepo), later = snoozed.filter(inRepo);
 
   const [target, setTarget] = useState<{ workspace: string; kernel: string; item: AttentionItem } | null>(null);
@@ -207,8 +185,8 @@ export function Fleet({ workspace, onWorkspace, request, onOpenItem, onRefresh, 
       onWorkspace(demand.workspace);
     },
   };
-  const draw = ({ demand, mine }: (typeof rows)[number]) =>
-    <DemandRow key={demand.key} demand={demand} attached={demand.workspace === workspace} mine={mine} save={save} actions={actions} />;
+  const draw = (row: FleetRow) =>
+    <DemandRow key={row.demand.key} row={row} attached={row.demand.workspace === workspace} save={save} actions={actions} />;
   const follows = (mark: "running" | "unread") => fleetFollows(folders, marks, mark).filter((thread) => repo === null || thread.cwd === repo);
   const known = new Set(repositories.map((each) => each.kernel)).size;
   // 읽지 못한 저장소가 있으면 할 일이 없다고 말하지 않는다.
@@ -223,7 +201,7 @@ export function Fleet({ workspace, onWorkspace, request, onOpenItem, onRefresh, 
           <p data-testid="fleet-total"><strong>{summary}</strong>
             <span className="muted"> · 저장소 {known}개를 확인했습니다{reading && background.length > 0 ? " · 읽는 중…" : ""}</span></p>
           <span className="bar-spacer" />
-          <button type="button" className="icon-button" title="새로 고침" aria-label="새로 고침" disabled={!connected || reading || (kernel.phase !== "attached" && background.length === 0)} onClick={() => { onRefresh(); setRefresh((value) => value + 1); }}><Icon name="refresh" size={15} /></button>
+          <button type="button" className="icon-button" title="새로 고침" aria-label="새로 고침" disabled={!connected || reading || (kernel.phase !== "attached" && background.length === 0)} onClick={() => { onRefresh(); refreshFleet(); }}><Icon name="refresh" size={15} /></button>
         </header>
         {(repos.length > 1 || repo !== null) && <div className="fleet-chips" role="group" aria-label="저장소로 거르기">
           <button type="button" aria-pressed={repo === null} onClick={() => setPicked(null)}>전체 {open.length}</button>

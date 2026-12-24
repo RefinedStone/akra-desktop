@@ -148,8 +148,11 @@ try {
   const failure = page.getByTestId("fleet-failure");
   const failureRow = fleet.getByTestId("fleet-row").filter({hasText:"Earlier kernel turn failed"});
   const handOff = async () => { await failureRow.getByTestId("fleet-menu").click(); await page.getByRole("button",{name:"실패 기록 넘기기"}).click(); };
-  // 이 시험의 Gateway 는 붙지 않은 저장소를 읽지 못한다. 그래서 다른 저장소에는 "연결" 단추가 있다.
-  const connectOther = () => page.getByTestId("fleet-unknown").getByRole("button",{name:/연결$/}).click();
+  // 이 시험의 Gateway 는 붙지 않은 저장소를 읽지 못한다. 떠난 저장소의 항목은 다시 읽을 때까지 남고, 그 뒤에 "연결" 단추가 보인다.
+  const connectOther = async () => {
+    await fleet.getByRole("button",{name:"새로 고침",exact:true}).click();
+    await page.getByTestId("fleet-unknown").getByRole("button",{name:/연결$/}).click();
+  };
   let releaseRead;
   pendingFailureRead = new Promise(resolve => { releaseRead = resolve; });
   const requested = new Promise(resolve => { observeFailureRead = resolve; });
