@@ -76,16 +76,6 @@ impl ParallelModeAgentRosterEntry {
         self
     }
 
-    pub fn with_profile(
-        mut self,
-        display_name: impl Into<String>,
-        role_label: impl Into<String>,
-    ) -> Self {
-        self.profile_display_name = Some(display_name.into());
-        self.role_label = Some(role_label.into());
-        self
-    }
-
     pub fn with_lease_identity(
         mut self,
         task_id: impl Into<String>,
@@ -461,25 +451,6 @@ impl ParallelModeSupervisorDetailSnapshot {
         lane_sessions.dedup_by(|left, right| left.session_key == right.session_key);
         self.lane_sessions = lane_sessions;
         self
-    }
-
-    pub fn session_for_lane(
-        &self,
-        slot_id: &str,
-        agent_id: Option<&str>,
-    ) -> Option<&ParallelModeAgentSessionDetailSnapshot> {
-        self.lane_sessions
-            .iter()
-            .find(|detail| {
-                detail.slot_id == slot_id
-                    && agent_id.is_none_or(|agent_id| detail.agent_id == agent_id)
-            })
-            .or_else(|| {
-                self.session.as_ref().filter(|detail| {
-                    detail.slot_id == slot_id
-                        && agent_id.is_none_or(|agent_id| detail.agent_id == agent_id)
-                })
-            })
     }
 }
 

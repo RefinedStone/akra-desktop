@@ -1288,18 +1288,6 @@ fn supervisor_detail_lane_sessions_are_sorted_deduplicated_and_exactly_joined() 
             .collect::<Vec<_>>(),
         vec!["slot-1", "slot-2"]
     );
-    assert_eq!(
-        snapshot
-            .session_for_lane("slot-2", Some("agent-2"))
-            .map(|detail| detail.session_key.as_str()),
-        Some(second.session_key.as_str())
-    );
-    assert!(
-        snapshot
-            .session_for_lane("slot-2", Some("agent-1"))
-            .is_none(),
-        "an agent mismatch must remain unknown instead of borrowing another lane's detail"
-    );
 }
 
 #[test]

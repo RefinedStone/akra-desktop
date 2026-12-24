@@ -1265,7 +1265,6 @@ mod tests {
             PlanningQueueMutationKind::Created
         );
         assert_eq!(receipt.entries[1].after_status, TaskStatus::Proposed);
-        assert_eq!(receipt.cancellable_created_entries().count(), 1);
     }
 
     #[test]
@@ -1402,21 +1401,18 @@ mod tests {
             .unwrap();
         assert_eq!(changed.mutation_kind, PlanningQueueMutationKind::Created);
         assert!(!changed.unchanged_since_mutation);
-        assert!(!changed.is_created_and_cancellable());
         let stable = receipt
             .entries
             .iter()
             .find(|entry| entry.task_id == "current-unchanged")
             .unwrap();
         assert!(stable.unchanged_since_mutation);
-        assert!(stable.is_created_and_cancellable());
         let contaminated = receipt
             .entries
             .iter()
             .find(|entry| entry.task_id == "current-foreign-current")
             .unwrap();
         assert!(!contaminated.unchanged_since_mutation);
-        assert!(!contaminated.is_created_and_cancellable());
     }
 
     #[test]
@@ -1524,7 +1520,6 @@ mod tests {
             PlanningQueueMutationKind::Created
         );
         assert!(!receipt.entries[0].unchanged_since_mutation);
-        assert!(!receipt.created_batch_is_cancellable());
     }
 
     #[test]

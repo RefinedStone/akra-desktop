@@ -122,11 +122,6 @@ impl PlanningEditorMutationIdentity {
             source_planning_revision: None,
         }
     }
-
-    pub fn with_source_planning_revision(mut self, source_planning_revision: i64) -> Self {
-        self.source_planning_revision = Some(source_planning_revision);
-        self
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -893,23 +888,5 @@ mod tests {
         assert!(!debug.contains("secret operator payload"));
         assert!(debug.contains("editable_file_count"));
         assert!(debug.contains("source_planning_revision"));
-    }
-
-    #[test]
-    fn editor_mutation_revision_guard_is_opt_in() {
-        let identity = mutation_identity(
-            PlanningEditorMutationAction::Promote,
-            PlanningEditorMutationTarget::Directions,
-            "draft-a",
-            session(1, "/workspace", "draft-a"),
-            3,
-        );
-        assert_eq!(identity.source_planning_revision, None);
-        assert_eq!(
-            identity
-                .with_source_planning_revision(11)
-                .source_planning_revision,
-            Some(11)
-        );
     }
 }

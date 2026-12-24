@@ -104,10 +104,9 @@ fn pr_validation_operator_projection_is_deterministic_bounded_and_secret_free() 
     assert_eq!(blocking_summary, blocking.operator_summary());
 
     let visible = format!(
-        "{} {} {} {} {} {} {:?}",
+        "{} {} {} {} {} {:?}",
         blocking_summary.akra_id,
         blocking_summary.canonical_pr_url,
-        blocking_summary.compact_label(),
         blocking_summary.phase_label(),
         blocking_summary.target_short_sha,
         blocking_summary.next_action(),

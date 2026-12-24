@@ -530,7 +530,8 @@ impl PollLease {
 
 #[derive(Clone, Default)]
 pub struct PrValidationSchedulerRuntime {
-    inner: Option<Arc<PrValidationSchedulerRuntimeInner>>,
+    // Dropping the last owner stops and joins the scheduler thread.
+    _inner: Option<Arc<PrValidationSchedulerRuntimeInner>>,
 }
 
 struct PrValidationSchedulerRuntimeInner {
@@ -568,15 +569,11 @@ impl PrValidationSchedulerRuntime {
             })
             .map_err(|error| format!("failed to start PR validation scheduler: {error}"))?;
         Ok(Self {
-            inner: Some(Arc::new(PrValidationSchedulerRuntimeInner {
+            _inner: Some(Arc::new(PrValidationSchedulerRuntimeInner {
                 stop_sender,
                 join: Mutex::new(Some(join)),
             })),
         })
-    }
-
-    pub fn is_running(&self) -> bool {
-        self.inner.is_some()
     }
 }
 

@@ -1996,22 +1996,6 @@ impl PrValidationOperatorSummary {
     pub fn next_action(&self) -> &str {
         &self.recovery_action
     }
-
-    pub fn compact_label(&self) -> String {
-        let integration = self
-            .integration_method
-            .zip(self.evidence_short_sha.as_deref())
-            .map(|(method, evidence)| format!(" · {} {evidence}", method.label()))
-            .unwrap_or_default();
-        format!(
-            "PR #{} {}{} · findings {} · remediation {}",
-            self.pull_request_number,
-            self.state.label(),
-            integration,
-            self.finding_count,
-            self.remediation_count
-        )
-    }
 }
 
 fn opaque_reference(value: &str) -> String {

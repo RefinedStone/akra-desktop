@@ -329,7 +329,8 @@ fn blocked_host_commit_does_not_consume_official_refresh_order() {
         .expect("worker slot should become running");
     let guard = ParallelModeAutomationGuard::default();
     guard.activate(workspace.path().to_string(), 11);
-    let turn_service = ParallelModeTurnService::new(parallel_service).with_automation_guard(guard);
+    let turn_service =
+        ParallelModeTurnService::new(parallel_service.clone()).with_automation_guard(guard);
     let planning = test_planning_services(authority);
     let mut request = worker_request_with_secret_bodies();
     request.planning_workspace_directory = workspace.path().to_string();
@@ -361,8 +362,8 @@ fn blocked_host_commit_does_not_consume_official_refresh_order() {
         outcome.notices
     );
     assert_eq!(
-        turn_service
-            .reserve_official_completion_refresh_order(&lease.worktree_path)
+        parallel_service
+            .reserve_workspace_official_completion_refresh_order(&lease.worktree_path)
             .expect("first refresh order should reserve after blocked host commit"),
         Some(1),
         "blocked host commit must not leave a durable refresh-order gap"

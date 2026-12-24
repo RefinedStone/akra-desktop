@@ -55,14 +55,6 @@ use self::usage::{
     TELEGRAM_BOT_ALIAS_USAGE, TELEGRAM_BOT_USAGE,
 };
 
-/// Preserve the public wrapper's return shape. Successful dispatch always
-/// returns an exit code; there is no longer an interactive fallback.
-pub fn run_with_env_args(stdout: &mut impl Write) -> Result<Option<i32>> {
-    let mut invocation = ParsedInvocation::parse(std::env::args_os().skip(1))?;
-    let format = output::Format::parse(&mut invocation.command_args)?;
-    format.dispatch(invocation, stdout).map(Some)
-}
-
 pub(crate) fn run_with_args_with_config_overrides<I, T>(
     args: I,
     overrides: &[ConfigOverride],

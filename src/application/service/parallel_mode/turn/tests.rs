@@ -786,46 +786,31 @@ fn stream_lifecycle_keeps_retrying_event_nonterminal() {
 fn turn_started_without_slot_lease_keeps_snapshot_steady() {
     let workspace = TempGitWorkspace::new("parallel-turn-no-lease");
     let service = ParallelModeTurnService::new(test_parallel_mode_service());
-    let outcome = service.sync_stream_event(
-        &workspace.root,
-        &ConversationStreamEvent::TurnStarted {
-            turn_id: "turn-1".to_string(),
-            runtime_request: Box::default(),
-        },
-    );
+    let mut lifecycle = service.stream_lifecycle(&workspace.root);
+    let outcome = lifecycle.observe_event(&ConversationStreamEvent::TurnStarted {
+        turn_id: "turn-1".to_string(),
+        runtime_request: Box::default(),
+    });
 
     assert!(!outcome.invalidate_supervisor_snapshot);
-    assert!(outcome.turn_started_observed);
+    assert!(lifecycle.saw_turn_started);
     assert!(outcome.runtime_notice.is_none());
 }
 #[test]
 fn thread_prepared_without_slot_lease_keeps_snapshot_steady() {
     let workspace = TempGitWorkspace::new("parallel-thread-prepared-no-lease");
     let service = ParallelModeTurnService::new(test_parallel_mode_service());
-    let outcome = service.sync_stream_event(
-        &workspace.root,
-        &ConversationStreamEvent::ThreadPrepared {
-            thread_id: "thread-1".to_string(),
-            title: "Temp".to_string(),
-            cwd: workspace.root.clone(),
-            runtime_envelope: Box::default(),
-        },
-    );
+    let mut lifecycle = service.stream_lifecycle(&workspace.root);
+    let outcome = lifecycle.observe_event(&ConversationStreamEvent::ThreadPrepared {
+        thread_id: "thread-1".to_string(),
+        title: "Temp".to_string(),
+        cwd: workspace.root.clone(),
+        runtime_envelope: Box::default(),
+    });
 
     assert!(!outcome.invalidate_supervisor_snapshot);
-    assert!(!outcome.turn_started_observed);
+    assert!(!lifecycle.saw_turn_started);
     assert!(outcome.runtime_notice.is_none());
-}
-#[test]
-fn official_completion_refreshing_failure_becomes_runtime_notice() {
-    let workspace = create_temp_directory("parallel-turn-refresh-failure");
-    let service = ParallelModeTurnService::new(test_parallel_mode_service());
-    let notice = service.mark_official_completion_refreshing(&workspace);
-
-    assert!(notice.as_deref().is_some_and(|value| {
-        value.contains("official completion refreshing state could not be recorded")
-    }));
-    let _ = fs::remove_dir_all(workspace);
 }
 #[test]
 fn official_completion_finalize_surfaces_commit_ready_transition_failure() {

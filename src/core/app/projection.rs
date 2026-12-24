@@ -55,28 +55,6 @@ impl PlanningParallelProjection {
         *self.planning_runtime = RuntimeProjection::uninitialized();
         true
     }
-
-    pub fn apply_parallel_readiness_snapshot(
-        &mut self,
-        snapshot: Option<Box<ParallelModeReadinessSnapshot>>,
-    ) -> bool {
-        if self.parallel_mode.readiness == snapshot {
-            return false;
-        }
-        self.parallel_mode.readiness = snapshot;
-        true
-    }
-
-    pub fn apply_parallel_supervisor_snapshot(
-        &mut self,
-        snapshot: Option<Box<ParallelModeSupervisorSnapshot>>,
-    ) -> bool {
-        if self.parallel_mode.supervisor == snapshot {
-            return false;
-        }
-        self.parallel_mode.supervisor = snapshot;
-        true
-    }
 }
 
 impl Default for PlanningParallelProjection {
@@ -133,13 +111,5 @@ mod tests {
         assert!(projection.clear_planning_runtime_projection());
         assert!(!projection.clear_planning_runtime_projection());
         assert_eq!(projection, PlanningParallelProjection::initial());
-    }
-
-    #[test]
-    fn applying_same_empty_parallel_supervisor_snapshot_is_idempotent() {
-        let mut projection = PlanningParallelProjection::default();
-
-        assert!(!projection.apply_parallel_supervisor_snapshot(None));
-        assert!(projection.parallel_mode.supervisor.is_none());
     }
 }

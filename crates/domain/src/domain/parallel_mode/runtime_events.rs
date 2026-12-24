@@ -68,29 +68,6 @@ impl ParallelModeRuntimeEventEntry {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn new_with_severity(
-        sequence: i64,
-        event_kind: impl Into<String>,
-        projection_kind: impl Into<String>,
-        projection_key: impl Into<String>,
-        observed_planning_revision: i64,
-        summary: impl Into<String>,
-        recorded_at: impl Into<String>,
-        severity: ParallelModeRuntimeEventSeverity,
-    ) -> Self {
-        Self {
-            sequence,
-            event_kind: event_kind.into(),
-            projection_kind: projection_kind.into(),
-            projection_key: projection_key.into(),
-            observed_planning_revision,
-            summary: summary.into(),
-            severity,
-            recorded_at: recorded_at.into(),
-        }
-    }
-
     pub fn target_label(&self) -> String {
         format!("{}:{}", self.projection_kind, self.projection_key)
     }

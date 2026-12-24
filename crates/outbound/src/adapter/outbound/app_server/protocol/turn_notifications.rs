@@ -2707,7 +2707,6 @@ mod terminal_receipt_tests {
         let batch = receive_progressive_batch(&receiver);
         assert_eq!(batch.first_sequence(), Some(0));
         assert_eq!(batch.unknown_observation_count(), 1);
-        assert!(batch.history_incomplete());
         assert!(matches!(
             &batch.records()[0].observation().kind,
             ConversationProgressiveActivityKind::Unknown(method)

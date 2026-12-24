@@ -177,30 +177,6 @@ impl ConversationService {
         }
     }
 
-    pub fn load_review_center_thread_reviews(
-        &self,
-        thread_id: &str,
-    ) -> Result<Vec<ReviewCenterThreadProjection>> {
-        self.review_center_read_service
-            .as_ref()
-            .context("review-center read service is required for review overlay")?
-            .load_thread_reviews(thread_id)
-    }
-
-    pub fn load_review_center_pending_inbox(&self) -> Result<Vec<ReviewCenterInboxItem>> {
-        self.review_center_read_service
-            .as_ref()
-            .context("review-center read service is required for review overlay")?
-            .load_pending_inbox()
-    }
-
-    pub fn load_review_center_recent_history(&self) -> Result<Vec<ReviewCenterHistoryEntry>> {
-        self.review_center_read_service
-            .as_ref()
-            .context("review-center read service is required for review overlay")?
-            .load_recent_history()
-    }
-
     pub fn load_review_center_thread_reviews_for_workspace(
         &self,
         workspace_dir: &str,

@@ -375,19 +375,4 @@ pub trait ParallelModeRuntimePort: Send + Sync {
             "runtime mirror optional compare-and-swap is unavailable",
         ))
     }
-
-    // Lifecycle rollback may restore the previous serialized snapshot only when the mirror still
-    // contains the exact next snapshot written by that transition.
-    fn replace_runtime_mirror_file_if_matches(
-        &self,
-        _pool_root: &Path,
-        _relative: &Path,
-        _expected_body: &str,
-        _replacement_body: &str,
-    ) -> std::io::Result<bool> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "runtime mirror compare-and-replace is unavailable",
-        ))
-    }
 }
