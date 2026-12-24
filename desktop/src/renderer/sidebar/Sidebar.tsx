@@ -1,5 +1,5 @@
 // 사이드바: 작업 폴더(스레드 cwd)별 스레드 목록이다 (D-16). 스레드마다 상태를 표시한다: 진행 중, 승인 대기, 실패, 읽지 않음.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 
 import type { ConnectionState } from "../../shared/bridge";
 import { Icon } from "../design/icons";
@@ -150,37 +150,65 @@ function AccountLimitsLine() {
   );
 }
 
-function FolderSection({ folder, rows, pinned, onTogglePin, connected, actions, onArchived, onOpenThread }: {
+/** 처음에 보이는 스레드의 수이다. 목록이 길면 아래의 폴더와 보관한 스레드가 화면 밖으로 밀린다. */
+const THREADS_SHOWN = 5;
+
+/** 최근 스레드만 보인다. 열린 스레드와, 할 일이 있거나 안 읽었거나 일하는 스레드는 오래되어도 보인다. */
+function RecentThreads({ rows, render }: { rows: readonly AttentionThread[]; render(row: AttentionThread): ReactNode }) {
+  const openThreadId = useDesktopStore((state) => state.openThreadId);
+  const [all, setAll] = useState(false);
+  const recent = rows.filter((row, index) => index < THREADS_SHOWN || row.group !== "rest" || row.thread.id === openThreadId);
+  return (
+    <>
+      <ul>{(all ? rows : recent).map(render)}</ul>
+      {recent.length < rows.length && (
+        <button type="button" className="empty-row subtle-button" aria-expanded={all} onClick={() => setAll(!all)} data-testid="threads-show-all">
+          {all ? "접기" : `모두 보기 (${rows.length})`}
+        </button>
+      )}
+    </>
+  );
+}
+
+const FOLDED = "akra:sidebar:folded:";
+
+/** 접은 폴더는 앱을 다시 열어도 접혀 있다. 저장하지 못하면 이 창에서만 접힌다. */
+function useFolded(cwd: string): [boolean, () => void] {
+  const [folded, setFolded] = useState(() => {
+    try { return localStorage.getItem(FOLDED + cwd) === "true"; } catch { return false; }
+  });
+  return [folded, () => {
+    setFolded(!folded);
+    try {
+      if (folded) localStorage.removeItem(FOLDED + cwd);
+      else localStorage.setItem(FOLDED + cwd, "true");
+    } catch { /* 이 창에서만 바뀐다. */ }
+  }];
+}
+
+function FolderSection({ folder, rows, connected, render }: {
   folder: WorkspaceFolder;
-  rows: ReadonlyMap<string, AttentionThread>;
-  pinned: ReadonlySet<string>;
-  onTogglePin(id: string): void;
+  rows: readonly AttentionThread[];
   connected: boolean;
-  actions?: ThreadActions;
-  onArchived(thread: WorkspaceThread): void;
-  onOpenThread(threadId: string): void;
+  render(row: AttentionThread): ReactNode;
 }) {
-  const [open, setOpen] = useState(true);
+  const [folded, toggleFolded] = useFolded(folder.cwd);
+  const open = !folded;
+  const mine = rows.filter((row) => row.group === "mine").length;
   return (
     <section className="project">
       <header className="project-header" title={folder.cwd}>
-        <button type="button" className="project-name" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <button type="button" className="project-name" onClick={toggleFolded} aria-expanded={open} data-testid="project-toggle">
           <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
           <Icon name="folder" size={14} />
           <span>{folderName(folder.cwd)}</span>
+          {folded && mine > 0 && <span className="badge badge-warn" title={`내 차례인 스레드 ${mine}개`}>{mine}</span>}
         </button>
         <button type="button" className="icon-button" title="이 폴더에서 새 스레드" onClick={() => showHome(folder.cwd)} disabled={!connected} data-testid="new-thread">
           <Icon name="plus" size={14} />
         </button>
       </header>
-      {open && (
-        <ul>
-          {folder.threads.filter(thread => !pinned.has(thread.id)).map((thread) => (
-            <ThreadRow key={thread.id} thread={thread} folder={folder.cwd} row={rows.get(thread.id)}
-              onTogglePin={onTogglePin} actions={connected ? actions : undefined} onArchived={onArchived} onOpenThread={onOpenThread} />
-          ))}
-        </ul>
-      )}
+      {open && <RecentThreads rows={rows} render={render} />}
     </section>
   );
 }
@@ -580,13 +608,13 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
           <ul>{pinnedRows.map(renderThread)}</ul>
         </section>}
         {grouping === "project" ? folders.map(folder => (
-          <FolderSection key={folder.cwd} folder={folder} rows={byThread} pinned={pinned} onTogglePin={togglePin}
-            connected={phase === "connected"} actions={threadActions} onArchived={setArchived} onOpenThread={onOpenThread} />
+          <FolderSection key={folder.cwd} folder={folder} connected={phase === "connected"} render={renderThread}
+            rows={folder.threads.flatMap(({ id }) => pinned.has(id) ? [] : byThread.get(id) ?? [])} />
         )) : ATTENTION_GROUPS.map(group => {
           const members = rows.filter(row => row.group === group.id && !pinned.has(row.thread.id));
           return members.length > 0 && <section key={group.id} className="project" data-attention-group={group.id}>
             <header className="project-header"><span className="section-label">{group.title}</span></header>
-            <ul>{members.map(renderThread)}</ul>
+            <RecentThreads rows={members} render={renderThread} />
           </section>;
         })}
         {phase === "connected" && threadActions && <ArchivedThreads actions={threadActions} listed={rows.length} onOpenThread={onOpenThread} />}
