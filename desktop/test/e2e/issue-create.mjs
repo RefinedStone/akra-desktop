@@ -323,6 +323,13 @@ try {
   await reviewAndPublish();
   await panel.getByTestId("issue-create-reopen").waitFor();
   check("보내기 전에 실패해도 기록을 읽기 전에는 다시 보낼 수 없고, 닫기 전에 묻는다", (await publish.count()) === 0 && await asks(() => panel.getByTestId("issue-create-close").click()));
+  const lostIntent = clone(issue.intent);
+  newIntent(lostIntent.intentId);
+  await panel.getByTestId("issue-create-reopen").click();
+  await panel.getByTestId("issue-create-kept").waitFor();
+  check("다른 곳에서 시작한 새 기록에는 쓰던 글을 넣지 않고 복사할 수 있게 남긴다", (await title.count()) === 0 && (await publish.count()) === 0 &&
+    (await panel.getByTestId("issue-create-kept").inputValue()).startsWith("수정한 새 오류\n\n"));
+  issue.intent = lostIntent;
   await panel.getByTestId("issue-create-reopen").click();
   check("보내지 않은 것이 확인되면 쓰던 글과 가림이 돌아온다", await until(async () => (await title.count()) === 1) && await written() && issue.creates === 0);
   issue.nextPublish = () => ({ status: "refused", reason: "intent_not_current" });
