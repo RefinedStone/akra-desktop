@@ -296,6 +296,8 @@ async fn a_slow_goal_verification_does_not_block_a_conversation() {
         .await
         .unwrap()
         .expect("the goal host must reach the verification");
+    // The page holds the person's turn until the goal has given its reservation back.
+    *shim.driver.manual.lock().unwrap() = true;
     let mut person = connect(&shim).await;
     let other = start_thread(&mut person, 1).await;
     let input = json!([{"type":"text","text":"Hello","text_elements":[]}]);
@@ -310,6 +312,7 @@ async fn a_slow_goal_verification_does_not_block_a_conversation() {
     host.await.unwrap();
     // The page runs one turn at a time. The person came first, so the goal gave its reservation back.
     assert_eq!(stored(&directory).goals[0].active, None);
+    *shim.driver.manual.lock().unwrap() = false;
     wait_until("the person's turn must end", || {
         state.lock().unwrap().unfinished_turns().is_empty()
     })
