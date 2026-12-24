@@ -192,8 +192,17 @@ try {
   await panel.getByRole("button",{name:"이전 판으로"}).click();
   await panel.getByText("판 3").waitFor();
   assert.equal(await panel.locator(".blog-preview h1").textContent(), "리뷰를 글로 옮기기");
+  // 다시 쓰기에 쓰던 요청은 편집기를 열었다 닫아도 남는다.
+  const request = panel.getByLabel("무엇을 바꿀까요?");
+  await panel.getByRole("button",{name:"다시 쓰기…"}).click();
+  await request.fill("도입부에 문제 상황을 먼저");
   await panel.getByRole("button",{name:"직접 고치기"}).click();
   const editor = panel.getByLabel("원고",{exact:true});
+  await editor.waitFor();
+  assert.equal(await request.count(), 0, "only the editor is shown while editing");
+  await panel.getByRole("button",{name:"취소"}).click();
+  assert.equal(await request.inputValue(), "도입부에 문제 상황을 먼저");
+  await panel.getByRole("button",{name:"직접 고치기"}).click();
   await editor.fill("# 사람이 고친 글");
   let releaseSave;
   saveBarrier = new Promise(resolve => { releaseSave = resolve; });
