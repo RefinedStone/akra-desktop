@@ -1423,7 +1423,7 @@ export function App() {
                 onRequestVerification={async (target) => session.current?.requestTaskVerification(target)}
                 onWaiveCriterion={async (target, reason) => session.current?.waiveTaskCriterion(target, reason) ?? "rejected"} />}
               {panel === "issues" && (
-                <IssuePanel
+                <Slot name="issue-panel"><IssuePanel
                   key={kernelWorkspace}
                   attentionTarget={issueAttentionTarget}
                   onRefresh={async () => session.current?.refreshIssues()}
@@ -1449,7 +1449,7 @@ export function App() {
                       openGitHub: (value) => window.akra.github.openExternal(value),
                     }).catch((error: unknown) => toast(errorText(error)));
                   }}
-                />
+                /></Slot>
               )}
               {panel === "browser" && <BrowserPanel bridge={window.akra.browser} threadId={browserThreadId} onStartConversation={async () => {
                 const current = session.current;

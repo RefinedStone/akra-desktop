@@ -75,3 +75,4 @@ Plans are not implementation truth. Read each plan's status line and evidence da
 | 53 | [53. 현황판에서 지금 할 일을 찾고 끝내기](53-fleet-board.md) | 완료 | 2026-12-24 |
 | 54 | [54. 작업을 목록에서 고르고 바로 고치기](54-task-editor.md) | 완료 | 2026-12-24 |
 | 55 | [55. 새 이슈를 쓰고, 공유본을 보고, 만들기](55-new-issue.md) | 완료 | 2026-12-24 |
+| 56 | [56. 이슈 패널에서 결정부터 보이기](56-issue-panel.md) | 구현 중 | 2026-12-24 |

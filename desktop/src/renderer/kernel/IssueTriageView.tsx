@@ -18,13 +18,11 @@ const ACTION_LABEL = { human: "사람 승인", timeout_default: "시간 만료 �
 export function IssueTriageView({ triage }: { triage: IssueTriageState | null | undefined }) {
   if (!triage) return (
     <section className="issues-detail-section" aria-label="판정">
-      <h3>판정</h3>
       <p className="muted" data-testid="issues-triage-empty">아직 저장된 판정이 없습니다.</p>
     </section>
   );
   return (
     <section className="issues-detail-section" aria-label="판정" data-testid="issues-triage">
-      <h3>판정</h3>
       {triage.stale && <p className="issues-inline-notice warning" role="status" data-testid="issues-triage-stale">현재 공유본에 맞춰 판정을 다시 확인해야 합니다.</p>}
       <dl className="issues-facts">
         <div><dt>대상 여부</dt><dd data-testid="issues-triage-eligibility">{ELIGIBILITY_LABEL[triage.eligibility]}</dd></div>

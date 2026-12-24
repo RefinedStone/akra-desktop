@@ -8,7 +8,6 @@ import { EMPTY_ISSUE_DECISION_DRAFT, ISSUE_DECISION_KIND_LABEL, ISSUE_DECISION_S
 
 export interface IssueDecisionCardsProps {
   decisions: readonly IssueDecisionRequestState[];
-  history: ReadyIssueDetail["decision_history"];
   asOfUnixMs?: number | null;
   busy: boolean;
   drafts: ReadonlyMap<string, IssueDecisionDraft>;
@@ -69,13 +68,13 @@ function DecisionCard({ request, busy, asOfUnixMs, state = request.state, reason
           <div><dt>변경 줄</dt><dd data-testid="issue-delivery-lines">{delivery.lines}</dd></div>
         </dl>
       </div>}
-      {deadline && <div className="issues-inline-notice muted" data-testid="issue-decision-deadline">
-        <p>응답 기한 <time dateTime={deadline.dueAt}>{issueDeadlineDateLabel(deadline.dueAt)}</time></p>
+      {deadline && <p className="issues-inline-notice muted" data-testid="issue-decision-deadline">
+        응답 기한 <time dateTime={deadline.dueAt}>{issueDeadlineDateLabel(deadline.dueAt)}</time>
         {open && <>
-          <p data-testid="issue-decision-remaining">{deadline.remaining}{deadline.asOf && <> · <time dateTime={deadline.asOf}>{issueDeadlineDateLabel(deadline.asOf)}</time> 조회 기준</>}</p>
-          <p data-testid="issue-decision-timeout">{deadline.afterDeadline}</p>
+          {" · "}<span data-testid="issue-decision-remaining">{deadline.remaining}{deadline.asOf && <> (<time dateTime={deadline.asOf}>{issueDeadlineDateLabel(deadline.asOf)}</time> 조회 기준)</>}</span>{" "}
+          <span data-testid="issue-decision-timeout">{deadline.afterDeadline}</span>
         </>}
-      </div>}
+      </p>}
       {reason && <p className="issues-inline-notice muted" data-testid="issue-decision-reason">{reason}</p>}
       <fieldset disabled={busy || !open} className="issues-decision-options">
         <legend className="sr-only">답변 선택</legend>
@@ -126,34 +125,49 @@ function DecisionCard({ request, busy, asOfUnixMs, state = request.state, reason
   );
 }
 
-export function IssueDecisionCards({ decisions, history, asOfUnixMs, busy, onAnswer, drafts, onDraftChange }: IssueDecisionCardsProps) {
-  const openIds = new Set(decisions.map((request) => request.id));
-  const resolved = (history ?? []).filter((entry) => !openIds.has(entry.decision.decision_id));
+export function IssueDecisionCards({ decisions, asOfUnixMs, busy, onAnswer, drafts, onDraftChange }: IssueDecisionCardsProps) {
+  if (decisions.length === 0) return null;
   return (
     <div className="issues-decisions" data-testid="issue-decisions">
       {decisions.map((request) => {
         const key = decisionDraftIdentity(request);
         return <DecisionCard key={key} request={request} busy={busy} asOfUnixMs={asOfUnixMs} onAnswer={onAnswer} draft={drafts.get(key)} onDraftChange={(draft) => onDraftChange(key, draft)} />;
       })}
-      {resolved.length > 0 && (
-        <section className="issues-decision-history" aria-label="이전 결정" data-testid="issue-decision-history">
-          <h3>이전 결정</h3>
-          {resolved.map((entry) => entry.request ? (
-            <DecisionCard key={entry.decision.decision_id} request={entry.request} state={entry.decision.state} answerBy={entry.decision.answer_by} busy={true} reason={entry.resolution_reason?.summary ?? "완료된 결정은 다시 답할 수 없습니다."} onAnswer={onAnswer} />
-          ) : (
-            <article className="issues-decision-card" key={entry.decision.decision_id} data-testid="issue-decision-history-item" data-state={entry.decision.state}>
-              <div className="issues-decision-heading">
-                <strong>{ISSUE_DECISION_KIND_LABEL[entry.decision.kind] ?? "이전 결정"}</strong>
-                <span className="issues-status">{ISSUE_DECISION_STATE_LABEL[entry.decision.state] ?? entry.decision.state}</span>
-              </div>
-              {entry.decision.state === "answered" && issueDecisionAnswerOrigin(entry.decision.answer_by) &&
-                <p className="issues-inline-notice muted" data-testid="issue-decision-origin">{issueDecisionAnswerOrigin(entry.decision.answer_by)}</p>}
-              <p className="issues-inline-notice muted">{entry.resolution_reason?.summary ?? "완료된 결정입니다."}</p>
-              <p className="issues-inline-notice muted">이전 질문과 선택지는 현재 공개 범위에서 표시할 수 없습니다.</p>
-            </article>
-          ))}
-        </section>
-      )}
     </div>
+  );
+}
+
+const noAnswer = async () => {};
+
+/** 끝난 결정이다. 한 줄로 접어 두고, 펼치면 그때의 질문과 선택지를 보인다. */
+export function IssueDecisionHistory({ decisions, history }: { decisions: readonly IssueDecisionRequestState[]; history: ReadyIssueDetail["decision_history"] }) {
+  const openIds = new Set(decisions.map((request) => request.id));
+  const resolved = (history ?? []).filter((entry) => !openIds.has(entry.decision.decision_id));
+  if (resolved.length === 0) return null;
+  return (
+    <section className="issues-decision-history" aria-label="이전 결정" data-testid="issue-decision-history">
+      <h3>이전 결정</h3>
+      {resolved.map(({ decision, request, resolution_reason }) => {
+        const origin = decision.state === "answered" ? issueDecisionAnswerOrigin(decision.answer_by) : null;
+        return (
+          <details key={decision.decision_id} className="issues-history-item">
+            <summary>
+              <strong>{ISSUE_DECISION_KIND_LABEL[decision.kind] ?? "이전 결정"}</strong>
+              <span className="issues-status">{ISSUE_DECISION_STATE_LABEL[decision.state] ?? decision.state}</span>
+              <span className="muted">{resolution_reason?.summary}</span>
+            </summary>
+            {request ? (
+              <DecisionCard request={request} draft={{ option: decision.option ?? "", note: "" }} state={decision.state} answerBy={decision.answer_by} busy={true} reason={resolution_reason?.summary ?? "완료된 결정은 다시 답할 수 없습니다."} onAnswer={noAnswer} />
+            ) : (
+              <article className="issues-decision-card" data-testid="issue-decision-history-item" data-state={decision.state}>
+                {origin && <p className="issues-inline-notice muted" data-testid="issue-decision-origin">{origin}</p>}
+                <p className="issues-inline-notice muted">{resolution_reason?.summary ?? "완료된 결정입니다."}</p>
+                <p className="issues-inline-notice muted">이전 질문과 선택지는 현재 공개 범위에서 표시할 수 없습니다.</p>
+              </article>
+            )}
+          </details>
+        );
+      })}
+    </section>
   );
 }

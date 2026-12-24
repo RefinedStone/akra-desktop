@@ -1513,17 +1513,8 @@
   color: var(--text);
 }
 
-.issues-header {
-  flex: none;
-  padding: var(--space-4) var(--space-4) var(--space-3);
-  border-bottom: 1px solid var(--line);
-}
-
-.issues-heading,
-.issues-binding,
-.issues-controls,
-.issues-sync,
-.issues-last-success,
+.issues-header,
+.issues-line,
 .issues-pagination,
 .issues-pagination > div,
 .issues-pagination button {
@@ -1531,45 +1522,33 @@
   align-items: center;
 }
 
-.issues-heading {
-  gap: var(--space-2);
-}
-
-.issues-heading > strong {
-  font-size: var(--text-l);
-}
-
-.issues-workspace {
-  overflow: hidden;
-  color: var(--text-2);
-  font-size: var(--text-s);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.issues-heading > button {
-  flex: none;
-  margin-left: auto;
-}
-
-.issues-binding {
-  gap: var(--space-2);
-  margin: var(--space-2) 0 0;
-  color: var(--text-2);
-  font-size: var(--text-s);
-}
-
-.issues-binding > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.issues-controls {
+.issues-header {
   flex: none;
   justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-4) var(--space-2);
+  padding: var(--space-2) var(--space-4);
+}
+
+/* 목록 위의 한 줄이다 (plan 56): 연결된 저장소, 수집, 자율 수준, 마지막 수집. */
+.issues-line {
+  flex: none;
+  gap: var(--space-2);
+  padding: 0 var(--space-4) var(--space-3);
+}
+
+.issues-line > p {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+  min-width: 0;
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-s);
+  line-height: 1.5;
+}
+
+.issues-line > button {
+  flex: none;
 }
 
 .issues-mode-label {
@@ -1584,37 +1563,48 @@
   min-width: 92px;
 }
 
-.issues-sync {
-  justify-content: center;
-  gap: var(--space-1-half);
-  min-height: 32px;
-  padding: var(--space-1-half) var(--space-2-half);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-s);
-  background: var(--bg-elevated);
-  color: var(--text);
-  font-size: var(--text-s);
-  white-space: nowrap;
-}
-
-.issues-sync:hover:not(:disabled),
 .issues-pagination button:hover:not(:disabled) {
   background: var(--bg-hover);
 }
 
-.issues-collection-status {
-  display: flex;
+/* 알림은 스크롤 밖에 있다. 길면 이 안에서만 내린다. */
+.issues-notices {
   flex: none;
+  max-height: 40%;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.issues-notices > :is(.issues-pause, .issues-quota, .issues-notice) {
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.issues-pause,
+.issues-quota {
+  display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-3);
-  padding: 0 var(--space-4) var(--space-4);
-  color: var(--text-2);
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
   font-size: var(--text-s);
 }
 
-.issues-last-success {
-  gap: var(--space-1);
+.issues-pause {
+  background: var(--bg-sunken);
+}
+
+.issues-pause > p {
+  flex: 1 1 100%;
+  order: 1;
+  margin: 0;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+.issues-pause > button,
+.issues-quota > button {
+  margin-left: auto;
 }
 
 .issues-scroll {
@@ -1655,11 +1645,14 @@
 }
 
 .issues-group > h3 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: var(--space-2);
   margin: 0;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-2) var(--space-4);
   background: var(--bg-sidebar);
   color: var(--text-2);
   font-size: var(--text-s);
@@ -1677,16 +1670,32 @@
   list-style: none;
 }
 
+/* 줄 전체를 눌러 상세를 연다. 브라우저 단추만 그 위에 있다. */
 .issues-row {
-  padding: var(--space-4);
+  position: relative;
+  padding: var(--space-2-half) var(--space-4);
   border-bottom: 1px solid var(--line);
 }
 
-.issues-row-heading {
+.issues-row:hover {
+  background: var(--bg-hover);
+}
+
+.issues-row .issues-title::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+.issues-row-heading,
+.issues-row-facts {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin-bottom: var(--space-2);
+}
+
+.issues-row-facts {
+  margin-top: var(--space-1);
 }
 
 .issues-number {
@@ -1696,6 +1705,7 @@
 }
 
 .issues-status {
+  flex: none;
   padding: var(--space-half) var(--space-2);
   border-radius: var(--radius-s);
   background: var(--bg-sunken);
@@ -1734,7 +1744,7 @@ button.issues-title:hover {
 
 .issues-reason {
   overflow: hidden;
-  margin: var(--space-2) 0 0;
+  min-width: 0;
   color: var(--text-2);
   font-size: var(--text-s);
   line-height: 1.5;
@@ -1775,20 +1785,15 @@ button.issues-title:hover {
   container-type: inline-size;
 }
 
-.issues-quota {
-  padding: var(--space-2) var(--space-4) 0;
-  font-size: var(--text-s);
-}
-
 .issues-tabs {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   gap: var(--space-1);
-  padding: var(--space-2) var(--space-4);
 }
 
 .issues-tabs > button {
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-1-half) var(--space-3);
   border-radius: var(--radius-s);
   color: var(--text-2);
   font-size: var(--text-s);
@@ -1805,11 +1810,22 @@ button.issues-title:hover {
 }
 
 .issues-external {
+  position: relative;
+  z-index: 1;
   flex: none;
   margin-left: auto;
 }
 
-.issues-detail,
+/* 이슈 상세 (plan 56): 머리글과 작업 제어는 고정하고 가운데만 내린다. */
+.issues-detail {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+
+.issues-detail-body,
 .issues-report,
 .issues-policy {
   box-sizing: border-box;
@@ -1847,12 +1863,8 @@ button.issues-title:hover {
   color: var(--text);
 }
 
-.issues-back {
-  margin-bottom: var(--space-4);
-}
-
-.issues-detail-heading {
-  margin-bottom: var(--space-5);
+.issues-detail-section > .issues-back {
+  margin-bottom: var(--space-3);
 }
 
 .issues-detail-reason,
@@ -1864,9 +1876,32 @@ button.issues-title:hover {
   line-height: 1.6;
 }
 
-.issues-detail-columns {
+.issues-detail-lead,
+.issues-detail-rest {
+  min-width: 0;
+}
+
+.issues-detail-rest > .issues-tabs {
+  margin: var(--space-4) 0 var(--space-3);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.issues-comment-requests {
+  margin-top: var(--space-4);
+  font-size: var(--text-s);
+}
+
+.issues-comment-requests ul {
   display: grid;
-  gap: var(--space-5);
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.issues-comment-requests li > button {
+  margin-left: var(--space-2);
 }
 
 .issues-detail-section {
@@ -2136,7 +2171,7 @@ button.issues-title:hover {
 }
 
 @container (min-width: 760px) {
-  .issues-detail,
+  .issues-detail-body,
   .issues-report,
   .issues-policy {
     padding: var(--space-5);
@@ -2148,10 +2183,16 @@ button.issues-title:hover {
     font-size: var(--text-xl);
   }
 
-  .issues-detail-columns {
-    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  /* 넓으면 결정 옆에서 이슈 내용을 읽는다. 결정이 없으면 한 단이다. */
+  .issues-detail-body:has(.issues-decisions) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
     align-items: start;
     gap: 32px;
+  }
+
+  .issues-detail-body:has(.issues-decisions) > .issues-detail-rest > .issues-tabs {
+    margin-top: 0;
   }
 
   .issues-report-counts,
@@ -2164,8 +2205,7 @@ button.issues-title:hover {
 
 /* 결정 카드와 개입: 이슈 탭 안에서만 질문을 표시한다 (#2550). */
 .issues-autonomy {
-  flex: none;
-  padding: 0 var(--space-4) var(--space-3);
+  margin: var(--space-3) 0 var(--space-5);
 }
 .issues-autonomy-summary {
   display: flex;
@@ -2184,8 +2224,7 @@ button.issues-title:hover {
   line-height: 1.5;
 }
 .issues-autonomy-unavailable {
-  margin: 0;
-  padding: 0 var(--space-4) var(--space-3);
+  margin: var(--space-3) 0 var(--space-5);
   font-size: var(--text-s);
 }
 .issues-decisions { display: grid; gap: var(--space-3); }
@@ -2195,14 +2234,13 @@ button.issues-title:hover {
 .issues-delivery-review code { font-size: var(--text-xs); }
 .issues-decision-card {
   min-width: 0;
-  padding: var(--space-4);
+  padding: var(--space-3);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-m);
   background: var(--bg-elevated);
 }
 .issues-decision-card[data-state="open"] { border-color: var(--accent); }
-.issues-decision-heading,
-.issues-intervention-heading {
+.issues-decision-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2210,7 +2248,7 @@ button.issues-title:hover {
 }
 .issues-decision-heading > strong { font-size: var(--text-s); }
 .issues-decision-question {
-  margin: var(--space-3) 0;
+  margin: var(--space-2) 0;
   color: var(--text);
   font-size: var(--text-m);
   line-height: 1.65;
@@ -2237,7 +2275,7 @@ button.issues-title:hover {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-2-half);
   border: 1px solid var(--line);
   border-radius: var(--radius-s);
   cursor: pointer;
@@ -2329,22 +2367,21 @@ button.issues-title:hover {
 .issues-action-button.primary { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
 .issues-action-button.destructive { color: var(--bad); }
 .issues-interventions {
-  margin: var(--space-4) 0 var(--space-5);
-  padding: var(--space-4) 0;
+  flex: none;
+  max-height: 60%;
+  padding: var(--space-2) var(--space-4);
+  overflow-y: auto;
   border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+  scrollbar-width: thin;
 }
-.issues-intervention-heading h3,
-.issues-decision-history > h3 {
-  margin: 0 0 var(--space-3);
-  font-size: var(--text-s);
-  font-weight: 600;
-}
-.issues-control-state { margin-bottom: var(--space-3); color: var(--text-2); font-size: var(--text-s); }
+.issues-control-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.issues-control-bar > button { display: inline-flex; align-items: center; gap: var(--space-1); }
+.issues-control-state { margin-right: auto; color: var(--text-2); font-size: var(--text-s); }
+.issues-more-actions { padding: var(--space-1) 0 var(--space-3); }
 .issues-action-list { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .issues-steer,
 .issues-cancel-confirmation {
-  margin-top: var(--space-3);
+  margin: var(--space-1) 0 var(--space-3);
   padding: var(--space-3);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-s);
@@ -2352,8 +2389,10 @@ button.issues-title:hover {
   line-height: 1.6;
 }
 .issues-cancel-confirmation p { margin: 0 0 var(--space-3); }
-.issues-decision-history { display: grid; gap: var(--space-3); }
-.issues-decision-history > h3 { margin: var(--space-2) 0 0; }
+.issues-decision-history { display: grid; gap: var(--space-2); }
+.issues-decision-history > h3 { margin: var(--space-2) 0 0; font-size: var(--text-m); }
+.issues-history-item > summary { padding: var(--space-1) 0; font-size: var(--text-s); line-height: 1.6; cursor: pointer; }
+.issues-history-item > summary > .issues-status { margin: 0 var(--space-2); }
 
 .issues-execution {
   min-width: 0;
@@ -2365,7 +2404,6 @@ button.issues-title:hover {
   overflow-wrap: anywhere;
 }
 
-.issues-execution-heading,
 .issues-execution-integration {
   display: flex;
   flex-wrap: wrap;
@@ -2373,18 +2411,13 @@ button.issues-title:hover {
   gap: var(--space-3);
 }
 
-.issues-execution-heading h3,
 .issues-execution-timeline h4 {
   margin: 0;
   font-size: var(--text-m);
 }
 
-.issues-execution-heading {
-  margin-bottom: var(--space-2);
-}
-
 .issues-execution-state {
-  margin: var(--space-3) 0;
+  margin: 0 0 var(--space-3);
   font-size: var(--text-m);
   font-weight: 600;
 }
@@ -2450,26 +2483,37 @@ button.issues-title:hover {
   list-style: none;
 }
 
-.issues-execution-timeline li + li {
-  margin-top: var(--space-3);
-}
-
-.issues-execution-timeline li p {
-  margin: var(--space-1) 0 0;
+.issues-execution-timeline li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
   font-size: var(--text-s);
   line-height: 1.6;
 }
 
-.issues-detail-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-  margin-bottom: var(--space-4);
+.issues-execution-timeline li + li {
+  margin-top: var(--space-1-half);
 }
 
-.issues-detail-toolbar .issues-back {
-  margin-bottom: 0;
+.issues-execution-timeline li p {
+  flex: 1 1 200px;
+  margin: 0;
+}
+
+.issues-detail-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+}
+
+.issues-detail-toolbar > .issues-status {
+  margin-right: auto;
+}
+
+.issues-detail-toolbar > .issues-back + .icon-button {
+  margin-left: auto;
 }
 .queued-inputs { border: 1px solid var(--line); border-radius: 8px; padding: var(--space-2-half); margin-bottom: var(--space-2); font-size: 12px; }
 .queued-inputs ol { margin: var(--space-2) 0 0; padding-left: 22px; max-height: 180px; overflow: auto; }

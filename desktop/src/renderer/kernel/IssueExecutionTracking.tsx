@@ -25,16 +25,12 @@ function timelineTime(value: string): string {
     : new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" }).format(time);
 }
 
-/** 저장된 서버 표시값을 그린다. 상태·재시도·복구 행동을 횟수나 이벤트에서 추정하지 않는다. */
+/** 저장된 서버 표시값을 그린다. 상태·재시도·복구 행동을 횟수나 이벤트에서 추정하지 않는다. 기록은 서버의 순서를 뒤집어 새 것을 위에 둔다. */
 export function IssueExecutionTracking({ execution, feedback, timeline, onOpenUrl }: IssueExecutionTrackingProps) {
   const current = execution?.status === "ready" ? execution : null;
   const integration = feedback?.integration;
   return (
     <section className="issues-execution" aria-label="실행 추적" data-testid="issue-execution">
-      <div className="issues-execution-heading">
-        <h3>실행 추적</h3>
-      </div>
-      <p className="issues-section-description">새로 고침을 누르면 현재 상태를 읽습니다.</p>
       {current ? (
         <>
           <p className="issues-execution-state" data-testid="issue-execution-state" data-state={current.state}>{current.state_label}</p>
@@ -93,7 +89,7 @@ export function IssueExecutionTracking({ execution, feedback, timeline, onOpenUr
           <>
             {timeline.entries.length > 0 ? (
               <ol>
-                {timeline.entries.map((entry) => (
+                {timeline.entries.toReversed().map((entry) => (
                   <li key={entry.sequence} data-testid="issue-timeline-entry" data-sequence={entry.sequence} data-kind={entry.kind}>
                     <time dateTime={entry.recorded_at} title={entry.recorded_at}>{timelineTime(entry.recorded_at)}</time>
                     <p>{entry.summary}</p>
@@ -101,7 +97,7 @@ export function IssueExecutionTracking({ execution, feedback, timeline, onOpenUr
                 ))}
               </ol>
             ) : <p className="issues-section-description">아직 기록이 없습니다.</p>}
-            {timeline.has_older && <p className="issues-section-description" data-testid="issue-timeline-older">최근 기록을 최대 20개까지 표시합니다. 이전 기록은 이 화면에 표시되지 않습니다.</p>}
+            {timeline.has_older && <p className="issues-section-description" data-testid="issue-timeline-older">최근 기록 20개까지만 표시합니다.</p>}
           </>
         ) : timeline?.status === "unavailable" ? (
           <p className="issues-inline-notice error" data-testid="issue-timeline-unavailable">최근 기록을 읽지 못했습니다. 새로 고침으로 다시 확인하세요.</p>

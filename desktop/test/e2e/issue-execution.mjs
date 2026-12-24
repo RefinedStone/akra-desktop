@@ -42,7 +42,7 @@ let execution = {
 let feedback = { revision: 2, publication_attempts: 5, external_state: "open", reason: null, integration: null };
 let timeline = {
   status: "ready",
-  // 시각은 의도적으로 역순이다. renderer가 서버의 sequence 순서를 다시 정렬하면 실패한다.
+  // 시각은 의도적으로 역순이다. renderer는 서버의 sequence 순서를 뒤집기만 한다. 시각으로 정렬하면 실패한다.
   entries: Array.from({ length: 20 }, (_, index) => ({
     sequence: index + 101,
     recorded_at: new Date(Date.parse("2026-11-22T09:20:00Z") - index * 60_000).toISOString(),
@@ -200,8 +200,8 @@ try {
   assert.equal(await tracking.getByTestId("issue-execution-attempts").innerText(), "2 / 3");
   assert.equal(await tracking.getByTestId("issue-verification-attempts").innerText(), "4회");
   assert.equal(await tracking.getByTestId("issue-publication-attempts").innerText(), "5회");
-  assert.deepEqual(await tracking.getByTestId("issue-timeline-entry").evaluateAll((elements) => elements.map((entry) => Number(entry.dataset.sequence))), timeline.entries.map((entry) => entry.sequence));
-  assert.deepEqual(await tracking.getByTestId("issue-timeline-entry").locator("p").allTextContents(), timeline.entries.map((entry) => entry.summary));
+  assert.deepEqual(await tracking.getByTestId("issue-timeline-entry").evaluateAll((elements) => elements.map((entry) => Number(entry.dataset.sequence))), timeline.entries.map((entry) => entry.sequence).reverse());
+  assert.deepEqual(await tracking.getByTestId("issue-timeline-entry").locator("p").allTextContents(), timeline.entries.map((entry) => entry.summary).reverse());
   assert.equal(await tracking.getByTestId("issue-timeline-entry").count(), 20);
   assert.equal(await tracking.getByTestId("issue-timeline-older").isVisible(), true);
   assert.equal(await tracking.getByTestId("issue-execution-timeline").getByRole("button").count(), 0);

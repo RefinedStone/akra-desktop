@@ -7,6 +7,11 @@ export function bindingPauseControlLabel(state: IssueBindingPauseState | null | 
     : current ? current.paused ? "일시정지됨" : "일시정지 해제됨" : "일시정지 상태 확인 필요";
 }
 
+/** 정상이면 단추 하나로 충분하다. 멈췄거나, 바뀌는 중이거나, 상태를 모르면 알림으로 보인다. */
+export function isBindingPauseQuiet(state: IssueBindingPauseState | null | undefined): boolean {
+  return state == null || (state.status === "ready" && !state.paused && state.pending == null);
+}
+
 export function bindingPauseControlAction(
   state: IssueBindingPauseState | null | undefined,
   connected: boolean,
