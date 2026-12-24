@@ -3,9 +3,17 @@
  * markdown 파일을 다룬다. direction detail doc과 queue-idle prompt는 worker prompt와 validation에서
  * 함께 읽히므로, authoring/admin draft 흐름이 같은 path mutation 규칙을 쓰도록 이 작은 service helper에 모아 둔다.
  */
+use std::collections::BTreeSet;
+
 use anyhow::{Result, anyhow};
 
-use crate::domain::planning::DirectionCatalogDocument;
+use crate::application::port::outbound::planning_workspace_port::PlanningWorkspacePort;
+use crate::application::service::planning::shared::planning_paths::is_valid_planning_markdown_path;
+use crate::domain::planning::{
+    DEFAULT_QUEUE_IDLE_PROMPT_FILE_PATH, DirectionCatalogDocument, DirectionDefinition,
+    PLANNING_DIRECTION_DOCS_DIRECTORY, PLANNING_PROMPTS_DIRECTORY,
+    default_direction_detail_doc_path,
+};
 
 // TOML/string field에서 공백뿐인 값을 "없음"으로 다루는 공통 guard다.
 pub(super) fn trimmed_non_empty(value: &str) -> Option<&str> {
@@ -44,6 +52,73 @@ pub(super) fn set_queue_idle_prompt_path(
     prompt_path: &str,
 ) {
     directions.queue_idle.prompt_path = prompt_path.to_string();
+}
+
+/// direction의 detail doc 편집기가 여는 path이다.
+pub(crate) fn detail_doc_editor_path(
+    workspace: &dyn PlanningWorkspacePort,
+    workspace_dir: &str,
+    direction: &DirectionDefinition,
+) -> String {
+    usable_configured_path(
+        workspace,
+        workspace_dir,
+        &direction.detail_doc_path,
+        PLANNING_DIRECTION_DOCS_DIRECTORY,
+    )
+    .unwrap_or_else(|| default_direction_detail_doc_path(direction.id.trim()))
+}
+
+/// queue-idle prompt 편집기가 여는 path이다.
+pub(crate) fn queue_idle_prompt_editor_path(
+    workspace: &dyn PlanningWorkspacePort,
+    workspace_dir: &str,
+    directions: &DirectionCatalogDocument,
+) -> String {
+    usable_configured_path(
+        workspace,
+        workspace_dir,
+        &directions.queue_idle.prompt_path,
+        PLANNING_PROMPTS_DIRECTORY,
+    )
+    .unwrap_or_else(|| DEFAULT_QUEUE_IDLE_PROMPT_FILE_PATH.to_string())
+}
+
+// valid configured path는 file이 없어도 보존한다. invalid하거나 읽기가 실패하는 path만 기본 path로 바꾼다.
+fn usable_configured_path(
+    workspace: &dyn PlanningWorkspacePort,
+    workspace_dir: &str,
+    configured_path: &str,
+    required_prefix: &str,
+) -> Option<String> {
+    trimmed_non_empty(configured_path)
+        .filter(|path| is_valid_planning_markdown_path(path, required_prefix))
+        .filter(|path| {
+            workspace
+                .load_optional_planning_file(workspace_dir, path)
+                .is_ok()
+        })
+        .map(str::to_string)
+}
+
+/// 편집한 문서의 path를 catalog에 적는다. draft를 만들 때는 authority를 바꾸지 않으므로, validation과 promotion이
+/// 이 함수로 문서와 path를 함께 본다.
+pub(crate) fn map_edited_documents(
+    workspace: &dyn PlanningWorkspacePort,
+    workspace_dir: &str,
+    directions: &mut DirectionCatalogDocument,
+    edited_active_paths: &BTreeSet<String>,
+) {
+    let prompt_path = queue_idle_prompt_editor_path(workspace, workspace_dir, directions);
+    if edited_active_paths.contains(&prompt_path) {
+        directions.queue_idle.prompt_path = prompt_path;
+    }
+    for direction in &mut directions.directions {
+        let detail_doc_path = detail_doc_editor_path(workspace, workspace_dir, direction);
+        if edited_active_paths.contains(&detail_doc_path) {
+            direction.detail_doc_path = detail_doc_path;
+        }
+    }
 }
 
 #[cfg(test)]
