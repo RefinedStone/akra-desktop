@@ -182,10 +182,6 @@ impl GitOperationPort for GitOperationService {
         } // An undo must restore the original set of refs.
         let outcome = self.execute_plan(repository_dir, observed.plan, Some(op_id.to_string()))?;
         if let GitOperationOutcome::Done { record: undo } = &outcome {
-            if is_sequence && let Some(backup) = &record.backup_ref {
-                self.workspace
-                    .release_backup(repository_dir, backup, &record.before.commit)?;
-            }
             let undone = GitOperationRecord {
                 undone_by: Some(undo.op_id.clone()),
                 ..record
@@ -193,8 +189,24 @@ impl GitOperationPort for GitOperationService {
             if let Err(error) = self.journal.append(repository_dir, &undone) {
                 tracing::warn!(error = %format!("{error:#}"), "git operation journal: undo mark was not written");
             }
+            if is_sequence {
+                self.release_finished_backup(repository_dir, &undone);
+            }
         }
         Ok(outcome)
+    }
+}
+
+impl GitOperationService {
+    /// HEAD already moved, so a missing backup ref must not turn the result into an error.
+    fn release_finished_backup(&self, repository_dir: &str, record: &GitOperationRecord) {
+        if let Some(backup) = &record.backup_ref
+            && let Err(error) =
+                self.workspace
+                    .release_backup(repository_dir, backup, &record.before.commit)
+        {
+            tracing::warn!(error = %format!("{error:#}"), "git operation: backup ref was not released");
+        }
     }
 }
 
@@ -1418,6 +1430,30 @@ mod tests {
                 assert!(matches!(again, GitOperationOutcome::Refused { .. }));
             }
         }
+    }
+
+    #[test]
+    fn an_undone_merge_is_marked_even_when_its_backup_ref_is_not_released() {
+        let fixture = fixture();
+        let plan = fixture.service.plan("/repo", reset_to('a')).unwrap();
+        let record = done(
+            fixture
+                .service
+                .execute("/repo", reset_to('a'), plan.expectation)
+                .unwrap(),
+        );
+        // The fake has no merge; the undo path reads only the recorded operation.
+        let merged = GitOperationRecord {
+            operation: GitOperation::Merge { source: sha('a') },
+            ..record.clone()
+        };
+        fixture.journal.append("/repo", &merged).unwrap();
+
+        // The fake port refuses to release a backup.
+        let undo = done(fixture.service.undo("/repo", &record.op_id).unwrap());
+
+        let listed = fixture.service.operations("/repo").unwrap();
+        assert_eq!(listed[1].undone_by.as_deref(), Some(undo.op_id.as_str()));
     }
 
     #[test]

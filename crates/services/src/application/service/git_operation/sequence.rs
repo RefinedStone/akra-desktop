@@ -188,10 +188,7 @@ impl GitOperationService {
         record.finished_at = Some((self.stamp)().0);
         record.error = None;
         self.journal.append(cwd, &record)?;
-        if let Some(backup) = &record.backup_ref {
-            self.workspace
-                .release_backup(cwd, backup, &record.before.commit)?;
-        }
+        self.release_finished_backup(cwd, &record);
         Ok(GitOperationOutcome::Done { record })
     }
 }
