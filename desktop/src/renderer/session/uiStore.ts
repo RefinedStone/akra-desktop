@@ -81,10 +81,10 @@ export interface UiState {
    */
   chatDock: { host: string; chatId: string } | null;
   /**
-   * 전송 답을 기다리는 dot 의 id 이다. 화면 밖에 둔다: 답을 기다리는 사이 다른 화면을 보고 와도 "전송 중"이 남는다.
+   * dot 마다 마지막 전송의 상태이다. 화면 밖에 둔다: 답을 기다리는 사이 다른 화면을 보고 와도 "전송 중"과 그 결과가 남는다.
    * 쓰던 글도 화면 밖에 남으므로, 이것이 없으면 같은 글을 한 번 더 보낼 수 있다.
    */
-  sendingDotIds: string[];
+  dotSends: Readonly<Record<string, DotSend>>;
 }
 
 const REMOTE_AGENTS_KEY = "akra.remoteAgents";
@@ -228,7 +228,7 @@ export const useUiStore = create<UiState>((_set, _get, store) => { askBeforeLeav
   remoteHost: null,
   dotDock: null,
   chatDock: null,
-  sendingDotIds: [],
+  dotSends: {},
 }); });
 
 const set = useUiStore.setState;
@@ -290,12 +290,11 @@ export function showZoomNotice(text: string): void {
 /** 새 스레드 화면 입력창의 초안 키이다. */
 export const HOME_DRAFT = "home";
 
-/** dot 에 보내는 중인지를 적는다. 답이나 오류가 오면 끈다. */
-export function setDotSending(dotId: string, sending: boolean): void {
-  set((state) => {
-    const others = state.sendingDotIds.filter((id) => id !== dotId);
-    return { sendingDotIds: sending ? [...others, dotId] : others };
-  });
+export type DotSend = Readonly<{ phase: "sending" } | { phase: "sent"; at: number } | { phase: "failed"; message: string }>;
+
+/** dot 에 보내기 시작했거나 그 답이나 오류가 온 것을 적는다. */
+export function setDotSend(dotId: string, send: DotSend): void {
+  set((state) => ({ dotSends: { ...state.dotSends, [dotId]: send } }));
 }
 
 /** dot 에게 쓰던 글의 초안 키이다. */

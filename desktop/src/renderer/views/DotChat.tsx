@@ -14,7 +14,7 @@ import { Markdown } from "../conversation/Markdown";
 import { useCompositionCommit } from "../conversation/useCompositionCommit";
 import { Icon } from "../design/icons";
 import type { DotLive, DotMessage, DotSummary } from "../session/desktopStore";
-import { dotDraftKey, setDotSending, setDraft, useUiStore } from "../session/uiStore";
+import { dotDraftKey, setDotSend, setDraft, useUiStore } from "../session/uiStore";
 import type { GatewayRequest } from "../work/notionHub";
 import { allowDotSending, dayLabel, dotStatusLine, nextDotReplyWait, isDotSendingAllowed, isSentDraft, lastReadMessageId, markDotSendingAllowed, messageClock, REPLY_POLL_MS, REPLY_WAIT_LIMIT_MS } from "./dotSend";
 import { useZoomFactor, zoomStyle } from "./useZoom";
@@ -65,9 +65,11 @@ export function DotChat({ dot, live, replies, request, visible = true, onSeen, o
   // 쓰던 글은 dot 마다 화면 밖에 둔다. 다른 dot 이나 작업 대화를 보고 돌아와도 남는다. 보내면 지운다.
   const draftKey = dotDraftKey(dot.id);
   const draft = useUiStore((ui) => ui.drafts[draftKey] ?? "");
-  // 전송 중인지도 dot 마다 화면 밖에 둔다. 답을 기다리는 사이 다른 화면을 보고 와도 다시 보낼 수 없다.
-  const sending = useUiStore((ui) => ui.sendingDotIds.includes(dot.id));
-  const [sendError, setSendError] = useState<string | null>(null);
+  // 전송의 상태도 dot 마다 화면 밖에 둔다. 답을 기다리는 사이 다른 화면을 보고 와도 다시 보낼 수 없고, 그 결과를 본다.
+  const lastSend = useUiStore((ui) => ui.dotSends[dot.id]);
+  const sending = lastSend?.phase === "sending";
+  const sendError = lastSend?.phase === "failed" ? lastSend.message : null;
+  const sentAt = lastSend?.phase === "sent" ? lastSend.at : null;
   /** 보낸 뒤 답을 기다리기 시작한 시각이다. null 이면 기다리지 않는다. 실시간 통로가 없을 때만 쓴다. */
   const [waitingSince, setWaitingSince] = useState<number | null>(null);
   const previousLive = useRef<Pick<DotLive, "connected" | "working"> | undefined>(undefined);
@@ -80,7 +82,6 @@ export function DotChat({ dot, live, replies, request, visible = true, onSeen, o
   const working = liveConnected && live.working;
 
   useEffect(() => {
-    setSendError(null);
     setWaitingSince(null);
     previousLive.current = undefined;
     setState({ phase: "loading" });
@@ -103,6 +104,13 @@ export function DotChat({ dot, live, replies, request, visible = true, onSeen, o
     if (allowed) window.akra.dots.allowSend(dot.id);
     showPermission();
   };
+
+  // 보낸 글이 접수됐다. 다른 화면을 보고 온 사이에 접수됐어도 읽고 답을 기다린다.
+  useEffect(() => {
+    if (sentAt === null || Date.now() - sentAt > REPLY_WAIT_LIMIT_MS) return;
+    setRefresh((count) => count + 1);
+    setWaitingSince(sentAt);
+  }, [sentAt]);
 
   // 중간 메시지는 완료 근거가 아니다. 연결된 상태의 working → idle 만 대기를 끝낸다.
   // 작업 도중 live 통로가 끊기면 그때부터 제한 시간 동안 GET을 계속한다.
@@ -229,22 +237,18 @@ export function DotChat({ dot, live, replies, request, visible = true, onSeen, o
   const send = () => {
     const text = draft.trim();
     // 저장소의 지금 값도 본다. 그려진 값은 한 박자 늦을 수 있다.
-    if (roomId === null || text.length === 0 || sending || useUiStore.getState().sendingDotIds.includes(dot.id)) return;
+    if (roomId === null || text.length === 0 || useUiStore.getState().dotSends[dot.id]?.phase === "sending") return;
     const dotId = dot.id;
-    setDotSending(dotId, true);
-    setSendError(null);
+    setDotSend(dotId, { phase: "sending" });
     request<{ sent: boolean }>(DOTS_SEND_METHOD, { roomId, text }).then(
       () => {
         // 보낸 글이 아직 초안으로 남아 있을 때만 지운다. 답을 기다리는 사이 다른 화면을 보고 와서 쓴 새 글은 남긴다.
         if (isSentDraft(useUiStore.getState().drafts[draftKey], text)) setDraft(draftKey, "");
-        setDotSending(dotId, false);
-        setRefresh((count) => count + 1);
-        setWaitingSince(Date.now());
+        setDotSend(dotId, { phase: "sent", at: Date.now() });
       },
       (error: unknown) => {
         // 실패하면 글을 입력창에 남긴다.
-        setDotSending(dotId, false);
-        setSendError(error instanceof Error ? error.message : String(error));
+        setDotSend(dotId, { phase: "failed", message: error instanceof Error ? error.message : String(error) });
       },
     );
   };
