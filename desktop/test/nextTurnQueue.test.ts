@@ -177,6 +177,17 @@ describe("window next-turn queue", () => {
     expect(queue.snapshot("t1").items).toEqual([]);
   });
 
+  it("does not wait for a stored turn when the caller knows that no turn runs", async () => {
+    const { queue, pending } = harness();
+    queue.started("t1", "ended-offline");
+    queue.pauseAll("connection changed");
+    queue.enqueue("t1", "next work", null);
+    expect(pending.map((value) => value.text)).toEqual(["next work"]);
+    pending[0]!.resolve("next");
+    await settle();
+    queue.dispose();
+  });
+
   it("bounds reservations and distinguishes same thread ids on independent hosts", () => {
     const first = harness(); const second = harness();
     first.queue.enqueue("t1", "host one", "active");
