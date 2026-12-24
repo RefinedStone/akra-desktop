@@ -39,13 +39,25 @@ fn lost_ack_and_a_new_same_account_credential_only_reconcile_the_previous_intent
         IssueFeedbackWriteResult::Unconfirmed
     );
     fixture.credentials.rotate();
-    assert!(fixture.adapter.write(&intent).is_err());
+    assert_eq!(
+        fixture.adapter.write(&intent).unwrap(),
+        IssueFeedbackWriteResult::NotSent
+    );
     for _ in 0..3 {
         assert!(matches!(
             fixture.adapter.reconcile(&intent).unwrap(),
             IssueFeedbackReadResult::Confirmed(_)
         ));
     }
+    assert_eq!(fixture.api.writes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn an_unreadable_acknowledgement_is_never_reported_as_not_sent() {
+    let fixture = Fixture::new();
+    let intent = fixture.intent("malformed-ack", "Shared status");
+    fixture.api.malformed_ack.store(true, Ordering::SeqCst);
+    assert!(fixture.adapter.write(&intent).is_err());
     assert_eq!(fixture.api.writes.load(Ordering::SeqCst), 1);
 }
 
@@ -94,7 +106,10 @@ fn incomplete_comment_pages_never_authorize_create_or_reconcile_as_absence() {
     let fixture = Fixture::new();
     let intent = fixture.intent("bounded", "Shared status");
     fixture.api.remote.lock().unwrap().incomplete = true;
-    assert!(fixture.adapter.write(&intent).is_err());
+    assert_eq!(
+        fixture.adapter.write(&intent).unwrap(),
+        IssueFeedbackWriteResult::NotSent
+    );
     assert_eq!(
         fixture.adapter.reconcile(&intent).unwrap(),
         IssueFeedbackReadResult::NeedsConfirmation
@@ -134,7 +149,10 @@ fn changed_project_account_and_binding_scope_cannot_fall_back_to_a_display_key()
             1 => fixture.api.remote.lock().unwrap().actor = "other-account".into(),
             _ => fixture.policy.lock().unwrap().cloud_id = "another-cloud".into(),
         }
-        assert!(fixture.adapter.write(&intent).is_err());
+        assert_eq!(
+            fixture.adapter.write(&intent).unwrap(),
+            IssueFeedbackWriteResult::NotSent
+        );
         assert_eq!(fixture.api.writes.load(Ordering::SeqCst), 0);
     }
 }
@@ -177,11 +195,12 @@ fn unsupported_owned_adf_and_unbounded_property_metadata_are_not_silently_normal
             fixture.adapter.reconcile(&intent).unwrap(),
             IssueFeedbackReadResult::NeedsConfirmation
         );
-        assert!(
+        assert_eq!(
             fixture
                 .adapter
                 .write(&comment_update(&fixture, &intent, "1000"))
-                .is_err()
+                .unwrap(),
+            IssueFeedbackWriteResult::NotSent
         );
         assert_eq!(fixture.api.writes.load(Ordering::SeqCst), 1);
     }

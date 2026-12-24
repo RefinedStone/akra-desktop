@@ -329,7 +329,7 @@ fn missing_or_inconsistent_closure_state_cannot_confirm_or_write() {
         let (adapter, calls) = adapter_with(vec![Ok(viewer("U_1")), Ok(response)]);
         assert_eq!(
             adapter.write(&close_intent(None)).unwrap(),
-            IssueFeedbackWriteResult::Unconfirmed
+            IssueFeedbackWriteResult::NotSent
         );
         assert_eq!(mutation_count(&calls), 0);
     }

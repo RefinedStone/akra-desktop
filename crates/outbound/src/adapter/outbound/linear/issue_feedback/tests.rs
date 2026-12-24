@@ -217,6 +217,26 @@ fn a_lost_response_is_unconfirmed_and_readback_never_adopts_a_changed_body() {
 }
 
 #[test]
+fn a_failed_read_before_the_send_reports_that_nothing_was_sent() {
+    let failures: [&dyn Fn(&Fixture); 3] =
+        [&|_| {}, &|fixture| fixture.context(OPEN), &|fixture| {
+            fixture.context(OPEN);
+            fixture.comments(vec![]);
+        }];
+    for reads_before in failures {
+        let fixture = Fixture::new();
+        let intent = fixture.comment_intent("intent-5", "상태: 작업 중");
+        reads_before(&fixture);
+        fixture.api.fail(ProviderCredentialError::Unavailable);
+        assert_eq!(
+            fixture.adapter.write(&intent).unwrap(),
+            IssueFeedbackWriteResult::NotSent
+        );
+        assert_eq!(fixture.credentials.sends.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[test]
 fn the_send_boundary_rechecks_policy_and_sends_nothing_when_it_changed() {
     let fixture = Fixture::new();
     let intent = fixture.comment_intent("intent-3", "상태: 작업 중");

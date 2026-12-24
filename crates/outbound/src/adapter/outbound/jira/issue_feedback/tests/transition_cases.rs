@@ -13,7 +13,10 @@ fn explicit_transition_uses_the_exact_status_ids_and_a_typed_204_acknowledgement
         if matches!(receipt.evidence, IssueFeedbackEvidence::Closed { ref event_id } if event_id == "2000"))
     );
     assert_eq!(fixture.api.writes.load(Ordering::SeqCst), 1);
-    assert!(fixture.adapter.write(&intent).is_err());
+    assert_eq!(
+        fixture.adapter.write(&intent).unwrap(),
+        IssueFeedbackWriteResult::NotSent
+    );
     assert_eq!(fixture.api.writes.load(Ordering::SeqCst), 1);
 }
 
@@ -35,7 +38,10 @@ fn transitions_off_wrong_target_required_fields_or_changed_source_send_nothing()
             }
             _ => fixture.api.remote.lock().unwrap().status = "2".into(),
         }
-        assert!(fixture.adapter.write(&intent).is_err());
+        assert_eq!(
+            fixture.adapter.write(&intent).unwrap(),
+            IssueFeedbackWriteResult::NotSent
+        );
         assert_eq!(fixture.api.writes.load(Ordering::SeqCst), 0);
     }
 }

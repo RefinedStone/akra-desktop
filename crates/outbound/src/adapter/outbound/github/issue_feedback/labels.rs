@@ -171,7 +171,7 @@ impl GithubIssueFeedbackAdapter {
             .ok_or_else(|| anyhow!("invalid label feedback operation"))?;
         let observed = match self.label_observation(&intent.issue, &label.name) {
             Ok(observed) => observed.snapshot,
-            Err(_) => return Ok(IssueFeedbackWriteResult::Unconfirmed),
+            Err(_) => return Ok(IssueFeedbackWriteResult::NotSent),
         };
         if observed.label.as_ref() != Some(label) || !observed.complete {
             return Ok(IssueFeedbackWriteResult::Contradictory);

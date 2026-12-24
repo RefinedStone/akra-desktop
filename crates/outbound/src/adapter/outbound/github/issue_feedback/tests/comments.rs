@@ -63,6 +63,30 @@ fn lost_ack_and_failed_readback_remain_unknown_and_later_reads_never_write() {
 }
 
 #[test]
+fn a_failed_read_before_the_comment_reports_that_nothing_was_sent() {
+    for (intent, answers) in [
+        (
+            create_intent(),
+            vec![Err(anyhow!("fixture actor read failed"))],
+        ),
+        (
+            update_intent(),
+            vec![
+                Ok(viewer("U_1")),
+                Err(anyhow!("fixture comment read failed")),
+            ],
+        ),
+    ] {
+        let (adapter, calls) = adapter_with(answers);
+        assert_eq!(
+            adapter.write(&intent).unwrap(),
+            IssueFeedbackWriteResult::NotSent
+        );
+        assert_eq!(mutation_count(&calls), 0);
+    }
+}
+
+#[test]
 fn duplicate_owned_intent_comments_are_not_adopted() {
     let (adapter, calls) = adapter_with(vec![Ok(comment_page(
         vec![

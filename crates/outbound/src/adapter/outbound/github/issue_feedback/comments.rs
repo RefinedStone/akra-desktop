@@ -46,7 +46,7 @@ impl GithubIssueFeedbackAdapter {
             let current = match self.read_comment(&owner.comment_id) {
                 Ok(Some(comment)) => comment,
                 Ok(None) => return Ok(IssueFeedbackWriteResult::Contradictory),
-                Err(_) => return Ok(IssueFeedbackWriteResult::Unconfirmed),
+                Err(_) => return Ok(IssueFeedbackWriteResult::NotSent),
             };
             match Self::comment_matches(
                 &current,
@@ -59,7 +59,7 @@ impl GithubIssueFeedbackAdapter {
             ) {
                 Ok(true) => {}
                 Ok(false) => return Ok(IssueFeedbackWriteResult::Contradictory),
-                Err(_) => return Ok(IssueFeedbackWriteResult::Unconfirmed),
+                Err(_) => return Ok(IssueFeedbackWriteResult::NotSent),
             }
         }
         // Preflight is not an atomic provider CAS. A concurrent remote edit can still race here.

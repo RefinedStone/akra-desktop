@@ -7,6 +7,7 @@ use crate::application::port::outbound::issue_feedback_port::{
 pub enum WriteBehavior {
     Ack,
     Lost,
+    NotSent,
     Contradictory,
     JiraRejected(crate::domain::issue_automation::feedback::JiraFeedbackRejection),
 }
@@ -98,6 +99,9 @@ impl IssueFeedbackPort for FakeProvider {
         if let Some(hook) = self.before_write.lock().unwrap().take() {
             hook();
         }
+        if matches!(*self.write_behavior.lock().unwrap(), WriteBehavior::NotSent) {
+            return Ok(IssueFeedbackWriteResult::NotSent);
+        }
         let mut writes = self.writes.lock().unwrap();
         writes.push(intent.clone());
         if let WriteBehavior::JiraRejected(reason) = *self.write_behavior.lock().unwrap() {
@@ -143,6 +147,7 @@ impl IssueFeedbackPort for FakeProvider {
                     }),
             },
             WriteBehavior::Lost => IssueFeedbackWriteResult::Unconfirmed,
+            WriteBehavior::NotSent => IssueFeedbackWriteResult::NotSent,
             WriteBehavior::Contradictory => IssueFeedbackWriteResult::Contradictory,
             WriteBehavior::JiraRejected(reason) => IssueFeedbackWriteResult::JiraRejected(reason),
         })

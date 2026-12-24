@@ -128,6 +128,7 @@ impl IssueFeedbackService {
                 };
                 record
             }
+            IssueFeedbackWriteResult::NotSent => return self.not_dispatched(&sent),
             IssueFeedbackWriteResult::Unconfirmed => sent,
         };
         self.reconcile_record(record, lease)
