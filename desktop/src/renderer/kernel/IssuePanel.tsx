@@ -12,7 +12,9 @@ import { IssueAutonomyControl } from "./IssueAutonomyControl";
 import { ISSUE_AUTONOMY_LABEL, type IssueAutonomyLevel, type IssueCommandOutcome, type IssueInterventionName } from "./issueInteractions";
 import { IssueObserveReport } from "./IssueObserveReport";
 import { IssuePolicy, type IssuePolicyFileScope } from "./IssuePolicy";
-import type { IssueAutomationModeRecord, IssueCollectionFailureState, IssueEventReference, IssueListItem, IssueQuotaLane, IssueSourceFailureState } from "./protocol";
+import type { IssueAutomationModeRecord, IssueCollectionFailureState, IssueEventProvider, IssueEventReference, IssueListItem, IssueQuotaLane, IssueSourceFailureState } from "./protocol";
+
+const PROVIDER_LABEL: Record<IssueEventProvider, string> = { github: "GitHub", jira: "Jira", linear: "Linear" };
 
 const SOURCE_FAILURE_TEXT: Record<IssueSourceFailureState, string> = {
   invalid_request: "이슈 조회 요청을 처리할 수 없습니다.",
@@ -172,7 +174,7 @@ export function IssuePanel({ attentionTarget = null, onRefresh, onSelectIssue, o
             <div className="issues-line">
               <p aria-live="polite">
                 {automation?.binding
-                  ? <span title={connectedFolder ?? undefined}>{automation.binding.provider === "github" ? "GitHub" : "Jira"} · {connectedFolder ? folderName(connectedFolder) : automation.binding.server_id}</span>
+                  ? <span title={connectedFolder ?? undefined}>{PROVIDER_LABEL[automation.binding.provider]} · {connectedFolder ? folderName(connectedFolder) : automation.binding.server_id}</span>
                   : <span>저장소 연결 확인 전</span>}
                 <span>{issues.commandPending === "mode" ? "수집 설정 저장 중…" : !automation ? "수집 상태 확인 중" : automation.mode === "off" ? "수집 꺼짐" : "수집 켜짐"}</span>
                 {autonomy?.status === "ready" && <span>자율 수준 {ISSUE_AUTONOMY_LABEL[autonomy.effective_level] ?? autonomy.effective_level}</span>}
