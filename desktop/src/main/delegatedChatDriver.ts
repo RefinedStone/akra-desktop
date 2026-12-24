@@ -1,4 +1,3 @@
-import { join } from "node:path";
 
 import { acquireHostLease, ChatSessionService, selectChatHome, type CdpPort, type ChatObservation, type HostLease, type PagePort } from "akra-tunnel-core/chat";
 import { resolveTunnelHome } from "akra-tunnel-core/tunnel";

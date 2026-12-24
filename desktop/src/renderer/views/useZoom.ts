@@ -10,7 +10,7 @@ import { isZoomScope, WHEEL_ZOOM_STEP_PX, zoomScopeLabel, type ZoomScope } from 
 const isShellScope = (scope: ZoomScope) => scope === "sidebar" || scope === "topbar";
 
 /** 요소가 속한 영역이다. 영역 밖이면 null 이다. */
-export function zoomScopeOf(target: EventTarget | null): ZoomScope | null {
+function zoomScopeOf(target: EventTarget | null): ZoomScope | null {
   const scope = target instanceof Element ? target.closest<HTMLElement>("[data-zoom-scope]")?.dataset.zoomScope : undefined;
   return isZoomScope(scope) ? scope : null;
 }

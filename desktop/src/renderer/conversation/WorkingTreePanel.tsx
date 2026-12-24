@@ -5,7 +5,6 @@ import { flushSync } from "react-dom";
 
 import type { GitChangedFile, GitDiffSource, GitStatusResult } from "../../shared/bridge";
 import { MAX_DESKTOP_AGENT_REVIEW_ITEMS, type DesktopAgentReviewItem } from "../../shared/desktopAgent";
-import { isConflictStatus, stageState } from "../../shared/gitChange";
 import { registerReviewNavigation, type ReviewLineControl } from "../agentUi/desktopAgentReview";
 import { folderName } from "../sidebar/threadStatus";
 import { Icon } from "../design/icons";
@@ -15,7 +14,6 @@ import { isRemoteExecution } from "../session/akraExecution";
 import { useDesktopStore } from "../session/desktopStore";
 import { toast, toggleTerminal, useUiStore } from "../session/uiStore";
 import { type ActionLock, BranchCommits, type BranchState } from "./BranchCommits";
-import { type DiffFile, diffFileFromChange, parseGitDiff } from "./diff";
 import { DiffCounts } from "./DiffView";
 import { setDiffStyle, useDiffStyle } from "./diffStyle";
 import { GitHubHandoff } from "./GitHubHandoff";

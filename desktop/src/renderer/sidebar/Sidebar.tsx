@@ -16,7 +16,7 @@ import { ATTENTION_GROUPS, attentionThreads, type AttentionThread } from "./thre
 import { useThreadMarks } from "./threadMarks";
 import { useThreadPins } from "./threadPins";
 import { useFleetItems, useFleetRows } from "../kernel/fleetFeed";
-import { allThreads, archiveBlocked, folderName, relativeAge, threadMark, type ThreadMark } from "./threadStatus";
+import { archiveBlocked, folderName, relativeAge, threadMark, type ThreadMark } from "./threadStatus";
 
 export type { ThreadActions } from "./ThreadMenu";
 

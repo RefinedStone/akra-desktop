@@ -1,7 +1,7 @@
 // 화면 사건의 버퍼이다 (plan 36 §5.6). 창마다 하나이고 256개까지 둔다. 사건은 잃어도 되는 정보이다: 넘치면 오래된
 // 것부터 버리고, 그 뒤에 읽는 쪽에 `resync` 를 알린다. 번호(cursor)는 턴이 바뀌어도 이어진다.
 
-export type UiEventType = "field_changed" | "focus" | "selection" | "action_invoked" | "panel";
+type UiEventType = "field_changed" | "focus" | "selection" | "action_invoked" | "panel";
 
 export interface UiEvent {
   readonly seq: number;

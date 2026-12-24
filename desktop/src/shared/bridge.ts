@@ -13,7 +13,7 @@ import type { ConfirmIssueCommentRequest } from "./issueConfirmation";
 import type { DiagnosticsBridge } from "./diagnostics";
 import type { GitHubHandoffBridge } from "./githubHandoff";
 
-export type ConnectionPhase = "connecting" | "connected" | "disconnected";
+type ConnectionPhase = "connecting" | "connected" | "disconnected";
 
 export interface ConnectionState {
   phase: ConnectionPhase;
@@ -553,7 +553,7 @@ export interface AkraBridge {
 }
 
 /** 앱 설정이다 (plan 26 U2). 값은 main 이 가지고 저장한다. */
-export interface SettingsBridge {
+interface SettingsBridge {
   get(): Promise<AppSettings>;
   /** 설정의 한 부분을 바꾼다. main 이 지금 값에 합치고, 검증하고, 저장한 값을 돌려준다. */
   set(patch: AppSettingsPatch): Promise<AppSettings>;
@@ -570,7 +570,7 @@ export interface SettingsBridge {
 }
 
 /** 영역별 확대이다 (#2626). 값은 main 이 가지고 저장한다. renderer 가 영역마다 CSS `zoom` 으로 적용한다. */
-export interface ZoomBridge {
+interface ZoomBridge {
   get(): Promise<ZoomFactors>;
   /** 한 영역을 한 단계 확대하거나 축소하거나 100% 로 되돌린다. main 이 영역 이름을 검증한다. */
   step(scope: ZoomScope, direction: ZoomDirection): void;
@@ -581,7 +581,7 @@ export interface ZoomBridge {
 }
 
 /** dots 클라우드 호스트의 활성화 설정이다 (plan 25 §3.2). Gateway 를 다시 시작해야 적용된다. */
-export interface DotsBridge {
+interface DotsBridge {
   getEnabled(): Promise<boolean>;
   /** 플래그를 바꾸고 새 상태를 돌려준다. Gateway 재시작 전에는 적용되지 않는다. */
   setEnabled(enabled: boolean): Promise<boolean>;
@@ -632,7 +632,7 @@ export interface VaultRestoreBridge {
 }
 
 /** 일반 창이 쓰는 함수이다. 창을 열고 닫게 할 뿐이다. 복원본의 상태와 글은 받지 못한다. */
-export interface VaultRestoreOpenerBridge {
+interface VaultRestoreOpenerBridge {
   /** 이슈의 로컬 복원본 창을 연다. 열람은 그 창에서 사용자가 확인한 뒤에만 된다. */
   open(target: VaultRestoreTarget): Promise<void>;
   /** 이 창의 프로젝트(열린 스레드의 폴더)가 바뀌었다. 이 창이 연 복원본을 다시 잠근다. */

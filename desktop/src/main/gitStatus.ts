@@ -467,12 +467,6 @@ export async function executeGitFilePlan(plan: GitFilePlan): Promise<GitActionRe
   return { ok: true };
 }
 
-/** 확인하고 바로 실행한다. 사용자 확인이 필요 없는 동작과 시험이 쓴다. */
-export async function runGitFileAction(cwdInput: unknown, action: unknown, path: unknown): Promise<GitActionResult> {
-  const planned = await planGitFileAction(cwdInput, action, path);
-  return planned.ok ? executeGitFilePlan(planned.plan) : planned;
-}
-
 /** 파일을 VS Code 로 여는 주소이다. 드라이브 문자(`C:`)는 그대로 두고 나머지 구간만 인코딩한다. */
 export function editorUrl(target: string): string {
   const parts = target.split(/[\\/]/);

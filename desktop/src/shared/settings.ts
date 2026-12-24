@@ -3,7 +3,7 @@
 
 export type NotificationMode = "off" | "background" | "always";
 export type KeepAwakeMode = "off" | "working" | "on";
-export type ConversationDetail = "normal" | "detailed";
+type ConversationDetail = "normal" | "detailed";
 
 /** 글자 크기를 따로 정하는 자리이다. 값은 CSS 픽셀이다. */
 export type FontArea = "ui" | "reading" | "code" | "terminal";
@@ -31,7 +31,6 @@ export interface AppSettingsPatch {
   conversationDetail?: ConversationDetail;
 }
 
-export const FONT_AREAS: readonly FontArea[] = ["ui", "reading", "code", "terminal"];
 export const MIN_FONT_PX = 10;
 export const MAX_FONT_PX = 24;
 

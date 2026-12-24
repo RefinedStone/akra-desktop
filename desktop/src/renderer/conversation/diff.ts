@@ -6,8 +6,8 @@ import type { GitFileDiff } from "../../shared/bridge";
 import type { FileUpdateChange } from "../../shared/protocol/generated/v2/FileUpdateChange";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 
-export type DiffLineKind = "add" | "del" | "context" | "hunk" | "meta";
-export type DiffFileKind = "add" | "delete" | "update";
+type DiffLineKind = "add" | "del" | "context" | "hunk" | "meta";
+type DiffFileKind = "add" | "delete" | "update";
 
 export interface DiffLine {
   kind: DiffLineKind;
@@ -238,10 +238,6 @@ export function turnDiffSources(diff: string | null, items: readonly ThreadItem[
       file: diffFileFromChange(change), origin: `item:${item.id}:${index}`,
       input: { kind: change.kind.type, text: change.diff },
     })) : []);
-}
-
-export function turnDiffFiles(diff: string | null, items: readonly ThreadItem[]): DiffFile[] {
-  return turnDiffSources(diff, items).map((source) => source.file);
 }
 
 export function totalCounts(files: readonly DiffFile[]): { added: number; removed: number } {

@@ -14,7 +14,7 @@ export interface SavedView {
   readonly savedAt: string;
 }
 
-export const SAVED_VIEWS_KEY = "akra.savedViews";
+const SAVED_VIEWS_KEY = "akra.savedViews";
 export const SAVED_VIEW_LIMIT = 50;
 
 /** 읽을 수 있는 항목만 준다. 틀린 항목은 버린다. */

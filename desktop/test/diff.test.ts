@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { diffFileFromChange, parseGitDiff, patchText, totalCounts, turnDiffFiles } from "../src/renderer/conversation/diff";
+import { diffFileFromChange, parseGitDiff, patchText, totalCounts, turnDiffSources } from "../src/renderer/conversation/diff";
 import { bundledLanguage, bundledLanguages } from "../src/renderer/conversation/diffLanguages";
 import { applyNotification, type Transcript } from "../src/renderer/conversation/transcript";
 import type { ThreadItem } from "../src/shared/protocol/generated/v2/ThreadItem";
@@ -113,10 +113,10 @@ describe("turn changes", () => {
 
   it("prefers the turn diff and falls back to applied fileChange items", () => {
     const items = [fileChange("applied", "completed"), fileChange("declined", "declined")];
-    expect(turnDiffFiles(null, items).map((file) => file.path)).toEqual(["applied.txt"]);
-    expect(turnDiffFiles("", items)).toEqual([]);
+    expect(turnDiffSources(null, items).map(({ file }) => file.path)).toEqual(["applied.txt"]);
+    expect(turnDiffSources("", items)).toEqual([]);
     // A diff in a shape the parser does not know falls back to the items instead of hiding the changes.
-    expect(turnDiffFiles("unknown format\n", items).map((file) => file.path)).toEqual(["applied.txt"]);
+    expect(turnDiffSources("unknown format\n", items).map(({ file }) => file.path)).toEqual(["applied.txt"]);
   });
 
   const transcript = (): Transcript => ({

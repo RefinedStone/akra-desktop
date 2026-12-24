@@ -44,7 +44,7 @@ export function failureText(message: string): string {
 }
 
 /** 끝난 위임인가이다. */
-export function settled(delegation: Delegation): boolean {
+function settled(delegation: Delegation): boolean {
   return TERMINAL.has(delegation.state);
 }
 
@@ -125,7 +125,7 @@ export async function readJobs(actions: Pick<DotActions, "list">, threadId: stri
 }
 
 /** 화면의 시각이다. 시험은 시간대를 정한다. */
-export function clock(ms: number, timeZone?: string): string {
+function clock(ms: number, timeZone?: string): string {
   return new Date(ms).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone });
 }
 

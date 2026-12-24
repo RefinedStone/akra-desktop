@@ -1,5 +1,5 @@
 // 커널의 확인 항목을 사람이 읽을 글로 바꾼다. 항목의 `next` 는 에이전트에게 주는 다음 단계이므로 화면에 쓰지 않는다.
-import type { AttentionCause, AttentionSubjectKind } from "../../shared/kernel-protocol/generated";
+import type { AttentionCause } from "../../shared/kernel-protocol/generated";
 
 const CAUSE: Record<AttentionCause, string> = {
   approval_pending: "승인 요청에 답하세요.",
@@ -18,10 +18,5 @@ const CAUSE: Record<AttentionCause, string> = {
   pr_creation_offered: "만든 PR 을 Akra 에 등록할지 정하세요.",
 };
 
-const SUBJECT: Record<AttentionSubjectKind, string> = {
-  thread: "대화", task: "작업", pull_request: "PR", issue_decision: "이슈", repository: "저장소",
-};
-
 /** 표에 없는 값(더 새로운 커널)은 그대로 보인다. */
 export const attentionCauseText = (cause: AttentionCause): string => CAUSE[cause] ?? cause;
-export const attentionSubjectText = (kind: AttentionSubjectKind): string => SUBJECT[kind] ?? kind;

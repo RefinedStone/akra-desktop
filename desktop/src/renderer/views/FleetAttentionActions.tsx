@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
 import type { AttentionItem } from "../../shared/kernel-protocol/generated";
-import { ApprovalDetails, APPROVAL_TITLE } from "../conversation/ApprovalPrompt";
+import { ApprovalDetails } from "../conversation/ApprovalPrompt";
 import type { PendingApproval } from "../conversation/approvals";
 import type { AttentionFailurePreview } from "../conversation/attentionFailure";
 import { Icon } from "../design/icons";

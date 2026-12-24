@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import type { SkillCheckFailureKind, SkillSource, SkillSourceInput, SkillTrackingPolicy } from "../shared/skills";
 import { assertBundle, relativePathProblem, SKILL_LIMITS, SkillBundleError, type SkillFile } from "./skillManifest";
 
-export interface SkillFetchResponse {
+interface SkillFetchResponse {
   status: number;
   headers: { get(name: string): string | null };
   arrayBuffer(): Promise<ArrayBuffer>;

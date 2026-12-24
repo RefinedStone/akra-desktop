@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { IssueConfirmationQueue, IssueConfirmationService, type ConfirmationDisplay } from "../src/confirmation/service";
+import { IssueConfirmationQueue, IssueConfirmationService } from "../src/confirmation/service";
 import type { ConfirmationMethod } from "../src/confirmation/connection";
+import type { ConfirmationDisplay } from "../src/shared/issueConfirmationProcess";
 
 const REQUEST = { workspace: "/work/repo", decisionId: "decision-1", option: "approve", note: "공유 메모", key: "receipt-1" };
 const DISPLAY = { message: "서버의 확인 질문", detail: "서버가 정한 이슈·선택·공유 메모", confirm_label: "서버의 승인 문구" };

@@ -1,4 +1,4 @@
-export interface GitHunk {
+interface GitHunk {
   id: string;
   text: string;
 }

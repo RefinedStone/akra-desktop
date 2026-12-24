@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const MANIFEST_VERSION = 1;
+const MANIFEST_VERSION = 1;
 
 /** shortcut: 고정 한도이다. 스킬은 작은 글 묶음이다. 더 큰 스킬이 나오면 설정으로 옮긴다. */
 export const SKILL_LIMITS = { files: 500, fileBytes: 2 * 1024 * 1024, totalBytes: 16 * 1024 * 1024 };

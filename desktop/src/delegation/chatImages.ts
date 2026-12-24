@@ -8,7 +8,7 @@ export interface ChatImage {
 export type ChatImageType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
 
 export const MAX_CHAT_IMAGES = 10;
-export const MAX_CHAT_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_CHAT_IMAGE_BYTES = 20 * 1024 * 1024;
 /** All images of one send together. A queued send keeps them in memory until it starts. */
 export const MAX_CHAT_IMAGES_TOTAL_BYTES = 50 * 1024 * 1024;
 const EXTENSIONS: Record<ChatImageType, string> = { "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif" };

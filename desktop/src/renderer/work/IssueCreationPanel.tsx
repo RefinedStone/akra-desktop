@@ -6,7 +6,7 @@ import { Icon } from "../design/icons";
 import { useUnsavedEditsHold } from "../session/unsavedEdits";
 import { IssueCreationOutcome, SharedCopyView } from "./IssueCreationOutcome";
 import {
-  creationNeedsConfirmation, creationStatus, ISSUE_CREATE_METHOD, sameCreationApproval,
+  creationStatus, ISSUE_CREATE_METHOD, sameCreationApproval,
   type IssueCreationApproval, type IssueCreationIntent, type IssueCreationOpened,
   type IssueCreationPreview, type IssueCreationPublished, type IssueCreationTarget,
 } from "./issueCreation";

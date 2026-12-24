@@ -10,7 +10,7 @@ export const NODE_RADIUS = 4;
 /** 그래프 열이 그리는 레인의 최댓값이다. 넘는 레인은 열의 오른쪽 끝에서 잘린다. */
 export const MAX_VISIBLE_LANES = 16;
 /** 레인 색의 개수이다. 색은 CSS 의 `--git-lane-<n>` 이다. */
-export const LANE_COLOR_COUNT = 8;
+const LANE_COLOR_COUNT = 8;
 
 /** 한 줄의 레인 배치이다. 데몬의 `GitGraphRow` 에서 그리기에 쓰는 값만 뽑은 것이다. */
 export interface RowLanes {
@@ -36,7 +36,7 @@ export function laneColorIndex(lane: number): number {
 }
 
 /** 줄이 쓰는 가장 오른쪽 레인이다. */
-export function maxLane(row: RowLanes): number {
+function maxLane(row: RowLanes): number {
   return Math.max(row.lane, ...row.lanesIn, ...row.lanesOut, ...row.lanesThrough);
 }
 

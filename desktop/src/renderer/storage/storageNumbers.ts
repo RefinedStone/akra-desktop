@@ -3,9 +3,6 @@ export function bytes(value: string): bigint {
   if (!/^(0|[1-9][0-9]*)$/.test(value)) throw new Error("용량 값의 형식이 맞지 않습니다.");
   return BigInt(value);
 }
-export function compareBytes(left: string, right: string): number {
-  const a = bytes(left), b = bytes(right); return a < b ? -1 : a > b ? 1 : 0;
-}
 export function formatBytes(value: string | null): string {
   if (value === null) return "미확인";
   const amount = bytes(value);
@@ -16,7 +13,7 @@ export function formatBytes(value: string | null): string {
   const tenths = (amount * 10n + divisor / 2n) / divisor;
   return `${tenths / 10n}.${tenths % 10n} ${units[index]}`;
 }
-export function ratioTenths(ratio: StorageRatio): bigint | null {
+function ratioTenths(ratio: StorageRatio): bigint | null {
   if (ratio.numerator_bytes === null || ratio.denominator_bytes === null) return null;
   const denominator = bytes(ratio.denominator_bytes);
   return denominator === 0n ? null : (bytes(ratio.numerator_bytes) * 1000n + denominator / 2n) / denominator;

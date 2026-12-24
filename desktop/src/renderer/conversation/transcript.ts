@@ -4,7 +4,6 @@ import { akraExecution, type AkraExecution } from "../session/akraExecution";
 import { threadDisplayTitle } from "../session/threadTitles";
 import type { Thread } from "../../shared/protocol/generated/v2/Thread";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
-import type { ThreadResumeResponse } from "../../shared/protocol/generated/v2/ThreadResumeResponse";
 import type { ThreadStatus } from "../../shared/protocol/generated/v2/ThreadStatus";
 import type { ThreadTokenUsage } from "../../shared/protocol/generated/v2/ThreadTokenUsage";
 import type { Turn } from "../../shared/protocol/generated/v2/Turn";
@@ -54,10 +53,6 @@ const DELTA_METHODS = new Set([
 export function notificationThreadId(params: unknown): string | null {
   const threadId = (params as { threadId?: unknown } | null)?.threadId;
   return typeof threadId === "string" ? threadId : null;
-}
-
-export function transcriptFromResume(response: ThreadResumeResponse): Transcript {
-  return transcriptFromThread(response.thread);
 }
 
 /** `thread/start`, `thread/resume` 응답의 스레드로 화면 사본을 만든다. */

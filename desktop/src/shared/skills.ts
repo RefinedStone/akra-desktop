@@ -41,7 +41,7 @@ export interface SkillSourceInput {
 
 export type SkillCheckFailureKind = "offline" | "rateLimited" | "moved" | "missing" | "noRelease" | "invalid";
 
-export interface SkillCheckSuccess {
+interface SkillCheckSuccess {
   /** ISO 시각이다. */
   at: string;
   /** 정책이 가리킨 ref 이다 (릴리스 태그, 브랜치, 고정 ref). */
@@ -52,7 +52,7 @@ export interface SkillCheckSuccess {
   manifestHash: string;
 }
 
-export interface SkillCheckFailure {
+interface SkillCheckFailure {
   at: string;
   kind: SkillCheckFailureKind;
   message: string;
@@ -73,7 +73,7 @@ export interface SkillLedgerEntry {
   lastFailure: SkillCheckFailure | null;
 }
 
-export type SkillStatus = "sourceUnknown" | "notChecked" | "checkFailed" | "baselineUnknown" | "pinned" | "latest" | "updateAvailable";
+type SkillStatus = "sourceUnknown" | "notChecked" | "checkFailed" | "baselineUnknown" | "pinned" | "latest" | "updateAvailable";
 
 export interface SkillState {
   status: SkillStatus;
@@ -137,7 +137,7 @@ export interface SkillListRequest {
   codex: CodexSkillInput[];
 }
 
-export type SkillFileChange = "add" | "modify" | "delete";
+type SkillFileChange = "add" | "modify" | "delete";
 
 export interface SkillPreviewFile {
   path: string;

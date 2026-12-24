@@ -23,13 +23,13 @@ export type GitOperation =
   | { kind: "checkout_branch"; branch: string }
   | { kind: "checkout_commit"; target: string };
 
-export interface GitHeadPosition {
+interface GitHeadPosition {
   commit: string;
   /** 브랜치 없이 체크아웃한 자리는 `null` 이다. */
   branch: string | null;
 }
 
-export interface GitOperationImpact {
+interface GitOperationImpact {
   /** 브랜치에서 빠지는 커밋 수이다. */
   dropped: number;
   /** 빠지는 커밋 가운데 다른 브랜치와 태그가 닿지 못하는 수이다. 백업 ref 만 이 커밋을 지킨다. */
@@ -57,7 +57,7 @@ export interface GitOperationPlan {
   blockers: GitOperationBlocker[];
 }
 
-export type GitOperationStatus = "started" | "paused" | "aborted" | "done" | "failed";
+type GitOperationStatus = "started" | "paused" | "aborted" | "done" | "failed";
 
 export interface GitOperationRecord {
   opId: string;

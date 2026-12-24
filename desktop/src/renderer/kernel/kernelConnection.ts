@@ -40,7 +40,7 @@ export type PrCreationOfferDecision = "register" | "ignore_once";
  * 커널이 답한 제안의 지금 상태이다. 다른 창이 먼저 정했으면 그 상태이다. "revalidated" 는 새 커밋으로 다시 연 제안이고,
  * "superseded" 는 보던 판이 낡은 제안이다: 둘 다 목록을 다시 읽어 새 판에서 다시 정한다.
  */
-export type PrCreationOfferState = "registered" | "ignored" | "expired" | "evidence_changed" | "revalidated" | "superseded";
+type PrCreationOfferState = "registered" | "ignored" | "expired" | "evidence_changed" | "revalidated" | "superseded";
 export interface PrCreationOfferOutcome {
   state: PrCreationOfferState;
   /** 이번 결정이 등록했을 때만 있다. */
@@ -57,7 +57,7 @@ export function prCreationOfferTarget(item: AttentionItem): { repository: string
   return { repository, number: Number(number), revision };
 }
 
-export type KernelPhase = "idle" | "attaching" | "attached" | "failed";
+type KernelPhase = "idle" | "attaching" | "attached" | "failed";
 export type KernelInterest = "overview" | "issues" | "delegation" | "issue_attention";
 /** 마지막으로 수락한 planning 조회의 현재성이다. 증거의 의미는 커널이 판정한다. */
 export type PlanningEvidenceFreshness = "current" | "refreshing" | "stale";
@@ -103,7 +103,7 @@ export interface KernelIssuesView {
   stale: boolean;
 }
 
-export const EMPTY_KERNEL_ISSUES: KernelIssuesView = {
+const EMPTY_KERNEL_ISSUES: KernelIssuesView = {
   automation: null,
   page: null,
   selectedIssue: null,

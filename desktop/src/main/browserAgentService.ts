@@ -6,7 +6,7 @@ import { isUiToolName, type AgentUiThreadState, type UiCallAnswer, type UiCallRe
 import type { BrowserAgentTransport, BrowserBrokerCall } from "./browserAgentTransport";
 import type { BrowserViewChange } from "./browserPanel";
 
-export interface BrowserAutomationPort {
+interface BrowserAutomationPort {
   readonly attached: boolean;
   execute(tool: BrowserAutomationTool, args: unknown, signal: AbortSignal): Promise<BrowserToolResult>;
   dispose(): void;
@@ -68,7 +68,7 @@ interface UiClaim {
 }
 
 /** 한 턴에 `ui_wait` 로 기다릴 수 있는 시간의 합이다 (plan 36 §5.6). 모델 사용량을 지킨다. */
-export const UI_WAIT_BUDGET_MS = 300_000;
+const UI_WAIT_BUDGET_MS = 300_000;
 
 interface UiWaitBudget {
   readonly turn: string | null;

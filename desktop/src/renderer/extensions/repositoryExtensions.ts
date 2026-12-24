@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { GatewayRequest } from "../work/notionHub";
-import { extensionPanels, type ExtensionPanelId } from "./panelDefinitions";
+import { extensionPanels } from "./panelDefinitions";
 import { readCatalog, reconcileCatalog, type ExtensionChange, type ExtensionManifest } from "./extensionState";
 
-export const extensionMethod = "akra/kernel/extensions/call";
+const extensionMethod = "akra/kernel/extensions/call";
 export const extensionEvent = "akra/kernel/extensions/changed";
 export type ExtensionCall = <T>(action: string, input?: unknown, idempotencyKey?: string) => Promise<T>;
 export type ChangeSubscription = (handler: (kernel: string, change?: ExtensionChange) => void) => () => void;
@@ -63,10 +63,6 @@ export function useRepositoryExtensions(request: GatewayRequest, subscribe: Chan
     error: current?.error, pending, configure, refresh: () => invalidate(value => value + 1) };
 }
 export type RepositoryExtensions = ReturnType<typeof useRepositoryExtensions>;
-export function useExtensionCall(extensions: RepositoryExtensions, id: ExtensionPanelId): ExtensionCall {
-  return useCallback((action, input, key) => extensions.invoke(id, action, input, key), [extensions.invoke, id]);
-}
-
 /** 저장소 attach를 바꾸지 않는 별도 사용자 호스트 연결이다. 연결과 목록 조회는 스캔을 시작하지 않는다. */
 export function useLocalUserExtensions(request: GatewayRequest, subscribe: ChangeSubscription, connected: boolean, endpoint: string) {
   const [attachment, setAttachment] = useState<{ kernel: string; generation: string | number; endpoint: string } | null>(null);

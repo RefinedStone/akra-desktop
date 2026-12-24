@@ -1,7 +1,7 @@
 export const STORAGE_EXTENSION = "akra.storage-analysis";
-export type ByteString = string;
+type ByteString = string;
 export interface StorageVolume { id: string; label: string; root_path: string; kind: string; supported: boolean; }
-export interface StorageIssue { code: string; message: string; count: number; }
+interface StorageIssue { code: string; message: string; count: number; }
 export interface StorageRatio { numerator_bytes: ByteString | null; denominator_bytes: ByteString | null; reason: string | null; provisional: boolean; }
 export interface StorageNode {
   snapshot_id: string; revision: number; id: string; parent_id: string | null; name: string;

@@ -22,7 +22,6 @@ import { ALL_HISTORY, readGraphView, saveGraphView } from "./graphView";
 import { GIT_GRAPH_METHOD } from "./gitGraph";
 import { GraphRows } from "./GraphRows";
 import { useCommitDetail, useGitGraph, type CommitDetailState } from "./useGitGraph";
-export { useCommitDetail, useGitGraph, REFS_POLL_INTERVAL_MS } from "./useGitGraph";
 
 function CommitDetailBody({ detail, onSelect }: { detail: GitCommitDetail; onSelect(commit: string): void }) {
   const files = useMemo(() => parseGitDiff(detail.diff), [detail.diff]);
