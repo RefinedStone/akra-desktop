@@ -122,8 +122,10 @@ export function remoteHostKey(state: Pick<DesktopState, "gateway">): string {
 export interface WorkspaceThread {
   id: string;
   title: string;
-  /** Unix 초이다. */
+  /** 마지막으로 일한 때이다 (Unix 초). 서버의 목록이 주고, 그 뒤에 이 창이 본 턴의 시작과 끝이 새로 쓴다. */
   updatedAt: number;
+  /** 제목을 읽은 목록에서의 `updatedAt` 이다. 그 뒤에 `updatedAt` 만 새로 썼을 때 있다. */
+  titleAt?: number;
   /** 스레드를 만들 때의 git 브랜치이다. 없으면 null 이다. */
   branch: string | null;
   /** app-server 가 이 스레드를 `systemError` 상태로 알렸다. */
@@ -151,18 +153,25 @@ export function sortFolders(folders: WorkspaceFolder[]): WorkspaceFolder[] {
   return folders.sort((left, right) => latest(right) - latest(left));
 }
 
-/** 기존 제목·상태는 유지하고, 새 스레드와 서버에서 확인한 누락된 분기 계보만 더한다. */
+function usedAt(thread: WorkspaceThread, updatedAt: number): WorkspaceThread {
+  return updatedAt > thread.updatedAt ? { ...thread, updatedAt, titleAt: thread.titleAt ?? thread.updatedAt } : thread;
+}
+
+/** 기존 제목·상태는 유지하고, 새 스레드와 더 새로운 시각과 서버에서 확인한 누락된 분기 계보만 더한다. */
 export function mergeWorkspaceFolders(current: readonly WorkspaceFolder[], incoming: readonly WorkspaceFolder[]): WorkspaceFolder[] {
   const known = new Set(current.flatMap((folder) => folder.threads.map((thread) => thread.id)));
   const forkOrigins = new Map<string, string>();
+  const times = new Map<string, number>();
   for (const folder of incoming) {
     for (const thread of folder.threads) {
+      times.set(thread.id, thread.updatedAt);
       if (thread.forkedFromId) forkOrigins.set(thread.id, thread.forkedFromId);
     }
   }
   const byCwd = new Map(current.map((folder) => [folder.cwd, {
     cwd: folder.cwd,
-    threads: folder.threads.map((thread) => {
+    threads: folder.threads.map((listed) => {
+      const thread = usedAt(listed, times.get(listed.id) ?? 0);
       const origin = forkOrigins.get(thread.id);
       return !thread.forkedFromId && origin ? { ...thread, forkedFromId: origin } : thread;
     }),
@@ -307,12 +316,17 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
     set((state) => {
       const others = state.activeThreadIds.filter((id) => id !== threadId);
       const watching = state.threadVisible && state.openThreadId === threadId;
+      // 턴이 시작하거나 끝난 스레드는 방금 일한 스레드이다.
+      const changed = active !== state.activeThreadIds.includes(threadId);
+      const now = Math.floor(Date.now() / 1000);
+      const folders = changed ? sortFolders(state.folders.map((folder) => ({ ...folder,
+        threads: folder.threads.map((thread) => (thread.id === threadId ? usedAt(thread, now) : thread)) }))) : state.folders;
       const finishedUnseen = !active && others.length < state.activeThreadIds.length && !watching;
       // Opening the thread, not a repeated status notification, acknowledges unread turns.
       const unreadThreadIds = finishedUnseen && !state.unreadThreadIds.includes(threadId)
         ? [...state.unreadThreadIds, threadId]
         : state.unreadThreadIds;
-      return { activeThreadIds: active ? [...others, threadId] : others, unreadThreadIds };
+      return { activeThreadIds: active ? [...others, threadId] : others, unreadThreadIds, folders };
     }),
   setActiveThreads: (activeThreadIds) => set((state) => ({ activeThreadIds, activeRefills: state.activeRefills + 1 })),
   markThreadUnread: (threadId) => set(state => state.unreadThreadIds.includes(threadId)

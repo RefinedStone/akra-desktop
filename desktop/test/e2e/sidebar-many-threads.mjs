@@ -48,8 +48,27 @@ try {
   assert.deepEqual((await rows("billing")).slice(-1), ["작업 25번"], "the open thread stays in the short list");
   console.log("PASS a folder shows its recent threads and those that matter");
 
+  // 오래된 스레드가 일을 끝내면 방금 일한 스레드로 맨 앞에 온다. 다른 스레드로 가도 남는다. 포인터가 목록 위에 있는 동안은 줄이 움직이지 않는다.
+  const status = (threadId, type) => gateway.sendAppServerNotification("thread/status/changed", { threadId, status: type === "active" ? { type, activeFlags: [] } : { type } });
+  const before = await rows("billing");
+  status("thread-25", "active");
+  await folder("billing").locator(".thread.selected .status-mark-running").waitFor();
+  assert.deepEqual(await rows("billing"), before, "rows do not move under the pointer");
+  status("thread-25", "idle");
+  await page.mouse.move(900, 400);
+  await page.waitForFunction(() => document.querySelector("section.project .thread-title")?.textContent === "작업 25번");
+  await folder("shop").getByTestId("thread-entry").first().click();
+  await page.mouse.move(900, 400);
+  assert.deepEqual(await rows("billing"), ["작업 25번", "작업 1번", "작업 3번", "작업 5번", "작업 7번"], "a thread that just finished stays in the short list");
+  console.log("PASS a thread that just worked is a recent thread");
+
   await folder("shop").getByTestId("project-toggle").click();
   await folder("shop").getByTestId("thread-entry").first().waitFor({ state: "detached" });
+  gateway.sendServerRequest("local", { id: "approval-1", method: "item/commandExecution/requestApproval",
+    params: { threadId: "thread-38", turnId: "turn", itemId: "command", startedAtMs: Date.now(), command: "npm test", cwd: "/work/shop", reason: null } });
+  await folder("shop").getByTitle("내 차례인 스레드 1개").waitFor();
+  gateway.sendAppServerNotification("serverRequest/resolved", { threadId: "thread-38", requestId: "approval-1" });
+  await folder("shop").getByTitle("내 차례인 스레드 1개").waitFor({ state: "detached" });
   await page.reload();
   await folder("billing").getByTestId("threads-show-all").waitFor({ timeout: 30_000 });
   assert.equal(await folder("shop").getByTestId("project-toggle").getAttribute("aria-expanded"), "false");

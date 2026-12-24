@@ -288,6 +288,21 @@ describe("store values the review fixes added", () => {
     expect(useDesktopStore.getState().unreadThreadIds).toEqual(["t1"]);
   });
 
+  it("puts a thread first when its turn starts or ends, and keeps the time of its title", () => {
+    const thread = (id: string, updatedAt: number) => ({ id, title: id, updatedAt, branch: null, failed: false });
+    const listed = [{ cwd: "/new", threads: [thread("t1", 30)] }, { cwd: "/old", threads: [thread("t2", 20), thread("t3", 10)] }];
+    useDesktopStore.setState({ folders: listed });
+    const store = useDesktopStore.getState();
+    store.setThreadActive("t3", false);
+    expect(useDesktopStore.getState().folders).toBe(listed);
+    store.setThreadActive("t3", true);
+    const [first] = useDesktopStore.getState().folders;
+    expect([first?.cwd, first?.threads[0]?.id, first?.threads[0]?.titleAt]).toEqual(["/old", "t3", 10]);
+    expect(first?.threads[0]?.updatedAt).toBeGreaterThan(30);
+    store.mergeFolders([{ cwd: "/new", threads: [{ ...thread("t1", 9_999_999_999), title: "later title" }] }]);
+    expect(useDesktopStore.getState().folders[0]?.threads[0]).toMatchObject({ id: "t1", title: "t1", updatedAt: 9_999_999_999, titleAt: 30 });
+  });
+
   it("follows the failed state of a thread from status changes", () => {
     const thread = { id: "t1", title: "t", updatedAt: 0, branch: null, failed: false };
     useDesktopStore.setState({ folders: [{ cwd: "/w", threads: [thread] }] });

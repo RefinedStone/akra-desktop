@@ -1525,7 +1525,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   draft stays stored and returns with the input. The card's "다시 시도" tries `thread/resume` again and reads the newest history when the lock is still held
   (`desktop/src/renderer/session/desktopSession.ts`).
   Thread list: each folder and each status group in the sidebar shows its 5 newest threads. A thread that needs the user, is
-  unread, is running, or is open shows even when it is older. "모두 보기 (N)" shows the rest. A folder that the user folds
+  unread, is running, or is open shows even when it is older. "모두 보기 (N)" shows the rest. A thread whose turn starts or
+  ends goes to the front; rows do not move while the pointer is over the list. A folder that the user folds
   stays folded after a restart, and then shows how many of its threads wait for the user (`desktop/src/renderer/sidebar/Sidebar.tsx`).
   Archived threads: the sidebar ends with the closed section "보관한 스레드". Desktop reads it only when the user opens it
   (`thread/list` with `archived: true`, 30 threads for each page, "더 보기" for the next page). "되돌리기" sends the

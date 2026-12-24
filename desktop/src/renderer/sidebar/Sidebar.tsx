@@ -18,7 +18,7 @@ import { ATTENTION_GROUPS, attentionThreads, type AttentionThread } from "./thre
 import { useThreadMarks } from "./threadMarks";
 import { useThreadPins } from "./threadPins";
 import { useFleetItems, useFleetRows } from "../kernel/fleetFeed";
-import { archiveBlocked, folderName, relativeAge, threadMark, type ThreadMark } from "./threadStatus";
+import { archiveBlocked, folderName, inOrder, relativeAge, threadMark, type ThreadMark } from "./threadStatus";
 
 export type { ThreadActions } from "./ThreadMenu";
 
@@ -526,7 +526,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const [undoing, setUndoing] = useState(false);
   const [grouping, setGrouping] = useState<"project" | "status">("project");
   const diagnosticOpen = useUiStore(state => state.overlay === "diagnostics");
-  const folders = useDesktopStore((state) => state.folders);
+  const listed = useDesktopStore((state) => state.folders);
   // 원격 구역은 사용자가 켰고 Gateway 에 원격 호스트가 있을 때만 보인다.
   const remoteAgents = useUiStore((state) => state.remoteAgents);
   const remoteHosts = useDesktopStore(remoteHostKey);
@@ -539,8 +539,11 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const versionNote = codexVersionNote(useDesktopStore((state) => state.versionCheck));
   const marks = useThreadMarks();
   const items = useFleetItems();
-  const rows = useMemo(() => attentionThreads(folders, marks, items), [folders, marks, items]);
-  const byThread = useMemo(() => new Map(rows.map(row => [row.thread.id, row])), [rows]);
+  const recent = useMemo(() => attentionThreads(listed, marks, items), [listed, marks, items]);
+  // 누르려는 순간에 줄이 바뀌지 않도록, 포인터가 목록 위에 있으면 순서를 지킨다 (현황판과 같다).
+  const [frozen, setFrozen] = useState<{ folders: string[]; threads: string[] } | null>(null);
+  const folders = useMemo(() => (frozen ? [...listed].sort(inOrder(frozen.folders, folder => folder.cwd)) : listed), [frozen, listed]);
+  const rows = useMemo(() => (frozen ? [...recent].sort(inOrder(frozen.threads, row => row.thread.id)) : recent), [frozen, recent]);
   const { pinned, toggle } = useThreadPins(connection?.endpoint ?? null, rows);
   const togglePin = (id: string) => { if (!toggle(id)) toast("스레드 고정 상태를 저장하지 못했습니다."); };
   const pinnedRows = rows.filter(row => pinned.has(row.thread.id));
@@ -575,7 +578,8 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
           <kbd>{MOD_KEY}K</kbd>
         </button>
       </div>
-      <div className="sidebar-scroll">
+      <div className="sidebar-scroll" onMouseLeave={() => setFrozen(null)}
+        onMouseEnter={() => setFrozen({ folders: listed.map(folder => folder.cwd), threads: recent.map(row => row.thread.id) })}>
         {/* 원격 구역은 맨 위에 둔다. 로컬 스레드가 많으면 아래에 둔 구역은 스크롤해야 보여서 없는 것처럼 보인다. */}
         {accountHost && <DotsSection key={`dots:${accountHost}`} host={accountHost} onOpenThread={onOpenRemoteThread} />}
         {accountHost && <ChatsSection key={`chats:${accountHost}`} host={accountHost} onReload={onReloadChats} />}
@@ -609,7 +613,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
         </section>}
         {grouping === "project" ? folders.map(folder => (
           <FolderSection key={folder.cwd} folder={folder} connected={phase === "connected"} render={renderThread}
-            rows={folder.threads.flatMap(({ id }) => pinned.has(id) ? [] : byThread.get(id) ?? [])} />
+            rows={rows.filter(row => row.thread.cwd === folder.cwd && !pinned.has(row.thread.id))} />
         )) : ATTENTION_GROUPS.map(group => {
           const members = rows.filter(row => row.group === group.id && !pinned.has(row.thread.id));
           return members.length > 0 && <section key={group.id} className="project" data-attention-group={group.id}>
