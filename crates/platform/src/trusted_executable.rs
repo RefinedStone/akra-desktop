@@ -139,6 +139,10 @@ fn resolve_codex_command_from_path_for_policy(
     }
     let mut unsupported_launcher = None;
     for directory in entries {
+        // Windows ignores an empty entry. On Unix it means the current folder and stays refused.
+        if cfg!(windows) && directory.as_os_str().is_empty() {
+            continue;
+        }
         if !directory.is_absolute() {
             bail!(
                 "PATH contains a relative executable directory `{}`",
@@ -916,7 +920,9 @@ mod tests {
         )
         .expect("Windows Codex shim should write");
 
-        let plan = super::resolve_codex_command_from_path(install.as_os_str(), &workspace)
+        // Windows ignores an empty PATH entry.
+        let path = std::env::join_paths([Path::new(""), &install]).expect("PATH should join");
+        let plan = super::resolve_codex_command_from_path(&path, &workspace)
             .expect("standard Windows npm Codex launcher should resolve");
 
         assert_eq!(

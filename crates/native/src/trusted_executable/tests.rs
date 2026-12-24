@@ -571,6 +571,26 @@ fn path_search_skips_a_directory_with_the_name_of_the_program() {
     let _ = fs::remove_dir_all(root);
 }
 
+#[cfg(windows)]
+#[test]
+fn an_empty_path_entry_is_skipped_but_a_relative_entry_is_refused() {
+    let root = fixture_root("path-empty-entry");
+    let program = root.join("codex.exe");
+    write_executable_bytes(&program, b"fixture");
+    let resolve = |first: &str| {
+        super::resolve_from_path_with_policy(
+            "codex",
+            &std::env::join_paths([Path::new(first), &root]).unwrap(),
+            &root.join("workspace"),
+            ExecutableTrustPolicy::AllowUntrusted,
+        )
+    };
+
+    assert_eq!(resolve("").unwrap(), fs::canonicalize(&program).unwrap());
+    assert!(resolve(".").unwrap_err().to_string().contains("relative"));
+    let _ = fs::remove_dir_all(root);
+}
+
 #[test]
 fn a_process_that_starts_in_the_file_system_root_does_not_distrust_the_whole_drive() {
     let home = fixture_root("root-start-folder");
