@@ -197,7 +197,7 @@ spec_names! {
         NotAttached => "not_attached",
             "This connection is not attached. Send `akra/kernel/attach` first.";
         KernelUnavailable => "kernel_unavailable",
-            "The kernel cannot be reached. Another process (a TUI) may run the kernel of that repository, or the kernel stopped.";
+            "The kernel cannot be reached. Another Akra process may run the kernel of that repository, or the kernel stopped.";
         KernelTimeout => "kernel_timeout",
             "The kernel did not answer in time. The command may still run; read the result with a query.";
         IdempotencyKeyReused => "idempotency_key_reused",

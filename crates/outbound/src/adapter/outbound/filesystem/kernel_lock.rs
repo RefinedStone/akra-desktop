@@ -97,7 +97,7 @@ impl fmt::Display for RepositoryKernelLockHeld {
         }
         write!(
             formatter,
-            "lock `{}`). Only one Akra TUI or kernel daemon runs per repository, \
+            "lock `{}`). Only one Akra kernel runs per repository, \
              including its worktrees. Close that process and try again",
             self.lock_path.display()
         )
@@ -582,7 +582,7 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "another Akra kernel already runs for repository `/repo` (held by pid 7; lock \
-             `/akra/projects/repo-1/runtime/kernel.lock`). Only one Akra TUI or kernel daemon \
+             `/akra/projects/repo-1/runtime/kernel.lock`). Only one Akra kernel \
              runs per repository, including its worktrees. Close that process and try again"
         );
     }

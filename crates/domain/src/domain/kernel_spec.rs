@@ -215,7 +215,7 @@ spec_names! {
     #[serde(rename_all = "snake_case")]
     pub enum ReasonCode {
         KernelUnreachable => "kernel_unreachable",
-            "No kernel that the Akra Gateway runs can take the command. `message` gives the cause: the Gateway is not running, or another process (a TUI) runs the kernel of this repository.";
+            "No kernel that the Akra Gateway runs can take the command. `message` gives the cause: the Gateway is not running, or another Akra process runs the kernel of this repository.";
         SteerInFlight => "steer_in_flight",
             "Another steer for the same turn is still in flight. Send again with a new idempotency key after it ends.";
         NoMatchingTurn => "no_matching_turn",

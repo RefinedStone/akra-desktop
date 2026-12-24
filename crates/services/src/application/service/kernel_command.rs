@@ -18,7 +18,7 @@ pub struct UnreachableAnswers {
 }
 
 /// The only routing policy shared by command clients. There are three ways (design §3.7): the
-/// Gateway kernel, no Gateway, and a kernel that another process (a TUI) runs.
+/// Gateway kernel, no Gateway, and a kernel that another Akra process runs.
 pub struct KernelCommandService {
     gateway: Arc<dyn KernelGatewayPort>,
     command_only: Arc<dyn KernelCommandPort>,
