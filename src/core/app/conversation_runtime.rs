@@ -124,10 +124,6 @@ impl AutoFollowAuthoritySnapshot {
         !self.continuation_paused || self.parallel_rearmed_after_stop
     }
 
-    pub const fn post_turn_continuation_paused(&self) -> bool {
-        self.continuation_paused
-    }
-
     pub const fn has_live_activity(&self) -> bool {
         self.phase.is_live()
     }

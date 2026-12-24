@@ -11,16 +11,6 @@ use crate::domain::parallel_mode::{ParallelModeCapabilitySnapshot, ParallelModeC
 pub const DEFAULT_GITHUB_PUSH_REMOTE_NAME: &str = "origin";
 pub const AKRA_GITHUB_PUSH_REMOTE_ENV_VAR: &str = "AKRA_GITHUB_PUSH_REMOTE";
 pub const AKRA_GITHUB_PUSH_REMOTE_CONFIG_KEY: &str = "akra.githubPushRemote";
-pub const GITHUB_AUTOMATION_SCRIPT_RELATIVE_PATH: &str = "scripts/gh-akra.sh";
-
-pub fn resolve_github_push_remote_name(
-    env_value: Option<&str>,
-    config_value: Option<&str>,
-) -> String {
-    normalize_github_push_remote_name(env_value)
-        .or_else(|| normalize_github_push_remote_name(config_value))
-        .unwrap_or_else(|| DEFAULT_GITHUB_PUSH_REMOTE_NAME.to_string())
-}
 
 pub fn resolve_github_push_remote_name_strict(
     env_value: Option<&str>,
@@ -161,11 +151,6 @@ impl GithubAutomationCapabilities {
     pub fn pull_request_workflow_ready(&self) -> bool {
         self.gh_binary.state == ParallelModeCapabilityState::Ready
             && self.gh_auth.state == ParallelModeCapabilityState::Ready
-    }
-
-    // 기존 호출부와 serialized 의미를 깨지 않기 위한 호환 helper다.
-    pub fn github_ready(&self) -> bool {
-        self.pull_request_workflow_ready()
     }
 }
 
@@ -608,9 +593,8 @@ pub trait GithubAutomationPort: Send + Sync {
 mod tests {
     use super::{
         AKRA_GITHUB_PUSH_REMOTE_CONFIG_KEY, AKRA_GITHUB_PUSH_REMOTE_ENV_VAR,
-        DEFAULT_GITHUB_PUSH_REMOTE_NAME, credential_redacted_canonical_github_push_url,
-        normalize_github_push_remote_name, parse_github_repository_identity,
-        resolve_github_push_remote_name, resolve_github_push_remote_name_strict,
+        credential_redacted_canonical_github_push_url, normalize_github_push_remote_name,
+        parse_github_repository_identity, resolve_github_push_remote_name_strict,
     };
 
     #[test]
@@ -640,26 +624,6 @@ mod tests {
                 "value `{value}` should be rejected"
             );
         }
-    }
-
-    #[test]
-    fn github_push_remote_name_resolution_prefers_env_then_config_then_default() {
-        assert_eq!(
-            resolve_github_push_remote_name(Some("env-remote"), Some("config-remote")),
-            "env-remote".to_string()
-        );
-        assert_eq!(
-            resolve_github_push_remote_name(None, Some("config-remote")),
-            "config-remote".to_string()
-        );
-        assert_eq!(
-            resolve_github_push_remote_name(Some("bad remote"), Some("config-remote")),
-            "config-remote".to_string()
-        );
-        assert_eq!(
-            resolve_github_push_remote_name(Some("bad remote"), Some("../bad")),
-            DEFAULT_GITHUB_PUSH_REMOTE_NAME.to_string()
-        );
     }
 
     #[test]

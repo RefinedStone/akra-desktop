@@ -1517,21 +1517,6 @@ impl PlanningAuthorityPort for SqlitePlanningAuthorityAdapter {
             .map(|order| self.load_work_order_control(workspace_dir, &order.work_order_id))
             .transpose()
     }
-    fn work_order_instructions_for_task(&self, workspace_dir:&str, task_id:&str)
-    -> Result<Vec<crate::application::port::outbound::planning_work_order_repository_port::PlanningWorkInstruction>>{
-        use crate::application::port::outbound::planning_work_order_repository_port::{
-            PlanningWorkControlRepositoryPort, PlanningWorkOrderRepositoryPort,
-        };
-        let Some(order) = PlanningWorkOrderRepositoryPort::load_work_order_for_task(
-            self,
-            workspace_dir,
-            task_id,
-        )?
-        else {
-            return Ok(Vec::new());
-        };
-        self.load_work_order_instructions(workspace_dir, &order.work_order_id)
-    }
 
     fn work_order_cleanup_allowed_for_task(
         &self,

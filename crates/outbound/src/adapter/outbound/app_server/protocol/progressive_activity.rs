@@ -1440,7 +1440,6 @@ mod tests {
         );
         assert_eq!(*truncated_bytes, "first".len() as u64);
         assert_eq!(parsed.batch.payload_truncation_count(), 1);
-        assert!(parsed.batch.history_incomplete());
     }
 
     #[test]
@@ -1568,7 +1567,6 @@ mod tests {
             (path.len() + diff.len() + move_path.len()) as u64
         );
         assert_eq!(parsed.batch.payload_truncation_count(), 1);
-        assert!(parsed.batch.history_incomplete());
         assert!(!format!("{:?}", parsed.batch).contains(SECRET_CANARY));
     }
 

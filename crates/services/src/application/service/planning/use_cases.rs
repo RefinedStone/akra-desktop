@@ -257,7 +257,7 @@ impl PlanningWorkspaceUseCases {
         self
     }
 
-    /// 초기화가 저장소 커널의 명령으로 가는가이다.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn routes_reset_to_kernel(&self) -> bool {
         self.reset_route.is_some()
     }
@@ -1245,13 +1245,6 @@ impl PlanningWorkerUseCases {
         // model reply는 orchestration을 통해 들어온다. extraction, validation, repair prompt, mutation commit이 한 경로에 남게 한다.
         self.worker_orchestration.refresh_queue_from_reply(request)
     }
-    pub fn refresh_prepared_queue_from_reply(
-        &self,
-        prepared: &PlanningPreparedQueueRefresh,
-    ) -> anyhow::Result<PlanningWorkerRunOutcome> {
-        self.worker_orchestration
-            .refresh_queue_from_reply(prepared.as_refresh_request())
-    }
     pub fn refresh_prepared_queue_from_reply_with_permit(
         &self,
         prepared: &PlanningPreparedQueueRefresh,
@@ -1416,13 +1409,6 @@ impl PlanningWorkerUseCases {
                 worker_prompt,
             ),
         ))
-    }
-    pub fn refresh_prepared_official_completion(
-        &self,
-        prepared: &PlanningPreparedOfficialCompletionRefresh,
-    ) -> anyhow::Result<PlanningWorkerRunOutcome> {
-        self.worker_orchestration
-            .refresh_queue_from_official_completion(prepared.as_refresh_request())
     }
     pub fn refresh_prepared_official_completion_with_permit(
         &self,

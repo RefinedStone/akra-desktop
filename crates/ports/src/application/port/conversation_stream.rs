@@ -1109,8 +1109,7 @@ mod tests {
             assert_eq!(batch.last_sequence(), Some(sequence as u64));
             assert_eq!(batch.source_observation_count(), 1);
             if batch.records().is_empty() {
-                assert!(batch.loss_event_count() >= 1);
-                assert!(batch.history_incomplete());
+                assert_eq!(batch.dropped_observation_count(), 1);
             }
             if sequence < CONVERSATION_STREAM_CHANNEL_CAPACITY {
                 assert_eq!(

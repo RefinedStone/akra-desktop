@@ -681,17 +681,6 @@ impl ParallelModeService {
         )
     }
 
-    pub fn inspect_readiness_from_planning_projection(
-        &self,
-        workspace_dir: &str,
-        planning_projection: &PlanningApplicationProjection,
-    ) -> ParallelModeReadinessSnapshot {
-        self.inspect_readiness_with_planning_capability(
-            workspace_dir,
-            inspect_planning_projection(planning_projection),
-        )
-    }
-
     pub fn inspect_readiness_passively_from_planning_projection(
         &self,
         workspace_dir: &str,
@@ -1266,18 +1255,6 @@ impl ParallelModeService {
                 &dispatch_command_owner_token(self.parallel_runtime.as_ref()),
             )
             .map_err(|error| error.to_string())
-    }
-
-    pub fn pending_dispatch_command_count(&self, workspace_dir: &str) -> Result<usize, String> {
-        let snapshot = self
-            .planning_authority
-            .load_runtime_projections(workspace_dir)
-            .map_err(|error| error.to_string())?;
-        Ok(snapshot
-            .dispatch_commands
-            .iter()
-            .filter(|command| Self::dispatch_command_is_claimable(command))
-            .count())
     }
 
     fn dispatch_command_is_claimable(command: &ParallelModeDispatchCommandSnapshot) -> bool {

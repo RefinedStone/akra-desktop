@@ -810,10 +810,6 @@ pub trait PlanningAuthorityPort: ParallelModeRuntimeEventLogPort + Send + Sync {
     -> Result<Option<crate::application::port::outbound::planning_work_order_repository_port::PlanningWorkControl>>{
         Ok(None)
     }
-    fn work_order_instructions_for_task(&self, _workspace_dir:&str, _task_id:&str)
-    -> Result<Vec<crate::application::port::outbound::planning_work_order_repository_port::PlanningWorkInstruction>>{
-        Ok(Vec::new())
-    }
 
     /// Legacy authority implementations have no controlled work orders.
     /// The SQLite authority checks the durable work control before every cleanup boundary.

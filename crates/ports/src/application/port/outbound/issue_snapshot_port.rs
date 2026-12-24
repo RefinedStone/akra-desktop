@@ -45,12 +45,6 @@ impl IssueRawFields {
     pub fn field_hash(&self) -> IssueFieldHash {
         IssueFieldHash::of_fields(&self.title, &self.body)
     }
-
-    /// 로컬 화면에 보이는 Markdown 이다. 줄 끝을 `\n` 으로 맞춘다. 버전 계산에는 쓰지 않는다.
-    /// 원시 값으로 만들므로 신뢰된 처리 경로만 부른다.
-    pub fn display_markdown(&self) -> String {
-        format!("# {}\n\n{}", self.title, self.body).replace("\r\n", "\n")
-    }
 }
 
 impl fmt::Debug for IssueRawFields {
@@ -162,11 +156,9 @@ mod tests {
     }
 
     #[test]
-    fn display_markdown_is_not_the_version_input() {
+    fn the_version_hash_keeps_line_endings_apart() {
         let crlf = IssueRawFields::new("T".to_string(), "a\r\nb".to_string());
         let lf = IssueRawFields::new("T".to_string(), "a\nb".to_string());
-        assert_eq!(crlf.display_markdown(), "# T\n\na\nb");
-        assert_eq!(crlf.display_markdown(), lf.display_markdown());
         assert_ne!(crlf.field_hash(), lf.field_hash());
     }
 }

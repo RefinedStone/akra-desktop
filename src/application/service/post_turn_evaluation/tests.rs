@@ -290,7 +290,6 @@ fn service_receipt_folds_current_turn_proposal_promotion_into_created_entry() {
         assert_eq!(entry.mutation_kind, PlanningQueueMutationKind::Created);
         assert_eq!(entry.after_status, TaskStatus::Ready);
         assert!(entry.unchanged_since_mutation);
-        assert!(entry.is_created_and_cancellable());
     });
 }
 

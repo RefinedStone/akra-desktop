@@ -579,14 +579,6 @@ impl TurnStreamProgressiveActivityUpdate {
             unknown_observation_count: batch.unknown_observation_count(),
         }
     }
-
-    pub const fn history_incomplete(&self) -> bool {
-        self.superseded_publication_count > 0
-            || self.payload_truncation_count > 0
-            || self.dropped_observation_count > 0
-            || self.invalid_observation_count > 0
-            || self.unknown_observation_count > 0
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1599,13 +1591,12 @@ mod tests {
             batch: Box::new(batch),
         });
 
-        assert!(snapshot.progressive_activity.history_incomplete());
         assert_eq!(
             snapshot.progressive_activity.superseded_publication_count,
             1
         );
         assert_eq!(snapshot.progressive_activity.coalesced_observation_count, 2);
-        assert_eq!(snapshot.progressive_activity.loss_event_count(), 3);
+        assert_eq!(snapshot.progressive_activity.dropped_observation_count, 3);
         assert_eq!(snapshot.progressive_activity.invalid_observation_count, 4);
         assert_eq!(snapshot.progressive_activity.unknown_observation_count, 5);
     }
@@ -1631,7 +1622,6 @@ mod tests {
         assert_eq!(snapshot.progressive_activity.source_observation_count, 1);
         assert_eq!(snapshot.progressive_activity.dropped_observation_count, 1);
         assert!(snapshot.progressive_activity.records.is_empty());
-        assert!(snapshot.progressive_activity.history_incomplete());
     }
 
     #[test]

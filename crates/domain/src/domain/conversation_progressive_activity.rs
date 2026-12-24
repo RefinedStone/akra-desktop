@@ -269,22 +269,6 @@ pub enum ConversationProgressiveActivityPayload {
 }
 
 impl ConversationProgressiveActivityPayload {
-    pub fn command_output_line_count(&self) -> Option<u64> {
-        match self {
-            Self::CommandOutput {
-                source_bytes,
-                newline_count,
-                ends_with_newline,
-                ..
-            } => Some(if *source_bytes == 0 {
-                0
-            } else {
-                newline_count.saturating_add(u64::from(!*ends_with_newline))
-            }),
-            _ => None,
-        }
-    }
-
     fn matches_kind(&self, kind: &ConversationProgressiveActivityKind) -> bool {
         matches!(
             (self, kind),
@@ -1103,13 +1087,6 @@ impl ConversationProgressiveTokenUsage {
         }
         Ok(())
     }
-
-    pub fn context_pressure_basis_points(&self) -> Option<u16> {
-        let window = self.model_context_window.filter(|window| *window > 0)?;
-        let basis_points = u128::from(self.last.total_tokens.min(window)).saturating_mul(10_000)
-            / u128::from(window);
-        u16::try_from(basis_points).ok()
-    }
 }
 
 #[derive(
@@ -1587,11 +1564,6 @@ impl ConversationProgressiveActivityBatch {
         self.dropped_observation_count
     }
 
-    pub const fn loss_event_count(&self) -> u64 {
-        self.payload_truncation_count
-            .saturating_add(self.dropped_observation_count)
-    }
-
     pub const fn invalid_observation_count(&self) -> u64 {
         self.invalid_observation_count
     }
@@ -1619,14 +1591,6 @@ impl ConversationProgressiveActivityBatch {
             .len()
             .saturating_add(self.turn_id.as_ref().map_or(0, String::len))
             .saturating_add(retained_record_bytes(&self.records))
-    }
-
-    pub fn history_incomplete(&self) -> bool {
-        self.superseded_publication_count > 0
-            || self.payload_truncation_count > 0
-            || self.dropped_observation_count > 0
-            || self.invalid_observation_count > 0
-            || self.unknown_observation_count > 0
     }
 }
 
@@ -1673,19 +1637,6 @@ pub struct ConversationProgressiveActivityProjectionSnapshot {
 impl ConversationProgressiveActivityProjectionSnapshot {
     pub fn retained_dynamic_bytes(&self) -> usize {
         retained_record_bytes(&self.records)
-    }
-
-    pub fn history_incomplete(&self) -> bool {
-        self.superseded_publication_count > 0
-            || self.payload_truncation_count > 0
-            || self.dropped_observation_count > 0
-            || self.invalid_observation_count > 0
-            || self.unknown_observation_count > 0
-    }
-
-    pub const fn loss_event_count(&self) -> u64 {
-        self.payload_truncation_count
-            .saturating_add(self.dropped_observation_count)
     }
 }
 
@@ -2321,7 +2272,6 @@ mod tests {
         );
         assert_eq!(snapshot.payload_truncation_count, 70);
         assert_eq!(snapshot.dropped_observation_count, 0);
-        assert!(snapshot.history_incomplete());
 
         for (item_id, retained_byte) in [("agent-a", b'a'), ("agent-b", b'b')] {
             let record = snapshot
@@ -2397,13 +2347,6 @@ mod tests {
             *source_bytes - MAX_PROGRESSIVE_COMMAND_DETAIL_BYTES as u64
         );
         assert_eq!(tail, &new_command_chunk.repeat(64));
-        assert_eq!(
-            command_record
-                .observation()
-                .payload
-                .command_output_line_count(),
-            Some(COMMAND_CHUNK_COUNT as u64)
-        );
 
         // This is the reducer's retained String/identifier accounting, not allocator RSS.
         let tracked_retained_dynamic_bytes = snapshot.retained_dynamic_bytes();
@@ -2596,7 +2539,6 @@ mod tests {
         assert_eq!(usage_record.last_sequence(), 4 * UPDATES_PER_KIND - 1);
         assert_eq!(usage_record.observation_count(), UPDATES_PER_KIND);
         assert_eq!(usage.total.total_tokens, latest_version + 2);
-        assert_eq!(usage.context_pressure_basis_points(), Some(10_000));
 
         // This verifies the reducer's own retained dynamic-byte budget, not process RSS.
         let tracked_retained_dynamic_bytes = snapshot.retained_dynamic_bytes();
@@ -2631,7 +2573,7 @@ mod tests {
         let tracked_retained_dynamic_bytes = snapshot.retained_dynamic_bytes();
         assert!(tracked_retained_dynamic_bytes <= MAX_RETAINED_PROGRESSIVE_ACTIVITY_DYNAMIC_BYTES);
         assert_eq!(snapshot.last_sequence, Some(99_999));
-        assert!(snapshot.loss_event_count() > 0);
+        assert!(snapshot.dropped_observation_count > 0);
 
         assert!(matches!(
             projection.apply_batch_correlated(
@@ -2699,7 +2641,6 @@ mod tests {
         assert!(tracked_retained_dynamic_bytes <= MAX_RETAINED_PROGRESSIVE_ACTIVITY_DYNAMIC_BYTES);
         assert!(tracked_retained_dynamic_bytes >= 3 * MAX_PROGRESSIVE_AGENT_DRAFT_BYTES);
         assert!(snapshot.records.len() <= MAX_RETAINED_PROGRESSIVE_ACTIVITY_RECORDS);
-        assert!(snapshot.history_incomplete());
     }
 
     #[test]
@@ -3016,7 +2957,6 @@ mod tests {
         let snapshot = projection.snapshot();
         assert_eq!(snapshot.payload_truncation_count, 1);
         assert_eq!(snapshot.dropped_observation_count, 0);
-        assert!(snapshot.history_incomplete());
         assert!(snapshot.records[0].observation().truncated_bytes() > 0);
     }
 
@@ -3042,105 +2982,6 @@ mod tests {
         assert_eq!(snapshot.source_observation_count, 1);
         assert_eq!(snapshot.dropped_observation_count, 1);
         assert!(snapshot.records.is_empty());
-        assert!(snapshot.history_incomplete());
-    }
-
-    #[test]
-    fn command_line_count_is_exact_across_chunk_boundaries() {
-        let mut batch =
-            ConversationProgressiveActivityBatch::single(command_observation(0, "a")).unwrap();
-        batch
-            .try_merge_from(
-                ConversationProgressiveActivityBatch::single(command_observation(1, "b")).unwrap(),
-            )
-            .unwrap();
-        assert_eq!(
-            batch.records()[0]
-                .observation()
-                .payload
-                .command_output_line_count(),
-            Some(1)
-        );
-
-        batch
-            .try_merge_from(
-                ConversationProgressiveActivityBatch::single(command_observation(2, "\nc\n"))
-                    .unwrap(),
-            )
-            .unwrap();
-        assert_eq!(
-            batch.records()[0]
-                .observation()
-                .payload
-                .command_output_line_count(),
-            Some(2)
-        );
-    }
-
-    #[test]
-    fn token_usage_reports_bounded_context_pressure_basis_points() {
-        let observation = usage_observation(0, 25);
-        let ConversationProgressiveActivityPayload::TokenUsage { usage } = observation.payload
-        else {
-            panic!("usage fixture should retain token usage")
-        };
-
-        assert_eq!(usage.context_pressure_basis_points(), Some(2_500));
-        let after_compaction = ConversationProgressiveTokenUsage {
-            total: ConversationProgressiveTokenUsageBreakdown {
-                cached_input_tokens: 0,
-                input_tokens: 999_999,
-                output_tokens: 1,
-                reasoning_output_tokens: 0,
-                total_tokens: 1_000_000,
-            },
-            ..usage
-        };
-        assert_eq!(
-            after_compaction.context_pressure_basis_points(),
-            Some(2_500)
-        );
-        let invalid_zero_window = ConversationProgressiveTokenUsage {
-            model_context_window: Some(0),
-            ..usage
-        };
-        assert_eq!(invalid_zero_window.context_pressure_basis_points(), None);
-    }
-
-    #[test]
-    fn token_usage_context_pressure_is_exact_at_int64_maximum_and_boundaries() {
-        let maximum_schema_integer = i64::MAX as u64;
-        let at_capacity =
-            usage_observation_with_window(0, maximum_schema_integer, maximum_schema_integer);
-        let ConversationProgressiveActivityPayload::TokenUsage { usage: at_capacity } =
-            at_capacity.payload
-        else {
-            panic!("usage fixture should retain token usage")
-        };
-        at_capacity.validate().unwrap();
-        assert_eq!(at_capacity.context_pressure_basis_points(), Some(10_000));
-
-        let below_capacity =
-            usage_observation_with_window(1, maximum_schema_integer - 1, maximum_schema_integer);
-        let ConversationProgressiveActivityPayload::TokenUsage {
-            usage: below_capacity,
-        } = below_capacity.payload
-        else {
-            panic!("usage fixture should retain token usage")
-        };
-        below_capacity.validate().unwrap();
-        assert_eq!(below_capacity.context_pressure_basis_points(), Some(9_999));
-
-        let above_capacity =
-            usage_observation_with_window(2, maximum_schema_integer, maximum_schema_integer - 1);
-        let ConversationProgressiveActivityPayload::TokenUsage {
-            usage: above_capacity,
-        } = above_capacity.payload
-        else {
-            panic!("usage fixture should retain token usage")
-        };
-        above_capacity.validate().unwrap();
-        assert_eq!(above_capacity.context_pressure_basis_points(), Some(10_000));
     }
 
     #[test]

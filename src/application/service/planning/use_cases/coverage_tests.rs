@@ -444,11 +444,10 @@ fn reconcile_post_turn_preserves_content_when_current_snapshot_cannot_be_read() 
 }
 
 #[test]
-fn worker_refresh_repair_and_prepared_wrappers_delegate_to_orchestration() {
+fn worker_refresh_and_repair_wrappers_delegate_to_orchestration() {
     let workspace = TempPlanningWorkspace::new("planning-use-cases-worker-wrappers");
     let worker = Arc::new(ScriptedWorkerPort::new([
         ScriptedWorkerAction::Message("refresh summary"),
-        ScriptedWorkerAction::Message("prepared refresh summary"),
         ScriptedWorkerAction::Message("repair summary"),
     ]));
     let planning = planning_services(
@@ -486,17 +485,10 @@ fn worker_refresh_repair_and_prepared_wrappers_delegate_to_orchestration() {
             ),
         },
     );
-    let PlanningPostTurnQueueRefreshPreparation::Ready(prepared) = prepared else {
-        panic!("ready projection should prepare queue refresh");
-    };
-    let prepared_outcome = planning
-        .worker
-        .refresh_prepared_queue_from_reply(&prepared)
-        .expect("prepared queue refresh should reuse stored request data");
-    assert_eq!(
-        prepared_outcome.worker_summary.as_deref(),
-        Some("prepared refresh summary")
-    );
+    assert!(matches!(
+        prepared,
+        PlanningPostTurnQueueRefreshPreparation::Ready(_)
+    ));
 
     let repair_request = sample_repair_request();
     let ledger_request = PlanningLedgerRepairRequest {

@@ -76,13 +76,6 @@ impl PrValidationPollErrorClass {
             _ => Err(format!("unknown PR validation poll error class `{value}`")),
         }
     }
-
-    pub const fn is_retryable(self) -> bool {
-        matches!(
-            self,
-            Self::RetryableProvider | Self::AuthenticationBlocked | Self::AdmissionRetryable
-        )
-    }
 }
 
 #[cfg(test)]

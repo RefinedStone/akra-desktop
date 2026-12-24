@@ -664,14 +664,6 @@ impl ParallelModeTurnService {
     "시작한 뒤 실패한 turn"을 구분하기 위해서다. 시작 전 실패는 슬롯을 즉시 release할 수 있지만,
     시작 후 성공은 공식 완료/검증/통합 큐 단계로 이어져야 한다.
     */
-    pub fn sync_stream_event(
-        &self,
-        workspace_directory: &str,
-        event: &ConversationStreamEvent,
-    ) -> ParallelTurnStreamEventOutcome {
-        self.sync_stream_event_inner(workspace_directory, None, event)
-    }
-
     pub(crate) fn sync_stream_event_for_lease(
         &self,
         expected_lease: &ParallelModeSlotLeaseSnapshot,
@@ -1067,25 +1059,6 @@ impl ParallelModeTurnService {
     넘겨 슬롯 lease를 "공식 완료 진행 중" 상태로 전환한다. 이 단계를 거쳐야 distributor가 어떤
     task 결과를 어떤 순서로 통합할지 안정적으로 판단할 수 있다.
     */
-    pub fn begin_official_completion(
-        &self,
-        workspace_directory: &str,
-        completed_turn_id: &str,
-        refresh_order: Option<u64>,
-        latest_main_reply: Option<&str>,
-        validation_summary: Option<&str>,
-    ) -> Result<Option<ParallelModeOfficialCompletionReport>, String> {
-        self.parallel_mode_service
-            .begin_workspace_official_completion(
-                workspace_directory,
-                completed_turn_id,
-                refresh_order,
-                latest_main_reply,
-                validation_summary,
-                None,
-            )
-    }
-
     pub(crate) fn begin_official_completion_for_lease(
         &self,
         expected_lease: &ParallelModeSlotLeaseSnapshot,
@@ -1103,13 +1076,6 @@ impl ParallelModeTurnService {
                 validation_summary,
                 None,
             )
-    }
-    pub fn reserve_official_completion_refresh_order(
-        &self,
-        workspace_directory: &str,
-    ) -> Result<Option<u64>, String> {
-        self.parallel_mode_service
-            .reserve_workspace_official_completion_refresh_order(workspace_directory)
     }
 
     pub(crate) fn reserve_official_completion_refresh_order_for_lease(
@@ -1216,11 +1182,6 @@ impl ParallelModeTurnService {
                 continuation,
             )
     }
-    pub fn mark_official_completion_failed(&self, workspace_directory: &str, failure_detail: &str) {
-        let _ = self
-            .parallel_mode_service
-            .mark_workspace_official_completion_failed(workspace_directory, failure_detail);
-    }
     pub(crate) fn mark_official_completion_failed_for_lease(
         &self,
         expected_lease: &ParallelModeSlotLeaseSnapshot,
@@ -1246,17 +1207,6 @@ impl ParallelModeTurnService {
             ),
             Err(error) => Some(format!(
                 "official completion failure state could not be recorded: {error}"
-            )),
-        }
-    }
-    pub fn mark_official_completion_refreshing(&self, workspace_directory: &str) -> Option<String> {
-        match self
-            .parallel_mode_service
-            .mark_workspace_official_completion_refreshing(workspace_directory)
-        {
-            Ok(_) => None,
-            Err(error) => Some(format!(
-                "official completion refreshing state could not be recorded: {error}"
             )),
         }
     }
@@ -1290,6 +1240,7 @@ impl ParallelModeTurnService {
     한다. 이 덕분에 사용자가 별도 새로고침을 누르지 않아도 공식 완료 직후 통합 오케스트레이션이
     이어질 수 있다.
     */
+    #[cfg(any(test, feature = "test-support"))]
     pub fn finalize_official_completion_success(
         &self,
         workspace_directory: &str,

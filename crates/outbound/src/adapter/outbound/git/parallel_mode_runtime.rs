@@ -607,30 +607,6 @@ impl ParallelModeRuntimePort for GitParallelModeRuntimeAdapter {
         }
     }
 
-    fn replace_runtime_mirror_file_if_matches(
-        &self,
-        pool_root: &Path,
-        relative: &Path,
-        expected_body: &str,
-        replacement_body: &str,
-    ) -> std::io::Result<bool> {
-        #[cfg(unix)]
-        {
-            secure_fs::compare_and_swap_optional_file(
-                pool_root,
-                relative,
-                Some(expected_body),
-                Some(replacement_body),
-            )
-            .map_err(secure_mirror_io_error)
-        }
-        #[cfg(windows)]
-        {
-            let _ = (pool_root, relative, expected_body, replacement_body);
-            Ok(true)
-        }
-    }
-
     fn compare_and_swap_runtime_mirror_file(
         &self,
         pool_root: &Path,

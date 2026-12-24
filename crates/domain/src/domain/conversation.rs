@@ -76,16 +76,6 @@ impl ConversationMessage {
         self.display_label = Some(label.into());
         self
     }
-
-    pub fn with_debug_detail(mut self, detail: impl Into<String>) -> Self {
-        /*
-         * Debug detail is separated from text because it is diagnostic context, not
-         * transcript content. This prevents replayed sessions and normal shell output
-         * from growing extra rows when debug mode is disabled.
-         */
-        self.debug_detail = Some(detail.into());
-        self
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,9 +103,6 @@ pub enum ConversationReasoningEffort {
 }
 
 impl ConversationReasoningEffort {
-    pub const SUPPORTED_LABELS: &'static str =
-        "none, minimal, low, medium, high, xhigh, max, default";
-
     pub fn parse(value: &str) -> Option<Self> {
         match normalize_turn_option_value(value).as_deref() {
             Some("none") | Some("off") => Some(Self::None),
@@ -179,16 +166,6 @@ impl ConversationTurnOptions {
     pub fn is_default(&self) -> bool {
         self.model.as_deref() == Some(Self::DEFAULT_MODEL)
             && self.reasoning_effort == Some(Self::DEFAULT_REASONING_EFFORT)
-    }
-
-    pub fn summary_label(&self) -> String {
-        format!(
-            "model: {}  |  think: {}",
-            self.model.as_deref().unwrap_or("default"),
-            self.reasoning_effort
-                .map(ConversationReasoningEffort::label)
-                .unwrap_or("default")
-        )
     }
 }
 
@@ -401,15 +378,13 @@ mod tests {
     fn conversation_message_builders_add_optional_rendering_metadata() {
         let message =
             ConversationMessage::new(ConversationMessageKind::Status, "running", None, None)
-                .with_display_label("status")
-                .with_debug_detail("raw event");
+                .with_display_label("status");
 
         assert_eq!(message.kind, ConversationMessageKind::Status);
         assert_eq!(message.text, "running");
         assert_eq!(message.phase, None);
         assert_eq!(message.item_id, None);
         assert_eq!(message.display_label.as_deref(), Some("status"));
-        assert_eq!(message.debug_detail.as_deref(), Some("raw event"));
     }
 
     #[test]
@@ -467,10 +442,6 @@ mod tests {
             Some(ConversationReasoningEffort::Medium)
         );
         assert!(options.is_default());
-        assert_eq!(
-            options.summary_label(),
-            "model: gpt-5.6-sol  |  think: medium"
-        );
     }
 
     #[test]
@@ -480,7 +451,6 @@ mod tests {
         assert_eq!(options.model, None);
         assert_eq!(options.reasoning_effort, None);
         assert!(!options.is_default());
-        assert_eq!(options.summary_label(), "model: default  |  think: default");
     }
 
     #[test]
@@ -501,27 +471,6 @@ mod tests {
         assert!(!wrong_model.is_default());
         assert!(!wrong_effort.is_default());
         assert!(!missing_model.is_default());
-    }
-
-    #[test]
-    fn turn_options_summary_uses_default_placeholders_independently() {
-        let default_model_only = ConversationTurnOptions {
-            model: None,
-            reasoning_effort: Some(ConversationReasoningEffort::XHigh),
-        };
-        let default_effort_only = ConversationTurnOptions {
-            model: Some("gpt-5.4".to_string()),
-            reasoning_effort: None,
-        };
-
-        assert_eq!(
-            default_model_only.summary_label(),
-            "model: default  |  think: xhigh"
-        );
-        assert_eq!(
-            default_effort_only.summary_label(),
-            "model: gpt-5.4  |  think: default"
-        );
     }
 
     #[test]

@@ -18,7 +18,6 @@ pub struct ReviewCenterReadService {
 
 #[derive(Clone)]
 pub struct ReviewCenterWriteService {
-    workspace_dir: String,
     review_center_repository: Arc<dyn ReviewCenterRepositoryPort>,
 }
 
@@ -56,10 +55,7 @@ impl ReviewCenterReadService {
     }
 
     pub fn write_service(&self) -> ReviewCenterWriteService {
-        ReviewCenterWriteService::new(
-            self.workspace_dir.clone(),
-            self.review_center_repository.clone(),
-        )
+        ReviewCenterWriteService::new(self.review_center_repository.clone())
     }
 
     pub fn load_thread_reviews_for_workspace(
@@ -107,22 +103,10 @@ impl ReviewCenterQueryPort for ReviewCenterReadService {
 }
 
 impl ReviewCenterWriteService {
-    pub fn new(
-        workspace_dir: impl Into<String>,
-        review_center_repository: Arc<dyn ReviewCenterRepositoryPort>,
-    ) -> Self {
+    pub fn new(review_center_repository: Arc<dyn ReviewCenterRepositoryPort>) -> Self {
         Self {
-            workspace_dir: workspace_dir.into(),
             review_center_repository,
         }
-    }
-
-    pub fn persist_approval_review(
-        &self,
-        thread_id: &str,
-        review: &ConversationApprovalReview,
-    ) -> Result<()> {
-        self.persist_approval_review_for_workspace(&self.workspace_dir, thread_id, review)
     }
 
     pub fn persist_approval_review_for_workspace(

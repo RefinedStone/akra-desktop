@@ -503,21 +503,6 @@ pub(super) fn transition_pr_validation_remediation_with_ports(
 }
 
 impl ParallelModeService {
-    pub fn register_distributor_pr_validation(
-        &self,
-        workspace_dir: &str,
-        pool_root: &std::path::Path,
-        record: &PlanningAuthorityDistributorQueueRecord,
-    ) -> Result<PrValidationRecordKey, String> {
-        register_distributor_pr_validation_with_ports(
-            self.planning_authority.as_ref(),
-            self.parallel_runtime.as_ref(),
-            workspace_dir,
-            pool_root,
-            record,
-        )
-    }
-
     /// Executes one poll/trigger delivery. Waiting is represented by returning `Waiting`; this
     /// service never acquires a pool mutation lock, worktree, or slot lease between deliveries.
     pub fn poll_pr_validation_into_normal_queue(

@@ -67,15 +67,6 @@ impl fmt::Display for SettingOrigin {
     }
 }
 
-/// A resolved value paired with its provenance.  The public configuration
-/// snapshot exposes values directly and `origin_for` provides this provenance
-/// without making every consumer carry an extra wrapper type.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedSetting<T> {
-    pub value: T,
-    pub origin: SettingOrigin,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConversationConfig {
     /// `None` explicitly requests the app-server default (`"default"` in TOML).
@@ -852,10 +843,6 @@ impl ConfigurationService {
         Ok(paths.path_for_scope(scope)?.to_path_buf())
     }
 
-    pub fn layer_for_scope(cwd: &Path, scope: ConfigScope) -> Result<Option<AkraConfigLayer>> {
-        Self::layer_for_scope_with_paths(ConfigPaths::discover(cwd)?, scope)
-    }
-
     pub fn layer_for_scope_with_paths(
         paths: ConfigPaths,
         scope: ConfigScope,
@@ -887,10 +874,6 @@ impl ConfigurationService {
             Ok(())
         })?;
         Ok(path)
-    }
-
-    pub fn unset(cwd: &Path, scope: ConfigScope, key: SettingKey) -> Result<PathBuf> {
-        Self::unset_with_paths(ConfigPaths::discover(cwd)?, scope, key)
     }
 
     pub fn unset_with_paths(

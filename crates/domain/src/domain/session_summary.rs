@@ -1,7 +1,3 @@
-// session catalog는 app-server에서 epoch seconds로 넘어온 update time을 들고 온다.
-// domain model에서 Local time label로 바꿔 두면 TUI session browser와 detail panel이 같은 표시 규칙을 공유한다.
-use chrono::{Local, TimeZone};
-
 // SessionSummary는 outbound app-server ThreadRecord를 TUI가 다룰 수 있는 domain 요약으로 낮춘 값이다.
 // session browser search/sort, shell chrome selection, conversation lifecycle attach가 모두 이 구조체를 기준으로 움직인다.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,12 +37,6 @@ pub struct SessionSummary {
 // 이 impl은 raw session metadata를 session browser가 바로 쓸 수 있는 작은 display values로 바꾼다.
 // 변환 규칙을 domain model에 모아 둬서 shell_chrome, session_browser, lifecycle tests가 같은 fallback을 공유한다.
 impl SessionSummary {
-    // short_id는 list row에서 전체 thread id 대신 보여 주는 compact identifier다. attach에는
-    // `id` 전체를 쓰고, 화면에서는 앞 8글자만 보여 긴 UUID/handle이 row 폭을 잡아먹지 않게 한다.
-    pub fn short_id(&self) -> String {
-        self.id.chars().take(8).collect()
-    }
-
     // title은 session row의 주 제목이다. provider name이 있으면 우선하고, 없으면 preview 첫 줄을
     // 사용해 이름 없는 session도 browser에서 빈 제목으로 보이지 않게 한다.
     pub fn title(&self) -> String {
@@ -79,19 +69,6 @@ impl SessionSummary {
             .unwrap_or_else(|| "(empty preview)".to_string())
     }
 
-    // preview_block은 detail panel용 값이다. list row와 달리 여러 줄 preview를 유지하되,
-    // 순수 공백 preview는 같은 placeholder로 통일해 session detail이 빈 panel처럼 보이지 않게 한다.
-    pub fn preview_block(&self) -> String {
-        // trim은 provider가 붙인 바깥 공백만 제거한다. 내부 line break와 문장 구조는 detail
-        // inspection에서 의미가 있을 수 있으므로 그대로 보존한다.
-        let preview = self.preview.trim();
-        if preview.is_empty() {
-            "(empty preview)".to_string()
-        } else {
-            preview.to_string()
-        }
-    }
-
     // workspace_label은 긴 cwd 중 마지막 path component를 session row에 보여 주는 display helper다.
     // session search/filter는 원본 cwd를 쓰지만, 화면 row는 프로젝트 이름만 보여 주는 편이 스캔하기 쉽다.
     pub fn workspace_label(&self) -> String {
@@ -107,22 +84,6 @@ impl SessionSummary {
             // renderer가 owned String을 받도록 변환한다. SessionSummary 자체를 오래 borrow하지 않고도
             // list entry DTO를 구성할 수 있다.
             .to_string()
-    }
-
-    // updated_at_label은 raw epoch를 local human-readable timestamp로 바꾼다. session browser는
-    // 정렬 기준으로 epoch를 유지하면서, detail/list 표시에는 이 label을 사용한다.
-    pub fn updated_at_label(&self) -> String {
-        Local
-            // timestamp_opt는 epoch가 local time으로 표현 불가능할 수 있음을 Result-like하게 다룬다.
-            // session data가 외부 provider에서 오기 때문에 invalid timestamp를 panic으로 처리하지 않는다.
-            .timestamp_opt(self.updated_at_epoch, 0)
-            // ambiguous/nonexistent local time을 배제하고 단일 timestamp일 때만 formatted label을 쓴다.
-            .single()
-            // 표시 형식은 session browser row에서 읽기 쉬운 분 단위 precision으로 고정한다.
-            .map(|value| value.format("%Y-%m-%d %H:%M").to_string())
-            // timestamp 변환 실패 시에도 원본 epoch를 보여 준다. 숨기는 것보다 진단 가능한 raw 값이
-            // detail panel과 테스트에서 더 유용하다.
-            .unwrap_or_else(|| self.updated_at_epoch.to_string())
     }
 }
 
@@ -151,10 +112,8 @@ mod tests {
         summary.name = Some(" Provider title ".to_string());
         summary.cwd = "/tmp/workspace/project-name".to_string();
 
-        assert_eq!(summary.short_id(), "session-");
         assert_eq!(summary.title(), " Provider title ");
         assert_eq!(summary.first_preview_line(), "first line");
-        assert_eq!(summary.preview_block(), "first line  \nsecond line");
         assert_eq!(summary.workspace_label(), "project-name");
     }
 
@@ -166,11 +125,7 @@ mod tests {
 
         assert_eq!(summary.title(), "(empty preview)");
         assert_eq!(summary.first_preview_line(), "(empty preview)");
-        assert_eq!(summary.preview_block(), "second line");
         assert_eq!(summary.workspace_label(), "/tmp/workspace/");
-
-        let empty_summary = summary_with("   ");
-        assert_eq!(empty_summary.preview_block(), "(empty preview)");
     }
 
     #[test]
@@ -179,13 +134,5 @@ mod tests {
         let title = summary.title();
 
         assert_eq!(title, "한".repeat(73));
-    }
-
-    #[test]
-    fn invalid_timestamp_falls_back_to_raw_epoch() {
-        let mut summary = summary_with("preview");
-        summary.updated_at_epoch = i64::MAX;
-
-        assert_eq!(summary.updated_at_label(), i64::MAX.to_string());
     }
 }

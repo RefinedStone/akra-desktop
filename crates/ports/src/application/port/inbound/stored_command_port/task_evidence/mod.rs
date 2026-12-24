@@ -8,7 +8,6 @@ use crate::domain::planning::evidence::{
 };
 
 const MAX_SAFE_REVISION: u64 = 9_007_199_254_740_991;
-pub const MAX_TASK_EVIDENCE_REQUEST_ID_BYTES: usize = 128;
 pub const MAX_TASK_EVIDENCE_NOTE_BYTES: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

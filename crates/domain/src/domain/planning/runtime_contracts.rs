@@ -144,16 +144,6 @@ impl RuntimeProjection {
         }
     }
 
-    pub fn with_queue_idle_policy(
-        mut self,
-        policy: QueueIdlePolicy,
-        prompt_path: Option<String>,
-    ) -> Self {
-        self.queue_idle_policy = policy;
-        self.queue_idle_prompt_path = prompt_path;
-        self
-    }
-
     pub fn with_workspace_present(mut self, present: bool) -> Self {
         self.workspace_present = present;
         self
@@ -190,6 +180,17 @@ impl RuntimeProjection {
 
     pub fn queue_head(&self) -> Option<&PriorityQueueTask> {
         self.queue_head.as_ref()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_queue_idle_policy(
+        mut self,
+        policy: QueueIdlePolicy,
+        prompt_path: Option<String>,
+    ) -> Self {
+        self.queue_idle_policy = policy;
+        self.queue_idle_prompt_path = prompt_path;
+        self
     }
 
     pub fn queue_idle_policy(&self) -> QueueIdlePolicy {
@@ -735,13 +736,7 @@ pub struct PlanningQueueMutationReceiptEntry {
     pub unchanged_since_mutation: bool,
 }
 
-impl PlanningQueueMutationReceiptEntry {
-    pub fn is_created_and_cancellable(&self) -> bool {
-        self.mutation_kind == PlanningQueueMutationKind::Created
-            && self.unchanged_since_mutation
-            && matches!(self.after_status, TaskStatus::Ready | TaskStatus::Proposed)
-    }
-}
+impl PlanningQueueMutationReceiptEntry {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanningQueueMutationReceipt {
@@ -750,26 +745,7 @@ pub struct PlanningQueueMutationReceipt {
     pub entries: Vec<PlanningQueueMutationReceiptEntry>,
 }
 
-impl PlanningQueueMutationReceipt {
-    pub fn created_entries(&self) -> impl Iterator<Item = &PlanningQueueMutationReceiptEntry> {
-        self.entries
-            .iter()
-            .filter(|entry| entry.mutation_kind == PlanningQueueMutationKind::Created)
-    }
-
-    pub fn cancellable_created_entries(
-        &self,
-    ) -> impl Iterator<Item = &PlanningQueueMutationReceiptEntry> {
-        self.entries
-            .iter()
-            .filter(|entry| entry.is_created_and_cancellable())
-    }
-
-    pub fn created_batch_is_cancellable(&self) -> bool {
-        let created_count = self.created_entries().count();
-        created_count > 0 && self.cancellable_created_entries().count() == created_count
-    }
-}
+impl PlanningQueueMutationReceipt {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PostTurnOutcome {
@@ -826,14 +802,6 @@ impl PostTurnProvenance {
         parallel_queue_signal: Option<ParallelModePostTurnQueueSignal>,
     ) -> Self {
         self.parallel_queue_signal = parallel_queue_signal;
-        self
-    }
-
-    pub fn with_queue_mutation_receipt(
-        mut self,
-        queue_mutation_receipt: Option<PlanningQueueMutationReceipt>,
-    ) -> Self {
-        self.queue_mutation_receipt = queue_mutation_receipt;
         self
     }
 }

@@ -106,12 +106,6 @@ pub struct PlanningRuntimeStatusProjection {
     pub failure_line: Option<String>,
 }
 
-pub fn build_planning_runtime_summary_line(
-    request: PlanningRuntimeSummaryLineRequest<'_>,
-) -> Option<PlanningRuntimeSummaryLine> {
-    PlanningRuntimePolicyService::new().build_summary_line_projection(request)
-}
-
 impl PlanningRuntimePolicyService {
     pub fn new() -> Self {
         Self {
