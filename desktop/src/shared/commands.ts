@@ -103,15 +103,3 @@ export function command(id: CommandId): CommandSpec {
 export function commandForKey(code: string): CommandId | null {
   return COMMANDS.find((spec) => spec.keys?.includes(code))?.id ?? null;
 }
-
-/**
- * 단축키를 비교할 수 있는 글로 바꾼다. renderer 의 `KeyboardEvent.code` 와 메뉴의 accelerator 를 같은 모양으로 만든다.
- * 충돌 시험이 쓴다.
- */
-export function shortcutIdentity(spec: CommandSpec): string[] {
-  const fromCode = (code: string) =>
-    code.startsWith("Key") ? code.slice(3) : ({ Backslash: "\\", Backquote: "`", BracketLeft: "[", BracketRight: "]", Comma: "," } as Record<string, string>)[code] ?? code;
-  const keys = (spec.keys ?? []).map((code) => `Mod+${fromCode(code)}`);
-  const menu = spec.accelerator ? [spec.accelerator.replace("CmdOrCtrl", "Mod")] : [];
-  return [...keys, ...menu];
-}
