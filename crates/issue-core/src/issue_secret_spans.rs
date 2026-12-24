@@ -90,7 +90,7 @@ fn secret_ranges(text: &str) -> Vec<Range<usize>> {
     for key in SECRET_KEYS {
         for (start, _) in lower.match_indices(key) {
             let after_key =
-                text[start + key.len()..].trim_start_matches(['"', '\'', '`', '*', '\\', ' ']);
+                text[start + key.len()..].trim_start_matches(['"', '\'', '`', '*', '_', '\\', ' ']);
             let Some(after_separator) = after_key.strip_prefix(['=', ':']) else {
                 continue;
             };
@@ -189,8 +189,21 @@ fn assigned_value_range(text: &str, start: usize) -> Range<usize> {
     }
     let value_start = text.len() - value_text.len();
     let run = backtick_run(value_text);
-    if run > 0 && open_code == 0 {
-        return code_value_range(text, value_start + run, run);
+    if run > 0 {
+        let code = code_value_range(text, value_start + run, run);
+        // 앞 문장의 홀수 백틱(Don`t)도 열린 코드로 보인다. 표시가 구분자에 붙어 있고 그 뒤가 문장일 때만 키를 닫은
+        // 것으로 본다.
+        let closes_key = open_code == run
+            && !text[start..value_start].contains(char::is_whitespace)
+            && text[code.clone()].contains(char::is_whitespace);
+        if !closes_key {
+            let blank = |mark: char| mark.is_whitespace() || matches!(mark, '*' | '_');
+            if text[code.clone()].chars().all(blank) {
+                // `키:` `값`: 첫 표시는 키를 닫았고 다음 표시가 값을 연다.
+                return code_value_range(text, (code.end + run).min(text.len()), run);
+            }
+            return code;
+        }
     }
     if let Some(content) = value_text.strip_prefix('\\')
         && let Some(quote @ ('"' | '\'')) = content.chars().next()
@@ -312,6 +325,20 @@ mod tests {
             "password: **`hunter2hunter2`**",
             "password: ``hunter2`hunter2``",
             "`비밀` 뒤의 `password:` `hunter2hunter2`",
+            "__password__: hunter2hunter2",
+            "_password_: hunter2hunter2",
+            "__password:__ `hunter2hunter2`",
+            "Don`t share password: `hunter2hunter2`",
+            "Don`t share password: `hunter2 hunter2`",
+            "Don`t share password:`hunter2hunter2`",
+            "Use ` as quote. password: `hunter2hunter2`",
+            "``password: `hunter2hunter2` ``",
+            "Don`t share **password:** `hunter2hunter2`",
+            "Don`t share `password`: `hunter2hunter2`",
+            "Don`t share `password:` `hunter2 hunter2`",
+            "Don`t share **`password:`** `hunter2hunter2`",
+            "Don`t share `password:` hunter2hunter2",
+            "비밀번호는 ` 없이 쓴다. password: `hunter2hunter2` 이다",
             "Authorization: Bearer **`hunter2hunter2`**",
             "Authorization: Bearer `hunter2hunter2`",
             "Authorization: Bearer \"hunter2hunter2\"",
@@ -375,6 +402,10 @@ mod tests {
         for text in [
             "`token:`을 확인하고 `other-value-here` 를 본다",
             "`password` 칸과 `other-value-here` 칸",
+            "`token:**`을 확인하고 `other-value-here` 를 본다",
+            "`token:`, `password:`, `api_key:` 칸을 채운다",
+            "__password__ 칸과 _token_ 칸을 채운다",
+            "Don`t fill in the password field, use `other-value-here`",
             "Set `token` to the value from the vault",
         ] {
             assert_eq!(masked(text), text);
