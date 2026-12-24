@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { WorkspaceThread } from "../session/desktopStore";
-import { archiveBlocked, threadMark } from "./threadStatus";
+import { archiveBlocked, threadMark, usualBranch } from "./threadStatus";
 
 const thread = { id: "t1", title: "작업" } as WorkspaceThread;
 
@@ -14,6 +14,19 @@ describe("archiveBlocked", () => {
 
   it("allows an idle thread", () => {
     expect(archiveBlocked("t1", { activeThreadIds: ["t2"] })).toBe(false);
+  });
+});
+
+describe("usualBranch", () => {
+  const on = (...branches: (string | null)[]) => usualBranch(branches.map((branch) => ({ branch }) as WorkspaceThread));
+
+  it("is the branch that most threads of the folder share", () => {
+    expect(on("feat/a", "dev", null, "dev", "feat/b")).toBe("dev");
+  });
+
+  it("is nothing when no two threads share a branch", () => {
+    expect(on("main", "feat/a", null, null)).toBeNull();
+    expect(on()).toBeNull();
   });
 });
 

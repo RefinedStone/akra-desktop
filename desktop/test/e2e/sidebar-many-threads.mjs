@@ -15,9 +15,9 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-many-threads-"));
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const now = Math.floor(Date.now() / 1000);
-// 짝수는 shop, 홀수는 billing 이다. 번호가 클수록 오래됐다. shop 의 30번은 일하는 중이다.
+// 짝수는 shop, 홀수는 billing 이다. 번호가 클수록 오래됐다. shop 의 30번은 일하는 중이다. 1번과 2번만 다른 브랜치이다.
 const data = Array.from({ length: 40 }, (_, index) => ({ ...listed, id: `thread-${index}`, name: `작업 ${index}번`, cwd: index % 2 ? "/work/billing" : "/work/shop",
-  updatedAt: now - index * 3_600, status: index === 30 ? { type: "active", activeFlags: [] } : { type: "idle" } }));
+  updatedAt: now - index * 3_600, gitInfo: { branch: index === 1 || index === 2 ? `feat/work-${index}` : "main", sha: null, originUrl: null }, status: index === 30 ? { type: "active", activeFlags: [] } : { type: "idle" } }));
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : data, nextCursor: null, backwardsCursor: null } };
@@ -38,6 +38,10 @@ try {
   await folder("shop").getByTestId("threads-show-all").waitFor({ timeout: 30_000 });
   assert.deepEqual(await rows("shop"), ["작업 0번", "작업 2번", "작업 4번", "작업 6번", "작업 8번", "작업 30번"], "the running thread stays in the short list");
   assert.deepEqual(await rows("billing"), ["작업 1번", "작업 3번", "작업 5번", "작업 7번", "작업 9번"]);
+
+  const lines = (section) => section.getByTestId("thread-entry").evaluateAll((entries) => entries.map((entry) => entry.querySelector(".thread-sub")?.innerText.replace(/\s+/g, " ") ?? ""));
+  assert.deepEqual(await lines(folder("shop")), ["", "feat/work-2", "", "", "", ""], "a row shows its branch only when the folder uses another one");
+  assert.match(await folder("shop").getByTestId("thread-entry").first().getAttribute("title"), /브랜치 main/);
 
   const all = folder("billing").getByTestId("threads-show-all");
   assert.equal(await all.innerText(), "모두 보기 (20)");
@@ -81,6 +85,8 @@ try {
   const rest = page.locator('[data-attention-group="rest"]');
   assert.equal(await rest.getByTestId("thread-entry").count(), 5);
   assert.equal(await rest.getByTestId("threads-show-all").innerText(), "모두 보기 (39)");
+  const named = await lines(rest);
+  assert.ok(named.includes("shop") && named.includes("billing") && named.includes("billing feat/work-1"), `rows outside a folder name their folder: ${named}`);
   console.log("PASS the state list is short too");
 } finally {
   await app?.close();

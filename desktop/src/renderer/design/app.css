@@ -552,10 +552,21 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   font-size: var(--text-xs);
 }
 
+.thread-folder,
 .thread-branch {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 이유나 브랜치가 길어도 폴더 이름은 남는다. */
+.thread-folder {
+  flex: none;
+  max-width: 70%;
+}
+
+.thread-folder + .thread-reason::before {
+  content: "· ";
 }
 
 .thread-sub.thread-reason {

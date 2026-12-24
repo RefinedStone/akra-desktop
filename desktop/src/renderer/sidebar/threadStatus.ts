@@ -33,6 +33,14 @@ export function allThreads(folders: readonly WorkspaceFolder[]): ListedThread[] 
   return folders.flatMap((folder) => folder.threads.map((thread) => ({ ...thread, cwd: folder.cwd }))).sort((left, right) => right.updatedAt - left.updatedAt);
 }
 
+/** 폴더의 스레드 둘 이상이 쓰는 가장 흔한 브랜치이다. 줄마다 되풀이하지 않는다. 없으면 null 이다. */
+export function usualBranch(threads: readonly WorkspaceThread[]): string | null {
+  const counts = new Map<string, number>();
+  for (const { branch } of threads) if (branch) counts.set(branch, (counts.get(branch) ?? 0) + 1);
+  const [name, count] = [...counts].reduce((most, next) => (next[1] > most[1] ? next : most), ["", 1]);
+  return count > 1 ? name : null;
+}
+
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
