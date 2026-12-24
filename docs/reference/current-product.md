@@ -731,6 +731,10 @@ implementation-plus-planning path has no global one-turn guarantee.
   the failed generation's branch and worktree under `.interrupted-<slot>-<key>` in the pool root.
   The old result remains available through `git worktree list`. The release of that slot lets the
   normal dispatch policy decide whether to assign the task again.
+- The same preservation applies when the Gateway process stops during a worker turn, but only when the
+  recorded owner process and its worker processes are proven gone. The end of the owner is that proof
+  on Windows. Linux needs a restart of the computer. On macOS, and after a Linux crash without a
+  restart, the slot stays in use for a manual check.
 - Pool, lease, task, session, and distributor mutations are serialized through application and
   durable cross-process gates. Client display state never decides capacity, retry, or dispatch policy.
 - The application control-plane's bounded unsettled-cleanup ledger is the sole cleanup-notice

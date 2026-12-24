@@ -98,9 +98,54 @@ fn owner_is_alive(
     }
 }
 
+/// 죽은 소유자가 띄운 worker 까지 끝났다는 증명이다. Windows 는 소유자가 죽으면 kill-on-close Job 이 자식을 끝낸다.
+#[cfg(windows)]
+fn owner_children_have_exited(_recorded_identity: &str) -> bool {
+    true
+}
+
+/// 다른 OS 에서는 자식이 소유자보다 오래 살 수 있다. 재부팅만 증명으로 인정한다.
+#[cfg(not(windows))]
+fn owner_children_have_exited(recorded_identity: &str) -> bool {
+    crate::process_liveness::process_start_identity(std::process::id())
+        .ok()
+        .flatten()
+        .is_some_and(|current| recorded_on_an_earlier_linux_boot(recorded_identity, &current))
+}
+
+#[cfg(any(test, not(windows)))]
+fn recorded_on_an_earlier_linux_boot(recorded_identity: &str, current_identity: &str) -> bool {
+    fn boot_id(identity: &str) -> Option<&str> {
+        let (boot_id, _) = identity
+            .strip_prefix("linux-proc-starttime:")?
+            .split_once(':')?;
+        Some(boot_id)
+    }
+    matches!(
+        (boot_id(recorded_identity), boot_id(current_identity)),
+        (Some(recorded), Some(current)) if recorded != current
+    )
+}
+
 #[cfg(test)]
 mod owner_liveness_tests {
-    use super::owner_is_alive;
+    use super::{owner_is_alive, recorded_on_an_earlier_linux_boot};
+
+    #[test]
+    fn only_a_different_linux_boot_proves_that_the_children_are_gone() {
+        let current = "linux-proc-starttime:boot-2:100";
+        assert!(recorded_on_an_earlier_linux_boot(
+            "linux-proc-starttime:boot-1:100",
+            current
+        ));
+        for unproven in [
+            "linux-proc-starttime:boot-2:7",
+            "macos-bsd-starttime:1:2",
+            "unknown",
+        ] {
+            assert!(!recorded_on_an_earlier_linux_boot(unproven, current));
+        }
+    }
 
     #[test]
     fn only_a_dead_pid_or_a_proven_different_identity_releases_the_owner() {
@@ -176,6 +221,15 @@ impl ParallelModeRuntimePort for GitParallelModeRuntimeAdapter {
             || crate::process_liveness::process_start_identity(process_id),
             start_identity,
         )
+    }
+
+    fn process_owner_and_children_have_exited(
+        &self,
+        process_id: u32,
+        start_identity: &str,
+    ) -> bool {
+        !self.process_owner_is_alive(process_id, start_identity)
+            && owner_children_have_exited(start_identity)
     }
 
     fn ensure_git_execution_safe(&self, path: &Path) -> Result<(), String> {

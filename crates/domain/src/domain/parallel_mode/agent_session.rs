@@ -168,6 +168,8 @@ impl ParallelModeAgentSessionDetailSnapshot {
         "parallel automation epoch closed before official completion refresh";
     pub const EPOCH_CLOSED_AFTER_HOST_COMMIT: &'static str =
         "parallel automation epoch closed after host commit";
+    pub const OWNER_EXITED_DURING_TURN: &'static str =
+        "the Akra process that ran this worker stopped before the turn finished";
 
     pub fn official_completion_failed(&self) -> bool {
         self.state_label == "failed"
@@ -179,7 +181,9 @@ impl ParallelModeAgentSessionDetailSnapshot {
         self.official_completion_failed()
             && matches!(
                 self.authority_refresh_outcome.as_str(),
-                Self::EPOCH_CLOSED_BEFORE_COMPLETION | Self::EPOCH_CLOSED_AFTER_HOST_COMMIT
+                Self::EPOCH_CLOSED_BEFORE_COMPLETION
+                    | Self::EPOCH_CLOSED_AFTER_HOST_COMMIT
+                    | Self::OWNER_EXITED_DURING_TURN
             )
     }
 
