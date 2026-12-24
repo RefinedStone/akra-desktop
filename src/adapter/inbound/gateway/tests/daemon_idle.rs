@@ -155,7 +155,8 @@ async fn last_relay_disconnect_does_not_kill_active_or_approval_waiting_local_pr
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         }
-        *process.status.lock().unwrap() = json!({"type":"idle"});
+        // The last turn failed, so nothing runs.
+        *process.status.lock().unwrap() = json!({"type":"systemError"});
         while !stop(&endpoint).await {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }

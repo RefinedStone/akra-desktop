@@ -148,9 +148,12 @@ async fn loaded_threads_idle(upstream: &dyn GatewayUpstreamPort) -> Result<bool>
             )
             .await?;
             let thread = &state["thread"];
-            if thread["id"].as_str() != Some(key)
-                || thread["status"]["type"].as_str() != Some("idle")
-            {
+            // `systemError` means that the last turn failed. Only `active` runs or waits for an approval.
+            let idle = matches!(
+                thread["status"]["type"].as_str(),
+                Some("idle" | "systemError" | "notLoaded")
+            );
+            if thread["id"].as_str() != Some(key) || !idle {
                 return Ok(false);
             }
         }
