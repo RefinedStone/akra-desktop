@@ -18,6 +18,9 @@ export const DEFAULT_SHARDS = 4;
 export const SELF_TEST_SECONDS = 180;
 const DEADLINE_RESERVE_SECONDS = 120;
 const MINIMUM_PACKAGE_SECONDS = 60;
+// A mutant can make a loop that adds to a buffer without an end. The limit ends that process before it takes
+// the memory of the hosted runner (16 GiB); without it the runner stopped and left no record.
+const MEMORY_LIMIT_KIB = 8 * 1024 * 1024;
 const SUMMARIES = ["Success", "CaughtMutant", "MissedMutant", "Unviable", "Timeout", "Failure"];
 
 const findTool = (policy) => findPolicyTool(policy, "cargo-mutants");
@@ -37,10 +40,16 @@ export function parseShard(value) {
 }
 
 /** Arguments for one package. --no-config: a .cargo/mutants.toml in the tree cannot change the run. */
-export function mutantsArgs({ packageName, shard, outputDirectory, testTimeoutSeconds = 60, buildTimeoutSeconds = 300 }) {
+export function mutantsArgs({ packageName, shard, outputDirectory, testTimeoutSeconds = 20, buildTimeoutSeconds = 300 }) {
   return ["mutants", "--no-config", "--no-shuffle", "--colors", "never", "--baseline", "run", "--jobs", "1",
     "--timeout", String(testTimeoutSeconds), "--build-timeout", String(buildTimeoutSeconds),
     "--package", packageName, ...(shard ? ["--shard", shard, "--sharding", "round-robin"] : []), "--output", outputDirectory];
+}
+
+/** Command with a memory limit for each process. Only Linux has a dependable `ulimit -v`. */
+export function limitedCommand(binary, args, platform = process.platform) {
+  if (platform !== "linux") return [binary, args];
+  return ["/bin/sh", ["-c", `ulimit -v ${MEMORY_LIMIT_KIB} && exec "$0" "$@"`, binary, ...args]];
 }
 
 /**
@@ -153,8 +162,8 @@ export async function scanPackage(policy, root, binary, { packageName, shard, bu
   const outputDirectory = mkdtempSync(join(tmpdir(), "akra-mutants-out-"));
   const out = collector();
   try {
-    const record = await runToolImpl({ ...tool, timeoutSeconds: budgetSeconds ?? tool.timeoutSeconds }, binary,
-      mutantsArgs({ packageName, shard, outputDirectory, testTimeoutSeconds }),
+    const [command, args] = limitedCommand(binary, mutantsArgs({ packageName, shard, outputDirectory, testTimeoutSeconds }));
+    const record = await runToolImpl({ ...tool, timeoutSeconds: budgetSeconds ?? tool.timeoutSeconds }, command, args,
       { stdout: out.stream, stderr: out.stream, cwd: root, env: trustedEnvironment(environment, { toolchain, cargoHome }) });
     // Progress lines name mutants and files only; prefix them so none can start a workflow command.
     prefixLines(out.text(), "cargo-mutants: ", write);

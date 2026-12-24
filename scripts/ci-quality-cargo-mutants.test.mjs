@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PILOT_PACKAGES, SELF_TEST_SECONDS, exitAgrees, install, mutantSetDigest, mutantsArgs, packageBudget, parseShard,
+import { PILOT_PACKAGES, SELF_TEST_SECONDS, exitAgrees, install, limitedCommand, mutantSetDigest, mutantsArgs, packageBudget, parseShard,
   provenance, refuseCargoConfig, scanPackage, summarize, trustedEnvironment, trustedToolchain, weeklyShard } from "./ci-quality-cargo-mutants.mjs";
 
 const policy = JSON.parse(readFileSync(new URL("./ci-quality-policy.json", import.meta.url), "utf8"));
@@ -64,6 +65,13 @@ test("arguments ignore the tree's mutants config, test one package and shard rou
   assert.deepEqual(args.slice(args.indexOf("--package"), args.indexOf("--package") + 2), ["--package", "akra-issue-core"]);
   assert.deepEqual(args.slice(args.indexOf("--shard"), args.indexOf("--shard") + 4), ["--shard", "1/4", "--sharding", "round-robin"]);
   assert.ok(!mutantsArgs({ packageName: "p", shard: null, outputDirectory: "/out" }).includes("--shard"));
+});
+
+test("each process of a scan has a memory limit on Linux", () => {
+  assert.deepEqual(limitedCommand("tool", ["a"], "win32"), ["tool", ["a"]]);
+  const [command, args] = limitedCommand("/bin/sh", ["-c", "ulimit -v"], "linux");
+  assert.equal(command, "/bin/sh");
+  if (process.platform === "linux") assert.equal(execFileSync(command, args, { encoding: "utf8" }).trim(), String(8 * 1024 * 1024));
 });
 
 test("shards count from 0, rotate weekly, and reject bad input", () => {
