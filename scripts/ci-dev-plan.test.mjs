@@ -559,7 +559,7 @@ test('the Rust lane builds and runs a moved contract for a root-only change',()=
   assert.equal(result.tests.executed,p.rootFilters.length+1);
   assert.throws(()=>lane(['domain::unrelated::case']),/zero runnable tests in akra-domain/);
 });
-test('only a global change checks the crate graph in the Rust lane',()=>{
+test('only a global change checks the crate graph and the shipped license notices in the Rust lane',()=>{
   const scripts=file=>{
     const ran=[];
     assert.throws(()=>runLane(planDev(input(changed(file))),'rust','/fixture',(command,args)=>{
@@ -569,7 +569,7 @@ test('only a global change checks the crate graph in the Rust lane',()=>{
     }),/stop/);
     return ran;
   };
-  assert.deepEqual(scripts('Cargo.lock'),['scripts/check_crate_boundaries.mjs']);
+  assert.deepEqual(scripts('Cargo.lock'),['scripts/check_crate_boundaries.mjs','scripts/third-party-notices.mjs --check']);
   assert.deepEqual(scripts('src/lib.rs'),[]);
 });
 test('the Rust lane runs a bounded member selection and reports the rest as deferred',()=>{

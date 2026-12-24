@@ -61,7 +61,7 @@ service, adapter, composition, core를 참조하지 않는다 (plan 50 Q-50-1). 
   (`src/git_subprocess.rs`). feature로 고르지 않는다.
 - 제품 버전은 root `Cargo.toml`의 `[workspace.package]`가 정한다. root와 계층 crate는
   `version.workspace = true`로 받는다. 계층 crate의 버전이 `THIRD_PARTY_NOTICES/rust-crates.txt`에
-  있으므로 버전을 올리면 `node scripts/third-party-notices.mjs`도 실행한다.
+  있으므로 버전을 올리면 `node scripts/third-party-notices.mjs`도 실행한다. 실행하지 않으면 dev PR의 Rust lane이 실패한다.
 - root는 기능 crate를 소비한다. 기능 crate는 root를 normal/dev/build dependency로
   되가져오지 않는다. optional/rename dependency에도 같은 제약이 적용된다.
 - `check_crate_boundaries.mjs`는 Cargo의 실제 member/manifest/선언 의존성과
