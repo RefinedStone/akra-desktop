@@ -162,31 +162,55 @@ fn a_checkout_refuses_only_the_ignored_files_in_its_way() {
 fn a_checkout_protects_an_ignored_file_whose_name_is_not_utf8() {
     use std::os::unix::ffi::OsStrExt;
 
-    let directory = temp_repository("switch-ignored-bytes");
-    let file = directory.join(std::ffi::OsStr::from_bytes(b"\xb0\xa1.local"));
-    commit_file(&directory, ".gitignore", "*.local\n", "base");
-    git(&directory, &["switch", "--quiet", "-c", "next"]);
-    std::fs::write(&file, "from the branch\n").unwrap();
-    git(&directory, &["add", "--force", "."]);
-    git(&directory, &["commit", "--quiet", "-m", "next"]);
-    git(&directory, &["switch", "--quiet", "main"]);
-    std::fs::write(&file, "mine\n").unwrap();
+    // (브랜치의 파일, 그 자리에 있는 내 파일)
+    for (tracked, mine) in [
+        (&b"\xb0\xa1.local"[..], &b"\xb0\xa1.local"[..]),
+        (b"[a]\xff.local", b"[a]\xff.local"),
+        (b"\xff-cache/\xfe.local", b"\xff-cache/\xfe.local"),
+        (b"cache/\xff.local", b"cache"),
+        (b"\xffcache/\xff.local", b"\xffcache"),
+    ] {
+        let directory = temp_repository("switch-ignored-bytes");
+        let at = |name: &[u8]| directory.join(std::ffi::OsStr::from_bytes(name));
+        commit_file(&directory, ".gitignore", "*.local\n*cache\n", "base");
+        git(&directory, &["switch", "--quiet", "-c", "next"]);
+        std::fs::create_dir_all(at(tracked).parent().unwrap()).unwrap();
+        std::fs::write(at(tracked), "from the branch\n").unwrap();
+        git(&directory, &["add", "--force", "."]);
+        git(&directory, &["commit", "--quiet", "-m", "next"]);
+        git(&directory, &["switch", "--quiet", "main"]);
+        std::fs::create_dir_all(at(mine).parent().unwrap()).unwrap();
+        std::fs::write(at(mine), "mine\n").unwrap();
 
-    let error = GitWorkspaceAdapter
-        .switch_branch(directory.to_str().unwrap(), "next")
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains("ignored file would be overwritten"),
-        "{error}"
-    );
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine\n");
-    let _ = std::fs::remove_dir_all(&directory);
+        let error = GitWorkspaceAdapter
+            .switch_branch(directory.to_str().unwrap(), "next")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("ignored file would be overwritten"),
+            "{tracked:?}: {error}"
+        );
+        assert_eq!(std::fs::read_to_string(at(mine)).unwrap(), "mine\n");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+}
+
+#[test]
+fn a_question_about_many_long_paths_fits_in_the_windows_command_line() {
+    let pathspecs = (0..200).map(|index| format!("{index}/{}", "d".repeat(600)).into());
+    let batches = ignored::command_batches(pathspecs);
+
+    assert_eq!(batches.iter().map(Vec::len).sum::<usize>(), 200);
+    for batch in batches {
+        let bytes = batch.iter().map(|path| path.len() + 3).sum::<usize>();
+        assert!(bytes <= ignored::PATHSPEC_BYTES_PER_COMMAND, "{bytes}");
+    }
+    assert!(ignored::command_batches(std::iter::empty()).is_empty());
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_checkout_stops_when_the_repository_path_is_not_utf8() {
+fn a_checkout_protects_an_ignored_file_when_the_repository_path_is_not_utf8() {
     use std::os::unix::ffi::OsStringExt;
 
     let link = temp_repository("switch-path-bytes");
@@ -204,10 +228,13 @@ fn a_checkout_stops_when_the_repository_path_is_not_utf8() {
     std::fs::rename(&link, &directory).unwrap();
     std::os::unix::fs::symlink(&directory, &link).unwrap();
 
+    let error = GitWorkspaceAdapter
+        .switch_branch(link.to_str().unwrap(), "next")
+        .unwrap_err()
+        .to_string();
     assert!(
-        GitWorkspaceAdapter
-            .switch_branch(link.to_str().unwrap(), "next")
-            .is_err()
+        error.contains("ignored file would be overwritten"),
+        "{error}"
     );
     assert_eq!(
         std::fs::read_to_string(directory.join("a.local")).unwrap(),

@@ -612,8 +612,16 @@ fn run(repository: &Path, args: &[&str]) -> Result<std::result::Result<String, S
 
 fn output_of(
     repository: &Path,
-    mut command: std::process::Command,
+    command: std::process::Command,
 ) -> Result<std::result::Result<String, String>> {
+    let output = raw_output_of(repository, command)?;
+    Ok(output.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+fn raw_output_of(
+    repository: &Path,
+    mut command: std::process::Command,
+) -> Result<std::result::Result<Vec<u8>, String>> {
     command
         .current_dir(repository)
         .stdout(Stdio::piped())
@@ -621,7 +629,7 @@ fn output_of(
     let output = subprocess::command_output(&mut command, "git workspace")
         .with_context(|| format!("failed to run git in `{}`", repository.display()))?;
     if output.status.success() {
-        return Ok(Ok(String::from_utf8_lossy(&output.stdout).into_owned()));
+        return Ok(Ok(output.stdout));
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     let reason: String = stderr.trim().chars().take(FAILURE_TEXT_LIMIT).collect();
