@@ -72,10 +72,15 @@ const HEXAGONAL_GUARDED_ROOTS: &[&str] = &[
     // Only tests: `root_service_modules_hold_only_tests` guards it.
     "src/application/service",
     "src/core",
+    "src/kernel_protocol",
     "src/adapter/inbound",
     "crates/outbound/src/adapter/outbound",
     "src/composition",
 ];
+
+/// The wire protocol was an inbound module (#3931). It still turns a client request into a Core command,
+/// so it obeys the rules that keep clients away from host decisions.
+const CLIENT_INGRESS_PATHS: &[&str] = &["src/adapter/inbound", "src/kernel_protocol"];
 
 const PARALLEL_CONTROL_PLANE_BYPASS_DEBTS: &[PatternDebtRule] = &[
     PatternDebtRule {
@@ -802,13 +807,18 @@ fn issue_publish_goes_only_through_the_publish_intent_journal() {
     // 실사용 게시는 게시 의도를 기록하는 서비스로만 한다 (#2424). composition 은 기록 없는 게시 서비스를 만들지 않는다.
     assert_no_forbidden_references_in_paths(
         "composition, core, and inbound adapters must not reach the unjournaled issue publish service",
-        &["src/composition", "src/core", "src/adapter/inbound"],
+        &[
+            "src/composition",
+            "src/core",
+            "src/adapter/inbound",
+            "src/kernel_protocol",
+        ],
         &["issue_publish::", "IssuePublishService"],
     );
     // 쓰기 포트를 조립하는 곳은 composition 뿐이다 (#2426). 게시 명령은 `issue_draft_port` 로 들어온다.
     assert_no_forbidden_references_in_paths(
         "core and inbound adapters must not reach the issue update contract",
-        &["src/core", "src/adapter/inbound"],
+        &["src/core", "src/adapter/inbound", "src/kernel_protocol"],
         &[
             "issue_update_port",
             "IssueUpdatePort",
@@ -4560,19 +4570,49 @@ fn approval_review_persistence_enters_through_core_runtime() {
 
 #[test]
 fn kernel_protocol_only_maps_wire_types_to_core() {
-    // plan 18 K3-1: the protocol adapter translates JSON-RPC types to core commands and events. It
-    // does not reach application services, composition, or outbound adapters; the kernel host does.
+    // plan 18 K3-1, #3931: the protocol translates JSON-RPC types to core commands and events. It is below the
+    // inbound adapters and composition, and both use it, so it must not reach either of them.
     assert_no_forbidden_references_in_paths(
         "kernel protocol must stay a pure wire/core mapping",
-        &["src/adapter/inbound/kernel_protocol"],
+        &["src/kernel_protocol"],
         &[
             "crate::application::service",
+            "crate::application::port::outbound::review_center_repository_port",
             "crate::composition",
-            "crate::adapter::outbound",
+            "crate::adapter",
+            "crate::core::app::CoreController",
+            "crate::core::app::AppState",
+            "crate::core::runtime",
             "std::thread",
             "tokio",
         ],
     );
+}
+
+#[test]
+fn composition_reaches_inbound_adapters_only_to_assemble_the_gateway() {
+    // #3931: composition runs the kernel, so a kernel module that needs an inbound type makes a cycle. Only the
+    // files that build the Gateway process can name it. Do not add a file: move the shared type down instead.
+    const GATEWAY_ASSEMBLY: &[&str] = &[
+        "src/composition/production.rs",
+        "src/composition/production/gateway_startup.rs",
+    ];
+    let repo_root = repo_root();
+    let mut violations = Vec::new();
+    for path in rust_files_under(&repo_root.join("src/composition")) {
+        let relative_path = relative_path(&repo_root, &path);
+        if is_test_only_path(&path) || GATEWAY_ASSEMBLY.contains(&relative_path.as_str()) {
+            continue;
+        }
+        collect_forbidden_references(
+            &fs::read_to_string(&path).expect("composition source should load"),
+            &relative_path,
+            "composition must not depend on inbound adapters outside the Gateway assembly",
+            &["crate::adapter::inbound"],
+            &mut violations,
+        );
+    }
+    assert!(violations.is_empty(), "{}", format_violations(&violations));
 }
 
 #[test]
@@ -4648,7 +4688,7 @@ fn inbound_adapters_do_not_block_switching_conversations_while_a_turn_runs() {
     // one in the background, so no inbound adapter may refuse the switch.
     assert_no_forbidden_references_in_paths(
         "inbound adapters must not refuse conversation switches while work runs",
-        &["src/adapter/inbound"],
+        CLIENT_INGRESS_PATHS,
         &[
             "wait for completion before switching sessions",
             "wait for completion before starting a new draft",
@@ -4663,7 +4703,7 @@ fn inbound_adapters_do_not_drive_the_runtime_host_or_its_internal_decisions() {
     // auto-follow submission. Inbound adapters only send user commands and view state.
     assert_no_forbidden_references_in_paths(
         "inbound adapters must not construct host-only Core inputs",
-        &["src/adapter/inbound"],
+        CLIENT_INGRESS_PATHS,
         &[
             "CoreInput::Tick",
             "ResolvePostTurnContinuation",
@@ -4678,7 +4718,7 @@ fn inbound_adapters_do_not_drive_the_runtime_host_or_its_internal_decisions() {
     );
     assert_no_production_callable_reference_named_in_paths(
         "inbound production code must not submit the auto-follow turn; the host does",
-        &["src/adapter/inbound"],
+        CLIENT_INGRESS_PATHS,
         "SubmitAutoFollowTurn",
     );
     assert!(
@@ -4722,7 +4762,7 @@ fn inbound_adapters_do_not_drive_the_runtime_host_or_its_internal_decisions() {
 fn github_review_polling_enters_through_core_runtime() {
     assert_no_forbidden_references_in_paths(
         "inbound adapters must not start GitHub review polling setup",
-        &["src/adapter/inbound"],
+        CLIENT_INGRESS_PATHS,
         &[
             "SetupGithubReviewPolling",
             "maybe_start_github_review_polling_setup",
@@ -4859,7 +4899,7 @@ fn post_turn_execution_uses_core_owned_planning_history() {
 
     assert_no_forbidden_references_in_paths(
         "inbound adapters must not request post-turn evaluation; the host starts it from Core state",
-        &["src/adapter/inbound"],
+        CLIENT_INGRESS_PATHS,
         &[
             "AppCommand::EvaluatePostTurn",
             "AppCommand::EvaluateCompletedTurn",
@@ -4887,7 +4927,7 @@ fn post_turn_execution_uses_core_owned_planning_history() {
 
     assert_no_production_callable_reference_named_in_paths(
         "production inbound adapters must not call or retain the old post-turn panel-state helper",
-        &["src/adapter/inbound"],
+        CLIENT_INGRESS_PATHS,
         "post_turn_worker_panel_start_state",
     );
     for source in [
@@ -5663,7 +5703,7 @@ fn headless_runtime_construction_stays_private_to_composition() {
 fn production_driving_adapters_depend_on_inbound_ports_not_application_services() {
     assert_no_forbidden_references_in_paths(
         "production driving adapters must enter through core/domain contracts or application inbound ports",
-        &["src/adapter/inbound"],
+        CLIENT_INGRESS_PATHS,
         &["crate::application::service"],
     );
 
