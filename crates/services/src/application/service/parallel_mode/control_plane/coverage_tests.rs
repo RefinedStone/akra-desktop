@@ -337,6 +337,7 @@ fn unchanged_recovery_signature_dedupes_until_external_state_changes_in_same_epo
     let polled = runtime.handle(ParallelModeControlPlaneCommand::PendingDispatchWakePolled {
         correlation: poll_correlation,
         result: Ok(None),
+        distributor_retry_signature: None,
     });
     assert!(polled.effects.iter().all(|effect| !matches!(
         effect,
@@ -710,6 +711,7 @@ fn pending_dispatch_poll_and_request_edges_cover_ready_stale_busy_and_error_path
     let error = polled_runtime.handle(ParallelModeControlPlaneCommand::PendingDispatchWakePolled {
         correlation: error_correlation,
         result: Err("sqlite busy".to_string()),
+        distributor_retry_signature: None,
     });
     assert_eq!(
         error.events,
@@ -729,6 +731,7 @@ fn pending_dispatch_poll_and_request_edges_cover_ready_stale_busy_and_error_path
         polled_runtime.handle(ParallelModeControlPlaneCommand::PendingDispatchWakePolled {
             correlation: wake_correlation,
             result: Ok(Some(wake(1))),
+            distributor_retry_signature: None,
         });
     assert!(matches!(
         wake_polled.effects.as_slice(),
@@ -743,6 +746,7 @@ fn pending_dispatch_poll_and_request_edges_cover_ready_stale_busy_and_error_path
                 99,
             ),
             result: Ok(None),
+            distributor_retry_signature: None,
         });
     assert!(matches!(
         stale_polled.events.as_slice(),
@@ -777,12 +781,49 @@ fn pending_dispatch_poll_coalesces_ticks_and_keeps_the_stronger_follow_up() {
     let completed = runtime.handle(ParallelModeControlPlaneCommand::PendingDispatchWakePolled {
         correlation,
         result: Ok(None),
+        distributor_retry_signature: None,
     });
     assert!(matches!(
         completed.effects.as_slice(),
         [ParallelModeControlPlaneEffect::RunOrchestratorTick { signature, .. }]
             if signature == "coalesced-tick"
     ));
+}
+
+#[test]
+fn a_due_distributor_retry_runs_one_tick_for_each_signature() {
+    let mut runtime = ParallelModeControlPlaneRuntime::new();
+    open_epoch(&mut runtime);
+    let mut poll = |signature: &str| {
+        // 앞 tick이 끝난 뒤 queue 상태 signature가 기록된 상황이다.
+        runtime.store.orchestrator_tick_in_flight = None;
+        runtime.store.last_orchestrator_tick_signature = Some("queue-head".to_string());
+        let started = runtime.handle(ParallelModeControlPlaneCommand::PollPendingDispatchWake {
+            workspace_directory: WORKSPACE.to_string(),
+            follow_up_tick_signature: None,
+        });
+        let correlation = only_pending_dispatch_poll_correlation(&started);
+        runtime
+            .handle(ParallelModeControlPlaneCommand::PendingDispatchWakePolled {
+                correlation,
+                result: Ok(None),
+                distributor_retry_signature: Some(signature.to_string()),
+            })
+            .effects
+            .iter()
+            .filter(|effect| {
+                matches!(
+                    effect,
+                    ParallelModeControlPlaneEffect::RunOrchestratorTick { signature: ran, .. }
+                        if ran == signature
+                )
+            })
+            .count()
+    };
+
+    assert_eq!(poll("retry-1"), 1);
+    assert_eq!(poll("retry-1"), 0);
+    assert_eq!(poll("retry-2"), 1);
 }
 
 #[test]
@@ -800,6 +841,7 @@ fn deduped_poll_follow_up_still_drains_work_queued_while_authority_was_loading()
     let completed = runtime.handle(ParallelModeControlPlaneCommand::PendingDispatchWakePolled {
         correlation,
         result: Ok(None),
+        distributor_retry_signature: None,
     });
 
     assert!(matches!(
@@ -828,6 +870,7 @@ fn new_poll_follow_up_yields_to_queued_refresh_before_queued_wake() {
     let completed = runtime.handle(ParallelModeControlPlaneCommand::PendingDispatchWakePolled {
         correlation,
         result: Ok(None),
+        distributor_retry_signature: None,
     });
 
     assert!(matches!(
@@ -870,6 +913,7 @@ fn new_poll_follow_up_yields_to_a_wake_queued_while_authority_was_loading() {
     let completed = runtime.handle(ParallelModeControlPlaneCommand::PendingDispatchWakePolled {
         correlation,
         result: Ok(None),
+        distributor_retry_signature: None,
     });
 
     assert!(matches!(
@@ -930,6 +974,7 @@ fn pending_dispatch_poll_rejects_disable_workspace_switch_duplicate_and_aba_comp
         runtime.handle(ParallelModeControlPlaneCommand::PendingDispatchWakePolled {
             correlation: stale,
             result: Ok(None),
+            distributor_retry_signature: None,
         });
     assert!(matches!(
         stale_completion.events.as_slice(),
@@ -951,6 +996,7 @@ fn pending_dispatch_poll_rejects_disable_workspace_switch_duplicate_and_aba_comp
         runtime.handle(ParallelModeControlPlaneCommand::PendingDispatchWakePolled {
             correlation: forged,
             result: Ok(None),
+            distributor_retry_signature: None,
         });
     assert!(matches!(
         forged_completion.events.as_slice(),
@@ -969,12 +1015,14 @@ fn pending_dispatch_poll_rejects_disable_workspace_switch_duplicate_and_aba_comp
     let accepted = runtime.handle(ParallelModeControlPlaneCommand::PendingDispatchWakePolled {
         correlation: current.clone(),
         result: Ok(None),
+        distributor_retry_signature: None,
     });
     assert!(accepted.effects.is_empty());
     assert!(runtime.store.pending_dispatch_poll_in_flight.is_none());
     let duplicate = runtime.handle(ParallelModeControlPlaneCommand::PendingDispatchWakePolled {
         correlation: current,
         result: Ok(None),
+        distributor_retry_signature: None,
     });
     assert!(matches!(
         duplicate.events.as_slice(),

@@ -1969,6 +1969,36 @@ impl ParallelModeDistributorService {
 }
 
 impl ParallelModeDistributorService {
+    /// 다시 시도할 때가 된 queue head를 가리킨다. 값은 record가 바뀌거나 최대 대기 시간이 지날 때만 달라진다.
+    pub(super) fn pending_distributor_retry_signature(
+        &self,
+        workspace_dir: &str,
+    ) -> Result<Option<String>, String> {
+        let now = Utc::now();
+        Ok(self
+            .planning_authority
+            .load_runtime_projections(workspace_dir)
+            .map_err(|error| error.to_string())?
+            .distributor_queue_records
+            .iter()
+            .find(|record| {
+                record.queue_state != ParallelModeQueueItemState::Done
+                    && !is_evidence_wait(record)
+                    && !work_permits::is_work_order_permit_wait(record)
+            })
+            .filter(|record| distributor_retry_is_due(record, now))
+            .map(|record| {
+                format!(
+                    "delivery-retry|{}|{}|{}|{}|{}",
+                    record.queue_item_id,
+                    record.queue_state.label(),
+                    record.retry_attempts,
+                    record.retry_not_before.as_deref().unwrap_or_default(),
+                    now.timestamp() / DISTRIBUTOR_RETRY_MAX_DELAY_SECS
+                )
+            }))
+    }
+
     pub(super) fn pending_work_order_permit_rearm_signature(
         &self,
         workspace_dir: &str,
@@ -2382,6 +2412,33 @@ fn recover_retryable_blocked_queue_record(
     record.updated_at = current_timestamp();
     write_distributor_queue_record(planning_authority, runtime, repo_root, pool_root, record)?;
     Ok(())
+}
+
+fn distributor_retry_is_due(
+    record: &ParallelModeDistributorQueueRecord,
+    now: DateTime<Utc>,
+) -> bool {
+    let is_past = |timestamp: &str, delay_seconds: i64| {
+        DateTime::parse_from_rfc3339(timestamp).is_ok_and(|timestamp| {
+            timestamp.with_timezone(&Utc) + TimeDelta::seconds(delay_seconds) <= now
+        })
+    };
+    match record.queue_state {
+        ParallelModeQueueItemState::Idle
+        | ParallelModeQueueItemState::Done
+        | ParallelModeQueueItemState::Failed => false,
+        ParallelModeQueueItemState::Blocked => {
+            is_retryable_distributor_block(&record.integration_note)
+                && (record.retry_attempts < DISTRIBUTOR_RETRY_MAX_ATTEMPTS
+                    || is_human_review_gate(&record.integration_note))
+                && record
+                    .retry_not_before
+                    .as_deref()
+                    .is_none_or(|retry_at| is_past(retry_at, 0))
+        }
+        // 대상 확인을 기다리는 record는 바뀌지 않으므로 마지막 변경에서 지난 시간으로 판단한다.
+        _ => is_past(&record.updated_at, DISTRIBUTOR_RETRY_MAX_DELAY_SECS),
+    }
 }
 
 // retryable block 목록은 delivery가 남기는 integration_note 문구와 맞물린다.

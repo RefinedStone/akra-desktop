@@ -1040,6 +1040,7 @@ fn pending_dispatch_poll_returns_before_a_gated_six_hundred_millisecond_authorit
         ParallelModeControlPlaneBackgroundEvent::PendingDispatchWakePolled {
             correlation,
             result: Ok(None),
+            distributor_retry_signature: None,
         } if correlation.workspace_directory == workspace
             && correlation.epoch_id == 1
             && correlation.operation_id == 1

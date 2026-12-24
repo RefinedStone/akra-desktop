@@ -68,6 +68,7 @@ pub enum ParallelModeControlPlaneBackgroundEvent {
     PendingDispatchWakePolled {
         correlation: ParallelModePendingDispatchPollCorrelation,
         result: Result<Option<ParallelModeControlPlaneWake>, String>,
+        distributor_retry_signature: Option<String>,
     },
     DispatchMutationCompleted {
         correlation: ParallelModeDispatchMutationCorrelation,
@@ -749,6 +750,7 @@ where
         let panic_completion = ParallelModeControlPlaneBackgroundEvent::PendingDispatchWakePolled {
             correlation: correlation.clone(),
             result: Err("pending dispatch poll failed unexpectedly".to_string()),
+            distributor_retry_signature: None,
         };
 
         spawn_parallel_effect_completion_worker(event_sink, panic_completion, move || {
@@ -760,9 +762,19 @@ where
                 parallel_mode_service
                     .pending_dispatch_wake(&correlation.workspace_directory, correlation.epoch_id)
             };
+            // 재시도 시각은 연결된 client와 관계없이 온다. 그래서 이 poll이 확인한다.
+            let distributor_retry_signature = matches!(result, Ok(None))
+                .then(|| {
+                    parallel_mode_service
+                        .pending_distributor_retry_signature(&correlation.workspace_directory)
+                        .ok()
+                        .flatten()
+                })
+                .flatten();
             ParallelModeControlPlaneBackgroundEvent::PendingDispatchWakePolled {
                 correlation,
                 result,
+                distributor_retry_signature,
             }
         });
     }

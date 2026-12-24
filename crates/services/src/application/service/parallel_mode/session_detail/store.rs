@@ -34,6 +34,8 @@ impl AgentSessionDetailRecordUpdateOutcome {
     }
 }
 
+const MAX_SESSION_HISTORY_ENTRIES: usize = 200;
+
 pub(super) fn push_session_history(
     detail: &mut ParallelModeAgentSessionDetailSnapshot,
     state_label: &str,
@@ -61,6 +63,12 @@ pub(super) fn push_session_history(
             timestamp,
             summary,
         ));
+    // 검토를 기다리는 배송은 며칠 동안 주기적으로 다시 확인한다. 그 기록이 끝없이 늘지 않게 오래된 것부터 버린다.
+    let excess = detail
+        .history
+        .len()
+        .saturating_sub(MAX_SESSION_HISTORY_ENTRIES);
+    detail.history.drain(..excess);
 }
 
 /*
