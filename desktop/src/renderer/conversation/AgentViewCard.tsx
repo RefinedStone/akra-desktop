@@ -50,6 +50,7 @@ function ViewCard({ viewId, view }: { viewId: string; view: AgentView }) {
       // 같은 view 의 다른 버튼이 이미 보냈으면 보내지 않는다. 기록에 답이 오기 전에도 하나만 나간다.
       if (!live || !send || (phases.get(viewId) ?? "idle") !== "idle") return;
       update("sending");
+      setError(null);
       send(agentAnswerMessage({ kind: "view", id: viewId, values: { action: id } })).then(
         () => update("sent"),
         (failure: unknown) => { update("idle"); setError(failure instanceof Error ? failure.message : String(failure)); },
