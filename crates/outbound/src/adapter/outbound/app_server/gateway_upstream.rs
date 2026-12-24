@@ -70,13 +70,11 @@ struct UpstreamShared {
     child: Mutex<Option<ManagedChild>>,
 }
 
-impl AppServerGatewayUpstream {
-    /// Start supervision without waiting for Codex. The caller owns the private run directory.
-    pub fn start(run_dir: &Path) -> Result<Self> {
-        let socket_path = run_dir.join(UPSTREAM_SOCKET_FILE_NAME);
+impl UpstreamShared {
+    fn new(socket_path: PathBuf) -> Self {
         let (generation, _) = watch::channel(0);
         let (readiness, _) = watch::channel(GatewayUpstreamReadiness::Starting);
-        let shared = Arc::new(UpstreamShared {
+        Self {
             config: OnceLock::new(),
             socket_path,
             codex_version: OnceLock::new(),
@@ -86,7 +84,15 @@ impl AppServerGatewayUpstream {
             readiness,
             stopping: AtomicBool::new(false),
             child: Mutex::new(None),
-        });
+        }
+    }
+}
+
+impl AppServerGatewayUpstream {
+    /// Start supervision without waiting for Codex. The caller owns the private run directory.
+    pub fn start(run_dir: &Path) -> Result<Self> {
+        let socket_path = run_dir.join(UPSTREAM_SOCKET_FILE_NAME);
+        let shared = Arc::new(UpstreamShared::new(socket_path));
         let supervised = shared.clone();
         let supervisor = thread::Builder::new()
             .name("akra-gateway-upstream".to_string())
@@ -231,14 +237,13 @@ fn supervise_upstream(shared: &UpstreamShared) {
         return;
     }
     stop_stale_upstream(&shared.socket_path);
-    let config = AppServerConnectionConfig::from_environment();
-    if let Err(error) = config.ensure_executable_is_pinned() {
-        tracing::warn!(%error, "Codex is unavailable; restart Gateway after repairing the executable");
-        shared
-            .readiness
-            .send_replace(GatewayUpstreamReadiness::Unavailable);
+    let Some(config) = wait_for_codex(shared, || {
+        let config = AppServerConnectionConfig::from_environment();
+        config.ensure_executable_is_pinned()?;
+        Ok(config)
+    }) else {
         return;
-    }
+    };
     let config = shared.config.get_or_init(|| config);
 
     let mut backoff = RESTART_BACKOFF_INITIAL;
@@ -278,6 +283,31 @@ fn supervise_upstream(shared: &UpstreamShared) {
         }
         if sleep_unless_stopping(shared, backoff) {
             return;
+        }
+        backoff = next_restart_backoff(backoff, Duration::ZERO);
+    }
+}
+
+/// Codex 가 없으면 다시 찾는다. 사람이 Codex 를 설치하면 Gateway 를 다시 시작하지 않아도 붙는다 (plan 57).
+/// 정지 요청이 오면 `None` 이다.
+fn wait_for_codex(
+    shared: &UpstreamShared,
+    mut find: impl FnMut() -> Result<AppServerConnectionConfig>,
+) -> Option<AppServerConnectionConfig> {
+    let mut backoff = RESTART_BACKOFF_INITIAL;
+    loop {
+        let error = match find() {
+            Ok(config) => return Some(config),
+            Err(error) => error,
+        };
+        if backoff == RESTART_BACKOFF_INITIAL {
+            tracing::warn!(%error, "Codex is unavailable; looking for it again until it is installed");
+        }
+        shared
+            .readiness
+            .send_replace(GatewayUpstreamReadiness::Unavailable);
+        if sleep_unless_stopping(shared, backoff) {
+            return None;
         }
         backoff = next_restart_backoff(backoff, Duration::ZERO);
     }
@@ -641,16 +671,40 @@ mod shared_app_server_probe;
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
     use super::{
-        MAX_UNIX_SOCKET_PATH_BYTES, RESTART_BACKOFF_INITIAL, RESTART_BACKOFF_MAX,
-        ensure_socket_path_fits, for_each_stderr_line, next_restart_backoff,
+        AppServerConnectionConfig, GatewayUpstreamReadiness, MAX_UNIX_SOCKET_PATH_BYTES,
+        RESTART_BACKOFF_INITIAL, RESTART_BACKOFF_MAX, UpstreamShared, ensure_socket_path_fits,
+        for_each_stderr_line, next_restart_backoff, wait_for_codex,
     };
     #[cfg(unix)]
     use super::{
         codex_socket_argument, stop_stale_upstream, trusted_ps_command, upstream_pid_path,
     };
+
+    #[test]
+    fn a_codex_installed_after_the_gateway_started_is_found() {
+        let shared = UpstreamShared::new(PathBuf::from("unused.sock"));
+        let mut attempts = 0;
+        let found = wait_for_codex(&shared, || {
+            attempts += 1;
+            if attempts == 1 {
+                anyhow::bail!("codex was not found")
+            }
+            Ok(AppServerConnectionConfig::default())
+        });
+        assert!(found.is_some());
+        assert_eq!(attempts, 2);
+        assert_eq!(
+            *shared.readiness.borrow(),
+            GatewayUpstreamReadiness::Unavailable
+        );
+
+        shared.stopping.store(true, Ordering::SeqCst);
+        assert!(wait_for_codex(&shared, || anyhow::bail!("still missing")).is_none());
+    }
 
     #[test]
     fn restart_backoff_doubles_until_the_cap_and_resets_after_a_healthy_run() {
