@@ -104,7 +104,7 @@ export function DemandRow({ demand, board, repo }: { demand: Demand; board: Boar
 }
 
 export function Failure({ failure, open }: { failure: NonNullable<Demand["failure"]>; open?: boolean }) {
-  return <details className="c53-failure" open={open}><summary>{failure.error}</summary><p>{failure.answer}</p></details>;
+  return <details className="c53-failure" open={open}><summary>실패한 까닭 보기</summary><p>{failure.error}</p><p>{failure.answer}</p></details>;
 }
 
 export function Silent({ board }: { board: Board }) {
