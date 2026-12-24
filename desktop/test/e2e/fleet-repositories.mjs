@@ -57,7 +57,8 @@ try {
   const badge = page.getByTestId("fleet-badge");
   await badge.filter({hasText:/^2$/}).waitFor();
   // 대화가 아닌 할 일만 있으면 다음 할 일 단축키가 현황판을 연다.
-  await page.keyboard.press(process.platform === "darwin" ? "Meta+y" : "Control+y");
+  const nextDemand = () => page.keyboard.press(process.platform === "darwin" ? "Meta+y" : "Control+y");
+  await nextDemand();
   const row = path => page.getByTestId("fleet-row").and(page.locator(`[data-workspace="${path.replaceAll("\\","\\\\")}"]`));
   const selected = row(a), other = row(b);
   const total = page.getByTestId("fleet-total");
@@ -92,11 +93,16 @@ try {
   await total.getByText("할 일 1개").waitFor();
   await badge.filter({hasText:/^1$/}).waitFor();
   assert.equal(await other.count(),0,"an unanswered repository is unknown, not an old list");
+  // 이미 현황판에 있어도 읽지 못한 저장소가 있으면 다른 할 일이 없다고 말하지 않는다.
+  await nextDemand();
+  await page.getByText("할 일을 모두 읽지 못했습니다. 현황판에서 확인하세요.").waitFor();
   await selected.getByText("Changed in the attached repository").waitFor({timeout:5000});
   assert.deepEqual(attaches,[a],"background reads never attach another kernel");
   failed = changed = false;
   await page.getByRole("button",{name:"새로 고침",exact:true}).click();
   await total.getByText("할 일 2개").waitFor();
+  await nextDemand();
+  await page.getByText("다른 할 일이 없습니다.").waitFor();
   // 저장소를 옮기는 동안 떠난 저장소는 다시 읽히지 않는다. 마지막으로 확인한 목록이 남아야 한다.
   aSilent = true;
   await other.getByRole("button",{name:"작업 열기"}).click();

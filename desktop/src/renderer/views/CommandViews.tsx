@@ -30,9 +30,9 @@ export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThre
       const here: AttentionPlace | null = view === "fleet" ? { view } : view === "thread" && threadId ? { view, threadId } : null;
       const { rows, complete } = currentFleet();
       const next = nextAttentionPlace(rows, here);
-      if (!next) toast(complete ? "지금 할 일이 없습니다." : "할 일을 모두 읽지 못했습니다. 현황판에서 확인하세요.");
-      else if (JSON.stringify(next) === JSON.stringify(here)) toast("다른 할 일이 없습니다.");
-      else if (next.view === "fleet") showView("fleet");
+      if (!next || JSON.stringify(next) === JSON.stringify(here)) {
+        toast(!complete ? "할 일을 모두 읽지 못했습니다. 현황판에서 확인하세요." : next ? "다른 할 일이 없습니다." : "지금 할 일이 없습니다.");
+      } else if (next.view === "fleet") showView("fleet");
       else onOpenThread?.(next.threadId);
     },
     palette: () => useUiStore.setState((state) => ({ overlay: state.overlay === "palette" ? null : "palette" })),
