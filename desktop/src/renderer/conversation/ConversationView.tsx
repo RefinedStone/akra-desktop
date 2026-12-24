@@ -18,6 +18,7 @@ import { AgentViewCard } from "./AgentViewCard";
 import { latestViewId } from "./agentView";
 import { ConversationMenu, conversationMenuTarget, type ConversationMenuTarget } from "./ConversationMenu";
 import { copyText } from "./copyText";
+import { QuestionNavContext, questionsOf } from "./questionNav";
 import { memoryOnLeave, newContentTurnId, restoreStep } from "./newContent";
 import { diffFileFromChange } from "./diff";
 import { DiffFileList } from "./DiffView";
@@ -505,10 +506,13 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
   // 스레드를 새로 열면 맨 아래(최근 턴)부터 보여 준다.
   const followBottom = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
+  /** 화면 맨 위에 걸친 턴이다. 그 질문이 화면 위로 지나갔을 때만 있다 (plan 59). */
+  const [behind, setBehind] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
   const lastScrollTop = useRef(0);
   const turns = transcript?.turns ?? [];
+  const questions = useMemo(() => questionsOf(turns), [turns]);
   const answerChannel = useMemo(() => ({
     answered: answeredAskIds(turns), answeredViews: answeredAgentIds(turns, "view"), latestView: latestViewId(turns), send: onAnswer ?? null,
   }), [turns, onAnswer]);
@@ -770,6 +774,12 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
     return <p className="muted empty">불러오는 중…</p>;
   }
 
+  const goToQuestion = (turnId: string) => {
+    const index = turns.findIndex((turn) => turn.id === turnId);
+    if (index < 0) return;
+    followBottom.current = false;
+    virtualizer.scrollToIndex(index, { align: "start" });
+  };
   const unreadOlder = query.trim() !== "" && transcript.olderTurnsCursor !== null;
   if (transcript.olderTurnsCursor) hadOlder.current = true;
 
@@ -785,6 +795,8 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
       // 보던 자리를 기억한다: 화면 맨 위에 걸친 턴과 그 안의 위치이다. 목록의 `scrollOffset` 은 이 처리기보다 늦게 바뀌므로 쓰지 않는다.
       const top = virtualizer.getVirtualItemForOffset(element.scrollTop);
       position.current = followBottom.current || !top ? null : { turnId: String(top.key), offset: element.scrollTop - top.start };
+      const asked = top && element.querySelector(`.turn-row[data-index="${top.index}"] .user-message`);
+      setBehind(asked && asked.getBoundingClientRect().bottom <= element.getBoundingClientRect().top ? String(top.key) : null);
     }
   };
 
@@ -901,6 +913,9 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
           <Slot name="conversation-end" />
         </div>
       </section>
+      {!findOpen && <QuestionNavContext.Provider value={{ questions, behind, goTo: goToQuestion, loadOlder: transcript.olderTurnsCursor ? () => void loadOlder() : null }}>
+        <Slot name="question-nav" />
+      </QuestionNavContext.Provider>}
       {!atBottom && (
         <button
           type="button"
