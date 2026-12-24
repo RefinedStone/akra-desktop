@@ -278,7 +278,7 @@ try {
   // 준비 상태를 확인하는 동안 목표 목록을 다시 읽어도 계획 요청은 나간다.
   heldReadiness = Promise.withResolvers();
   await page.getByTestId("goal-input").press("Control+Enter");
-  for (const seen = lists; lists < seen + 2;) await delay(50);
+  for (const seen = lists, end = Date.now() + 15_000; lists < seen + 2; await delay(50)) assert.ok(Date.now() < end, "목표 목록을 다시 읽지 않았다");
   await delay(200);
   heldReadiness.resolve();
   heldReadiness = null;
