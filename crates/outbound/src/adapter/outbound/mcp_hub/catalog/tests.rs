@@ -98,6 +98,24 @@ fn a_server_that_cannot_start_does_not_hide_the_tools_of_the_others() {
 }
 
 #[test]
+fn an_empty_list_hides_a_start_failure_only_when_its_server_answered() {
+    for (tools_error, hidden) in [(Some("unavailable".to_string()), false), (None, true)] {
+        let backend = backend();
+        let result = backend.catalogs_at(1000, |name, _| {
+            if name == "one" {
+                anyhow::bail!("required MCP servers failed to initialize: one");
+            }
+            let mut result = status(name);
+            result.tools.clear();
+            result.error = tools_error.clone();
+            Ok(vec![result])
+        });
+        assert_eq!(result.is_ok(), hidden, "{tools_error:?}");
+        std::fs::remove_dir_all(&backend.home).unwrap();
+    }
+}
+
+#[test]
 fn empty_success_is_cached_but_authentication_failure_is_not() {
     let backend = backend();
     backend
