@@ -53,7 +53,7 @@ import { executionText, isRemoteExecution } from "./session/akraExecution";
 import { CHATGPT_POC_HOST, CLAUDE_HOST, DesktopSession, type ForkThreadOutcome, remoteHostBridge } from "./session/desktopSession";
 import { reconcileRemoteSessions } from "./session/remoteSessions";
 import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
-import { ConversationStoreContext, desktopSessionStore, openThreadCwd, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
+import { ConversationStoreContext, desktopSessionStore, openThreadCwd, openThreadTitle, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
 import { accountServiceHost, closeChat, closeDot, dotDraftKey, fitSideColumns, handOffToNewThread, isDotDockVisible, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openSettings, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleTerminal, useUiStore, visit } from "./session/uiStore";
@@ -259,7 +259,8 @@ function TopBar({ goalVisible, tree, documentCount, changedDocumentCount, onNavi
   const panel = useUiStore((state) => state.panel);
   const terminalOpen = useUiStore((state) => state.terminalOpen);
   const inThread = useUiStore((state) => state.view === "thread");
-  const title = useDesktopStore((state) => state.transcript?.title ?? null);
+  const title = useDesktopStore(openThreadTitle);
+  const opened = useDesktopStore((state) => state.transcript !== null);
   const writerElsewhere = useDesktopStore((state) => state.writerElsewhere);
   const cwd = useDesktopStore(openThreadCwd);
   const counts = workingTreeCounts(tree);
@@ -306,7 +307,7 @@ function TopBar({ goalVisible, tree, documentCount, changedDocumentCount, onNavi
             </span>
           )}
           {/* 잠긴 대화에서는 입력창 자리의 카드에 이 단추를 둔다. */}
-          {!writerElsewhere && <ThreadForkButton onFork={onFork} testId="thread-fork" />}
+          {opened && !writerElsewhere && <ThreadForkButton onFork={onFork} testId="thread-fork" />}
         </div>
       )}
       <span className="bar-spacer" />
@@ -1329,7 +1330,7 @@ export function App() {
                 <ForkedFromBanner onOpenThread={openThread} />
                 {/* 대화가 그리다 실패해도 입력창과 초안은 남는다. */}
                 <AreaBoundary resetKey={openThreadId ?? ""} area="대화">
-                  <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()}
+                  <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()} onReopen={async () => session.current?.reopenThread()}
                     onDraftTask={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? openTaskEditor : undefined}
                     onQuote={writerElsewhere ? undefined : quoteIntoDraft} onDraft={writerElsewhere ? undefined : reuseInDraft} onFork={() => void forkOpenThread()}
                     onAnswer={(text) => {
@@ -1373,7 +1374,8 @@ export function App() {
                   </AreaBoundary>
                 )}
                 <AreaBoundary resetKey={remoteHost} area="대화">
-                  <ConversationView onLoadOlder={async () => remoteSessions.current.get(remoteHost)?.loadOlderTurns()} />
+                  <ConversationView onLoadOlder={async () => remoteSessions.current.get(remoteHost)?.loadOlderTurns()}
+                    onReopen={async () => remoteSessions.current.get(remoteHost)?.reopenThread()} />
                 </AreaBoundary>
                 {remoteWritable && <RemoteComposer newGoal={newGoal} openThread={openRemoteThread} host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} />}
               </ConversationStoreContext.Provider>

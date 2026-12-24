@@ -24,9 +24,22 @@
 
 /* 스레드가 없거나 열지 못한 상태에서도 입력창과 터미널이 화면 아래에 붙게 한다. */
 /* `[data-slot]` 는 시안이 든 자리의 칸이다 (화면 시나리오만). 제품에는 없다. */
+.main-view > .open-error,
 .main-view > p.empty,
 .main-view > [data-slot] > p.empty {
   flex: 1;
+}
+
+.open-error {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.open-error > p {
+  margin: 0;
 }
 
 .connection-connecting {

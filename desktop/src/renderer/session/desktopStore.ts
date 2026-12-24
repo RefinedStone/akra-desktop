@@ -293,6 +293,12 @@ export function openThreadCwd(state: Pick<DesktopState, "folders" | "openThreadI
   return folder?.cwd ?? (state.transcript?.threadId === state.openThreadId ? state.transcript.cwd : null);
 }
 
+/** 연 스레드의 이름이다. 대화를 읽는 동안이나 열지 못했을 때는 목록의 이름을 쓴다. */
+export function openThreadTitle(state: Pick<DesktopState, "folders" | "openThreadId" | "transcript">): string | null {
+  return state.transcript?.title
+    ?? state.folders.flatMap(({ threads }) => threads).find(({ id }) => id === state.openThreadId)?.title ?? null;
+}
+
 const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((set) => ({
   sourceHost,
   connection: null,

@@ -1539,6 +1539,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   read-only with `thread/read` and `thread/turns/list`, and shows a lock card in place of the composer input. A saved
   draft stays stored and returns with the input. The card's "다시 시도" tries `thread/resume` again and reads the newest history when the lock is still held
   (`desktop/src/renderer/session/desktopSession.ts`).
+  A thread that does not open: the conversation shows the reason and "다시 시도", which opens it again in place. The top bar shows
+  the thread name from the list while the history loads and after a failure.
   Lost Gateway connection: the composer stays writable, because the draft is on this device. Only sending is blocked until the
   connection is back, and the caret stays where it was.
   Thread list: each folder and each status group in the sidebar shows its 5 newest threads. A thread that needs the user, is
