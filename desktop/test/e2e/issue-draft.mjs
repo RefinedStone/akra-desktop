@@ -212,6 +212,11 @@ try {
   check("a lost answer is shown as publish result needs confirmation", await statusIs("needs_confirmation"));
   check("the needs-confirmation status names its state", (await status.innerText()).includes("게시 결과 확인 필요"));
   check("no new publish can start while the result is unknown", await panel.getByTestId("issue-draft-publish").isDisabled());
+  await panel.getByTestId("issue-draft-close").click();
+  check("closing with an unknown result says that the sent publish is not cancelled", await until(async () => (await discard.count()) === 1)
+    && (await discard.innerText()).includes("이미 보낸 게시는 닫아도 취소되지 않습니다"));
+  await discard.getByRole("button", { name: "취소", exact: true }).click();
+  check("cancel keeps the unknown result on the screen", await until(async () => (await discard.count()) === 0) && await statusIs("needs_confirmation"));
   check("unknown publish results lock text edits", await title.isDisabled() && await body.isDisabled());
   check("unknown publish results lock sensitive span edits", await panel.getByTestId("issue-draft-mark-body").isDisabled() && await decision.isDisabled());
   const publishes = issue.requests.filter((request) => request.method === "akra/issue/publish").length;
@@ -250,10 +255,18 @@ try {
   await panel.getByTestId("issue-draft-close").click();
   check("closing an unedited draft does not ask", await until(async () => (await panel.count()) === 0) && (await discard.count()) === 0);
   await editFromProjects();
+  await title.waitFor({ timeout: 10_000 });
+  const remoteTitle = await title.inputValue();
   await title.fill("Discarded title");
+  await title.fill(remoteTitle);
+  await panel.getByTestId("issue-draft-close").click();
+  check("a draft put back to the remote text does not ask", await until(async () => (await panel.count()) === 0) && (await discard.count()) === 0);
+  await editFromProjects();
+  await select("## Steps");
+  await panel.getByTestId("issue-draft-mark-body").click();
   await rightPanel.locator('.panel-tab-items button[aria-pressed="false"]').first().click();
   await discard.getByRole("button", { name: "닫기", exact: true }).click();
-  check("confirming discards the draft and opens the chosen panel", await until(async () => (await panel.count()) === 0) && (await rightPanel.getAttribute("data-panel")) !== "work");
+  check("confirming discards a draft with only a marked span and opens the chosen panel", await until(async () => (await panel.count()) === 0) && (await rightPanel.getAttribute("data-panel")) !== "work");
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {
