@@ -1731,6 +1731,7 @@ mod terminal_receipt_tests {
     use serde_json::json;
 
     use super::*;
+    use crate::adapter::outbound::app_server::AppServerEventTrySendError;
     use crate::domain::turn_terminal::ConversationTurnApplicationDelivery;
 
     const THREAD_ID: &str = "thread-live";
@@ -1983,6 +1984,82 @@ mod terminal_receipt_tests {
 
         assert!(error.to_string().contains("item/completed/lifecycle"));
         assert!(state.terminal_receipt().is_none());
+    }
+
+    #[test]
+    fn completed_message_waits_for_a_sink_that_drains_after_a_short_pause() {
+        let notification = AppServerNotification::from_value(json!({
+            "method": "item/completed",
+            "params": {
+                "threadId": THREAD_ID,
+                "turnId": TURN_ID,
+                "completedAtMs": 1,
+                "item": {
+                    "id": "agent-1",
+                    "type": "agentMessage",
+                    "text": "authoritative final text"
+                }
+            }
+        }))
+        .expect("notification");
+        let (sender, receiver) = sync_channel(1);
+        sender
+            .try_send(ConversationStreamEvent::StatusUpdated {
+                text: "occupy application sink".to_string(),
+            })
+            .expect("fixture should fill the bounded sink");
+        let paused_receiver = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            receiver.iter().collect::<Vec<_>>()
+        });
+        let mut state = ActiveTurnNotificationState::new();
+
+        let handling =
+            handle_turn_notification(&notification, THREAD_ID, TURN_ID, &mut state, &sender)
+                .expect("a short receiver pause must not fail the turn");
+        drop(sender);
+
+        assert_eq!(handling, TurnNotificationHandling::Consumed);
+        assert!(
+            paused_receiver
+                .join()
+                .expect("receiver thread should finish")
+                .iter()
+                .any(|event| matches!(
+                    event,
+                    ConversationStreamEvent::AgentMessageCompleted { text, .. }
+                        if text == "authoritative final text"
+                ))
+        );
+    }
+
+    #[test]
+    fn a_stop_shortens_the_wait_for_a_full_sink() {
+        struct StoppedFullSink;
+        impl AppServerEventSender for StoppedFullSink {
+            fn try_send_prebounded(
+                &self,
+                _event: ConversationStreamEvent,
+            ) -> std::result::Result<(), AppServerEventTrySendError> {
+                Err(AppServerEventTrySendError::Full)
+            }
+
+            fn stop_requested(&self) -> bool {
+                true
+            }
+        }
+        let started_at = std::time::Instant::now();
+
+        send_required_app_server_event(
+            &StoppedFullSink,
+            ConversationStreamEvent::StatusUpdated {
+                text: "required".to_string(),
+            },
+            "fixture",
+        )
+        .expect_err("a sink that stays full must still fail closed");
+
+        assert!(started_at.elapsed() < std::time::Duration::from_secs(1));
     }
 
     #[test]

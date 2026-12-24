@@ -55,7 +55,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, TryLockError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use chrono::Utc;
@@ -64,7 +64,7 @@ use self::approval::AppServerApprovalBroker;
 pub(crate) use self::cloud_dots::new_request_id as new_uuid;
 use self::connection::{
     AppServerApprovalMode, AppServerConnection, AppServerConnectionConfig,
-    AppServerTurnInterruptSignal,
+    AppServerTurnInterruptSignal, StopAwareEventSender,
 };
 use self::execution_policy::AppServerExecutionPolicy;
 pub use self::planning_worker::AppServerPlanningWorkerAdapter;
@@ -397,6 +397,11 @@ pub(super) trait AppServerEventSender {
         &self,
         event: ConversationStreamEvent,
     ) -> std::result::Result<(), AppServerEventTrySendError>;
+
+    /// 이 stream 의 턴에 stop 이 왔으면 필수 event 를 오래 기다리지 않는다.
+    fn stop_requested(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -446,16 +451,36 @@ impl AppServerEventSender for mpsc::SyncSender<ConversationStreamEvent> {
     }
 }
 
+// 받는 쪽은 event 마다 SQLite 에 쓸 수 있고, 그 잠금 대기는 5초까지 걸린다.
+const REQUIRED_EVENT_DELIVERY_TIMEOUT: Duration =
+    Duration::from_secs(if cfg!(test) { 1 } else { 10 });
+const REQUIRED_EVENT_DELIVERY_TIMEOUT_AFTER_STOP: Duration = Duration::from_millis(250);
+const REQUIRED_EVENT_DELIVERY_RETRY_INTERVAL: Duration = Duration::from_millis(5);
+
 fn send_required_app_server_event(
     event_sender: &dyn AppServerEventSender,
     event: ConversationStreamEvent,
     event_name: &str,
 ) -> Result<()> {
-    event_sender.send(event).map_err(|failure| {
-        anyhow!(
-            "required app-server stream event `{event_name}` was not admitted by the application sink ({failure:?})"
-        )
-    })
+    let event = bounded_app_server_stream_event(event);
+    let started_at = Instant::now();
+    loop {
+        let failure = match event_sender.try_send_prebounded(event.clone()) {
+            Ok(()) => return Ok(()),
+            Err(failure) => failure,
+        };
+        let timeout = if event_sender.stop_requested() {
+            REQUIRED_EVENT_DELIVERY_TIMEOUT_AFTER_STOP
+        } else {
+            REQUIRED_EVENT_DELIVERY_TIMEOUT
+        };
+        if failure == AppServerEventTrySendError::Disconnected || started_at.elapsed() >= timeout {
+            return Err(anyhow!(
+                "required app-server stream event `{event_name}` was not admitted by the application sink ({failure:?})"
+            ));
+        }
+        thread::sleep(REQUIRED_EVENT_DELIVERY_RETRY_INTERVAL);
+    }
 }
 
 fn bounded_app_server_stream_event(event: ConversationStreamEvent) -> ConversationStreamEvent {
@@ -1813,7 +1838,13 @@ impl CodexAppServerAdapter {
                 .transpose()?
         };
         if let Err(error) = send_required_app_server_event(
-            event_sender,
+            &StopAwareEventSender::new(
+                event_sender,
+                &trace_thread_id,
+                &turn_response.turn.id,
+                interrupt_signal,
+                observed_interrupt_generation,
+            ),
             ConversationStreamEvent::TurnStarted {
                 turn_id: turn_response.turn.id.clone(),
                 runtime_request: Box::new(runtime_request),

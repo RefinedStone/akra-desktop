@@ -1202,6 +1202,47 @@ impl BoundApprovalContext<'_> {
     }
 }
 
+/// 턴 하나의 event 를 보낸다. 받는 쪽이 밀려 기다리는 동안에도 그 턴의 stop 을 본다.
+pub(super) struct StopAwareEventSender<'a> {
+    sender: &'a dyn AppServerEventSender,
+    turn: BoundApprovalContext<'a>,
+}
+
+impl<'a> StopAwareEventSender<'a> {
+    pub(super) fn new(
+        sender: &'a dyn AppServerEventSender,
+        thread_id: &'a str,
+        turn_id: &'a str,
+        signal: &'a AppServerTurnInterruptSignal,
+        observed_generation: u64,
+    ) -> Self {
+        Self {
+            sender,
+            turn: BoundApprovalContext {
+                thread_id,
+                turn_id,
+                interrupt: ApprovalInterruptContext {
+                    signal,
+                    observed_generation,
+                },
+            },
+        }
+    }
+}
+
+impl AppServerEventSender for StopAwareEventSender<'_> {
+    fn try_send_prebounded(
+        &self,
+        event: ConversationStreamEvent,
+    ) -> std::result::Result<(), AppServerEventTrySendError> {
+        self.sender.try_send_prebounded(event)
+    }
+
+    fn stop_requested(&self) -> bool {
+        self.turn.interrupted()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ResponseWaitFailureKind {
     // A matching JSON-RPC error proves that the peer consumed this exact request,
@@ -1926,6 +1967,13 @@ impl AppServerConnection {
          * stdout/stderr lines. Pending notifications are drained before blocking on rx so notifications that arrived
          * during `turn/start` response waiting are not delayed until a new line appears.
          */
+        let event_sender = &StopAwareEventSender::new(
+            event_sender,
+            thread_id,
+            turn_id,
+            interrupt_signal,
+            observed_interrupt_generation,
+        );
         let mut notification_state = ActiveTurnNotificationState::new();
         let mut non_retry_error_candidate = None;
         let mut interrupt_sent = false;
