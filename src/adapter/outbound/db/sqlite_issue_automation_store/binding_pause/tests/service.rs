@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 struct Policy {
     available: AtomicBool,
     text: Mutex<String>,
+    project: Mutex<Option<String>>,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -29,6 +30,7 @@ impl Default for Policy {
             text: Mutex::new(
                 "[binding.github]\nmode='gated'\n[authority]\nautonomy_cap='gated'\n".into(),
             ),
+            project: Mutex::default(),
         }
     }
 }
@@ -40,7 +42,7 @@ impl IssueAutomationPolicySourcePort for Policy {
         Ok(Some(self.text.lock().unwrap().clone()))
     }
     fn load_project_policy_toml(&self, _: &str) -> Result<Option<String>> {
-        Ok(None)
+        Ok(self.project.lock().unwrap().clone())
     }
 }
 
@@ -475,5 +477,28 @@ fn binding_resume_committed_without_a_response_reopens_only_from_its_exact_compl
             .unwrap()
             .authorization_epoch,
         2
+    );
+}
+
+#[test]
+fn the_resume_confirmation_shows_the_level_of_the_selected_provider() {
+    let fixture = ServiceFixture::new("binding-resume-linear");
+    *fixture.policy.text.lock().unwrap() = "[binding.linear]\nteam_id='4eb6c0b1-6f0e-4a7c-8b52-5f1a6a2f9d10'\nexpected_viewer_id='9a0d3b52-2a8b-4a55-9a5e-0c7c1b1d2e3f'\nmode='propose'\n".into();
+    // The repository chooses Linear. The user file alone does not.
+    *fixture.policy.project.lock().unwrap() = Some("[binding.linear]\n".into());
+    let service = fixture.service(fixture.admission.clone());
+    service.recover_before_runtime().unwrap();
+    service
+        .set("pause".into(), fixture.binding.clone(), true, 0, None)
+        .unwrap();
+    assert!(service.poll().unwrap());
+
+    let preview = service
+        .prepare_confirmation("resume", &fixture.binding, false, 1)
+        .unwrap();
+    assert!(
+        preview.display.detail.contains("현재 자율 수준: Propose"),
+        "{}",
+        preview.display.detail
     );
 }
