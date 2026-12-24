@@ -145,23 +145,21 @@ try {
   await view.keyboard.press("ArrowDown");
   assert.equal(await target.getAttribute("aria-selected"), "true");
   const detail = panel.getByRole("region", { name: "선택 항목 상세", exact: true });
-  for (const title of ["기존 Akra 커널의 저장소 관측", "기존 커널 목록 일부 미확인", "Git 인덱스에 없는 경로 관측", "Git 인덱스 충돌 관측", "Git 인덱스 경로 미확인", "작업 트리 상태 미확인", "추적 파일 메타데이터 차이", "추적 파일 메타데이터 일부 미확인", "저장소 규칙 적용 후 미추적 관측", "저장소 무시 규칙 관측", "Git 작업 잠금 관측"]) {
-    await detail.getByRole("note", { name: "검토 필요 · " + title, exact: true }).waitFor();
-  }
-  const untrackedNote = detail.getByRole("note", { name: "검토 필요 · Git 인덱스에 없는 경로 관측", exact: true });
-  assert.match(await untrackedNote.innerText(), /ignore 규칙을 읽거나 적용하지 않아/);
-  await untrackedNote.locator("summary").click();
-  assert.match(await untrackedNote.innerText(), /3 observed file paths/);
-  const unknownStatus = detail.getByRole("note", { name: "검토 필요 · 작업 트리 상태 미확인", exact: true });
-  assert.match(await unknownStatus.innerText(), /파일 내용의 변경 여부는 비교하지 않았습니다/);
-  const statChanges = detail.getByRole("note", { name: "검토 필요 · 추적 파일 메타데이터 차이", exact: true });
-  assert.match(await statChanges.innerText(), /본문 변경이 확정된 것은 아닙니다/);
-  await statChanges.locator("summary").click();
-  assert.match(await statChanges.innerText(), /없음 1, 크기 1/);
-  const ignored = detail.getByRole("note", { name: "검토 필요 · 저장소 규칙 적용 후 미추적 관측", exact: true });
-  assert.match(await ignored.innerText(), /전역 제외 규칙/);
-  assert.match(await unknownStatus.innerText(), /내용 동일성이나 삭제 가능 여부를 판단할 수 없/);
-  assert.match(await detail.getByRole("note", { name: "검토 필요 · 추가 보호 사유", exact: true }).innerText(), /추가로 확인한 보호 근거/);
+  assert.equal(await detail.evaluate((element) => element.scrollTop), 0);
+  const inView = (locator) => locator.evaluate((element) => { const own = element.getBoundingClientRect(), panel = element.closest(".storage-details").getBoundingClientRect(); return own.top >= panel.top && own.bottom <= panel.bottom; });
+  assert.equal(await inView(detail.getByRole("button", { name: "탐색기에서 보기", exact: true })), true, "the actions of the chosen folder are visible without scrolling");
+  const protections = detail.getByTestId("storage-protections");
+  const reasons = protections.locator(":scope > summary");
+  assert.equal(await reasons.innerText(), "지우기 전에 확인할 점 8개 · 확인하지 못한 점 4개", "what the scan could not observe is counted apart, and an unknown reason counts as a finding");
+  assert.equal(await inView(reasons), true, "the reasons to look at before deleting are next to the action");
+  await reasons.click();
+  assert.equal(await protections.locator("li").count(), 12, "folding drops no reason");
+  const reason = async (code) => { const row = protections.locator(`li[data-reason="${code}"]`); await row.locator("summary").click(); return row.innerText(); };
+  assert.match(await reason("untracked_observed"), /무시 규칙은 적용하지 않고[\s\S]*3 observed file paths/);
+  assert.match(await reason("worktree_stat_changes"), /내용이 바뀌었다고 확정한 것은 아닙니다[\s\S]*없음 1, 크기 1/);
+  assert.match(await reason("untracked_files"), /전역의 무시 규칙/);
+  assert.match(await reason("status_unknown"), /지워도 되는지 판단할 수 없습니다/);
+  assert.match(await reason("future_protection_reason"), /그 밖에 확인할 점[\s\S]*추가로 확인한 보호 근거/);
   await panel.getByRole("button", { name: "huge-cache.bin", exact: true }).waitFor();
   await panel.getByRole("button", { name: "파일 다음 항목", exact: true }).click();
   await panel.getByRole("button", { name: "small-cache.bin", exact: true }).waitFor();
@@ -279,7 +277,7 @@ try {
     await panel.locator('[data-node-id="root"]').click();
     await panel.getByLabel("선택 폴더 트리맵 표시").check();
     await view.evaluate(async () => {
-      document.querySelector(".storage-panel").scrollTop = 0;
+      document.querySelector(".storage-list").scrollTop = 0;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     });
     const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));

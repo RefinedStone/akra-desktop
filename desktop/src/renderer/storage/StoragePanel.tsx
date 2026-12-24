@@ -10,8 +10,19 @@ import { sameSnapshot, useStorageExplorer } from "./useStorageExplorer";
 import { StorageTree } from "./StorageTree";
 import { StorageLiveTree } from "./StorageLiveTree";
 import { StorageTreemap } from "./StorageTreemap";
-import { StorageProtection } from "./StorageProtection";
+import { StorageProtections } from "./StorageProtection";
 import { prepareStorageNavigation, type StorageNavigation } from "./storageNavigation";
+
+/** 이름과 옆의 파일로 짐작한 폴더의 종류이다. 지워도 된다는 뜻이 아니다. */
+function classificationText(kind: string): string {
+  switch (kind) {
+    case "candidate_target": return "Cargo 의 빌드 결과로 보입니다. 빌드하면 다시 생깁니다.";
+    case "candidate_node_modules": return "npm 이 설치한 패키지로 보입니다. 설치하면 다시 생깁니다.";
+    case "candidate_library": return "Unity 가 만든 캐시로 보입니다. 프로젝트를 열면 다시 생깁니다.";
+    case "unclassified": return "이름은 빌드 폴더와 같지만, 어떤 프로젝트의 것인지 확인하지 못했습니다.";
+    default: return kind;
+  }
+}
 
 export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled }: RegisteredPanelProps) {
   const model = useStorageExplorer(call, epoch, scopeKey, enabled);
@@ -197,49 +208,57 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
   };
 
   return <section className="storage-panel" aria-label="저장 공간 분석기">
-    <header><h2>저장 공간</h2><p className="muted">이 PC · 현재 사용자. 분석 결과만 읽고 파일을 변경하지 않습니다.</p></header>
     {!enabled && <p role="status">확장이 꺼졌거나 끄는 중입니다. 설정에서 현재 상태를 확인하세요.</p>}
     {model.error && <div className="storage-error" role="alert">{model.error}<button type="button" onClick={() => { model.setError(""); void model.refresh(); }}>상태 새로 고침</button></div>}
     <div className="storage-controls">
-      <label>드라이브<select aria-label="분석할 드라이브" value={model.volumeId} onChange={event => { model.interaction.current++; model.setVolumeId(event.target.value); }} disabled={!enabled || model.busy || model.restoring || isActiveJob(job)}>
+      <select aria-label="분석할 드라이브" value={model.volumeId} onChange={event => { model.interaction.current++; model.setVolumeId(event.target.value); }} disabled={!enabled || model.busy || model.restoring || isActiveJob(job)}>
         {!model.volumes.length && <option value="">드라이브 확인 중</option>}
         {model.volumeId && !model.volumes.some(volume => volume.id === model.volumeId) && <option value={model.volumeId} disabled>선택한 드라이브 · 현재 목록에 없음</option>}
         {model.volumes.map(volume => <option key={volume.id} value={volume.id} disabled={!volume.supported}>{volume.label} · {volume.root_path}{!volume.supported ? " · 지원 안 함" : ""}</option>)}
-      </select></label>
+      </select>
       <button type="button" onClick={() => void model.scan()} disabled={!enabled || model.busy || model.restoring || !scanVolumeAvailable || isActiveJob(job)}>{model.busy || model.restoring ? "확인 중…" : model.snapshot ? "다시 분석" : "분석"}</button>
       {isActiveJob(job) && <button type="button" disabled={model.busy || job?.state === "cancelling"} onClick={() => void model.cancel()}>공유 분석 취소</button>}
     </div>
     <div className="storage-progress" aria-live="polite" role="status">
       <strong>{job ? jobLabels[job.state] : "분석을 누르면 시작합니다."}</strong>
-      {model.snapshot && <span> · {completenessLabels[model.snapshot.state]} · 파일 {model.snapshot.files_scanned.toLocaleString()}개 · 폴더 {model.snapshot.directories_scanned.toLocaleString()}개</span>}
+      {!model.snapshot && !job && <span className="muted"> 이 PC 의 폴더 크기를 읽기만 합니다. 파일은 바꾸지 않습니다.</span>}
+      {model.snapshot && <span className="muted">{model.snapshot.state !== "complete" && ` · ${completenessLabels[model.snapshot.state]}`} · 파일 {model.snapshot.files_scanned.toLocaleString()}개 · 폴더 {model.snapshot.directories_scanned.toLocaleString()}개</span>}
       {!model.snapshot && progress && <span> · 확인한 파일 {progress.files_scanned ?? 0}개 · 폴더 {progress.directories_scanned ?? 0}개</span>}
       {job?.error && <p>{job.error}</p>}
       {job?.state === "interrupted" && <p>이전 분석이 중단됐습니다. 다시 분석을 눌러 새 작업을 시작할 수 있습니다.</p>}
       {isActiveJob(job) && <p className="muted">다른 창도 같은 분석을 봅니다. 패널을 닫아도 분석은 계속되며, 취소하면 모든 창에 적용됩니다.</p>}
       {model.snapshot?.issues.map(issue => <p key={issue.code} className="muted">{issue.message} · {issue.count}개</p>)}
     </div>
-    {!model.snapshot && job && isActiveJob(job) && <StorageLiveTree key={scopeKey + ":" + job.id} call={call} epoch={epoch} jobId={job.id}
-      rootName={model.volumes.find(volume => volume.id === progress?.volume_id)?.label ?? "분석 중인 드라이브"} />}
+    {!model.snapshot && job && isActiveJob(job) && <div className="storage-list"><StorageLiveTree key={scopeKey + ":" + job.id} call={call} epoch={epoch} jobId={job.id}
+      rootName={model.volumes.find(volume => volume.id === progress?.volume_id)?.label ?? "분석 중인 드라이브"} /></div>}
     {model.snapshot && <>
       <nav className="segmented" aria-label="저장 공간 보기">
-        <button type="button" aria-pressed={mode === "tree"} onClick={() => { model.interaction.current++; setMode("tree"); }}>폴더 점유율 표</button>
-        <button type="button" aria-pressed={mode === "summary"} onClick={() => { model.interaction.current++; setMode("summary"); }}>큰 폴더 요약</button>
+        <button type="button" className={mode === "tree" ? "selected" : undefined} aria-pressed={mode === "tree"} onClick={() => { model.interaction.current++; setMode("tree"); }}>폴더 트리</button>
+        <button type="button" className={mode === "summary" ? "selected" : undefined} aria-pressed={mode === "summary"} onClick={() => { model.interaction.current++; setMode("summary"); }}>큰 폴더 요약</button>
       </nav>
-      {mode === "tree" ? <StorageTree model={model} focusRequest={focusRequest} /> : <div aria-label="큰 폴더 요약">
+      <div className="storage-list">{mode === "tree" ? <StorageTree model={model} focusRequest={focusRequest} /> : <div aria-label="큰 폴더 요약">
         {summary?.items.map((item, index) => <button type="button" key={`${item.node.id}:${item.role}:${index}`} className="storage-summary-row" onClick={() => void selectNode(item.node)}>
           <span>{item.node.name}{item.role === "remainder" ? " · 이 폴더의 나머지" : ""}</span><strong>{formatBytes(item.included_bytes)}{item.provisional ? " · 잠정" : ""}</strong><small>{item.reason}</small>
         </button>)}
         {summary?.next_cursor && <button type="button" onClick={() => void moreSummary()}>요약 다음 항목</button>}
-      </div>}
+      </div>}</div>
       {selected && <section className="storage-details" aria-label="선택 항목 상세">
-        <h3>{selected.name}</h3>
-        <dl><dt>확인 할당량</dt><dd>{formatBytes(selected.known_allocated_bytes)} · {selected.known_allocated_bytes} B</dd>
-          <dt>논리 크기</dt><dd>{formatBytes(selected.logical_bytes)} · {selected.logical_bytes} B</dd>
-          <dt>직속 부모 대비</dt><dd>{formatRatio(selected.ratio)}{selected.ratio.denominator_bytes !== null && ` (분모 ${selected.ratio.denominator_bytes} B)`}</dd>
-          <dt>집계 상태</dt><dd>{completenessLabels[selected.state]}</dd></dl>
+        <div className="storage-details-head">
+          <h3>{selected.name}</h3>
+          {!aggregate && <div className="storage-actions">
+            <button type="button" onClick={() => void reveal()} disabled={!enabled}>탐색기에서 보기</button>
+            <button type="button" onClick={() => void previewShare()} disabled={!enabled || !threadId || sharing || selected.kind === "file"}>이 폴더를 AI에 묻기</button>
+          </div>}
+        </div>
+        <p className="muted" title={`확인한 크기 ${selected.known_allocated_bytes} B · 파일 내용의 크기 ${selected.logical_bytes} B`}>{[
+          formatBytes(selected.known_allocated_bytes) + (selected.state === "complete" ? "" : " (일부만 확인)"),
+          selected.ratio.reason !== "root" && `상위 폴더의 ${formatRatio(selected.ratio)}`,
+          formatBytes(selected.logical_bytes) !== formatBytes(selected.known_allocated_bytes) && `파일 내용의 크기 ${formatBytes(selected.logical_bytes)}`,
+          !aggregate && !threadId && "대화를 열면 AI 에 물을 수 있습니다",
+        ].filter(Boolean).join(" · ")}</p>
         {selected.issues.map(issue => <p key={issue.code}>{issue.message} · {issue.count}개</p>)}
-        {selected.protection.map((reason, index) => <StorageProtection key={index} reason={reason} />)}
-        {selected.classification.map((item, index) => <p key={index} className="muted">{item.kind} · {item.evidence}</p>)}
+        {selected.classification.map((item, index) => <p key={index} title={item.evidence}>{classificationText(item.kind)}</p>)}
+        <StorageProtections reasons={selected.protection} />
         {aggregate && <div role="note" aria-label="파일 집계 행">
           <p>{selected.kind === "direct_files" ? "이 폴더에서 단일 경로로 관측한 파일의 합계입니다." : "여러 경로에서 관측한 같은 파일 객체의 할당량을 공통 상위 폴더에 한 번 귀속한 합계입니다."}</p>
           <p>파일 탐색과 공유는 집계 소유 폴더에서 계속할 수 있습니다.</p>
@@ -247,13 +266,8 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
             ? <button type="button" onClick={() => void selectNode(aggregateOwner)}>집계 소유 폴더로 이동</button>
             : <p className="muted">집계 소유 폴더의 경로를 확인할 수 없습니다.</p>}
         </div>}
-        {!aggregate && <div className="storage-controls">
-          <button type="button" onClick={() => void reveal()} disabled={!enabled}>탐색기에서 보기</button>
-          <button type="button" onClick={() => void previewShare()} disabled={!enabled || !threadId || sharing || selected.kind === "file"}>이 폴더를 AI에 묻기</button>
-        </div>}
-        {!aggregate && !threadId && <p className="muted">대화를 연 뒤 선택한 폴더를 공유할 수 있습니다.</p>}
         {!aggregate && preview && <section className="storage-share" aria-label="폴더 공유 미리보기">
-          <h4>대화 초안에 넣을 근거</h4><p>입력창에서 내용을 확인한 뒤 직접 전송합니다.</p><p>대화: {preview.thread_id}</p><p>{preview.root.name} 아래의 이름과 아래 항목을 공유합니다. 상위 경로와 파일 본문은 보내지 않습니다.</p>
+          <h4>대화 초안에 넣을 근거</h4><p>지금 연 대화의 입력창에 넣습니다. 보내기는 직접 합니다.</p><p>{preview.root.name} 아래의 이름과 아래 항목을 공유합니다. 상위 경로와 파일 본문은 보내지 않습니다.</p>
           <ul>{preview.shared_fields.map(field => <li key={field}>{field}</li>)}</ul>
           <details><summary>전송할 폴더 정보 전체 확인</summary><pre>{JSON.stringify(preview.root, null, 2)}</pre></details>
           <p className="muted">공유를 해제하면 새 조회를 막습니다. 이미 보낸 대화 내용은 회수되지 않습니다.</p>
@@ -262,15 +276,15 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
         </section>}
         {grant && <p role="status">대화 입력창에 공유 참조를 넣었습니다. <button type="button" disabled={sharing} onClick={() => void revokeShare()}>공유 해제</button></p>}
         {selected.kind === "directory" && <>
-          <label className="storage-map-toggle"><input type="checkbox" checked={showMap} onChange={event => setShowMap(event.target.checked)} />선택 폴더 트리맵 표시</label>
           {showMap && <StorageTreemap parent={selected} nodes={model.pages.get(selected.id)?.items ?? []} selectedId={model.selectedId} onSelect={node => void selectNode(node)} />}
-          <h4>파일</h4><div className="storage-filters">
-            <label>이름<input value={nameFilter} onChange={event => { model.interaction.current++; setNameFilter(event.target.value); }} aria-label="파일 이름 필터" /></label>
-            <label>확장자<input value={extensionFilter} onChange={event => { model.interaction.current++; setExtensionFilter(event.target.value); }} aria-label="파일 확장자 필터" /></label>
+          <div className="storage-filters">
+            <input placeholder="파일 이름" value={nameFilter} onChange={event => { model.interaction.current++; setNameFilter(event.target.value); }} aria-label="파일 이름 필터" />
+            <input placeholder="확장자" value={extensionFilter} onChange={event => { model.interaction.current++; setExtensionFilter(event.target.value); }} aria-label="파일 확장자 필터" />
             <label><input type="checkbox" checked={recursive} onChange={event => { model.interaction.current++; setRecursive(event.target.checked); }} />하위 파일 포함</label>
+            <label><input type="checkbox" checked={showMap} onChange={event => setShowMap(event.target.checked)} aria-label="선택 폴더 트리맵 표시" />트리맵</label>
           </div>
-          <table className="storage-files"><caption>선택 폴더의 파일 · {files?.total_count === null || files === null ? "전체 개수 미확인" : `${files.total_count}개`}</caption>
-            <thead><tr><th>이름</th><th>할당량</th><th>논리 크기</th></tr></thead>
+          <table className="storage-files"><caption>이 폴더의 파일 {files?.total_count === null || files === null ? "(개수를 모름)" : `${files.total_count}개`}</caption>
+            <thead><tr><th>이름</th><th>크기</th><th>파일 내용의 크기</th></tr></thead>
             <tbody>{files?.items.map(node => <tr key={node.id}><td><button type="button" onClick={() => void selectNode(node)}>{node.name}</button></td><td>{formatBytes(node.allocated_bytes)}</td><td>{formatBytes(node.logical_bytes)}</td></tr>)}</tbody>
           </table>
           {files?.next_cursor && <button type="button" onClick={() => void moreFiles()}>파일 다음 항목</button>}
