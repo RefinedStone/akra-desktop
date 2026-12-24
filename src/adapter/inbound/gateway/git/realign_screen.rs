@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 #[test]
 #[ignore = "requires a built Desktop and Electron; run the realign_graph_screen fixture explicitly"]
 fn realign_graph_screen() {
-    let _local_push = crate::adapter::outbound::github::automation::LocalPushTestGuard::allow();
+    let _local_push = crate::test_utils::LocalPushTestGuard::allow();
     let root = crate::test_utils::platform_safe_temp_dir()
         .join(format!("akra-group-screen-{}", rand::random::<u64>()));
     let repo = root.join("repo");
