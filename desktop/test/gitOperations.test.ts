@@ -216,6 +216,10 @@ describe("texts", () => {
     const stale = noticeFrom(outcomeFrom({ status: "stale", plan: rawPlan({ blockers: [{ code: "uncommitted_changes", message: "" }] }) }), true);
     expect(stale.text).toContain("되돌리지 않았습니다.");
     expect(stale.text).toContain("커밋하지 않은 변경");
-    expect(noticeFrom({ status: "refused", message: "changed" }, true).failed).toBe(true);
+    expect(noticeFrom({ status: "refused", message: "changed" }, true)).toMatchObject({ failed: true, text: expect.stringContaining("되돌리지 않았습니다.") });
+    // 실행, 계속, 건너뛰기, 중단도 거절된다. 되돌리기의 말로 쓰지 않고 Gateway 의 이유를 보인다.
+    expect(noticeFrom({ status: "refused", message: "a turn is running in this worktree" }, false)).toMatchObject({ failed: true, text: "실행하지 않았습니다. a turn is running in this worktree" });
+    const paused = noticeFrom(outcomeFrom({ status: "paused", record: rawRecord({ operation: { kind: "merge", source: sha("a") }, status: "paused", error: "CONFLICT in a.txt" }) }), false);
+    expect(paused.text).toBe("merge: aaaaaaa → 현재 브랜치 · 중단됨. CONFLICT in a.txt");
   });
 });

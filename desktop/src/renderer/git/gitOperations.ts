@@ -331,13 +331,13 @@ export function noticeFrom(outcome: GitOperationOutcome, undo: boolean): Operati
   switch (outcome.status) {
     case "done":
       return { text: `${recordTitle(outcome.record)} · 완료`, failed: false, record: outcome.record };
-    case "paused": return { text: `cherry-pick 중단: ${outcome.record.error ?? "작업 기록에서 이어 가십시오."}`, failed: false, record: outcome.record };
+    case "paused": return { text: `${recordTitle(outcome.record)} · 중단됨. ${outcome.record.error ?? "작업 기록에서 이어 가십시오."}`, failed: false, record: outcome.record };
     case "failed":
       // git 이 파일을 쓰다가 멈췄을 수 있다 (다른 프로그램이 파일을 잡고 있었다). 작업 트리를 보게 한다.
       return { text: `${recordTitle(outcome.record)} · 실패. ${outcome.record.error ?? ""} 터미널에서 git status 로 작업 트리를 확인하십시오.`.replace(/\s+/g, " "), failed: true, record: null };
     case "stale":
       return { text: `${undo ? "되돌리지" : "실행하지"} 않았습니다. ${outcome.plan.blockers.map(blockerText).join(" ") || "저장소가 계획과 다릅니다."}`, failed: true, record: null };
     case "refused":
-      return { text: "되돌리지 않았습니다. 그 작업 뒤에 저장소가 바뀌었거나, 이미 되돌린 작업입니다.", failed: true, record: null };
+      return { text: undo ? "되돌리지 않았습니다. 그 작업 뒤에 저장소가 바뀌었거나, 이미 되돌린 작업입니다." : `실행하지 않았습니다. ${outcome.message}`, failed: true, record: null };
   }
 }
