@@ -404,7 +404,11 @@ fn local_form_conflicts(repository: &IssueFormRepository, contents: &[u8]) -> Re
         {
             Ok(true)
         }
-        Ok(_) => Ok(fs::read(path)? != contents),
+        Ok(_) => {
+            // Git for Windows writes CRLF into the checkout. The committed form is still the same.
+            let checkout = String::from_utf8_lossy(&fs::read(path)?).replace("\r\n", "\n");
+            Ok(checkout.as_bytes() != contents)
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(_) => bail!("issue form checkout file is unreadable"),
     }

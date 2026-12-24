@@ -451,6 +451,25 @@ fn identical_untracked_form_still_proposes_a_pr_while_identical_base_is_a_noop()
 }
 
 #[test]
+fn the_installed_form_in_a_crlf_checkout_is_not_a_conflict() {
+    let fixture = Fixture::new();
+    fixture.commit_form(ISSUE_FORM_ASSET);
+    fs::write(
+        fixture.repo.join(ISSUE_FORM_PATH),
+        ISSUE_FORM_ASSET.replace('\n', "\r\n"),
+    )
+    .unwrap();
+    assert_eq!(
+        fixture
+            .service(fixture.github())
+            .install(&fixture.request())
+            .unwrap()
+            .status,
+        IssueFormInstallStatus::AlreadyInstalled
+    );
+}
+
+#[test]
 fn a_different_existing_form_is_a_conflict_without_remote_writes() {
     let fixture = Fixture::new();
     fixture.commit_form("name: User form\nbody: []\n");
