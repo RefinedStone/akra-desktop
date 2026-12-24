@@ -59,6 +59,7 @@ import { NextTurnSettingsController } from "./nextTurnSettings";
 import { parseTurnContextProposal, type TurnContextApproval, type TurnContextProposal, type TurnContextScope } from "./turnContext";
 import { ThreadCompactionController } from "./threadCompaction";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
+import { applyThreadNotice } from "./threadNotices";
 import { ProvisionalThreadTitles, threadDisplayTitle, validTitleCandidate } from "./threadTitles";
 import { completedPromptSource, matchesPromptSource, NextPromptController, type PromptSource } from "./nextPrompt";
 import { parseAuxiliaryUsage, type AuxiliaryUsageSnapshot } from "./auxiliaryUsage";
@@ -1879,6 +1880,7 @@ export class DesktopSession {
     if (!threadId) {
       return;
     }
+    if (applyThreadNotice(threadId, method, params)) return;
     if (method === "turn/started" && threadId
       && this.titleSources.get(threadId)?.turnId !== (params as { turn?: { id?: unknown } }).turn?.id) {
       // A newer turn, from any client, makes the saved source no longer the latest completed turn.
