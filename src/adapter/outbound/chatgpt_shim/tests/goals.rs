@@ -143,10 +143,12 @@ async fn send_one_of_two_goals(directory: &Path) -> (String, String) {
     let shim = open_goal_shim(directory);
     let state = shim_state(&shim.upstream);
     let mut client = connect(&shim).await;
-    for (index, id) in [(1, "first"), (3, "second")] {
-        let thread = start_thread(&mut client, index).await;
+    // Both conversations open before the first goal: its change signal can come later than its answer.
+    let first = start_thread(&mut client, 1).await;
+    let second = start_thread(&mut client, 2).await;
+    for (index, id, thread) in [(3, "first", first), (4, "second", second)] {
         let plan = json!({"action": "plan", "requestId": id, "threadId": thread, "goal": id});
-        let planned = answer(&mut client, index + 1, "goal/control", plan).await;
+        let planned = answer(&mut client, index, "goal/control", plan).await;
         assert!(planned["result"].is_object(), "{planned}");
     }
 
