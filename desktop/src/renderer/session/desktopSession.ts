@@ -1313,6 +1313,11 @@ export class DesktopSession {
     this.store.clearApprovals();
   }
 
+  /** 다음 프레임에 그릴 변경을 지금 반영한다. 뒤에 있던 창은 프레임이 오지 않아 끝난 턴이 아직 기록에 없을 수 있다. */
+  catchUp(): void {
+    this.batcher.drain();
+  }
+
   /** 스레드를 연다. 이전 스레드는 진행 중인 턴이 없으면 구독을 끝낸다. */
   async openThread(threadId: string): Promise<void> {
     this.leaveOpenThread(threadId);
