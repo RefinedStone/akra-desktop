@@ -1381,9 +1381,29 @@ fn truncated_identity_window_suppresses_replayed_boundary_pair_side_effects() {
 }
 
 #[test]
-fn item_identity_capacity_fails_stream_before_losing_final_agent_text() {
+fn item_identity_capacity_keeps_the_turn_open_and_its_final_agent_text() {
     let (sender, receiver) = channel();
     let mut state = ActiveTurnNotificationState::new();
+    let in_turn = |method: &str, mut params: Value| {
+        params["threadId"] = json!("thread-1");
+        params["turnId"] = json!("turn-1");
+        notification_from_value(json!({ "method": method, "params": params }))
+    };
+    let started = in_turn(
+        "item/started",
+        json!({
+            "startedAtMs": 0,
+            "item": {
+                "id": "command-open",
+                "type": "commandExecution",
+                "command": "npm run dev",
+                "commandActions": [],
+                "cwd": "/repo",
+                "status": "inProgress"
+            }
+        }),
+    );
+    handle_turn_notification(&started, "thread-1", "turn-1", &mut state, &sender).unwrap();
     let completed = |index: usize| {
         notification_from_value(json!({
             "method": "item/completed",
@@ -1420,8 +1440,28 @@ fn item_identity_capacity_fails_stream_before_losing_final_agent_text() {
             }
         }
     }));
-    let error = handle_turn_notification(&final_agent, "thread-1", "turn-1", &mut state, &sender)
-        .unwrap_err();
+    handle_turn_notification(&final_agent, "thread-1", "turn-1", &mut state, &sender)
+        .expect("the bound must not end a healthy turn");
+    let late_output = in_turn(
+        "item/commandExecution/outputDelta",
+        json!({ "itemId": "command-open", "delta": "still running\n" }),
+    );
+    handle_turn_notification(&late_output, "thread-1", "turn-1", &mut state, &sender)
+        .expect("an open item must keep its boundary while finished items are evicted");
+    let completed_turn = notification_from_value(json!({
+        "method": "turn/completed",
+        "params": {
+            "threadId": "thread-1",
+            "turn": { "id": "turn-1", "items": [], "status": "completed" }
+        }
+    }));
+    let TurnNotificationHandling::Terminal { receipt } =
+        handle_turn_notification(&completed_turn, "thread-1", "turn-1", &mut state, &sender)
+            .unwrap()
+    else {
+        panic!("the turn should reach its terminal receipt");
+    };
+    assert_eq!(receipt.outcome, ConversationTurnTerminalOutcome::Completed);
 
     let events = receiver.try_iter().collect::<Vec<_>>();
     assert_eq!(
@@ -1429,7 +1469,7 @@ fn item_identity_capacity_fails_stream_before_losing_final_agent_text() {
             .iter()
             .filter(|event| matches!(event, ConversationStreamEvent::ItemLifecycleObserved { .. }))
             .count(),
-        MAX_RETAINED_ITEM_EFFECT_IDENTITIES + 1
+        MAX_RETAINED_ITEM_EFFECT_IDENTITIES + 2
     );
     assert_eq!(
         events
@@ -1438,12 +1478,11 @@ fn item_identity_capacity_fails_stream_before_losing_final_agent_text() {
             .count(),
         MAX_RETAINED_ITEM_EFFECT_IDENTITIES
     );
-    assert!(
-        events
-            .iter()
-            .all(|event| !matches!(event, ConversationStreamEvent::AgentMessageCompleted { .. }))
-    );
-    assert!(error.to_string().contains("item identity ledger exhausted"));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ConversationStreamEvent::AgentMessageCompleted { text, .. }
+            if text == "authoritative final answer"
+    )));
 }
 
 #[test]
