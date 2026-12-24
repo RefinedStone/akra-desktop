@@ -114,6 +114,43 @@
   overflow-y: auto;
 }
 
+/* 카드가 위로 밀려 나오는 동안 넘쳐서 스크롤 막대가 잠깐 생기지 않게 제자리에서 나온다. */
+.approvals .approval-card {
+  animation-name: appear;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+/* 긴 명령과 변경은 위에서 스크롤한다. 답하는 단추는 늘 보인다. 바탕은 카드와 같은 색이고 뒤의 글을 가린다. */
+.approvals [data-approval-decisions] {
+  position: sticky;
+  bottom: 0;
+  container-type: scroll-state;
+  align-items: center;
+  margin: 0 calc(-1 * var(--space-4)) calc(-1 * var(--space-3));
+  padding: var(--space-2-half) var(--space-4) var(--space-3);
+  border-radius: var(--radius-m);
+  background: linear-gradient(var(--warn-bg), var(--warn-bg)), var(--bg);
+}
+
+.approval-more {
+  display: none;
+  margin-left: auto;
+  color: var(--text-2);
+  font-size: var(--text-s);
+}
+
+/* 단추 줄이 붙어 있으면 그 뒤에 아직 보지 않은 내용이 있다. */
+@container scroll-state(stuck: bottom) {
+  .approval-more {
+    display: inline;
+  }
+}
+
 .approval-changes {
   margin-top: var(--space-2);
 }

@@ -53,6 +53,26 @@ const question = { id: "q1", header: "Note", question: "Enter a note", isOther: 
 
 const cases = [
   {
+    name: "long command",
+    method: "item/commandExecution/requestApproval",
+    params: { startedAtMs: 0, cwd: "/work/example-app", reason: "moves the tables", command: Array.from({ length: 80 }, (_, index) => `node migrate.mjs --table orders_${index}`).join("\n") },
+    answer: async (card, page) => {
+      const allow = card.getByTestId("approval-accept"), more = card.getByTestId("approval-more"), box = page.getByTestId("approvals");
+      // 실제로 누를 수 있는 자리인지 본다. 스크롤 영역 밖에 있거나 다른 것에 가려지면 그 자리에 단추가 없다.
+      const reachable = () => allow.evaluate((button) => {
+        const { left, top, height } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(left + 8, top + height / 2));
+      });
+      check("the answer buttons of a long command are in view without scrolling", await box.evaluate(({ scrollTop, scrollHeight, clientHeight }) => scrollTop === 0 && scrollHeight > clientHeight * 2) && await reachable());
+      await more.waitFor({ state: "visible" });
+      await box.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+      await more.waitFor({ state: "hidden" });
+      check("the end of the command is above the buttons after scrolling", await reachable() && await card.locator("p").evaluate((reason, button) => reason.getBoundingClientRect().bottom <= button.getBoundingClientRect().top, await allow.elementHandle()));
+      await allow.click();
+    },
+    expected: { decision: "accept" },
+  },
+  {
     name: "permissions",
     method: "item/permissions/requestApproval",
     params: permissionParams,
