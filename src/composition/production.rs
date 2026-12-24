@@ -1133,7 +1133,7 @@ mod gateway_startup;
 pub(crate) use gateway_startup::{prepare_cli_gateway, start_local_gateway, stop_local_gateway};
 pub(crate) mod gateway_threads;
 
-/// 잠금 획득 또는 잠금 파일 오류 fallback에서 runtime을 만들기 전에 호출한다.
+/// 저장소 잠금을 얻은 뒤, runtime을 만들기 전에 호출한다.
 /// 수집 Off에서도 이전 제어 intent의 planning fence가 실행보다 먼저 적용되어야 한다.
 /// 조립/복구는 새 worker나 모델 턴을 시작하지 않는다.
 pub(crate) fn recover_pending_issue_interventions(workspace_dir: &str) -> Result<()> {

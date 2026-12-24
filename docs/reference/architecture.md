@@ -63,8 +63,8 @@ than full service graphs. Admin uses `PlanningAdminPort`, `ParallelModeAdminPort
 `AdminDebugPort`, `ParallelAgentProfilePort`, and `AppServerPromptLogQueryPort`; its Axum state has
 no concrete application service or outbound repository capability. Review-center, parallel-agent
 profile, and app-server prompt-log values are domain-owned contracts; repository ports persist
-them but do not own them. The headless runtime uses typed core input; shared planning reads remain owned by
-`PlanningProjectionPort` in the application boundary.
+them but do not own them. The headless runtime uses typed core input; the planning read model lives in the
+application service (`services/planning/application_projection.rs`), and Admin reads it through `PlanningAdminPort`.
 
 An inbound port is required where a driving adapter enters an application use case. Internal
 single-purpose helpers do not gain mirror-image interfaces merely because they are named services;

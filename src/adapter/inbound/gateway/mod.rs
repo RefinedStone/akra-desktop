@@ -27,7 +27,6 @@ mod listener;
 mod mcp;
 mod provider_credentials;
 mod recorder;
-mod resource_version;
 mod restart;
 mod router;
 mod session;
@@ -277,7 +276,6 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             stop: None,
             mcp_hub: Some(mcp_hub.clone()),
             work_context: Some(work_context),
-            resource_versions: None,
             providers: Some(providers),
             auxiliary: None,
             configured_auxiliary: Some(Arc::default()),

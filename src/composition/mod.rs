@@ -13,9 +13,6 @@ pub(crate) mod claude_host;
 pub(crate) mod conversation_auxiliary;
 pub(crate) mod conversation_workspace;
 pub(crate) mod desktop_restore;
-// Only the in-memory Gateway protocol regression harness remains.
-#[cfg(test)]
-pub(crate) mod gateway_kernel_client_runtime;
 pub(crate) mod issue_collection;
 pub(crate) mod issue_confirmation;
 pub(crate) mod issue_work_execution;
