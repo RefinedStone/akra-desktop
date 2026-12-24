@@ -459,6 +459,18 @@ try {
   assert.equal(await currentCard().getByTestId("issue-decision-note").inputValue(), draftNote);
   assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), draftMessage);
   assert.equal(await panel.getByTestId("issue-steer-send").isEnabled(), true);
+  const reopenIssue = async () => {
+    await clickTool(page, "issues-toggle");
+    await panel.waitFor({ state: "detached" });
+    await clickTool(page, "issues-toggle");
+    await panel.getByTestId("issues-title").click();
+    const steer = panel.getByTestId("issue-action-steer_issue");
+    await until(async () => await steer.count() === 1 && await steer.isEnabled(), "the reopened issue");
+  };
+  await reopenIssue();
+  assert.equal(await currentCard().locator('input[value="approve"]').isChecked(), true, "closing the panel keeps the answer");
+  assert.equal(await currentCard().getByTestId("issue-decision-note").inputValue(), draftNote);
+  assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), draftMessage);
 
   // 서버 조회 시각과 재알림만 바뀌어도 작성 중인 답과 native confirmation 대상은 유지한다.
   queriedAt = Date.parse(decisionDueAt) - 2 * 60 * 60 * 1000;
@@ -751,7 +763,8 @@ try {
       await clickTool(page, "issues-toggle");
       await panel.getByTestId("issues-title").click();
       await until(async () => await action("steer_issue").isEnabled());
-      await act("steer_issue");
+      if (changedBasis) await act("steer_issue");
+      assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), changedBasis ? "" : "이전 선택에서 보낸 지시");
       const freshMessage = changedBasis ? "새 기준에서 작성한 지시" : "같은 기준에서 새로 작성한 지시";
       await panel.getByTestId("issue-steer-message").fill(freshMessage);
       const detailReads = requests.filter((entry) => entry.params.query?.type === "issue").length;
@@ -764,6 +777,14 @@ try {
       held.release();
     }
   }
+  const lateReply = holdNextInterventionReply();
+  await panel.getByTestId("issue-steer-message").fill("닫은 뒤에 접수되는 지시");
+  await panel.getByTestId("issue-steer-send").click();
+  await until(() => lateReply.requested, "the intervention that ends after the panel closes");
+  await reopenIssue();
+  assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), "닫은 뒤에 접수되는 지시");
+  lateReply.release();
+  await until(async () => await panel.getByTestId("issue-steer-message").inputValue() === "", "a sent instruction leaves the reopened form");
   console.log("PASS pending submission preserves its draft and a late success cannot erase a newer draft or basis");
 
 

@@ -48,7 +48,6 @@ export interface IssueInterventionDraft {
 }
 
 export const EMPTY_ISSUE_DECISION_DRAFT: IssueDecisionDraft = { option: "", note: "" };
-export const EMPTY_ISSUE_INTERVENTION_DRAFT: IssueInterventionDraft = { message: "", steering: false, cancelling: false };
 
 export function issueDraftIdentity(issue: IssueEventReference): string {
   return JSON.stringify([issue.provider, issue.server_id, issue.repository_id, issue.issue_id, issue.project_scope.workspace_dir]);

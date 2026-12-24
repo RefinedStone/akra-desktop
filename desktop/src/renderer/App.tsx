@@ -1399,6 +1399,7 @@ export function App() {
               {panel === "delegation" && delegationEnabled && (
                 <DelegationPanel
                   key={delegationWorkspace}
+                  workspace={delegationWorkspace}
                   actions={delegation}
                   changes={delegationsRevision}
                   ready={connected && kernelPhase === "attached" && attachedWorkspace === delegationWorkspace}
