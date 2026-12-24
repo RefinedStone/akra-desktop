@@ -3,6 +3,7 @@
 // 사용자가 맨 아래를 보고 있으면 새 내용이 올 때 맨 아래를 따라간다. 위로 올려 읽는 중이면 따라가지 않는다.
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
@@ -166,6 +167,27 @@ function MessageCopy({ text }: { text: string }) {
   );
 }
 
+const LONG_LINES = 20;
+const LONG_CHARACTERS = 2_000;
+
+/** 내가 보낸 글이다. 붙여넣은 기록처럼 긴 글은 앞부분만 보이고, 누르면 모두 보인다. 대화 안 찾기를 하는 동안에는 CSS 가 모두 보인다. */
+function SentText({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const lines = text.split("\n").length;
+  if (lines <= LONG_LINES && text.length <= LONG_CHARACTERS) return <p>{text}</p>;
+  return (
+    <>
+      <p className={open ? undefined : "sent-text-short"}>{text}</p>
+      <button type="button" className="ghost message-more" aria-expanded={open} data-testid="message-more" onClick={(event) => {
+        // 접으면 이 단추가 위로 간다. 메시지의 앞이 화면 밖이면 그리로 간다.
+        const message = event.currentTarget.parentElement!;
+        flushSync(() => setOpen(!open));
+        if (open) message.scrollIntoView({ block: "nearest" });
+      }}>{open ? "접기" : `모두 보기 · ${lines > LONG_LINES ? `${lines.toLocaleString()}줄` : `${text.length.toLocaleString()}자`}`}</button>
+    </>
+  );
+}
+
 /** 보낸 이미지는 작게 그리고, 누르면 메시지 폭까지 키운다. */
 function SentImage({ url }: { url: string }) {
   const [large, setLarge] = useState(false);
@@ -190,7 +212,7 @@ const Block = memo(function Block({ block, turnStatus }: { block: TurnBlock; tur
                 {attachment.note && <span className="sent-note">{attachment.note}</span>}
               </span>)}
           </div>}
-          {block.text && <p>{block.text}</p>}
+          {block.text && <SentText text={block.text} />}
           {writtenText(block) && <MessageCopy text={writtenText(block)} />}
         </div>
       );
@@ -568,7 +590,8 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
       revealMatch.current = false;
       const rect = first.getBoundingClientRect();
       const view = root.getBoundingClientRect();
-      if (rect.top < view.top || rect.bottom > view.bottom) first.startContainer.parentElement?.scrollIntoView({ block: "center" });
+      // 문단이 화면보다 길 수 있으므로 문단이 아니라 찾은 글자를 가운데로 옮긴다.
+      if (rect.top < view.top || rect.bottom > view.bottom) root.scrollTop += rect.top - view.top - view.height / 2;
     }
   });
   useEffect(
@@ -664,7 +687,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
           useUiStore.setState({ findOpen: true, overlay: null });
           requestAnimationFrame(() => document.querySelector<HTMLInputElement>("[data-find-input]")?.select());
         }} />}
-      <section className="conversation" data-testid="conversation" ref={scrollRef} onScroll={onScroll}
+      <section className={findOpen && query.trim() ? "conversation finding" : "conversation"} data-testid="conversation" ref={scrollRef} onScroll={onScroll}
         onContextMenu={(event) => {
           const target = scrollRef.current && conversationMenuTarget(event, scrollRef.current);
           if (!target) return;
