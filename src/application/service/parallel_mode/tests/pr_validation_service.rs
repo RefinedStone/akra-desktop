@@ -431,41 +431,34 @@ fn paginated_review_history_does_not_admit_before_the_latest_state_is_observed()
 }
 
 #[test]
-fn closed_pr_blocks_but_retryable_provider_error_does_not_persist_terminal_failure() {
+fn closed_pr_and_retryable_provider_error_do_not_end_the_validation() {
     let mut closed = snapshot(HEAD_A, GithubValidationRunStatus::Succeeded);
     closed.merge_state = GithubPrMergeState::Closed;
-    let (blocked_repo, observation, remediation) =
-        setup("validation-blocked-terminal", vec![closed]);
+    let (closed_repo, observation, remediation) = setup("validation-closed-waits", vec![closed]);
     let service = test_parallel_mode_service();
     service
         .persist_pr_validation_record(
-            &blocked_repo.workspace_dir(),
-            &blocked_repo.pool_root(),
+            &closed_repo.workspace_dir(),
+            &closed_repo.pool_root(),
             None,
             &registered_record(),
         )
         .unwrap();
     assert_eq!(
         service
-            .poll_pr_validation(
-                &observation,
-                &remediation,
-                request(&blocked_repo, 1, HEAD_A),
-            )
+            .poll_pr_validation(&observation, &remediation, request(&closed_repo, 1, HEAD_A),)
             .unwrap(),
-        PrValidationPollResult::Blocked
+        PrValidationPollResult::Waiting
     );
-    let blocked = service
+    let closed_record = service
         .recover_pr_validation_record(
-            &blocked_repo.workspace_dir(),
-            &blocked_repo.pool_root(),
+            &closed_repo.workspace_dir(),
+            &closed_repo.pool_root(),
             &PrValidationRecordKey::new("acme/widgets#42").unwrap(),
         )
         .unwrap()
-        .unwrap()
-        .operator_summary();
-    assert_eq!(blocked.phase, PrValidationPhase::Blocked);
-    assert_eq!(blocked.reason, "integration evidence is missing");
+        .unwrap();
+    assert!(closed_record.terminal_reason().is_none());
 
     let failed_repo = TempGitRepo::new("validation-failed-terminal");
     service
