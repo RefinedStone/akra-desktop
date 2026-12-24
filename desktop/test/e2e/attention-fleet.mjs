@@ -1,4 +1,5 @@
 // Actual Electron renderer, an isolated local profile, and a synthetic kernel.
+import { chosenTask } from "./fixtures/taskEditor.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -100,7 +101,7 @@ try {
   assert.doesNotMatch(await row.innerText(), /task_proposed|ask_user/);
   await row.getByRole("button",{name:"작업 열기"}).click();
   await page.getByTestId("task-editor").waitFor();
-  await page.waitForFunction(id => document.querySelector('[data-testid="task-editor-select"]')?.value === id, task.task_id);
+  await chosenTask(page, task.task_id).waitFor();
   await page.getByRole("button", {name: "작업 편집 닫기"}).click();
   answer = {error: {code:-32013, message:"synthetic authority disconnected"}};
   gateway.sendKernelEvent({type:"resync"});

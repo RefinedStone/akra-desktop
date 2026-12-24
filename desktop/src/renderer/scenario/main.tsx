@@ -57,6 +57,8 @@ async function start(): Promise<void> {
     for (const step of runtime.stage.steps ?? []) {
       if ("click" in step) (await visible(step.click)).click();
       else (await visible(step.scroll)).scrollIntoView({ block: "center" });
+      // 누른 결과가 그려진 뒤에 다음 요소를 찾는다. 바로 찾으면 곧 사라질 요소를 누른다.
+      await new Promise((resolve) => setTimeout(resolve, 0));
     }
     runtime.steps.status = "done";
   } catch (error) {

@@ -1,4 +1,5 @@
 // 합성 Gateway + 실제 Electron. 모델 호출 없이 대화 선택, 확정, 원 task 복구와 CAS 편집을 검증한다.
+import { addCriterion, chosenTask, discardEdits, openTask, taskListReady } from "./fixtures/taskEditor.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -149,15 +150,10 @@ try {
   assert.ok((await page.locator(".task-editor-source .muted").textContent()).includes(selected.turnId), "source turn is preserved");
   assert.equal(requests.filter((r) => r.params.command?.type === "create_task").length, 0, "opening a draft does not mutate");
   await page.locator("#task-editor-task-title").fill("User reviewed title");
-  await page.getByLabel("완료 기준 추가", { exact: true }).selectOption("screen");
-  await page.getByTestId("task-criterion").locator("textarea").fill("The user can see the saved task.");
-  await page.getByLabel("완료 기준 추가", { exact: true }).selectOption("command");
-  const commandCriterion = page.getByTestId("task-criterion").last();
-  await commandCriterion.locator("textarea").fill("README contains the release marker.");
-  await commandCriterion.getByLabel("호스트 검증").selectOption("repo_git_grep_v1");
-  await page.getByLabel("완료 기준 추가", { exact: true }).selectOption("command");
-  const snapshotCriterion = page.getByTestId("task-criterion").last();
-  await snapshotCriterion.locator("textarea").fill("Saved output matches the expected file.");
+  await addCriterion(page, "screen", "The user can see the saved task.");
+  const commandCriterion = await addCriterion(page, "command", "README contains the release marker.");
+  await page.getByTestId("task-criterion").nth(1).getByLabel("호스트 검증").selectOption("repo_git_grep_v1");
+  const snapshotCriterion = await addCriterion(page, "command", "Saved output matches the expected file.");
   await snapshotCriterion.getByLabel("호스트 검증").selectOption("repo_snapshot_test_v1");
   await page.getByTestId("task-editor-save").click();
   await page.getByTestId("task-editor-recover").waitFor({ timeout: 30_000 });
@@ -165,30 +161,45 @@ try {
   // The recovery button is explicit; reconnect itself must not replay a mutation.
   assert.equal(requests.filter((r) => r.params.command?.type === "create_task").length, 1);
   await page.getByTestId("task-editor-recover").click();
-  await page.getByTestId("task-editor-notice").filter({ hasText: "created-task-1" }).waitFor();
+  await page.getByTestId("task-editor-notice").filter({ hasText: "저장했습니다." }).waitFor();
   assert.equal(createdCount, 1, "lost reply recovery does not duplicate a task");
   assert.equal(tasks.at(-1).fields.status, "awaiting_user");
   assert.equal(tasks.at(-1).fields.acceptance[0].channel, "screen");
   assert.ok(tasks.at(-1).fields.acceptance.some(({ verification_recipe }) => verification_recipe === "repo_git_grep_v1"));
   assert.ok(tasks.at(-1).fields.acceptance.some(({ verification_recipe }) => verification_recipe === "repo_snapshot_test_v1"));
-  assert.equal(await page.getByTestId("task-editor-select").inputValue(), "created-task-1");
+  await chosenTask(page, "created-task-1").waitFor();
 
-  await page.getByTestId("task-editor-select").selectOption("task-existing");
+  await openTask(page, "task-existing");
   await page.locator("#task-editor-task-title").fill("Edited existing task");
   await page.getByTestId("task-editor-save").click();
   await page.getByTestId("task-editor-error").filter({ hasText: "최신 작업" }).waitFor();
-  await page.getByRole("button", { name: "최신 작업 다시 읽기" }).click();
+  await page.getByRole("button", { name: "새로 고침", exact: true }).last().click();
+  await discardEdits(page);
+  await taskListReady(page);
   await page.locator("#task-editor-task-title").fill("Edited existing task");
   await page.getByTestId("task-editor-save").click();
-  await page.getByTestId("task-editor-notice").filter({ hasText: "task-existing" }).waitFor();
+  await page.getByTestId("task-editor-notice").filter({ hasText: "저장했습니다." }).waitFor();
   assert.deepEqual(tasks.find((t) => t.task_id === "task-existing").fields, { ...fields, title: "Edited existing task" });
-  await page.getByTestId("task-editor-select").selectOption("task-active");
+  // 고치던 내용은 묻지 않고 사라지지 않는다. Escape 를 거듭 눌러도 같다.
+  await openTask(page, "task-existing");
+  const editorDialog = page.getByTestId("task-editor");
+  await page.locator("#task-editor-task-title").fill("Unsaved title");
+  for (let press = 0; press < 3; press++) {
+    await page.locator("#task-editor-task-title").focus();
+    await page.keyboard.press("Escape");
+    await page.getByTestId("confirm").getByRole("button", { name: "취소", exact: true }).click();
+    await page.getByTestId("confirm").waitFor({ state: "detached" });
+  }
+  assert.equal(await editorDialog.isVisible(), true);
+  assert.equal(await page.locator("#task-editor-task-title").inputValue(), "Unsaved title");
+  await openTask(page, "task-active");
+  await discardEdits(page);
   assert.equal(await page.getByTestId("task-editor-save").isDisabled(), true);
   assert.equal(await page.locator("#task-editor-task-title").isDisabled(), true);
   assert.equal(requests.some((r) => ["turn/start", "turn/steer"].includes(r.method)), false);
 
   if (process.env.AKRA_TASK_AUTHORING_SCREENSHOT) {
-    await page.getByTestId("task-editor-select").selectOption("task-existing");
+    await openTask(page, "task-existing");
     const png = await app.evaluate(async ({ BrowserWindow }) =>
       (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true })).toPNG().toString("base64"));
     await writeFile(process.env.AKRA_TASK_AUTHORING_SCREENSHOT, Buffer.from(png, "base64"));

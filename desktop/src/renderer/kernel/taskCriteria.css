@@ -1,7 +1,8 @@
-.task-criteria { display: grid; gap: var(--space-3); border: 1px solid var(--line); border-radius: 8px; padding: var(--space-3); min-width: 0; }
-.task-criteria label { display: grid; gap: var(--space-1-half); }
-.task-criteria textarea, .task-criteria select { width: 100%; box-sizing: border-box; }
-.task-criterion { display: grid; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: 1px solid var(--line); }
-.task-criterion small { overflow-wrap: anywhere; }
-.task-criterion-options { display: flex; flex-wrap: wrap; gap: var(--space-2-half); align-items: center; }
-.task-criterion-options label { display: flex; align-items: center; gap: var(--space-1-half); white-space: nowrap; }
+.task-criteria { display: grid; justify-items: start; gap: var(--space-2); box-sizing: border-box; width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
+.task-criteria h3 { margin: 0; font-size: var(--text-m); font-weight: 600; }
+.task-criteria h3 > span { font-weight: 400; }
+.task-criterion { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1-half); box-sizing: border-box; width: 100%; padding: var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-s); }
+.task-criterion textarea { box-sizing: border-box; width: 100%; field-sizing: content; max-height: 200px; resize: vertical; }
+.task-criterion-options { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); grid-column: 1 / -1; font-size: var(--text-s); }
+.task-criterion-options select { max-width: 100%; font-size: var(--text-s); }
+.task-criterion-options label { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }

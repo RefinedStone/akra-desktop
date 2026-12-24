@@ -1,6 +1,7 @@
 // 화면 시험 (plan 36 AU4, #3167): 모델이 ui_snapshot 으로 작업 편집기의 허용한 칸과 버튼을 본다. 시험이 MCP frame 을 직접
 // 보낸다: 실제 broker(AKRA_GATEWAY_BIN) → Desktop main → 숨긴 창의 renderer 수집기. `data-agent-deny` 아래와 password 값은
 // 나오지 않는다. snapshot 은 요청을 보내지 않는다. 실제 codex 와 모델 턴은 쓰지 않는다 (가짜 Gateway).
+import { discardEdits, newTask, openTask } from "./fixtures/taskEditor.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -98,7 +99,7 @@ try {
   await edit.click();
   const editor = page.getByTestId("task-editor");
   await editor.waitFor();
-  await page.waitForFunction(() => document.querySelector('[data-testid="task-editor-select"]')?.disabled === false, null, { timeout: 15_000 });
+  await newTask(page);
   await page.locator("#task-editor-task-title").fill("로그인 실패 시 재시도");
   const long = "설명 ".repeat(200).trim();
   await page.locator("#task-editor-description").fill(long);
@@ -126,7 +127,7 @@ try {
     && lines.some((line) => line.startsWith("  action save [commit]")), lines.join(" | "));
   check("nothing under data-agent-deny and no password value", !tree.result.includes("policy") && !tree.result.includes("never-visible")
     && lines.includes("  field secret [password] hidden") && !tree.result.includes("hunter2"), lines.join(" | "));
-  check("other screen text stays out of the snapshot", !tree.result.includes("작업 ID로 열기") && !tree.result.includes("Existing task"),
+  check("other screen text stays out of the snapshot", !tree.result.includes("작업 찾기") && !tree.result.includes("Existing task"),
     lines.join(" | "));
   const writes = requests.slice(before).filter((method) => WRITE_METHODS.has(method));
   check("reading the snapshot sends no write request", writes.length === 0, writes.join(","));
@@ -171,7 +172,8 @@ try {
   await page.locator("#task-editor-description").fill(long);
 
   // 진행 중인 작업은 fieldset 이 막는다. 모델에게도 편집할 수 없는 칸으로 보인다.
-  await page.getByTestId("task-editor-select").selectOption("task-active");
+  await openTask(page, "task-active");
+  await discardEdits(page);
   await page.locator("#task-editor-task-title").and(page.locator(":disabled")).waitFor();
   const locked = await snapshot();
   check("fields locked by the disabled fieldset show as disabled", String(locked.result).includes('  field title [text] "Running task" disabled label="작업 제목"'),
