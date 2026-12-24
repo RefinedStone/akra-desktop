@@ -17,6 +17,12 @@ export class JsonRpcError extends Error {
   }
 }
 
+// Generic server/internal errors do not prove that a non-idempotent request
+// had no side effect. Only protocol-level pre-execution refusals are definitive.
+export function isDefiniteRejection(error: unknown): error is JsonRpcError {
+  return error instanceof JsonRpcError && [-32700, -32600, -32601, -32602].includes(error.code);
+}
+
 interface PendingRequest {
   method: string;
   resolve(value: unknown): void;
