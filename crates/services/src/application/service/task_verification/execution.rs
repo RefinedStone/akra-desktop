@@ -5,7 +5,7 @@ use crate::application::port::outbound::task_verification_runner_port::{
     TaskVerificationPrepareRequest, TaskVerificationRunOutcome,
 };
 use crate::application::service::parallel_mode::evidence::{
-    snapshot_worker_tree, with_running_worker,
+    snapshot_worker_tree, with_running_worker_until,
 };
 use crate::domain::planning::evidence::TaskEvidenceArtifact;
 use crate::domain::planning::verification::TaskVerificationExecutionManifest;
@@ -78,11 +78,14 @@ fn execute_inner(
             .validate(dependencies, stored)
             .map_err(|_| TaskVerificationNotRunReason::Unavailable)?;
     }
-    let source = with_running_worker(
+    // 자동 완료만 바쁜 pool 을 자기 마감까지 기다린다. 사용자가 요청한 검증은 한 번만 시도한다.
+    let pool_wait = automatic.map(|guard| guard.deadline);
+    let source = with_running_worker_until(
         dependencies.authority.as_ref(),
         dependencies.runtime.as_ref(),
         &dependencies.workspace,
         &stored.lease,
+        pool_wait,
         || {
             authority::require_current(dependencies, stored)?;
             snapshot_worker_tree(dependencies.runtime.as_ref(), &stored.lease)
@@ -128,11 +131,12 @@ fn execute_inner(
     if check_cancelled() {
         return Err(TaskVerificationNotRunReason::Cancelled);
     }
-    with_running_worker(
+    with_running_worker_until(
         dependencies.authority.as_ref(),
         dependencies.runtime.as_ref(),
         &dependencies.workspace,
         &stored.lease,
+        pool_wait,
         || {
             authority::require_current(dependencies, stored)?;
             if let Some(binding) = binding {
