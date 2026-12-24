@@ -208,6 +208,8 @@ try {
   await page.getByTestId("remote-thread-entry").first().click();
   const panel = page.getByTestId("goal-panel");
   const click = name => panel.getByRole("button", { name, exact: true }).click();
+  // 5초마다 다시 읽는 상태가 단추를 먼저 없앨 수 있어 화면이 멎기를 기다리지 않고 누른다.
+  const recheckAccount = () => panel.getByRole("button", { name: "인증 상태 재확인", exact: true }).evaluate(button => button.click());
   const createChat = page.getByTestId("remote-new-thread");
   assert.equal(await createChat.evaluate(el => getComputedStyle(el).opacity), "1");
   assert.equal(await createChat.innerText(), "새 대화");
@@ -219,7 +221,7 @@ try {
   await toggleGoals(page);
   await panel.getByTestId("goal-auth-readiness").getByText("ChatGPT 로그인 필요").waitFor();
   authState = "ready";
-  await click("인증 상태 재확인");
+  await recheckAccount();
   await panel.getByTestId("goal-auth-readiness").waitFor({ state: "detached" });
   const directory = panel.locator(".goal-directory");
   await directory.locator("summary").click();
@@ -328,7 +330,7 @@ try {
   await panel.getByTestId("goal-auth-readiness").getByText("기존 실행 계정과 불일치").waitFor();
   assert.equal(await panel.getByRole("button", { name: "계획 승인 및 실행" }).isDisabled(), true);
   authState = "ready";
-  await click("인증 상태 재확인");
+  await recheckAccount();
   await panel.getByTestId("goal-auth-readiness").waitFor({ state: "detached" });
   await panel.getByRole("button", { name: "계획 승인 및 실행" }).evaluate(button => {
     button.click();
@@ -672,6 +674,12 @@ try {
   assert.equal(await restored.locator(".goal-fields").count(), 1);
   await restored.getByLabel("T16 · 작업명").fill("검수");
   await restored.getByLabel("계획 변경 이유").fill("검수 범위 구체화");
+  gateway.disconnectClients();
+  await restored.getByRole("alert").filter({ hasText: "연결 끊김" }).waitFor();
+  assert.ok(await restored.getByRole("button", { name: "수정 저장" }).isDisabled(), "a lost connection locks the plan editor");
+  await restored.getByRole("alert").waitFor({ state: "detached" });
+  await restored.locator("fieldset:enabled").first().waitFor();
+  assert.equal(await restored.getByLabel("T16 · 작업명").inputValue(), "검수", "a reconnect keeps the plan edit");
   editRefused = true;
   await restored.getByRole("button", { name: "수정 저장" }).click();
   await restored.getByRole("alert").filter({ hasText: "모의 저장 거절" }).waitFor();

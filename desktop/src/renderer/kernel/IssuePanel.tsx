@@ -156,7 +156,7 @@ export function IssuePanel({ attentionTarget = null, onRefresh, onSelectIssue, o
         </div>
       ) : (
         selected ? (
-          <IssueDetail selectedIssue={selected} detail={issues.detail} loading={issues.detailLoading} stale={issues.detailStale} error={issues.detailError} busy={busy || !attached} onAnswer={onAnswerDecision} onIntervene={onIntervene} onConfirmCommentRequest={onConfirmCommentRequest} onOpenConversation={onOpenConversation} onRefresh={onRefreshDetail} onBack={onClearIssueSelection} onOpenUrl={onOpenUrl}>{notices}</IssueDetail>
+          <IssueDetail selectedIssue={selected} detail={issues.detail} loading={issues.detailLoading || (!attached && kernel.phase !== "failed")} stale={issues.detailStale} error={issues.detailError} busy={busy} onAnswer={onAnswerDecision} onIntervene={onIntervene} onConfirmCommentRequest={onConfirmCommentRequest} onOpenConversation={onOpenConversation} onRefresh={onRefreshDetail} onBack={onClearIssueSelection} onOpenUrl={onOpenUrl}>{notices}</IssueDetail>
         ) : <>
           <header className="issues-header">
             <nav className="issues-tabs" aria-label="이슈 보기">
