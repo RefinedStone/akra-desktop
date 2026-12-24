@@ -8,7 +8,7 @@ pub(super) fn apply(
 ) -> Result<()> {
     let action = p["action"].as_str().unwrap_or_default();
     if action == "handoff" {
-        return super::handoff::prepare(book, executor, p, now);
+        return super::handoff::prepare(book, executor, service.verifier.as_ref(), p, now);
     }
     let g = book
         .goals
@@ -303,7 +303,8 @@ pub(super) fn apply(
                     }),
                 "검증이 끝나거나 미충족 조건을 보완한 뒤 확인하세요."
             );
-            g.finish_step(now);
+            let room = executor.room(&g.thread_id)?;
+            super::handoff::finish_step(service.verifier.as_ref(), g, &room, now);
         }
         "rework" if g.phase == Verify && g.active.is_none() => {
             g.verification = None;

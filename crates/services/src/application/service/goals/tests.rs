@@ -1290,7 +1290,7 @@ fn plan40_handoff_persists_first_conversation_identity_when_its_attempt_is_stopp
 }
 
 #[test]
-fn plan40_handoff_holds_if_a_verified_artifact_cannot_be_reconfirmed() {
+fn plan40_handoff_is_refused_if_a_verified_artifact_cannot_be_reconfirmed() {
     let journal = Journal::default();
     let mut driver = Driver::default();
     ready(&journal, &mut driver);
@@ -1309,17 +1309,64 @@ fn plan40_handoff_holds_if_a_verified_artifact_cannot_be_reconfirmed() {
     goal.verified_steps[0].artifact_digest = Some("earlier-artifact".into());
     let request = json!({"id":goal.id,"revision":goal.revision,"action":"handoff","threadId":"fresh","confirmed":true});
     journal.save(&mut book).unwrap();
-    host.control(&mut driver, &request, 17).unwrap();
+    assert!(host.control(&mut driver, &request, 17).is_err());
     service(&journal).tick(&mut driver, 18).unwrap();
     let retained = item(&journal);
-    assert_eq!(
-        retained.handoff.unwrap().stage,
-        RoomHandoffStage::Unconfirmed
-    );
+    assert!(retained.handoff.is_none());
+    assert_eq!(retained.phase, Phase::Stopped);
     assert_eq!(retained.thread_id, "t");
     assert_eq!(retained.index, 1);
     assert_eq!(driver.handoff_calls, 0);
     assert_eq!(driver.sends.len(), 3);
+}
+
+#[test]
+fn plan40_handoff_accepts_an_earlier_artifact_that_a_later_step_changed() {
+    struct SharedFile(Arc<std::sync::atomic::AtomicUsize>);
+    impl GoalVerifierPort for SharedFile {
+        fn verify(
+            &self,
+            room: &Room,
+            task: &Task,
+            attempt: VerifyGoalAttempt<'_>,
+            report: &str,
+        ) -> VerificationEvidence {
+            Verifier.verify(room, task, attempt, report)
+        }
+        fn artifact_digest(&self, _: &Room, _: &Task) -> Option<String> {
+            Some(
+                self.0
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    .to_string(),
+            )
+        }
+    }
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let file = Arc::new(std::sync::atomic::AtomicUsize::new(1));
+    let host = GoalService::new(
+        Box::new(journal.clone()),
+        Box::new(SharedFile(file.clone())),
+    );
+    host.tick(&mut driver, 12).unwrap();
+    report(&mut driver, "T1", "done", "ready");
+    host.tick(&mut driver, 13).unwrap();
+    host.tick(&mut driver, 14).unwrap();
+    file.store(2, std::sync::atomic::Ordering::Relaxed);
+    report(&mut driver, "T2", "done", "ready");
+    host.tick(&mut driver, 15).unwrap();
+    host.tick(&mut driver, 16).unwrap();
+    action(&host, &mut driver, &journal, "stop");
+    host.tick(&mut driver, 17).unwrap();
+    host.tick(&mut driver, 18).unwrap();
+    let goal = item(&journal);
+    assert_eq!((goal.phase, goal.index), (Phase::Stopped, 2));
+    assert_eq!(goal.verified_steps[0].artifact_digest.as_deref(), Some("2"));
+    let request = json!({"id":goal.id,"revision":goal.revision,"action":"handoff","threadId":"fresh","confirmed":true});
+    host.control(&mut driver, &request, 19).unwrap();
+    host.tick(&mut driver, 20).unwrap();
+    assert_eq!(driver.handoff_calls, 1);
 }
 
 #[test]

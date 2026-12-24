@@ -409,7 +409,9 @@ impl GoalService {
             attempt.record_verification(verification, now);
         }
         match action {
-            Some(GoalAction::Complete) => g.finish_step(now),
+            Some(GoalAction::Complete) => {
+                super::handoff::finish_step(self.verifier.as_ref(), g, room, now);
+            }
             Some(GoalAction::RecordIntent(IntentKind::Resume)) => {
                 let remaining = match evidence {
                     Evidence::Fail(remaining) => remaining,

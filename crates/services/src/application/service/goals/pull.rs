@@ -285,7 +285,7 @@ pub(super) fn reconcile(
             "GitHub {}#{} · {} → {} · {}",
             link.repository, link.number, link.head, link.base, receipt.merge_commit
         ));
-        g.finish_step(now);
+        super::handoff::finish_step(service.verifier.as_ref(), g, &room, now);
     } else {
         g.change(
             Phase::Blocked,
