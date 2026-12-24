@@ -40,6 +40,7 @@ const detailReads = [];
 const cancellations = [];
 const retries = [];
 let migrationReason;
+let attachRefused = false;
 /** 조회의 종류마다 부른 수이다. `held` 에 약속을 넣으면 그 종류의 답을 그때까지 미룬다. */
 const reads = {}, held = {};
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
@@ -47,6 +48,9 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     kernel: "fixture-repo",
     queries: {},
     onRequest(method, params) {
+      if (method === "akra/kernel/attach" && attachRefused) {
+        return { error: { code: -32012, message: "the repository kernel runs in another process (pid 4242)" } };
+      }
       if (method === "akra/kernel/query") {
         // 입력창 옆의 dot 일은 대화를 정해서 같은 조회를 따로 부른다. 패널의 읽기와 섞지 않는다.
         const type = params.query?.source_thread_id ? "dot" : params.query?.type, replyAfter = held[type];
@@ -218,13 +222,22 @@ try {
       return globalThis.delegationManualOpens.length < 3;
     });
   });
+  attachRefused = true;
   await page.reload();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
+  const panel = page.getByTestId("delegation-panel");
+  await clickTool(page, "delegation-toggle");
+  await panel.getByRole("status").filter({ hasText: "pid 4242" }).waitFor();
+  attachRefused = false;
+  await panel.getByRole("button", { name: "다시 시도" }).click();
+  await panel.getByTestId("delegation-my-turn").waitFor();
+  await clickTool(page, "delegation-toggle");
+  console.log("PASS the delegation panel attaches again after a refused attach");
+
   await clickTool(page, "tunnel-toggle");
   await monitor.getByText("로그인 필요", { exact: true }).waitFor();
   await monitor.getByRole("button", { name: "위임에서 계정 확인" }).click();
-  const panel = page.getByTestId("delegation-panel");
   const detail = panel.getByTestId("delegation-detail");
   const input = panel.getByLabel("위임 지시");
   const submit = panel.getByRole("button", { name: "텍스트 위임" });
