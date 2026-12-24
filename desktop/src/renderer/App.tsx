@@ -1187,18 +1187,20 @@ export function App() {
   };
   const [documents, setDocuments] = useState<ThreadDocumentsState>({ phase: "idle" });
   const [documentsRefresh, setDocumentsRefresh] = useState(0);
+  const documentsReadAt = useRef(documentsRefresh);
   useEffect(() => {
     if (!openThreadId || !connected) {
       setDocuments({ phase: "idle" });
       return;
     }
-    // 턴이 끝나면 다시 읽는다. 아직 읽지 못한 대화는 턴이 도는 동안에도 읽는다.
-    if (turnInProgress && documents.phase === "loaded" && documents.threadId === openThreadId) return;
+    // 턴이 끝나면 다시 읽는다. 아직 읽지 못한 대화와 "새로 고침"은 턴이 도는 동안에도 읽는다.
+    if (turnInProgress && documents.phase === "loaded" && documents.threadId === openThreadId && documentsReadAt.current === documentsRefresh) return;
     let current = true;
     setDocuments((previous) => (previous.phase === "loaded" && previous.threadId === openThreadId ? previous : { phase: "loading", threadId: openThreadId }));
     const show = (found: ThreadDocument[]) => current && setDocuments({ phase: "loaded", threadId: openThreadId, documents: found });
     fetchThreadDocuments(gatewayRequest, openThreadId).then(
       (found) => {
+        if (current) documentsReadAt.current = documentsRefresh;
         show(found);
         if (current && found.length > 0) refreshThreadDocuments(gatewayRequest, openThreadId).then(show, () => undefined);
       },

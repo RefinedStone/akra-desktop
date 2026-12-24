@@ -104,6 +104,13 @@ try {
   runningDocuments.resolve();
   await toggle.filter({ hasText: "문서 5" }).waitFor({ timeout: 10_000 });
   check("a thread with a running turn still shows its documents", true);
+  const reads = () => gateway.receivedMethods.filter((method) => method === "akra/context/thread").length;
+  const readBefore = reads();
+  threadDocuments[THREAD_ID].push(document("jira", "sample.atlassian.net/ABC-125", "https://sample.atlassian.net/browse/ABC-125", "ABC-125", "agent"));
+  await toggle.click();
+  await page.getByTestId("documents-refresh").click();
+  await toggle.filter({ hasText: "문서 6" }).waitFor({ timeout: 10_000 });
+  check("새로 고침 reads the documents again while a turn runs", reads() === readBefore + 1);
   check("the panel never starts a turn", !gateway.receivedMethods.includes("turn/start"));
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
