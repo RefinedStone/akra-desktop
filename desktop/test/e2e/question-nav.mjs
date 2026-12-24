@@ -1,0 +1,105 @@
+// 화면 시험: 긴 대화에서 지금 읽는 답의 질문이 위에 있고, 목록에서 앞의 질문으로 간다 (plan 59). 턴을 보내지 않는다 (가짜 Gateway).
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const userData = await mkdtemp(join(tmpdir(), "akra-question-nav-"));
+const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+const turn = (number) => ({
+  id: `turn-${number}`, status: "completed", error: null, startedAt: 1_000 * number, completedAt: 1_000 * number + 60, durationMs: 60_000,
+  items: [
+    { type: "userMessage", id: `q-${number}`, content: [{ type: "text", text: `질문 ${number}\n둘째 줄`, text_elements: [] }] },
+    // 턴의 높이가 서로 다르다. 답은 모두 한 화면보다 길다.
+    { type: "agentMessage", id: `a-${number}`, phase: "final_answer", text: Array.from({ length: 20 + (number % 4) * 12 }, (_, line) => `답 ${number} 줄 ${line}`).join("\n\n") },
+  ],
+});
+const newestFirst = Array.from({ length: 24 }, (_, index) => turn(24 - index));
+const threads = { long: newestFirst, single: [turn(1)] };
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method, params) {
+    if (method === "thread/list") return { result: { data: params.archived ? [] : Object.keys(threads).map((id, index) => ({ ...listed, id, name: id, updatedAt: 100 - index })), nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, id: params.threadId, name: params.threadId, turns: [] } } };
+    if (method !== "thread/turns/list") return undefined;
+    const from = Number(params.cursor ?? 0), all = threads[params.threadId];
+    return { result: { data: all.slice(from, from + 12), nextCursor: from + 12 < all.length ? String(from + 12) : null, backwardsCursor: null } };
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(20_000);
+  const open = (name) => page.getByTestId("thread-entry").filter({ hasText: name }).click({ timeout: 30_000 });
+  const current = page.getByTestId("question-current");
+  const reads = (number) => current.filter({ hasText: new RegExp(`^질문 ${number}$`) }).waitFor();
+  const list = page.getByTestId("question-list");
+  const question = (number) => page.getByTestId("question").filter({ has: page.getByText(`질문 ${number}`, { exact: true }) });
+  /** 그 질문의 글이 대화의 맨 위 가까이에 멈출 때까지 기다린다. */
+  const atTop = (number) => page.waitForFunction((text) => {
+    const view = document.querySelector("[data-testid=conversation]").getBoundingClientRect();
+    const asked = [...document.querySelectorAll(".user-message")].find((message) => message.innerText.startsWith(`${text}\n`))?.getBoundingClientRect();
+    return asked && asked.top >= view.top && asked.top < view.top + 80;
+  }, `질문 ${number}`);
+
+  await open("single");
+  await page.getByText("답 1 줄 31", { exact: true }).waitFor();
+  assert.equal(await page.getByTestId("question-bar").count(), 0, "one question is already the title of the thread");
+
+  await open("long");
+  await page.getByText("답 24 줄 19", { exact: true }).waitFor();
+  await reads(24);
+  console.log("PASS the question of the answer at the end is shown");
+
+  // 앞의 답을 읽으면 줄이 그 답의 질문으로 바뀐다. 줄을 누르면 그 질문으로 간다.
+  await list.click();
+  await question(18).click();
+  await atTop(18);
+  await reads(18);
+  await page.getByTestId("conversation").evaluate((element) => { element.scrollTop += 700; });
+  await page.waitForFunction(() => [...document.querySelectorAll(".user-message")].every((message) => message.getBoundingClientRect().bottom < document.querySelector("[data-testid=conversation]").getBoundingClientRect().top || !message.innerText.startsWith("질문 18")));
+  await reads(18);
+  await current.click();
+  await atTop(18);
+  await reads(18);
+  console.log("PASS the list and the line go to a question");
+
+  // 목록은 지금 질문에서 열리고, Esc 로 닫으면 단추로 돌아온다.
+  await list.click();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-current") === "true");
+  assert.match(await page.evaluate(() => document.activeElement.textContent), /^질문 18/);
+  await page.keyboard.press("Escape");
+  await page.getByTestId("question").first().waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-testid")), "question-list");
+
+  // 아직 읽지 않은 질문은 목록에서 더 읽는다. 목록은 열린 채이다.
+  await list.click();
+  assert.equal(await page.getByTestId("question").count(), 12);
+  await page.getByTestId("question-older").click();
+  await question(1).waitFor();
+  assert.equal(await page.getByTestId("question").count(), 24);
+  assert.equal(await page.getByTestId("question-older").count(), 0);
+  await question(3).click();
+  await atTop(3);
+  await reads(3);
+  // 마지막 질문도 같은 방법으로 간다.
+  await list.click();
+  await question(24).click();
+  await atTop(24);
+  await reads(24);
+  console.log("PASS older questions are read from the list");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}

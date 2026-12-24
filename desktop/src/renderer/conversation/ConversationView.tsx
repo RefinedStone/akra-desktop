@@ -18,7 +18,7 @@ import { AgentViewCard } from "./AgentViewCard";
 import { latestViewId } from "./agentView";
 import { ConversationMenu, conversationMenuTarget, type ConversationMenuTarget } from "./ConversationMenu";
 import { copyText } from "./copyText";
-import { QuestionNavContext, questionsOf } from "./questionNav";
+import { QuestionBar } from "./QuestionBar";
 import { memoryOnLeave, newContentTurnId, restoreStep } from "./newContent";
 import { diffFileFromChange } from "./diff";
 import { DiffFileList } from "./DiffView";
@@ -35,6 +35,8 @@ const ESTIMATED_TURN_HEIGHT = 320;
 const BOTTOM_THRESHOLD_PX = 64;
 /** 답의 시작을 보일 때 그 위에 남기는 높이이다. 작업 과정의 줄이 보인다. */
 const ANSWER_MARGIN_PX = 48;
+/** 질문으로 갈 때 그 위에 두는 틈이다. 목록 위의 여백보다 작아야 맨 위에 걸친 턴이 그 질문의 턴이다. */
+const QUESTION_MARGIN_PX = 16;
 
 const STEP_ICON: Record<StepKind, IconName> = { read: "file", search: "search", edit: "pencil", command: "terminal", tool: "bolt", web: "globe" };
 const STEP_VERB: Record<StepKind, string> = { read: "읽음", search: "검색", edit: "수정", command: "실행", tool: "도구", web: "웹 검색" };
@@ -506,13 +508,12 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
   // 스레드를 새로 열면 맨 아래(최근 턴)부터 보여 준다.
   const followBottom = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
-  /** 화면 맨 위에 걸친 턴이다. 그 질문이 화면 위로 지나갔을 때만 있다 (plan 59). */
-  const [behind, setBehind] = useState<string | null>(null);
+  /** 화면 맨 위에 걸친 턴이다 (plan 59). */
+  const [topTurnId, setTopTurnId] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
   const lastScrollTop = useRef(0);
   const turns = transcript?.turns ?? [];
-  const questions = useMemo(() => questionsOf(turns), [turns]);
   const answerChannel = useMemo(() => ({
     answered: answeredAskIds(turns), answeredViews: answeredAgentIds(turns, "view"), latestView: latestViewId(turns), send: onAnswer ?? null,
   }), [turns, onAnswer]);
@@ -775,10 +776,11 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
   }
 
   const goToQuestion = (turnId: string) => {
-    const index = turns.findIndex((turn) => turn.id === turnId);
-    if (index < 0) return;
     followBottom.current = false;
-    virtualizer.scrollToIndex(index, { align: "start" });
+    virtualizer.scrollToIndex(turns.findIndex(({ id }) => id === turnId), { align: "start" });
+    // 가는 동안 이전 턴이 앞에 붙으면 순번이 바뀌므로 그릴 때마다 찾는다.
+    reveal(() => scrollRef.current?.querySelector(`.turn-row[data-index="${virtualizer.getVirtualItems().find(({ key }) => key === turnId)?.index}"] .user-message`)?.getBoundingClientRect(),
+      (rect, view) => rect.top - view.top - QUESTION_MARGIN_PX);
   };
   const unreadOlder = query.trim() !== "" && transcript.olderTurnsCursor !== null;
   if (transcript.olderTurnsCursor) hadOlder.current = true;
@@ -795,8 +797,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
       // 보던 자리를 기억한다: 화면 맨 위에 걸친 턴과 그 안의 위치이다. 목록의 `scrollOffset` 은 이 처리기보다 늦게 바뀌므로 쓰지 않는다.
       const top = virtualizer.getVirtualItemForOffset(element.scrollTop);
       position.current = followBottom.current || !top ? null : { turnId: String(top.key), offset: element.scrollTop - top.start };
-      const asked = top && element.querySelector(`.turn-row[data-index="${top.index}"] .user-message`);
-      setBehind(asked && asked.getBoundingClientRect().bottom <= element.getBoundingClientRect().top ? String(top.key) : null);
+      setTopTurnId(top ? String(top.key) : null);
     }
   };
 
@@ -804,6 +805,11 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
     <>
     {/* 대화 위의 자리이다. 다른 배너처럼 대화 상자 밖에 두어 찾기 막대와 겹치지 않는다. 제품은 비워 둔다 (plan 45). */}
     <Slot name="conversation-top" />
+    <Slot name="question-nav">
+      <QuestionBar turns={turns} topTurnId={topTurnId} onGoTo={goToQuestion} older={transcript.olderTurnsCursor ? {
+        label: loadingOlder ? "불러오는 중…" : olderError ? "이전 질문을 읽지 못함 · 다시 시도" : "이전 질문 더 보기", load: () => void loadOlder(),
+      } : null} />
+    </Slot>
     <div className="conversation-wrap">
       {findOpen && (
         <div className="find-bar" role="search" data-testid="find-bar">
@@ -913,9 +919,6 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
           <Slot name="conversation-end" />
         </div>
       </section>
-      {!findOpen && <QuestionNavContext.Provider value={{ questions, behind, goTo: goToQuestion, loadOlder: transcript.olderTurnsCursor ? () => void loadOlder() : null }}>
-        <Slot name="question-nav" />
-      </QuestionNavContext.Provider>}
       {!atBottom && (
         <button
           type="button"
