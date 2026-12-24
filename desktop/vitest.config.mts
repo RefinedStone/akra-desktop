@@ -6,7 +6,7 @@ import { configDefaults, defineConfig } from "vitest/config";
  * 시험이 끝난 뒤에 적은 worker 로 돈다.
  *
  * 2026-11-26 측정(24 코어 Windows, 다른 일 없음): 나누기 전 전체 실행 6 건 timeout. 나눈 뒤 5 회 연속 0 건, 가장 느린 시험
- * 4.8 초. 각 파일의 첫 시험은 기준 저장소를 만드는 일까지 한다. 부하가 있는 기계와 CI 의 여유로 이 묶음만 15 초를 준다.
+ * 4.8 초. 각 파일의 첫 시험은 기준 저장소를 만드는 일까지 한다.
  */
 const REAL_GIT_TESTS = [
   "test/gitStatus.test.ts",
@@ -17,11 +17,18 @@ const REAL_GIT_TESTS = [
   "test/realignGitEnvironment.test.ts",
 ];
 const REAL_GIT_WORKERS = 2;
-const REAL_GIT_TEST_TIMEOUT_MS = 15_000;
+
+/**
+ * 부하가 있는 기계와 CI 의 여유이다. 기본값 5 초는 실제 파일, 프로세스, 타입 검사를 쓰는 시험에 모자란다.
+ * 2026-12-25 측정(같은 PC 에서 전체 실행 4 건을 함께 실행): 5 초 제한에 걸린 실패 12 건.
+ */
+const TEST_TIMEOUT_MS = 15_000;
 
 export default defineConfig({
   test: {
     environment: "node",
+    testTimeout: TEST_TIMEOUT_MS,
+    hookTimeout: TEST_TIMEOUT_MS,
     coverage: {
       provider: "v8",
       reporter: ["lcov"],
@@ -44,8 +51,6 @@ export default defineConfig({
           name: "real-git",
           include: REAL_GIT_TESTS,
           maxWorkers: REAL_GIT_WORKERS,
-          testTimeout: REAL_GIT_TEST_TIMEOUT_MS,
-          hookTimeout: REAL_GIT_TEST_TIMEOUT_MS,
           sequence: { groupOrder: 1 },
         },
       },

@@ -7,6 +7,9 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { GoalPageActivity, sampleGoalPage } from "../src/main/goalPageActivity";
 
+/** 한 단계는 보통 0.3초이다. `vi.waitFor` 의 기본 1초는 다른 시험과 함께 도는 CI 에서 모자란다. */
+const WAIT = { timeout: 5_000 };
+
 afterEach(() => { vi.unstubAllGlobals(); });
 
 test("plan40 activity advances only when the bound answer grows", () => {
@@ -110,7 +113,7 @@ test.each([
       expect(await driver.dispatch("observe", "goal-1")).toMatchObject({
         phase: "working", pageActivity: { observedAt: now, roomMatch: true, draft: false },
       });
-    });
+    }, WAIT);
     answerLength = 6;
     expireRead = true;
     expect(await driver.dispatch("observe", "goal-1")).not.toHaveProperty("pageActivity");
@@ -128,7 +131,7 @@ test.each([
         phase: "blocked", delivery: "not_sent",
         reason: next === "draft" ? "chat_previous_draft_present" : "chat_previous_turn_unknown",
       });
-    });
+    }, WAIT);
     expect(sends).toBe(1);
     expect(presses).toBe(afterPress ? 1 : 0);
     expect(releases).toBe(0);
@@ -188,7 +191,7 @@ test.each(["", "about:blank", "hydrating", "cold draft", "draft at focus", "diff
       await driver.dispatch("submit", "goal-1", "plan");
       await vi.waitFor(async () => {
         expect(await driver.dispatch("observe", "goal-1")).toMatchObject({ phase: "complete" });
-      });
+      }, WAIT);
       await driver.close();
       url = scenario === "different" ? "https://chatgpt.com/c/87654321-1234-1234-1234-123456789abc"
         : scenario === "draft" || scenario === "other turn" ? href
@@ -204,7 +207,7 @@ test.each(["", "about:blank", "hydrating", "cold draft", "draft at focus", "diff
         expect(await driver.dispatch("observe", "goal-2")).toMatchObject(sendsAfterRestore
           ? { phase: "complete" }
           : { delivery: "not_sent", phase: "blocked", reason: hasDraft ? "chat_previous_draft_present" : "chat_previous_turn_changed" });
-      });
+      }, WAIT);
       expect(loads).toEqual(sendsAfterRestore || scenario === "cold draft" || scenario === "draft at focus" ? [href] : []);
       expect(sends).toBe(sendsAfterRestore ? 2 : 1);
       if (scenario === "cold draft") expect(focuses).toBe(0);
