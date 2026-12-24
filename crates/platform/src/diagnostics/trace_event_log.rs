@@ -1277,7 +1277,7 @@ impl TraceDirectoryIdentity {
         }
         #[cfg(windows)]
         {
-            retry_identity(|| validate_windows_path_identity(path, &self.directory, true))
+            validate_windows_path_identity(path, &self.directory, true)
                 .map_err(|error| error.to_string())?;
             if self.require_current_owner {
                 validate_windows_private_owner_and_acl(path, &self.directory)
@@ -1363,7 +1363,7 @@ fn prepare_trace_directory(
     validate_trace_directory_component_ownership(&absolute, &opened_metadata)?;
     #[cfg(windows)]
     {
-        retry_identity(|| validate_windows_path_identity(&absolute, &directory, true))
+        validate_windows_path_identity(&absolute, &directory, true)
             .map_err(|error| error.to_string())?;
         if private {
             set_windows_private_acl(&directory, true).map_err(|error| error.to_string())?;
@@ -1480,12 +1480,12 @@ fn create_private_directory_component(path: &Path) -> Result<(), String> {
                     path.display()
                 )
             })?;
-        retry_identity(|| validate_windows_path_identity(path, &directory, true))
+        validate_windows_path_identity(path, &directory, true)
             .map_err(|error| error.to_string())?;
         set_windows_private_acl(&directory, true).map_err(|error| error.to_string())?;
         validate_windows_private_owner_and_acl(path, &directory)
             .map_err(|error| error.to_string())?;
-        retry_identity(|| validate_windows_path_identity(path, &directory, true))
+        validate_windows_path_identity(path, &directory, true)
             .map_err(|error| error.to_string())?;
     }
     Ok(())

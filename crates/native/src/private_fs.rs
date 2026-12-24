@@ -18,8 +18,8 @@ pub const WINDOWS_WRITE_DAC: u32 = 0x0004_0000;
 const IDENTITY_ATTEMPTS: usize = 8;
 const IDENTITY_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(5);
 
-/// The identity check compares timestamps too, so a concurrent writer can fail it once. A replaced object
-/// fails every attempt.
+/// The identity check of a file compares timestamps too, so a concurrent writer can fail it once. A replaced
+/// object fails every attempt.
 pub fn retry_identity(mut check: impl FnMut() -> Result<()>) -> Result<()> {
     for _ in 1..IDENTITY_ATTEMPTS {
         if check().is_ok() {
@@ -91,16 +91,6 @@ fn validate_windows_shared_directory_snapshots(
     expected: WindowsFileIdentitySnapshot,
     current: WindowsFileIdentitySnapshot,
 ) -> Result<()> {
-    // Child creation can grow NTFS directory metadata (observed size 0 -> 4096 -> 8192),
-    // in addition to updating write/change times. None of these three fields identifies
-    // a shared directory. Keep volume/file ID, creation time, attributes and link count strict.
-    // Existing file/store/owned-child validators still compare the complete snapshot.
-    let content_metadata_ignored = WindowsFileIdentitySnapshot {
-        size: expected.size,
-        last_write_time: expected.last_write_time,
-        change_time: expected.change_time,
-        ..current
-    };
     let expected_directory = expected.attributes & WINDOWS_FILE_ATTRIBUTE_DIRECTORY != 0;
     let current_directory = current.attributes & WINDOWS_FILE_ATTRIBUTE_DIRECTORY != 0;
     let expected_reparse = expected.attributes & WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT != 0;
@@ -109,7 +99,7 @@ fn validate_windows_shared_directory_snapshots(
         || !current_directory
         || expected_reparse
         || current_reparse
-        || expected != content_metadata_ignored
+        || !same_windows_directory(expected, current)
     {
         return Err(anyhow!(
             "shared Windows directory handles do not identify the same non-reparse object \
@@ -132,6 +122,22 @@ fn validate_windows_shared_directory_snapshots(
         ));
     }
     Ok(())
+}
+
+/// Child creation can grow NTFS directory metadata (observed size 0 -> 4096 -> 8192), in addition to
+/// updating write/change times. None of these three fields identifies a directory. Volume/file ID,
+/// creation time, attributes and link count stay strict. A file is compared by its complete snapshot.
+fn same_windows_directory(
+    expected: WindowsFileIdentitySnapshot,
+    current: WindowsFileIdentitySnapshot,
+) -> bool {
+    expected
+        == WindowsFileIdentitySnapshot {
+            size: expected.size,
+            last_write_time: expected.last_write_time,
+            change_time: expected.change_time,
+            ..current
+        }
 }
 
 pub fn validate_windows_path_identity_only(
@@ -420,10 +426,15 @@ fn validate_windows_identity_snapshot_with_link_policy(
             && (!require_single_link
                 || expected.number_of_links == 1 && current.number_of_links == 1)
     };
+    let same = if directory {
+        same_windows_directory(expected, current)
+    } else {
+        expected == current
+    };
     if expected.attributes & WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT != 0
         || current.attributes & WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT != 0
         || !expected_type
-        || expected != current
+        || !same
     {
         return Err(anyhow!(
             "private Windows handles do not identify the same unchanged object"
@@ -1148,6 +1159,46 @@ mod shared_directory_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_written_folder_keeps_its_identity_but_a_replacement_or_a_written_file_does_not() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let open = |path: &Path| {
+            std::fs::OpenOptions::new()
+                .access_mode(WINDOWS_GENERIC_READ | WINDOWS_GENERIC_WRITE)
+                .share_mode(WINDOWS_FILE_SHARE_ALL)
+                .custom_flags(WINDOWS_FILE_FLAG_BACKUP_SEMANTICS)
+                .open(path)
+                .unwrap()
+        };
+        let root =
+            std::env::temp_dir().join(format!("akra-folder-{:032x}", rand::random::<u128>()));
+        let folder = root.join("folder");
+        let file = root.join("file");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&file, b"x").unwrap();
+        // NTFS can delay the time change of a new child. This sets the same fields at once.
+        let written = |path: &Path| {
+            let opened = open(path);
+            let before = windows_file_identity_snapshot(&opened).unwrap();
+            opened.set_modified(std::time::UNIX_EPOCH).unwrap();
+            assert_ne!(windows_file_identity_snapshot(&opened).unwrap(), before);
+            (opened, before)
+        };
+
+        let (opened, before) = written(&folder);
+        validate_windows_identity_snapshot(before, &opened, true).unwrap();
+        let (changed, before) = written(&file);
+        assert!(validate_windows_identity_snapshot(before, &changed, false).is_err());
+
+        std::fs::rename(&folder, root.join("moved")).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        assert!(validate_windows_path_identity_only(&folder, &opened, true).is_err());
+
+        drop((opened, changed));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

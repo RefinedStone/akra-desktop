@@ -495,7 +495,7 @@ fn validate_source_objects(path: &Path) -> Result<()> {
             .share_mode(WINDOWS_FILE_SHARE_ALL)
             .custom_flags(WINDOWS_FILE_FLAG_OPEN_REPARSE_POINT | WINDOWS_FILE_FLAG_BACKUP_SEMANTICS)
             .open(path)?;
-        retry_identity(|| validate_windows_path_identity(path, &file, true))?;
+        validate_windows_path_identity(path, &file, true)?;
     }
     for file in ["alternates", "http-alternates"] {
         require_missing(&path.join("info").join(file))?;

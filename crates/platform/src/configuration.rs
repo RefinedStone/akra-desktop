@@ -1842,10 +1842,7 @@ fn validate_config_parent_for_read(path: &Path, scope: ConfigScope) -> Result<()
                     parent.display()
                 )
             })?;
-        // 다른 writer 가 이 폴더에 파일을 만들면 폴더의 수정 시각이 바뀌어 확인이 한 번 실패할 수 있다.
-        crate::private_fs::retry_identity(|| {
-            crate::private_fs::validate_windows_path_identity_only(parent, &directory, true)
-        })?;
+        crate::private_fs::validate_windows_path_identity_only(parent, &directory, true)?;
         if scope == ConfigScope::Global {
             crate::private_fs::validate_windows_private_owner_and_acl(parent, &directory)?;
         }
@@ -2140,10 +2137,7 @@ fn ensure_config_parent(path: &Path, scope: ConfigScope) -> Result<()> {
                     parent.display()
                 )
             })?;
-        // 다른 writer 가 이 폴더에 파일을 만들면 폴더의 수정 시각이 바뀌어 확인이 한 번 실패할 수 있다.
-        crate::private_fs::retry_identity(|| {
-            crate::private_fs::validate_windows_path_identity_only(parent, &directory, true)
-        })?;
+        crate::private_fs::validate_windows_path_identity_only(parent, &directory, true)?;
         crate::private_fs::set_windows_private_acl(&directory, true)?;
     }
     Ok(())
