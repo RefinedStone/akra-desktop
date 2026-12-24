@@ -4,8 +4,7 @@ use crate::application::port::task_evidence_maintenance_contract::{
 };
 use std::sync::atomic::Ordering;
 
-pub(crate) mod fixtures;
-use fixtures::{Fixture, count, terminal_result};
+use super::test_support::{Fixture, count, terminal_result};
 
 #[test]
 fn preview_keeps_observation_inside_read_guard_and_freezes_pagination_time() {

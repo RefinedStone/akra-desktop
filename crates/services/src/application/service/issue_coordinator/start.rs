@@ -9,14 +9,14 @@ use crate::domain::issue_automation::decision::{
 use crate::domain::issue_automation::triage::IssueTriageAssessment;
 
 #[derive(Clone, Copy)]
-pub(super) enum StartAuthorization<'a> {
+pub enum StartAuthorization<'a> {
     Human(&'a IssueDecisionRequest),
     TimeoutDefault(&'a IssueDecisionRequest),
     TimeoutArbiter(&'a IssueDecisionRequest),
     Policy(&'a IssueDecisionBasis),
 }
 
-pub(super) struct StartContext<'a> {
+pub struct StartContext<'a> {
     pub authorization: StartAuthorization<'a>,
     pub now_unix_ms: u64,
     pub execution_enabled: bool,

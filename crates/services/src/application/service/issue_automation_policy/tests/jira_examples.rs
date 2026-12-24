@@ -4,7 +4,7 @@ use crate::domain::issue_work::IssueProvider;
 fn examples() -> Vec<&'static str> {
     const DOCUMENT: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/docs/reference/issue-jira-cloud.md"
+        "/../../docs/reference/issue-jira-cloud.md"
     ));
     let examples = DOCUMENT
         .split("```toml\n")

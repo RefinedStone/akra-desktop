@@ -62,7 +62,7 @@ pub struct PrCreationOfferService {
 }
 
 impl PrCreationOfferService {
-    pub(crate) fn new(
+    pub fn new(
         journal: Arc<dyn PrCreationOfferJournalPort>,
         evidence: Arc<dyn PrCreationEvidencePort>,
         review: Arc<dyn PrFlowReviewPort>,
@@ -86,7 +86,7 @@ impl PrCreationOfferService {
      * 여기에 오지 않는다: 입력은 어댑터가 정규화한 명령 항목뿐이다. 명령 폴더의 작업 트리는 대화 폴더의 작업 트리와
      * 같아야 한다: 다른 저장소나 다른 작업 트리에서 만든 PR 은 이 대화의 제안이 아니다.
      */
-    pub(crate) fn correlate(
+    pub fn correlate(
         evidence: &dyn PrCreationEvidencePort,
         folder: &str,
         command: &ObservedCommand,

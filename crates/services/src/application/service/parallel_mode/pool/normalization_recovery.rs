@@ -9,8 +9,6 @@ use super::super::git_sequence::{
     GitCommandSequenceReport, GitCommandStep, GitCommandStepReport, run_git_sequence,
 };
 use super::paths::{git_dir_has_pending_operation_with_runtime, resolve_git_dir_with_runtime};
-#[cfg(test)]
-use super::worktree_paths_match;
 use super::{
     PoolMutationLock, SlotGitStatus, git_command_directory, git_worktree_destination,
     inspect_slot_git_status_with_runtime, parse_worktree_records,
@@ -38,7 +36,7 @@ struct NormalizationPathProof {
     index_oid: String,
 }
 
-pub(super) struct NormalizationRecoveryRequest<'a> {
+pub struct NormalizationRecoveryRequest<'a> {
     pub(super) repo_root: &'a str,
     pub(super) pool_root: &'a Path,
     pub(super) slot_id: &'a str,
@@ -47,7 +45,7 @@ pub(super) struct NormalizationRecoveryRequest<'a> {
     pub(super) target_ref: &'a str,
 }
 
-pub(super) struct NormalizationRecoveryOutcome {
+pub struct NormalizationRecoveryOutcome {
     pub(super) report: GitCommandSequenceReport,
     pub(super) quarantine_path: Option<PathBuf>,
 }
@@ -233,7 +231,11 @@ fn quarantine_slot_and_replace(
         let git_replacement_path = git_worktree_path(&canonical_repo_root, &replacement_path)?;
         let staging_directory = runtime.create_private_staging_directory(&replacement_path)?;
         mutation_lock.verify_pool_root(request.pool_root)?;
-        run_before_normalization_staging_provision_hook(request.slot_path, &replacement_path);
+        run_before_normalization_staging_provision_hook(
+            runtime,
+            request.slot_path,
+            &replacement_path,
+        );
         staging_directory.verify()?;
         let mut report = run_git_sequence(
             runtime,
@@ -278,7 +280,7 @@ fn quarantine_slot_and_replace(
             return Ok(report);
         }
 
-        run_before_normalization_quarantine_hook(request.slot_path);
+        run_before_normalization_quarantine_hook(runtime, request.slot_path);
         let pre_move_validation = (|| {
             mutation_lock.verify_pool_root(request.pool_root)?;
             recheck_unowned_authority()?;
@@ -452,7 +454,7 @@ fn quarantine_slot_and_replace(
     }
 }
 
-pub(in crate::application::service::parallel_mode) fn normalization_quarantine_path(
+pub fn normalization_quarantine_path(
     pool_root: &Path,
     slot_id: &str,
     source_oid: &str,
@@ -1111,31 +1113,31 @@ fn successful_ascii_stdout(output: ParallelCommandOutput) -> Option<String> {
         .then(|| value.to_ascii_lowercase())
 }
 
-#[cfg(test)]
-type BeforeQuarantineHook = Box<dyn FnOnce(&Path) + Send + 'static>;
+#[cfg(any(test, feature = "test-support"))]
+pub type BeforeQuarantineHook = Box<dyn FnOnce(&Path) + Send + 'static>;
 
-#[cfg(test)]
-static BEFORE_NORMALIZATION_QUARANTINE_HOOK: std::sync::Mutex<
+#[cfg(any(test, feature = "test-support"))]
+pub static BEFORE_NORMALIZATION_QUARANTINE_HOOK: std::sync::Mutex<
     Vec<(PathBuf, BeforeQuarantineHook)>,
 > = std::sync::Mutex::new(Vec::new());
 
-#[cfg(test)]
-static AFTER_NORMALIZATION_QUARANTINE_MOVE_HOOK: std::sync::Mutex<
+#[cfg(any(test, feature = "test-support"))]
+pub static AFTER_NORMALIZATION_QUARANTINE_MOVE_HOOK: std::sync::Mutex<
     Vec<(PathBuf, BeforeQuarantineHook)>,
 > = std::sync::Mutex::new(Vec::new());
 
-#[cfg(test)]
-static BEFORE_NORMALIZATION_ATOMIC_RENAME_HOOK: std::sync::Mutex<
+#[cfg(any(test, feature = "test-support"))]
+pub static BEFORE_NORMALIZATION_ATOMIC_RENAME_HOOK: std::sync::Mutex<
     Vec<(PathBuf, BeforeQuarantineHook)>,
 > = std::sync::Mutex::new(Vec::new());
 
-#[cfg(test)]
-static BEFORE_NORMALIZATION_STAGING_PROVISION_HOOK: std::sync::Mutex<
+#[cfg(any(test, feature = "test-support"))]
+pub static BEFORE_NORMALIZATION_STAGING_PROVISION_HOOK: std::sync::Mutex<
     Vec<(PathBuf, BeforeQuarantineHook)>,
 > = std::sync::Mutex::new(Vec::new());
 
-#[cfg(test)]
-pub(in crate::application::service::parallel_mode) fn install_before_normalization_quarantine_hook(
+#[cfg(any(test, feature = "test-support"))]
+pub fn install_before_normalization_quarantine_hook(
     slot_path: &Path,
     hook: impl FnOnce(&Path) + Send + 'static,
 ) {
@@ -1145,8 +1147,8 @@ pub(in crate::application::service::parallel_mode) fn install_before_normalizati
         .push((slot_path.to_path_buf(), Box::new(hook)));
 }
 
-#[cfg(test)]
-pub(in crate::application::service::parallel_mode) fn install_after_normalization_quarantine_move_hook(
+#[cfg(any(test, feature = "test-support"))]
+pub fn install_after_normalization_quarantine_move_hook(
     slot_path: &Path,
     hook: impl FnOnce(&Path) + Send + 'static,
 ) {
@@ -1156,8 +1158,8 @@ pub(in crate::application::service::parallel_mode) fn install_after_normalizatio
         .push((slot_path.to_path_buf(), Box::new(hook)));
 }
 
-#[cfg(all(test, unix))]
-pub(in crate::application::service::parallel_mode) fn install_before_normalization_atomic_rename_hook(
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub fn install_before_normalization_atomic_rename_hook(
     destination: &Path,
     hook: impl FnOnce(&Path) + Send + 'static,
 ) {
@@ -1167,8 +1169,8 @@ pub(in crate::application::service::parallel_mode) fn install_before_normalizati
         .push((destination.to_path_buf(), Box::new(hook)));
 }
 
-#[cfg(all(test, unix))]
-pub(in crate::application::service::parallel_mode) fn install_before_normalization_staging_provision_hook(
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub fn install_before_normalization_staging_provision_hook(
     slot_path: &Path,
     hook: impl FnOnce(&Path) + Send + 'static,
 ) {
@@ -1178,15 +1180,20 @@ pub(in crate::application::service::parallel_mode) fn install_before_normalizati
         .push((slot_path.to_path_buf(), Box::new(hook)));
 }
 
-#[cfg(test)]
-fn run_before_normalization_quarantine_hook(slot_path: &Path) {
+#[cfg(any(test, feature = "test-support"))]
+fn run_before_normalization_quarantine_hook(
+    runtime: &dyn ParallelModeRuntimePort,
+    slot_path: &Path,
+) {
     let hook = {
         let mut guard = BEFORE_NORMALIZATION_QUARANTINE_HOOK
             .lock()
             .expect("normalization quarantine test hook should not be poisoned");
         guard
             .iter()
-            .position(|(expected_path, _)| worktree_paths_match(expected_path, slot_path))
+            .position(|(expected_path, _)| {
+                worktree_paths_match_with_runtime(runtime, expected_path, slot_path)
+            })
             .map(|position| guard.swap_remove(position).1)
     };
     if let Some(hook) = hook {
@@ -1194,7 +1201,7 @@ fn run_before_normalization_quarantine_hook(slot_path: &Path) {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn run_after_normalization_quarantine_move_hook(slot_path: &Path) {
     let hook = {
         let mut guard = AFTER_NORMALIZATION_QUARANTINE_MOVE_HOOK
@@ -1210,7 +1217,7 @@ fn run_after_normalization_quarantine_move_hook(slot_path: &Path) {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn run_before_normalization_atomic_rename_hook(destination: &Path) {
     let hook = {
         let mut guard = BEFORE_NORMALIZATION_ATOMIC_RENAME_HOOK
@@ -1226,15 +1233,21 @@ fn run_before_normalization_atomic_rename_hook(destination: &Path) {
     }
 }
 
-#[cfg(test)]
-fn run_before_normalization_staging_provision_hook(slot_path: &Path, replacement_path: &Path) {
+#[cfg(any(test, feature = "test-support"))]
+fn run_before_normalization_staging_provision_hook(
+    runtime: &dyn ParallelModeRuntimePort,
+    slot_path: &Path,
+    replacement_path: &Path,
+) {
     let hook = {
         let mut guard = BEFORE_NORMALIZATION_STAGING_PROVISION_HOOK
             .lock()
             .expect("normalization staging test hook should not be poisoned");
         guard
             .iter()
-            .position(|(expected_path, _)| worktree_paths_match(expected_path, slot_path))
+            .position(|(expected_path, _)| {
+                worktree_paths_match_with_runtime(runtime, expected_path, slot_path)
+            })
             .map(|position| guard.swap_remove(position).1)
     };
     if let Some(hook) = hook {
@@ -1242,14 +1255,23 @@ fn run_before_normalization_staging_provision_hook(slot_path: &Path, replacement
     }
 }
 
-#[cfg(not(test))]
-fn run_before_normalization_quarantine_hook(_slot_path: &Path) {}
+#[cfg(not(any(test, feature = "test-support")))]
+fn run_before_normalization_quarantine_hook(
+    _runtime: &dyn ParallelModeRuntimePort,
+    _slot_path: &Path,
+) {
+}
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn run_after_normalization_quarantine_move_hook(_slot_path: &Path) {}
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn run_before_normalization_atomic_rename_hook(_destination: &Path) {}
 
-#[cfg(not(test))]
-fn run_before_normalization_staging_provision_hook(_slot_path: &Path, _replacement_path: &Path) {}
+#[cfg(not(any(test, feature = "test-support")))]
+fn run_before_normalization_staging_provision_hook(
+    _runtime: &dyn ParallelModeRuntimePort,
+    _slot_path: &Path,
+    _replacement_path: &Path,
+) {
+}

@@ -32,7 +32,7 @@ use crate::domain::planning::{
  * confirmation을 막는 guard로 작동하게 한다.
  */
 
-mod draft;
+pub mod draft;
 
 use self::draft::normalize_prompt;
 pub use self::draft::{LocalPromptTaskDraftGenerator, PlanningTaskIntakeGenerationRequest};
@@ -522,21 +522,15 @@ fn build_preview_lines(draft: &PlanningTaskIntakeDraft) -> Vec<String> {
 // shared fixture는 sibling intake test에 공개해 generator와 validator expectation을 맞춘다.
 pub(super) mod tests {
     use chrono::{TimeZone, Utc};
-    use std::fs;
-    use std::path::PathBuf;
-    use std::sync::Arc;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
         LocalPromptTaskDraftGenerator, PlanningTaskIntakeGenerationRequest,
-        PlanningTaskIntakeRequest, PlanningTaskIntakeService, PlanningTaskIntakeValidationError,
+        PlanningTaskIntakeRequest, PlanningTaskIntakeValidationError,
         PlanningTaskIntakeValidationService, required_workspace_body, task_intake_repair_guidance,
     };
-    use crate::adapter::outbound::filesystem::planning_workspace::FilesystemPlanningWorkspaceAdapter;
-    use crate::application::port::outbound::planning_task_repository_port::NoopPlanningTaskRepositoryPort;
+
     use crate::application::port::outbound::planning_workspace_port::PlanningWorkspaceLoadRecord;
-    use crate::application::service::planning::runtime::validation::PlanningValidationService;
-    use crate::domain::planning::PriorityQueueService;
+
     use crate::domain::planning::RESULT_OUTPUT_FILE_PATH;
     use crate::domain::planning::{
         DirectionCatalogDocument, DirectionDefinition, DirectionState, QueueIdleConfig,
@@ -583,15 +577,6 @@ pub(super) mod tests {
         }
     }
 
-    fn intake_service() -> PlanningTaskIntakeService {
-        PlanningTaskIntakeService::new(
-            Arc::new(FilesystemPlanningWorkspaceAdapter::new()),
-            Arc::new(NoopPlanningTaskRepositoryPort),
-            PlanningValidationService::new(),
-            PriorityQueueService::new(),
-        )
-    }
-
     fn draft_for(prompt: &str) -> super::PlanningTaskIntakeDraft {
         LocalPromptTaskDraftGenerator::new()
             .generate(&PlanningTaskIntakeGenerationRequest {
@@ -603,78 +588,12 @@ pub(super) mod tests {
             .expect("draft should generate")
     }
 
-    struct TempIntakeWorkspace {
-        path: PathBuf,
-        path_text: String,
-    }
-
-    impl TempIntakeWorkspace {
-        fn new(prefix: &str) -> Self {
-            let suffix = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .expect("system clock should be valid")
-                .as_nanos();
-            let path = std::env::temp_dir().join(format!("{prefix}-{suffix}"));
-            fs::create_dir_all(&path).expect("temp intake workspace should be created");
-            let path_text = path.display().to_string();
-            Self { path, path_text }
-        }
-
-        fn path_str(&self) -> &str {
-            &self.path_text
-        }
-    }
-
-    impl Drop for TempIntakeWorkspace {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.path);
-        }
-    }
-
     #[test]
     fn validation_error_converts_to_user_facing_anyhow_message() {
         let error =
             PlanningTaskIntakeValidationError::new("custom", "custom intake failure").into_anyhow();
 
         assert_eq!(error.to_string(), "custom intake failure");
-    }
-
-    #[test]
-    fn prepare_task_intake_rejects_blank_prompt_before_loading_workspace() {
-        let error = intake_service()
-            .prepare_task_intake(request(" \n\t "))
-            .expect_err("blank prompt should reject before context loading");
-
-        assert_eq!(
-            error.to_string(),
-            "Type a task prompt before previewing runtime intake."
-        );
-    }
-
-    #[test]
-    fn prepare_and_commit_task_intake_round_trip_through_mutation_preview() {
-        let workspace = TempIntakeWorkspace::new("planning-intake-round-trip");
-        let service = intake_service();
-        let mut intake_request = request("Ship the planning intake coverage slice");
-        intake_request.workspace_directory = workspace.path_str().to_string();
-
-        let proposal = service
-            .prepare_task_intake(intake_request)
-            .expect("task intake proposal should prepare");
-        let commit = service
-            .commit_task_intake(&proposal)
-            .expect("task intake proposal should commit");
-
-        assert_eq!(commit.committed_task_id, proposal.draft.task.id);
-        assert!(commit.task_authority_committed);
-        assert!(commit.committed_planning_revision > proposal.observed_planning_revision);
-        assert!(commit.queue_head.is_some());
-        assert!(
-            proposal
-                .preview_lines
-                .iter()
-                .any(|line| line.contains("Ship the planning intake coverage slice"))
-        );
     }
 
     #[test]

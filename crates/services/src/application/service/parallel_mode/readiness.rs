@@ -1,9 +1,3 @@
-#[cfg(test)]
-use super::{
-    remote_branch_name, try_parallel_mode_integration_branch_for_repo, try_push_remote_name,
-};
-#[cfg(test)]
-use crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter;
 use crate::application::port::outbound::parallel_mode_runtime_port::ParallelModeRuntimePort;
 use crate::application::port::outbound::planning_authority_port::PlanningAuthorityPort;
 use crate::application::service::planning::{
@@ -25,17 +19,12 @@ pub(super) fn detect_git_repo_root_with_runtime(
     runtime.detect_git_repo_root(workspace_dir)
 }
 
-#[cfg(test)]
-pub(super) fn detect_git_repo_root(workspace_dir: &str) -> Option<String> {
-    GitParallelModeRuntimeAdapter::new().detect_git_repo_root(workspace_dir)
-}
-
 /*
 git worktree capability는 이 repository가 `git worktree list --porcelain`을 실행할 수 있는지
 확인한다. pool slot은 모두 git worktree로 만들어지므로, 이 명령이 실패하면
 slot provision/reconcile/inspection 전체가 신뢰할 수 없다.
 */
-pub(super) fn inspect_git_worktree(
+pub fn inspect_git_worktree(
     runtime: &dyn ParallelModeRuntimePort,
     repo_root: &str,
 ) -> ParallelModeCapabilitySnapshot {
@@ -69,69 +58,6 @@ akra branch capability는 pool baseline이 될 표준 integration branch가 conf
 `ls-remote`를 사용한다. Akra는 현재 HEAD에서 integration branch를 암묵적으로 만들거나 push하지
 않으며, 원격 branch가 없으면 운영자가 명시적으로 준비할 때까지 병렬 모드를 막는다.
 */
-#[cfg(test)]
-pub(super) fn inspect_akra_branch(
-    runtime: &dyn ParallelModeRuntimePort,
-    repo_root: &str,
-) -> ParallelModeCapabilitySnapshot {
-    let push_remote = match try_push_remote_name(repo_root) {
-        Ok(push_remote) => push_remote,
-        Err(detail) => {
-            return ParallelModeCapabilitySnapshot::new(
-                ParallelModeCapabilityKey::AkraBranch,
-                ParallelModeCapabilityState::Blocked,
-                detail,
-                Some(
-                    "repair the explicit push remote setting before enabling parallel mode"
-                        .to_string(),
-                ),
-            );
-        }
-    };
-    let integration_branch = match try_parallel_mode_integration_branch_for_repo(repo_root) {
-        Ok(integration_branch) => integration_branch,
-        Err(detail) => {
-            return ParallelModeCapabilitySnapshot::new(
-                ParallelModeCapabilityKey::AkraBranch,
-                ParallelModeCapabilityState::Blocked,
-                detail,
-                Some(
-                    "repair the explicit integration branch setting before enabling parallel mode"
-                        .to_string(),
-                ),
-            );
-        }
-    };
-    let remote_branch = remote_branch_name(push_remote.as_str(), &integration_branch);
-    if runtime.command_succeeds(
-        "git",
-        &[
-            "-C",
-            repo_root,
-            "ls-remote",
-            "--exit-code",
-            "--heads",
-            push_remote.as_str(),
-            &format!("refs/heads/{integration_branch}"),
-        ],
-    ) {
-        return ParallelModeCapabilitySnapshot::new(
-            ParallelModeCapabilityKey::AkraBranch,
-            ParallelModeCapabilityState::Ready,
-            format!("{remote_branch} is available"),
-            None,
-        );
-    }
-
-    ParallelModeCapabilitySnapshot::new(
-        ParallelModeCapabilityKey::AkraBranch,
-        ParallelModeCapabilityState::Blocked,
-        format!("required remote integration branch `{remote_branch}` is unavailable"),
-        Some(format!(
-            "create `{integration_branch}` on remote `{push_remote}` explicitly, then fetch it before enabling parallel mode"
-        )),
-    )
-}
 
 /*
 push remote capability는 distributor가 source branch와 integration branch를 원격에 push할 수
@@ -140,204 +66,18 @@ branch가 있으면 기본적으로 `git push --dry-run`까지 실행해 SSH/HTT
 git push 경로로 확인한다. degraded는 병렬 모드 자체를 완전히 막지는 않지만, delivery 자동화가
 나중에 blocked될 수 있음을 supervisor에 보여 준다.
 */
-#[cfg(test)]
-pub(super) fn inspect_push_remote(
-    runtime: &dyn ParallelModeRuntimePort,
-    repo_root: &str,
-) -> ParallelModeCapabilitySnapshot {
-    /*
-    Remote absence is degraded, not blocked, because local-only inspection and
-    pool supervision can still run. The distributor will later surface a harder
-    delivery failure only if a commit-ready result actually needs GitHub push.
-    */
-    let push_remote = match try_push_remote_name(repo_root) {
-        Ok(push_remote) => push_remote,
-        Err(detail) => {
-            return ParallelModeCapabilitySnapshot::new(
-                ParallelModeCapabilityKey::PushRemote,
-                ParallelModeCapabilityState::Blocked,
-                detail,
-                Some("repair the explicit push remote setting".to_string()),
-            );
-        }
-    };
-    let Some(push_url) = runtime.run_command(
-        "git",
-        &[
-            "-C",
-            repo_root,
-            "remote",
-            "get-url",
-            "--push",
-            push_remote.as_str(),
-        ],
-        None,
-    ) else {
-        return ParallelModeCapabilitySnapshot::new(
-            ParallelModeCapabilityKey::PushRemote,
-            ParallelModeCapabilityState::Degraded,
-            format!("push remote `{}` is not configured", push_remote),
-            Some(
-                "add a push remote or keep supersession in local-only inspection mode".to_string(),
-            ),
-        );
-    };
-
-    let credential_detail = if let Some((host, path)) = parse_https_remote(&push_url) {
-        /*
-        credential fill is a local probe for the exact host/path distributor push
-        will hit. It catches the common "remote exists but no noninteractive
-        credential is configured" case before a network push is attempted.
-        */
-        let Some(credentials) = runtime.run_command_with_stdin(
-            "git",
-            &["credential", "fill"],
-            &format!("protocol=https\nhost={host}\npath={path}\n\n"),
-        ) else {
-            return ParallelModeCapabilitySnapshot::new(
-                ParallelModeCapabilityKey::PushRemote,
-                ParallelModeCapabilityState::Degraded,
-                "git credentials are not available for the push remote",
-                Some(
-                    "restore push credentials before relying on distributor automation".to_string(),
-                ),
-            );
-        };
-        let Some(username) = credentials.lines().find_map(|line| {
-            line.strip_prefix("username=")
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string)
-        }) else {
-            return ParallelModeCapabilitySnapshot::new(
-                ParallelModeCapabilityKey::PushRemote,
-                ParallelModeCapabilityState::Degraded,
-                "push remote exists but no username was resolved",
-                Some(
-                    "restore repository credentials before relying on distributor automation"
-                        .to_string(),
-                ),
-            );
-        };
-        Some(format!("credential user: {username}"))
-    } else {
-        None
-    };
-
-    if let Some(current_branch) =
-        runtime.run_command("git", &["-C", repo_root, "branch", "--show-current"], None)
-    {
-        let refspec = format!("HEAD:refs/heads/{current_branch}");
-        if runtime.command_succeeds(
-            "git",
-            &[
-                "-C",
-                repo_root,
-                "push",
-                "--dry-run",
-                push_remote.as_str(),
-                refspec.as_str(),
-            ],
-        ) {
-            let suffix = credential_detail
-                .map(|detail| format!(" / {detail}"))
-                .unwrap_or_default();
-            return ParallelModeCapabilitySnapshot::new(
-                ParallelModeCapabilityKey::PushRemote,
-                ParallelModeCapabilityState::Ready,
-                format!("push dry-run succeeded for `{current_branch}`{suffix}"),
-                None,
-            );
-        }
-        return ParallelModeCapabilitySnapshot::new(
-            ParallelModeCapabilityKey::PushRemote,
-            ParallelModeCapabilityState::Degraded,
-            format!("git push --dry-run failed for `{current_branch}` to `{push_url}`"),
-            Some("repair git push credentials or remote branch permissions".to_string()),
-        );
-    }
-
-    let detail = credential_detail
-        .map(|detail| format!("push remote is configured ({detail})"))
-        .unwrap_or_else(|| {
-            format!(
-                "push remote `{push_url}` is configured but no branch was available for dry-run"
-            )
-        });
-    ParallelModeCapabilitySnapshot::new(
-        ParallelModeCapabilityKey::PushRemote,
-        ParallelModeCapabilityState::Ready,
-        detail,
-        None,
-    )
-}
 
 /*
 이 legacy readiness 경로는 trusted `gh` CLI 존재만 확인한다. production GitHub delivery의 embedded
 helper capability는 `GithubAutomationAdapter`가 별도로 판정하며, repository script를 실행 경로로
 사용하지 않는다.
 */
-#[cfg(test)]
-pub(super) fn inspect_gh_binary(
-    runtime: &dyn ParallelModeRuntimePort,
-) -> ParallelModeCapabilitySnapshot {
-    match runtime.find_executable("gh") {
-        Some(path) => ParallelModeCapabilitySnapshot::new(
-            ParallelModeCapabilityKey::GhBinary,
-            ParallelModeCapabilityState::Ready,
-            format!("gh found at {}", path.display()),
-            None,
-        ),
-        None => ParallelModeCapabilitySnapshot::new(
-            ParallelModeCapabilityKey::GhBinary,
-            ParallelModeCapabilityState::Degraded,
-            "trusted gh is not installed on PATH",
-            Some("install GitHub CLI in a trusted executable location".to_string()),
-        ),
-    }
-}
 
 /*
 GitHub auth capability는 실제로 PR 생성/조회/close 같은 GitHub API 작업을 할 수 있는지 확인한다.
 trusted `gh`가 있으면 `gh auth status`를 사용한다.
 binary capability가 ready가 아니면 auth도 degraded로 두어 원인 체인이 화면에 드러나게 한다.
 */
-#[cfg(test)]
-pub(super) fn inspect_gh_auth(
-    runtime: &dyn ParallelModeRuntimePort,
-    gh_binary: &ParallelModeCapabilitySnapshot,
-    repo_root: Option<&str>,
-) -> ParallelModeCapabilitySnapshot {
-    if gh_binary.state != ParallelModeCapabilityState::Ready {
-        /*
-        Auth depends on an executable path. Returning degraded here preserves the
-        dependency chain in the popup: first fix the missing command/script, then
-        rerun readiness for credential status.
-        */
-        return ParallelModeCapabilitySnapshot::new(
-            ParallelModeCapabilityKey::GhAuth,
-            ParallelModeCapabilityState::Degraded,
-            "gh auth is unavailable until the gh binary is installed",
-            Some("install gh first, then run `gh auth login`".to_string()),
-        );
-    }
-    let auth_succeeded =
-        runtime.find_executable("gh").is_some() && runtime.gh_auth_status(repo_root);
-    match auth_succeeded {
-        true => ParallelModeCapabilitySnapshot::new(
-            ParallelModeCapabilityKey::GhAuth,
-            ParallelModeCapabilityState::Ready,
-            "GitHub automation authentication succeeded",
-            None,
-        ),
-        false => ParallelModeCapabilitySnapshot::new(
-            ParallelModeCapabilityKey::GhAuth,
-            ParallelModeCapabilityState::Degraded,
-            "GitHub automation is not authenticated for this workspace",
-            Some("verify gh auth or local git GitHub credentials".to_string()),
-        ),
-    }
-}
 /*
 planning capability는 병렬 mode가 배정할 queue와 official completion ledger를 신뢰할 수 있는지
 확인한다. workspace가 없거나 invalid면 blocked이고, ready 상태에서는 task가 있든 없든 병렬
@@ -355,7 +95,7 @@ pub(super) fn inspect_planning(
 planning application projection은 admin/TUI/CLI가 공유하는 read model이다. parallel readiness가
 이 projection을 받을 수 있으면 inbound adapter가 runtime projection 내부를 다시 읽지 않아도 된다.
 */
-pub(super) fn inspect_planning_projection(
+pub fn inspect_planning_projection(
     projection: &PlanningApplicationProjection,
 ) -> ParallelModeCapabilitySnapshot {
     if !projection.workspace_present {
@@ -423,7 +163,7 @@ distributor가 다른 현실을 볼 수 있다.
 git repository와 planning capability가 ready가 아니면 이 검사를 미루고 prerequisite blocked를
 반환한다. 선행 조건이 없을 때 store parity 실패처럼 보이는 가짜 오류를 줄이기 위해서다.
 */
-pub(super) fn inspect_authority_store(
+pub fn inspect_authority_store(
     planning_authority: &dyn PlanningAuthorityPort,
     workspace_dir: &str,
     git_repository: &ParallelModeCapabilitySnapshot,
@@ -523,8 +263,8 @@ pub(super) fn blocked_prerequisite_capability(
 credential fill에는 protocol, host, path를 분리해 넘겨야 하므로 HTTPS remote URL을 간단히
 파싱한다. SSH remote는 credential helper가 아니라 `git push --dry-run`으로 검증한다.
 */
-#[cfg(test)]
-pub(super) fn parse_https_remote(push_url: &str) -> Option<(String, String)> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn parse_https_remote(push_url: &str) -> Option<(String, String)> {
     let stripped = push_url.trim().strip_prefix("https://")?;
     let mut parts = stripped.splitn(2, '/');
     let host = parts.next()?.trim();
@@ -565,18 +305,4 @@ pub(super) fn run_command_with_runtime<const N: usize>(
     current_dir: Option<&str>,
 ) -> Option<String> {
     runtime.run_command(program, &args, current_dir)
-}
-
-#[cfg(test)]
-pub(super) fn command_succeeds<const N: usize>(program: &str, args: [&str; N]) -> bool {
-    GitParallelModeRuntimeAdapter::new().command_succeeds(program, &args)
-}
-
-#[cfg(test)]
-pub(super) fn run_command<const N: usize>(
-    program: &str,
-    args: [&str; N],
-    current_dir: Option<&str>,
-) -> Option<String> {
-    GitParallelModeRuntimeAdapter::new().run_command(program, &args, current_dir)
 }

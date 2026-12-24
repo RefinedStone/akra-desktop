@@ -285,7 +285,7 @@ impl IssueInterventionPort for IssueInterventionService {
 }
 
 /// 재시작 뒤 미완료 제어를 먼저 확정한다. steer의 외부 송신은 여기에서 재시도하지 않는다.
-pub(crate) fn recover_pending_controls(
+pub fn recover_pending_controls(
     workspace: &str,
     store: &dyn IssueAutomationStorePort,
     execution: &dyn IssueWorkExecutionPort,
@@ -304,7 +304,7 @@ pub(crate) fn recover_pending_controls(
     Ok(())
 }
 
-fn apply_control(
+pub fn apply_control(
     workspace: &str,
     store: &dyn IssueAutomationStorePort,
     execution: &dyn IssueWorkExecutionPort,
@@ -401,6 +401,3 @@ fn current_shared_copy(
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

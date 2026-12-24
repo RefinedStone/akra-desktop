@@ -40,9 +40,9 @@ pub struct IssueDecisionAnswerResult {
 }
 
 pub struct IssueDecisionService {
-    workspace_dir: String,
-    store: Arc<dyn IssueAutomationStorePort>,
-    triage: Arc<IssueTriageService>,
+    pub workspace_dir: String,
+    pub store: Arc<dyn IssueAutomationStorePort>,
+    pub triage: Arc<IssueTriageService>,
     policy: IssuePolicyService,
     /// 에이전트 질문(`ask`)만 쓴다. 실행 중인 thread 를 확인하고 그 task 를 기다리게 한다.
     execution: Option<Arc<dyn IssueWorkExecutionPort>>,
@@ -473,7 +473,7 @@ impl IssueDecisionService {
         })
     }
 
-    fn current_item(
+    pub fn current_item(
         &self,
         reference: &IssueReference,
     ) -> Result<(IssueTriageFence, IssueCollectionItem)> {
@@ -600,9 +600,3 @@ fn ledger_unavailable(_: anyhow::Error) -> anyhow::Error {
 fn policy_unavailable() -> anyhow::Error {
     anyhow!("the issue decision disclosure policy is unavailable")
 }
-
-#[cfg(test)]
-pub(crate) use tests::gateway_fixture::seed_human_decision_for_gateway;
-
-#[cfg(test)]
-mod tests;

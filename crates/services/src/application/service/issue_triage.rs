@@ -156,7 +156,7 @@ impl IssueTriageService {
     }
 
     /// Admission consumes only the budget from the policy revision just assessed.
-    pub(crate) fn start_budget_for_policy(
+    pub fn start_budget_for_policy(
         &self,
         expected_version: &str,
     ) -> Result<crate::domain::issue_automation::policy::IssueAutomationBudget> {
@@ -199,10 +199,7 @@ impl IssueTriageService {
 
     /// 결정 답을 적용하기 직전에 현재 관찰과 현재 정책으로 다시 판정한다.
     /// 저장된 gate revision만 믿지 않으며, 정책을 읽지 못하면 기존 판으로 대신하지 않는다.
-    pub(crate) fn assess_current(
-        &self,
-        item: &IssueCollectionItem,
-    ) -> Result<IssueTriageAssessment> {
+    pub fn assess_current(&self, item: &IssueCollectionItem) -> Result<IssueTriageAssessment> {
         self.validate_reference(&item.issue)?;
         self.context()
             .ok_or_else(|| anyhow!("the current issue policy could not be assessed"))?
@@ -527,6 +524,3 @@ fn issue_key(issue: &IssueReference) -> (&str, &str, &str, &str, &str) {
 fn ledger_unavailable(_: anyhow::Error) -> anyhow::Error {
     anyhow!("the issue automation ledger is unavailable")
 }
-
-#[cfg(test)]
-mod tests;

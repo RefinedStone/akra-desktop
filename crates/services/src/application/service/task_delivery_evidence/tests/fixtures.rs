@@ -27,7 +27,7 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub fn new(mode: TaskEvidenceDeliveryMode) -> Self {
-        let host = crate::application::service::task_verification::tests::Fixture::new();
+        let host = crate::application::service::task_verification::test_support::Fixture::new();
         let claim = host.start();
         host.deliver_executed(&claim);
         assert!(host.service.poll(host.service.next_deadline().unwrap()));

@@ -10,11 +10,11 @@ use std::sync::Arc;
 /// A short, non-I/O authority check held across the host's response commit.
 /// Implementations may retain their own permission-store lock. Acquiring the guard must not
 /// hold the host lock; validate must not perform I/O or reenter the host.
-pub(crate) trait ExtensionResponseGuard {
+pub trait ExtensionResponseGuard {
     fn validate(&self) -> Result<()>;
 }
 
-pub(crate) trait ExtensionHandler: Send + Sync {
+pub trait ExtensionHandler: Send + Sync {
     fn operations(&self) -> &'static [&'static str];
     fn invoke(&self, _context: &ExtensionContext, _action: &str, _input: Value) -> Result<Value> {
         bail!("extension operation is not an immediate operation")
@@ -50,22 +50,22 @@ pub(crate) trait ExtensionHandler: Send + Sync {
         Ok(())
     }
 }
-pub(crate) struct ExtensionRegistration {
+pub struct ExtensionRegistration {
     pub manifest: ExtensionDescriptor,
     pub handler: Arc<dyn ExtensionHandler>,
 }
-pub(crate) struct RegisteredOperation {
+pub struct RegisteredOperation {
     pub descriptor: ExtensionOperation,
     pub input: jsonschema::Validator,
     pub output: jsonschema::Validator,
     pub progress: Option<jsonschema::Validator>,
 }
-pub(crate) struct RegisteredExtension {
+pub struct RegisteredExtension {
     pub manifest: ExtensionDescriptor,
     pub handler: Arc<dyn ExtensionHandler>,
     pub operations: BTreeMap<String, RegisteredOperation>,
 }
-pub(crate) struct ExtensionRegistry {
+pub struct ExtensionRegistry {
     entries: BTreeMap<String, RegisteredExtension>,
     failures: BTreeMap<String, (ExtensionDescriptor, Vec<String>)>,
 }

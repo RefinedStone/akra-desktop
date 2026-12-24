@@ -1062,7 +1062,7 @@ fn new_connection_id() -> CredentialResult<String> {
         .map_err(|_| ProviderCredentialError::Unavailable)?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
-fn part_key(connection: &StoredConnection, index: u16) -> KeyringPart {
+pub fn part_key(connection: &StoredConnection, index: u16) -> KeyringPart {
     KeyringPart {
         profile_id: connection.summary.reference.profile_id.clone(),
         provider: connection.summary.reference.provider,
@@ -1133,5 +1133,7 @@ fn cleanup_budget(
     Ok(())
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
 mod tests;

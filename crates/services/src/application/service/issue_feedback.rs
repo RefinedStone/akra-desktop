@@ -35,9 +35,11 @@ mod effects;
 mod labels;
 mod send_policy;
 use labels::terminal_for_feedback;
-pub(crate) use send_policy::validate_send_policy;
+pub use send_policy::validate_send_policy;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;
 
 pub const ISSUE_FEEDBACK_EVENT_PREFIX: &str = "issue-feedback:";
 

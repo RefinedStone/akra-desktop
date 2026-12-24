@@ -6,9 +6,7 @@ use super::super::{
 use super::*;
 
 /// 기본 pool 위치이다. 규칙은 core 도 읽으므로 domain 에 있다 (#2303).
-pub(in crate::application::service::parallel_mode) fn derive_default_pool_root(
-    canonical_repo_root: &Path,
-) -> PathBuf {
+pub fn derive_default_pool_root(canonical_repo_root: &Path) -> PathBuf {
     crate::domain::parallel_mode::default_parallel_pool_root(canonical_repo_root)
 }
 
@@ -16,7 +14,7 @@ fn stable_short_hash(value: &str) -> String {
     crate::domain::parallel_mode::stable_short_hash(value)
 }
 
-pub(in crate::application::service::parallel_mode) fn derive_integration_worktree_path(
+pub fn derive_integration_worktree_path(
     pool_root: &Path,
     push_remote: &str,
     github_repository: &str,
@@ -48,7 +46,7 @@ pub(super) fn resolve_pool_baseline_head_with_runtime(
     .or_else(|| resolve_branch_head_with_runtime(runtime, repo_root, &baseline_branch))
 }
 
-pub(super) fn resolve_branch_head_with_runtime(
+pub fn resolve_branch_head_with_runtime(
     runtime: &dyn ParallelModeRuntimePort,
     repo_root: &str,
     branch_name: &str,
@@ -139,7 +137,7 @@ git dir 안의 MERGE_HEAD/rebase-merge/rebase-apply/CHERRY_PICK_HEAD 같은 meta
 lock으로 진행 중인 작업도 감지한다. 파일 변경이 없더라도 실제 operation metadata나 lock이
 남아 있으면 자동 조작은 위험하기 때문이다.
 */
-pub(in crate::application::service::parallel_mode) fn inspect_slot_git_status_with_runtime(
+pub fn inspect_slot_git_status_with_runtime(
     runtime: &dyn ParallelModeRuntimePort,
     slot_path: &Path,
 ) -> Result<SlotGitStatus, SlotGitStatusInspectionError> {
@@ -234,7 +232,7 @@ pub(super) fn git_dir_has_pending_operation_with_runtime(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::application::service::parallel_mode) struct SlotGitStatusInspectionError(String);
+pub struct SlotGitStatusInspectionError(String);
 
 impl std::fmt::Display for SlotGitStatusInspectionError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -244,7 +242,7 @@ impl std::fmt::Display for SlotGitStatusInspectionError {
 
 impl std::error::Error for SlotGitStatusInspectionError {}
 
-pub(super) fn resolve_git_dir_with_runtime(
+pub fn resolve_git_dir_with_runtime(
     runtime: &dyn ParallelModeRuntimePort,
     slot_path: &Path,
 ) -> Option<PathBuf> {
@@ -262,29 +260,6 @@ pub(super) fn resolve_git_dir_with_runtime(
         None,
     )?;
     Some(absolutize_path(slot_path, Path::new(&git_dir)))
-}
-
-#[cfg(test)]
-pub(super) fn resolve_branch_head(repo_root: &str, branch_name: &str) -> Option<String> {
-    let runtime =
-        crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter::new();
-    resolve_branch_head_with_runtime(&runtime, repo_root, branch_name)
-}
-
-#[cfg(test)]
-pub(in crate::application::service::parallel_mode) fn inspect_slot_git_status(
-    slot_path: &Path,
-) -> Result<SlotGitStatus, SlotGitStatusInspectionError> {
-    let runtime =
-        crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter::new();
-    inspect_slot_git_status_with_runtime(&runtime, slot_path)
-}
-
-#[cfg(test)]
-pub(super) fn resolve_git_dir(slot_path: &Path) -> Option<PathBuf> {
-    let runtime =
-        crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter::new();
-    resolve_git_dir_with_runtime(&runtime, slot_path)
 }
 
 fn absolutize_path(base_dir: &Path, path: &Path) -> PathBuf {
@@ -333,152 +308,10 @@ worktree path 비교는 Git inventory와 Akra가 생성한 live slot identity를
 실패하면 일치하지 않는 것으로 닫는다. 존재하지 않거나 link alias인 경로를 lease, reset,
 cleanup 대상으로 승인해서는 안 된다.
 */
-pub(super) fn worktree_paths_match_with_runtime(
+pub fn worktree_paths_match_with_runtime(
     runtime: &dyn ParallelModeRuntimePort,
     left: &Path,
     right: &Path,
 ) -> bool {
     runtime.paths_match_securely(left, right)
-}
-
-#[cfg(test)]
-pub(super) fn worktree_paths_match(left: &Path, right: &Path) -> bool {
-    let runtime =
-        crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter::new();
-    worktree_paths_match_with_runtime(&runtime, left, right)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{resolve_git_dir, worktree_paths_match};
-    use std::fs;
-    use std::path::{Path, PathBuf};
-    #[cfg(windows)]
-    use std::process::Command;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn unique_repo(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock should be after epoch")
-            .as_nanos();
-
-        std::env::temp_dir().join(format!(
-            "akra-pool-paths-{label}-{}-{nanos}",
-            std::process::id()
-        ))
-    }
-
-    fn run_git(repo: &Path, args: &[&str]) {
-        let status = crate::test_utils::git_command()
-            .arg("-C")
-            .arg(repo)
-            .args(args)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .status()
-            .expect("git command should run");
-
-        assert!(status.success(), "git command failed: {args:?}");
-    }
-
-    #[test]
-    fn resolve_git_dir_absolutizes_relative_git_dir_output() {
-        let repo = unique_repo("relative-git-dir");
-        fs::create_dir_all(&repo).expect("repo directory should be created");
-        run_git(&repo, &["init", "-q"]);
-
-        assert_eq!(
-            resolve_git_dir(&repo).expect("git directory should resolve"),
-            repo.join(".git")
-        );
-
-        fs::remove_dir_all(&repo).expect("repo directory should be removed");
-    }
-
-    #[test]
-    fn resolve_git_dir_returns_none_outside_git_repository() {
-        let workspace = unique_repo("not-a-repo");
-        fs::create_dir_all(&workspace).expect("workspace directory should be created");
-
-        assert_eq!(resolve_git_dir(&workspace), None);
-
-        fs::remove_dir_all(&workspace).expect("workspace directory should be removed");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn worktree_path_matching_accepts_canonical_platform_aliases() {
-        let workspace = unique_repo("canonical-alias");
-        fs::create_dir_all(&workspace).expect("workspace directory should be created");
-        let canonical = fs::canonicalize(&workspace).expect("workspace should canonicalize");
-
-        assert!(worktree_paths_match(&workspace, &canonical));
-
-        fs::remove_dir_all(&workspace).expect("workspace directory should be removed");
-    }
-
-    #[test]
-    fn worktree_path_matching_rejects_missing_identity_even_when_spelling_matches() {
-        let workspace = unique_repo("missing-identity");
-
-        assert!(!worktree_paths_match(&workspace, &workspace));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn worktree_path_matching_rejects_windows_junction_ancestor_aliases() {
-        let workspace = unique_repo("junction-ancestor");
-        let target_parent = workspace.join("target-parent");
-        let junction_parent = workspace.join("junction-parent");
-        let target = target_parent.join("slot-1");
-        fs::create_dir_all(&target).expect("target worktree directory should be created");
-        let status = Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(&junction_parent)
-            .arg(&target_parent)
-            .status()
-            .expect("junction command should run");
-        assert!(status.success(), "junction should be created");
-
-        assert!(!worktree_paths_match(
-            &junction_parent.join("slot-1"),
-            &target,
-        ));
-
-        fs::remove_dir(&junction_parent).expect("junction should be removed without traversal");
-        fs::remove_dir_all(&workspace).expect("workspace directory should be removed");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn worktree_path_matching_rejects_symlink_aliases() {
-        use std::os::unix::fs::symlink;
-
-        let workspace = unique_repo("symlink-alias");
-        let target = workspace.join("target");
-        let alias = workspace.join("alias");
-        fs::create_dir_all(&target).expect("target directory should be created");
-        symlink(&target, &alias).expect("symlink alias should be created");
-
-        assert!(!worktree_paths_match(&target, &alias));
-
-        fs::remove_dir_all(&workspace).expect("workspace directory should be removed");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn worktree_path_matching_rejects_symlink_ancestor_aliases() {
-        use std::os::unix::fs::symlink;
-
-        let workspace = unique_repo("symlink-ancestor");
-        let target_parent = workspace.join("target-parent");
-        let alias_parent = workspace.join("alias-parent");
-        let target = target_parent.join("slot-1");
-        fs::create_dir_all(&target).expect("target worktree directory should be created");
-        symlink(&target_parent, &alias_parent).expect("symlink ancestor should be created");
-
-        assert!(!worktree_paths_match(&alias_parent.join("slot-1"), &target,));
-
-        fs::remove_dir_all(&workspace).expect("workspace directory should be removed");
-    }
 }

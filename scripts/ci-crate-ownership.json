@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 7,
+  "revision": 8,
   "baselineSha": "caf1da09aa561d1510b3271cc663b8e5bf3a0690",
   "rootPackage": "akra-ade",
   "packages": [
@@ -10,11 +10,11 @@
       "state": "active",
       "workspaceDependencies": [
         "akra-domain",
-        "akra-issue-core",
         "akra-native",
         "akra-outbound",
         "akra-platform",
         "akra-ports",
+        "akra-services",
         "akra-verification",
         "akra-verification-native"
       ],
@@ -125,6 +125,31 @@
         "crates/ports/"
       ],
       "externalInputs": []
+    },
+    {
+      "name": "akra-services",
+      "manifest": "crates/services/Cargo.toml",
+      "state": "active",
+      "workspaceDependencies": [
+        "akra-domain",
+        "akra-issue-core",
+        "akra-platform",
+        "akra-ports",
+        "akra-verification"
+      ],
+      "consumerCoverage": "full",
+      "nativeTests": "contracts",
+      "sourcePrefixes": [
+        "crates/services/"
+      ],
+      "externalInputs": [
+        "assets/app-server/skills/akra-issue-draft-review/SKILL.md",
+        "assets/issue-automation/akra-work.yml",
+        "docs/reference/issue-jira-cloud.md",
+        "docs/validation/artifacts/post-merge-validation-rollout-2026-08-10/evidence.json",
+        "schema/akra-issue-automation.project.example.toml",
+        "schema/akra-issue-automation.user.example.toml"
+      ]
     },
     {
       "name": "akra-verification",
@@ -1387,11 +1412,11 @@
     },
     {
       "source": "src/domain/issue_automation/timeline.rs",
-      "destination": "src/application/service/issue_timeline.rs",
+      "destination": "crates/services/src/application/service/issue_timeline.rs",
       "additionalDestinations": [
         "crates/domain/src/domain/kernel_event/issue_scope.rs"
       ],
-      "owner": "akra-ade",
+      "owner": "akra-services",
       "kind": "production-and-unit-tests",
       "oldTestPrefix": "domain::issue_automation::timeline::tests::",
       "newTestPrefix": "application::service::issue_timeline::tests::",
@@ -1595,6 +1620,34 @@
       "features": "default-and-all",
       "ignored": "preserve",
       "retainedRoot": "src/adapter/outbound keeps the unit tests that need services or composition, with the same test names. It has no product code."
+    },
+    {
+      "source": "src/application/service/",
+      "additionalSources": [
+        "src/test_utils/instant_replay.rs"
+      ],
+      "destination": "crates/services/src/application/service/",
+      "additionalDestinations": [
+        "crates/services/src/test_utils/instant_replay.rs"
+      ],
+      "owner": "akra-services",
+      "kind": "production-and-split-unit-tests",
+      "oldTestPrefix": "application::service::",
+      "newTestPrefix": "application::service::",
+      "testMappings": [
+        {
+          "oldTestPrefix": "test_utils::instant_replay::",
+          "newTestPrefix": "test_utils::instant_replay::"
+        }
+      ],
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "features": "default-and-all",
+      "ignored": "preserve",
+      "retainedRoot": "src/application/service keeps the unit tests that need outbound adapters or composition, with the same test names. It has no product code."
     }
   ],
   "nativeCandidates": [

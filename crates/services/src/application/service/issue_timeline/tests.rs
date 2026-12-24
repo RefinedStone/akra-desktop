@@ -216,7 +216,7 @@ fn issue_timeline_execution_summary_keeps_execution_and_verification_counts_sepa
 #[test]
 fn issue_timeline_replays_frozen_journal_with_the_same_event_tags_revisions_and_states() {
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../tests/fixtures/issue_automation_timeline_journal_v1.json"
+        "../../../../../../tests/fixtures/issue_automation_timeline_journal_v1.json"
     ))
     .unwrap();
     let records = fixture

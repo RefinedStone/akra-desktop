@@ -65,7 +65,7 @@ pub enum ParallelModeOrchestratorLoopEvent {
 }
 
 impl ParallelModeService {
-    fn load_dispatch_agent_profiles(
+    pub fn load_dispatch_agent_profiles(
         &self,
         workspace_directory: &str,
     ) -> Result<ParallelAgentProfileConfig, String> {
@@ -335,18 +335,18 @@ impl ParallelModeService {
     }
 }
 
-struct ParallelModeDispatchExecutionContext<'a> {
-    workspace_directory: &'a str,
-    planning_projection: &'a PlanningRuntimeProjection,
-    worker_port: Arc<dyn ParallelAgentWorkerPort>,
-    turn_service: ParallelModeTurnService,
-    planning: PlanningServices,
-    event_sender: Sender<ParallelModeOrchestratorLoopEvent>,
-    trigger: ParallelModeAutomationTrigger,
-    epoch_id: u64,
+pub struct ParallelModeDispatchExecutionContext<'a> {
+    pub workspace_directory: &'a str,
+    pub planning_projection: &'a PlanningRuntimeProjection,
+    pub worker_port: Arc<dyn ParallelAgentWorkerPort>,
+    pub turn_service: ParallelModeTurnService,
+    pub planning: PlanningServices,
+    pub event_sender: Sender<ParallelModeOrchestratorLoopEvent>,
+    pub trigger: ParallelModeAutomationTrigger,
+    pub epoch_id: u64,
 }
 
-fn dispatch_parallel_queue_pool(
+pub fn dispatch_parallel_queue_pool(
     service: &ParallelModeService,
     context: ParallelModeDispatchExecutionContext<'_>,
 ) -> ParallelModeDispatchOutcome {
@@ -684,85 +684,85 @@ fn persist_dispatch_command_outcome(
  * supervisor snapshot 무효화를 반드시 보내는 것이 호출 계약이다.
  */
 #[derive(Debug, Clone)]
-struct ParallelDispatchWorkerRequest {
+pub struct ParallelDispatchWorkerRequest {
     // 새 thread 를 실행할 엔진이다. 이어 가기는 이 값 대신 thread id 가 가리키는 엔진을 쓴다.
     engine: ParallelAgentEngine,
     // planning workspace는 official completion refresh가 반영될 authoritative root이다.
-    planning_workspace_directory: String,
+    pub planning_workspace_directory: String,
     // worktree는 실제 isolated Codex turn이 실행되는 slot checkout이다.
-    worktree_directory: String,
+    pub worktree_directory: String,
     // automation epoch lets the UI drop delayed completion chaining after :parallel off.
-    automation_epoch_id: u64,
+    pub automation_epoch_id: u64,
     // prompt는 queue head handoff를 worker thread에 전달하는 최종 user-facing 입력이다.
     prompt: String,
     // developer_instructions/service_name은 application prompt assembly가 정한 app-server thread metadata다.
     developer_instructions: String,
     service_name: String,
     // handoff_task는 notice, completion contract, refresh prompt가 같은 task를 가리키게 하는 연결 키이다.
-    handoff_task: PlanningTaskHandoff,
+    pub handoff_task: PlanningTaskHandoff,
     // launch 시점 lease identity와 frozen delivery target을 completion 전에 다시 검증한다.
-    expected_lease: ParallelModeSlotLeaseSnapshot,
+    pub expected_lease: ParallelModeSlotLeaseSnapshot,
     continuation: Option<Box<crate::application::port::outbound::planning_authority_port::PlanningWorkerContinuationClaim>>,
 }
 
 // 스트림 이벤트는 순서대로 오지만, 최종 판단에는 "시작 전 실패", "실패 이벤트",
 // confirmed completed terminal, "마지막 답변"을 한 번에 보존해야 한다.
 #[derive(Debug, Clone, Default)]
-struct ParallelDispatchWorkerStreamState {
+pub struct ParallelDispatchWorkerStreamState {
     /*
      * started 여부와 failed-before-started 여부를 둘 다 보관한다. 같은 Failed 이벤트라도 thread가
      * 시작된 뒤의 실패는 running slot completion 실패이고, 시작 전 실패는 lease를 release할 수
      * 있는 unstarted-slot 실패로 처리해야 하기 때문이다.
      */
-    saw_turn_started: bool,
+    pub saw_turn_started: bool,
     continuation_acknowledged: bool,
-    saw_failed_before_turn_started: bool,
-    saw_failed_event: bool,
-    prepared_thread_id: Option<String>,
+    pub saw_failed_before_turn_started: bool,
+    pub saw_failed_event: bool,
+    pub prepared_thread_id: Option<String>,
     started_turn_id: Option<String>,
     /*
      * A confirmed completed terminal is the only official-completion success entry. Even when
      * the app-server finishes response text, another terminal outcome cannot authorize an
      * authority-ledger completion contract.
      */
-    turn_completed: Option<ParallelDispatchTurnCompleted>,
+    pub turn_completed: Option<ParallelDispatchTurnCompleted>,
     terminal_receipt: Option<ConversationTurnTerminalReceipt>,
-    runtime_projection: ConversationRuntimeEnvelopeProjection,
+    pub runtime_projection: ConversationRuntimeEnvelopeProjection,
     // main reply는 official completion prompt의 증거 문맥으로 쓰되, slot 성공 판정 자체는 typed receipt가 맡는다.
-    latest_main_reply: Option<String>,
+    pub latest_main_reply: Option<String>,
 }
 #[derive(Debug, Clone)]
-struct ParallelDispatchTurnCompleted {
-    receipt: ConversationTurnTerminalReceipt,
+pub struct ParallelDispatchTurnCompleted {
+    pub receipt: ConversationTurnTerminalReceipt,
 }
 
 impl ParallelDispatchTurnCompleted {
-    fn from_receipt(receipt: ConversationTurnTerminalReceipt) -> Option<Self> {
+    pub fn from_receipt(receipt: ConversationTurnTerminalReceipt) -> Option<Self> {
         receipt
             .is_completed_and_confirmed()
             .then_some(Self { receipt })
     }
 }
 
-struct ParallelDispatchWorkerRunResult {
-    notices: Vec<String>,
-    worker_event_kind: ParallelModeControlPlaneWorkerEventKind,
+pub struct ParallelDispatchWorkerRunResult {
+    pub notices: Vec<String>,
+    pub worker_event_kind: ParallelModeControlPlaneWorkerEventKind,
 }
 
-struct ParallelDispatchWorkerSettlement {
-    workspace_directory: String,
-    automation_epoch_id: u64,
-    task_id: String,
-    task_title: String,
-    expected_lease: ParallelModeSlotLeaseSnapshot,
-    turn_service: ParallelModeTurnService,
-    outer_tx: Sender<ParallelModeOrchestratorLoopEvent>,
+pub struct ParallelDispatchWorkerSettlement {
+    pub workspace_directory: String,
+    pub automation_epoch_id: u64,
+    pub task_id: String,
+    pub task_title: String,
+    pub expected_lease: ParallelModeSlotLeaseSnapshot,
+    pub turn_service: ParallelModeTurnService,
+    pub outer_tx: Sender<ParallelModeOrchestratorLoopEvent>,
 }
 
-struct ParallelDispatchOfficialCompletionOutcome {
-    notices: Vec<String>,
-    official_completion_refresh_succeeded: bool,
-    awaiting_user: bool,
+pub struct ParallelDispatchOfficialCompletionOutcome {
+    pub notices: Vec<String>,
+    pub official_completion_refresh_succeeded: bool,
+    pub awaiting_user: bool,
 }
 
 impl ParallelDispatchOfficialCompletionOutcome {
@@ -856,8 +856,10 @@ fn spawn_parallel_dispatch_worker(
     });
 }
 
-fn settle_parallel_dispatch_worker<Work>(settlement: ParallelDispatchWorkerSettlement, work: Work)
-where
+pub fn settle_parallel_dispatch_worker<Work>(
+    settlement: ParallelDispatchWorkerSettlement,
+    work: Work,
+) where
     Work: FnOnce() -> ParallelDispatchWorkerRunResult,
 {
     let ParallelDispatchWorkerSettlement {
@@ -897,7 +899,7 @@ where
     });
 }
 
-fn run_parallel_dispatch_worker(
+pub fn run_parallel_dispatch_worker(
     mut request: ParallelDispatchWorkerRequest,
     worker_port: Arc<dyn ParallelAgentWorkerPort>,
     turn_service: ParallelModeTurnService,
@@ -1285,7 +1287,7 @@ fn run_parallel_dispatch_worker(
     }
 }
 
-fn emit_parallel_worker_stream_event(
+pub fn emit_parallel_worker_stream_event(
     request: &ParallelDispatchWorkerRequest,
     event: &ConversationStreamEvent,
 ) {
@@ -1350,7 +1352,7 @@ fn emit_parallel_worker_stream_event(
     }
 }
 
-fn sync_parallel_dispatch_worker_event(
+pub fn sync_parallel_dispatch_worker_event(
     turn_service: &ParallelModeTurnService,
     request: &ParallelDispatchWorkerRequest,
     event: &ConversationStreamEvent,
@@ -1508,7 +1510,7 @@ fn sync_parallel_dispatch_worker_event(
     notices
 }
 
-fn run_parallel_dispatch_official_completion(
+pub fn run_parallel_dispatch_official_completion(
     request: &ParallelDispatchWorkerRequest,
     turn_service: &ParallelModeTurnService,
     planning: &PlanningServices,
@@ -2036,449 +2038,35 @@ fn parallel_worker_agent_message_completed_trace_payload(
     })
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
 mod tests {
-    mod automatic_verification;
-    mod continuation;
-    mod worker_evidence;
+    use super::test_support::*;
 
     use super::{
         ParallelDispatchOfficialCompletionOutcome, ParallelDispatchTurnCompleted,
-        ParallelDispatchWorkerRequest, ParallelDispatchWorkerRunResult,
-        ParallelDispatchWorkerSettlement, ParallelDispatchWorkerStreamState,
-        ParallelModeDispatchExecutionContext, dispatch_parallel_queue_pool,
-        emit_parallel_worker_stream_event, parallel_dispatch_validation_summary,
+        ParallelDispatchWorkerRunResult, parallel_dispatch_validation_summary,
         parallel_official_completion_started_trace_payload,
         parallel_runtime_event_for_dispatch_trigger,
         parallel_worker_agent_message_completed_trace_payload,
         parallel_worker_stream_starting_trace_payload,
-        parallel_worker_thread_started_trace_payload, run_parallel_dispatch_official_completion,
-        run_parallel_dispatch_worker, settle_parallel_dispatch_worker,
-        sync_parallel_dispatch_worker_event,
+        parallel_worker_thread_started_trace_payload,
     };
-    use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
-    use crate::adapter::outbound::filesystem::FilesystemPlanningWorkspaceAdapter;
-    use crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter;
-    use crate::application::port::conversation_stream::ConversationStreamEvent;
-    use crate::application::port::outbound::github_automation_port::{
-        GithubAutomationCapabilities, GithubAutomationPort, GithubAutomationPullRequest,
-        GithubRepositoryVisibility,
-    };
-    use crate::application::port::outbound::parallel_agent_profile_repository_port::ParallelAgentProfileRepositoryPort;
-    use crate::application::port::outbound::parallel_agent_worker_port::{
-        ParallelAgentWorkerPort, ParallelAgentWorkerStreamRequest,
-    };
-    use crate::application::port::outbound::planning_worker_port::NoopPlanningWorkerPort;
-    use crate::application::service::parallel_agent_profile::ParallelAgentProfileService;
-    use crate::application::service::parallel_mode::turn::ParallelModeTurnService;
-    use crate::application::service::parallel_mode::{
-        ParallelModeAutomationGuard, ParallelModeOrchestratorLoopEvent, ParallelModeService,
-    };
-    use crate::application::service::planning::{PlanningServices, PlanningTaskHandoff};
+
+    use crate::application::port::outbound::github_automation_port::GithubAutomationPort;
+
     use crate::domain::parallel_mode::{
-        ParallelModeAutomationTrigger, ParallelModeCapabilityKey, ParallelModeCapabilitySnapshot,
-        ParallelModeCapabilityState, ParallelModeControlPlaneWorkerEventKind,
-        ParallelModeDeliveryTargetSnapshot, ParallelModeRepositoryVisibility,
-        ParallelModeRuntimeEvent, ParallelModeSlotLeaseRequest, ParallelModeSlotLeaseSnapshot,
-        ParallelModeSlotLeaseState,
+        ParallelModeAutomationTrigger, ParallelModeControlPlaneWorkerEventKind,
+        ParallelModeRuntimeEvent,
     };
     use crate::domain::turn_terminal::{
         ConversationTurnApplicationDelivery, ConversationTurnApplicationDeliveryFailure,
-        ConversationTurnError, ConversationTurnTerminalOutcome, ConversationTurnTerminalReceipt,
-        ConversationTurnTerminalUncertainty,
+        ConversationTurnTerminalOutcome, ConversationTurnTerminalReceipt,
     };
     use crate::test_utils::json_payload_contains;
-    use anyhow::{Result, anyhow};
-    use std::fs;
-    use std::path::{Path, PathBuf};
-    use std::sync::{Arc, Mutex, mpsc};
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    struct NoopGithubAutomationPort;
-
-    struct FailingParallelAgentProfileRepository;
-
-    impl ParallelAgentProfileRepositoryPort for FailingParallelAgentProfileRepository {
-        fn load_profile_config_json(&self, _workspace_dir: &str) -> Result<Option<String>> {
-            Err(anyhow!("profile repository rejected an unsafe path"))
-        }
-
-        fn save_profile_config_json(&self, _workspace_dir: &str, _body: &str) -> Result<()> {
-            Err(anyhow!("profile repository is read-only"))
-        }
-    }
-
-    impl GithubAutomationPort for NoopGithubAutomationPort {
-        fn inspect_capabilities(&self, _repo_root: &str) -> GithubAutomationCapabilities {
-            GithubAutomationCapabilities::new(
-                ready_capability(ParallelModeCapabilityKey::PushRemote),
-                ready_capability(ParallelModeCapabilityKey::GhBinary),
-                ready_capability(ParallelModeCapabilityKey::GhAuth),
-            )
-        }
-
-        fn credential_redacted_push_url_for_remote(
-            &self,
-            _repo_root: &str,
-            _push_remote: &str,
-        ) -> Result<String> {
-            Ok("https://github.com/RefinedStone/codex-exec-loop.git".to_string())
-        }
-
-        fn repository_identity_for_push_url(
-            &self,
-            _repo_root: &str,
-            _push_remote: &str,
-            _credential_redacted_push_url: &str,
-        ) -> Result<String> {
-            Ok("RefinedStone/codex-exec-loop".to_string())
-        }
-
-        fn repository_visibility_for_push_url(
-            &self,
-            _repo_root: &str,
-            _push_remote: &str,
-            _credential_redacted_push_url: &str,
-        ) -> Result<GithubRepositoryVisibility> {
-            Ok(GithubRepositoryVisibility::Private)
-        }
-
-        fn remote_branch_names_for_prefix_for_delivery_target(
-            &self,
-            _repo_root: &str,
-            _push_remote: &str,
-            _credential_redacted_push_url: &str,
-            _branch_prefix: &str,
-        ) -> Result<Vec<String>> {
-            Ok(Vec::new())
-        }
-
-        fn fetch_branch_to_tracking_ref_for_delivery_target(
-            &self,
-            repo_root: &str,
-            _push_remote: &str,
-            _credential_redacted_push_url: &str,
-            _branch_name: &str,
-            tracking_ref: &str,
-        ) -> Result<String> {
-            let head = crate::test_utils::git_command()
-                .current_dir(repo_root)
-                .args(["rev-parse", "HEAD"])
-                .output()?;
-            anyhow::ensure!(head.status.success(), "test repository HEAD is unavailable");
-            let commit_sha = String::from_utf8(head.stdout)?.trim().to_string();
-            let update = crate::test_utils::git_command()
-                .current_dir(repo_root)
-                .args(["update-ref", tracking_ref, commit_sha.as_str()])
-                .output()?;
-            anyhow::ensure!(update.status.success(), "test tracking ref update failed");
-            Ok(commit_sha)
-        }
-
-        fn push_branch(
-            &self,
-            _repo_root: &str,
-            _branch_name: &str,
-            _force_with_lease: bool,
-        ) -> Result<()> {
-            Ok(())
-        }
-
-        fn ensure_pull_request(
-            &self,
-            _repo_root: &str,
-            base_branch: &str,
-            head_branch: &str,
-            _title: &str,
-            _body: &str,
-        ) -> Result<GithubAutomationPullRequest> {
-            Ok(GithubAutomationPullRequest::new(
-                1,
-                "https://github.example/pr/1",
-                "open",
-                base_branch,
-                head_branch,
-                false,
-            ))
-        }
-
-        fn inspect_pull_request(
-            &self,
-            _repo_root: &str,
-            pr_number: u64,
-        ) -> Result<GithubAutomationPullRequest> {
-            Ok(GithubAutomationPullRequest::new(
-                pr_number,
-                "https://github.example/pr/1",
-                "open",
-                "prerelease",
-                "akra-agent/slot-1/task",
-                false,
-            ))
-        }
-
-        fn push_integration_branch(
-            &self,
-            _repo_root: &str,
-            _branch_name: &str,
-            _expected_old_commit_sha: &str,
-        ) -> Result<()> {
-            Ok(())
-        }
-
-        fn close_pull_request(&self, _repo_root: &str, _pr_number: u64) -> Result<()> {
-            Ok(())
-        }
-    }
-
-    fn ready_capability(key: ParallelModeCapabilityKey) -> ParallelModeCapabilitySnapshot {
-        ParallelModeCapabilitySnapshot::new(key, ParallelModeCapabilityState::Ready, "ready", None)
-    }
-
-    fn test_turn_service() -> ParallelModeTurnService {
-        ParallelModeTurnService::new(test_parallel_service(Arc::new(
-            SqlitePlanningAuthorityAdapter::new(),
-        )))
-    }
-
-    fn test_parallel_service(
-        authority: Arc<SqlitePlanningAuthorityAdapter>,
-    ) -> ParallelModeService {
-        crate::test_utils::install_test_runtime_roots();
-        ParallelModeService::new(
-            authority,
-            Arc::new(NoopGithubAutomationPort),
-            Arc::new(GitParallelModeRuntimeAdapter::new()),
-        )
-    }
-
-    #[test]
-    fn dispatch_profile_loading_propagates_repository_failure() {
-        let service = test_parallel_service(Arc::new(SqlitePlanningAuthorityAdapter::new()))
-            .with_parallel_agent_profile_service(ParallelAgentProfileService::new(Arc::new(
-                FailingParallelAgentProfileRepository,
-            )));
-
-        let error = service
-            .load_dispatch_agent_profiles("/tmp/profile-repository-failure")
-            .expect_err("unsafe profile repository failure must block dispatch");
-
-        assert!(error.contains("profile repository rejected an unsafe path"));
-    }
-
-    fn test_planning_services(authority: Arc<SqlitePlanningAuthorityAdapter>) -> PlanningServices {
-        PlanningServices::from_ports(
-            Arc::new(FilesystemPlanningWorkspaceAdapter::new()),
-            authority.clone(),
-            authority,
-            Arc::new(NoopPlanningWorkerPort),
-        )
-    }
-
-    struct TempGitWorkspace {
-        root: PathBuf,
-        workspace: String,
-    }
-
-    impl TempGitWorkspace {
-        fn new(prefix: &str) -> Self {
-            let unique = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .expect("system clock should be valid")
-                .as_nanos();
-            let root = std::env::temp_dir().join(format!("{prefix}-{unique}"));
-            let repo_root = root.join("repo");
-            fs::create_dir_all(&repo_root).expect("temp git repo should be created");
-            run_git(&repo_root, &["init", "-q"]);
-            run_git(&repo_root, &["config", "user.name", "RefinedStone"]);
-            run_git(
-                &repo_root,
-                &["config", "user.email", "chem.en.9273@gmail.com"],
-            );
-            fs::write(repo_root.join("README.md"), "seed\n").expect("seed file should write");
-            run_git(&repo_root, &["add", "README.md"]);
-            run_git(&repo_root, &["commit", "-qm", "init"]);
-            run_git(&repo_root, &["branch", "-M", "prerelease"]);
-            let remote_root = root.join("origin.git");
-            fs::create_dir_all(&remote_root).expect("temp bare remote should be created");
-            run_git(&remote_root, &["init", "--bare", "-q"]);
-            let remote = remote_root.display().to_string();
-            run_git(&repo_root, &["remote", "add", "origin", remote.as_str()]);
-            run_git(&repo_root, &["push", "-qu", "origin", "prerelease"]);
-            Self {
-                root,
-                workspace: repo_root.display().to_string(),
-            }
-        }
-
-        fn path(&self) -> &str {
-            self.workspace.as_str()
-        }
-    }
-
-    impl Drop for TempGitWorkspace {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.root);
-        }
-    }
-
-    fn run_git(repo_root: &Path, args: &[&str]) {
-        let output = crate::test_utils::git_command()
-            .current_dir(repo_root)
-            .args(args)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .output()
-            .expect("git command should spawn");
-        assert!(
-            output.status.success(),
-            "git command should succeed: git {:?}\nstdout: {}\nstderr: {}",
-            args,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
-    }
-
-    #[derive(Debug, Clone, Copy)]
-    enum WorkerExit {
-        Ok,
-        Err,
-        Panic,
-    }
-
-    #[derive(Debug)]
-    struct ScriptedParallelAgentWorkerPort {
-        events: Mutex<Vec<ConversationStreamEvent>>,
-        producer_receipt: ConversationTurnTerminalReceipt,
-        exit: WorkerExit,
-    }
-
-    impl ScriptedParallelAgentWorkerPort {
-        fn new(events: Vec<ConversationStreamEvent>, exit: WorkerExit) -> Self {
-            let producer_receipt = events
-                .iter()
-                .find_map(|event| match event {
-                    ConversationStreamEvent::TurnTerminal { receipt } => Some(receipt.clone()),
-                    _ => None,
-                })
-                .unwrap_or_else(|| completed_receipt("turn-scripted", Vec::new()));
-            Self {
-                events: Mutex::new(events),
-                producer_receipt,
-                exit,
-            }
-        }
-
-        fn with_producer_receipt(
-            events: Vec<ConversationStreamEvent>,
-            exit: WorkerExit,
-            producer_receipt: ConversationTurnTerminalReceipt,
-        ) -> Self {
-            Self {
-                events: Mutex::new(events),
-                producer_receipt,
-                exit,
-            }
-        }
-    }
-
-    impl ParallelAgentWorkerPort for ScriptedParallelAgentWorkerPort {
-        fn run_isolated_new_thread_stream(
-            &self,
-            _request: ParallelAgentWorkerStreamRequest<'_>,
-            event_sender: crate::application::port::conversation_stream::ConversationStreamSender,
-        ) -> Result<ConversationTurnTerminalReceipt> {
-            let events = self
-                .events
-                .lock()
-                .expect("scripted worker events mutex should not be poisoned")
-                .clone();
-            for event in events {
-                event_sender
-                    .send(event)
-                    .expect("worker reducer should still receive scripted events");
-            }
-            match self.exit {
-                WorkerExit::Ok => Ok(self.producer_receipt.clone()),
-                WorkerExit::Err => Err(anyhow!("scripted worker port failed")),
-                WorkerExit::Panic => panic!("scripted worker port panicked"),
-            }
-        }
-    }
-
-    fn completed_receipt(
-        turn_id: &str,
-        changed_planning_file_paths: Vec<String>,
-    ) -> ConversationTurnTerminalReceipt {
-        ConversationTurnTerminalReceipt::completed(
-            "thread-scripted",
-            turn_id,
-            changed_planning_file_paths,
-        )
-        .with_application_delivery(ConversationTurnApplicationDelivery::Confirmed)
-    }
-
-    fn scripted_thread_prepared() -> ConversationStreamEvent {
-        ConversationStreamEvent::ThreadPrepared {
-            thread_id: "thread-scripted".to_string(),
-            title: "Scripted worker".to_string(),
-            cwd: "/tmp/workspace/.akra-pool/slot-1".to_string(),
-            runtime_envelope: Box::default(),
-        }
-    }
-
-    fn run_scripted_worker(
-        events: Vec<ConversationStreamEvent>,
-        exit: WorkerExit,
-    ) -> ParallelDispatchWorkerRunResult {
-        run_scripted_worker_with_request(worker_request_with_secret_bodies(), events, exit)
-    }
-
-    fn run_scripted_worker_with_request(
-        request: ParallelDispatchWorkerRequest,
-        events: Vec<ConversationStreamEvent>,
-        exit: WorkerExit,
-    ) -> ParallelDispatchWorkerRunResult {
-        let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
-        let turn_service = ParallelModeTurnService::new(test_parallel_service(authority.clone()));
-        let planning = test_planning_services(authority);
-        run_parallel_dispatch_worker(
-            request,
-            Arc::new(ScriptedParallelAgentWorkerPort::new(events, exit)),
-            turn_service,
-            planning,
-        )
-    }
-
-    fn run_scripted_worker_with_producer_receipt(
-        events: Vec<ConversationStreamEvent>,
-        producer_receipt: ConversationTurnTerminalReceipt,
-    ) -> ParallelDispatchWorkerRunResult {
-        let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
-        let turn_service = ParallelModeTurnService::new(test_parallel_service(authority.clone()));
-        let planning = test_planning_services(authority);
-        run_parallel_dispatch_worker(
-            worker_request_with_secret_bodies(),
-            Arc::new(ScriptedParallelAgentWorkerPort::with_producer_receipt(
-                events,
-                WorkerExit::Ok,
-                producer_receipt,
-            )),
-            turn_service,
-            planning,
-        )
-    }
-
-    fn with_test_event_logging<T>(action: impl FnOnce() -> T) -> T {
-        use tracing_subscriber::prelude::*;
-
-        let subscriber = tracing_subscriber::registry()
-            .with(tracing_subscriber::EnvFilter::new(format!(
-                "{}=debug",
-                crate::diagnostics::trace_event_log::AKRA_EVENT_TARGET
-            )))
-            .with(tracing_subscriber::fmt::layer().with_writer(std::io::sink));
-        tracing::subscriber::with_default(subscriber, action)
-    }
+    use std::path::Path;
 
     #[test]
     fn trigger_mapping_covers_public_automation_triggers() {
@@ -2526,92 +2114,6 @@ mod tests {
     }
 
     #[test]
-    fn outer_dispatch_worker_panic_emits_one_redacted_stream_failure() {
-        let workspace = TempGitWorkspace::new("parallel-outer-worker-panic-settlement");
-        let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
-        test_planning_services(authority.clone())
-            .workspace
-            .initialize_simple_workspace(workspace.path())
-            .expect("planning authority should initialize");
-        run_git(Path::new(workspace.path()), &["add", "."]);
-        run_git(
-            Path::new(workspace.path()),
-            &["commit", "-qm", "initialize planning authority"],
-        );
-        run_git(
-            Path::new(workspace.path()),
-            &["push", "-q", "origin", "prerelease"],
-        );
-        let parallel_service = test_parallel_service(authority);
-        parallel_service
-            .reset_pool_on_parallel_initial_setup_report(workspace.path())
-            .expect("parallel pool should initialize");
-        let lease = parallel_service
-            .acquire_slot_lease(
-                workspace.path(),
-                ParallelModeSlotLeaseRequest::from_task_identity("task-a", "Task A"),
-            )
-            .expect("worker slot should lease");
-        let turn_service = ParallelModeTurnService::new(parallel_service.clone());
-        let (tx, rx) = mpsc::channel();
-        settle_parallel_dispatch_worker(
-            ParallelDispatchWorkerSettlement {
-                workspace_directory: workspace.path().to_string(),
-                automation_epoch_id: 7,
-                task_id: "task-a".to_string(),
-                task_title: "Task A".to_string(),
-                expected_lease: lease.clone(),
-                turn_service,
-                outer_tx: tx,
-            },
-            || panic!("SECRET-DISPATCH-PANIC"),
-        );
-
-        let event = rx
-            .recv_timeout(Duration::from_secs(1))
-            .expect("a panicking worker should still emit a terminal event");
-        let ParallelModeOrchestratorLoopEvent::WorkerEvent(event) = event else {
-            panic!("dispatch worker must emit a worker completion");
-        };
-        assert_eq!(event.workspace_directory, workspace.path());
-        assert_eq!(event.epoch_id, 7);
-        assert_eq!(event.task_id, "task-a");
-        assert_eq!(
-            event.kind,
-            ParallelModeControlPlaneWorkerEventKind::StreamFailed
-        );
-        assert!(
-            event
-                .notices
-                .iter()
-                .any(|notice| notice.contains("failed unexpectedly"))
-        );
-        assert!(
-            event
-                .notices
-                .iter()
-                .all(|notice| !notice.contains("SECRET-DISPATCH-PANIC"))
-        );
-        assert!(
-            matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)),
-            "a worker panic must settle exactly once"
-        );
-
-        let supervisor = parallel_service.build_passive_supervisor_snapshot(workspace.path(), None);
-        let roster_entry = supervisor
-            .roster
-            .entries
-            .iter()
-            .find(|entry| entry.slot_id == lease.slot_id)
-            .expect("the exact lease should remain inspectable after panic settlement");
-        assert_eq!(roster_entry.state_label, "failed");
-        assert!(
-            !roster_entry.counts_as_active(),
-            "panic settlement must not leave a live-looking worker"
-        );
-    }
-
-    #[test]
     fn official_completion_outcome_constructors_mark_refresh_success_flag() {
         let failed = ParallelDispatchOfficialCompletionOutcome::failed(vec!["blocked".into()]);
         assert!(!failed.official_completion_refresh_succeeded);
@@ -2647,833 +2149,6 @@ mod tests {
                 Vec::new(),
             ))
             .is_some()
-        );
-    }
-
-    #[test]
-    fn blocked_host_commit_does_not_consume_official_refresh_order() {
-        let workspace = TempGitWorkspace::new("parallel-host-commit-no-order-gap");
-        let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
-        let parallel_service = test_parallel_service(authority.clone());
-        parallel_service
-            .reset_pool_on_parallel_initial_setup_report(workspace.path())
-            .expect("parallel pool should initialize");
-        let lease = parallel_service
-            .acquire_slot_lease(
-                workspace.path(),
-                ParallelModeSlotLeaseRequest::from_task_identity(
-                    "task-no-order-gap",
-                    "Do not consume refresh order",
-                ),
-            )
-            .expect("worker slot should lease");
-        parallel_service
-            .mark_workspace_slot_running(&lease.worktree_path)
-            .expect("worker slot should become running");
-        let guard = ParallelModeAutomationGuard::default();
-        guard.activate(workspace.path().to_string(), 11);
-        let turn_service =
-            ParallelModeTurnService::new(parallel_service).with_automation_guard(guard);
-        let planning = test_planning_services(authority);
-        let mut request = worker_request_with_secret_bodies();
-        request.planning_workspace_directory = workspace.path().to_string();
-        request.worktree_directory = lease.worktree_path.clone();
-        request.automation_epoch_id = 11;
-        request.expected_lease = lease.clone();
-        request.handoff_task.task_id = lease.task_id.clone();
-        request.handoff_task.task_title = lease.task_title.clone();
-
-        let outcome = run_parallel_dispatch_official_completion(
-            &request,
-            &turn_service,
-            &planning,
-            &ParallelDispatchTurnCompleted::from_receipt(completed_receipt(
-                "turn-no-order-gap",
-                Vec::new(),
-            ))
-            .expect("confirmed completed receipt should build official completion input"),
-            Some("completed without file changes"),
-        );
-
-        assert!(!outcome.official_completion_refresh_succeeded);
-        assert!(
-            outcome
-                .notices
-                .iter()
-                .any(|notice| notice.contains("no tree changes")),
-            "notices: {:?}",
-            outcome.notices
-        );
-        assert_eq!(
-            turn_service
-                .reserve_official_completion_refresh_order(&lease.worktree_path)
-                .expect("first refresh order should reserve after blocked host commit"),
-            Some(1),
-            "blocked host commit must not leave a durable refresh-order gap"
-        );
-    }
-
-    #[test]
-    fn scripted_worker_run_classifies_missing_completion_error_and_panic_paths() {
-        let missing_completion = run_scripted_worker(Vec::new(), WorkerExit::Ok);
-        assert_eq!(
-            missing_completion.worker_event_kind,
-            ParallelModeControlPlaneWorkerEventKind::LaunchFailed
-        );
-        assert!(
-            missing_completion
-                .notices
-                .iter()
-                .any(|notice| notice.contains("without a terminal receipt event"))
-        );
-
-        let port_error = run_scripted_worker(Vec::new(), WorkerExit::Err);
-        assert_eq!(
-            port_error.worker_event_kind,
-            ParallelModeControlPlaneWorkerEventKind::LaunchFailed
-        );
-        assert!(
-            port_error
-                .notices
-                .iter()
-                .any(|notice| notice.contains("returned an error"))
-        );
-
-        let panic_result = run_scripted_worker(Vec::new(), WorkerExit::Panic);
-        assert_eq!(
-            panic_result.worker_event_kind,
-            ParallelModeControlPlaneWorkerEventKind::LaunchFailed
-        );
-        assert!(
-            panic_result
-                .notices
-                .iter()
-                .any(|notice| notice.contains("panicked"))
-        );
-    }
-
-    #[test]
-    fn scripted_worker_rejects_unconfirmed_receipt_without_terminal_projection() {
-        let unconfirmed = ConversationTurnTerminalReceipt::completed(
-            "thread-scripted",
-            "turn-sink-disconnected",
-            Vec::new(),
-        )
-        .with_application_delivery(ConversationTurnApplicationDelivery::Unconfirmed(
-            ConversationTurnApplicationDeliveryFailure::Disconnected,
-        ));
-        let result = run_scripted_worker_with_producer_receipt(Vec::new(), unconfirmed);
-
-        assert_eq!(
-            result.worker_event_kind,
-            ParallelModeControlPlaneWorkerEventKind::LaunchFailed
-        );
-        assert!(
-            result
-                .notices
-                .iter()
-                .any(|notice| notice.contains("without a terminal receipt event")),
-            "notices: {:?}",
-            result.notices
-        );
-    }
-
-    #[test]
-    fn scripted_worker_run_keeps_started_failures_as_stream_failures() {
-        let result = run_scripted_worker(
-            vec![
-                scripted_thread_prepared(),
-                ConversationStreamEvent::TurnStarted {
-                    turn_id: "turn-started".to_string(),
-                    runtime_request: Box::default(),
-                },
-            ],
-            WorkerExit::Err,
-        );
-
-        assert_eq!(
-            result.worker_event_kind,
-            ParallelModeControlPlaneWorkerEventKind::StreamFailed
-        );
-        assert!(
-            result
-                .notices
-                .iter()
-                .any(|notice| notice.contains("returned an error"))
-        );
-    }
-
-    #[test]
-    fn scripted_worker_rejects_non_completed_or_unconfirmed_terminal_receipts() {
-        let failed_error = ConversationTurnError::new("worker failed", None::<&str>, None);
-        let receipts = [
-            ConversationTurnTerminalReceipt::new(
-                "thread-scripted",
-                "turn-interrupted",
-                ConversationTurnTerminalOutcome::Interrupted,
-            )
-            .with_application_delivery(ConversationTurnApplicationDelivery::Confirmed),
-            ConversationTurnTerminalReceipt::new(
-                "thread-scripted",
-                "turn-failed",
-                ConversationTurnTerminalOutcome::Failed {
-                    error: failed_error.clone(),
-                },
-            )
-            .with_application_delivery(ConversationTurnApplicationDelivery::Confirmed),
-            ConversationTurnTerminalReceipt::new(
-                "thread-scripted",
-                "turn-unknown",
-                ConversationTurnTerminalOutcome::Unknown {
-                    reason: ConversationTurnTerminalUncertainty::NonRetryErrorGraceExpired,
-                    observed_error: Some(failed_error),
-                },
-            )
-            .with_application_delivery(ConversationTurnApplicationDelivery::Confirmed),
-            ConversationTurnTerminalReceipt::completed(
-                "thread-scripted",
-                "turn-unconfirmed",
-                Vec::new(),
-            )
-            .with_application_delivery(
-                ConversationTurnApplicationDelivery::Unconfirmed(
-                    ConversationTurnApplicationDeliveryFailure::DeadlineExceeded,
-                ),
-            ),
-        ];
-
-        for receipt in receipts {
-            let result = run_scripted_worker(
-                vec![
-                    scripted_thread_prepared(),
-                    ConversationStreamEvent::TurnStarted {
-                        turn_id: receipt.turn_id.clone(),
-                        runtime_request: Box::default(),
-                    },
-                    ConversationStreamEvent::TurnTerminal {
-                        receipt: receipt.clone(),
-                    },
-                ],
-                WorkerExit::Ok,
-            );
-
-            assert_eq!(
-                result.worker_event_kind,
-                ParallelModeControlPlaneWorkerEventKind::StreamFailed
-            );
-            assert!(
-                result
-                    .notices
-                    .iter()
-                    .any(|notice| notice.contains("not confirmed completed")),
-                "notices: {:?}",
-                result.notices
-            );
-        }
-    }
-
-    #[test]
-    fn scripted_worker_rejects_mismatched_event_and_producer_receipts() {
-        let observed = completed_receipt("turn-observed", Vec::new());
-        let result = run_scripted_worker_with_producer_receipt(
-            vec![
-                scripted_thread_prepared(),
-                ConversationStreamEvent::TurnStarted {
-                    turn_id: observed.turn_id.clone(),
-                    runtime_request: Box::default(),
-                },
-                ConversationStreamEvent::TurnTerminal { receipt: observed },
-            ],
-            completed_receipt("turn-returned", Vec::new()),
-        );
-
-        assert_eq!(
-            result.worker_event_kind,
-            ParallelModeControlPlaneWorkerEventKind::StreamFailed
-        );
-        assert!(
-            result
-                .notices
-                .iter()
-                .any(|notice| notice.contains("did not match the producer")),
-            "notices: {:?}",
-            result.notices
-        );
-    }
-
-    #[test]
-    fn scripted_worker_rejects_terminal_receipt_with_mismatched_stream_identity() {
-        let receipt = completed_receipt("turn-identity", Vec::new());
-        let result = run_scripted_worker(
-            vec![
-                ConversationStreamEvent::ThreadPrepared {
-                    thread_id: "thread-other".to_string(),
-                    title: "Prepared slot".to_string(),
-                    cwd: "/tmp/workspace/.akra-pool/slot-1".to_string(),
-                    runtime_envelope: Box::default(),
-                },
-                ConversationStreamEvent::TurnStarted {
-                    turn_id: "turn-other".to_string(),
-                    runtime_request: Box::default(),
-                },
-                ConversationStreamEvent::TurnTerminal { receipt },
-            ],
-            WorkerExit::Ok,
-        );
-
-        assert_eq!(
-            result.worker_event_kind,
-            ParallelModeControlPlaneWorkerEventKind::StreamFailed
-        );
-        assert!(
-            result
-                .notices
-                .iter()
-                .any(|notice| notice.contains("did not match prepared/started identity")),
-            "notices: {:?}",
-            result.notices
-        );
-    }
-
-    #[test]
-    fn retrying_event_does_not_stop_before_the_terminal_receipt() {
-        let receipt = completed_receipt("turn-after-retry", Vec::new());
-        let result = run_scripted_worker(
-            vec![
-                ConversationStreamEvent::ThreadPrepared {
-                    thread_id: receipt.thread_id.clone(),
-                    title: "Prepared slot".to_string(),
-                    cwd: "/tmp/workspace/.akra-pool/slot-1".to_string(),
-                    runtime_envelope: Box::default(),
-                },
-                ConversationStreamEvent::TurnStarted {
-                    turn_id: receipt.turn_id.clone(),
-                    runtime_request: Box::default(),
-                },
-                ConversationStreamEvent::TurnRetrying {
-                    thread_id: receipt.thread_id.clone(),
-                    turn_id: receipt.turn_id.clone(),
-                    error: ConversationTurnError::new(
-                        "temporary stream disconnect",
-                        None::<&str>,
-                        None,
-                    ),
-                },
-                ConversationStreamEvent::TurnTerminal {
-                    receipt: receipt.clone(),
-                },
-            ],
-            WorkerExit::Ok,
-        );
-
-        assert!(
-            result
-                .notices
-                .iter()
-                .all(|notice| !notice.contains("without a terminal receipt")),
-            "notices: {:?}",
-            result.notices
-        );
-    }
-
-    #[test]
-    fn a_dispatched_worker_starts_no_turn_after_its_epoch_closed() {
-        // K3-5 review: a worker spawned before the kernel stopped must not start a slot turn.
-        let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
-        let turn_service = ParallelModeTurnService::new(test_parallel_service(authority.clone()))
-            .with_automation_guard(
-                crate::application::service::parallel_mode::ParallelModeAutomationGuard::default(),
-            );
-        let result = run_parallel_dispatch_worker(
-            worker_request_with_secret_bodies(),
-            Arc::new(ScriptedParallelAgentWorkerPort::new(
-                vec![scripted_thread_prepared()],
-                WorkerExit::Panic,
-            )),
-            turn_service,
-            test_planning_services(authority),
-        );
-
-        assert_eq!(
-            result.worker_event_kind,
-            ParallelModeControlPlaneWorkerEventKind::LaunchFailed
-        );
-        assert!(
-            result
-                .notices
-                .iter()
-                .any(|notice| notice.contains("epoch closed before worker launch")),
-            "the worker port must not run: {:?}",
-            result.notices
-        );
-    }
-
-    #[test]
-    fn a_late_worker_does_not_release_a_slot_that_a_new_epoch_leased_again() {
-        // K3-5 review: the worker's lease is gone and a new generation leased the same slot.
-        let workspace = TempGitWorkspace::new("parallel-late-worker-lease-fence");
-        let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
-        test_planning_services(authority.clone())
-            .workspace
-            .initialize_simple_workspace(workspace.path())
-            .expect("planning authority should initialize");
-        run_git(Path::new(workspace.path()), &["add", "."]);
-        run_git(
-            Path::new(workspace.path()),
-            &["commit", "-qm", "initialize planning authority"],
-        );
-        run_git(
-            Path::new(workspace.path()),
-            &["push", "-q", "origin", "prerelease"],
-        );
-        let parallel_service = test_parallel_service(authority.clone());
-        parallel_service
-            .reset_pool_on_parallel_initial_setup_report(workspace.path())
-            .expect("parallel pool should initialize");
-        let late_lease = parallel_service
-            .acquire_slot_lease(
-                workspace.path(),
-                ParallelModeSlotLeaseRequest::from_task_identity("task-a", "Task A"),
-            )
-            .expect("the late worker's slot should lease");
-        parallel_service
-            .release_workspace_slot_lease_after_failed_start_for_lease(&late_lease)
-            .expect("the first generation should release")
-            .expect("the first generation should exist");
-        let current_lease = parallel_service
-            .acquire_slot_lease(
-                workspace.path(),
-                ParallelModeSlotLeaseRequest::from_task_identity("task-b", "Task B"),
-            )
-            .expect("a new epoch leases the same slot again");
-        assert_eq!(late_lease.slot_id, current_lease.slot_id);
-        let mut request = worker_request_with_secret_bodies();
-        request.planning_workspace_directory = workspace.path().to_string();
-        request.worktree_directory = late_lease.worktree_path.clone();
-        request.expected_lease = late_lease;
-        let turn_service = ParallelModeTurnService::new(parallel_service).with_automation_guard(
-            crate::application::service::parallel_mode::ParallelModeAutomationGuard::default(),
-        );
-
-        let result = run_parallel_dispatch_worker(
-            request,
-            Arc::new(ScriptedParallelAgentWorkerPort::new(
-                vec![scripted_thread_prepared()],
-                WorkerExit::Panic,
-            )),
-            turn_service,
-            test_planning_services(authority),
-        );
-
-        assert_eq!(
-            result.worker_event_kind,
-            ParallelModeControlPlaneWorkerEventKind::LaunchFailed
-        );
-        let projection = SqlitePlanningAuthorityAdapter::load_runtime_projections(workspace.path())
-            .expect("the runtime projection should load");
-        assert_eq!(
-            projection.slot_leases.get(&current_lease.slot_id),
-            Some(&current_lease),
-            "the late worker must not release the new generation"
-        );
-    }
-
-    #[test]
-    fn scripted_worker_run_skips_official_completion_without_running_slot_lease() {
-        let result = run_scripted_worker(
-            vec![
-                ConversationStreamEvent::ThreadPrepared {
-                    thread_id: "thread-scripted".to_string(),
-                    title: "Prepared slot".to_string(),
-                    cwd: "/tmp/workspace/.akra-pool/slot-1".to_string(),
-                    runtime_envelope: Box::default(),
-                },
-                ConversationStreamEvent::TurnStarted {
-                    turn_id: "turn-lease-missing".to_string(),
-                    runtime_request: Box::default(),
-                },
-                ConversationStreamEvent::AgentMessageCompleted {
-                    item_id: "item-final".to_string(),
-                    phase: Some("final_answer".to_string()),
-                    text: "done".to_string(),
-                },
-                ConversationStreamEvent::TurnTerminal {
-                    receipt: completed_receipt("turn-lease-missing", Vec::new()),
-                },
-            ],
-            WorkerExit::Ok,
-        );
-
-        assert_eq!(
-            result.worker_event_kind,
-            ParallelModeControlPlaneWorkerEventKind::StreamFailed
-        );
-        assert!(
-            result
-                .notices
-                .iter()
-                .any(|notice| notice.contains("host-owned parallel worker commit failed")),
-            "notices: {:?}",
-            result.notices
-        );
-    }
-
-    #[test]
-    fn scripted_worker_run_reports_no_running_slot_for_git_workspace_without_lease() {
-        let workspace = TempGitWorkspace::new("parallel-no-running-slot");
-        let mut request = worker_request_with_secret_bodies();
-        request.planning_workspace_directory = workspace.path().to_string();
-        request.worktree_directory = workspace.path().to_string();
-        request.expected_lease.worktree_path = workspace.path().to_string();
-
-        let result = run_scripted_worker_with_request(
-            request,
-            vec![
-                ConversationStreamEvent::ThreadPrepared {
-                    thread_id: "thread-scripted".to_string(),
-                    title: "Prepared slot".to_string(),
-                    cwd: workspace.path().to_string(),
-                    runtime_envelope: Box::default(),
-                },
-                ConversationStreamEvent::TurnStarted {
-                    turn_id: "turn-no-lease".to_string(),
-                    runtime_request: Box::default(),
-                },
-                ConversationStreamEvent::TurnTerminal {
-                    receipt: completed_receipt("turn-no-lease", Vec::new()),
-                },
-            ],
-            WorkerExit::Ok,
-        );
-
-        assert_eq!(
-            result.worker_event_kind,
-            ParallelModeControlPlaneWorkerEventKind::StreamFailed
-        );
-        assert!(
-            result
-                .notices
-                .iter()
-                .any(|notice| notice.contains("host-owned parallel worker commit failed")),
-            "notices: {:?}",
-            result.notices
-        );
-    }
-
-    #[test]
-    fn scripted_worker_run_traces_stream_event_shapes_when_logging_is_enabled() {
-        let result = with_test_event_logging(|| {
-            run_scripted_worker(
-                vec![
-                    ConversationStreamEvent::ThreadPrepared {
-                        thread_id: "thread-prepared".to_string(),
-                        title: "Prepared slot".to_string(),
-                        cwd: "/tmp/workspace/.akra-pool/slot-1".to_string(),
-                        runtime_envelope: Box::default(),
-                    },
-                    ConversationStreamEvent::TurnStarted {
-                        turn_id: "turn-started".to_string(),
-                        runtime_request: Box::default(),
-                    },
-                    ConversationStreamEvent::AgentMessageCompleted {
-                        item_id: "item-final".to_string(),
-                        phase: Some("final_answer".to_string()),
-                        text: "final stream reply".to_string(),
-                    },
-                    ConversationStreamEvent::Failed {
-                        message: "stream terminal failure".to_string(),
-                    },
-                ],
-                WorkerExit::Ok,
-            )
-        });
-
-        assert_eq!(
-            result.worker_event_kind,
-            ParallelModeControlPlaneWorkerEventKind::StreamFailed
-        );
-
-        emit_parallel_worker_stream_event(
-            &worker_request_with_secret_bodies(),
-            &ConversationStreamEvent::StatusUpdated {
-                text: "status events are intentionally not traced here".to_string(),
-            },
-        );
-    }
-
-    #[test]
-    fn dispatch_pool_reports_plan_build_error_before_worker_launch() {
-        let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
-        let service = test_parallel_service(authority.clone());
-        let planning = test_planning_services(authority);
-        let projection = planning
-            .runtime
-            .load_runtime_projection_or_invalid("/tmp/akra-not-a-git-repository");
-        let (event_sender, _event_receiver) = mpsc::channel();
-
-        let outcome = with_test_event_logging(|| {
-            dispatch_parallel_queue_pool(
-                &service,
-                ParallelModeDispatchExecutionContext {
-                    workspace_directory: "/tmp/akra-not-a-git-repository",
-                    planning_projection: &projection,
-                    worker_port: Arc::new(ScriptedParallelAgentWorkerPort::new(
-                        Vec::new(),
-                        WorkerExit::Ok,
-                    )),
-                    turn_service: ParallelModeTurnService::new(service.clone()),
-                    planning,
-                    event_sender,
-                    trigger: ParallelModeAutomationTrigger::TaskIntakeAfterEpoch,
-                    epoch_id: 99,
-                },
-            )
-        });
-
-        let blocked_reason = outcome
-            .blocked_reason
-            .as_deref()
-            .expect("an invalid workspace must block before worker launch");
-        assert!(!blocked_reason.is_empty());
-        assert!(
-            outcome.launched_task_ids.is_empty(),
-            "plan-build failure must not launch a worker"
-        );
-    }
-
-    #[test]
-    fn scripted_worker_port_error_after_terminal_blocks_official_completion() {
-        let result = with_test_event_logging(|| {
-            run_scripted_worker(
-                vec![
-                    scripted_thread_prepared(),
-                    ConversationStreamEvent::TurnStarted {
-                        turn_id: "turn-completed-before-port-error".to_string(),
-                        runtime_request: Box::default(),
-                    },
-                    ConversationStreamEvent::AgentMessageCompleted {
-                        item_id: "item-final".to_string(),
-                        phase: Some("final_answer".to_string()),
-                        text: "done before port error".to_string(),
-                    },
-                    ConversationStreamEvent::TurnTerminal {
-                        receipt: completed_receipt(
-                            "turn-completed-before-port-error",
-                            vec![".akra/planning/result.md".to_string()],
-                        ),
-                    },
-                ],
-                WorkerExit::Err,
-            )
-        });
-
-        assert_eq!(
-            result.worker_event_kind,
-            ParallelModeControlPlaneWorkerEventKind::StreamFailed
-        );
-        assert!(
-            result
-                .notices
-                .iter()
-                .any(|notice| notice.contains("returned an error")),
-            "notices: {:?}",
-            result.notices
-        );
-        assert!(
-            result
-                .notices
-                .iter()
-                .all(|notice| !notice.contains("host-owned parallel worker commit failed")),
-            "notices: {:?}",
-            result.notices
-        );
-    }
-
-    #[test]
-    fn sync_worker_event_updates_reply_completion_and_failure_state() {
-        let turn_service = test_turn_service();
-        let request = worker_request_with_secret_bodies();
-        let mut stream_state = ParallelDispatchWorkerStreamState::default();
-        let mut runtime_envelope =
-            crate::domain::conversation_runtime_envelope::ConversationRuntimeEnvelope::unobserved();
-        runtime_envelope.applied.model =
-            crate::domain::conversation_runtime_envelope::ConversationRuntimeObservedValue::Observed(
-                "parallel-applied".to_string(),
-            );
-
-        sync_parallel_dispatch_worker_event(
-            &turn_service,
-            &request,
-            &ConversationStreamEvent::ThreadPrepared {
-                thread_id: "thread-scripted".to_string(),
-                title: "Parallel worker".to_string(),
-                cwd: request.expected_lease.worktree_path.clone(),
-                runtime_envelope: Box::new(runtime_envelope),
-            },
-            &mut stream_state,
-        );
-        sync_parallel_dispatch_worker_event(
-            &turn_service,
-            &request,
-            &ConversationStreamEvent::TurnStarted {
-                turn_id: "turn-1".to_string(),
-                runtime_request: Box::new(
-                    crate::domain::conversation_runtime_envelope::ConversationRuntimeConfigurationRequest {
-                        model: crate::domain::conversation_runtime_envelope::ConversationRuntimeRequestedValue::Value(
-                            "parallel-requested".to_string(),
-                        ),
-                        ..Default::default()
-                    },
-                ),
-            },
-            &mut stream_state,
-        );
-
-        assert!(
-            sync_parallel_dispatch_worker_event(
-                &turn_service,
-                &request,
-                &ConversationStreamEvent::AgentMessageCompleted {
-                    item_id: "blank".to_string(),
-                    phase: None,
-                    text: "   ".to_string(),
-                },
-                &mut stream_state,
-            )
-            .is_empty()
-        );
-        assert_eq!(stream_state.latest_main_reply, None);
-
-        sync_parallel_dispatch_worker_event(
-            &turn_service,
-            &request,
-            &ConversationStreamEvent::AgentMessageCompleted {
-                item_id: "final".to_string(),
-                phase: Some("final_answer".to_string()),
-                text: "  final reply  ".to_string(),
-            },
-            &mut stream_state,
-        );
-        assert_eq!(
-            stream_state.latest_main_reply.as_deref(),
-            Some("final reply")
-        );
-
-        sync_parallel_dispatch_worker_event(
-            &turn_service,
-            &request,
-            &ConversationStreamEvent::TurnTerminal {
-                receipt: completed_receipt(
-                    "turn-1",
-                    vec!["docs/plan/result-output.md".to_string()],
-                ),
-            },
-            &mut stream_state,
-        );
-        let turn_completed = stream_state
-            .turn_completed
-            .as_ref()
-            .expect("turn completed should be captured");
-        assert_eq!(turn_completed.receipt.turn_id, "turn-1");
-        let runtime_envelope = stream_state
-            .runtime_projection
-            .runtime_envelope
-            .as_ref()
-            .expect("parallel stream state should retain runtime envelope");
-        assert_eq!(
-            runtime_envelope.applied.model,
-            crate::domain::conversation_runtime_envelope::ConversationRuntimeObservedValue::Observed(
-                "parallel-applied".to_string()
-            )
-        );
-        assert_eq!(
-            runtime_envelope
-                .turn_request
-                .as_ref()
-                .and_then(|request| request.model.as_value())
-                .map(String::as_str),
-            Some("parallel-requested")
-        );
-        assert_eq!(
-            turn_completed
-                .receipt
-                .observations
-                .changed_planning_file_paths,
-            vec!["docs/plan/result-output.md".to_string()]
-        );
-
-        let mut failed_before_start = ParallelDispatchWorkerStreamState::default();
-        sync_parallel_dispatch_worker_event(
-            &turn_service,
-            &request,
-            &ConversationStreamEvent::Failed {
-                message: "startup failed".to_string(),
-            },
-            &mut failed_before_start,
-        );
-        assert!(failed_before_start.saw_failed_event);
-        assert!(failed_before_start.saw_failed_before_turn_started);
-
-        let mut failed_after_start = ParallelDispatchWorkerStreamState::default();
-        sync_parallel_dispatch_worker_event(
-            &turn_service,
-            &request,
-            &ConversationStreamEvent::ThreadPrepared {
-                thread_id: "thread-scripted".to_string(),
-                title: "Parallel worker".to_string(),
-                cwd: request.expected_lease.worktree_path.clone(),
-                runtime_envelope: Box::default(),
-            },
-            &mut failed_after_start,
-        );
-        sync_parallel_dispatch_worker_event(
-            &turn_service,
-            &request,
-            &ConversationStreamEvent::TurnStarted {
-                turn_id: "turn-2".to_string(),
-                runtime_request: Box::default(),
-            },
-            &mut failed_after_start,
-        );
-        sync_parallel_dispatch_worker_event(
-            &turn_service,
-            &request,
-            &ConversationStreamEvent::Failed {
-                message: "runtime failed".to_string(),
-            },
-            &mut failed_after_start,
-        );
-        assert!(failed_after_start.saw_turn_started);
-        assert!(failed_after_start.saw_failed_event);
-        assert!(!failed_after_start.saw_failed_before_turn_started);
-    }
-
-    #[test]
-    fn sync_worker_event_rejects_applied_cwd_outside_the_leased_worktree() {
-        let turn_service = test_turn_service();
-        let request = worker_request_with_secret_bodies();
-        let mut stream_state = ParallelDispatchWorkerStreamState::default();
-
-        let notices = sync_parallel_dispatch_worker_event(
-            &turn_service,
-            &request,
-            &ConversationStreamEvent::ThreadPrepared {
-                thread_id: "thread-wrong-cwd".to_string(),
-                title: "Wrong workspace".to_string(),
-                cwd: "/tmp/not-the-leased-worktree".to_string(),
-                runtime_envelope: Box::default(),
-            },
-            &mut stream_state,
-        );
-
-        assert!(stream_state.saw_failed_event);
-        assert!(stream_state.saw_failed_before_turn_started);
-        assert!(stream_state.prepared_thread_id.is_none());
-        assert!(stream_state.runtime_projection.runtime_envelope.is_none());
-        assert!(
-            notices
-                .iter()
-                .any(|notice| notice.contains("applied cwd did not match"))
         );
     }
 
@@ -3595,44 +2270,5 @@ mod tests {
             );
         });
         assert!(panic.is_err());
-    }
-
-    fn worker_request_with_secret_bodies() -> ParallelDispatchWorkerRequest {
-        ParallelDispatchWorkerRequest {
-            engine: Default::default(),
-            continuation: None,
-            planning_workspace_directory: "/tmp/workspace".to_string(),
-            worktree_directory: "/tmp/workspace/.akra-pool/slot-1".to_string(),
-            automation_epoch_id: 7,
-            prompt: "prompt SECRET-BODY".to_string(),
-            developer_instructions: "developer SECRET-BODY".to_string(),
-            service_name: "akra-parallel-worker".to_string(),
-            handoff_task: PlanningTaskHandoff {
-                task_id: "task-a".to_string(),
-                task_title: "Check trace retention".to_string(),
-                direction_id: "direction-a".to_string(),
-                combined_priority: 42,
-                updated_at: "2026-05-09T00:00:00Z".to_string(),
-                status_label: "ready".to_string(),
-            },
-            expected_lease: ParallelModeSlotLeaseSnapshot::new(
-                "slot-1",
-                "task-a",
-                "Check trace retention",
-                "agent-task-a",
-                "akra-agent/slot-1/task-a",
-                "/tmp/workspace/.akra-pool/slot-1",
-                ParallelModeSlotLeaseState::Leased,
-                "2026-05-09T00:00:00Z",
-                None,
-            )
-            .with_delivery_target(ParallelModeDeliveryTargetSnapshot::new(
-                "origin",
-                "example/repository",
-                ParallelModeRepositoryVisibility::Private,
-                "prerelease",
-                "0".repeat(40),
-            )),
-        }
     }
 }

@@ -24,7 +24,7 @@ use crate::application::port::task_evidence_maintenance_contract::{
 };
 use crate::application::service::parallel_mode::parallel_pool_root;
 
-pub(crate) struct TaskEvidenceMaintenanceService {
+pub struct TaskEvidenceMaintenanceService {
     workspace: String,
     repository: Arc<dyn TaskEvidenceMaintenanceRepositoryPort>,
     availability: Arc<dyn TaskEvidenceArtifactAvailabilityPort>,
@@ -33,7 +33,7 @@ pub(crate) struct TaskEvidenceMaintenanceService {
 }
 
 impl TaskEvidenceMaintenanceService {
-    pub(crate) fn new(
+    pub fn new(
         workspace: String,
         repository: Arc<dyn TaskEvidenceMaintenanceRepositoryPort>,
         availability: Arc<dyn TaskEvidenceArtifactAvailabilityPort>,
@@ -372,5 +372,7 @@ fn add_protection(
     Ok(())
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

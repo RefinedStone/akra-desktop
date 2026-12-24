@@ -17,12 +17,12 @@ fn ensure_pr_validation_mirror_root(
         .map_err(|error| format!("PR validation mirror root could not be initialized: {error}"))
 }
 
-pub(super) fn pr_validation_record_relative_path(key: &PrValidationRecordKey) -> PathBuf {
+pub fn pr_validation_record_relative_path(key: &PrValidationRecordKey) -> PathBuf {
     let digest = Sha256::digest(key.as_str().as_bytes());
     PathBuf::from(PR_VALIDATION_MIRROR_ROOT).join(format!("{digest:x}.json"))
 }
 
-pub(crate) fn persist_pr_validation_record(
+pub fn persist_pr_validation_record(
     planning_authority: &dyn PlanningAuthorityPort,
     runtime: &dyn ParallelModeRuntimePort,
     workspace_dir: &str,
@@ -115,7 +115,7 @@ pub(crate) fn persist_pr_validation_record(
     ))
 }
 
-pub(crate) fn recover_pr_validation_record_mirror(
+pub fn recover_pr_validation_record_mirror(
     planning_authority: &dyn PlanningAuthorityPort,
     runtime: &dyn ParallelModeRuntimePort,
     workspace_dir: &str,

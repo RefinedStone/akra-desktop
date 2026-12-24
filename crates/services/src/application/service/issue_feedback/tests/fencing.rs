@@ -68,7 +68,7 @@ fn unknown_title_body_publication_blocks_feedback_for_the_same_remote_issue_alia
         .records
         .lock()
         .unwrap()
-        .push(support::pending_publication(issue()));
+        .push(pending_publication(issue()));
     fixture.sync().unwrap();
     assert!(!fixture.grant().unwrap());
     assert!(fixture.writes().is_empty());

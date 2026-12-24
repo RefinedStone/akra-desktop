@@ -5,7 +5,7 @@ use crate::domain::parallel_mode::{
     ParallelModeAutomationTrigger, ParallelModePostTurnQueueSignal,
 };
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use super::ParallelModeControlPlaneEffectId;
 use super::controller::ParallelModeControlPlaneService;
 use super::{
@@ -41,9 +41,9 @@ where
 /// Kernel admission reads the mode and its process-local epoch together. This is neither
 /// a persisted preference nor a claim that a worker is executing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ParallelExecutionProjection {
-    pub(crate) enabled: bool,
-    pub(crate) epoch_id: Option<u64>,
+pub struct ParallelExecutionProjection {
+    pub enabled: bool,
+    pub epoch_id: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +65,7 @@ impl<S> ParallelModeControlPlaneHandle<S>
 where
     S: ParallelModeControlPlaneEventSink,
 {
-    pub(crate) fn new(service: ParallelModeControlPlaneService<S>) -> Self {
+    pub fn new(service: ParallelModeControlPlaneService<S>) -> Self {
         Self {
             host: Arc::new(ParallelModeControlPlaneHost {
                 service: Mutex::new(service),
@@ -125,10 +125,7 @@ where
     }
 
     /// None selects the repository; a post-turn evaluation only receives its own workspace's epoch.
-    pub(crate) fn execution_projection(
-        &self,
-        workspace: Option<&str>,
-    ) -> ParallelExecutionProjection {
+    pub fn execution_projection(&self, workspace: Option<&str>) -> ParallelExecutionProjection {
         let service = self.service();
         let store = service.store();
         ParallelExecutionProjection {
@@ -191,18 +188,18 @@ where
         self.service().supervisor_inspection_state().clone()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn automation_epoch_is_active(&self, workspace_directory: &str, epoch_id: u64) -> bool {
         self.service()
             .automation_epoch_is_active(workspace_directory, epoch_id)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn supervisor_refresh_in_flight(&self) -> bool {
         self.service().supervisor_refresh_in_flight()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn orchestrator_wake_in_flight(&self) -> bool {
         self.service().orchestrator_wake_in_flight()
     }
@@ -221,25 +218,25 @@ where
         self.service().clear_dispatch_withheld_reason();
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_mode_for_test(&self, workspace_directory: impl Into<String>, enabled: bool) {
         self.service()
             .force_mode_for_test(workspace_directory, enabled);
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_initial_pool_reset_completed_for_test(&self, completed: bool) {
         self.service()
             .force_initial_pool_reset_completed_for_test(completed);
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_epoch_for_test(&self, workspace_directory: impl Into<String>, epoch_id: u64) {
         self.service()
             .force_epoch_for_test(workspace_directory, epoch_id);
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_supervisor_refresh_in_flight_for_test(
         &self,
         workspace_directory: impl Into<String>,
@@ -249,7 +246,7 @@ where
             .force_supervisor_refresh_in_flight_for_test(workspace_directory, epoch_id)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_parallel_entry_in_flight_for_test(
         &self,
         workspace_directory: impl Into<String>,
@@ -259,7 +256,7 @@ where
             .force_parallel_entry_in_flight_for_test(workspace_directory, epoch_id)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_readiness_snapshot_for_test(
         &self,
         readiness_snapshot: crate::domain::parallel_mode::ParallelModeReadinessSnapshot,
@@ -268,14 +265,14 @@ where
             .force_readiness_snapshot_for_test(readiness_snapshot);
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn readiness_snapshot_for_test(
         &self,
     ) -> Option<crate::domain::parallel_mode::ParallelModeReadinessSnapshot> {
         self.service().readiness_snapshot_for_test()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn supervisor_refresh_due(&self, now: Instant, activity_pulse_visible: bool) -> bool {
         self.service()
             .supervisor_refresh_due(now, activity_pulse_visible)

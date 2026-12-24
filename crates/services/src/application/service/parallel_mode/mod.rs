@@ -2,7 +2,7 @@ pub use crate::application::port::inbound::parallel_mode_control_port::{
     ParallelModeOrchestratorTickResult, ParallelModeOrchestratorTrigger,
 };
 use crate::application::port::inbound::work_context_port::WorkContextPort;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::application::port::outbound::github_automation_port::DEFAULT_GITHUB_PUSH_REMOTE_NAME;
 use crate::application::port::outbound::github_automation_port::{
     AKRA_GITHUB_PUSH_REMOTE_CONFIG_KEY, AKRA_GITHUB_PUSH_REMOTE_ENV_VAR, GithubAutomationPort,
@@ -33,51 +33,44 @@ use crate::domain::planning::PriorityQueueTask;
 use chrono::{DateTime, Utc};
 use std::path::Path;
 use std::sync::Arc;
-pub(crate) mod admin;
-mod automatic_verification;
-#[cfg(test)]
-pub(crate) use automatic_verification::set_before_automatic_completion_commit_hook;
-mod automation_guard;
-pub(crate) mod binding_action;
-mod branch_names;
+pub mod admin;
+pub mod automatic_verification;
+#[cfg(any(test, feature = "test-support"))]
+pub use automatic_verification::set_before_automatic_completion_commit_hook;
+pub mod automation_guard;
+pub mod binding_action;
+pub mod branch_names;
 mod completion;
 pub mod control_plane;
-pub(crate) mod distributor;
+pub mod distributor;
 pub(crate) mod evidence;
-mod git_sequence;
+pub mod git_sequence;
 mod orchestration;
-mod orchestrator_loop;
-mod pool;
-mod pr_validation;
+pub mod orchestrator_loop;
+pub mod pool;
+pub mod pr_validation;
 mod pr_validation_finding_policy;
-mod pr_validation_scheduler;
-mod pr_validation_store;
+pub mod pr_validation_scheduler;
+pub mod pr_validation_store;
 mod pr_validation_workflow_selection;
-mod readiness;
-mod session_detail;
-mod slot_lifecycle;
+pub mod readiness;
+pub mod session_detail;
+pub mod slot_lifecycle;
 pub(crate) mod supervisor;
-mod support;
-pub(crate) mod turn;
+pub mod support;
+pub mod turn;
 mod work_link;
 mod worker_action;
 mod worker_commit;
 mod worker_diff;
-mod worker_evidence;
+pub mod worker_evidence;
 pub(crate) use self::automation_guard::{
     ParallelDispatchWorkerActivity, ParallelModeAutomationEpochClosed, ParallelModeAutomationGuard,
     ParallelModeAutomationPermit,
 };
 use self::branch_names::{allocate_agent_branch_name, branch_exists};
-#[cfg(test)]
-use self::branch_names::{sanitize_task_slug, short_branch_slug_hash};
 use self::control_plane::ParallelModeControlPlaneWake;
 use self::distributor::ParallelModeDistributorService;
-#[cfg(test)]
-use self::distributor::{
-    install_after_distributor_enqueue_pool_busy_hook,
-    install_after_distributor_enqueue_preflight_hook, install_before_distributor_cleanup_lock_hook,
-};
 use self::orchestration::{
     inspect_akra_integration_worktree_blocker, parallel_dispatch_excluded_task_ids,
     parallel_failed_start_dispatch_blockers,
@@ -86,8 +79,6 @@ pub use self::orchestrator_loop::{
     ParallelModeDispatchOrchestratorTickRequest, ParallelModeDispatchOrchestratorTickResult,
     ParallelModeOrchestratorLoopEvent,
 };
-#[cfg(test)]
-use self::pool::detect_canonical_repo_root;
 use self::pool::{
     PoolBoardWithContextResult, PoolMutationLock, PoolRuntimeContext, PoolSlotCleanupIdentity,
     PoolSlotCleanupLeaseAuthority, WorkspaceSlotLeaseResolution, acquire_pool_mutation_lock,
@@ -100,41 +91,21 @@ use self::pool::{
     resolve_workspace_slot_lease_with_runtime, rollback_slot_lease_write_failure, short_sha,
     transition_slot_lease, write_slot_lease,
 };
-#[cfg(test)]
-use self::pool::{
-    build_pool_board, cleanup_slot_to_ref_with_hooks, delete_cleaned_slot_branch_if_unchanged,
-    inspect_slot_git_status, install_after_normalization_quarantine_move_hook,
-    install_before_normalization_quarantine_hook, normalization_quarantine_path,
-    reconcile_pool_board, reset_slot_worktree_to_ref, resolve_workspace_head_sha,
-    resolve_workspace_slot_lease, slot_id, slot_lease_file_path,
-};
-#[cfg(all(test, unix))]
-use self::pool::{
-    install_before_normalization_atomic_rename_hook,
-    install_before_normalization_staging_provision_hook,
-};
-pub(crate) use self::pr_validation::{PlanningQueuePrValidationRemediationPort, remediation_key};
+pub use self::pr_validation::{PlanningQueuePrValidationRemediationPort, remediation_key};
 pub use self::pr_validation::{PrValidationPollRequest, PrValidationPollResult};
 pub use self::pr_validation_scheduler::{
     AKRA_PR_VALIDATION_MODE_CONFIG_KEY, PrValidationSchedulerConfig,
     PrValidationSchedulerRunOutcome, PrValidationSchedulerRuntime, PrValidationSchedulerService,
 };
-#[cfg(test)]
-use self::pr_validation_store::pr_validation_record_relative_path;
 use self::pr_validation_store::{
     persist_pr_validation_record, recover_pr_validation_record_mirror,
 };
+#[cfg(test)]
+use self::readiness::parse_https_remote;
 use self::readiness::{
     blocked_prerequisite_capability, command_succeeds_with_runtime, inspect_authority_store,
     inspect_git_worktree, inspect_planning, inspect_planning_projection, run_command_with_runtime,
 };
-#[cfg(test)]
-use self::readiness::{
-    command_succeeds, inspect_akra_branch, inspect_gh_auth, inspect_gh_binary, inspect_push_remote,
-    parse_https_remote, run_command,
-};
-#[cfg(test)]
-use self::session_detail::{agent_session_detail_record_path, read_agent_session_detail_record};
 use self::session_detail::{
     default_authority_refresh_outcome, default_validation_summary,
     format_elapsed_label_from_timestamp, lease_session_key, record_assigned_session_detail,
@@ -156,14 +127,12 @@ const AKRA_PARALLEL_ALLOW_PUBLIC_REPOSITORY_ENV_VAR: &str = "AKRA_PARALLEL_ALLOW
 const AKRA_PARALLEL_AUTONOMOUS_DELIVERY_ENV_VAR: &str = "AKRA_PARALLEL_AUTONOMOUS_DELIVERY";
 use crate::configuration::integration_branch::DEFAULT_PARALLEL_MODE_INTEGRATION_BRANCH;
 #[cfg(test)]
-use crate::configuration::integration_branch::{
-    normalize_parallel_mode_integration_branch, resolve_parallel_mode_integration_branch_strict,
-};
-#[cfg(test)]
-const DEFAULT_PUSH_REMOTE_NAME: &str = DEFAULT_GITHUB_PUSH_REMOTE_NAME;
-const DEFAULT_POOL_SIZE: usize = 3;
+use crate::configuration::integration_branch::normalize_parallel_mode_integration_branch;
+#[cfg(any(test, feature = "test-support"))]
+pub const DEFAULT_PUSH_REMOTE_NAME: &str = DEFAULT_GITHUB_PUSH_REMOTE_NAME;
+pub const DEFAULT_POOL_SIZE: usize = 3;
 const AKRA_AGENT_BRANCH_PREFIX: &str = "akra-agent";
-const MAX_AGENT_BRANCH_SLUG_LEN: usize = 96;
+pub const MAX_AGENT_BRANCH_SLUG_LEN: usize = 96;
 const AGENT_BRANCH_TRUNCATION_HASH_LEN: usize = 10;
 const NON_MERGED_SLOT_BRANCH_WITHOUT_LEASE_DETAIL: &str =
     "agent branch is not integrated into the baseline branch and has no lease metadata";
@@ -172,7 +141,7 @@ const NON_MERGED_SLOT_BRANCH_WITHOUT_LEASE_NEXT_ACTION: &str =
 
 /// 그 작업 공간이 저장소의 병렬 pool(slot worktree 와 통합 worktree) 안에 있다. 두 경로 모두 정규화한 값이어야
 /// 한다. pool 안의 worktree 는 커널이 관리하는 작업 공간이므로 커널을 만들지 않는다 (plan 18 §3.4).
-pub(crate) fn workspace_is_inside_parallel_pool(
+pub fn workspace_is_inside_parallel_pool(
     canonical_repo_root: &std::path::Path,
     workspace: &std::path::Path,
 ) -> bool {
@@ -180,7 +149,7 @@ pub(crate) fn workspace_is_inside_parallel_pool(
 }
 
 /// 저장소의 병렬 pool 위치이다. slot worktree 는 이 아래의 `slot-<n>` 이다.
-pub(crate) fn parallel_pool_root(canonical_repo_root: &std::path::Path) -> std::path::PathBuf {
+pub fn parallel_pool_root(canonical_repo_root: &std::path::Path) -> std::path::PathBuf {
     derive_default_pool_root(canonical_repo_root)
 }
 
@@ -200,14 +169,14 @@ fn pool_baseline_branch_for_repo(runtime: &dyn ParallelModeRuntimePort, repo_roo
     distributor_integration_branch_for_repo(runtime, repo_root)
 }
 
-pub(crate) fn parallel_mode_integration_branch_for_repo(
+pub fn parallel_mode_integration_branch_for_repo(
     runtime: &dyn ParallelModeRuntimePort,
     repo_root: &str,
 ) -> Result<String, String> {
     try_parallel_mode_integration_branch_for_repo_with_runtime(runtime, repo_root)
 }
 
-fn try_parallel_mode_integration_branch_for_repo_with_runtime(
+pub fn try_parallel_mode_integration_branch_for_repo_with_runtime(
     runtime: &dyn ParallelModeRuntimePort,
     repo_root: &str,
 ) -> Result<String, String> {
@@ -224,7 +193,7 @@ fn resolve_parallel_mode_integration_branch(
         .unwrap_or_else(|| DEFAULT_PARALLEL_MODE_INTEGRATION_BRANCH.to_string())
 }
 
-fn try_push_remote_name_with_runtime(
+pub fn try_push_remote_name_with_runtime(
     runtime: &dyn ParallelModeRuntimePort,
     repo_root: &str,
 ) -> Result<String, String> {
@@ -251,20 +220,6 @@ fn try_push_remote_name_with_runtime(
     );
     resolve_github_push_remote_name_strict(env_value.as_deref(), config_value.as_deref())
         .map_err(str::to_string)
-}
-
-#[cfg(test)]
-fn try_parallel_mode_integration_branch_for_repo(repo_root: &str) -> Result<String, String> {
-    let runtime =
-        crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter::new();
-    try_parallel_mode_integration_branch_for_repo_with_runtime(&runtime, repo_root)
-}
-
-#[cfg(test)]
-fn try_push_remote_name(repo_root: &str) -> Result<String, String> {
-    let runtime =
-        crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter::new();
-    try_push_remote_name_with_runtime(&runtime, repo_root)
 }
 
 fn resolve_parent_high_risk_opt_in(
@@ -311,7 +266,7 @@ impl ParallelModeDeliverySafetyPolicy {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn for_tests(allow_public_repository: bool, allow_autonomous_delivery: bool) -> Self {
         Self {
             allow_public_repository: Ok(allow_public_repository),
@@ -320,18 +275,14 @@ impl ParallelModeDeliverySafetyPolicy {
     }
 }
 
-fn remote_branch_name(remote_name: &str, branch_name: &str) -> String {
+pub fn remote_branch_name(remote_name: &str, branch_name: &str) -> String {
     format!("{remote_name}/{branch_name}")
 }
-fn remote_tracking_branch_ref(remote_name: &str, branch_name: &str) -> String {
+pub fn remote_tracking_branch_ref(remote_name: &str, branch_name: &str) -> String {
     format!(
         "refs/remotes/{}",
         remote_branch_name(remote_name, branch_name)
     )
-}
-#[cfg(test)]
-fn local_branch_ref(branch_name: &str) -> String {
-    format!("refs/heads/{branch_name}")
 }
 pub type ParallelModeOfficialCompletionReport = PlanningOfficialCompletionRefreshContract;
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -358,7 +309,7 @@ supervisor snapshot, dispatch plan, slot lifecycle, official completion, distrib
 sqlite 같은 outbound 세부 구현에 묶이지 않게 해 준다.
 */
 pub struct ParallelModeService {
-    distributor_service: ParallelModeDistributorService,
+    pub distributor_service: ParallelModeDistributorService,
     supervisor_service: ParallelModeSupervisorService,
     planning_authority: Arc<dyn PlanningAuthorityPort>,
     parallel_runtime: Arc<dyn ParallelModeRuntimePort>,
@@ -368,18 +319,38 @@ pub struct ParallelModeService {
     parallel_agent_profile_service: Option<ParallelAgentProfileService>,
     task_evidence: Option<worker_evidence::WorkerEvidenceConfiguration>,
     task_verification: crate::application::service::task_verification::TaskVerificationHandle,
-    issue_binding: Option<binding_action::IssueBindingActionConfiguration>,
+    pub issue_binding: Option<binding_action::IssueBindingActionConfiguration>,
     work_context: Option<Arc<dyn WorkContextPort>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct FreshPoolIntegrationTargetProof {
+pub struct FreshPoolIntegrationTargetProof {
     repo_root: String,
     push_remote: String,
     integration_branch: String,
     credential_redacted_push_url: String,
     commit_sha: String,
 }
+
+impl FreshPoolIntegrationTargetProof {
+    /// Root fixtures name a target without a fetch. Product code gets the proof only from the verified fetch.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test_fixture(
+        repo_root: String,
+        push_remote: String,
+        integration_branch: String,
+        commit_sha: String,
+    ) -> Self {
+        Self {
+            repo_root,
+            push_remote,
+            integration_branch,
+            credential_redacted_push_url: "https://github.com/akra/test-fixture.git".to_string(),
+            commit_sha,
+        }
+    }
+}
+
 impl std::fmt::Debug for ParallelModeService {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -444,10 +415,7 @@ impl ParallelModeService {
         self
     }
 
-    pub(crate) fn with_work_context(
-        mut self,
-        work_context: Option<Arc<dyn WorkContextPort>>,
-    ) -> Self {
+    pub fn with_work_context(mut self, work_context: Option<Arc<dyn WorkContextPort>>) -> Self {
         self.work_context = work_context;
         self
     }
@@ -514,10 +482,7 @@ impl ParallelModeService {
     }
 
     /// 외부 작업 등록도 dispatch와 같은 원격/base 검증 경로의 SHA만 바인딩한다.
-    pub(crate) fn work_order_dispatch_source_sha(
-        &self,
-        workspace_dir: &str,
-    ) -> Result<String, String> {
+    pub fn work_order_dispatch_source_sha(&self, workspace_dir: &str) -> Result<String, String> {
         self.fetch_fresh_pool_integration_target(workspace_dir)
             .map(|target| target.commit_sha)
     }
@@ -625,8 +590,8 @@ impl ParallelModeService {
         })
     }
 
-    #[cfg(test)]
-    fn with_test_delivery_safety_policy(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_test_delivery_safety_policy(
         mut self,
         allow_public_repository: bool,
         allow_autonomous_delivery: bool,
@@ -1556,7 +1521,7 @@ impl ParallelModeService {
         self.run_orchestrator_tick_with_permit(workspace_dir, trigger, None)
     }
 
-    pub(crate) fn pending_commit_ready_recovery_signature(
+    pub fn pending_commit_ready_recovery_signature(
         &self,
         workspace_dir: &str,
     ) -> Result<Option<String>, String> {
@@ -1564,7 +1529,7 @@ impl ParallelModeService {
             .pending_commit_ready_recovery_signature(workspace_dir)
     }
 
-    pub(crate) fn pending_work_order_permit_rearm_signature(
+    pub fn pending_work_order_permit_rearm_signature(
         &self,
         workspace_dir: &str,
     ) -> Result<Option<String>, String> {
@@ -1572,7 +1537,7 @@ impl ParallelModeService {
             .pending_work_order_permit_rearm_signature(workspace_dir)
     }
 
-    pub(crate) fn run_orchestrator_tick_guarded(
+    pub fn run_orchestrator_tick_guarded(
         &self,
         workspace_dir: &str,
         trigger: ParallelModeOrchestratorTrigger,

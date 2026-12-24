@@ -122,8 +122,8 @@ fn vault_confirmation_evidence_comes_only_from_the_unlock_service_ledger() {
     assert_eq!(
         owners,
         [
-            "src/application/service/evidence_vault_unlock.rs",
             "crates/ports/src/application/port/vault_unlock_grant.rs",
+            "crates/services/src/application/service/evidence_vault_unlock.rs",
         ]
     );
 }

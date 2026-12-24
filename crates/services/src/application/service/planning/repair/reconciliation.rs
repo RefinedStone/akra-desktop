@@ -78,7 +78,7 @@ pub struct PlanningRepairRequest {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 // turn이 어떤 protected active planning file을 건드렸는지 나타내는 compact description이다.
-pub(super) struct PlanningChangeSet {
+pub struct PlanningChangeSet {
     pub(super) result_output_changed: bool,
 }
 

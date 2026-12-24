@@ -14,14 +14,11 @@ use crate::application::port::inbound::conversation_auxiliary_port::{
     AuxiliaryRequest, AuxiliaryResult, AuxiliaryTaskEvidence, ConversationAuxiliaryPort, safe_text,
     unsafe_format, valid_prior_users,
 };
-pub(crate) use crate::application::port::outbound::auxiliary_model_port::AuxiliaryModelPort;
+pub use crate::application::port::outbound::auxiliary_model_port::AuxiliaryModelPort;
 use crate::application::port::outbound::auxiliary_model_port::{
     AuxiliaryCapabilities, AuxiliaryKind, AuxiliaryModelOutcome, AuxiliaryUsage,
     AuxiliaryUsageProgress,
 };
-
-#[cfg(test)]
-use crate::application::port::inbound::conversation_auxiliary_port::MAX_PRIOR_USERS;
 
 mod observation;
 use observation::{Observations, RequestObservation};
@@ -56,7 +53,7 @@ impl AttemptBudget {
     }
 }
 
-pub(crate) struct ConversationAuxiliary {
+pub struct ConversationAuxiliary {
     model: Arc<dyn AuxiliaryModelPort>,
     attempted: Mutex<AttemptBudget>,
     slots: Semaphore,
@@ -98,7 +95,7 @@ impl ConversationAuxiliaryPort for ConversationAuxiliary {
 }
 
 impl ConversationAuxiliary {
-    pub(crate) fn new(model: Arc<dyn AuxiliaryModelPort>) -> Self {
+    pub fn new(model: Arc<dyn AuxiliaryModelPort>) -> Self {
         Self {
             model,
             attempted: Mutex::new(AttemptBudget::default()),
@@ -108,7 +105,7 @@ impl ConversationAuxiliary {
         }
     }
 
-    pub(crate) fn with_evidence_reader(
+    pub fn with_evidence_reader(
         mut self,
         reader: fn(&str, &str) -> Option<AuxiliaryTaskEvidence>,
     ) -> Self {
@@ -119,7 +116,7 @@ impl ConversationAuxiliary {
         self.model.capabilities()
     }
 
-    pub(crate) fn usage_snapshot(&self) -> Option<serde_json::Value> {
+    pub fn usage_snapshot(&self) -> Option<serde_json::Value> {
         self.observations.snapshot()
     }
 
@@ -132,15 +129,15 @@ impl ConversationAuxiliary {
 
     /// Construct the receipt at Gateway admission, before spawning/polling the job.
     /// Dropping an unpolled future still accounts for the cancelled request.
-    #[cfg(test)]
-    pub(crate) fn generate(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn generate(
         self: &Arc<Self>,
         request: AuxiliaryRequest,
     ) -> impl std::future::Future<Output = AuxiliaryResult> + Send + 'static {
         self.generate_for(request, TIMEOUT)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn generate_for(
         self: &Arc<Self>,
         request: AuxiliaryRequest,
@@ -382,6 +379,7 @@ fn parse_candidate(kind: AuxiliaryKind, text: &str) -> Result<Option<String>, ()
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::port::inbound::conversation_auxiliary_port::MAX_PRIOR_USERS;
     use crate::application::port::outbound::auxiliary_model_port::AuxiliaryModelResult;
     use std::sync::atomic::{AtomicUsize, Ordering};
     struct Fake(AtomicUsize);

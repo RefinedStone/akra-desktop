@@ -10,7 +10,7 @@
 pub mod admin;
 // authoring은 draft 작성, bootstrap, 방향 문서 생성처럼 planning 자료를 만드는 내부 application 계층이다. crate 안의
 // 다른 service/test는 보되 외부 crate API로는 노출하지 않기 위해 pub(crate)다.
-pub(crate) mod authoring;
+pub mod authoring;
 // application_projection은 inbound surface가 공통으로 읽을 planning read model이다.
 mod application_projection;
 // composition은 포트와 서비스를 엮어 PlanningFeature를 만드는 내부 조립 계층이다. 생성자는 feature.rs로만 열고,
@@ -21,21 +21,21 @@ mod composition;
 pub mod control;
 // feature는 PlanningFeature public facade의 실제 정의다. 아래에서 타입만 재수출하고 파일 경로 자체는 숨기기 위해
 // private 모듈로 둔다.
-mod feature;
+pub mod feature;
 // repair는 doctor, reset, reconciliation처럼 workspace와 authority를 정상 상태로 되돌리는 내부 서비스 묶음이다.
-pub(crate) mod repair;
+pub mod repair;
 // runtime은 턴 실행 중 필요한 snapshot, prompt, intake, policy를 담당한다. adapter는 아래 재수출 타입을 통해 접근한다.
-pub(crate) mod runtime;
+pub mod runtime;
 // shared는 planning 전반에서 공유하는 계약, copy, authority seed 같은 공용 부품이다.
-pub(crate) mod shared;
+pub mod shared;
 // task_mutation은 자연어/도구 입력을 task 생성과 수정 명령으로 바꾸는 application service다.
-pub(crate) mod task_mutation;
+pub mod task_mutation;
 // task_tool은 app-server tool contract와 task authority 조작을 연결하는 좁은 서비스 영역이다.
-pub(crate) mod task_tool;
+pub mod task_tool;
 // use_cases는 PlanningFeature가 외부에 내보내는 workspace/runtime/worker/task_tool 묶음 타입을 정의한다.
-mod use_cases;
+pub mod use_cases;
 // worker는 planning worker 실행, 큐 refresh, official completion 복구처럼 외부 worker boundary를 타는 orchestration이다.
-pub(crate) mod worker;
+pub mod worker;
 
 // admin 재수출은 inbound admin UI/API가 `application::service::planning::*` 한 경로에서 관리 요청/응답 타입을 쓰게 하는
 // 계약이다. CRUD, draft, reset, overview 타입이 여기로 모인다.
@@ -79,7 +79,7 @@ pub use crate::application::port::inbound::planning_control_port::{
 };
 // PlanningFeature는 adapter가 가장 많이 받는 planning facade다. 내부 feature 모듈은 숨기고 타입 이름만 공개한다.
 pub use self::feature::PlanningFeature;
-pub(crate) use self::repair::recovery::PlanningRecoveryService;
+pub use self::repair::recovery::PlanningRecoveryService;
 // PlanningServices 별칭은 기존 호출자 호환용 이름이다. 새 구조는 PlanningFeature지만, TUI와 테스트의 점진적 이전을
 // 위해 같은 타입을 옛 이름으로도 재수출한다.
 pub use self::feature::PlanningFeature as PlanningServices;

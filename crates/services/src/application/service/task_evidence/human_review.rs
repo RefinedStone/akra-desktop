@@ -8,7 +8,7 @@ use crate::domain::planning::evidence::{HumanEvidenceDecision, HumanEvidenceRevi
 use sha2::{Digest, Sha256};
 
 impl TaskEvidenceService {
-    pub(crate) fn review_evidence(
+    pub fn review_evidence(
         &self,
         target: &PreviewTarget,
         decision: HumanEvidenceDecision,

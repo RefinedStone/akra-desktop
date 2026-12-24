@@ -20,7 +20,7 @@ directory creation은 pool root, lease root, slot parent처럼 여러 모듈에�
 맞는 메시지로 감싼다.
 */
 // 이 helper는 "directory가 있으면 계속, 없으면 생성"이라는 pool setup의 공통 intent를 표현한다.
-pub(crate) fn ensure_directory_exists(
+pub fn ensure_directory_exists(
     runtime: &dyn ParallelModeRuntimePort,
     path: &Path,
 ) -> std::io::Result<()> {
@@ -33,7 +33,7 @@ current_timestamp는 lease/session/queue record의 공통 시간 포맷이다. R
 만들지 않아도 된다.
 */
 // 이 함수는 parallel mode record들이 공유하는 timestamp serialization을 한곳에 고정한다.
-pub(crate) fn current_timestamp() -> String {
+pub fn current_timestamp() -> String {
     /*
     timestamp는 session detail history, distributor queue record, lease transition이 서로
     같은 시간 언어로 정렬되도록 하는 작은 contract이다. local timezone을 쓰지 않고 UTC RFC3339를
@@ -78,7 +78,7 @@ pub(crate) fn current_branch_name(
 
 /// Integration worktrees are detached, whereas a failed Git query is unknown.
 #[derive(Debug, Clone, Eq, PartialEq)]
-pub(crate) enum IntegrationWorktreeHead {
+pub enum IntegrationWorktreeHead {
     Detached,
     Attached(String),
     Unknown,

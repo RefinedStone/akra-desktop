@@ -114,11 +114,11 @@ pub struct PlanningWorkerOrchestrationService {
     planning_authority: Arc<dyn PlanningAuthorityPort>,
     planning_task_repository_port: Arc<dyn PlanningTaskRepositoryPort>,
     task_mutation_service: PlanningTaskMutationService,
-    #[cfg(test)]
-    before_result_application: Option<Arc<dyn Fn() + Send + Sync>>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub before_result_application: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
-struct OfficialCompletionRefreshPermit {
+pub struct OfficialCompletionRefreshPermit {
     // official completion refresh claim을 위한 RAII permit이다. Only an explicit successful
     // host apply may consume the order; every unfinished permit cancels without advancing it.
     planning_authority: Arc<dyn PlanningAuthorityPort>,
@@ -315,7 +315,7 @@ impl PlanningWorkerOrchestrationService {
             planning_authority,
             planning_task_repository_port,
             task_mutation_service,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             before_result_application: None,
         }
     }
@@ -541,7 +541,7 @@ impl PlanningWorkerOrchestrationService {
         )
     }
     #[tracing::instrument(level = "trace", skip(self))]
-    fn acquire_official_refresh_permit(
+    pub fn acquire_official_refresh_permit(
         &self,
         workspace_directory: &str,
         refresh_order: u64,
@@ -717,7 +717,7 @@ impl PlanningWorkerOrchestrationService {
             )?;
             return Err(error);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(hook) = self.before_result_application.as_ref() {
             hook();
         }
@@ -1063,7 +1063,7 @@ fn authority_load_status<T>(result: Result<Option<T>>) -> String {
     }
 }
 
-fn authority_claim_owner_token(
+pub fn authority_claim_owner_token(
     planning_authority: &dyn PlanningAuthorityPort,
     prefix: &str,
     nonce: u64,
@@ -1234,352 +1234,40 @@ fn contains_word(words: &HashSet<&str>, word: &str) -> bool {
     words.contains(word)
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use super::test_support::*;
 
-    use anyhow::{Result, anyhow};
+    use std::sync::Arc;
+
+    use anyhow::anyhow;
 
     use super::*;
-    use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
     use crate::application::port::outbound::planning_authority_port::NoopPlanningAuthorityPort;
     use crate::application::port::outbound::planning_task_repository_port::{
         NoopPlanningTaskRepositoryPort, PlanningDirectionAuthorityCommit,
-        PlanningTaskAuthorityCommit, PlanningTaskRepositoryPort,
+        PlanningTaskRepositoryPort,
     };
     use crate::application::port::outbound::planning_worker_port::{
-        PlanningWorkerRequest, PlanningWorkerResponse, test_planning_worker_runtime_envelope,
+        PlanningWorkerResponse, test_planning_worker_runtime_envelope,
     };
     use crate::application::port::outbound::planning_workspace_port::{
-        PlanningDraftFileRecord, PlanningDraftLoadRecord, PlanningDraftStageRecord,
         PlanningWorkspaceLoadRecord, PlanningWorkspacePort,
     };
-    use crate::application::service::planning::repair::reconciliation::PlanningReconciliationService;
-    use crate::application::service::planning::runtime::policy::PlanningRuntimePolicyService;
-    use crate::application::service::planning::runtime::prompt::PlanningPromptService;
-    use crate::application::service::planning::runtime::validation::PlanningValidationService;
-    use crate::application::service::turn_prompt_assembly_service::TurnPromptAssemblyService;
+
     use crate::diagnostics::trace_event_log::AKRA_EVENT_TARGET;
     use crate::domain::planning::RESULT_OUTPUT_FILE_PATH;
-    use crate::domain::planning::{
-        DirectionCatalogDocument, DirectionDefinition, DirectionState, OriginSessionKind,
-        PLANNING_FORMAT_VERSION, PlanningOfficialCompletionRefreshPayload,
-        PostTurnContinuationGate, PriorityQueueProjection, QueueIdleConfig, TaskActor,
-        TaskAuthorityDocument,
-    };
+    use crate::domain::planning::{OriginSessionKind, PostTurnContinuationGate, TaskActor};
     use tracing_subscriber::EnvFilter;
     use tracing_subscriber::prelude::*;
-
-    static NEXT_WORKSPACE_ID: AtomicU64 = AtomicU64::new(1);
 
     fn with_akra_event_trace<T>(body: impl FnOnce() -> T) -> T {
         let subscriber = tracing_subscriber::registry()
             .with(EnvFilter::new(format!("{AKRA_EVENT_TARGET}=debug")))
             .with(tracing_subscriber::fmt::layer().with_writer(std::io::sink));
         tracing::subscriber::with_default(subscriber, body)
-    }
-
-    #[derive(Default)]
-    struct RecordingPlanningWorkerPort {
-        response: Mutex<Option<PlanningWorkerResponse>>,
-        requests: Mutex<Vec<PlanningWorkerRequest>>,
-        after_run: Option<Arc<dyn Fn() + Send + Sync>>,
-    }
-
-    impl RecordingPlanningWorkerPort {
-        fn new(response: PlanningWorkerResponse) -> Self {
-            Self {
-                response: Mutex::new(Some(response)),
-                requests: Mutex::new(Vec::new()),
-                after_run: None,
-            }
-        }
-
-        fn new_with_after_run(
-            response: PlanningWorkerResponse,
-            after_run: Arc<dyn Fn() + Send + Sync>,
-        ) -> Self {
-            Self {
-                response: Mutex::new(Some(response)),
-                requests: Mutex::new(Vec::new()),
-                after_run: Some(after_run),
-            }
-        }
-
-        fn requests(&self) -> Vec<PlanningWorkerRequest> {
-            self.requests
-                .lock()
-                .expect("recorded worker requests should not be poisoned")
-                .clone()
-        }
-    }
-
-    impl PlanningWorkerPort for RecordingPlanningWorkerPort {
-        fn run_planning_session(
-            &self,
-            request: PlanningWorkerRequest,
-        ) -> Result<PlanningWorkerResponse> {
-            self.requests
-                .lock()
-                .expect("recorded worker requests should not be poisoned")
-                .push(request);
-            let response = self
-                .response
-                .lock()
-                .expect("worker response should not be poisoned")
-                .clone()
-                .ok_or_else(|| anyhow!("test worker response was not configured"))?;
-            if let Some(after_run) = self.after_run.as_ref() {
-                after_run();
-            }
-            Ok(response)
-        }
-    }
-
-    #[derive(Default)]
-    struct RecordingPlanningWorkspacePort {
-        record: Mutex<PlanningWorkspaceLoadRecord>,
-        commits: Mutex<Vec<PlanningWorkspaceLoadRecord>>,
-        optional_files: Mutex<BTreeMap<String, String>>,
-        post_snapshot_candidate: Mutex<Option<PlanningWorkspaceLoadRecord>>,
-        before_cas_record: Mutex<Option<PlanningWorkspaceLoadRecord>>,
-        load_count: AtomicU64,
-    }
-
-    impl RecordingPlanningWorkspacePort {
-        fn new(result_output_markdown: &str) -> Self {
-            Self {
-                record: Mutex::new(PlanningWorkspaceLoadRecord {
-                    result_output_markdown: Some(result_output_markdown.to_string()),
-                }),
-                commits: Mutex::new(Vec::new()),
-                optional_files: Mutex::new(BTreeMap::new()),
-                post_snapshot_candidate: Mutex::new(None),
-                before_cas_record: Mutex::new(None),
-                load_count: AtomicU64::new(0),
-            }
-        }
-
-        fn new_with_worker_candidate(result_output_markdown: &str, worker_candidate: &str) -> Self {
-            let port = Self::new(result_output_markdown);
-            *port
-                .post_snapshot_candidate
-                .lock()
-                .expect("worker candidate should not be poisoned") =
-                Some(PlanningWorkspaceLoadRecord {
-                    result_output_markdown: Some(worker_candidate.to_string()),
-                });
-            port
-        }
-
-        fn commits(&self) -> Vec<PlanningWorkspaceLoadRecord> {
-            self.commits
-                .lock()
-                .expect("recorded workspace commits should not be poisoned")
-                .clone()
-        }
-
-        fn current_record(&self) -> PlanningWorkspaceLoadRecord {
-            self.record
-                .lock()
-                .expect("workspace record should not be poisoned")
-                .clone()
-        }
-
-        fn mutate_before_next_cas(&self, record: PlanningWorkspaceLoadRecord) {
-            *self
-                .before_cas_record
-                .lock()
-                .expect("workspace CAS mutation should not be poisoned") = Some(record);
-        }
-    }
-
-    impl PlanningWorkspacePort for RecordingPlanningWorkspacePort {
-        fn stage_planning_draft_files(
-            &self,
-            _workspace_dir: &str,
-            _draft_name: &str,
-            _files: &[PlanningDraftFileRecord],
-        ) -> Result<PlanningDraftStageRecord> {
-            Err(anyhow!(
-                "stage_planning_draft_files should not be used by orchestration tests"
-            ))
-        }
-
-        fn load_planning_draft_files(
-            &self,
-            _workspace_dir: &str,
-            _draft_name: &str,
-        ) -> Result<PlanningDraftLoadRecord> {
-            Err(anyhow!(
-                "load_planning_draft_files should not be used by orchestration tests"
-            ))
-        }
-
-        fn replace_planning_draft_file(
-            &self,
-            _workspace_dir: &str,
-            _draft_name: &str,
-            _active_path: &str,
-            _body: &str,
-        ) -> Result<String> {
-            Err(anyhow!(
-                "replace_planning_draft_file should not be used by orchestration tests"
-            ))
-        }
-
-        fn load_planning_workspace_files(
-            &self,
-            _workspace_dir: &str,
-        ) -> Result<PlanningWorkspaceLoadRecord> {
-            if self.load_count.fetch_add(1, Ordering::SeqCst) > 0
-                && let Some(candidate) = self
-                    .post_snapshot_candidate
-                    .lock()
-                    .expect("worker candidate should not be poisoned")
-                    .take()
-            {
-                *self
-                    .record
-                    .lock()
-                    .expect("workspace record should not be poisoned") = candidate;
-            }
-            Ok(self
-                .record
-                .lock()
-                .expect("workspace record should not be poisoned")
-                .clone())
-        }
-
-        fn load_planning_workspace_candidate_files(
-            &self,
-            _workspace_dir: &str,
-        ) -> Result<PlanningWorkspaceLoadRecord> {
-            Err(anyhow!(
-                "load_planning_workspace_candidate_files should not be used by orchestration tests"
-            ))
-        }
-
-        fn commit_planning_workspace_files(
-            &self,
-            _workspace_dir: &str,
-            record: &PlanningWorkspaceLoadRecord,
-        ) -> Result<()> {
-            *self
-                .record
-                .lock()
-                .expect("workspace record should not be poisoned") = record.clone();
-            self.commits
-                .lock()
-                .expect("recorded workspace commits should not be poisoned")
-                .push(record.clone());
-            Ok(())
-        }
-
-        fn compare_and_swap_planning_workspace_files(
-            &self,
-            _workspace_dir: &str,
-            observed: &PlanningWorkspaceLoadRecord,
-            replacement: &PlanningWorkspaceLoadRecord,
-        ) -> Result<bool> {
-            let mut current = self
-                .record
-                .lock()
-                .expect("workspace record should not be poisoned");
-            if let Some(concurrent) = self
-                .before_cas_record
-                .lock()
-                .expect("workspace CAS mutation should not be poisoned")
-                .take()
-            {
-                *current = concurrent;
-            }
-            if *current != *observed {
-                return Ok(false);
-            }
-            *current = replacement.clone();
-            self.commits
-                .lock()
-                .expect("recorded workspace commits should not be poisoned")
-                .push(replacement.clone());
-            Ok(true)
-        }
-
-        fn compare_and_swap_planning_workspace_files_at_revision(
-            &self,
-            workspace_dir: &str,
-            expected_planning_revision: Option<i64>,
-            observed: &PlanningWorkspaceLoadRecord,
-            replacement: &PlanningWorkspaceLoadRecord,
-        ) -> Result<bool> {
-            // This fixture applies all authority mutation hooks synchronously.
-            let current = NoopPlanningTaskRepositoryPort
-                .load_task_authority_snapshot(workspace_dir)?
-                .map(|snapshot| snapshot.planning_revision);
-            if current != expected_planning_revision {
-                return Ok(false);
-            }
-            self.compare_and_swap_planning_workspace_files(workspace_dir, observed, replacement)
-        }
-
-        fn load_optional_planning_file(
-            &self,
-            _workspace_dir: &str,
-            relative_path: &str,
-        ) -> Result<Option<String>> {
-            Ok(self
-                .optional_files
-                .lock()
-                .expect("optional planning file map should not be poisoned")
-                .get(relative_path)
-                .cloned())
-        }
-
-        fn load_optional_planning_candidate_file(
-            &self,
-            _workspace_dir: &str,
-            _relative_path: &str,
-        ) -> Result<Option<String>> {
-            Err(anyhow!(
-                "load_optional_planning_candidate_file should not be used by orchestration tests"
-            ))
-        }
-
-        fn replace_planning_workspace_file(
-            &self,
-            _workspace_dir: &str,
-            _relative_path: &str,
-            _body: Option<&str>,
-        ) -> Result<()> {
-            Err(anyhow!(
-                "replace_planning_workspace_file should not be used by orchestration tests"
-            ))
-        }
-
-        fn remove_planning_workspace_entry(
-            &self,
-            _workspace_dir: &str,
-            _relative_path: &str,
-        ) -> Result<()> {
-            Err(anyhow!(
-                "remove_planning_workspace_entry should not be used by orchestration tests"
-            ))
-        }
-
-        fn archive_rejected_planning_file(
-            &self,
-            _workspace_dir: &str,
-            _archive_name: &str,
-            _active_path: &str,
-            _body: &str,
-        ) -> Result<String> {
-            Err(anyhow!(
-                "archive_rejected_planning_file should not be used by orchestration tests"
-            ))
-        }
     }
 
     #[test]
@@ -2197,252 +1885,6 @@ mod tests {
     }
 
     #[test]
-    fn official_completion_refresh_reports_already_completed_claim_before_worker_run() {
-        let workspace = workspace("official-completion-already-completed");
-        let repo = Arc::new(NoopPlanningTaskRepositoryPort);
-        seed_authority(repo.as_ref(), &workspace);
-        let workspace_port = Arc::new(RecordingPlanningWorkspacePort::new(
-            "# Result Output\n- Summarize completed work.",
-        ));
-        let worker = Arc::new(RecordingPlanningWorkerPort::new(PlanningWorkerResponse {
-            operation: PlanningWorkerOperation::RefreshQueue,
-            thread_id: Some("worker-thread-completed".to_string()),
-            turn_id: Some("worker-turn-completed".to_string()),
-            runtime_envelope: Some(test_planning_worker_runtime_envelope()),
-            final_agent_message: Some("should not run".to_string()),
-            changed_planning_file_paths: Vec::new(),
-        }));
-        let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
-        let refresh_order = authority
-            .reserve_next_official_refresh_order(&workspace)
-            .expect("refresh order should reserve");
-        assert_eq!(
-            authority
-                .acquire_official_refresh_claim(&workspace, refresh_order, "completed-owner")
-                .expect("refresh claim should acquire"),
-            PlanningAuthorityOfficialRefreshClaimStatus::Acquired
-        );
-        authority
-            .release_official_refresh_claim(&workspace, refresh_order, "completed-owner")
-            .expect("refresh claim should release");
-        let service =
-            orchestration_service_with_authority(worker.clone(), workspace_port, repo, authority);
-        let contract = official_completion_contract_with_order(refresh_order);
-
-        let error = service
-            .refresh_queue_from_official_completion(PlanningOfficialCompletionRefreshRequest {
-                workspace_directory: &workspace,
-                parent_thread_id: Some("parent-thread-completed"),
-                latest_user_message: None,
-                latest_main_reply: "done",
-                previous_handoff_task: None,
-                contract: &contract,
-            })
-            .expect_err("completed order should fail before worker execution");
-
-        assert!(error.to_string().contains("already completed"));
-        assert!(worker.requests().is_empty());
-    }
-
-    #[test]
-    fn official_refresh_permit_waits_for_earlier_claim_then_cancels_on_drop() {
-        let workspace = workspace("official-completion-waiting");
-        let repo = Arc::new(NoopPlanningTaskRepositoryPort);
-        let workspace_port = Arc::new(RecordingPlanningWorkspacePort::new(
-            "# Result Output\n- Summarize completed work.",
-        ));
-        let worker = Arc::new(RecordingPlanningWorkerPort::new(PlanningWorkerResponse {
-            operation: PlanningWorkerOperation::RefreshQueue,
-            thread_id: None,
-            turn_id: None,
-            runtime_envelope: Some(test_planning_worker_runtime_envelope()),
-            final_agent_message: None,
-            changed_planning_file_paths: Vec::new(),
-        }));
-        let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
-        let first_order = authority
-            .reserve_next_official_refresh_order(&workspace)
-            .expect("first order should reserve");
-        let second_order = authority
-            .reserve_next_official_refresh_order(&workspace)
-            .expect("second order should reserve");
-        assert_eq!(
-            authority
-                .acquire_official_refresh_claim(&workspace, first_order, "first-owner")
-                .expect("first claim should acquire"),
-            PlanningAuthorityOfficialRefreshClaimStatus::Acquired
-        );
-        let release_authority = authority.clone();
-        let release_workspace = workspace.clone();
-        let release_handle = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(25));
-            release_authority
-                .release_official_refresh_claim(&release_workspace, first_order, "first-owner")
-                .expect("first claim should release from waiter thread");
-        });
-        let service =
-            orchestration_service_with_authority(worker, workspace_port, repo, authority.clone());
-
-        let permit = service
-            .acquire_official_refresh_permit(&workspace, second_order, None)
-            .expect("second order should acquire after first order releases");
-        release_handle
-            .join()
-            .expect("release helper thread should complete");
-        drop(permit);
-
-        assert_eq!(
-            authority
-                .acquire_official_refresh_claim(&workspace, second_order, "second-owner")
-                .expect("second order should be reusable after unfinished permit drop"),
-            PlanningAuthorityOfficialRefreshClaimStatus::Acquired
-        );
-        authority
-            .cancel_official_refresh_claim(&workspace, second_order, "second-owner")
-            .expect("replacement claim should cancel");
-    }
-
-    #[test]
-    fn official_refresh_permit_wait_stops_when_post_turn_continuation_is_superseded() {
-        let workspace = workspace("official-completion-cancelled-wait");
-        let repo = Arc::new(NoopPlanningTaskRepositoryPort);
-        let workspace_port = Arc::new(RecordingPlanningWorkspacePort::new(
-            "# Result Output\n- Summarize completed work.",
-        ));
-        let worker = Arc::new(RecordingPlanningWorkerPort::new(PlanningWorkerResponse {
-            operation: PlanningWorkerOperation::RefreshQueue,
-            thread_id: None,
-            turn_id: None,
-            runtime_envelope: Some(test_planning_worker_runtime_envelope()),
-            final_agent_message: None,
-            changed_planning_file_paths: Vec::new(),
-        }));
-        let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
-        let first_order = authority
-            .reserve_next_official_refresh_order(&workspace)
-            .expect("first order should reserve");
-        let second_order = authority
-            .reserve_next_official_refresh_order(&workspace)
-            .expect("second order should reserve");
-        assert_eq!(
-            authority
-                .acquire_official_refresh_claim(&workspace, first_order, "first-owner")
-                .expect("first claim should acquire"),
-            PlanningAuthorityOfficialRefreshClaimStatus::Acquired
-        );
-        let service =
-            orchestration_service_with_authority(worker, workspace_port, repo, authority.clone());
-        let gate = PostTurnContinuationGate::default();
-        let continuation_permit = gate.capture();
-        let cancel_handle = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(25));
-            gate.advance();
-        });
-
-        let started_at = std::time::Instant::now();
-        let error = match service.acquire_official_refresh_permit(
-            &workspace,
-            second_order,
-            Some(&continuation_permit),
-        ) {
-            Ok(_) => panic!("superseded waiter must stop without acquiring a later order"),
-            Err(error) => error,
-        };
-        cancel_handle
-            .join()
-            .expect("cancellation helper should complete");
-        authority
-            .release_official_refresh_claim(&workspace, first_order, "first-owner")
-            .expect("first claim should release");
-
-        assert!(error.to_string().contains("superseded while waiting"));
-        assert!(started_at.elapsed() < Duration::from_secs(1));
-    }
-
-    #[test]
-    fn superseded_official_refresh_reacquires_same_order_then_completes() {
-        let workspace = workspace("official-completion-superseded-retry");
-        let repo = Arc::new(NoopPlanningTaskRepositoryPort);
-        seed_authority(repo.as_ref(), &workspace);
-        let workspace_port = Arc::new(RecordingPlanningWorkspacePort::new(
-            "# Result Output\n- Summarize completed work.",
-        ));
-        let worker = Arc::new(RecordingPlanningWorkerPort::new(PlanningWorkerResponse {
-            operation: PlanningWorkerOperation::RefreshQueue,
-            thread_id: Some("worker-thread-retry".to_string()),
-            turn_id: Some("worker-turn-retry".to_string()),
-            runtime_envelope: Some(test_planning_worker_runtime_envelope()),
-            final_agent_message: Some("official refresh applied".to_string()),
-            changed_planning_file_paths: Vec::new(),
-        }));
-        let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
-        let refresh_order = authority
-            .reserve_next_official_refresh_order(&workspace)
-            .expect("refresh order should reserve");
-        let mut service = orchestration_service_with_authority(
-            worker.clone(),
-            workspace_port,
-            repo,
-            authority.clone(),
-        );
-        let gate = PostTurnContinuationGate::default();
-        let superseded_once = Arc::new(AtomicBool::new(false));
-        let hook_gate = gate.clone();
-        let hook_superseded_once = superseded_once.clone();
-        service.before_result_application = Some(Arc::new(move || {
-            if !hook_superseded_once.swap(true, Ordering::SeqCst) {
-                hook_gate.advance();
-            }
-        }));
-        let contract = official_completion_contract_with_order(refresh_order);
-
-        let first_error = service
-            .refresh_queue_from_official_completion_with_permit(
-                PlanningOfficialCompletionRefreshRequest {
-                    workspace_directory: &workspace,
-                    parent_thread_id: Some("parent-thread-retry"),
-                    latest_user_message: None,
-                    latest_main_reply: "done",
-                    previous_handoff_task: None,
-                    contract: &contract,
-                },
-                &gate.capture(),
-            )
-            .expect_err("superseded result must cancel without consuming its order");
-        assert!(
-            first_error
-                .to_string()
-                .contains("before worker result application")
-        );
-
-        let outcome = service
-            .refresh_queue_from_official_completion_with_permit(
-                PlanningOfficialCompletionRefreshRequest {
-                    workspace_directory: &workspace,
-                    parent_thread_id: Some("parent-thread-retry"),
-                    latest_user_message: None,
-                    latest_main_reply: "done",
-                    previous_handoff_task: None,
-                    contract: &contract,
-                },
-                &gate.capture(),
-            )
-            .expect("same order should be reacquired and completed by the current generation");
-
-        assert_eq!(
-            outcome.worker_summary.as_deref(),
-            Some("official refresh applied")
-        );
-        assert_eq!(worker.requests().len(), 2);
-        assert_eq!(
-            authority
-                .acquire_official_refresh_claim(&workspace, refresh_order, "after-success-owner")
-                .expect("completed order should inspect"),
-            PlanningAuthorityOfficialRefreshClaimStatus::AlreadyCompleted
-        );
-    }
-
-    #[test]
     fn official_refresh_cleanup_error_preserves_heartbeat_and_claim_failures() {
         let error = combine_official_refresh_cleanup_results(
             Err(anyhow!("heartbeat join failed")),
@@ -2455,25 +1897,6 @@ mod tests {
         assert!(detail.contains("heartbeat join failed"));
         assert!(detail.contains("official refresh claim cancel also failed"));
         assert!(detail.contains("claim transaction failed"));
-    }
-
-    #[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
-    #[test]
-    fn official_refresh_owner_token_captures_process_start_identity() {
-        let pid = std::process::id();
-        let identity = crate::process_liveness::process_start_identity(pid)
-            .expect("current process identity probe should succeed")
-            .expect("supported OS should expose process start identity");
-
-        let token = authority_claim_owner_token(
-            &SqlitePlanningAuthorityAdapter::new(),
-            "official-refresh",
-            17,
-        )
-        .expect("official refresh owner token should include a birth identity");
-
-        assert!(token.starts_with(&format!("official-refresh-{pid}-17-")));
-        assert!(token.ends_with(&format!("-process-start:{identity}")));
     }
 
     #[test]
@@ -2664,117 +2087,8 @@ mod tests {
         )
     }
 
-    fn orchestration_service_with_authority(
-        worker: Arc<dyn PlanningWorkerPort>,
-        workspace_port: Arc<dyn PlanningWorkspacePort>,
-        repo: Arc<NoopPlanningTaskRepositoryPort>,
-        planning_authority: Arc<dyn PlanningAuthorityPort>,
-    ) -> PlanningWorkerOrchestrationService {
-        let validation = PlanningValidationService::new();
-        let priority_queue = crate::domain::planning::PriorityQueueService::new();
-        let prompt = PlanningPromptService::with_task_repository(
-            workspace_port.clone(),
-            validation.clone(),
-            priority_queue.clone(),
-            repo.clone(),
-        );
-        let reconciliation = PlanningReconciliationService::with_task_repository(
-            workspace_port,
-            validation,
-            priority_queue,
-            repo.clone(),
-        );
-        let runtime_facade = PlanningRuntimeFacadeService::new(
-            prompt,
-            reconciliation,
-            PlanningRuntimePolicyService::new(),
-            TurnPromptAssemblyService::new(),
-        );
-        PlanningWorkerOrchestrationService::new(worker, runtime_facade, planning_authority, repo)
-    }
-
-    fn workspace(label: &str) -> String {
-        crate::test_utils::install_test_runtime_roots();
-        format!(
-            "/tmp/akra-planning-worker-orchestration-{label}-{}-{}",
-            std::process::id(),
-            NEXT_WORKSPACE_ID.fetch_add(1, Ordering::Relaxed)
-        )
-    }
-
-    fn seed_authority(repo: &NoopPlanningTaskRepositoryPort, workspace: &str) {
-        repo.clear_direction_authority_snapshot(workspace)
-            .expect("direction snapshot should clear");
-        repo.clear_task_authority_snapshot(workspace)
-            .expect("task snapshot should clear");
-        repo.commit_direction_authority_snapshot(
-            workspace,
-            PlanningDirectionAuthorityCommit {
-                observed_planning_revision: None,
-                directions: &directions(),
-                authority_mutation_owner_token: None,
-            },
-        )
-        .expect("direction snapshot should commit");
-        repo.commit_task_authority_snapshot(
-            workspace,
-            PlanningTaskAuthorityCommit {
-                observed_planning_revision: None,
-                task_authority: &TaskAuthorityDocument {
-                    version: PLANNING_FORMAT_VERSION,
-                    tasks: Vec::new(),
-                },
-                queue_projection: &PriorityQueueProjection {
-                    next_task: None,
-                    active_tasks: Vec::new(),
-                    proposed_tasks: Vec::new(),
-                    skipped_tasks: Vec::new(),
-                },
-            },
-        )
-        .expect("task snapshot should commit");
-    }
-
-    fn directions() -> DirectionCatalogDocument {
-        DirectionCatalogDocument {
-            version: PLANNING_FORMAT_VERSION,
-            queue_idle: QueueIdleConfig::default(),
-            directions: vec![DirectionDefinition {
-                id: "general-workstream".to_string(),
-                title: "General".to_string(),
-                summary: "Handle general planning work.".to_string(),
-                success_criteria: vec!["done".to_string()],
-                scope_hints: Vec::new(),
-                detail_doc_path: String::new(),
-                state: DirectionState::Active,
-            }],
-        }
-    }
-
     fn official_completion_contract() -> PlanningOfficialCompletionRefreshContract {
         official_completion_contract_with_order(7)
-    }
-
-    fn official_completion_contract_with_order(
-        refresh_order: u64,
-    ) -> PlanningOfficialCompletionRefreshContract {
-        PlanningOfficialCompletionRefreshContract::new(
-            "parent-turn-delivery",
-            refresh_order,
-            PlanningOfficialCompletionRefreshPayload::new(
-                "agent-1",
-                "task-1",
-                "Implement queued behavior",
-                "akra-agent/slot-1/task-1",
-                "/tmp/parallel-worktree",
-                "abc123",
-                "validated",
-                "completed",
-                Some("completed".to_string()),
-                None,
-                "2026-04-29T00:00:00Z",
-            ),
-        )
     }
 
     fn create_task_input(title: &str, description: &str) -> PlanningTaskCreateInput {

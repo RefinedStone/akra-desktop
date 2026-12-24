@@ -150,7 +150,7 @@ fn failure_to_save_an_ack_leaves_sent_and_restart_only_reads() {
 #[test]
 fn restart_abandons_recorded_without_claiming_or_sending_it() {
     let fixture = Fixture::new(true, false);
-    let mut record = support::pending_record(issue());
+    let mut record = pending_record(issue());
     record.state = IssueFeedbackIntentState::Recorded;
     record.revision = 1;
     fixture.store.data.lock().unwrap().records.push(record);

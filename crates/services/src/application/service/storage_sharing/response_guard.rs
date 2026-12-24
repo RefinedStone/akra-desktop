@@ -4,7 +4,7 @@ use crate::application::service::kernel_extensions::registry::ExtensionResponseG
 use serde_json::Value;
 use std::sync::MutexGuard;
 
-pub(crate) struct StorageResponseGuard<'a> {
+pub struct StorageResponseGuard<'a> {
     _store: MutexGuard<'a, Store>,
     caller: StorageShareCaller,
     expires_at_ms: i64,
@@ -18,7 +18,7 @@ impl StorageResponseGuard<'_> {
     }
 }
 impl StorageSharingService {
-    pub(crate) fn response_guard<'a>(
+    pub fn response_guard<'a>(
         &'a self,
         caller: &StorageShareCaller,
         action: &str,

@@ -47,11 +47,11 @@ name = "akra-ade"
 version = "2.0.0"
 dependencies = [
  "akra-domain",
- "akra-issue-core",
  "akra-native",
  "akra-outbound",
  "akra-platform",
  "akra-ports",
+ "akra-services",
  "akra-verification",
  "akra-verification-native",
  "anyhow",
@@ -73,7 +73,6 @@ dependencies = [
  "rusqlite",
  "schemars",
  "serde",
- "serde-saphyr",
  "serde_json",
  "sha2",
  "syn 2.0.117",
@@ -223,6 +222,36 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "akra-services"
+version = "2.0.0"
+dependencies = [
+ "akra-domain",
+ "akra-issue-core",
+ "akra-platform",
+ "akra-ports",
+ "akra-verification",
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "futures-util",
+ "jsonschema",
+ "rand 0.8.6",
+ "ring",
+ "rusqlite",
+ "schemars",
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-segmentation",
  "zeroize",
 ]
 

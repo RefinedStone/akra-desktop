@@ -53,8 +53,8 @@ impl ParallelModeService {
         self.acquire_slot_lease_with_hook(workspace_dir, request, None, || {})
     }
 
-    #[cfg(test)]
-    pub(super) fn acquire_slot_lease_with_test_hook<F>(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn acquire_slot_lease_with_test_hook<F>(
         &self,
         workspace_dir: &str,
         request: ParallelModeSlotLeaseRequest,
@@ -66,8 +66,8 @@ impl ParallelModeService {
         self.acquire_slot_lease_with_hook(workspace_dir, request, None, after_checkout_before_lease)
     }
 
-    #[cfg(test)]
-    pub(super) fn acquire_slot_lease_with_test_branch_instance_id(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn acquire_slot_lease_with_test_branch_instance_id(
         &self,
         workspace_dir: &str,
         request: ParallelModeSlotLeaseRequest,
@@ -501,7 +501,7 @@ impl ParallelModeService {
         self.record_workspace_slot_thread_prepared_inner(workspace_dir, thread_id, None)
     }
 
-    pub(crate) fn record_workspace_slot_thread_prepared_for_lease(
+    pub fn record_workspace_slot_thread_prepared_for_lease(
         &self,
         expected_lease: &ParallelModeSlotLeaseSnapshot,
         thread_id: &str,
@@ -710,7 +710,7 @@ impl ParallelModeService {
         .map(Some)
     }
 
-    pub(crate) fn mark_workspace_slot_running_for_lease(
+    pub fn mark_workspace_slot_running_for_lease(
         &self,
         expected_lease: &ParallelModeSlotLeaseSnapshot,
     ) -> Result<Option<ParallelModeSlotLeaseSnapshot>, String> {
@@ -738,7 +738,7 @@ impl ParallelModeService {
         self.release_workspace_slot_lease_after_failed_start_with_hook(workspace_dir, None, || {})
     }
 
-    pub(crate) fn release_workspace_slot_lease_after_failed_start_for_lease(
+    pub fn release_workspace_slot_lease_after_failed_start_for_lease(
         &self,
         expected_lease: &ParallelModeSlotLeaseSnapshot,
     ) -> Result<Option<ParallelModeSlotLeaseSnapshot>, String> {
@@ -751,7 +751,7 @@ impl ParallelModeService {
 
     /// An authorization change before TurnStarted is not a worker startup failure.
     /// Release only this unstarted generation without fencing the task until it changes.
-    pub(crate) fn release_unstarted_work_order_lease_for_control(
+    pub fn release_unstarted_work_order_lease_for_control(
         &self,
         expected_lease: &ParallelModeSlotLeaseSnapshot,
     ) -> Result<Option<ParallelModeSlotLeaseSnapshot>, String> {
@@ -827,8 +827,8 @@ impl ParallelModeService {
         Ok(Some(resolution.lease))
     }
 
-    #[cfg(test)]
-    pub(super) fn release_workspace_slot_lease_after_failed_start_with_test_hook<F>(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn release_workspace_slot_lease_after_failed_start_with_test_hook<F>(
         &self,
         workspace_dir: &str,
         after_dispatch_block: F,

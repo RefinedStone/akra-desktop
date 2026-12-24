@@ -35,7 +35,7 @@ impl FailureKind {
 }
 
 #[derive(Debug)]
-pub(super) struct InventoryFailure {
+pub struct InventoryFailure {
     kind: FailureKind,
     exit_code: Option<i32>,
     diagnostic: &'static str,
@@ -102,7 +102,7 @@ fn safe_diagnostic_category(bytes: &[u8]) -> &'static str {
     "redacted"
 }
 
-pub(super) fn load(
+pub fn load(
     runtime: &dyn ParallelModeRuntimePort,
     repo_root: &str,
 ) -> Result<Vec<GitWorktreeRecord>, InventoryFailure> {

@@ -12,7 +12,7 @@ use crate::domain::issue_automation::policy::IssueAutomationCloseWhen;
 use crate::domain::issue_automation::source::LINEAR_SERVER_ID;
 use crate::domain::issue_work::IssueProvider;
 
-pub(crate) fn validate_send_policy(
+pub fn validate_send_policy(
     workspace: &str,
     store: &dyn IssueAutomationStorePort,
     automation: &IssueAutomationPolicyService,

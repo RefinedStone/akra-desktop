@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -225,10 +225,15 @@ test("root-local relocation refuses a union that would add unrelated tests", () 
   assert.throws(() => planContractFilters([item], ["domain::automation::selected::"], transfer), /process-per-filter/);
 });
 
+const hasTestFile=(root,filter)=>existsSync(new URL(`../${root}${filter.replace(/::$/,"").replaceAll("::","/")}.rs`,import.meta.url));
+
 test("a registered contract names the package that its moved tests are in", () => {
   const registry=JSON.parse(readFileSync(new URL("./ci-crate-ownership.json",import.meta.url),"utf8"));
   const wrong=registry.contracts.filter(contract=>{
-    const owners=registry.transfers.filter(item=>item.newTestPrefix&&contract.filter.startsWith(item.newTestPrefix)).map(item=>item.owner);
+    const moves=registry.transfers.filter(item=>item.newTestPrefix&&contract.filter.startsWith(item.newTestPrefix));
+    const owners=moves.map(item=>item.owner);
+    // A split transfer can leave the contract in the root. Then the root must still have its test file.
+    if(moves.some(item=>item.retainedRoot&&item.source.endsWith("/"))&&hasTestFile("src/",contract.filter))owners.push(registry.rootPackage);
     return contract.target.name!==contract.owner.replaceAll("-","_")||(owners.length>0&&!owners.includes(contract.owner));
   }).map(contract=>contract.id);
   assert.deepEqual(wrong,[]);

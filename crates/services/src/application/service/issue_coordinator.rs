@@ -5,13 +5,13 @@ use super::issue_feedback::IssueFeedbackService;
 use crate::application::port::outbound::issue_publish_intent_journal_port::IssuePublishIntentJournalPort;
 use crate::domain::issue_automation::feedback::IssueFeedbackEvent;
 
-mod arbiter;
+pub mod arbiter;
 mod auto_delivery;
-mod closure;
-mod delivery;
+pub mod closure;
+pub mod delivery;
 mod feedback;
 mod quota;
-mod start;
+pub mod start;
 use super::issue_policy::{IssuePolicyService, issue_policy_version};
 use super::issue_triage::{IssueTriageService, IssueTriagedFact};
 use crate::application::port::outbound::issue_automation_store_port::{
@@ -87,7 +87,7 @@ pub enum IssueCoordinatorFact {
         revision: u64,
     },
 }
-type Reporter<'a> = dyn Fn(Vec<IssueCoordinatorFact>) + Send + Sync + 'a;
+pub type Reporter<'a> = dyn Fn(Vec<IssueCoordinatorFact>) + Send + Sync + 'a;
 
 // 한 tick에서 같은 영속 이벤트는 한 번 보고한다. ACK하지 않은 이벤트는 다음 tick에 다시 전달한다.
 fn work_event_reporter<'a>(
@@ -128,9 +128,9 @@ fn work_event_reporter<'a>(
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, PartialEq, Eq)]
-enum IssueCoordinatorGateEvent {
+pub enum IssueCoordinatorGateEvent {
     Contended,
     Finished,
 }
@@ -140,7 +140,7 @@ pub struct IssueCoordinatorService {
     store: Arc<dyn IssueAutomationStorePort>,
     source: Arc<dyn IssueSourcePort>,
     triage: Arc<IssueTriageService>,
-    decisions: Arc<IssueDecisionService>,
+    pub decisions: Arc<IssueDecisionService>,
     policy: IssuePolicyService,
     execution: Arc<dyn IssueWorkExecutionPort>,
     feedback: Option<Arc<IssueFeedbackService>>,
@@ -153,9 +153,9 @@ pub struct IssueCoordinatorService {
     publication_journal: Option<Arc<dyn IssuePublishIntentJournalPort>>,
     issue_binding_admission: Option<Arc<super::issue_binding_admission::IssueBindingAdmission>>,
     /// 한 host의 동시 tick/reconnect 호출을 직렬화한다. 실행기 상태는 소유하지 않는다.
-    tick_gate: Mutex<()>,
-    #[cfg(test)]
-    tick_gate_events: Option<std::sync::mpsc::Sender<IssueCoordinatorGateEvent>>,
+    pub tick_gate: Mutex<()>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub tick_gate_events: Option<std::sync::mpsc::Sender<IssueCoordinatorGateEvent>>,
 }
 
 impl IssueCoordinatorService {
@@ -182,7 +182,7 @@ impl IssueCoordinatorService {
             publication_journal: None,
             issue_binding_admission: None,
             tick_gate: Mutex::new(()),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             tick_gate_events: None,
         }
     }
@@ -201,7 +201,7 @@ impl IssueCoordinatorService {
             Ok(guard) => Ok(guard),
             Err(TryLockError::Poisoned(error)) => Err(error),
             Err(TryLockError::WouldBlock) => {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 if let Some(events) = &self.tick_gate_events {
                     let _ = events.send(IssueCoordinatorGateEvent::Contended);
                 }
@@ -404,7 +404,7 @@ impl IssueCoordinatorService {
     }
 
     /// Scheduling reads only persisted request times; processing rechecks current authority.
-    pub(crate) fn next_decision_deadline_at(&self, now_unix_ms: u64) -> Result<Option<u64>> {
+    pub fn next_decision_deadline_at(&self, now_unix_ms: u64) -> Result<Option<u64>> {
         let ordinary = self.decisions.next_deadline_at(now_unix_ms)?;
         let arbiter = self.next_arbiter_deadline_at(now_unix_ms)?;
         Ok(ordinary.into_iter().chain(arbiter).min())
@@ -1300,7 +1300,7 @@ impl IssueCoordinatorService {
         ))
     }
 
-    fn current(
+    pub fn current(
         &self,
         issue: &IssueReference,
         committed: &Reporter<'_>,
@@ -1373,7 +1373,7 @@ impl IssueCoordinatorService {
         bail!("the issue changed concurrently")
     }
 
-    fn build_work(
+    pub fn build_work(
         &self,
         item: &IssueCollectionItem,
         authorization: StartAuthorization<'_>,
@@ -1454,7 +1454,7 @@ impl IssueCoordinatorService {
         })
     }
 
-    fn approval_basis(&self, assessment: &IssueTriageAssessment) -> Result<IssueDecisionBasis> {
+    pub fn approval_basis(&self, assessment: &IssueTriageAssessment) -> Result<IssueDecisionBasis> {
         let mut basis =
             IssueDecisionBasis::from_assessment(assessment, IssueAutomationGate::Start, None)?;
         basis.authorization_epoch = self
@@ -1490,7 +1490,7 @@ impl IssueCoordinatorService {
     }
 }
 
-fn start_definition(
+pub fn start_definition(
     issue: &IssueReference,
     basis: IssueDecisionBasis,
 ) -> Result<IssueDecisionDefinition> {
@@ -1537,6 +1537,3 @@ fn matches_approval(
 }
 
 mod execution;
-
-#[cfg(test)]
-mod tests;

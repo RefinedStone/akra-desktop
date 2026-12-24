@@ -8,24 +8,21 @@ use crate::application::port::outbound::planning_authority_port::PlanningAuthori
 
 use super::{derive_default_pool_root, detect_canonical_repo_root};
 
-pub(super) const POOL_MUTATION_LOCK_FILE: &str = ".allocation-lock";
+pub const POOL_MUTATION_LOCK_FILE: &str = ".allocation-lock";
 const POOL_MUTATION_LOCK_TIMEOUT: Duration = Duration::from_secs(120);
 const POOL_MUTATION_LOCK_RETRY: Duration = Duration::from_millis(25);
 
-pub(in crate::application::service::parallel_mode) struct PoolMutationLock {
+pub struct PoolMutationLock {
     permit: Box<dyn ParallelPoolMutationPermit>,
 }
 
 impl PoolMutationLock {
-    pub(in crate::application::service::parallel_mode) fn verify_pool_root(
-        &self,
-        pool_root: &Path,
-    ) -> Result<(), String> {
+    pub fn verify_pool_root(&self, pool_root: &Path) -> Result<(), String> {
         self.permit.verify_pool_root(pool_root)
     }
 }
 
-pub(in crate::application::service::parallel_mode) fn acquire_pool_mutation_lock(
+pub fn acquire_pool_mutation_lock(
     planning_authority: &dyn PlanningAuthorityPort,
     runtime: &dyn ParallelModeRuntimePort,
     workspace_dir: &str,

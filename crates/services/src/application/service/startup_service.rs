@@ -10,7 +10,7 @@ use crate::application::port::outbound::app_server_prompt_log_port::{
 };
 // startup probe port는 app-server 쪽 account/init/attachment 상태를 읽는 outbound 경계이다.
 // 이 service는 app-server JSON이나 connection lifecycle을 모르고, port가 정규화한 startup context만 받는다.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::application::port::outbound::startup_probe_port::StartupWorkspaceStatus;
 use crate::application::port::outbound::startup_probe_port::{
     LocalStartupPrerequisites, StartupProbePort,
@@ -36,7 +36,7 @@ pub struct StartupService {
     // account/init/attachment처럼 app-server가 알아야 하는 값만 이 port로 위임한다.
     startup_probe_port: Arc<dyn StartupProbePort>,
     prompt_log_maintenance: Option<PromptLogMaintenance>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     local_startup_prerequisites: Option<LocalStartupPrerequisites>,
 }
 
@@ -52,7 +52,7 @@ impl StartupService {
         Self {
             startup_probe_port,
             prompt_log_maintenance: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             local_startup_prerequisites: None,
         }
     }
@@ -66,11 +66,8 @@ impl StartupService {
         self
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_test_local_startup_prerequisites(
-        mut self,
-        workspace_directory: &str,
-    ) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_test_local_startup_prerequisites(mut self, workspace_directory: &str) -> Self {
         self.local_startup_prerequisites = Some(LocalStartupPrerequisites {
             current_directory: workspace_directory.to_string(),
             codex_binary_detail: "/usr/bin/codex".to_string(),
@@ -89,7 +86,7 @@ impl StartupService {
     // `StartupState::Failed`로 줄어든다.
     pub fn run_checks(&self, workspace_directory: &str) -> Result<StartupDiagnostics> {
         self.run_checks_with_local_prerequisites(workspace_directory, || {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if let Some(local) = self.local_startup_prerequisites.clone() {
                 return Ok(local);
             }

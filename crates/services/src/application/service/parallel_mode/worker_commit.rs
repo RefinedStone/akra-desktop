@@ -9,7 +9,7 @@ use super::{
 };
 
 impl ParallelModeService {
-    pub(crate) fn prepare_workspace_worker_commit(
+    pub fn prepare_workspace_worker_commit(
         &self,
         expected_lease: &ParallelModeSlotLeaseSnapshot,
     ) -> Result<ParallelWorkerCommitOutcome, String> {

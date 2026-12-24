@@ -1,6 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-#[cfg(test)]
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
@@ -23,32 +21,26 @@ use crate::domain::parallel_mode::{
 };
 
 use super::current_branch_name;
-#[cfg(test)]
-use super::readiness::detect_git_repo_root;
 use super::readiness::{detect_git_repo_root_with_runtime, run_command_with_runtime};
-#[cfg(test)]
-use super::remote_tracking_branch_ref;
 use super::{
     AKRA_AGENT_BRANCH_PREFIX, DEFAULT_POOL_SIZE, FreshPoolIntegrationTargetProof,
     NON_MERGED_SLOT_BRANCH_WITHOUT_LEASE_DETAIL, NON_MERGED_SLOT_BRANCH_WITHOUT_LEASE_NEXT_ACTION,
     ensure_directory_exists, pool_baseline_branch_for_repo,
     try_parallel_mode_integration_branch_for_repo_with_runtime, try_push_remote_name_with_runtime,
 };
-#[cfg(test)]
-use super::{try_parallel_mode_integration_branch_for_repo, try_push_remote_name};
 
 /*
 pool 모듈은 병렬 실행의 filesystem-facing 경계다. public surface는 supervisor,
 completion, orchestration이 쓰는 얇은 함수로 제한하고, worktree inventory, slot cleanup,
 lease mirror, board projection은 하위 모듈로 나눠 git 조작과 화면 projection이 섞이지 않게 한다.
 */
-mod allocation_lock;
-mod board;
-mod cleanup;
-mod inventory;
-mod lease_store;
-mod normalization_recovery;
-mod paths;
+pub mod allocation_lock;
+pub mod board;
+pub mod cleanup;
+pub mod inventory;
+pub mod lease_store;
+pub mod normalization_recovery;
+pub mod paths;
 mod reconcile;
 mod slot_inspection;
 
@@ -61,8 +53,6 @@ use self::board::{
     build_pool_slots as build_pool_slots_from_context, build_unavailable_pool_board,
 };
 pub(super) use self::cleanup::PoolSlotCleanupLeaseAuthority;
-#[cfg(test)]
-pub(super) use self::cleanup::cleanup_slot_to_ref_with_hooks;
 pub(super) use self::cleanup::{
     PoolSlotCleanupIdentity, branch_is_integrated_into, branch_patch_is_integrated,
     cleanup_slot_to_ref_locked, delete_cleaned_slot_branch_if_unchanged,
@@ -89,18 +79,6 @@ use self::normalization_recovery::{
     normalization_recovery_artifact_paths, normalization_replacement_artifacts_for_slot,
     quarantine_empty_index_and_replace_slot, quarantine_normalization_drift_and_replace_slot,
 };
-#[cfg(test)]
-pub(super) use self::normalization_recovery::{
-    install_after_normalization_quarantine_move_hook, install_before_normalization_quarantine_hook,
-    normalization_quarantine_path,
-};
-#[cfg(all(test, unix))]
-pub(super) use self::normalization_recovery::{
-    install_before_normalization_atomic_rename_hook,
-    install_before_normalization_staging_provision_hook,
-};
-#[cfg(test)]
-pub(super) use self::paths::inspect_slot_git_status;
 use self::paths::{
     annotate_worktree_label, parse_worktree_records, resolve_pool_baseline_head_with_runtime,
     worktree_paths_match_with_runtime,
@@ -109,8 +87,6 @@ pub(super) use self::paths::{
     derive_default_pool_root, derive_integration_worktree_path,
     inspect_slot_git_status_with_runtime,
 };
-#[cfg(test)]
-use self::paths::{resolve_branch_head, worktree_paths_match};
 use self::reconcile::{
     ReusableDetachedBaselineResetContext, provision_missing_slots,
     reset_reusable_detached_baseline_slots,
@@ -122,7 +98,7 @@ use super::session_detail::agent_session_detail_record_path;
 
 const POOL_RESET_RETRY_DELAY: Duration = Duration::from_millis(50);
 
-pub(super) fn pool_root_has_managed_state(
+pub fn pool_root_has_managed_state(
     runtime: &dyn ParallelModeRuntimePort,
     pool_root: &Path,
 ) -> bool {
@@ -150,8 +126,8 @@ slot path와 branch/head 상태만 담고, lease나 planning authority 상태와
 `PoolRuntimeContext` 이후 단계에서 수행한다.
 */
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct GitWorktreeRecord {
-    path: PathBuf,
+pub struct GitWorktreeRecord {
+    pub path: PathBuf,
     head_sha: String,
     branch_name: Option<String>,
     detached: bool,
@@ -164,25 +140,25 @@ integration worktree는 모든 untracked/ignored 상태를 차단하고, frozen 
 성공적으로 통합된 slot의 guarded cleanup에서만 제거된다.
 */
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct SlotGitStatus {
+pub struct SlotGitStatus {
     has_staged: bool,
     has_unstaged: bool,
     has_untracked: bool,
     has_ignored: bool,
-    pub(super) has_pending_operation: bool,
+    pub has_pending_operation: bool,
 }
 impl SlotGitStatus {
-    pub(super) fn is_clean_baseline(self) -> bool {
+    pub fn is_clean_baseline(self) -> bool {
         !self.has_staged
             && !self.has_unstaged
             && !self.has_untracked
             && !self.has_ignored
             && !self.has_pending_operation
     }
-    pub(super) fn is_clean_for_frozen_delivery(self) -> bool {
+    pub fn is_clean_for_frozen_delivery(self) -> bool {
         !self.has_staged && !self.has_unstaged && !self.has_untracked && !self.has_pending_operation
     }
-    pub(super) fn has_only_unstaged_changes(self) -> bool {
+    pub fn has_only_unstaged_changes(self) -> bool {
         !self.has_staged
             && self.has_unstaged
             && !self.has_untracked
@@ -195,7 +171,7 @@ impl SlotGitStatus {
     pub(super) fn has_ignored_output(self) -> bool {
         self.has_ignored
     }
-    pub(super) fn detail_label(self) -> String {
+    pub fn detail_label(self) -> String {
         let mut details = Vec::new();
         if self.has_staged {
             details.push("staged changes");
@@ -225,14 +201,14 @@ reconcile execution은 이번 tick이 실제로 filesystem을 바꿨는지 요�
 이 값을 통해 "단순 inspection"과 "slot 생성/정리까지 수행한 reconcile"을 구분한다.
 */
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct PoolReconcileExecution {
-    created_baseline_branch: bool,
-    created_pool_root: bool,
-    provisioned_slots: usize,
-    cleaned_slots: usize,
+pub struct PoolReconcileExecution {
+    pub created_baseline_branch: bool,
+    pub created_pool_root: bool,
+    pub provisioned_slots: usize,
+    pub cleaned_slots: usize,
 }
 impl PoolReconcileExecution {
-    fn has_actions(self) -> bool {
+    pub fn has_actions(self) -> bool {
         self.created_baseline_branch
             || self.created_pool_root
             || self.provisioned_slots > 0
@@ -246,9 +222,9 @@ runtime projection이다. git worktree inventory와 planning authority projectio
 묶어 하위 projection 함수들이 각자 store와 git을 다시 읽지 않게 한다.
 */
 #[derive(Debug, Clone)]
-pub(super) struct PoolRuntimeContext {
-    pub(super) repo_root: String,
-    pub(super) canonical_repo_root: PathBuf,
+pub struct PoolRuntimeContext {
+    pub repo_root: String,
+    pub canonical_repo_root: PathBuf,
     pub(super) pool_root: PathBuf,
     pub(super) baseline_head: String,
     integration_target_proof_is_fresh: bool,
@@ -257,11 +233,11 @@ pub(super) struct PoolRuntimeContext {
     invalid_slot_leases: BTreeSet<String>,
     pub(super) session_details: Vec<ParallelModeAgentSessionDetailSnapshot>,
     pub(super) task_dispatch_blocks: Vec<ParallelModeTaskDispatchBlockSnapshot>,
-    pub(super) distributor_queue_records: Vec<PlanningAuthorityDistributorQueueRecord>,
+    pub distributor_queue_records: Vec<PlanningAuthorityDistributorQueueRecord>,
     pub(super) dispatch_commands: Vec<ParallelModeDispatchCommandSnapshot>,
     pub(super) runtime_events: Vec<PlanningAuthorityRuntimeEventRecord>,
 }
-pub(super) type PoolBoardWithContextResult = Result<
+pub type PoolBoardWithContextResult = Result<
     (PoolRuntimeContext, ParallelModePoolBoardSnapshot),
     Box<(ParallelModePoolBoardSnapshot, String)>,
 >;
@@ -272,10 +248,10 @@ workspace slot lease resolution은 현재 process가 실행 중인 workspace를 
 "branch가 lease와 일치하는가"를 함께 확인한다.
 */
 #[derive(Debug, Clone)]
-pub(super) struct WorkspaceSlotLeaseResolution {
-    pub(super) context: PoolRuntimeContext,
-    pub(super) lease: ParallelModeSlotLeaseSnapshot,
-    pub(super) workspace_path: PathBuf,
+pub struct WorkspaceSlotLeaseResolution {
+    pub context: PoolRuntimeContext,
+    pub lease: ParallelModeSlotLeaseSnapshot,
+    pub workspace_path: PathBuf,
 }
 
 /*
@@ -283,7 +259,7 @@ build_pool_board는 read-only board entrypoint다. readiness가 아직 없거나
 filesystem reconcile을 실행하지 않고 unavailable board를 반환해 TUI refresh가 slot 상태를
 바꾸지 않게 한다.
 */
-pub(super) fn build_pool_board_with_runtime(
+pub fn build_pool_board_with_runtime(
     runtime: &dyn ParallelModeRuntimePort,
     planning_authority: &dyn PlanningAuthorityPort,
     workspace_dir: &str,
@@ -315,106 +291,13 @@ pub(super) fn build_pool_board_with_runtime(
     }
 }
 
-#[cfg(test)]
-pub(super) fn build_pool_board(
-    planning_authority: &dyn PlanningAuthorityPort,
-    workspace_dir: &str,
-    readiness_snapshot: Option<&ParallelModeReadinessSnapshot>,
-) -> ParallelModePoolBoardSnapshot {
-    let runtime =
-        crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter::new();
-    build_pool_board_with_runtime(
-        &runtime,
-        planning_authority,
-        workspace_dir,
-        readiness_snapshot,
-    )
-}
-
 /*
 reconcile_pool_board는 사용자가 parallel mode를 켜거나 명시적으로 refresh할 때 호출되는
 mutating path다. baseline branch 확보, pool root 생성, missing slot provision, reusable slot
 cleanup을 수행한 뒤 같은 board projection으로 돌아온다.
 */
-#[cfg(test)]
-pub(super) fn reconcile_pool_board(
-    planning_authority: &dyn PlanningAuthorityPort,
-    runtime: &dyn ParallelModeRuntimePort,
-    workspace_dir: &str,
-) -> ParallelModePoolBoardSnapshot {
-    match reconcile_pool_board_and_context(planning_authority, runtime, workspace_dir) {
-        Ok((_, pool)) => pool,
-        Err(error) => {
-            let (pool, _) = *error;
-            pool
-        }
-    }
-}
 
-#[cfg(test)]
-fn test_fixture_pool_target_from_tracking_ref(
-    workspace_dir: &str,
-) -> Result<FreshPoolIntegrationTargetProof, String> {
-    let repo_root = detect_git_repo_root(workspace_dir)
-        .ok_or_else(|| "git repository is unavailable".to_string())?;
-    let push_remote = try_push_remote_name(&repo_root)?;
-    let integration_branch = try_parallel_mode_integration_branch_for_repo(&repo_root)?;
-    let remote_ref = remote_tracking_branch_ref(&push_remote, &integration_branch);
-    let commit_sha = resolve_branch_head(&repo_root, &remote_ref)
-        .ok_or_else(|| "test fixture pool integration target is unavailable".to_string())?;
-    Ok(FreshPoolIntegrationTargetProof {
-        repo_root,
-        push_remote,
-        integration_branch,
-        credential_redacted_push_url: "https://github.com/akra/test-fixture.git".to_string(),
-        commit_sha,
-    })
-}
-
-#[cfg(test)]
-pub(super) fn reset_pool_for_parallel_enable(
-    planning_authority: &dyn PlanningAuthorityPort,
-    runtime: &dyn ParallelModeRuntimePort,
-    workspace_dir: &str,
-    policy: ParallelModePoolResetPolicy,
-) -> Result<ParallelModePoolResetReport, String> {
-    let target = test_fixture_pool_target_from_tracking_ref(workspace_dir)?;
-    reset_pool_for_parallel_enable_with_target(
-        planning_authority,
-        runtime,
-        workspace_dir,
-        policy,
-        &target,
-    )
-}
-
-#[cfg(test)]
-pub(super) fn reset_pool_for_parallel_enable_with_target(
-    planning_authority: &dyn PlanningAuthorityPort,
-    runtime: &dyn ParallelModeRuntimePort,
-    workspace_dir: &str,
-    policy: ParallelModePoolResetPolicy,
-    target: &FreshPoolIntegrationTargetProof,
-) -> Result<ParallelModePoolResetReport, String> {
-    let mutation_lock = acquire_pool_mutation_lock(planning_authority, runtime, workspace_dir)
-        .map_err(|detail| {
-            if detail == "canonical root inspection failed" {
-                "canonical repository root is unavailable".to_string()
-            } else {
-                detail
-            }
-        })?;
-    reset_pool_for_parallel_enable_with_target_locked(
-        planning_authority,
-        runtime,
-        workspace_dir,
-        policy,
-        target,
-        &mutation_lock,
-    )
-}
-
-pub(super) fn reset_pool_for_parallel_enable_with_target_locked(
+pub fn reset_pool_for_parallel_enable_with_target_locked(
     planning_authority: &dyn PlanningAuthorityPort,
     runtime: &dyn ParallelModeRuntimePort,
     workspace_dir: &str,
@@ -906,7 +789,7 @@ fn collect_reset_projection_keys(
     }
 }
 
-fn clear_pool_runtime_mirrors_for_report(
+pub fn clear_pool_runtime_mirrors_for_report(
     runtime: &dyn ParallelModeRuntimePort,
     pool_root: &Path,
     report: &ParallelModePoolResetReport,
@@ -957,32 +840,7 @@ fn clear_pool_runtime_mirrors_for_report(
     Ok(())
 }
 
-#[cfg(test)]
-pub(super) fn reconcile_pool_board_and_context(
-    planning_authority: &dyn PlanningAuthorityPort,
-    runtime: &dyn ParallelModeRuntimePort,
-    workspace_dir: &str,
-) -> PoolBoardWithContextResult {
-    let target = test_fixture_pool_target_from_tracking_ref(workspace_dir).map_err(|detail| {
-        Box::new((
-            build_blocked_pool_board(
-                planning_authority,
-                workspace_dir,
-                "test reconcile blocked / verified fixture target is unavailable",
-                &detail,
-            ),
-            detail,
-        ))
-    })?;
-    reconcile_pool_board_and_context_with_target(
-        planning_authority,
-        runtime,
-        workspace_dir,
-        &target,
-    )
-}
-
-pub(super) fn reconcile_pool_board_and_context_with_target(
+pub fn reconcile_pool_board_and_context_with_target(
     planning_authority: &dyn PlanningAuthorityPort,
     runtime: &dyn ParallelModeRuntimePort,
     workspace_dir: &str,
@@ -1382,7 +1240,7 @@ pub(super) fn reconcile_pool_board_and_context_with_target_locked(
     Ok((context, pool))
 }
 
-fn inspect_pool_board_with_runtime(
+pub fn inspect_pool_board_with_runtime(
     runtime: &dyn ParallelModeRuntimePort,
     planning_authority: &dyn PlanningAuthorityPort,
     workspace_dir: &str,
@@ -1396,22 +1254,12 @@ fn inspect_pool_board_with_runtime(
     }
 }
 
-#[cfg(test)]
-fn inspect_pool_board(
-    planning_authority: &dyn PlanningAuthorityPort,
-    workspace_dir: &str,
-) -> ParallelModePoolBoardSnapshot {
-    let runtime =
-        crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter::new();
-    inspect_pool_board_with_runtime(&runtime, planning_authority, workspace_dir)
-}
-
 /*
 inspect_pool_board_and_context는 filesystem을 고치지 않는 projection path다. 실패해도
 사용자에게 보여 줄 blocked board를 함께 반환해 caller가 error string만으로 UI 상태를
 재구성하지 않게 한다.
 */
-pub(super) fn inspect_pool_board_and_context_with_runtime(
+pub fn inspect_pool_board_and_context_with_runtime(
     runtime: &dyn ParallelModeRuntimePort,
     planning_authority: &dyn PlanningAuthorityPort,
     workspace_dir: &str,
@@ -1450,16 +1298,6 @@ pub(super) fn inspect_pool_board_and_context_with_runtime(
     }
 }
 
-#[cfg(test)]
-pub(super) fn inspect_pool_board_and_context(
-    planning_authority: &dyn PlanningAuthorityPort,
-    workspace_dir: &str,
-) -> PoolBoardWithContextResult {
-    let runtime =
-        crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter::new();
-    inspect_pool_board_and_context_with_runtime(&runtime, planning_authority, workspace_dir)
-}
-
 pub(super) fn build_pool_slots(
     runtime: &dyn ParallelModeRuntimePort,
     context: &PoolRuntimeContext,
@@ -1472,7 +1310,7 @@ runtime context loading은 inspection과 reconciliation이 공유하는 read pha
 canonical authority root, pool baseline head, worktree list, authority projections를 같은
 순서로 읽어 board/distributor/cleanup이 서로 다른 기준 시점을 쓰는 일을 줄인다.
 */
-pub(super) fn load_pool_runtime_context_with_runtime(
+pub fn load_pool_runtime_context_with_runtime(
     runtime: &dyn ParallelModeRuntimePort,
     planning_authority: &dyn PlanningAuthorityPort,
     workspace_dir: &str,
@@ -1510,7 +1348,7 @@ workspace lease resolution은 path match만으로 끝내지 않고 현재 checke
 slot worktree path가 맞더라도 사용자가 수동 checkout을 바꾼 상태면 turn cleanup이 잘못된
 branch를 reset할 수 있기 때문이다.
 */
-pub(super) fn resolve_workspace_slot_lease_with_runtime(
+pub fn resolve_workspace_slot_lease_with_runtime(
     runtime: &dyn ParallelModeRuntimePort,
     planning_authority: &dyn PlanningAuthorityPort,
     workspace_dir: &str,
@@ -1625,7 +1463,7 @@ pub(super) fn resolve_workspace_slot_lease_with_runtime(
     }))
 }
 
-fn load_pool_runtime_context_from_roots(
+pub fn load_pool_runtime_context_from_roots(
     runtime: &dyn ParallelModeRuntimePort,
     planning_authority: &dyn PlanningAuthorityPort,
     repo_root: &str,
@@ -1705,7 +1543,7 @@ pub(super) fn ensure_normalization_recovery_authority_is_empty(
     }
 }
 
-fn load_worktree_records(
+pub fn load_worktree_records(
     runtime: &dyn ParallelModeRuntimePort,
     repo_root: &str,
 ) -> Option<Vec<GitWorktreeRecord>> {
@@ -1723,7 +1561,7 @@ fn load_worktree_records(
     Some(parse_worktree_records(&worktree_output))
 }
 
-pub(super) fn detect_canonical_repo_root(
+pub fn detect_canonical_repo_root(
     planning_authority: &dyn PlanningAuthorityPort,
     workspace_dir: &str,
 ) -> Option<PathBuf> {
@@ -1733,15 +1571,15 @@ pub(super) fn detect_canonical_repo_root(
         .map(|location| PathBuf::from(location.canonical_repo_root))
 }
 
-pub(super) fn slot_id(slot_number: usize) -> String {
+pub fn slot_id(slot_number: usize) -> String {
     format!("slot-{slot_number}")
 }
 
-pub(super) fn short_sha(commit_sha: &str) -> String {
+pub fn short_sha(commit_sha: &str) -> String {
     commit_sha.chars().take(7).collect::<String>()
 }
 
-pub(super) fn resolve_workspace_head_sha_with_runtime(
+pub fn resolve_workspace_head_sha_with_runtime(
     runtime: &dyn ParallelModeRuntimePort,
     workspace_path: &Path,
 ) -> Option<String> {
@@ -1754,33 +1592,8 @@ pub(super) fn resolve_workspace_head_sha_with_runtime(
     )
 }
 
-#[cfg(test)]
-pub(super) fn load_pool_runtime_context(
-    planning_authority: &dyn PlanningAuthorityPort,
-    workspace_dir: &str,
-) -> Result<PoolRuntimeContext, (&'static str, &'static str)> {
-    let runtime =
-        crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter::new();
-    load_pool_runtime_context_with_runtime(&runtime, planning_authority, workspace_dir)
-}
-
-#[cfg(test)]
-pub(super) fn resolve_workspace_slot_lease(
-    planning_authority: &dyn PlanningAuthorityPort,
-    workspace_dir: &str,
-) -> Result<Option<WorkspaceSlotLeaseResolution>, String> {
-    let runtime =
-        crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter::new();
-    resolve_workspace_slot_lease_with_runtime(&runtime, planning_authority, workspace_dir)
-}
-
-#[cfg(test)]
-pub(super) fn resolve_workspace_head_sha(workspace_path: &Path) -> Option<String> {
-    let runtime =
-        crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter::new();
-    resolve_workspace_head_sha_with_runtime(&runtime, workspace_path)
-}
-
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
 #[path = "pool/coverage_tests.rs"]
 mod tests;

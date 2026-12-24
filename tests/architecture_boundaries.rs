@@ -57,12 +57,19 @@ struct PatternDebtRule {
     reason: &'static str,
 }
 
-/// The application layer has its contracts in `akra-ports` and its services in the root (plan 50).
-const APPLICATION_ROOTS: [&str; 2] = ["src/application", "crates/ports/src/application"];
+/// The application layer has its contracts in `akra-ports` and its services in `akra-services` (plan 50).
+/// The root keeps only the reexports and the tests that also need an outer layer.
+const APPLICATION_ROOTS: [&str; 3] = [
+    "src/application",
+    "crates/ports/src/application",
+    "crates/services/src/application",
+];
 
 const HEXAGONAL_GUARDED_ROOTS: &[&str] = &[
     "crates/domain/src/domain",
     "crates/ports/src/application/port",
+    "crates/services/src/application/service",
+    // Only tests: `root_service_modules_hold_only_tests` guards it.
     "src/application/service",
     "src/core",
     "src/adapter/inbound",
@@ -72,17 +79,17 @@ const HEXAGONAL_GUARDED_ROOTS: &[&str] = &[
 
 const PARALLEL_CONTROL_PLANE_BYPASS_DEBTS: &[PatternDebtRule] = &[
     PatternDebtRule {
-        path_suffix: "src/application/service/parallel_mode/control_plane/composition.rs",
+        path_suffix: "crates/services/src/application/service/parallel_mode/control_plane/composition.rs",
         pattern: "pub fn parallel_mode_service(",
         reason: "composition still exposes the raw ParallelModeService, allowing callers to bypass the control-plane gate.",
     },
     PatternDebtRule {
-        path_suffix: "src/application/service/parallel_mode/control_plane/composition.rs",
+        path_suffix: "crates/services/src/application/service/parallel_mode/control_plane/composition.rs",
         pattern: ".run_orchestrator_tick(",
         reason: "manual orchestrator ticks still call ParallelModeService directly instead of entering through a control-plane command.",
     },
     PatternDebtRule {
-        path_suffix: "src/application/service/parallel_mode/control_plane/controller.rs",
+        path_suffix: "crates/services/src/application/service/parallel_mode/control_plane/controller.rs",
         pattern: ".has_actionable_queue_head(",
         reason: "controller still queries queue state while building a command instead of receiving all state through control-plane effects.",
     },
@@ -154,6 +161,10 @@ fn root_names_the_layer_crates_only_through_its_reexports() {
             &["src/application/mod.rs", "src/test_utils.rs"],
         ),
         ("akra_outbound", &["src/adapter/outbound/mod.rs"]),
+        (
+            "akra_services",
+            &["src/application/service/mod.rs", "src/test_utils.rs"],
+        ),
     ] {
         let direct = rust_files_under(&root.join("src"))
             .into_iter()
@@ -191,12 +202,12 @@ fn domain_layer_has_no_runtime_ui_or_io_dependencies() {
 const GOAL_HEADLESS_PATHS: &[&str] = &[
     "crates/domain/src/domain/goal_orchestration",
     "crates/ports/src/application/port/outbound/goal_orchestration_port.rs",
-    "src/application/service/goal_orchestration.rs",
+    "crates/services/src/application/service/goal_orchestration.rs",
     "crates/domain/src/domain/goal.rs",
     "crates/domain/src/domain/goal",
     "crates/ports/src/application/port/outbound/goal_port.rs",
-    "src/application/service/goals.rs",
-    "src/application/service/goals",
+    "crates/services/src/application/service/goals.rs",
+    "crates/services/src/application/service/goals",
 ];
 
 #[test]
@@ -335,7 +346,7 @@ fn application_layer_has_no_concrete_adapter_dependencies() {
 fn startup_service_expresses_local_environment_effects_through_its_outbound_port() {
     assert_no_forbidden_references_in_paths(
         "startup service must express filesystem, process, and environment effects through its outbound port",
-        &["src/application/service/startup_service.rs"],
+        &["crates/services/src/application/service/startup_service.rs"],
         &[
             "crate::git_execution_guard",
             "crate::git_subprocess",
@@ -365,7 +376,7 @@ fn startup_service_expresses_local_environment_effects_through_its_outbound_port
 fn application_services_have_no_direct_infrastructure_io() {
     assert_no_forbidden_references(BoundaryRule {
         name: "application services must express filesystem, process, environment, and Git effects through outbound ports",
-        root: "src/application/service",
+        root: "crates/services/src/application/service",
         fix: "add or use an outbound port under crates/ports/src/application/port/outbound for the effect and implement it in crates/outbound/src/adapter/outbound",
         forbidden_patterns: &[
             "crate::git_execution_guard",
@@ -426,7 +437,7 @@ fn application_ports_do_not_depend_on_service_implementations_or_outer_layers() 
 }
 
 #[test]
-fn platform_and_port_sources_with_their_tests_do_not_look_outward() {
+fn layer_crate_sources_with_their_tests_do_not_look_outward() {
     // 위 규칙은 시험을 보지 않는다. 다른 crate 의 시험도 바깥 계층을 쓸 수 없으므로 시험까지 읽는다.
     const OUTSIDE_PORTS: &[&str] = &[
         "crate::application::service",
@@ -440,6 +451,7 @@ fn platform_and_port_sources_with_their_tests_do_not_look_outward() {
         "crate::composition",
         "crate::core",
     ];
+    const OUTSIDE_SERVICES: &[&str] = &["crate::adapter", "crate::composition", "crate::core"];
     let repo_root = repo_root();
     let mut sources = rust_files_under(&repo_root.join("crates/ports/src/application/port"))
         .into_iter()
@@ -448,6 +460,9 @@ fn platform_and_port_sources_with_their_tests_do_not_look_outward() {
     let platform = rust_files_under(&repo_root.join("crates/platform/src"));
     assert!(!platform.is_empty(), "missing platform sources");
     sources.extend(platform.into_iter().map(|path| (path, OUTSIDE_PLATFORM)));
+    let services = rust_files_under(&repo_root.join("crates/services/src"));
+    assert!(!services.is_empty(), "missing service sources");
+    sources.extend(services.into_iter().map(|path| (path, OUTSIDE_SERVICES)));
     let mut violations = Vec::new();
     for (path, outside) in sources {
         let source = fs::read_to_string(&path).expect("rust source should load");
@@ -462,7 +477,7 @@ fn platform_and_port_sources_with_their_tests_do_not_look_outward() {
     }
     assert!(
         violations.is_empty(),
-        "platform and port modules, including their tests, must not use outer layers:\n{}",
+        "platform, port, and service modules, including their tests, must not use outer layers:\n{}",
         violations.join("\n")
     );
 }
@@ -483,16 +498,34 @@ fn outbound_adapters_implement_outbound_ports_without_service_dependencies() {
 #[test]
 fn root_outbound_modules_hold_only_tests() {
     // The rules above read `crates/outbound`. Product code in the root module would escape them.
+    assert_root_module_holds_only_tests(
+        "src/adapter/outbound",
+        "pub use akra_outbound::adapter::outbound::*;",
+        "crates/outbound",
+    );
+}
+
+#[test]
+fn root_service_modules_hold_only_tests() {
+    // The service rules read `crates/services`. Product code in the root module would escape them.
+    assert_root_module_holds_only_tests(
+        "src/application/service",
+        "pub use akra_services::application::service::*;",
+        "crates/services",
+    );
+}
+
+fn assert_root_module_holds_only_tests(module: &str, reexport: &str, package: &str) {
     let repo_root = repo_root();
-    let module = repo_root.join("src/adapter/outbound");
+    let module = repo_root.join(module);
     let entry = module.join("mod.rs");
-    let source = fs::read_to_string(&entry).expect("root outbound module should load");
+    let source = fs::read_to_string(&entry).expect("root module should load");
     let product = production_lines(&source)
         .iter()
         .map(|line| line.text.trim().to_string())
         .filter(|line| !line.is_empty() && !line.starts_with("//"))
         .collect::<Vec<_>>();
-    assert_eq!(product, ["pub use akra_outbound::adapter::outbound::*;"]);
+    assert_eq!(product, [reexport]);
     let other = rust_files_under(&module)
         .into_iter()
         .filter(|path| *path != entry && !is_test_only_path(path))
@@ -500,7 +533,51 @@ fn root_outbound_modules_hold_only_tests() {
         .collect::<Vec<_>>();
     assert!(
         other.is_empty(),
-        "move product code to crates/outbound: {other:?}"
+        "move product code to {package}: {other:?}"
+    );
+}
+
+#[test]
+fn test_support_modules_stay_out_of_product_builds() {
+    // `is_test_only_path` skips these files, so a declaration without the gate would hide product code from the rules.
+    struct Declarations {
+        ungated: Vec<usize>,
+    }
+    impl<'ast> Visit<'ast> for Declarations {
+        fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+            let gated = module.attrs.iter().any(|attribute| {
+                let tokens = attribute.meta.to_token_stream().to_string();
+                attribute.path().is_ident("cfg")
+                    && (tokens == "cfg (test)"
+                        || tokens.contains("any (test , feature = \"test-support\")"))
+            });
+            if gated {
+                return;
+            }
+            if module.ident == "test_support" {
+                self.ungated.push(module.ident.span().start().line);
+            }
+            visit::visit_item_mod(self, module);
+        }
+    }
+    let repo_root = repo_root();
+    let mut ungated = Vec::new();
+    for path in product_sources(&repo_root) {
+        if is_test_only_path(&path) {
+            continue;
+        }
+        let source = fs::read_to_string(&path).expect("rust source should load");
+        let mut declarations = Declarations {
+            ungated: Vec::new(),
+        };
+        declarations.visit_file(&parse_architecture_source(&source));
+        for line in declarations.ungated {
+            ungated.push(format!("{}:{line}", relative_path(&repo_root, &path)));
+        }
+    }
+    assert!(
+        ungated.is_empty(),
+        "gate the module with any(test, feature = \"test-support\"): {ungated:?}"
     );
 }
 
@@ -515,6 +592,7 @@ fn web_execution_stays_outside_kernel_and_domain() {
             "src/core",
             "crates/domain/src/domain",
             "crates/ports/src/application",
+            "crates/services/src/application",
             "src/application",
         ],
         &[
@@ -598,22 +676,22 @@ fn issue_publish_goes_only_through_the_publish_intent_journal() {
 // 이슈 자동화는 장부만 떼어내어 다른 실행기와 연결할 수 있어야 한다 (#2536).
 const ISSUE_AUTOMATION_BOUNDARY_PATHS: &[&str] = &[
     "crates/domain/src/domain/issue_automation",
-    "src/application/service/issue_automation",
-    "src/application/service/issue_automation_policy.rs",
-    "src/application/service/issue_automation_policy",
+    "crates/services/src/application/service/issue_automation",
+    "crates/services/src/application/service/issue_automation_policy.rs",
+    "crates/services/src/application/service/issue_automation_policy",
     "crates/ports/src/application/port/inbound/issue_automation_policy_query_port.rs",
     "crates/ports/src/application/port/outbound/issue_automation_policy_source_port.rs",
     "crates/outbound/src/adapter/outbound/filesystem/issue_automation_policy.rs",
     "crates/outbound/src/adapter/outbound/filesystem/issue_automation_policy",
-    "src/application/service/issue_collection.rs",
-    "src/application/service/issue_collection",
-    "src/application/service/issue_triage.rs",
-    "src/application/service/issue_triage",
-    "src/application/service/issue_coordinator.rs",
-    "src/application/service/issue_coordinator",
+    "crates/services/src/application/service/issue_collection.rs",
+    "crates/services/src/application/service/issue_collection",
+    "crates/services/src/application/service/issue_triage.rs",
+    "crates/services/src/application/service/issue_triage",
+    "crates/services/src/application/service/issue_coordinator.rs",
+    "crates/services/src/application/service/issue_coordinator",
     "crates/ports/src/application/port/outbound/issue_work_execution_port.rs",
-    "src/application/service/issue_decision.rs",
-    "src/application/service/issue_decision",
+    "crates/services/src/application/service/issue_decision.rs",
+    "crates/services/src/application/service/issue_decision",
     "crates/ports/src/application/port/outbound/issue_collection_origin_port.rs",
     "crates/outbound/src/adapter/outbound/git/issue_origin.rs",
     "crates/ports/src/application/port/outbound/issue_automation_store_port.rs",
@@ -621,12 +699,12 @@ const ISSUE_AUTOMATION_BOUNDARY_PATHS: &[&str] = &[
     "crates/ports/src/application/port/outbound/issue_creation_provenance_port.rs",
     "crates/ports/src/application/port/inbound/issue_form_install_port.rs",
     "crates/ports/src/application/port/outbound/issue_form_repository_port.rs",
-    "src/application/service/issue_form_install.rs",
-    "src/application/service/issue_form_install",
+    "crates/services/src/application/service/issue_form_install.rs",
+    "crates/services/src/application/service/issue_form_install",
     "crates/outbound/src/adapter/outbound/git/issue_form_repository.rs",
     "crates/outbound/src/adapter/outbound/git/issue_form_repository",
-    "src/application/service/issue_source_provenance.rs",
-    "src/application/service/issue_source_provenance",
+    "crates/services/src/application/service/issue_source_provenance.rs",
+    "crates/services/src/application/service/issue_source_provenance",
     "crates/outbound/src/adapter/outbound/github/issue_source.rs",
     "crates/outbound/src/adapter/outbound/github/issue_source",
     "crates/outbound/src/adapter/outbound/db/sqlite_issue_automation_store.rs",
@@ -685,9 +763,9 @@ fn issue_automation_stays_independent_and_stores_only_shared_issue_types() {
         "crates/domain/src/domain/issue_automation/policy.rs",
         "crates/domain/src/domain/issue_automation/triage.rs",
         "crates/domain/src/domain/issue_automation/decision.rs",
-        "src/application/service/issue_triage.rs",
-        "src/application/service/issue_decision.rs",
-        "src/application/service/issue_automation_policy.rs",
+        "crates/services/src/application/service/issue_triage.rs",
+        "crates/services/src/application/service/issue_decision.rs",
+        "crates/services/src/application/service/issue_automation_policy.rs",
         "crates/ports/src/application/port/inbound/issue_automation_policy_query_port.rs",
         "crates/ports/src/application/port/outbound/issue_automation_policy_source_port.rs",
         "crates/outbound/src/adapter/outbound/filesystem/issue_automation_policy.rs",
@@ -696,11 +774,11 @@ fn issue_automation_stays_independent_and_stores_only_shared_issue_types() {
         "crates/ports/src/application/port/outbound/issue_creation_provenance_port.rs",
         "crates/ports/src/application/port/inbound/issue_form_install_port.rs",
         "crates/ports/src/application/port/outbound/issue_form_repository_port.rs",
-        "src/application/service/issue_form_install.rs",
+        "crates/services/src/application/service/issue_form_install.rs",
         "crates/outbound/src/adapter/outbound/git/issue_form_repository.rs",
-        "src/application/service/issue_source_provenance.rs",
+        "crates/services/src/application/service/issue_source_provenance.rs",
         "crates/ports/src/application/port/outbound/issue_collection_origin_port.rs",
-        "src/application/service/issue_collection.rs",
+        "crates/services/src/application/service/issue_collection.rs",
         "crates/outbound/src/adapter/outbound/git/issue_origin.rs",
         "crates/outbound/src/adapter/outbound/github/issue_source.rs",
         "crates/outbound/src/adapter/outbound/db/sqlite_issue_automation_store.rs",
@@ -808,8 +886,8 @@ fn issue_automation_domain_cannot_read_kernel_journal_even_in_tests() {
     let root = repo_root();
     for required in [
         "crates/domain/src/domain/issue_automation/timeline.rs",
-        "src/application/service/issue_timeline.rs",
-        "src/application/service/issue_timeline/tests.rs",
+        "crates/services/src/application/service/issue_timeline.rs",
+        "crates/services/src/application/service/issue_timeline/tests.rs",
         "crates/domain/src/domain/kernel_event/issue_scope.rs",
     ] {
         assert!(
@@ -983,8 +1061,9 @@ fn admin_boundary_contracts_are_not_owned_by_service_modules() {
             .expect("admin debug inbound port should load");
     let profile_domain = fs::read_to_string("crates/domain/src/domain/parallel_agent_profile.rs")
         .expect("parallel agent profile domain should load");
-    let profile_service = fs::read_to_string("src/application/service/parallel_agent_profile.rs")
-        .expect("parallel agent profile service should load");
+    let profile_service =
+        fs::read_to_string("crates/services/src/application/service/parallel_agent_profile.rs")
+            .expect("parallel agent profile service should load");
     let prompt_domain = fs::read_to_string("crates/domain/src/domain/app_server_prompt_log.rs")
         .expect("app-server prompt-log domain should load");
     let prompt_outbound = fs::read_to_string(
@@ -1036,7 +1115,7 @@ fn review_center_read_models_are_domain_owned() {
 fn parallel_agent_profile_service_has_no_direct_filesystem_dependency() {
     assert_no_forbidden_references_in_paths(
         "parallel agent profile application service must use its repository port",
-        &["src/application/service/parallel_agent_profile.rs"],
+        &["crates/services/src/application/service/parallel_agent_profile.rs"],
         &[
             "std::fs",
             "std::path",
@@ -1761,7 +1840,8 @@ fn native_client_event_routing_is_exhaustive() {
 #[test]
 fn global_parallel_cleanup_notices_are_owned_by_application_projection() {
     let host_source = fs::read_to_string(
-        repo_root().join("src/application/service/parallel_mode/control_plane/host.rs"),
+        repo_root()
+            .join("crates/services/src/application/service/parallel_mode/control_plane/host.rs"),
     )
     .expect("parallel control-plane host source should load");
     let host_syntax =
@@ -1789,7 +1869,8 @@ fn global_parallel_cleanup_notices_are_owned_by_application_projection() {
     );
 
     let control_plane_source = fs::read_to_string(
-        repo_root().join("src/application/service/parallel_mode/control_plane/mod.rs"),
+        repo_root()
+            .join("crates/services/src/application/service/parallel_mode/control_plane/mod.rs"),
     )
     .expect("parallel control-plane runtime source should load");
     let control_plane_syntax = syn::parse_file(&control_plane_source)
@@ -1823,10 +1904,11 @@ fn global_parallel_cleanup_notices_are_owned_by_application_projection() {
         "one control-plane mutex snapshot must derive global notices from application authority"
     );
 
-    let controller_source = fs::read_to_string(
-        repo_root().join("src/application/service/parallel_mode/control_plane/controller.rs"),
-    )
-    .expect("parallel control-plane controller source should load");
+    let controller_source =
+        fs::read_to_string(repo_root().join(
+            "crates/services/src/application/service/parallel_mode/control_plane/controller.rs",
+        ))
+        .expect("parallel control-plane controller source should load");
     let controller_syntax = syn::parse_file(&controller_source)
         .expect("parallel control-plane controller should parse");
     let presentation_event = controller_syntax
@@ -2226,8 +2308,9 @@ fn core_effect_workers_share_one_redacted_panic_totality_boundary() {
         "turn panic recovery must settle the slot lifecycle without exposing panic payloads"
     );
 
-    let post_turn = fs::read_to_string("src/application/service/post_turn_evaluation.rs")
-        .expect("post-turn evaluation source should load");
+    let post_turn =
+        fs::read_to_string("crates/services/src/application/service/post_turn_evaluation.rs")
+            .expect("post-turn evaluation source should load");
     let production_post_turn = production_source_before_inline_tests(&post_turn);
     assert!(
         production_post_turn.contains("catch_redacted_worker_unwind(|| service.evaluate(request))")
@@ -2394,16 +2477,19 @@ fn manual_prompt_and_stop_provider_io_never_run_inline_in_core_effect_dispatch()
 
 #[test]
 fn parallel_control_plane_effect_dispatch_is_ast_exhaustive_and_panic_total() {
-    let effect_source =
-        fs::read_to_string("src/application/service/parallel_mode/control_plane/mod.rs")
-            .expect("parallel control-plane effect source should load");
-    let controller_source =
-        fs::read_to_string("src/application/service/parallel_mode/control_plane/controller.rs")
-            .expect("parallel control-plane controller source should load")
-            .replace("\r\n", "\n");
-    let runner_source =
-        fs::read_to_string("src/application/service/parallel_mode/control_plane/effect_runner.rs")
-            .expect("parallel control-plane effect runner source should load");
+    let effect_source = fs::read_to_string(
+        "crates/services/src/application/service/parallel_mode/control_plane/mod.rs",
+    )
+    .expect("parallel control-plane effect source should load");
+    let controller_source = fs::read_to_string(
+        "crates/services/src/application/service/parallel_mode/control_plane/controller.rs",
+    )
+    .expect("parallel control-plane controller source should load")
+    .replace("\r\n", "\n");
+    let runner_source = fs::read_to_string(
+        "crates/services/src/application/service/parallel_mode/control_plane/effect_runner.rs",
+    )
+    .expect("parallel control-plane effect runner source should load");
 
     verify_parallel_control_plane_effect_totality_contract(
         &effect_source,
@@ -2417,17 +2503,20 @@ fn parallel_control_plane_effect_dispatch_is_ast_exhaustive_and_panic_total() {
 
 #[test]
 fn parallel_control_plane_effect_totality_analyzer_rejects_bypasses_without_fixture_noise() {
-    let effect_source =
-        fs::read_to_string("src/application/service/parallel_mode/control_plane/mod.rs")
-            .expect("parallel control-plane effect source should load");
-    let controller_source =
-        fs::read_to_string("src/application/service/parallel_mode/control_plane/controller.rs")
-            .expect("parallel control-plane controller source should load")
-            .replace("\r\n", "\n");
-    let runner_source =
-        fs::read_to_string("src/application/service/parallel_mode/control_plane/effect_runner.rs")
-            .expect("parallel control-plane effect runner source should load")
-            .replace("\r\n", "\n");
+    let effect_source = fs::read_to_string(
+        "crates/services/src/application/service/parallel_mode/control_plane/mod.rs",
+    )
+    .expect("parallel control-plane effect source should load");
+    let controller_source = fs::read_to_string(
+        "crates/services/src/application/service/parallel_mode/control_plane/controller.rs",
+    )
+    .expect("parallel control-plane controller source should load")
+    .replace("\r\n", "\n");
+    let runner_source = fs::read_to_string(
+        "crates/services/src/application/service/parallel_mode/control_plane/effect_runner.rs",
+    )
+    .expect("parallel control-plane effect runner source should load")
+    .replace("\r\n", "\n");
     let reject = |effect: &str, controller: &str, runner: &str, expected: &str| {
         let error =
             verify_parallel_control_plane_effect_totality_contract(effect, controller, runner)
@@ -2527,7 +2616,7 @@ fn core_layer_does_not_bypass_parallel_control_plane_gate() {
 fn parallel_supervisor_inspection_never_runs_inline_under_the_control_plane_mutex() {
     assert_no_forbidden_references_in_paths(
         "parallel supervisor inspection must dispatch a worker before touching filesystem, Git, or SQLite state",
-        &["src/application/service/parallel_mode/control_plane/controller.rs"],
+        &["crates/services/src/application/service/parallel_mode/control_plane/controller.rs"],
         &[
             ".inspect_supervisor(",
             ".load_runtime_projection_or_invalid(",
@@ -2537,10 +2626,11 @@ fn parallel_supervisor_inspection_never_runs_inline_under_the_control_plane_mute
         ],
     );
 
-    let runner =
-        fs::read_to_string("src/application/service/parallel_mode/control_plane/effect_runner.rs")
-            .expect("parallel control-plane effect runner source should load")
-            .replace("\r\n", "\n");
+    let runner = fs::read_to_string(
+        "crates/services/src/application/service/parallel_mode/control_plane/effect_runner.rs",
+    )
+    .expect("parallel control-plane effect runner source should load")
+    .replace("\r\n", "\n");
     let inspection_worker = runner
         .split_once("pub fn spawn_supervisor_inspection(")
         .and_then(|(_, body)| body.split_once("pub fn spawn_orchestrator_tick("))
@@ -2558,8 +2648,9 @@ fn parallel_supervisor_inspection_never_runs_inline_under_the_control_plane_mute
         !inspection_worker.contains(".reconcile_supervisor_snapshot("),
         "the async inspection worker must not call the unguarded reconciliation path"
     );
-    let parallel_service = fs::read_to_string("src/application/service/parallel_mode/mod.rs")
-        .expect("parallel mode service source should load");
+    let parallel_service =
+        fs::read_to_string("crates/services/src/application/service/parallel_mode/mod.rs")
+            .expect("parallel mode service source should load");
     assert!(
         parallel_service.contains("fn reconcile_supervisor_snapshot_guarded(")
             && parallel_service.contains("permit.with_active_commit(reconcile)"),
@@ -2571,7 +2662,7 @@ fn parallel_supervisor_inspection_never_runs_inline_under_the_control_plane_mute
 fn parallel_pending_dispatch_poll_never_reads_authority_under_the_control_plane_mutex() {
     assert_no_forbidden_references_in_paths(
         "parallel pending-dispatch polling must dispatch a worker before reading SQLite or filesystem authority",
-        &["src/application/service/parallel_mode/control_plane/controller.rs"],
+        &["crates/services/src/application/service/parallel_mode/control_plane/controller.rs"],
         &[
             ".pending_dispatch_wake(",
             ".load_runtime_projections(",
@@ -2579,17 +2670,19 @@ fn parallel_pending_dispatch_poll_never_reads_authority_under_the_control_plane_
         ],
     );
 
-    let controller =
-        fs::read_to_string("src/application/service/parallel_mode/control_plane/controller.rs")
-            .expect("parallel control-plane controller source should load");
+    let controller = fs::read_to_string(
+        "crates/services/src/application/service/parallel_mode/control_plane/controller.rs",
+    )
+    .expect("parallel control-plane controller source should load");
     assert!(
         controller.contains(".spawn_pending_dispatch_wake_poll(correlation);"),
         "the controller must dispatch pending-wake authority reads through the async effect runner"
     );
-    let runner =
-        fs::read_to_string("src/application/service/parallel_mode/control_plane/effect_runner.rs")
-            .expect("parallel control-plane effect runner source should load")
-            .replace("\r\n", "\n");
+    let runner = fs::read_to_string(
+        "crates/services/src/application/service/parallel_mode/control_plane/effect_runner.rs",
+    )
+    .expect("parallel control-plane effect runner source should load")
+    .replace("\r\n", "\n");
     let poll_worker = runner
         .split_once("pub fn spawn_pending_dispatch_wake_poll(")
         .and_then(|(_, body)| body.split_once("pub fn spawn_dispatch_command_mutation("))
@@ -2602,8 +2695,10 @@ fn parallel_pending_dispatch_poll_never_reads_authority_under_the_control_plane_
                 .contains("ParallelModeControlPlaneBackgroundEvent::PendingDispatchWakePolled"),
         "pending dispatch polling must perform authority I/O inside the panic-total completion worker"
     );
-    let runtime = fs::read_to_string("src/application/service/parallel_mode/control_plane/mod.rs")
-        .expect("parallel control-plane runtime source should load");
+    let runtime = fs::read_to_string(
+        "crates/services/src/application/service/parallel_mode/control_plane/mod.rs",
+    )
+    .expect("parallel control-plane runtime source should load");
     assert!(
         runtime.contains("ParallelModePendingDispatchPollCorrelation")
             && runtime.contains("pending_dispatch_poll_in_flight"),
@@ -2616,8 +2711,8 @@ fn parallel_dispatch_mutations_never_run_inline_under_the_control_plane_mutex() 
     assert_no_forbidden_references_in_paths(
         "parallel dispatch enqueue and cancellation must dispatch a worker before touching durable authority",
         &[
-            "src/application/service/parallel_mode/control_plane/controller.rs",
-            "src/application/service/parallel_mode/control_plane/host.rs",
+            "crates/services/src/application/service/parallel_mode/control_plane/controller.rs",
+            "crates/services/src/application/service/parallel_mode/control_plane/host.rs",
         ],
         &[
             ".load_runtime_projection_or_invalid(",
@@ -2627,10 +2722,11 @@ fn parallel_dispatch_mutations_never_run_inline_under_the_control_plane_mutex() 
         ],
     );
 
-    let runner =
-        fs::read_to_string("src/application/service/parallel_mode/control_plane/effect_runner.rs")
-            .expect("parallel control-plane effect runner source should load")
-            .replace("\r\n", "\n");
+    let runner = fs::read_to_string(
+        "crates/services/src/application/service/parallel_mode/control_plane/effect_runner.rs",
+    )
+    .expect("parallel control-plane effect runner source should load")
+    .replace("\r\n", "\n");
     let mutation_worker = runner
         .split_once("pub fn spawn_dispatch_command_mutation(")
         .and_then(|(_, body)| {
@@ -2665,8 +2761,10 @@ fn parallel_dispatch_mutations_never_run_inline_under_the_control_plane_mutex() 
         );
     }
 
-    let runtime = fs::read_to_string("src/application/service/parallel_mode/control_plane/mod.rs")
-        .expect("parallel control-plane runtime source should load");
+    let runtime = fs::read_to_string(
+        "crates/services/src/application/service/parallel_mode/control_plane/mod.rs",
+    )
+    .expect("parallel control-plane runtime source should load");
     for required in [
         "ParallelModeDispatchMutationCorrelation",
         "ParallelModeDispatchCleanupCorrelation",
@@ -2684,9 +2782,10 @@ fn parallel_dispatch_mutations_never_run_inline_under_the_control_plane_mutex() 
         );
     }
 
-    let controller =
-        fs::read_to_string("src/application/service/parallel_mode/control_plane/controller.rs")
-            .expect("parallel control-plane controller source should load");
+    let controller = fs::read_to_string(
+        "crates/services/src/application/service/parallel_mode/control_plane/controller.rs",
+    )
+    .expect("parallel control-plane controller source should load");
     let pulse = controller
         .split_once("    pub fn tick(")
         .and_then(|(_, body)| body.split_once("    fn cleanup_retry_interval_due("))
@@ -2723,9 +2822,10 @@ fn parallel_dispatch_mutations_never_run_inline_under_the_control_plane_mutex() 
 
 #[test]
 fn parallel_post_turn_continuation_reuses_the_accepted_runtime_projection() {
-    let runner =
-        fs::read_to_string("src/application/service/parallel_mode/control_plane/effect_runner.rs")
-            .expect("parallel control-plane effect runner source should load");
+    let runner = fs::read_to_string(
+        "crates/services/src/application/service/parallel_mode/control_plane/effect_runner.rs",
+    )
+    .expect("parallel control-plane effect runner source should load");
     assert!(
         !runner.contains("continue_post_turn_queue_command"),
         "post-turn continuation must not rebuild its command by rereading planning authority"
@@ -2797,8 +2897,9 @@ fn prompt_log_maintenance_runs_only_inside_the_startup_worker() {
         "prompt-log maintenance and startup checks must be admitted through the background startup worker"
     );
 
-    let startup_service = fs::read_to_string("src/application/service/startup_service.rs")
-        .expect("startup service source should load");
+    let startup_service =
+        fs::read_to_string("crates/services/src/application/service/startup_service.rs")
+            .expect("startup service source should load");
     let startup_checks_calls = named_function_call_expression_names(&startup_service, "run_checks");
     assert!(
         startup_checks_calls
@@ -4142,9 +4243,10 @@ fn planning_workspace_ast_guard_rejects_all_callable_forms_and_ignored_busy_resu
 
 #[test]
 fn planning_queue_owns_cancellation_authority_transaction() {
-    let use_cases =
-        fs::read_to_string(repo_root().join("src/application/service/planning/use_cases.rs"))
-            .expect("planning use-case source should load");
+    let use_cases = fs::read_to_string(
+        repo_root().join("crates/services/src/application/service/planning/use_cases.rs"),
+    )
+    .expect("planning use-case source should load");
     let production_source = production_lines(&use_cases)
         .into_iter()
         .map(|line| line.text)
@@ -4279,7 +4381,8 @@ fn core_dispatch_snapshots_share_one_copy_on_write_authority() {
 #[test]
 fn parallel_presentation_is_owned_by_a_single_control_plane_sample() {
     let host_source = fs::read_to_string(
-        repo_root().join("src/application/service/parallel_mode/control_plane/host.rs"),
+        repo_root()
+            .join("crates/services/src/application/service/parallel_mode/control_plane/host.rs"),
     )
     .expect("parallel control-plane host source should load");
     for required in [
@@ -5416,7 +5519,8 @@ fn production_driving_adapters_depend_on_inbound_ports_not_application_services(
     );
 
     let planning_projection_source = fs::read_to_string(
-        repo_root().join("src/application/service/planning/application_projection.rs"),
+        repo_root()
+            .join("crates/services/src/application/service/planning/application_projection.rs"),
     )
     .expect("planning projection implementation should load");
     assert!(
@@ -5440,7 +5544,7 @@ fn production_driving_adapters_depend_on_inbound_ports_not_application_services(
 fn temporary_parallel_runtime_store_has_been_made_private_to_single_writer() {
     // Static guard: public fields on the runtime store would bypass the single-writer facade by construction.
     let debts = collect_public_fields_in_struct(
-        "src/application/service/parallel_mode/control_plane/mod.rs",
+        "crates/services/src/application/service/parallel_mode/control_plane/mod.rs",
         "ParallelModeControlPlaneRuntimeStore",
         "runtime store fields are still public; single-writer gate state should be private and mutated only by the runtime.",
     );
@@ -5457,7 +5561,8 @@ fn parallel_control_plane_host_uses_explicit_synchronous_single_writer_gate() {
     // Static guard retained for the R6 architecture decision. The behavior counterpart is
     // `synchronous_mutex_facade_covers_ordering_backpressure_and_stale_completion`.
     let repo_root = repo_root();
-    let host_path = repo_root.join("src/application/service/parallel_mode/control_plane/host.rs");
+    let host_path = repo_root
+        .join("crates/services/src/application/service/parallel_mode/control_plane/host.rs");
     let source = fs::read_to_string(&host_path).unwrap_or_else(|error| {
         panic!("failed to read {}: {error}", host_path.display());
     });
@@ -10270,6 +10375,7 @@ fn product_sources(repo_root: &Path) -> Vec<PathBuf> {
         "crates/outbound/src",
         "crates/platform/src",
         "crates/ports/src",
+        "crates/services/src",
     ]
     .iter()
     .flat_map(|root| rust_files_under(&repo_root.join(root)))
@@ -10319,12 +10425,14 @@ fn is_test_only_path(path: &Path) -> bool {
 
     file_name == "tests.rs"
         || file_name == "test_helpers.rs"
+        || file_name == "test_support.rs"
         || file_name == "fixtures.rs"
         || file_name == "contract_tests.rs"
         || file_name.ends_with("_tests.rs")
         || path.components().any(|component| match component {
             Component::Normal(value) => {
                 value == "tests"
+                    || value == "test_support"
                     || value == "snapshots"
                     || value == "fixtures"
                     || value.to_string_lossy().ends_with("_tests")
@@ -10350,7 +10458,7 @@ fn repo_root() -> PathBuf {
 fn forbids_time_completion_and_direct_git_writes() {
     let root = repo_root();
     let validator_sources = [
-        "src/application/service/parallel_mode/pr_validation.rs",
+        "crates/services/src/application/service/parallel_mode/pr_validation.rs",
         "crates/outbound/src/adapter/outbound/github/pr_validation.rs",
     ];
     let forbidden_operations = [
@@ -10377,7 +10485,7 @@ fn forbids_time_completion_and_direct_git_writes() {
     }
 
     let service_source = std::fs::read_to_string(
-        root.join("src/application/service/parallel_mode/pr_validation.rs"),
+        root.join("crates/services/src/application/service/parallel_mode/pr_validation.rs"),
     )
     .expect("validator service source must be readable");
     assert!(
@@ -10393,19 +10501,20 @@ fn forbids_time_completion_and_direct_git_writes() {
 #[test]
 fn pr_validation_scheduler_is_composition_owned_and_not_driven_by_control_plane_refreshes() {
     let root = repo_root();
-    let effect_runner = std::fs::read_to_string(
-        root.join("src/application/service/parallel_mode/control_plane/effect_runner.rs"),
-    )
+    let effect_runner = std::fs::read_to_string(root.join(
+        "crates/services/src/application/service/parallel_mode/control_plane/effect_runner.rs",
+    ))
     .expect("control-plane effect runner source must be readable");
     assert!(
         !effect_runner.contains("poll_pr_validation"),
         "control-plane refresh/tick effects must never drive GitHub validation polling"
     );
 
-    let scheduler = std::fs::read_to_string(
-        root.join("src/application/service/parallel_mode/pr_validation_scheduler.rs"),
-    )
-    .expect("PR validation scheduler source must be readable");
+    let scheduler =
+        std::fs::read_to_string(root.join(
+            "crates/services/src/application/service/parallel_mode/pr_validation_scheduler.rs",
+        ))
+        .expect("PR validation scheduler source must be readable");
     assert!(scheduler.contains("load_due_runtime_pr_validation_record_keys"));
     assert!(scheduler.contains("try_claim_runtime_pr_validation_poll"));
     assert!(scheduler.contains("pub fn start(service: PrValidationSchedulerService)"));

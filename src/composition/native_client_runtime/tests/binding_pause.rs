@@ -324,7 +324,7 @@ fn tui_application_for_verification_test() -> NativeTuiApplicationComposition {
 #[test]
 fn tui_kernel_owner_binds_host_verification_to_the_parallel_completion_handle() {
     // #2814: the TUI passed an unbound handle, so a completion with a recipe was always held.
-    let fixture = crate::application::service::task_verification::tests::Fixture::new();
+    let fixture = crate::application::service::task_verification::test_support::Fixture::new();
     let handle = TaskVerificationHandle::default();
     let parallel_clone = handle.clone();
     let service = fixture.service.clone();
@@ -337,7 +337,7 @@ fn tui_kernel_owner_binds_host_verification_to_the_parallel_completion_handle() 
         &fixture.service,
     ));
     assert_eq!(fixture.repository.recoveries.load(Ordering::SeqCst), 1);
-    let other = crate::application::service::task_verification::tests::Fixture::new();
+    let other = crate::application::service::task_verification::test_support::Fixture::new();
     other
         .service
         .initialize_live_owner("2026-11-23T12:00:00Z")
@@ -348,7 +348,7 @@ fn tui_kernel_owner_binds_host_verification_to_the_parallel_completion_handle() 
 
 #[test]
 fn tui_without_a_verification_owner_stays_fail_closed() {
-    let fixture = crate::application::service::task_verification::tests::Fixture::new();
+    let fixture = crate::application::service::task_verification::test_support::Fixture::new();
     let handle = TaskVerificationHandle::default();
     let parallel_clone = handle.clone();
     let bound = tui_application_for_verification_test()
@@ -368,7 +368,7 @@ fn tui_without_a_verification_owner_stays_fail_closed() {
 
 #[test]
 fn tui_verification_completion_publishes_and_acknowledges_its_outbox() {
-    let fixture = crate::application::service::task_verification::tests::Fixture::new();
+    let fixture = crate::application::service::task_verification::test_support::Fixture::new();
     let log = Arc::new(crate::composition::task_evidence_outbox::tests::Log::default());
     let service = fixture.service.clone();
     let mut bound = tui_application_for_verification_test()

@@ -21,7 +21,7 @@ const MAX_REVISION_CONFLICT_RETRIES: usize = 3;
 const MAX_COLLISION_SUFFIX_ATTEMPTS: u32 = 20;
 const MAX_TASK_MUTATION_COMMANDS: usize = 16;
 mod acceptance;
-mod commands;
+pub mod commands;
 mod helpers;
 mod validation;
 pub mod work_order;

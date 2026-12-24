@@ -17,7 +17,7 @@ use crate::domain::goal::*;
 use anyhow::{Result, anyhow, ensure};
 use serde_json::{Value, json};
 
-pub(crate) struct GoalService {
+pub struct GoalService {
     store: Box<dyn GoalStorePort>,
     verifier: Box<dyn GoalVerifierPort>,
     stall_ms: i64,
@@ -26,7 +26,7 @@ pub(crate) struct GoalService {
     publishing: Mutex<Option<String>>,
 }
 impl GoalService {
-    pub(crate) fn new(store: Box<dyn GoalStorePort>, verifier: Box<dyn GoalVerifierPort>) -> Self {
+    pub fn new(store: Box<dyn GoalStorePort>, verifier: Box<dyn GoalVerifierPort>) -> Self {
         Self {
             store,
             verifier,
@@ -36,16 +36,16 @@ impl GoalService {
             publishing: Mutex::new(None),
         }
     }
-    pub(crate) fn with_stall_threshold(mut self, stall_ms: i64) -> Self {
+    pub fn with_stall_threshold(mut self, stall_ms: i64) -> Self {
         self.stall_ms = stall_ms;
         self
     }
 
-    pub(crate) fn with_pulls(mut self, reader: Box<dyn GoalPullReaderPort>) -> Self {
+    pub fn with_pulls(mut self, reader: Box<dyn GoalPullReaderPort>) -> Self {
         self.pulls = Some(reader);
         self
     }
-    pub(crate) fn with_publisher(mut self, publisher: Box<dyn PublishGoalPort>) -> Self {
+    pub fn with_publisher(mut self, publisher: Box<dyn PublishGoalPort>) -> Self {
         self.publisher = Some(publisher);
         self
     }

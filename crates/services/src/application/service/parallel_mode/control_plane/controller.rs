@@ -59,7 +59,7 @@ pub enum ParallelModeControlPlanePresentationEvent {
     },
 }
 
-pub(crate) struct ParallelModeControlPlaneController<S>
+pub struct ParallelModeControlPlaneController<S>
 where
     S: ParallelModeControlPlaneEventSink,
 {
@@ -75,7 +75,7 @@ where
     supervisor_inspection_state: ParallelModeSupervisorInspectionState,
 }
 
-pub(crate) struct ParallelModeControlPlaneService<S>
+pub struct ParallelModeControlPlaneService<S>
 where
     S: ParallelModeControlPlaneEventSink,
 {
@@ -171,7 +171,7 @@ where
             || self.effect_runner.dispatch_workers_running()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn automation_epoch_is_active(&self, workspace_directory: &str, epoch_id: u64) -> bool {
         self.effect_runner
             .automation_epoch_is_active(workspace_directory, epoch_id)
@@ -527,7 +527,7 @@ where
         })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_mode_for_test(&mut self, workspace_directory: impl Into<String>, enabled: bool) {
         let workspace_directory = workspace_directory.into();
         self.runtime
@@ -542,13 +542,13 @@ where
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_initial_pool_reset_completed_for_test(&mut self, completed: bool) {
         self.runtime
             .force_initial_pool_reset_completed_for_test(completed);
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_epoch_for_test(&mut self, workspace_directory: impl Into<String>, epoch_id: u64) {
         let workspace_directory = workspace_directory.into();
         self.runtime
@@ -557,7 +557,7 @@ where
             .activate_epoch(&workspace_directory, epoch_id);
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_supervisor_refresh_in_flight_for_test(
         &mut self,
         workspace_directory: impl Into<String>,
@@ -572,7 +572,7 @@ where
         effect_id
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_parallel_entry_in_flight_for_test(
         &mut self,
         workspace_directory: impl Into<String>,
@@ -587,7 +587,7 @@ where
         effect_id
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_readiness_snapshot_for_test(
         &mut self,
         readiness_snapshot: ParallelModeReadinessSnapshot,
@@ -595,7 +595,7 @@ where
         self.readiness_snapshot = Some(readiness_snapshot);
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn readiness_snapshot_for_test(&self) -> Option<ParallelModeReadinessSnapshot> {
         self.readiness_snapshot.clone()
     }

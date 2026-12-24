@@ -3,7 +3,7 @@ use super::*;
 
 fn contract() -> Value {
     serde_json::from_str(include_str!(
-        "../../../../../tests/fixtures/goal_contract_v1.json"
+        "../../../../../../../tests/fixtures/goal_contract_v1.json"
     ))
     .unwrap()
 }
