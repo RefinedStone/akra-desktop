@@ -18,18 +18,23 @@ const turns = Array.from({ length: 30 }, (_, index) => 30 - index).map((number) 
   // 턴의 높이가 서로 다르다.
   items: [{ type: "agentMessage", id: `a-${number}`, phase: null, text: Array.from({ length: 5 + (number % 7) * 6 }, (_, line) => `turn ${number} line ${line}`).join("\n\n") }],
 }));
+/** 화면보다 조금만 긴 대화이다. 마지막 턴은 진행 중이다. */
+const shortTurns = turns.map((turn, index) => ({ ...turn, status: index === 0 ? "inProgress" : "completed",
+  items: [{ type: "agentMessage", id: `s-${turn.id}`, phase: null, text: `short ${turn.id}` }] }));
+let short = false;
 const reads = [];
 let held = Promise.withResolvers();
 let fail = false;
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
-    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, turns: [] } } };
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, ...(short ? { status: { type: "active", activeFlags: [] } } : {}), turns: [] } } };
     if (method !== "thread/turns/list") return undefined;
     const from = Number(params.cursor ?? 0);
     reads.push(from);
     if (fail) return { error: { code: -32000, message: "읽기 실패" } };
+    const next = from + (short ? 8 : 10);
     return { ...(from > 0 ? { replyAfter: held.promise } : {}),
-      result: { data: turns.slice(from, from + 10), nextCursor: from + 10 < turns.length ? String(from + 10) : null, backwardsCursor: null } };
+      result: { data: (short ? shortTurns : turns).slice(from, next), nextCursor: next < turns.length ? String(next) : null, backwardsCursor: null } };
   },
 });
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
@@ -113,6 +118,34 @@ try {
   assert.deepEqual(reads, [0, 10]);
   assert.equal(await current(), "turn 21 line 0", "the current match stays the same turn");
   console.log("PASS a search keeps its match when older turns arrive");
+
+  // 대화가 짧으면 맨 아래에 있으면서 이전 턴을 읽을 만큼 위에 있기도 하다. 읽는 동안에도 새 글을 따라간다.
+  short = true;
+  held = Promise.withResolvers();
+  await page.reload();
+  await page.getByTestId("thread-entry").first().waitFor();
+  reads.length = 0;
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByText("short turn-30", { exact: true }).waitFor();
+  await frames(6);
+  const left = () => conversation.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight);
+  const range = await conversation.evaluate((element) => element.scrollHeight - element.clientHeight);
+  assert.ok(range > 30 && range < 400, `the short conversation is a little longer than the view: ${range}px`);
+  await conversation.evaluate((element) => { element.scrollTop -= 20; });
+  await frames(3);
+  assert.deepEqual(reads, [0, 8], "a small scroll up reads the older page");
+  const write = async (name) => {
+    gateway.sendAppServerNotification("item/completed", { threadId: listed.id, turnId: "turn-30", completedAtMs: 1, item: { type: "agentMessage", id: name, phase: "commentary",
+      text: Array.from({ length: 40 }, (_, line) => `${name} ${line}`).join("\n\n") } });
+    await page.getByText(`${name} 39`, { exact: true }).waitFor();
+    await frames(4);
+    assert.ok(await left() < 2, `the conversation follows the new text: ${await left()}px left after ${name}`);
+  };
+  await write("while-reading");
+  held.resolve();
+  await page.waitForFunction(() => document.querySelector("[data-testid=load-older]")?.disabled === false);
+  await write("after-reading");
+  console.log("PASS a short conversation follows new text while an older page is read");
 } finally {
   await app?.close();
   await gateway.close();
