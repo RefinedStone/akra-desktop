@@ -51,6 +51,22 @@ describe("createScenarioBridge", () => {
     ]);
   });
 
+  it("connects a remote host and answers it with its host id", async () => {
+    const runtime = createScenarioBridge({ ...scenario, answer: (method, _params, stage, host) => ({ result: { method, stage, host } }) }, BASE_SCENARIO, null);
+    const states: unknown[] = [];
+    const remote: unknown[] = [];
+    const local = received(runtime);
+    runtime.bridge.remote.onConnectionState((host, state) => states.push([host, state.phase]));
+    runtime.bridge.remote.onMessage((host, text) => remote.push([host, JSON.parse(text)]));
+    runtime.bridge.remote.open("chatgpt-poc");
+    runtime.bridge.remote.send("chatgpt-poc", JSON.stringify({ jsonrpc: "2.0", id: 7, method: "goal/readiness", params: {} }));
+    runtime.bridge.remote.send("chatgpt-poc", JSON.stringify({ jsonrpc: "2.0", method: "initialized" }));
+    await settle();
+    expect(states).toEqual([["chatgpt-poc", "connected"]]);
+    expect(remote).toEqual([["chatgpt-poc", { jsonrpc: "2.0", id: 7, result: { method: "goal/readiness", stage: "first", host: "chatgpt-poc" } }]]);
+    expect(local).toEqual([]);
+  });
+
   it("falls back to the base answer and reports a method without an answer", async () => {
     const runtime = createScenarioBridge(scenario, BASE_SCENARIO, null);
     const messages = received(runtime);

@@ -103,6 +103,8 @@ const SLOT_REGIONS = {
   "top-tools": '[data-slot="top-tools"]', "panel-tabs": '[data-slot="panel-tabs"]',
   // 변경 패널의 내용이다 (plan 49).
   "review-panel": '[data-slot="review-panel"]',
+  // ChatGPT 대화 위의 목표 패널이다 (plan 51).
+  "goal-panel": '[data-slot="goal-panel"]',
 };
 
 /**
