@@ -61,7 +61,8 @@ pub struct AppServerGatewayUpstream {
 struct UpstreamShared {
     config: OnceLock<AppServerConnectionConfig>,
     socket_path: PathBuf,
-    codex_version: OnceLock<Option<String>>,
+    /// 떠 있는 app-server 의 버전이다. Codex 를 올리면 다시 시작할 때 바뀐다.
+    codex_version: watch::Sender<Option<String>>,
     started_at: String,
     restarts: AtomicU64,
     generation: watch::Sender<u64>,
@@ -77,7 +78,7 @@ impl UpstreamShared {
         Self {
             config: OnceLock::new(),
             socket_path,
-            codex_version: OnceLock::new(),
+            codex_version: watch::channel(None).0,
             started_at: chrono::Utc::now().to_rfc3339(),
             restarts: AtomicU64::new(0),
             generation,
@@ -159,7 +160,7 @@ impl GatewayUpstreamPort for AppServerGatewayUpstream {
 
     fn snapshot(&self) -> GatewayUpstreamSnapshot {
         GatewayUpstreamSnapshot {
-            codex_version: self.shared.codex_version.get().cloned().flatten(),
+            codex_version: self.shared.codex_version.borrow().clone(),
             started_at: self.shared.started_at.clone(),
             restarts: self.shared.restarts.load(Ordering::SeqCst),
         }
@@ -250,9 +251,9 @@ fn supervise_upstream(shared: &UpstreamShared) {
         match spawn_upstream(config, &shared.socket_path, &shared.stopping) {
             Ok(child) => {
                 *lock_child(shared) = Some(child);
-                let _ = shared
+                shared
                     .codex_version
-                    .get_or_init(|| read_codex_version(config));
+                    .send_replace(read_codex_version(config));
                 if started {
                     shared.restarts.fetch_add(1, Ordering::SeqCst);
                 }
