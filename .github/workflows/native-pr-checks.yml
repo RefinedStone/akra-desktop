@@ -89,6 +89,11 @@ jobs:
         with:
           node-version: 22
 
+      # Before the tests: parallel test files run cargo and rustc, and rustup would install the pinned
+      # toolchain in each of them at the same time.
+      - name: Install Rust metadata toolchain
+        uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff # 1.95.0
+
       - name: Test CI and agent planning policy
         run: node --test scripts/*.test.mjs
 
@@ -104,10 +109,6 @@ jobs:
           AKRA_CI_REF: ${{ github.ref }}
           AKRA_CI_REQUESTED_SCOPE: full
         run: node scripts/ci-scope.mjs classify
-
-      - name: Install Rust metadata toolchain
-        if: steps.classify.outputs.rust == 'true' || steps.classify.outputs.portable == 'true'
-        uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff # 1.95.0
 
       - name: Create immutable dependency validation plan
         id: impact
