@@ -26,7 +26,8 @@ try {
   await app.evaluate(({ ipcMain }) => {
     globalThis.terminalWrites = [];
     ipcMain.removeHandler("akra:terminal-open");
-    ipcMain.handle("akra:terminal-open", () => ({ ok: true, id: 1, cwd: "fixture", shell: "fixture" }));
+    let nextId = 1;
+    ipcMain.handle("akra:terminal-open", () => ({ ok: true, id: nextId++, cwd: "fixture", shell: "fixture" }));
     ipcMain.removeAllListeners("akra:terminal-write");
     ipcMain.on("akra:terminal-write", (_event, _id, data) => globalThis.terminalWrites.push(data));
   });
@@ -34,10 +35,16 @@ try {
     window.copied = [];
     window.pastes = 0;
     navigator.clipboard.writeText = async (text) => { window.copied.push(text); };
-    document.addEventListener("paste", (event) => { window.pastes += 1; event.preventDefault(); event.stopImmediatePropagation(); }, true);
+    document.addEventListener("paste", (event) => {
+      if (!event.isTrusted) return;
+      window.pastes += 1;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
   });
   const writes = () => app.evaluate(() => globalThis.terminalWrites.splice(0));
-  const terminal = page.getByTestId("terminal-view");
+  const terminal = page.locator('[data-testid="terminal-view"]:not([hidden])');
+  const output = (id, text) => app.evaluate(({ BrowserWindow }, [to, data]) => BrowserWindow.getAllWindows()[0].webContents.send("akra:terminal-data", to, data), [id, text]);
   const select = (text) => terminal.evaluate((element, needle) => {
     const view = element.akraTerminal, buffer = view.buffer.active;
     for (let line = 0; line < buffer.length; line += 1) {
@@ -51,7 +58,7 @@ try {
   await terminal.waitFor();
   await page.waitForFunction(() => document.querySelector('[data-testid="terminal-view"]').akraTerminal);
   await page.waitForTimeout(200);
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("akra:terminal-data", 1, "$ cargo test\r\nerror[E0308]: mismatched types\r\n"));
+  await output(1, "$ cargo test\r\nerror[E0308]: mismatched types\r\n");
   await page.waitForFunction(() => document.querySelector('[data-testid="terminal-view"]').akraTerminal.buffer.active.getLine(1).translateToString(true).includes("E0308"));
   await terminal.locator("textarea").focus();
   await writes();
@@ -71,16 +78,52 @@ try {
     await page.keyboard.press(windows ? "Control+v" : "Control+Shift+v");
     assert.equal(await page.evaluate(() => window.pastes), 1, "the paste key pastes once");
     assert.deepEqual(await writes(), [], "the paste key does not send a control character");
+    if (windows) {
+      await page.keyboard.press("Control+Shift+v");
+      assert.equal(await page.evaluate(() => window.pastes), 2, "Ctrl+Shift+V pastes on Windows too");
+      await select("error[E0308]");
+      await page.keyboard.press("Control+Shift+c");
+      assert.equal(await page.evaluate(() => window.copied.at(-1)), "error[E0308]");
+      assert.deepEqual(await writes(), []);
+    }
+    await terminal.locator("textarea").evaluate((input) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "pasted text");
+      input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    });
+    await page.waitForTimeout(100);
+    assert.deepEqual(await writes(), ["pasted text"], "a paste event reaches the shell");
   }
   console.log("PASS terminal copy and paste keys");
 
   const quote = page.getByTestId("terminal-quote");
-  await select("error[E0308]");
+  await select("error[E0308]:");
   await page.waitForTimeout(100);
   assert.equal(await quote.count(), 0, "without an open conversation there is nothing to add to");
   await page.getByTestId("thread-entry").first().click();
   const composer = page.getByTestId("composer-input");
   await composer.waitFor();
+  await quote.waitFor();
+  // 복사로 선택을 푼 뒤 같은 낱말을 다시 골라도 단추가 보인다.
+  const cell = (column, row) => terminal.evaluate((element, [x, y]) => {
+    const screen = element.querySelector(".xterm-screen").getBoundingClientRect(), view = element.akraTerminal;
+    return { x: screen.left + (screen.width / view.cols) * (x + 0.5), y: screen.top + (screen.height / view.rows) * (y + 0.5) };
+  }, [column, row]);
+  const pickWord = async () => {
+    const at = await cell(2, 1);
+    await page.mouse.dblclick(at.x, at.y);
+  };
+  await terminal.evaluate((element) => element.akraTerminal.clearSelection());
+  await quote.waitFor({ state: "detached" });
+  await pickWord();
+  await quote.waitFor();
+  if (!mac) {
+    await page.keyboard.press("Control+Shift+c");
+    await quote.waitFor({ state: "detached" });
+    await pickWord();
+    await quote.waitFor();
+  }
+  await select("error[E0308]");
   await composer.fill("왜 실패하나요?");
   await quote.click();
   assert.equal(await composer.inputValue(), "왜 실패하나요?\n\n터미널 출력:\n```\nerror[E0308]\n```\n\n", "the output joins the draft and nothing is sent");
@@ -90,7 +133,35 @@ try {
     const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
     (await import("node:fs")).writeFileSync(process.env.SHOT, Buffer.from(png, "base64"));
   }
-  await terminal.evaluate((element) => element.akraTerminal.clearSelection());
+
+  // 고른 줄을 새 출력이 바꾸면, 단추는 지금 화면에 고른 것으로 보이는 글을 넣는다.
+  await composer.fill("");
+  await output(1, "\x1b[2;1Hwarn_[W0001]\x1b[4;1H");
+  await terminal.evaluate(async (element) => { while (!element.akraTerminal.buffer.active.getLine(1).translateToString(true).startsWith("warn_")) await new Promise(requestAnimationFrame); });
+  await quote.click();
+  assert.match(await composer.inputValue(), /\nwarn_\[W0001\]\n/, "the button reads the selection as it is now");
+
+  // 두 탭이 저마다 고른 것을 기억한다.
+  await page.getByTestId("terminal-add").click();
+  await quote.waitFor({ state: "detached" });
+  await page.waitForTimeout(200);
+  await output(2, "second tab output\r\n");
+  await terminal.evaluate(async (element) => { while (!element.akraTerminal.buffer.active.getLine(0).translateToString(true).startsWith("second")) await new Promise(requestAnimationFrame); });
+  await select("second tab");
+  await quote.waitFor();
+  await page.getByTestId("terminal-tab").first().click();
+  await composer.fill("");
+  await quote.click();
+  assert.match(await composer.inputValue(), /warn_/, "going back to a tab brings back its own selection");
+
+  // 끌어서 고른 줄이 스크롤백 밖으로 나가면 단추도 없어진다.
+  const from = await cell(0, 1), to = await cell(6, 1);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 3 });
+  await page.mouse.up();
+  await quote.waitFor();
+  await output(1, "line\r\n".repeat(10_200));
   await quote.waitFor({ state: "detached" });
   assert.ok(!gateway.receivedMethods.some((method) => method === "turn/start" || method === "turn/steer"));
   console.log("PASS selected terminal output joins the draft of the open conversation");

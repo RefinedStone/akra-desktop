@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { TerminalBridge } from "../../shared/bridge";
 import { Icon } from "../design/icons";
 import { useDesktopStore } from "../session/desktopStore";
-import { useUiStore } from "../session/uiStore";
+import { toast, useUiStore } from "../session/uiStore";
 import { folderName } from "../sidebar/threadStatus";
 import { TerminalView } from "./TerminalView";
 
@@ -14,6 +14,8 @@ interface TerminalTab {
   cwd: string | null;
   title: string;
   exited: boolean;
+  /** 이 탭에서 지금 고른 출력을 읽는다. 고른 것이 없으면 없다. */
+  selection: (() => string) | null;
 }
 
 /** `onQuote` 는 고른 출력을 열린 대화의 초안에 넣는다. 넣을 대화가 없으면 없다. */
@@ -22,12 +24,11 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
   const open = useUiStore((state) => state.terminalOpen);
   const [tabs, setTabs] = useState<TerminalTab[]>([]);
   const [activeKey, setActiveKey] = useState<number | null>(null);
-  const [selection, setSelection] = useState<{ key: number; text: string } | null>(null);
   const nextKey = useRef(1);
 
   const addTab = () => {
     const key = nextKey.current++;
-    setTabs((current) => [...current, { key, cwd: threadCwd, title: threadCwd ? folderName(threadCwd) : "홈", exited: false }]);
+    setTabs((current) => [...current, { key, cwd: threadCwd, title: threadCwd ? folderName(threadCwd) : "홈", exited: false, selection: null }]);
     setActiveKey(key);
   };
 
@@ -40,6 +41,13 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
 
   const updateTab = (key: number, change: Partial<TerminalTab>) =>
     setTabs((current) => current.map((tab) => (tab.key === key ? { ...tab, ...change } : tab)));
+
+  const selection = tabs.find((tab) => tab.key === activeKey)?.selection;
+  const quote = () => {
+    const text = selection?.() ?? "";
+    if (text.trim()) onQuote?.(text);
+    else toast("고른 출력이 없습니다. 다시 고르세요.");
+  };
 
   // 터미널을 열었는데 탭이 없으면 하나를 만든다.
   useEffect(() => {
@@ -64,8 +72,8 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
           <Icon name="plus" size={14} />
         </button>
         <span className="bar-spacer" />
-        {onQuote && selection?.key === activeKey && selection.text.trim() && (
-          <button type="button" className="subtle-button" onClick={() => onQuote(selection.text)} data-testid="terminal-quote">고른 출력을 대화에 넣기</button>
+        {onQuote && selection && (
+          <button type="button" className="subtle-button" onClick={quote} data-testid="terminal-quote">고른 출력을 대화에 넣기</button>
         )}
         <button type="button" className="icon-button" title="터미널 숨기기" onClick={() => useUiStore.setState({ terminalOpen: false })}>
           <Icon name="close" size={14} />
@@ -80,7 +88,7 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
             visible={open && tab.key === activeKey}
             onOpened={({ cwd }) => updateTab(tab.key, { title: folderName(cwd) })}
             onExited={() => updateTab(tab.key, { exited: true })}
-            onSelection={(text) => setSelection(text ? { key: tab.key, text } : null)}
+            onSelection={(read) => updateTab(tab.key, { selection: read })}
           />
         ))}
       </div>
