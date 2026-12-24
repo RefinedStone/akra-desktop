@@ -910,7 +910,17 @@ pub fn run_parallel_dispatch_worker(
         &request.handoff_task.task_id,
     ) {
         Ok(service) => service,
-        Err(error) => return ParallelDispatchWorkerRunResult::launch_failed(vec![error]),
+        Err(error) => {
+            let mut notices = vec![error];
+            // 답변을 이어 가는 lease 에는 worker 의 작업이 있다. 시작하지 않은 lease 만 돌려준다.
+            if request.continuation.is_none() {
+                notices.extend(
+                    turn_service
+                        .release_unstarted_work_order_after_control(&request.expected_lease),
+                );
+            }
+            return ParallelDispatchWorkerRunResult::launch_failed(notices);
+        }
     };
 
     // 배분한 뒤 epoch 가 닫혔으면(병렬 모드 끔, 커널 종료) 턴을 시작하지 않고 slot 을 돌려준다.
