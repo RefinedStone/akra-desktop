@@ -243,6 +243,9 @@ crate 나 "사용자가 확인했다" 는 증거를 만들 수 있다. [crate �
 - C4 의 결과: composition 이 부르던 `VerifiedWorkOrderAcceptance::from_verified_receipt` 는 `pub` 이다. `akra-services` 를 소비하는
   package 는 루트뿐이므로 부를 수 있는 범위는 전과 같다. 필드는 private 이다. 병렬 pool 의 `FreshPoolIntegrationTargetProof` 는
   필드를 열지 않고, 시험용 생성자만 `test-support` 에서 연다.
+- 병렬 pool 의 slot 정리와 lease 기록 함수 (`PoolSlotCleanupLeaseAuthority`, `write_slot_lease` 등) 는 루트에 남은 시험이 쓰므로
+  `pub` 이다. 실행 중의 확인 (변경 lock, worktree 동일성) 은 그대로이다. 루트의 제품 코드가 pool 을 직접 부르지 못하게 경계 시험
+  `only_the_parallel_service_uses_the_slot_pool` 이 막는다.
 
 ### 6.3 C1 의 PR 이 자기 `Dev Gate` 를 통과하지 못한다
 
@@ -317,6 +320,8 @@ C3 에서 정한 native 시험의 범위 (2026-12-24):
 | job 전체 | 258초 (236 – 300) | 198.5초 (153 – 240) |
 | 시험 실행 | 0.36초 (16.5 개) | 0.43초 (143.5 개, 최대 21.8초) |
 
+- 위 표의 "PR 마다 한 건" 기준과 다르게 쟀다. C3 뒤의 일반 PR 이 10 건 모이기를 기다리지 않고, 같은 편집 12 건을 두 측정 PR 에
+  차례로 올렸다. 앞뒤의 편집이 같으므로 편집 차이는 섞이지 않는다. 그 대신 서로 다른 일반 PR 12 건을 대표하지는 않는다.
 - 빌드는 24%, job 은 23% 줄었다. C3 뒤에는 어느 실행도 루트의 시험 library 를 빌드하지 않았다.
 - 실행 번호 (앞): 51449628297, 51449648451, 51450646529, 51450773015, 51451646880, 51451782622, 51452574624, 51452777829,
   51453645012, 51453869841, 51454558802, 51454732588.

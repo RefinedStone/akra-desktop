@@ -136,7 +136,7 @@ fn domain_layer_has_no_application_core_or_adapter_dependencies() {
     assert_no_forbidden_references(BoundaryRule {
         name: "domain must stay independent from application, core, and adapters",
         root: "crates/domain/src/domain",
-        fix: "move the code that needs an outer layer into src/application, or pass the value into the domain as a domain type",
+        fix: "move the code that needs an outer layer into crates/services/src/application/service, or pass the value into the domain as a domain type",
         forbidden_patterns: &["crate::application::", "crate::core::", "crate::adapter::"],
     });
 }
@@ -177,6 +177,53 @@ fn root_names_the_layer_crates_only_through_its_reexports() {
             .collect::<Vec<_>>();
         assert_eq!(direct, reexports, "use the `crate::` path instead");
     }
+}
+
+#[test]
+fn layer_crates_name_each_other_only_through_their_reexports() {
+    // The infrastructure rules match `crate::subprocess::` paths. `akra_platform::subprocess::` would escape them.
+    let root = repo_root();
+    for (sources, reexports) in [
+        (
+            "crates/outbound/src",
+            &[
+                "crates/outbound/src/git_subprocess.rs",
+                "crates/outbound/src/lib.rs",
+            ][..],
+        ),
+        (
+            "crates/services/src",
+            &[
+                "crates/services/src/application/mod.rs",
+                "crates/services/src/lib.rs",
+            ],
+        ),
+    ] {
+        let direct = rust_files_under(&root.join(sources))
+            .into_iter()
+            .filter(|path| !is_test_only_path(path))
+            .filter(|path| {
+                let source = fs::read_to_string(path)
+                    .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+                ["akra_domain", "akra_platform", "akra_ports"]
+                    .iter()
+                    .any(|package| source.contains(package))
+            })
+            .map(|path| relative_path(&root, &path))
+            .collect::<Vec<_>>();
+        assert_eq!(direct, reexports, "use the `crate::` path instead");
+    }
+}
+
+#[test]
+fn only_the_parallel_service_uses_the_slot_pool() {
+    // The pool functions are `pub` for the tests that stay in the root. They write leases and clean slots, so the
+    // product code of the root must go through `ParallelModeService`.
+    assert_no_forbidden_references_in_paths(
+        "the root must use the slot pool only through ParallelModeService",
+        &["src/adapter", "src/composition", "src/core"],
+        &["crate::application::service::parallel_mode::pool"],
+    );
 }
 
 #[test]
@@ -547,9 +594,13 @@ fn test_support_modules_stay_out_of_product_builds() {
         fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
             let gated = module.attrs.iter().any(|attribute| {
                 let tokens = attribute.meta.to_token_stream().to_string();
-                attribute.path().is_ident("cfg")
-                    && (tokens == "cfg (test)"
-                        || tokens.contains("any (test , feature = \"test-support\")"))
+                [
+                    r#"cfg(test)"#,
+                    r#"cfg(any(test,feature="test-support"))"#,
+                    r#"cfg(all(unix,any(test,feature="test-support")))"#,
+                    r#"cfg(all(any(test,feature="test-support"),any(unix,windows)))"#,
+                ]
+                .contains(&tokens.replace(' ', "").as_str())
             });
             if gated {
                 return;

@@ -120,6 +120,7 @@ fn assert_no_dependency(root: &str, scope: Scope) {
 fn domain_application_and_core_never_import_concrete_ui_even_in_tests() {
     assert_no_dependency("crates/domain/src/domain", Scope::Domain);
     assert_no_dependency("crates/ports/src/application", Scope::Application);
+    assert_no_dependency("crates/services/src/application", Scope::Application);
     assert_no_dependency("src/application", Scope::Application);
     assert_no_dependency("src/core", Scope::Core);
 }
