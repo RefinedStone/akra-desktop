@@ -52,21 +52,24 @@ impl VaultMaintenancePort for LocalVaultMaintenance {
             .into_iter()
             .filter(|record| record.issue == issue)
         {
+            // A held or abandoned record that never reached the provider has nothing to restore.
+            let never_sent = record.write_attempted == Some(false);
             if record.state.is_unresolved()
-                || record.state == IssuePublishIntentState::Held
+                || (record.state == IssuePublishIntentState::Held && !never_sent)
                 || (record.state == IssuePublishIntentState::Confirmed
                     && !record.restore_link_finalized
                     && !record.pending_vault_fields.is_empty())
-                || (record.state == IssuePublishIntentState::Abandoned
-                    && record.write_attempted != Some(false))
+                || (record.state == IssuePublishIntentState::Abandoned && !never_sent)
             {
                 bail!("this issue has an unresolved publication; the Vault was not changed");
             }
             if record.restore_link_finalized
                 || (matches!(
                     record.state,
-                    IssuePublishIntentState::Abandoned | IssuePublishIntentState::Conflict
-                ) && record.write_attempted == Some(false))
+                    IssuePublishIntentState::Held
+                        | IssuePublishIntentState::Abandoned
+                        | IssuePublishIntentState::Conflict
+                ) && never_sent)
             {
                 disposable_intents.push(record.intent_id);
             }
