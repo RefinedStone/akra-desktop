@@ -89,7 +89,7 @@ const MAX_APP_SERVER_WRITE_FRAME_BYTES: usize = 16 * 1024 * 1024;
 // conversations and their tool output instead of treating a normal history as
 // a poisoned connection.
 const MAX_STDOUT_LINE_BYTES: usize = 128 * 1024 * 1024;
-const MAX_STDERR_LINE_BYTES: usize = 64 * 1024;
+pub(super) const MAX_STDERR_LINE_BYTES: usize = 64 * 1024;
 const SHELL_ENVIRONMENT_INHERIT_ENV_VAR: &str = "AKRA_APP_SERVER_SHELL_ENVIRONMENT_INHERIT";
 const PROCESS_ENVIRONMENT_ENV_VAR: &str = "AKRA_APP_SERVER_PROCESS_ENVIRONMENT";
 const API_KEY_AUTH_ENV_VAR: &str = "AKRA_APP_SERVER_API_KEY_AUTH";
@@ -4365,7 +4365,7 @@ impl AppServerLine {
     }
 }
 
-enum BoundedLineRead {
+pub(super) enum BoundedLineRead {
     Line(String),
     EndOfFile,
     LimitExceeded,
@@ -4409,7 +4409,7 @@ fn read_bounded_line<R: BufRead>(
 
 // Stderr is diagnostics-only: bytes decode lossily (e.g. CP949 output) and an overlong line is
 // truncated up to the next newline, so neither can poison a live turn's transport.
-fn read_lossy_stderr_line<R: BufRead>(
+pub(super) fn read_lossy_stderr_line<R: BufRead>(
     reader: &mut R,
     maximum_bytes: usize,
 ) -> io::Result<BoundedLineRead> {
