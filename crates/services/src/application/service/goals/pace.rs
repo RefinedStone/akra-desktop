@@ -1,6 +1,7 @@
 //! When the goal host looks again (#3928). A finished stage goes on at once. A request on its way is observed
-//! every `OBSERVE_MS`, because tool receipts and host capacity send no event. A stored deadline waits for its
-//! time. Everything else waits for a wake-up, and a lost wake-up costs `SAFETY_MS` at most.
+//! every `OBSERVE_MS`, because tool receipts and host capacity send no event. So is a process that can still end.
+//! A stored deadline waits for its time. Everything else waits for a wake-up, and a lost wake-up costs
+//! `SAFETY_MS` at most.
 use super::*;
 use std::time::Duration;
 
@@ -69,20 +70,19 @@ fn next_check_at(g: &Goal, may_send: bool, now: i64) -> Option<i64> {
     if g.active.is_some() {
         return match g.phase {
             Phase::Paused => None,
-            _ if g.stop_requested => observe,
-            _ => g.probe_after.or(observe),
+            // The budget is used up: only a person checks this request again.
+            _ if g.probe_after == Some(i64::MAX) && !g.stop_requested => None,
+            _ => observe,
         };
     }
     match g.phase {
-        Phase::Blocked if commands::decision_question(g).is_some() && g.auto && g.coordinate => {
-            observe
-        }
+        Phase::Blocked if coordinate::may_start(g) => observe,
         Phase::Blocked => g.pull.as_ref().map(|pull| pull.next_check_at),
         Phase::Verify if g.pending_evidence => g
             .verification
             .as_ref()
             .and_then(|record| record.next_check_at),
-        Phase::Verify if g.auto && !g.human_boundary_pending() => observe,
+        Phase::Verify if confirms_step(g) || rechecks_processes(g) => observe,
         Phase::Queued if g.process_unconfirmed => g.probe_after.or(observe),
         Phase::Queued if may_send => observe,
         _ => None,

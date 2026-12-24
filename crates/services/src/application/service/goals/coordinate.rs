@@ -118,16 +118,23 @@ pub(super) fn withdraw(executor: &mut dyn GoalExecutorPort, g: &mut Goal, now: i
     );
 }
 
+/// The goal has a question that the coordinator can still answer. `pace` uses the same rule.
+pub(super) fn may_start(g: &Goal) -> bool {
+    g.auto
+        && g.coordinate
+        && g.coordinations < COORDINATION_LIMIT
+        && current(g).is_none()
+        && !g.needs_user()
+        && commands::decision_question(g).is_some()
+}
+
 /// Starts one coordinator request. The caller saves the book before it calls `send`.
 pub(super) fn start(
     executor: &dyn GoalExecutorPort,
     g: &mut Goal,
     now: i64,
 ) -> Option<(Room, String)> {
-    if !(g.auto && g.coordinate && g.coordinations < COORDINATION_LIMIT) {
-        return None;
-    }
-    if current(g).is_some() || g.needs_user() {
+    if !may_start(g) {
         return None;
     }
     let question = commands::decision_question(g)?;
