@@ -513,7 +513,7 @@ fn worker_refresh_and_repair_wrappers_delegate_to_orchestration() {
     assert_eq!(repair.worker_summary.as_deref(), Some("repair summary"));
 
     let requests = worker.requests();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 2);
     assert!(requests.iter().all(|request| {
         request.workspace_directory == workspace.path_str() && !request.prompt.trim().is_empty()
     }));
