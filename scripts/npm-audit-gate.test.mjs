@@ -100,9 +100,11 @@ test("the script runs when the checkout is opened through a junction or a symlin
   try {
     const link = join(place, "scripts");
     symlinkSync(scriptsDir, link, "junction");
-    const result = spawnSync(process.execPath, [join(link, "npm-audit-gate.mjs")], { encoding: "utf8" });
-    assert.equal(result.status, 2, result.stderr);
-    assert.match(result.stderr, /usage: node scripts\/npm-audit-gate\.mjs/);
+    for (const flags of [[], ["--preserve-symlinks", "--preserve-symlinks-main"]]) {
+      const result = spawnSync(process.execPath, [...flags, join(link, "npm-audit-gate.mjs")], { encoding: "utf8" });
+      assert.equal(result.status, 2, result.stderr);
+      assert.match(result.stderr, /usage: node scripts\/npm-audit-gate\.mjs/);
+    }
   } finally {
     rmSync(place, { recursive: true, force: true });
   }
