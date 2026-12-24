@@ -768,6 +768,14 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
   };
   findInOlderRef.current = findInOlder;
 
+  /** 화면 맨 위에 걸친 턴이다. 목록의 `scrollOffset` 은 스크롤 처리기보다 늦게 바뀌므로 쓰지 않는다. */
+  const topTurn = () => virtualizer.getVirtualItemForOffset(scrollRef.current?.scrollTop ?? 0);
+  // 스크롤이 없는 짧은 대화이거나 턴의 높이를 다시 재면, 스크롤 이벤트 없이 맨 위의 턴이 정해진다.
+  useLayoutEffect(() => {
+    const top = topTurn();
+    setTopTurnId(top ? String(top.key) : null);
+  });
+
   if (transcriptError) {
     return <p className="error empty">{transcriptError}</p>;
   }
@@ -794,8 +802,8 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
       const upward = element.scrollTop < lastScrollTop.current;
       lastScrollTop.current = element.scrollTop;
       if (upward && !revealing.current && element.scrollTop < OLDER_READ_DISTANCE_PX && transcript.olderTurnsCursor && !olderError) void loadOlder();
-      // 보던 자리를 기억한다: 화면 맨 위에 걸친 턴과 그 안의 위치이다. 목록의 `scrollOffset` 은 이 처리기보다 늦게 바뀌므로 쓰지 않는다.
-      const top = virtualizer.getVirtualItemForOffset(element.scrollTop);
+      // 보던 자리를 기억한다: 화면 맨 위에 걸친 턴과 그 안의 위치이다.
+      const top = topTurn();
       position.current = followBottom.current || !top ? null : { turnId: String(top.key), offset: element.scrollTop - top.start };
       setTopTurnId(top ? String(top.key) : null);
     }
