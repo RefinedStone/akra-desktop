@@ -92,7 +92,7 @@ AKRA_GITHUB_PR, RUST_LOG, AKRA_TRACE_FILE은 기존의 특수 계약을 유지�
 
 ## 이슈 정책 파일
 
-이슈 규약과 공개 정책(#2416)은 config.toml이 아닌 별도 파일에 둡니다. `IssuePolicyService`가 파일을 읽고 검증한 뒤 타입이 있는 `IssuePolicy`를 돌려줍니다. 아직 이 값을 쓰는 명령이나 클라이언트는 없습니다. 이 값을 쓰는 검증기, 마스킹, 게시 경로는 제안 단계의 작업입니다(#2417 ~ #2419).
+이슈 규약과 공개 정책(#2416)은 config.toml이 아닌 별도 파일에 둡니다. `IssuePolicyService`가 파일을 읽고 검증한 뒤 타입이 있는 `IssuePolicy`를 돌려줍니다. 이슈 초안, 게시, 인계, 피드백, 수집 서비스가 이 정책을 씁니다.
 
 | Scope | 경로 |
 | --- | --- |

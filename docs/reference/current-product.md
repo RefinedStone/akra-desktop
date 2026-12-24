@@ -155,11 +155,9 @@ client keeps the kernel up. The automatic follow-up
 settings are kept: the kernel records them (`auto_follow_configured`) and the next Gateway kernel
 restores the last record.
 
-Stored commands change stored planning data only, so they run without a running kernel. Today
-they are `reset_planning`, the task commands (`create_task`, `update_task`, `delete_task`), the
-direction commands (`create_direction`, `update_direction`, `delete_direction`), the file
-commands (`export_planning_files`, `apply_planning_files`), `promote_draft`, and
-`save_parallel_agent_profiles` (`state: store` in the specification). The process that holds the repository lock runs them at once: the Gateway kernel,
+Stored commands change stored data only, so they run without a running kernel. They are the
+commands with `state: store` in `akra describe --json`, for example `reset_planning` and
+`create_task`. The process that holds the repository lock runs them at once: the Gateway kernel,
 or the command-only kernel when no Gateway runs or the running Gateway is an older version that
 does not know the command. The answer of `create_task`, `update_task`, and `delete_task` comes
 after the change: `result` (the task id and the new planning revision), `rejection`, or `failure`
@@ -929,7 +927,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   Since plan 27 G2 a page also carries `refsDigest` (a digest of HEAD, the refs, and the worktrees) and,
   on the first page, `worktrees` (`path`, `head`, `branch` from `git worktree list`). `refs` includes
   backup refs (`refs/akra/backup/*`, kind `backup`), the log includes the commits they reach, and a row
-  reached only from a backup ref has `backupOnly: true`. Nothing writes a backup ref yet (plan 27 G3).
+  reached only from a backup ref has `backupOnly: true`. Akra writes the backup refs before an operation that can drop commits.
   `akra/git/refs` with `{ cwd }` returns `{ repository, refsDigest }` without reading commits. Since #2851
   it also returns `operationInProgress` (`merge`, `rebase`, `cherry-pick`, `revert`, or `bisect` in this
   worktree, from the marker files in its git folder, else `null`) and `conflictedFiles` (paths with
@@ -984,7 +982,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   exception, Q-37-1). It answers `initialize`, `thread/list`, `thread/read`, `thread/turns/list`,
   `thread/items/list`, `thread/resume`, `thread/unsubscribe`, `thread/start`, `turn/start`,
   `turn/interrupt`, `thread/stop`, and a fixed one-entry `model/list`. Every other request gets
-  `-32601`. `turn/start` (B1) takes text input only, one running turn per thread. It stores the
+  `-32601`. `turn/start` (B1) takes text and at most 10 base64 images (png, jpeg, webp, gif), one running turn per thread. It stores the
   `userMessage`, emits `turn/started`, and sends the text through the delegated chat driver of the
   local host connection (plan 29 reverse RPC, port `ChatPageDriverPort`, no delegation callback). The
   turn id is the driver request id: the shim sends it at most once, observes an unconfirmed send
@@ -1251,8 +1249,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   by an older kernel has none and stays `accepted`. A `submit_prompt` that the kernel still prepares
   is `accepted`; it becomes `running` with its first later record. Each command in the spec has
   `completion`: `accepted` (it ends when the kernel accepts it), `records` (it ends with a later
-  record: `submit_prompt`, `rename_session`, `steer_turn`, `stop_all`, `decide_approval`, and
-  `reset_planning`), or `unreported` (no command of this version; it is the rule of commands that an
+  record, for example `submit_prompt`, `stop_all`, and `create_task`), or `unreported` (no command of this version; it is the rule of commands that an
   older kernel received, and their state stays `accepted`). `rename_session`, `steer_turn`,
   `stop_all`, `decide_approval`, and `reset_planning` end with `command_completed` when the request
   of the command returns: `done` if it succeeded and `failed` if it did not. A failed request
@@ -1407,11 +1404,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   only the document identity, address, and versions, never document text.
 - Version providers (`ExternalResourceVersionPort`): GitHub reads `updated_at` of the
   pull request or issue with `gh api --hostname github.com`, with `AKRA_GITHUB_TOKEN`, `GH_TOKEN`,
-  `GITHUB_TOKEN`, or the stored `gh` login. Jira reads `updated` through a connected Desktop's
-  existing Jira login. Credentials stay in Electron main; the renderer handles the reverse
-  `akra/resourceVersion/current` request through a typed IPC call. Only local Gateway sessions can
-  register a provider. A disconnect or registration replacement cancels pending requests.
-  No connected provider means the document is skipped, without spending the failure budget.
+  `GITHUB_TOKEN`, or the stored `gh` login. Jira reads `updated` in the Gateway with the login that
+  `akra/providerCredentials/*` stores. No Desktop connection is necessary. Without a stored login for
+  the same site the document is skipped, without spending the failure budget.
   Notion uses the registered `notion` MCP server and its existing login. It fetches
   the page by ID with `notion-fetch` (or the connector's `fetch` alias), reads
   `page_last_edited_at`, and normalizes the timestamp to UTC. It shares the Gateway's
@@ -1455,8 +1450,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   planning queue (`desktop/src/renderer/kernel/`). Kernel wire types and command effects are generated from
   `schema/akra-kernel-spec.json` with `npm run generate:kernel-protocol`. The shared kernel command sender
   adds a fresh UUID idempotency key to each mutation and leaves read commands keyless. It does not replay
-  requests after disconnect. The panel currently sends only the read command `refresh_planning`;
-  conversation and approval actions still use the app-server path.
+  requests after disconnect. The panels send task, evidence, issue, delegation, and PR offer commands;
+  conversation and approval actions use the app-server path.
   The browser panel can start a new local browser conversation. It verifies 16
   thread-scoped MCP tools before opening the conversation. The embedded view supports
   navigation, bounded accessibility snapshots and refs, input, same-origin frames,
@@ -1686,8 +1681,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   A Codex turn that Akra runs can send a dot job with `akra kernel delegation submit_delegation --backend dot_room`.
   When the command has no `source_thread_id` and the environment has `CODEX_THREAD_ID`, the CLI binds the job to that
   thread and marks it `origin: agent_turn`; the generated kernel skill tells the turn to report the accepted job and
-  end the turn. `origin` is display only. Akra does not yet put the `akra` CLI on the PATH of the turn or pass
-  `AKRA_HOME` (plan 45 P1b), and a sandbox that blocks the Gateway socket makes the command fail as unavailable.
+  end the turn. `origin` is display only. A sandbox that blocks the Gateway socket makes the command fail as unavailable.
   A client attached to the kernel receives a `delegations` event (`akra/kernel/event`) within about one second after
   any sender creates a job or changes its state; the event carries only the ledger revision, and the client reads
   `delegations` again.
@@ -1877,7 +1871,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   poll. When the "변경" panel has read changed files for the same folder, the top row is "커밋하지 않은
   변경 · 파일 N개" and opens that panel; that count is refreshed when the "변경" panel reads, not by the
   poll. While a plan is open, the graph draws the branch (or `HEAD`) it moves as a dashed label and a
-  dashed ring at the commit it moves to. There is no stash group (the Gateway does not read stashes).
+  dashed ring at the commit it moves to. Stashes have their own group.
   The detail of a selected commit has one line of operation buttons: cherry-pick of the picked commits,
   check out a local branch that is on this commit, apply this stash (each only when it applies), and
   "다른 작업…". That button opens the same chooser, which groups every operation (plan 27 G3) by what it
