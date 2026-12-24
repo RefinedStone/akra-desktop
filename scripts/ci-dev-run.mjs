@@ -185,6 +185,8 @@ export function runLane(plan,lane,sourcePath,run=execute,
   const pkgNames=portable?plan.platformPackages:plan.unitPackages;
   const compile=portable?pkgNames:plan.compilePackages;
   invoke('cargo',['check','--locked','--all-targets',...compile.flatMap(name=>['-p',name])]);
+  // Every manifest, lock file and ownership change is a global change.
+  if(plan.globalChange&&!portable) invoke(process.execPath,['scripts/check_crate_boundaries.mjs']);
   const metadata=JSON.parse(invoke('cargo',['metadata','--no-deps','--locked','--all-features','--format-version','1']));
   const head=normalizeMetadata(metadata,sourcePath,{verifyFilesystem:false});
   assert(digest(packages(head))===plan.headInventoryHash,'head Cargo inventory differs from plan');

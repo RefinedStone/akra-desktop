@@ -56,7 +56,8 @@ function workspace(name,moved,names=all) {
 function executed({dir,snapshot},stage,file,base=snapshot) {
   const names=[],plan=planDev({stage,mode:'incremental',baseSha:'a'.repeat(40),sourceSha:'b'.repeat(40),sourceTreeSha:'c'.repeat(40),
     base,head:snapshot,changes:[{status:'M',path:file}],policy});
-  const result=runLane(plan,'rust',dir,(exe,args,cwd,env)=>{if(args[0]==='--exact')names.push(...args.slice(2));return run(exe,args,cwd,env);});
+  // The synthetic workspace has no repository scripts.
+  const result=runLane(plan,'rust',dir,(exe,args,cwd,env)=>{if(exe===process.execPath)return '';if(args[0]==='--exact')names.push(...args.slice(2));return run(exe,args,cwd,env);});
   assert.equal(result.tests.executed,names.length);
   assert.ok(names.every(name=>!deferred.includes(name)),'deferred test executed');
   return names.sort();
