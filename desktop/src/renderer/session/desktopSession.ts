@@ -1500,6 +1500,8 @@ export class DesktopSession {
     if (!threadId || !this.connected) {
       return;
     }
+    // 창이 숨어 있으면 끊기기 전의 알림이 프레임을 기다린다. 다시 읽는 기록에 이미 있으므로 버린다.
+    this.batcher.clear();
     this.isolatedWorkspace.beginResume(threadId);
     const settingsRevision = this.nextTurnSettings.snapshot(threadId).currentRevision;
     const titleReadRevision = this.titleRevision;
