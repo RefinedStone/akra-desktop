@@ -144,6 +144,7 @@ export const IPC_CHANNELS = {
   settingsOpen: "akra:settings-open",
   reportWorking: "akra:report-working",
   reportReservations: "akra:report-reservations",
+  reportUnsaved: "akra:report-unsaved",
   reportAttention: "akra:report-attention",
   vaultRestoreOpen: "akra:vault-restore-open",
   evidencePreview: "akra:evidence-preview",
@@ -562,6 +563,8 @@ export interface SettingsBridge {
   /** 이 창에 실행 중인 턴이 있는지 알린다. main 이 "일할 때만 잠자기 방지"에 쓴다. */
   reportWorking(working: boolean, activeThreadIds: readonly string[] | null): void;
   reportReservations(count: number): void;
+  /** 이 창에 저장하지 않은 이슈 글이 있는지 알린다. main 이 창 닫기, 종료, 새로 고침 전에 묻는다. */
+  reportUnsaved(unsaved: boolean): void;
   reportAttention(kernel: string | null, count: number): void;
 }
 

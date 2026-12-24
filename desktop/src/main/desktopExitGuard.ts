@@ -5,6 +5,7 @@ export interface WindowWork {
   ui: string[];
   cli: boolean;
   reservations: number;
+  unsaved: boolean;
   terminals: number;
 }
 
@@ -20,6 +21,7 @@ function describe(window: BrowserWindow, work: WindowWork): string[] {
     ...(work.terminals ? ["내장 터미널 " + work.terminals + "개"] : []),
     ...(work.reservations ? ["예약 입력 " + (work.reservations >= 10_000 ? "10,000건 이상" : work.reservations + "건") +
       " (창을 닫으면 목록 삭제)"] : []),
+    ...(work.unsaved ? ["쓰던 이슈 글 (저장되지 않아 사라짐)"] : []),
   ];
   return items.length ? ["창 " + window.id + " · " + items.join(" / ")] : [];
 }
@@ -63,6 +65,23 @@ export class DesktopExitGuard {
       return false;
     } catch {
       // Loss of the modal's parent is not consent to stop another window's work.
+      return false;
+    } finally {
+      this.asking = false;
+    }
+  }
+
+  /** Reloading replaces the page, so only text that lives in the page is asked about. */
+  allowReload(window: BrowserWindow): boolean {
+    if (this.asking) return false;
+    if (!this.workFor(window.webContents.id).unsaved) return true;
+    this.asking = true;
+    try {
+      return dialog.showMessageBoxSync(window, {
+        type: "warning", buttons: ["취소", "새로 고침"], defaultId: 0, cancelId: 0, noLink: true,
+        message: "화면을 새로 고치면 쓰던 이슈 글이 사라집니다.",
+      }) === 1;
+    } catch {
       return false;
     } finally {
       this.asking = false;

@@ -253,6 +253,27 @@ try {
   check("다른 탭을 누르면 먼저 묻고 취소하면 글이 남는다", await asksAndKeeps(() => rightPanel.locator('.panel-tab-items button[aria-pressed="false"]').first().click()));
   check("패널 닫기도 먼저 묻는다", await asksAndKeeps(() => rightPanel.getByTitle("패널 닫기").click()));
   check("단축키로 패널을 닫아도 먼저 묻는다", await asksAndKeeps(() => page.keyboard.press("ControlOrMeta+\\")));
+  // 창과 앱을 닫거나 새로 고칠 때는 main 이 운영체제 창으로 묻는다. 답만 바꿔 끼운다. 따로 정하지 않으면 마지막 단추(버리기)이다.
+  await app.evaluate(({ dialog }) => {
+    globalThis.exitAsks = [];
+    globalThis.exitAnswer = 0;
+    dialog.showMessageBoxSync = (...args) => { globalThis.exitAsks.push(args.at(-1)); return globalThis.exitAnswer ?? args.at(-1).buttons.length - 1; };
+  });
+  const askedBy = async (action) => {
+    const asks = await app.evaluate(({ app: electronApp, BrowserWindow, Menu }, kind) => {
+      globalThis.exitAsks = [];
+      const [window] = BrowserWindow.getAllWindows();
+      if (kind === "close") window.close();
+      else if (kind === "quit") electronApp.quit();
+      else Menu.getApplicationMenu().getMenuItemById("reload").click(undefined, window);
+      return globalThis.exitAsks;
+    }, action);
+    return asks.length === 1 && (asks[0].message + (asks[0].detail ?? "")).includes("쓰던 이슈 글") && !JSON.stringify(asks).includes("새 오류");
+  };
+  for (const [action, name] of [["close", "창을 닫기"], ["quit", "앱을 끝내기"], ["reload", "화면을 새로 고치기"]]) {
+    check(`${name} 전에 묻고 취소하면 글이 남는다`, await askedBy(action) && await kept());
+  }
+  await app.evaluate(() => { globalThis.exitAnswer = null; });
   const conversation = page.getByTestId("conversation");
   await page.getByTestId("new-thread").first().click();
   const left = await until(async () => (await conversation.count()) === 0) && await kept();
@@ -462,6 +483,19 @@ try {
   check("모델 턴을 시작하지 않는다", !gateway.receivedMethods.includes("turn/start") && !gateway.receivedMethods.includes("turn/steer"));
   await panel.getByTestId("issue-create-close").click();
   check("닫으면 GitHub 작업 목록으로 돌아간다", await until(async () => (await page.getByTestId("github-panel").count()) > 0));
+  check("쓰던 글이 없으면 새로 고치기 전에 묻지 않는다", !await askedBy("reload") && await app.evaluate(() => globalThis.exitAsks.length === 0));
+  await openWork();
+  await openGitHub();
+  await title.fill("새로 고치면 버릴 글");
+  const reload = async () => {
+    const loaded = page.waitForEvent("load");
+    const asked = await askedBy("reload");
+    await loaded;
+    return asked;
+  };
+  const asked = await reload();
+  check("버린다고 답하면 화면을 새로 읽고 표시도 지운다", asked && await until(async () => (await panel.count()) === 0)
+    && !await reload() && await app.evaluate(() => globalThis.exitAsks.length === 0));
 } catch (error) {
   check("화면 흐름 완료: " + String(error).split("\n")[0], false);
 } finally {

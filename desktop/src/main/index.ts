@@ -198,8 +198,11 @@ let agentUiSettingsRevision = 0;
 /** 실행 중인 턴이 있다고 알린 창(webContents id)이다. */
 const workingWindows = new Map<number, ReadonlySet<string>>();
 const queuedByWindow = new Map<number, number>();
+/** 저장하지 않은 이슈 글이 있다고 알린 창(webContents id)이다. 글은 받지 않는다. */
+const unsavedWindows = new Set<number>();
 const exitGuard = new DesktopExitGuard(owner => ({
   reservations: queuedByWindow.get(owner) ?? 0,
+  unsaved: unsavedWindows.has(owner),
   browser: browserAgents.exitThreads(owner, workingWindows.get(owner)),
   ui: agentUi.pendingThreads(owner, thread => browserAgents.lastUiOwner(owner, thread)),
   cli: desktopAgentPairing.hasPendingWork(owner),
@@ -764,6 +767,7 @@ function closeRendererResources(contentsId: number): void {
   agentUi.dropOwner(contentsId);
   void browserAgents.releaseOwner(contentsId);
   queuedByWindow.delete(contentsId);
+  unsavedWindows.delete(contentsId);
   workingWindows.delete(contentsId);
   updateKeepAwake();
 }
@@ -1148,6 +1152,12 @@ ipcMain.on(IPC_CHANNELS.reportReservations, (event, count: unknown) => {
   if (count === 0) queuedByWindow.delete(event.sender.id);
   else queuedByWindow.set(event.sender.id, Math.min(count, 10_000));
 });
+ipcMain.on(IPC_CHANNELS.reportUnsaved, (event, unsaved: unknown) => {
+  const owner = BrowserWindow.fromWebContents(event.sender);
+  if (!owner || !mainWindows.has(owner) || event.senderFrame !== event.sender.mainFrame || !isAppUrl(event.sender.getURL(), event.sender)) return;
+  if (unsaved === true) unsavedWindows.add(event.sender.id);
+  else unsavedWindows.delete(event.sender.id);
+});
 ipcMain.on(IPC_CHANNELS.reportWorking, (event, working: unknown, threads: unknown) => {
   const owner = BrowserWindow.fromWebContents(event.sender);
   if (!owner || !mainWindows.has(owner) || event.senderFrame !== event.sender.mainFrame ||
@@ -1320,7 +1330,9 @@ function installApplicationMenu(): void {
         { id: "zoom-out", label: "축소", accelerator: command("zoom-out").accelerator, click: (_item, window) => zoomFromMenu(window, "out") },
         { id: "zoom-reset", label: "실제 크기", accelerator: command("zoom-reset").accelerator, click: (_item, window) => zoomFromMenu(window, "reset") },
         { type: "separator" },
-        { role: "reload" },
+        { id: "reload", label: "새로 고침", accelerator: "CmdOrCtrl+R", click: (_item, window) => {
+          if (window instanceof BrowserWindow && exitGuard.allowReload(window)) window.reload();
+        } },
         { role: "toggleDevTools" },
         { type: "separator" },
         { role: "togglefullscreen" },

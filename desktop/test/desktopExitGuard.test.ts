@@ -21,7 +21,7 @@ const owner = (id: number, send = vi.fn()) => ({
 it("keeps every affected owner and work kind visible after eight browser threads", () => {
   const browser = Array.from({ length: 10 }, (_, i) => "browser-" + i);
   const guard = new DesktopExitGuard(id => ({
-    reservations: 0, browser: id === 1 ? browser : [], cli: id === 2, terminals: id === 2 ? 2 : 0, ui: id === 2 ? ["ui-9"] : [],
+    reservations: 0, unsaved: false, browser: id === 1 ? browser : [], cli: id === 2, terminals: id === 2 ? 2 : 0, ui: id === 2 ? ["ui-9"] : [],
   }));
   ask.mockReturnValueOnce(0);
   expect(guard.allow([owner(1), owner(2), owner(3)], true)).toBe(false);
@@ -34,7 +34,7 @@ it("keeps every affected owner and work kind visible after eight browser threads
 });
 
 it("asks for explicit discard of memory-only reservations but never for an empty queue", () => {
-  const work = { reservations: 0, browser: [], cli: false, terminals: 0, ui: [] };
+  const work = { reservations: 0, unsaved: false, browser: [], cli: false, terminals: 0, ui: [] };
   const guard = new DesktopExitGuard(() => work);
   ask.mockClear();
   expect(guard.allow([owner(1)], false)).toBe(true);
@@ -44,6 +44,20 @@ it("asks for explicit discard of memory-only reservations but never for an empty
   expect(guard.allow([owner(1)], true)).toBe(false);
   expect(ask.mock.lastCall![1].detail).toContain("예약 입력 2건 (창을 닫으면 목록 삭제)");
   expect(guard.allow([owner(1)], true)).toBe(true);
+});
+
+it("asks before a close, quit or reload drops an unsaved issue, and a reload ignores other work", () => {
+  const work = { reservations: 2, unsaved: false, browser: [], cli: false, terminals: 1, ui: [] };
+  const guard = new DesktopExitGuard(() => work);
+  ask.mockClear();
+  expect(guard.allowReload(owner(1))).toBe(true);
+  expect(ask).not.toHaveBeenCalled();
+  work.unsaved = true;
+  ask.mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValueOnce(1);
+  expect(guard.allow([owner(1)], false)).toBe(false);
+  expect(ask.mock.lastCall![1].detail).toContain("쓰던 이슈 글 (저장되지 않아 사라짐)");
+  expect(guard.allowReload(owner(1))).toBe(false);
+  expect(guard.allowReload(owner(1))).toBe(true);
 });
 
 it("only counts a paired CLI while a window request or explicit confirmation is pending", async () => {
