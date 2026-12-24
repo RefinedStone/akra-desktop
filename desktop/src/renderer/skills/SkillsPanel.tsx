@@ -174,7 +174,7 @@ function PreviewView({ row, preview, busy, onApply, onClose }: { row: SkillRow; 
   );
 }
 
-type OpenView = { key: string; mode: "link" } | { key: string; mode: "preview"; preview: SkillPreview };
+type OpenView = { mode: "link" } | { mode: "preview"; preview: SkillPreview };
 
 export function SkillsPanel({
   cwd,
@@ -194,8 +194,9 @@ export function SkillsPanel({
   const [rows, setRows] = useState<SkillRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [codexError, setCodexError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [open, setOpen] = useState<OpenView | null>(null);
+  /** 행마다 따로 둔다: 한 스킬의 작업이 끝날 때 다른 스킬의 폼, 미리보기와 버튼을 건드리지 않는다. */
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const [open, setOpen] = useState<Record<string, OpenView | null>>({});
   const [messages, setMessages] = useState<Record<string, string>>({});
   /** 이 패널에서 파일을 바꾼 설치이다. 진행 중인 세션이 새 내용을 쓰는지는 확인할 수 없다. */
   const [replaced, setReplaced] = useState<ReadonlySet<string>>(new Set());
@@ -231,35 +232,45 @@ export function SkillsPanel({
     return onSkillsChanged(() => void load(false));
   }, [load, onSkillsChanged, connected]);
 
+  const markBusy = (key: string, running: boolean) =>
+    setBusy((keys) => {
+      const next = new Set(keys);
+      if (running) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  const show = (key: string, view: OpenView | null) => setOpen((all) => ({ ...all, [key]: view }));
+
   const act = async (row: SkillRow, action: () => Promise<SkillActionResult>, replaces = false): Promise<void> => {
-    setBusy(row.key);
+    markBusy(row.key, true);
     try {
       const result = await action();
       setMessages((all) => ({ ...all, [row.key]: result.ok || result.cancelled ? "" : result.message }));
-      if (result.ok) setOpen(null);
+      if (result.ok) show(row.key, null);
       if (result.ok && replaces) setReplaced((keys) => new Set(keys).add(row.key));
       // 파일을 바꾼 뒤에는 Codex 가 캐시 대신 디스크를 다시 읽게 한다.
       await load(result.ok && replaces);
     } finally {
-      setBusy(null);
+      markBusy(row.key, false);
     }
   };
 
   const showPreview = async (row: SkillRow): Promise<void> => {
-    setBusy(row.key);
+    markBusy(row.key, true);
     try {
       const result = await skills.preview(row.identity);
       setMessages((all) => ({ ...all, [row.key]: result.ok ? "" : result.message }));
-      setOpen(result.ok ? { key: row.key, mode: "preview", preview: result.preview } : null);
+      show(row.key, result.ok ? { mode: "preview", preview: result.preview } : null);
     } finally {
-      setBusy(null);
+      markBusy(row.key, false);
     }
   };
 
   const renderRow = (row: SkillRow) => {
     const entry = row.entry;
     const writable = row.management === "copy" && row.scanError === null;
-    const isBusy = busy === row.key;
+    const isBusy = busy.has(row.key);
+    const view = open[row.key];
     return (
       <li key={row.key} className="work-item skill-row" data-testid="skill-row" data-skill={`${row.identity.runtime}:${row.identity.scope}:${row.name}`}>
         <div className="work-meta">
@@ -310,7 +321,7 @@ export function SkillsPanel({
         )}
         {writable && (
           <span className="work-actions skill-actions">
-            <button type="button" onClick={() => setOpen(open?.key === row.key && open.mode === "link" ? null : { key: row.key, mode: "link" })} disabled={isBusy} data-testid="skill-link">
+            <button type="button" onClick={() => show(row.key, view?.mode === "link" ? null : { mode: "link" })} disabled={isBusy} data-testid="skill-link">
               {entry ? "출처 변경" : "출처 연결"}
             </button>
             {entry && (
@@ -330,17 +341,17 @@ export function SkillsPanel({
             )}
           </span>
         )}
-        {open?.key === row.key && open.mode === "link" && <LinkForm row={row} busy={isBusy} onSubmit={(source) => void act(row, () => skills.link(row.identity, source))} onCancel={() => setOpen(null)} />}
-        {open?.key === row.key && open.mode === "preview" && (
+        {view?.mode === "link" && <LinkForm row={row} busy={isBusy} onSubmit={(source) => void act(row, () => skills.link(row.identity, source))} onCancel={() => show(row.key, null)} />}
+        {view?.mode === "preview" && (
           <PreviewView
             row={row}
-            preview={open.preview}
+            preview={view.preview}
             busy={isBusy}
             onApply={() => {
-              const { targetCommit, targetHash, localHash } = open.preview;
+              const { targetCommit, targetHash, localHash } = view.preview;
               void act(row, () => skills.apply(row.identity, { commit: targetCommit, targetHash, localHash }), true);
             }}
-            onClose={() => setOpen(null)}
+            onClose={() => show(row.key, null)}
           />
         )}
       </li>

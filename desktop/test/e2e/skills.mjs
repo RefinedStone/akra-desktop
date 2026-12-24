@@ -82,6 +82,7 @@ try {
     net.fetch = async (input) => {
       const url = String(input);
       globalThis.skillFixture.requests.push(url);
+      await globalThis.skillFixture.hold;
       const body = globalThis.skillFixture.responses[url];
       return body === undefined ? new Response("", { status: 404 }) : new Response(body, { status: 200 });
     };
@@ -121,6 +122,26 @@ try {
   await caveman.getByTestId("skill-status").filter({ hasText: "최신 (브랜치 main)" }).waitFor({ timeout: 10_000 });
   check("linking a matching source records the installed commit", (await caveman.getByTestId("skill-source").innerText()).includes("sample/skills/skills/caveman · 브랜치 main · 설치 커밋 111111111111 (파일 묶음 일치)"));
   check("the other caveman row stays without a source", (await status("codex:user:caveman")) === "출처 미확인");
+
+  // 한 스킬의 확인이 도는 동안 다른 스킬에서 폼을 열고 쓴다. 두 행의 버튼과 폼은 서로 건드리지 않는다.
+  const codexRow = row("codex:user:caveman");
+  await app.evaluate(() => {
+    globalThis.skillFixture.hold = new Promise((resolve) => {
+      globalThis.skillFixture.release = resolve;
+    });
+  });
+  await caveman.getByTestId("skill-check").click();
+  await caveman.getByTestId("skill-check").filter({ hasText: "확인하는 중…" }).waitFor({ timeout: 10_000 });
+  await codexRow.getByTestId("skill-link").click();
+  await codexRow.getByTestId("skill-link-repository").fill("not a repository");
+  await codexRow.getByTestId("skill-link-submit").click();
+  await codexRow.getByTestId("skill-message").waitFor({ timeout: 10_000 });
+  check("an action that ends on one skill keeps the buttons of a running skill disabled", await caveman.getByTestId("skill-check").isDisabled());
+  await app.evaluate(() => globalThis.skillFixture.release());
+  await caveman.getByTestId("skill-check").filter({ hasText: "지금 확인" }).waitFor({ timeout: 10_000 });
+  const typed = codexRow.getByTestId("skill-link-repository");
+  check("a check that ends on one skill keeps the open form of another skill", (await typed.count()) === 1 && (await typed.inputValue()) === "not a repository");
+  await codexRow.getByTestId("skill-link-form").getByRole("button", { name: "닫기" }).click({ timeout: 5_000 });
 
   // 원본의 caveman 이 바뀌었다.
   await app.evaluate((_electron, [url, commit]) => {
