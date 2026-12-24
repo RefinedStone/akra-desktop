@@ -25,7 +25,8 @@ const MESSAGE_LIMIT: usize = 4096;
 const START_FRAME: &[u8] = b"AKRA_VALIDATOR_STARTED_V1\n";
 // RLIMIT_NPROC counts every thread of the real user, so it is set only inside the
 // new user namespace, where the count starts at zero. bash names it -u, dash -p.
-const SHELL_ENTRY: &str = "ulimit -u 64 2>/dev/null || ulimit -p 64; printf 'AKRA_VALIDATOR_STARTED_V1\\n'; exec /validator";
+// Without the limit the start frame is missing, so the host refuses the run.
+const SHELL_ENTRY: &str = "ulimit -u 64 2>/dev/null || ulimit -p 64 || exit 125; printf 'AKRA_VALIDATOR_STARTED_V1\\n'; exec /validator";
 const SYSTEM_DIRS: &[&str] = &[
     "/usr/bin",
     "/usr/lib",
