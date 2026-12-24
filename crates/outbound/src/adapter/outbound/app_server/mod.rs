@@ -2626,6 +2626,7 @@ pub mod test_support;
 #[cfg(test)]
 mod tests {
     mod conformance;
+    mod connection_recovery;
     mod empty_thread;
     #[cfg(unix)]
     mod planning_models;

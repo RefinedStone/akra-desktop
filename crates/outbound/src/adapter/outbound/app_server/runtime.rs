@@ -32,18 +32,19 @@ impl SharedAppServerRuntime {
          * reconnect notice는 reset 이후에 다시 넣어, process metadata는 지우되 사용자에게 보여줄 이력은 잃지 않는다.
          */
         let reconnect_notice = match self.connection.as_mut() {
-            Some(connection) => {
-                if connection.is_alive()? {
-                    return Ok(());
-                }
-
-                Some(if adapter.connection_config.uses_gateway_relay() {
+            Some(connection) => match connection.is_alive() {
+                Ok(true) => return Ok(()),
+                Ok(false) => Some(if adapter.connection_config.uses_gateway_relay() {
                     "reconnected to the Akra Gateway after the previous relay closed".to_string()
                 } else {
                     "shared runtime reconnected after the previous app-server process exited"
                         .to_string()
-                })
-            }
+                }),
+                // 실패로 표시된 연결은 다시 살아나지 않는다. 원인만 알리고 새로 연결한다.
+                Err(error) => Some(format!(
+                    "shared runtime reconnected after the previous app-server connection failed ({error})"
+                )),
+            },
             None => None,
         };
 
