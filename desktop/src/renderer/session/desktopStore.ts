@@ -195,6 +195,8 @@ export interface DesktopState {
   /** 이 대화 저장소가 속한 호스트다. 로컬만 null이다. */
   readonly sourceHost: string | null;
   connection: ConnectionState | null;
+  /** 연결을 막고 있는 것이다. 다시 붙어 보는 동안에도 남고, Codex 가 답하면 없어진다. */
+  blockedBy: ConnectionState["cause"] | null;
   gateway: GatewayInfo | null;
   versionCheck: CodexVersionCheck | null;
   folders: WorkspaceFolder[];
@@ -220,6 +222,7 @@ export interface DesktopState {
   /** 답을 기다리는 승인 요청이다. 모든 스레드의 것을 모으고, 화면은 스레드별로 골라 보여 준다. */
   pendingApprovals: PendingApproval[];
   setConnection(connection: ConnectionState): void;
+  clearBlock(): void;
   setSession(session: Pick<DesktopState, "gateway" | "versionCheck" | "folders">): void;
   setSessionError(message: string | null): void;
   setThreadActive(threadId: string, active: boolean): void;
@@ -280,6 +283,7 @@ export function openThreadCwd(state: Pick<DesktopState, "folders" | "openThreadI
 const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((set) => ({
   sourceHost,
   connection: null,
+  blockedBy: null,
   gateway: null,
   versionCheck: null,
   folders: [],
@@ -294,8 +298,10 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
   transcriptError: null,
   writerElsewhere: false,
   pendingApprovals: [],
-  setConnection: (connection) => set({ connection }),
+  setConnection: (connection) => set((state) => ({ connection,
+    blockedBy: connection.phase === "disconnected" ? connection.cause ?? null : state.blockedBy })),
   setSession: (session) => set({ ...session, sessionError: null }),
+  clearBlock: () => set({ blockedBy: null }),
   setSessionError: (sessionError) => set({ sessionError }),
   setThreadActive: (threadId, active) =>
     set((state) => {
@@ -398,6 +404,7 @@ export function useConversationStore<T>(selector: (state: DesktopState) => T): T
 export type SessionStore = Pick<
   DesktopState,
   | "setConnection"
+  | "clearBlock"
   | "setSession"
   | "setSessionError"
   | "setThreadActive"
@@ -434,6 +441,7 @@ export function desktopSessionStore(store: DesktopStore = useDesktopStore): Sess
   const state = store.getState();
   return {
     setConnection: state.setConnection,
+    clearBlock: state.clearBlock,
     setSession: state.setSession,
     setSessionError: state.setSessionError,
     setThreadActive: state.setThreadActive,

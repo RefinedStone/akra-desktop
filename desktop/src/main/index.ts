@@ -62,7 +62,7 @@ import { LegacyCredentialFiles } from "./providerLegacy";
 import { createProviderMigrationSource } from "./providerMigrationSource";
 import { openIssueAutomationPolicyFile } from "./issueAutomationPolicyFile";
 import { IssueConfirmationQueue, IssueConfirmationService } from "./issueConfirmationService";
-import { isLinearIssueUrl } from "../shared/providerLinks";
+import { isCodexLoginUrl, isLinearIssueUrl } from "../shared/providerLinks";
 import { SkillService } from "./skillService";
 import { TerminalService } from "./terminalService";
 import { VaultRestoreWindows } from "./vaultRestoreWindow";
@@ -1121,7 +1121,7 @@ ipcMain.handle(IPC_CHANNELS.dotsSetEnabled, (_event, enabled: unknown) => {
 // Jira 업무 패널의 링크는 별도의 Gateway 검증 경로를 쓴다.
 ipcMain.on(IPC_CHANNELS.openExternal, (_event, url: unknown) => {
   if (typeof url !== "string") return;
-  if (url.startsWith("https://github.com/") || isNotionPageUrl(url) || isLinearIssueUrl(url)) {
+  if (url.startsWith("https://github.com/") || isNotionPageUrl(url) || isLinearIssueUrl(url) || isCodexLoginUrl(url)) {
     void shell.openExternal(url);
     return;
   }

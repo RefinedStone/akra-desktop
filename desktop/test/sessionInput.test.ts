@@ -143,6 +143,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
   const state: Partial<DesktopState> = { pendingApprovals: [], openThreadId: null, transcript: null, folders: [] };
   const store: SessionStore = {
     setConnection: () => undefined,
+    clearBlock: () => undefined,
     setSession: (session) => Object.assign(state, session),
     setSessionError: () => undefined,
     setThreadActive: () => undefined,

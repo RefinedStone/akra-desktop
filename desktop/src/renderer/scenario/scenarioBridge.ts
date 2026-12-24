@@ -1,7 +1,7 @@
 // 화면 시나리오(plan 44)의 가짜 `window.akra` 이다. Gateway 도 main 의 IPC 도 쓰지 않는다. 시나리오 진입점에서만 쓴다.
 import type { ComponentType, ReactNode } from "react";
 
-import type { AkraBridge } from "../../shared/bridge";
+import type { AkraBridge, ConnectionState } from "../../shared/bridge";
 import type { PanelId } from "../extensions/panelDefinitions";
 import type { SlotName } from "../slots";
 import { BRIDGE_KINDS, type CallPath, type MemberAt } from "./bridgeKinds";
@@ -12,6 +12,8 @@ export type GatewayAnswer = { result: unknown } | { error: { code: number; messa
 /** 단계 하나이다. 단계마다 기대 화면을 적는다: 화면이 비어도 통과하는 것을 막는다. */
 export interface ScenarioStage {
   name: string;
+  /** 연결하지 못한 화면이다. 적으면 앱이 이 까닭으로 끊긴 채 있고 요청과 알림이 오가지 않는다. */
+  blockedBy?: ConnectionState["cause"];
   /** 연결된 뒤에 보낼 Gateway 알림이다. `id` 가 있으면 답을 기다리는 서버 요청이다 (예: 명령 승인). */
   notifications?: readonly { id?: string; method: string; params?: unknown }[];
   /** 앱이 뜬 뒤에 차례로 할 일이다: `data-testid` 를 누르거나(예: 목록의 항목) 그것이 그림 범위에 오게 스크롤한다. */
@@ -252,7 +254,9 @@ export function createScenarioBridge(scenario: Scenario, base: ScenarioBase, sta
     calls.push({ path: "ready", args: [] });
     generation += 1;
     stagePending = true;
-    later(() => emit("onConnectionState", { phase: "connected", endpoint: SCENARIO_ENDPOINT }));
+    later(() => emit("onConnectionState", stage.blockedBy
+      ? { phase: "disconnected", endpoint: SCENARIO_ENDPOINT, retryInMs: 8_000, cause: stage.blockedBy }
+      : { phase: "connected", endpoint: SCENARIO_ENDPOINT }));
   };
 
   return {

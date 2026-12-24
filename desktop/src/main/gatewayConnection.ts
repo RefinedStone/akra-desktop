@@ -18,6 +18,10 @@ const MAX_MESSAGE_BYTES = 256 * 1024 * 1024;
  * 다시 접속해도 같으므로 다시 접속하지 않는다.
  */
 const CLOSE_UNKNOWN_HOST = 1008;
+/** Gateway 는 떠 있으나 Codex 를 실행하지 못했다 (`session.rs` 의 `CloseCode::Again`). */
+const CLOSE_CODEX_UNAVAILABLE = 1013;
+/** Gateway 는 앱이 띄우는 데 몇 초가 걸린다. 이만큼 이어서 붙지 못했을 때만 까닭으로 알린다. */
+const UNREACHABLE_ATTEMPTS = 3;
 /** 클라우드 다리(`cloud_upstream.rs`)가 로그인 거절에 쓰는 close 이유이다. */
 const LOGIN_REJECTED_REASON = "cloud login rejected";
 
@@ -62,6 +66,8 @@ export class GatewayConnection {
   private socket: GatewaySocket | undefined;
   private retryTimer: NodeJS.Timeout | undefined;
   private retryDelayMs: number;
+  /** 소켓이 열리지 않은 채 이어서 실패한 횟수이다. */
+  private unreachable = 0;
   private lastDaemonStartAt = Number.NEGATIVE_INFINITY;
   private closed = false;
   private started = false;
@@ -114,11 +120,13 @@ export class GatewayConnection {
     socket.on("open", () => {
       if (!isCurrent()) return;
       opened = true;
-      this.retryDelayMs = this.options.reconnectInitialMs ?? RECONNECT_INITIAL_MS;
+      this.unreachable = 0;
       this.options.onState({ phase: "connected", endpoint });
     });
     socket.on("message", (data, isBinary) => {
       if (isCurrent() && !isBinary) {
+        // 붙자마자 닫는 Gateway 에 1초마다 다시 붙지 않게, 답을 받은 접속만 간격을 처음으로 돌린다.
+        this.retryDelayMs = this.options.reconnectInitialMs ?? RECONNECT_INITIAL_MS;
         this.options.onMessage(data.toString());
       }
     });
@@ -138,9 +146,11 @@ export class GatewayConnection {
         return;
       }
       if (!opened) {
+        this.unreachable += 1;
         this.maybeStartDaemon();
       }
-      this.scheduleReconnect(opened ? `closed ${code}` : failure);
+      this.scheduleReconnect(opened ? `closed ${code}` : failure,
+        code === CLOSE_CODEX_UNAVAILABLE ? "codex" : this.unreachable >= UNREACHABLE_ATTEMPTS ? "gateway" : undefined);
     });
   }
 
@@ -155,7 +165,7 @@ export class GatewayConnection {
     this.options.startDaemon();
   }
 
-  private scheduleReconnect(detail: string | undefined): void {
+  private scheduleReconnect(detail: string | undefined, cause: ConnectionState["cause"]): void {
     if (this.closed) {
       return;
     }
@@ -165,6 +175,7 @@ export class GatewayConnection {
       endpoint: this.options.endpoint,
       retryInMs: delay,
       ...(detail ? { detail } : {}),
+      ...(cause ? { cause } : {}),
     });
     if (this.closed) return;
     this.retryDelayMs = nextReconnectDelay(delay, this.options.reconnectMaxMs ?? RECONNECT_MAX_MS);

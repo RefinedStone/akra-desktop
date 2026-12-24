@@ -889,7 +889,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   retaining that profile's lock must finish first. Clients never fall back to the old SID-only pipe and
   do not terminate an existing Gateway automatically.
 - Upstream: the Gateway runs `codex app-server --listen unix://$AKRA_HOME/run/codex-app-server.sock`
-  with the pinned executable, `-c` security overrides, and scrubbed environment. It
+  with the pinned executable, `-c` security overrides, and scrubbed environment. When it finds no Codex, it
+  looks again with the same backoff; the search uses the `PATH` that the Gateway started with. It
   restarts an exited upstream with 1 s to 30 s backoff and reports the count in `akra/gateway/info`.
   It records the upstream pid in `$AKRA_HOME/run/gateway-upstream.pid`; on unix a new Gateway stops an
   upstream that a crashed Gateway left behind (only when that process is still an `app-server` for the
@@ -1529,6 +1530,11 @@ The Gateway records the external documents that a thread mentions, without a mod
   server below it (`desktop/src/renderer/conversation/turnEnding.ts`; an error of an unclear kind shows only the server text).
   The last turn also offers "이어서 하기" and "입력 다시 쓰기". Both put text in the draft and send nothing. While app-server
   retries a lost request (`error` with `willRetry`), the running turn shows "서버에 다시 연결하는 중".
+  First run: the new-thread screen shows the list "시작하기 전에" with the state of the Gateway, Codex, the Codex login and the
+  work folder. The list appears only when the Gateway or Codex does not answer, when Codex has no login, or when there is
+  neither a thread nor a chosen folder. Desktop reads the login with `account/read` (`refreshToken: false`). "로그인" sends the
+  official `account/login/start` and opens only an `https://auth.openai.com` address in the default browser. Desktop does not
+  receive or store a token (`desktop/src/renderer/session/startChecks.ts`, `codexLogin.ts`).
   Conversation fork (#2625, first slice): the writer-lock card and the top bar of a normal local thread both show "채팅 브랜치".
   The lock card explains that the fork shares the original working directory. Both send one official `thread/fork` through the existing
   Gateway path with `lastTurnId` pinned to the newest finished turn (completed, interrupted, or failed) read just

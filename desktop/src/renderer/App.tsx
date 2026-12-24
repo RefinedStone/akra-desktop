@@ -1268,6 +1268,7 @@ export function App() {
             <div className="main-view" style={zoomStyle(bodyZoom)} data-zoom-scope={view}>
             <Slot name="main">
             {view === "home" && <Home startChat={startChat} actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={openThread}
+              onLogin={() => void session.current?.startCodexLogin().then(url => { if (url) window.akra.github.openExternal(url); })}
               onStartIsolated={async (cwd, baseCommit, text, isCurrent) => {
                 const active = session.current;
                 if (!active) throw new Error("Gateway 연결을 확인하세요.");
