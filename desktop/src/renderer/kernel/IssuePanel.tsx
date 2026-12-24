@@ -5,7 +5,7 @@ import { useViewingLocation } from "../conversation/viewingLocation";
 import { useDesktopStore } from "../session/desktopStore";
 import { folderName } from "../sidebar/threadStatus";
 import { IssueDetail } from "./IssueDetail";
-import type { IssueDecisionAttention } from "./kernelConnection";
+import { ISSUE_DONE_NOTICE, type IssueDecisionAttention } from "./kernelConnection";
 import { IssueBindingPauseControl } from "./IssueBindingPauseControl";
 import { IssueAutonomyControl } from "./IssueAutonomyControl";
 import type { IssueAutonomyLevel, IssueCommandOutcome, IssueInterventionName } from "./issueInteractions";
@@ -93,6 +93,12 @@ export function IssuePanel({ attentionTarget = null, onRefresh, onSelectIssue, o
   const selected = view === "list" ? issues.selectedIssue : null;
   useViewingLocation("issues", selected
     ? { kind: "issue", provider: selected.provider, repositoryId: selected.repository_id, issueId: selected.issue_id } : null);
+  // 성공 알림은 그 요청을 보낸 화면에서만 보인다. 결과를 모르는 요청의 알림은 화면을 옮겨도 남는다.
+  const place = selected ? `${selected.provider}/${selected.repository_id}/${selected.issue_id}` : view;
+  const [noticeLeft, setNoticeLeft] = useState(false);
+  useEffect(() => setNoticeLeft(true), [place]);
+  useEffect(() => { if (issues.notice === null) setNoticeLeft(false); }, [issues.notice]);
+  const notice = noticeLeft && issues.notice === ISSUE_DONE_NOTICE ? null : issues.notice;
   const attached = kernel.phase === "attached";
   const refresh = view === "policy" ? onRefreshPolicy : selected ? onRefreshDetail : onRefresh;
   const refreshing = view === "policy" ? issues.policyLoading : selected ? issues.detailLoading : issues.loading;
@@ -184,7 +190,7 @@ export function IssuePanel({ attentionTarget = null, onRefresh, onSelectIssue, o
             )}
             {attached && kernel.message && <p className="issues-notice warning">{kernel.message}</p>}
             {issues.error && <p className="issues-notice error" role="alert" data-testid="issues-error">{issues.error}</p>}
-            {issues.notice && <p className="issues-notice" role="status" data-testid="issues-command-notice">{issues.notice}</p>}
+            {notice && <p className="issues-notice" role="status" data-testid="issues-command-notice">{notice}</p>}
             {automation?.last_failure && <p className="issues-notice error" role="alert" data-testid="issues-error">수집 오류: {collectionFailureText(automation.last_failure)}</p>}
             {issues.automation?.status === "unavailable" && <p className="issues-notice error" role="alert" data-testid="issues-error">수집 설정을 읽을 수 없습니다. 새로 고침으로 다시 확인하세요.</p>}
             {issues.page?.status === "unavailable" && <p className="issues-notice error" role="alert" data-testid="issues-error">이슈 목록을 읽을 수 없습니다. 새로 고침으로 다시 확인하세요.</p>}

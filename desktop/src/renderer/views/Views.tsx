@@ -4,6 +4,7 @@ import { useFleetAttention } from "../kernel/useFleetAttention";
 import type { GatewayRequest } from "../work/notionHub";
 // 대화 밖의 화면이다 (R10): 새 스레드(홈), 현황판, 검색과 명령, 단축키 목록, 알림.
 import { useEffect, useMemo, useState } from "react";
+import { attentionCauseText, attentionSubjectText } from "../kernel/attentionWords";
 import { isAttentionPreferenceEvent, readAttentionPreference, writeAttentionPreference, type AttentionPreference, type AttentionPreferenceField } from "../kernel/attentionPreferences";
 import type { AttentionItem } from "../../shared/kernel-protocol/generated";
 import type { PrCreationOfferDecision, PrCreationOfferOutcome } from "../kernel/kernelConnection";
@@ -97,8 +98,8 @@ function KernelAttentionList({ kernel, items, onOpenItem, workspace, onDecidePrC
       return <div key={item.id} className="fleet-card">
         <button type="button" className="fleet-card" onClick={() => onOpenItem(item)}>
           <span className="fleet-card-title">{item.summary}</span>
-          <span className="fleet-card-meta">{item.cause} · {item.subject.kind} · {preference.read ? "읽음" : "안 읽음"}{snoozed ? " · 미룸" : ""}</span>
-          <span className="muted">{item.next.map(step => "name" in step ? step.name : step.step).join(" → ")}</span>
+          <span className="fleet-card-meta">{attentionSubjectText(item.subject.kind)} · {preference.read ? "읽음" : "안 읽음"}{snoozed ? " · 미룸" : ""}</span>
+          <span className="muted">{attentionCauseText(item.cause)}</span>
         </button>
         {/* 결정은 붙은 커널에만 보낸다. 다른 저장소의 항목은 그 저장소를 연 뒤에 정한다. */}
         {item.cause === "pr_creation_offered" && onDecidePrCreationOffer && <PrCreationOfferActions item={item} onDecide={onDecidePrCreationOffer} />}

@@ -96,7 +96,8 @@ try {
   const fleet = page.getByTestId("kernel-attention");
   const row = fleet.getByRole("button", {name:/Kernel-supplied reason/});
   await row.waitFor();
-  assert.match(await row.innerText(), /planning → ask_user/);
+  assert.match(await row.innerText(), /제안된 작업을 받을지 정하세요/);
+  assert.doesNotMatch(await row.innerText(), /task_proposed|ask_user/);
   await row.click();
   await page.getByTestId("task-editor").waitFor();
   await page.waitForFunction(id => document.querySelector('[data-testid="task-editor-select"]')?.value === id, task.task_id);

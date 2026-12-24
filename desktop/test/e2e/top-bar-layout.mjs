@@ -90,6 +90,13 @@ try {
     if (await view.locator(`[data-diff-style="${mode}"]`).count() === 0) await pickView(page, "diff-style-toggle");
     await view.locator(`[data-diff-style="${mode}"]`).waitFor();
     await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
+    const send = await page.getByTestId("composer-send").evaluate(element => {
+      // 좁은 창에서는 패널이 대화를 덮는다.
+      if (!element.checkVisibility()) return null;
+      const bar = element.closest(".composer-bar"), style = getComputedStyle(bar);
+      return bar.getBoundingClientRect().right - parseFloat(style.paddingRight) - element.getBoundingClientRect().right;
+    });
+    assert.ok(width > 1000 ? send !== null && Math.abs(send) <= 1 : send === null || Math.abs(send) <= 1, `${name}: the send button stays at the right end (${send}px away)`);
     const bounds = await header.evaluate(element => {
       const rect = item => { const { x, y, width, height, right, bottom } = item.getBoundingClientRect(); return { x, y, width, height, right, bottom }; };
       const name = item => item.getAttribute("data-testid") ?? item.getAttribute("title") ?? item.textContent;
