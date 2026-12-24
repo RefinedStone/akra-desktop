@@ -2613,6 +2613,7 @@ impl AppServerConnection {
         )
         .map_err(ResponseWaitFailure::correlation_unknown)?;
 
+        let starts_shared_turn = method == "turn/start" && self.config.uses_shared_gateway();
         let response_value = self
             .wait_for_response_with_event_sender_classified(
                 request_id,
@@ -2620,11 +2621,11 @@ impl AppServerConnection {
                 approval_context,
                 response_interrupt_context,
                 response_timeout,
+                starts_shared_turn,
             )
             .map_err(|failure| {
-                if method != "turn/start"
+                if !starts_shared_turn
                     || failure.kind != ResponseWaitFailureKind::CorrelationUnknown
-                    || !self.config.uses_shared_gateway()
                 {
                     return failure;
                 }
@@ -2810,6 +2811,7 @@ impl AppServerConnection {
             approval_context,
             None,
             response_timeout,
+            false,
         )
         .map_err(ResponseWaitFailure::into_error)
     }
@@ -2821,6 +2823,7 @@ impl AppServerConnection {
         approval_context: Option<BoundApprovalContext<'_>>,
         response_interrupt_context: Option<RequestInterruptContext<'_>>,
         response_timeout: Duration,
+        starts_shared_turn: bool,
     ) -> std::result::Result<Value, ResponseWaitFailure> {
         /*
          * Normal requests wait for exactly one matching response id. Notifications that arrive during this wait are
@@ -2871,11 +2874,16 @@ impl AppServerConnection {
                 ));
             }
 
-            let received = self.next_line(
-                self.config
-                    .poll_interval
-                    .min(deadline.saturating_duration_since(Instant::now())),
-            );
+            let wait = self
+                .config
+                .poll_interval
+                .min(deadline.saturating_duration_since(Instant::now()));
+            let received = if starts_shared_turn {
+                // 미뤄 둔 줄은 아래에서 다시 미룰 뿐이므로 새 줄만 읽는다.
+                self.rx.recv_timeout(wait)
+            } else {
+                self.next_line(wait)
+            };
             self.ensure_transport_healthy()
                 .map_err(ResponseWaitFailure::correlation_unknown)?;
             match received {
@@ -2902,6 +2910,17 @@ impl AppServerConnection {
                     let value = self
                         .parse_json_line(&line)
                         .map_err(ResponseWaitFailure::correlation_unknown)?;
+
+                    // 턴 id 를 알기 전에는 누구의 메시지인지 정할 수 없다. 받은 순서대로 미뤄 두면 턴의 stream 이 정한다.
+                    // 시작이 실패하면 미뤄 둔 요청에는 답하지 않는다.
+                    if starts_shared_turn
+                        && value.get("method").is_some()
+                        && !message_thread_id(&value).is_some_and(|id| self.is_spawned_thread(id))
+                    {
+                        self.hold_line_until_turn_binding(line)
+                            .map_err(ResponseWaitFailure::correlation_unknown)?;
+                        continue;
+                    }
 
                     let interactive_approval_started_at = value
                         .get("method")
@@ -3024,14 +3043,33 @@ impl AppServerConnection {
         Ok(())
     }
 
+    fn hold_line_until_turn_binding(&mut self, line: String) -> Result<()> {
+        let held_bytes = self
+            .held_lines
+            .iter()
+            .map(AppServerLine::encoded_size_bytes)
+            .sum::<usize>();
+        if self.held_lines.len() >= MAX_PENDING_NOTIFICATIONS
+            || line.len() > MAX_PENDING_NOTIFICATION_BYTES.saturating_sub(held_bytes)
+        {
+            return Err(self.fail_pending_overflow());
+        }
+        self.held_lines.push_back(AppServerLine::Stdout(line));
+        Ok(())
+    }
+
     fn defer_turn_notification(&mut self, notification: AppServerNotification) -> Result<()> {
         if self.pending_notifications.try_push(notification) {
             return Ok(());
         }
 
-        Err(self.fail_transport(format!(
+        Err(self.fail_pending_overflow())
+    }
+
+    fn fail_pending_overflow(&mut self) -> anyhow::Error {
+        self.fail_transport(format!(
             "app-server exceeded the bounded pending turn-notification queue before the active stream could consume it (entries={MAX_PENDING_NOTIFICATIONS}, bytes={MAX_PENDING_NOTIFICATION_BYTES})"
-        )))
+        ))
     }
 
     fn handle_server_request(
@@ -9552,6 +9590,100 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             json!({ "threadId": "thread-1", "turnId": "turn-late" })
         );
         assert_eq!(harness.connection.take_unfinished_shared_turn(), None);
+    }
+
+    #[test]
+    fn shared_turn_start_decides_early_messages_after_the_turn_is_known() {
+        for (response, starts, answered) in [
+            (
+                json!({ "id": 1, "result": { "turn": { "id": "turn-1" } } }),
+                true,
+                &["own", "child"][..],
+            ),
+            (
+                json!({ "id": 1, "error": { "message": "rejected" } }),
+                false,
+                &[],
+            ),
+        ] {
+            let mut harness = TestConnection::new(true).on_shared_app_server();
+            harness.connection.config.response_timeout = Duration::from_secs(5);
+            harness.connection.config.drain_timeout = Duration::from_millis(50);
+            let request = |id: &str, thread_id: &str, turn_id: &str| {
+                json!({
+                    "id": id,
+                    "method": "item/fileChange/requestApproval",
+                    "params": {
+                        "threadId": thread_id,
+                        "turnId": turn_id,
+                        "itemId": "file-1",
+                        "startedAtMs": 1
+                    }
+                })
+            };
+            for message in [
+                request("foreign-thread", "thread-desktop", "turn-1"),
+                request("foreign-turn", "thread-1", "turn-desktop"),
+                request("own", "thread-1", "turn-1"),
+                json!({
+                    "method": "item/completed",
+                    "params": {
+                        "threadId": "thread-1",
+                        "turnId": "turn-1",
+                        "completedAtMs": 1,
+                        "item": {
+                            "type": "subAgentActivity",
+                            "id": "call-1",
+                            "kind": "started",
+                            "agentPath": "/root/agent",
+                            "agentThreadId": "child"
+                        }
+                    }
+                }),
+                request("child", "child", "turn-child"),
+                response,
+                completed_turn_notification("thread-1", "turn-1"),
+            ] {
+                harness.send_stdout(message);
+            }
+            let signal = AppServerTurnInterruptSignal::default();
+            let (event_sender, _event_receiver) = mpsc::channel();
+            let started = harness.connection.start_turn_with_event_sender(
+                TurnStartParams {
+                    thread_id: "thread-1".to_string(),
+                    input: vec![TurnInputItem::text("prompt")],
+                    approval_policy: None,
+                    approvals_reviewer: None,
+                    sandbox_policy: None,
+                    model: None,
+                    effort: None,
+                },
+                &event_sender,
+                &signal,
+                0,
+            );
+            assert_eq!(started.is_ok(), starts);
+            if let Ok(started) = started {
+                harness
+                    .connection
+                    .wait_for_turn_stream("thread-1", &started.turn.id, &signal, 0, &event_sender)
+                    .expect("the turn should reach its terminal event");
+            }
+            harness.connection.take_warnings();
+            harness
+                .connection
+                .send_notification("last-line", json!({}))
+                .expect("the connection should stay usable");
+
+            let logged = harness.logged_json_lines(answered.len() + 2);
+            let answers = &logged[1..logged.len() - 1];
+            assert_eq!(logged.last().unwrap()["method"], "last-line", "{logged:?}");
+            assert_eq!(answers.len(), answered.len(), "{logged:?}");
+            for (answer, id) in answers.iter().zip(answered) {
+                assert_eq!(answer["id"], *id);
+                assert_eq!(answer["result"]["decision"], "decline");
+            }
+        }
     }
 
     #[test]
