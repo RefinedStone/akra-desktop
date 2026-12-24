@@ -874,6 +874,7 @@ export class DesktopSession {
     this.nextTurnSettings.observeSnapshot(response.thread.id, response.model ?? response.thread.model, response.reasoningEffort ?? response.thread.reasoningEffort,
       undefined, { approvalPolicy: response.approvalPolicy, sandbox: response.sandbox });
     const transcript = transcriptFromThread(response.thread);
+    this.leaveOpenThread(response.thread.id);
     this.invalidateConversation();
     this.batcher.clear();
     this.store.setOpenThread(response.thread.id);
@@ -939,6 +940,7 @@ export class DesktopSession {
       } while (cursor);
       if (!verified) throw new Error("브라우저 도구를 확인할 수 없습니다. 새 브라우저 대화를 만드세요.");
       const transcript = transcriptFromThread(response.thread);
+      this.leaveOpenThread(threadId);
       this.invalidateConversation();
     this.batcher.clear();
       this.store.setOpenThread(threadId);

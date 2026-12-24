@@ -1131,6 +1131,26 @@ describe("subscription of the thread that the window leaves", () => {
       h.session.stop();
     }
   });
+
+  it("ends it when a new thread or a new browser conversation opens", async () => {
+    const thread = { id: "new-thread", cwd: "/work/example-app", name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 };
+    const plain = harness(); plain.emitState("connected"); plain.openWith(transcript("completed"));
+    const starting = plain.session.startThread("/work/example-app");
+    expect(unsubscribed(plain)).toEqual([]);
+    plain.replyTo("thread/start", { thread }); await starting;
+    expect(unsubscribed(plain)).toEqual(["t1"]);
+    plain.session.stop();
+
+    const browser = harness(); browser.emitState("connected"); browser.openWith(transcript("completed"));
+    const startingBrowser = browser.session.startBrowserThread("/work/example-app", browser.agent);
+    await flush();
+    browser.replyTo("thread/start", { thread }); await flush();
+    browser.replyTo("mcpServerStatus/list", { data: [{ name: "akra_desktop", runtimeStatus: "connected", toolsError: null,
+      tools: Object.fromEntries(BROWSER_TOOL_NAMES.map((name) => [name, { name }])) }], nextCursor: null });
+    await startingBrowser;
+    expect(unsubscribed(browser)).toEqual(["t1"]);
+    browser.session.stop();
+  });
 });
 
 describe("turn list errors on an existing thread", () => {
