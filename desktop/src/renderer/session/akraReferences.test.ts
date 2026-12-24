@@ -1,4 +1,8 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { askConfirm } from "../design/askConfirm";
+import { holdUnsavedEdits } from "./unsavedEdits";
+
+vi.mock("../design/askConfirm", () => ({ askConfirm: vi.fn() }));
 
 let references: typeof import("./akraReferences");
 let ui: typeof import("./uiStore");
@@ -85,5 +89,44 @@ describe("the origin of an opened location (plan 36 AU7)", () => {
     references.openAkraReference({ kind: "commit", sha });
     references.takePendingReference("commit");
     expect(references.takeAgentSelection("graph", at(sha))).toBe(false);
+  });
+});
+
+describe("버릴 글이 있어 답을 기다리는 위치", () => {
+  let release: () => void;
+  let answer: (discard: boolean) => void;
+  const reply = async (discard: boolean) => { answer(discard); await Promise.resolve(); await Promise.resolve(); };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.mocked(askConfirm).mockReset().mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    ui.useUiStore.setState({ panel: "work" });
+    release = holdUnsavedEdits("버릴까요?");
+  });
+  afterEach(() => { release(); vi.useRealTimers(); });
+
+  it("10초 넘게 생각하고 버려도 누른 위치를 연다", async () => {
+    references.openAkraReference({ kind: "review", path: "src/a.ts" });
+    vi.setSystemTime(Date.now() + 60_000);
+    expect(references.takePendingReference("review")).toBeNull();
+    await reply(true);
+    expect(ui.useUiStore.getState().panel).toBe("review");
+    expect(references.takePendingReference("review")).toEqual({ kind: "review", path: "src/a.ts" });
+  });
+
+  it("취소한 위치는 남지 않는다", async () => {
+    references.openAkraReference({ kind: "review", path: "src/a.ts" });
+    await reply(false);
+    expect(ui.useUiStore.getState().panel).toBe("work");
+    release();
+    ui.openPanel("review");
+    expect(references.takePendingReference("review")).toBeNull();
+  });
+
+  it("그사이에 다른 패널을 부르면 앞의 위치를 버린다", async () => {
+    references.openAkraReference({ kind: "commit", sha: "a".repeat(40) });
+    ui.openPanel("graph");
+    await reply(true);
+    expect(ui.useUiStore.getState().panel).toBe("graph");
+    expect(references.takePendingReference("commit")).toBeNull();
   });
 });

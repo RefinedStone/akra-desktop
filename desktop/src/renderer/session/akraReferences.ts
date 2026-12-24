@@ -4,7 +4,7 @@ import type { AkraReference } from "../../shared/akraReference";
 import type { ViewingLocation } from "../conversation/viewingLocation";
 import { isPanelId, type PanelId } from "../extensions/panelDefinitions";
 import { useDesktopStore } from "./desktopStore";
-import { openPanel } from "./uiStore";
+import { openingPanel, openPanel } from "./uiStore";
 
 type Located = Extract<AkraReference, { kind: "review" | "commit" | "task" }>;
 const PANEL_OF: Record<Located["kind"], PanelId> = { review: "review", commit: "graph", task: "kernel" };
@@ -47,11 +47,15 @@ export function openAkraReference(reference: AkraReference, origin: ReferenceOri
       if (!isPanelId(reference.id)) return false;
       openPanel(reference.id);
       return true;
-    default:
-      pending = { reference, at: Date.now(), threadId: useDesktopStore.getState().openThreadId, origin };
-      openPanel(PANEL_OF[reference.kind]);
-      window.dispatchEvent(new Event(PENDING_EVENT));
+    default: {
+      const { openThreadId: threadId } = useDesktopStore.getState();
+      openingPanel(PANEL_OF[reference.kind], () => {
+        pending = { reference, at: Date.now(), threadId, origin };
+        openPanel(PANEL_OF[reference.kind]);
+        window.dispatchEvent(new Event(PENDING_EVENT));
+      });
       return true;
+    }
   }
 }
 

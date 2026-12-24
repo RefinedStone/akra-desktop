@@ -153,29 +153,46 @@ export function discardingUnsaved(run: () => void): void {
   try { run(); } finally { discardAllowed = false; }
 }
 
+/** 버릴지 묻는 동안 기다리는 일이다. 그사이에 다른 패널을 부르면 마지막 것으로 바뀐다. */
+let leaving: (() => void) | null = null;
+
+function askToLeave(question: string, go: () => void): void {
+  const asking = leaving !== null;
+  leaving = go;
+  if (asking) return;
+  void askConfirm(question, "닫기").then((discard) => {
+    const next = leaving!;
+    leaving = null;
+    if (discard) discardingUnsaved(next);
+    // 남은 패널과 그사이에 열린 옆 칸이 좁은 창에 함께 있지 않게 한다.
+    else fitSideColumns();
+  });
+}
+
+/**
+ * 패널에서 볼 자리를 정하고 여는 일은 이것으로 한다. 버릴 글이 있으면 답을 들은 뒤에 `run` 을 한다. 그래서 취소한 자리가 남지 않고,
+ * 오래 생각해도 자리를 잃지 않는다.
+ */
+export function openingPanel(panel: PanelId, run: () => void): void {
+  const question = unsavedQuestion();
+  if (question === null || discardAllowed || useUiStore.getState().panel === panel) run();
+  else askToLeave(question, run);
+}
+
 /**
  * 버릴 글이 있는 패널을 바꾸거나 닫기 전에 묻는다. 패널을 바꾸는 곳이 많아서 저장소에서 한 번만 막는다. 함께 바뀌는 보기와 나머지는
- * 바로 바꾸고 패널만 답을 기다린다. 기다리는 동안 다른 패널을 부르면 마지막 것을 연다.
+ * 바로 바꾸고 패널만 답을 기다린다.
  */
 function askBeforeLeavingPanel(store: StoreApi<UiState>): void {
   const apply = store.setState;
-  let wanted: { panel: PanelId | null } | null = null;
   const guarded = (partial: Parameters<typeof apply>[0]): void => {
     const state = store.getState();
     const change = typeof partial === "function" ? partial(state) : partial;
     const question = unsavedQuestion();
     if (question === null || discardAllowed || change.panel === undefined || change.panel === state.panel) { apply(change); return; }
     apply({ ...change, panel: state.panel, panelMaximized: state.panelMaximized });
-    const asking = wanted !== null;
-    wanted = { panel: change.panel };
-    if (asking) return;
-    void askConfirm(question, "닫기").then((discard) => {
-      const { panel } = wanted!;
-      wanted = null;
-      if (discard) apply({ panel, panelMaximized: false });
-      // 남은 패널과 그사이에 열린 옆 칸이 좁은 창에 함께 있지 않게 한다.
-      else fitSideColumns();
-    });
+    const { panel } = change;
+    askToLeave(question, () => apply({ panel, panelMaximized: false }));
   };
   store.setState = guarded as typeof apply;
 }
