@@ -2003,6 +2003,13 @@ fn telegram_config_windows_keeps_final_file_version_and_acl_checks_strict() {
     }
 }
 
+fn store_cursor(runner: &TelegramBotRunner, next_offset: i64) {
+    runner
+        .update_ledger
+        .advance_cursor("", "", "", Some(next_offset))
+        .expect("fake cursor should be stored");
+}
+
 // Poll-loop tests keep the bot alive across transport and per-message failures.
 #[test]
 fn run_poll_cycle_keeps_loop_alive_after_poll_error() {
@@ -2017,8 +2024,9 @@ fn run_poll_cycle_keeps_loop_alive_after_poll_error() {
         .lock()
         .expect("poll error mutex should lock")
         .push(anyhow!("network unavailable"));
+    store_cursor(&runner, 99);
     let next_offset = runner
-        .run_poll_cycle(Some(99))
+        .run_poll_cycle()
         .expect("transport failures should retain the cursor without failing the runner");
 
     assert_eq!(next_offset, Some(99));
@@ -2072,8 +2080,9 @@ fn run_poll_cycle_advances_after_the_maximum_update_id_without_trusting_order() 
             },
         ]);
 
+    store_cursor(&runner, 10);
     let next_offset = runner
-        .run_poll_cycle(Some(10))
+        .run_poll_cycle()
         .expect("valid update ids should advance the cursor");
 
     assert_eq!(next_offset, Some(13));
@@ -2091,8 +2100,9 @@ fn run_poll_cycle_never_moves_a_cursor_backwards() {
             message: None,
         }]);
 
+    store_cursor(&runner, 99);
     let next_offset = runner
-        .run_poll_cycle(Some(99))
+        .run_poll_cycle()
         .expect("an old batch must not regress the acknowledged cursor");
 
     assert_eq!(next_offset, Some(99));
@@ -2117,7 +2127,7 @@ fn cursor_overflow_stops_before_executing_or_replying_to_the_batch() {
         }]);
 
     let error = runner
-        .run_poll_cycle(None)
+        .run_poll_cycle()
         .expect_err("an unacknowledgeable batch must stop safely");
 
     assert!(error.to_string().contains("cursor overflowed"));
@@ -2168,7 +2178,7 @@ fn post_poll_global_fence_discards_the_batch_before_workspace_side_effects() {
         .expect("initial global and workspace leases should acquire");
 
     let error = runner
-        .run_poll_cycle(None)
+        .run_poll_cycle()
         .expect_err("lost post-poll global ownership must fence the whole batch");
 
     assert!(format!("{error:#}").contains("global Telegram lease expiry"));
@@ -2281,7 +2291,7 @@ fn keep_pending_restart_does_not_repeat_a_completed_reset_before_telegram_ack_po
         .expect("keep-pending bootstrap should load an empty cursor");
     assert_eq!(initial_offset, None);
     let completion_error = first_runner
-        .run_poll_cycle(initial_offset)
+        .run_poll_cycle()
         .expect_err("the fixture should stop after the reset side effect but before completion");
     assert!(completion_error.to_string().contains("durably complete"));
     assert_eq!(reset_calls.load(Ordering::SeqCst), 1);
@@ -2319,7 +2329,7 @@ fn keep_pending_restart_does_not_repeat_a_completed_reset_before_telegram_ack_po
         .expect("restart should recover the durable cursor");
     assert_eq!(recovered_offset, Some(78));
     let next_offset = restarted_runner
-        .run_poll_cycle(recovered_offset)
+        .run_poll_cycle()
         .expect("a redelivered completed update should be ignored");
 
     assert_eq!(next_offset, Some(78));
@@ -2396,7 +2406,7 @@ fn authorized_unauthorized_and_non_message_updates_all_advance_the_durable_curso
         .expect("SQLite Telegram runner lease should acquire");
 
     let next_offset = runner
-        .run_poll_cycle(None)
+        .run_poll_cycle()
         .expect("every valid update kind should complete");
     let durable_offset = ledger
         .load_cursor_and_recover_inflight(&workspace_dir, &stream_key, &runner.lease_owner_token)
@@ -2453,7 +2463,7 @@ fn ledger_claim_failure_stops_before_command_or_reply_side_effects() {
         .expect("rejecting fixture runner lease should acquire");
 
     let error = runner
-        .run_poll_cycle(None)
+        .run_poll_cycle()
         .expect_err("ledger failure must stop the update before execution");
 
     assert!(error.to_string().contains("before execution"));
@@ -2939,7 +2949,7 @@ fn runner_delivers_issue_notifications_to_allowed_chats_after_each_poll() {
     let (_gateway, mut runner) = build_runner(&[42, 43]);
     let delivered = Arc::new(Mutex::new(Vec::new()));
     runner.issue_notifications = Some(Arc::new(FakeIssueNotifications(delivered.clone())));
-    runner.run_poll_cycle(None).unwrap();
+    runner.run_poll_cycle().unwrap();
     assert_eq!(
         *delivered.lock().unwrap(),
         vec![("test-stream".to_string(), vec![42, 43])]

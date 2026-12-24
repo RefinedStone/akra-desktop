@@ -356,13 +356,13 @@ impl TelegramBotRunner {
 
     fn run_while_lease_owned(&self, shutdown: &crate::shutdown::GracefulShutdown) -> Result<()> {
         /*
-        Telegram update offset is the only loop state. Keeping it outside the gateway makes retry
-        behavior explicit: poll failures keep the old cursor, successful batches advance past the
-        last update whether individual messages inside the batch succeed or fail.
+        The Telegram update offset is the only loop state, and the ledger keeps it. Poll failures
+        keep the old cursor, successful batches advance past the last update whether individual
+        messages inside the batch succeed or fail.
         */
-        let mut next_offset = self.bootstrap_offset()?;
+        self.bootstrap_offset()?;
         while !shutdown.is_requested() {
-            next_offset = self.run_poll_cycle_with_shutdown(next_offset, Some(shutdown))?;
+            self.run_poll_cycle_with_shutdown(Some(shutdown))?;
         }
         Ok(())
     }
@@ -389,13 +389,12 @@ impl TelegramBotRunner {
     }
 
     #[cfg(test)]
-    fn run_poll_cycle(&self, next_offset: Option<i64>) -> Result<Option<i64>> {
-        self.run_poll_cycle_with_shutdown(next_offset, None)
+    fn run_poll_cycle(&self) -> Result<Option<i64>> {
+        self.run_poll_cycle_with_shutdown(None)
     }
 
     fn run_poll_cycle_with_shutdown(
         &self,
-        next_offset: Option<i64>,
         shutdown: Option<&crate::shutdown::GracefulShutdown>,
     ) -> Result<Option<i64>> {
         self.renew_runner_lease("before polling")?;
@@ -405,9 +404,9 @@ impl TelegramBotRunner {
                 &self.binding_workspace_dir,
                 &self.stream_key,
                 &self.lease_owner_token,
-                next_offset,
+                None,
             )
-            .context("failed to persist Telegram cursor before polling")?;
+            .context("failed to read the Telegram cursor before polling")?;
         // Cursor, timeout, and batch size are bundled into the outbound port request so HTTP mapping stays adapter-local.
         let poll_result = self.gateway.get_updates(&TelegramPollRequest::new(
             durable_offset,
