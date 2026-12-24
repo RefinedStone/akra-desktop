@@ -1049,7 +1049,22 @@ static START_FOLDER_BOUNDARY: OnceLock<(PathBuf, Vec<PathBuf>)> = OnceLock::new(
 /// start folder, so an executable of the repository that started the process stays untrusted.
 pub fn leave_start_folder(folder: &Path) -> Result<()> {
     let start = std::env::current_dir().unwrap_or_else(|_| folder.to_path_buf());
-    let roots = untrusted_roots(&start);
+    // A folder outside every repository, such as the home folder, is no boundary: programs of the
+    // user are installed below it. A `.git` that cannot be checked counts as a repository.
+    let in_repository = |folder: &Path| {
+        folder
+            .ancestors()
+            .any(|folder| !matches!(folder.join(".git").try_exists(), Ok(false)))
+    };
+    let roots = if in_repository(&start)
+        || fs::canonicalize(&start).is_ok_and(|start| in_repository(&start))
+    {
+        untrusted_roots(&start)
+    } else {
+        let mut roots = Vec::new();
+        push_root(&mut roots, &source_root());
+        roots
+    };
     std::env::set_current_dir(folder)?;
     let _ = START_FOLDER_BOUNDARY.set((std::env::current_dir()?, roots));
     Ok(())
@@ -1066,10 +1081,7 @@ fn untrusted_roots(cwd: &Path) -> Vec<PathBuf> {
     if cwd.parent().is_some() {
         push_root(&mut roots, cwd);
     }
-    // This private workspace crate lives at crates/native. Keep the original
-    // workspace source root excluded when caller cwd is outside the checkout.
-    let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    push_root(&mut roots, &source_root);
+    push_root(&mut roots, &source_root());
 
     let mut cursor = cwd;
     loop {
@@ -1089,6 +1101,12 @@ fn untrusted_roots(cwd: &Path) -> Vec<PathBuf> {
         cursor = parent;
     }
     roots
+}
+
+/// This private workspace crate lives at crates/native. Keep the original
+/// workspace source root excluded when caller cwd is outside the checkout.
+fn source_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 fn push_root(roots: &mut Vec<PathBuf>, path: &Path) {
