@@ -25,7 +25,7 @@ await writeFile(listing,records.map(record => JSON.stringify(record)).join("\n")
 const item = path => ({id:"task:shared:r1", revision:"r1", subject:{kind:"task",id:"shared"},cause:"task_proposed",
   summary:path === a ? "First repository demand" : "Second repository demand", next:[{step:"ask_user"}]});
 const key = path => path === a ? "kernel-A" : "kernel-B";
-let active, failed = false;
+let active, failed = false, changed = false, bDone = false;
 const attaches = [];
 const endpoint = uniqueTestEndpoint();
 const gateway = await startFakeGateway(endpoint,[listing,INTERRUPTED_TURN_RECORDING],{kernel:{kernel:"fleet",queries:{},onRequest(method,params) {
@@ -36,9 +36,9 @@ const gateway = await startFakeGateway(endpoint,[listing,INTERRUPTED_TURN_RECORD
   if (method === "akra/kernel/fleet_attention") {
     assert([a,b].includes(params.workspace));
     return failed && params.workspace === b ? {error:{code:-32013,message:"unavailable"}} :
-      {result:{kernel:key(params.workspace),items:[item(params.workspace)]}};
+      {result:{kernel:key(params.workspace),items:bDone && params.workspace === b ? [] : [item(params.workspace)]}};
   }
-  if (params.query?.type === "attention") return {result:{type:"attention",items:[item(active)]}};
+  if (params.query?.type === "attention") return {result:{type:"attention",items:[{...item(active),...(changed && active === a ? {summary:"Changed in the attached repository"} : {})}]}};
   if (params.query?.type === "list_tasks") return {result:{type:"list_tasks",available:true,planning_revision:1,tasks:[
     {task_id:"shared",fields:{title:item(active).summary,status:"proposed",acceptance:[]},updated_at:"now"}]}};
 }}});
@@ -70,15 +70,25 @@ try {
   await page.getByTestId("fleet-row").first().and(other).waitFor();
   await page.getByRole("group",{name:"저장소로 거르기"}).getByRole("button",{name:/^first 1/}).click();
   assert.equal(await other.count(),0);
-  await page.getByRole("button",{name:"전체 2"}).click();
-  failed = true;
+  // 거른 동안 다른 저장소의 할 일이 끝나도 거르기를 풀 수 있다.
+  bDone = true;
+  await page.getByRole("button",{name:"새로 고침",exact:true}).click();
+  const all = page.getByRole("button",{name:/^전체/});
+  await page.getByRole("button",{name:"전체 1"}).waitFor({timeout:5000});
+  assert.equal(await all.getAttribute("aria-pressed"),"false");
+  await all.click();
+  await all.waitFor({state:"detached"});
+  bDone = false;
+  await page.getByRole("button",{name:"새로 고침",exact:true}).click();
+  await page.getByRole("button",{name:"전체 2"}).waitFor();
+  failed = changed = true;
   await page.getByRole("button",{name:"새로 고침",exact:true}).click();
   await unknown.getByText("second 의 할 일은 모릅니다. 커널이 답하지 않습니다.").waitFor();
   await total.getByText("할 일 1개").waitFor();
   assert.equal(await other.count(),0,"an unanswered repository is unknown, not an old list");
-  await selected.getByText(item(a).summary).waitFor();
+  await selected.getByText("Changed in the attached repository").waitFor({timeout:5000});
   assert.deepEqual(attaches,[a],"background reads never attach another kernel");
-  failed = false;
+  failed = changed = false;
   await page.getByRole("button",{name:"새로 고침",exact:true}).click();
   await other.getByRole("button",{name:"작업 열기"}).click();
   await page.getByTestId("task-editor-select").waitFor();

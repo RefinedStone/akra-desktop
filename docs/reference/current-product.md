@@ -1645,9 +1645,10 @@ The Gateway records the external documents that a thread mentions, without a mod
   `desktop/src/renderer/session/attention.ts`).
 - Fleet is one list of what the user must do in every listed workspace folder (plan 53). It joins kernel attention,
   unanswered approvals and questions, failed turns, and ChatGPT goals that need the user, in three groups:
-  "답을 기다리는 일" (work stands still until an answer), "확인할 결과" (failed or unconfirmed), and "제안". Chips filter by
-  repository. Below it are unread and running threads; other threads stay in the sidebar. When fleet opens, and on
-  **새로 고침**, it reads the folders that are not attached through `akra/kernel/fleet_attention`. The Gateway reads only
+  "답을 기다리는 일" (work stands still until an answer), "확인할 결과" (failed or unconfirmed), and "제안". Chips filter the
+  whole page by repository. Below it are unread and running threads; other threads stay in the sidebar. When fleet opens, and on
+  **새로 고침**, it reads the folders that are not attached through `akra/kernel/fleet_attention`;
+  **새로 고침** also reads the attached kernel again. The Gateway reads only
   existing kernels: it does not attach, create a repository identity or start a kernel. Folders that share a kernel
   count once. A folder whose kernel does not answer is listed as unknown with **연결**, never as empty.
   An approval row shows the command and reason and is answered in place. Failure details and the PR registration

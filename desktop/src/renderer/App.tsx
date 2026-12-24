@@ -1275,7 +1275,7 @@ export function App() {
               revealGoal(goal);
               openRemoteThread(CHATGPT_POC_HOST, goal.threadId);
             }} request={gatewayRequest} onOpenThread={openThread} workspace={defaultWorkspace}
-              onAnswerApproval={answerFleetApproval} onReadFailure={readFleetFailure}
+              onAnswerApproval={answerFleetApproval} onReadFailure={readFleetFailure} onRefresh={() => session.current?.refreshAttention()}
               onDecidePrCreationOffer={async (item, decision) => {
                 const current = session.current;
                 if (!current) throw new Error("Gateway 에 연결되어 있지 않습니다.");
