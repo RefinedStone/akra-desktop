@@ -170,6 +170,33 @@ fn storage_analysis_root_handle_matches_catalog_guid_and_scans_normally() {
 
 #[cfg(windows)]
 #[test]
+fn storage_analysis_scan_of_a_drive_path_skips_its_own_index() {
+    let fixture = Fixture::new();
+    let mut volume = catalog_volume_for(&fixture);
+    let base = fs::canonicalize(&fixture.base).unwrap();
+    // The catalog gives `C:\`, and a canonical path starts with `\\?\C:\`.
+    volume.root_path = base
+        .to_str()
+        .unwrap()
+        .strip_prefix(r"\\?\")
+        .unwrap()
+        .to_owned();
+    let (db, result, _) = scan_selected(&fixture, &volume, "own-index");
+    result.unwrap();
+    let count = |name: &str| -> i64 {
+        db.conn
+            .query_row("SELECT COUNT(*) FROM nodes WHERE name=?1", [name], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(count("sample.bin"), 1);
+    assert_eq!(count("index.sqlite3"), 0);
+    assert_eq!(count("indexes"), 0);
+}
+
+#[cfg(windows)]
+#[test]
 fn storage_analysis_replaced_volume_is_rejected_before_identity_or_progress() {
     let fixture = Fixture::new();
     let mut selected = catalog_volume_for(&fixture);

@@ -43,6 +43,11 @@ pub(super) fn scan(
     } = control;
     let root = fs::canonicalize(root)?;
     let index_root = fs::canonicalize(index_root)?;
+    // Scanned paths keep the spelling of the volume root (`C:\`), not the canonical one (`\\?\C:\`).
+    let index_root = match index_root.strip_prefix(&root) {
+        Ok(inside) => db.path("n1")?.join(inside),
+        Err(_) => index_root,
+    };
     let root_meta = native::metadata(&root, &root, None)?;
     if root_meta.issue.is_some() || !root_meta.directory {
         return Err(anyhow!("storage_unverified_root"));
