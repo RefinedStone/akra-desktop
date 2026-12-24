@@ -11,7 +11,7 @@ import { DotChat } from "./DotChat";
 const MIN_DOCK_WIDTH = 320;
 const MAX_DOCK_WIDTH = 640;
 
-export function DotDock({ host, dotId, request, visible }: { host: string; dotId: string; request: GatewayRequest; visible: boolean }) {
+export function DotDock({ host, dotId, request, watchRoom, visible }: { host: string; dotId: string; request: GatewayRequest; watchRoom(roomId: string): void; visible: boolean }) {
   const useStore = remoteHostStore(host);
   const dot = useStore((state) => state.dots.find((candidate) => candidate.id === dotId) ?? null);
   const room = dot?.messagingRoomId ?? null;
@@ -32,6 +32,7 @@ export function DotDock({ host, dotId, request, visible }: { host: string; dotId
         live={live}
         replies={replies}
         request={request}
+        watchRoom={watchRoom}
         visible={visible}
         onSeen={() => room && useStore.getState().markDotRoomRead(room)}
         onPopOut={() => {

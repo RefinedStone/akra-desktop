@@ -74,6 +74,7 @@ export function DotWindow({ host, dotId, clientVersion }: { host: string; dotId:
     const current = session.current;
     return current ? current.requestGatewayService(method, params) : Promise.reject(new Error("Gateway 에 연결되어 있지 않습니다."));
   }, []);
+  const watchRoom = useCallback((roomId: string) => void session.current?.watchOpenedDotRoom(roomId), []);
 
   if (!dot) {
     return (
@@ -87,7 +88,7 @@ export function DotWindow({ host, dotId, clientVersion }: { host: string; dotId:
   }
   return (
     <div className="dot-window" data-testid="dot-window">
-      <DotChat dot={dot} live={live} replies={replies} request={request} onSeen={() => {
+      <DotChat dot={dot} live={live} replies={replies} request={request} watchRoom={watchRoom} onSeen={() => {
           if (!room) return;
           useStore.getState().markDotRoomRead(room);
           // 본 창의 사이드바에 남은 "새 답" 표시도 지우게 한다.

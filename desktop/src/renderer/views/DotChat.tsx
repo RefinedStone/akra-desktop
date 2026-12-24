@@ -35,6 +35,8 @@ export interface DotChatProps {
   request: GatewayRequest;
   /** 창 안에서 대화가 보인다. 최대화한 다른 패널에 가려져 있으면 false이다. */
   visible?: boolean;
+  /** 이 방의 실시간 상태를 청한다. */
+  watchRoom(roomId: string): void;
   /** 사용자가 이 대화의 새 메시지를 봤다. */
   onSeen(): void;
   /** 이 대화를 작은 창으로 옮긴다. 옆 칸에만 있다. */
@@ -53,7 +55,7 @@ export function DotAvatar({ name, size = 28 }: { name: string; size?: number }) 
   );
 }
 
-export function DotChat({ dot, live, replies, request, visible = true, onSeen, onPopOut, onDock, onClose }: DotChatProps) {
+export function DotChat({ dot, live, replies, request, visible = true, watchRoom, onSeen, onPopOut, onDock, onClose }: DotChatProps) {
   // `onDock` 은 dot 창에만 있다. 옆 칸과 창은 배율을 따로 둔다.
   const zoomScope = onDock ? "dot-window" : "dot";
   const zoom = useZoomFactor(zoomScope);
@@ -99,6 +101,10 @@ export function DotChat({ dot, live, replies, request, visible = true, onSeen, o
       current = false;
     };
   }, [dot.id]);
+  // 다시 붙으면 목록을 새로 읽어 `dot` 이 새 객체가 된다. 그 접속에서도 이 방을 보게 다시 청한다.
+  useEffect(() => {
+    if (dot.messagingRoomId !== null) watchRoom(dot.messagingRoomId);
+  }, [dot, watchRoom]);
   const allowSending = async () => {
     const allowed = await allowDotSending(dot.id, (message) => askConfirm(message, "허용"));
     if (allowed) window.akra.dots.allowSend(dot.id);

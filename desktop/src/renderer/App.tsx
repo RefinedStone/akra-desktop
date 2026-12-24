@@ -627,6 +627,7 @@ export function App() {
     },
     [dotDockHost],
   );
+  const watchDotRoom = useCallback((roomId: string) => { if (dotDockHost) void remoteSessions.current.get(dotDockHost)?.watchOpenedDotRoom(roomId); }, [dotDockHost]);
   // ChatGPT 대화 옆 칸이다 (plan 25). dot 옆 칸과 같은 자리를 쓴다. 원격 구역을 끄거나 그 호스트가 빠지면 닫는다.
   const chatDock = useUiStore((state) => state.chatDock);
   const chatDockVisible = chatDock !== null && chatDock.host === accountHost;
@@ -1466,7 +1467,7 @@ export function App() {
             </RightPanel>
           )}
           </Slot>
-          {dotDock !== null && dotDockVisible && <DotDock host={dotDock.host} dotId={dotDock.dotId} request={dotGatewayRequest} visible={!panelMaximized} />}
+          {dotDock !== null && dotDockVisible && <DotDock host={dotDock.host} dotId={dotDock.dotId} request={dotGatewayRequest} watchRoom={watchDotRoom} visible={!panelMaximized} />}
           {chatDock !== null && chatDockVisible && <ChatDock key={JSON.stringify([chatDock.host, chatDock.chatId])} host={chatDock.host} chatId={chatDock.chatId} readChat={readChat} />}
         </div>
       </div>
