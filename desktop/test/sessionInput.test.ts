@@ -1081,6 +1081,25 @@ describe("paged thread loading", () => {
     expect(state.transcript?.olderTurnsCursor).toBeNull();
   });
 
+  it("does not apply stream frames from before a reconnect on top of the reloaded transcript", async () => {
+    const frames: Array<() => void> = [];
+    const h = harness(false, (callback) => frames.push(callback));
+    const resumed = (text: string) => ({ thread: { id: "t1", name: "t", preview: "", cwd: "/w", status: { type: "active" },
+      turns: [{ ...turn("turn-1"), status: "inProgress", items: [{ type: "agentMessage", id: "message-1", text }] }] } });
+    h.emitState("connected");
+    const opened = h.session.openThread("t1");
+    await flush();
+    h.replyTo("thread/resume", resumed("Hello ")); await opened;
+    h.receive({ method: "item/agentMessage/delta", params: { threadId: "t1", turnId: "turn-1", itemId: "message-1", delta: "world" } });
+    h.emitState("disconnected"); h.emitState("connected");
+    const reopened = h.session.reopenThread();
+    await flush();
+    h.replyTo("thread/resume", resumed("Hello world")); await reopened;
+    for (const frame of frames.splice(0)) frame();
+    expect(h.state.transcript?.turns[0]?.items).toMatchObject([{ id: "message-1", text: "Hello world" }]);
+    h.session.stop();
+  });
+
   it("treats a turn-list error for a brand-new thread as an empty history", async () => {
     const { session, state, receive, sent, replyTo, emitState } = harness();
     emitState("connected");
