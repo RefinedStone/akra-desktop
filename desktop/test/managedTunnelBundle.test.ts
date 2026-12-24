@@ -31,7 +31,9 @@ async function fixture() {
   const manifest = { schemaVersion: 1, sourceCommit, platform: process.platform, architecture: process.arch, nodeEntry, managerEntry };
   await writeFile(join(source, "bundle.json"), JSON.stringify(manifest));
   const archive = join(root, "runtime.tar.gz");
-  execFileSync("tar", ["-czf", archive, "-C", source, "bundle.json", "manager", "home"]);
+  // Git Bash 의 GNU tar 는 `C:` 를 원격 호스트로 읽는다. 제품과 같은 Windows tar 를 쓴다.
+  const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+  execFileSync(tar, ["-czf", archive, "-C", source, "bundle.json", "manager", "home"]);
   const bytes = await readFile(archive);
   const receipt = { ...manifest, source: "runtime.tar.gz", bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
   const receiptFile = join(root, "tunnel-runtime.json");
