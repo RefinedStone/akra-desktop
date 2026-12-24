@@ -32,7 +32,7 @@
 
 | 개념 | 연결 키 | 영속 위치 | 마지막 값을 쓰는 주체 | 충돌·지연 결과 |
 | --- | --- | --- | --- | --- |
-| 목표 Goal | `goal.id`, `revision`, `plan_version` | Akra home 의 `goals.db` (`goal_book`, 한 행) | `GoalService` 가 `SqliteGoals::save` 로 쓴다 | `generation` CAS. 오래된 쓰기는 `StaleGoalBook` 로 거부한다 |
+| 목표 Goal | `goal.id`, `revision`, `plan_version` | Akra home 의 `goals.db` (`goal_book`, 한 행) | 목표 호스트 (`goal_host.rs`) 가 `GoalService` 로 쓴다 | `generation` CAS. 오래된 쓰기는 `StaleGoalBook` 로 거부한다 |
 | 작업 Task | `GoalTaskKey` (`workspace_id`, `goal_id`, `plan_version`, `task_id`) | Goal 저널, 저장소 planning authority | 목표 조율기 (`goals/advance.rs`) | 다른 `plan_version` 의 결과는 반영하지 않는다 |
 | 시도 Attempt | `ExecutionBinding` (`attempt_id`, `request_id`) | Goal 저널의 `execution` | 목표 조율기 | 요청 하나는 턴 하나에만 묶인다 |
 | 대화 Thread · 턴 Turn | `thread_id`, `turn_id`, `requestKey` | 실행기 저장소 (ChatGPT shim store, app-server) | 실행기 | 같은 `requestKey` 의 다른 입력은 거부한다 |
@@ -40,6 +40,16 @@
 | 관측 Observation | 실행기 신호, 관측 시각 | 메모리, 진단 기록 | 실행기 어댑터 | 관측 만료는 실행 실패가 아니다 |
 | 검증 Verification | `GoalVerificationRecord` (`plan_version`, `task_id`, `attempt`) | Goal 저널 | 목표 검증 (`goals/verify.rs`) | 현재 작업·시도와 다르면 반영하지 않는다 |
 | 승인 Approval | approval id, 권한 세대 | `kernel_events`, Issue Decision 원장 | 저장소 커널 | [issue-human-confirmation](../validation/issue-human-confirmation.md) 의 근거만 사람 승인이다 |
+
+목표 호스트와 실행기의 역할은 다르다 (#3927).
+
+- 목표 호스트는 주기 실행, `goal/*` 요청, 전송 순서를 맡는다. 변경은 한 번에 하나만 한다. Gateway 가 `goal/*` 요청을 목표
+  호스트로 보낸다. ChatGPT 실행기로는 보내지 않는다.
+- 실행기는 `GoalExecutionPort` 로 턴을 보내고 관찰한다. 목표를 바꾸지 않는다. 사람이 턴을 보낼 때만 `GoalTurnGuardPort` 로
+  목표 저널을 읽는다.
+- 실행기는 호출마다 자기 잠금을 짧게 잡는다. 그래서 느린 검증이 도는 동안에도 대화 요청에 답한다.
+- 사람과 목표가 동시에 보내면 하나만 전송된다. 목표 호스트는 예약을 저장한 뒤 보낸다. 실행기는 턴을 저장하기 직전에 다른
+  턴이 시작됐는지, 방이 바뀌었는지 다시 본다. 그러면 `RoomChanged` 로 거부하고, 목표 호스트는 예약을 되돌린다.
 
 ### 1.3 호출 주체와 권한
 
@@ -137,7 +147,7 @@
 | --- | --- | --- | --- |
 | 질문 | 목표 단계의 checkpoint (`decisionQuestion`) | 없음 | 담당 AI |
 | 사용자 답변 | `guidance` | 위임 범위의 원천 | 사람 (`goal/control answer`, `confirmed`) |
-| 조정 AI 답변 | `advice` | 없음. 기존 범위 안의 선택만 | 커널 안의 조정 역할 (`GoalControllerPort::advise`) |
+| 조정 AI 답변 | `advice` | 없음. 기존 범위 안의 선택만 | 커널 안의 조정 역할 (`goals/coordinate.rs`) |
 | 사람 승인 | Issue Decision 원장, 승인 기록 | 특정 행위 | [issue-human-confirmation](../validation/issue-human-confirmation.md) 의 근거 |
 
 - 조정 AI 답변은 `guidance` 나 승인 기록에 쓰지 않는다. 프롬프트에서 `coordinatorAdvice` 로 따로 보이고, "사용자 지시나
@@ -196,7 +206,7 @@
 | --- | --- | --- | --- | --- |
 | 커널 명령 (`set_auto_follow_max_turns` 등) | Gateway `akra/kernel/command` | `akra kernel <scope> <command> [--field value] --json` (같은 Gateway 요청) | 없음 | 저장소 커널 (`NativeClientRuntime`) |
 | 커널 조회 (`history`, `sessions` 등) | Gateway `akra/kernel/query` | `akra kernel query <name> --json`, `akra kernel history --after <n>` | 없음 | 저장소 커널 |
-| 목표 제어 (`goal/control`) | 웹 호스트 `goal/control` | [`akra kernel goal control`](cli-goals.md) | 없음 | `GoalService::control` |
+| 목표 제어 (`goal/control`) | 웹 호스트 접속의 `goal/control` | [`akra kernel goal control`](cli-goals.md) | 없음 | `GoalService::control` |
 | 조정 AI 답변 (`advise`) | 없음 | 없음 | 없음 | 커널 안의 조정 역할만 (6·7 절) |
 
 - MCP 는 외부 서버를 모으는 hub 다. 목표·커널 제어 입구가 없다. MCP 도구로 상태를 바꾸는 경로를 만들지 않는다.
