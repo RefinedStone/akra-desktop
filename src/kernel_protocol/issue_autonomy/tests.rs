@@ -1,12 +1,12 @@
 use super::*;
-use crate::adapter::inbound::kernel_protocol::{
-    CommandRequest, CommandResult, KernelCommand, KernelCommandInput, describe,
-};
 use crate::application::port::inbound::stored_command_port::{StoredCommand, StoredCommandResult};
 use crate::domain::issue_automation::autonomy::IssueAutonomyReady;
 use crate::domain::kernel_spec::{
     CommandCompletion, CommandEffect, CommandIdempotency, CommandScope, CommandState,
     KernelCommandKind, ReasonCode,
+};
+use crate::kernel_protocol::{
+    CommandRequest, CommandResult, KernelCommand, KernelCommandInput, describe,
 };
 use serde_json::{Value, json};
 

@@ -731,7 +731,7 @@ pub(super) fn response(text: &str) -> Option<(u64, Value)> {
 }
 
 pub(super) fn private_kernel_payload(method: &str, text: &str) -> bool {
-    if method == crate::adapter::inbound::kernel_protocol::METHOD_FLEET_ATTENTION {
+    if method == crate::kernel_protocol::METHOD_FLEET_ATTENTION {
         return true;
     }
     matches!(method, "akra/kernel/command" | "akra/kernel/query")

@@ -69,11 +69,9 @@ impl From<TaskAcceptanceCriterion> for CoreTaskAcceptanceCriterion {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapter::inbound::kernel_protocol::tests::{assert_matches_spec, schema_errors};
-    use crate::adapter::inbound::kernel_protocol::{
-        KernelCommand, KernelCommandInput, TaskFields, describe,
-    };
     use crate::application::port::inbound::stored_command_port::StoredCommand;
+    use crate::kernel_protocol::tests::{assert_matches_spec, schema_errors};
+    use crate::kernel_protocol::{KernelCommand, KernelCommandInput, TaskFields, describe};
     use serde_json::json;
 
     #[test]

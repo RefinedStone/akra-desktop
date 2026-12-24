@@ -1,7 +1,4 @@
 use super::*;
-use crate::adapter::inbound::kernel_protocol::{
-    CommandRequest, CommandResult, KernelCommandInput, describe,
-};
 use crate::application::port::inbound::stored_command_port::StoredCommandResult;
 use crate::domain::issue_work::{
     IssueProjectScope, IssueProvider, IssueReference, IssueSharedCopy,
@@ -10,6 +7,7 @@ use crate::domain::kernel_event::KernelEvent as Record;
 use crate::domain::kernel_spec::{
     CommandEffect, CommandIdempotency, CommandState, KernelCommandKind,
 };
+use crate::kernel_protocol::{CommandRequest, CommandResult, KernelCommandInput, describe};
 use serde_json::{Value, json};
 
 fn reference() -> IssueReference {

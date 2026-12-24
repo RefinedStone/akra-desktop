@@ -83,7 +83,7 @@ node scripts/run_native_rust_contracts.mjs --include-members --all-features --ta
   'worker_evidence::' \
   'domain::planning::verification::' \
   'domain::kernel_event::task_verification::' \
-  'adapter::inbound::kernel_protocol::task_verification::' \
+  'kernel_protocol::task_verification::' \
   'kernel_events::tests::task_evidence_receipts_survive_ack_loss_retention_and_reject_changed_payload' \
   'task_evidence_outbox::tests::host_verification_' \
   'application::service::task_verification::tests::' \
@@ -121,7 +121,7 @@ node scripts/run_native_rust_contracts.mjs --include-members --all-features --ta
   'composition::kernel_host::simulation::issue_decision::human_confirmation::autonomy::' \
   'sqlite_issue_automation_store::autonomy::tests::' \
   'application::service::issue_coordinator::tests::auto_delivery::' \
-  'adapter::inbound::kernel_protocol::issue_autonomy::' \
+  'kernel_protocol::issue_autonomy::' \
   'sqlite_planning_authority_adapter::work_orders::tests::permits::delivery_review::auto_delivery::' \
   'domain::issue_automation::arbiter::tests::arbiter_input_fingerprints_reject_missing_or_unbounded_provenance' \
   'domain::issue_automation::arbiter::tests::arbiter_legacy_input_json_keeps_its_bytes_until_a_binding_generation_exists' \
@@ -135,7 +135,7 @@ node scripts/run_native_rust_contracts.mjs --include-members --all-features --ta
   'application::service::issue_intervention::tests::issue_intervention_reserves_internal_autonomy_and_binding_pause_command_ids' \
   'sqlite_planning_authority_adapter::work_orders::tests::permits::action::' \
   'adapter::outbound::issue_assessment_model::tests::denied_actual_dispatch_never_falls_back_to_an_unguarded_backend' \
-  'adapter::inbound::kernel_protocol::issue_binding_pause::' \
+  'kernel_protocol::issue_binding_pause::' \
   'composition::native_client_runtime::tests::binding_pause::' \
   'composition::kernel_host::simulation::issue_decision::human_confirmation::binding_pause::' \
   'kernel_events::tests::binding_pause_receipt_deduplicates_after_retention_and_rejects_changed_payload' \
@@ -152,7 +152,7 @@ node scripts/run_native_rust_contracts.mjs --include-members --all-features --ta
   'application::service::issue_coordinator::tests::jira::' \
   'application::service::issue_feedback::tests::jira::' \
   'sqlite_issue_automation_store::feedback::tests::jira::' \
-  'adapter::inbound::kernel_protocol::issue_automation::triage::tests::' \
+  'kernel_protocol::issue_automation::triage::tests::' \
   'application::port::outbound::planning_work_order_repository_port::tests::jira_' \
   'application::service::parallel_mode::tests::pool::lease::malformed_jira_branch_keys_' \
   'application::service::parallel_mode::distributor::delivery::github::tests::jira_pr_metadata_' \

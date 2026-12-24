@@ -1,7 +1,6 @@
 use super::super::presentation::{IssueListGroupId, IssueListStatusCode};
 use super::super::{IssueListItem, IssuesState};
 use super::*;
-use crate::adapter::inbound::kernel_protocol::{KernelQuery, KernelQueryAnswer, describe};
 use crate::domain::issue_automation::collection::{
     IssueCollectionItem, IssueCollectionPage, IssueTrackedSummary,
 };
@@ -22,6 +21,7 @@ use crate::domain::issue_work::{
     IssueComparisonBasis, IssueFieldHash, IssueProjectScope, IssueProvider, IssueReference,
     IssueSharedCopy,
 };
+use crate::kernel_protocol::{KernelQuery, KernelQueryAnswer, describe};
 use serde_json::{Value, json};
 
 const SHARED_TITLE: &str = "현재 공유 제목";

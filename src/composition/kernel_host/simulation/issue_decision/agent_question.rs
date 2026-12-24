@@ -2,7 +2,6 @@
 //! 거절되고, 사람의 답은 같은 thread 에 한 번 간다. 실행기는 가짜이고 모델 턴은 없다.
 use super::*;
 
-use crate::adapter::inbound::kernel_protocol::CommandResponse;
 use crate::application::port::inbound::stored_command_port::{
     StoredCommandContext, StoredCommandRejection, issue_confirmation::VerifiedHumanConfirmation,
 };
@@ -16,6 +15,7 @@ use crate::domain::issue_automation::coordinator::IssueWorkOrder;
 use crate::domain::issue_automation::execution::{
     IssueExecutionPhase, IssueExecutionQuestion, IssueWorkExecutionObservation,
 };
+use crate::kernel_protocol::CommandResponse;
 use std::sync::atomic::AtomicBool;
 
 const TASK: &str = "fake-task-1";

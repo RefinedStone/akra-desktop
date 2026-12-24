@@ -28,24 +28,6 @@ use super::recorder::{RecordDirection, SessionRecording};
 use crate::adapter::inbound::desktop_confirmation_bridge::{
     protocol::valid_intent, storage::random_id,
 };
-use crate::adapter::inbound::kernel_protocol::{
-    AttachRequest, AttachResponse, CommandRejection, CommandRequest, CommandResponse,
-    CommandResult, ERROR_INVALID_PARAMS, ERROR_KERNEL_TIMEOUT, ERROR_KERNEL_UNAVAILABLE,
-    ERROR_METHOD_NOT_FOUND, ERROR_NOT_ATTACHED, EventNotification, IssueAutomationPolicyState,
-    IssueAutomationState, IssueState, IssuesState, KernelCommand, KernelCommandInput, KernelEvent,
-    KernelProtocolError, KernelQuery, KernelQueryAnswer, METHOD_ATTACH, METHOD_COMMAND,
-    METHOD_DESCRIBE, METHOD_DETACH, METHOD_EVENT, METHOD_QUERY, PROTOCOL_VERSION, ParallelSource,
-    ParallelState, PlanningState, QueryRequest, describe, reason_next,
-};
-use crate::adapter::inbound::kernel_protocol::{
-    ConfirmationPrepareRequest, ConfirmationPrepareResponse, ConfirmationRegisterRequest,
-    ConfirmationRegisterResponse, ConfirmedCommandRequest, METHOD_COMMAND_CONFIRMED,
-    METHOD_CONFIRMATION_PREPARE, METHOD_CONFIRMATION_REGISTER, is_confirmation_method,
-};
-use crate::adapter::inbound::kernel_protocol::{
-    FleetAttention, FleetAttentionRequest, METHOD_FLEET_ATTENTION, issue_decision_attention,
-    snapshot_attention,
-};
 use crate::application::port::inbound::stored_command_port::StoredCommand;
 use crate::application::port::inbound::stored_command_port::issue_confirmation::{
     IssueConfirmationBinding, IssueConfirmationIntent, IssueConfirmationTarget,
@@ -60,6 +42,24 @@ use crate::composition::production::{delegation_runtime, delegation_store};
 use crate::composition::repository_kernel::RepositoryKernelRegistry;
 use crate::domain::issue_automation::collection::IssueCollectionQuery;
 use crate::domain::kernel_event::KernelCommandDescriptor;
+use crate::kernel_protocol::{
+    AttachRequest, AttachResponse, CommandRejection, CommandRequest, CommandResponse,
+    CommandResult, ERROR_INVALID_PARAMS, ERROR_KERNEL_TIMEOUT, ERROR_KERNEL_UNAVAILABLE,
+    ERROR_METHOD_NOT_FOUND, ERROR_NOT_ATTACHED, EventNotification, IssueAutomationPolicyState,
+    IssueAutomationState, IssueState, IssuesState, KernelCommand, KernelCommandInput, KernelEvent,
+    KernelProtocolError, KernelQuery, KernelQueryAnswer, METHOD_ATTACH, METHOD_COMMAND,
+    METHOD_DESCRIBE, METHOD_DETACH, METHOD_EVENT, METHOD_QUERY, PROTOCOL_VERSION, ParallelSource,
+    ParallelState, PlanningState, QueryRequest, describe, reason_next,
+};
+use crate::kernel_protocol::{
+    ConfirmationPrepareRequest, ConfirmationPrepareResponse, ConfirmationRegisterRequest,
+    ConfirmationRegisterResponse, ConfirmedCommandRequest, METHOD_COMMAND_CONFIRMED,
+    METHOD_CONFIRMATION_PREPARE, METHOD_CONFIRMATION_REGISTER, is_confirmation_method,
+};
+use crate::kernel_protocol::{
+    FleetAttention, FleetAttentionRequest, METHOD_FLEET_ATTENTION, issue_decision_attention,
+    snapshot_attention,
+};
 
 pub(super) const KERNEL_METHOD_PREFIX: &str = "akra/kernel/";
 /// 이벤트 스레드가 멈춤 표시를 확인하는 간격이다. `detach` 는 커널이 이벤트 채널을 닫게 하므로 보통 더 빨리 끝난다.
@@ -165,7 +165,7 @@ async fn serve_kernel_requests(
             .respond(request.id, &request.method, &request.text)
             .await;
         if let Some(recording) = &recording
-            && !crate::adapter::inbound::kernel_protocol::is_extension_request(&request.method)
+            && !crate::kernel_protocol::is_extension_request(&request.method)
             && !is_confirmation_method(&request.method)
             && !delegation::private_kernel_payload(&request.method, &request.text)
         {
@@ -258,7 +258,7 @@ impl KernelSession {
             .and_then(|message| message.get("params").cloned())
             .unwrap_or_else(|| json!({}));
         let result = match method {
-            method if crate::adapter::inbound::kernel_protocol::is_extension_request(method) => {
+            method if crate::kernel_protocol::is_extension_request(method) => {
                 self.extension(method, params).await
             }
             METHOD_DESCRIBE => to_result(describe()),
@@ -1025,7 +1025,7 @@ fn protocol_event(event: KernelHostEvent) -> Option<KernelEvent> {
             revision,
             reason,
         } => Some(KernelEvent::IssueDecision(
-            crate::adapter::inbound::kernel_protocol::IssueDecisionChangedState {
+            crate::kernel_protocol::IssueDecisionChangedState {
                 decision: *decision,
                 revision,
                 reason,

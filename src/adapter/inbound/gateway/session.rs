@@ -39,7 +39,6 @@ use super::resource_version::{self, ProviderSession};
 use super::router::{
     ClientTextRoute, refuse_kernel_on_remote_host, respond_to_akra_request, route_client_text,
 };
-use crate::adapter::inbound::kernel_protocol::{is_confirmation_frame, is_confirmation_method};
 use crate::application::port::inbound::git_graph_port::GitGraphPort;
 use crate::application::port::inbound::git_operation_port::GitOperationPort;
 use crate::application::port::inbound::issue_draft_port::IssueDraftPort;
@@ -52,6 +51,7 @@ use crate::application::port::outbound::gateway_upstream_port::{
     GatewayUpstreamPort, GatewayUpstreamReadiness, GatewayUpstreamStream,
 };
 use crate::composition::repository_kernel::RepositoryKernelRegistry;
+use crate::kernel_protocol::{is_confirmation_frame, is_confirmation_method};
 
 /// proxy 는 바이트만 전달하므로 호스트 이름은 의미가 없다. app-server 의 WebSocket 경로이다.
 const UPSTREAM_WEBSOCKET_URL: &str = "ws://localhost/rpc";
@@ -632,9 +632,8 @@ where
                             let sensitive_provider =
                                 provider_credentials::is_provider_method(&method);
                             // 초안과 결정 답의 note에는 가리기 전의 로컬 글이 있다. 녹화에 남기지 않는다.
-                            if !crate::adapter::inbound::kernel_protocol::is_extension_request(
-                                &method,
-                            ) && !is_issue_draft_method(&method)
+                            if !crate::kernel_protocol::is_extension_request(&method)
+                                && !is_issue_draft_method(&method)
                                 && !is_sensitive_issue_command(&method, text.as_str())
                                 && !sensitive_confirmation
                                 && !sensitive_provider
@@ -1053,7 +1052,7 @@ where
             // Passive CLI inspections must not open a Codex connection. Neither
             // branch permits an attach, arbitrary kernel call or issue mutation.
             ClientTextRoute::AkraRequest { id, method }
-                if method == crate::adapter::inbound::kernel_protocol::METHOD_FLEET_ATTENTION =>
+                if method == crate::kernel_protocol::METHOD_FLEET_ATTENTION =>
             {
                 kernel.submit(id, method, text.to_string()).err()
             }

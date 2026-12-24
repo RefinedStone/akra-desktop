@@ -1,12 +1,10 @@
 use super::*;
-use crate::adapter::inbound::kernel_protocol::{
-    KernelQuery, KernelQueryAnswer, QueryRequest, describe,
-};
 use crate::application::port::outbound::issue_automation_policy_source_port::{
     IssueAutomationPolicySourceDocument, IssueAutomationPolicySourcePort,
     IssueAutomationPolicySourceSnapshot,
 };
 use crate::application::service::issue_automation_policy::IssueAutomationPolicyService;
+use crate::kernel_protocol::{KernelQuery, KernelQueryAnswer, QueryRequest, describe};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;

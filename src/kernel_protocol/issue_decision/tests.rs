@@ -1,8 +1,4 @@
 use super::*;
-use crate::adapter::inbound::kernel_protocol::{
-    CommandRequest, CommandResult, KernelCommand, KernelCommandInput, KernelEvent,
-    KernelQueryAnswer, describe,
-};
 use crate::application::port::inbound::stored_command_port::{StoredCommand, StoredCommandResult};
 use crate::domain::issue_automation::IssueAutomationBindingId;
 use crate::domain::issue_automation::collection::{IssueCollectionDetail, IssueCollectionItem};
@@ -10,6 +6,10 @@ use crate::domain::issue_automation::decision::*;
 use crate::domain::issue_automation::policy::IssueAutomationGate;
 use crate::domain::issue_work::{IssueFieldHash, IssueProjectScope, IssueProvider, IssueReference};
 use crate::domain::kernel_event::KernelEvent as Record;
+use crate::kernel_protocol::{
+    CommandRequest, CommandResult, KernelCommand, KernelCommandInput, KernelEvent,
+    KernelQueryAnswer, describe,
+};
 use serde_json::{Value, json};
 
 fn reference() -> IssueReference {
@@ -233,7 +233,7 @@ fn issue_detail_exposes_only_open_shared_requests_at_the_committed_catalog_revis
         }),
     };
     let wire = serde_json::to_value(KernelQueryAnswer::Issue(
-        crate::adapter::inbound::kernel_protocol::IssueState::from_domain(&detail),
+        crate::kernel_protocol::IssueState::from_domain(&detail),
     ))
     .unwrap();
     assert_eq!(wire["revision"], 41);
@@ -357,10 +357,10 @@ fn decision_record_preserves_intervention_epoch_and_reads_legacy_zero_epoch() {
 
 #[test]
 fn decision_history_omits_withheld_text_and_keeps_closed_requests_read_only() {
-    use crate::adapter::inbound::kernel_protocol::issue_interaction::IssueDecisionHistoryState;
     use crate::domain::issue_automation::interaction::{
         IssueDecisionHistory, IssueDecisionResolutionCode,
     };
+    use crate::kernel_protocol::issue_interaction::IssueDecisionHistoryState;
 
     let open = request();
     let answered = open
@@ -486,7 +486,7 @@ fn delivery_review_projects_the_frozen_decision_and_preserves_legacy_json() {
             crate::domain::issue_automation::interaction::IssueDecisionResolutionCode::BasisChanged,
     };
     let history = serde_json::to_value(
-        crate::adapter::inbound::kernel_protocol::issue_interaction::IssueDecisionHistoryState::from(&history),
+        crate::kernel_protocol::issue_interaction::IssueDecisionHistoryState::from(&history),
     )
     .unwrap();
     let current = serde_json::to_value(current).unwrap();
@@ -549,8 +549,8 @@ fn native_confirmation_target_roundtrip_keeps_delivery_basis_and_exact_commit_id
 
 #[test]
 fn arbiter_wait_is_projected_only_for_the_exact_open_decision_without_changing_its_definition() {
-    use crate::adapter::inbound::kernel_protocol::IssueState;
     use crate::domain::issue_automation::arbiter::{IssueArbiterWaitEntry, IssueArbiterWaitReason};
+    use crate::kernel_protocol::IssueState;
     let mut record = request().to_record();
     record.definition.on_timeout = IssueDecisionTimeout::Arbiter;
     record.definition.due_at = Some("2026-11-23T00:00:00Z".to_owned());

@@ -1,13 +1,11 @@
 use super::{MutationOutcome, send_once};
-use crate::adapter::inbound::kernel_protocol::{
-    KernelCommand, KernelQuery, KernelQueryAnswer, QueryRequest,
-};
 use crate::application::port::outbound::kernel_gateway_port::{
     KernelGatewayPort, KernelGatewayReply,
 };
 use crate::domain::conversation::ConversationTurnSteerRequest;
 use crate::domain::kernel_event::{KernelEvent, OperationStatus};
 use crate::domain::kernel_spec::OperationState;
+use crate::kernel_protocol::{KernelCommand, KernelQuery, KernelQueryAnswer, QueryRequest};
 
 pub(super) fn command(request: &ConversationTurnSteerRequest) -> KernelCommand {
     KernelCommand::SteerTurn {

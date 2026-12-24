@@ -1,9 +1,9 @@
 use super::*;
-use crate::adapter::inbound::kernel_protocol::{ERROR_INVALID_PARAMS, KernelQueryAnswer, describe};
 use crate::domain::issue_automation::collection::{IssueCollectionItem, IssueTriageObserveReport};
 use crate::domain::issue_automation::source::{IssueSourceFailure, IssueSourceRead};
 use crate::domain::issue_automation::{IssueAutomationAutonomy, IssueAutomationBindingId};
 use crate::domain::issue_work::{IssueProjectScope, IssueProvider};
+use crate::kernel_protocol::{ERROR_INVALID_PARAMS, KernelQueryAnswer, describe};
 use serde_json::{Value, json};
 
 fn reference() -> IssueReference {

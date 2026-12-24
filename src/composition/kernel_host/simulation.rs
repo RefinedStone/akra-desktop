@@ -3076,14 +3076,14 @@ fn kernel_simulation_records_a_client_turn_failure_without_taking_the_turn_slot(
     let items = records
         .into_iter()
         .filter(|record| matches!(record.event, KernelEvent::ObservedTurnEnded { .. }))
-        .filter_map(crate::adapter::inbound::kernel_protocol::terminal_turn_item)
+        .filter_map(crate::kernel_protocol::terminal_turn_item)
         .map(|item| (item.subject.id, item.cause))
         .collect::<Vec<_>>();
     assert_eq!(
         items,
         [(
             "thread-a".to_string(),
-            crate::adapter::inbound::kernel_protocol::AttentionCause::TurnFailed
+            crate::kernel_protocol::AttentionCause::TurnFailed
         )],
         "only the failure is an attention item; a user interrupt is not"
     );
