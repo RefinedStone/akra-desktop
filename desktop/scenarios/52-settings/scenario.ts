@@ -2,7 +2,7 @@
 // 항목과 단추는 제품의 것이다. 눌러 보면 이 시나리오 안에서 실제로 바뀐다.
 // 열기: `npm run scenario -- 52-settings` · 찍기: `npm run scenario:capture -- 52-settings`
 import type { Scenario, ScenarioStep } from "../../src/renderer/scenario/scenarioBridge";
-import { answer, WORKSPACE } from "./core";
+import { answer, bridge, WORKSPACE } from "./core";
 import { SettingsA } from "./variants/A";
 import { SettingsB } from "./variants/B";
 import { SettingsC } from "./variants/C";
@@ -20,6 +20,7 @@ export const scenario: Scenario = {
   ui: { homeCwd: WORKSPACE },
   stages: [stage("open"), stage("connect"), stage("search"), stage("extensions")],
   answer,
+  bridge,
   variants: [
     { id: "A", label: "A · 목차와 한 묶음", slots: { settings: SettingsA }, stages: each("c52-a") },
     { id: "B", label: "B · 한 줄씩", slots: { settings: SettingsB }, stages: each("c52-b") },
