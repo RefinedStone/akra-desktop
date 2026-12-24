@@ -106,6 +106,13 @@ try {
   await page.getByTestId("task-editor-tab-result").click();
   await page.getByTestId("task-result-pr").filter({ hasText: "PR #42" }).waitFor();
   assert.equal(await page.getByTestId("task-result-pr").count(), 2);
+  // 작업자의 통과 보고가 있어도 Akra 의 확인이 실패하면 실패로 보인다.
+  const criteria = page.getByTestId("task-result-criteria");
+  const criterionRow = criteria.getByRole("listitem");
+  const criteriaHeading = page.getByRole("heading", { name: /^완료 기준/ });
+  assert.equal(await criterionRow.getAttribute("data-tone"), "failed");
+  assert((await criterionRow.innerText()).includes("Akra 의 확인 실패 · 작업자 보고: 통과"));
+  assert.equal(await criteriaHeading.innerText(), "완료 기준 1개 가운데 0개 확인");
   const facts = await page.getByTestId("task-result-facts").textContent();
   assert(facts.includes("완료"));
   assert(facts.includes("통과 0개 · 실패 1개 / 전체 기준 1개"), "worker pass cannot become host pass");
@@ -166,6 +173,10 @@ try {
   assert.equal(await page.getByTestId("task-result-facts").getAttribute("data-current"), "false");
   assert.match(await page.getByTestId("task-result-pr").first().innerText(), /마지막 조회의 관찰/);
   assert((await page.getByTestId("task-result-facts").textContent()).includes("현재 상태 미확인"));
+  // 읽지 못하면 마지막 조회를 현재의 확인처럼 보이지 않는다.
+  assert.equal(await criterionRow.getAttribute("data-tone"), "waiting");
+  assert((await criterionRow.innerText()).includes("마지막 조회: Akra 의 확인 실패"));
+  assert.equal(await criteriaHeading.innerText(), "완료 기준 현재 상태 미확인");
   failResult = false;
   lineageComplete = false;
   await page.getByTestId("task-result-refresh").click();
