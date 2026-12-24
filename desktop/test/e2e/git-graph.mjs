@@ -173,8 +173,13 @@ try {
   await rowWith("Fork point").locator(".git-row-time").click({ button: "right" });
   await chooser.waitFor();
   check("right-click targets the clicked commit, not the previous selection", (await rowWith("Fork point").getAttribute("aria-selected")) === "true" && await chooser.getByTestId("git-action-reset").isVisible());
+  check("the dialog groups the actions and says what each one does", (await chooser.locator("h3").allInnerTexts()).join("|").startsWith("고른 커밋 0개|현재 브랜치 main|작업 트리")
+    && await chooser.getByTestId("git-action-cherry-pick").isDisabled());
   await page.keyboard.press("Escape");
-  await chooser.waitFor({ state: "detached" });
+  await chooser.waitFor({ state: "hidden" });
+  const buttons = await page.locator(".git-actions > .git-action-buttons > button").allInnerTexts();
+  check("the panel keeps one line of actions", buttons.length <= 3 && buttons.at(-1) === "다른 작업…"
+    && (await page.locator(".git-actions").evaluate((element) => element.getBoundingClientRect().height)) <= 48);
   const mod = process.platform === "darwin" ? "Meta" : "Control";
   await page.keyboard.press(mod + "+g");
   await chooser.waitFor();
@@ -222,15 +227,17 @@ try {
 
   await rowWith("Main work").getByRole("checkbox").check();
   await rowWith("Fork point").getByRole("checkbox").check();
-  await page.getByRole("button", { name: "cherry-pick 계획 (2)" }).click();
+  await page.getByRole("button", { name: "고른 커밋 2개 cherry-pick" }).click();
   await page.getByTestId("git-plan-line").filter({ hasText: "충돌 예상: a.txt" }).waitFor();
   check("multi-select previews the submitted commits without execution", planRequests.at(-1).operation.commits.join(",") === [sha(total - 2),sha(total - 3)].join(",") && executeRequests.length === 2);
   await page.getByTestId("git-plan-cancel").click();
   await rowWith("Topic work").locator(".git-row-time").click();
-  await page.getByText("대화형 rebase", { exact: true }).click();
+  const more = page.getByTestId("git-actions-more");
+  await more.click();
+  await page.getByText("순서를 정해 rebase", { exact: true }).click();
   const order = page.getByRole("list", { name: "커밋 적용 순서" });
   await order.getByRole("listitem").nth(1).getByRole("button", { name: /위로 이동/ }).click();
-  await page.getByRole("button", { name: "이 순서로 로컬 rebase 계획" }).click();
+  await page.getByRole("button", { name: "이 순서로 rebase" }).click();
   await page.getByTestId("git-plan-line").filter({ hasText: "충돌 예상: a.txt" }).waitFor();
   const rebase = planRequests.at(-1);
   check("rebase previews the selected base and edited order without applying it",
@@ -239,20 +246,22 @@ try {
     && rebase.operation.commits.join(",") === [sha(total - 3), sha(total - 2)].join(",")
     && executeRequests.length === 2);
   await page.getByTestId("git-plan-cancel").click();
-  await page.getByRole("button", { name: "현재 브랜치에 merge 계획" }).click();
+  await more.click();
+  await page.getByTestId("git-action-merge").click();
   await page.getByTestId("git-plan-line").filter({ hasText: "충돌 예상: a.txt" }).waitFor();
   const merge = planRequests.at(-1);
   check("merge previews the chosen commit without applying it",
     merge.cwd === rebase.cwd && merge.operation.kind === "merge" && merge.operation.source === sha(total - 1)
     && executeRequests.length === 2);
   await page.getByTestId("git-plan-cancel").click();
-  await page.getByRole("button", { name: "작업 트리 stash 계획" }).click();
+  await more.click();
+  await page.getByTestId("git-action-stash").click();
   await page.getByTestId("git-plan-line").filter({ hasText: "작업 트리 변경을 보관합니다" }).waitFor();
   check("stash save previews the open repository without applying",
     planRequests.at(-1).operation.kind === "stash_save" && executeRequests.length === 2);
   await page.getByTestId("git-plan-cancel").click();
   await rowWith("Fork point").locator(".git-row-time").click();
-  await page.getByRole("button", { name: "선택한 stash 적용 계획" }).click();
+  await page.getByRole("button", { name: "stash 적용", exact: true }).click();
   await page.getByTestId("git-plan-line").filter({ hasText: "stash 항목은 보존합니다" }).waitFor();
   const stash = planRequests.at(-1);
   check("stash apply previews the selected object and worktree",

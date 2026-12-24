@@ -1822,9 +1822,12 @@ The Gateway records the external documents that a thread mentions, without a mod
   변경 · 파일 N개" and opens that panel; that count is refreshed when the "변경" panel reads, not by the
   poll. While a plan is open, the graph draws the branch (or `HEAD`) it moves as a dashed label and a
   dashed ring at the commit it moves to. There is no stash group (the Gateway does not read stashes).
-  Since plan 27 G3 the detail of a selected commit has operation buttons: reset the checked-out branch
-  to this commit, check out a local branch that is on this commit, check out the commit without a
-  branch, and move another local branch here. A button reads a plan from `akra/git/plan` and shows it
+  The detail of a selected commit has one line of operation buttons: cherry-pick of the picked commits,
+  check out a local branch that is on this commit, apply this stash (each only when it applies), and
+  "다른 작업…". That button opens the same chooser, which groups every operation (plan 27 G3) by what it
+  changes and says what each one does: the picked commits, the checked-out branch (merge, base
+  realignment, ordered rebase, reset), the worktree (check out, stash), and another local branch (move it
+  here). A button reads a plan from `akra/git/plan` and shows it
   as text (the move, the commits that leave the branch, and the blockers); nothing changes until
   "실행". When the Gateway answers `stale`, the panel shows the new plan and does not run it. A
   finished operation shows one notice line with "되돌리기", and "작업 기록" lists the journal. "실행"

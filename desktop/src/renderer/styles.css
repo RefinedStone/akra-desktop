@@ -1071,25 +1071,6 @@
   gap: var(--space-1-half);
 }
 
-.git-group-plan {
-  align-items: center;
-  margin-bottom: var(--space-1-half);
-  font-size: var(--text-xs);
-}
-
-.git-group-plan small {
-  font-size: inherit;
-}
-
-.git-action-buttons select {
-  max-width: 220px;
-}
-
-/* 커밋을 버릴 수 있는 작업이다. 다른 작업의 뒤에 두고 색으로 구별한다. */
-.git-action-buttons .destructive {
-  color: var(--bad);
-}
-
 /* 계획은 실행 전에 읽는 글이다. 테두리로 단추 줄과 구분한다. */
 .git-plan {
   margin-top: var(--space-1-half);

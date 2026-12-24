@@ -1,0 +1,54 @@
+/* "선택한 커밋 작업" 창이다. 묶음마다 제목이 있고, 한 줄에 단추 하나와 그 뜻이 있다. */
+.dialog.git-choices {
+  width: min(560px, 90vw);
+}
+
+.git-choices header {
+  gap: var(--space-2);
+}
+
+.git-choices-body {
+  max-height: 65vh;
+  padding: var(--space-2) var(--space-4) var(--space-3);
+  overflow-y: auto;
+  font-size: var(--text-s);
+}
+
+.git-choices-body h3 {
+  margin: var(--space-3) 0 var(--space-1);
+  color: var(--text-3);
+  font-size: var(--text-s);
+}
+
+.git-choices-body p {
+  margin: 0;
+}
+
+.git-choice {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-half) 0;
+}
+
+.git-choice > :is(button, select) {
+  justify-content: flex-start;
+  width: 100%;
+}
+
+/* 커밋을 버릴 수 있는 작업이다. 다른 작업의 뒤에 두고 색으로 구별한다. */
+.git-choice [data-danger] {
+  color: var(--bad);
+}
+
+.git-rebase-order {
+  margin: var(--space-1) 0;
+  padding: var(--space-1) var(--space-3);
+  border-left: 2px solid var(--line-strong);
+}
+
+.git-rebase-order ol {
+  margin: var(--space-1) 0;
+  padding-left: var(--space-5);
+}

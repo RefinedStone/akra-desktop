@@ -43,41 +43,41 @@ let app;try{
  await p.getByTestId("connection-phase").filter({hasText:"연결됨"}).waitFor();await p.getByTestId("thread-entry").first().click();await clickTool(p, "git-graph-toggle");
  await p.getByTestId("git-status-strip").filter({hasText:"원격 base가 다시 쓰였습니다: origin/base"}).waitFor();
  const row=(sha)=>p.locator('[data-commit="'+sha+'"]');await row(feature).getByRole("checkbox").check();await row(base).click();
- const inspect=p.getByRole("button",{name:"원격 단계 검토"}),note=(text)=>p.getByRole("status").filter({hasText:text});
- await inspect.click();await note("원격 단계 제외:").filter({hasText:"destination feature matches a protected branch rule"}).waitFor();
+ const more=p.getByTestId("git-actions-more"),inspect=p.getByTestId("git-action-remote-check"),note=(text)=>p.getByRole("status").filter({hasText:text});
+ await more.click();await inspect.click();await note("원격은 바꾸지 않습니다.").filter({hasText:"feature 은(는) 보호 브랜치입니다."}).waitFor();await p.keyboard.press("Escape");
  const source=row(feature).getByTestId("git-graph-ref").filter({hasText:"feature"});await source.dragTo(row(base));
- const plan=p.getByTestId("git-plan");await plan.filter({hasText:"로컬만 변경"}).waitFor();assert.equal(git("show-ref"),initial);assert.equal(executes.length,0);const drag=plans.at(-1).operation;
- await p.getByTestId("git-plan-cancel").click();const keyboard=p.getByRole("button",{name:"이 커밋을 새 base로 계획"});await keyboard.focus();await p.keyboard.press("Enter");await plan.waitFor();assert.deepEqual(plans.at(-1).operation,drag);assert.deepEqual(drag,{kind:"realign",base,commits:[feature]});assert.equal(executes.length,0);
- await plan.getByTestId("git-plan-line").filter({hasText:"원격 단계 제외 · 로컬만 변경합니다."}).waitFor();
+ const plan=p.getByTestId("git-plan");await plan.filter({hasText:"원격은 바꾸지 않습니다."}).waitFor();assert.equal(git("show-ref"),initial);assert.equal(executes.length,0);const drag=plans.at(-1).operation;
+ await p.getByTestId("git-plan-cancel").click();const keyboard=p.getByTestId("git-action-realign");await more.click();await keyboard.focus();await p.keyboard.press("Enter");await plan.waitFor();assert.deepEqual(plans.at(-1).operation,drag);assert.deepEqual(drag,{kind:"realign",base,commits:[feature]});assert.equal(executes.length,0);
+ await plan.getByTestId("git-plan-line").filter({hasText:"원격은 바꾸지 않습니다."}).waitFor();
  // Unprotected: the same keyboard path now carries the reviewed lease of origin/feature.
- await p.getByTestId("git-plan-cancel").click();await operator("remove","feature");await inspect.click();await note("추가 확인 후에만 원격에 반영합니다:").waitFor();
+ await p.getByTestId("git-plan-cancel").click();await operator("remove","feature");await more.click();await inspect.click();await note("를 덮어쓸 수 있습니다.").waitFor();
  // Keep the selected commit and picks while the ref poll observes a different current branch.
  // A reviewed lease belongs to the original branch, not to a new branch with the same HEAD.
  await p.evaluate(()=>Object.defineProperty(document,"visibilityState",{configurable:true,get:()=>"visible"}));
  git("switch","-qc","review-other");
  await p.getByTestId("git-graph-head").filter({hasText:"review-other"}).waitFor({timeout:30000});
- await note("로컬 변경만 계획합니다.").waitFor();
+ await note("로컬만 바꿉니다.").waitFor();
  await keyboard.focus();await p.keyboard.press("Enter");
- await plan.getByTestId("git-plan-line").filter({hasText:"원격 단계 제외 · 로컬만 변경합니다."}).waitFor();
+ await plan.getByTestId("git-plan-line").filter({hasText:"원격은 바꾸지 않습니다."}).waitFor();
  assert.equal(plans.at(-1).operation.publish,undefined);assert.equal(executes.length,0);
  await p.getByTestId("git-plan-cancel").click();
  git("switch","-q","feature");git("branch","-D","review-other");
  await p.getByTestId("git-graph-head").filter({hasText:"feature"}).waitFor({timeout:30000});
- await note("로컬 변경만 계획합니다.").waitFor();
+ await more.click();await note("로컬만 바꿉니다.").waitFor();
  assert.equal(git("show-ref"),initial);
- await inspect.click();await note("추가 확인 후에만 원격에 반영합니다:").waitFor();
- await keyboard.focus();await p.keyboard.press("Enter");await plan.getByTestId("git-plan-line").filter({hasText:"원격 단계:"}).waitFor();
+ await inspect.click();await note("를 덮어쓸 수 있습니다.").waitFor();
+ await keyboard.focus();await p.keyboard.press("Enter");await plan.getByTestId("git-plan-line").filter({hasText:"를 덮어쓸 수 있습니다."}).waitFor();
  const publish=plans.at(-1).operation.publish;assert.deepEqual({...plans.at(-1).operation,publish:undefined},{...drag,publish:undefined});assert.equal(publish.branch,"feature");assert.equal(publish.sha,feature);
- await plan.getByRole("button",{name:"확인: 로컬 묶음 실행"}).click();await p.getByTestId("git-operation-undo").waitFor({timeout:90000});assert.equal(executes.length,1);assert.equal(git("rev-parse","HEAD^"),base);assert.equal(readFileSync(join(repo,"mine"),"utf8"),"my patch");assert.equal(git("rev-parse","main"),base);assert.equal(fixtureGit(origin,["rev-parse","feature"]),feature);
+ await p.getByTestId("git-plan-run").click();await p.getByTestId("git-operation-undo").waitFor({timeout:90000});assert.equal(executes.length,1);assert.equal(git("rev-parse","HEAD^"),base);assert.equal(readFileSync(join(repo,"mine"),"utf8"),"my patch");assert.equal(git("rev-parse","main"),base);assert.equal(fixtureGit(origin,["rev-parse","feature"]),feature);
  const local=git("rev-parse","HEAD");await p.getByTestId("git-operation-log").locator("summary").click();
  // A concurrent remote update must refuse publication without replaying the local group.
  fixtureGit(origin,["update-ref","refs/heads/feature",base,feature]);
- await p.getByRole("button",{name:"이 묶음의 원격 단계 확인"}).click();
- await p.getByText(/로컬은 완료됨. 원격 결과를 확인하십시오:/).waitFor({timeout:90000});
+ await p.getByRole("button",{name:"원격에도 반영…"}).click();
+ await p.getByText(/로컬은 끝났습니다. 원격은 반영하지 못했거나 결과를 모릅니다./).waitFor({timeout:90000});
  assert.equal(fixtureGit(origin,["rev-parse","feature"]),base);
  assert.equal(git("rev-parse","HEAD"),local);assert.equal(executes.length,1);
  fixtureGit(origin,["update-ref","refs/heads/feature",feature,base]);
- await p.getByRole("button",{name:"이 묶음의 원격 단계 확인"}).click();await p.getByText("완료",{exact:true}).waitFor({timeout:90000});assert.equal(fixtureGit(origin,["rev-parse","feature"]),local);
+ await p.getByRole("button",{name:"원격에도 반영…"}).click();await p.getByText("원격에도 반영했습니다.",{exact:true}).waitFor({timeout:90000});assert.equal(fixtureGit(origin,["rev-parse","feature"]),local);
  await p.getByTestId("git-operation-undo").click();await p.getByTestId("git-operation-notice").filter({hasText:/되돌리기 \(reset:.*\) · 완료/}).waitFor({timeout:90000});assert.equal(git("show-ref"),initial);assert.equal(fixtureGit(origin,["rev-parse","feature"]),local);assert(!gateway.receivedMethods.includes("turn/start"));console.error("PASS forced-update hint, protected remote step excluded with reason, drag and keyboard preview, branch review isolation, stale remote lease refusal, grouped replay, SHA-lease publication and local-only undo");
 }finally{if(app)await app.close();await gateway.close();operatorServer.close();
  // Closing Electron stops new requests, but Rust can still be answering the last graph refresh.
