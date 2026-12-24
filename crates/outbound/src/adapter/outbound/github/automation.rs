@@ -3982,3 +3982,5 @@ esac
         path.to_str().expect("test path should be valid UTF-8")
     }
 }
+
+// plan 50 build time sample (after). Never merged.
