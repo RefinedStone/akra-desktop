@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use futures_util::StreamExt;
+use futures_util::stream::BoxStream;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -11,6 +13,8 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::application::port::inbound::goal_host_port::{GoalHostPort, GoalRequestError};
 
 const PREFIX: &str = "goal/";
+/// 목표가 바뀌었다는 신호이다 (#3929). 내용은 없다. 클라이언트가 목록을 다시 읽는다.
+const CHANGED: &str = r#"{"jsonrpc":"2.0","method":"goal/changed","params":{}}"#;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 
@@ -41,6 +45,11 @@ pub(super) fn accept(
         let _ = outbox.send(Message::text(reply)).await;
     });
     true
+}
+
+/// 목표가 바뀔 때마다 이 접속에 알린다.
+pub(super) async fn announce(mut changes: BoxStream<'static, ()>, outbox: &mpsc::Sender<Message>) {
+    while changes.next().await.is_some() && outbox.send(Message::text(CHANGED)).await.is_ok() {}
 }
 
 fn parse(text: &str) -> Option<GoalRequest> {

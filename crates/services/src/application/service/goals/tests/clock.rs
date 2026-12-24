@@ -178,7 +178,7 @@ fn a_look_before_the_next_probe_does_not_use_the_budget() {
             0 => HostEvidence::Settled,
             _ => HostEvidence::Active,
         };
-        let wait = host.advance(&mut driver, now).unwrap();
+        let wait = host.advance(&mut driver, now).unwrap().wait.unwrap();
         assert!(wait >= Duration::from_secs(1), "waited {wait:?}");
     }
     assert_eq!(item(&journal), probed);
@@ -197,7 +197,7 @@ fn a_used_up_budget_waits_for_a_person_even_when_the_answer_ends() {
     book.goals[0].probe_after = Some(i64::MAX);
     journal.save(&mut book).unwrap();
     report(&mut driver, "T1", "done", "ready");
-    let wait = host.advance(&mut driver, 13).unwrap();
+    let wait = host.advance(&mut driver, 13).unwrap().wait.unwrap();
     assert_eq!(wait, Duration::from_secs(30));
     assert!(item(&journal).active.is_some());
 }

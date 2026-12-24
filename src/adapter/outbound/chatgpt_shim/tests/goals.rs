@@ -76,7 +76,7 @@ async fn connect(shim: &GoalShim) -> Client {
         .0
 }
 
-/// The answer to one request. Turn notifications of an earlier send can come first.
+/// The answer to one request. A goal signal and the notifications of an earlier turn can come first.
 async fn answer(client: &mut Client, id: u64, method: &str, params: Value) -> Value {
     let request = json!({"id": id, "method": method, "params": params});
     client
@@ -475,7 +475,7 @@ async fn plan40_goal_readiness_reports_login_and_pinned_account_without_sending(
             connection: None,
         });
     }
-    let login = request(&mut client, 2, "goal/readiness", json!({"threadId":id})).await;
+    let login = answer(&mut client, 2, "goal/readiness", json!({"threadId":id})).await;
     assert_eq!(login["result"], json!({"state":"loginRequired"}));
     {
         let mut status = shim.driver.status.lock().unwrap();
@@ -483,12 +483,12 @@ async fn plan40_goal_readiness_reports_login_and_pinned_account_without_sending(
         status.tunnel.as_mut().unwrap().readiness = Some(TunnelReadiness::Ready);
     }
     assert_eq!(
-        request(&mut client, 3, "goal/readiness", json!({"threadId":id})).await["result"],
+        answer(&mut client, 3, "goal/readiness", json!({"threadId":id})).await["result"],
         json!({"state":"accountMismatch"})
     );
     shim.driver.status.lock().unwrap().account_match = AccountMatch::Match;
     assert_eq!(
-        request(&mut client, 4, "goal/readiness", json!({"threadId":id})).await["result"],
+        answer(&mut client, 4, "goal/readiness", json!({"threadId":id})).await["result"],
         json!({"state":"ready"})
     );
     shim_state(&shim.upstream)
@@ -497,7 +497,7 @@ async fn plan40_goal_readiness_reports_login_and_pinned_account_without_sending(
         .pin_goal_account(id, &format!("{:x}", Sha256::digest(b"other-account")))
         .unwrap();
     assert_eq!(
-        request(&mut client, 5, "goal/readiness", json!({"threadId":id})).await["result"],
+        answer(&mut client, 5, "goal/readiness", json!({"threadId":id})).await["result"],
         json!({"state":"accountMismatch"})
     );
     assert!(shim.driver.submits().is_empty());
@@ -546,6 +546,33 @@ async fn two_connections_get_the_same_goal_control_result_and_refusal() {
 }
 
 #[tokio::test]
+async fn a_goal_change_of_one_connection_tells_the_others_to_read_again_without_content() {
+    let directory = temp_directory("goal-changed");
+    let shim = open_goal_shim(&directory);
+    let mut cli = connect(&shim).await;
+    let mut desktop = connect(&shim).await;
+    let support = answer(&mut desktop, 1, "goal/capabilities", json!({})).await;
+    assert_eq!(support["result"]["announcesChanges"], true);
+    let thread = start_thread(&mut cli, 1).await;
+    let changed = json!({"jsonrpc": "2.0", "method": "goal/changed", "params": {}});
+
+    let plan = json!({"action": "plan", "requestId": "announced", "threadId": thread, "goal": "Private words"});
+    answer(&mut cli, 2, "goal/control", plan).await;
+    assert_eq!(next_message(&mut desktop).await, changed);
+
+    // Reading is not a change: the next message is the answer, not another signal.
+    let list = json!({"action": "list"});
+    answer(&mut cli, 3, "goal/control", list.clone()).await;
+    let read = request(&mut desktop, 4, "goal/control", list).await;
+    assert_eq!(read["result"]["goals"][0]["id"], "announced");
+
+    // The host moves the goal without a request.
+    shim.goals.step();
+    assert_eq!(stored(&directory).goals[0].phase, Phase::Planning);
+    assert_eq!(next_message(&mut desktop).await, changed);
+}
+
+#[tokio::test]
 async fn cli_and_ade_share_room_selection_goal_receipts_and_owner_checks() {
     use crate::adapter::outbound::gateway_kernel_client::goals::over_socket;
     use crate::application::port::goal_protocol::Request;
@@ -568,7 +595,7 @@ async fn cli_and_ade_share_room_selection_goal_receipts_and_owner_checks() {
         .unwrap();
     let thread = opened["thread"]["id"].clone();
     assert_eq!(opened["thread"]["turns"], json!([]));
-    let selected = request(&mut ade, 11, "thread/resume", json!({"threadId":thread})).await;
+    let selected = answer(&mut ade, 11, "thread/resume", json!({"threadId":thread})).await;
     for (key, expected) in [("model", "chatgpt-thinking"), ("reasoningEffort", "xhigh")] {
         assert_eq!(opened[key], expected);
         assert_eq!(selected["result"][key], expected);
@@ -606,14 +633,14 @@ async fn cli_and_ade_share_room_selection_goal_receipts_and_owner_checks() {
             .await
             .is_err()
     );
-    let from_ade = request(&mut ade, 12, "goal/control", plan).await;
+    let from_ade = answer(&mut ade, 12, "goal/control", plan).await;
     assert_eq!(from_cli, from_ade["result"]);
     let goal = &from_cli["goals"][0];
     assert_eq!(goal["threadId"], thread);
     assert_eq!(goal["id"], "cli-goal");
     let pause = json!({"action":"pause", "id":goal["id"], "revision":goal["revision"],
         "requestKey":"cli-goal-pause-0001"});
-    let paused = request(&mut ade, 13, "goal/control", pause.clone()).await;
+    let paused = answer(&mut ade, 13, "goal/control", pause.clone()).await;
     assert_eq!(paused["result"]["replayed"], false);
     let replay = over_socket(&mut cli, Request::Control(pause.clone()))
         .await
@@ -623,7 +650,7 @@ async fn cli_and_ade_share_room_selection_goal_receipts_and_owner_checks() {
     let mut stale = pause.clone();
     stale["requestKey"] = json!("cli-goal-resume-001");
     stale["action"] = json!("resume");
-    let refused = request(&mut ade, 14, "goal/control", stale.clone()).await;
+    let refused = answer(&mut ade, 14, "goal/control", stale.clone()).await;
     let error = over_socket(&mut cli, Request::Control(stale.clone()))
         .await
         .unwrap_err();
@@ -647,7 +674,7 @@ async fn cli_and_ade_share_room_selection_goal_receipts_and_owner_checks() {
     let summary = over_socket(&mut reader, Request::Status("cli-goal".to_owned()))
         .await
         .unwrap();
-    let ade_snapshot = request(&mut ade, 15, "goal/control", json!({"action":"list"})).await;
+    let ade_snapshot = answer(&mut ade, 15, "goal/control", json!({"action":"list"})).await;
     let selected = &ade_snapshot["result"]["goals"][0];
     for key in [
         "id",
@@ -829,11 +856,11 @@ async fn ade_exit_keeps_the_owner_clock_and_restores_both_turns_without_resendin
     let shim = open_goal_shim(&directory);
     // Hold the goal clock until we know the ADE socket has gone away.
     let mut ade = connect(&shim).await;
-    let opened = request(&mut ade, 1, "thread/start", json!({"akraToolHost":null})).await;
+    let opened = answer(&mut ade, 1, "thread/start", json!({"akraToolHost":null})).await;
     let thread = opened["result"]["thread"]["id"].clone();
     assert_eq!(next_message(&mut ade).await["method"], "thread/started");
     let plan = json!({"action":"plan","threadId":thread,"requestId":"ade-exit","goal":"Draft one note","auto":true});
-    let reply = request(&mut ade, 2, "goal/plan", plan.clone()).await;
+    let reply = answer(&mut ade, 2, "goal/plan", plan.clone()).await;
     assert_eq!(reply["result"]["goals"][0]["id"], "ade-exit", "{reply}");
     drop(ade);
     let state = shim_state(&shim.upstream);
@@ -867,12 +894,12 @@ async fn ade_exit_keeps_the_owner_clock_and_restores_both_turns_without_resendin
     assert!(!state.lock().unwrap().may_dispatch("no-such-thread"));
 
     let mut reopened = connect(&shim).await;
-    let list = request(&mut reopened, 3, "goal/control", json!({"action":"list"})).await;
+    let list = answer(&mut reopened, 3, "goal/control", json!({"action":"list"})).await;
     let goal = &list["result"]["goals"][0];
     assert_eq!(goal["id"], "ade-exit");
     assert_eq!(goal["tasks"][0]["id"], "T1");
     assert_eq!(goal["approved"], true);
-    let read = request(
+    let read = answer(
         &mut reopened,
         4,
         "thread/read",
@@ -884,12 +911,12 @@ async fn ade_exit_keeps_the_owner_clock_and_restores_both_turns_without_resendin
     for (turn, (key, _, _)) in turns.iter().zip(&sent) {
         assert_eq!(turn["id"], *key);
     }
-    let replay = request(&mut reopened, 5, "goal/plan", plan).await;
+    let replay = answer(&mut reopened, 5, "goal/plan", plan).await;
     assert_eq!(replay["result"]["goals"].as_array().unwrap().len(), 1);
     // Let the actual owner observe the replay before checking for delayed duplicates.
     tokio::time::sleep(Duration::from_millis(2300)).await;
     assert_eq!(shim.driver.submits(), sent);
-    let after = request(
+    let after = answer(
         &mut reopened,
         6,
         "thread/read",
@@ -928,8 +955,8 @@ async fn first_authenticated_chat_is_eligible_but_legacy_url_cannot_inherit_curr
         };
         let shim = open_goal_shim(&directory);
         let mut ade = connect(&shim).await;
-        let readiness = request(&mut ade, 3, "goal/readiness", json!({"threadId":thread})).await;
-        let admitted = request(&mut ade, 4,"goal/plan",json!({"action":"plan","requestId":"after-chat","goal":"Draft notes","threadId":thread})).await;
+        let readiness = answer(&mut ade, 3, "goal/readiness", json!({"threadId":thread})).await;
+        let admitted = answer(&mut ade, 4,"goal/plan",json!({"action":"plan","requestId":"after-chat","goal":"Draft notes","threadId":thread})).await;
         if legacy {
             assert_eq!(readiness["result"]["state"], "accountUnverified");
             assert!(
