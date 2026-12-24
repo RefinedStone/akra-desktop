@@ -142,6 +142,7 @@ export function ApprovalPrompt({
                 {DECISION_KEY[decision] && <kbd>{DECISION_KEY[decision]}</kbd>}
               </button>
             ))}
+            <span className="approval-more" data-testid="approval-more">아래에 내용이 더 있습니다</span>
           </div>}
         </div>
       ))}
