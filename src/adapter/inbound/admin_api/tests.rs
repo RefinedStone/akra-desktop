@@ -2928,6 +2928,11 @@ async fn admin_html_page_routes_render_live_templates() {
             .await
             .expect("HTML page request should be served");
         assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        assert_eq!(
+            response.headers().get("referrer-policy"),
+            Some(&HeaderValue::from_static("same-origin")),
+            "a form on {uri} must send its own origin, not `null`"
+        );
         let content_type = response
             .headers()
             .get(header::CONTENT_TYPE)
@@ -3631,6 +3636,10 @@ async fn admin_html_draft_routes_render_editor_and_validation_responses() {
         .await
         .expect("editor page request should be served");
     assert_eq!(loaded.status(), StatusCode::OK);
+    assert_eq!(
+        loaded.headers().get("referrer-policy"),
+        Some(&HeaderValue::from_static("same-origin"))
+    );
     let loaded_body = text_body(loaded).await;
     let save_uri = format!("{editor_path}/save");
     let validate_uri = format!("{editor_path}/validate");
