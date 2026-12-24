@@ -42,11 +42,11 @@ Rust 회귀는 실제 helper 구현·private IPC·Gateway 검증·SQLite를 한 
 
 ## 플랫폼과 실행 준비
 
-초기 고정 실행본 `b7de0bcd`까지의 publication journal은 [PrivateRuntimeLease](../../src/adapter/outbound/filesystem/private_runtime_lease.rs)의 Unix 구현을 사용했고, 당시 Windows 실제 경로는 미지원이었다. 아래 초기 Windows 차단 기록은 그 소스에 대한 기록이다.
+초기 고정 실행본 `b7de0bcd`까지의 publication journal은 [PrivateRuntimeLease](../../crates/outbound/src/adapter/outbound/filesystem/private_runtime_lease.rs)의 Unix 구현을 사용했고, 당시 Windows 실제 경로는 미지원이었다. 아래 초기 Windows 차단 기록은 그 소스에 대한 기록이다.
 
-현재 후속 기준 `48b6d49a344890fa53fc2c046694e55484b00156`의 [IssuePublishIntentJournalAdapter](../../src/adapter/outbound/filesystem/issue_publish_intent_journal.rs)는 Windows에서 별도 `windows::PublicationLease`와 private SQLite transaction을 사용한다. 따라서 현재 제품 전체에 Windows publication이 없다고 설명하면 안 된다. 이 변경만으로 실제 Propose 전체 흐름이 검증된 것은 아니다.
+현재 후속 기준 `48b6d49a344890fa53fc2c046694e55484b00156`의 [IssuePublishIntentJournalAdapter](../../crates/outbound/src/adapter/outbound/filesystem/issue_publish_intent_journal.rs)는 Windows에서 별도 `windows::PublicationLease`와 private SQLite transaction을 사용한다. 따라서 현재 제품 전체에 Windows publication이 없다고 설명하면 안 된다. 이 변경만으로 실제 Propose 전체 흐름이 검증된 것은 아니다.
 
-#2857에서 [parallel_mode tests 등록부](../../src/application/service/parallel_mode/tests.rs)를
+#2857에서 [parallel_mode tests 등록부](../../crates/services/src/application/service/parallel_mode/tests.rs)를
 Unix/Windows 양쪽으로 열고, policy fixture에 Windows의 실제 owner-private ACL 설정·검증을
 추가했다. ACK 유실 회귀도 Unix의 lock 파일과 Windows의 SQLite reservation 파일을 각각
 확인하며, Windows에 금지된 legacy lock 파일이 생기지 않는지 단언한다. 현재 9개 시나리오는
@@ -118,9 +118,9 @@ PowerShell Full/Rust 및 Windows CI Bash inventory에 포함된다.
 
 실제 등록 adapter가 task를 commit한 뒤 ACK가 유실되면, 다음 coordinator tick은 일반 등록 복구보다 실행 관찰을 먼저 수행한다. 기존 `execution::apply`는 관찰한 task 계보를 빈 checkpoint에 연결했지만 `Submitted` outbox fact는 만들지 않았다. 이후 등록 복구는 task가 이미 연결됐다고 보고 건너뛰므로 등록 사실이 영구적으로 누락됐다. 기존 단위 시험은 실제 실행 관찰을 조립하지 않아 이 순서를 거치지 않았다.
 
-수정은 [execution.rs](../../src/adapter/outbound/db/sqlite_issue_automation_store/execution.rs)에서 처음 빈 task 목록이 실제 관찰 계보로 채워질 때 공통 `events::append_fact`로 `Submitted`만 기록한다. checkpoint·execution progress·receipt·catalog·outbox를 같은 기존 SQLite transaction에 저장한다. 일반 `events::append` 전체를 호출하지 않아 불필요한 permit fact를 추가하지 않는다. 기존 계보와 보완 task 추가에는 등록 이벤트를 소급 생성하지 않는다.
+수정은 [execution.rs](../../crates/outbound/src/adapter/outbound/db/sqlite_issue_automation_store/execution.rs)에서 처음 빈 task 목록이 실제 관찰 계보로 채워질 때 공통 `events::append_fact`로 `Submitted`만 기록한다. checkpoint·execution progress·receipt·catalog·outbox를 같은 기존 SQLite transaction에 저장한다. 일반 `events::append` 전체를 호출하지 않아 불필요한 permit fact를 추가하지 않는다. 기존 계보와 보완 task 추가에는 등록 이벤트를 소급 생성하지 않는다.
 
-실제 DB 회귀는 [registration_recovery.rs](../../src/adapter/outbound/db/sqlite_issue_automation_store/execution/tests/registration_recovery.rs)에 있다.
+실제 DB 회귀는 [registration_recovery.rs](../../crates/outbound/src/adapter/outbound/db/sqlite_issue_automation_store/execution/tests/registration_recovery.rs)에 있다.
 
 - 최초 복구, adapter 재생성, 같은 관찰 반복, ACK 이후 실행 진행·보완 계보 관찰에서 같은 `Submitted` 한 행을 유지한다.
 - 이미 task 계보가 있는 checkpoint에는 `Submitted`를 소급 생성하지 않는다.
@@ -238,7 +238,7 @@ full tick의 gate 취득·시험 이슈 action 계산·질문 저장 이벤트�
 - 구현 worker 1회
 - 공식 완료를 반영하는 planning worker 1회 이상
 
-[parallel_mode/orchestrator_loop.rs](../../src/application/service/parallel_mode/orchestrator_loop.rs)의 `run_parallel_dispatch_official_completion`은 [planning worker orchestration](../../src/application/service/planning/worker/orchestration.rs)을 거쳐 [AppServerPlanningWorkerAdapter](../../src/adapter/outbound/app_server/planning_worker.rs)를 호출한다. [app_server 구현](../../src/adapter/outbound/app_server/mod.rs)의 `run_hidden_planning_thread_stream`은 실제 모델 턴을 시작한다. 조사 시점의 planning 모델 상수는 `gpt-5.4`다.
+[parallel_mode/orchestrator_loop.rs](../../crates/services/src/application/service/parallel_mode/orchestrator_loop.rs)의 `run_parallel_dispatch_official_completion`은 [planning worker orchestration](../../crates/services/src/application/service/planning/worker/orchestration.rs)을 거쳐 [AppServerPlanningWorkerAdapter](../../crates/outbound/src/adapter/outbound/app_server/planning_worker.rs)를 호출한다. [app_server 구현](../../crates/outbound/src/adapter/outbound/app_server/mod.rs)의 `run_hidden_planning_thread_stream`은 실제 모델 턴을 시작한다. 조사 시점의 planning 모델 상수는 `gpt-5.4`다.
 
 현재 계획 작업자는 같은 app-server 연결에서 모델 목록을 확인한다. `gpt-5.4`가 `medium`을 지원하면 기존 모델을 사용한다. 그 외에는 app-server가 스레드에 적용한 기본 모델을 확인한다. 목록에서 그 모델의 `medium` 지원을 확인한 뒤에만 첫 턴을 시작한다. [모델 호출 없이 확인한 계정 목록과 기본값](https://github.com/RefinedStone/akra-desktop/issues/2555#issuecomment-7573521847)
 

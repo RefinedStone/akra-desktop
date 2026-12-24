@@ -24,7 +24,7 @@
 cargo test --locked --lib chatgpt_shim::host::recovery_baseline -- --nocapture
 ```
 
-[공통 시험](../../src/adapter/outbound/chatgpt_shim/host/recovery_baseline.rs)은 JSONL v1을
+[공통 시험](../../crates/outbound/src/adapter/outbound/chatgpt_shim/host/recovery_baseline.rs)은 JSONL v1을
 임시 폴더에 만들고 실제 ADE shim의 `submit`과 `sample`을 쓴다. 서버·모델 호출은 없다.
 가짜 시계에서 요청 1~120은 실행 중 응답 후 종료, 121~238은 상태 조회, 239는 실행 중이다.
 `bound` 1 + 요청·응답 239쌍 + 종료 120 = 599행이다. 허용된 숫자 필드의 자릿수로 UTF-8과

@@ -5,12 +5,18 @@ use crate::application::port::inbound::issue_form_install_port::{
 use crate::application::port::outbound::github_automation_port::{
     GithubAutomationCapabilities, GithubAutomationPort, GithubAutomationPullRequest,
 };
+use crate::application::port::outbound::issue_form_repository_port::{
+    ISSUE_FORM_PATH, IssueFormInstallPhase, IssueFormInstallSaveResult, IssueFormPreparation,
+    IssueFormRepositoryPort, IssueFormTarget, StoredIssueFormInstall,
+};
 use crate::application::service::issue_form_install::{ISSUE_FORM_ASSET, IssueFormInstallService};
+use anyhow::{Result, bail};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-mod ref_contention;
 
 struct Fixture {
     root: PathBuf,
@@ -725,27 +731,4 @@ fn a_symlink_form_or_private_journal_ref_is_rejected_without_touching_the_target
     );
     assert_eq!(github.pushes.load(Ordering::SeqCst), 0);
     assert_eq!(fs::read_to_string(&sentinel).unwrap(), "unchanged");
-}
-
-#[test]
-fn git_version_gate_accepts_platform_suffixes_and_rejects_older_durability_contracts() {
-    assert!(supported_git_version("git version 2.43.0"));
-    assert!(supported_git_version("git version 2.53.0.windows.1"));
-    assert!(!supported_git_version("git version 2.42.9"));
-    assert!(!supported_git_version("unknown"));
-}
-
-#[cfg(windows)]
-#[test]
-fn git_arguments_keep_unc_roots_and_do_not_reinterpret_other_extended_paths() {
-    assert_eq!(
-        git_path_argument(r"\\?\UNC\server\share\project\.git"),
-        r"\\server\share\project\.git"
-    );
-    assert_eq!(
-        git_path_argument(r"\\?\C:\workspace\project\.git"),
-        r"C:\workspace\project\.git"
-    );
-    let other_extended = r"\\?\Volume{synthetic-volume}\project\.git";
-    assert_eq!(git_path_argument(other_extended), other_extended);
 }

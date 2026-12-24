@@ -1,15 +1,16 @@
-use std::sync::{
-    Mutex,
-    atomic::{AtomicUsize, Ordering},
-};
-
 use super::*;
 use crate::adapter::outbound::db::sqlite_pr_review_journal::ReviewJournal;
 use crate::application::port::outbound::github_review_poller_port::GithubReviewPollerPort;
-use crate::application::port::outbound::pr_review_port::ReviewOutput;
+use crate::application::port::outbound::pr_review_port::{
+    CommentReservation, DefensivePrReviewBackend, PrReviewGithubPort, PrReviewJournalPort,
+    ReviewInput, ReviewOutput, ReviewProgress, ReviewRevision,
+};
 use crate::application::service::github_review_poller_service::GithubReviewPollerService;
-use crate::domain::github_review::GithubPullRequestActivitySnapshot;
-use crate::domain::pr_review::StoredPrReview;
+use crate::domain::github_review::{GithubPullRequestActivitySnapshot, GithubPullRequestTarget};
+use crate::domain::pr_review::{ReviewMode, ReviewRecord, StoredPrReview};
+use anyhow::{Result, ensure};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 const HEAD: &str = "1111111111111111111111111111111111111111";
 const NEXT: &str = "2222222222222222222222222222222222222222";

@@ -1,49 +1,8 @@
-use super::distributor::load_distributor_queue_records;
-#[cfg(unix)]
-use super::transition_slot_lease;
 use super::{
-    DEFAULT_PARALLEL_MODE_INTEGRATION_BRANCH, DEFAULT_POOL_SIZE, DEFAULT_PUSH_REMOTE_NAME,
-    MAX_AGENT_BRANCH_SLUG_LEN, ParallelModeCapabilityKey, ParallelModeCapabilitySnapshot,
-    ParallelModeCapabilityState, ParallelModeReadinessSnapshot, ParallelModeReadinessState,
-    ParallelModeService, PoolSlotCleanupIdentity, acquire_pool_mutation_lock,
-    agent_session_detail_record_path, allocate_agent_branch_name, build_pool_board,
-    cleanup_slot_to_ref_with_hooks, command_succeeds, delete_cleaned_slot_branch_if_unchanged,
-    derive_default_pool_root, derive_integration_worktree_path, detect_canonical_repo_root,
-    inspect_akra_branch, inspect_authority_store, inspect_gh_auth, inspect_gh_binary,
-    inspect_git_worktree, inspect_planning_projection, inspect_push_remote,
-    inspect_slot_git_status, install_after_distributor_enqueue_pool_busy_hook,
-    install_after_distributor_enqueue_preflight_hook,
-    install_after_normalization_quarantine_move_hook, install_before_distributor_cleanup_lock_hook,
-    install_before_normalization_quarantine_hook, lease_session_key, local_branch_ref,
-    normalization_quarantine_path, normalize_parallel_mode_integration_branch,
-    parallel_mode_integration_branch_for_repo, parse_https_remote,
-    read_agent_session_detail_record, reconcile_pool_board, record_assigned_session_detail,
-    record_running_session_detail, remote_branch_name, remote_tracking_branch_ref,
-    reset_slot_worktree_to_ref, resolve_parallel_mode_integration_branch,
-    resolve_parallel_mode_integration_branch_strict, resolve_parent_high_risk_opt_in,
-    resolve_workspace_slot_lease, run_command, sanitize_task_slug, short_branch_slug_hash, slot_id,
-    slot_lease_file_path, write_slot_lease,
+    DEFAULT_POOL_SIZE, DEFAULT_PUSH_REMOTE_NAME, MAX_AGENT_BRANCH_SLUG_LEN, ParallelModeService,
+    local_branch_ref, parallel_mode_integration_branch_for_repo, remote_branch_name,
+    remote_tracking_branch_ref,
 };
-#[cfg(unix)]
-use super::{
-    install_before_normalization_atomic_rename_hook,
-    install_before_normalization_staging_provision_hook,
-};
-
-#[test]
-fn high_risk_delivery_opt_ins_accept_only_exact_parent_environment_values() {
-    for variable in [
-        "AKRA_PARALLEL_AUTONOMOUS_DELIVERY",
-        "AKRA_PARALLEL_ALLOW_PUBLIC_REPOSITORY",
-    ] {
-        assert!(!resolve_parent_high_risk_opt_in(variable, None).unwrap());
-        assert!(resolve_parent_high_risk_opt_in(variable, Some("1")).unwrap());
-        assert!(!resolve_parent_high_risk_opt_in(variable, Some("0")).unwrap());
-        for invalid in ["", "true", " 1 ", "01"] {
-            assert!(resolve_parent_high_risk_opt_in(variable, Some(invalid)).is_err());
-        }
-    }
-}
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter;
 use crate::application::port::outbound::github_automation_port::{
@@ -58,24 +17,68 @@ use crate::application::port::outbound::planning_authority_port::{
 use crate::application::port::outbound::planning_task_repository_port::{
     PlanningTaskAuthorityCommit, PlanningTaskRepositoryPort,
 };
+use crate::application::service::parallel_mode::branch_names::{
+    allocate_agent_branch_name, sanitize_task_slug, short_branch_slug_hash,
+};
+use crate::application::service::parallel_mode::distributor::delivery::install_before_distributor_cleanup_lock_hook;
+use crate::application::service::parallel_mode::distributor::store::load_distributor_queue_records;
+use crate::application::service::parallel_mode::distributor::{
+    install_after_distributor_enqueue_pool_busy_hook,
+    install_after_distributor_enqueue_preflight_hook,
+};
+use crate::application::service::parallel_mode::pool::allocation_lock::acquire_pool_mutation_lock;
+use crate::application::service::parallel_mode::pool::cleanup::{
+    PoolSlotCleanupIdentity, cleanup_slot_to_ref_with_hooks,
+    delete_cleaned_slot_branch_if_unchanged, reset_slot_worktree_to_ref,
+};
+#[cfg(unix)]
+use crate::application::service::parallel_mode::pool::lease_store::transition_slot_lease;
+use crate::application::service::parallel_mode::pool::lease_store::{
+    slot_lease_file_path, write_slot_lease,
+};
+#[cfg(unix)]
+use crate::application::service::parallel_mode::pool::normalization_recovery::install_before_normalization_atomic_rename_hook;
+#[cfg(unix)]
+use crate::application::service::parallel_mode::pool::normalization_recovery::install_before_normalization_staging_provision_hook;
+use crate::application::service::parallel_mode::pool::normalization_recovery::{
+    install_after_normalization_quarantine_move_hook, install_before_normalization_quarantine_hook,
+    normalization_quarantine_path,
+};
+use crate::application::service::parallel_mode::pool::paths::{
+    derive_default_pool_root, derive_integration_worktree_path, inspect_slot_git_status,
+};
+use crate::application::service::parallel_mode::pool::{
+    build_pool_board, detect_canonical_repo_root, reconcile_pool_board,
+    resolve_workspace_slot_lease, slot_id,
+};
+use crate::application::service::parallel_mode::readiness::{
+    command_succeeds, inspect_akra_branch, inspect_authority_store, inspect_gh_auth,
+    inspect_gh_binary, inspect_git_worktree, inspect_planning_projection, inspect_push_remote,
+    parse_https_remote, run_command,
+};
+use crate::application::service::parallel_mode::session_detail::store::{
+    agent_session_detail_record_path, read_agent_session_detail_record,
+};
+use crate::application::service::parallel_mode::session_detail::{
+    lease_session_key, record_assigned_session_detail, record_running_session_detail,
+};
 use crate::application::service::planning::{
     PlanningApplicationProjection, PlanningRuntimeProjection,
 };
 use crate::domain::parallel_mode::{
     ParallelModeAgentSessionDetailSnapshot, ParallelModeAutomationTrigger,
+    ParallelModeCapabilityKey, ParallelModeCapabilitySnapshot, ParallelModeCapabilityState,
     ParallelModeDispatchBlockReason, ParallelModeDispatchCommandSnapshot,
     ParallelModePoolResetPolicy, ParallelModePoolResetSlotAction, ParallelModePoolResetSlotOutcome,
-    ParallelModePoolSlotState, ParallelModeQueueItemState, ParallelModeSlotLeaseRequest,
-    ParallelModeSlotLeaseSnapshot, ParallelModeSlotLeaseState, ParallelModeSupervisorState,
-    ParallelModeTaskDispatchBlockSnapshot,
+    ParallelModePoolSlotState, ParallelModeQueueItemState, ParallelModeReadinessSnapshot,
+    ParallelModeReadinessState, ParallelModeSlotLeaseRequest, ParallelModeSlotLeaseSnapshot,
+    ParallelModeSlotLeaseState, ParallelModeSupervisorState, ParallelModeTaskDispatchBlockSnapshot,
 };
-use crate::domain::planning::RESULT_OUTPUT_FILE_PATH;
 use crate::domain::planning::{
-    PostTurnContinuationGate, PriorityQueueProjection, PriorityQueueTask, TaskActor,
-    TaskAuthorityDocument, TaskDefinition, TaskStatus,
+    PostTurnContinuationGate, PriorityQueueProjection, PriorityQueueTask, RESULT_OUTPUT_FILE_PATH,
+    TaskActor, TaskAuthorityDocument, TaskDefinition, TaskStatus,
 };
 use std::collections::BTreeMap;
-use std::fs;
 #[cfg(windows)]
 use std::fs::OpenOptions;
 #[cfg(windows)]
@@ -84,8 +87,8 @@ use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{fs, thread};
 
 const POOL_BASELINE_BRANCH: &str = "prerelease";
 const TEST_BRANCH_INSTANCE_ID: &str = "0000000000000001";
@@ -835,9 +838,18 @@ fn readiness_inspectors_cover_gh_planning_authority_and_command_edges() {
 
     assert_eq!(parse_https_remote("https:///owner/repo"), None);
     assert_eq!(parse_https_remote("https://github.com/"), None);
+    // adapter 는 다른 crate 의 제품 규칙을 쓴다. 이름만 준 `sh` 는 거부하므로 git 으로 출력을 확인한다.
+    assert_eq!(
+        run_command(
+            "git",
+            ["rev-parse", "--sq-quote", "readiness"],
+            Some("/tmp")
+        ),
+        Some("'readiness'".to_string())
+    );
     assert_eq!(
         run_command("sh", ["-c", "printf readiness"], Some("/tmp")),
-        Some("readiness".to_string())
+        None
     );
 }
 
@@ -2331,6 +2343,7 @@ impl GithubAutomationPort for GitBackedGithubAutomationPort {
 // 조합한다. 이렇게 해야 application layer contract는 가짜로 통제하면서 worktree
 // 조작은 production adapter 경로와 같은 방식으로 검증된다.
 fn test_parallel_mode_service() -> ParallelModeService {
+    crate::test_utils::install_test_runtime_roots();
     ParallelModeService::new(
         Arc::new(SqlitePlanningAuthorityAdapter::new()),
         Arc::new(FakeGithubAutomationPort::ready()),
@@ -2392,23 +2405,6 @@ mod pr_validation_service;
 mod runtime_events;
 mod supervisor;
 
-// HTTPS remote parsing은 git credential fill에 넘길 host/path 정규화의 narrow contract다.
-// SSH remote는 credential fill 대상이 아니므로 push dry-run probe가 별도로 다룬다.
-#[test]
-fn parse_https_remote_extracts_host_and_path() {
-    assert_eq!(
-        parse_https_remote("https://github.com/RefinedStone/codex-exec-loop.git"),
-        Some((
-            "github.com".to_string(),
-            "RefinedStone/codex-exec-loop.git".to_string()
-        ))
-    );
-    assert_eq!(
-        parse_https_remote("git@github.com:RefinedStone/codex-exec-loop.git"),
-        None
-    );
-}
-
 #[test]
 fn inspect_akra_branch_uses_repo_configured_push_remote() {
     let _guard = crate::test_utils::process_environment_mutex()
@@ -2433,18 +2429,6 @@ fn inspect_akra_branch_uses_repo_configured_push_remote() {
 }
 
 #[test]
-fn parallel_mode_integration_branch_parser_accepts_git_branch_names() {
-    assert_eq!(
-        normalize_parallel_mode_integration_branch(Some("pre-release")),
-        Some("pre-release".to_string())
-    );
-    assert_eq!(
-        normalize_parallel_mode_integration_branch(Some("release/candidate")),
-        Some("release/candidate".to_string())
-    );
-}
-
-#[test]
 fn parallel_mode_integration_branch_uses_repo_local_configuration() {
     let repo = TempGitRepo::new("configured-integration-branch");
     run_git(
@@ -2457,60 +2441,4 @@ fn parallel_mode_integration_branch_uses_repo_local_configuration() {
             .expect("configured integration branch should be valid"),
         "pre-release"
     );
-}
-
-#[test]
-fn parallel_mode_integration_branch_resolution_prefers_env_then_repo_config_then_default() {
-    assert_eq!(
-        resolve_parallel_mode_integration_branch(Some("release/env"), Some("pre-release")),
-        "release/env"
-    );
-    assert_eq!(
-        resolve_parallel_mode_integration_branch(None, Some("pre-release")),
-        "pre-release"
-    );
-    assert_eq!(
-        resolve_parallel_mode_integration_branch(None, None),
-        DEFAULT_PARALLEL_MODE_INTEGRATION_BRANCH
-    );
-}
-
-#[test]
-fn explicit_invalid_integration_branch_never_falls_back_to_another_target() {
-    assert!(
-        resolve_parallel_mode_integration_branch_strict(Some("bad branch"), Some("pre-release"))
-            .is_err()
-    );
-    assert!(resolve_parallel_mode_integration_branch_strict(None, Some("../oops")).is_err());
-    assert_eq!(
-        resolve_parallel_mode_integration_branch_strict(Some(""), Some("pre-release")),
-        Ok("pre-release".to_string())
-    );
-}
-
-#[test]
-fn parallel_mode_integration_branch_parser_rejects_invalid_values() {
-    for value in [
-        "",
-        "HEAD",
-        "@",
-        "../oops",
-        "bad branch",
-        "topic.lock",
-        "topic@{1}",
-        " topic",
-        "topic ",
-        "topic//child",
-        ".hidden",
-        "topic/.hidden",
-        "topic/part.lock/child",
-        "topic/control\u{1f}",
-        "topic/delete\u{7f}",
-    ] {
-        assert_eq!(
-            normalize_parallel_mode_integration_branch(Some(value)),
-            None,
-            "value `{value}` should be rejected"
-        );
-    }
 }

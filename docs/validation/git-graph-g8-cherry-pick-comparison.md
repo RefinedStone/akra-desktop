@@ -10,9 +10,9 @@ Windows에서는 약 97 ms 늘렸다. [이슈 #3485](https://github.com/RefinedS
 서로 갈라진 두 브랜치, 충돌 없는 커밋 12개, 빈 커밋, 충돌과 후속 커밋을 만든다.
 같은 OS에서 같은 커밋 집합을 두 경로에 적용한다. 시스템과 사용자 Git 설정을 비활성화한다.
 
-미리보기 비교는 [현재 구현](../../src/adapter/outbound/git/workspace/cherry_pick.rs)의
+미리보기 비교는 [현재 구현](../../crates/outbound/src/adapter/outbound/git/workspace/cherry_pick.rs)의
 topological 순서, `git cherry`, `merge-tree` 분류를 재현한다. 기존 적용 비교는
-[`pick_one`](../../src/adapter/outbound/git/workspace.rs)의 Git 명령으로 커밋을 하나씩 적용한다.
+[`pick_one`](../../crates/outbound/src/adapter/outbound/git/workspace.rs)의 Git 명령으로 커밋을 하나씩 적용한다.
 후보 비교는 `commit-tree`로 객체를 만든 뒤 예상 이전 SHA를 명시해 `update-ref`를 한 번 호출한다.
 스크립트는 Git 명령을 직접 호출하므로 Akra 앱이나 Rust 작업 일지의 실행 시간은 측정에서 빠진다.
 
@@ -24,7 +24,7 @@ topological 순서, `git cherry`, `merge-tree` 분류를 재현한다. 기존 �
 | 기준 ref 이동 | 예상 이전 SHA로 ref 갱신을 시도하니 Git이 요청을 거부했고 이동한 ref를 보존했다. |
 | 체크아웃된 ref 갱신 | ref 갱신은 성공했다. 새 `HEAD`와 이전 인덱스 사이에 차이가 생겼다. |
 
-현재 [서비스](../../src/application/service/git_operation/sequence_start.rs)는 보호 규칙과
+현재 [서비스](../../crates/services/src/application/service/git_operation/sequence_start.rs)는 보호 규칙과
 작업 일지를 사용해 시작 위치와 각 커밋을 확인한다. 이 경로를 유지하면 기준 ref가 움직였을 때의
 중단, 충돌 일시정지, 그룹 복구 계약을 계속 쓸 수 있다. G8 후보는 제품에 연결하지 않는다.
 

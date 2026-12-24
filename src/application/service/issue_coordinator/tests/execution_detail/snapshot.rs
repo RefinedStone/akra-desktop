@@ -2,7 +2,7 @@ use super::*;
 use crate::application::port::outbound::issue_automation_store_port::IssueExecutionSaveResult;
 use crate::application::port::outbound::issue_feedback_store_port::IssueFeedbackStorePort;
 use crate::application::service::issue_collection::IssueDetailSnapshotChanged;
-use crate::application::service::issue_feedback::tests::support::{FakeStore, pending_record};
+use crate::application::service::issue_feedback::test_support::{FakeStore, pending_record};
 use crate::domain::issue_automation::collection::IssueFeedbackDetailReason;
 use crate::domain::issue_automation::feedback::IssueFeedbackIntentState;
 use std::sync::atomic::AtomicUsize;

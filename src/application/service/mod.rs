@@ -1,121 +1,297 @@
-pub mod issue_creation;
-/*
- * service 모듈은 화면이나 저장소 세부사항을 모르는 유스케이스 묶음이다.
- * 각 service는 domain 모델과 outbound port를 조합하고, adapter는 이 공개 진입점만 호출한다.
- */
-pub mod admin_debug_harness;
-pub mod app_server_prompt_log_query;
-pub mod goal_orchestration;
-pub mod kernel_command;
-// stored_command 는 저장 명령을 planning 서비스로 실행한다 (plan 18 K4-9d).
-pub mod stored_command;
-pub mod task_delivery_evidence;
-pub mod task_evidence;
-pub(crate) mod task_evidence_maintenance;
-pub mod task_verification;
-// conversation_service는 사용자 turn과 app-server 스트림을 대화 단위로 조율한다.
-pub mod conversation_service;
-// github_review_poller_service는 GitHub review thread 상태를 polling 유스케이스로 묶는다.
-pub(crate) mod delegation;
-pub mod github_review_poller_service;
-pub mod pr_review;
-// review_center는 approval/review inbox와 thread/history 조회를 application read facade로 묶는다.
-pub mod review_center;
-// manual_prompt_preparation은 TUI가 직접 bootstrap/intake를 조립하지 않게 하는 application preflight다.
-pub mod manual_prompt_preparation;
-// MCP hub service 는 등록부 확인, 도구 검색, 결과 축약을 맡는다.
-pub mod mcp_hub;
-pub mod mcp_write_approval;
-// issue_handoff 는 원격 이슈를 AI 전달 정책으로 가려 인계의 공유본을 만든다 (#2428).
-pub mod issue_collection;
-pub mod issue_comment_command;
-pub mod issue_coordinator;
-pub mod issue_feedback;
-pub mod issue_handoff;
-// issue_code_validator 는 사용자가 승인한 코드 검증기를 실행하고 필수 검증기 실패로 게시를 막는다 (#2431).
-pub mod issue_code_validator;
-// issue_draft 는 정책, 템플릿, 검증, 마스킹, 기록 뒤의 게시를 이슈 초안 명령으로 잇는다 (#2426).
-pub mod issue_decision;
-pub mod issue_draft;
-// issue_masking 은 공개 정책에 따라 제목과 본문의 민감 구간을 버리거나 표식으로 가린다 (#2419).
-pub mod issue_masking;
-// issue_publish 는 승인한 공유본으로 기존 이슈를 고친다. 쓰기 직전에 원격을 다시 읽는다 (#2423).
-pub mod issue_publish;
-// issue_publish_journal 은 게시 의도를 기록한 뒤에만 쓰고, 재조회로 결과를 확인한다 (#2424).
-pub mod issue_publish_journal;
-// issue_policy 는 이슈 정책 파일을 검증하고 사용자 < 프로젝트 순서로 합친다 (#2416).
-pub mod issue_policy;
-// 자동화 정책은 별도 파일과 사용자 권한 제한으로 해석한다 (#2540).
-pub mod issue_automation_policy;
-pub mod issue_autonomy;
-pub mod issue_binding_admission;
-pub mod issue_binding_pause;
-pub mod issue_interactions;
-pub mod issue_timeline;
-pub mod issue_triage;
-// Telegram 의 이슈 결정 알림이다 (IA8-3).
-pub mod telegram_issue_notification;
-// issue_validation 은 초안 검증과 게시 관문이다. 둘 다 같은 domain 규칙을 부른다 (#2418).
-pub mod issue_validation;
-// issue_review 는 검증된 공유 초안을 모델에 보내고 구조화된 권고를 돌려준다 (#2430).
-pub mod issue_review;
-// issue_template 은 Markdown 템플릿과 YAML Issue Form 의 필수 입력을 해석한다 (#2417).
-pub mod issue_template;
-// parallel_agent_profile은 병렬 agent의 이름, 역할, avatar, persona prompt 설정을 관리한다.
-pub mod parallel_agent_profile;
-// parallel_mode는 여러 worktree/agent lane을 만들고 배분하는 application 흐름이다.
-pub mod parallel_mode;
-// post_turn_decision은 턴 완료 후 auto-follow, parallel continuation, operator alert를 분리해 결정한다.
-pub(crate) mod post_turn_decision;
-// post_turn_evaluation은 완료된 turn 뒤 planning/parallel 후속 평가를 UI 없는 application effect로 실행한다.
-pub mod post_turn_evaluation;
-// planning은 작업 방향, queue, worker 실행, control 명령을 한 도메인 흐름으로 묶는다.
-pub mod planning;
-// prompt_component는 사용자에게 보이지 않는 prompt 조각을 service 내부에서 재사용하게 한다.
-pub(crate) mod prompt_component;
-// pr_validation_query는 durable validation authority를 bounded operator projection으로 조회한다.
-pub mod pr_validation_command;
-pub mod pr_validation_query;
-// pr_validation_rollout_evidence_query는 rollout artifact를 검증하고 fail-closed Admin projection으로 정규화한다.
-pub mod pr_validation_rollout_evidence_query;
-// session_service는 저장된 세션 목록과 상세 조회를 application 경계로 노출한다.
-pub mod session_service;
-// startup_service는 TUI 시작 전 환경 점검과 진단 정보를 모은다.
-pub mod startup_service;
-// turn_prompt_assembly_service는 현재 상태와 사용자 입력을 app-server turn prompt로 조립한다.
-pub mod turn_prompt_assembly_service;
-// git graph service 는 커밋 그래프의 한 쪽을 읽고 레인을 배치한다 (plan 27).
-pub mod git_graph;
-// git operation service 는 git 작업을 계획하고, 기대 상태를 다시 본 뒤 실행하고, 되돌린다 (plan 27 G3).
-pub mod git_operation;
-pub mod turn_activity;
-// work context service 는 스레드의 외부 문서를 모델 없이 수집한다.
-pub mod resource_version;
-pub mod work_context;
-// evidence_vault_unlock 은 사용자 확인 뒤에 이슈와 열람 세션에 묶인 Vault 잠금 해제 권한을 준다 (#2422).
-pub mod evidence_vault_unlock;
-// evidence_vault_restore 는 최신 게시본이 저장한 연결과 같을 때만 복원하고, 다르면 보류하고 재연결을 받는다 (#2425).
-pub(crate) mod evidence_vault_lifecycle;
-pub mod evidence_vault_restore;
-// evidence_vault_backup 은 사용자 승인 뒤에 복구 키로 Vault 백업을 내보내고 가져온다 (#2432).
-pub mod evidence_vault_backup;
-pub mod issue_form_install;
-pub mod issue_source_provenance;
+//! service 는 `akra-services` package 에 있다 (plan 50). 이 crate 의 코드는 전과 같은 경로로 부른다.
+//!
+//! 여기에 남은 것은 서비스와 outbound adapter, 또는 서비스와 조립을 함께 돌리는 시험뿐이다. 서비스는 adapter 를
+//! 알지 못하므로 그 시험은 이 crate 에 둔다. 모듈 나무는 시험의 이름을 전과 같게 지킨다.
+pub use akra_services::application::service::*;
 
-pub(crate) mod desktop_vault_restore;
-pub mod issue_intervention;
-pub(crate) mod kernel_extensions;
-pub mod storage_analysis;
-pub(crate) mod storage_sharing;
+#[cfg(test)]
+pub mod evidence_vault_backup {
+    pub use akra_services::application::service::evidence_vault_backup::*;
 
-pub mod provider_credentials;
+    mod rejected_archive_tests;
+    #[cfg(unix)]
+    mod tests;
+}
+#[cfg(test)]
+pub mod evidence_vault_restore {
+    pub use akra_services::application::service::evidence_vault_restore::*;
 
-pub mod provider_work;
+    mod tests;
+}
+#[cfg(test)]
+pub mod evidence_vault_unlock {
+    pub use akra_services::application::service::evidence_vault_unlock::*;
 
-pub(crate) mod conversation_auxiliary;
-pub mod conversation_workspace;
+    mod process_initialization_tests;
+    mod tests;
+}
+#[cfg(test)]
+pub mod issue_collection {
+    pub use akra_services::application::service::issue_collection::*;
 
-pub mod git_operator;
+    mod tests;
+}
+#[cfg(test)]
+pub mod issue_comment_command {
+    pub use akra_services::application::service::issue_comment_command::*;
 
-pub(crate) mod goals;
-pub mod pr_creation_offer;
+    mod tests;
+}
+#[cfg(test)]
+pub mod issue_coordinator {
+    pub use akra_services::application::service::issue_coordinator::*;
+
+    mod tests;
+}
+#[cfg(test)]
+pub mod issue_decision {
+    pub use akra_services::application::service::issue_decision::*;
+
+    pub(crate) use tests::gateway_fixture::seed_human_decision_for_gateway;
+
+    mod tests;
+}
+#[cfg(test)]
+pub mod issue_draft {
+    pub use akra_services::application::service::issue_draft::*;
+
+    mod tests;
+}
+#[cfg(test)]
+pub mod issue_intervention {
+    pub use akra_services::application::service::issue_intervention::*;
+
+    mod tests;
+}
+#[cfg(test)]
+pub mod issue_review {
+    pub use akra_services::application::service::issue_review::*;
+
+    mod tests;
+}
+#[cfg(test)]
+pub mod issue_triage {
+    pub use akra_services::application::service::issue_triage::*;
+
+    mod tests;
+}
+#[cfg(test)]
+pub mod parallel_mode {
+    pub use akra_services::application::service::parallel_mode::*;
+
+    mod test_helpers;
+    pub(crate) use test_helpers::*;
+    pub mod control_plane {
+        pub use akra_services::application::service::parallel_mode::control_plane::*;
+
+        mod coverage_tests;
+    }
+    pub mod distributor {
+        pub use akra_services::application::service::parallel_mode::distributor::*;
+
+        mod test_helpers;
+        pub(crate) use test_helpers::*;
+        pub mod store {
+            pub use akra_services::application::service::parallel_mode::distributor::store::*;
+
+            mod test_helpers;
+            pub(crate) use test_helpers::*;
+        }
+    }
+    pub mod git_sequence {
+        pub use akra_services::application::service::parallel_mode::git_sequence::*;
+
+        mod tests;
+    }
+    pub mod orchestrator_loop {
+        pub use akra_services::application::service::parallel_mode::orchestrator_loop::*;
+
+        mod tests;
+    }
+    pub mod pool {
+        pub use akra_services::application::service::parallel_mode::pool::*;
+
+        mod test_helpers;
+        pub(crate) use test_helpers::*;
+        pub mod cleanup {
+            pub use akra_services::application::service::parallel_mode::pool::cleanup::*;
+
+            mod test_helpers;
+            pub(crate) use test_helpers::*;
+        }
+        pub mod inventory {
+            pub use akra_services::application::service::parallel_mode::pool::inventory::*;
+
+            mod tests;
+        }
+        pub mod paths {
+            pub use akra_services::application::service::parallel_mode::pool::paths::*;
+
+            mod test_helpers;
+            pub(crate) use test_helpers::*;
+            mod tests;
+        }
+        mod tests;
+    }
+    pub mod readiness {
+        pub use akra_services::application::service::parallel_mode::readiness::*;
+
+        mod test_helpers;
+        pub(crate) use test_helpers::*;
+    }
+    pub mod tests;
+    pub mod turn {
+        pub use akra_services::application::service::parallel_mode::turn::*;
+
+        mod tests;
+    }
+}
+#[cfg(test)]
+pub mod planning {
+    pub use akra_services::application::service::planning::*;
+
+    pub mod admin {
+        pub use akra_services::application::service::planning::admin::*;
+
+        pub mod crud {
+            pub use akra_services::application::service::planning::admin::crud::*;
+
+            mod tests;
+        }
+        pub mod direction_mutation {
+            pub use akra_services::application::service::planning::admin::direction_mutation::*;
+
+            mod tests;
+        }
+        pub mod documents {
+            pub use akra_services::application::service::planning::admin::documents::*;
+
+            mod tests;
+        }
+        pub mod draft_session {
+
+            mod tests;
+        }
+        pub mod file_sync {
+            pub use akra_services::application::service::planning::admin::file_sync::*;
+
+            mod tests;
+        }
+        pub mod overview {
+
+            mod tests;
+        }
+        pub mod reset {
+
+            mod tests;
+        }
+    }
+    pub mod authoring {
+        pub use akra_services::application::service::planning::authoring::*;
+
+        pub mod init {
+            pub use akra_services::application::service::planning::authoring::init::*;
+
+            mod tests;
+        }
+        pub mod proposal_promotion {
+            pub use akra_services::application::service::planning::authoring::proposal_promotion::*;
+
+            mod tests;
+        }
+    }
+    pub mod repair {
+        pub use akra_services::application::service::planning::repair::*;
+
+        pub mod doctor {
+            pub use akra_services::application::service::planning::repair::doctor::*;
+
+            mod tests;
+        }
+        pub mod reconciliation {
+            pub use akra_services::application::service::planning::repair::reconciliation::*;
+
+            mod tests;
+        }
+        pub mod reset {
+            pub use akra_services::application::service::planning::repair::reset::*;
+
+            mod tests;
+        }
+    }
+    pub mod runtime {
+        pub use akra_services::application::service::planning::runtime::*;
+
+        pub mod intake {
+            pub use akra_services::application::service::planning::runtime::intake::*;
+
+            mod tests;
+        }
+        pub mod manual_intake {
+            pub use akra_services::application::service::planning::runtime::manual_intake::*;
+
+            mod tests;
+        }
+    }
+    pub mod shared {
+        pub use akra_services::application::service::planning::shared::*;
+
+        pub mod authority_seed {
+            pub use akra_services::application::service::planning::shared::authority_seed::*;
+
+            mod tests;
+        }
+    }
+    pub mod use_cases {
+        pub use akra_services::application::service::planning::use_cases::*;
+
+        mod coverage_tests;
+        mod tests;
+    }
+    pub mod worker {
+
+        pub mod orchestration {
+            pub use akra_services::application::service::planning::worker::orchestration::*;
+
+            mod tests;
+        }
+    }
+}
+#[cfg(test)]
+pub mod post_turn_evaluation {
+    pub use akra_services::application::service::post_turn_evaluation::*;
+
+    pub mod repair {
+
+        mod tests;
+    }
+    mod tests;
+}
+#[cfg(test)]
+pub mod pr_review {
+    pub use akra_services::application::service::pr_review::*;
+
+    mod tests;
+}
+#[cfg(test)]
+pub mod provider_credentials {
+    pub use akra_services::application::service::provider_credentials::*;
+
+    mod tests;
+}
+#[cfg(test)]
+pub mod task_verification {
+    pub use akra_services::application::service::task_verification::*;
+
+    mod tests;
+}
+#[cfg(test)]
+pub mod work_context {
+    pub use akra_services::application::service::work_context::*;
+
+    pub mod path_observation {
+
+        mod tests;
+    }
+    mod tests;
+}

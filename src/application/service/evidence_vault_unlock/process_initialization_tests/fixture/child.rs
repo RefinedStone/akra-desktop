@@ -1,8 +1,7 @@
 //! Only safe structured diagnostics are rendered from a bounded stderr tail.
-use super::{
-    CONTROL_ENV, CREDENTIAL_ENV, GATE_ENV, MODE_ENV, RUNTIME_ENV, WORKER_ENV,
-    initialization_diagnostics,
-};
+use super::CONTROL_ENV;
+use super::{CREDENTIAL_ENV, GATE_ENV, MODE_ENV, RUNTIME_ENV, WORKER_ENV};
+use crate::adapter::outbound::vault_key_store::test_support::diagnostics as initialization_diagnostics;
 use std::ffi::OsString;
 use std::io::Read;
 use std::process::{Child, Command, Stdio};

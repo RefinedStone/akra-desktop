@@ -46,8 +46,12 @@ dependencies = [
 name = "akra-ade"
 version = "2.0.0"
 dependencies = [
- "akra-issue-core",
+ "akra-domain",
  "akra-native",
+ "akra-outbound",
+ "akra-platform",
+ "akra-ports",
+ "akra-services",
  "akra-verification",
  "akra-verification-native",
  "anyhow",
@@ -56,15 +60,9 @@ dependencies = [
  "axum-extra",
  "base64 0.23.1",
  "chrono",
- "console-subscriber",
- "errno",
  "futures-util",
  "http",
- "http-body-util",
- "hyper",
- "hyper-util",
  "jsonschema",
- "keyring",
  "libc",
  "percent-encoding",
  "proc-macro2",
@@ -73,29 +71,39 @@ dependencies = [
  "reqwest",
  "ring",
  "rusqlite",
- "rustls",
  "schemars",
  "serde",
- "serde-saphyr",
  "serde_json",
  "sha2",
- "signal-hook",
  "syn 2.0.117",
  "time",
  "tokio",
- "tokio-rustls",
  "tokio-stream",
  "tokio-tungstenite",
  "toml",
- "toml_edit 0.22.27",
  "tower",
  "tracing",
- "tracing-appender",
  "tracing-subscriber",
  "unicode-segmentation",
- "webpki-roots 1.0.12",
  "which",
  "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
+name = "akra-domain"
+version = "2.0.0"
+dependencies = [
+ "akra-issue-core",
+ "akra-verification",
+ "anyhow",
+ "chrono",
+ "http",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml",
  "zeroize",
 ]
 
@@ -122,6 +130,129 @@ dependencies = [
  "sha2",
  "tracing",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "akra-outbound"
+version = "2.0.0"
+dependencies = [
+ "akra-domain",
+ "akra-issue-core",
+ "akra-native",
+ "akra-platform",
+ "akra-ports",
+ "akra-verification",
+ "akra-verification-native",
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "futures-util",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "jsonschema",
+ "keyring",
+ "libc",
+ "percent-encoding",
+ "rand 0.8.6",
+ "reqwest",
+ "ring",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "toml",
+ "toml_edit 0.22.27",
+ "tracing",
+ "unicode-segmentation",
+ "webpki-roots 1.0.12",
+ "which",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
+name = "akra-platform"
+version = "2.0.0"
+dependencies = [
+ "akra-domain",
+ "akra-native",
+ "akra-verification-native",
+ "anyhow",
+ "chrono",
+ "console-subscriber",
+ "errno",
+ "libc",
+ "rand 0.8.6",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "signal-hook",
+ "tokio",
+ "toml",
+ "toml_edit 0.22.27",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
+name = "akra-ports"
+version = "2.0.0"
+dependencies = [
+ "akra-domain",
+ "akra-issue-core",
+ "akra-platform",
+ "akra-verification",
+ "anyhow",
+ "chrono",
+ "futures-util",
+ "ring",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "akra-services"
+version = "2.0.0"
+dependencies = [
+ "akra-domain",
+ "akra-issue-core",
+ "akra-platform",
+ "akra-ports",
+ "akra-verification",
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "futures-util",
+ "jsonschema",
+ "rand 0.8.6",
+ "ring",
+ "rusqlite",
+ "schemars",
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-segmentation",
+ "zeroize",
 ]
 
 [[package]]

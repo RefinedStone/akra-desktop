@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -124,6 +125,18 @@ test("member remainder covers only unselected tests and uses exact skip matching
   assert.equal(remainingMemberTests([prepared[0]],[]).length,0);
 });
 
+test("a contracts-only package leaves its remainder to the full Linux gate unless it is selected", async () => {
+  const registry={...ownership,transfers:[],packages:ownership.packages.map(pkg=>pkg.name==="feature"?{...pkg,nativeTests:"contracts"}:pkg)};
+  const settings={metadata,ownership:registry,write(){},record(){},run(command,args){
+    if(command==="cargo")return{status:0,stdout:json(artifact(id,"root-exe"))+json(artifact(featureId,"feature-exe"))};
+    if(args.includes("--list"))return{status:0,stdout:args.includes("--ignored")?"":command==="root-exe"?"root::contract: test\n":"feature::one: test\n"};
+    return{status:0,stdout:"test result: ok. 1 passed; 0 failed;\n"};
+  }};
+  assert.equal((await runNativeContracts(["--include-members","--","root::contract"],settings)).executedTests,1);
+  assert.equal((await runNativeContracts(["--include-members","--package","feature","--"],settings)).executedTests,1);
+  assert.equal((await runNativeContracts(["--include-members","--","root::contract"],{...settings,ownership:{...registry,packages:ownership.packages}})).executedTests,2);
+});
+
 test("full member selection includes its integration targets but not root binaries", () => {
   const m=structuredClone(metadata);
   m.packages[0].targets.push({name:"root-bin",kind:["bin"],test:true});
@@ -210,4 +223,18 @@ test("root-local relocation refuses a union that would add unrelated tests", () 
   ], ignored:[]};
   // Only part of the moved prefix belongs to this old contract.
   assert.throws(() => planContractFilters([item], ["domain::automation::selected::"], transfer), /process-per-filter/);
+});
+
+const hasTestFile=(root,filter)=>existsSync(new URL(`../${root}${filter.replace(/::$/,"").replaceAll("::","/")}.rs`,import.meta.url));
+
+test("a registered contract names the package that its moved tests are in", () => {
+  const registry=JSON.parse(readFileSync(new URL("./ci-crate-ownership.json",import.meta.url),"utf8"));
+  const wrong=registry.contracts.filter(contract=>{
+    const moves=registry.transfers.filter(item=>item.newTestPrefix&&contract.filter.startsWith(item.newTestPrefix));
+    const owners=moves.map(item=>item.owner);
+    // A split transfer can leave the contract in the root. Then the root must still have its test file.
+    if(moves.some(item=>item.retainedRoot&&item.source.endsWith("/"))&&hasTestFile("src/",contract.filter))owners.push(registry.rootPackage);
+    return contract.target.name!==contract.owner.replaceAll("-","_")||(owners.length>0&&!owners.includes(contract.owner));
+  }).map(contract=>contract.id);
+  assert.deepEqual(wrong,[]);
 });

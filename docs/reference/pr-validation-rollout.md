@@ -41,7 +41,7 @@ Admin Validation Rail/board snapshot. Its fields must agree with the intended mo
 | `observe` | `shadow` | `true` | `false` |
 | `remediate` | `remediation` | `true` | `true` |
 
-These [Admin fields](../../src/application/port/inbound/pr_validation_query_port.rs) project the
+These [Admin fields](../../crates/ports/src/application/port/inbound/pr_validation_query_port.rs) project the
 mode captured by the query service; they alone do not prove that a separate scheduler restarted
 or that provider polling is healthy. Confirm the scheduler restart as well. Existing Queue work
 and durable history remain; changing this setting does not change GitHub branch protection.

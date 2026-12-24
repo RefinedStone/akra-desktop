@@ -532,22 +532,6 @@ fn invalid_spans_and_invalid_expected_labels_never_become_ready() {
 }
 
 #[test]
-fn older_preview_requests_default_to_no_assumed_labels() {
-    let request: IssueDraftPreviewRequest = serde_json::from_value(serde_json::json!({
-        "target": {"cwd": CWD, "owner": "sample", "repository": "widgets", "number": 7},
-        "text": {"title": "title", "body": "body"}
-    }))
-    .unwrap();
-    assert!(request.expected_labels.is_empty());
-    let creation: IssueCreationPreviewRequest = serde_json::from_value(serde_json::json!({
-        "target": {"cwd": CWD, "owner": "sample", "repository": "widgets"},
-        "intentId": "intent", "text": {"title": "title", "body": "body"}
-    }))
-    .unwrap();
-    assert!(creation.expected_labels.is_empty());
-}
-
-#[test]
 fn github_preview_without_writers_matches_desktop_even_when_blocked() {
     let (service, _) = wire(fixture(false).service, "");
     for text in [

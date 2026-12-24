@@ -16,7 +16,7 @@ use crate::application::port::outbound::task_verification_runner_port::{
     PreparedTaskVerification, TaskVerificationPrepareRequest, TaskVerificationRunOutcome,
     TaskVerificationRunnerPort,
 };
-use crate::application::service::parallel_mode::resolve_workspace_head_sha;
+use crate::application::service::parallel_mode::pool::resolve_workspace_head_sha;
 use crate::application::service::parallel_mode::turn::ParallelModeTurnService;
 use crate::application::service::planning::PlanningServices;
 use crate::application::service::task_verification::{

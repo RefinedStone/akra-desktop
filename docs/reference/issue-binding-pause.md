@@ -127,15 +127,15 @@ Gateway를 다시 켰을 때 client 없이 저장소 커널을 시작하고 이�
 
 ## 구현 근거와 검증 범위
 
-- [상태와 영수증 타입](../../src/domain/issue_automation/binding_pause.rs),
-  [Runtime 명령 분류](../../src/domain/kernel_spec.rs)
-- [Pause 서비스](../../src/application/service/issue_binding_pause.rs),
-  [복구와 권한 회수](../../src/application/service/issue_binding_pause/recovery.rs),
-  [공유 admission](../../src/application/service/issue_binding_admission.rs)
-- [영속 명령과 완료](../../src/adapter/outbound/db/sqlite_issue_automation_store/binding_pause/commands.rs),
+- [상태와 영수증 타입](../../crates/domain/src/domain/issue_automation/binding_pause.rs),
+  [Runtime 명령 분류](../../crates/domain/src/domain/kernel_spec.rs)
+- [Pause 서비스](../../crates/services/src/application/service/issue_binding_pause.rs),
+  [복구와 권한 회수](../../crates/services/src/application/service/issue_binding_pause/recovery.rs),
+  [공유 admission](../../crates/services/src/application/service/issue_binding_admission.rs)
+- [영속 명령과 완료](../../crates/outbound/src/adapter/outbound/db/sqlite_issue_automation_store/binding_pause/commands.rs),
   [Native outbox](../../src/composition/native_client_runtime/binding_pause.rs)
 - [Native 시작 capture](../../src/composition/core_turn_submission.rs),
-  [작업 계보와 generation](../../src/application/service/parallel_mode/binding_action.rs)
+  [작업 계보와 generation](../../crates/services/src/application/service/parallel_mode/binding_action.rs)
 
 회귀 소스는 SQLite 재오픈·재전송·정책 변경, fake-process worker/arbiter RPC,
 feedback ACK/Unknown, 실제 임시 Git 원격의 전달·cleanup 경계, 바인딩 격리와 Native 후속

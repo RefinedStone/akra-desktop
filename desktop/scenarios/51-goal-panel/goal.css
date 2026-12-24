@@ -1,0 +1,45 @@
+/* plan 51 의 시안에서만 쓴다. */
+.c51 { color: var(--text); background: var(--bg); font-size: var(--text-m); }
+.c51 p, .c51 ol, .c51 ul, .c51 h3, .c51 dl, .c51 dd { margin: 0; padding: 0; }
+.c51 ol, .c51-criteria { list-style: none; }
+.c51-top { flex: none; border-bottom: 1px solid var(--line); }
+.c51-bar { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; padding: 0 var(--space-4); }
+.c51-title { flex: 1; min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.c51-state { flex: none; padding: 2px var(--space-2); border-radius: var(--radius-s); color: var(--text-2); background: var(--bg-active); font-size: var(--text-s); font-weight: 600; }
+.c51-you { color: var(--warn); background: var(--warn-bg); }
+.c51-progress { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); color: var(--text-2); font-size: var(--text-s); font-variant-numeric: tabular-nums; }
+.c51-progress progress { width: 72px; height: 6px; appearance: none; }
+.c51-progress progress::-webkit-progress-bar { border-radius: 3px; background: var(--bg-active); }
+.c51-progress progress::-webkit-progress-value { border-radius: 3px; background: var(--accent); }
+.c51 .c51-danger { color: var(--bad); }
+.c51-end { display: inline-flex; margin-left: auto; }
+.c51-decision { display: grid; gap: var(--space-2); }
+.c51-decision > strong { font-size: var(--text-l); }
+.c51-decision textarea { width: 100%; padding: var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--bg-elevated); font: inherit; resize: vertical; }
+.c51-actions { display: flex; align-items: center; gap: var(--space-2); }
+.c51-criteria { display: grid; gap: var(--space-1); }
+.c51-criteria li { display: flex; align-items: center; gap: var(--space-2); }
+.c51-criteria svg { flex: none; color: var(--ok); }
+.c51-criteria .c51-mine svg, .c51-mine .muted { color: var(--warn); }
+.c51-report { margin: 0; padding: var(--space-2); border-radius: var(--radius-s); background: var(--bg-sunken); font: inherit; white-space: pre-wrap; }
+.c51-tabs { display: flex; gap: var(--space-1); margin: var(--space-1) 0 0 calc(var(--space-2) * -1); }
+.c51-tabs button { border: 0; background: none; padding: var(--space-1) var(--space-2); border-radius: var(--radius-s); color: var(--text-2); font-size: var(--text-s); }
+.c51-tabs button:hover, .c51-tabs button[aria-expanded="true"] { color: var(--text); background: var(--bg-hover); }
+.c51-steps > li { position: relative; display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 0 var(--space-2); padding: var(--space-1) 0; }
+.c51-dot { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: 1px solid var(--line-strong); border-radius: 50%; color: var(--text-2); font-size: 11px; }
+.c51-steps [data-state="done"] .c51-dot { border-color: transparent; color: var(--ok); background: var(--add-bg); }
+.c51-steps [data-state="now"] .c51-dot { border-color: var(--accent); color: var(--accent-text); background: var(--accent); }
+.c51-steps [data-state="now"] summary { font-weight: 600; }
+.c51-steps [data-state="done"] summary { color: var(--text-2); }
+.c51-steps summary { cursor: pointer; list-style: none; line-height: 20px; }
+.c51-steps details ul { padding-left: var(--space-4); }
+.c51-info { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-3); padding: var(--space-1) 0; }
+.c51-info dt { color: var(--text-2); }
+.c51-log li { display: flex; gap: var(--space-3); padding: 2px 0; font-variant-numeric: tabular-nums; }
+.c51-side .c51-bar { border-bottom: 1px solid var(--line); }
+.c51-scroll { flex: 1; min-height: 0; overflow: auto; padding: var(--space-3) var(--space-4); }
+.c51-scroll h3 { font-size: var(--text-l); }
+.c51-scroll > p { display: flex; justify-content: space-between; padding: var(--space-1) 0 var(--space-3); }
+.c51-foot { flex: none; max-height: 60%; overflow: auto; padding: var(--space-3) var(--space-4); border-top: 1px solid var(--line-strong); background: var(--bg-elevated); }
+.c51-side .c51-criteria li { display: grid; grid-template-columns: 14px 1fr; gap: 0 var(--space-2); }
+.c51-side .c51-criteria .muted { grid-column: 2; }

@@ -28,6 +28,8 @@ CI target matrix는 --all-tests --package <member> --target-kind <lib|test|bin> 
 
 --include-members는 기존 root 계약 필터를 실행하고 새 member의 남은 비-ignored 단위시험, bin/integration harness를 각각 실행한다. 이미 계약으로 실행한 시험은 --exact --skip으로 제외하므로 부분 이름이 같은 시험을 실수로 제외하지 않는다. 이어 각 member의 doctest를 같은 Cargo 조건으로 실행한다. root의 전체 검증은 기존 Linux workspace gate가 유지하고, Windows/macOS의 기존 root native 계약과 별도 native confirmation helper 경로를 보존한다.
 
+단위 시험이 많은 계층 package는 registry에 `"nativeTests": "contracts"`를 적는다. 이 package는 root와 같이 Windows/macOS에서 계약 필터만 실행하고, 나머지는 Linux workspace gate가 실행한다. 옮기기 전과 같은 범위이다. 나머지의 `--skip` 목록이 Windows 명령줄 한계(32,767자)를 넘으므로 그대로 실행할 수도 없다. `--package`로 그 package를 고르면 모든 시험을 실행한다.
+
 일반 ignored 시험을 활성화하지 않는다. Gateway 실행 파일과 정확히 지정한 native confirmation ignored helper는 기존 전용 스크립트가 같은 feature/target/profile로 검증한다. process-per-filter는 owner별로 유지하며 임의로 모든 시험을 병렬화하지 않는다. 표준 출력은 실시간으로 보내고 package/target/OS/features/profile/triple 및 plan hash를 진행 JSONL에 남긴다. 실패·취소·신호 종료, 실제 통과 개수와 inventory 불일치는 실패다.
 
 compareContractInventory는 package/target별 기존·새 시험의 일대일 매핑과 ignored 상태를 검사한다. 이름 변경과 신규 시험은 명시 목록이 필요하고 누락·중복·ignored 전환을 거절한다.

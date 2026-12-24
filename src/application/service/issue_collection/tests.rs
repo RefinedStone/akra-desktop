@@ -1,19 +1,41 @@
-use std::fs;
-use std::path::PathBuf;
-use std::sync::atomic::AtomicUsize;
-
 use super::*;
 use crate::adapter::outbound::db::SqliteIssueAutomationStoreAdapter;
+use crate::application::port::inbound::stored_command_port::issue_confirmation::{
+    IssueConfirmationError, IssueConfirmationTarget, VerifiedHumanConfirmation,
+};
+use crate::application::port::outbound::issue_automation_store_port::{
+    IssueAutomationStorePort, IssueCollectionApplyResult, IssueCollectionModeSaveResult,
+};
+use crate::application::port::outbound::issue_collection_origin_port::{
+    IssueCollectionOrigin, IssueCollectionOriginPort,
+};
 use crate::application::port::outbound::issue_policy_source_port::IssuePolicySourcePort;
 use crate::application::port::outbound::issue_source_port::{
-    IssueDiscoveryPage, IssueSourceCapabilities,
+    IssueDiscoveryPage, IssueDiscoveryRequest, IssueDiscoveryTarget, IssueResyncRequest,
+    IssueSourceCapabilities, IssueSourcePort,
+};
+use crate::application::service::issue_policy::IssuePolicyService;
+use crate::domain::issue_automation::collection::{
+    IssueCollectionFailure, IssueCollectionMode, IssueCollectionPage, IssueCollectionProjection,
+    IssueCollectionQuery, StoredIssueCollection,
 };
 use crate::domain::issue_automation::source::{
     IssueDiscoveryCursor, IssueMetadataCompleteness, IssueMetadataList, IssuePrPresence,
-    IssueRemoteState, IssueSourceContent, IssueSourceObservation,
+    IssueRemoteState, IssueSourceContent, IssueSourceDisclosure, IssueSourceFailure,
+    IssueSourceObservation, IssueSourceRead, IssueSourceRepository,
 };
-use crate::domain::issue_automation::{IssueAutomationSnapshot, IssueAutomationState};
-use crate::domain::issue_work::{IssueComparisonBasis, IssueFieldHash, IssueSharedCopy};
+use crate::domain::issue_automation::{
+    IssueAutomationBindingId, IssueAutomationSnapshot, IssueAutomationState,
+};
+use crate::domain::issue_work::{
+    IssueComparisonBasis, IssueFieldHash, IssueProjectScope, IssueProvider, IssueReference,
+    IssueSharedCopy,
+};
+use anyhow::{Result, bail};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 mod jira;
 mod linear;

@@ -187,7 +187,13 @@ export async function runNativeContracts(argv, {
     }
   }
   let assignments = planContractFilters(prepared, filters, ownership.transfers ?? [], Boolean(selection?.package));
-  if (parsed.includeMembers) assignments.push(...remainingMemberTests(prepared, assignments));
+  if (parsed.includeMembers) {
+    // Like the root, a large layer package runs only its contracts here; the Linux workspace gate runs the rest.
+    // Its remainder also does not fit the Windows command line. An explicit --package still runs every test.
+    const contractsOnly = new Set(selection?.package ? [] : (ownership.packages ?? [])
+      .filter((pkg) => pkg.nativeTests === "contracts").map((pkg) => pkg.name));
+    assignments.push(...remainingMemberTests(prepared.filter((target) => !contractsOnly.has(target.package)), assignments));
+  }
   if (parsed.allTests) assignments.push(...remainingMemberTests(prepared, assignments, {includeRoot:true, allowEmpty:true}));
   if (parsed.windowsPortableShard) {
     const verification = parsed.windowsPortableShard === "verification";

@@ -19,7 +19,7 @@
 
 호스트는 작업 스레드를 커널 명령 처리 루프 밖에서 실행합니다. 현재 native 스캐너는 별도 프로세스로 격리되지 않습니다. Rust 오류·unwind 처리와 호스트 재시작 복구를 지원하지만, native crash를 별도 프로세스 안에 가둔다고 보장하지 않습니다.
 
-근거: [확장 조립](../../src/composition/storage_extension.rs), [공통 작업 호스트](../../src/application/service/kernel_extensions/mod.rs), [작업 수명](../../src/application/service/kernel_extensions/jobs.rs), [native 어댑터](../../src/adapter/outbound/storage_analysis/mod.rs).
+근거: [확장 조립](../../src/composition/storage_extension.rs), [공통 작업 호스트](../../crates/services/src/application/service/kernel_extensions/mod.rs), [작업 수명](../../crates/services/src/application/service/kernel_extensions/jobs.rs), [native 어댑터](../../crates/outbound/src/adapter/outbound/storage_analysis/mod.rs).
 
 분석을 시작할 때에는 경로를 다시 조회해 얻은 serial만으로 선택을 대신하지 않습니다. 실제로 연 최초 루트 핸들의 볼륨 GUID를 요청한 volume_id와 비교한 뒤에만 루트 identity와 진행 상태를 기록합니다. 선택 후 드라이브 문자가 다른 볼륨으로 바뀌는 경계에서는 열거를 시작하지 않습니다. 이후 하위 항목도 검증된 볼륨 identity와 대조합니다.
 
@@ -42,7 +42,7 @@
 
 정리는 원래 job ID에 귀속된 색인에만 적용합니다. 해당 스냅숏의 공유를 먼저 무효화하고 사용 중인 reader/worker와 조정한 후, 소유가 확인된 SQLite 파일만 삭제합니다. 다른 스냅숏의 grant나 원본 폴더를 함께 지우지 않습니다.
 
-근거: [보존 정책](../../src/application/service/kernel_extensions/retention.rs), [terminal 처리](../../src/application/service/kernel_extensions/jobs.rs), [색인 정리](../../src/adapter/outbound/storage_analysis/mod.rs).
+근거: [보존 정책](../../crates/services/src/application/service/kernel_extensions/retention.rs), [terminal 처리](../../crates/services/src/application/service/kernel_extensions/jobs.rs), [색인 정리](../../crates/outbound/src/adapter/outbound/storage_analysis/mod.rs).
 
 ## 3. 공통 데이터 모델
 
@@ -67,7 +67,7 @@
 
 노드 종류는 `directory/file/direct_files/shared_files`입니다. 하드링크의 경로는 파일 목록에 모두 남지만, 볼륨·파일 ID가 같은 파일의 합계는 공통 조상에 한 번만 귀속합니다. 나중에 형제 경로의 링크를 발견하면 이전 귀속을 공통 조상으로 옮깁니다. 직속 파일·공유 파일 묶음과 상세 파일 목록을 동시에 합산하면 중복되므로, 폴더 합계 또는 겹치지 않는 요약을 기준으로 사용합니다.
 
-근거: [공통 DTO](../../src/domain/storage_analysis/mod.rs), [집계·페이지 색인](../../src/adapter/outbound/storage_analysis/index.rs), [임계값 연산](../../src/domain/storage_analysis/hotspots.rs).
+근거: [공통 DTO](../../crates/domain/src/domain/storage_analysis/mod.rs), [집계·페이지 색인](../../crates/outbound/src/adapter/outbound/storage_analysis/index.rs), [임계값 연산](../../crates/domain/src/domain/storage_analysis/hotspots.rs).
 
 ## 4. 일반 조회 API
 
@@ -95,7 +95,7 @@
 
 스캔 중 일반 고정 결과 조회는 `storage_scan_in_progress`로 거절될 수 있습니다. 파일 기반 SQLite 임시 작업이 동시에 진행하는 스캔에 섞이지 않도록 하는 보수적인 호스트 가드입니다. 실행 중 탐색에는 다음의 독립 live API를 사용합니다.
 
-근거: [등록 스키마](../../src/composition/storage_extension/schemas.rs), [서비스](../../src/application/service/storage_analysis/mod.rs), [색인 조회](../../src/adapter/outbound/storage_analysis/index.rs).
+근거: [등록 스키마](../../src/composition/storage_extension/schemas.rs), [서비스](../../crates/services/src/application/service/storage_analysis/mod.rs), [색인 조회](../../crates/outbound/src/adapter/outbound/storage_analysis/index.rs).
 
 ### 큰 폴더 요약
 
@@ -116,7 +116,7 @@ live 응답은 `revision: 0`이며 루트는 `n1`입니다. 확정 바이트·�
 
 현재 보수적인 자원 정책은 **호스트 전체에서 scan job을 직렬화하고, 한 job 내부의 디렉터리 작업을 1~4개로 제한**하는 것입니다. 기본값은 1입니다. 물리 장치별 SSD/HDD 자동 최적값은 확정하지 않았습니다. 단일 거대 디렉터리의 개별 파일 처리를 별도 병렬 파이프라인으로 나누지는 않으므로 동시 수 4가 모든 데이터 구조에서 빠르다고 보장하지 않습니다.
 
-근거: [live DTO](../../src/domain/storage_analysis/live.rs), [SQLite live 조회·공정 배정](../../src/adapter/outbound/storage_analysis/live.rs), [스캐너](../../src/adapter/outbound/storage_analysis/scanner.rs).
+근거: [live DTO](../../crates/domain/src/domain/storage_analysis/live.rs), [SQLite live 조회·공정 배정](../../crates/outbound/src/adapter/outbound/storage_analysis/live.rs), [스캐너](../../crates/outbound/src/adapter/outbound/storage_analysis/scanner.rs).
 
 ## 6. Git·Akra 보호 근거
 
@@ -142,7 +142,7 @@ Git의 `index.lock`, `HEAD.lock`, `packed-refs.lock`, `shallow.lock`은 내용�
 
 `target + Cargo.toml`, `node_modules + package.json`, `Library + ProjectSettings`는 각각 `candidate_target/candidate_node_modules/candidate_library` 분류 근거입니다. 이 표식은 빌드 결과임을 완전히 증명하거나 삭제를 허가하지 않습니다.
 
-근거: [Git 관측](../../src/adapter/outbound/storage_analysis/worktree.rs), [Git 메타데이터 가드](../../src/adapter/outbound/storage_analysis/worktree/git_metadata.rs), [인덱스 경로 대조](../../src/adapter/outbound/storage_analysis/worktree/tracked.rs), [기존 런타임 읽기](../../src/composition/repository_kernel/storage.rs), [Git subprocess 공통 강화](../../src/git_subprocess.rs).
+근거: [Git 관측](../../crates/outbound/src/adapter/outbound/storage_analysis/worktree.rs), [Git 메타데이터 가드](../../crates/outbound/src/adapter/outbound/storage_analysis/worktree/git_metadata.rs), [인덱스 경로 대조](../../crates/outbound/src/adapter/outbound/storage_analysis/worktree/tracked.rs), [기존 런타임 읽기](../../src/composition/repository_kernel/storage.rs), [Git subprocess 공통 강화](../../src/git_subprocess.rs).
 
 ## 7. 대화에 선택 폴더 공유하기
 
@@ -177,7 +177,7 @@ Git의 `index.lock`, `HEAD.lock`, `packed-refs.lock`, `shallow.lock`은 내용�
 
 Gateway 일반 recorder에서는 확장 요청·응답을 제외합니다. 사용자가 명시적으로 대화에 보낸 내용과 CLI 출력은 해당 대화·터미널에 남을 수 있습니다.
 
-근거: [공유 서비스](../../src/application/service/storage_sharing/mod.rs), [출력 투영](../../src/application/service/storage_sharing/projection.rs), [공유 DTO](../../src/application/service/storage_sharing/model.rs), [Gateway 대화 검증](../../src/adapter/inbound/gateway/storage_context.rs), [Gateway 응답 기록](../../src/adapter/inbound/gateway/kernel.rs).
+근거: [공유 서비스](../../crates/services/src/application/service/storage_sharing/mod.rs), [출력 투영](../../crates/services/src/application/service/storage_sharing/projection.rs), [공유 DTO](../../crates/services/src/application/service/storage_sharing/model.rs), [Gateway 대화 검증](../../src/adapter/inbound/gateway/storage_context.rs), [Gateway 응답 기록](../../src/adapter/inbound/gateway/kernel.rs).
 
 ### CLI에서 이미 발급된 공유 읽기
 
@@ -198,7 +198,7 @@ akra extensions call akra.storage-analysis shared_find_hotspots --scope local_us
 
 preview와 create는 같은 연결에 묶이므로 별도의 단발 CLI 프로세스 두 번으로 발급 단계를 이어가는 용도로 사용하지 않습니다. 일반적인 발급은 Desktop의 지속 연결에서 수행하고, 단발 CLI는 발급된 grant를 읽습니다. 전용 MCP 어댑터를 새로 추가한 것은 아닙니다.
 
-근거: [CLI 입력](../../src/adapter/inbound/cli/extensions.rs), [Gateway CLI 클라이언트](../../src/adapter/outbound/extension_gateway_client.rs), [공유 조회 명령 생성](../../src/application/service/storage_sharing/prompt.rs).
+근거: [CLI 입력](../../src/adapter/inbound/cli/extensions.rs), [Gateway CLI 클라이언트](../../crates/outbound/src/adapter/outbound/extension_gateway_client.rs), [공유 조회 명령 생성](../../crates/services/src/application/service/storage_sharing/prompt.rs).
 
 ## 8. 현재의 실용적 제한
 

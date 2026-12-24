@@ -9,11 +9,11 @@ use crate::application::port::outbound::parallel_agent_worker_port::{
 use crate::application::port::outbound::parallel_mode_runtime_event_log_port::{
     ParallelModeRuntimeEventLogPort, ParallelModeRuntimeEventLogRequest,
 };
-use crate::application::port::outbound::planning_authority_port::PlanningAuthorityPort;
 use crate::application::port::outbound::planning_authority_port::{
     PlanningAuthorityDistributorQueueRecord, PlanningAuthorityOfficialRefreshClaimStatus,
-    PlanningAuthorityOfficialRefreshRecoveryStatus, PlanningAuthorityRuntimeProjectionSnapshot,
-    PlanningWorkerContinuationRequest, PlanningWorkerQuestionIdentity,
+    PlanningAuthorityOfficialRefreshRecoveryStatus, PlanningAuthorityPort,
+    PlanningAuthorityRuntimeProjectionSnapshot, PlanningWorkerContinuationRequest,
+    PlanningWorkerQuestionIdentity,
 };
 use crate::application::port::outbound::planning_worker_port::{
     NoopPlanningWorkerPort, PlanningWorkerPort, PlanningWorkerRequest, PlanningWorkerResponse,
@@ -39,9 +39,8 @@ use crate::domain::turn_terminal::{
     ConversationTurnApplicationDelivery, ConversationTurnApplicationDeliveryFailure,
     ConversationTurnTerminalReceipt,
 };
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Barrier, Condvar, Mutex, mpsc};
+use std::sync::{Arc, Barrier, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 use tracing_subscriber::EnvFilter;
@@ -364,6 +363,18 @@ impl ParallelModeRuntimeEventLogPort for FaultyPlanningAuthorityAdapter {
 use crate::application::port::outbound::planning_work_order_repository_port::{
     PlanningWorkPermitDecision, PlanningWorkPermitStage,
 };
+
+/// Dispatch reads the agent profiles, so the service needs the repository that production gives it.
+fn dispatching_service(
+    planning_authority: Arc<dyn PlanningAuthorityPort>,
+    github_automation: Arc<dyn GithubAutomationPort>,
+    parallel_runtime: Arc<dyn ParallelModeRuntimePort>,
+) -> ParallelModeService {
+    ParallelModeService::new(planning_authority, github_automation, parallel_runtime)
+        .with_parallel_agent_profile_service(
+            crate::test_utils::kernel_services::workspace_agent_profiles(),
+        )
+}
 
 impl PlanningAuthorityPort for FaultyPlanningAuthorityAdapter {
     fn queued_worker_continuations(
@@ -813,7 +824,7 @@ fn enqueue_dispatch_commands_for_trigger_maps_public_entrypoint_to_durable_comma
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
 
-    let service = ParallelModeService::new(
+    let service = dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -853,7 +864,7 @@ fn dispatch_tick_reports_no_pending_durable_command_without_mutating_queue() {
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
 
-    let service = Arc::new(ParallelModeService::new(
+    let service = Arc::new(dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -896,7 +907,7 @@ fn pending_continuation_wakes_without_creating_an_ordinary_dispatch_command() {
     let planning = build_test_planning_services(authority.clone());
     bootstrap_planning_workspace(&planning, &workspace);
     let port = Arc::new(FaultyPlanningAuthorityAdapter::new(authority.clone()));
-    let service = ParallelModeService::new(
+    let service = dispatching_service(
         port.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -966,7 +977,7 @@ fn pending_dispatch_wake_uses_durable_command_trigger_and_epoch() {
     let planning = build_test_planning_services(authority.clone());
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
-    let service = ParallelModeService::new(
+    let service = dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1000,7 +1011,7 @@ fn pending_dispatch_wake_skips_stale_epoch_command_and_surfaces_current_one() {
     let planning = build_test_planning_services(authority.clone());
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
-    let service = ParallelModeService::new(
+    let service = dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1061,7 +1072,7 @@ fn pending_dispatch_wake_returns_recovery_wake_for_stale_epoch_only_command() {
     let planning = build_test_planning_services(authority.clone());
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
-    let service = ParallelModeService::new(
+    let service = dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1101,7 +1112,7 @@ fn pending_dispatch_wake_returns_recovery_wake_for_fresh_running_command() {
     let planning = build_test_planning_services(authority.clone());
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
-    let service = ParallelModeService::new(
+    let service = dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1145,7 +1156,7 @@ fn pending_dispatch_wake_skips_fresh_running_command_with_matching_lease() {
     let planning = build_test_planning_services(authority.clone());
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
-    let service = ParallelModeService::new(
+    let service = dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1193,6 +1204,7 @@ fn pending_dispatch_wake_skips_fresh_running_command_with_matching_lease() {
 
 #[test]
 fn dispatch_tick_blocks_before_claim_when_readiness_fails() {
+    crate::test_utils::install_test_runtime_roots();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock should be monotonic")
@@ -1205,7 +1217,7 @@ fn dispatch_tick_blocks_before_claim_when_readiness_fails() {
     let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
     let planning = build_test_planning_services(authority.clone());
 
-    let service = Arc::new(ParallelModeService::new(
+    let service = Arc::new(dispatching_service(
         authority,
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1252,7 +1264,7 @@ fn dispatch_tick_reports_enqueue_and_claim_failures_without_launching_workers() 
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
 
-    let service = Arc::new(ParallelModeService::new(
+    let service = Arc::new(dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1322,7 +1334,7 @@ fn dispatch_tick_enqueue_trigger_replaces_stale_epoch_duplicate_command_id() {
     let planning = build_test_planning_services(authority.clone());
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
-    let service = Arc::new(ParallelModeService::new(
+    let service = Arc::new(dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1387,7 +1399,7 @@ fn dispatch_tick_enqueue_trigger_requeues_after_stale_running_duplicate_command_
     let planning = build_test_planning_services(authority.clone());
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
-    let service = Arc::new(ParallelModeService::new(
+    let service = Arc::new(dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1461,7 +1473,7 @@ fn dispatch_tick_enqueue_trigger_claims_and_runs_new_command() {
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
 
-    let service = Arc::new(ParallelModeService::new(
+    let service = Arc::new(dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1507,7 +1519,7 @@ fn dispatch_tick_reclaims_stale_running_dispatch_command_after_restart() {
     commit_ready_queue_task(&planning, &workspace_dir);
     seed_stale_running_dispatch_command(authority.as_ref(), &workspace_dir, 224);
 
-    let service = Arc::new(ParallelModeService::new(
+    let service = Arc::new(dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1550,7 +1562,7 @@ fn dispatch_tick_recovers_fresh_running_command_without_waiting_for_timeout() {
     let planning = build_test_planning_services(authority.clone());
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
-    let service = Arc::new(ParallelModeService::new(
+    let service = Arc::new(dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1614,7 +1626,7 @@ fn dispatch_tick_does_not_recover_fresh_running_command_with_matching_lease() {
     let planning = build_test_planning_services(authority.clone());
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
-    let service = Arc::new(ParallelModeService::new(
+    let service = Arc::new(dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1707,7 +1719,7 @@ fn dispatch_tick_uses_durable_command_epoch_for_recovered_execution() {
         .enqueue_runtime_dispatch_command(&workspace_dir, &command)
         .expect("durable dispatch command should enqueue");
 
-    let service = Arc::new(ParallelModeService::new(
+    let service = Arc::new(dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1778,7 +1790,7 @@ fn dispatch_tick_skips_stale_epoch_command_and_launches_current_one() {
         )
         .expect("current durable dispatch command should enqueue");
 
-    let service = Arc::new(ParallelModeService::new(
+    let service = Arc::new(dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1833,7 +1845,7 @@ fn dispatch_orchestrator_logs_update_failures_after_successful_launch() {
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
 
-    let service = ParallelModeService::new(
+    let service = dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -1914,7 +1926,7 @@ fn dispatch_uses_task_identity_lease_when_agent_profiles_are_disabled() {
         &queue_head.task_title,
     );
 
-    let service = ParallelModeService::new(
+    let service = dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -2112,7 +2124,7 @@ fn dispatch_hands_the_leased_task_document_manifest_to_the_worker() {
         .set_repository_preference(&workspace, excluded, ContextPreference::Exclude)
         .unwrap();
 
-    let service = ParallelModeService::new(
+    let service = dispatching_service(
         authority,
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -2180,7 +2192,7 @@ fn dispatch_orchestrator_reports_slot_lease_persistence_failures() {
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
 
-    let service = ParallelModeService::new(
+    let service = dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -2240,7 +2252,7 @@ fn dispatch_orchestrator_keeps_partial_launch_when_later_slot_lease_fails() {
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_tasks(&planning, &workspace_dir, 2);
 
-    let service = ParallelModeService::new(
+    let service = dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -2292,7 +2304,7 @@ fn dispatch_orchestrator_loop_claims_one_durable_command_across_two_ticks() {
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
 
-    let service = ParallelModeService::new(
+    let service = dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -2377,7 +2389,7 @@ fn slot_capacity_available_event_dispatches_next_ready_task_when_only_one_slot_i
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_tasks(&planning, &workspace_dir, DEFAULT_POOL_SIZE + 1);
 
-    let service = ParallelModeService::new(
+    let service = dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -2463,7 +2475,7 @@ fn dispatch_orchestrator_marks_durable_command_blocked_when_all_slots_are_busy()
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
 
-    let service = ParallelModeService::new(
+    let service = dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -2555,7 +2567,7 @@ fn dispatch_orchestrator_marks_stale_command_blocked_when_queue_has_no_candidate
         .enqueue_runtime_dispatch_command(&workspace_dir, &command)
         .expect("stale durable command should persist");
 
-    let service = Arc::new(ParallelModeService::new(
+    let service = Arc::new(dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -2610,7 +2622,7 @@ fn dispatch_orchestrator_reports_excluded_leased_task_when_idle_slots_remain() {
         .queue_head()
         .expect("ready task should become queue head");
 
-    let service = ParallelModeService::new(
+    let service = dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -2694,7 +2706,7 @@ fn run_completed_worker_with_finalize_fault(
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
 
-    let service = Arc::new(ParallelModeService::new(
+    let service = Arc::new(dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -2766,7 +2778,7 @@ fn commit_ready_authority_commit_survives_mirror_and_follow_up_projection_failur
     let workspace_dir = repo.workspace_dir();
     let inner_authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
     let authority = Arc::new(FaultyPlanningAuthorityAdapter::new(inner_authority));
-    let service = ParallelModeService::new(
+    let service = dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -2853,7 +2865,7 @@ fn missing_terminal_event_preserves_unconfirmed_producer_receipt_reason() {
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
 
-    let service = Arc::new(ParallelModeService::new(
+    let service = Arc::new(dispatching_service(
         authority,
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -2919,7 +2931,7 @@ fn completed_worker_stream_records_official_completion_and_sends_worker_event() 
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
 
-    let service = Arc::new(ParallelModeService::new(
+    let service = Arc::new(dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -2986,7 +2998,7 @@ fn completed_worker_stream_reports_failed_official_completion_refresh() {
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
 
-    let service = Arc::new(ParallelModeService::new(
+    let service = Arc::new(dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),
@@ -3056,7 +3068,7 @@ fn completed_worker_stream_reports_repair_request_as_stream_failure() {
     bootstrap_planning_workspace(&planning, &workspace_dir);
     commit_ready_queue_task(&planning, &workspace_dir);
 
-    let service = Arc::new(ParallelModeService::new(
+    let service = Arc::new(dispatching_service(
         authority.clone(),
         Arc::new(FakeGithubAutomationPort::ready()),
         Arc::new(GitParallelModeRuntimeAdapter::new()),

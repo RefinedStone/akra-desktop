@@ -1,23 +1,40 @@
 //! 실제 이슈 SQLite 장부, 가짜 댓글 출처와 가짜 개입 포트로 댓글 명령의 경계를 검증한다.
 use super::*;
 use crate::adapter::outbound::db::SqliteIssueAutomationStoreAdapter;
+use crate::application::port::inbound::issue_intervention_port::IssueInterventionPort;
+use crate::application::port::inbound::stored_command_port::StoredCommandContext;
 use crate::application::port::outbound::issue_automation_policy_source_port::IssueAutomationPolicySourcePort;
-use crate::application::port::outbound::issue_automation_store_port::IssueCollectionApplyResult;
+use crate::application::port::outbound::issue_automation_store_port::{
+    IssueAutomationStorePort, IssueCollectionApplyResult,
+};
+use crate::application::port::outbound::issue_comment_command_port::{
+    IssueCommentCommandSourcePort, IssueCommentCommandStorePort,
+};
 use crate::application::port::outbound::issue_source_port::{
     IssueDiscoveryPage, IssueDiscoveryRequest, IssueDiscoveryTarget,
 };
+use crate::application::service::issue_automation_policy::IssueAutomationPolicyService;
+use crate::application::service::issue_collection::IssueCollectionCancellation;
 use crate::application::service::issue_policy::issue_policy_version;
-use crate::domain::issue_automation::comment_command::IssueCommentCommandOutcome;
+use crate::domain::issue_automation::comment_command::{
+    IssueCommentCommand, IssueCommentCommandKind, IssueCommentCommandOutcome,
+    IssueCommentCommandRecord,
+};
+use crate::domain::issue_automation::intervention::{
+    IssueInterventionAction, IssueInterventionReceipt, IssueInterventionRequest,
+};
 use crate::domain::issue_automation::source::*;
 use crate::domain::issue_automation::{IssueAutomationSnapshot, TrackedIssue};
 use crate::domain::issue_policy::{IssueDisclosurePolicy, IssuePolicy};
 use crate::domain::issue_work::{
-    IssueComparisonBasis, IssueFieldHash, IssueProjectScope, IssueReference, IssueSharedCopy,
+    IssueComparisonBasis, IssueFieldHash, IssueProjectScope, IssueProvider, IssueReference,
+    IssueSharedCopy,
 };
+use anyhow::Result;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 mod request;
 

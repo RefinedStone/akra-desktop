@@ -193,7 +193,7 @@ fn persist_exited_owner(repo: &TempGitRepo, lease: &mut ParallelModeSlotLeaseSna
             start_identity: "exited-control-owner".into(),
         },
     );
-    crate::application::service::parallel_mode::write_slot_lease(
+    crate::application::service::parallel_mode::pool::lease_store::write_slot_lease(
         &SqlitePlanningAuthorityAdapter::new(),
         &test_parallel_runtime(),
         &repo.workspace_dir(),
@@ -281,7 +281,7 @@ fn work_control_stale_startup_recovers_hold_without_permanently_blocking_later_a
 fn work_control_untrack_preserves_clean_integrated_cleanup_pending_slot_after_restart() {
     let (repo, _, mut lease, _) = unstarted_fixture("control-untrack-cleanup-pending");
     lease.state = ParallelModeSlotLeaseState::CleanupPending;
-    crate::application::service::parallel_mode::write_slot_lease(
+    crate::application::service::parallel_mode::pool::lease_store::write_slot_lease(
         &SqlitePlanningAuthorityAdapter::new(),
         &test_parallel_runtime(),
         &repo.workspace_dir(),
@@ -335,7 +335,7 @@ fn work_control_untrack_preserves_clean_integrated_cleanup_pending_slot_after_re
 fn work_control_takeover_preserves_a_branchless_cleanup_pending_lease_after_restart() {
     let (repo, _, mut lease, basis) = unstarted_fixture("control-takeover-branchless");
     lease.state = ParallelModeSlotLeaseState::CleanupPending;
-    crate::application::service::parallel_mode::write_slot_lease(
+    crate::application::service::parallel_mode::pool::lease_store::write_slot_lease(
         &SqlitePlanningAuthorityAdapter::new(),
         &test_parallel_runtime(),
         &repo.workspace_dir(),

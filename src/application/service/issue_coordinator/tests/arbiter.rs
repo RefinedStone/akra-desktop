@@ -1,10 +1,6 @@
 use super::autonomy::autonomy;
 use super::gated::{enable_gated, gated_policy};
 use super::*;
-
-mod dispatch;
-use std::time::{Duration, Instant};
-
 use crate::adapter::outbound::git::issue_assessment_evidence::fake::FakeIssueAssessmentEvidenceAdapter;
 use crate::adapter::outbound::issue_assessment_model::fake::FakeIssueAssessmentModelAdapter;
 use crate::application::port::outbound::issue_assessment_model_port::IssueAssessmentModelPort;
@@ -12,6 +8,9 @@ use crate::domain::issue_automation::arbiter::{
     IssueArbiterFinishedEvent, IssueArbiterFinishedOutcome, IssueArbiterWaitReason,
 };
 use crate::domain::issue_automation::autonomy::IssueAutonomyLevel;
+use std::time::{Duration, Instant};
+
+mod dispatch;
 
 mod recovery;
 

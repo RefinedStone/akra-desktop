@@ -30,11 +30,11 @@ Kernel은 승인한 완료 조건과 관측한 사실을 비교해 남은 작업
 
 | 현재 구현 | 제안 |
 | --- | --- |
-| [계획 검증](../../src/application/service/goals/plan.rs)은 앞에 나온 단계만 의존 대상으로 허용한다. [finish_step](../../src/domain/goal/queue.rs)은 index를 증가시킨다. | 앞선 ID 제약과 계획 순서를 유지한다. 단계별 판정에서 다음 실행 대상을 계산한다. |
-| [GoalService](../../src/application/service/goals.rs)는 시계와 명령으로 목표를 전이한다. [실행 복구](../../src/application/service/goals/verify.rs)는 기존 요청과 종료 보고를 확인한다. | 외부 사실 수집과 요청 복구를 분리한다. 실행권 소유자는 그대로 한 곳에 둔다. |
-| [WorkspaceVerifier](../../src/adapter/outbound/filesystem/goal_verify.rs)는 파일, host-check, ci-check를 검사한다. 자동 모드에서는 일반 사용자 검토 항목이 통과할 수 있다. | 객관적 조건, 명시적 사람 승인, 위임 가능한 정성 판단을 분리한다. 확인할 수 없는 조건은 통과시키지 않는다. |
-| [GitHub 조회 계약](../../src/application/port/outbound/github_pr_validation_port.rs)과 [PR 검증 서비스](../../src/application/service/parallel_mode/pr_validation.rs)는 병합 상태와 증거 SHA를 구분한다. | 조회 계약과 대상 대조 규칙을 재사용한다. 병합 처리나 게시 명령은 호출하지 않는다. |
-| [SQLite 목표 저장소](../../src/adapter/outbound/db/goal_store.rs)는 generation으로 경합을 검출한다. | 같은 트랜잭션에 근거와 결정 이력을 저장한다. 새 데몬이나 두 번째 실행 큐를 두지 않는다. |
+| [계획 검증](../../crates/services/src/application/service/goals/plan.rs)은 앞에 나온 단계만 의존 대상으로 허용한다. [finish_step](../../crates/domain/src/domain/goal/queue.rs)은 index를 증가시킨다. | 앞선 ID 제약과 계획 순서를 유지한다. 단계별 판정에서 다음 실행 대상을 계산한다. |
+| [GoalService](../../crates/services/src/application/service/goals.rs)는 시계와 명령으로 목표를 전이한다. [실행 복구](../../crates/services/src/application/service/goals/verify.rs)는 기존 요청과 종료 보고를 확인한다. | 외부 사실 수집과 요청 복구를 분리한다. 실행권 소유자는 그대로 한 곳에 둔다. |
+| [WorkspaceVerifier](../../crates/outbound/src/adapter/outbound/filesystem/goal_verify.rs)는 파일, host-check, ci-check를 검사한다. 자동 모드에서는 일반 사용자 검토 항목이 통과할 수 있다. | 객관적 조건, 명시적 사람 승인, 위임 가능한 정성 판단을 분리한다. 확인할 수 없는 조건은 통과시키지 않는다. |
+| [GitHub 조회 계약](../../crates/ports/src/application/port/outbound/github_pr_validation_port.rs)과 [PR 검증 서비스](../../crates/services/src/application/service/parallel_mode/pr_validation.rs)는 병합 상태와 증거 SHA를 구분한다. | 조회 계약과 대상 대조 규칙을 재사용한다. 병합 처리나 게시 명령은 호출하지 않는다. |
+| [SQLite 목표 저장소](../../crates/outbound/src/adapter/outbound/db/goal_store.rs)는 generation으로 경합을 검출한다. | 같은 트랜잭션에 근거와 결정 이력을 저장한다. 새 데몬이나 두 번째 실행 큐를 두지 않는다. |
 
 [Plan 18](18-akra-kernel-architecture.md)과 [Plan 19](19-akra-kernel-quality-goals.md)의 책임 경계를 따른다.
 [Plan 43](43-dot-delegation-backend.md)의 위임 시도 종료 판정과 권한 규칙은 그대로 적용한다. 위임 시도 종료는 목표 조건 충족과 별개이며, 외부 결과가 위임 시도 종료를 증명하지 않는다. [Plan 44](44-plan-screen-scenarios.md)에 따라 화면에서 생략한 항목도 필수 검증에서는 제외하지 않는다.
@@ -79,7 +79,7 @@ Desktop은 상태와 허용된 조작을 표시한다. 재평가를 요청할 �
   스쿼시·리베이스 병합에서는 두 SHA가 다를 수 있다. 최종 HEAD의 리뷰는 병합 전 완료 시각까지 대조하며, 요구된 Dev Gate는 같은 HEAD를 소스로 삼은 신뢰된 실행인지 확인한다. 대상 브랜치와 병합 시각 등 현재 계약에 없는 필드는 어댑터에서 명시적으로 보충한다. 결속이나 시간 순서를 확인할 수 없으면 필수 조건을 미확인으로 둔다.
 - HEAD가 바뀌면 이전 HEAD에 의존한 리뷰와 테스트만 만료시킨다. 브랜치나 저장소가 달라지면 대상 재확인을 요구한다.
   페이지가 일부만 도착하면 “미해결 리뷰 0건”을 확정할 수 없다. 독립 리뷰는 검토 주체와 검토 대상까지 확인한다.
-- [기존 CI 검사](../../src/adapter/outbound/filesystem/goal_verify/linked.rs)의 시도 시각과 소스 일치 검사는 유지한다.
+- [기존 CI 검사](../../crates/outbound/src/adapter/outbound/filesystem/goal_verify/linked.rs)의 시도 시각과 소스 일치 검사는 유지한다.
   특정 시도가 만든 결과와 이미 존재하던 외부 사실은 별개다. 외부 병합 사실을 해당 시도의 성공 기록으로 변환하지 않는다.
 - 자동 승인 권한은 계획 승인, 도구 1회 승인, 후속 실행, 계획 변경으로 나눈다. 외부 관측은 기존 읽기 권한을 지킨다.
   자동 실행을 켜도 필수 사람 승인, 게시 권한, 검증 정책은 바뀌지 않는다.

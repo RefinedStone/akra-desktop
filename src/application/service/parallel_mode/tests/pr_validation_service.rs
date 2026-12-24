@@ -1,9 +1,3 @@
-use std::collections::{BTreeSet, VecDeque};
-use std::sync::Mutex;
-
-use anyhow::Result;
-use chrono::{DateTime, Utc};
-
 use super::{TempGitRepo, run_git, test_parallel_mode_service};
 use crate::application::port::outbound::github_pr_validation_port::{
     GithubPrMergeState, GithubPrValidationObservationRequest, GithubPrValidationPort,
@@ -23,6 +17,10 @@ use crate::domain::parallel_mode::{
     PrValidationObservedRunStatus, PrValidationPhase, PrValidationRecord, PrValidationRecordKey,
     PrValidationTarget, PrValidationTargetShaSnapshot, PrValidationWorkflowSelectionBasis,
 };
+use anyhow::Result;
+use chrono::{DateTime, Utc};
+use std::collections::{BTreeSet, VecDeque};
+use std::sync::Mutex;
 
 const HEAD_A: &str = "1111111111111111111111111111111111111111";
 const HEAD_B: &str = "2222222222222222222222222222222222222222";

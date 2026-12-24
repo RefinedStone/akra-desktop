@@ -2,10 +2,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::session::control_error;
-use crate::adapter::web_conversation_protocol::{INTERRUPT, READ, REQUEST_APPROVAL, SUBMIT};
 use crate::application::port::inbound::web_conversation_port::{
     WebConversationApprovalRequest, WebConversationPort, WebConversationThread,
     WebConversationTurnRequest,
+};
+use crate::application::port::web_conversation_protocol::{
+    INTERRUPT, READ, REQUEST_APPROVAL, SUBMIT,
 };
 use crate::domain::conversation::ConversationMessageKind;
 

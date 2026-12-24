@@ -29,7 +29,7 @@ pub(super) const USAGE: &str = "Usage: akra web-runtime <status|shutdown|start-w
 fn endpoint() -> Result<String> {
     #[cfg(unix)]
     {
-        let gateway = std::path::PathBuf::from(crate::gateway_endpoint::runtime_endpoint()?);
+        let gateway = std::path::PathBuf::from(crate::gateway_endpoint::client_endpoint()?);
         Ok(gateway
             .with_file_name("web-runtime.sock")
             .display()
@@ -39,7 +39,7 @@ fn endpoint() -> Result<String> {
     {
         Ok(format!(
             "{}-web-runtime",
-            crate::gateway_endpoint::runtime_endpoint()?
+            crate::gateway_endpoint::client_endpoint()?
         ))
     }
 }

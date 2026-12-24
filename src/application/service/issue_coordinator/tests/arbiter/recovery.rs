@@ -1,7 +1,6 @@
 use super::*;
-use crate::application::port::inbound::stored_command_port::{
-    StoredCommandContext, issue_confirmation::VerifiedHumanConfirmation,
-};
+use crate::application::port::inbound::stored_command_port::StoredCommandContext;
+use crate::application::port::inbound::stored_command_port::issue_confirmation::VerifiedHumanConfirmation;
 use crate::application::port::outbound::issue_automation_store_port::IssueCollectionModeSaveResult;
 use crate::domain::issue_automation::delivery::{
     IssueDeliveryDiff, IssueDeliveryDiffFile, IssueDeliveryDiffLines, IssueDeliveryRiskReason,

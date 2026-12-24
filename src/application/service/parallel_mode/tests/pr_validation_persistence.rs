@@ -1,15 +1,17 @@
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
-
+use super::super::pr_validation::{
+    attest_distributor_pr_validation_with_ports,
+    install_before_distributor_attestation_persist_hook,
+};
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::application::port::outbound::github_automation_port::GithubRepositoryVisibility;
 use crate::application::port::outbound::parallel_mode_runtime_port::ParallelModeRuntimePort;
 use crate::application::port::outbound::planning_authority_port::{
     PlanningAuthorityDistributorDeliveryTarget, PlanningAuthorityDistributorQueueRecord,
     PlanningAuthorityPort,
+};
+use crate::application::service::parallel_mode::pr_validation_store::{
+    persist_pr_validation_record, pr_validation_record_relative_path,
+    recover_pr_validation_record_mirror,
 };
 use crate::domain::parallel_mode::{
     IntegrationAttestation, IntegrationMethod, ParallelModeQueueItemState, PrValidationCommitSha,
@@ -18,15 +20,11 @@ use crate::domain::parallel_mode::{
     PrValidationTarget, PrValidationTargetShaSnapshot,
 };
 use chrono::{DateTime, Utc};
-
-use super::super::pr_validation::{
-    attest_distributor_pr_validation_with_ports,
-    install_before_distributor_attestation_persist_hook,
-};
-use super::super::{
-    persist_pr_validation_record, pr_validation_record_relative_path,
-    recover_pr_validation_record_mirror,
-};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
 struct ValidationMirrorRuntime {
@@ -201,6 +199,7 @@ impl ParallelModeRuntimePort for ValidationMirrorRuntime {
 }
 
 fn temp_workspace(prefix: &str) -> String {
+    crate::test_utils::install_test_runtime_roots();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("system clock")

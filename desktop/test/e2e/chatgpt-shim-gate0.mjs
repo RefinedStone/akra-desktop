@@ -27,7 +27,7 @@ const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const electronPath = createRequire(import.meta.url)("electron");
 
 const POC_HOST = "chatgpt-poc";
-// A1 의 고정 답이다 (`src/adapter/outbound/chatgpt_shim/host.rs` 의 FAKE_AGENT_TEXT).
+// A1 의 고정 답이다 (`crates/outbound/src/adapter/outbound/chatgpt_shim/host.rs` 의 FAKE_AGENT_TEXT).
 const FAKE_AGENT_TEXT = "ChatGPT PoC 의 가짜 답입니다. 아직 ChatGPT 로 보내지 않습니다 (plan 37 A1).";
 const PROMPT = "게이트 0 의 첫 글";
 

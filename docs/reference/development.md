@@ -8,14 +8,20 @@ GitHub delivery workflow. `AGENTS.md` remains the compact instruction entrypoint
 ## Repository Map
 
 - `src/core/`: headless app command/effect/completion/snapshot runtime
-- `src/domain/`: pure conversation, session, planning, parallel, terminal, and review models
-- `src/application/service/`: use-case orchestration and control-plane services
-- `src/application/port/`: adapter-independent boundary contracts
-- `src/application/port/inbound/`: adapter-facing use-case interfaces and request/response contracts
-- `src/application/port/outbound/`: application-owned integration capability contracts
+- `crates/domain/src/domain/`: pure conversation, session, planning, parallel, terminal, and review models
+  (package `akra-domain`)
+- `crates/platform/src/`: configuration, diagnostics, private files, local IPC, subprocesses, and the shared
+  test helpers (package `akra-platform`)
+- `crates/services/src/application/service/`: use-case orchestration and control-plane services (package
+  `akra-services`)
+- `src/application/service/`: only the service tests that need outbound adapters or composition
+- `crates/ports/src/application/port/`: adapter-independent boundary contracts (package `akra-ports`)
+- `crates/ports/src/application/port/inbound/`: adapter-facing use-case interfaces and request/response contracts
+- `crates/ports/src/application/port/outbound/`: application-owned integration capability contracts
 - `src/adapter/inbound/{cli,gateway,admin_api,telegram_bot}/`: operator adapters
 - `desktop/`: Electron client of the Gateway
-- `src/adapter/outbound/{app_server,db,filesystem,git,github,telegram}/`: concrete boundaries
+- `crates/outbound/src/adapter/outbound/{app_server,db,filesystem,git,github,telegram}/`: concrete boundaries (package `akra-outbound`)
+- `src/adapter/outbound/`: only the outbound adapter tests that need services or composition
 - `src/composition/`: production dependency wiring
 - `schema/`: checked-in app-server protocol snapshot and provenance, and the exported Akra kernel spec
   `akra-kernel-spec.json` (rewrite it with `bash scripts/refresh_akra_kernel_spec.sh` after a kernel
@@ -125,6 +131,10 @@ recovery boundaries. Primitive-sensitive terminal changes also follow
 [the validation methodology](../validation/terminal-ui-testing-methodology.md) and attach the
 required real-terminal evidence.
 
+A unit test that reaches the planning store or a Gateway client needs `test_utils::install_test_runtime_roots()`.
+The shared fixtures `test_utils::git_command()` and `test_utils::platform_safe_temp_dir()` already call it. Without
+it the test fails with "the runtime roots are not set" and does not open the developer's own home.
+
 ### Desktop screen scenarios
 
 A screen scenario ([plan 44](../plan/44-plan-screen-scenarios.md)) opens the real Desktop renderer
@@ -141,7 +151,7 @@ typed core values per stage and the `answer` built from them, `variants/*.tsx` h
 components, and `scenario.ts` lists the stages and `variants`. A variant fills named slots in the
 real app (`desktop/src/renderer/slots.ts`: `sidebar`, `top-bar`, `main`, `right-panel`,
 `conversation-end`, `conversation-top`, `composer`, `top-tools`, `panel-tabs`,
-`review-panel`) and gets the
+`review-panel`, `goal-panel`) and gets the
 stage name and the existing screen of that slot (`children`), and `goTo(stage, play)` so its buttons
 can move to another stage. With `play`, the page gets `play=1` and the variant may move on by itself
 (for example while dot works); the band removes `play`. The product entry never fills the

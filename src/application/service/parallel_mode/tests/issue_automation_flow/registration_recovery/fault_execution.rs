@@ -1,13 +1,12 @@
-use anyhow::{Result, bail};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-
 use crate::application::port::outbound::issue_work_execution_port::*;
 use crate::domain::issue_automation::coordinator::IssueWorkOrder;
 use crate::domain::issue_automation::execution::IssueWorkExecutionObservation;
 use crate::domain::issue_automation::work_control::{
     IssueWorkControl, IssueWorkControlAction, IssueWorkInstruction, IssueWorkInstructionAdmission,
 };
+use anyhow::{Result, bail};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum SubmissionFault {

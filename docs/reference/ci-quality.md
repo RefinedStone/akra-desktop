@@ -427,7 +427,7 @@ npm 변경의 전체 그래프 npm audit는 차단급 점검 0건을 보고했�
   | 복제 (exact) | 471 (Rust 459, TSX 5, TypeScript 4, JavaScript 3) |
   | 중복 줄 | 8,468 / 599,700 (1.41%) |
   | 시간 | jscpd 2.4초 (base 검사 포함), wrapper 전체 약 5초 |
-  - 복제가 많은 곳: `src/application/service`, `src/adapter/outbound`, `src/adapter/inbound`.
+  - 복제가 많은 곳: `crates/services/src/application/service`, `crates/outbound/src/adapter/outbound`, `src/adapter/inbound`.
   - 이 PR 의 wrapper 자체가 새 복제 1개(16줄)를 만든다: `ci-quality-zizmor.mjs` 와 같은 CLI 골격(`loadPolicy`, `main`).
     공용 CLI helper 로 합치는 것은 별도 작업으로 제안한다 (proposed). 주간 실행(head = base)에서는 기존 복제로만 기록되고 finding 이 아니다.
   - 기존 복제는 정리 대상이 아니다. 이 도구가 찾은 기존 복제만을 이유로 대량 refactoring 을 하지 않는다.

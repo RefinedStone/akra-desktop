@@ -1,11 +1,10 @@
-use std::sync::Arc;
-
-use super::*;
+use crate::adapter::outbound::db::sqlite_planning_authority_adapter::SqlitePlanningAuthorityAdapter;
+use crate::adapter::outbound::db::sqlite_planning_authority_adapter::work_orders_test_support::*;
 use crate::adapter::outbound::filesystem::planning_workspace::FilesystemPlanningWorkspaceAdapter;
 use crate::application::port::outbound::planning_authority_port::PlanningAuthorityPort;
 use crate::application::port::outbound::planning_work_order_repository_port::{
-    PlanningWorkControlAction, PlanningWorkControlRepositoryPort, PlanningWorkPermitDecision,
-    PlanningWorkPermitStage,
+    PlanningWorkControlAction, PlanningWorkControlRepositoryPort, PlanningWorkOrderRepositoryPort,
+    PlanningWorkPermitDecision, PlanningWorkPermitStage,
 };
 use crate::application::port::outbound::planning_worker_port::NoopPlanningWorkerPort;
 use crate::application::port::outbound::pr_validation_remediation_port::{
@@ -20,7 +19,8 @@ use crate::domain::parallel_mode::{
     PrValidationCommitSha, PrValidationFindingKey, PrValidationFindingSource,
     PrValidationRecordKey, PrValidationTarget,
 };
-use crate::domain::planning::PriorityQueueService;
+use crate::domain::planning::{PriorityQueueService, TaskStatus};
+use std::sync::Arc;
 
 fn planning(adapter: Arc<SqlitePlanningAuthorityAdapter>) -> PlanningServices {
     PlanningServices::from_ports(

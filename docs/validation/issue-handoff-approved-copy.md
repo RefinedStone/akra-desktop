@@ -30,13 +30,13 @@ creation writer lease를 기다리는 잠금 순서 역전을 만들지 않는�
 
 [`akra/issue/handoffCopy`](../../src/adapter/inbound/gateway/issue.rs)는 현재도
 `approved: None`을 전달한다. 클라이언트가 제출한 해시를 승인으로 믿지 않고,
-[`IssueHandoffService`](../../src/application/service/issue_handoff.rs)가 scope에 연결된
+[`IssueHandoffService`](../../crates/services/src/application/service/issue_handoff.rs)가 scope에 연결된
 publication/creation journal에서 승인판을 직접 찾기 때문이다.
 [`production` 조립](../../src/composition/production.rs)은 대표 workspace 해석기와 두 journal을
 모두 연결한다. 따라서 `None`이라는 호출부 값만으로 승인 검사 누락이라고 판단하면 안 된다.
 
-정책·템플릿 버전은 [수정 게시 승인 검사](../../src/application/service/issue_publish.rs)와
-[생성 승인 검사](../../src/application/service/issue_creation.rs)에서 게시 전에 대조한다.
+정책·템플릿 버전은 [수정 게시 승인 검사](../../crates/services/src/application/service/issue_publish.rs)와
+[생성 승인 검사](../../crates/services/src/application/service/issue_creation.rs)에서 게시 전에 대조한다.
 수동 인계 시에는 현재 AI 공개 정책을 다시 적용한다. publication의 해시를 자동 실행 승인으로
 변환하거나, 수동 인계에서 과거의 정책·템플릿 버전으로 현재 실행 권한을 새로 부여하지 않는다.
 자동 실행은 [기존 이슈 자동화 계약](../reference/current-product.md#issue-automation-execution)의
@@ -72,8 +72,8 @@ publication/creation journal에서 승인판을 직접 찾기 때문이다.
 | --- | --- | --- |
 | 수동/자동·외부 편집·UI 결과의 계약 | 위 정책 표, `IssueHandoffService`, Desktop 초안·오류 경로 | 구현된 정책을 문서화했다. 수동 공유본 읽기로 자동 실행 권한을 만들지 않는다. |
 | 실제 Gateway의 승인판 검사 | `handoff_uses_confirmed_journal_and_holds_unconfirmed_or_edited_copies` ([production 조립 Gateway 회귀](../../src/adapter/inbound/gateway/tests/issue_shared_copy_flow.rs)) | 실제 WebSocket Gateway와 production journal 조립으로 동일 판·외부 편집·조회 실패·미확정 게시를 검사한다. 원격과 키/Vault API는 합성이다. |
-| 같은 판·변경된 판·다른 이슈/판·불명확한 승인 | `approval_selection_uses_stable_identity_and_never_rolls_back_an_uncertain_write` ([서비스](../../src/application/service/issue_handoff.rs)), `creation_handoff_holds_unknown_or_inconsistent_creation_approval` ([생성/인계 결합](../../src/application/service/issue_creation/tests/handoff.rs)) | 안정 ID 선택, 최신 판 우선, 미확정·손상·중복 생성 승인과 다른 intent를 검사한다. 이력 자체가 없는 외부 이슈의 수동 읽기는 정책상 허용한다. |
-| creation-only·Vault adoption 실패 우회 차단 | `creation_handoff_checks_shared_copy_only_and_pending_vault_adoption`, `creation_handoff_uses_a_later_confirmed_update_instead_of_the_original_creation` ([생성/인계 결합](../../src/application/service/issue_creation/tests/handoff.rs)) | PR #2709의 P1 리뷰를 반영한 경계다. 복원 링크 저장 성공 여부와 승인판 검사를 분리한다. |
+| 같은 판·변경된 판·다른 이슈/판·불명확한 승인 | `approval_selection_uses_stable_identity_and_never_rolls_back_an_uncertain_write` ([서비스](../../crates/services/src/application/service/issue_handoff.rs)), `creation_handoff_holds_unknown_or_inconsistent_creation_approval` ([생성/인계 결합](../../crates/services/src/application/service/issue_creation/tests/handoff.rs)) | 안정 ID 선택, 최신 판 우선, 미확정·손상·중복 생성 승인과 다른 intent를 검사한다. 이력 자체가 없는 외부 이슈의 수동 읽기는 정책상 허용한다. |
+| creation-only·Vault adoption 실패 우회 차단 | `creation_handoff_checks_shared_copy_only_and_pending_vault_adoption`, `creation_handoff_uses_a_later_confirmed_update_instead_of_the_original_creation` ([생성/인계 결합](../../crates/services/src/application/service/issue_creation/tests/handoff.rs)) | PR #2709의 P1 리뷰를 반영한 경계다. 복원 링크 저장 성공 여부와 승인판 검사를 분리한다. |
 | 생성 일지 조회 실패·읽기 잠금 | `creation_handoff_does_not_fall_back_when_the_snapshot_is_unavailable`, `read_only_creation_snapshot_does_not_wait_for_the_writer_lease` ([Unix journal](../../src/adapter/outbound/filesystem/issue_creation_journal/tests.rs)), `absent_provenance_is_read_only_and_sent_is_visible_under_reservation` ([Windows journal](../../src/adapter/outbound/filesystem/issue_creation_journal/windows/tests.rs)) | 프로젝트 조회 실패 시 일반 공개본 읽기로 우회하지 않는다. 비프로젝트 읽기의 독립 계약과 writer reservation 중 읽기를 각각 검사한다. |
 | 취소 | 위 서비스의 `approval_selection_uses_stable_identity_and_never_rolls_back_an_uncertain_write` | 전송 가능성이 있는 최신 `Abandoned` 기록에서 이전 승인으로 돌아가지 않음을 검사한다. 확정 승인 철회나 진행 중 인계 RPC 중단까지 검증한 것으로 확대하지 않는다. |
 | 기존 ignored 회귀 처리 | `the_gateway_hand_off_refuses_an_issue_edited_after_its_approved_publish` ([원래 Gateway 흐름](../../src/adapter/inbound/gateway/tests/issue_flow.rs)) | 현재는 `#[tokio::test]`이며 `#[ignore]`가 없다. 이 파일의 원래 Vault 통합 프로필은 Unix 한정이다. |
