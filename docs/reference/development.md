@@ -342,7 +342,9 @@ bash scripts/cleanup_merged_worktrees.sh --apply \
   --branch codex/docs-native-platform-reference
 ```
 
-The helper removes only a clean, merged, non-root worktree. It deletes the remote branch only when
+The helper removes only a clean, merged, non-root worktree. Without `--branch` or `--path` it checks every
+worktree, and it also keeps a branch that has no commit of its own and a worktree that holds ignored files
+other than build output, such as `.env` or `artifacts/`. It deletes the remote branch only when
 the live remote tip equals the cleaned local tip or is merged into the base, and it leases the
 delete on that tip. It prunes a worktree whose directory is gone before it deletes the branch, and
 skips a locked one. Use `--force-dirty` only for one

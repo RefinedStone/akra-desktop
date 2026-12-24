@@ -222,7 +222,9 @@ bash scripts/cleanup_merged_worktrees.sh --apply \
   --branch codex/docs-native-platform-reference
 ```
 
-Helper는 clean하고 merge된 non-root worktree만 제거합니다. 원격 branch는 실제 원격 tip이 정리한
+Helper는 clean하고 merge된 non-root worktree만 제거합니다. `--branch`나 `--path`가 없으면 모든 worktree를
+검사하며, 자기 commit이 없는 branch와 `.env`, `artifacts/`처럼 build 결과가 아닌 ignored 파일이 있는 worktree도
+남깁니다. 원격 branch는 실제 원격 tip이 정리한
 local tip과 같거나 base에 merge된 경우에만 그 tip을 lease로 걸고 삭제합니다. 디렉터리가 사라진
 worktree는 branch 삭제 전에 prune하고, lock된 것은 건너뜁니다. `--force-dirty`는 남은 churn을 버려도 되는
 완료 branch 하나에만 명시적으로 사용합니다. `akra-agent/slot-*`에는 사용하지 않습니다. 해당
