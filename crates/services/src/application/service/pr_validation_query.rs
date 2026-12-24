@@ -302,7 +302,12 @@ fn map_admin_record(
         provider_blocked,
         stale: stale_seconds >= STALE_AFTER_SECONDS as u64
             && !snapshot.operator_paused
-            && !matches!(phase, PrValidationAdminPhase::Verified),
+            && matches!(
+                record.phase(),
+                PrValidationPhase::Registered
+                    | PrValidationPhase::PreMergeObservation
+                    | PrValidationPhase::PostMergeObservation
+            ),
         stale_seconds,
         target_sha: record.target_shas().source_sha().as_str().to_string(),
         base_before_sha: attestation
@@ -786,6 +791,7 @@ mod tests {
         PrValidationCommitSha, PrValidationCompletion, PrValidationEvent,
         PrValidationOperatorCorrelation, PrValidationProviderCompletion, PrValidationProviderKey,
         PrValidationRequiredCheck, PrValidationTarget, PrValidationTargetShaSnapshot,
+        PrValidationTerminalReason,
     };
 
     #[test]
@@ -997,7 +1003,7 @@ mod tests {
         let active = map_admin_record(
             &PrValidationAuthorityRecordSnapshot {
                 operator_paused: false,
-                ..snapshot
+                ..snapshot.clone()
             },
             &PlanningAuthorityRuntimeProjectionSnapshot::default(),
             now,
@@ -1005,5 +1011,23 @@ mod tests {
         )
         .unwrap();
         assert!(active.stale);
+
+        let blocked = map_admin_record(
+            &PrValidationAuthorityRecordSnapshot {
+                record: snapshot
+                    .record
+                    .transition(PrValidationEvent::Block(
+                        PrValidationTerminalReason::PostMergeContractBlocked,
+                    ))
+                    .unwrap(),
+                operator_paused: false,
+                ..snapshot
+            },
+            &PlanningAuthorityRuntimeProjectionSnapshot::default(),
+            now,
+            PrValidationSchedulerMode::Remediate,
+        )
+        .unwrap();
+        assert!(!blocked.stale);
     }
 }
