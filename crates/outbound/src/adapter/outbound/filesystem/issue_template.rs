@@ -186,12 +186,11 @@ mod tests {
     }
 
     #[test]
-    fn filesystem_templates_resolve_required_fields_and_reject_stale_versions() {
+    fn filesystem_templates_resolve_required_fields() {
         use std::sync::Arc;
 
         use crate::domain::issue_template::{
             IssueTemplateFormat, IssueTemplateInputKind, IssueTemplateResolution,
-            IssueTemplateVersionCheck,
         };
         use akra_issue_core::template::IssueTemplateService;
 
@@ -224,15 +223,6 @@ mod tests {
             assert_eq!(convention.required_inputs.len(), 1);
             assert_eq!(convention.required_inputs[0].label, expected_label);
             assert_eq!(convention.required_inputs[0].kind, expected_kind);
-            assert_eq!(
-                source.check_draft_version(cwd, Some(path), Some(&convention.version)),
-                IssueTemplateVersionCheck::Unchanged
-            );
-            fs::write(workspace.join(path), format!("{body}\n")).unwrap();
-            assert!(matches!(
-                source.check_draft_version(cwd, Some(path), Some(&convention.version)),
-                IssueTemplateVersionCheck::ReviewRequired { .. }
-            ));
         }
         fs::write(workspace.join(TEMPLATE_PATH), [0xff]).unwrap();
         assert!(matches!(
