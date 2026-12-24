@@ -717,8 +717,10 @@ export function App() {
     try {
       const cwd = host === CLAUDE_HOST ? await claudeFolder() : null;
       if (host === CLAUDE_HOST && !cwd) return;
-      const threadId = await current.startThread(cwd, undefined, toolHost);
-      visit({ view: "remote", host, threadId });
+      const revision = useUiStore.getState().navigationRevision;
+      const stayed = () => useUiStore.getState().navigationRevision === revision;
+      const threadId = await current.startThread(cwd, undefined, toolHost, stayed);
+      if (stayed()) visit({ view: "remote", host, threadId });
     } catch (error) {
       toast(`새 대화를 만들지 못했습니다: ${errorText(error)}`);
     }
@@ -1215,13 +1217,17 @@ export function App() {
   };
 
   const finishNewThread = async (current: DesktopSession, threadId: string, text: string) => {
-    visit({ view: "thread", threadId });
+    // 답을 기다리는 동안 사용자가 옮겼으면 세션이 새 스레드를 열지 않았다. 그때는 보내기만 한다.
+    if (useDesktopStore.getState().openThreadId === threadId) visit({ view: "thread", threadId });
     const key = threadDraftKey(threadId);
-    // 스레드는 이미 만들었다. 첫 메시지가 실패하면 해당 스레드에 초안을 돌려준다.
-    await current.sendMessage(text).catch((error: unknown) => {
-      setDraft(key, text);
+    try {
+      await current.sendFirstMessage(threadId, text);
+    } catch (error) {
       toast(`첫 메시지를 보내지 못했습니다: ${errorText(error)}`);
-    });
+      // 스레드는 이미 만들었으므로 그 초안에 돌려준다. 그사이 쓴 글이 있으면 덮지 않고 처음 화면의 초안을 남긴다.
+      if (useUiStore.getState().drafts[key]) return false;
+      setDraft(key, text);
+    }
     return true;
   };
   const composerActions: ComposerActions = {
@@ -1252,7 +1258,9 @@ export function App() {
       const current = session.current;
       const cwd = useUiStore.getState().homeCwd ?? (await window.akra.chooseFolder());
       if (!cwd || !current) return false;
-      return finishNewThread(current, await current.startThread(cwd), text);
+      const revision = useUiStore.getState().navigationRevision;
+      const stayed = () => useUiStore.getState().navigationRevision === revision;
+      return finishNewThread(current, await current.startThread(cwd, undefined, undefined, stayed), text);
     },
   };
 

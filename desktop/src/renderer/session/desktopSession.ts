@@ -642,6 +642,16 @@ export class DesktopSession {
     return response?.turnId;
   }
 
+  /** 방금 만든 대화의 첫 메시지이다. 사용자가 그사이 옮겨 열지 않은 대화에도 보낸다. */
+  async sendFirstMessage(threadId: string, text: string): Promise<void> {
+    if (this.store.getOpenThreadId() === threadId) {
+      await this.sendMessage(text);
+      return;
+    }
+    this.assertWritable("turn/start");
+    await this.startTextTurn(threadId, text.trim());
+  }
+
   async readAuxiliaryUsage(signal?: AbortSignal): Promise<AuxiliaryUsageSnapshot | null> {
     if (this.readOnly || !this.connected || !(this.auxiliaryCapabilities?.title || this.auxiliaryCapabilities?.nextPrompt)) return null;
     const epoch = this.forkConnectionEpoch;
@@ -842,9 +852,10 @@ export class DesktopSession {
 
   /** `cwd` 가 null 이면 보내지 않는다: Claude 를 뺀 원격 host 는 로컬 폴더를 모른다 (plan 37 A2). */
   /** `toolHost` 는 ChatGPT PoC host 의 tool host id 이다. null 은 도구 없음, undefined 는 보내지 않는다 (기본값, plan 38 §5.2). */
+  /** 답이 왔을 때 `stayed` 가 거짓이면 사용자가 옮긴 것이다. 목록에만 넣고 열린 대화를 바꾸지 않는다. */
   async startThread(cwd: string | null, isolated?: {
     workspace: PreparedWorkspace; isActive(): boolean; markStartRequested(): void;
-  }, toolHost?: string | null): Promise<string> {
+  }, toolHost?: string | null, stayed: () => boolean = () => true): Promise<string> {
     this.assertWritable("thread/start");
     const checkScope = () => {
       if (isolated && !isolated.isActive()) throw new Error("대화 위치가 바뀌었습니다. 준비된 공간은 보존됩니다.");
@@ -868,11 +879,13 @@ export class DesktopSession {
     this.nextTurnSettings.observeSnapshot(response.thread.id, response.model ?? response.thread.model, response.reasoningEffort ?? response.thread.reasoningEffort,
       undefined, { approvalPolicy: response.approvalPolicy, sandbox: response.sandbox });
     const transcript = transcriptFromThread(response.thread);
-    this.leaveOpenThread(response.thread.id);
-    this.invalidateConversation();
-    this.batcher.clear();
-    this.store.setOpenThread(response.thread.id);
-    this.store.setTranscript(transcript);
+    if (stayed()) {
+      this.leaveOpenThread(response.thread.id);
+      this.invalidateConversation();
+      this.batcher.clear();
+      this.store.setOpenThread(response.thread.id);
+      this.store.setTranscript(transcript);
+    }
     this.store.addThreadToFolder(response.thread.cwd, {
       ...workspaceThread(response.thread, transcript.title),
       branch: isolated?.workspace.branch ?? response.thread.gitInfo?.branch ?? null,

@@ -30,7 +30,24 @@ const recording = readFileSync(fake.APPROVAL_TURN_RECORDING, "utf8").split(/\r?\
   return JSON.stringify(entry);
 }).join("\n");
 writeFileSync(unicodeRecording, recording);
-const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, unicodeRecording]);
+// 새 스레드와 첫 턴의 답은 시험이 놓아줄 때까지 보내지 않는다.
+const newThreads = [];
+const firstTurns = [];
+const held = (list, entry, reply) => {
+  const { promise, resolve } = Promise.withResolvers();
+  list.push({ ...entry, release: resolve });
+  return { ...reply, replyAfter: promise };
+};
+const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, unicodeRecording], {
+  appServer(method, params) {
+    if (method === "thread/start") {
+      const id = `new-thread-${newThreads.length + 1}`;
+      return held(newThreads, { id }, { result: { thread: { id, cwd: "/work/example-app", name: id, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 } } });
+    }
+    if (method !== "turn/start" || !params.threadId.startsWith("new-thread")) return undefined;
+    return held(firstTurns, { params }, params.threadId === "new-thread-1" ? { result: { turn: { id: "first-turn" } } } : { error: { code: -32600, message: "synthetic refusal" } });
+  },
+});
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 
@@ -163,6 +180,40 @@ try {
   await input.press("ArrowDown");
   await input.press("ArrowDown");
   check("arrow keys recall the sent prompts in an empty composer", newest === "둘째 프롬프트" && older === "첫 프롬프트" && (await input.inputValue()) === "", `${newest} / ${older}`);
+
+  // 새 스레드의 답이 오기 전에 다른 스레드로 옮기면, 화면은 그대로 있고 첫 메시지만 새 스레드로 한 번 간다.
+  const until = async (ready) => { for (let attempt = 0; attempt < 50 && !ready(); attempt += 1) await page.waitForTimeout(100); return ready(); };
+  const startFromHome = async (text) => {
+    await page.getByTestId("new-thread").first().click();
+    await page.getByTestId("home").waitFor();
+    await input.fill(text);
+    await page.getByTestId("composer-send").click();
+  };
+  await startFromHome("늦게 만들어지는 스레드의 첫 메시지");
+  check("home asks for the new thread", await until(() => newThreads.length === 1));
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByTestId("item-agent").first().waitFor({ timeout: 15_000 });
+  newThreads[0].release();
+  check("the first message goes to the new thread", await until(() => firstTurns.length === 1)
+    && firstTurns[0].params.input[0]?.text === "늦게 만들어지는 스레드의 첫 메시지", JSON.stringify(firstTurns));
+  firstTurns[0].release();
+  await page.getByTestId("thread-entry").filter({ hasText: "new-thread-1" }).waitFor();
+  check("a late new thread does not take the user away", (await page.getByTestId("item-agent").count()) > 0 && (await input.inputValue()) === "", await input.inputValue());
+
+  // 첫 메시지가 거절되면, 새 스레드에 그사이 쓴 글을 덮지 않고 보내지 못한 글은 처음 화면에 남긴다.
+  await startFromHome("거절될 첫 메시지");
+  await until(() => newThreads.length === 2);
+  newThreads[1].release();
+  await until(() => firstTurns.length === 2);
+  await page.getByTestId("home").waitFor({ state: "detached" });
+  await input.fill("새 스레드에 쓰던 글");
+  firstTurns[1].release();
+  await page.getByText("첫 메시지를 보내지 못했습니다", { exact: false }).waitFor();
+  check("a refused first message does not replace newer text", (await input.inputValue()) === "새 스레드에 쓰던 글", await input.inputValue());
+  await page.getByTestId("new-folder-thread").click();
+  await page.getByTestId("home").waitFor();
+  check("the refused text stays on the new-thread view", (await input.inputValue()) === "거절될 첫 메시지", await input.inputValue());
+  check("neither first message is sent twice", newThreads.length === 2 && firstTurns.length === 2);
 
   // 창 크기를 바꾸면 그 크기를 저장한다.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1000, 700));
