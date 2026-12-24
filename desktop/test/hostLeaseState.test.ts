@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 
-import { leaseDelegation, observeDelegation, openClaim, pidAlive } from "../src/main/hostLeaseState";
+import { chatLeaseHome, leaseDelegation, observeDelegation, openClaim, pidAlive } from "../src/main/hostLeaseState";
 
 test("open claim is the latest generation without a release marker", () => {
   expect(openClaim([])).toBe(0);
@@ -31,21 +31,38 @@ test("pid check treats only ESRCH as gone", () => {
 test("observe delegation reads lease files without taking the lease", async () => {
   const home = await mkdtemp(join(tmpdir(), "akra-host-lease-"));
   try {
-    expect(await observeDelegation(home, false)).toBe("off");
-    expect(await observeDelegation(home, true)).toBe("waiting");
+    expect(await observeDelegation(home, false, 77)).toBe("off");
+    expect(await observeDelegation(home, true, 77)).toBe("waiting");
     const directory = join(home, "host-lease-v1");
     await mkdir(directory);
-    await writeFile(join(directory, "claim-1"), String(process.pid));
-    expect(await observeDelegation(home, true, () => true)).toBe("this_app");
+    await writeFile(join(directory, "claim-1"), "77");
+    // The Web Host takes the lease, not Desktop main.
+    expect(await observeDelegation(home, true, 77, () => true)).toBe("this_app");
+    expect(await observeDelegation(home, true, null, () => true)).toBe("other_app");
     await writeFile(join(directory, "released-1"), "");
     await writeFile(join(directory, "claim-2"), "4242");
-    expect(await observeDelegation(home, true, () => true)).toBe("other_app");
-    expect(await observeDelegation(home, true, () => false)).toBe("waiting");
+    expect(await observeDelegation(home, true, 77, () => true)).toBe("other_app");
+    expect(await observeDelegation(home, true, 77, () => false)).toBe("waiting");
     await writeFile(join(directory, "claim-3"), "invalid");
-    expect(await observeDelegation(home, true)).toBe("unknown");
+    expect(await observeDelegation(home, true, 77)).toBe("unknown");
     await mkdir(join(directory, "claim-4"));
-    expect(await observeDelegation(home, true)).toBe("unknown");
+    expect(await observeDelegation(home, true, 77)).toBe("unknown");
   } finally {
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("the lease is read from Desktop's own chat home once the jobs moved there", async () => {
+  const root = await mkdtemp(join(tmpdir(), "akra-host-lease-"));
+  try {
+    const [source, own] = [join(root, "source"), join(root, "chat-host")];
+    expect(await chatLeaseHome(source, own)).toBe(source);
+    // The driver keeps the source home while it holds unfinished work, even though it made this folder.
+    await mkdir(join(own, "host-lease-v1"), { recursive: true });
+    expect(await chatLeaseHome(source, own)).toBe(source);
+    await mkdir(join(own, "chat-jobs-v1"));
+    expect(await chatLeaseHome(source, own)).toBe(own);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

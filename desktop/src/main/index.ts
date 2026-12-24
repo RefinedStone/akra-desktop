@@ -46,7 +46,7 @@ import { parseTunnelControlRequest } from "./managedTunnelControl";
 import type { TunnelControlResult } from "../shared/tunnelMonitor";
 import { connectWebRuntime, requestWebRuntime, type WebRuntimeResponse } from "./webRuntimeClient";
 import { delegatedTunnelObservation } from "./delegatedTunnelStatus";
-import { observeDelegation } from "./hostLeaseState";
+import { chatLeaseHome, observeDelegation } from "./hostLeaseState";
 import { CHAT_CONVERSATION } from "../shared/delegatedChat";
 import { isDotsCloudEnabled, setDotsCloudEnabled } from "./dotsSettings";
 import { readBranchSummary, readCommitDiff, readGitHubRepository } from "./gitBranch";
@@ -538,6 +538,14 @@ async function delegatedChatLogin() {
   return readiness === "ready" || readiness === "login_required" || readiness === "challenge" ? readiness : "unknown";
 }
 
+async function delegationHost() {
+  const enabled = delegatedChatEnabled();
+  const runtime = enabled ? await runtimeRequest({ operation: "status" }).catch(() => undefined) : undefined;
+  // `createDelegatedWebDriver` 와 같은 폴더이다.
+  const home = await chatLeaseHome(delegatedChatHome(), join(app.getPath("userData"), "chat-host"));
+  return observeDelegation(home, enabled, runtime?.webHostPid);
+}
+
 function imageWorkerHome() {
   return resolve(process.env.AKRA_IMAGE_WORKER_HOME || join(delegatedChatHome(), "image-worker"));
 }
@@ -553,7 +561,7 @@ ipcMain.handle(IPC_CHANNELS.tunnelObserve, async event => {
   const home = delegatedChatHome();
   const managed = await managedTunnel?.inspect().catch(() => ({ state: "invalid" as const, bundle: undefined }));
   const [tunnel, chatLogin, delegation] = await Promise.all([
-    delegatedTunnelObservation(home, managed?.bundle?.artifactHome), delegatedChatLogin(), observeDelegation(home, delegatedChatEnabled()),
+    delegatedTunnelObservation(home, managed?.bundle?.artifactHome), delegatedChatLogin(), delegationHost(),
   ]);
   return { ...tunnel, managedInstall: managed?.state, managedControl: managed?.bundle?.desktopManagedOwnershipVersion === 1,
     chatLogin, delegation, checkedAt: new Date().toISOString() };
