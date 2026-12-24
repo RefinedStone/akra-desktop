@@ -132,7 +132,7 @@ fn rotation_or_disconnect_at_the_actual_send_boundary_produces_zero_effects() {
         }));
         assert_eq!(
             fixture.adapter.write(&intent).unwrap(),
-            IssueFeedbackWriteResult::Unconfirmed
+            IssueFeedbackWriteResult::NotSent
         );
         assert_eq!(fixture.api.writes.load(Ordering::SeqCst), 0);
         assert!(fixture.api.remote.lock().unwrap().comments.is_empty());

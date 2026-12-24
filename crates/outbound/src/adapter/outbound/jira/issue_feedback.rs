@@ -1,7 +1,9 @@
 //! Jira Cloud feedback uses stable cloud/project/issue IDs and one journal-owned send.
 //! Reconciliation reads only; a timeout never grants a retry.
-use std::cell::Cell;
-use std::sync::{Arc, atomic::AtomicBool};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
@@ -47,6 +49,7 @@ struct FeedbackSendAuthorization {
     credential: Arc<dyn ProviderMutationAuthorizationPort>,
     validate_policy: Arc<SendPolicyValidator>,
     intent: IssueFeedbackIntent,
+    send_started: Arc<AtomicBool>,
 }
 impl ProviderMutationAuthorizationPort for FeedbackSendAuthorization {
     fn begin_send(&self) -> CredentialResult<Box<dyn ProviderMutationSendGuardPort>> {
@@ -54,6 +57,7 @@ impl ProviderMutationAuthorizationPort for FeedbackSendAuthorization {
         // Policy may change during remote preflight or transport preparation. Read it again
         // at the sole HTTP send boundary, while retaining the one-shot credential admission.
         (self.validate_policy)(&self.intent).map_err(|_| ProviderCredentialError::Conflict)?;
+        self.send_started.store(true, Ordering::Release);
         Ok(send)
     }
 }
@@ -61,8 +65,8 @@ struct FeedbackContext {
     binding: IssueAutomationJiraBinding,
     lease: ProviderCredentialLease,
     deadline: Instant,
-    /// Set before the one send. Until then a failure proves that nothing was sent.
-    send_started: Cell<bool>,
+    /// Set at the sole HTTP send boundary. Until then a failure proves that nothing was sent.
+    send_started: Arc<AtomicBool>,
 }
 #[derive(Clone, PartialEq, Eq)]
 struct IssueStatus {
@@ -129,7 +133,7 @@ impl JiraIssueFeedbackAdapter {
             binding,
             lease,
             deadline: Instant::now() + OPERATION_TIMEOUT,
-            send_started: Cell::new(false),
+            send_started: Arc::default(),
         };
         let tenant = self.read(&context, JiraIssueFeedbackReadRequest::TenantInfo)?;
         if tenant.get("cloudId").and_then(Value::as_str) != Some(issue.server_id.as_str()) {
@@ -215,13 +219,13 @@ impl JiraIssueFeedbackAdapter {
         intent: &IssueFeedbackIntent,
         request: JiraIssueFeedbackWriteRequest,
     ) -> Result<JiraIssueFeedbackWriteResponse> {
-        context.send_started.set(true);
         let authorization = Arc::new(FeedbackSendAuthorization {
             credential: self
                 .credentials
                 .authorize_mutation(&context.lease.reference)?,
             validate_policy: self.validate_send_policy.clone(),
             intent: intent.clone(),
+            send_started: context.send_started.clone(),
         });
         Ok(self.api.write(
             &context.lease,
@@ -312,7 +316,11 @@ impl IssueFeedbackPort for JiraIssueFeedbackAdapter {
                 _ => bail!("unsupported Jira feedback operation"),
             });
         match result {
-            Err(_) if !context.send_started.get() => Ok(IssueFeedbackWriteResult::NotSent),
+            Err(_) | Ok(IssueFeedbackWriteResult::Unconfirmed)
+                if !context.send_started.load(Ordering::Acquire) =>
+            {
+                Ok(IssueFeedbackWriteResult::NotSent)
+            }
             result => result,
         }
     }

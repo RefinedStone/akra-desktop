@@ -1,7 +1,9 @@
 //! Linear feedback uses the bound team, the stable issue ID and one journal-owned send.
 //! Reconciliation reads only; a lost response never grants a retry.
-use std::cell::Cell;
-use std::sync::{Arc, atomic::AtomicBool};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
@@ -45,6 +47,7 @@ struct FeedbackSendAuthorization {
     credential: Arc<dyn ProviderMutationAuthorizationPort>,
     validate_policy: Arc<SendPolicyValidator>,
     intent: IssueFeedbackIntent,
+    send_started: Arc<AtomicBool>,
 }
 impl ProviderMutationAuthorizationPort for FeedbackSendAuthorization {
     fn begin_send(&self) -> CredentialResult<Box<dyn ProviderMutationSendGuardPort>> {
@@ -52,6 +55,7 @@ impl ProviderMutationAuthorizationPort for FeedbackSendAuthorization {
         // Policy may change during remote preflight. Read it again at the sole send boundary,
         // while retaining the one-shot credential admission.
         (self.validate_policy)(&self.intent).map_err(|_| ProviderCredentialError::Conflict)?;
+        self.send_started.store(true, Ordering::Release);
         Ok(send)
     }
 }
@@ -60,8 +64,8 @@ struct FeedbackContext {
     binding: IssueAutomationLinearBinding,
     lease: ProviderCredentialLease,
     deadline: Instant,
-    /// Set before the one send. Until then a failure proves that nothing was sent.
-    send_started: Cell<bool>,
+    /// Set at the sole HTTP send boundary. Until then a failure proves that nothing was sent.
+    send_started: Arc<AtomicBool>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -125,7 +129,7 @@ impl LinearIssueFeedbackAdapter {
             binding,
             lease,
             deadline: Instant::now() + OPERATION_TIMEOUT,
-            send_started: Cell::new(false),
+            send_started: Arc::default(),
         };
         let viewer = self.read(&context, LinearIssueReadRequest::Viewer)?;
         if viewer.pointer("/viewer/id").and_then(Value::as_str)
@@ -194,13 +198,13 @@ impl LinearIssueFeedbackAdapter {
         intent: &IssueFeedbackIntent,
         request: LinearIssueWriteRequest,
     ) -> Result<Value> {
-        context.send_started.set(true);
         let authorization = Arc::new(FeedbackSendAuthorization {
             credential: self
                 .credentials
                 .authorize_mutation(&context.lease.reference)?,
             validate_policy: self.validate_send_policy.clone(),
             intent: intent.clone(),
+            send_started: context.send_started.clone(),
         });
         Ok(self
             .api
@@ -292,7 +296,11 @@ impl IssueFeedbackPort for LinearIssueFeedbackAdapter {
                 _ => bail!("unsupported Linear feedback operation"),
             });
         match result {
-            Err(_) if !context.send_started.get() => Ok(IssueFeedbackWriteResult::NotSent),
+            Err(_) | Ok(IssueFeedbackWriteResult::Unconfirmed)
+                if !context.send_started.load(Ordering::Acquire) =>
+            {
+                Ok(IssueFeedbackWriteResult::NotSent)
+            }
             result => result,
         }
     }

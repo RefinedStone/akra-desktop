@@ -340,7 +340,8 @@ fn check(root: &Path, criterion: &str) -> Evidence {
 
 #[test]
 fn a_worktree_that_git_state_blocks_asks_the_user_instead_of_waiting() {
-    let repository = std::env::temp_dir().join(format!("goal-head-{:x}", rand::random::<u128>()));
+    let repository = crate::test_utils::platform_safe_temp_dir()
+        .join(format!("goal-head-{:x}", rand::random::<u128>()));
     fs::create_dir(&repository).unwrap();
     let git = |args: &[&str]| {
         let output = crate::test_utils::git_command()
