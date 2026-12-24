@@ -126,7 +126,9 @@ impl KernelJournal {
 
     /// 다른 함수가 직접 저장할 때 쓰는 저장소, 작업 공간, 마지막 번호이다. 그 함수는 번호를 올리며 저장하고, 부르는
     /// 쪽은 저장된 기록을 `publish` 에 넘긴다.
-    pub(super) fn direct_append(&mut self) -> Option<(&dyn KernelEventLogPort, &str, &mut i64)> {
+    pub(in crate::composition) fn direct_append(
+        &mut self,
+    ) -> Option<(&dyn KernelEventLogPort, &str, &mut i64)> {
         let store = self.store.as_ref()?;
         Some((
             store.log.as_ref(),
@@ -136,14 +138,14 @@ impl KernelJournal {
     }
 
     /// 기록기가 받은 사건을 모두 썼다. 기다리지 않는다.
-    pub(super) fn is_caught_up(&self) -> bool {
+    pub(in crate::composition) fn is_caught_up(&self) -> bool {
         self.store
             .as_ref()
             .is_none_or(|store| store.recorder.is_caught_up())
     }
 
     /// 저장했거나 기록기에 넘긴 기록을 조회와 클라이언트에 보이게 한다.
-    pub(super) fn publish(&mut self, records: Vec<RecordedKernelEvent>) {
+    pub(in crate::composition) fn publish(&mut self, records: Vec<RecordedKernelEvent>) {
         self.recent.extend(records.iter().cloned());
         while self.recent.len() > RECENT_RECORDS {
             self.recent.pop_front();

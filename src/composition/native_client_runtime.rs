@@ -41,7 +41,9 @@ use crate::application::service::planning::PlanningServices;
 use crate::application::service::post_turn_evaluation::PostTurnEvaluationService;
 use crate::application::service::session_service::SessionService;
 use crate::application::service::startup_service::StartupService;
+#[cfg(test)]
 use crate::application::service::task_evidence::TaskEvidenceService;
+#[cfg(test)]
 use crate::application::service::task_verification::{
     TaskVerificationHandle, TaskVerificationService, VerificationWake,
 };
@@ -180,9 +182,6 @@ pub(crate) struct NativeClientRuntime {
     pr_creation_offers: Option<pr_creation_offer::PrCreationOffers>,
     issue_collection: Option<Arc<IssueCollectionService>>,
     issue_observer: Option<IssueObserver>,
-    task_evidence: Option<Arc<TaskEvidenceService>>,
-    task_verification: Option<Arc<TaskVerificationService>>,
-    task_evidence_outbox_deadline: Option<Instant>,
     binding_pause:
         Option<Arc<crate::application::service::issue_binding_pause::IssueBindingPauseService>>,
     binding_admission:
@@ -502,8 +501,14 @@ impl NativeTuiApplicationComposition {
                 .expect("one TUI binding owner");
         }
         if let Some(verification) = self.task_verification_attachment {
-            client_runtime.attach_owned_task_verification(&verification.handle, verification.build);
-            client_runtime.attach_task_evidence(verification.evidence);
+            super::task_verification::attach_owned(
+                &mut client_runtime,
+                &verification.handle,
+                verification.build,
+            );
+            client_runtime.attach_feature(Box::new(
+                super::task_evidence_outbox::TaskEvidenceFeature::new(verification.evidence),
+            ));
         }
         BoundNativeTuiApplication { client_runtime }
     }
@@ -591,10 +596,9 @@ impl Drop for NativeClientRuntime {
         if let Some(admission) = &self.binding_admission {
             admission.close_all();
         }
-        // A post-turn worker may still hold a strong service reference. Close
-        // execution authority before observers, parallel work, and the OS lock end.
-        if let Some(service) = self.task_verification.as_ref() {
-            service.shutdown();
+        // Close execution authority before observers, parallel work, and the OS lock end.
+        for feature in &mut self.features {
+            feature.shutdown();
         }
         // 다른 필드를 버리거나 기록을 flush하기 전에 관찰 commit 경계를 닫는다.
         if let Some(mut observer) = self.issue_observer.take() {
@@ -640,9 +644,6 @@ impl NativeClientRuntime {
             pr_creation_offers: None,
             issue_collection: None,
             issue_observer: None,
-            task_evidence: None,
-            task_verification: None,
-            task_evidence_outbox_deadline: None,
             binding_pause: None,
             binding_admission: None,
             binding_pause_outbox_deadline: None,
@@ -1066,12 +1067,12 @@ impl NativeClientRuntime {
             core,
             parallel,
             issues,
-            self.task_evidence_outbox_deadline,
+            self.features
+                .iter()
+                .filter_map(|feature| feature.next_deadline())
+                .min(),
             self.binding_pause_outbox_deadline,
             self.binding_pause
-                .as_ref()
-                .and_then(|service| service.next_deadline()),
-            self.task_verification
                 .as_ref()
                 .and_then(|service| service.next_deadline()),
         ]
@@ -1144,21 +1145,12 @@ impl NativeClientRuntime {
         self.poll_binding_pause(now);
         self.poll_issue_observer(now);
         self.expire_pr_creation_offers(now);
-        if self
-            .task_verification
-            .as_ref()
-            .is_some_and(|service| service.poll(now))
-        {
-            self.drain_task_evidence_outbox(now);
-        }
-        if self
-            .task_evidence_outbox_deadline
-            .is_some_and(|deadline| deadline <= now)
-        {
-            self.drain_task_evidence_outbox(now);
-        }
+        let mut facts_changed = false;
         for feature in &mut self.features {
-            feature.run(now, &mut self.journal);
+            facts_changed |= feature.run(now, &mut self.journal);
+        }
+        if facts_changed {
+            self.catch_up_features(now);
         }
         (now, outcomes)
     }
@@ -1461,7 +1453,7 @@ impl NativeClientRuntime {
             self.drain_binding_pause_outbox(Instant::now());
         }
         if is_evidence_command {
-            self.drain_task_evidence_outbox(Instant::now());
+            self.catch_up_features(Instant::now());
         }
         let outcome =
             match workspace_directory.filter(|_| !is_issue_command && !is_evidence_command) {
@@ -1693,11 +1685,8 @@ impl NativeClientRuntime {
         // 열린 턴과 연산도 잃은 것으로 닫는다 (K4-4). 되돌린 프롬프트를 다시 내기 전에 적는다.
         self.journal.record(lost_work);
         self.drain_issue_work_outbox();
-        self.drain_task_evidence_outbox(Instant::now());
+        self.catch_up_features(Instant::now());
         self.drain_binding_pause_outbox(Instant::now());
-        for feature in &mut self.features {
-            feature.catch_up(&mut self.journal);
-        }
         if !open.is_empty() {
             // 아직 클라이언트가 없다. 결과는 조회로 보인다. 기록용 사건은 이 dispatch 안에서 기록된다.
             let _ = self.dispatch_core_input(CoreInput::Command(
@@ -1706,10 +1695,22 @@ impl NativeClientRuntime {
         }
     }
 
-    /// 커널 주기에 기능을 붙인다 (#3932). 기록의 저장소보다 먼저 붙여도 된다.
-    pub(in crate::composition) fn attach_feature(&mut self, mut feature: Box<dyn KernelFeature>) {
-        feature.catch_up(&mut self.journal);
+    /// 커널 주기에 기능을 붙인다 (#3932). 기록의 저장소보다 먼저 붙여도 된다. 붙이는 일이 다른 기능의 사실을 저장할 수
+    /// 있으므로 (검증의 복구) 모든 기능이 밀린 일을 본다.
+    pub(in crate::composition) fn attach_feature(&mut self, feature: Box<dyn KernelFeature>) {
+        debug_assert!(!self.has_feature(feature.name()));
         self.features.push(feature);
+        self.catch_up_features(Instant::now());
+    }
+
+    pub(in crate::composition) fn has_feature(&self, name: &str) -> bool {
+        self.features.iter().any(|feature| feature.name() == name)
+    }
+
+    fn catch_up_features(&mut self, now: Instant) {
+        for feature in &mut self.features {
+            feature.catch_up(now, &mut self.journal);
+        }
     }
 
     /// 공급자 호출 없이 저장된 기본 설정을 읽은 뒤 관찰자를 붙인다.
@@ -1723,83 +1724,6 @@ impl NativeClientRuntime {
         self.refresh_issue_autonomy_keepalive();
         self.drain_issue_work_outbox();
         Ok(())
-    }
-
-    pub(super) fn attach_task_evidence(&mut self, service: Arc<TaskEvidenceService>) {
-        self.task_evidence = Some(service);
-        self.drain_task_evidence_outbox(Instant::now());
-    }
-
-    pub(super) fn attach_task_verification(
-        &mut self,
-        service: Arc<TaskVerificationService>,
-        handle: &TaskVerificationHandle,
-    ) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            self.task_verification.is_none(),
-            "host verification is already attached to this runtime"
-        );
-        let attached = service
-            .initialize_live_owner(
-                &chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-            )
-            .and_then(|()| handle.attach(&service));
-        if let Err(error) = attached {
-            service.shutdown();
-            return Err(error);
-        }
-        self.task_verification = Some(service);
-        self.drain_task_evidence_outbox(Instant::now());
-        Ok(())
-    }
-
-    /// 저장소 커널 owner 만 부른다. 실패하면 검증은 쓸 수 없고(fail-closed) recipe 가 있는 완료는 보류된다.
-    pub(super) fn attach_owned_task_verification(
-        &mut self,
-        handle: &TaskVerificationHandle,
-        build: impl FnOnce(VerificationWake) -> anyhow::Result<Arc<TaskVerificationService>>,
-    ) -> Option<Arc<TaskVerificationService>> {
-        let waker = self.host_waker();
-        let attached = build(Arc::new(move || waker.wake())).and_then(|service| {
-            self.attach_task_verification(service.clone(), handle)
-                .map(|()| service)
-        });
-        match attached {
-            Ok(service) => Some(service),
-            Err(error) => {
-                tracing::warn!(
-                    error = %format!("{error:#}"),
-                    "host verification is unavailable; completions with a verification recipe stay held"
-                );
-                None
-            }
-        }
-    }
-
-    fn drain_task_evidence_outbox(&mut self, now: Instant) {
-        // 이 메서드와 recorder enqueue는 같은 kernel thread가 호출한다. 이 검사부터 직접 append까지
-        // 앞선 sequence의 새 enqueue는 없다. 기존 writer를 기다리거나 별도 스레드를 만들지 않는다.
-        let caught_up = self.journal.is_caught_up();
-        let (Some(service), Some((log, workspace, last_sequence))) =
-            (&self.task_evidence, self.journal.direct_append())
-        else {
-            self.task_evidence_outbox_deadline = None;
-            return;
-        };
-        if !caught_up {
-            self.task_evidence_outbox_deadline = now.checked_add(Duration::from_secs(1));
-            return;
-        }
-        let result = super::task_evidence_outbox::drain(service, log, workspace, last_sequence);
-        self.journal.publish(result.records);
-        self.task_evidence_outbox_deadline = if result.retry {
-            tracing::warn!("task evidence remains in the durable outbox");
-            now.checked_add(Duration::from_secs(1))
-        } else if result.more {
-            Some(now)
-        } else {
-            None
-        };
     }
 
     #[cfg(test)]
@@ -2104,7 +2028,7 @@ impl NativeClientRuntime {
         self.core.runtime.has_remaining_work()
             || self.parallel_control_plane.has_remaining_work()
             || self.issue_automation_keepalive.get()
-            || self.task_evidence_outbox_deadline.is_some()
+            || self.features.iter().any(|feature| feature.has_pending())
             || self.has_pending_pr_creation_decision()
             || self.binding_pause_outbox_deadline.is_some()
             || self
@@ -2115,10 +2039,6 @@ impl NativeClientRuntime {
                 .binding_admission
                 .as_ref()
                 .is_some_and(|admission| admission.has_inflight())
-            || self
-                .task_verification
-                .as_ref()
-                .is_some_and(|service| service.has_pending())
     }
 
     /// Called only when attachment, issue commands or observer state changes, never by idle checks.
