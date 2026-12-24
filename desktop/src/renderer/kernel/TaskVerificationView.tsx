@@ -1,6 +1,6 @@
 import type { PlanningEvidenceFreshness } from "./kernelConnection";
 import { EvidencePreviewButton } from "./EvidencePreviewButton";
-import type { PlanningCriterionEvidenceState, PlanningState, TaskEvidenceTaskState, TaskVerificationCurrentState, TaskVerificationExecutionOutcome, TaskVerificationNotRunReason, TaskVerificationRecipe } from "./protocol";
+import type { PlanningCriterionEvidenceState, PlanningState, TaskEvidenceError, TaskEvidenceTaskState, TaskVerificationCurrentState, TaskVerificationExecutionOutcome, TaskVerificationNotRunReason, TaskVerificationRecipe } from "./protocol";
 import { agoLabel } from "./taskList";
 import { verificationBlockReason, verificationTarget, verificationTargetKey, type TaskVerificationRequests, type TaskVerificationTarget } from "./taskVerificationActions";
 
@@ -9,6 +9,18 @@ export interface TaskVerificationActions {
   onRequestVerification?(target: TaskVerificationTarget): Promise<void>;
 }
 
+export const EVIDENCE_ERROR_LABEL: Record<TaskEvidenceError, string> = {
+  invalid: "증거 정보의 형식이 올바르지 않습니다.",
+  missing: "필요한 증거 정보를 찾지 못했습니다.",
+  artifact_missing: "증거 파일을 찾지 못했습니다.",
+  stale: "조회 기준이 바뀌어 현재 상태를 확인하지 못했습니다.",
+  scope_changed: "완료 기준의 범위가 바뀌었습니다.",
+  lease_changed: "실행 중인 작업의 소유권이 바뀌었습니다.",
+  conflict: "증거 정보가 충돌하여 현재 상태를 확인하지 못했습니다.",
+  unavailable: "증거 정보를 읽지 못했습니다.",
+  limit: "조회 한도를 넘어 증거 정보를 읽지 못했습니다.",
+  human_confirmation_required: "사람의 확인이 필요한 상태입니다.",
+};
 const HOST_LABEL: Record<TaskVerificationCurrentState, string> = {
   pending: "Akra 의 확인 대기", running: "Akra 가 확인하는 중", passed: "Akra 가 확인", failed: "Akra 의 확인 실패",
   not_run: "Akra 가 확인하지 못함", stale: "이전 기준의 Akra 확인", unavailable: "Akra 의 확인 결과를 읽을 수 없음",
@@ -81,6 +93,7 @@ export function TaskVerificationView({ entry, task, snapshot, freshness, verific
       {onRequestVerification && blocked && !request && <p className="muted" data-testid="task-host-blocked">{blocked}</p>}
       {request && <p className={request.status === "unknown" || request.status === "rejected" ? "warning" : "muted"}
         role="status" data-testid="task-host-request-status">{request.message}</p>}
+      {host?.unavailable && <p className="warning" data-testid="task-host-unavailable">{EVIDENCE_ERROR_LABEL[host.unavailable]}</p>}
       {interrupted && <p className="muted">실행 결과를 확정하기 전에 중단되었습니다.</p>}
       {recipe && <p className="muted">{RECIPE_NOTE[recipe]}</p>}
     </section>
@@ -99,6 +112,7 @@ export function TaskVerificationFacts({ host }: { host: PlanningCriterionEvidenc
     <dt>기준 판</dt><dd>{host.attempt.scope.acceptance_revision}</dd>
     <dt>범위 ID</dt><dd><code>{host.attempt.scope.scope_id}</code></dd>
     <dt>요청 시각</dt><dd><time dateTime={host.attempt.requested_at}>{host.attempt.requested_at}</time></dd>
+    {host.unavailable && <><dt>읽지 못한 이유</dt><dd><code>{host.unavailable}</code></dd></>}
     {executed && <>
       <dt>실행 결과</dt><dd>{outcomeLabel(executed.outcome)}</dd>
       <dt>소요 시간</dt><dd>{executed.duration_ms} ms</dd>
