@@ -22,6 +22,7 @@ import { refreshGoals, useGoalFeed } from "../session/goalFeed";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { answersWithDecision } from "./approvals";
 import { isSendKey, recallCursor } from "./composerKeys";
+import { useCompositionCommit } from "./useCompositionCommit";
 import { slashCommandQuery, matchingSlashCommands } from "./slashCommands";
 import { type ActiveMention, activeMention, applyMention, sameMention } from "./fileMention";
 import { type ImageAttachment, readImage, refuseAttachment, withoutSent } from "./imageAttachments";
@@ -215,8 +216,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   // 읽는 중인 파일도 첨부 자리를 차지한다. 읽기가 끝나기 전에 또 붙여도 같은 자리를 두 번 세지 않는다.
   // shortcut: 읽기가 끝난 뒤 다시 그리기 전의 짧은 틈에 붙이면 MAX_IMAGES 를 하나 넘길 수 있다 (버리지는 않는다). 문제가 되면 reducer 로 옮긴다.
   const pendingReads = useRef(0);
-  const composing = useRef(false);
-  const compositionCommitKey = useRef<string | null>(null);
+  const ime = useCompositionCommit();
   const prediction = !home && !remoteDraftKey ? actions.nextPrompt : undefined;
   const prompt = useSyncExternalStore(prediction?.subscribe ?? noQueueSubscription, prediction?.snapshot ?? noPrompt);
   const revision = useUiStore(state => state.draftRevisions[draftKey] ?? 0);
@@ -439,7 +439,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
       && local.openThreadId === source.threadId && local.transcript?.turns.at(-1)?.id === source.turnId
       && local.transcript.turns.at(-1)?.status === "completed" && !local.writerElsewhere && local.pendingApprovals.length === 0
       && context.draftKey === key && !context.disabled && !context.attachments && !context.viewing && !context.visibleSlash && !context.mention
-      && !composing.current && pendingReads.current === 0 && !document.hidden
+      && !ime.composing.current && pendingReads.current === 0 && !document.hidden
       && (ui.drafts[key] ?? "") === "" && (ui.draftRevisions[key] ?? 0) === at && !ui.fileLists[key]?.length
       && !useComposerRequests.getState().pendingKeys.includes(key) && !actions.queue?.snapshot(source.threadId).items.length
       && (actions.modelSettings?.snapshot(source.threadId) ?? null) === settingsAt
@@ -459,7 +459,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     return () => document.removeEventListener("visibilitychange", hide);
   }, [prediction]);
   const acceptPrompt = () => {
-    if (!prompt || !prediction || composing.current) return false;
+    if (!prompt || !prediction || ime.composing.current) return false;
     const focus = document.activeElement;
     return prediction.accept(prompt, text => {
       setDraft(text);
@@ -469,17 +469,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   const promptText = prompt && prediction?.canAccept(prompt) ? prompt.candidate : undefined;
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.code === "Enter" || event.code === "NumpadEnter" || event.code === "Tab") {
-      if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) {
-        compositionCommitKey.current = event.code;
-        return;
-      }
-      // The IME can reissue the same key after compositionend, before either keyup reaches the input.
-      if (compositionCommitKey.current === event.code) {
-        event.preventDefault();
-        return;
-      }
-    }
+    if (ime.isCommitKey(event)) return;
     const plain = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
       && !event.nativeEvent.isComposing && event.keyCode !== 229;
     if (visibleSlash && plain) {
@@ -521,7 +511,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
         return;
       }
     }
-    if (plain && !composing.current && event.key === "Tab" && promptText && acceptPrompt()) {
+    if (plain && !ime.composing.current && event.key === "Tab" && promptText && acceptPrompt()) {
       event.preventDefault();
       return;
     }
@@ -653,8 +643,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
             ref={input}
             value={draft}
             rows={1}
-            onCompositionStart={() => { composing.current = true; prediction?.invalidate(); }}
-            onCompositionEnd={() => { composing.current = false; }}
+            {...ime.props}
+            onCompositionStart={() => { ime.props.onCompositionStart(); prediction?.invalidate(); }}
             onChange={(event) => {
               prediction?.invalidate();
               setDraft(event.target.value);
@@ -674,15 +664,12 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
               if (slashCommandQuery(value, selectionStart, selectionEnd) !== slashAt.current) updateSlash(value, selectionStart, selectionEnd);
             }}
             onKeyDown={onKeyDown}
-            onKeyUp={(event) => {
-              if (compositionCommitKey.current === event.code) compositionCommitKey.current = null;
-            }}
             onFocus={(event) => {
               const { value, selectionStart, selectionEnd } = event.currentTarget;
               // 단순 포커스 이탈은 후보를 복원한다. Escape로 닫은 같은 초안은 그대로 둔다.
               if (dismissedSlash.current !== value) updateSlash(value, selectionStart, selectionEnd);
             }}
-            onBlur={() => { compositionCommitKey.current = null; closeSlash(); }}
+            onBlur={() => { ime.props.onBlur(); closeSlash(); }}
             aria-controls={visibleSlash ? "composer-slash-commands" : undefined}
             aria-activedescendant={visibleSlash ? `slash-command-${visibleSlash.commands[visibleSlash.cursor]!.id}` : undefined}
             onPaste={home ? undefined : (event) => {

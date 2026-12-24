@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { _electron as electron } from "playwright-core";
 import { acceptConfirms } from "./fixtures/confirm.mjs";
+import { commitComposition } from "./fixtures/imeCommit.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const electronPath = createRequire(import.meta.url)("electron");
@@ -108,6 +109,9 @@ try {
   await page.getByTestId("dot-composer-input").waitFor({ timeout: 10_000 });
   check("the draft for the dot survives closing the chat", (await page.getByTestId("dot-composer-input").inputValue()) === "ship it");
   await page.getByTestId("dot-message").nth(1).waitFor({ timeout: 10_000 });
+  const trailing = await commitComposition(page.getByTestId("dot-composer-input"));
+  await page.waitForTimeout(300);
+  check("the Enter that commits Korean input does not send to the dot", !trailing.trailingDown && !gateway.remoteReceivedMethods.includes("akra/dots/send"));
   await page.getByTestId("dot-composer-send").click();
   await page.getByTestId("dot-message").nth(2).waitFor({ timeout: 10_000 });
   check("permitting the dot shows a second warning", warnings.length === 2 && warnings[1].includes("실계정"));
