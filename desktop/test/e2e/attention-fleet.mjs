@@ -184,7 +184,10 @@ try {
   await fleet.getByRole("button",{name:"Choose the next step",exact:true}).click();
   await connectOther();
   await fleet.getByText("Second repository demand").waitFor();
-  assert.equal(await fleet.getByText("Earlier kernel turn failed").count(),0);
+  // 떠난 저장소의 마지막 목록은 그 저장소의 것으로 남는다. 다시 읽어서 답이 없으면 거둔다.
+  assert.equal(await failureRow.getAttribute("data-workspace"),firstThread.cwd);
+  await fleet.getByRole("button",{name:"새로 고침",exact:true}).click();
+  await failureRow.waitFor({state:"detached"});
   console.log("PASS kernel attention, status groups, pins, resume order, exact approval and denial, stale reply rejection, and failure draft without model turns");
 } catch (error) {
   const page = app.windows()[0];
