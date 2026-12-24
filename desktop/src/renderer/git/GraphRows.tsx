@@ -1,6 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { useCompositionCommit } from "../conversation/useCompositionCommit";
 import { type BadgeFolder, findRows, GIT_GRAPH_PAGE_LIMIT_MAX, type LoadedGitGraph, nextMatch, refLabels, scrollTopAfterRowsChange, threadBadges } from "./gitGraph";
 import { type GitOperationPlan, operationTitle } from "./gitOperations";
 import { graphWidth, ROW_HEIGHT } from "./graphGeometry";
@@ -119,6 +120,7 @@ export function GraphRows({ graph, folders, selected, preview, top, picks, toggl
   };
 
   const position = matches.indexOf(selectedIndex);
+  const ime = useCompositionCommit();
   return (
     <>
       <div className="git-find" role="search">
@@ -129,7 +131,9 @@ export function GraphRows({ graph, folders, selected, preview, top, picks, toggl
           aria-label="커밋 찾기"
           data-testid="git-graph-find"
           onChange={(event) => setQuery(event.target.value)}
+          {...ime.props}
           onKeyDown={(event) => {
+            if (ime.isCommitKey(event)) return;
             if (event.key === "Enter") void findNext(event.shiftKey ? -1 : 1);
             if (event.key === "Escape") setQuery("");
           }}

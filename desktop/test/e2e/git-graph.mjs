@@ -19,6 +19,7 @@ const electronPath = createRequire(import.meta.url)("electron");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
 import { graphFixture } from "./fixtures/gitGraphGateway.mjs";
 import { BACKUP_ONLY_ROW, FIRST_PAGE_ROWS, SECOND_PAGE_ROWS, sha } from "./fixtures/gitGraphPages.mjs";
+import { commitComposition } from "./fixtures/imeCommit.mjs";
 import { pickFile, refreshReview } from "./fixtures/reviewMenu.mjs";
 const { handlers, state, planRequests, executeRequests, undoRequests, journal, graphRequests, commitRequests } = graphFixture();
 // IPC의 실제 git status도 읽을 수 있도록 녹화의 cwd를 격리된 빈 저장소로 바꾼다.
@@ -152,6 +153,8 @@ try {
   await find.fill("topic work");
   check("find counts the matches in the loaded rows", (await page.getByTestId("git-graph-find-count").innerText()).startsWith("1개"));
   check("rows that do not match are dim", (await rowWith("Main work").getAttribute("class")).includes("git-row-dim") && !(await rowWith("Topic work").getAttribute("class")).includes("git-row-dim"));
+  await commitComposition(find);
+  check("the Enter that commits Korean input does not move the selection", (await rowWith("Topic work").getAttribute("aria-selected")) !== "true");
   await find.press("Enter");
   check("Enter selects the match", (await rowWith("Topic work").getAttribute("aria-selected")) === "true");
   const requestsBeforeFind = graphRequests.length;

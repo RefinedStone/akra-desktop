@@ -1,5 +1,6 @@
 // A real Electron composer with synthetic Gateway responses only. No external model is called.
 import assert from "node:assert/strict";
+import { commitComposition } from "./fixtures/imeCommit.mjs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -144,17 +145,7 @@ try {
 
   await input.fill("가");
   for (const key of ["Enter", "Tab"]) {
-    const result = await input.evaluate((element, code) => {
-      const bubble = { bubbles: true, cancelable: true };
-      element.dispatchEvent(new CompositionEvent("compositionstart", bubble));
-      const composingDown = element.dispatchEvent(new KeyboardEvent("keydown", {
-        ...bubble, key: "Process", code, keyCode: 229, isComposing: true,
-      }));
-      element.dispatchEvent(new CompositionEvent("compositionend", { ...bubble, data: "가" }));
-      const trailingDown = element.dispatchEvent(new KeyboardEvent("keydown", { ...bubble, key: code, code }));
-      element.dispatchEvent(new KeyboardEvent("keyup", { ...bubble, key: code, code }));
-      return { composingDown, trailingDown };
-    }, key);
+    const result = await commitComposition(input, key);
     assert.deepEqual(result, { composingDown: true, trailingDown: false }, `${key} should commit only the IME input`);
     assert.equal(await input.inputValue(), "가");
     assert.equal(turns.length, 2);

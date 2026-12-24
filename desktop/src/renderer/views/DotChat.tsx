@@ -9,7 +9,9 @@
 import { askConfirm } from "../design/askConfirm";
 import { type KeyboardEvent, useEffect, useReducer, useRef, useState } from "react";
 
+import { isSendKey } from "../conversation/composerKeys";
 import { Markdown } from "../conversation/Markdown";
+import { useCompositionCommit } from "../conversation/useCompositionCommit";
 import { Icon } from "../design/icons";
 import type { DotLive, DotMessage, DotSummary } from "../session/desktopStore";
 import { dotDraftKey, setDotSending, setDraft, useUiStore } from "../session/uiStore";
@@ -246,8 +248,10 @@ export function DotChat({ dot, live, replies, request, visible = true, onSeen, o
       },
     );
   };
+  const ime = useCompositionCommit();
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.nativeEvent.isComposing) {
+    if (ime.isCommitKey(event)) return;
+    if (isSendKey(event)) {
       event.preventDefault();
       send();
     }
@@ -361,6 +365,7 @@ export function DotChat({ dot, live, replies, request, visible = true, onSeen, o
                 value={draft}
                 rows={1}
                 onChange={(event) => setDraft(draftKey, event.target.value)}
+                {...ime.props}
                 onKeyDown={onKeyDown}
                 placeholder={`${dot.displayName} 에게 메시지`}
                 disabled={sending}
