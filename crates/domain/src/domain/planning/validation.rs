@@ -449,6 +449,8 @@ impl PlanningSemanticValidationService {
 
     /// 끝나지 않은 task가 `depends_on`과 `blocked_by`를 따라 자기 자신을 기다리는지 본다.
     /// 이미 저장된 순환이 planning 전체를 invalid로 만들지 않도록 `validate`에 넣지 않고, 변경을 받을 때만 쓴다.
+    /// queue는 `AwaitingUser` blocker를 잠시 해제로 보지만 여기서는 센다. 그 task가 `Ready`로 돌아가는 순간 두 task가
+    /// 서로를 기다린다.
     pub fn contains_waiting_cycle(&self, task_authority: &TaskAuthorityDocument) -> bool {
         self.contains_cycle(
             task_authority
@@ -914,6 +916,10 @@ mod tests {
 
         // 한쪽이 dependency여도 서로 기다리는 것은 같다.
         ledger.tasks[0].depends_on = std::mem::take(&mut ledger.tasks[0].blocked_by);
+        assert!(service.contains_waiting_cycle(&ledger));
+
+        // 사용자 답을 기다리는 동안만 풀린 관계도 순환이다.
+        ledger.tasks[1].status = TaskStatus::AwaitingUser;
         assert!(service.contains_waiting_cycle(&ledger));
 
         ledger.tasks[1].status = TaskStatus::Done;
