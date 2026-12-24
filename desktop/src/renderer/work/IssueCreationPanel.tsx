@@ -34,6 +34,7 @@ const REFUSED: Record<string, string> = {
   policy_version: "이슈 정책이 바뀌었습니다.",
   template_version: "템플릿이 바뀌었습니다.",
 };
+const CHANGED_ELSEWHERE = "다른 곳에서 이 이슈의 기록이 바뀌었습니다. 쓰던 글을 복사한 뒤 이 화면을 닫고 다시 여세요.";
 const DISCARD_QUESTION = "쓰던 이슈는 저장되지 않습니다. 닫을까요?";
 const EMPTY: IssueWriting = { title: "", sections: [], spans: [] };
 const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
@@ -87,11 +88,10 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
     setOpened((current) => current ? { ...current, intent } : current);
     if (intent.state !== "prepared") setWriting(EMPTY);
   };
-  /** 보냈을 수 있는 요청의 답을 잃었다. 원문과 승인을 버리고 기록을 다시 읽는 것만 허용한다. */
+  /** 보냈을 수 있는 요청이 실패했다. 승인을 버리고 기록을 다시 읽는 것만 허용한다. 원문은 기록을 읽은 뒤에 돌려주거나 버린다. */
   const loseRequest = () => {
     reset();
     setUnknownRequest(true);
-    setWriting(EMPTY);
   };
 
   useEffect(() => {
@@ -116,7 +116,7 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
   const { title, sections, spans } = writing;
   const body = composeBody(sections);
   const text = () => editable ? { title, body, spans } : { title: intent?.sharedCopy?.title ?? "", body: intent?.sharedCopy?.body ?? "", spans: [] };
-  const dirty = editable && (title !== opened!.title || spans.length > 0 || body !== composeBody(startWriting(opened!).sections));
+  const dirty = intent?.state === "prepared" && (title !== opened!.title || spans.length > 0 || body !== composeBody(startWriting(opened!).sections));
 
   useUnsavedEditsHold(dirty ? DISCARD_QUESTION : null);
 
@@ -199,8 +199,10 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
       } else if (published.status === "refused") {
         setRefresh((value) => value + 1);
         const recoverIntent = published.reason === "intent_not_current" || published.reason === "intent_requires_confirmation";
-        if (recoverIntent) loseRequest(); else setReviewing(null);
-        setNotice("만들지 않았습니다. " + (REFUSED[published.reason] ?? "요청이 지금 기록과 다릅니다.") + (recoverIntent ? "" : " 공유본을 다시 확인하세요."));
+        // 거절은 이 글을 보내지 않았다는 답이다. 쓰던 글은 복사할 수 있게 남긴다.
+        if (recoverIntent && !editable) loseRequest(); else setReviewing(null);
+        setNotice("만들지 않았습니다. " + (recoverIntent && editable ? CHANGED_ELSEWHERE
+          : (REFUSED[published.reason] ?? "요청이 지금 기록과 다릅니다.") + (recoverIntent ? "" : " 공유본을 다시 확인하세요.")));
       } else {
         installIntent(published.intent);
       }
@@ -212,15 +214,20 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
   const restart = (acknowledgeUncertain: boolean) => intent && perform<IssueCreationOpened>(ISSUE_CREATE_METHOD.restart, {
     target, previousIntentId: intent.intentId, acknowledgeUncertain,
   }, installOpened, true);
-  const reopen = () => perform<IssueCreationOpened>(ISSUE_CREATE_METHOD.open, target, installOpened);
+  const keepWriting = (next: IssueCreationOpened) => setWriting({ ...writing, sections: addMissingSections(sections, startWriting(next).sections) });
+  const reopen = () => perform<IssueCreationOpened>(ISSUE_CREATE_METHOD.open, target, (next) => {
+    installOpened(next);
+    // 아직 준비 상태인 기록은 보내지 않았다는 증거이다. 쓰던 글을 돌려준다.
+    if (next.intent.state === "prepared" && sections.length > 0) keepWriting(next);
+  });
   /** 쓰던 글을 두고 템플릿만 다시 읽는다. 준비 중인 기록을 여는 것은 새 기록을 만들지 않는다. */
   const refreshTemplate = () => perform<IssueCreationOpened>(ISSUE_CREATE_METHOD.open, target, (next) => {
     if (next.intent.intentId !== intent?.intentId || next.intent.state !== "prepared") {
-      setError("다른 곳에서 이 이슈의 기록이 바뀌었습니다. 쓰던 글을 복사한 뒤 이 화면을 닫고 다시 여세요.");
+      setError(CHANGED_ELSEWHERE);
       return;
     }
     setOpened(next);
-    setWriting({ ...writing, sections: addMissingSections(sections, startWriting(next).sections) });
+    keepWriting(next);
   });
   const close = async () => { if (!dirty || await askConfirm(DISCARD_QUESTION, "닫기")) onClose(); };
 
