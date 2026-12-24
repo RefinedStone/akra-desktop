@@ -273,6 +273,28 @@ pub(super) fn inspect_pool_slot(
                 )
                 .with_owner_identity_from_lease(slot_lease);
             }
+            if let Some(modules) =
+                submodules_that_block_the_archive(runtime, context, slot_lease, &slot_path)
+            {
+                /*
+                중단된 작업은 reconcile이 보관 폴더로 옮겨 slot을 비운다. 여기까지 남아 있고 submodule이
+                초기화되어 있으면 Git이 이동을 거절한 것이므로, 사용자가 직접 풀 수 있는 순서를 알린다.
+                */
+                return ParallelModePoolSlotSnapshot::new(
+                    slot_id,
+                    ParallelModePoolSlotState::Blocked,
+                    branch_name,
+                    annotate_worktree_label(
+                        base_worktree_label,
+                        &format!(
+                            "interrupted work cannot be archived because Git does not move a worktree with submodules; save the submodule changes, run `git submodule deinit --all --force` in this folder, then delete `{}`",
+                            modules.display()
+                        ),
+                    ),
+                    slot_lease.owner_label(),
+                )
+                .with_owner_identity_from_lease(slot_lease);
+            }
             return ParallelModePoolSlotSnapshot::from_lease(
                 slot_id,
                 branch_name,
@@ -326,6 +348,38 @@ pub(super) fn inspect_pool_slot(
         ),
         slot_lease,
     )
+}
+
+fn submodules_that_block_the_archive(
+    runtime: &dyn ParallelModeRuntimePort,
+    context: &PoolRuntimeContext,
+    slot_lease: &ParallelModeSlotLeaseSnapshot,
+    slot_path: &Path,
+) -> Option<PathBuf> {
+    let session_key = slot_lease.session_key();
+    if slot_lease.state != ParallelModeSlotLeaseState::Running
+        || !context.session_details.iter().any(|detail| {
+            detail.session_key == session_key && detail.official_completion_interrupted()
+        })
+    {
+        return None;
+    }
+    let slot_path = slot_path.display().to_string();
+    let modules = run_command_with_runtime(
+        runtime,
+        "git",
+        [
+            "-C",
+            slot_path.as_str(),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "modules",
+        ],
+        None,
+    )?;
+    let modules = PathBuf::from(modules);
+    runtime.path_exists(&modules).then_some(modules)
 }
 
 fn preserve_slot_owner_identity(

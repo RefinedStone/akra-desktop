@@ -2771,6 +2771,94 @@ fn reconcile_archives_a_running_slot_when_its_owner_and_children_are_gone() {
     );
 }
 
+// Git 은 submodule 이 초기화된 worktree 를 옮기지 않는다. 보드가 알려 준 순서대로 하면 slot 이 풀려야 한다.
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn an_interrupted_slot_with_submodules_shows_how_to_release_it() {
+    let repo = TempGitRepo::new("interrupted-submodule");
+    let service = test_parallel_mode_service();
+    let mut lease = running_lease_with_unfinished_work(&repo, &service);
+    let slot_path = PathBuf::from(&lease.worktree_path);
+    run_git(
+        &slot_path,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            repo.repo_root
+                .to_str()
+                .expect("submodule source should be UTF-8"),
+            "vendor/child",
+        ],
+    );
+    lease.owner_process = Some(
+        crate::domain::parallel_mode::ParallelModeSlotLeaseOwnerProcess {
+            process_id: std::process::id(),
+            start_identity: "linux-proc-starttime:earlier-boot:1".to_string(),
+        },
+    );
+    write_slot_lease(
+        &SqlitePlanningAuthorityAdapter::new(),
+        &test_parallel_runtime(),
+        &repo.workspace_dir(),
+        &repo.pool_root(),
+        &lease,
+    )
+    .expect("exited-owner lease should be persisted");
+    let reconcile = || {
+        reconcile_pool_board(
+            &SqlitePlanningAuthorityAdapter::new(),
+            &test_parallel_runtime(),
+            &repo.workspace_dir(),
+        )
+    };
+
+    let blocked = reconcile();
+    let slot = &blocked.slots[0];
+    assert_eq!(slot.state, ParallelModePoolSlotState::Blocked, "{slot:?}");
+    let modules = run_command(
+        "git",
+        [
+            "-C",
+            lease.worktree_path.as_str(),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "modules",
+        ],
+        None,
+    )
+    .expect("submodule folder should resolve");
+    assert!(
+        slot.worktree_label
+            .contains("git submodule deinit --all --force"),
+        "{slot:?}"
+    );
+    assert!(
+        slot.worktree_label
+            .contains(&PathBuf::from(&modules).display().to_string()),
+        "{slot:?}"
+    );
+
+    run_git(
+        &slot_path,
+        &["submodule", "deinit", "-q", "--all", "--force"],
+    );
+    fs::remove_dir_all(&modules).expect("submodule folder should be removed");
+    let released = reconcile();
+
+    assert_eq!(released.idle_slots, DEFAULT_POOL_SIZE);
+    let archive = repo.pool_root().join(format!(
+        ".interrupted-{}-{}",
+        lease.slot_id,
+        crate::domain::parallel_mode::stable_short_hash(&lease.session_key())
+    ));
+    assert_eq!(current_branch(&archive), lease.branch_name);
+    assert!(archive.join("unfinished.txt").is_file());
+}
+
 #[test]
 fn reconcile_preserves_a_running_slot_while_its_owner_process_is_alive() {
     let repo = TempGitRepo::new("running-owner-alive");
