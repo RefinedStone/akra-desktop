@@ -1,5 +1,10 @@
 use super::*;
 use crate::application::port::outbound::planning_authority_port::PlanningAuthorityPort;
+use crate::application::port::outbound::planning_task_repository_port::{
+    PlanningDirectionAuthorityCommit, PlanningDirectionAuthoritySnapshot,
+    PlanningTaskAuthorityCommit, PlanningTaskAuthorityCommitResult,
+    PlanningTaskAuthorityMutationAudit, PlanningTaskAuthoritySnapshot, PlanningTaskRepositoryPort,
+};
 use crate::application::service::parallel_mode::tests::automatic_verification::{
     Fixture, REAL_GIT_WAIT, TASK,
 };
@@ -174,6 +179,169 @@ fn epoch_closure_during_the_planning_refresh_archives_the_committed_work() {
     let outcome = fixture.join(completion);
     assert!(!outcome.official_completion_refresh_succeeded);
     fixture.assert_interrupted_work_is_archived();
+}
+
+struct TaskCompletingPlanner;
+
+impl crate::application::port::outbound::planning_worker_port::PlanningWorkerPort
+    for TaskCompletingPlanner
+{
+    fn run_planning_session(
+        &self,
+        request: crate::application::port::outbound::planning_worker_port::PlanningWorkerRequest,
+    ) -> Result<crate::application::port::outbound::planning_worker_port::PlanningWorkerResponse>
+    {
+        Ok(
+            crate::application::port::outbound::planning_worker_port::PlanningWorkerResponse {
+                operation: request.operation,
+                thread_id: Some("refresh-thread".into()),
+                turn_id: Some("refresh-turn".into()),
+                runtime_envelope: Some(
+                    crate::application::port::outbound::planning_worker_port::test_planning_worker_runtime_envelope(),
+                ),
+                final_agent_message: Some(format!(
+                    "```json\n{{\"planning_task_commands\":{{\"version\":1,\"commands\":[{{\"op\":\"update_task\",\"task_id\":\"{TASK}\",\"status\":\"done\",\"direction_relation_note\":\"Automatic checks.\",\"priority_reason\":\"Completed.\"}}]}}}}\n```"
+                )),
+                changed_planning_file_paths: Vec::new(),
+            },
+        )
+    }
+}
+
+// Another thread closes the epoch while the host applies the refresh result.
+struct EpochClosingTaskRepository {
+    inner: Arc<SqlitePlanningAuthorityAdapter>,
+    guard: ParallelModeAutomationGuard,
+    turn_service: ParallelModeTurnService,
+    workspace: String,
+}
+
+impl PlanningTaskRepositoryPort for EpochClosingTaskRepository {
+    fn load_direction_authority_snapshot(
+        &self,
+        workspace_dir: &str,
+    ) -> Result<Option<PlanningDirectionAuthoritySnapshot>> {
+        self.inner.load_direction_authority_snapshot(workspace_dir)
+    }
+
+    fn commit_direction_authority_snapshot(
+        &self,
+        workspace_dir: &str,
+        commit: PlanningDirectionAuthorityCommit<'_>,
+    ) -> Result<PlanningTaskAuthorityCommitResult> {
+        self.inner
+            .commit_direction_authority_snapshot(workspace_dir, commit)
+    }
+
+    fn clear_direction_authority_snapshot(&self, workspace_dir: &str) -> Result<()> {
+        self.inner.clear_direction_authority_snapshot(workspace_dir)
+    }
+
+    fn load_task_authority_snapshot(
+        &self,
+        workspace_dir: &str,
+    ) -> Result<Option<PlanningTaskAuthoritySnapshot>> {
+        self.inner.load_task_authority_snapshot(workspace_dir)
+    }
+
+    fn commit_task_authority_snapshot(
+        &self,
+        workspace_dir: &str,
+        commit: PlanningTaskAuthorityCommit<'_>,
+    ) -> Result<PlanningTaskAuthorityCommitResult> {
+        self.inner
+            .commit_task_authority_snapshot(workspace_dir, commit)
+    }
+
+    fn commit_task_authority_mutation_snapshot(
+        &self,
+        workspace_dir: &str,
+        commit: PlanningTaskAuthorityCommit<'_>,
+        audit: PlanningTaskAuthorityMutationAudit<'_>,
+    ) -> Result<PlanningTaskAuthorityCommitResult> {
+        let result =
+            self.inner
+                .commit_task_authority_mutation_snapshot(workspace_dir, commit, audit)?;
+        let guard = self.guard.clone();
+        let workspace = self.workspace.clone();
+        std::thread::spawn(move || guard.cancel(&workspace));
+        while self
+            .turn_service
+            .automation_epoch_is_active(&self.workspace, 11)
+        {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(result)
+    }
+
+    fn clear_task_authority_snapshot(&self, workspace_dir: &str) -> Result<()> {
+        self.inner.clear_task_authority_snapshot(workspace_dir)
+    }
+}
+
+#[test]
+fn epoch_closure_while_the_refresh_completes_the_task_keeps_its_commit_deliverable() {
+    let fixture = Fixture::new("auto-dispatch-cancel-apply");
+    let guard = ParallelModeAutomationGuard::default();
+    guard.activate(fixture.workspace(), 11);
+    let turn_service = fixture.turn_service().with_automation_guard(guard.clone());
+    let request = request(&fixture);
+    let planning = PlanningServices::from_ports(
+        Arc::new(FilesystemPlanningWorkspaceAdapter::with_repo_scoped_store(
+            fixture.authority.clone(),
+        )),
+        fixture.authority.clone(),
+        Arc::new(EpochClosingTaskRepository {
+            inner: fixture.authority.clone(),
+            guard,
+            turn_service: turn_service.clone(),
+            workspace: fixture.workspace(),
+        }),
+        Arc::new(TaskCompletingPlanner),
+    );
+    let epoch = turn_service.clone();
+    let completion = std::thread::spawn(move || {
+        run_parallel_dispatch_official_completion(
+            &request,
+            &turn_service,
+            &planning,
+            &ParallelDispatchTurnCompleted::from_receipt(completed_receipt(
+                "auto-dispatch-cancel-apply-turn",
+                Vec::new(),
+            ))
+            .unwrap(),
+            Some("completed before the operator paused"),
+        )
+    });
+    fixture.take_job()();
+    assert!(fixture.host.poll(Instant::now()));
+    let outcome = fixture.join(completion);
+
+    assert!(
+        outcome.official_completion_refresh_succeeded,
+        "{:?}",
+        outcome.notices
+    );
+    assert!(!epoch.automation_epoch_is_active(&fixture.workspace(), 11));
+    let task = fixture
+        .authority
+        .load_task_authority_snapshot(&fixture.workspace())
+        .unwrap()
+        .unwrap()
+        .task_authority
+        .tasks
+        .into_iter()
+        .find(|task| task.id == TASK)
+        .unwrap();
+    assert_eq!(task.status, crate::domain::planning::TaskStatus::Done);
+    // The next epoch puts this commit-ready result in the delivery queue.
+    assert!(
+        fixture
+            .service
+            .pending_commit_ready_recovery_signature(&fixture.workspace())
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[test]

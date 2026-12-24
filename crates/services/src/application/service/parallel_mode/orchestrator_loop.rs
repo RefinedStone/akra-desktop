@@ -1808,10 +1808,23 @@ pub fn run_parallel_dispatch_official_completion(
             .refresh_queue_from_official_completion(worker_request),
     };
 
-    if !turn_service.automation_epoch_is_active(
-        &request.planning_workspace_directory,
-        request.automation_epoch_id,
-    ) {
+    // 적용된 갱신은 task 를 이미 끝냈을 수 있다. 그때 작업을 보관하면 끝난 task 의 commit 이 배송되지 않으므로,
+    // epoch 가 닫혀도 commit-ready 까지 기록한다. 배송은 다음 epoch 를 기다린다.
+    let refresh_applied = worker_outcome.as_ref().is_ok_and(|outcome| {
+        outcome.repair_request.is_none()
+            && !outcome.runtime_projection.blocks_auto_follow()
+            && matches!(
+                outcome.runtime_projection.workspace_status(),
+                PlanningRuntimeWorkspaceStatus::ReadyNoTask
+                    | PlanningRuntimeWorkspaceStatus::ReadyWithTask
+            )
+    });
+    if !refresh_applied
+        && !turn_service.automation_epoch_is_active(
+            &request.planning_workspace_directory,
+            request.automation_epoch_id,
+        )
+    {
         record_epoch_closed();
         notices.push(format!(
             "parallel delivery paused after planning refresh / task: {}",
