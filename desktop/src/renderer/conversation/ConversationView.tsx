@@ -540,13 +540,16 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
     setOlderError(null);
     setLoadingOlder(true);
     followBottom.current = false;
-    anchorTurnId.current = turns[0]?.id ?? null;
+    const anchor = turns[0]?.id ?? null;
+    anchorTurnId.current = anchor;
     try {
       await onLoadOlder();
     } catch (error) {
-      anchorTurnId.current = null;
       setOlderError(error instanceof Error ? error.message : String(error));
     } finally {
+      // 앞에 붙은 턴이 없으면 돌아갈 자리도 없다. 남겨 두면 새 출력을 더 따라가지 않는다.
+      const index = conversationStore.getState().transcript?.turns.findIndex((turn) => turn.id === anchor) ?? -1;
+      if (index <= 0) anchorTurnId.current = null;
       setLoadingOlder(false);
     }
   };
