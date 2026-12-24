@@ -6,10 +6,11 @@ use crate::application::port::inbound::goal_host_port::{GoalHostPort, GoalReques
 use crate::application::port::outbound::goal_port::{GoalExecutionPort, GoalOwner};
 use crate::domain::goal::GoalReadiness;
 use futures_util::future::BoxFuture;
+use futures_util::stream::{self, BoxStream};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 
 /// The journal did not answer, or another writer was first.
 const RETRY: Duration = Duration::from_secs(2);
@@ -22,6 +23,8 @@ pub struct GoalHost {
     writer: Mutex<()>,
     /// A goal request changed the journal, or the backend changed.
     wake: Arc<Notify>,
+    /// The clients read the goals again. A client that is slow gets one signal for many changes.
+    changes: watch::Sender<()>,
 }
 
 impl GoalHost {
@@ -31,6 +34,7 @@ impl GoalHost {
             execution,
             writer: Mutex::new(()),
             wake: Arc::default(),
+            changes: watch::Sender::default(),
         })
     }
 
@@ -56,7 +60,14 @@ impl GoalHost {
         let next = if self.execution.attached() {
             let _writer = self.writer();
             let mut executor = self.execution.executor(None);
-            self.service.advance(executor.as_mut(), now_millis())
+            self.service
+                .advance(executor.as_mut(), now_millis())
+                .and_then(|step| {
+                    if step.changed {
+                        self.changes.send_replace(());
+                    }
+                    step.wait
+                })
         } else {
             self.service.next_look(now_millis())
         };
@@ -82,6 +93,7 @@ impl GoalHost {
             .map_err(refused)?;
         if changes {
             self.wake.notify_one();
+            self.changes.send_replace(());
         }
         Ok(result)
     }
@@ -117,7 +129,9 @@ impl GoalHostPort for GoalHost {
             match method.as_str() {
                 "goal/capabilities" => {
                     let backend = self.execution.executor(None).goal_backend().id;
-                    Ok(json!({ "version": VERSION, "backendId": backend }))
+                    Ok(
+                        json!({ "version": VERSION, "backendId": backend, "announcesChanges": true }),
+                    )
                 }
                 "goal/readiness" => self.admit(&params).await,
                 "goal/plan" => self.plan(params).await,
@@ -128,6 +142,13 @@ impl GoalHostPort for GoalHost {
                 _ => Err(GoalRequestError::Unsupported),
             }
         })
+    }
+
+    fn changes(&self) -> BoxStream<'static, ()> {
+        Box::pin(stream::unfold(
+            self.changes.subscribe(),
+            |mut changes| async move { Some((changes.changed().await.ok()?, changes)) },
+        ))
     }
 
     fn has_pending_work(&self) -> bool {

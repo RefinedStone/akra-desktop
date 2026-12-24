@@ -176,6 +176,10 @@ impl GoalHostPort for GoalsBetweenTurns {
     ) -> futures_util::future::BoxFuture<'static, Result<Value, GoalRequestError>> {
         panic!("the idle check only reads")
     }
+    fn changes(&self) -> futures_util::stream::BoxStream<'static, ()> {
+        Box::pin(futures_util::stream::empty())
+    }
+
     fn has_pending_work(&self) -> bool {
         self.0.load(Ordering::SeqCst)
     }

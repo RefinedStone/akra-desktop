@@ -27,6 +27,13 @@ pub struct GoalService {
     publisher: Option<Box<dyn PublishGoalPort>>,
     publishing: Mutex<Option<String>>,
 }
+
+pub struct Step {
+    pub changed: bool,
+    /// How long the host can wait for the next step.
+    pub wait: Result<std::time::Duration>,
+}
+
 impl GoalService {
     pub fn new(store: Box<dyn GoalStorePort>, verifier: Box<dyn GoalVerifierPort>) -> Self {
         Self {
@@ -362,15 +369,15 @@ impl GoalService {
         })
     }
 
-    /// One step for the goal host. Returns how long it can wait for the next one.
-    pub fn advance(
-        &self,
-        executor: &mut dyn GoalExecutorPort,
-        now: i64,
-    ) -> Result<std::time::Duration> {
+    /// One step for the goal host. A step that fails can still have saved a change.
+    pub fn advance(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<Step> {
         let before = self.load()?;
-        self.tick(executor, now)?;
-        Ok(pace::after_step(&before, &self.load()?, now))
+        let moved = self.tick(executor, now);
+        let after = self.load()?;
+        Ok(Step {
+            changed: after.goals != before.goals,
+            wait: moved.map(|()| pace::after_step(&before, &after, now)),
+        })
     }
 
     /// How long the host can wait while no backend can run a turn.

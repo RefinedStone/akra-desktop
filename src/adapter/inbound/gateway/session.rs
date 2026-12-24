@@ -241,6 +241,12 @@ where
     }
     // 클라이언트로 가는 메시지는 upstream 응답과 `akra/*` 응답 두 곳에서 오므로 쓰기 작업 하나로 모은다.
     let (outbox, writer) = start_client_writer(client_sink);
+    let goals = services
+        .goals
+        .clone()
+        .filter(|(goal_host, _)| goal_host == host_id)
+        .map(|(_, goals)| goals);
+    let goal_changes = goals.as_ref().map(|goals| goals.changes());
     // 커널 요청은 따로 처리한다. 읽기 고리는 커널을 기다리지 않고 app-server 메시지를 계속 전달한다.
     let kernel_requests = is_local.then(|| {
         KernelRequests::start(
@@ -346,14 +352,9 @@ where
                                 }
                                 continue;
                             }
-                            if services
-                                .goals
-                                .as_ref()
-                                .filter(|(goal_host, _)| goal_host == host_id)
-                                .is_some_and(|(_, goals)| {
-                                    super::goals::accept(goals, text.as_str(), &outbox)
-                                })
-                            {
+                            if goals.as_ref().is_some_and(|goals| {
+                                super::goals::accept(goals, text.as_str(), &outbox)
+                            }) {
                                 continue;
                             }
                             let (text, approved_context) = match turn_context
@@ -939,10 +940,18 @@ where
         SessionEnd::UpstreamRestarted
     };
 
+    let announce_goals = async {
+        if let Some(changes) = goal_changes {
+            super::goals::announce(changes, &outbox).await;
+        }
+        std::future::pending().await
+    };
+
     let end = tokio::select! {
         end = client_to_upstream => end,
         end = upstream_to_client => end,
         end = upstream_restarted => end,
+        end = announce_goals => end,
     };
     if let Some(context) = &storage_conversation {
         context.invalidate();
