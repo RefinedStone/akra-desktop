@@ -737,51 +737,75 @@ fn stale_delivery_order_is_ignored_before_observation_or_persistence() {
 }
 
 #[test]
-fn failed_or_cancelled_evidence_cannot_settle_after_remediation_completion() {
-    for (name, status) in [
-        ("failed-check", GithubValidationRunStatus::Failed),
-        ("cancelled-check", GithubValidationRunStatus::Cancelled),
-    ] {
-        let mut failed = merged_snapshot();
-        failed.check_runs[0].status = status;
-        let (repo, observation, remediation) = setup(name, vec![failed.clone(), failed]);
-        let service = test_parallel_mode_service();
-        service
-            .persist_pr_validation_record(
-                &repo.workspace_dir(),
-                &repo.pool_root(),
-                None,
-                &registered_record(),
-            )
-            .unwrap();
+fn cancelled_evidence_waits_without_a_remediation_task() {
+    let mut cancelled = merged_snapshot();
+    cancelled.check_runs[0].status = GithubValidationRunStatus::Cancelled;
+    let (repo, observation, remediation) = setup(
+        "cancelled-check",
+        vec![cancelled.clone(), cancelled.clone(), cancelled],
+    );
+    let service = test_parallel_mode_service();
+    service
+        .persist_pr_validation_record(
+            &repo.workspace_dir(),
+            &repo.pool_root(),
+            None,
+            &registered_record(),
+        )
+        .unwrap();
 
-        let first = service
-            .poll_pr_validation(&observation, &remediation, request(&repo, 1, HEAD_A))
-            .unwrap();
-        assert!(matches!(
-            first,
-            PrValidationPollResult::RemediationRequested { .. }
-        ));
-        let delivery = remediation.deliveries.lock().unwrap()[0].clone();
-        let task_id = format!("task-{}", delivery.idempotency_key.as_str());
-        assert!(
-            service
-                .transition_pr_validation_remediation_completed(
-                    &repo.workspace_dir(),
-                    &repo.pool_root(),
-                    &task_id,
-                )
-                .unwrap()
-        );
-
+    for revision in 1..=3 {
         assert_eq!(
             service
-                .poll_pr_validation(&observation, &remediation, request(&repo, 2, HEAD_A))
+                .poll_pr_validation(&observation, &remediation, request(&repo, revision, HEAD_A))
                 .unwrap(),
-            PrValidationPollResult::Waiting,
-            "unsuccessful evidence must not settle: {name}"
+            PrValidationPollResult::Waiting
         );
     }
+    assert!(remediation.deliveries.lock().unwrap().is_empty());
+}
+
+#[test]
+fn failed_evidence_cannot_settle_after_remediation_completion() {
+    let mut failed = merged_snapshot();
+    failed.check_runs[0].status = GithubValidationRunStatus::Failed;
+    let (repo, observation, remediation) = setup("failed-check", vec![failed.clone(), failed]);
+    let service = test_parallel_mode_service();
+    service
+        .persist_pr_validation_record(
+            &repo.workspace_dir(),
+            &repo.pool_root(),
+            None,
+            &registered_record(),
+        )
+        .unwrap();
+
+    let first = service
+        .poll_pr_validation(&observation, &remediation, request(&repo, 1, HEAD_A))
+        .unwrap();
+    assert!(matches!(
+        first,
+        PrValidationPollResult::RemediationRequested { .. }
+    ));
+    let delivery = remediation.deliveries.lock().unwrap()[0].clone();
+    let task_id = format!("task-{}", delivery.idempotency_key.as_str());
+    assert!(
+        service
+            .transition_pr_validation_remediation_completed(
+                &repo.workspace_dir(),
+                &repo.pool_root(),
+                &task_id,
+            )
+            .unwrap()
+    );
+
+    assert_eq!(
+        service
+            .poll_pr_validation(&observation, &remediation, request(&repo, 2, HEAD_A))
+            .unwrap(),
+        PrValidationPollResult::Waiting,
+        "unsuccessful evidence must not settle"
+    );
 }
 
 #[test]

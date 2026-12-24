@@ -329,6 +329,9 @@ impl PrValidationSchedulerService {
         claim: PrValidationPollLeaseClaim,
         execution: Result<PrValidationPollExecution, PrValidationPollFailure>,
     ) -> Result<PrValidationSchedulerRunOutcome, String> {
+        let evidence_is_final = execution
+            .as_ref()
+            .is_ok_and(|execution| execution.evidence_is_final);
         let (result, error_class, error_count, retry_after_at, metadata) = match execution {
             Ok(execution) => {
                 let error_class = match execution.result {
@@ -365,7 +368,9 @@ impl PrValidationSchedulerService {
             ),
         };
         let mut next_poll_at = match error_class {
-            None if matches!(result.as_ref(), Some(PrValidationPollResult::Settled)) => {
+            None if evidence_is_final
+                || matches!(result.as_ref(), Some(PrValidationPollResult::Settled)) =>
+            {
                 settled_at + self.config.review_watch_interval
             }
             None => settled_at + self.config.active_interval,

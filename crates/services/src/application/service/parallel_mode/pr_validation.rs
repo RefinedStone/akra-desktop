@@ -15,7 +15,8 @@ use crate::application::port::outbound::github_pr_validation_port::{
     GithubExpectedCheckStatus, GithubPostMergeValidationDecision, GithubPrMergeState,
     GithubPrValidationError, GithubPrValidationErrorClass, GithubPrValidationObservationRequest,
     GithubPrValidationPort, GithubPrValidationSnapshot, GithubValidationProviderMetadata,
-    GithubValidationSource, GithubValidationSourceLifecycle, GithubValidationSourceStatus,
+    GithubValidationRunStatus, GithubValidationSource, GithubValidationSourceLifecycle,
+    GithubValidationSourceStatus,
 };
 use crate::application::port::outbound::parallel_mode_runtime_port::ParallelModeRuntimePort;
 use crate::application::port::outbound::planning_authority_port::{
@@ -93,6 +94,8 @@ pub enum PrValidationPollResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PrValidationPollExecution {
     pub result: PrValidationPollResult,
+    /// Two polls saw the same finished runs. Only a rerun or a new review can change the result.
+    pub evidence_is_final: bool,
     pub provider_metadata: GithubValidationProviderMetadata,
 }
 
@@ -165,6 +168,7 @@ fn poll_execution(
 ) -> PrValidationPollExecution {
     PrValidationPollExecution {
         result,
+        evidence_is_final: false,
         provider_metadata,
     }
 }
@@ -895,10 +899,19 @@ impl ParallelModeService {
                 provider_metadata,
             ))
         } else {
-            Ok(poll_execution(
-                PrValidationPollResult::Waiting,
+            Ok(PrValidationPollExecution {
+                result: PrValidationPollResult::Waiting,
+                evidence_is_final: can_finalize_contract
+                    && snapshot
+                        .check_runs
+                        .iter()
+                        .all(|run| run.status.is_terminal())
+                    && snapshot
+                        .workflow_runs
+                        .iter()
+                        .all(|run| run.status.is_terminal()),
                 provider_metadata,
-            ))
+            })
         }
     }
 
@@ -1002,7 +1015,12 @@ fn actionable_findings(
         )?);
     }
     for evaluation in contract_decision.actionable_failures() {
-        let Some(run) = evaluation.selected_run.as_ref() else {
+        // A newer push to the integration branch cancels the older run. That is not a defect.
+        let Some(run) = evaluation
+            .selected_run
+            .as_ref()
+            .filter(|run| run.status != GithubValidationRunStatus::Cancelled)
+        else {
             continue;
         };
         findings.push(PrValidationFinding::new(
@@ -1306,10 +1324,7 @@ fn observed_check(
     )
 }
 
-fn observed_run_status(
-    status: &crate::application::port::outbound::github_pr_validation_port::GithubValidationRunStatus,
-) -> PrValidationObservedRunStatus {
-    use crate::application::port::outbound::github_pr_validation_port::GithubValidationRunStatus;
+fn observed_run_status(status: &GithubValidationRunStatus) -> PrValidationObservedRunStatus {
     match status {
         GithubValidationRunStatus::Queued => PrValidationObservedRunStatus::Queued,
         GithubValidationRunStatus::InProgress => PrValidationObservedRunStatus::InProgress,

@@ -1268,6 +1268,49 @@ fn scheduler_moves_verified_records_from_active_cadence_to_bounded_review_watch_
 }
 
 #[test]
+fn observe_scheduler_slows_down_after_the_same_final_failure() {
+    for status in [
+        GithubValidationRunStatus::Failed,
+        GithubValidationRunStatus::Cancelled,
+    ] {
+        let repo = temp_repo("pr-validation-final-failure-cadence");
+        let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
+        let planning = planning(authority.clone());
+        bootstrap(authority.as_ref(), &repo.workspace_dir());
+        let mut observed = merged_snapshot(HEAD_A);
+        observed.check_runs[0].status = status;
+        let github = Arc::new(DeterministicGithub {
+            snapshots: Mutex::new(vec![observed.clone(), observed].into()),
+            requests: Mutex::new(Vec::new()),
+        });
+        let service = build_service(authority).with_pr_validation_observation(github);
+        service
+            .persist_pr_validation_record(&repo.workspace_dir(), &repo.pool_root(), None, &record())
+            .unwrap();
+        let scheduler = PrValidationSchedulerService::new(
+            service,
+            planning.queue,
+            repo.workspace_dir(),
+            PrValidationSchedulerConfig::default(),
+        )
+        .unwrap();
+        let poll = |due_at| match scheduler.run_due_once_at(due_at).unwrap() {
+            PrValidationSchedulerRunOutcome::PollSettled {
+                result: PrValidationPollResult::Waiting,
+                next_poll_at,
+                ..
+            } => next_poll_at,
+            outcome => panic!("unexpected validation outcome: {outcome:?}"),
+        };
+
+        let first_due = Utc::now() + TimeDelta::seconds(1);
+        let second_due = poll(first_due);
+        assert!(second_due < first_due + TimeDelta::seconds(299));
+        assert!(poll(second_due) >= second_due + TimeDelta::seconds(299));
+    }
+}
+
+#[test]
 fn durable_poll_lease_uses_exact_cas_and_allows_takeover_only_after_expiry() {
     let repo = temp_repo("pr-validation-lease-cas");
     let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());

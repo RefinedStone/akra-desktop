@@ -7973,7 +7973,8 @@ fn pr_validation_board_pages_active_before_recent_terminal_with_stable_cursor_re
     ] {
         connection
             .execute(
-                "UPDATE runtime_pr_validation_records SET updated_at = ?2 WHERE record_key = ?1",
+                "UPDATE runtime_pr_validation_records SET updated_at = ?2, next_poll_at = ?2
+                 WHERE record_key = ?1",
                 (key, updated_at),
             )
             .unwrap();

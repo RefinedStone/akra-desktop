@@ -281,6 +281,13 @@ fn map_admin_record(
             )
         })
         .map(|value| (now - value.with_timezone(&Utc)).num_seconds().max(0) as u64)?;
+    // A final result is read again after a longer interval. Until then it is not stale.
+    let on_schedule = snapshot.last_error_class.is_none()
+        && snapshot
+            .next_poll_at
+            .as_deref()
+            .and_then(|due| DateTime::parse_from_rfc3339(due).ok())
+            .is_some_and(|due| (now - due.with_timezone(&Utc)).num_seconds() < STALE_AFTER_SECONDS);
     let correlations = operator
         .correlations
         .iter()
@@ -302,6 +309,7 @@ fn map_admin_record(
         provider_blocked,
         stale: stale_seconds >= STALE_AFTER_SECONDS as u64
             && !snapshot.operator_paused
+            && !on_schedule
             && matches!(
                 record.phase(),
                 PrValidationPhase::Registered
@@ -1011,6 +1019,19 @@ mod tests {
         )
         .unwrap();
         assert!(active.stale);
+
+        let scheduled = map_admin_record(
+            &PrValidationAuthorityRecordSnapshot {
+                operator_paused: false,
+                next_poll_at: Some("2026-08-10T12:04:00Z".to_string()),
+                ..snapshot.clone()
+            },
+            &PlanningAuthorityRuntimeProjectionSnapshot::default(),
+            now,
+            PrValidationSchedulerMode::Remediate,
+        )
+        .unwrap();
+        assert!(!scheduled.stale);
 
         let blocked = map_admin_record(
             &PrValidationAuthorityRecordSnapshot {

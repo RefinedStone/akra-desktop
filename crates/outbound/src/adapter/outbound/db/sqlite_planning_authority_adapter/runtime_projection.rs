@@ -1576,6 +1576,8 @@ impl SqlitePlanningAuthorityAdapter {
                              )
                          AND operator_paused = 0
                          AND COALESCE(last_polled_at, updated_at) < ?2
+                         AND (last_error_class IS NOT NULL
+                              OR next_poll_at IS NULL OR next_poll_at <= ?2)
                         THEN 1 ELSE 0 END)
                  FROM runtime_pr_validation_records
                  WHERE validation_phase NOT IN ('Settled', 'Blocked', 'Failed')
