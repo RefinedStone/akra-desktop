@@ -1723,20 +1723,20 @@ impl ParallelModeDistributorService {
             classification. A clean mismatched checkout or known retryable block
             can become Queued again without inspecting PR/integration state.
             */
-            recover_mismatched_slot_worktree(
-                self.planning_authority.as_ref(),
-                self.parallel_runtime.as_ref(),
-                &context.repo_root,
-                &context.pool_root,
-                matching_lease.as_ref(),
-                &mut record,
-            )?;
             // PR을 닫은 것은 거절일 수 있다. 다시 열린 것을 확인하기 전에 재시도하면 같은 작업의 PR을 새로 만든다.
             if !is_closed_pull_request_block(&record.integration_note)
                 || self
                     .inspect_recorded_pull_request(&context.repo_root, &record)
                     .is_some_and(|pull_request| pull_request.state.eq_ignore_ascii_case("open"))
             {
+                recover_mismatched_slot_worktree(
+                    self.planning_authority.as_ref(),
+                    self.parallel_runtime.as_ref(),
+                    &context.repo_root,
+                    &context.pool_root,
+                    matching_lease.as_ref(),
+                    &mut record,
+                )?;
                 recover_retryable_blocked_queue_record(
                     self.planning_authority.as_ref(),
                     self.parallel_runtime.as_ref(),
@@ -1989,19 +1989,26 @@ impl ParallelModeDistributorService {
         workspace_dir: &str,
     ) -> Result<Option<String>, String> {
         let now = Utc::now();
-        Ok(self
+        let projections = self
             .planning_authority
             .load_runtime_projections(workspace_dir)
-            .map_err(|error| error.to_string())?
-            .distributor_queue_records
-            .iter()
-            .find(|record| {
-                record.queue_state != ParallelModeQueueItemState::Done
-                    && !is_evidence_wait(record)
-                    && !work_permits::is_work_order_permit_wait(record)
-            })
-            .filter(|record| distributor_retry_is_due(record, now))
-            .map(|record| {
+            .map_err(|error| error.to_string())?;
+        for record in &projections.distributor_queue_records {
+            // 실제 배송(`select_permitted_queue_head`)이 건너뛰는 record는 여기서도 자리를 내준다.
+            if record.queue_state == ParallelModeQueueItemState::Done
+                || is_evidence_wait(record)
+                || work_permits::is_work_order_permit_wait(record)
+                || super::binding_action::paused(
+                    self.planning_authority.as_ref(),
+                    self.issue_binding.as_ref(),
+                    workspace_dir,
+                    &record.task_id,
+                )
+                .map_err(|error| error.to_string())?
+            {
+                continue;
+            }
+            return Ok(distributor_retry_is_due(record, now).then(|| {
                 format!(
                     "delivery-retry|{}|{}|{}|{}|{}",
                     record.queue_item_id,
@@ -2010,7 +2017,9 @@ impl ParallelModeDistributorService {
                     record.retry_not_before.as_deref().unwrap_or_default(),
                     now.timestamp() / DISTRIBUTOR_RETRY_MAX_DELAY_SECS
                 )
-            }))
+            }));
+        }
+        Ok(None)
     }
 
     pub(super) fn pending_work_order_permit_rearm_signature(
