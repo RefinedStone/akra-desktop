@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+
+import { appendText } from "./quote";
+import { applyNotification, type Transcript } from "./transcript";
+import { turnInput, turnProblem } from "./turnEnding";
+
+const transcript: Transcript = {
+  threadId: "t", title: "", cwd: "", status: null, olderTurnsCursor: null, tokenUsage: null,
+  turns: [{ id: "turn", status: "inProgress", errorMessage: null, diff: null, plan: null, startedAt: null, durationMs: null,
+    items: [{ type: "agentMessage", id: "a", text: "" } as Transcript["turns"][number]["items"][number]] }],
+};
+const error = (willRetry: boolean) => ({ method: "error", params: { threadId: "t", turnId: "turn", willRetry, error: { message: "Reconnecting... 2/5", codexErrorInfo: null } } });
+
+describe("turn ending", () => {
+  it("names only the errors whose meaning is clear", () => {
+    expect(turnProblem("usageLimitExceeded")).toContain("사용 한도");
+    expect(turnProblem({ responseStreamDisconnected: { httpStatusCode: 502 } })).toContain("연결이 끊겼습니다");
+    for (const unknown of ["other", "toString", { futureError: {} }, {}, null, undefined]) expect(turnProblem(unknown)).toBeNull();
+  });
+
+  it("gives back only the text the person wrote", () => {
+    const items = [
+      { type: "userMessage", id: "u1", content: [{ type: "text", text: "고쳐 줘", text_elements: [] }, { type: "localImage", path: "/a.png" }] },
+      { type: "agentMessage", id: "a", text: "네" },
+      { type: "userMessage", id: "u2", content: [{ type: "text", text: "시험도", text_elements: [] }] },
+    ] as Transcript["turns"][number]["items"];
+    expect(turnInput({ items })).toBe("고쳐 줘\n\n시험도");
+    expect(turnInput({ items: [] })).toBe("");
+  });
+
+  it("keeps the draft when text is added", () => {
+    expect(appendText("", "이어서")).toBe("이어서");
+    expect(appendText("먼저 쓴 글 \n", "이어서")).toBe("먼저 쓴 글\n\n이어서");
+  });
+
+  it("shows a retry until the turn makes progress or ends", () => {
+    const retrying = applyNotification(transcript, error(true));
+    expect(retrying.turns[0]?.retrying).toBe("Reconnecting... 2/5");
+    expect(applyNotification(transcript, error(false)).turns[0]?.retrying).toBeUndefined();
+    const delta = applyNotification(retrying, { method: "item/agentMessage/delta", params: { threadId: "t", turnId: "turn", itemId: "a", delta: "답" } });
+    expect(delta.turns[0]?.retrying).toBeNull();
+    const ended = applyNotification(retrying, { method: "turn/completed", params: { threadId: "t", turn: { id: "turn", status: "failed", items: [], error: { message: "x", codexErrorInfo: "serverOverloaded" } } } });
+    expect(ended.turns[0]).toMatchObject({ retrying: null, errorMessage: "x", errorInfo: "serverOverloaded" });
+  });
+});

@@ -2,10 +2,12 @@
 // `thread/resume` 결과로 시작하고, 그 스레드의 `turn/*`, `item/*` 알림을 순서대로 반영한다. 모두 순수 함수이다.
 import { akraExecution, type AkraExecution } from "../session/akraExecution";
 import { threadDisplayTitle } from "../session/threadTitles";
+import type { CodexErrorInfo } from "../../shared/protocol/generated/v2/CodexErrorInfo";
 import type { Thread } from "../../shared/protocol/generated/v2/Thread";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import type { ThreadStatus } from "../../shared/protocol/generated/v2/ThreadStatus";
 import type { ThreadTokenUsage } from "../../shared/protocol/generated/v2/ThreadTokenUsage";
+import type { TurnError } from "../../shared/protocol/generated/v2/TurnError";
 import type { Turn } from "../../shared/protocol/generated/v2/Turn";
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
 
@@ -13,6 +15,10 @@ export interface TurnView {
   id: string;
   status: Turn["status"];
   errorMessage: string | null;
+  /** 오류의 종류이다. 사람에게 다음 할 일을 말할 때 쓴다. */
+  errorInfo?: CodexErrorInfo | null;
+  /** app-server 가 끊긴 요청을 스스로 다시 보내는 중이다. 서버가 준 글이며, 턴이 나아가거나 끝나면 없다. */
+  retrying?: string | null;
   items: ThreadItem[];
   /** `turn/diff/updated` 로 받은 이 턴의 전체 변경 (git 형식). 기록에는 없으므로 이전 턴은 null 이다. */
   diff: string | null;
@@ -88,6 +94,7 @@ function turnView(turn: Turn): TurnView {
     id: turn.id,
     status: turn.status,
     errorMessage: turn.error?.message ?? null,
+    errorInfo: turn.error?.codexErrorInfo ?? null,
     items: [...turn.items],
     diff: null,
     plan: null,
@@ -128,6 +135,10 @@ export function applyNotification(transcript: Transcript, notification: Notifica
     case "item/started":
     case "item/completed":
       return upsertItem(transcript, params.turnId as string, params.item as ThreadItem);
+    case "error":
+      return params.willRetry === true
+        ? updateTurn(transcript, params.turnId as string, (turn) => ({ ...turn, retrying: (params.error as TurnError).message }))
+        : transcript;
     case "turn/plan/updated":
       return updateTurn(transcript, params.turnId as string, (turn) => ({ ...turn, plan: params.plan as TurnPlanStep[] }));
     case "thread/tokenUsage/updated":
@@ -158,6 +169,8 @@ function upsertTurn(transcript: Transcript, turn: Turn): Transcript {
     ...existing,
     status: turn.status,
     errorMessage: turn.error?.message ?? null,
+    errorInfo: turn.error?.codexErrorInfo ?? null,
+    retrying: null,
     items,
     startedAt: turn.startedAt ?? existing.startedAt,
     durationMs: turn.durationMs ?? existing.durationMs,
@@ -179,7 +192,7 @@ function mergeItems(current: ThreadItem[], incoming: ThreadItem[]): ThreadItem[]
 }
 
 function upsertItem(transcript: Transcript, turnId: string, item: ThreadItem): Transcript {
-  return updateTurn(transcript, turnId, (turn) => ({ ...turn, items: mergeItems(turn.items, [item]) }));
+  return updateTurn(transcript, turnId, (turn) => ({ ...turn, retrying: null, items: mergeItems(turn.items, [item]) }));
 }
 
 function appendDelta(transcript: Transcript, method: string, params: Record<string, unknown>): Transcript {
@@ -200,7 +213,7 @@ function updateItem(
     if (index < 0) {
       return turn;
     }
-    return { ...turn, items: replaceAt(turn.items, index, update(turn.items[index]!)) };
+    return { ...turn, retrying: null, items: replaceAt(turn.items, index, update(turn.items[index]!)) };
   });
 }
 

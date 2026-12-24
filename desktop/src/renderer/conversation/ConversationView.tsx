@@ -26,6 +26,7 @@ import { ItemView } from "./ItemView";
 import { Slot } from "../slots";
 import { Markdown } from "./Markdown";
 import type { TurnView } from "./transcript";
+import { CONTINUE_PROMPT, turnInput, turnProblem } from "./turnEnding";
 import { activitySummary, advisoryResult, formatDuration, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock } from "./turnBlocks";
 
 const ESTIMATED_TURN_HEIGHT = 320;
@@ -210,6 +211,7 @@ function useElapsed(startedAtSeconds: number | null): string | null {
 
 function workingLabel(turn: TurnView, waitingForApproval: boolean): string {
   if (waitingForApproval) return "승인을 기다리는 중";
+  if (turn.retrying) return "서버에 다시 연결하는 중";
   const last = turn.items.at(-1);
   if (last?.type === "commandExecution" && last.status === "inProgress") return "명령을 실행하는 중";
   if (last?.type === "agentMessage") return "답을 쓰는 중";
@@ -224,6 +226,7 @@ function Working({ turn }: { turn: TurnView }) {
       <span className="working-dot" />
       <span className="shimmer">{workingLabel(turn, waiting)}</span>
       {elapsed && <span className="working-elapsed">{elapsed}</span>}
+      {turn.retrying && !waiting && <span className="working-elapsed" data-testid="turn-retrying">{turn.retrying}</span>}
     </div>
   );
 }
@@ -232,7 +235,24 @@ function copyAnswer(turn: TurnView): void {
   copyText(turn.items.flatMap((item) => (item.type === "agentMessage" ? [item.text] : [])).join("\n\n"), "답을 복사했습니다");
 }
 
-const Turn = memo(function Turn({ turn }: { turn: TurnView }) {
+/** 답 없이 끝난 턴이다. 까닭과 다음 할 일을 말한다. 마지막 턴이면 초안에 넣는 단추를 둔다. 보내지는 않는다. */
+function TurnEnding({ turn, onDraft }: { turn: TurnView; onDraft?: ((text: string) => void) | undefined }) {
+  const last = useConversationStore((state) => state.transcript?.turns.at(-1)?.id === turn.id);
+  const problem = turnProblem(turn.errorInfo);
+  const input = turnInput(turn);
+  return (
+    <div className={turn.status === "failed" ? "turn-ending failed" : "turn-ending"} data-testid="turn-ending">
+      <p>{turn.status === "failed" ? "실패했습니다." : "중단했습니다."}{problem && ` ${problem}`}</p>
+      {turn.errorMessage && <p className="turn-ending-detail">{turn.errorMessage}</p>}
+      {last && onDraft && <div className="turn-ending-actions">
+        <button type="button" className="button" title="입력창에 글을 넣습니다. 보내지는 않습니다." onClick={() => onDraft(CONTINUE_PROMPT)}>이어서 하기</button>
+        {input && <button type="button" className="button" title="이 턴에 쓴 글을 입력창에 넣습니다. 이미지와 파일은 다시 붙이세요." onClick={() => onDraft(input)}>입력 다시 쓰기</button>}
+      </div>}
+    </div>
+  );
+}
+
+const Turn = memo(function Turn({ turn, onDraft }: { turn: TurnView; onDraft?: ((text: string) => void) | undefined }) {
   const blocks = useMemo(() => turnBlocks(turn.items), [turn.items]);
   return (
     <article className="turn" data-testid="turn" data-turn-id={turn.id} data-status={turn.status}>
@@ -250,9 +270,7 @@ const Turn = memo(function Turn({ turn }: { turn: TurnView }) {
       )}
       <TurnChanges turn={turn} />
       {turn.status === "inProgress" && <Working turn={turn} />}
-      {turn.status === "interrupted" && <div className="turn-note">중단했습니다</div>}
-      {turn.status === "failed" && <div className="turn-note">실패했습니다</div>}
-      {turn.errorMessage && <div className="turn-note">{turn.errorMessage}</div>}
+      {(turn.status === "interrupted" || turn.status === "failed") && <TurnEnding turn={turn} onDraft={onDraft} />}
       {turn.status === "completed" && (
         <footer className="turn-footer">
           {turn.durationMs !== null && <span>{formatDuration(turn.durationMs)}</span>}
@@ -303,17 +321,19 @@ interface ConversationViewProps {
   onDraftTask?(source: TaskDraftSource): void;
   /** 고른 글을 입력창 초안에 인용으로 붙인다 (#2842). 입력창이 없는 대화(원격)에는 주지 않는다. */
   onQuote?(text: string): void;
+  /** 글을 입력창 초안에 그대로 붙인다. 보내지 않는다. 보낼 수 없는 대화에는 주지 않는다. */
+  onDraft?: ((text: string) => void) | undefined;
   /** 이 대화를 분기한다 (#2625). 분기할 수 없는 대화에는 주지 않는다. */
   onFork?(): void;
   /** 모델의 묻기에 답을 보낸다 (plan 36 §5.7). 보낼 수 없는 대화(원격)에는 주지 않는다. */
   onAnswer?(text: string): Promise<void>;
 }
-export function ConversationView({ onLoadOlder, onDraftTask, onQuote, onFork, onAnswer }: ConversationViewProps) {
+export function ConversationView({ onLoadOlder, onDraftTask, onQuote, onDraft, onFork, onAnswer }: ConversationViewProps) {
   const openThreadId = useConversationStore((state) => state.openThreadId);
   if (!openThreadId) {
     return <p className="muted empty">왼쪽에서 스레드를 고르세요.</p>;
   }
-  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onDraftTask={onDraftTask} onQuote={onQuote} onFork={onFork} onAnswer={onAnswer} />;
+  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onFork={onFork} onAnswer={onAnswer} />;
 }
 
 // Only message bodies contribute to a task. A DOM selection can span controls,
@@ -359,7 +379,7 @@ function selectedTaskSource(root: HTMLElement, threadId: string, selection: Sele
   return pieces.length ? { text: pieces.join("\n\n"), threadId, turnIds: [...turnIds] } : null;
 }
 
-function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFork, onAnswer }: ConversationViewProps & { threadId: string }) {
+function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDraft, onFork, onAnswer }: ConversationViewProps & { threadId: string }) {
   const [menu, setMenu] = useState<(ConversationMenuTarget & { taskEpoch?: number }) | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const transcript = useConversationStore((state) => state.transcript);
@@ -654,7 +674,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onFor
               return turn ? (
                 <div key={row.key} data-index={row.index} ref={virtualizer.measureElement} className="turn-row" style={{ transform: `translateY(${row.start}px)` }}>
                   {turn.id === dividerTurnId && <div className="new-content-divider" role="separator" data-testid="new-content-divider"><span>새 내용</span></div>}
-                  <Turn turn={turn} />
+                  <Turn turn={turn} onDraft={onDraft} />
                 </div>
               ) : null;
             })}

@@ -1,0 +1,81 @@
+// 화면 시험: 답 없이 끝난 턴이 까닭과 다음 할 일을 말하고, 이어서 할 글을 초안에 넣는다. 다시 연결하는 중도 보인다.
+// 턴을 보내지 않는다 (가짜 Gateway).
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const userData = await mkdtemp(join(tmpdir(), "akra-turn-ending-"));
+const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+const user = (id, text) => ({ type: "userMessage", id, content: [{ type: "text", text, text_elements: [] }, { type: "localImage", path: "/fixture.png" }] });
+const turn = (id, status, items, error = null) => ({ id, status, items, error, startedAt: 1, completedAt: status === "inProgress" ? null : 2, durationMs: null });
+const turns = [
+  turn("first", "interrupted", [user("u1", "처음 부탁")]),
+  turn("second", "failed", [user("u2", "결제 시험을 고쳐 줘")], { message: "stream disconnected before completion", codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } }, additionalDetails: null, misalignment: null }),
+];
+const sent = [];
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method) {
+    if (method.startsWith("turn/")) sent.push(method);
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, turns: [] } } };
+    if (method === "thread/turns/list") return { result: { data: [...turns].reverse(), nextCursor: null, backwardsCursor: null } };
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(10_000);
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await page.getByTestId("thread-entry").first().click();
+  const endings = page.getByTestId("turn-ending");
+  await endings.nth(1).waitFor();
+
+  assert.equal(await endings.first().locator("button").count(), 0, "an earlier turn has nothing to continue");
+  const last = endings.nth(1);
+  await last.getByText("실패했습니다. 서버와의 연결이 끊겼습니다.", { exact: false }).waitFor();
+  await last.getByText("stream disconnected before completion").waitFor();
+  if (process.env.SHOT) for (let shot = 0; shot < 3; shot += 1) {
+    await page.waitForTimeout(150);
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    writeFileSync(process.env.SHOT, Buffer.from(png, "base64"));
+  }
+
+  const composer = page.getByTestId("composer-input");
+  await composer.fill("먼저 쓴 글");
+  await last.getByRole("button", { name: "입력 다시 쓰기" }).click();
+  assert.equal(await composer.inputValue(), "먼저 쓴 글\n\n결제 시험을 고쳐 줘", "the text comes back after the draft, without the image");
+  await composer.fill("");
+  await last.getByRole("button", { name: "이어서 하기" }).click();
+  assert.match(await composer.inputValue(), /이어서 진행해 주세요/);
+  await page.waitForFunction(() => document.activeElement?.getAttribute("data-testid") === "composer-input");
+  console.log("PASS the last ended turn says why and fills the draft");
+
+  const notify = (method, params) => gateway.sendAppServerNotification(method, { threadId: listed.id, ...params });
+  notify("turn/started", { turn: turn("third", "inProgress", []) });
+  await page.getByText("생각하는 중").waitFor();
+  assert.equal(await page.getByTestId("turn-ending").locator("button").count(), 0, "the buttons leave when a new turn starts");
+  notify("error", { turnId: "third", willRetry: true, error: { message: "Reconnecting... 2/5", codexErrorInfo: null, additionalDetails: null, misalignment: null } });
+  await page.getByText("서버에 다시 연결하는 중").waitFor();
+  assert.equal(await page.getByTestId("turn-retrying").textContent(), "Reconnecting... 2/5");
+  notify("item/started", { turnId: "third", item: { type: "agentMessage", id: "a3", text: "" } });
+  await page.getByText("답을 쓰는 중").waitFor();
+  assert.equal(await page.getByTestId("turn-retrying").count(), 0);
+  console.log("PASS a running turn shows that it reconnects until it makes progress");
+  assert.deepEqual(sent, [], "nothing is sent to the model");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}

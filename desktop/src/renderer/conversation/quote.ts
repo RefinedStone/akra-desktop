@@ -12,6 +12,12 @@ export function appendQuote(draft: string, text: string): string {
   return kept ? `${kept}\n\n${quote}` : quote;
 }
 
+/** 초안을 지우지 않고 그 뒤에 글을 붙인다. */
+export function appendText(draft: string, text: string): string {
+  const kept = draft.replace(/\s+$/, "");
+  return kept ? `${kept}\n\n${text}` : text;
+}
+
 /** 터미널에서 고른 출력을 코드 블록으로 붙인다. 출력 안의 백틱보다 긴 울타리를 쓴다. */
 export function appendTerminalOutput(draft: string, text: string): string {
   const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length));
