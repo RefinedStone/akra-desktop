@@ -1,4 +1,5 @@
 import { samePath, fetchFirstGraphPage } from "../git/gitGraph";
+import { isDefiniteRejection } from "../rpc/jsonRpcClient";
 import type { GatewayRequest } from "../work/notionHub";
 
 export interface PreparedWorkspace {
@@ -107,6 +108,8 @@ export class IsolatedWorkspaceStarter {
       this.attempts.delete(cwd);
       return threadId;
     } catch (error) {
+      // A definite refusal made no thread, so the prepared workspace can be used again.
+      if (attempt && isDefiniteRejection(error)) attempt.startRequested = false;
       if (attempt?.startRequested && !(error instanceof UnconfirmedWorkspaceThread)) {
         throw new UnconfirmedWorkspaceThread(error instanceof Error ? error.message : String(error), { cause: error });
       }

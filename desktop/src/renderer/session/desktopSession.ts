@@ -45,7 +45,7 @@ import { KernelConnection, type IssueDecisionAttention, type KernelInterest } fr
 import { TaskAuthoringController } from "../kernel/taskAuthoring";
 import type { IssueAutonomyLevel, IssueCommandOutcome, IssueConversationTarget, IssueInterventionName } from "../kernel/issueInteractions";
 import { KERNEL_METHOD, type IssueAutomationModeRecord, type IssueEventReference } from "../kernel/protocol";
-import { JsonRpcClient, JsonRpcError, type JsonRpcId, NO_RESPONSE } from "../rpc/jsonRpcClient";
+import { isDefiniteRejection, JsonRpcClient, JsonRpcError, type JsonRpcId, NO_RESPONSE } from "../rpc/jsonRpcClient";
 import { checkCodexVersion } from "./codexVersion";
 import { ChatHistory } from "./chatHistory";
 import { ACCOUNT_LIMITS_READ, applyAccountLimitsNotification, applyAccountLimitsRead, setAccountLimitsStatus, useAccountLimits } from "./accountLimits";
@@ -157,12 +157,6 @@ export function forkBlockReason(thread: Pick<Thread, "id" | "ephemeral" | "paren
     && transcript.turns.some((turn) => turn.items.some((item) => item.type === "mcpToolCall"
       && (item.server === "akra_browser" || (item.server === AGENT_MCP_SERVER && item.tool.startsWith("browser_")))));
   return browser ? "브라우저 대화는 아직 분기하지 않습니다. 브라우저 연결은 대화마다 따로 등록해야 합니다." : null;
-}
-
-// Generic server/internal errors do not prove that a non-idempotent request
-// had no side effect. Only protocol-level pre-execution refusals are definitive.
-function definitiveForkRejection(error: unknown): error is JsonRpcError {
-  return error instanceof JsonRpcError && [-32700, -32600, -32601, -32602].includes(error.code);
 }
 
 /** `thread/fork` 응답의 새 대화이다. id 가 없거나 원본과 같으면 null 이다. */
@@ -1027,7 +1021,7 @@ export class DesktopSession {
     try {
       response = await Promise.race([request, new Promise<typeof FORK_TIMED_OUT>((resolve) => { timer = setTimeout(() => resolve(FORK_TIMED_OUT), FORK_RESPONSE_TIMEOUT_MS); })]);
     } catch (error) {
-      if (definitiveForkRejection(error)) {
+      if (isDefiniteRejection(error)) {
         this.forkOutcomes.resolve(sourceThreadId, attemptId);
         return { kind: "refused", reason: error.code === -32601 ? "이 Codex app-server 는 대화 분기(thread/fork)를 지원하지 않습니다." : `분기하지 못했습니다: ${error.message}` };
       }
@@ -1045,7 +1039,7 @@ export class DesktopSession {
           if (this.listFork(forked)) this.releaseUnopenedFork(forked.id);
         }
       }, error => {
-        if (definitiveForkRejection(error)) this.forkOutcomes.resolve(sourceThreadId, attemptId);
+        if (isDefiniteRejection(error)) this.forkOutcomes.resolve(sourceThreadId, attemptId);
       });
       return this.forkOutcomeLost();
     }

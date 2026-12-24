@@ -1,6 +1,7 @@
 import type { GatewayRequest } from "../src/renderer/work/notionHub";
+import { JsonRpcError } from "../src/renderer/rpc/jsonRpcClient";
 import { describe, expect, it, vi } from "vitest";
-import { IsolatedWorkspaceStarter, type PreparedWorkspace } from "../src/renderer/session/isolatedWorkspace";
+import { IsolatedWorkspaceStarter, type PreparedWorkspace, UnconfirmedWorkspaceThread } from "../src/renderer/session/isolatedWorkspace";
 
 const head = "a".repeat(40);
 const graph = { repository: true, stale: false, head, refs: [], rows: [] };
@@ -26,6 +27,21 @@ describe("isolated conversation workspace", () => {
     await expect(starter.start("/repo", open)).rejects.toThrow("스레드 생성 결과가 불명");
     expect(prepares).toBe(1);
     expect(open).toHaveBeenCalledExactlyOnceWith(record, expect.any(Function));
+  });
+
+  it("retries in the prepared workspace after a definite refusal, but not after a server error", async () => {
+    const request = vi.fn(async (method: string) => method === "akra/git/graph" ? graph : record);
+    const starter = new IsolatedWorkspaceStarter(request as GatewayRequest, () => record.requestId);
+    const codes = [-32600, -32603];
+    const open = vi.fn(async (_workspace: PreparedWorkspace, markStartRequested: () => void): Promise<string> => {
+      markStartRequested();
+      throw new JsonRpcError(codes.shift()!, "refused");
+    });
+    await expect(starter.start("/repo", open)).rejects.toThrow(JsonRpcError);
+    await expect(starter.start("/repo", open)).rejects.toThrow(UnconfirmedWorkspaceThread);
+    await expect(starter.start("/repo", open)).rejects.toThrow("스레드 생성 결과가 불명");
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenLastCalledWith(record, expect.any(Function));
   });
 
   it("reuses a prepared workspace when the caller cancels before sending thread/start", async () => {
