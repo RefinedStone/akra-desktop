@@ -3823,6 +3823,58 @@ fn cleanup_deletes_remote_branch_at_the_merged_local_tip() {
     fs::remove_dir_all(root).expect("cleanup fixture should be removed");
 }
 
+#[test]
+fn cleanup_without_target_keeps_a_new_branch_and_ignored_user_files() {
+    let (root, repo, feature_worktree) = make_cleanup_worktree_fixture();
+    assert_success(
+        &run_git(&repo, &["merge", "--ff-only", "feature"]),
+        "merge feature into main",
+    );
+    let new_worktree = root.join("new-worktree");
+    assert_success(
+        &run_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "new",
+                new_worktree.to_str().expect("utf-8 path"),
+                "main",
+            ],
+        ),
+        "create new worktree",
+    );
+    fs::write(repo.join(".git/info/exclude"), ".env\ntarget/\n")
+        .expect("exclude fixture should be written");
+    fs::write(feature_worktree.join(".env"), "KEY=1\n").expect("ignored file should be written");
+    fs::create_dir(feature_worktree.join("target")).expect("build output should be created");
+    fs::write(feature_worktree.join("target/out.bin"), "x")
+        .expect("build output should be written");
+
+    let output = run_cleanup(&repo, &["--apply", "--base", "main"]);
+
+    assert_success(&output, "cleanup with a new branch and ignored files");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("[skip] no commit was made on this branch"));
+    assert!(stdout.contains("[skip] ignored files would be lost (.env)"));
+    assert!(new_worktree.is_dir());
+    assert!(branch_exists(&repo, "new"));
+    assert!(feature_worktree.join(".env").is_file());
+    assert!(branch_exists(&repo, "feature"));
+
+    // Build output alone does not keep a finished worktree.
+    fs::remove_file(feature_worktree.join(".env")).expect("ignored file should be removed");
+    let output = run_cleanup(&repo, &["--apply", "--base", "main"]);
+
+    assert_success(&output, "cleanup with build output only");
+    assert!(!feature_worktree.exists());
+    assert!(!branch_exists(&repo, "feature"));
+    assert!(new_worktree.is_dir());
+
+    fs::remove_dir_all(root).expect("cleanup fixture should be removed");
+}
+
 /// `feature` 를 `main` 에 병합하고, 병합된 두 번째 worktree `later` 를 만든 뒤 `feature` 디렉터리만 지운다.
 fn make_cleanup_vanished_worktree_fixture() -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     let (root, repo, feature_worktree) = make_cleanup_worktree_fixture();
@@ -3844,6 +3896,14 @@ fn make_cleanup_vanished_worktree_fixture() -> (PathBuf, PathBuf, PathBuf, PathB
             ],
         ),
         "create later worktree",
+    );
+    assert_success(
+        &run_git(&later_worktree, &["commit", "--allow-empty", "-m", "later"]),
+        "commit later fixture",
+    );
+    assert_success(
+        &run_git(&repo, &["merge", "--ff-only", "later"]),
+        "merge later into main",
     );
     fs::remove_dir_all(&feature_worktree).expect("feature worktree dir should be removed");
     (root, repo, feature_worktree, later_worktree)

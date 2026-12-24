@@ -6,6 +6,9 @@ usage() {
 Usage:
   bash scripts/cleanup_merged_worktrees.sh [options]
 
+Without --branch or --path, every merged worktree is a target, except one whose
+branch has no commit of its own or that holds ignored files other than build output.
+
 Options:
   --apply               Perform the cleanup. Default is dry-run.
   --base <ref>          Base ref that finished branches must be merged into.
@@ -117,6 +120,20 @@ worktree_is_clean() {
 branch_is_merged_into_base() {
   local branch_name="$1"
   git merge-base --is-ancestor "${branch_name}" "${base_ref}"
+}
+
+# A new branch is an ancestor of the base too. Only its reflog shows that work was committed on it.
+branch_has_own_commit() {
+  local branch_name="$1"
+  [[ -n "$(git log -g -1 -E --grep-reflog='^(commit|cherry-pick|revert|am)' --format=%H "refs/heads/${branch_name}" --)" ]]
+}
+
+# Prints the ignored files that a build cannot make again, for example `.env` or notes in `artifacts/`.
+ignored_files_to_keep() {
+  local path="$1"
+  git -C "${path}" status --porcelain --ignored \
+    | sed -nE 's/^!! //p' \
+    | sed -E '/(^|\/)(target|node_modules|dist|out|scenario-out|coverage|test-results|playwright-report|blob-report|__pycache__|\.vite|\.scannerwork)\/$/d'
 }
 
 branch_changes_are_in_base() {
@@ -328,6 +345,7 @@ process_entry() {
   local branch_integrated=false
   local explicitly_targeted=false
   local path_missing=false
+  local ignored_files
 
   if [[ -z "${path}" || -z "${branch_ref}" ]]; then
     return 0
@@ -428,6 +446,20 @@ process_entry() {
     report_cleanup "skip" "dirty worktree" "${path}" "${branch_name}"
     skipped_count=$((skipped_count + 1))
     return 0
+  fi
+
+  if [[ "${explicitly_targeted}" != "true" ]]; then
+    if ! branch_has_own_commit "${branch_name}"; then
+      report_cleanup "skip" "no commit was made on this branch; use --branch to remove it" "${path}" "${branch_name}"
+      skipped_count=$((skipped_count + 1))
+      return 0
+    fi
+    ignored_files="$(ignored_files_to_keep "${path}")"
+    if [[ -n "${ignored_files}" ]]; then
+      report_cleanup "skip" "ignored files would be lost (${ignored_files//$'\n'/, }); use --branch to remove it" "${path}" "${branch_name}"
+      skipped_count=$((skipped_count + 1))
+      return 0
+    fi
   fi
 
   if [[ "${apply_mode}" == "true" ]]; then
