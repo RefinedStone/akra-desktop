@@ -105,6 +105,8 @@ struct ToolReceiptFields {
     state: ToolReceiptState,
     observed_at: Option<i64>,
     expires_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit: Option<ToolReceiptLimit>,
 }
 
 #[derive(Serialize)]
