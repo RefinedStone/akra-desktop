@@ -250,9 +250,7 @@ impl ProviderCredentialService {
             if ledger.revision != request.expected_revision {
                 return Err(ProviderCredentialError::Conflict);
             }
-            if ledger.operations.len() >= MAX_OPERATIONS {
-                return Err(ProviderCredentialError::CapacityExceeded);
-            }
+            make_history_room(ledger, MAX_OPERATIONS)?;
             ledger.revision = next_revision(ledger.revision)?;
             ledger.active = None;
             ledger.tombstone = true;
@@ -465,7 +463,7 @@ impl ProviderCredentialService {
                 {
                     return Err(ProviderCredentialError::Busy);
                 }
-                ensure_history_capacity(ledger)?;
+                make_history_room(ledger, MAX_OPERATIONS - 1)?;
                 let receipt = OperationReceipt {
                     operation_id: request.operation_id.clone(),
                     profile_id: self.profile_id.clone(),
@@ -1048,12 +1046,28 @@ fn next_revision(value: u64) -> CredentialResult<u64> {
         .filter(|next| valid_revision(*next))
         .ok_or(ProviderCredentialError::CapacityExceeded)
 }
-fn ensure_history_capacity(ledger: &CredentialLedger) -> CredentialResult<()> {
-    if ledger.operations.len() >= MAX_OPERATIONS - 1 {
-        Err(ProviderCredentialError::CapacityExceeded)
-    } else {
-        Ok(())
+/// Drops the oldest finished operations. Pending work, secrets that still need cleanup, legacy
+/// import proof, and the active connection stay.
+fn make_history_room(ledger: &mut CredentialLedger, limit: usize) -> CredentialResult<()> {
+    recompute_cleanup(ledger);
+    let active = ledger
+        .active
+        .as_ref()
+        .map(|active| active.operation_id.clone());
+    while ledger.operations.len() >= limit {
+        let oldest = ledger
+            .operations
+            .iter()
+            .position(|operation| {
+                !operation.receipt.status.is_pending()
+                    && !operation.receipt.cleanup_pending
+                    && operation.receipt.kind != CredentialOperationKind::LegacyImport
+                    && Some(&operation.receipt.operation_id) != active.as_ref()
+            })
+            .ok_or(ProviderCredentialError::CapacityExceeded)?;
+        ledger.operations.remove(oldest);
     }
+    Ok(())
 }
 fn new_connection_id() -> CredentialResult<String> {
     let mut bytes = [0u8; 16];
