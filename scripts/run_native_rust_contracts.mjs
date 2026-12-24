@@ -4,11 +4,12 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { performance } from "node:perf_hooks";
 import { dirname, posix, resolve, win32 } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { runStreamingCommand } from "./ci-process-progress.mjs";
 import {
   exactTestExecutable, parseTestInventory, planContractFilters, remainingMemberTests, resolveContractTargets,
 } from "./ci-contract-targets.mjs";
+import { isMain } from "./is-main.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const booleanOptions = new Set(["--all-features", "--no-default-features", "--timings"]);
@@ -269,6 +270,6 @@ export async function runNativeContracts(argv, {
     executedTests:assignments.reduce((count, assignment) => count + assignment.names.length, 0)};
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   runNativeContracts(process.argv.slice(2)).catch((error) => { console.error(error.message); process.exitCode = 1; });
 }

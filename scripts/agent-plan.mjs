@@ -2,10 +2,10 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { createValidationPlan, explainPlan, verifyValidationPlanHash } from "./ci-impact-plan.mjs";
 import { capturePlanInputs, collectPlanInput, hostConfiguration } from "./ci-plan-inputs.mjs";
 import { runStreamingCommand } from "./ci-process-progress.mjs";
+import { isMain } from "./is-main.mjs";
 
 const PLATFORM = { win32: "windows", linux: "linux", darwin: "macos" };
 function step(label, command, args, condition = {}) {
@@ -221,7 +221,7 @@ async function main(args) {
   for (const command of commandsForPlan(plan)) console.log("  " + JSON.stringify([command.command, ...command.args]));
   console.log("\nRun this plan with node scripts/agent-plan.mjs --run using the same inputs.");
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   main(process.argv.slice(2)).catch((error) => {
     console.error(error.message);
     process.exitCode = 1;
