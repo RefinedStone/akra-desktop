@@ -58,6 +58,8 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [unknownRequest, setUnknownRequest] = useState(false);
+  /** 결과를 모르는 동안 다른 곳에서 새 이슈를 쓰기 시작했다. */
+  const [replaced, setReplaced] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
@@ -74,6 +76,7 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
     setReviewing(null);
     setBlocked([]);
     setUnknownRequest(false);
+    setReplaced(false);
   };
   const installOpened = (next: IssueCreationOpened) => {
     reset();
@@ -216,8 +219,13 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
   }, installOpened, true);
   const keepWriting = (next: IssueCreationOpened) => setWriting({ ...writing, sections: addMissingSections(sections, startWriting(next).sections) });
   const reopen = () => perform<IssueCreationOpened>(ISSUE_CREATE_METHOD.open, target, (next) => {
+    // 다른 기록은 앞의 요청에 대해 아무것도 알려 주지 않는다. 새 기록에 쓰던 글을 넣으면 같은 이슈를 두 번 만들 수 있다.
+    if (intent?.state === "prepared" && next.intent.intentId !== intent.intentId) {
+      setReplaced(true);
+      return;
+    }
     installOpened(next);
-    // 아직 준비 상태인 기록은 보내지 않았다는 증거이다. 쓰던 글을 돌려준다.
+    // 아직 준비 상태인 같은 기록은 보내지 않았다는 증거이다. 쓰던 글을 돌려준다.
     if (next.intent.state === "prepared" && sections.length > 0) keepWriting(next);
   });
   /** 쓰던 글을 두고 템플릿만 다시 읽는다. 준비 중인 기록을 여는 것은 새 기록을 만들지 않는다. */
@@ -271,6 +279,9 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
             sharedOnly={!preview ? "checking" : preview.approval ? "allowed" : "policy_changed"}
             onReopen={() => void reopen()} onRecheck={() => void recheck()} onConfirm={(url) => void confirm(url)} onRestart={(known) => void restart(known)}
             onSharedOnly={() => { if (preview?.approval) publish(preview.approval, true); }} onOpenUrl={(url) => void openExternal(url)} />
+          {replaced && <label className="issue-create-warn">다른 곳에서 새 이슈를 쓰기 시작했습니다. GitHub 에서 앞의 이슈가 만들어졌는지 확인하세요. 이 글이 더 필요하면 복사한 뒤 이 화면을 닫으세요.
+            <textarea readOnly rows={8} value={title + "\n\n" + body} data-testid="issue-create-kept" />
+          </label>}
           <ValidationCancel validationId={validationId} request={request} testId="issue-create-cancel-validation" />
           {messages}
           {blockedReasons}
