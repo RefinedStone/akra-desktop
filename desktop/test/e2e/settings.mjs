@@ -120,6 +120,14 @@ try {
   await page.locator(".settings-body").evaluate((node) => { node.scrollTop = node.scrollHeight; });
   await page.waitForTimeout(100);
   check("the contents follow the scroll", (await currentGroup()) === "확장");
+  // 느린 화면에서는 목차의 이동과 다음 스크롤이 한 프레임에 합쳐져 이벤트가 하나만 온다.
+  await page.getByTestId("settings-nav-screen").evaluate((node) => {
+    node.click();
+    const box = document.querySelector(".settings-body");
+    box.scrollTop = box.scrollHeight;
+  });
+  await page.waitForTimeout(100);
+  check("the contents follow a scroll in the same frame as a jump", (await currentGroup()) === "확장");
   const longText = page.getByText("서버 이름은 직접 검토·저장할 때만 바뀝니다", { exact: false });
   check("the full explanation is folded at first", (await longText.count()) === 0);
   await autoTitle.getByRole("button", { name: "자세히" }).click();
