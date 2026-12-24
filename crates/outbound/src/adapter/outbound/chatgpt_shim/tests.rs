@@ -890,6 +890,44 @@ async fn a_second_connection_subscribed_by_resume_receives_turn_notifications() 
     let _ = std::fs::remove_dir_all(&directory);
 }
 
+#[tokio::test]
+async fn a_reconnected_screen_learns_that_a_turn_it_does_not_show_has_ended() {
+    let directory = temp_directory("reconnected");
+    let shim = open_shim(&directory);
+    let working = json!({"delivery": "observed", "phase": "working"});
+    shim.driver.script(std::iter::repeat_n(working, 10_000));
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    let started = request(
+        &mut client,
+        2,
+        "turn/start",
+        json!({ "threadId": thread_id, "input": [{ "type": "text", "text": "long", "text_elements": [] }] }),
+    )
+    .await;
+    drop(client);
+
+    // 다시 붙은 화면은 다른 대화를 보고 있어서 이 대화를 다시 구독하지 않는다.
+    let mut reconnected = connect(&shim.upstream).await;
+    let listed = request(&mut reconnected, 1, "thread/list", json!({})).await;
+    assert_eq!(
+        listed["result"]["data"][0]["status"]["type"],
+        json!("active")
+    );
+    request(
+        &mut reconnected,
+        2,
+        "turn/interrupt",
+        json!({ "threadId": thread_id, "turnId": started["result"]["turn"]["id"] }),
+    )
+    .await;
+    let ended = next_message(&mut reconnected).await;
+    assert_eq!(ended["method"], json!("thread/status/changed"));
+    assert_eq!(ended["params"]["threadId"], json!(thread_id));
+    assert_eq!(ended["params"]["status"]["type"], json!("idle"));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 #[test]
 fn a_record_after_a_failed_partial_write_is_kept() {
     // 열린 저장소의 쓰기가 줄 중간에서 끊긴 경우이다. 다음 기록은 조각과 섞이지 않고, 다시 열어도 남는다.
@@ -1021,13 +1059,20 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
 /// Reads the thread until its first turn has ended.
 async fn wait_for_turn_end(client: &mut Client, thread_id: &str) -> Value {
     for id in 1000..1500 {
-        let read = request(
-            client,
-            id,
-            "thread/read",
-            json!({"threadId": thread_id, "includeTurns": true}),
-        )
-        .await;
+        let params = json!({"threadId": thread_id, "includeTurns": true});
+        client
+            .send(Message::text(
+                json!({ "id": id, "method": "thread/read", "params": params }).to_string(),
+            ))
+            .await
+            .unwrap();
+        // The status of the thread reaches every connection, so it can come before the response.
+        let read = loop {
+            let message = next_message(client).await;
+            if message["id"] == json!(id) {
+                break message;
+            }
+        };
         let turn = read["result"]["thread"]["turns"][0].clone();
         if turn["status"] != json!("inProgress") {
             return turn;
