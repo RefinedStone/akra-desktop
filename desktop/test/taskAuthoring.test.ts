@@ -55,6 +55,22 @@ describe("task authoring", () => {
     expect(h.sent).toHaveLength(1);
   });
 
+  it("sends a new request when the same content is saved again after a definite rejection", async () => {
+    const h = harness();
+    const save = () => h.controller.save("/a", null, fields, 7);
+    const first = save();
+    h.answer(0, { processed: true, rejection: { reason: "dependency_not_ready", message: "dependency is not ready", next: [] } });
+    expect((await first).kind).toBe("rejected");
+    const second = save();
+    const [before, after] = h.sent.map((request) => request.params as unknown as CommandRequest);
+    expect(after?.command).toEqual(before?.command);
+    expect(after?.idempotency_key).not.toBe(before?.idempotency_key);
+    h.answer(1, { processed: true, result: { type: "task_created", task_id: "created", planning_revision: 8 } });
+    expect(await second).toEqual({ kind: "saved", taskId: "created", planningRevision: 8 });
+    expect(await save()).toEqual(await second);
+    expect(h.sent).toHaveLength(2);
+  });
+
   it("recovers a lost create reply by the same key and its own durable operation without another mutation", async () => {
     const h = harness();
     const create = h.controller.save("/a", null, fields, 7);
