@@ -27,6 +27,13 @@ async fn call_with_catalog_response(catalog: Value, call: Value, response: Value
                     }
                 }
             }
+            let server_request = json!({
+                "jsonrpc":"2.0","id":request["id"],"method":"item/tool/requestUserInput","params":{}
+            });
+            server
+                .send(Message::text(server_request.to_string()))
+                .await
+                .unwrap();
             server
                 .send(Message::text(answer.to_string()))
                 .await

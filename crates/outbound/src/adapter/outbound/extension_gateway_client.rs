@@ -162,7 +162,8 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
         match message? {
             Message::Text(text) => {
                 let message: Value = serde_json::from_str(&text)?;
-                if message["id"] != id {
+                // The server numbers its own requests, such as an open approval, from the same range.
+                if message["id"] != id || !message["method"].is_null() {
                     continue;
                 }
                 if !message["error"].is_null() {
