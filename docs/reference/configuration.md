@@ -59,6 +59,8 @@ Without a scope, list and get display effective values with their origin. set an
 
     akra -c parallel.integration_branch=dev -c github.push_remote=origin parallel-tick
 
+`akra kernel`, `web`, `gateway` and `evidence` refuse `-c/--config`, because they run without the process configuration. For the same reason `subprocess.timeout_secs` of a configuration file does not apply to `akra kernel workspace`; use `AKRA_SUBPROCESS_TIMEOUT_SECS`.
+
 ## Task delivery evidence
 
 `parallel.evidence_mode` accepts exactly `observe` or `enforce`. The built-in `observe`

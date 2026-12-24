@@ -165,6 +165,21 @@ fn run_operator(
                 || command == std::ffi::OsStr::new("gateway")
         })
     {
+        // These commands run without the process configuration, so an override would do nothing.
+        // `kernel inspect` refuses it with its own reason.
+        let words = invocation.command_args.iter();
+        let words = words.filter_map(|word| word.to_str()).collect::<Vec<_>>();
+        if !invocation.overrides.is_empty()
+            && let [
+                command @ ("kernel" | "web" | "gateway" | "evidence"),
+                rest @ ..,
+            ] = words.as_slice()
+            && rest.first() != Some(&"inspect")
+        {
+            anyhow::bail!(
+                "-c/--config has no effect on `akra {command}`; set the AKRA_* environment variable of the setting instead"
+            );
+        }
         return format.dispatch(invocation, &mut io::stdout());
     }
 
