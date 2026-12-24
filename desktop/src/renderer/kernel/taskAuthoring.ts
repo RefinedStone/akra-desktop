@@ -24,6 +24,9 @@ interface SaveAttempt {
   kernel: string;
   request: CommandRequest;
   commandJson: string;
+  /** 저장을 보낸 때의 연결과 계획의 판이다. */
+  epoch: number;
+  planningRevision: number | null;
   outcome: TaskSaveOutcome | null;
   operationId: number | null;
   running: Promise<TaskSaveOutcome> | null;
@@ -107,7 +110,7 @@ export class TaskAuthoringController {
       return this.execute(prior);
     }
     const attempt: SaveAttempt = {
-      workspace, kernel: context.kernel!, commandJson,
+      workspace, kernel: context.kernel!, commandJson, epoch: context.epoch, planningRevision,
       request: { command, idempotency_key: crypto.randomUUID() },
       outcome: null, operationId: null, running: null,
     };
@@ -140,6 +143,9 @@ export class TaskAuthoringController {
       // 보존 범위 밖의 멱등 키는 커널도 잊는다. 이미 제출한 미확정 요청은 읽기로만 복구한다.
       if (attempt.outcome?.kind === "uncertain") {
         const opId = attempt.operationId ?? await this.findRecordedOperation(attempt);
+        if (opId === null && await this.provenUnsaved(attempt)) {
+          return { kind: "rejected", message: "이전 저장 요청은 저장소에 닿지 않았고 바뀐 작업이 없습니다. 필요하면 다시 저장하세요." };
+        }
         if (opId === null) return { kind: "uncertain", message: "기록에서 이전 저장 요청을 확인하지 못했습니다. 작업 목록을 확인하세요. 중복 생성을 막기 위해 저장 요청을 다시 보내지 않았습니다." };
         attempt.operationId = opId;
         return await this.recoverOperation(attempt, opId);
@@ -185,6 +191,15 @@ export class TaskAuthoringController {
       after = answer.next_after;
     }
     return null;
+  }
+
+  /**
+   * 기록에 없는 저장이 아무것도 바꾸지 않았다는 증거이다. 저장을 실은 연결이 끝나 더 도착할 수 없고, 저장마다 오르는 계획의
+   * 판이 그대로여야 한다. 다른 일이 판을 올렸으면 가릴 수 없으므로 잠근 채로 둔다.
+   */
+  private async provenUnsaved(attempt: SaveAttempt): Promise<boolean> {
+    if (attempt.planningRevision === null || this.context().epoch === attempt.epoch) return false;
+    return (await this.read(attempt.workspace)).planning_revision === attempt.planningRevision;
   }
 
   private async recoverOperation(attempt: SaveAttempt, opId: number): Promise<TaskSaveOutcome> {
