@@ -13,6 +13,7 @@ import { DotAvatar } from "../views/DotChat";
 import { DiagnosticsDialog } from "../views/DiagnosticsDialog";
 import { useZoomFactor, zoomStyle } from "../views/useZoom";
 import { ArchivedThreads } from "./ArchivedThreads";
+import { CHOOSE_KEYS, useThreadChoice } from "./threadChoice";
 import { type ThreadActions, ThreadMenu, ThreadRenameInput } from "./ThreadMenu";
 import { ATTENTION_GROUPS, attentionThreads, type AttentionThread } from "./threadAttention";
 import { useThreadMarks } from "./threadMarks";
@@ -56,7 +57,7 @@ function needsSecondLine({ thread, group }: AttentionThread, usual: string | nul
   return group === "mine" || group === "read" || (thread.branch !== null && thread.branch !== usual);
 }
 
-function ThreadRow({ thread, folder, showFolder, secondLine, usual, row, pinned, onTogglePin, actions, onArchived, onOpenThread }: {
+function ThreadRow({ thread, folder, showFolder, secondLine, usual, row, pinned, onTogglePin, actions, chosen, many, onChoose, onArchive, onOpenThread }: {
   thread: WorkspaceThread;
   folder: string;
   /** 폴더로 묶지 않은 목록에서는 줄에 폴더 이름을 쓴다. */
@@ -69,7 +70,12 @@ function ThreadRow({ thread, folder, showFolder, secondLine, usual, row, pinned,
   pinned?: boolean;
   onTogglePin?(id: string): void;
   actions?: ThreadActions;
-  onArchived(thread: WorkspaceThread): void;
+  /** 여러 개 고르기에서 고른 줄이다. */
+  chosen: boolean;
+  /** 둘 이상 골랐고 이 줄이 그 안에 있으면 보관할 수 있는 수이다. */
+  many: number | null;
+  onChoose(): void;
+  onArchive(): void;
   onOpenThread(threadId: string): void;
 }) {
   const open = useDesktopStore((state) => state.openThreadId === thread.id);
@@ -97,7 +103,7 @@ function ThreadRow({ thread, folder, showFolder, secondLine, usual, row, pinned,
   return (
     <li className="thread-row">
       {menu && actions && (
-        <ThreadMenu thread={thread} candidate={actions.candidate(thread.id)} folder={folder} running={turnActive} position={menu} onClose={closeMenu}
+        <ThreadMenu thread={thread} candidate={actions.candidate(thread.id)} folder={folder} running={turnActive} many={many} onChoose={onChoose} position={menu} onClose={closeMenu}
           pinned={pinned} onTogglePin={onTogglePin && (() => onTogglePin(thread.id))}
           onMarkUnread={() => useDesktopStore.getState().markThreadUnread(thread.id)}
           canSuggestTitle={actions.canSuggestTitle(thread.id)}
@@ -108,10 +114,10 @@ function ThreadRow({ thread, folder, showFolder, secondLine, usual, row, pinned,
               (suggested) => suggested ? setRenaming(suggested) : toast("제목 후보를 만들지 못했습니다."),
               (cause: unknown) => toast(`제목 후보를 만들지 못했습니다: ${failure(cause)}`));
           }}
-          onArchive={() => actions.archive(thread.id).then(() => onArchived(thread), (cause: unknown) => toast(`보관하지 못했습니다: ${failure(cause)}`))}
+          onArchive={onArchive}
           onOpenFolder={() => actions.openFolder(folder).then((opened) => { if (!opened) toast("폴더를 열지 못했습니다."); })} />
       )}
-      <button type="button" className={selected ? "thread selected" : "thread"} title={[thread.title, folder, thread.branch && `브랜치 ${thread.branch}`].filter(Boolean).join("\n")} onClick={() => onOpenThread(thread.id)} data-testid="thread-entry"
+      <button type="button" className={["thread", selected && "selected", chosen && "chosen"].filter(Boolean).join(" ")} aria-pressed={chosen || undefined} data-thread-id={thread.id} title={[thread.title, folder, thread.branch && `브랜치 ${thread.branch}`].filter(Boolean).join("\n")} onClick={() => onOpenThread(thread.id)} data-testid="thread-entry"
         onContextMenu={actions ? (event) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY }); } : undefined}>
         <StatusMark mark={mark} />
         <span className="thread-text">
@@ -535,8 +541,10 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   /** 로컬 스레드의 이름 바꾸기·보관이다 (#2841). 없으면 메뉴를 보이지 않는다. */
   threadActions?: ThreadActions;
 }) {
-  const [archived, setArchived] = useState<WorkspaceThread | null>(null);
-  const [undoing, setUndoing] = useState(false);
+  const [archived, setArchived] = useState<readonly WorkspaceThread[]>([]);
+  /** 보관하거나 되돌리는 중이다. */
+  const [moving, setMoving] = useState(false);
+  const { chosen, choose, clear, listProps } = useThreadChoice();
   const [grouping, setGrouping] = useState<"project" | "status">("project");
   const diagnosticOpen = useUiStore(state => state.overlay === "diagnostics");
   const listed = useDesktopStore((state) => state.folders);
@@ -560,12 +568,33 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const { pinned, toggle } = useThreadPins(connection?.endpoint ?? null, rows);
   const togglePin = (id: string) => { if (!toggle(id)) toast("스레드 고정 상태를 저장하지 못했습니다."); };
   const pinnedRows = rows.filter(row => pinned.has(row.thread.id));
+  const chosenRows = rows.filter(row => chosen.has(row.thread.id));
+  const chosenRunning = useDesktopStore((state) => chosenRows.filter(row => archiveBlocked(row.thread.id, state)).length);
+  /** 하나씩 보낸다. 실패한 것은 돌려주고 나머지는 계속한다. */
+  const move = async (threads: readonly WorkspaceThread[], send: (id: string) => Promise<void>, problem: string) => {
+    const left: WorkspaceThread[] = [];
+    let cause: unknown;
+    setMoving(true);
+    for (const thread of threads) await send(thread.id).catch((error: unknown) => { left.push(thread); cause = error; });
+    setMoving(false);
+    if (left.length > 0) toast(`${left.length > 1 ? `${left.length}개를 ` : ""}${problem}: ${failure(cause)}`);
+    return left;
+  };
+  const archive = async (targets: readonly AttentionThread[]) => {
+    if (!threadActions) return;
+    const threads = targets.map(row => row.thread).filter(thread => !archiveBlocked(thread.id, useDesktopStore.getState()));
+    const left = await move(threads, threadActions.archive, "보관하지 못했습니다");
+    const done = threads.filter(thread => !left.includes(thread));
+    if (done.length > 0) setArchived(done);
+    if (left.length === 0) clear();
+  };
   const usual = useMemo(() => new Map(listed.map((folder) => [folder.cwd, usualBranch(folder.threads)])), [listed]);
   const renderThread = (row: AttentionThread, showFolder = true) =>
     <ThreadRow key={row.thread.id} thread={row.thread} folder={row.thread.cwd} showFolder={showFolder}
       secondLine={showFolder || (frozen ? frozen.tall.has(row.thread.id) : needsSecondLine(row, usual.get(row.thread.cwd)))} usual={usual.get(row.thread.cwd) ?? null} row={row} pinned={pinned.has(row.thread.id)}
       onTogglePin={togglePin} actions={connection?.phase === "connected" ? threadActions : undefined}
-      onArchived={setArchived} onOpenThread={onOpenThread} />;
+      chosen={chosen.has(row.thread.id)} many={chosen.has(row.thread.id) && chosenRows.length > 1 ? chosenRows.length - chosenRunning : null} onChoose={() => choose(row.thread.id)}
+      onArchive={() => void archive(chosen.has(row.thread.id) ? chosenRows : [row])} onOpenThread={onOpenThread} />;
   const view = useUiStore((state) => state.view);
   const theme = useUiStore((state) => state.theme);
   const phase = connection?.phase ?? "connecting";
@@ -593,7 +622,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
           <kbd>{MOD_KEY}K</kbd>
         </button>
       </div>
-      <div className="sidebar-scroll" onMouseLeave={() => setFrozen(null)}
+      <div className="sidebar-scroll" {...(threadActions && phase === "connected" ? listProps : {})} onMouseLeave={() => setFrozen(null)}
         onMouseEnter={() => setFrozen({ folders: listed.map(folder => folder.cwd), threads: recent.map(row => row.thread.id),
           tall: new Set(recent.filter(row => needsSecondLine(row, usual.get(row.thread.cwd))).map(row => row.thread.id)) })}>
         {/* 원격 구역은 맨 위에 둔다. 로컬 스레드가 많으면 아래에 둔 구역은 스크롤해야 보여서 없는 것처럼 보인다. */}
@@ -602,21 +631,6 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
         {sectionHosts.map((host) => <RemoteSection key={host} host={host} onOpenThread={onOpenRemoteThread}
           onStartThread={writeHosts.includes(host) ? onStartRemoteThread : undefined} onLoadToolHosts={onLoadToolHosts} onReload={onReloadRemoteThreads} />)}
         {folders.length === 0 && <p className="empty-row">아직 스레드가 없습니다. 새 스레드에서 작업 폴더를 고르세요.</p>}
-        {archived && threadActions && (
-          <div className="archived-notice" role="status" data-testid="archived-notice">
-            <span>‘{archived.title}’ 을(를) 보관했습니다.</span>
-            <button type="button" className="button" data-testid="archived-undo" disabled={undoing} onClick={() => {
-              const thread = archived;
-              setUndoing(true);
-              // 실패하면 알림을 남겨 다시 누를 수 있게 한다.
-              threadActions.unarchive(thread.id).then(
-                () => setArchived((current) => (current === thread ? null : current)),
-                (cause: unknown) => toast(`보관을 되돌리지 못했습니다: ${failure(cause)}`),
-              ).finally(() => setUndoing(false));
-            }}>되돌리기</button>
-            <button type="button" className="icon-button" title="닫기" onClick={() => setArchived(null)}><Icon name="close" size={12} /></button>
-          </div>
-        )}
         {folders.length > 0 && <div className="segmented sidebar-group" role="group" aria-label="목록 묶기">
           <button type="button" className={grouping === "project" ? "selected" : undefined}
             aria-pressed={grouping === "project"} onClick={() => setGrouping("project")}>프로젝트</button>
@@ -639,6 +653,22 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
         })}
         {phase === "connected" && threadActions && <ArchivedThreads actions={threadActions} listed={rows.length} onOpenThread={onOpenThread} />}
       </div>
+      {/* 목록 밖에 둔다. 목록 안에 두면 줄이 밀리고, 아래로 내려 보관했을 때 보이지 않는다. */}
+      {threadActions && phase === "connected" && (chosenRows.length > 0 ? (
+        <div className="archived-notice" role="status" data-testid="chosen-threads">
+          <span>{chosenRows.length}개 고름{chosenRunning > 0 ? ` · ${chosenRunning}개는 진행 중` : chosenRows.length === 1 ? ` · ${CHOOSE_KEYS} 로 더 고르기` : ""}</span>
+          <button type="button" className="button" disabled={moving || chosenRunning === chosenRows.length} onClick={() => void archive(chosenRows)} data-testid="chosen-archive">{chosenRows.length - chosenRunning}개 보관</button>
+          <button type="button" className="icon-button" title="고르기 취소 (Esc)" onClick={clear}><Icon name="close" size={12} /></button>
+        </div>
+      ) : archived.length > 0 && (
+        <div className="archived-notice" role="status" data-testid="archived-notice">
+          <span>{archived.length === 1 ? `‘${archived[0]!.title}’ 을(를)` : `${archived.length}개를`} 보관했습니다.</span>
+          {/* 되돌리지 못한 것은 남겨 다시 누를 수 있게 한다. */}
+          <button type="button" className="button" data-testid="archived-undo" disabled={moving}
+            onClick={() => void move(archived, threadActions.unarchive, "보관을 되돌리지 못했습니다").then(setArchived)}>되돌리기</button>
+          <button type="button" className="icon-button" title="닫기" onClick={() => setArchived([])}><Icon name="close" size={12} /></button>
+        </div>
+      ))}
       <AccountLimitsLine />
       <footer className="sidebar-footer">
         <button type="button" className="connection diagnostic-connection" title={["Gateway 연결 상태 · 로컬 연결 진단 저장", versionNote].filter(Boolean).join("\n")} aria-label="연결 진단 저장" data-testid="diagnostics-open" onClick={() => useUiStore.setState({ overlay: "diagnostics" })}>

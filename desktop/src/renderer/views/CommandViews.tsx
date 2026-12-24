@@ -13,6 +13,7 @@ import { useDesktopStore } from "../session/desktopStore";
 import { MOD_KEY, openPanel, openSettings, showHome, showView, togglePanel, toggleDotsCloud, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
 import { attentionThreads, resumeOrder } from "../sidebar/threadAttention";
+import { CHOOSE_KEYS } from "../sidebar/threadChoice";
 import { useThreadMarks } from "../sidebar/threadMarks";
 import { folderName, inOrder, type ThreadMark } from "../sidebar/threadStatus";
 
@@ -263,6 +264,7 @@ const INPUT_KEYS = [
 const SHORTCUTS: ReadonlyArray<readonly [string, string]> = [
   ...COMMANDS.filter((spec) => (spec.keys || spec.accelerator) && spec.keyLabel).map((spec) => [`${MOD_KEY}${spec.keyLabel}`, spec.title] as const),
   ...INPUT_KEYS,
+  [CHOOSE_KEYS, "사이드바에서 스레드를 여러 개 골라 한 번에 보관하기"],
 ];
 
 export function ShortcutsDialog() {

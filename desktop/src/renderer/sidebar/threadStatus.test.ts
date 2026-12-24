@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { WorkspaceThread } from "../session/desktopStore";
-import { archiveBlocked, threadMark, usualBranch } from "./threadStatus";
+import { archiveBlocked, nextChoice, threadMark, usualBranch } from "./threadStatus";
 
 const thread = { id: "t1", title: "작업" } as WorkspaceThread;
 
@@ -35,5 +35,27 @@ describe("threadMark", () => {
     const source = { activeThreadIds: ["t1"], unreadThreadIds: [], pendingApprovals: [], askThreadIds: ["t1"] } as never;
     expect(threadMark(thread, source)).toBe("question");
     expect(threadMark(thread, { activeThreadIds: [], unreadThreadIds: [], pendingApprovals: [] } as never)).toBe("idle");
+  });
+});
+
+const ORDER = ["a", "b", "c", "d", "e"];
+const click = (chosen: string[], id: string, keys: string, anchor: string | null) =>
+  [...nextChoice(new Set(chosen), id, { mod: keys.includes("mod"), shift: keys.includes("shift") }, ORDER, anchor)].sort();
+
+describe("nextChoice", () => {
+  it("adds and removes one with the mod key", () => {
+    expect(click(["a"], "c", "mod", "a")).toEqual(["a", "c"]);
+    expect(click(["a", "c"], "a", "mod", "c")).toEqual(["c"]);
+  });
+
+  it("takes the rows between the first one and the clicked one, in both directions", () => {
+    expect(click(["b"], "d", "shift", "b")).toEqual(["b", "c", "d"]);
+    expect(click(["b", "c", "d"], "a", "shift", "b")).toEqual(["a", "b"]);
+    expect(click(["e"], "b", "mod shift", "a")).toEqual(["a", "b", "e"]);
+  });
+
+  it("takes only the clicked one when the first one is not in the list", () => {
+    expect(click([], "c", "shift", null)).toEqual(["c"]);
+    expect(click([], "c", "shift", "gone")).toEqual(["c"]);
   });
 });

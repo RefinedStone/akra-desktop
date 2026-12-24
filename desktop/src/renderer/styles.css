@@ -2699,8 +2699,18 @@ button.issues-title:hover {
   display: flex;
   align-items: center;
   gap: var(--space-1-half);
-  margin: var(--space-1) var(--space-2);
+  padding: var(--space-1-half) var(--space-2);
+  border-top: 1px solid var(--line);
   font-size: var(--text-s);
+}
+.archived-notice > span {
+  display: -webkit-box;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 .mention-list button {
   font-family: var(--font-mono, monospace);
