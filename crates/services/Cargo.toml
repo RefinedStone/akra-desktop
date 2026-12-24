@@ -43,4 +43,6 @@ akra-platform = { path = "../platform", features = ["test-support"] }
 akra-ports = { path = "../ports", features = ["test-support"] }
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
+# The goal host tests run on a paused clock.
+tokio = { version = "1", features = ["test-util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }

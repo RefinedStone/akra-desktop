@@ -9,8 +9,10 @@ use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+use tokio::sync::Notify;
 
-const TICK: Duration = Duration::from_secs(2);
+/// The journal did not answer, or another writer was first.
+const RETRY: Duration = Duration::from_secs(2);
 
 pub struct GoalHost {
     service: Arc<GoalService>,
@@ -18,6 +20,8 @@ pub struct GoalHost {
     /// One change at a time. The backend asks `GoalTurnGuardPort` while it holds its own lock, so that port
     /// must never wait for this one.
     writer: Mutex<()>,
+    /// A goal request changed the journal, or the backend changed.
+    wake: Arc<Notify>,
 }
 
 impl GoalHost {
@@ -26,31 +30,40 @@ impl GoalHost {
             service,
             execution,
             writer: Mutex::new(()),
+            wake: Arc::default(),
         })
     }
 
     /// Starts the clock on the current runtime. It stops when the host is dropped.
     pub fn start(self: &Arc<Self>) {
         let host = Arc::downgrade(self);
+        let wake = self.wake.clone();
+        let changed = wake.clone();
+        self.execution
+            .on_change(Box::new(move || changed.notify_one()));
         tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(TICK).await;
-                let Some(host) = host.upgrade() else { break };
-                let _ = tokio::task::spawn_blocking(move || host.step()).await;
+            while let Some(host) = host.upgrade() {
+                let wait = tokio::task::spawn_blocking(move || host.step())
+                    .await
+                    .unwrap_or(RETRY);
+                let _ = tokio::time::timeout(wait, wake.notified()).await;
             }
         });
     }
 
-    /// Reconciles the existing requests before it reserves another turn.
-    pub fn step(&self) {
-        if !self.execution.attached() {
-            return;
-        }
-        let _writer = self.writer();
-        let mut executor = self.execution.executor(None);
-        if self.service.tick(executor.as_mut(), now_millis()).is_err() {
+    /// Reconciles the existing requests before it reserves another turn. Returns how long the next step can wait.
+    pub fn step(&self) -> Duration {
+        let next = if self.execution.attached() {
+            let _writer = self.writer();
+            let mut executor = self.execution.executor(None);
+            self.service.advance(executor.as_mut(), now_millis())
+        } else {
+            self.service.next_look(now_millis())
+        };
+        next.unwrap_or_else(|_| {
             tracing::warn!("goal reconciliation deferred");
-        }
+            RETRY
+        })
     }
 
     fn writer(&self) -> MutexGuard<'_, ()> {
@@ -60,11 +73,17 @@ impl GoalHost {
 
     fn control(&self, params: &Value, owner: Option<GoalOwner>) -> Result<Value, GoalRequestError> {
         // Reading does not wait for a slow verification.
-        let _writer = (params["action"] != "list").then(|| self.writer());
+        let changes = params["action"] != "list";
+        let _writer = changes.then(|| self.writer());
         let mut executor = self.execution.executor(owner);
-        self.service
+        let result = self
+            .service
             .control(executor.as_mut(), params, now_millis())
-            .map_err(refused)
+            .map_err(refused)?;
+        if changes {
+            self.wake.notify_one();
+        }
+        Ok(result)
     }
 
     async fn admit(&self, params: &Value) -> Result<Value, GoalRequestError> {

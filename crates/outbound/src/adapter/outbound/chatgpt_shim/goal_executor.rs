@@ -22,6 +22,10 @@ impl GoalExecutionPort for ChatgptShimGatewayUpstream {
         lock(&self.state).attached()
     }
 
+    fn on_change(&self, wake: Box<dyn Fn() + Send + Sync>) {
+        lock(&self.state).wake_goals = Some(wake);
+    }
+
     fn executor(&self, owner: Option<GoalOwner>) -> Box<dyn GoalExecutorPort + '_> {
         Box::new(GoalExecutor { host: self, owner })
     }

@@ -56,6 +56,8 @@ pub(super) type ConnectionId = u64;
 
 pub struct ChatgptShimState {
     pub(super) goals: Option<Arc<dyn GoalTurnGuardPort>>,
+    /// The signal of the goal host for a turn that ended or a client that joined.
+    pub(super) wake_goals: Option<Box<dyn Fn() + Send + Sync>>,
     pub(super) owner: Option<
         std::sync::Weak<
             dyn crate::application::port::outbound::chat_page_driver_port::ChatPageDriverPort,
@@ -180,6 +182,7 @@ impl ChatgptShimState {
             .collect();
         Ok(Self {
             goals: None,
+            wake_goals: None,
             owner: None,
             activity: HashMap::new(),
             observation: Default::default(),
@@ -205,7 +208,15 @@ impl ChatgptShimState {
     pub fn connect(&mut self, outbox: UnboundedSender<String>) -> ConnectionId {
         self.next_connection += 1;
         self.connections.insert(self.next_connection, outbox);
+        self.wake_goal_host();
         self.next_connection
+    }
+
+    /// The goal host reads this state after the lock is released.
+    fn wake_goal_host(&self) {
+        if let Some(wake) = &self.wake_goals {
+            wake();
+        }
     }
 
     pub fn disconnect(&mut self, connection: ConnectionId) {
@@ -1273,6 +1284,7 @@ impl ChatgptShimState {
 
     /// 끝난 턴을 저장하고 알릴 값을 만든다. 저장에 실패해도 메모리의 기록으로 끝을 알린다.
     fn finish_turn(&mut self, turn: TurnRecord) -> Value {
+        self.wake_goal_host();
         let items = self
             .stored_thread(&turn.thread_id)
             .ok()
