@@ -1399,9 +1399,15 @@ pub(crate) fn build_headless_kernel_runtime(
         .expect("one binding pause owner per runtime");
     // A failed private-owner initialization leaves verification unavailable. It cannot
     // turn this ordinary runtime into a command-only execution/recovery path.
-    let verification = runtime.attach_owned_task_verification(&verification_handle, |wake| {
-        super::task_verification::build(workspace_dir, wake, admission, issues.automation_store())
-    });
+    let verification =
+        super::task_verification::attach_owned(&mut runtime, &verification_handle, |wake| {
+            super::task_verification::build(
+                workspace_dir,
+                wake,
+                admission,
+                issues.automation_store(),
+            )
+        });
     // 실행 중인 app-server의 제어 권한은 조립 안에서 저장 명령에 주입한다.
     // 클라이언트 facade에는 별도 제어 접근자를 남기지 않는다.
     let pr_creation_offers = super::pr_creation_offer::build(workspace_dir);
@@ -1418,7 +1424,11 @@ pub(crate) fn build_headless_kernel_runtime(
     if let Some(offers) = pr_creation_offers {
         runtime.attach_pr_creation_offers(offers);
     }
-    runtime.attach_task_evidence(super::task_evidence::build(workspace_dir));
+    runtime.attach_feature(Box::new(
+        super::task_evidence_outbox::TaskEvidenceFeature::new(super::task_evidence::build(
+            workspace_dir,
+        )),
+    ));
     runtime
 }
 

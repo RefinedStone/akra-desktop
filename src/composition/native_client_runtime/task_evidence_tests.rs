@@ -50,7 +50,9 @@ fn slow_recorder_cannot_publish_a_higher_evidence_sequence_before_older_kernel_r
         crate::domain::kernel_event::sample_task_evidence_events().to_vec(),
     );
     let began = Instant::now();
-    runtime.attach_task_evidence(service);
+    runtime.attach_feature(Box::new(
+        crate::composition::task_evidence_outbox::TaskEvidenceFeature::new(service),
+    ));
     assert!(
         began.elapsed() < Duration::from_secs(1),
         "outbox deferral must not block on the writer"
@@ -60,7 +62,7 @@ fn slow_recorder_cannot_publish_a_higher_evidence_sequence_before_older_kernel_r
         "higher fact sequences must not pass the queued record"
     );
     let retry = runtime
-        .task_evidence_outbox_deadline
+        .next_deadline(began)
         .expect("pending writer schedules a bounded retry");
     release_tx.send(()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);

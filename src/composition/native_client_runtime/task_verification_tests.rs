@@ -1,4 +1,6 @@
 use super::*;
+use crate::composition::task_evidence_outbox::TaskEvidenceFeature;
+use crate::composition::task_verification::attach;
 use std::sync::atomic::Ordering;
 
 use crate::application::port::inbound::stored_command_port::StoredCommandContext;
@@ -11,11 +13,9 @@ fn verification_finish_and_outbox_retries_keep_the_kernel_alive_without_rerunnin
     let log = Arc::new(crate::composition::task_evidence_outbox::tests::Log::default());
     let (mut runtime, _) = tests::recording_runtime_for_test();
     runtime.attach_kernel_event_log(log.clone(), "/repo");
-    runtime.attach_task_evidence(fixture.evidence.clone());
+    runtime.attach_feature(Box::new(TaskEvidenceFeature::new(fixture.evidence.clone())));
     let handle = TaskVerificationHandle::default();
-    runtime
-        .attach_task_verification(fixture.service.clone(), &handle)
-        .unwrap();
+    attach(&mut runtime, fixture.service.clone(), &handle).unwrap();
     assert!(!runtime.has_remaining_work());
     let claim = fixture.start();
     assert!(runtime.has_remaining_work());
@@ -51,7 +51,7 @@ fn verification_finish_and_outbox_retries_keep_the_kernel_alive_without_rerunnin
             .len(),
         1
     );
-    let ack_retry = runtime.task_evidence_outbox_deadline.unwrap();
+    let ack_retry = runtime.next_deadline(retry).unwrap();
     runtime.run_host_cycle(ack_retry, Duration::ZERO, 32);
     assert!(fixture.repository.outbox.lock().unwrap().is_empty());
     assert!(!runtime.has_remaining_work());
@@ -84,27 +84,21 @@ fn native_attachment_binds_the_existing_handle_once_and_refuses_owner_replacemen
     let (mut runtime, _) = tests::recording_runtime_for_test();
     let handle = TaskVerificationHandle::default();
     let earlier_clone = handle.clone();
-    runtime
-        .attach_task_verification(fixture.service.clone(), &handle)
-        .unwrap();
+    attach(&mut runtime, fixture.service.clone(), &handle).unwrap();
     assert_eq!(fixture.repository.recoveries.load(Ordering::SeqCst), 1);
 
+    assert!(attach(&mut runtime, fixture.service.clone(), &handle).is_err());
     assert!(
-        runtime
-            .attach_task_verification(fixture.service.clone(), &handle)
-            .is_err()
-    );
-    assert!(
-        runtime
-            .attach_task_verification(other.service.clone(), &TaskVerificationHandle::default())
-            .is_err()
+        attach(
+            &mut runtime,
+            other.service.clone(),
+            &TaskVerificationHandle::default()
+        )
+        .is_err()
     );
     assert_eq!(fixture.repository.recoveries.load(Ordering::SeqCst), 1);
     assert_eq!(other.repository.recoveries.load(Ordering::SeqCst), 0);
-    assert!(Arc::ptr_eq(
-        runtime.task_verification.as_ref().unwrap(),
-        &fixture.service,
-    ));
+    assert_eq!(runtime.features.len(), 1);
 
     // A clone made before Native attachment must now identify the same owner.
     // Initialize the other service so a failed bind cannot be attributed to it
@@ -127,19 +121,15 @@ fn failed_owner_initialization_does_not_bind_the_shared_handle() {
     let (mut runtime, _) = tests::recording_runtime_for_test();
     let handle = TaskVerificationHandle::default();
 
-    let error = runtime
-        .attach_task_verification(closed.service.clone(), &handle)
-        .unwrap_err();
+    let error = attach(&mut runtime, closed.service.clone(), &handle).unwrap_err();
     assert_eq!(
         error.downcast_ref::<TaskEvidenceError>(),
         Some(&TaskEvidenceError::Unavailable),
     );
     assert_eq!(closed.repository.recoveries.load(Ordering::SeqCst), 0);
-    assert!(runtime.task_verification.is_none());
+    assert!(runtime.features.is_empty());
 
-    runtime
-        .attach_task_verification(fixture.service.clone(), &handle)
-        .unwrap();
+    attach(&mut runtime, fixture.service.clone(), &handle).unwrap();
     assert_eq!(fixture.repository.recoveries.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.spawn_calls.load(Ordering::SeqCst), 0);
 }
@@ -148,9 +138,12 @@ fn failed_owner_initialization_does_not_bind_the_shared_handle() {
 fn native_drop_revokes_a_retained_service_without_database_writes_or_git_preparation() {
     let fixture = crate::application::service::task_verification::test_support::Fixture::new();
     let (mut runtime, _) = tests::recording_runtime_for_test();
-    runtime
-        .attach_task_verification(fixture.service.clone(), &TaskVerificationHandle::default())
-        .unwrap();
+    attach(
+        &mut runtime,
+        fixture.service.clone(),
+        &TaskVerificationHandle::default(),
+    )
+    .unwrap();
     let claim = fixture.start();
     let (work, interrupted) = fixture.take_job();
     let retained_service = fixture.service.clone();

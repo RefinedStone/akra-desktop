@@ -332,10 +332,7 @@ fn tui_kernel_owner_binds_host_verification_to_the_parallel_completion_handle() 
         .with_task_verification(handle, fixture.evidence.clone(), move |_wake| Ok(service))
         .bind_client_runtime();
 
-    assert!(Arc::ptr_eq(
-        bound.client_runtime.task_verification.as_ref().unwrap(),
-        &fixture.service,
-    ));
+    assert!(bound.client_runtime.has_feature("task_verification"));
     assert_eq!(fixture.repository.recoveries.load(Ordering::SeqCst), 1);
     let other = crate::application::service::task_verification::test_support::Fixture::new();
     other
@@ -356,7 +353,7 @@ fn tui_without_a_verification_owner_stays_fail_closed() {
             anyhow::bail!("private owner is unavailable")
         })
         .bind_client_runtime();
-    assert!(bound.client_runtime.task_verification.is_none());
+    assert!(!bound.client_runtime.has_feature("task_verification"));
 
     // No owner was bound: a later live owner can still claim the shared handle.
     fixture

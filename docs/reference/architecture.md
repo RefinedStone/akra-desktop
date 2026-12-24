@@ -253,8 +253,8 @@ takes the latest state; `RepositoryState::change_from` in the domain decides whe
 the latest records, and the records the host still has to publish. Every kernel record goes through it, so one
 place gives the sequence. `KernelFeature` (`feature.rs` beside it) is the shape of a feature that only records
 events in the host cycle: the runtime calls each attached feature with the journal and does not know which
-feature it is. Repository observation is such a feature. A feature that answers commands or client queries
-(issue collection, PR creation offers) does not fit and stays in the runtime.
+feature it is. Repository observation, task evidence, and task verification are such features. A feature that
+answers commands or client queries (issue collection, PR creation offers) does not fit and stays in the runtime.
 
 The TUI runtime drops kernel records. Reopening a thread
 shows its live runtime state; its transcript is reloaded from the provider.

@@ -255,7 +255,7 @@ fn live_outbox_retries_at_one_second_then_stops_reading_when_acknowledged() {
         crate::composition::native_client_runtime::tests::recording_runtime_for_test();
     runtime.attach_kernel_event_log(log.clone(), "/workspace");
     let before = Instant::now();
-    runtime.attach_task_evidence(service);
+    runtime.attach_feature(Box::new(TaskEvidenceFeature::new(service)));
     let after = Instant::now();
     let retry = runtime
         .next_deadline(before)
@@ -304,7 +304,7 @@ fn live_boot_recovery_continues_full_pages_with_bounded_work_per_cycle() {
     let (service, outbox, log) = fixture(events);
     let (mut runtime, _) =
         crate::composition::native_client_runtime::tests::recording_runtime_for_test();
-    runtime.attach_task_evidence(service);
+    runtime.attach_feature(Box::new(TaskEvidenceFeature::new(service)));
     assert_eq!(
         outbox.reads.load(Ordering::SeqCst),
         0,

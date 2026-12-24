@@ -43,7 +43,11 @@ impl RepositoryObservation {
 }
 
 impl KernelFeature for RepositoryObservation {
-    fn catch_up(&mut self, journal: &mut KernelJournal) {
+    fn name(&self) -> &'static str {
+        "repository_observation"
+    }
+
+    fn catch_up(&mut self, _now: Instant, journal: &mut KernelJournal) {
         if self.observer.is_some() {
             return;
         }
@@ -60,10 +64,11 @@ impl KernelFeature for RepositoryObservation {
         ));
     }
 
-    fn run(&mut self, _now: Instant, journal: &mut KernelJournal) {
+    fn run(&mut self, _now: Instant, journal: &mut KernelJournal) -> bool {
         if let Some(current) = self.observer.as_ref().and_then(RepositoryObserver::latest) {
             self.record(current, journal);
         }
+        false
     }
 }
 
@@ -259,13 +264,13 @@ mod tests {
         let log = Arc::new(crate::composition::task_evidence_outbox::tests::Log::default());
         let mut journal = KernelJournal::default();
         let mut feature = RepositoryObservation::new(Arc::new(NoRepository));
-        feature.catch_up(&mut journal);
+        feature.catch_up(Instant::now(), &mut journal);
         assert!(
             feature.observer.is_none(),
             "a kernel without a log does not observe"
         );
         journal.attach(log.clone(), "/workspace", 0);
-        feature.catch_up(&mut journal);
+        feature.catch_up(Instant::now(), &mut journal);
         assert!(feature.observer.is_some());
         feature.record(state("a"), &mut journal);
         feature.record(state("a"), &mut journal);
@@ -283,7 +288,7 @@ mod tests {
         let mut journal = KernelJournal::default();
         journal.attach(log, "/workspace", 2);
         let mut restarted = RepositoryObservation::new(Arc::new(NoRepository));
-        restarted.catch_up(&mut journal);
+        restarted.catch_up(Instant::now(), &mut journal);
         restarted.record(state("b"), &mut journal);
         restarted.record(state("c"), &mut journal);
         assert_eq!(
