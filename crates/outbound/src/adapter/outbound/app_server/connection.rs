@@ -75,6 +75,7 @@ const MAX_GRACE_RECOVERY_LINES: usize = 16;
 const MAX_GRACE_RECOVERY_TIME: Duration = Duration::from_millis(5);
 const MAX_TRANSPORT_CLOSING_RECOVERY_TIME: Duration = Duration::from_millis(100);
 const MAX_TRANSPORT_CLOSING_RECOVERY_BYTES: usize = MAX_PENDING_NOTIFICATION_BYTES;
+const MAX_SPAWNED_THREADS: usize = 256;
 // Keep at most one fully materialized raw line between the pipe readers and the
 // JSON consumer. A larger count-only queue would multiply the 128 MiB history
 // allowance before parsed notification byte accounting can take effect.
@@ -1202,10 +1203,35 @@ impl BoundApprovalContext<'_> {
                 .turn_interrupt_requested(self.thread_id, self.turn_id)
     }
 
-    fn owns_request(&self, request: &Value) -> bool {
-        let id = |name: &str| request.get("params")?.get(name)?.as_str();
-        id("threadId").or_else(|| id("conversationId")) == Some(self.thread_id)
-            && id("turnId").is_none_or(|turn_id| turn_id == self.turn_id)
+    fn owns_message(&self, message: &Value) -> bool {
+        message_thread_id(message) == Some(self.thread_id)
+            && message["params"]["turnId"]
+                .as_str()
+                .is_none_or(|turn_id| turn_id == self.turn_id)
+    }
+}
+
+fn message_thread_id(message: &Value) -> Option<&str> {
+    let params = &message["params"];
+    params["threadId"]
+        .as_str()
+        .or_else(|| params["conversationId"].as_str())
+}
+
+/// item 알림이 새로 띄웠다고 알린 sub-agent thread 이다. 말을 걸기만 한 thread 는 다른 클라이언트의 것일 수 있어 뺀다.
+fn spawned_thread_ids(notification: &Value) -> Vec<&str> {
+    let item = &notification["params"]["item"];
+    if item["type"] == "subAgentActivity" && item["kind"] == "started" {
+        item["agentThreadId"].as_str().into_iter().collect()
+    } else if item["type"] == "collabAgentToolCall" && item["tool"] == "spawnAgent" {
+        let receivers = item["receiverThreadIds"].as_array();
+        receivers
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect()
+    } else {
+        Vec::new()
     }
 }
 
@@ -1495,6 +1521,8 @@ pub(super) struct AppServerConnection {
     terminal_recovery_write_deadline: Option<Instant>,
     // 함께 쓰는 app-server 에서 시작을 확인했지만 끝을 보지 못한 `(thread id, turn id)` 이다. 그 턴은 이 연결이 끊겨도 계속된다.
     unfinished_shared_turn: Option<(String, String)>,
+    // 이 연결의 턴이 띄운 sub-agent thread 이다. 그 요청은 이 연결이 거절한다. 답할 다른 클라이언트가 없을 수 있다.
+    spawned_threads: VecDeque<String>,
     approval_broker: Arc<AppServerApprovalBroker>,
     approval_mode: AppServerApprovalMode,
     interrupt_signal: AppServerTurnInterruptSignal,
@@ -1609,6 +1637,7 @@ impl AppServerConnection {
             config,
             terminal_recovery_write_deadline: None,
             unfinished_shared_turn: None,
+            spawned_threads: VecDeque::new(),
             approval_broker,
             approval_mode,
             interrupt_signal,
@@ -3018,17 +3047,22 @@ impl AppServerConnection {
          * server requests remain explicit decline/error paths so a new upstream
          * method can never inherit approval behavior accidentally.
          */
+        // 함께 쓰는 app-server 는 구독한 모든 접속에 같은 요청을 보내고 먼저 온 답만 쓴다. 다른 클라이언트가 돌리는
+        // 턴의 요청에 거절로 답하면 그 화면의 카드가 사라지므로, 이 연결의 턴이나 그 턴이 띄운 sub-agent 가 아니면
+        // 답하지 않는다.
+        let owned = !self.config.uses_shared_gateway()
+            || approval_context.is_some_and(|turn| turn.owns_message(value))
+            || message_thread_id(value).is_some_and(|id| self.is_spawned_thread(id));
         let Some(request_id) = value.get("id").filter(|id| !id.is_null()) else {
+            if owned {
+                self.record_spawned_threads(value);
+            }
             return Ok(false);
         };
         let Some(method) = value.get("method").and_then(Value::as_str) else {
             return Ok(false);
         };
-        // 함께 쓰는 app-server 는 구독한 모든 접속에 같은 요청을 보내고 먼저 온 답만 쓴다. 다른 클라이언트가 돌리는
-        // 턴의 요청에 거절로 답하면 그 화면의 카드가 사라지므로, 이 연결이 돌리는 턴이 아니면 답하지 않는다.
-        if self.config.uses_shared_gateway()
-            && !approval_context.is_some_and(|turn| turn.owns_request(value))
-        {
+        if !owned {
             tracing::debug!(
                 server_request_method = method,
                 "left a server request to the client that owns its turn"
@@ -3160,6 +3194,22 @@ impl AppServerConnection {
             }
         }
         Ok(true)
+    }
+
+    fn is_spawned_thread(&self, thread_id: &str) -> bool {
+        self.spawned_threads.iter().any(|known| known == thread_id)
+    }
+
+    fn record_spawned_threads(&mut self, notification: &Value) {
+        for thread_id in spawned_thread_ids(notification) {
+            if self.is_spawned_thread(thread_id) {
+                continue;
+            }
+            if self.spawned_threads.len() == MAX_SPAWNED_THREADS {
+                self.spawned_threads.pop_front();
+            }
+            self.spawned_threads.push_back(thread_id.to_string());
+        }
     }
 
     fn send_method_specific_unsupported(
@@ -6142,6 +6192,124 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
         assert_eq!(logged[1]["result"]["action"], "decline");
         assert_eq!(event_receiver.try_iter().count(), 2);
         assert_eq!(harness.connection.approval_broker.pending_count(), 0);
+    }
+
+    #[test]
+    fn shared_connection_declines_the_requests_of_sub_agents_its_turn_spawned() {
+        let mut harness = TestConnection::new(true).on_shared_app_server();
+        let item = |thread_id: &str, turn_id: &str, item: Value| {
+            json!({
+                "method": "item/completed",
+                "params": { "threadId": thread_id, "turnId": turn_id, "item": item }
+            })
+        };
+        let activity = |kind: &str, agent_thread_id: &str| {
+            json!({
+                "type": "subAgentActivity",
+                "id": "call-1",
+                "kind": kind,
+                "agentPath": "/root/agent",
+                "agentThreadId": agent_thread_id
+            })
+        };
+        let notifications = [
+            item(
+                "thread-1",
+                "turn-1",
+                json!({
+                    "type": "collabAgentToolCall",
+                    "id": "call-0",
+                    "tool": "spawnAgent",
+                    "status": "completed",
+                    "senderThreadId": "thread-1",
+                    "receiverThreadIds": ["child-v1"],
+                    "agentsStates": {}
+                }),
+            ),
+            item("thread-1", "turn-1", activity("started", "child-v2")),
+            item("child-v2", "turn-child", activity("started", "grandchild")),
+            // A message to an agent does not make that agent's thread part of this turn.
+            item(
+                "thread-1",
+                "turn-1",
+                activity("interacted", "thread-messaged"),
+            ),
+            item(
+                "thread-1",
+                "turn-desktop",
+                activity("started", "child-desktop"),
+            ),
+            item(
+                "thread-desktop",
+                "turn-1",
+                activity("started", "child-other"),
+            ),
+        ];
+        let signal = AppServerTurnInterruptSignal::default();
+        let (event_sender, event_receiver) = mpsc::channel();
+        let mut receive = |message: &Value| {
+            harness
+                .connection
+                .handle_server_request(
+                    message,
+                    Some(&event_sender),
+                    Some(bound_approval_context(&signal, "thread-1", "turn-1")),
+                )
+                .expect("the message should be handled")
+        };
+
+        for notification in &notifications {
+            assert!(!receive(notification));
+        }
+        for thread_id in [
+            "thread-messaged",
+            "child-desktop",
+            "child-other",
+            "child-v1",
+            "child-v2",
+            "grandchild",
+        ] {
+            assert!(receive(&json!({
+                "id": thread_id,
+                "method": "item/commandExecution/requestApproval",
+                "params": {
+                    "threadId": thread_id,
+                    "turnId": "turn-child",
+                    "itemId": "command-1",
+                    "startedAtMs": 1,
+                    "command": "cargo test",
+                    "availableDecisions": ["accept", "decline"]
+                }
+            })));
+        }
+
+        let logged = harness.logged_json_lines(3);
+        let answers = logged
+            .iter()
+            .map(|answer| (answer["id"].as_str(), answer["result"]["decision"].as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            answers,
+            ["child-v1", "child-v2", "grandchild"].map(|id| (Some(id), Some("decline")))
+        );
+        assert!(
+            event_receiver
+                .try_iter()
+                .all(|event| matches!(event, ConversationStreamEvent::StatusUpdated { .. }))
+        );
+        assert_eq!(harness.connection.approval_broker.pending_count(), 0);
+
+        for index in 0..=super::MAX_SPAWNED_THREADS {
+            harness.connection.record_spawned_threads(&item(
+                "thread-1",
+                "turn-1",
+                activity("started", &format!("child-{index}")),
+            ));
+        }
+        assert_eq!(
+            harness.connection.spawned_threads.len(),
+            super::MAX_SPAWNED_THREADS
+        );
     }
 
     #[test]
@@ -9499,6 +9667,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             config,
             terminal_recovery_write_deadline: None,
             unfinished_shared_turn: None,
+            spawned_threads: VecDeque::new(),
             approval_broker: Arc::new(AppServerApprovalBroker::default()),
             approval_mode: AppServerApprovalMode::Interactive,
             interrupt_signal: AppServerTurnInterruptSignal::default(),
@@ -9633,6 +9802,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             config: test_config(),
             terminal_recovery_write_deadline: None,
             unfinished_shared_turn: None,
+            spawned_threads: VecDeque::new(),
             approval_broker: Arc::new(AppServerApprovalBroker::default()),
             approval_mode: AppServerApprovalMode::Interactive,
             interrupt_signal: AppServerTurnInterruptSignal::default(),
@@ -9695,6 +9865,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             config,
             terminal_recovery_write_deadline: None,
             unfinished_shared_turn: None,
+            spawned_threads: VecDeque::new(),
             approval_broker: Arc::new(AppServerApprovalBroker::default()),
             approval_mode: AppServerApprovalMode::Interactive,
             interrupt_signal: AppServerTurnInterruptSignal::default(),
@@ -10112,6 +10283,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
                     config: test_config(),
                     terminal_recovery_write_deadline: None,
                     unfinished_shared_turn: None,
+                    spawned_threads: VecDeque::new(),
                     approval_broker: Arc::new(AppServerApprovalBroker::default()),
                     approval_mode,
                     interrupt_signal,
