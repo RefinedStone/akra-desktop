@@ -85,6 +85,10 @@ describe("hand-off prompt", () => {
     const both = reviewPrompt(json([{ isResolved: false, path: "a.ts", line: 1, comments: { nodes: [{ author: { login: "k" }, body: "fix" }] } }], checks));
     expect(both.split("\n")[0]).toContain("리뷰 코멘트를 확인하고");
     expect(both).toContain("1. a.ts:1\nk: fix");
+    // 읽은 쪽의 검사가 모두 성공해도 CI 전체가 실패이면 CI 를 고치라고 한다.
+    const hidden = reviewPrompt(json([], [{ name: "lint", conclusion: "SUCCESS" }]).replace('"contexts"', '"state":"FAILURE","contexts"'));
+    expect(hidden.split("\n")[0]).toBe("다음 PR 의 실패한 CI 검사의 원인을 찾아 고쳐 주세요.");
+    expect(hidden).toContain("(읽은 검사 중에는 없습니다. PR 에서 확인하세요.)\n(검사 2개 중 앞의 1개만");
   });
 
   it("says when a thread or the PR has more than one page", () => {

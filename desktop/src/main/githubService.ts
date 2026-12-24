@@ -88,7 +88,7 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       url title
-      commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) {
+      commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) {
         totalCount
         nodes { ... on CheckRun { name conclusion detailsUrl } ... on StatusContext { context state targetUrl } }
       } } } } }
@@ -174,7 +174,7 @@ export function reviewPrompt(json: string): string {
         pullRequest?: {
           url?: string;
           title?: string;
-          commits?: { nodes?: Array<{ commit?: { statusCheckRollup?: { contexts?: { totalCount?: number; nodes?: RawCheckContext[] } } | null } }> };
+          commits?: { nodes?: Array<{ commit?: { statusCheckRollup?: { state?: string; contexts?: { totalCount?: number; nodes?: RawCheckContext[] } } | null } }> };
           reviewThreads?: {
             totalCount?: number;
             nodes?: Array<{
@@ -191,13 +191,16 @@ export function reviewPrompt(json: string): string {
   if (!pull?.url) throw new Error("PR 을 찾을 수 없습니다.");
   const threads = pull.reviewThreads?.nodes ?? [];
   const open = threads.filter((thread) => thread.isResolved === false);
-  const contexts = pull.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts;
+  const rollup = pull.commits?.nodes?.[0]?.commit?.statusCheckRollup;
+  const contexts = rollup?.contexts;
   const checks = contexts?.nodes ?? [];
   const failed = checks.filter((check) => FAILED_CONTEXTS.has(check.conclusion ?? check.state ?? ""));
-  const asks = [...(failed.length ? ["실패한 CI 검사의 원인을 찾아 고쳐 주세요."] : []), ...(open.length || !failed.length ? ["해결되지 않은 리뷰 코멘트를 확인하고 반영해 주세요."] : [])];
+  // 실패한 검사가 읽은 쪽에 없을 수 있다. 그래도 CI 전체의 상태는 실패이다.
+  const ciFailed = failed.length > 0 || rollup?.state === "FAILURE" || rollup?.state === "ERROR";
+  const asks = [...(ciFailed ? ["실패한 CI 검사의 원인을 찾아 고쳐 주세요."] : []), ...(open.length || !ciFailed ? ["해결되지 않은 리뷰 코멘트를 확인하고 반영해 주세요."] : [])];
   const lines = [`다음 PR 의 ${asks.join(" ")}`, `PR: ${pull.url} (${pull.title ?? ""})`, ""];
-  if (failed.length) {
-    lines.push("실패한 CI 검사:", ...failed.map((check) => `- ${clip(check.name ?? check.context ?? "?", MAX_CHECK_NAME_CHARS)} ${check.detailsUrl ?? check.targetUrl ?? ""}`.trim()));
+  if (ciFailed) {
+    lines.push("실패한 CI 검사:", ...(failed.length ? [] : ["(읽은 검사 중에는 없습니다. PR 에서 확인하세요.)"]), ...failed.map((check) => `- ${clip(check.name ?? check.context ?? "?", MAX_CHECK_NAME_CHARS)} ${check.detailsUrl ?? check.targetUrl ?? ""}`.trim()));
     if ((contexts?.totalCount ?? checks.length) > checks.length) lines.push(`(검사 ${contexts?.totalCount}개 중 앞의 ${checks.length}개만 읽었습니다. 나머지는 PR 에서 확인하세요.)`);
     lines.push("");
   }
