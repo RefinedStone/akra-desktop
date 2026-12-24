@@ -155,10 +155,13 @@ describe("dot jobs of a conversation (plan 45 variant B)", () => {
     await expect(send("요청", "high")).rejects.toThrow();
     lost = false;
     await send("요청", "high");
+    // 다른 요청이 접수된 뒤에도 첫 요청은 자기 키를 쓴다.
+    await send("요청");
     // 접수를 확인한 뒤에 같은 글을 보내면 새 일이다.
     await send("요청", "high");
     expect(keys[1]).not.toBe(keys[0]);
     expect(keys[2]).toBe(keys[1]);
-    expect(keys[3]).not.toBe(keys[2]);
+    expect(keys[3]).toBe(keys[0]);
+    expect(keys[4]).not.toBe(keys[2]);
   });
 });
