@@ -1,6 +1,7 @@
 //! The one owner of every goal in this Akra home (#3927): the clock, the goal requests and the order of sends.
 //! The backend runs turns and answers questions. It never moves a goal.
 use super::goals::GoalService;
+use super::host_clock;
 use crate::application::port::goal_protocol::VERSION;
 use crate::application::port::inbound::goal_host_port::{GoalHostPort, GoalRequestError};
 use crate::application::port::outbound::goal_port::{GoalExecutionPort, GoalOwner};
@@ -40,18 +41,13 @@ impl GoalHost {
 
     /// Starts the clock on the current runtime. It stops when the host is dropped.
     pub fn start(self: &Arc<Self>) {
-        let host = Arc::downgrade(self);
-        let wake = self.wake.clone();
-        let changed = wake.clone();
+        let changed = self.wake.clone();
         self.execution
             .on_change(Box::new(move || changed.notify_one()));
-        tokio::spawn(async move {
-            while let Some(host) = host.upgrade() {
-                let wait = tokio::task::spawn_blocking(move || host.step())
-                    .await
-                    .unwrap_or(RETRY);
-                let _ = tokio::time::timeout(wait, wake.notified()).await;
-            }
+        host_clock::run(Arc::downgrade(self), self.wake.clone(), |host| async move {
+            tokio::task::spawn_blocking(move || host.step())
+                .await
+                .unwrap_or(RETRY)
         });
     }
 

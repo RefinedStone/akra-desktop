@@ -11,7 +11,7 @@ mod chats;
 mod confirmation;
 mod context;
 mod delegation;
-pub(crate) use delegation::Delegations;
+pub(crate) use delegation::{DelegationRoute, Delegations};
 mod conversation_workspace;
 mod dots;
 mod evidence_preview;

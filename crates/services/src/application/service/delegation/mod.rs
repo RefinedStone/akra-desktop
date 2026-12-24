@@ -311,6 +311,11 @@ impl DelegationCoordinator {
     }
 }
 
+/// The poller must not dispatch or observe this job. Only its deadline or a stop moves it here.
+pub(super) fn moves_only_at_deadline(job: &Job) -> bool {
+    watcher_route(&job.route) && !job.stop_pending
+}
+
 fn watcher_route(route: &Route) -> bool {
     route.requires_defensive_isolation && route.backends.iter().any(|b| b.kind == OPENAI_TEXT)
 }

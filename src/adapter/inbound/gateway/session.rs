@@ -81,7 +81,7 @@ pub(super) struct GatewayServices {
     pub(super) stop: Option<mpsc::Sender<tokio::sync::oneshot::Sender<bool>>>,
     pub(super) auxiliary: Option<AuxiliaryService>,
     pub(super) configured_auxiliary: Option<Arc<OnceLock<Option<AuxiliaryService>>>>,
-    pub(super) delegations: Arc<super::delegation::Delegations>,
+    pub(super) delegations: super::delegation::DelegationRoute,
     /// 목표 호스트이다 (#3927). 그 host 의 접속이 보낸 `goal/*` 에만 답한다.
     pub(super) goals: Option<super::goals::GoalRoute>,
     pub(super) web_conversation: Option<Arc<dyn crate::application::port::inbound::web_conversation_port::WebConversationPort>>,
@@ -260,7 +260,8 @@ where
         .as_ref()
         .map(KernelRequests::conversation_context);
     let turn_context = Arc::new(super::turn_context::TurnContext::default());
-    let delegation_driver = is_local.then(|| services.delegations.connection(outbox.clone()));
+    let delegation_driver =
+        is_local.then(|| services.delegations.desktop.connection(outbox.clone()));
     // 이 기기의 git 작업만 이 기록을 읽는다. 접속이 끝나면 관찰자가 이 접속의 기록을 지운다.
     let turn_activity = services
         .turn_activity
@@ -979,7 +980,7 @@ where
 {
     let (sink, mut stream) = websocket.split();
     let (outbox, writer) = start_client_writer(sink);
-    let driver = services.delegations.connection(outbox.clone());
+    let driver = services.delegations.desktop.connection(outbox.clone());
     let kernel = KernelRequests::start(kernels, outbox.clone(), None, services.delegations.clone());
     while let Some(Ok(message)) = stream.next().await {
         let Message::Text(text) = message else {
@@ -1005,7 +1006,7 @@ where
                     Some(GatewayUpstreamReadiness::Ready) => "ready",
                     _ => "unavailable",
                 };
-                let account = if services.delegations.account_id().await.is_some() {
+                let account = if services.delegations.desktop.account_id().await.is_some() {
                     "identity_available"
                 } else {
                     "auth_required"

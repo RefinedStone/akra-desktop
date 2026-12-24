@@ -107,7 +107,7 @@ pub(super) async fn no_work(
     let delegations = services.delegations.clone();
     let goals = services.goals.clone();
     let check = tokio::task::spawn_blocking(move || {
-        delegations.can_stop_gateway()
+        !delegations.has_pending_work()
             && kernels.can_stop_gateway(Instant::now())
             && !hosts.has_pending_work()
             && !goals.is_some_and(|(_, goals)| goals.has_pending_work())
