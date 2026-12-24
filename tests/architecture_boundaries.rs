@@ -542,6 +542,104 @@ fn outbound_adapters_implement_outbound_ports_without_service_dependencies() {
     });
 }
 
+/// Outbound ports that an application service implements. An adapter that calls one of these enters the application
+/// through its back door: the adapter, not the host, then decides when the use case runs (#3927).
+/// These ask one question or keep one permission. Remove a line when its port goes; do not add a use case here.
+const OUTBOUND_PORTS_OF_SERVICES: &[&str] = &[
+    "EvidenceVaultRestorePort",
+    "ExternalResourceVersionPort",
+    "GoalTurnGuardPort",
+    "IssueSourcePort",
+    "McpWriteApprovalPort",
+    "ParallelAgentWorkerStartAuthorization",
+    "PrValidationRemediationPort",
+    "ProviderCredentialMigrationPort",
+    "ProviderCredentialMutationPort",
+    "ProviderCredentialReadPort",
+    "ProviderLinkPort",
+    "ProviderMutationAuthorizationPort",
+    "ProviderMutationSendGuardPort",
+];
+
+#[test]
+fn services_implement_no_new_outbound_port() {
+    let root = repo_root();
+    let outbound: HashSet<String> =
+        rust_files_under(&root.join("crates/ports/src/application/port/outbound"))
+            .iter()
+            .flat_map(|path| public_traits(&fs::read_to_string(path).expect("port source")))
+            .collect();
+    assert!(
+        outbound.contains("GoalTurnGuardPort"),
+        "the port scan is empty"
+    );
+
+    let services = root.join("crates/services/src/application/service");
+    let mut implemented: Vec<String> = rust_files_under(&services)
+        .iter()
+        .filter(|path| !is_test_only_path(path))
+        .flat_map(|path| production_trait_impls(&fs::read_to_string(path).expect("service source")))
+        .filter(|name| outbound.contains(name))
+        .collect();
+    implemented.sort();
+    implemented.dedup();
+    assert_eq!(
+        implemented, OUTBOUND_PORTS_OF_SERVICES,
+        "a service implements an outbound port. Give the use case an inbound port and let its host call the \
+         adapter; see GoalHostPort and GoalExecutionPort"
+    );
+}
+
+fn public_traits(source: &str) -> Vec<String> {
+    parse_architecture_source(source)
+        .items
+        .into_iter()
+        .filter_map(|item| match item {
+            syn::Item::Trait(item) if matches!(item.vis, syn::Visibility::Public(_)) => {
+                Some(item.ident.to_string())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The last path segment of each trait that product code implements.
+fn production_trait_impls(source: &str) -> Vec<String> {
+    #[derive(Default)]
+    struct TraitImpls(Vec<(usize, String)>);
+    impl<'ast> Visit<'ast> for TraitImpls {
+        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            if let Some((_, path, _)) = &item.trait_
+                && let Some(name) = path.segments.last()
+            {
+                self.0
+                    .push((path.span().start().line, name.ident.to_string()));
+            }
+            visit::visit_item_impl(self, item);
+        }
+    }
+    let syntax = parse_architecture_source(source);
+    let mut impls = TraitImpls::default();
+    impls.visit_file(&syntax);
+    let product: HashSet<usize> = production_lines_in_syntax(source, &syntax)
+        .iter()
+        .map(|line| line.number)
+        .collect();
+    impls
+        .0
+        .into_iter()
+        .filter(|(line, _)| product.contains(line))
+        .map(|(_, name)| name)
+        .collect()
+}
+
+#[test]
+fn the_service_port_scan_reads_product_impls_only() {
+    let source = "impl a::GoalTurnGuardPort for Service {}\nimpl Service {}\n\
+        #[cfg(test)]\nmod tests {\n    impl FakePort for Fake {}\n}\n";
+    assert_eq!(production_trait_impls(source), ["GoalTurnGuardPort"]);
+}
+
 #[test]
 fn root_outbound_modules_hold_only_tests() {
     // The rules above read `crates/outbound`. Product code in the root module would escape them.
