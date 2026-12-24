@@ -131,7 +131,8 @@ branch_has_own_commit() {
 # Prints the ignored files that a build cannot make again, for example `.env` or notes in `artifacts/`.
 ignored_files_to_keep() {
   local path="$1"
-  git -C "${path}" status --porcelain --ignored \
+  # `status.showUntrackedFiles=no` of the user would hide them.
+  git -C "${path}" status --porcelain --ignored --untracked-files=normal \
     | sed -nE 's/^!! //p' \
     | sed -E '/(^|\/)(target|node_modules|dist|out|scenario-out|coverage|test-results|playwright-report|blob-report|__pycache__|\.vite|\.scannerwork)\/$/d'
 }

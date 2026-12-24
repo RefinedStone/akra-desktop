@@ -3878,6 +3878,10 @@ fn cleanup_without_target_keeps_a_new_branch_and_ignored_user_files() {
     );
     fs::write(repo.join(".git/info/exclude"), ".env\ntarget/\n")
         .expect("exclude fixture should be written");
+    assert_success(
+        &run_git(&repo, &["config", "status.showUntrackedFiles", "no"]),
+        "hide untracked files from the status of the user",
+    );
     fs::write(feature_worktree.join(".env"), "KEY=1\n").expect("ignored file should be written");
     fs::create_dir(feature_worktree.join("target")).expect("build output should be created");
     fs::write(feature_worktree.join("target/out.bin"), "x")
