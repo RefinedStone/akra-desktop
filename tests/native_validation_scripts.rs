@@ -1992,6 +1992,37 @@ fn public_release_and_github_scripts_report_missing_option_values() {
     }
 }
 
+/// macOS 의 `/bin/bash` 는 3.2 라서, `set -u` 에서 빈 배열을 그대로 펼치면 멈춘다.
+#[test]
+fn verify_native_attestation_runs_without_sbom_on_the_system_bash() {
+    let root = make_records_dir();
+    write_executable_file(
+        &root.join("gh"),
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'gh version 2.102.0 (2026-01-01)'; else echo \"$*\"; fi\n",
+    );
+    let path = format!(
+        "{}:{}",
+        root.display(),
+        std::env::var("PATH").expect("PATH should be set")
+    );
+    let commit = "a".repeat(40);
+
+    let output = Command::new("/bin/bash")
+        .arg(repo_root().join("scripts/verify_native_attestation.sh"))
+        .args(["--tag", "v1.2.3", "--commit", &commit, "akra.tar.gz"])
+        .env("PATH", path)
+        .output()
+        .expect("attestation script should run");
+
+    assert_success(&output, "verify attestation without --sbom");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("attestation verify akra.tar.gz"));
+    assert!(stdout.contains("--deny-self-hosted-runners\n"));
+    assert!(stdout.contains("verified build provenance for 1 file(s)"));
+
+    fs::remove_dir_all(root).expect("attestation fixture should be removed");
+}
+
 #[test]
 fn gh_akra_auth_status_uses_explicit_token_without_scanning_username_profiles() {
     let windows_users_root = Path::new("/mnt/c/Users");

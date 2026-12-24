@@ -158,7 +158,8 @@ case "${cargo_target_dir}" in
   *) cargo_target_dir="${PWD}/${cargo_target_dir}" ;;
 esac
 build_args=(cargo build --locked --manifest-path "${manifest_path}" --target-dir "${cargo_target_dir}")
-build_args+=("${cargo_profile_args[@]}")
+# Bash 3.2 of macOS treats an empty array as unset under `set -u`.
+build_args+=(${cargo_profile_args[@]+"${cargo_profile_args[@]}"})
 if [[ -n "${target}" ]]; then
   build_args+=(--target "${target}")
 fi
