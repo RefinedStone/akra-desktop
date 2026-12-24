@@ -114,6 +114,8 @@ const SLOT_REGIONS = {
   "home-start": '[data-slot="home-start"]',
   // 끝난 턴의 과정이다 (plan 58). 높이가 바뀌면 대화의 스크롤도 바뀌므로 대화 전체를 뺀다.
   "turn-work": '[data-testid="conversation"]',
+  // 긴 대화의 질문 찾기이다 (plan 59). 대화 위에 겹친다.
+  "question-nav": '[data-slot="question-nav"]',
 };
 
 /**

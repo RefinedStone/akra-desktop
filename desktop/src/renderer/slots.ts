@@ -8,8 +8,8 @@ import { createContext, createElement, Fragment, useContext, type ComponentType,
 // 위의 목표 한 줄이다 (plan 51). `settings` 는 설정 창의 찾는 칸과 목록이다 (plan 52).
 // `task-editor` 는 작업 편집 창이고 (plan 54) `issue-create` 는 새 이슈 화면이다 (plan 55). `issue-panel` 은 이슈 패널의 내용이다 (plan 56).
 // `home-start` 는 새 스레드 화면의 제목 아래이다: 시작하기 전에 필요한 것을 보인다 (plan 57).
-// `turn-work` 는 답이 나온 턴에서 답에 이르는 과정이다 (plan 58).
-const SLOT_NAMES = ["sidebar", "top-bar", "main", "right-panel", "conversation-end", "conversation-top", "composer", "top-tools", "panel-tabs", "review-panel", "goal-panel", "settings", "task-editor", "issue-create", "issue-panel", "home-start", "turn-work"] as const;
+// `turn-work` 는 답이 나온 턴에서 답에 이르는 과정이다 (plan 58). `question-nav` 는 대화 위에 겹치는 질문 찾기이다 (plan 59).
+const SLOT_NAMES = ["sidebar", "top-bar", "main", "right-panel", "conversation-end", "conversation-top", "composer", "top-tools", "panel-tabs", "review-panel", "goal-panel", "settings", "task-editor", "issue-create", "issue-panel", "home-start", "turn-work", "question-nav"] as const;
 export type SlotName = (typeof SLOT_NAMES)[number];
 
 /** 자리의 이름에서 시안으로 가는 표이다. 시안은 그 자리의 기존 화면(`children`)을 바꾸거나, 감싸거나, 옆에 더한다. */
