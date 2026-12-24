@@ -2002,7 +2002,10 @@ fn mutate_layer_file(
         })?,
         None => DocumentMut::new(),
     };
-    document["schema_version"] = value(CONFIG_SCHEMA_VERSION as i64);
+    replace_document_value(
+        &mut document["schema_version"],
+        value(CONFIG_SCHEMA_VERSION as i64),
+    );
     sync_document_layer(&mut document, &layer);
     let contents = document.to_string();
     // Parse the exact post-edit text once before replacing the target.  This
@@ -2027,12 +2030,21 @@ fn set_document_value(document: &mut DocumentMut, key: SettingKey, setting_value
         .as_str()
         .split_once('.')
         .expect("known setting keys contain a section separator");
-    document[section][field] = match setting_value {
+    let new = match setting_value {
         SettingValue::Text(text) => toml_edit::value(text),
         SettingValue::Bool(enabled) => toml_edit::value(enabled),
         SettingValue::Unsigned(number) => toml_edit::value(number as i64),
         SettingValue::EvidenceMode(mode) => toml_edit::value(evidence_delivery_mode_name(mode)),
     };
+    replace_document_value(&mut document[section][field], new);
+}
+
+/// The comment behind a value belongs to the old value, so a plain assignment would delete it.
+fn replace_document_value(item: &mut Item, mut new: Item) {
+    if let (Some(old), Some(new)) = (item.as_value(), new.as_value_mut()) {
+        *new.decor_mut() = old.decor().clone();
+    }
+    *item = new;
 }
 
 fn remove_document_value(document: &mut DocumentMut, key: SettingKey) {
@@ -3560,7 +3572,7 @@ mod tests {
         let fixture = ConfigFixture::new(&home);
         write_global_fixture(
             &home,
-            "# keep this header\nschema_version = 1\n\n[tui]\n# keep this field comment\nshow_startup_visual = false\nplanning_worker_visibility = \"normal\"\n",
+            "# keep this header\nschema_version = 1 # keep the version comment\n\n[tui]\n# keep this field comment\nshow_startup_visual = false  # keep this inline comment\nplanning_worker_visibility = \"normal\" # keep the changed line comment\n",
         );
         let project_path = workspace
             .join(PROJECT_CONFIG_DIRECTORY)
@@ -3585,8 +3597,13 @@ mod tests {
             fs::read_to_string(home.join(CONFIG_FILE_NAME)).expect("updated config should read");
         assert!(updated.contains("# keep this header"));
         assert!(updated.contains("# keep this field comment"));
-        assert!(updated.contains("show_startup_visual = false"));
-        assert!(updated.contains("planning_worker_visibility = \"debug\""));
+        assert!(updated.contains("schema_version = 1 # keep the version comment\n"));
+        assert!(updated.contains("show_startup_visual = false  # keep this inline comment\n"));
+        assert!(
+            updated.contains(
+                "planning_worker_visibility = \"debug\" # keep the changed line comment\n"
+            )
+        );
 
         let before_unset = fixture
             .resolve_read_only(&workspace, &[])
