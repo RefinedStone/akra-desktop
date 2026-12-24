@@ -1124,9 +1124,22 @@ fn clean_ignored_worker_output(
     runtime: &dyn ParallelModeRuntimePort,
     slot_path: &Path,
 ) -> Result<(), String> {
+    purge_ignored_output(runtime, slot_path, "-fdX")?;
+    // A single `-f` keeps nested clones (SwiftPM, FetchContent). They would hold the slot and the
+    // delivery queue without an end, but only a clone that can be fetched again may be deleted.
+    if check_nested_repositories(runtime, slot_path, "")? {
+        purge_ignored_output(runtime, slot_path, "-ffdX")?;
+    }
+    Ok(())
+}
+
+fn purge_ignored_output(
+    runtime: &dyn ParallelModeRuntimePort,
+    slot_path: &Path,
+    clean_flags: &str,
+) -> Result<(), String> {
     let slot_path = slot_path.display().to_string();
-    // A single `-f` keeps nested clones (SwiftPM, FetchContent), and the host ignores the user's
-    // `core.longpaths`. Either one would hold the slot and the delivery queue without an end.
+    // The host ignores the user's `core.longpaths`, so the command sets it.
     run_git_sequence(
         runtime,
         "purge ignored worker output",
@@ -1138,13 +1151,116 @@ fn clean_ignored_worker_output(
                 "-c",
                 "core.longpaths=true",
                 "clean",
-                "-ffdX",
+                clean_flags,
                 "--",
             ],
         )],
     )
     .failure_summary()
     .map_or(Ok(()), Err)
+}
+
+/// Returns whether the ignored output of `slot_path/folder` holds nested repositories. `Err` names
+/// the first one, at any depth, that is not proven to be saved. `folder` is empty or ends with `/`.
+fn check_nested_repositories(
+    runtime: &dyn ParallelModeRuntimePort,
+    slot_path: &Path,
+    folder: &str,
+) -> Result<bool, String> {
+    // Git prints a nested repository as one entry that ends with `/`, and never looks inside it.
+    let ignored = git_text(
+        runtime,
+        &slot_path.join(folder),
+        &[
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "-z",
+        ],
+    )
+    .ok_or_else(|| format!("the ignored output of `./{folder}` could not be listed"))?;
+    let mut found = false;
+    for entry in ignored.split('\0').filter(|entry| entry.ends_with('/')) {
+        found = true;
+        let nested = format!("{folder}{entry}");
+        if !nested_repository_is_saved(runtime, &slot_path.join(&nested)) {
+            return Err(format!(
+                "the ignored folder `{nested}` is a Git repository that holds unsaved work, or Akra could not prove that all of it is saved; push or copy its changes, commits and stashes, then delete the folder"
+            ));
+        }
+        check_nested_repositories(runtime, slot_path, &nested)?;
+    }
+    Ok(found)
+}
+
+/// Saved means that a new clone can restore it. Every check that cannot run counts as not saved.
+fn nested_repository_is_saved(runtime: &dyn ParallelModeRuntimePort, repository: &Path) -> bool {
+    // The worker wrote this Git configuration, so audit it before any other command reads it.
+    if runtime.ensure_git_execution_safe(repository).is_err() {
+        return false;
+    }
+    let git = |args: &[&str]| git_text(runtime, repository, args);
+    let is_empty = |args: &[&str]| git(args).is_some_and(|output| output.trim().is_empty());
+    // Git uses the slot repository when the nested `.git` is not valid. The prefix is then not empty.
+    if !is_empty(&["rev-parse", "--show-prefix"]) {
+        return false;
+    }
+    // shortcut: submodules have their own refs and configuration, and no guard for them exists here.
+    // They count as not saved. Audit each one when such clones hold slots in practice.
+    let has_submodule_data = git(&[
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "modules",
+    ])
+    .is_none_or(|modules| runtime.path_exists(Path::new(modules.trim())))
+        || git(&["ls-files", "--stage", "-z"]).is_none_or(|index| {
+            index
+                .split('\0')
+                .filter(|entry| entry.starts_with("160000 "))
+                .filter_map(|entry| entry.split_once('\t'))
+                .any(|(_, path)| runtime.path_exists(&repository.join(path).join(".git")))
+        });
+    !has_submodule_data
+        // The host ignores the system Git configuration. Without this setting, each file of a clone
+        // that Git for Windows wrote with CRLF can look changed.
+        && is_empty(&[
+            "-c",
+            "core.autocrlf=input",
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+        ])
+        // `--all` has the branches, the stash and the HEAD of each linked worktree.
+        && is_empty(&[
+            "rev-list",
+            "-n",
+            "1",
+            "--all",
+            "--not",
+            "--remotes",
+            "--tags",
+        ])
+}
+
+fn git_text(
+    runtime: &dyn ParallelModeRuntimePort,
+    repository: &Path,
+    args: &[&str],
+) -> Option<String> {
+    let mut command = vec![
+        OsString::from("-C"),
+        repository.into(),
+        "-c".into(),
+        "core.longpaths=true".into(),
+    ];
+    command.extend(args.iter().map(OsString::from));
+    let output = runtime.run_git_command(&command, None).ok()?;
+    if !output.succeeded() {
+        return None;
+    }
+    String::from_utf8(output.stdout).ok()
 }
 
 pub(in crate::application::service::parallel_mode) fn branch_patch_is_integrated(

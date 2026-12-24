@@ -738,6 +738,9 @@ implementation-plus-planning path has no global one-turn guarantee.
   restart, the slot stays in use for a manual check.
 - Git does not move a worktree that has initialized submodules. Such an interrupted slot stays in use, and
   the pool board shows the steps that release it.
+- Slot cleanup deletes ignored output. It keeps a Git repository in an ignored folder unless its files are
+  committed and remote branches or tags have all of its commits. The delivery then waits, and its note
+  names the folder. A clone with submodules is always kept.
 - Pool, lease, task, session, and distributor mutations are serialized through application and
   durable cross-process gates. Client display state never decides capacity, retry, or dispatch policy.
 - The application control-plane's bounded unsettled-cleanup ledger is the sole cleanup-notice

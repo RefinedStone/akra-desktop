@@ -1465,11 +1465,18 @@ fn cleanup_workspace_slot_if_pending_purges_ignored_output_after_integration() {
     fs::write(slot_path.join("scratch.tmp"), "transient\n")
         .expect("untracked file should be written");
     // Build tools keep dependency clones in ignored folders. `git clean` skips them with one `-f`.
-    let nested_clone = slot_path.join("dependencies.tmp").join("package");
-    fs::create_dir_all(&nested_clone).expect("nested clone folder should be created");
-    run_git(&nested_clone, &["init", "-q"]);
-    fs::write(nested_clone.join("source.txt"), "dependency\n")
-        .expect("nested clone file should be written");
+    let dependency = dependency_repository(&repo);
+    clone_dependency(
+        &dependency,
+        &slot_path.join("dependencies.tmp/package"),
+        &[],
+    );
+    // No remote branch has the commit of this tag.
+    clone_dependency(
+        &dependency,
+        &slot_path.join("dependencies.tmp/release"),
+        &["--single-branch", "--branch", "v1"],
+    );
     // Longer than MAX_PATH, as a nested `node_modules` is on Windows.
     let long_folder = (0..6).fold(slot_path.join("modules.tmp"), |path, _| {
         path.join("m".repeat(60))
@@ -1506,6 +1513,143 @@ fn cleanup_workspace_slot_if_pending_purges_ignored_output_after_integration() {
     assert_eq!(pool.running_slots, 0);
     assert_eq!(pool.awaiting_cleanup_slots, 0);
     assert_eq!(pool.slots[0].state, ParallelModePoolSlotState::Idle);
+}
+
+fn dependency_repository(repo: &TempGitRepo) -> PathBuf {
+    let dependency = repo.root.join("dependency");
+    fs::create_dir_all(&dependency).expect("dependency folder should be created");
+    run_git(&dependency, &["init", "-q", "-b", "main"]);
+    set_dependency_identity(&dependency);
+    fs::write(dependency.join(".gitignore"), "*.tmp\n").expect("ignore file should be written");
+    fs::write(dependency.join("source.txt"), "dependency\n").expect("source should be written");
+    run_git(&dependency, &["add", "."]);
+    run_git(&dependency, &["commit", "-qm", "main"]);
+    run_git(&dependency, &["checkout", "-q", "--detach"]);
+    run_git(
+        &dependency,
+        &["commit", "-q", "--allow-empty", "-m", "release"],
+    );
+    run_git(&dependency, &["tag", "v1"]);
+    run_git(&dependency, &["checkout", "-q", "main"]);
+    dependency
+}
+
+fn set_dependency_identity(repository: &Path) {
+    run_git(repository, &["config", "user.name", "Dependency Test"]);
+    run_git(
+        repository,
+        &["config", "user.email", "dependency@example.invalid"],
+    );
+}
+
+fn clone_dependency(dependency: &Path, target: &Path, options: &[&str]) {
+    // Git cannot create a verbatim (`\\?\`) Windows path, so it gets only the folder name.
+    let parent = target.parent().expect("clone should have a parent");
+    fs::create_dir_all(parent).expect("clone parent should be created");
+    let mut args = vec!["clone", "-q"];
+    args.extend(options);
+    args.extend([
+        dependency
+            .to_str()
+            .expect("dependency path should be UTF-8"),
+        target
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("clone name should be UTF-8"),
+    ]);
+    run_git(parent, &args);
+    set_dependency_identity(target);
+}
+
+// Ignored folders are build output, but a repository in them can hold the only copy of some work.
+#[test]
+fn cleanup_keeps_a_nested_repository_that_holds_unsaved_work() {
+    let repo = TempGitRepo::new("workspace-cleanup-unsaved-clone");
+    let service = test_parallel_mode_service();
+    let lease = service
+        .acquire_slot_lease(
+            &repo.workspace_dir(),
+            sample_lease_request("task-1", "Task One", "agent-1", "task-one"),
+        )
+        .expect("slot lease should be acquired");
+    let slot_path = PathBuf::from(&lease.worktree_path);
+    repo.commit_file_in_slot(&slot_path, "feature.txt", "done\n", "agent work");
+    service
+        .mark_slot_running(&repo.workspace_dir(), &lease.slot_id, "agent-1")
+        .expect("slot lease should transition to running");
+    repo.merge_agent_slot_into_akra(&slot_path);
+    service
+        .mark_slot_cleanup_pending(&repo.workspace_dir(), &lease.slot_id, "agent-1")
+        .expect("slot lease should transition to cleanup pending");
+    let dependency = dependency_repository(&repo);
+    let clean = slot_path.join("dependencies.tmp/clean");
+    let package = slot_path.join("dependencies.tmp/package");
+    let edit = |folder: &Path| {
+        fs::write(folder.join("source.txt"), "only copy\n").expect("edit should be written")
+    };
+
+    for (unsaved, folder) in [
+        ("changed file", "dependencies.tmp/package/"),
+        ("untracked file", "dependencies.tmp/package/"),
+        ("local commit", "dependencies.tmp/package/"),
+        ("stash", "dependencies.tmp/package/"),
+        ("nested change", "dependencies.tmp/package/inner.tmp/"),
+        ("submodule", "dependencies.tmp/package/"),
+        ("executable configuration", "dependencies.tmp/package/"),
+    ] {
+        clone_dependency(&dependency, &clean, &[]);
+        clone_dependency(&dependency, &package, &[]);
+        match unsaved {
+            "changed file" => edit(&package),
+            "untracked file" => fs::write(package.join("notes.txt"), "only copy\n")
+                .expect("untracked file should be written"),
+            "local commit" => {
+                run_git(&package, &["checkout", "-qb", "local"]);
+                edit(&package);
+                run_git(&package, &["commit", "-qam", "local"]);
+                run_git(&package, &["checkout", "-q", "main"]);
+            }
+            "stash" => {
+                edit(&package);
+                run_git(&package, &["stash", "-q"]);
+            }
+            "nested change" => {
+                clone_dependency(&dependency, &package.join("inner.tmp"), &[]);
+                edit(&package.join("inner.tmp"));
+            }
+            "submodule" => fs::create_dir_all(package.join(".git/modules/child"))
+                .expect("submodule data should be created"),
+            "executable configuration" => {
+                run_git(&package, &["config", "filter.local.clean", "./filter"])
+            }
+            other => panic!("unknown case `{other}`"),
+        }
+
+        let error = service
+            .cleanup_workspace_slot_if_pending(&lease.worktree_path)
+            .expect_err(unsaved);
+
+        assert!(
+            error.contains(&format!("`{folder}`")) && error.contains("unsaved work"),
+            "{unsaved}: {error}"
+        );
+        assert!(package.join("source.txt").is_file(), "{unsaved}");
+        assert!(clean.join("source.txt").is_file(), "{unsaved}");
+        assert_eq!(
+            repo.read_slot_lease(1).state,
+            ParallelModeSlotLeaseState::CleanupPending,
+            "{unsaved}"
+        );
+        for folder in [&clean, &package] {
+            fs::remove_dir_all(folder).expect("saved clone should be removable");
+        }
+    }
+
+    service
+        .cleanup_workspace_slot_if_pending(&lease.worktree_path)
+        .expect("the slot should be cleaned after the work was saved")
+        .expect("workspace should have an active cleanup-pending lease");
+    assert!(!repo.branch_exists(&lease.branch_name));
 }
 
 // Durable lease metadata is not sufficient authority to mutate an arbitrary
