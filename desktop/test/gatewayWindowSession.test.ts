@@ -164,7 +164,7 @@ it("registers the five channels once and ignores invalid, unowned and prior-fram
   listeners.get(IPC_CHANNELS.ready)?.({ owned: false, frame: newFrame });
   listeners.get(IPC_CHANNELS.ready)?.({ owned: true, frame: null });
   listeners.get(IPC_CHANNELS.ready)?.({ owned: true, frame: oldFrame });
-  listeners.get(IPC_CHANNELS.remoteOpen)?.(current, "local");
+  listeners.get(IPC_CHANNELS.remoteOpen)?.(current, "../local");
   listeners.get(IPC_CHANNELS.remoteOpen)?.(current, 42);
   expect(connections).toHaveLength(0);
 
@@ -181,4 +181,12 @@ it("registers the five channels once and ignores invalid, unowned and prior-fram
   connections[1]!.options.onMessage("late");
   expect(publish.mock.calls).toEqual([[IPC_CHANNELS.remoteMessage, "cloud", "remote event"]]);
   expect(connections[1]!.close).toHaveBeenCalledTimes(1);
+
+  // `local` 은 창의 접속과 별개인 둘째 접속이다. 닫아도 창의 접속은 남는다.
+  listeners.get(IPC_CHANNELS.remoteOpen)?.(current, "local");
+  expect(connections[2]!.options.host).toBe("local");
+  expect(connections[2]!.options.startDaemon).toBeUndefined();
+  listeners.get(IPC_CHANNELS.remoteClose)?.(current, "local");
+  expect(connections[2]!.close).toHaveBeenCalledTimes(1);
+  expect(connections[0]!.close).not.toHaveBeenCalled();
 });

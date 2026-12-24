@@ -54,6 +54,8 @@ try {
 
   await page.keyboard.press("ControlOrMeta+k");
   await input.pressSequentially("결제 재시도");
+  // 답을 기다리는 동안 아래 화살표를 눌러도 찾은 줄을 고를 수 있다.
+  await input.press("ArrowDown");
   const hit = palette.getByRole("button", { name: /지난달 배포/ });
   await hit.filter({ hasText: "간격은 30초입니다" }).waitFor();
   assert.deepEqual(searches, ["결제 재시도"], "typing asks once, after it stops");
@@ -85,6 +87,9 @@ try {
   await input.fill("no such word");
   await palette.getByText("대화 내용은 찾지 못했습니다").waitFor();
   assert.equal(await palette.getByText("결과가 없습니다").count(), 0, "a failed search does not say that nothing exists");
+  assert.deepEqual(experimental, [false, true, true], "one search connection serves one open palette");
+  await page.keyboard.press("Escape");
+  assert.equal(await page.getByTestId("connection-phase").innerText(), "연결됨", "closing the search leaves the window connected");
   console.log("PASS a failed search is not shown as no result");
 } finally {
   await app?.close();
