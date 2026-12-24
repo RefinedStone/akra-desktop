@@ -224,6 +224,7 @@ try {
   assert.equal(await draftTitle.inputValue(), "Private issue draft");
   assert.equal(await page.getByTestId("working-tree").count(), 0);
   await page.getByTestId("issue-create-close").click();
+  await page.getByTestId("confirm").getByRole("button", { name: "닫기", exact: true }).click();
 
   await app.evaluate(({ BrowserWindow }) => {
     const parent = BrowserWindow.getAllWindows()[0];
