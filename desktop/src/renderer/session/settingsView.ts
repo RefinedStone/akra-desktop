@@ -17,8 +17,7 @@ export function fontTokens(fonts: AppSettings["fonts"]): Record<string, string> 
   };
 }
 
-/** 이름, 설명, 구역 이름에 찾는 글이 있는 설정 항목인지 본다. 빈 글이면 모든 항목이다. */
-export function matchesSetting(row: { section: string; label: string; hint: string }, query: string): boolean {
-  const needle = query.trim().toLowerCase();
-  return needle.length === 0 || `${row.section} ${row.label} ${row.hint}`.toLowerCase().includes(needle);
+/** 항목의 글(묶음 이름, 이름, 설명) 가운데 찾는 글이 있는지 본다. 빈 글이면 모든 항목이다. */
+export function matchesSetting(texts: readonly string[], query: string): boolean {
+  return texts.join(" ").toLowerCase().includes(query.trim().toLowerCase());
 }

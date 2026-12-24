@@ -1063,7 +1063,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   the section appear only when the Gateway registers a remote host
   (`desktop/src/main/gatewayConnection.ts`, `desktop/src/renderer/session/`).
 - Desktop remote host writes (plan 37 A2, ChatGPT PoC): Settings has one "쓰기 허용" switch per remote host
-  under "원격 호스트". All are off by default and are separate from "Dots 켜기 / 끄기". The Dots cloud host
+  under "연결". All are off by default and are separate from "Dots 켜기 / 끄기". The Dots cloud host
   (`cloud`) has no switch and stays read-only. An allowed host shows in the sidebar even while Dots is off,
   with a new-thread button. Its threads open with `thread/resume`, and its view has a source banner (host
   name; its tools run without Akra approval and sandbox) and a composer. The session can send only
@@ -1517,8 +1517,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   **이미지 작업 보기** shows the current local user's persisted Tunnel image worker records across repositories.
   Selecting a validated result reads its hash-checked PNG, JPEG, or WebP cache. Refreshing only reads saved state.
   Starting new image requests and controlling the Tunnel connection remain in Tunnel.
-- Open **설정 → Tunnel → ChatGPT 위임** to enable or disable the Desktop chat driver.
-  The Tunnel panel's **ChatGPT 위임 설정** button opens the same settings. New profiles default to off.
+- Open **설정 → 연결 → ChatGPT 위임** to enable or disable the Desktop chat driver.
+  The Tunnel panel's **ChatGPT 위임 설정** button opens the settings at that group. New profiles default to off.
   Enabling asks for confirmation in a native dialog and saves the choice before registering the driver.
   Settings live in `userData/delegated-chat-settings.json` as `{ "version": 1, "enabled": false }`.
   Only when that file is absent does `AKRA_DESKTOP_DELEGATED_CHAT=1` migrate the previous opt-in once;
@@ -1653,7 +1653,10 @@ The Gateway records the external documents that a thread mentions, without a mod
   **확인 필요** column and the sidebar count keep only approval marks. A task opens its exact ID; a decision opens its issue coordinate. The PR link shows
   the requested PR number and reports when the current validation record no longer matches it.
 - Desktop settings (plan 26 U2): the settings dialog opens from the app menu ("설정…", `Cmd/Ctrl+,`), the
-  sidebar footer, and the command palette. It has a search field and these settings: theme, zoom per area, font size
+  sidebar footer, and the command palette. It fills the app window (plan 52). The contents on the left list five groups
+  ("화면", "대화와 AI", "연결", "알림과 전원", "확장") and follow the scroll; all groups are in one scrolling page. "확장 관리" in the
+  tool menu opens it at "확장". Each setting shows one sentence, with cost and permission warnings; "자세히" shows the rest.
+  It has a search field that looks in every group, and these settings: theme, zoom per area, font size
   for the UI, the conversation, code and diffs, and the terminal (10–24 px); OS notifications (off, only when
   no app window has focus, always) and their sound; sleep prevention (off, only while a turn runs, always).
   main validates the values, saves them in `userData/app-settings.json`, and sends them to every window.

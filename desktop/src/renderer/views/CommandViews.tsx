@@ -4,7 +4,7 @@ import { Icon, type IconName } from "../design/icons";
 import { openCommitActions } from "../git/openCommitActions";
 import { nextAttentionThread } from "../kernel/attentionNavigation";
 import { useDesktopStore } from "../session/desktopStore";
-import { MOD_KEY, openPanel, showHome, showView, togglePanel, toggleDotsCloud, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
+import { MOD_KEY, openPanel, openSettings, showHome, showView, togglePanel, toggleDotsCloud, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
 import { allThreads, folderName } from "../sidebar/threadStatus";
 
 interface PaletteEntry {
@@ -59,7 +59,7 @@ export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThre
     docs: () => togglePanel("docs"),
     skills: () => togglePanel("skills"),
     theme: toggleTheme,
-    settings: () => useUiStore.setState({ overlay: "settings" }),
+    settings: () => openSettings(),
   };
 }
 
