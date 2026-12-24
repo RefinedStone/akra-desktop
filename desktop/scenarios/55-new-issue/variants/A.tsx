@@ -5,7 +5,7 @@ import { Automation, Bar, BodyField, errorOf, Head, MaskTools, Outcome, Publish,
 
 export function IssueA(props: VariantProps) {
   const issue = useIssue(props);
-  const [step, setStep] = useState<"write" | "review">(props.stage === "ready" ? "review" : "write");
+  const [step, setStep] = useState<"write" | "review">(props.stage === "ready" || props.stage === "lost" ? "review" : "write");
   const { area, focus } = useArea();
   const root = useRef<HTMLDivElement>(null);
   const { opened, shared, text } = issue;

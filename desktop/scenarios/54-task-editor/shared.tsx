@@ -238,11 +238,11 @@ export function ContentTabs({ tasks: { tab, setTab, chosen } }: { tasks: Tasks }
   </div>;
 }
 
-export function TaskDialog({ tasks, className, children }: { tasks: Tasks; className: string; children: ReactNode }) {
+export function TaskDialog({ tasks, children }: { tasks: Tasks; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
-  return <dialog ref={dialog} className={`te-dialog ${className}`} aria-label="작업" data-testid="te" onCancel={(event) => { event.preventDefault(); void tasks.close(); }}>
-    <header className="te-head"><h2>작업</h2><button type="button" className="icon-button" aria-label="닫기" onClick={() => void tasks.close()} data-testid="te-close"><Icon name="close" size={15} /></button></header>
+  return <dialog ref={dialog} className="te-dialog" aria-label="작업" data-testid="te" onCancel={(event) => { event.preventDefault(); void tasks.close(); }}>
+    <header className="te-head"><h2 title={tasks.workspace}>{tasks.workspace.split("/").at(-1)} 의 작업</h2><button type="button" className="icon-button" aria-label="닫기" onClick={() => void tasks.close()} data-testid="te-close"><Icon name="close" size={15} /></button></header>
     {children}
   </dialog>;
 }

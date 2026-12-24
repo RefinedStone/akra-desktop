@@ -7,7 +7,7 @@ import type { VariantProps } from "../../src/renderer/scenario/scenarioBridge";
 import {
   creationNeedsConfirmation, ISSUE_CREATE_METHOD, type IssueCreationIntent, type IssueCreationOpened, type IssueCreationPreview, type IssueCreationPublished, type IssueCreationTarget,
 } from "../../src/renderer/work/issueCreation";
-import { addSpan, expectedLabels, type IssueDraftField, type IssueDraftSpan, type IssueDraftValidationError, type IssueSpanClass, shiftSpans, validationErrorText } from "../../src/renderer/work/issueDraft";
+import { addSpan, expectedLabels, type IssueDraftField, type IssueDraftSpan, type IssueDraftValidationError, type IssueSpanClass, shiftSpans } from "../../src/renderer/work/issueDraft";
 import type { GatewayRequest } from "../../src/renderer/work/notionHub";
 import "./issue.css";
 
@@ -24,17 +24,22 @@ export function useIssue({ stage, children }: VariantProps) {
   const [message, setMessage] = useState<string | null>(null);
   const [tried, setTried] = useState(stage !== "write");
   const intent = opened?.intent;
-  const editable = intent?.state === "prepared";
+  /** 보낸 요청의 답을 잃었다. 만들어졌는지 모르므로 원문과 승인을 버리고, 기록을 다시 읽는 것만 허용한다 (제품의 `unknownRequest`). */
+  const [lost, setLost] = useState(false);
+  const editable = intent?.state === "prepared" && !lost;
   const dirty = editable && (text.title !== opened!.title || text.body !== opened!.body || text.spans.length > 0);
 
   /** 처음 연 빈 칸을 잘못이라고 하지 않는다. 쓰기 시작했거나 다음으로 가려고 한 뒤에 알린다. */
   const strict = tried || dirty;
 
-  const install = (next: IssueCreationOpened) => { setOpened(next); setText({ title: next.title, body: next.body, spans: [] }); setPreview(null); };
+  const install = (next: IssueCreationOpened) => { setLost(false); setOpened(next); setText({ title: next.title, body: next.body, spans: [] }); setPreview(null); };
   const installIntent = (next: IssueCreationIntent) => setOpened((current) => current && { ...current, intent: next });
-  const perform = async <T,>(method: string, params: object, accept: (result: T) => void) => {
+  const perform = async <T,>(method: string, params: object, accept: (result: T) => void, mayHaveSent = false) => {
     setBusy(true); setMessage(null);
-    try { accept(await request<T>(method, params)); } catch (cause) { setMessage(messageOf(cause)); } finally { setBusy(false); }
+    try { accept(await request<T>(method, params)); } catch (cause) {
+      setMessage(messageOf(cause));
+      if (mayHaveSent) { setLost(true); setPreview(null); setText({ title: "", body: "", spans: [] }); }
+    } finally { setBusy(false); }
   };
   useEffect(() => { void perform<IssueCreationOpened>(ISSUE_CREATE_METHOD.open, target, install); }, [request, target]);
   useEffect(() => {
@@ -59,13 +64,14 @@ export function useIssue({ stage, children }: VariantProps) {
     if (result.status === "blocked") setPreview(result.preview);
     else if (result.status === "refused") setMessage("만들지 않았습니다. 공유본을 다시 확인하세요.");
     else installIntent(result.intent);
-  });
-  const recheck = () => perform<IssueCreationIntent>(ISSUE_CREATE_METHOD.recheck, { target, intentId: intent!.intentId }, installIntent);
+  }, true);
+  const recheck = () => (lost ? perform<IssueCreationOpened>(ISSUE_CREATE_METHOD.open, target, install)
+    : perform<IssueCreationIntent>(ISSUE_CREATE_METHOD.recheck, { target, intentId: intent!.intentId }, installIntent));
   const confirm = (url: string) => perform<IssueCreationIntent>(ISSUE_CREATE_METHOD.confirm, { target, intentId: intent!.intentId, url }, installIntent);
-  const restart = (acknowledgeUncertain: boolean) => perform<IssueCreationOpened>(ISSUE_CREATE_METHOD.restart, { target, previousIntentId: intent!.intentId, acknowledgeUncertain }, (next) => { install(next); setTried(false); });
+  const restart = (acknowledgeUncertain: boolean) => perform<IssueCreationOpened>(ISSUE_CREATE_METHOD.restart, { target, previousIntentId: intent!.intentId, acknowledgeUncertain }, (next) => { install(next); setTried(false); }, true);
   /** 원문은 이 화면에만 있다. 그래서 닫기 전에 묻는다. */
   const close = async () => { if (!dirty || await askConfirm("쓰던 이슈는 저장되지 않습니다. 닫을까요?", "닫기")) onClose(); };
-  return { name: `${target.owner}/${target.repository}`, opened, intent, editable, text, edit, mask, unmask, labels, setLabels, shared, approval, publish, recheck, confirm, restart, close, openExternal, busy, message, strict, setTried };
+  return { name: `${target.owner}/${target.repository}`, opened, intent, editable, text, edit, mask, unmask, labels, setLabels, shared, approval, publish, recheck, confirm, restart, close, openExternal, lost, busy, message, strict, setTried };
 }
 export type Issue = ReturnType<typeof useIssue>;
 
@@ -114,9 +120,8 @@ export function TitleField({ issue, focus, error }: { issue: Issue; focus: Retur
     <input ref={input} value={issue.text.title} disabled={issue.busy} onFocus={focus({ input, field: "title", offset: 0 })} onChange={(event) => issue.edit("title", event.target.value)} data-testid="ni-title" /></label>;
 }
 
-export function BodyField({ issue, focus, section, error, input: given }: { issue: Issue; focus: ReturnType<typeof useArea>["focus"]; section?: Section; error?: string; input?: RefObject<HTMLTextAreaElement | null> }) {
-  const own = useRef<HTMLTextAreaElement>(null);
-  const input = given ?? own;
+export function BodyField({ issue, focus, section, error }: { issue: Issue; focus: ReturnType<typeof useArea>["focus"]; section?: Section; error?: string }) {
+  const input = useRef<HTMLTextAreaElement>(null);
   const { body } = issue.text;
   const { start, end } = section ?? { start: 0, end: body.length };
   // 섹션 뒤의 빈 줄은 보이지 않게 두고, 고칠 때 그대로 돌려놓는다.
@@ -132,15 +137,6 @@ export const errorOf = (errors: readonly IssueDraftValidationError[] | undefined
   const found = errors?.find((each) => each.label === label && (label !== null || each.field === "title"));
   return found && (found.kind === "empty" ? "비어 있음" : found.kind === "missing" ? "없음" : "형식이 다름");
 };
-
-/** 고칠 것 목록이다. 누르면 그 자리로 간다. */
-export function Problems({ issue, go }: { issue: Issue; go(label: string | null): void }) {
-  const errors = issue.shared?.errors ?? [];
-  if (errors.length === 0 || !issue.strict) return null;
-  return <ul className="ni-problems" data-testid="ni-problems">{errors.map((error, index) => <li key={index}>
-    <button type="button" onClick={() => go(error.label)}><Icon name="alert" size={13} />{validationErrorText(error)}</button>
-  </li>)}</ul>;
-}
 
 export function SharedCopy({ issue }: { issue: Issue }) {
   const copy = issue.shared?.sharedCopy;
@@ -162,20 +158,20 @@ export function Automation({ issue }: { issue: Issue }) {
 
 /** 만든 뒤, 또는 만든 결과를 모를 때의 화면이다. */
 export function Outcome({ issue }: { issue: Issue }) {
-  const { intent, busy, name } = issue;
+  const { intent, busy, lost, name } = issue;
   const [url, setUrl] = useState("");
   const [known, setKnown] = useState(false);
   if (!intent) return null;
-  if (creationNeedsConfirmation(intent)) return <div className="ni-outcome" data-testid="ni-unsure">
+  if (lost || creationNeedsConfirmation(intent)) return <div className="ni-outcome" data-testid="ni-unsure">
     <h3><Icon name="alert" size={15} />이슈가 만들어졌는지 모릅니다</h3>
     <p>답을 받기 전에 연결이 끊겼습니다. 두 번 만들지 않으려고 다시 보내지 않았습니다.</p>
-    <button type="button" className="button primary" disabled={busy} onClick={() => void issue.recheck()} data-testid="ni-recheck">GitHub 에서 확인</button>
-    <details><summary>직접 찾았거나 새로 시작하려면</summary>
+    <button type="button" className="button primary" disabled={busy} onClick={() => void issue.recheck()} data-testid="ni-recheck">{lost ? "만든 기록 다시 읽기" : "GitHub 에서 확인"}</button>
+    {!lost && <details><summary>직접 찾았거나 새로 시작하려면</summary>
       <label className="ni-field"><span>만들어진 이슈의 주소</span><input value={url} placeholder={`https://github.com/${name}/issues/번호`} onChange={(event) => setUrl(event.target.value)} data-testid="ni-url" /></label>
       <button type="button" className="button" disabled={busy || !url.trim()} onClick={() => void issue.confirm(url.trim())} data-testid="ni-confirm">이 이슈가 맞음</button>
       <label className="ni-check"><input type="checkbox" checked={known} onChange={(event) => setKnown(event.target.checked)} data-testid="ni-ack" />이슈가 두 개가 될 수 있음을 압니다.</label>
       <button type="button" className="button" disabled={busy || !known} onClick={() => void issue.restart(true)} data-testid="ni-restart">새 이슈로 다시 쓰기</button>
-    </details>
+    </details>}
     {intent.sharedCopy && <details><summary>보낸 내용</summary><article className="ni-copy"><h3>{intent.sharedCopy.title}</h3><pre>{intent.sharedCopy.body}</pre></article></details>}
   </div>;
   return <div className="ni-outcome" data-testid="ni-done">

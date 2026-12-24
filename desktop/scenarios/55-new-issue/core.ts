@@ -28,8 +28,11 @@ const HALF = `## 현상
 
 `;
 const FULL = HALF.replace(" 관리 토큰은 shop_live_4f9a21 이다.", "").replace("## 완료 기준\n\n", "## 완료 기준\n- 동시에 온 주문 두 개 중 하나만 성공한다.\n- 재고가 0 보다 작아지지 않는다.\n");
-/** `write` 는 처음 열었을 때, `check` 는 고칠 것이 있을 때, `ready` 는 만들 수 있을 때, `unsure` 는 만든 결과를 모를 때이다. */
+/** `write` 는 처음 열었을 때, `check` 는 고칠 것이 있을 때, `ready` 는 만들 수 있을 때, `lost` 는 만들기의 답을 잃을 때, `unsure` 는 다시 열었는데 만든 결과를 모를 때이다. */
 const draftAt = (stage: string) => (stage === "write" ? { title: "", body: TEMPLATE } : stage === "check" ? { title: TITLE, body: HALF } : { title: TITLE, body: FULL });
+
+/** 내용이 다르면 값이 다르다. 길이만 같은 글을 같은 공유본으로 보지 않는다. */
+const digest = (text: string) => [...text].reduce((sum, letter) => Math.imul(sum ^ letter.codePointAt(0)!, 0x01000193) >>> 0, 0x811c9dc5).toString(16).padStart(64, "0");
 
 let sequence = 0;
 let intent: IssueCreationIntent | null = null;
@@ -71,7 +74,7 @@ function preview(text: { title: string; body: string; spans: IssueDraftSpan[] },
     copy[span.field] = copy[span.field].slice(0, span.start) + (mask ? marker : "[removed]") + copy[span.field].slice(span.end);
   }
   const errors = errorsOf(copy.title, copy.body);
-  const hash = { version: 1, sha256: `${copy.title.length}-${copy.body.length}-${text.spans.length}`.padEnd(64, "0") };
+  const hash = { version: 1, sha256: digest(JSON.stringify(copy)) };
   const approval = { sharedCopyHash: hash, policyVersion: "policy-7", templateVersion: "template-3" };
   const missingSections = errors.flatMap((error) => (error.field !== "title" && error.label ? [error.label] : []));
   const readiness: IssueDraftReadiness = { status: "assessed", assessment: {
@@ -95,14 +98,23 @@ function preview(text: { title: string; body: string; spans: IssueDraftSpan[] },
 const confirmed = (): IssueCreationIntent => (intent = { ...intent!, state: "confirmed", created: { issue: { ...reference, issueId: "I_231" }, locator: { owner: "example", repository: "shop-api", number: 231 }, url: RESULT_URL } });
 
 function issue(method: string, params: unknown, stage: string): GatewayAnswer | undefined {
-  const input = params as { text: { title: string; body: string; spans: IssueDraftSpan[] }; expectedLabels?: string[] };
+  const input = params as { text: { title: string; body: string; spans: IssueDraftSpan[] }; expectedLabels?: string[]; intentId?: string; approval?: unknown };
   switch (method) {
     case "akra/issue/create/open": return { result: opened(stage) };
     case "akra/issue/create/preview": return { result: preview(input.text, input.expectedLabels ?? []) };
     case "akra/issue/create/publish": {
+      // Gateway 와 같은 순서로 막는다: 지금 의도인가, 이미 보냈는가, 승인이 지금 공유본의 것인가.
+      const refused = (reason: string) => ({ result: { status: "refused", reason } });
+      if (!intent || input.intentId !== intent.intentId) return refused("intent_not_current");
+      if (intent.state !== "prepared") return refused("intent_requires_confirmation");
       const checked = preview(input.text, []);
       if (!checked.approval) return { result: { status: "blocked", preview: checked } };
+      if (JSON.stringify(input.approval) !== JSON.stringify(checked.approval)) return refused("approval_mismatch");
       if (checked.preview.status === "ready") intent = { ...intent!, sharedCopy: checked.preview.sharedCopy };
+      if (stage === "lost") {
+        intent = { ...intent, state: "needs_confirmation" };
+        return { error: { code: -32000, message: "답을 받기 전에 연결이 끊겼습니다." } };
+      }
       return { result: { status: "confirmed", intent: confirmed() } };
     }
     case "akra/issue/create/recheck": case "akra/issue/create/confirm": return { result: confirmed() };
