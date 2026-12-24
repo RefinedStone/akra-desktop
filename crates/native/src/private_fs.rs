@@ -15,6 +15,21 @@ pub const WINDOWS_GENERIC_WRITE: u32 = 0x4000_0000;
 pub const WINDOWS_READ_CONTROL: u32 = 0x0002_0000;
 pub const WINDOWS_WRITE_DAC: u32 = 0x0004_0000;
 
+const IDENTITY_ATTEMPTS: usize = 8;
+const IDENTITY_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(5);
+
+/// The identity check compares timestamps too, so a concurrent writer can fail it once. A replaced object
+/// fails every attempt.
+pub fn retry_identity(mut check: impl FnMut() -> Result<()>) -> Result<()> {
+    for _ in 1..IDENTITY_ATTEMPTS {
+        if check().is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(IDENTITY_RETRY_DELAY);
+    }
+    check()
+}
+
 pub fn validate_windows_path_identity(path: &Path, opened: &File, directory: bool) -> Result<()> {
     validate_windows_path_identity_only(path, opened, directory)?;
     validate_windows_owner(path, opened)
@@ -1151,5 +1166,24 @@ mod shared_directory_tests {
             assert!(validate_windows_shared_directory_snapshots(invalid, valid).is_err());
             assert!(validate_windows_shared_directory_snapshots(invalid, invalid).is_err());
         }
+    }
+
+    #[test]
+    fn identity_retry_accepts_a_transient_failure_and_returns_a_lasting_one() {
+        let mut calls = 0;
+        let mut fail_first = |failures: usize| {
+            calls = 0;
+            let result = retry_identity(|| {
+                calls += 1;
+                anyhow::ensure!(calls > failures, "identity changed");
+                Ok(())
+            });
+            (result.map_err(|error| error.to_string()), calls)
+        };
+        assert_eq!(fail_first(2), (Ok(()), 3));
+        assert_eq!(
+            fail_first(usize::MAX),
+            (Err("identity changed".into()), IDENTITY_ATTEMPTS)
+        );
     }
 }

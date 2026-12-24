@@ -552,6 +552,76 @@ fn fixture_root(label: &str) -> PathBuf {
 }
 
 #[test]
+fn path_search_skips_a_directory_with_the_name_of_the_program() {
+    let root = fixture_root("path-directory-candidate");
+    let second = root.join("second");
+    fs::create_dir_all(root.join("first").join("codex")).expect("directory should be created");
+    fs::create_dir(&second).expect("bin should be created");
+    let program = second.join(&super::executable_names("codex")[0]);
+    write_executable_bytes(&program, b"fixture");
+    let path = std::env::join_paths([root.join("first"), second]).unwrap();
+
+    let found = super::resolve_from_path_with_policy(
+        "codex",
+        &path,
+        &root.join("workspace"),
+        ExecutableTrustPolicy::AllowUntrusted,
+    );
+    assert_eq!(found.unwrap(), fs::canonicalize(&program).unwrap());
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_process_that_starts_in_the_file_system_root_does_not_distrust_the_whole_drive() {
+    let home = fixture_root("root-start-folder");
+    let program = fs::canonicalize(&home).unwrap().join("codex");
+    let drive = home.ancestors().last().unwrap();
+
+    assert!(!super::path_is_untrusted(
+        &program,
+        &super::untrusted_roots(drive)
+    ));
+    assert!(super::path_is_untrusted(
+        &program,
+        &super::untrusted_roots(&home)
+    ));
+    let _ = fs::remove_dir_all(home);
+}
+
+// A home folder changes often. The check compares the times of two handles.
+#[cfg(windows)]
+#[test]
+fn a_file_created_in_a_folder_does_not_change_the_identity_of_the_folder() {
+    let root = fixture_root("busy-parent");
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let results = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for index in 0.. {
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                let file = root.join(format!("busy-{}", index % 8));
+                let _ = fs::write(&file, b"x");
+                let _ = fs::remove_file(file);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        let results = (0..2000)
+            .filter_map(|_| super::validate_ancestor_directory(&root).err())
+            .map(|error| format!("{error:#}"))
+            .collect::<Vec<_>>();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        results
+    });
+    // This check does not decide who can write to the user's own folder.
+    let changed = results
+        .iter()
+        .find(|error| !error.contains("grants mutation rights"));
+    assert_eq!(changed, None);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn workspace_source_root_remains_untrusted_after_crate_extraction() {
     let context = fixture_root("native-source-boundary");
     let workspace = fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap();

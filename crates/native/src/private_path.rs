@@ -5,8 +5,6 @@ use anyhow::{Context, Result, bail};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
-use std::time::Duration;
-
 mod pinned_directory;
 pub use pinned_directory::PinnedPrivateDirectory;
 
@@ -343,13 +341,11 @@ mod platform {
     use crate::private_fs::{
         WINDOWS_FILE_FLAG_BACKUP_SEMANTICS, WINDOWS_FILE_FLAG_OPEN_REPARSE_POINT,
         WINDOWS_FILE_SHARE_ALL, WINDOWS_GENERIC_READ, WINDOWS_READ_CONTROL, WINDOWS_WRITE_DAC,
-        set_windows_private_acl, validate_windows_path_identity,
+        retry_identity, set_windows_private_acl, validate_windows_path_identity,
         validate_windows_path_identity_only, validate_windows_private_owner_and_acl,
     };
     use std::os::windows::fs::OpenOptionsExt;
     use std::path::Component;
-    const TRANSIENT_ATTEMPTS: usize = 8;
-    const TRANSIENT_DELAY: Duration = Duration::from_millis(5);
 
     pub(super) fn open_runtime_with_privacy(
         runtime: &Path,
@@ -525,18 +521,6 @@ mod platform {
                 validate_windows_path_identity_only(path, directory, true)
             }
         })
-    }
-
-    fn retry_identity(mut check: impl FnMut() -> Result<()>) -> Result<()> {
-        for attempt in 0..TRANSIENT_ATTEMPTS {
-            match check() {
-                Err(_) if attempt + 1 < TRANSIENT_ATTEMPTS => {
-                    std::thread::sleep(TRANSIENT_DELAY);
-                }
-                result => return result,
-            }
-        }
-        unreachable!("bounded identity validation returns")
     }
 }
 
