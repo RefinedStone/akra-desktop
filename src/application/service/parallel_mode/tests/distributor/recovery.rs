@@ -1080,6 +1080,52 @@ fn passive_readiness_inspection_does_not_recover_or_mutate_refresh_orders() {
     );
 }
 
+#[test]
+fn readiness_recovery_keeps_the_refresh_order_of_a_live_worker() {
+    let repo = TempGitRepo::new("live-refresh-order");
+    let service = test_parallel_mode_service();
+    let lease = service
+        .acquire_slot_lease(
+            &repo.workspace_dir(),
+            sample_lease_request("task-1", "Task One", "agent-1", "task-one"),
+        )
+        .expect("slot lease should be acquired");
+    service
+        .mark_workspace_slot_running(&lease.worktree_path)
+        .expect("slot should transition to running");
+    let contract = service
+        .begin_workspace_official_completion(
+            &lease.worktree_path,
+            "turn-live-refresh",
+            None,
+            Some("Completed and waiting for its refresh turn."),
+            Some("cargo test passed"),
+            None,
+        )
+        .expect("official completion should be captured")
+        .expect("the running slot should report its completion");
+    service
+        .mark_workspace_official_completion_refreshing(&lease.worktree_path)
+        .expect("ledger refreshing should be recorded");
+
+    service.inspect_readiness(
+        &repo.workspace_dir(),
+        &PlanningRuntimeProjection::ready("prompt".into(), "queue".into(), None)
+            .with_workspace_present(true),
+    );
+
+    assert_eq!(
+        SqlitePlanningAuthorityAdapter::acquire_official_refresh_claim(
+            &repo.workspace_dir(),
+            contract.refresh_order,
+            "live-worker",
+        )
+        .expect("the refresh claim should be readable"),
+        PlanningAuthorityOfficialRefreshClaimStatus::Acquired,
+        "recovery must not skip the order of a worker that still waits for its turn"
+    );
+}
+
 // official completion refresh order는 worker가 실제 완료를 보고하는 순서와 별도로
 // 예약된 순서를 따라야 한다. 늦게 시작한 completion이 먼저 보고되어도 feed와
 // distributor queue가 stable ordering을 유지하도록 reservation 값을 보존한다.

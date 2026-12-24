@@ -24,9 +24,8 @@ use crate::domain::parallel_mode::{
     ParallelModeDispatchCommandSnapshot, ParallelModeDispatchTaskCandidate,
     ParallelModeOrchestratorStateMachine, ParallelModePoolResetPolicy, ParallelModePoolResetReport,
     ParallelModePoolSlotState, ParallelModeReadinessSnapshot, ParallelModeReadinessState,
-    ParallelModeRuntimeEvent, ParallelModeRuntimeEventsSnapshot, ParallelModeSlotLeaseSnapshot,
-    ParallelModeSlotLeaseState, ParallelModeSupervisorSnapshot, PrValidationRecord,
-    PrValidationRecordKey,
+    ParallelModeRuntimeEvent, ParallelModeRuntimeEventsSnapshot, ParallelModeSlotLeaseState,
+    ParallelModeSupervisorSnapshot, PrValidationRecord, PrValidationRecordKey,
 };
 use crate::domain::planning::PlanningOfficialCompletionRefreshContract;
 use crate::domain::planning::PriorityQueueTask;
@@ -615,24 +614,6 @@ impl ParallelModeService {
         &self,
         workspace_dir: &str,
     ) -> Result<Option<u64>, String> {
-        self.reserve_workspace_official_completion_refresh_order_inner(workspace_dir, None)
-    }
-
-    pub(crate) fn reserve_workspace_official_completion_refresh_order_for_lease(
-        &self,
-        expected_lease: &ParallelModeSlotLeaseSnapshot,
-    ) -> Result<Option<u64>, String> {
-        self.reserve_workspace_official_completion_refresh_order_inner(
-            &expected_lease.worktree_path,
-            Some(expected_lease),
-        )
-    }
-
-    fn reserve_workspace_official_completion_refresh_order_inner(
-        &self,
-        workspace_dir: &str,
-        expected_lease: Option<&ParallelModeSlotLeaseSnapshot>,
-    ) -> Result<Option<u64>, String> {
         let mutation_lock = acquire_pool_mutation_lock(
             self.planning_authority.as_ref(),
             self.parallel_runtime.as_ref(),
@@ -647,9 +628,6 @@ impl ParallelModeService {
             return Ok(None);
         };
         mutation_lock.verify_pool_root(&resolution.context.pool_root)?;
-        if expected_lease.is_some_and(|expected| !resolution.lease.same_generation_as(expected)) {
-            return Ok(None);
-        }
         if resolution.lease.state != ParallelModeSlotLeaseState::Running {
             return Ok(None);
         }

@@ -1700,33 +1700,10 @@ pub fn run_parallel_dispatch_official_completion(
     // either wins before every bounded write, or waits for this accepted capture to finish.
     // Do not recheck is_current or acquire an epoch permit inside this commit guard.
     let capture = with_verification_commit(continuation.as_ref(), || {
-        let refresh_order = match turn_service
-            .reserve_official_completion_refresh_order_for_lease(&request.expected_lease)
-        {
-            Ok(Some(order)) => order,
-            Ok(None) => {
-                return Err(ParallelDispatchOfficialCompletionOutcome::failed(vec![
-                    format!(
-                        "parallel worker completion skipped official refresh because no running slot lease was found / task: {}",
-                        request.handoff_task.task_title
-                    ),
-                ]));
-            }
-            Err(error) => {
-                turn_service
-                    .mark_official_completion_failed_for_lease(&request.expected_lease, &error);
-                return Err(ParallelDispatchOfficialCompletionOutcome::failed(vec![
-                    format!(
-                        "parallel worker completion could not reserve official refresh order / task: {} / {error}",
-                        request.handoff_task.task_title
-                    ),
-                ]));
-            }
-        };
         let completion_report = match turn_service.begin_official_completion_for_lease(
             &request.expected_lease,
             &turn_completed.receipt.turn_id,
-            Some(refresh_order),
+            None,
             Some(latest_main_reply),
             Some(&validation_summary),
         ) {
@@ -1752,9 +1729,9 @@ pub fn run_parallel_dispatch_official_completion(
         };
         let refreshing_notice =
             turn_service.mark_official_completion_refreshing_for_lease(&request.expected_lease);
-        Ok((refresh_order, completion_report, refreshing_notice))
+        Ok((completion_report, refreshing_notice))
     });
-    let (refresh_order, completion_report, refreshing_notice) = match capture {
+    let (completion_report, refreshing_notice) = match capture {
         Some(Ok(captured)) => captured,
         Some(Err(outcome)) => return outcome,
         None => {
@@ -1837,7 +1814,7 @@ pub fn run_parallel_dispatch_official_completion(
                     "planning_workspace": &request.planning_workspace_directory,
                     "worktree": &request.worktree_directory,
                     "task_id": &request.handoff_task.task_id,
-                    "refresh_order": refresh_order,
+                    "refresh_order": completion_report.refresh_order,
                     "detail": &detail,
                 })
             });
@@ -1859,7 +1836,7 @@ pub fn run_parallel_dispatch_official_completion(
                 "planning_workspace": &request.planning_workspace_directory,
                 "worktree": &request.worktree_directory,
                 "task_id": &request.handoff_task.task_id,
-                "refresh_order": refresh_order,
+                "refresh_order": completion_report.refresh_order,
                 "blocked_reason": detail,
                 "worker_summary": outcome.worker_summary,
             })
@@ -1887,7 +1864,7 @@ pub fn run_parallel_dispatch_official_completion(
                 "planning_workspace": &request.planning_workspace_directory,
                 "worktree": &request.worktree_directory,
                 "task_id": &request.handoff_task.task_id,
-                "refresh_order": refresh_order,
+                "refresh_order": completion_report.refresh_order,
                 "blocked_reason": detail,
                 "worker_summary": outcome.worker_summary,
             })
@@ -1922,7 +1899,7 @@ pub fn run_parallel_dispatch_official_completion(
                     "planning_workspace": &request.planning_workspace_directory,
                     "worktree": &request.worktree_directory,
                     "task_id": &request.handoff_task.task_id,
-                    "refresh_order": refresh_order,
+                    "refresh_order": completion_report.refresh_order,
                     "authority_refresh_outcome": authority_refresh_outcome,
                     "durable_proof": proof.label(),
                     "notice_count": notices.len(),
@@ -1951,7 +1928,7 @@ pub fn run_parallel_dispatch_official_completion(
                     "planning_workspace": &request.planning_workspace_directory,
                     "worktree": &request.worktree_directory,
                     "task_id": &request.handoff_task.task_id,
-                    "refresh_order": refresh_order,
+                    "refresh_order": completion_report.refresh_order,
                     "authority_refresh_outcome": authority_refresh_outcome,
                     "failure_stage": stage.label(),
                     "notice_count": notices.len(),
