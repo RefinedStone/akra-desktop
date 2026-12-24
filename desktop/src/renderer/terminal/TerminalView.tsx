@@ -17,8 +17,8 @@ export interface TerminalViewProps {
   visible: boolean;
   onOpened(info: { cwd: string; shell: string }): void;
   onExited(exitCode: number): void;
-  /** 고른 출력이다. 고른 것이 없으면 빈 글이다. */
-  onSelection(text: string): void;
+  /** 고른 출력이 생기거나 없어졌다. 글은 쓸 때 읽는다: 새 출력이 고른 줄을 바꾸거나 밀어낼 수 있다. */
+  onSelection(read: (() => string) | null): void;
 }
 
 const WINDOWS = navigator.userAgent.includes("Windows"), MAC = navigator.userAgent.includes("Mac");
@@ -76,7 +76,17 @@ export function TerminalView({ bridge, cwd, visible, onOpened, onExited, onSelec
       // 붙여넣기는 브라우저의 기본 동작에 맡긴다. xterm 이 그 paste 이벤트를 받는다.
       return key === null;
     });
-    const selection = terminal.onSelectionChange(() => callbacks.current.onSelection(terminal.getSelection()));
+    let selected = false;
+    const syncSelection = () => {
+      if (terminal.hasSelection() === selected) return;
+      selected = !selected;
+      callbacks.current.onSelection(selected ? () => terminal.getSelection() : null);
+    };
+    // xterm 은 두 때에 선택 이벤트를 보내지 않는다: 새 출력이 고른 줄을 스크롤백 밖으로 밀어낼 때, 그리고 선택을 푼 뒤
+    // 같은 글을 다시 고를 때. 그래서 출력을 받은 뒤와 마우스를 놓은 뒤에도 맞춘다.
+    const selection = [terminal.onSelectionChange(syncSelection), terminal.onWriteParsed(syncSelection)];
+    const syncAfterMouse = () => window.setTimeout(syncSelection);
+    document.addEventListener("mouseup", syncAfterMouse);
     try {
       const webgl = new WebglAddon();
       webgl.onContextLoss(() => webgl.dispose());
@@ -140,7 +150,8 @@ export function TerminalView({ bridge, cwd, visible, onOpened, onExited, onSelec
       unsubscribeData();
       unsubscribeExit();
       input.dispose();
-      selection.dispose();
+      for (const listener of selection) listener.dispose();
+      document.removeEventListener("mouseup", syncAfterMouse);
       resize.dispose();
       if (idRef.current !== null) bridge.close(idRef.current);
       idRef.current = null;
