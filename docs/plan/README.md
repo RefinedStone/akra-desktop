@@ -69,5 +69,5 @@ Plans are not implementation truth. Read each plan's status line and evidence da
 | 47 | [47. 대화 입력창 정리](47-composer-layout.md) | 완료 | 2026-12-23 |
 | 48 | [48. 패널 이동과 위 막대 정리](48-panel-navigation.md) | 완료 | 2026-12-23 |
 | 49 | [49. 변경 패널의 조작 줄 줄이기](49-review-panel.md) | 완료 | 2026-12-23 |
-| 50 | [50. 루트 crate 를 계층 crate 로 나누기](50-crate-layers.md) | 결정됨 | 2026-12-23 |
+| 50 | [50. 루트 crate 를 계층 crate 로 나누기](50-crate-layers.md) | 완료 | 2026-12-24 |
 | 51 | [51. 목표 패널에서 지금 할 일 하나만 크게 보이기](51-goal-panel.md) | 완료 | 2026-12-24 |
