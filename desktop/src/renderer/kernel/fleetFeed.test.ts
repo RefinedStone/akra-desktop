@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { AttentionItem } from "../../shared/kernel-protocol/generated";
+import { KERNEL_PROTOCOL_VERSION, type AttentionItem } from "../../shared/kernel-protocol/generated";
+import { JsonRpcClient } from "../rpc/jsonRpcClient";
 import { useDesktopStore } from "../session/desktopStore";
 import { FLEET_READ_MS, observeFleet, refreshFleet, useFleetFeed } from "./fleetFeed";
+import { KernelConnection } from "./kernelConnection";
 
 vi.mock("../session/uiStore", () => ({ toast: vi.fn() }));
 
@@ -60,11 +62,62 @@ test("연결된 저장소는 커널이 알린 값을 쓰고, 연결을 옮겨도
   expect(known()["/b"]).toEqual(["read-/b"]);
 });
 
-test("연결된 저장소를 읽지 못하면 옛 목록을 남기지 않는다", async () => {
-  kernel("/a", "attached", [item("live")]);
+/** 실제 연결 코드이다. 저장소를 옮길 때의 중간 상태까지 저장소에 그대로 나온다. */
+function kernelHarness(attention: (workspace: string) => AttentionItem[] | null) {
+  let workspace = "";
+  const client = new JsonRpcClient((text) => {
+    const { id, method, params } = JSON.parse(text) as { id: number; method: string; params: { workspace?: string } };
+    if (method === "akra/kernel/attach") workspace = params.workspace!;
+    const items = attention(workspace);
+    const answer = method === "akra/kernel/attach" ? { result: { client_id: "c", kernel: `kernel-${workspace}`, protocol_version: KERNEL_PROTOCOL_VERSION } }
+      : method === "akra/kernel/query" && !items ? { error: { code: -32013, message: "unavailable" } } : { result: { type: "attention", items } };
+    queueMicrotask(() => client.handleText(JSON.stringify({ jsonrpc: "2.0", id, ...answer })));
+  });
+  const connected = new KernelConnection(client, { getKernel: () => useDesktopStore.getState().kernel, setKernel: (next) => useDesktopStore.setState({ kernel: next }) });
+  connected.connectionChanged(true);
+  return connected;
+}
+
+test("저장소를 옮기면 떠난 저장소의 목록이 남고, 새 저장소의 빈 목록이 그것을 지우지 않는다", async () => {
+  const kernels = kernelHarness((workspace) => (workspace === "/a" ? [item("live")] : []));
   stop = observeFleet(request as never);
+  await kernels.show("/a", ["issue_attention"]);
   await settle();
-  kernel("/a", "attached", null);
+  expect(known()["/a"]).toEqual(["live"]);
+  const states: unknown[] = [];
+  const unsubscribe = useFleetFeed.subscribe(() => states.push(known()["/a"]));
+  await kernels.show("/b", ["issue_attention"]);
+  await settle();
+  unsubscribe();
+  expect(states.every((each) => JSON.stringify(each) === '["live"]')).toBe(true);
+  expect(known()).toEqual({ "/a": ["live"], "/b": [] });
+});
+
+test("옮긴 저장소의 첫 조회가 실패하면 그 저장소만 거두고, 떠나면 다시 읽는다", async () => {
+  const kernels = kernelHarness((workspace) => (workspace === "/a" ? [item("live")] : null));
+  stop = observeFleet(request as never);
+  await kernels.show("/a", ["issue_attention"]);
+  await settle();
+  expect(known()).toEqual({ "/a": ["live"], "/b": ["read-/b"] });
+  await kernels.show("/b", ["issue_attention"]);
+  await settle();
+  expect(known()).toEqual({ "/a": ["live"] });
+  await vi.advanceTimersByTimeAsync(FLEET_READ_MS);
+  expect(known()).not.toHaveProperty("/b");
+  await kernels.show("/a", ["issue_attention"]);
+  await settle();
+  expect(known()).toEqual({ "/a": ["live"], "/b": ["read-/b"] });
+});
+
+test("연결된 저장소를 읽지 못하게 되면 옛 목록을 남기지 않는다", async () => {
+  let answers = true;
+  const kernels = kernelHarness(() => (answers ? [item("live")] : null));
+  stop = observeFleet(request as never);
+  await kernels.show("/a", ["issue_attention"]);
+  await settle();
+  answers = false;
+  kernels.refreshAttention();
+  await settle();
   expect(known()).toEqual({ "/b": ["read-/b"] });
 });
 

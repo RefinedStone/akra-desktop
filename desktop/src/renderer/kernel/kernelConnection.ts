@@ -155,6 +155,8 @@ export interface KernelView {
   issueAttention: IssueDecisionAttention[];
   /** null means not yet read or unavailable; never pretend it is empty. */
   attentionItems: readonly AttentionItem[] | null;
+  /** 마지막 조회가 실패했다. 저장소를 옮기거나 아직 읽지 않아서 null 인 것과 구별한다. */
+  attentionFailed?: boolean;
   /** 현재 조회로 검증한 중재 결과 알림이다. 열린 결정 목록과 별도로 보관한다. */
   issueArbiterNotices: IssueDecisionAttention[];
 }
@@ -396,7 +398,7 @@ export class KernelConnection {
     this.interests = next;
     if (attentionChanged || !sameWorkspace) {
       this.attentionRequest += 1;
-      this.store.setKernel({ ...this.store.getKernel(), attentionItems: null });
+      this.store.setKernel({ ...this.store.getKernel(), attentionItems: null, attentionFailed: false });
     }
     if (overviewChanged || !sameWorkspace) {
       this.overviewGeneration += 1;
@@ -1180,9 +1182,9 @@ export class KernelConnection {
       const result = await this.client.request<Extract<KernelQueryAnswer, { type: "attention" }>>(KERNEL_METHOD.query, { query: { type: "attention" } });
       if (!current()) return;
       if (result.type !== "attention" || !Array.isArray(result.items)) throw new Error("invalid attention response");
-      this.store.setKernel({ ...this.store.getKernel(), attentionItems: result.items });
+      this.store.setKernel({ ...this.store.getKernel(), attentionItems: result.items, attentionFailed: false });
     } catch {
-      if (current()) this.store.setKernel({ ...this.store.getKernel(), attentionItems: null });
+      if (current()) this.store.setKernel({ ...this.store.getKernel(), attentionItems: null, attentionFailed: true });
     }
   }
 

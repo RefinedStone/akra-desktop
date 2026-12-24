@@ -25,7 +25,7 @@ await writeFile(listing,records.map(record => JSON.stringify(record)).join("\n")
 const item = path => ({id:"task:shared:r1", revision:"r1", subject:{kind:"task",id:"shared"},cause:"task_proposed",
   summary:path === a ? "First repository demand" : "Second repository demand", next:[{step:"ask_user"}]});
 const key = path => path === a ? "kernel-A" : "kernel-B";
-let active, failed = false, changed = false, bDone = false;
+let active, failed = false, changed = false, bDone = false, aSilent = false;
 const attaches = [];
 const endpoint = uniqueTestEndpoint();
 const gateway = await startFakeGateway(endpoint,[listing,INTERRUPTED_TURN_RECORDING],{kernel:{kernel:"fleet",queries:{},onRequest(method,params) {
@@ -35,7 +35,7 @@ const gateway = await startFakeGateway(endpoint,[listing,INTERRUPTED_TURN_RECORD
   }
   if (method === "akra/kernel/fleet_attention") {
     assert([a,b].includes(params.workspace));
-    return failed && params.workspace === b ? {error:{code:-32013,message:"unavailable"}} :
+    return (failed && params.workspace === b) || (aSilent && params.workspace === a) ? {error:{code:-32013,message:"unavailable"}} :
       {result:{kernel:key(params.workspace),items:bDone && params.workspace === b ? [] : [item(params.workspace)]}};
   }
   if (params.query?.type === "attention") return {result:{type:"attention",items:[{...item(active),...(changed && active === a ? {summary:"Changed in the attached repository"} : {})}]}};
@@ -94,12 +94,17 @@ try {
   assert.deepEqual(attaches,[a],"background reads never attach another kernel");
   failed = changed = false;
   await page.getByRole("button",{name:"새로 고침",exact:true}).click();
+  await total.getByText("할 일 2개").waitFor();
+  // 저장소를 옮기는 동안 떠난 저장소는 다시 읽히지 않는다. 마지막으로 확인한 목록이 남아야 한다.
+  aSilent = true;
   await other.getByRole("button",{name:"작업 열기"}).click();
   await page.getByTestId("task-editor-select").waitFor();
   await page.waitForFunction(() => document.querySelector('[data-testid="task-editor-select"]')?.value === "shared");
   assert.equal(await page.getByTestId("task-editor").locator("input").evaluateAll(nodes=>nodes.some(n=>n.value === "Second repository demand")),true);
   assert.deepEqual(attaches,[a,b]);
   await page.getByRole("button",{name:"작업 편집 닫기"}).click();
+  await selected.getByText(item(a).summary).waitFor({timeout:5000});
+  assert.equal(await badge.innerText(),"2");
   await other.getByText(/^고정 · /).waitFor();
   assert.equal(await selected.getByText(/^고정 · /).count(),0);
   assert.equal(gateway.receivedMethods.some(method=>["akra/kernel/command","turn/start","turn/steer"].includes(method)),false);

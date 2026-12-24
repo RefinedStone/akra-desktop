@@ -43,10 +43,12 @@ export function observeFleet(request: GatewayRequest): () => void {
     if (read === undefined) reads.delete(path); else reads.set(path, read);
     useFleetFeed.setState({ reads });
   };
-  /** 연결된 저장소이고 커널이 항목을 알렸다. 이 값이 가장 새롭다. */
+  /** 연결된 저장소의 조회가 실패했다. 옛 목록을 지금의 목록으로 보이지 않는다. */
+  const failed = ({ kernel }: DesktopState) => kernel.phase === "failed" || (kernel.phase === "attached" && kernel.attentionFailed === true);
+  /** 연결된 저장소이고 커널의 답을 이미 안다: 항목이거나 실패이다. 그 답이 가장 새롭다. */
   const isLive = (path: string) => {
-    const { kernel } = useDesktopStore.getState();
-    return kernel.phase === "attached" && kernel.workspace === path && kernel.attentionItems !== null;
+    const state = useDesktopStore.getState();
+    return state.kernel.workspace === path && (failed(state) || (state.kernel.phase === "attached" && state.kernel.attentionItems !== null));
   };
 
   // 한 번에 하나만 읽는다: Gateway 의 연결 하나를 다른 요청과 함께 쓴다.
@@ -98,13 +100,11 @@ export function observeFleet(request: GatewayRequest): () => void {
     }
     if (state.kernel !== before.kernel) {
       mirror(state);
-      // 알고 있던 것을 잃었다. 옛 목록을 지금의 목록으로 보이지 않는다. 연결을 옮기는 동안에는 남긴다.
-      const lost = before.kernel.phase === "attached" && before.kernel.attentionItems !== null && state.kernel.workspace === before.kernel.workspace
-        && state.kernel.attentionItems === null && (state.kernel.phase === "attached" || state.kernel.phase === "failed");
-      if (lost && state.kernel.workspace) put(state.kernel.workspace, undefined);
+      // 저장소를 옮기는 동안의 null 은 실패가 아니다. 마지막으로 확인한 목록을 남긴다.
+      if (failed(state) && !failed(before) && state.kernel.workspace) put(state.kernel.workspace, undefined);
     }
     if (!connected(before)) everything(true);
-    else if (state.folders !== before.folders) unread(state);
+    else if (state.folders !== before.folders || state.kernel.workspace !== before.kernel.workspace) unread(state);
   });
   const timer = window.setInterval(() => { if (!document.hidden && !running) everything(false); }, FLEET_READ_MS);
   const visible = () => { if (!document.hidden && Date.now() - lastAll >= FLEET_READ_MS) everything(false); };
