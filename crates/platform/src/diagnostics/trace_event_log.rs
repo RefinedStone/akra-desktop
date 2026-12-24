@@ -1902,7 +1902,6 @@ fn planning_trace_filter() -> String {
     format!(
         "{AKRA_EVENT_TARGET}=debug,\
          akra_services::application::service::planning=trace,\
-         akra_ade::adapter::inbound::tui::app::turn_submission_runtime::post_turn_execution=trace,\
          akra_outbound::adapter::outbound::app_server::planning_worker=trace,\
          akra_outbound::adapter::outbound::app_server=debug,\
          {WORKSPACE_TARGET_PREFIX}=info,warn"

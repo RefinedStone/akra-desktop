@@ -1,7 +1,7 @@
 use crate::application::port::inbound::planning_admin_port::PlanningAdminMutationRefusal;
 use crate::domain::planning::validate_planning_draft_name;
 use askama::Template;
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
@@ -25,7 +25,7 @@ pub(super) fn encode_uri_component(value: &str) -> String {
 
 /*
  * local admin session에 CSRF token이 있는지 보장하고, template/JSON bootstrap이 쓸 값을 반환한다.
- * admin API에는 server-side session store가 없으므로 page, HTMX call, JSON handler 모두 per-form server state 대신
+ * admin API에는 server-side session store가 없으므로 page와 JSON handler 모두 per-form server state 대신
  * 같은 cookie-backed double-submit token을 사용한다.
  */
 pub(super) fn ensure_csrf_cookie(jar: CookieJar) -> (CookieJar, String) {
@@ -40,7 +40,7 @@ pub(super) fn ensure_csrf_cookie(jar: CookieJar) -> (CookieJar, String) {
     let cookie = Cookie::build((CSRF_COOKIE_NAME, token.clone()))
         .path("/")
         .same_site(SameSite::Strict)
-        // JSON/HTMX client가 cookie 값을 x-csrf-token으로 mirror해야 하므로 JavaScript가 읽을 수 있어야 한다.
+        // JSON client가 cookie 값을 x-csrf-token으로 mirror해야 하므로 JavaScript가 읽을 수 있어야 한다.
         .http_only(false)
         .build();
     (jar.add(cookie), token)
@@ -62,7 +62,7 @@ pub(super) fn verify_form_csrf(
     }
 }
 
-// cookie token을 x-csrf-token header로 반사하는 JSON/HTMX mutation을 검증한다.
+// cookie token을 x-csrf-token header로 반사하는 JSON mutation을 검증한다.
 pub(super) fn verify_header_csrf(
     jar: &CookieJar,
     headers: &HeaderMap,
@@ -94,14 +94,6 @@ fn new_csrf_token() -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-// full-page response 대신 fragment rendering을 선택하기 전에 정확한 HTMX request marker를 확인한다.
-pub(super) fn is_htmx_request(headers: &HeaderMap) -> bool {
-    headers
-        .get("hx-request")
-        // HTMX의 표준 lowercase true만 fragment path로 들어간다. 다른 변형은 full page로 fallback한다.
-        .is_some_and(|value| value == HeaderValue::from_static("true"))
-}
-
 // full admin page를 render하고, 새로 발급된 CSRF cookie 같은 CookieJar mutation을 함께 전달한다.
 pub(super) fn render_html<T: Template>(
     jar: CookieJar,
@@ -109,14 +101,6 @@ pub(super) fn render_html<T: Template>(
 ) -> std::result::Result<Response, StatusCode> {
     let body = template.render().map_err(internal_server_error)?;
     Ok((jar, Html(body)).into_response())
-}
-
-// HTMX fragment는 cookie mutation 없이 render한다. caller는 page bootstrap이 CSRF를 설정한 뒤 이 helper를 쓴다.
-pub(super) fn render_fragment<T: Template>(
-    template: T,
-) -> std::result::Result<Response, StatusCode> {
-    let body = template.render().map_err(internal_server_error)?;
-    Ok(Html(body).into_response())
 }
 
 // 공통 inbound error adapter다. 자세한 diagnostic은 server-side에 남기고 외부에는 500 response만 노출한다.

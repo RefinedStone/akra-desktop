@@ -405,7 +405,7 @@ fn file_sync_guard_blocks_late_runtime_lease_and_queue_projection() {
     let fixture = TestAdminFixture::new("admin-file-sync-guard-first");
     fixture
         .authority_port
-        .acquire_admin_file_sync_guard(
+        .acquire_admin_authority_mutation_guard(
             &fixture.workspace.path,
             "file-sync-owner",
             "export planning support files",
@@ -443,7 +443,7 @@ fn file_sync_guard_blocks_late_runtime_lease_and_queue_projection() {
 
     fixture
         .authority_port
-        .release_admin_file_sync_guard(&fixture.workspace.path, "file-sync-owner")
+        .release_admin_authority_mutation_guard(&fixture.workspace.path, "file-sync-owner")
         .expect("file sync guard should release");
     fixture
         .authority_port

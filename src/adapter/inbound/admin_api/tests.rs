@@ -1,6 +1,6 @@
 use super::helpers::{
-    encode_uri_component, ensure_csrf_cookie, internal_server_error, is_htmx_request,
-    notice_location, render_fragment, render_html, verify_form_csrf, verify_header_csrf,
+    encode_uri_component, ensure_csrf_cookie, internal_server_error, notice_location, render_html,
+    verify_form_csrf, verify_header_csrf,
 };
 use super::pages::{draft_mutation_path, extract_file_updates, nav_for_kind};
 use super::security::{ADMIN_TOKEN_HEADER, AdminSecurityConfig, verify_local_admin_request};
@@ -510,16 +510,13 @@ fn encoded_form(fields: &[(&str, &str)]) -> String {
         .join("&")
 }
 
-fn html_form_request(uri: &str, body: String, cookie: Option<&str>, htmx: bool) -> Request<Body> {
+fn html_form_request(uri: &str, body: String, cookie: Option<&str>) -> Request<Body> {
     let mut builder = admin_request_builder()
         .method(Method::POST)
         .uri(uri)
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
     if let Some(cookie) = cookie {
         builder = builder.header(header::COOKIE, cookie);
-    }
-    if htmx {
-        builder = builder.header("HX-Request", "true");
     }
     builder
         .body(Body::from(body))
@@ -619,7 +616,7 @@ fn admin_server_arg_parser_accepts_default_and_port_only_surface() {
 }
 
 #[test]
-fn admin_http_helpers_cover_csrf_redirect_htmx_and_render_failures() {
+fn admin_http_helpers_cover_csrf_redirect_and_render_failures() {
     assert_eq!(encode_uri_component("queue reset ok"), "queue%20reset%20ok");
     assert_eq!(
         notice_location("/admin/controls", "reset: queue"),
@@ -661,13 +658,6 @@ fn admin_http_helpers_cover_csrf_redirect_htmx_and_render_failures() {
         verify_header_csrf(&same_jar, &headers),
         Err(StatusCode::FORBIDDEN)
     );
-
-    let mut htmx_headers = HeaderMap::new();
-    assert!(!is_htmx_request(&htmx_headers));
-    htmx_headers.insert("hx-request", HeaderValue::from_static("TRUE"));
-    assert!(!is_htmx_request(&htmx_headers));
-    htmx_headers.insert("hx-request", HeaderValue::from_static("true"));
-    assert!(is_htmx_request(&htmx_headers));
 
     let security = AdminSecurityConfig::for_test(TEST_ADMIN_TOKEN, 18442);
     let local_headers = HeaderMap::new();
@@ -713,10 +703,6 @@ fn admin_http_helpers_cover_csrf_redirect_htmx_and_render_failures() {
         Err(StatusCode::FORBIDDEN)
     );
 
-    assert_eq!(
-        render_fragment(BrokenTemplate).expect_err("fragment render should fail"),
-        StatusCode::INTERNAL_SERVER_ERROR
-    );
     assert_eq!(
         render_html(CookieJar::new(), BrokenTemplate).expect_err("page render should fail"),
         StatusCode::INTERNAL_SERVER_ERROR
@@ -3347,7 +3333,6 @@ async fn admin_html_form_routes_redirect_through_shared_facade() {
             "/admin/controls/reset",
             encoded_form(&[("csrf_token", csrf_token.as_str()), ("target", "queue")]),
             None,
-            false,
         ))
         .await
         .expect("CSRF failure should be served");
@@ -3367,7 +3352,6 @@ async fn admin_html_form_routes_redirect_through_shared_facade() {
                 ("state", "active"),
             ]),
             Some(&cookie),
-            false,
         ))
         .await
         .expect("direction upsert should be served");
@@ -3394,7 +3378,6 @@ async fn admin_html_form_routes_redirect_through_shared_facade() {
                 ("state", "active"),
             ]),
             Some(&cookie),
-            false,
         ))
         .await
         .expect("AKRA direction upsert should be served");
@@ -3425,7 +3408,6 @@ async fn admin_html_form_routes_redirect_through_shared_facade() {
                 ("blocked_by_text", ""),
             ]),
             Some(&cookie),
-            false,
         ))
         .await
         .expect("task upsert should be served");
@@ -3462,7 +3444,6 @@ async fn admin_html_form_routes_redirect_through_shared_facade() {
                 ("blocked_by_text", ""),
             ]),
             Some(&cookie),
-            false,
         ))
         .await
         .expect("AKRA task upsert should be served");
@@ -3553,7 +3534,7 @@ async fn admin_html_form_routes_redirect_through_shared_facade() {
         };
         let response = router
             .clone()
-            .oneshot(html_form_request(uri, body, Some(&cookie), false))
+            .oneshot(html_form_request(uri, body, Some(&cookie)))
             .await
             .expect("HTML mutation should be served");
         assert_eq!(response.status(), StatusCode::SEE_OTHER, "{uri}");
@@ -3576,7 +3557,6 @@ async fn admin_html_form_routes_redirect_through_shared_facade() {
                 ("profiles_json", "{not json"),
             ]),
             Some(&cookie),
-            false,
         ))
         .await
         .expect("invalid agent profile form should be served");
@@ -3594,7 +3574,6 @@ async fn admin_html_form_routes_redirect_through_shared_facade() {
                 ),
             ]),
             Some(&cookie),
-            false,
         ))
         .await
         .expect("valid agent profile form should be served");
@@ -3623,7 +3602,6 @@ async fn admin_html_draft_routes_render_editor_and_validation_responses() {
                 ("kind", "full_planning"),
             ]),
             Some(&cookie),
-            false,
         ))
         .await
         .expect("draft create should be served");
@@ -3673,10 +3651,9 @@ async fn admin_html_draft_routes_render_editor_and_validation_responses() {
                 ("file_result_output", draft_body),
             ]),
             Some(&cookie),
-            true,
         ))
         .await
-        .expect("HTMX draft save should be served");
+        .expect("draft save should be served");
     assert_eq!(saved.status(), StatusCode::OK);
     assert!(text_body(saved).await.contains("draft saved"));
 
@@ -3690,7 +3667,6 @@ async fn admin_html_draft_routes_render_editor_and_validation_responses() {
                 ("file_result_output", draft_body),
             ]),
             Some(&cookie),
-            false,
         ))
         .await
         .expect("draft validate should be served");
@@ -3707,7 +3683,6 @@ async fn admin_html_draft_routes_render_editor_and_validation_responses() {
                 ("file_result_output", draft_body),
             ]),
             Some(&cookie),
-            false,
         ))
         .await
         .expect("draft promote should be served");
@@ -3780,7 +3755,6 @@ async fn akra_html_draft_routes_preserve_surface_continuity() {
                 ("surface", "akra"),
             ]),
             Some(&cookie),
-            false,
         ))
         .await
         .expect("akra draft create should be served");
@@ -3827,7 +3801,6 @@ async fn akra_html_draft_routes_preserve_surface_continuity() {
                 ("file_queue_idle_prompt", "Queue prompt draft"),
             ]),
             Some(&cookie),
-            false,
         ))
         .await
         .expect("AKRA draft validate should be served");
@@ -3878,7 +3851,6 @@ async fn admin_html_draft_routes_reject_malformed_draft_names() {
                     ("file_result_output", "# Invalid draft name\n"),
                 ]),
                 Some(&cookie),
-                false,
             ))
             .await
             .expect("draft mutation request should be served");
@@ -5556,7 +5528,7 @@ async fn a_stale_task_form_gets_409_with_the_reason_and_changes_nothing() {
     ] {
         let response = router
             .clone()
-            .oneshot(html_form_request(uri, body, Some(&cookie), false))
+            .oneshot(html_form_request(uri, body, Some(&cookie)))
             .await
             .expect("stale HTML change should be served");
         assert_eq!(response.status(), StatusCode::CONFLICT, "{uri}");
@@ -5678,7 +5650,7 @@ async fn a_stale_direction_form_gets_409_with_the_reason_and_changes_nothing() {
     ] {
         let response = router
             .clone()
-            .oneshot(html_form_request(uri, body, Some(&cookie), false))
+            .oneshot(html_form_request(uri, body, Some(&cookie)))
             .await
             .expect("stale HTML change should be served");
         assert_eq!(response.status(), StatusCode::CONFLICT, "{uri}");
@@ -5751,7 +5723,6 @@ async fn a_failed_file_apply_answers_its_cause_and_not_a_bare_500() {
             "/admin/files/apply",
             encoded_form(&[("csrf_token", csrf_token.as_str())]),
             Some(&cookie),
-            false,
         ))
         .await
         .expect("apply form without an export should be served");
@@ -5833,7 +5804,6 @@ async fn a_stale_draft_promotion_and_file_apply_get_409_with_the_reason() {
                 ("kind", "full_planning"),
             ]),
             Some(&cookie),
-            false,
         ))
         .await
         .expect("stale promote form should be served");

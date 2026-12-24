@@ -320,16 +320,6 @@ pub(super) struct EditorTemplate {
     pub(super) session: PlanningAdminSessionView,
 }
 
-// draft status partial은 validation/status refresh에 필요한 editor context의 HTMX-sized subset이다.
-#[derive(Template)]
-#[template(path = "admin/partials/draft_status.html")]
-pub(super) struct DraftStatusTemplate {
-    // partial response도 full editor reload와 같은 flash vocabulary를 써서 notice 표현이 갈라지지 않게 한다.
-    pub(super) notice: Option<String>,
-    // full session view를 재사용하면 partial과 full-page의 status copy가 서로 다른 projection으로 drift하지 않는다.
-    pub(super) session: PlanningAdminSessionView,
-}
-
 #[cfg(test)]
 mod tests {
     use super::AppServerPromptLogView;

@@ -1070,20 +1070,6 @@ pub trait PlanningAuthorityPort: ParallelModeRuntimeEventLogPort + Send + Sync {
         ))
     }
 
-    // Backward-compatible file-sync surface shares the authority mutation fence.
-    fn acquire_admin_file_sync_guard(
-        &self,
-        workspace_dir: &str,
-        owner_token: &str,
-        action: &str,
-    ) -> Result<()> {
-        self.acquire_admin_authority_mutation_guard(workspace_dir, owner_token, action)
-    }
-
-    fn release_admin_file_sync_guard(&self, workspace_dir: &str, owner_token: &str) -> Result<()> {
-        self.release_admin_authority_mutation_guard(workspace_dir, owner_token)
-    }
-
     // Insert a pending dispatch command if the same command id is not already stored.
     fn enqueue_runtime_dispatch_command(
         &self,

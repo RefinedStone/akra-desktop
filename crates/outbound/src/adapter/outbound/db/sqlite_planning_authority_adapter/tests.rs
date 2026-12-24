@@ -4904,7 +4904,7 @@ fn runtime_reset_preserves_admin_guards_for_guard_first_and_reset_first_orders()
 
     let file_guard_workspace = temp_workspace("runtime-reset-file-guard-first");
     adapter
-        .acquire_admin_file_sync_guard(
+        .acquire_admin_authority_mutation_guard(
             &file_guard_workspace,
             "file-guard-owner",
             "export planning support files",
@@ -4930,7 +4930,7 @@ fn runtime_reset_preserves_admin_guards_for_guard_first_and_reset_first_orders()
             .contains("admin authority mutation guard")
     );
     adapter
-        .release_admin_file_sync_guard(&file_guard_workspace, "file-guard-owner")
+        .release_admin_authority_mutation_guard(&file_guard_workspace, "file-guard-owner")
         .expect("file guard should release");
 
     let reset_first_workspace = temp_workspace("runtime-reset-first-guard");
@@ -4938,7 +4938,7 @@ fn runtime_reset_preserves_admin_guards_for_guard_first_and_reset_first_orders()
         .clear_parallel_runtime_projections(&reset_first_workspace, "reset first")
         .expect("empty runtime reset should succeed");
     adapter
-        .acquire_admin_file_sync_guard(
+        .acquire_admin_authority_mutation_guard(
             &reset_first_workspace,
             "reset-first-owner",
             "apply exported planning support files",
@@ -4960,7 +4960,7 @@ fn runtime_reset_preserves_admin_guards_for_guard_first_and_reset_first_orders()
             .contains("admin authority mutation guard")
     );
     adapter
-        .release_admin_file_sync_guard(&reset_first_workspace, "reset-first-owner")
+        .release_admin_authority_mutation_guard(&reset_first_workspace, "reset-first-owner")
         .expect("reset-first guard should release");
 }
 
@@ -5036,7 +5036,7 @@ fn admin_file_sync_guard_and_nonterminal_dispatch_commands_are_mutually_exclusiv
         )
         .expect("running session should persist");
     let session_error = adapter
-        .acquire_admin_file_sync_guard(
+        .acquire_admin_authority_mutation_guard(
             &session_workspace,
             "operator-session",
             "export planning support files",
@@ -5056,7 +5056,7 @@ fn admin_file_sync_guard_and_nonterminal_dispatch_commands_are_mutually_exclusiv
             .expect("pending command should enqueue")
     );
     let command_error = adapter
-        .acquire_admin_file_sync_guard(
+        .acquire_admin_authority_mutation_guard(
             &command_workspace,
             "operator-command",
             "apply exported planning support files",
@@ -5066,7 +5066,7 @@ fn admin_file_sync_guard_and_nonterminal_dispatch_commands_are_mutually_exclusiv
 
     let guard_workspace = temp_workspace("file-sync-guard-first-dispatch");
     adapter
-        .acquire_admin_file_sync_guard(
+        .acquire_admin_authority_mutation_guard(
             &guard_workspace,
             "operator-first",
             "export planning support files",
@@ -5106,7 +5106,7 @@ fn admin_file_sync_guard_and_nonterminal_dispatch_commands_are_mutually_exclusiv
         .update_runtime_dispatch_command(&guard_workspace, &terminal_command)
         .expect("terminal cleanup update should remain available under file sync guard");
     adapter
-        .release_admin_file_sync_guard(&guard_workspace, "operator-first")
+        .release_admin_authority_mutation_guard(&guard_workspace, "operator-first")
         .expect("file sync guard should release");
 }
 
