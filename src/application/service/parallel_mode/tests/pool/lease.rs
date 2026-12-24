@@ -1464,6 +1464,18 @@ fn cleanup_workspace_slot_if_pending_purges_ignored_output_after_integration() {
         .expect("slot lease should transition to cleanup pending");
     fs::write(slot_path.join("scratch.tmp"), "transient\n")
         .expect("untracked file should be written");
+    // Build tools keep dependency clones in ignored folders. `git clean` skips them with one `-f`.
+    let nested_clone = slot_path.join("dependencies.tmp").join("package");
+    fs::create_dir_all(&nested_clone).expect("nested clone folder should be created");
+    run_git(&nested_clone, &["init", "-q"]);
+    fs::write(nested_clone.join("source.txt"), "dependency\n")
+        .expect("nested clone file should be written");
+    // Longer than MAX_PATH, as a nested `node_modules` is on Windows.
+    let long_folder = (0..6).fold(slot_path.join("modules.tmp"), |path, _| {
+        path.join("m".repeat(60))
+    });
+    fs::create_dir_all(&long_folder).expect("long folder should be created");
+    fs::write(long_folder.join("index.js"), "module\n").expect("long file should be written");
     let cleaned_lease = service
         .cleanup_workspace_slot_if_pending(&lease.worktree_path)
         .expect("integrated cleanup-pending workspace should clean ignored output")
@@ -1486,6 +1498,8 @@ fn cleanup_workspace_slot_if_pending_purges_ignored_output_after_integration() {
         ParallelModeSlotLeaseState::CleanupPending
     );
     assert!(!slot_path.join("scratch.tmp").exists());
+    assert!(!slot_path.join("dependencies.tmp").exists());
+    assert!(!slot_path.join("modules.tmp").exists());
     assert!(!repo.branch_exists(&lease.branch_name));
     assert!(!repo.slot_lease_path(1).exists());
     assert_eq!(pool.leased_slots, 0);

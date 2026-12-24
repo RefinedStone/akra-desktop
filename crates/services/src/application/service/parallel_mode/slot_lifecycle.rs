@@ -799,7 +799,7 @@ impl ParallelModeService {
         let integration_target_oid = self
             .fetch_fresh_pool_integration_target(&resolution.context.repo_root)?
             .commit_sha;
-        if !cleanup_slot_to_ref_locked(
+        if cleanup_slot_to_ref_locked(
             self.planning_authority.as_ref(),
             self.parallel_runtime.as_ref(),
             &PoolSlotCleanupIdentity::new(
@@ -813,7 +813,9 @@ impl ParallelModeService {
             &integration_target_oid,
             PoolSlotCleanupLeaseAuthority::UnstartedWorkOrder(&resolution.lease),
             &mutation_lock,
-        ) {
+        )
+        .is_err()
+        {
             return Err(format!(
                 "slot {} was preserved because its unstarted work-order lease could not be safely released",
                 resolution.lease.slot_id,
@@ -913,7 +915,7 @@ impl ParallelModeService {
         let integration_target_oid = self
             .fetch_fresh_pool_integration_target(&resolution.context.repo_root)?
             .commit_sha;
-        if !cleanup_slot_to_ref_locked(
+        if cleanup_slot_to_ref_locked(
             self.planning_authority.as_ref(),
             self.parallel_runtime.as_ref(),
             &PoolSlotCleanupIdentity::new(
@@ -930,7 +932,9 @@ impl ParallelModeService {
                 dispatch_blocked_at: &failed_at,
             },
             &mutation_lock,
-        ) {
+        )
+        .is_err()
+        {
             return Err(format!(
                 "slot `{}` could not be reset to `{}` after startup failure",
                 resolution.lease.slot_id,

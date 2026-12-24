@@ -525,7 +525,9 @@ pub(super) fn cleanup_reusable_slots(
             context.integration_target_oid,
             authority,
             mutation_lock,
-        ) {
+        )
+        .is_ok()
+        {
             cleaned_slots += 1;
         }
     }
@@ -629,7 +631,9 @@ pub(super) fn cleanup_stale_leased_startup_slots(
             context.integration_target_oid,
             authority,
             mutation_lock,
-        ) {
+        )
+        .is_ok()
+        {
             if let Some(failed_at) = failed_at {
                 let _ = record_failed_start_session_detail(
                     planning_authority,
@@ -837,7 +841,7 @@ pub(in crate::application::service::parallel_mode) fn cleanup_slot_to_ref_locked
     baseline_ref: &str,
     authority: PoolSlotCleanupLeaseAuthority<'_>,
     mutation_lock: &PoolMutationLock,
-) -> bool {
+) -> Result<(), String> {
     cleanup_slot_to_ref_with_hooks_locked(
         planning_authority,
         runtime,
@@ -857,7 +861,7 @@ pub fn cleanup_slot_to_ref_with_hooks_locked<BeforeDetach, AfterDetach>(
     authority: PoolSlotCleanupLeaseAuthority<'_>,
     mutation_lock: &PoolMutationLock,
     hooks: (BeforeDetach, AfterDetach),
-) -> bool
+) -> Result<(), String>
 where
     BeforeDetach: FnOnce(),
     AfterDetach: FnOnce(),
@@ -866,27 +870,27 @@ where
     if mutation_lock.verify_pool_root(identity.pool_root).is_err()
         || identity.validate(runtime).is_err()
     {
-        return false;
+        return Err("the slot no longer matches its cleanup identity".into());
     }
     if runtime
         .ensure_git_execution_safe(identity.slot_path)
         .is_err()
     {
-        return false;
+        return Err("the slot Git configuration is not safe for execution".into());
     }
     if !mirror_still_allows_cleanup(runtime, identity, &authority) {
-        return false;
+        return Err("the slot lease mirror has changed".into());
     }
     let Some(source_oid) = resolve_commit_oid(runtime, identity.repo_root, identity.branch_name)
     else {
-        return false;
+        return Err("the slot branch could not be resolved".into());
     };
     let Some(baseline_oid) = resolve_commit_oid(runtime, identity.repo_root, baseline_ref) else {
-        return false;
+        return Err("the integration target commit could not be resolved".into());
     };
     let Ok(initial_status) = inspect_slot_git_status_with_runtime(runtime, identity.slot_path)
     else {
-        return false;
+        return Err("the slot Git status is not available".into());
     };
     if !initial_status.is_clean_for_frozen_delivery()
         || current_branch_name(runtime, identity.slot_path).as_deref() != Some(identity.branch_name)
@@ -894,21 +898,19 @@ where
             != Some(source_oid.as_str())
         || !branch_patch_is_integrated(runtime, identity.repo_root, &source_oid, &baseline_oid)
     {
-        return false;
+        return Err("the slot is not at its clean, integrated source commit".into());
     }
     if !projection_still_allows_cleanup(planning_authority, identity, &authority) {
-        return false;
+        return Err("the slot lease no longer allows cleanup".into());
     }
 
     let ignored_purge_requires_lease = initial_status.has_ignored_output();
     if ignored_purge_requires_lease
         && !projection_has_matching_delivery_lease(planning_authority, identity, &authority)
     {
-        return false;
+        return Err("ignored output needs a matching delivery lease".into());
     }
-    if !clean_ignored_worker_output(runtime, identity.slot_path) {
-        return false;
-    }
+    clean_ignored_worker_output(runtime, identity.slot_path)?;
     if !inspect_slot_git_status_with_runtime(runtime, identity.slot_path)
         .is_ok_and(SlotGitStatus::is_clean_baseline)
         || current_branch_name(runtime, identity.slot_path).as_deref() != Some(identity.branch_name)
@@ -921,7 +923,9 @@ where
         || (ignored_purge_requires_lease
             && !projection_has_matching_delivery_lease(planning_authority, identity, &authority))
     {
-        return false;
+        return Err(
+            "the slot changed, or ignored output is left, after the ignored output purge".into(),
+        );
     }
 
     before_detach();
@@ -937,7 +941,7 @@ where
         || (ignored_purge_requires_lease
             && !projection_has_matching_delivery_lease(planning_authority, identity, &authority))
     {
-        return false;
+        return Err("the slot changed before its checkout was detached".into());
     }
 
     // The source tree is now clean and still CAS-bound. A concurrent late writer after
@@ -947,7 +951,7 @@ where
             .ensure_git_execution_safe(identity.slot_path)
             .is_err()
     {
-        return false;
+        return Err("the slot lost its pool lock or its safe Git configuration".into());
     }
     let slot_path = identity.slot_path.display().to_string();
     if !command_succeeds_with_runtime(
@@ -961,7 +965,7 @@ where
             baseline_oid.as_str(),
         ],
     ) {
-        return false;
+        return Err("the slot could not be detached at the integration target".into());
     }
     after_detach();
     if current_branch_name(runtime, identity.slot_path).as_deref() != Some("HEAD")
@@ -974,7 +978,7 @@ where
         || !projection_still_allows_cleanup(planning_authority, identity, &authority)
         || !mirror_still_allows_cleanup(runtime, identity, &authority)
     {
-        return false;
+        return Err("the slot changed after its checkout was detached".into());
     }
     if !delete_cleaned_slot_branch_if_unchanged(
         runtime,
@@ -982,7 +986,7 @@ where
         identity.branch_name,
         &source_oid,
     ) {
-        return false;
+        return Err("the slot branch could not be deleted".into());
     }
     if current_branch_name(runtime, identity.slot_path).as_deref() != Some("HEAD")
         || resolve_workspace_commit_oid(runtime, identity.slot_path).as_deref()
@@ -990,7 +994,9 @@ where
         || !inspect_slot_git_status_with_runtime(runtime, identity.slot_path)
             .is_ok_and(SlotGitStatus::is_clean_baseline)
     {
-        return false;
+        return Err(
+            "the slot is not at a clean integration target after its branch was deleted".into(),
+        );
     }
     if let Some(expected_lease) = authority.expected_lease() {
         if !remove_slot_lease(
@@ -1000,7 +1006,7 @@ where
             identity.pool_root,
             expected_lease,
         ) {
-            return false;
+            return Err("the slot lease could not be removed".into());
         }
     } else {
         if !projection_still_allows_cleanup(planning_authority, identity, &authority)
@@ -1012,13 +1018,17 @@ where
                 identity.slot_path,
             )
         {
-            return false;
+            return Err("the orphaned slot lease mirror could not be removed".into());
         }
     }
 
     // 마지막 git status 재검증은 metadata 제거 성공과 실제 worktree 재사용 가능 상태를 함께 확인한다.
-    inspect_slot_git_status_with_runtime(runtime, identity.slot_path)
+    if !inspect_slot_git_status_with_runtime(runtime, identity.slot_path)
         .is_ok_and(SlotGitStatus::is_clean_baseline)
+    {
+        return Err("the slot is not clean after its lease was removed".into());
+    }
+    Ok(())
 }
 
 fn resolve_commit_oid(
@@ -1110,17 +1120,31 @@ fn projection_has_matching_delivery_lease(
         })
 }
 
-fn clean_ignored_worker_output(runtime: &dyn ParallelModeRuntimePort, slot_path: &Path) -> bool {
-    let args = [
-        OsString::from("-C"),
-        slot_path.as_os_str().to_os_string(),
-        OsString::from("clean"),
-        OsString::from("-fdX"),
-        OsString::from("--"),
-    ];
-    runtime
-        .run_git_command(&args, None)
-        .is_ok_and(|output| output.succeeded())
+fn clean_ignored_worker_output(
+    runtime: &dyn ParallelModeRuntimePort,
+    slot_path: &Path,
+) -> Result<(), String> {
+    let slot_path = slot_path.display().to_string();
+    // A single `-f` keeps nested clones (SwiftPM, FetchContent), and the host ignores the user's
+    // `core.longpaths`. Either one would hold the slot and the delivery queue without an end.
+    run_git_sequence(
+        runtime,
+        "purge ignored worker output",
+        vec![GitCommandStep::new(
+            "ignored output purge",
+            [
+                "-C",
+                slot_path.as_str(),
+                "-c",
+                "core.longpaths=true",
+                "clean",
+                "-ffdX",
+                "--",
+            ],
+        )],
+    )
+    .failure_summary()
+    .map_or(Ok(()), Err)
 }
 
 pub(in crate::application::service::parallel_mode) fn branch_patch_is_integrated(

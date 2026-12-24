@@ -1333,7 +1333,7 @@ fn distributor_cleanup_integrated_slot(
         true,
     )?;
     claim_permit.renew("slot cleanup")?;
-    if !cleanup_slot_to_ref_locked(
+    if let Err(cause) = cleanup_slot_to_ref_locked(
         planning_authority,
         runtime,
         &PoolSlotCleanupIdentity::new(
@@ -1357,7 +1357,7 @@ fn distributor_cleanup_integrated_slot(
             Some(&resolution.lease),
             record,
             format!(
-                "slot `{}` cleanup failed after distributor delivery",
+                "slot `{}` cleanup failed after distributor delivery: {cause}",
                 resolution.lease.slot_id
             ),
         );
