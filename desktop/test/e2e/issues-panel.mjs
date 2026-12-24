@@ -422,8 +422,12 @@ try {
   check("manual sync is disabled while automation is Off", await panel.getByTestId("issues-sync").isDisabled());
   check("the first issues query has no cursor", (issueQueries()[0]?.params.query.after ?? null) === null);
 
+  // 알림이 없을 때 화면을 옮긴 뒤에도 첫 성공 알림은 보여야 한다.
+  await panel.getByTestId("issues-report-tab").click();
+  await panel.getByTestId("issues-list-tab").click();
   await mode.selectOption("observe");
   check("changing mode sends one Observe command", await until(() => kernelCommands("set_issue_automation_mode").length === 1 && automation.mode === "observe"));
+  check("the first success notice shows", await until(async () => (await panel.getByTestId("issues-command-notice").allTextContents()).join() === "요청을 처리했습니다."));
   const modeRequest = kernelCommands("set_issue_automation_mode")[0]?.params;
   check("a mode mutation carries a UUID idempotency key", typeof modeRequest?.idempotency_key === "string" && UUID.test(modeRequest.idempotency_key));
   check("the mode command contains only the requested mode", modeRequest?.command.type === "set_issue_automation_mode" && modeRequest.command.mode === "observe" && Object.keys(modeRequest.command).sort().join("|") === "mode|type");

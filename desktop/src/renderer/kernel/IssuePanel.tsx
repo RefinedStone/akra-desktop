@@ -93,11 +93,11 @@ export function IssuePanel({ attentionTarget = null, onRefresh, onSelectIssue, o
   const selected = view === "list" ? issues.selectedIssue : null;
   useViewingLocation("issues", selected
     ? { kind: "issue", provider: selected.provider, repositoryId: selected.repository_id, issueId: selected.issue_id } : null);
-  // 성공 알림은 그 요청을 보낸 화면에서만 보인다. 결과를 모르는 요청의 알림은 화면을 옮겨도 남는다.
+  // 성공 알림은 화면을 옮기면 숨긴다. 그 뒤에 온 새 알림은 보인다. 결과를 모르는 요청의 알림은 화면을 옮겨도 남는다.
   const place = selected ? `${selected.provider}/${selected.repository_id}/${selected.issue_id}` : view;
   const [noticeLeft, setNoticeLeft] = useState(false);
   useEffect(() => setNoticeLeft(true), [place]);
-  useEffect(() => { if (issues.notice === null) setNoticeLeft(false); }, [issues.notice]);
+  useEffect(() => setNoticeLeft(false), [issues.notice]);
   const notice = noticeLeft && issues.notice === ISSUE_DONE_NOTICE ? null : issues.notice;
   const attached = kernel.phase === "attached";
   const refresh = view === "policy" ? onRefreshPolicy : selected ? onRefreshDetail : onRefresh;
