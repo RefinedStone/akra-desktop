@@ -8,10 +8,8 @@ pub mod command;
 mod command_operation;
 mod controller;
 pub mod conversation;
-mod conversation_preferences;
 mod conversation_runtime;
 mod conversation_turn_reducer;
-pub mod directions;
 pub mod effect;
 pub mod event;
 pub mod github_review_poll;
@@ -25,10 +23,7 @@ pub use post_turn_state::{PostTurnHostStep, PostTurnRouteWork};
 // 호스트가 꺼내 가는 판단 사건이다 (plan 19 Q3-2). runtime driver 는 domain 을 직접 부르지 않는다.
 pub use crate::domain::kernel_event::KernelEvent;
 pub mod projection;
-pub mod queue;
-mod read_model_reducer;
 pub mod request;
-pub mod review_center;
 pub mod session;
 mod session_reducer;
 pub mod snapshot;
@@ -50,18 +45,10 @@ pub use conversation::{
     ConversationReadySnapshot, ConversationSnapshot, ConversationState,
     ConversationThreadReviewSnapshot,
 };
-pub use conversation_preferences::{
-    ConversationPreferencePersistenceCorrelation, ConversationPreferencePersistenceRequest,
-    ConversationPreferencePersistenceResult, ConversationPreferenceThreadTarget,
-};
 pub use conversation_runtime::{
     ActiveTurnPhase, ActiveTurnSnapshot, ApprovalAuthorityPhase, ApprovalAuthoritySnapshot,
     AutoFollowAuthoritySnapshot, AutoFollowPhase, ConversationRuntimeSnapshot,
     PostTurnAuthoritySnapshot, PostTurnRouteResolution, ThreadActivitySummary,
-};
-pub use directions::{
-    DirectionsMaintenanceDirectionSnapshot, DirectionsMaintenanceSummarySnapshot,
-    DirectionsSupportingFileStatus,
 };
 pub use effect::CoreEffect;
 pub use event::{AppEvent, CoreEffectCompletion, CoreInput, SessionRenameAcceptedSnapshot};
@@ -79,32 +66,17 @@ pub use planning_runtime::{
     PlanningDoctorSnapshot, PlanningDoctorSnapshotState, PlanningRuntimeRefreshSnapshot,
 };
 pub use planning_workspace::{
-    PlanningEditorFileSnapshot, PlanningEditorMutationAction, PlanningEditorMutationIdentity,
-    PlanningEditorMutationRequest, PlanningEditorMutationResult, PlanningEditorMutationTarget,
-    PlanningEditorSessionIdentity, PlanningEditorSessionSnapshot, PlanningEditorStageSnapshot,
-    PlanningEditorStageTarget, PlanningSimpleDraftPromotionSnapshot,
-    PlanningSimpleDraftStageSnapshot, PlanningWorkspaceOperationAdmission,
-    PlanningWorkspaceOperationCorrelation, PlanningWorkspaceOperationIntent,
-    PlanningWorkspaceOperationKind, PlanningWorkspaceResetIntent, PlanningWorkspaceResetSnapshot,
-    PlanningWorkspaceResetTarget,
+    PlanningWorkspaceOperationAdmission, PlanningWorkspaceOperationCorrelation,
+    PlanningWorkspaceResetIntent, PlanningWorkspaceResetSnapshot, PlanningWorkspaceResetTarget,
 };
 pub use projection::{
     ParallelModeProjection, PlanningParallelProjection, RevisionedPlanningParallelProjection,
 };
-pub use queue::{
-    QueueAuthorityLoadError, QueueAuthoritySnapshot, QueueMutationCommitSnapshot,
-    QueueMutationCorrelation, QueueMutationIntent, QueueMutationKind, QueueMutationResult,
-    QueueMutationTarget,
-};
 pub use request::{
-    ConversationLoadCorrelation, DirectionsMaintenanceLoadCorrelation, ParallelPeekLoadCorrelation,
-    PlanningRuntimeRefreshCorrelation, PostTurnEvaluationCorrelation,
-    QueueAuthorityLoadCorrelation, ReviewCenterLoadCorrelation, SESSION_CATALOG_PAGE_SIZE,
-    SessionCatalogLoadCorrelation, SessionCatalogLoadIntent, SessionCatalogLoadMode,
-    SessionRenameAdmission, SessionRenameCorrelation, StartupCheckCorrelation,
-};
-pub use review_center::{
-    ReviewCenterHistoryEntrySnapshot, ReviewCenterInboxItemSnapshot, ReviewCenterSnapshot,
+    ConversationLoadCorrelation, PlanningRuntimeRefreshCorrelation, PostTurnEvaluationCorrelation,
+    SESSION_CATALOG_PAGE_SIZE, SessionCatalogLoadCorrelation, SessionCatalogLoadIntent,
+    SessionCatalogLoadMode, SessionRenameAdmission, SessionRenameCorrelation,
+    StartupCheckCorrelation,
 };
 pub use session::{SessionCatalogReadySnapshot, SessionCatalogSnapshot, SessionCatalogState};
 pub use snapshot::AppSnapshot;

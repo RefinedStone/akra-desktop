@@ -207,7 +207,6 @@ fn assert_tui_binding_owner(owner_case: TuiOwnerCase) {
         SessionService::new(port.clone()),
         ConversationService::new(port.clone()),
         parallel,
-        Arc::new(NoopConversationThreadTurnOptionsPort),
     );
     let application = if restored {
         application.with_issue_binding_pause(
@@ -317,7 +316,6 @@ fn tui_application_for_verification_test() -> NativeTuiApplicationComposition {
         SessionService::new(port.clone()),
         ConversationService::new(port),
         parallel,
-        Arc::new(NoopConversationThreadTurnOptionsPort),
     )
 }
 

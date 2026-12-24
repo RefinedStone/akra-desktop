@@ -1,14 +1,10 @@
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 
-use crate::application::port::outbound::conversation_thread_turn_options_port::ConversationThreadTurnOptionsPort;
-use crate::application::port::outbound::review_center_repository_port::{
-    ReviewCenterHistoryEntry, ReviewCenterInboxItem, ReviewCenterThreadProjection,
-};
+use crate::application::port::outbound::review_center_repository_port::ReviewCenterThreadProjection;
 use crate::application::service::conversation_service::{
     ConversationService, LoadedConversationThreadSnapshot,
 };
@@ -16,47 +12,25 @@ use crate::application::service::github_review_poller_service::GithubReviewPolle
 use crate::application::service::manual_prompt_preparation::ManualPromptPreparationService;
 use crate::application::service::parallel_mode::turn::ParallelModeTurnService;
 use crate::application::service::planning::{
-    DirectionsMaintenanceSummary as ApplicationDirectionsMaintenanceSummary,
-    DirectionsSupportingFileStatus as ApplicationDirectionsSupportingFileStatus,
-    PlanningDraftEditorFile as ApplicationPlanningDraftEditorFile,
-    PlanningDraftEditorSession as ApplicationPlanningDraftEditorSession,
-    PlanningDraftPromoteResult as ApplicationPlanningDraftPromoteResult,
-    PlanningInitStageResult as ApplicationPlanningInitStageResult,
-    PlanningQueueAuthorityProjection, PlanningQueueAuthorityRefreshError,
-    PlanningQueueCancellationRequest, PlanningQueueCancellationTarget,
-    PlanningQueueCancellationTransactionResult, PlanningQueueUseCases,
     PlanningResetRequest as ApplicationPlanningResetRequest,
     PlanningResetTarget as ApplicationPlanningResetTarget, PlanningRuntimeProjection,
-    PlanningRuntimeUseCases, PlanningServices, PlanningTaskMutationCommitResult,
-    PlanningWorkspaceUseCases,
+    PlanningRuntimeUseCases, PlanningServices, PlanningWorkspaceUseCases,
 };
 use crate::application::service::post_turn_evaluation::{
     POST_TURN_EVALUATION_TIMEOUT, PostTurnEvaluationService, post_turn_evaluation_failure_execution,
 };
 use crate::application::service::session_service::SessionService;
 use crate::application::service::startup_service::StartupService;
-use crate::configuration::ConfigurationService;
 use crate::core::app::github_review_polling_target_is_valid;
 use crate::core::app::{
     ApprovalDecisionCorrelation, ApprovalReviewPersistenceCorrelation, ConversationLoadCorrelation,
-    ConversationPreferencePersistenceCorrelation, ConversationPreferencePersistenceResult,
-    ConversationReadySnapshot, ConversationThreadReviewSnapshot,
-    DirectionsMaintenanceDirectionSnapshot, DirectionsMaintenanceLoadCorrelation,
-    DirectionsMaintenanceSummarySnapshot,
-    DirectionsSupportingFileStatus as CoreDirectionsSupportingFileStatus,
-    GithubReviewPollCorrelation, GithubReviewPollingSetupCorrelation,
-    GithubReviewPollingSetupRequest, GithubReviewPollingSetupResult, ParallelPeekLoadCorrelation,
-    PlanningEditorFileSnapshot, PlanningEditorMutationAction, PlanningEditorMutationRequest,
-    PlanningEditorMutationResult, PlanningEditorSessionSnapshot, PlanningEditorStageSnapshot,
-    PlanningEditorStageTarget, PlanningRuntimeRefreshCorrelation, PlanningRuntimeRefreshSnapshot,
-    PlanningSimpleDraftPromotionSnapshot, PlanningSimpleDraftStageSnapshot,
-    PlanningWorkspaceOperationCorrelation, PlanningWorkspaceOperationKind,
-    PlanningWorkspaceResetSnapshot, PlanningWorkspaceResetTarget, QueueAuthorityLoadCorrelation,
-    QueueAuthorityLoadError, QueueAuthoritySnapshot, QueueMutationCommitSnapshot,
-    QueueMutationCorrelation, QueueMutationIntent, QueueMutationResult,
-    ReviewCenterHistoryEntrySnapshot, ReviewCenterInboxItemSnapshot, ReviewCenterLoadCorrelation,
-    ReviewCenterSnapshot, SessionCatalogLoadCorrelation, SessionCatalogReadySnapshot,
-    SessionRenameCorrelation, StartupCheckCorrelation, StopRequestAttempt, StopRequestCorrelation,
+    ConversationReadySnapshot, ConversationThreadReviewSnapshot, GithubReviewPollCorrelation,
+    GithubReviewPollingSetupCorrelation, GithubReviewPollingSetupRequest,
+    GithubReviewPollingSetupResult, PlanningRuntimeRefreshCorrelation,
+    PlanningRuntimeRefreshSnapshot, PlanningWorkspaceOperationCorrelation,
+    PlanningWorkspaceResetSnapshot, PlanningWorkspaceResetTarget, SessionCatalogLoadCorrelation,
+    SessionCatalogReadySnapshot, SessionRenameCorrelation, StartupCheckCorrelation,
+    StopRequestAttempt, StopRequestCorrelation,
 };
 use crate::core::app::{CoreEffect, CoreEffectCompletion, CoreInput, StartupReadySnapshot};
 use crate::core::runtime::CoreEffectExecutor;
@@ -77,7 +51,6 @@ pub struct CoreEffectRunner {
     conversation_service: ConversationService,
     planning_workspace: PlanningWorkspaceUseCases,
     planning_runtime: PlanningRuntimeUseCases,
-    planning_queue: PlanningQueueUseCases,
     parallel_mode_turn_service: ParallelModeTurnService,
     manual_prompt_preparation_service: ManualPromptPreparationService,
     post_turn_evaluation_service: PostTurnEvaluationService,
@@ -85,7 +58,6 @@ pub struct CoreEffectRunner {
     github_review_polling_services: Arc<GithubReviewPollingServiceRegistry>,
     manual_prompt_workers: Arc<EffectExecutionRegistry>,
     stop_request_workers: Arc<EffectExecutionRegistry>,
-    thread_turn_options_port: Arc<dyn ConversationThreadTurnOptionsPort>,
     input_sender: CoreInputSender,
 }
 
@@ -223,12 +195,10 @@ impl CoreEffectRunner {
         planning_feature: PlanningServices,
         parallel_mode_turn_service: ParallelModeTurnService,
         post_turn_evaluation_service: PostTurnEvaluationService,
-        thread_turn_options_port: Arc<dyn ConversationThreadTurnOptionsPort>,
         input_sender: CoreInputSender,
     ) -> Self {
         let planning_workspace = planning_feature.workspace.clone();
         let planning_runtime = planning_feature.runtime.clone();
-        let planning_queue = planning_feature.queue.clone();
         let manual_prompt_preparation_service =
             ManualPromptPreparationService::new(planning_feature);
         Self {
@@ -237,7 +207,6 @@ impl CoreEffectRunner {
             conversation_service,
             planning_workspace,
             planning_runtime,
-            planning_queue,
             parallel_mode_turn_service,
             manual_prompt_preparation_service,
             post_turn_evaluation_service,
@@ -246,7 +215,6 @@ impl CoreEffectRunner {
             github_review_polling_services: Arc::new(GithubReviewPollingServiceRegistry::default()),
             manual_prompt_workers: Arc::new(EffectExecutionRegistry::default()),
             stop_request_workers: Arc::new(EffectExecutionRegistry::default()),
-            thread_turn_options_port,
             input_sender,
         }
     }
@@ -299,55 +267,12 @@ impl CoreEffectRunner {
                 self.spawn_conversation_load(correlation, fallback_workspace_directory);
                 None
             }
-            CoreEffect::LoadParallelPeekConversation { correlation } => {
-                self.spawn_parallel_peek_conversation_load(correlation);
-                None
-            }
-            CoreEffect::LoadReviewCenter { correlation } => {
-                self.spawn_review_center_load(correlation);
-                None
-            }
-            CoreEffect::LoadQueueAuthority { correlation } => {
-                self.spawn_queue_authority_load(correlation);
-                None
-            }
-            CoreEffect::LoadDirectionsMaintenance { correlation } => {
-                self.spawn_directions_maintenance_load(correlation);
-                None
-            }
             CoreEffect::LoadPlanningRuntime { correlation } => {
                 self.spawn_planning_runtime_projection_load(correlation);
                 None
             }
             CoreEffect::ResetPlanningWorkspace { correlation } => {
                 self.spawn_planning_workspace_reset(correlation);
-                None
-            }
-            CoreEffect::StageSimplePlanningDraft { correlation } => {
-                self.spawn_simple_planning_draft_stage(correlation);
-                None
-            }
-            CoreEffect::StagePlanningEditor { correlation } => {
-                self.spawn_planning_editor_stage(correlation);
-                None
-            }
-            CoreEffect::MutatePlanningEditor {
-                correlation,
-                request,
-            } => {
-                self.spawn_planning_editor_mutation(correlation, request);
-                None
-            }
-            CoreEffect::LoadSimplePlanningEditor { correlation } => {
-                self.spawn_simple_planning_editor_load(correlation);
-                None
-            }
-            CoreEffect::PromoteSimplePlanningDraft { correlation } => {
-                self.spawn_simple_planning_draft_promotion(correlation);
-                None
-            }
-            CoreEffect::ExecuteQueueMutation { correlation } => {
-                self.spawn_queue_mutation(correlation);
                 None
             }
             CoreEffect::SetupGithubReviewPolling {
@@ -396,10 +321,6 @@ impl CoreEffectRunner {
             }
             CoreEffect::PersistApprovalReview { correlation } => {
                 self.spawn_approval_review_persistence(correlation);
-                None
-            }
-            CoreEffect::PersistConversationPreferences { correlation } => {
-                self.spawn_conversation_preference_persistence(correlation);
                 None
             }
             CoreEffect::SubmitTurn {
@@ -496,76 +417,6 @@ impl CoreEffectRunner {
         });
     }
 
-    fn spawn_parallel_peek_conversation_load(&self, correlation: ParallelPeekLoadCorrelation) {
-        let conversation_service = self.conversation_service.clone();
-        let input_sender = self.input_sender.clone();
-        let panic_completion = parallel_peek_conversation_completion(
-            correlation.clone(),
-            Err(anyhow::anyhow!(
-                "parallel peek conversation worker panicked"
-            )),
-        );
-        spawn_effect_completion_worker(input_sender, panic_completion, move || {
-            let result =
-                conversation_service.load_snapshot(correlation.requested_thread_id.as_str());
-            parallel_peek_conversation_completion(correlation, result)
-        });
-    }
-
-    fn spawn_review_center_load(&self, correlation: ReviewCenterLoadCorrelation) {
-        let conversation_service = self.conversation_service.clone();
-        let input_sender = self.input_sender.clone();
-        let panic_completion = CoreEffectCompletion::ReviewCenterLoaded {
-            correlation: correlation.clone(),
-            snapshot: failed_review_center_snapshot("review center worker panicked"),
-        };
-        spawn_effect_completion_worker(input_sender, panic_completion, move || {
-            let snapshot = load_review_center_snapshot(&conversation_service, &correlation);
-            CoreEffectCompletion::ReviewCenterLoaded {
-                correlation,
-                snapshot,
-            }
-        });
-    }
-
-    fn spawn_queue_authority_load(&self, correlation: QueueAuthorityLoadCorrelation) {
-        let planning_queue = self.planning_queue.clone();
-        let input_sender = self.input_sender.clone();
-        let panic_completion = CoreEffectCompletion::QueueAuthorityLoaded {
-            correlation: correlation.clone(),
-            result: Err(QueueAuthorityLoadError::AuthorityUnavailable(
-                "queue authority worker panicked".to_string(),
-            )),
-        };
-        spawn_effect_completion_worker(input_sender, panic_completion, move || {
-            let result = queue_authority_result(
-                planning_queue.load_coherent_authority(&correlation.workspace_directory),
-            );
-            CoreEffectCompletion::QueueAuthorityLoaded {
-                correlation,
-                result: result.map(Box::new),
-            }
-        });
-    }
-
-    fn spawn_directions_maintenance_load(&self, correlation: DirectionsMaintenanceLoadCorrelation) {
-        let planning_workspace = self.planning_workspace.clone();
-        let input_sender = self.input_sender.clone();
-        let panic_completion = CoreEffectCompletion::DirectionsMaintenanceLoaded {
-            correlation: correlation.clone(),
-            result: Err("directions maintenance worker panicked".to_string()),
-        };
-        spawn_effect_completion_worker(input_sender, panic_completion, move || {
-            let result = directions_maintenance_result(
-                planning_workspace.load_summary(&correlation.workspace_directory),
-            );
-            CoreEffectCompletion::DirectionsMaintenanceLoaded {
-                correlation,
-                result,
-            }
-        });
-    }
-
     fn spawn_planning_runtime_projection_load(
         &self,
         correlation: PlanningRuntimeRefreshCorrelation,
@@ -597,144 +448,34 @@ impl CoreEffectRunner {
             result: Err("planning workspace reset worker panicked".to_string()),
         };
         spawn_effect_completion_worker(input_sender, panic_completion, move || {
-            let result = correlation
-                .reset_target()
-                .ok_or_else(|| anyhow::anyhow!("planning workspace reset operation mismatch"))
-                .and_then(|requested_target| {
-                    catch_redacted_worker_unwind(|| {
-                        planning_workspace.reset_workspace(
-                            &correlation.workspace_directory,
-                            ApplicationPlanningResetRequest::new(
-                                application_planning_reset_target(requested_target),
-                                correlation.reset_confirmed(),
-                            ),
-                        )
-                    })
-                    .map_err(|_| anyhow::anyhow!("planning workspace reset worker panicked"))
-                    .and_then(|result| result)
-                    .map(planning_workspace_reset_snapshot)
-                    .and_then(|snapshot| {
-                        if snapshot.target == requested_target {
-                            Ok(snapshot)
-                        } else {
-                            Err(anyhow::anyhow!(
-                                "planning workspace reset provider returned a different target"
-                            ))
-                        }
-                    })
-                    .map(Box::new)
-                })
-                .map_err(|error| error.to_string());
+            let requested_target = correlation.target;
+            let result = catch_redacted_worker_unwind(|| {
+                planning_workspace.reset_workspace(
+                    &correlation.workspace_directory,
+                    ApplicationPlanningResetRequest::new(
+                        application_planning_reset_target(requested_target),
+                        correlation.confirmed,
+                    ),
+                )
+            })
+            .map_err(|_| anyhow::anyhow!("planning workspace reset worker panicked"))
+            .and_then(|result| result)
+            .map(planning_workspace_reset_snapshot)
+            .and_then(|snapshot| {
+                if snapshot.target == requested_target {
+                    Ok(snapshot)
+                } else {
+                    Err(anyhow::anyhow!(
+                        "planning workspace reset provider returned a different target"
+                    ))
+                }
+            })
+            .map(Box::new)
+            .map_err(|error| error.to_string());
             CoreEffectCompletion::PlanningWorkspaceResetCompleted {
                 correlation,
                 result,
             }
-        });
-    }
-
-    fn spawn_simple_planning_draft_stage(
-        &self,
-        correlation: PlanningWorkspaceOperationCorrelation,
-    ) {
-        let planning_workspace = self.planning_workspace.clone();
-        let input_sender = self.input_sender.clone();
-        let panic_completion = CoreEffectCompletion::PlanningSimpleDraftStaged {
-            correlation: correlation.clone(),
-            result: Err("planning simple draft stage worker panicked".to_string()),
-        };
-        spawn_effect_completion_worker(input_sender, panic_completion, move || {
-            let result = if matches!(
-                &correlation.operation,
-                PlanningWorkspaceOperationKind::StageSimpleDraft
-            ) {
-                catch_redacted_worker_unwind(|| {
-                    planning_workspace.stage_simple_mode_draft(&correlation.workspace_directory)
-                })
-                .map_err(|_| anyhow::anyhow!("planning simple draft stage worker panicked"))
-                .and_then(|result| result)
-                .map(|result| simple_draft_stage_snapshot(&correlation, result))
-                .map(Box::new)
-            } else {
-                Err(anyhow::anyhow!(
-                    "planning simple draft stage operation mismatch"
-                ))
-            }
-            .map_err(|error| error.to_string());
-            CoreEffectCompletion::PlanningSimpleDraftStaged {
-                correlation,
-                result,
-            }
-        });
-    }
-
-    fn spawn_simple_planning_editor_load(
-        &self,
-        correlation: PlanningWorkspaceOperationCorrelation,
-    ) {
-        let planning_workspace = self.planning_workspace.clone();
-        let input_sender = self.input_sender.clone();
-        let panic_completion = CoreEffectCompletion::PlanningSimpleEditorLoaded {
-            correlation: correlation.clone(),
-            result: Err("planning simple editor load worker panicked".to_string()),
-        };
-        spawn_effect_completion_worker(input_sender, panic_completion, move || {
-            simple_planning_editor_load_completion(&planning_workspace, correlation)
-        });
-    }
-
-    fn spawn_planning_editor_stage(&self, correlation: PlanningWorkspaceOperationCorrelation) {
-        let planning_workspace = self.planning_workspace.clone();
-        let input_sender = self.input_sender.clone();
-        let panic_completion = CoreEffectCompletion::PlanningEditorStaged {
-            correlation: correlation.clone(),
-            result: Err("planning editor stage worker panicked".to_string()),
-        };
-        spawn_effect_completion_worker(input_sender, panic_completion, move || {
-            planning_editor_stage_completion(&planning_workspace, correlation)
-        });
-    }
-
-    fn spawn_planning_editor_mutation(
-        &self,
-        correlation: PlanningWorkspaceOperationCorrelation,
-        request: Box<PlanningEditorMutationRequest>,
-    ) {
-        let planning_workspace = self.planning_workspace.clone();
-        let input_sender = self.input_sender.clone();
-        let panic_completion = CoreEffectCompletion::PlanningEditorMutationCompleted {
-            correlation: correlation.clone(),
-            result: Err("planning editor mutation worker panicked".to_string()),
-        };
-        spawn_effect_completion_worker(input_sender, panic_completion, move || {
-            planning_editor_mutation_completion(&planning_workspace, correlation, *request)
-        });
-    }
-
-    fn spawn_simple_planning_draft_promotion(
-        &self,
-        correlation: PlanningWorkspaceOperationCorrelation,
-    ) {
-        let planning_workspace = self.planning_workspace.clone();
-        let input_sender = self.input_sender.clone();
-        let panic_completion = CoreEffectCompletion::PlanningSimpleDraftPromoted {
-            correlation: correlation.clone(),
-            result: Err("planning simple draft promotion worker panicked".to_string()),
-        };
-        spawn_effect_completion_worker(input_sender, panic_completion, move || {
-            simple_planning_draft_promotion_completion(&planning_workspace, correlation)
-        });
-    }
-
-    fn spawn_queue_mutation(&self, correlation: QueueMutationCorrelation) {
-        let planning_queue = self.planning_queue.clone();
-        let input_sender = self.input_sender.clone();
-        let panic_completion = queue_mutation_panic_completion(correlation.clone());
-        spawn_effect_completion_worker(input_sender, panic_completion, move || {
-            let request = planning_queue_cancellation_request(&correlation.intent);
-            queue_mutation_completion(
-                correlation,
-                planning_queue.execute_cancellation_transaction(request),
-            )
         });
     }
 
@@ -983,64 +724,6 @@ impl CoreEffectRunner {
         });
     }
 
-    fn spawn_conversation_preference_persistence(
-        &self,
-        correlation: ConversationPreferencePersistenceCorrelation,
-    ) {
-        let thread_turn_options_port = self.thread_turn_options_port.clone();
-        let input_sender = self.input_sender.clone();
-        let panic_completion = conversation_preference_persistence_completion(
-            correlation.clone(),
-            ConversationPreferencePersistenceResult {
-                global: Err("conversation preference persistence worker panicked".to_string()),
-                current_thread: correlation.request.active_thread.as_ref().map(|_| {
-                    Err("conversation preference persistence worker panicked".to_string())
-                }),
-            },
-        );
-        spawn_effect_completion_worker(input_sender, panic_completion, move || {
-            let global = match correlation.request.global_workspace_directory.as_deref() {
-                Some(workspace_directory) => ConfigurationService::set_conversation_defaults(
-                    Path::new(workspace_directory),
-                    correlation.request.options.model.as_deref(),
-                    correlation
-                        .request
-                        .options
-                        .reasoning_effort
-                        .map(crate::domain::conversation::ConversationReasoningEffort::label),
-                )
-                .map(|path| path.display().to_string())
-                .map_err(|error| error.to_string()),
-                None => Err(
-                    "could not determine the current directory for global configuration"
-                        .to_string(),
-                ),
-            };
-            let current_thread = correlation
-                .request
-                .active_thread
-                .as_ref()
-                .and_then(|target| {
-                    thread_turn_options_port.is_durable().then(|| {
-                        thread_turn_options_port
-                            .store_turn_options(
-                                &target.workspace_directory,
-                                &target.thread_id,
-                                &correlation.request.options,
-                            )
-                            .map_err(|error| error.to_string())
-                    })
-                });
-            conversation_preference_persistence_completion(
-                correlation,
-                ConversationPreferencePersistenceResult {
-                    global,
-                    current_thread,
-                },
-            )
-        });
-    }
-
     fn spawn_turn_submission(
         &self,
         correlation: crate::core::app::TurnSubmissionCorrelation,
@@ -1185,262 +868,6 @@ fn guarded_startup_checks_completion(
     startup_checks_completion(correlation, result)
 }
 
-fn simple_draft_stage_snapshot(
-    correlation: &PlanningWorkspaceOperationCorrelation,
-    result: ApplicationPlanningInitStageResult,
-) -> PlanningSimpleDraftStageSnapshot {
-    PlanningSimpleDraftStageSnapshot {
-        session_identity: correlation.editor_session_identity(result.draft_name),
-        staged_file_count: result.staged_file_count,
-        validation_report: result.validation_report,
-    }
-}
-
-fn planning_editor_session_snapshot(
-    correlation: &PlanningWorkspaceOperationCorrelation,
-    result: ApplicationPlanningDraftEditorSession,
-) -> PlanningEditorSessionSnapshot {
-    PlanningEditorSessionSnapshot {
-        session_identity: correlation.editor_session_identity(result.draft_name),
-        draft_directory: result.draft_directory,
-        editable_files: result
-            .editable_files
-            .into_iter()
-            .map(|file| PlanningEditorFileSnapshot {
-                active_path: file.active_path,
-                staged_path: file.staged_path,
-                body: file.body,
-            })
-            .collect(),
-        validation_report: result.validation_report,
-        source_planning_revision: result.source_planning_revision,
-    }
-}
-
-fn planning_editor_stage_completion(
-    planning_workspace: &PlanningWorkspaceUseCases,
-    correlation: PlanningWorkspaceOperationCorrelation,
-) -> CoreEffectCompletion {
-    let result = match correlation.editor_stage_target().cloned() {
-        Some(target) => {
-            let provider_result = catch_redacted_worker_unwind(|| match &target {
-                PlanningEditorStageTarget::PlanningManual => {
-                    planning_workspace.stage_manual_editor_session(&correlation.workspace_directory)
-                }
-                PlanningEditorStageTarget::DirectionDetail { direction_id } => planning_workspace
-                    .stage_detail_doc_editor_session(
-                        &correlation.workspace_directory,
-                        direction_id,
-                    ),
-                PlanningEditorStageTarget::QueueIdlePrompt => planning_workspace
-                    .stage_queue_idle_prompt_editor_session(&correlation.workspace_directory),
-            })
-            .map_err(|_| anyhow::anyhow!("planning editor stage worker panicked"))
-            .and_then(|result| result);
-
-            provider_result.and_then(|session| {
-                let snapshot = PlanningEditorStageSnapshot {
-                    target: target.clone(),
-                    session: planning_editor_session_snapshot(&correlation, session),
-                };
-                validate_planning_editor_stage_snapshot(&correlation, &target, snapshot)
-            })
-        }
-        None => Err(anyhow::anyhow!("planning editor stage operation mismatch")),
-    }
-    .map(Box::new)
-    .map_err(|error| error.to_string());
-    CoreEffectCompletion::PlanningEditorStaged {
-        correlation,
-        result,
-    }
-}
-
-fn validate_planning_editor_stage_snapshot(
-    correlation: &PlanningWorkspaceOperationCorrelation,
-    target: &PlanningEditorStageTarget,
-    snapshot: PlanningEditorStageSnapshot,
-) -> Result<PlanningEditorStageSnapshot> {
-    let draft_name = snapshot.session.session_identity.draft_name.as_str();
-    let expected_session = correlation.editor_session_identity(draft_name.to_string());
-    if draft_name.trim().is_empty() {
-        return Err(anyhow::anyhow!(
-            "planning editor stage provider returned an empty draft"
-        ));
-    }
-    if &snapshot.target != target || snapshot.session.session_identity != expected_session {
-        return Err(anyhow::anyhow!(
-            "planning editor stage provider identity mismatch"
-        ));
-    }
-    Ok(snapshot)
-}
-
-fn planning_editor_mutation_completion(
-    planning_workspace: &PlanningWorkspaceUseCases,
-    correlation: PlanningWorkspaceOperationCorrelation,
-    request: PlanningEditorMutationRequest,
-) -> CoreEffectCompletion {
-    let result = validate_planning_editor_mutation_request(&correlation, &request).and_then(|()| {
-        let identity = request.identity;
-        let editable_files = request
-            .editable_files
-            .into_iter()
-            .map(|file| ApplicationPlanningDraftEditorFile {
-                active_path: file.active_path,
-                staged_path: file.staged_path,
-                body: file.body,
-            })
-            .collect::<Vec<_>>();
-        let workspace_directory = correlation.workspace_directory.as_str();
-        let draft_name = identity.draft_name.as_str();
-        match identity.action {
-            PlanningEditorMutationAction::Save => catch_redacted_worker_unwind(|| {
-                planning_workspace.save_draft_editor_files(
-                    workspace_directory,
-                    draft_name,
-                    &editable_files,
-                )
-            })
-            .map_err(|_| anyhow::anyhow!("planning editor mutation worker panicked"))
-            .and_then(|result| result)
-            .map(|result| PlanningEditorMutationResult::Saved {
-                identity,
-                draft_name: result.draft_name,
-                validation_report: result.validation_report,
-            }),
-            PlanningEditorMutationAction::Promote => catch_redacted_worker_unwind(|| {
-                if let Some(source_planning_revision) = identity.source_planning_revision {
-                    planning_workspace.promote_draft_editor_files_at_revision(
-                        workspace_directory,
-                        draft_name,
-                        &editable_files,
-                        source_planning_revision,
-                    )
-                } else {
-                    planning_workspace.promote_draft_editor_files(
-                        workspace_directory,
-                        draft_name,
-                        &editable_files,
-                    )
-                }
-            })
-            .map_err(|_| anyhow::anyhow!("planning editor mutation worker panicked"))
-            .and_then(|result| result)
-            .map(|result| PlanningEditorMutationResult::Promoted {
-                identity,
-                draft_name: result.draft_name,
-                promoted_file_count: result.promoted_file_count,
-                validation_report: result.validation_report,
-                committed_planning_revision: result.committed_planning_revision,
-            }),
-        }
-    });
-    CoreEffectCompletion::PlanningEditorMutationCompleted {
-        correlation,
-        result: result.map(Box::new).map_err(|error| error.to_string()),
-    }
-}
-
-fn validate_planning_editor_mutation_request(
-    correlation: &PlanningWorkspaceOperationCorrelation,
-    request: &PlanningEditorMutationRequest,
-) -> Result<()> {
-    let Some(expected) = correlation.editor_mutation_identity() else {
-        anyhow::bail!("planning editor mutation operation mismatch");
-    };
-    if expected != &request.identity
-        || expected.draft_name.trim().is_empty()
-        || expected.source_session.workspace_directory != correlation.workspace_directory
-        || expected.source_session.draft_name != expected.draft_name
-    {
-        anyhow::bail!("planning editor mutation request identity mismatch");
-    }
-    Ok(())
-}
-
-fn simple_draft_promotion_snapshot(
-    result: ApplicationPlanningDraftPromoteResult,
-) -> PlanningSimpleDraftPromotionSnapshot {
-    PlanningSimpleDraftPromotionSnapshot {
-        draft_name: result.draft_name,
-        promoted_file_count: result.promoted_file_count,
-        validation_report: result.validation_report,
-    }
-}
-
-fn simple_planning_editor_load_completion(
-    planning_workspace: &PlanningWorkspaceUseCases,
-    correlation: PlanningWorkspaceOperationCorrelation,
-) -> CoreEffectCompletion {
-    let result = match &correlation.operation {
-        PlanningWorkspaceOperationKind::LoadSimpleEditor {
-            draft_name,
-            source_session,
-        } if source_session.workspace_directory.as_str()
-            == correlation.workspace_directory.as_str()
-            && source_session.draft_name.as_str() == draft_name.as_str() =>
-        {
-            let draft_name = draft_name.clone();
-            catch_redacted_worker_unwind(|| {
-                planning_workspace
-                    .load_manual_editor_session(&correlation.workspace_directory, &draft_name)
-            })
-            .map_err(|_| anyhow::anyhow!("planning simple editor load worker panicked"))
-            .and_then(|result| result)
-            .map(|result| planning_editor_session_snapshot(&correlation, result))
-        }
-        PlanningWorkspaceOperationKind::LoadSimpleEditor { .. } => Err(anyhow::anyhow!(
-            "planning simple editor load source session mismatch"
-        )),
-        _ => Err(anyhow::anyhow!(
-            "planning simple editor load operation mismatch"
-        )),
-    }
-    .map(Box::new)
-    .map_err(|error| error.to_string());
-    CoreEffectCompletion::PlanningSimpleEditorLoaded {
-        correlation,
-        result,
-    }
-}
-
-fn simple_planning_draft_promotion_completion(
-    planning_workspace: &PlanningWorkspaceUseCases,
-    correlation: PlanningWorkspaceOperationCorrelation,
-) -> CoreEffectCompletion {
-    let result = match &correlation.operation {
-        PlanningWorkspaceOperationKind::PromoteSimpleDraft {
-            draft_name,
-            source_session,
-        } if source_session.workspace_directory.as_str()
-            == correlation.workspace_directory.as_str()
-            && source_session.draft_name.as_str() == draft_name.as_str() =>
-        {
-            let draft_name = draft_name.clone();
-            catch_redacted_worker_unwind(|| {
-                planning_workspace
-                    .promote_staged_draft(&correlation.workspace_directory, &draft_name)
-            })
-            .map_err(|_| anyhow::anyhow!("planning simple draft promotion worker panicked"))
-            .and_then(|result| result)
-            .map(simple_draft_promotion_snapshot)
-        }
-        PlanningWorkspaceOperationKind::PromoteSimpleDraft { .. } => Err(anyhow::anyhow!(
-            "planning simple draft promotion source session mismatch"
-        )),
-        _ => Err(anyhow::anyhow!(
-            "planning simple draft promotion operation mismatch"
-        )),
-    }
-    .map(Box::new)
-    .map_err(|error| error.to_string());
-    CoreEffectCompletion::PlanningSimpleDraftPromoted {
-        correlation,
-        result,
-    }
-}
-
 fn session_catalog_completion(
     correlation: SessionCatalogLoadCorrelation,
     result: Result<SessionCatalog>,
@@ -1486,30 +913,6 @@ fn conversation_snapshot_completion(
     }
 }
 
-fn parallel_peek_conversation_completion(
-    correlation: ParallelPeekLoadCorrelation,
-    result: Result<crate::domain::conversation::ConversationSnapshot>,
-) -> CoreEffectCompletion {
-    let requested_thread_id = correlation.requested_thread_id.clone();
-    let result = result
-        .and_then(|snapshot| {
-            if snapshot.thread_id == requested_thread_id {
-                Ok(snapshot)
-            } else {
-                Err(anyhow::anyhow!(
-                    "conversation provider returned a different thread"
-                ))
-            }
-        })
-        .map(ConversationReadySnapshot::from)
-        .map(Box::new)
-        .map_err(|error| error.to_string());
-    CoreEffectCompletion::ParallelPeekConversationLoaded {
-        correlation,
-        result,
-    }
-}
-
 fn turn_steer_completion(
     correlation: crate::core::app::TurnSteerCorrelation,
     result: Result<crate::domain::conversation::ConversationTurnSteerReceipt>,
@@ -1540,16 +943,6 @@ fn approval_review_persistence_completion(
     }
 }
 
-fn conversation_preference_persistence_completion(
-    correlation: ConversationPreferencePersistenceCorrelation,
-    result: ConversationPreferencePersistenceResult,
-) -> CoreEffectCompletion {
-    CoreEffectCompletion::ConversationPreferencesPersisted {
-        correlation,
-        result,
-    }
-}
-
 fn github_review_poll_completion(
     correlation: GithubReviewPollCorrelation,
     result: Result<crate::domain::github_review::GithubPullRequestPollResult>,
@@ -1557,243 +950,6 @@ fn github_review_poll_completion(
     CoreEffectCompletion::GithubReviewPollCompleted {
         correlation,
         result: result.map(Box::new).map_err(|error| error.to_string()),
-    }
-}
-
-fn load_review_center_snapshot(
-    conversation_service: &ConversationService,
-    correlation: &ReviewCenterLoadCorrelation,
-) -> ReviewCenterSnapshot {
-    let current_thread_reviews = match correlation.active_thread_id.as_deref() {
-        Some(thread_id) => conversation_service.load_review_center_thread_reviews_for_workspace(
-            &correlation.workspace_directory,
-            thread_id,
-        ),
-        None => Ok(Vec::new()),
-    };
-    let pending_inbox = conversation_service
-        .load_review_center_pending_inbox_for_workspace(&correlation.workspace_directory);
-    let recent_history = conversation_service
-        .load_review_center_recent_history_for_workspace(&correlation.workspace_directory);
-    review_center_snapshot(current_thread_reviews, pending_inbox, recent_history)
-}
-
-fn review_center_snapshot(
-    current_thread_reviews: Result<Vec<ReviewCenterThreadProjection>>,
-    pending_inbox: Result<Vec<ReviewCenterInboxItem>>,
-    recent_history: Result<Vec<ReviewCenterHistoryEntry>>,
-) -> ReviewCenterSnapshot {
-    ReviewCenterSnapshot {
-        current_thread_reviews: current_thread_reviews
-            .map(|reviews| {
-                reviews
-                    .into_iter()
-                    .map(review_center_thread_snapshot)
-                    .collect()
-            })
-            .map_err(|error| error.to_string()),
-        pending_inbox: pending_inbox
-            .map(|items| {
-                items
-                    .into_iter()
-                    .map(review_center_inbox_item_snapshot)
-                    .collect()
-            })
-            .map_err(|error| error.to_string()),
-        recent_history: recent_history
-            .map(|entries| {
-                entries
-                    .into_iter()
-                    .map(review_center_history_entry_snapshot)
-                    .collect()
-            })
-            .map_err(|error| error.to_string()),
-    }
-}
-
-fn failed_review_center_snapshot(message: &str) -> ReviewCenterSnapshot {
-    ReviewCenterSnapshot {
-        current_thread_reviews: Err(message.to_string()),
-        pending_inbox: Err(message.to_string()),
-        recent_history: Err(message.to_string()),
-    }
-}
-
-fn review_center_thread_snapshot(
-    review: ReviewCenterThreadProjection,
-) -> ConversationThreadReviewSnapshot {
-    ConversationThreadReviewSnapshot {
-        thread_id: review.thread_id,
-        review_id: review.review_id,
-        review_label: review.review_label,
-        review_state: review.review_state,
-        review_summary: review.review_summary,
-        requested_at: review.requested_at,
-        updated_at: review.updated_at,
-        handoff_target: review.handoff_target,
-        handoff_note: review.handoff_note,
-    }
-}
-
-fn review_center_inbox_item_snapshot(item: ReviewCenterInboxItem) -> ReviewCenterInboxItemSnapshot {
-    ReviewCenterInboxItemSnapshot {
-        review_id: item.review_id,
-        thread_id: item.thread_id,
-        inbox_state: item.inbox_state,
-        summary: item.summary,
-        requested_at: item.requested_at,
-        last_activity_at: item.last_activity_at,
-        handoff_target: item.handoff_target,
-    }
-}
-
-fn review_center_history_entry_snapshot(
-    entry: ReviewCenterHistoryEntry,
-) -> ReviewCenterHistoryEntrySnapshot {
-    ReviewCenterHistoryEntrySnapshot {
-        review_id: entry.review_id,
-        thread_id: entry.thread_id,
-        event_kind: entry.event_kind,
-        summary: entry.summary,
-        recorded_at: entry.recorded_at,
-    }
-}
-
-fn queue_authority_result(
-    result: Result<PlanningQueueAuthorityProjection, PlanningQueueAuthorityRefreshError>,
-) -> Result<QueueAuthoritySnapshot, QueueAuthorityLoadError> {
-    result
-        .map(|authority| QueueAuthoritySnapshot {
-            runtime_projection: authority.runtime_projection,
-            planning_revision: authority.queue_authority.planning_revision,
-            tasks: authority.queue_authority.tasks,
-        })
-        .map_err(|error| match error {
-            PlanningQueueAuthorityRefreshError::AuthorityUnavailable(detail) => {
-                QueueAuthorityLoadError::AuthorityUnavailable(detail)
-            }
-            PlanningQueueAuthorityRefreshError::RevisionsKeptChanging {
-                projection_revision,
-                authority_revision,
-            } => QueueAuthorityLoadError::RevisionsKeptChanging {
-                projection_revision,
-                authority_revision,
-            },
-            PlanningQueueAuthorityRefreshError::RuntimeProjectionUnavailable => {
-                QueueAuthorityLoadError::RuntimeProjectionUnavailable
-            }
-        })
-}
-
-fn directions_maintenance_result(
-    result: Result<ApplicationDirectionsMaintenanceSummary>,
-) -> Result<Box<DirectionsMaintenanceSummarySnapshot>, String> {
-    result
-        .map(directions_maintenance_summary_snapshot)
-        .map(Box::new)
-        .map_err(|error| error.to_string())
-}
-
-fn directions_maintenance_summary_snapshot(
-    summary: ApplicationDirectionsMaintenanceSummary,
-) -> DirectionsMaintenanceSummarySnapshot {
-    DirectionsMaintenanceSummarySnapshot {
-        directions: summary
-            .directions
-            .into_iter()
-            .map(|direction| DirectionsMaintenanceDirectionSnapshot {
-                id: direction.id,
-                title: direction.title,
-                detail_doc_path: direction.detail_doc_path,
-                detail_doc_status: directions_supporting_file_status_snapshot(
-                    direction.detail_doc_status,
-                ),
-            })
-            .collect(),
-        missing_detail_doc_count: summary.missing_detail_doc_count,
-        broken_detail_doc_count: summary.broken_detail_doc_count,
-        queue_idle_policy: summary.queue_idle_policy,
-        queue_idle_prompt_path: summary.queue_idle_prompt_path,
-        queue_idle_prompt_status: directions_supporting_file_status_snapshot(
-            summary.queue_idle_prompt_status,
-        ),
-        parse_error: summary.parse_error,
-    }
-}
-
-fn directions_supporting_file_status_snapshot(
-    status: ApplicationDirectionsSupportingFileStatus,
-) -> CoreDirectionsSupportingFileStatus {
-    match status {
-        ApplicationDirectionsSupportingFileStatus::MissingMapping => {
-            CoreDirectionsSupportingFileStatus::MissingMapping
-        }
-        ApplicationDirectionsSupportingFileStatus::Ready => {
-            CoreDirectionsSupportingFileStatus::Ready
-        }
-        ApplicationDirectionsSupportingFileStatus::BrokenMapping => {
-            CoreDirectionsSupportingFileStatus::BrokenMapping
-        }
-    }
-}
-
-fn planning_queue_cancellation_request(
-    intent: &QueueMutationIntent,
-) -> PlanningQueueCancellationRequest {
-    PlanningQueueCancellationRequest {
-        workspace_directory: intent.workspace_directory.clone(),
-        expected_planning_revision: intent.expected_planning_revision,
-        targets: intent
-            .targets
-            .iter()
-            .map(|target| PlanningQueueCancellationTarget {
-                task_id: target.task_id.clone(),
-                expected_status: target.expected_status,
-                expected_updated_at: target.expected_updated_at.clone(),
-            })
-            .collect(),
-    }
-}
-
-fn queue_mutation_commit_snapshot(
-    result: PlanningTaskMutationCommitResult,
-) -> QueueMutationCommitSnapshot {
-    QueueMutationCommitSnapshot {
-        committed_planning_revision: result.committed_planning_revision,
-        committed_task_ids: result.committed_task_ids,
-    }
-}
-
-fn queue_mutation_result(
-    result: PlanningQueueCancellationTransactionResult,
-) -> QueueMutationResult {
-    QueueMutationResult {
-        mutation: result
-            .mutation
-            .map(queue_mutation_commit_snapshot)
-            .map_err(|error| error.to_string()),
-        authority: queue_authority_result(result.authority),
-    }
-}
-
-fn queue_mutation_completion(
-    correlation: QueueMutationCorrelation,
-    result: PlanningQueueCancellationTransactionResult,
-) -> CoreEffectCompletion {
-    CoreEffectCompletion::QueueMutationCompleted {
-        correlation,
-        result: Box::new(queue_mutation_result(result)),
-    }
-}
-
-fn queue_mutation_panic_completion(correlation: QueueMutationCorrelation) -> CoreEffectCompletion {
-    let message = "queue mutation worker panicked".to_string();
-    CoreEffectCompletion::QueueMutationCompleted {
-        correlation,
-        result: Box::new(QueueMutationResult {
-            mutation: Err(message.clone()),
-            authority: Err(QueueAuthorityLoadError::AuthorityUnavailable(message)),
-        }),
     }
 }
 
@@ -1823,6 +979,22 @@ fn conversation_ready_snapshot(
     )
 }
 
+fn review_center_thread_snapshot(
+    review: ReviewCenterThreadProjection,
+) -> ConversationThreadReviewSnapshot {
+    ConversationThreadReviewSnapshot {
+        thread_id: review.thread_id,
+        review_id: review.review_id,
+        review_label: review.review_label,
+        review_state: review.review_state,
+        review_summary: review.review_summary,
+        requested_at: review.requested_at,
+        updated_at: review.updated_at,
+        handoff_target: review.handoff_target,
+        handoff_note: review.handoff_note,
+    }
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -1841,15 +1013,14 @@ mod tests {
     use crate::application::port::outbound::app_server_prompt_log_port::{
         AppServerPromptLogMaintenanceMode, AppServerPromptLogMaintenancePort,
     };
-    use crate::application::port::outbound::conversation_thread_turn_options_port::NoopConversationThreadTurnOptionsPort;
     use crate::application::port::outbound::github_review_poller_port::GithubReviewPollerPort;
     use crate::application::port::outbound::interactive_turn_runtime_port::InteractiveTurnRuntimePort;
     use crate::application::port::outbound::planning_authority_port::NoopPlanningAuthorityPort;
     use crate::application::port::outbound::planning_task_repository_port::NoopPlanningTaskRepositoryPort;
     use crate::application::port::outbound::planning_worker_port::NoopPlanningWorkerPort;
     use crate::application::port::outbound::planning_workspace_port::{
-        PlanningDraftFileRecord, PlanningDraftLoadFileRecord, PlanningDraftLoadRecord,
-        PlanningDraftStageRecord, PlanningWorkspaceLoadRecord, PlanningWorkspacePort,
+        PlanningDraftFileRecord, PlanningDraftLoadRecord, PlanningDraftStageRecord,
+        PlanningWorkspaceLoadRecord, PlanningWorkspacePort,
     };
     use crate::application::port::outbound::session_catalog_port::SessionCatalogPort;
     use crate::application::port::outbound::startup_probe_port::{
@@ -1858,19 +1029,13 @@ mod tests {
     use crate::application::service::parallel_mode::{
         ParallelModeService, turn::ParallelModeTurnService,
     };
-    use crate::application::service::planning::{
-        DirectionsMaintenanceDirectionSummary as ApplicationDirectionsMaintenanceDirectionSummary,
-        PlanningQueueAuthoritySnapshot,
-    };
     use crate::core::app::{
         AppCommand, AppEvent, CoreDispatchOutcome, CorePromptOrigin, GithubReviewPollingSetupMode,
         ManualPromptPreparationAdmission, ManualPromptPreparationIntent,
-        PlanningEditorMutationIdentity, PlanningEditorMutationTarget,
         PlanningWorkspaceOperationAdmission, PlanningWorkspaceOperationCorrelation,
-        PlanningWorkspaceResetIntent, PlanningWorkspaceResetTarget, QueueMutationKind,
-        QueueMutationTarget, SessionCatalogLoadIntent, SessionCatalogSnapshot, StartupSnapshot,
-        StopRequestAdmission, TurnStreamEvent, TurnSubmissionAdmission, TurnSubmissionCorrelation,
-        TurnSubmissionRequest,
+        PlanningWorkspaceResetIntent, PlanningWorkspaceResetTarget, SessionCatalogLoadIntent,
+        SessionCatalogSnapshot, StartupSnapshot, StopRequestAdmission, TurnStreamEvent,
+        TurnSubmissionAdmission, TurnSubmissionCorrelation, TurnSubmissionRequest,
     };
     use crate::core::runtime::{CoreRuntime, core_input_channel};
     use crate::domain::conversation::{
@@ -1878,8 +1043,7 @@ mod tests {
         ConversationMessageKind, ConversationRuntimeControlTruth, ConversationSnapshot,
     };
     use crate::domain::planning::{
-        ManualPromptCorrelation, ManualPromptOutcome, QueueIdlePolicy, RuntimeProjection,
-        TaskActor, TaskDefinition, TaskMutationProvenance, TaskStatus,
+        ManualPromptCorrelation, ManualPromptOutcome, RuntimeProjection,
     };
     use crate::domain::recent_sessions::{
         RecentSessions, SessionCatalogRequest, SessionCatalogTier, SessionRenameRequest,
@@ -1894,12 +1058,6 @@ mod tests {
     const NONBLOCKING_DISPATCH_TIMEOUT: Duration = Duration::from_secs(1);
     const WORKER_COMPLETION_TIMEOUT: Duration = Duration::from_secs(5);
     const SENSITIVE_MAINTENANCE_PANIC_PAYLOAD: &str = "raw maintenance provider prompt payload";
-    const SENSITIVE_SIMPLE_AUTHORING_PANIC_PAYLOAD: &str =
-        "raw simple authoring provider draft payload";
-    const SENSITIVE_EDITOR_STAGE_PANIC_PAYLOAD: &str =
-        "raw planning editor stage provider draft payload";
-    const SENSITIVE_EDITOR_MUTATION_PANIC_PAYLOAD: &str =
-        "raw planning editor mutation provider body payload";
     const SENSITIVE_STARTUP_PANIC_PAYLOAD: &str = "raw startup provider prompt payload";
     const STARTUP_PANIC_CHILD_ENV: &str = "AKRA_STARTUP_PANIC_OBSERVATION_CHILD";
     const STARTUP_PANIC_TEST_NAME: &str = "kernel::core_effect_runner::tests::startup_provider_panic_stderr_is_redacted_in_isolated_process";
@@ -1942,11 +1100,9 @@ mod tests {
 
     struct GatedPlanningWorkspacePort {
         load_gate: Arc<OneShotGate>,
-        simple_authoring_gate: Option<Arc<OneShotGate>>,
         stage_call_count: Arc<AtomicUsize>,
         promote_call_count: Arc<AtomicUsize>,
         panic_load_once: AtomicBool,
-        panic_draft_load_once: AtomicBool,
     }
 
     impl PlanningWorkspacePort for GatedPlanningWorkspacePort {
@@ -1957,41 +1113,15 @@ mod tests {
             _files: &[PlanningDraftFileRecord],
         ) -> Result<PlanningDraftStageRecord> {
             self.stage_call_count.fetch_add(1, Ordering::SeqCst);
-            if self.panic_draft_load_once.swap(false, Ordering::SeqCst) {
-                panic!("{SENSITIVE_EDITOR_STAGE_PANIC_PAYLOAD}");
-            }
-            if let Some(gate) = &self.simple_authoring_gate {
-                gate.wait_once();
-            }
             anyhow::bail!("synthetic stage should not complete")
         }
 
         fn load_planning_draft_files(
             &self,
-            workspace_dir: &str,
-            draft_name: &str,
+            _workspace_dir: &str,
+            _draft_name: &str,
         ) -> Result<PlanningDraftLoadRecord> {
             self.promote_call_count.fetch_add(1, Ordering::SeqCst);
-            if self.panic_draft_load_once.swap(false, Ordering::SeqCst) {
-                panic!("{SENSITIVE_SIMPLE_AUTHORING_PANIC_PAYLOAD}");
-            }
-            if let Some(gate) = &self.simple_authoring_gate {
-                gate.wait_once();
-            }
-            if draft_name.starts_with("mutation-valid-") {
-                return Ok(PlanningDraftLoadRecord {
-                    draft_name: draft_name.to_string(),
-                    draft_directory: format!("{workspace_dir}/drafts/{draft_name}"),
-                    staged_files: vec![PlanningDraftLoadFileRecord {
-                        active_path: ".akra/planning/result-output.md".to_string(),
-                        staged_path: format!(
-                            "{workspace_dir}/drafts/{draft_name}/result-output.md"
-                        ),
-                        body: "# Result Output\n\n- Preserve the accepted task summary.\n"
-                            .to_string(),
-                    }],
-                });
-            }
             anyhow::bail!("synthetic promote should not complete")
         }
 
@@ -2003,12 +1133,6 @@ mod tests {
             _body: &str,
         ) -> Result<String> {
             self.stage_call_count.fetch_add(1, Ordering::SeqCst);
-            if self.panic_draft_load_once.swap(false, Ordering::SeqCst) {
-                panic!("{SENSITIVE_EDITOR_MUTATION_PANIC_PAYLOAD}");
-            }
-            if let Some(gate) = &self.simple_authoring_gate {
-                gate.wait_once();
-            }
             Ok(format!("draft/{active_path}"))
         }
 
@@ -2265,7 +1389,6 @@ mod tests {
             planning.clone(),
             parallel_turns.clone(),
             PostTurnEvaluationService::new(planning, parallel_turns),
-            Arc::new(NoopConversationThreadTurnOptionsPort),
             input_sender,
         )
     }
@@ -2277,11 +1400,9 @@ mod tests {
             .expect("unused planning gate should start open");
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: planning_gate,
-            simple_authoring_gate: None,
             stage_call_count: Arc::new(AtomicUsize::new(0)),
             promote_call_count: Arc::new(AtomicUsize::new(0)),
             panic_load_once: AtomicBool::new(false),
-            panic_draft_load_once: AtomicBool::new(false),
         });
         let (input_sender, input_receiver) = core_input_channel();
         let runner = test_effect_runner(planning_workspace, runtime_port, input_sender);
@@ -2360,11 +1481,9 @@ mod tests {
             .expect("unused planning gate should start open");
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: planning_gate,
-            simple_authoring_gate: None,
             stage_call_count: Arc::new(AtomicUsize::new(0)),
             promote_call_count: Arc::new(AtomicUsize::new(0)),
             panic_load_once: AtomicBool::new(false),
-            panic_draft_load_once: AtomicBool::new(false),
         });
         let runtime_port = Arc::new(GatedRuntimePort::default());
         let (input_sender, input_receiver) = core_input_channel();
@@ -2558,44 +1677,6 @@ mod tests {
         }
     }
 
-    fn queue_task() -> TaskDefinition {
-        TaskDefinition {
-            acceptance: Vec::new(),
-            acceptance_revision: 0,
-            id: "task-1".to_string(),
-            direction_id: "direction-1".to_string(),
-            direction_relation_note: String::new(),
-            title: "Review queue authority".to_string(),
-            description: "Preserve the authoritative queue row".to_string(),
-            status: TaskStatus::Ready,
-            base_priority: 50,
-            dynamic_priority_delta: 0,
-            priority_reason: String::new(),
-            depends_on: Vec::new(),
-            blocked_by: Vec::new(),
-            created_by: TaskActor::User,
-            last_updated_by: TaskActor::User,
-            source_turn_id: None,
-            provenance: TaskMutationProvenance::default(),
-            updated_at: "2026-07-19T00:00:00Z".to_string(),
-        }
-    }
-
-    fn queue_mutation_intent() -> QueueMutationIntent {
-        QueueMutationIntent {
-            workspace_directory: "/tmp/workspace".to_string(),
-            active_thread_id: Some("thread-1".to_string()),
-            kind: QueueMutationKind::RemoveSelected,
-            expected_planning_revision: 41,
-            targets: vec![QueueMutationTarget {
-                task_id: "task-1".to_string(),
-                expected_status: TaskStatus::Ready,
-                expected_updated_at: "2026-07-19T00:00:00Z".to_string(),
-            }],
-            receipt_at_start: None,
-        }
-    }
-
     fn planning_reset_intent(workspace_directory: &str) -> PlanningWorkspaceResetIntent {
         PlanningWorkspaceResetIntent::new(workspace_directory, PlanningWorkspaceResetTarget::Queue)
     }
@@ -2607,1010 +1688,9 @@ mod tests {
         PlanningWorkspaceOperationCorrelation {
             generation,
             workspace_directory: workspace_directory.to_string(),
-            operation: PlanningWorkspaceOperationKind::Reset {
-                target: PlanningWorkspaceResetTarget::Queue,
-                confirmed: false,
-            },
+            target: PlanningWorkspaceResetTarget::Queue,
+            confirmed: false,
         }
-    }
-
-    fn planning_editor_session(
-        generation: u64,
-        workspace_directory: &str,
-        draft_name: &str,
-    ) -> crate::core::app::PlanningEditorSessionIdentity {
-        crate::core::app::PlanningEditorSessionIdentity::new(
-            generation,
-            workspace_directory,
-            draft_name,
-        )
-    }
-
-    fn planning_editor_stage_correlation(
-        generation: u64,
-        workspace_directory: &str,
-        target: PlanningEditorStageTarget,
-    ) -> PlanningWorkspaceOperationCorrelation {
-        PlanningWorkspaceOperationCorrelation {
-            generation,
-            workspace_directory: workspace_directory.to_string(),
-            operation: PlanningWorkspaceOperationKind::StageEditor { target },
-        }
-    }
-
-    fn planning_editor_stage_snapshot(
-        correlation: &PlanningWorkspaceOperationCorrelation,
-        target: PlanningEditorStageTarget,
-        identity: crate::core::app::PlanningEditorSessionIdentity,
-    ) -> PlanningEditorStageSnapshot {
-        PlanningEditorStageSnapshot {
-            target,
-            session: PlanningEditorSessionSnapshot {
-                session_identity: identity,
-                draft_directory: format!("{}/drafts/draft-a", correlation.workspace_directory),
-                editable_files: Vec::new(),
-                validation_report: Default::default(),
-                source_planning_revision: None,
-            },
-        }
-    }
-
-    fn planning_editor_mutation_identity(
-        action: PlanningEditorMutationAction,
-        target: PlanningEditorMutationTarget,
-        draft_name: &str,
-        source_generation: u64,
-        workspace_directory: &str,
-        buffer_revision: u64,
-    ) -> PlanningEditorMutationIdentity {
-        PlanningEditorMutationIdentity::new(
-            action,
-            target,
-            draft_name,
-            planning_editor_session(source_generation, workspace_directory, draft_name),
-            buffer_revision,
-        )
-    }
-
-    fn planning_editor_mutation_correlation(
-        generation: u64,
-        workspace_directory: &str,
-        identity: PlanningEditorMutationIdentity,
-    ) -> PlanningWorkspaceOperationCorrelation {
-        PlanningWorkspaceOperationCorrelation {
-            generation,
-            workspace_directory: workspace_directory.to_string(),
-            operation: PlanningWorkspaceOperationKind::MutateEditor { identity },
-        }
-    }
-
-    fn planning_editor_mutation_request(
-        identity: PlanningEditorMutationIdentity,
-        body: &str,
-    ) -> PlanningEditorMutationRequest {
-        PlanningEditorMutationRequest {
-            identity,
-            editable_files: vec![PlanningEditorFileSnapshot {
-                active_path: "planning/result-output.md".to_string(),
-                staged_path: "draft/planning/result-output.md".to_string(),
-                body: body.to_string(),
-            }],
-        }
-    }
-
-    fn gated_editor_mutation_workspace(
-        gate: Option<Arc<OneShotGate>>,
-        panic_once: bool,
-    ) -> (
-        Arc<GatedPlanningWorkspacePort>,
-        Arc<AtomicUsize>,
-        Arc<AtomicUsize>,
-    ) {
-        let (unused_load_gate, _unused_entered, _unused_release) = one_shot_gate();
-        let replace_call_count = Arc::new(AtomicUsize::new(0));
-        let load_call_count = Arc::new(AtomicUsize::new(0));
-        (
-            Arc::new(GatedPlanningWorkspacePort {
-                load_gate: unused_load_gate,
-                simple_authoring_gate: gate,
-                stage_call_count: replace_call_count.clone(),
-                promote_call_count: load_call_count.clone(),
-                panic_load_once: AtomicBool::new(false),
-                panic_draft_load_once: AtomicBool::new(panic_once),
-            }),
-            replace_call_count,
-            load_call_count,
-        )
-    }
-
-    #[test]
-    fn planning_editor_mutation_rejects_every_identity_mismatch_before_provider_io() {
-        let workspace_directory = "/workspace";
-        let draft_name = "mutation-valid-identity";
-        let identity = planning_editor_mutation_identity(
-            PlanningEditorMutationAction::Save,
-            PlanningEditorMutationTarget::Planning,
-            draft_name,
-            17,
-            workspace_directory,
-            4,
-        );
-        let correlation =
-            planning_editor_mutation_correlation(31, workspace_directory, identity.clone());
-        let request = planning_editor_mutation_request(identity.clone(), "body");
-        let (planning_workspace, replace_call_count, load_call_count) =
-            gated_editor_mutation_workspace(None, false);
-        let runtime_port = Arc::new(GatedRuntimePort::default());
-        let (input_sender, _input_receiver) = core_input_channel();
-        let runner = test_effect_runner(planning_workspace, runtime_port, input_sender);
-
-        let mut wrong_action = request.clone();
-        wrong_action.identity.action = PlanningEditorMutationAction::Promote;
-        let mut wrong_target = request.clone();
-        wrong_target.identity.target = PlanningEditorMutationTarget::Directions;
-        let mut wrong_draft = request.clone();
-        wrong_draft.identity.draft_name = "mutation-valid-other".to_string();
-        let mut wrong_source_generation = request.clone();
-        wrong_source_generation.identity.source_session.generation += 1;
-        let mut wrong_source_workspace = request.clone();
-        wrong_source_workspace
-            .identity
-            .source_session
-            .workspace_directory = "/other".to_string();
-        let mut wrong_source_draft = request.clone();
-        wrong_source_draft.identity.source_session.draft_name = "mutation-valid-other".to_string();
-        let mut wrong_buffer_revision = request.clone();
-        wrong_buffer_revision.identity.buffer_revision += 1;
-        let mut wrong_workspace_correlation = correlation.clone();
-        wrong_workspace_correlation.workspace_directory = "/other".to_string();
-        let malformed_source_workspace = planning_editor_mutation_identity(
-            PlanningEditorMutationAction::Save,
-            PlanningEditorMutationTarget::Planning,
-            draft_name,
-            17,
-            "/other",
-            4,
-        );
-        let malformed_source_draft = PlanningEditorMutationIdentity::new(
-            PlanningEditorMutationAction::Save,
-            PlanningEditorMutationTarget::Planning,
-            draft_name,
-            planning_editor_session(17, workspace_directory, "mutation-valid-other"),
-            4,
-        );
-
-        let invalid = vec![
-            (
-                planning_reset_correlation(31, workspace_directory),
-                request.clone(),
-                "planning editor mutation operation mismatch",
-            ),
-            (
-                correlation.clone(),
-                wrong_action,
-                "planning editor mutation request identity mismatch",
-            ),
-            (
-                correlation.clone(),
-                wrong_target,
-                "planning editor mutation request identity mismatch",
-            ),
-            (
-                correlation.clone(),
-                wrong_draft,
-                "planning editor mutation request identity mismatch",
-            ),
-            (
-                correlation.clone(),
-                wrong_source_generation,
-                "planning editor mutation request identity mismatch",
-            ),
-            (
-                correlation.clone(),
-                wrong_source_workspace,
-                "planning editor mutation request identity mismatch",
-            ),
-            (
-                correlation.clone(),
-                wrong_source_draft,
-                "planning editor mutation request identity mismatch",
-            ),
-            (
-                correlation.clone(),
-                wrong_buffer_revision,
-                "planning editor mutation request identity mismatch",
-            ),
-            (
-                wrong_workspace_correlation,
-                request,
-                "planning editor mutation request identity mismatch",
-            ),
-            (
-                planning_editor_mutation_correlation(
-                    31,
-                    workspace_directory,
-                    malformed_source_workspace.clone(),
-                ),
-                planning_editor_mutation_request(malformed_source_workspace, "body"),
-                "planning editor mutation request identity mismatch",
-            ),
-            (
-                planning_editor_mutation_correlation(
-                    31,
-                    workspace_directory,
-                    malformed_source_draft.clone(),
-                ),
-                planning_editor_mutation_request(malformed_source_draft, "body"),
-                "planning editor mutation request identity mismatch",
-            ),
-        ];
-
-        for (correlation, request, expected_error) in invalid {
-            let CoreEffectCompletion::PlanningEditorMutationCompleted { result, .. } =
-                planning_editor_mutation_completion(
-                    &runner.planning_workspace,
-                    correlation,
-                    request,
-                )
-            else {
-                panic!("mutation validation should return its typed completion");
-            };
-            assert_eq!(
-                result.expect_err("malformed mutation must fail"),
-                expected_error
-            );
-            assert_eq!(replace_call_count.load(Ordering::SeqCst), 0);
-            assert_eq!(load_call_count.load(Ordering::SeqCst), 0);
-        }
-    }
-
-    #[test]
-    fn planning_editor_mutation_runs_exactly_one_save_or_promote_use_case() {
-        for (action, target) in [
-            (
-                PlanningEditorMutationAction::Save,
-                PlanningEditorMutationTarget::Planning,
-            ),
-            (
-                PlanningEditorMutationAction::Promote,
-                PlanningEditorMutationTarget::Directions,
-            ),
-        ] {
-            let workspace_directory = "/workspace";
-            let draft_name = match action {
-                PlanningEditorMutationAction::Save => "mutation-valid-save",
-                PlanningEditorMutationAction::Promote => "mutation-valid-promote",
-            };
-            let identity = planning_editor_mutation_identity(
-                action,
-                target,
-                draft_name,
-                5,
-                workspace_directory,
-                9,
-            );
-            let correlation =
-                planning_editor_mutation_correlation(13, workspace_directory, identity.clone());
-            let (planning_workspace, replace_call_count, load_call_count) =
-                gated_editor_mutation_workspace(None, false);
-            let runtime_port = Arc::new(GatedRuntimePort::default());
-            let (input_sender, _input_receiver) = core_input_channel();
-            let runner = test_effect_runner(planning_workspace, runtime_port, input_sender);
-
-            let CoreEffectCompletion::PlanningEditorMutationCompleted {
-                correlation: completed_correlation,
-                result,
-            } = planning_editor_mutation_completion(
-                &runner.planning_workspace,
-                correlation.clone(),
-                planning_editor_mutation_request(identity.clone(), "edited body"),
-            )
-            else {
-                panic!("mutation should return its typed completion");
-            };
-            assert_eq!(completed_correlation, correlation);
-            match (
-                action,
-                result.expect("valid mutation should complete").as_ref(),
-            ) {
-                (
-                    PlanningEditorMutationAction::Save,
-                    PlanningEditorMutationResult::Saved {
-                        identity: completed_identity,
-                        draft_name: completed_draft,
-                        ..
-                    },
-                ) => {
-                    assert_eq!(completed_identity, &identity);
-                    assert_eq!(completed_draft, draft_name);
-                }
-                (
-                    PlanningEditorMutationAction::Promote,
-                    PlanningEditorMutationResult::Promoted {
-                        identity: completed_identity,
-                        draft_name: completed_draft,
-                        promoted_file_count,
-                        ..
-                    },
-                ) => {
-                    assert_eq!(completed_identity, &identity);
-                    assert_eq!(completed_draft, draft_name);
-                    assert_eq!(*promoted_file_count, 1);
-                }
-                (_, result) => panic!("wrong mutation result variant: {result:?}"),
-            }
-            assert_eq!(replace_call_count.load(Ordering::SeqCst), 1);
-            assert_eq!(
-                load_call_count.load(Ordering::SeqCst),
-                match action {
-                    PlanningEditorMutationAction::Save => 1,
-                    PlanningEditorMutationAction::Promote => 2,
-                },
-                "only promotion may perform the active workspace write"
-            );
-        }
-    }
-
-    #[test]
-    fn planning_editor_mutation_dispatch_is_non_blocking_and_coordinates_duplicates() {
-        let workspace_directory = "/tmp/gated-editor-mutation";
-        let draft_name = "mutation-valid-gated";
-        let (mutation_gate, gate_entered, gate_release) = one_shot_gate();
-        let (planning_workspace, replace_call_count, load_call_count) =
-            gated_editor_mutation_workspace(Some(mutation_gate), false);
-        let runtime_port = Arc::new(GatedRuntimePort::default());
-        let (input_sender, input_receiver) = core_input_channel();
-        let runner = test_effect_runner(planning_workspace, runtime_port, input_sender);
-        let runtime = CoreRuntime::new(runner, input_receiver);
-        let identity = planning_editor_mutation_identity(
-            PlanningEditorMutationAction::Save,
-            PlanningEditorMutationTarget::Planning,
-            draft_name,
-            3,
-            workspace_directory,
-            7,
-        );
-        let command = AppCommand::MutatePlanningEditor {
-            workspace_directory: workspace_directory.to_string(),
-            request: Box::new(planning_editor_mutation_request(
-                identity.clone(),
-                "SENSITIVE-GATED-EDITOR-BODY",
-            )),
-        };
-        assert!(!format!("{command:?}").contains("SENSITIVE-GATED-EDITOR-BODY"));
-        let (dispatch_tx, dispatch_rx) = mpsc::sync_channel(1);
-        let dispatcher = thread::spawn({
-            let command = command.clone();
-            move || {
-                let mut runtime = runtime;
-                let outcome = runtime.dispatch_command(command);
-                dispatch_tx
-                    .send((runtime, outcome))
-                    .expect("mutation dispatch should return to the test");
-            }
-        });
-
-        gate_entered
-            .recv_timeout(WORKER_COMPLETION_TIMEOUT)
-            .expect("mutation provider should reach the gate");
-        thread::sleep(Duration::from_millis(650));
-        let (mut runtime, started) = dispatch_rx
-            .recv_timeout(Duration::from_millis(300))
-            .expect("mutation dispatch must return while provider I/O remains blocked");
-        let [
-            AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation },
-            ),
-        ] = started.events.as_slice()
-        else {
-            panic!("mutation should be admitted");
-        };
-        let correlation = correlation.clone();
-        assert_eq!(replace_call_count.load(Ordering::SeqCst), 1);
-        assert_eq!(load_call_count.load(Ordering::SeqCst), 0);
-
-        let duplicate = runtime.dispatch_command(command.clone());
-        assert_eq!(
-            duplicate.events,
-            vec![AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Coalesced {
-                    correlation: correlation.clone(),
-                },
-            )]
-        );
-        let mut busy_identity = identity;
-        busy_identity.buffer_revision += 1;
-        let busy = runtime.dispatch_command(AppCommand::MutatePlanningEditor {
-            workspace_directory: workspace_directory.to_string(),
-            request: Box::new(planning_editor_mutation_request(
-                busy_identity,
-                "newer body",
-            )),
-        });
-        assert!(matches!(
-            busy.events.as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Busy {
-                    active_correlation,
-                    ..
-                }
-            )] if active_correlation == &correlation
-        ));
-        assert_eq!(replace_call_count.load(Ordering::SeqCst), 1);
-
-        gate_release
-            .send(())
-            .expect("mutation provider should be released");
-        let completion = poll_until(&mut runtime, |outcome| {
-            matches!(
-                outcome.events.as_slice(),
-                [AppEvent::PlanningEditorMutationCompleted {
-                    correlation: completed,
-                    result: Ok(result),
-                }] if completed == &correlation
-                    && matches!(result.as_ref(), PlanningEditorMutationResult::Saved { .. })
-            )
-        });
-        assert_eq!(completion.events.len(), 1);
-        assert_eq!(replace_call_count.load(Ordering::SeqCst), 1);
-        assert_eq!(load_call_count.load(Ordering::SeqCst), 1);
-        dispatcher
-            .join()
-            .expect("mutation dispatch thread should not panic");
-    }
-
-    #[test]
-    fn planning_editor_save_and_promote_panics_are_redacted_once_and_reopen_admission() {
-        for action in [
-            PlanningEditorMutationAction::Save,
-            PlanningEditorMutationAction::Promote,
-        ] {
-            let workspace_directory = "/tmp/panicking-editor-mutation";
-            let draft_name = match action {
-                PlanningEditorMutationAction::Save => "mutation-valid-panic-save",
-                PlanningEditorMutationAction::Promote => "mutation-valid-panic-promote",
-            };
-            let identity = planning_editor_mutation_identity(
-                action,
-                PlanningEditorMutationTarget::Planning,
-                draft_name,
-                8,
-                workspace_directory,
-                2,
-            );
-            let command = AppCommand::MutatePlanningEditor {
-                workspace_directory: workspace_directory.to_string(),
-                request: Box::new(planning_editor_mutation_request(
-                    identity,
-                    SENSITIVE_EDITOR_MUTATION_PANIC_PAYLOAD,
-                )),
-            };
-            let (planning_workspace, replace_call_count, load_call_count) =
-                gated_editor_mutation_workspace(None, true);
-            let runtime_port = Arc::new(GatedRuntimePort::default());
-            let (input_sender, input_receiver) = core_input_channel();
-            let runner = test_effect_runner(planning_workspace, runtime_port, input_sender);
-            let mut runtime = CoreRuntime::new(runner, input_receiver);
-
-            let started = runtime.dispatch_command(command.clone());
-            let [
-                AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                    PlanningWorkspaceOperationAdmission::Started { correlation },
-                ),
-            ] = started.events.as_slice()
-            else {
-                panic!("panicking mutation should start");
-            };
-            let first = correlation.clone();
-            let panicked = poll_until(&mut runtime, |outcome| {
-                matches!(
-                    outcome.events.as_slice(),
-                    [AppEvent::PlanningEditorMutationCompleted {
-                        correlation,
-                        result: Err(error),
-                    }] if correlation == &first
-                        && error == "planning editor mutation worker panicked"
-                )
-            });
-            assert_eq!(panicked.events.len(), 1);
-            assert!(runtime.poll_pending_input().is_none());
-            assert_eq!(replace_call_count.load(Ordering::SeqCst), 1);
-            assert_eq!(load_call_count.load(Ordering::SeqCst), 0);
-
-            let retried = runtime.dispatch_command(command);
-            assert!(matches!(
-                retried.events.as_slice(),
-                [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                    PlanningWorkspaceOperationAdmission::Started { correlation }
-                )] if correlation.generation == first.generation + 1
-            ));
-            let completed = poll_until(&mut runtime, |outcome| {
-                matches!(
-                    outcome.events.as_slice(),
-                    [AppEvent::PlanningEditorMutationCompleted { result: Ok(_), .. }]
-                )
-            });
-            assert_eq!(completed.events.len(), 1);
-            assert!(runtime.poll_pending_input().is_none());
-            assert_eq!(replace_call_count.load(Ordering::SeqCst), 2);
-            assert_eq!(
-                load_call_count.load(Ordering::SeqCst),
-                match action {
-                    PlanningEditorMutationAction::Save => 1,
-                    PlanningEditorMutationAction::Promote => 2,
-                }
-            );
-        }
-    }
-
-    #[test]
-    fn planning_editor_stage_dispatch_is_non_blocking_and_exact_duplicates_coalesce() {
-        let workspace_directory = "/tmp/gated-editor-stage";
-        let (unused_load_gate, _unused_entered, _unused_release) = one_shot_gate();
-        let (stage_gate, gate_entered, gate_release) = one_shot_gate();
-        let stage_call_count = Arc::new(AtomicUsize::new(0));
-        let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
-            load_gate: unused_load_gate,
-            simple_authoring_gate: Some(stage_gate),
-            stage_call_count: stage_call_count.clone(),
-            promote_call_count: Arc::new(AtomicUsize::new(0)),
-            panic_load_once: AtomicBool::new(false),
-            panic_draft_load_once: AtomicBool::new(false),
-        });
-        let runtime_port = Arc::new(GatedRuntimePort::default());
-        let (input_sender, input_receiver) = core_input_channel();
-        let runner = test_effect_runner(planning_workspace, runtime_port, input_sender);
-        let runtime = CoreRuntime::new(runner, input_receiver);
-        let command = AppCommand::StagePlanningEditor {
-            workspace_directory: workspace_directory.to_string(),
-            target: PlanningEditorStageTarget::PlanningManual,
-        };
-        let (dispatch_tx, dispatch_rx) = mpsc::sync_channel(1);
-        let dispatcher = thread::spawn({
-            let command = command.clone();
-            move || {
-                let mut runtime = runtime;
-                let outcome = runtime.dispatch_command(command);
-                dispatch_tx
-                    .send((runtime, outcome))
-                    .expect("editor-stage dispatch should return to the test");
-            }
-        });
-
-        gate_entered
-            .recv_timeout(WORKER_COMPLETION_TIMEOUT)
-            .expect("editor-stage provider should reach the gate");
-        thread::sleep(Duration::from_millis(650));
-        let (mut runtime, started) = dispatch_rx
-            .recv_timeout(Duration::from_millis(300))
-            .expect("editor-stage dispatch must return while provider I/O remains blocked");
-        let [
-            AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation },
-            ),
-        ] = started.events.as_slice()
-        else {
-            panic!("editor stage should be admitted");
-        };
-        let correlation = correlation.clone();
-
-        let duplicate = runtime.dispatch_command(command.clone());
-        assert_eq!(
-            duplicate.events,
-            vec![AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Coalesced {
-                    correlation: correlation.clone(),
-                },
-            )]
-        );
-        assert!(duplicate.effects.is_empty());
-        let busy = runtime.dispatch_command(AppCommand::StagePlanningEditor {
-            workspace_directory: workspace_directory.to_string(),
-            target: PlanningEditorStageTarget::QueueIdlePrompt,
-        });
-        assert!(matches!(
-            busy.events.as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Busy {
-                    active_correlation,
-                    ..
-                }
-            )] if active_correlation == &correlation
-        ));
-        assert_eq!(stage_call_count.load(Ordering::SeqCst), 1);
-
-        gate_release
-            .send(())
-            .expect("editor-stage provider gate should release");
-        dispatcher
-            .join()
-            .expect("editor-stage dispatch thread should not panic");
-        let completed = poll_until(&mut runtime, |outcome| {
-            matches!(
-                outcome.events.as_slice(),
-                [AppEvent::PlanningEditorStaged {
-                    correlation: completed,
-                    result: Err(error),
-                }] if completed == &correlation
-                    && error == "synthetic stage should not complete"
-            )
-        });
-        assert_eq!(completed.events.len(), 1);
-        assert!(matches!(
-            runtime.dispatch_command(command).events.as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation: next }
-            )] if next.generation == correlation.generation + 1
-        ));
-    }
-
-    #[test]
-    fn planning_editor_stage_runner_rejects_wrong_operation_target_session_and_draft() {
-        let target = PlanningEditorStageTarget::PlanningManual;
-        let correlation = planning_editor_stage_correlation(7, "/workspace", target.clone());
-        let valid = planning_editor_stage_snapshot(
-            &correlation,
-            target.clone(),
-            correlation.editor_session_identity("draft-a"),
-        );
-        assert_eq!(
-            validate_planning_editor_stage_snapshot(&correlation, &target, valid.clone())
-                .expect("exact editor-stage snapshot should pass"),
-            valid
-        );
-
-        for malformed in [
-            planning_editor_stage_snapshot(
-                &correlation,
-                PlanningEditorStageTarget::QueueIdlePrompt,
-                correlation.editor_session_identity("draft-a"),
-            ),
-            planning_editor_stage_snapshot(
-                &correlation,
-                target.clone(),
-                crate::core::app::PlanningEditorSessionIdentity::new(
-                    correlation.generation + 1,
-                    "/workspace",
-                    "draft-a",
-                ),
-            ),
-            planning_editor_stage_snapshot(
-                &correlation,
-                target.clone(),
-                crate::core::app::PlanningEditorSessionIdentity::new(
-                    correlation.generation,
-                    "/other",
-                    "draft-a",
-                ),
-            ),
-            planning_editor_stage_snapshot(
-                &correlation,
-                target.clone(),
-                correlation.editor_session_identity(""),
-            ),
-        ] {
-            assert!(
-                validate_planning_editor_stage_snapshot(&correlation, &target, malformed).is_err()
-            );
-        }
-
-        let (unused_load_gate, _unused_entered, _unused_release) = one_shot_gate();
-        let stage_call_count = Arc::new(AtomicUsize::new(0));
-        let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
-            load_gate: unused_load_gate,
-            simple_authoring_gate: None,
-            stage_call_count: stage_call_count.clone(),
-            promote_call_count: Arc::new(AtomicUsize::new(0)),
-            panic_load_once: AtomicBool::new(false),
-            panic_draft_load_once: AtomicBool::new(false),
-        });
-        let runtime_port = Arc::new(GatedRuntimePort::default());
-        let (input_sender, _input_receiver) = core_input_channel();
-        let runner = test_effect_runner(planning_workspace, runtime_port, input_sender);
-        let wrong_operation = planning_reset_correlation(8, "/workspace");
-        let CoreEffectCompletion::PlanningEditorStaged { result, .. } =
-            planning_editor_stage_completion(&runner.planning_workspace, wrong_operation)
-        else {
-            panic!("wrong operation should still return a typed editor-stage completion");
-        };
-        assert_eq!(
-            result.expect_err("wrong operation should fail"),
-            "planning editor stage operation mismatch"
-        );
-        assert_eq!(stage_call_count.load(Ordering::SeqCst), 0);
-    }
-
-    #[test]
-    fn planning_editor_session_snapshot_preserves_source_planning_revision() {
-        let correlation = planning_editor_stage_correlation(
-            9,
-            "/workspace",
-            PlanningEditorStageTarget::DirectionDetail {
-                direction_id: "general".to_string(),
-            },
-        );
-        let snapshot = planning_editor_session_snapshot(
-            &correlation,
-            ApplicationPlanningDraftEditorSession {
-                draft_name: "draft-a".to_string(),
-                draft_directory: "/workspace/drafts/draft-a".to_string(),
-                editable_files: Vec::new(),
-                validation_report: Default::default(),
-                source_planning_revision: Some(17),
-            },
-        );
-
-        assert_eq!(snapshot.source_planning_revision, Some(17));
-    }
-
-    #[test]
-    fn planning_editor_stage_worker_panic_is_redacted_and_reopens_admission() {
-        let workspace_directory = "/tmp/panicking-editor-stage";
-        let (unused_load_gate, _unused_entered, _unused_release) = one_shot_gate();
-        let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
-            load_gate: unused_load_gate,
-            simple_authoring_gate: None,
-            stage_call_count: Arc::new(AtomicUsize::new(0)),
-            promote_call_count: Arc::new(AtomicUsize::new(0)),
-            panic_load_once: AtomicBool::new(false),
-            panic_draft_load_once: AtomicBool::new(true),
-        });
-        let runtime_port = Arc::new(GatedRuntimePort::default());
-        let (input_sender, input_receiver) = core_input_channel();
-        let runner = test_effect_runner(planning_workspace, runtime_port, input_sender);
-        let mut runtime = CoreRuntime::new(runner, input_receiver);
-        let command = AppCommand::StagePlanningEditor {
-            workspace_directory: workspace_directory.to_string(),
-            target: PlanningEditorStageTarget::PlanningManual,
-        };
-        let started = runtime.dispatch_command(command.clone());
-        let [
-            AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation },
-            ),
-        ] = started.events.as_slice()
-        else {
-            panic!("editor stage should start");
-        };
-        let first = correlation.clone();
-        let panicked = poll_until(&mut runtime, |outcome| {
-            matches!(
-                outcome.events.as_slice(),
-                [AppEvent::PlanningEditorStaged {
-                    correlation,
-                    result: Err(error),
-                }] if correlation == &first
-                    && error == "planning editor stage worker panicked"
-            )
-        });
-        assert_eq!(panicked.events.len(), 1);
-        assert!(matches!(
-            runtime.dispatch_command(command).events.as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation }
-            )] if correlation.generation == first.generation + 1
-        ));
-    }
-
-    #[test]
-    fn simple_draft_stage_dispatch_returns_within_300ms_while_provider_stays_gated() {
-        let workspace_directory = "/tmp/gated-simple-stage";
-        let (unused_load_gate, _unused_entered, _unused_release) = one_shot_gate();
-        let (authoring_gate, gate_entered, gate_release) = one_shot_gate();
-        let stage_call_count = Arc::new(AtomicUsize::new(0));
-        let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
-            load_gate: unused_load_gate,
-            simple_authoring_gate: Some(authoring_gate),
-            stage_call_count: stage_call_count.clone(),
-            promote_call_count: Arc::new(AtomicUsize::new(0)),
-            panic_load_once: AtomicBool::new(false),
-            panic_draft_load_once: AtomicBool::new(false),
-        });
-        let runtime_port = Arc::new(GatedRuntimePort::default());
-        let (input_sender, input_receiver) = core_input_channel();
-        let runner = test_effect_runner(planning_workspace, runtime_port, input_sender);
-        let runtime = CoreRuntime::new(runner, input_receiver);
-        let (dispatch_tx, dispatch_rx) = mpsc::sync_channel(1);
-        let dispatcher = thread::spawn(move || {
-            let mut runtime = runtime;
-            let outcome = runtime.dispatch_command(AppCommand::StageSimplePlanningDraft {
-                workspace_directory: workspace_directory.to_string(),
-            });
-            dispatch_tx
-                .send((runtime, outcome))
-                .expect("simple stage dispatch should return to the test");
-        });
-
-        gate_entered
-            .recv_timeout(WORKER_COMPLETION_TIMEOUT)
-            .expect("simple stage provider should reach the gate");
-        thread::sleep(Duration::from_millis(650));
-        let (mut runtime, accepted) = dispatch_rx
-            .recv_timeout(Duration::from_millis(300))
-            .expect("simple stage dispatch must return within 300ms while provider I/O is blocked");
-        let [
-            AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation },
-            ),
-        ] = accepted.events.as_slice()
-        else {
-            panic!("simple stage should be admitted");
-        };
-        let correlation = correlation.clone();
-        assert!(matches!(
-            &correlation.operation,
-            PlanningWorkspaceOperationKind::StageSimpleDraft
-        ));
-
-        let duplicate = runtime.dispatch_command(AppCommand::StageSimplePlanningDraft {
-            workspace_directory: workspace_directory.to_string(),
-        });
-        assert_eq!(
-            duplicate.events,
-            vec![AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Coalesced {
-                    correlation: correlation.clone(),
-                },
-            )]
-        );
-        assert!(duplicate.effects.is_empty());
-        assert_eq!(stage_call_count.load(Ordering::SeqCst), 1);
-
-        gate_release
-            .send(())
-            .expect("simple stage provider gate should release");
-        dispatcher
-            .join()
-            .expect("simple stage dispatch thread should not panic");
-        let completed = poll_until(&mut runtime, |outcome| {
-            matches!(
-                outcome.events.as_slice(),
-                [AppEvent::PlanningSimpleDraftStaged {
-                    correlation: completed,
-                    result: Err(error),
-                }] if completed == &correlation
-                    && error == "synthetic stage should not complete"
-            )
-        });
-        assert!(matches!(
-            completed.events.as_slice(),
-            [AppEvent::PlanningSimpleDraftStaged { correlation: completed, .. }]
-                if completed == &correlation
-        ));
-    }
-
-    #[test]
-    fn mismatched_simple_authoring_source_session_never_calls_the_provider() {
-        let workspace_directory = "/tmp/simple-source-workspace-a";
-        let draft_name = "draft-a";
-        let (unused_load_gate, _unused_entered, _unused_release) = one_shot_gate();
-        let provider_call_count = Arc::new(AtomicUsize::new(0));
-        let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
-            load_gate: unused_load_gate,
-            simple_authoring_gate: None,
-            stage_call_count: Arc::new(AtomicUsize::new(0)),
-            promote_call_count: provider_call_count.clone(),
-            panic_load_once: AtomicBool::new(false),
-            panic_draft_load_once: AtomicBool::new(false),
-        });
-        let runtime_port = Arc::new(GatedRuntimePort::default());
-        let (input_sender, _input_receiver) = core_input_channel();
-        let runner = test_effect_runner(planning_workspace, runtime_port, input_sender);
-
-        let load_correlation = PlanningWorkspaceOperationCorrelation {
-            generation: 1,
-            workspace_directory: workspace_directory.to_string(),
-            operation: PlanningWorkspaceOperationKind::LoadSimpleEditor {
-                draft_name: draft_name.to_string(),
-                source_session: planning_editor_session(
-                    8,
-                    "/tmp/simple-source-workspace-b",
-                    draft_name,
-                ),
-            },
-        };
-        let CoreEffectCompletion::PlanningSimpleEditorLoaded {
-            correlation,
-            result,
-        } = simple_planning_editor_load_completion(
-            &runner.planning_workspace,
-            load_correlation.clone(),
-        )
-        else {
-            panic!("malformed load should produce a typed load completion");
-        };
-        assert_eq!(correlation, load_correlation);
-        assert_eq!(
-            result.expect_err("malformed load should fail"),
-            "planning simple editor load source session mismatch"
-        );
-        assert_eq!(provider_call_count.load(Ordering::SeqCst), 0);
-
-        let promotion_correlation = PlanningWorkspaceOperationCorrelation {
-            generation: 2,
-            workspace_directory: workspace_directory.to_string(),
-            operation: PlanningWorkspaceOperationKind::PromoteSimpleDraft {
-                draft_name: draft_name.to_string(),
-                source_session: planning_editor_session(9, workspace_directory, "different-draft"),
-            },
-        };
-        let CoreEffectCompletion::PlanningSimpleDraftPromoted {
-            correlation,
-            result,
-        } = simple_planning_draft_promotion_completion(
-            &runner.planning_workspace,
-            promotion_correlation.clone(),
-        )
-        else {
-            panic!("malformed promotion should produce a typed promotion completion");
-        };
-        assert_eq!(correlation, promotion_correlation);
-        assert_eq!(
-            result.expect_err("malformed promotion should fail"),
-            "planning simple draft promotion source session mismatch"
-        );
-        assert_eq!(provider_call_count.load(Ordering::SeqCst), 0);
-    }
-
-    #[test]
-    fn simple_editor_worker_panic_returns_one_redacted_completion_and_reopens_admission() {
-        let workspace_directory = "/tmp/panicking-simple-editor";
-        let draft_name = "draft-a";
-        let (unused_load_gate, _unused_entered, _unused_release) = one_shot_gate();
-        let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
-            load_gate: unused_load_gate,
-            simple_authoring_gate: None,
-            stage_call_count: Arc::new(AtomicUsize::new(0)),
-            promote_call_count: Arc::new(AtomicUsize::new(0)),
-            panic_load_once: AtomicBool::new(false),
-            panic_draft_load_once: AtomicBool::new(true),
-        });
-        let runtime_port = Arc::new(GatedRuntimePort::default());
-        let (input_sender, input_receiver) = core_input_channel();
-        let runner = test_effect_runner(planning_workspace, runtime_port, input_sender);
-        let mut runtime = CoreRuntime::new(runner, input_receiver);
-        let command = AppCommand::LoadSimplePlanningEditor {
-            workspace_directory: workspace_directory.to_string(),
-            draft_name: draft_name.to_string(),
-            source_session: planning_editor_session(8, workspace_directory, draft_name),
-        };
-        let started = runtime.dispatch_command(command.clone());
-        let [
-            AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation },
-            ),
-        ] = started.events.as_slice()
-        else {
-            panic!("simple editor load should start");
-        };
-        let first = correlation.clone();
-
-        let panicked = poll_until(&mut runtime, |outcome| {
-            matches!(
-                outcome.events.as_slice(),
-                [AppEvent::PlanningSimpleEditorLoaded {
-                    correlation,
-                    result: Err(error),
-                }] if correlation == &first
-                    && error == "planning simple editor load worker panicked"
-            )
-        });
-        assert!(matches!(
-            panicked.events.as_slice(),
-            [AppEvent::PlanningSimpleEditorLoaded {
-                correlation,
-                result: Err(error),
-            }] if correlation == &first
-                && error == "planning simple editor load worker panicked"
-        ));
-
-        let reopened = runtime.dispatch_command(command);
-        assert!(matches!(
-            reopened.events.as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { correlation }
-            )] if correlation.generation == first.generation + 1
-        ));
     }
 
     #[test]
@@ -3619,11 +1699,9 @@ mod tests {
         let (planning_gate, gate_entered, gate_release) = one_shot_gate();
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: planning_gate,
-            simple_authoring_gate: None,
             stage_call_count: Arc::new(AtomicUsize::new(0)),
             promote_call_count: Arc::new(AtomicUsize::new(0)),
             panic_load_once: AtomicBool::new(false),
-            panic_draft_load_once: AtomicBool::new(false),
         });
         let runtime_port = Arc::new(GatedRuntimePort::default());
         let (input_sender, input_receiver) = core_input_channel();
@@ -3703,11 +1781,9 @@ mod tests {
         let (planning_gate, gate_entered, _gate_release) = one_shot_gate();
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: planning_gate,
-            simple_authoring_gate: None,
             stage_call_count: Arc::new(AtomicUsize::new(0)),
             promote_call_count: Arc::new(AtomicUsize::new(0)),
             panic_load_once: AtomicBool::new(false),
-            panic_draft_load_once: AtomicBool::new(false),
         });
         let runtime_port = Arc::new(GatedRuntimePort::default());
         let (input_sender, input_receiver) = core_input_channel();
@@ -3743,11 +1819,9 @@ mod tests {
         let (planning_gate, gate_entered, gate_release) = one_shot_gate();
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: planning_gate,
-            simple_authoring_gate: None,
             stage_call_count: Arc::new(AtomicUsize::new(0)),
             promote_call_count: Arc::new(AtomicUsize::new(0)),
             panic_load_once: AtomicBool::new(true),
-            panic_draft_load_once: AtomicBool::new(false),
         });
         let runtime_port = Arc::new(GatedRuntimePort::default());
         let (input_sender, input_receiver) = core_input_channel();
@@ -3808,11 +1882,9 @@ mod tests {
         let (planning_gate, gate_entered, gate_release) = one_shot_gate();
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: planning_gate,
-            simple_authoring_gate: None,
             stage_call_count: Arc::new(AtomicUsize::new(0)),
             promote_call_count: Arc::new(AtomicUsize::new(0)),
             panic_load_once: AtomicBool::new(false),
-            panic_draft_load_once: AtomicBool::new(false),
         });
         let runtime_port = Arc::new(GatedRuntimePort::default());
         let (input_sender, input_receiver) = core_input_channel();
@@ -3898,11 +1970,9 @@ mod tests {
         let promote_call_count = Arc::new(AtomicUsize::new(0));
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: planning_gate,
-            simple_authoring_gate: None,
             stage_call_count: stage_call_count.clone(),
             promote_call_count: promote_call_count.clone(),
             panic_load_once: AtomicBool::new(false),
-            panic_draft_load_once: AtomicBool::new(false),
         });
         let runtime_port = Arc::new(GatedRuntimePort::default());
         let (input_sender, input_receiver) = core_input_channel();
@@ -4003,11 +2073,9 @@ mod tests {
         let (unused_planning_gate, _unused_entered, _unused_release) = one_shot_gate();
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: unused_planning_gate,
-            simple_authoring_gate: None,
             stage_call_count: Arc::new(AtomicUsize::new(0)),
             promote_call_count: Arc::new(AtomicUsize::new(0)),
             panic_load_once: AtomicBool::new(false),
-            panic_draft_load_once: AtomicBool::new(false),
         });
         let (input_sender, input_receiver) = core_input_channel();
         let runner = test_effect_runner(planning_workspace, runtime_port.clone(), input_sender);
@@ -4122,11 +2190,9 @@ mod tests {
         let (unused_planning_gate, _unused_entered, _unused_release) = one_shot_gate();
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: unused_planning_gate,
-            simple_authoring_gate: None,
             stage_call_count: Arc::new(AtomicUsize::new(0)),
             promote_call_count: Arc::new(AtomicUsize::new(0)),
             panic_load_once: AtomicBool::new(false),
-            panic_draft_load_once: AtomicBool::new(false),
         });
         let (input_sender, input_receiver) = core_input_channel();
         let runner = test_effect_runner(planning_workspace, runtime_port.clone(), input_sender);
@@ -4241,11 +2307,9 @@ mod tests {
             .expect("manual fallback gate should start open");
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: manual_gate,
-            simple_authoring_gate: None,
             stage_call_count: Arc::new(AtomicUsize::new(0)),
             promote_call_count: Arc::new(AtomicUsize::new(0)),
             panic_load_once: AtomicBool::new(true),
-            panic_draft_load_once: AtomicBool::new(false),
         });
         let runtime_port = Arc::new(GatedRuntimePort::panicking_stop_once());
         let (input_sender, input_receiver) = core_input_channel();
@@ -4404,18 +2468,6 @@ mod tests {
                 run_panicking_startup_worker_child(mode);
                 return;
             }
-            Ok("simple") => {
-                run_panicking_simple_authoring_worker_child();
-                return;
-            }
-            Ok("editor-stage") => {
-                run_panicking_editor_stage_worker_child();
-                return;
-            }
-            Ok(mode @ ("editor-mutation-save" | "editor-mutation-promote")) => {
-                run_panicking_editor_mutation_worker_child(mode);
-                return;
-            }
             Ok("normal") => {
                 assert!(catch_redacted_worker_unwind(|| ()).is_ok());
                 panic!("{NORMAL_PANIC_PAYLOAD}");
@@ -4424,14 +2476,7 @@ mod tests {
         }
 
         let executable = std::env::current_exe().expect("test executable should resolve");
-        for mode in [
-            "maintenance",
-            "startup",
-            "simple",
-            "editor-stage",
-            "editor-mutation-save",
-            "editor-mutation-promote",
-        ] {
+        for mode in ["maintenance", "startup"] {
             let redacted_output = Command::new(&executable)
                 .args(["--exact", STARTUP_PANIC_TEST_NAME, "--nocapture"])
                 .env(STARTUP_PANIC_CHILD_ENV, mode)
@@ -4451,9 +2496,6 @@ mod tests {
             );
             for sensitive_payload in [
                 SENSITIVE_MAINTENANCE_PANIC_PAYLOAD,
-                SENSITIVE_SIMPLE_AUTHORING_PANIC_PAYLOAD,
-                SENSITIVE_EDITOR_STAGE_PANIC_PAYLOAD,
-                SENSITIVE_EDITOR_MUTATION_PANIC_PAYLOAD,
                 SENSITIVE_STARTUP_PANIC_PAYLOAD,
             ] {
                 assert!(!redacted_stdout.contains(sensitive_payload));
@@ -4497,11 +2539,9 @@ mod tests {
         let (unused_gate, _unused_entered, _unused_release) = one_shot_gate();
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: unused_gate,
-            simple_authoring_gate: None,
             stage_call_count: Arc::new(AtomicUsize::new(0)),
             promote_call_count: Arc::new(AtomicUsize::new(0)),
             panic_load_once: AtomicBool::new(false),
-            panic_draft_load_once: AtomicBool::new(false),
         });
         let (input_sender, input_receiver) = core_input_channel();
         let runner = test_effect_runner_with_startup_service(
@@ -4570,162 +2610,6 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(received_completion_inputs, 1);
-        println!("{STARTUP_COMPLETION_MARKER}");
-    }
-
-    fn run_panicking_simple_authoring_worker_child() {
-        let workspace_directory = "/tmp/simple-authoring-redacted";
-        let draft_name = "draft-redacted";
-        let (unused_gate, _unused_entered, _unused_release) = one_shot_gate();
-        let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
-            load_gate: unused_gate,
-            simple_authoring_gate: None,
-            stage_call_count: Arc::new(AtomicUsize::new(0)),
-            promote_call_count: Arc::new(AtomicUsize::new(0)),
-            panic_load_once: AtomicBool::new(false),
-            panic_draft_load_once: AtomicBool::new(true),
-        });
-        let runtime_port = Arc::new(GatedRuntimePort::default());
-        let (input_sender, input_receiver) = core_input_channel();
-        let runner = test_effect_runner(planning_workspace, runtime_port, input_sender);
-        let mut runtime = CoreRuntime::new(runner, input_receiver);
-
-        let admission = runtime.dispatch_command(AppCommand::LoadSimplePlanningEditor {
-            workspace_directory: workspace_directory.to_string(),
-            draft_name: draft_name.to_string(),
-            source_session: planning_editor_session(1, workspace_directory, draft_name),
-        });
-        assert!(matches!(
-            admission.events.as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { .. }
-            )]
-        ));
-        let completion = poll_until(&mut runtime, |outcome| {
-            matches!(
-                outcome.events.as_slice(),
-                [AppEvent::PlanningSimpleEditorLoaded {
-                    result: Err(error),
-                    ..
-                }] if error == "planning simple editor load worker panicked"
-            )
-        });
-        assert!(matches!(
-            completion.events.as_slice(),
-            [AppEvent::PlanningSimpleEditorLoaded {
-                result: Err(error),
-                ..
-            }] if error == "planning simple editor load worker panicked"
-        ));
-        assert!(
-            runtime.poll_pending_input().is_none(),
-            "one simple-authoring worker must emit exactly one completion"
-        );
-        println!("{STARTUP_COMPLETION_MARKER}");
-    }
-
-    fn run_panicking_editor_stage_worker_child() {
-        let workspace_directory = "/tmp/editor-stage-redacted";
-        let (unused_gate, _unused_entered, _unused_release) = one_shot_gate();
-        let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
-            load_gate: unused_gate,
-            simple_authoring_gate: None,
-            stage_call_count: Arc::new(AtomicUsize::new(0)),
-            promote_call_count: Arc::new(AtomicUsize::new(0)),
-            panic_load_once: AtomicBool::new(false),
-            panic_draft_load_once: AtomicBool::new(true),
-        });
-        let runtime_port = Arc::new(GatedRuntimePort::default());
-        let (input_sender, input_receiver) = core_input_channel();
-        let runner = test_effect_runner(planning_workspace, runtime_port, input_sender);
-        let mut runtime = CoreRuntime::new(runner, input_receiver);
-
-        let admission = runtime.dispatch_command(AppCommand::StagePlanningEditor {
-            workspace_directory: workspace_directory.to_string(),
-            target: PlanningEditorStageTarget::PlanningManual,
-        });
-        assert!(matches!(
-            admission.events.as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { .. }
-            )]
-        ));
-        let completion = poll_until(&mut runtime, |outcome| {
-            matches!(
-                outcome.events.as_slice(),
-                [AppEvent::PlanningEditorStaged {
-                    result: Err(error),
-                    ..
-                }] if error == "planning editor stage worker panicked"
-            )
-        });
-        assert!(matches!(
-            completion.events.as_slice(),
-            [AppEvent::PlanningEditorStaged {
-                result: Err(error),
-                ..
-            }] if error == "planning editor stage worker panicked"
-        ));
-        assert!(
-            runtime.poll_pending_input().is_none(),
-            "one editor-stage worker must emit exactly one completion"
-        );
-        println!("{STARTUP_COMPLETION_MARKER}");
-    }
-
-    fn run_panicking_editor_mutation_worker_child(mode: &str) {
-        let workspace_directory = "/tmp/editor-mutation-redacted";
-        let action = match mode {
-            "editor-mutation-save" => PlanningEditorMutationAction::Save,
-            "editor-mutation-promote" => PlanningEditorMutationAction::Promote,
-            _ => unreachable!("isolated child mode should be validated by the parent test"),
-        };
-        let draft_name = match action {
-            PlanningEditorMutationAction::Save => "mutation-valid-redacted-save",
-            PlanningEditorMutationAction::Promote => "mutation-valid-redacted-promote",
-        };
-        let identity = planning_editor_mutation_identity(
-            action,
-            PlanningEditorMutationTarget::Planning,
-            draft_name,
-            1,
-            workspace_directory,
-            0,
-        );
-        let command = AppCommand::MutatePlanningEditor {
-            workspace_directory: workspace_directory.to_string(),
-            request: Box::new(planning_editor_mutation_request(
-                identity,
-                SENSITIVE_EDITOR_MUTATION_PANIC_PAYLOAD,
-            )),
-        };
-        let (planning_workspace, _replace_call_count, _load_call_count) =
-            gated_editor_mutation_workspace(None, true);
-        let runtime_port = Arc::new(GatedRuntimePort::default());
-        let (input_sender, input_receiver) = core_input_channel();
-        let runner = test_effect_runner(planning_workspace, runtime_port, input_sender);
-        let mut runtime = CoreRuntime::new(runner, input_receiver);
-
-        assert!(matches!(
-            runtime.dispatch_command(command).events.as_slice(),
-            [AppEvent::PlanningWorkspaceOperationAdmissionResolved(
-                PlanningWorkspaceOperationAdmission::Started { .. }
-            )]
-        ));
-        let completion = poll_until(&mut runtime, |outcome| {
-            matches!(
-                outcome.events.as_slice(),
-                [AppEvent::PlanningEditorMutationCompleted {
-                    result: Err(error),
-                    ..
-                }] if error == "planning editor mutation worker panicked"
-            )
-        });
-        assert_eq!(completion.events.len(), 1);
-        assert!(
-            runtime.poll_pending_input().is_none(),
-            "one editor-mutation worker must emit exactly one completion"
-        );
         println!("{STARTUP_COMPLETION_MARKER}");
     }
 
@@ -5176,312 +3060,6 @@ mod tests {
     }
 
     #[test]
-    fn review_center_snapshot_maps_every_projection_field() {
-        let mut thread_review = ReviewCenterThreadProjection::new(
-            "thread-1",
-            "review-1",
-            "Manual review",
-            "pending",
-            "Need operator follow-up",
-            "2026-07-06T10:00:00Z",
-            "2026-07-06T11:00:00Z",
-        );
-        thread_review.handoff_target = Some("operator".to_string());
-        thread_review.handoff_note = Some("resume in inbox".to_string());
-        let mut inbox_item = ReviewCenterInboxItem::new(
-            "review-2",
-            "thread-2",
-            "pending",
-            "Approve filesystem access",
-            "2026-07-07T10:00:00Z",
-            "2026-07-07T11:00:00Z",
-        );
-        inbox_item.handoff_target = Some("security".to_string());
-        let history_entry = ReviewCenterHistoryEntry::new(
-            "review-3",
-            "thread-3",
-            "approved",
-            "Operator approved",
-            "2026-07-08T12:00:00Z",
-        );
-
-        assert_eq!(
-            review_center_snapshot(
-                Ok(vec![thread_review]),
-                Ok(vec![inbox_item]),
-                Ok(vec![history_entry]),
-            ),
-            ReviewCenterSnapshot {
-                current_thread_reviews: Ok(vec![ConversationThreadReviewSnapshot {
-                    thread_id: "thread-1".to_string(),
-                    review_id: "review-1".to_string(),
-                    review_label: "Manual review".to_string(),
-                    review_state: "pending".to_string(),
-                    review_summary: "Need operator follow-up".to_string(),
-                    requested_at: "2026-07-06T10:00:00Z".to_string(),
-                    updated_at: "2026-07-06T11:00:00Z".to_string(),
-                    handoff_target: Some("operator".to_string()),
-                    handoff_note: Some("resume in inbox".to_string()),
-                }]),
-                pending_inbox: Ok(vec![ReviewCenterInboxItemSnapshot {
-                    review_id: "review-2".to_string(),
-                    thread_id: "thread-2".to_string(),
-                    inbox_state: "pending".to_string(),
-                    summary: "Approve filesystem access".to_string(),
-                    requested_at: "2026-07-07T10:00:00Z".to_string(),
-                    last_activity_at: "2026-07-07T11:00:00Z".to_string(),
-                    handoff_target: Some("security".to_string()),
-                }]),
-                recent_history: Ok(vec![ReviewCenterHistoryEntrySnapshot {
-                    review_id: "review-3".to_string(),
-                    thread_id: "thread-3".to_string(),
-                    event_kind: "approved".to_string(),
-                    summary: "Operator approved".to_string(),
-                    recorded_at: "2026-07-08T12:00:00Z".to_string(),
-                }]),
-            }
-        );
-    }
-
-    #[test]
-    fn review_center_snapshot_preserves_partial_failures() {
-        let thread_review = ReviewCenterThreadProjection::new(
-            "thread-1",
-            "review-1",
-            "Manual review",
-            "pending",
-            "Needs review",
-            "2026-07-06T10:00:00Z",
-            "2026-07-06T11:00:00Z",
-        );
-        let history_entry = ReviewCenterHistoryEntry::new(
-            "review-1",
-            "thread-1",
-            "requested",
-            "Review requested",
-            "2026-07-06T10:00:00Z",
-        );
-
-        let snapshot = review_center_snapshot(
-            Ok(vec![thread_review]),
-            Err(anyhow::anyhow!("inbox unavailable")),
-            Ok(vec![history_entry]),
-        );
-
-        assert_eq!(snapshot.pending_inbox, Err("inbox unavailable".to_string()));
-        assert_eq!(snapshot.current_thread_reviews.unwrap().len(), 1);
-        assert_eq!(snapshot.recent_history.unwrap().len(), 1);
-    }
-
-    #[test]
-    fn directions_maintenance_result_maps_application_projection_to_core_snapshot() {
-        let result = directions_maintenance_result(Ok(ApplicationDirectionsMaintenanceSummary {
-            directions: vec![
-                ApplicationDirectionsMaintenanceDirectionSummary {
-                    id: "missing".to_string(),
-                    title: "Missing mapping".to_string(),
-                    detail_doc_path: None,
-                    detail_doc_status: ApplicationDirectionsSupportingFileStatus::MissingMapping,
-                },
-                ApplicationDirectionsMaintenanceDirectionSummary {
-                    id: "ready".to_string(),
-                    title: "Ready mapping".to_string(),
-                    detail_doc_path: Some("docs/directions/ready.md".to_string()),
-                    detail_doc_status: ApplicationDirectionsSupportingFileStatus::Ready,
-                },
-                ApplicationDirectionsMaintenanceDirectionSummary {
-                    id: "broken".to_string(),
-                    title: "Broken mapping".to_string(),
-                    detail_doc_path: Some("docs/directions/missing.md".to_string()),
-                    detail_doc_status: ApplicationDirectionsSupportingFileStatus::BrokenMapping,
-                },
-            ],
-            missing_detail_doc_count: 1,
-            broken_detail_doc_count: 1,
-            queue_idle_policy: QueueIdlePolicy::ReviewAndEnqueue,
-            queue_idle_prompt_path: Some("prompts/queue-idle.md".to_string()),
-            queue_idle_prompt_status: ApplicationDirectionsSupportingFileStatus::BrokenMapping,
-            parse_error: Some("legacy parse warning".to_string()),
-        }));
-
-        assert_eq!(
-            result,
-            Ok(Box::new(DirectionsMaintenanceSummarySnapshot {
-                directions: vec![
-                    DirectionsMaintenanceDirectionSnapshot {
-                        id: "missing".to_string(),
-                        title: "Missing mapping".to_string(),
-                        detail_doc_path: None,
-                        detail_doc_status: CoreDirectionsSupportingFileStatus::MissingMapping,
-                    },
-                    DirectionsMaintenanceDirectionSnapshot {
-                        id: "ready".to_string(),
-                        title: "Ready mapping".to_string(),
-                        detail_doc_path: Some("docs/directions/ready.md".to_string()),
-                        detail_doc_status: CoreDirectionsSupportingFileStatus::Ready,
-                    },
-                    DirectionsMaintenanceDirectionSnapshot {
-                        id: "broken".to_string(),
-                        title: "Broken mapping".to_string(),
-                        detail_doc_path: Some("docs/directions/missing.md".to_string()),
-                        detail_doc_status: CoreDirectionsSupportingFileStatus::BrokenMapping,
-                    },
-                ],
-                missing_detail_doc_count: 1,
-                broken_detail_doc_count: 1,
-                queue_idle_policy: QueueIdlePolicy::ReviewAndEnqueue,
-                queue_idle_prompt_path: Some("prompts/queue-idle.md".to_string()),
-                queue_idle_prompt_status: CoreDirectionsSupportingFileStatus::BrokenMapping,
-                parse_error: Some("legacy parse warning".to_string()),
-            }))
-        );
-    }
-
-    #[test]
-    fn directions_maintenance_result_maps_load_error_to_string() {
-        assert_eq!(
-            directions_maintenance_result(Err(anyhow::anyhow!("directions unavailable"))),
-            Err("directions unavailable".to_string())
-        );
-    }
-
-    #[test]
-    fn queue_authority_result_maps_core_owned_projection_and_tasks() {
-        let runtime_projection =
-            RuntimeProjection::ready("prompt".to_string(), "queue".to_string(), None)
-                .with_planning_revision(Some(42));
-        let task = queue_task();
-
-        assert_eq!(
-            queue_authority_result(Ok(PlanningQueueAuthorityProjection {
-                runtime_projection: runtime_projection.clone(),
-                queue_authority: PlanningQueueAuthoritySnapshot {
-                    planning_revision: 42,
-                    tasks: vec![task.clone()],
-                },
-            })),
-            Ok(QueueAuthoritySnapshot {
-                runtime_projection,
-                planning_revision: 42,
-                tasks: vec![task],
-            })
-        );
-    }
-
-    #[test]
-    fn queue_authority_result_preserves_each_refresh_error() {
-        for (application_error, core_error) in [
-            (
-                PlanningQueueAuthorityRefreshError::AuthorityUnavailable(
-                    "store unavailable".to_string(),
-                ),
-                QueueAuthorityLoadError::AuthorityUnavailable("store unavailable".to_string()),
-            ),
-            (
-                PlanningQueueAuthorityRefreshError::RevisionsKeptChanging {
-                    projection_revision: 41,
-                    authority_revision: 42,
-                },
-                QueueAuthorityLoadError::RevisionsKeptChanging {
-                    projection_revision: 41,
-                    authority_revision: 42,
-                },
-            ),
-            (
-                PlanningQueueAuthorityRefreshError::RuntimeProjectionUnavailable,
-                QueueAuthorityLoadError::RuntimeProjectionUnavailable,
-            ),
-        ] {
-            assert_eq!(
-                queue_authority_result(Err(application_error)),
-                Err(core_error)
-            );
-        }
-    }
-
-    #[test]
-    fn queue_mutation_intent_maps_to_application_cancellation_request() {
-        assert_eq!(
-            planning_queue_cancellation_request(&queue_mutation_intent()),
-            PlanningQueueCancellationRequest {
-                workspace_directory: "/tmp/workspace".to_string(),
-                expected_planning_revision: 41,
-                targets: vec![PlanningQueueCancellationTarget {
-                    task_id: "task-1".to_string(),
-                    expected_status: TaskStatus::Ready,
-                    expected_updated_at: "2026-07-19T00:00:00Z".to_string(),
-                }],
-            }
-        );
-    }
-
-    #[test]
-    fn queue_mutation_transaction_maps_commit_and_coherent_authority() {
-        let runtime_projection =
-            RuntimeProjection::ready("prompt".to_string(), "queue".to_string(), None)
-                .with_planning_revision(Some(42));
-        let task = queue_task();
-        let correlation = QueueMutationCorrelation::new(7, queue_mutation_intent());
-
-        assert_eq!(
-            queue_mutation_completion(
-                correlation.clone(),
-                PlanningQueueCancellationTransactionResult {
-                    mutation: Ok(PlanningTaskMutationCommitResult {
-                        observed_planning_revision: 41,
-                        committed_planning_revision: 42,
-                        queue_head: None,
-                        task_authority_changed: true,
-                        applied_command_count: 1,
-                        committed_task_ids: vec!["task-1".to_string()],
-                    }),
-                    authority: Ok(PlanningQueueAuthorityProjection {
-                        runtime_projection: runtime_projection.clone(),
-                        queue_authority: PlanningQueueAuthoritySnapshot {
-                            planning_revision: 42,
-                            tasks: vec![task.clone()],
-                        },
-                    }),
-                },
-            ),
-            CoreEffectCompletion::QueueMutationCompleted {
-                correlation,
-                result: Box::new(QueueMutationResult {
-                    mutation: Ok(QueueMutationCommitSnapshot {
-                        committed_planning_revision: 42,
-                        committed_task_ids: vec!["task-1".to_string()],
-                    }),
-                    authority: Ok(QueueAuthoritySnapshot {
-                        runtime_projection,
-                        planning_revision: 42,
-                        tasks: vec![task],
-                    }),
-                }),
-            }
-        );
-    }
-
-    #[test]
-    fn queue_mutation_transaction_preserves_mutation_and_authority_failures() {
-        assert_eq!(
-            queue_mutation_result(PlanningQueueCancellationTransactionResult {
-                mutation: Err(anyhow::anyhow!("revision conflict")),
-                authority: Err(PlanningQueueAuthorityRefreshError::RevisionsKeptChanging {
-                    projection_revision: 41,
-                    authority_revision: 42,
-                }),
-            }),
-            QueueMutationResult {
-                mutation: Err("revision conflict".to_string()),
-                authority: Err(QueueAuthorityLoadError::RevisionsKeptChanging {
-                    projection_revision: 41,
-                    authority_revision: 42,
-                }),
-            }
-        );
-    }
-
-    #[test]
     fn stop_request_attempt_preserves_correlation_phase_and_error() {
         let correlation = StopRequestCorrelation::new(7, Some(TurnSubmissionCorrelation::new(3)));
 
@@ -5661,52 +3239,6 @@ mod tests {
             conversation_snapshot_completion(conversation_correlation("thread-1"), Ok(snapshot))
         else {
             panic!("general conversation load should use its correlated completion variant");
-        };
-        assert_eq!(
-            result,
-            Err("conversation provider returned a different thread".to_string())
-        );
-    }
-
-    #[test]
-    fn parallel_peek_completion_keeps_correlation_and_validates_thread() {
-        let conversation = crate::domain::conversation::ConversationSnapshot {
-            thread_id: "thread-peek".to_string(),
-            title: "Peek thread".to_string(),
-            cwd: "/tmp/workspace".to_string(),
-            messages: Vec::new(),
-            warnings: Vec::new(),
-            runtime_notices: Vec::new(),
-            item_lifecycle: Default::default(),
-        };
-
-        assert_eq!(
-            parallel_peek_conversation_completion(
-                ParallelPeekLoadCorrelation::new(7, "thread-peek"),
-                Ok(conversation.clone()),
-            ),
-            CoreEffectCompletion::ParallelPeekConversationLoaded {
-                correlation: ParallelPeekLoadCorrelation::new(7, "thread-peek"),
-                result: Ok(Box::new(ConversationReadySnapshot::from(conversation))),
-            }
-        );
-
-        let mismatched = crate::domain::conversation::ConversationSnapshot {
-            thread_id: "wrong-thread".to_string(),
-            title: "Wrong thread".to_string(),
-            cwd: "/tmp/workspace".to_string(),
-            messages: Vec::new(),
-            warnings: Vec::new(),
-            runtime_notices: Vec::new(),
-            item_lifecycle: Default::default(),
-        };
-        let CoreEffectCompletion::ParallelPeekConversationLoaded { result, .. } =
-            parallel_peek_conversation_completion(
-                ParallelPeekLoadCorrelation::new(8, "thread-peek"),
-                Ok(mismatched),
-            )
-        else {
-            panic!("parallel peek completion must keep its dedicated variant");
         };
         assert_eq!(
             result,

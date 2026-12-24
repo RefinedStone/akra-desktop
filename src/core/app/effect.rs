@@ -1,13 +1,11 @@
 use super::{
     ApprovalDecisionCorrelation, ApprovalReviewPersistenceCorrelation, ConversationLoadCorrelation,
-    ConversationPreferencePersistenceCorrelation, DirectionsMaintenanceLoadCorrelation,
     GithubReviewPollCorrelation, GithubReviewPollingSetupCorrelation,
-    GithubReviewPollingSetupRequest, ParallelPeekLoadCorrelation, PlanningEditorMutationRequest,
-    PlanningRuntimeRefreshCorrelation, PlanningWorkspaceOperationCorrelation,
-    PostTurnEvaluationCorrelation, QueueAuthorityLoadCorrelation, QueueMutationCorrelation,
-    ReviewCenterLoadCorrelation, SessionCatalogLoadCorrelation, SessionRenameCorrelation,
-    StartupCheckCorrelation, StopRequestAttempt, StopRequestCorrelation, TurnSteerCorrelation,
-    TurnSubmissionCorrelation, TurnSubmissionRequest,
+    GithubReviewPollingSetupRequest, PlanningRuntimeRefreshCorrelation,
+    PlanningWorkspaceOperationCorrelation, PostTurnEvaluationCorrelation,
+    SessionCatalogLoadCorrelation, SessionRenameCorrelation, StartupCheckCorrelation,
+    StopRequestAttempt, StopRequestCorrelation, TurnSteerCorrelation, TurnSubmissionCorrelation,
+    TurnSubmissionRequest,
 };
 use crate::domain::conversation::ConversationTurnSteerRequest;
 use crate::domain::github_review::GithubPullRequestPollState;
@@ -28,42 +26,11 @@ pub enum CoreEffect {
         correlation: ConversationLoadCorrelation,
         fallback_workspace_directory: String,
     },
-    LoadParallelPeekConversation {
-        correlation: ParallelPeekLoadCorrelation,
-    },
-    LoadReviewCenter {
-        correlation: ReviewCenterLoadCorrelation,
-    },
-    LoadQueueAuthority {
-        correlation: QueueAuthorityLoadCorrelation,
-    },
-    LoadDirectionsMaintenance {
-        correlation: DirectionsMaintenanceLoadCorrelation,
-    },
     LoadPlanningRuntime {
         correlation: PlanningRuntimeRefreshCorrelation,
     },
     ResetPlanningWorkspace {
         correlation: PlanningWorkspaceOperationCorrelation,
-    },
-    StageSimplePlanningDraft {
-        correlation: PlanningWorkspaceOperationCorrelation,
-    },
-    StagePlanningEditor {
-        correlation: PlanningWorkspaceOperationCorrelation,
-    },
-    MutatePlanningEditor {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        request: Box<PlanningEditorMutationRequest>,
-    },
-    LoadSimplePlanningEditor {
-        correlation: PlanningWorkspaceOperationCorrelation,
-    },
-    PromoteSimplePlanningDraft {
-        correlation: PlanningWorkspaceOperationCorrelation,
-    },
-    ExecuteQueueMutation {
-        correlation: QueueMutationCorrelation,
     },
     PrepareManualPrompt(Box<ManualPromptRequest>),
     CancelManualPromptPreparation {
@@ -95,9 +62,6 @@ pub enum CoreEffect {
     },
     PersistApprovalReview {
         correlation: ApprovalReviewPersistenceCorrelation,
-    },
-    PersistConversationPreferences {
-        correlation: ConversationPreferencePersistenceCorrelation,
     },
     SetupGithubReviewPolling {
         correlation: GithubReviewPollingSetupCorrelation,

@@ -3,8 +3,7 @@ use super::planning_workspace::PlanningWorkspaceOperationCoordinator;
 use super::{
     ManualPromptPreparationAdmission, ManualPromptPreparationIntent,
     PlanningRuntimeRefreshCorrelation, PlanningWorkspaceOperationAdmission,
-    PlanningWorkspaceOperationCorrelation, PlanningWorkspaceOperationIntent,
-    QueueMutationCorrelation, QueueMutationIntent,
+    PlanningWorkspaceOperationCorrelation, PlanningWorkspaceResetIntent,
 };
 use crate::domain::planning::{
     ExecutionSnapshot, ManualPromptCorrelation, ManualPromptRequest, PlanningWorkerPanelState,
@@ -48,8 +47,6 @@ pub(super) enum ManualPromptCompletionDisposition {
 pub(super) struct PlanningFeatureReducer {
     runtime_refresh: PlanningRuntimeCoordinator,
     workspace_operations: PlanningWorkspaceOperationCoordinator,
-    next_queue_mutation_generation: u64,
-    active_queue_mutation: Option<QueueMutationCorrelation>,
     next_manual_prompt_preparation_generation: u64,
     in_flight_manual_prompt_preparation: Option<ActiveManualPromptPreparation>,
     worker_panel_history_seed: PlanningWorkerPanelState,
@@ -68,8 +65,6 @@ impl PlanningFeatureReducer {
         Self {
             runtime_refresh: PlanningRuntimeCoordinator::new(),
             workspace_operations: PlanningWorkspaceOperationCoordinator::new(),
-            next_queue_mutation_generation: 1,
-            active_queue_mutation: None,
             next_manual_prompt_preparation_generation: 1,
             in_flight_manual_prompt_preparation: None,
             worker_panel_history_seed: PlanningWorkerPanelState::default(),
@@ -155,7 +150,7 @@ impl PlanningFeatureReducer {
 
     pub(super) fn begin_workspace_operation(
         &mut self,
-        intent: PlanningWorkspaceOperationIntent,
+        intent: PlanningWorkspaceResetIntent,
     ) -> PlanningWorkspaceOperationAdmission {
         self.workspace_operations.begin(intent)
     }
@@ -165,31 +160,6 @@ impl PlanningFeatureReducer {
         correlation: &PlanningWorkspaceOperationCorrelation,
     ) -> bool {
         self.workspace_operations.accept(correlation)
-    }
-
-    pub(super) fn begin_queue_mutation(
-        &mut self,
-        intent: QueueMutationIntent,
-    ) -> Option<QueueMutationCorrelation> {
-        if self.active_queue_mutation.is_some() {
-            return None;
-        }
-        let generation =
-            take_generation(&mut self.next_queue_mutation_generation, "queue mutation");
-        let correlation = QueueMutationCorrelation::new(generation, intent);
-        self.active_queue_mutation = Some(correlation.clone());
-        Some(correlation)
-    }
-
-    pub(super) fn complete_queue_mutation(
-        &mut self,
-        correlation: &QueueMutationCorrelation,
-    ) -> bool {
-        if self.active_queue_mutation.as_ref() != Some(correlation) {
-            return false;
-        }
-        self.active_queue_mutation = None;
-        true
     }
 
     pub(super) fn begin_manual_prompt_preparation(
@@ -348,18 +318,8 @@ impl PlanningFeatureReducer {
     }
 
     #[cfg(test)]
-    pub(super) fn exhaust_queue_mutation_generation(&mut self) {
-        self.next_queue_mutation_generation = u64::MAX;
-    }
-
-    #[cfg(test)]
     pub(super) fn exhaust_manual_prompt_preparation_generation(&mut self) {
         self.next_manual_prompt_preparation_generation = u64::MAX;
-    }
-
-    #[cfg(test)]
-    pub(super) fn active_queue_mutation(&self) -> Option<&QueueMutationCorrelation> {
-        self.active_queue_mutation.as_ref()
     }
 
     #[cfg(test)]
@@ -371,7 +331,6 @@ impl PlanningFeatureReducer {
     pub(super) fn has_work_in_flight(&self) -> bool {
         self.in_flight_manual_prompt_preparation.is_some()
             || !self.queued_thread_prompts.is_empty()
-            || self.active_queue_mutation.is_some()
             || self.workspace_operations.is_active()
     }
 
@@ -410,22 +369,6 @@ fn take_generation(next_generation: &mut u64, operation: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::app::{QueueMutationKind, QueueMutationTarget};
-
-    fn queue_intent(workspace_directory: &str) -> QueueMutationIntent {
-        QueueMutationIntent {
-            workspace_directory: workspace_directory.to_string(),
-            active_thread_id: Some("thread-1".to_string()),
-            kind: QueueMutationKind::RemoveSelected,
-            expected_planning_revision: 7,
-            targets: vec![QueueMutationTarget {
-                task_id: "task-1".to_string(),
-                expected_status: crate::domain::planning::TaskStatus::Ready,
-                expected_updated_at: "2026-07-28T00:00:00Z".to_string(),
-            }],
-            receipt_at_start: None,
-        }
-    }
 
     fn manual_intent(workspace_directory: &str, prompt: &str) -> ManualPromptPreparationIntent {
         ManualPromptPreparationIntent {
@@ -444,34 +387,6 @@ mod tests {
             panic!("expected accepted manual prompt preparation");
         };
         correlation.clone()
-    }
-
-    #[test]
-    fn queue_mutation_completion_is_exact_once_across_same_intent_aba() {
-        let mut reducer = PlanningFeatureReducer::new();
-        let first = reducer
-            .begin_queue_mutation(queue_intent("/workspace"))
-            .expect("first mutation should start");
-        assert_eq!(first.generation, 1);
-        assert!(
-            reducer
-                .begin_queue_mutation(queue_intent("/workspace"))
-                .is_none(),
-            "the physical single-flight lease must coalesce concurrent dispatch"
-        );
-
-        let stale = QueueMutationCorrelation::new(99, queue_intent("/workspace"));
-        assert!(!reducer.complete_queue_mutation(&stale));
-        assert_eq!(reducer.active_queue_mutation(), Some(&first));
-        assert!(reducer.complete_queue_mutation(&first));
-        assert!(!reducer.complete_queue_mutation(&first));
-
-        let same_intent_again = reducer
-            .begin_queue_mutation(queue_intent("/workspace"))
-            .expect("the settled gate should reopen");
-        assert_eq!(same_intent_again.generation, 2);
-        assert!(!reducer.complete_queue_mutation(&first));
-        assert!(reducer.complete_queue_mutation(&same_intent_again));
     }
 
     #[test]
@@ -526,14 +441,6 @@ mod tests {
             reducer.complete_manual_prompt_preparation(&second_correlation),
             Some(ManualPromptCompletionDisposition::Publish)
         );
-    }
-
-    #[test]
-    #[should_panic(expected = "queue mutation generation exhausted")]
-    fn queue_mutation_generation_fails_before_wraparound() {
-        let mut reducer = PlanningFeatureReducer::new();
-        reducer.exhaust_queue_mutation_generation();
-        let _ = reducer.begin_queue_mutation(queue_intent("/workspace"));
     }
 
     #[test]
