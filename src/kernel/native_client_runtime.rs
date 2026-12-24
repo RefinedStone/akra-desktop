@@ -190,6 +190,8 @@ pub(crate) struct NativeClientRuntime {
     binding_admission:
         Option<Arc<crate::application::service::issue_binding_admission::IssueBindingAdmission>>,
     binding_pause_outbox_deadline: Option<Instant>,
+    /// 이슈 작업 사실이 앞선 기록의 저장을 기다린다.
+    issue_work_outbox_waits: bool,
     // Only controls idle lifetime. Execution always revalidates live policy and durable authority.
     issue_automation_keepalive: Cell<bool>,
     published_issue_change: bool,
@@ -662,6 +664,7 @@ impl NativeClientRuntime {
             binding_pause: None,
             binding_admission: None,
             binding_pause_outbox_deadline: None,
+            issue_work_outbox_waits: false,
             issue_automation_keepalive: Cell::new(false),
             published_issue_change: false,
             command_memory: CommandMemory::default(),
@@ -1207,6 +1210,10 @@ impl NativeClientRuntime {
         outcomes.push(self.dispatch_client_event(NativeClientEvent::ParallelTick { now }));
         if let Some(outcome) = self.start_github_review_polling_setup_when_due() {
             outcomes.push(outcome);
+        }
+        if self.issue_work_outbox_waits && !self.issue_work_must_wait() {
+            self.issue_work_outbox_waits = false;
+            self.drain_issue_work_outbox();
         }
         self.poll_binding_pause(now);
         self.poll_issue_observer(now);
@@ -2049,11 +2056,23 @@ impl NativeClientRuntime {
         }
     }
 
+    /// 기록기가 앞선 기록을 아직 쓰는 중이다. 바로 저장하면 뒤 번호가 먼저 저장되어 이어 읽는 클라이언트가 앞 기록을 놓친다.
+    fn issue_work_must_wait(&self) -> bool {
+        !self
+            .journal
+            .has_written(self.journal.last_sequence(), &self.host_waker())
+    }
+
     /// outbox 사실은 kernel append 확정 후에만 ack한다. ack 유실은 영속 receipt로 중복을 막는다.
     fn record_issue_work_event(&mut self, event: KernelEvent) {
         let Some(event_id) = event.issue_work_event_id().map(str::to_owned) else {
             return;
         };
+        // 앞 사실이 기다리면 뒤 사실도 기다린다. 사실은 durable outbox 에 남아 있고, 저장이 끝난 뒤의 주기가 순서대로 전달한다.
+        if self.issue_work_outbox_waits || self.issue_work_must_wait() {
+            self.issue_work_outbox_waits = true;
+            return;
+        }
         let Some((log, workspace)) = self.journal.log() else {
             return;
         };
@@ -2098,6 +2117,7 @@ impl NativeClientRuntime {
             || self.features.iter().any(|feature| feature.has_pending())
             || self.has_pending_pr_creation_decision()
             || self.binding_pause_outbox_deadline.is_some()
+            || self.issue_work_outbox_waits
             || self
                 .binding_pause
                 .as_ref()
