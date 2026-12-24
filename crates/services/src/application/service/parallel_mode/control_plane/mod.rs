@@ -282,6 +282,7 @@ pub enum ParallelModeControlPlaneCommand {
     PendingDispatchWakePolled {
         correlation: ParallelModePendingDispatchPollCorrelation,
         result: Result<Option<ParallelModeControlPlaneWake>, String>,
+        distributor_retry_signature: Option<String>,
     },
     DispatchMutationCompleted {
         correlation: ParallelModeDispatchMutationCorrelation,
@@ -534,6 +535,7 @@ pub struct ParallelModeControlPlaneRuntimeStore {
     pending_orchestrator_wake: Option<ParallelModeControlPlaneWake>,
     pending_parallel_entry: Option<ParallelModePendingEntry>,
     last_orchestrator_tick_signature: Option<String>,
+    last_distributor_retry_signature: Option<String>,
     supervisor_inspection_in_flight: Option<ParallelModeSupervisorInspectionInFlight>,
     pending_supervisor_inspection: Option<ParallelModeSupervisorInspectionIntent>,
     next_supervisor_inspection_operation_id: u64,
@@ -648,6 +650,7 @@ impl Default for ParallelModeControlPlaneRuntimeStore {
             pending_orchestrator_wake: None,
             pending_parallel_entry: None,
             last_orchestrator_tick_signature: None,
+            last_distributor_retry_signature: None,
             supervisor_inspection_in_flight: None,
             pending_supervisor_inspection: None,
             next_supervisor_inspection_operation_id: 1,
@@ -847,7 +850,13 @@ impl ParallelModeControlPlaneRuntime {
             ParallelModeControlPlaneCommand::PendingDispatchWakePolled {
                 correlation,
                 result,
-            } => self.pending_dispatch_wake_polled(correlation, result, &mut outcome),
+                distributor_retry_signature,
+            } => self.pending_dispatch_wake_polled(
+                correlation,
+                result,
+                distributor_retry_signature,
+                &mut outcome,
+            ),
             ParallelModeControlPlaneCommand::DispatchMutationCompleted {
                 correlation,
                 result,
@@ -1797,6 +1806,7 @@ impl ParallelModeControlPlaneRuntime {
         &mut self,
         correlation: ParallelModePendingDispatchPollCorrelation,
         result: Result<Option<ParallelModeControlPlaneWake>, String>,
+        distributor_retry_signature: Option<String>,
         outcome: &mut ParallelModeControlPlaneRuntimeOutcome,
     ) {
         let Some(in_flight) = self
@@ -1847,9 +1857,21 @@ impl ParallelModeControlPlaneRuntime {
             self.continue_after_effect_completed(workspace_directory, epoch_id, outcome);
             return;
         }
+        // 같은 재시도 값으로는 한 번만 실행한다. queue 상태 signature와 따로 기억해야 둘이 번갈아 실행되지 않는다.
+        let distributor_retry_signature = distributor_retry_signature
+            .filter(|_| wake.is_none() && in_flight.follow_up_tick_signature.is_none())
+            .filter(|signature| {
+                self.store.last_distributor_retry_signature.as_ref() != Some(signature)
+            });
+        if distributor_retry_signature.is_some() {
+            self.store.last_distributor_retry_signature = distributor_retry_signature.clone();
+        }
+        let follow_up_tick_signature = in_flight
+            .follow_up_tick_signature
+            .or(distributor_retry_signature);
         match ParallelModeControlPlaneAggregate::pending_dispatch_wake_decision(
             wake.is_some(),
-            in_flight.follow_up_tick_signature.is_some(),
+            follow_up_tick_signature.is_some(),
         ) {
             ParallelModePendingDispatchWakeDecision::StartWake => {
                 if let Some(wake) = wake {
@@ -1857,7 +1879,7 @@ impl ParallelModeControlPlaneRuntime {
                 }
             }
             ParallelModePendingDispatchWakeDecision::RunFollowUpTick => {
-                if let Some(signature) = in_flight.follow_up_tick_signature {
+                if let Some(signature) = follow_up_tick_signature {
                     self.run_orchestrator_tick(workspace_directory.clone(), signature, outcome);
                 }
             }
@@ -3193,6 +3215,7 @@ mod tests {
             runtime.handle(ParallelModeControlPlaneCommand::PendingDispatchWakePolled {
                 correlation: poll_correlation,
                 result: Ok(None),
+                distributor_retry_signature: None,
             });
         assert!(settled_poll.effects.is_empty());
 
@@ -3816,6 +3839,7 @@ mod tests {
         let polled = runtime.handle(ParallelModeControlPlaneCommand::PendingDispatchWakePolled {
             correlation,
             result: Ok(None),
+            distributor_retry_signature: None,
         });
 
         assert!(matches!(

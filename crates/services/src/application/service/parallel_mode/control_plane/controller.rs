@@ -323,7 +323,10 @@ where
             ParallelModeControlPlaneBackgroundEvent::PendingDispatchWakePolled {
                 correlation,
                 result,
-            } => self.pending_dispatch_wake_polled(correlation, result),
+                distributor_retry_signature,
+            } => {
+                self.pending_dispatch_wake_polled(correlation, result, distributor_retry_signature)
+            }
             ParallelModeControlPlaneBackgroundEvent::DispatchMutationCompleted {
                 correlation,
                 result,
@@ -832,12 +835,14 @@ where
         &mut self,
         correlation: ParallelModePendingDispatchPollCorrelation,
         result: Result<Option<super::ParallelModeControlPlaneWake>, String>,
+        distributor_retry_signature: Option<String>,
     ) -> Vec<ParallelModeControlPlanePresentationEvent> {
         let outcome =
             self.runtime
                 .handle(ParallelModeControlPlaneCommand::PendingDispatchWakePolled {
                     correlation,
                     result,
+                    distributor_retry_signature,
                 });
         self.drain_outcome(outcome)
     }

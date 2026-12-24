@@ -241,6 +241,7 @@ impl Harness {
                         epoch_id: EPOCH,
                     },
                     result: Ok(None),
+                    distributor_retry_signature: None,
                 },
             );
             let effect_id = self

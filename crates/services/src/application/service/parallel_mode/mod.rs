@@ -1484,6 +1484,14 @@ impl ParallelModeService {
             .pending_commit_ready_recovery_signature(workspace_dir)
     }
 
+    pub fn pending_distributor_retry_signature(
+        &self,
+        workspace_dir: &str,
+    ) -> Result<Option<String>, String> {
+        self.distributor_service
+            .pending_distributor_retry_signature(workspace_dir)
+    }
+
     pub fn pending_work_order_permit_rearm_signature(
         &self,
         workspace_dir: &str,

@@ -1212,6 +1212,48 @@ fn repeated_retryable_review_failure_is_durably_backed_off() {
 }
 
 #[test]
+fn a_deferred_delivery_asks_for_a_retry_only_after_its_time() {
+    let repo = TempGitRepo::new("distributor-deferred-retry-wake");
+    let github = FakeGithubAutomationPort::with_review_decision("CHANGES_REQUESTED");
+    let review_decision = github.inspect_review_decision.clone();
+    let service = test_parallel_mode_service_with_github(Arc::new(github));
+    enqueue_single_commit_ready_result(&service, &repo, "turn-deferred-retry-wake");
+    let retry_signature = || {
+        service
+            .pending_distributor_retry_signature(&repo.workspace_dir())
+            .expect("the retry signature should be readable")
+    };
+    assert_eq!(retry_signature(), None, "a fresh record needs no retry");
+    for _ in 0..3 {
+        service
+            .process_distributor_queue(&repo.workspace_dir())
+            .expect("the review wait should be deferred");
+    }
+    assert_eq!(retry_signature(), None, "the retry time has not come");
+
+    let mut record = authority_queue_record(&repo);
+    record.retry_not_before = Some("2020-01-01T00:00:00Z".to_string());
+    SqlitePlanningAuthorityAdapter::upsert_runtime_distributor_queue_record(
+        &repo.workspace_dir(),
+        &record,
+    )
+    .expect("the due retry fixture should persist");
+    assert!(retry_signature().is_some());
+
+    *review_decision
+        .lock()
+        .expect("fake review decision mutex poisoned") = Some("APPROVED".to_string());
+    service
+        .process_distributor_queue(&repo.workspace_dir())
+        .expect("the approved delivery should finish");
+    assert_eq!(
+        retry_signature(),
+        None,
+        "a finished delivery needs no retry"
+    );
+}
+
+#[test]
 fn distributor_blocks_when_slot_lease_disappears_before_delivery() {
     let repo = TempGitRepo::new("distributor-missing-slot-lease");
     let github = FakeGithubAutomationPort::ready();
