@@ -1,0 +1,99 @@
+// 화면 시험: 명령 창, 찾기, 메뉴, 이름 바꾸기, 패널, 터미널을 닫으면 포커스가 있던 곳으로 돌아온다. 턴을 보내지 않는다 (가짜 Gateway).
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const userData = await mkdtemp(join(tmpdir(), "akra-return-focus-"));
+const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+const threads = ["하나", "둘"].map((name, index) => ({ ...listed, id: name, name, cwd: userData, updatedAt: 100 - index, status: { type: "idle" } }));
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method, params) {
+    if (method === "thread/list") return { result: { data: params.archived ? [] : threads, nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...threads.find(({ id }) => id === params.threadId), turns: [] } } };
+    if (method === "thread/turns/list") return { result: { data: [], nextCursor: null, backwardsCursor: null } };
+    return undefined;
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(20_000);
+  const row = (name) => page.getByTestId("thread-entry").filter({ hasText: name });
+  const composer = page.getByTestId("composer-input");
+  /** 포커스가 그 자리에 올 때까지 기다린다. */
+  const focused = async (locator, what) => {
+    const element = await locator.elementHandle();
+    await page.waitForFunction((target) => document.activeElement === target, element).catch(() => assert.fail(`${what}: the focus did not come back`));
+  };
+  const palette = page.getByTestId("palette").getByRole("textbox");
+  await row("하나").click({ timeout: 30_000 });
+  await focused(composer, "opening a thread");
+
+  await page.keyboard.press("ControlOrMeta+k");
+  await focused(palette, "opening the palette");
+  await page.keyboard.press("Escape");
+  await focused(composer, "closing the palette");
+  await page.keyboard.press("ControlOrMeta+f");
+  await focused(page.getByTestId("find-input"), "opening find");
+  await page.keyboard.press("Escape");
+  await focused(composer, "closing find");
+  // 명령 창에서 연 설정을 닫아도 명령 창을 열기 전의 자리로 온다.
+  await page.keyboard.press("ControlOrMeta+k");
+  await palette.fill("설정");
+  await page.getByTestId("palette").locator("li button.selected").filter({ hasText: "설정" }).waitFor();
+  await page.keyboard.press("Enter");
+  await focused(page.getByTestId("settings-search"), "opening the settings");
+  await page.keyboard.press("Escape");
+  await focused(composer, "closing the settings");
+  console.log("PASS the palette, find, and settings give the focus back to the composer");
+
+  await row("둘").click({ button: "right" });
+  await page.getByTestId("thread-menu").waitFor();
+  await page.keyboard.press("Escape");
+  await focused(row("둘"), "closing the thread menu");
+  await row("둘").click({ button: "right" });
+  await page.getByTestId("thread-menu-rename").click();
+  await focused(page.getByTestId("thread-rename-input"), "renaming");
+  await page.keyboard.press("Escape");
+  await focused(row("둘"), "cancelling the new name");
+  console.log("PASS the thread menu and the name field give the focus back to the row");
+
+  const review = page.locator(".top-bar").getByTestId("review-toggle");
+  await review.focus();
+  await page.keyboard.press("Enter");
+  await page.getByTestId("right-panel").getByRole("button", { name: /닫기/ }).first().click();
+  await focused(review, "closing the panel");
+  await composer.focus();
+  await page.keyboard.press("Control+Backquote");
+  await page.waitForFunction(() => document.activeElement?.closest(".terminal-body, [data-testid=terminal-view]"));
+  await page.keyboard.press("Control+Backquote");
+  await focused(composer, "hiding the terminal");
+  // 탭을 닫아 셸을 끝낸다. 셸이 남으면 앱이 끝나지 않는다.
+  await page.keyboard.press("Control+Backquote");
+  await page.getByTestId("terminal-close").first().click();
+  await page.getByTestId("terminal-dock").waitFor({ state: "hidden" });
+  await focused(composer, "closing the terminal");
+  // 다른 곳을 눌러 닫으면 누른 곳에 남는다.
+  await row("둘").click({ button: "right" });
+  await page.getByTestId("thread-menu").waitFor();
+  await composer.click();
+  await page.getByTestId("thread-menu").waitFor({ state: "detached" });
+  await focused(composer, "clicking elsewhere");
+  console.log("PASS the panel and the terminal give the focus back, and a click elsewhere keeps its focus");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}

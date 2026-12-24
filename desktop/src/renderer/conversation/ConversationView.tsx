@@ -8,6 +8,7 @@ import { flushSync } from "react-dom";
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
 import { Icon, type IconName } from "../design/icons";
+import { useReturnFocus } from "../design/useReturnFocus";
 import type { TaskDraftSource } from "../kernel/TaskEditor";
 import { ConversationStoreContext, useConversationStore } from "../session/desktopStore";
 import { useSettings } from "../session/settingsStore";
@@ -591,6 +592,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
 
   // 대화 안 찾기이다 (plan 26 R1). 기록에서 찾은 턴으로 스크롤하고, 화면에 그린 턴 안의 글에 표시한다.
   const findOpen = useUiStore((state) => state.findOpen);
+  useReturnFocus(findOpen, scrollRef);
   const [query, setQuery] = useState("");
   /** 지금 찾은 턴이다. 이전 턴이 앞에 붙으면 순번이 바뀌므로 ID 로 기억한다. */
   const [foundTurnId, setFoundTurnId] = useState<string | null>(null);

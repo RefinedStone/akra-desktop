@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { TerminalBridge } from "../../shared/bridge";
 import { Icon } from "../design/icons";
+import { useReturnFocus } from "../design/useReturnFocus";
 import { useDesktopStore } from "../session/desktopStore";
 import { toast, useUiStore } from "../session/uiStore";
 import { folderName } from "../sidebar/threadStatus";
@@ -22,6 +23,7 @@ interface TerminalTab {
 export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQuote?(text: string): void }) {
   const threadCwd = useDesktopStore((state) => state.transcript?.cwd ?? null);
   const open = useUiStore((state) => state.terminalOpen);
+  useReturnFocus(open);
   const [tabs, setTabs] = useState<TerminalTab[]>([]);
   const [activeKey, setActiveKey] = useState<number | null>(null);
   const nextKey = useRef(1);

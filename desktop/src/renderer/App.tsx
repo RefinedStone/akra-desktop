@@ -44,6 +44,7 @@ import { isTurnInProgress } from "./conversation/transcript";
 import { useWorkingTree, type WorkingTree, workingTreeCounts, WorkingTreePanel } from "./conversation/WorkingTreePanel";
 import { Icon } from "./design/icons";
 import { useResizableWidth } from "./design/useResizableWidth";
+import { useReturnFocus } from "./design/useReturnFocus";
 import { KernelPanel } from "./kernel/KernelPanel";
 import { TaskEditor, type TaskDraftSource } from "./kernel/TaskEditor";
 import { IssuePanel } from "./kernel/IssuePanel";
@@ -399,6 +400,7 @@ const MIN_PANEL_WIDTH = 360;
 const MAX_PANEL_WIDTH = 900;
 
 function RightPanel({ goalVisible, panel, maximized, allowReviewSplit, delegationEnabled, enabledExtensions, children }: { goalVisible: boolean; panel: PanelId; maximized: boolean; allowReviewSplit: boolean; enabledExtensions: string[]; delegationEnabled: boolean; children: React.ReactNode }) {
+  useReturnFocus(true);
   const wide = useResizableWidth(520, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
   // 목표는 대화를 읽으면서 본다. 다른 패널보다 좁게 시작하고 폭도 따로 둔다.
   const goal = useResizableWidth(400, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
