@@ -20,22 +20,22 @@ export interface Demand {
   failure?: { error: string; answer: string };
 }
 
-/** 커널은 승인과 PR 검증의 시각을 주지 않는다. 그래서 `minutes` 가 null 이면 화면에도 시각이 없다. */
-function demand(repo: string, cause: AttentionCause, kind: AttentionSubjectKind, id: string, summary: string, minutes: number | null, extra: Partial<Demand> = {}): Demand {
+/** id 와 판의 모양은 커널과 같다 (`attention.rs`). 커널은 승인과 PR 검증의 시각을 주지 않는다: `minutes` 가 null 이다. */
+function demand(repo: string, cause: AttentionCause, kind: AttentionSubjectKind, id: string, revision: string, summary: string, minutes: number | null, extra: Partial<Demand> = {}): Demand {
   const updated_at = minutes === null ? null : new Date(now - minutes * MINUTE).toISOString();
-  return { repo, item: { id: `${kind}:${id}`, revision: "1", cause, subject: { kind, id }, summary, updated_at, next: [{ step: "ask_user" }] }, ...extra };
+  return { repo, item: { id: `${kind}:${id}:${revision}`, revision, cause, subject: { kind, id }, summary, updated_at, next: [{ step: "ask_user" }] }, ...extra };
 }
 
 const DEMANDS: Demand[] = [
-  demand(REPOS[0], "approval_pending", "thread", "thr_discount", "할인 표를 새 형식으로 옮기기", null,
+  demand(REPOS[0], "approval_pending", "thread", "thr_discount", "approval_1", "할인 표를 새 형식으로 옮기기", null,
     { command: { text: "npm run migrate:discounts -- --dry-run", reason: "실제로 바꾸기 전에 바뀔 줄을 먼저 봅니다." } }),
-  demand(REPOS[0], "task_awaiting_user", "task", "task_coupon", "정액 쿠폰과 정률 쿠폰이 함께 있으면 무엇을 먼저 계산합니까?", 26),
-  demand(REPOS[0], "pr_creation_offered", "pull_request", "218", "PR #218 장바구니 합계의 반올림 고치기", 8),
-  demand(REPOS[1], "turn_failed", "thread", "thr_stock", "재고 조회 속도 개선", 41,
-    { failure: { error: "사용 한도에 닿아 턴이 멈췄습니다.", answer: "색인을 더하고 조회 시간을 재는 중이었습니다. 바뀐 파일은 stock_query.rs 하나입니다." } }),
-  demand(REPOS[1], "pr_validation_failed", "pull_request", "87", "PR #87 재고 잠금: 검사 1개 실패 (integration)", null),
-  demand(REPOS[1], "task_proposed", "task", "task_retry", "재고 알림의 재시도 횟수 줄이기", 190),
-  demand(REPOS[2], "issue_decision_pending", "issue_decision", "31", "이슈 #31 어두운 화면의 대비를 어디까지 올릴지", 75),
+  demand(REPOS[1], "task_awaiting_user", "task", "task_reserve", "4", "재고가 모자라면 예약 주문을 받습니까?", 26),
+  demand(REPOS[2], "issue_decision_pending", "issue_decision", "decision_contrast", "1", "이슈 #31 어두운 화면의 대비를 어디까지 올릴지", 75),
+  demand(REPOS[0], "turn_failed", "thread", "thr_index", "turn:turn_index:7", "검색 색인을 더 빠르게 만들기", 41,
+    { failure: { error: "사용 한도에 닿아 턴이 멈췄습니다.", answer: "색인을 나누고 시간을 재는 중이었습니다. 바뀐 파일은 search_index.ts 하나입니다." } }),
+  demand(REPOS[1], "pr_validation_failed", "pull_request", "87", "3", "PR #87 재고 잠금: 검사 1개 실패 (integration)", null),
+  demand(REPOS[0], "pr_creation_offered", "pull_request", "example/shop-web#218", "1", "PR #218 장바구니 합계의 반올림 고치기", 8),
+  demand(REPOS[1], "task_proposed", "task", "task_retry", "2", "재고 알림의 재시도 횟수 줄이기", 190),
 ];
 
 export function demandsAt(stage: string): Demand[] {
@@ -55,7 +55,8 @@ const thread = (id: string, cwd: string, name: string, minutes: number, active =
 const THREADS: Thread[] = [
   thread("thr_discount", REPOS[0], "할인 표를 새 형식으로 옮기기", 3),
   thread("thr_sort", REPOS[0], "검색 결과의 정렬 바꾸기", 2, true),
-  thread("thr_stock", REPOS[1], "재고 조회 속도 개선", 41),
+  thread("thr_index", REPOS[0], "검색 색인을 더 빠르게 만들기", 41),
+  thread("thr_stock", REPOS[1], "재고 잠금 고치기", 200),
   thread("thr_button", REPOS[2], "버튼 색 이름 정리", 130),
   thread("thr_install", REPOS[3], "설치 안내 번역", 6, true),
   thread("thr_links", REPOS[3], "끊어진 링크 찾기", 1500),
