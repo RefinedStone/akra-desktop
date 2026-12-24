@@ -9,6 +9,7 @@ use std::thread::JoinHandle;
 
 use crate::application::port::outbound::kernel_event_log_port::KernelEventLogPort;
 use crate::composition::core_effect_worker::spawn_worker_with_panic_fallback;
+use crate::core::runtime::CoreInputWaker;
 use crate::domain::kernel_event::{KernelRecorderHealth, RecordedKernelEvent};
 
 /// 아직 쓰지 않은 묶음의 바이트 한도이다. 기록이 비어 있으면 이보다 큰 묶음 하나도 받는다.
@@ -20,6 +21,14 @@ pub(crate) struct KernelEventRecorder {
     health: Arc<Mutex<KernelRecorderHealth>>,
     max_pending_bytes: u64,
     pending_batches: Arc<AtomicUsize>,
+    progress: Arc<Mutex<WriteProgress>>,
+}
+
+/// 쓰기를 끝낸 (성공 또는 실패) 마지막 sequence 와, 다음 쓰기가 끝나면 깨울 커널이다 (#3934).
+#[derive(Default)]
+struct WriteProgress {
+    finished_through: i64,
+    waiting: Option<CoreInputWaker>,
 }
 
 impl KernelEventRecorder {
@@ -39,6 +48,9 @@ impl KernelEventRecorder {
         let (batches, received) = mpsc::channel::<(Vec<RecordedKernelEvent>, u64)>();
         let writer_health = health.clone();
         let panic_health = health.clone();
+        let progress = Arc::new(Mutex::new(WriteProgress::default()));
+        let writer_progress = progress.clone();
+        let panic_progress = progress.clone();
         let writer_pending = pending_batches.clone();
         let panic_pending = pending_batches.clone();
         let writer = spawn_worker_with_panic_fallback(
@@ -57,12 +69,16 @@ impl KernelEventRecorder {
                     // 이 감소는 append가 끝난 뒤다. 단독 kernel enqueue와 함께 직접 outbox append의
                     // 앞선 sequence가 뒤늦게 history에 나타나지 않도록 비차단 barrier를 제공한다.
                     finish_batch(&writer_pending);
+                    drop(health);
+                    let last = batch.last().map_or(0, |record| record.sequence);
+                    report_progress(&writer_progress, last);
                 }
             },
             move || {
                 locked(&panic_health).degraded = true;
                 // receiver가 unwind되면 남은 batch도 더는 쓰지 않는다.
                 panic_pending.store(0, Ordering::Release);
+                report_progress(&panic_progress, 0);
                 tracing::warn!("kernel event recorder stopped after a panic");
             },
         );
@@ -72,6 +88,7 @@ impl KernelEventRecorder {
             health,
             max_pending_bytes,
             pending_batches,
+            progress,
         }
     }
 
@@ -115,6 +132,30 @@ impl KernelEventRecorder {
     pub(crate) fn is_caught_up(&self) -> bool {
         self.pending_batches.load(Ordering::Acquire) == 0
     }
+
+    /*
+     * `sequence` 까지 쓰기가 끝났는지 본다 (#3934). 기다리지 않는다. 아직이면 다음 쓰기가 끝날 때 `waker` 를 깨운다.
+     * 실패하거나 버린 쓰기도 끝난 것으로 답한다: 기록기가 고장 나도 커널은 멈추지 않고 `recorder.degraded` 로 알린다.
+     */
+    pub(crate) fn has_finished(&self, sequence: i64, waker: &CoreInputWaker) -> bool {
+        let mut progress = locked(&self.progress);
+        if progress.finished_through >= sequence || self.is_caught_up() {
+            return true;
+        }
+        progress.waiting = Some(waker.clone());
+        false
+    }
+}
+
+fn report_progress(progress: &Mutex<WriteProgress>, sequence: i64) {
+    let waiting = {
+        let mut progress = locked(progress);
+        progress.finished_through = progress.finished_through.max(sequence);
+        progress.waiting.take()
+    };
+    if let Some(waker) = waiting {
+        waker.wake();
+    }
 }
 
 fn finish_batch(pending: &AtomicUsize) {
@@ -134,8 +175,8 @@ fn drop_events(health: &mut KernelRecorderHealth, events: u64) {
     );
 }
 
-fn locked(health: &Mutex<KernelRecorderHealth>) -> MutexGuard<'_, KernelRecorderHealth> {
-    health.lock().unwrap_or_else(PoisonError::into_inner)
+fn locked<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// 한 dispatch 의 사건을 한 transaction 으로 쓴다. 실패하면 그 묶음을 버리고 다음 묶음을 쓴다.

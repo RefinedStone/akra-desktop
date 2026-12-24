@@ -348,8 +348,6 @@ struct PlannedPrompt {
     task_id: String,
     thread_id: String,
     submissions: usize,
-    /// 강제 종료가 제출의 끝남 기록을 잃어 새 커널이 다시 낼 수 있는 횟수이다 (#2806 계약 C2).
-    resubmissions_allowed: usize,
     /// 강제 종료가 기록은 남기고 제출 효과를 버렸다. app-server 가 한 번도 받지 못했을 수 있다 (계약 C3).
     submission_may_be_lost: bool,
     /// 커널이 꺼진 동안 그 작업이 끝났다 (#2803). 새 커널은 이 프롬프트를 내면 안 된다 (I13).
@@ -399,8 +397,7 @@ impl InvariantLedger {
     }
 
     /*
-     * I7: thread 지정 프롬프트는 커널을 다시 켜도 많아야 한 번, 자기 thread 에만 닿는다. 강제 종료가 끝남 기록을 잃은
-     * 만큼만 더 닿을 수 있다 (계약 C2).
+     * I7: thread 지정 프롬프트는 정상 재시작과 강제 종료 뒤에도 많아야 한 번, 자기 thread 에만 닿는다 (계약 C2).
      */
     fn record_planned_prompt_submission(
         &mut self,
@@ -417,7 +414,7 @@ impl InvariantLedger {
             ));
         }
         planned.submissions += 1;
-        if planned.submissions > 1 + planned.resubmissions_allowed {
+        if planned.submissions > 1 {
             return Err(format!(
                 "I7: the prompt of {} reached the app-server {} times",
                 planned.task_id, planned.submissions
@@ -434,7 +431,7 @@ impl InvariantLedger {
 
     /*
      * I7 의 끝 확인이다. 기록에 남김이 열린 채 남으면 안 된다. 다시 내서 끝났다고 기록한 남김은 app-server 가 그
-     * 프롬프트를 정확히 한 번 받았어야 한다. 강제 종료가 있었으면 계약 C2, C3 이 정한 범위 안이다. 기록은 커널을 버린
+     * 프롬프트를 정확히 한 번 받았어야 한다. 강제 종료가 있었으면 계약 C3 이 정한 범위 안이다. 기록은 커널을 버린
      * 뒤에 읽는다.
      */
     fn check_queued_prompt_records(&self, recorded: &[RecordedKernelEvent]) -> Result<(), String> {
@@ -458,8 +455,7 @@ impl InvariantLedger {
             let submissions = planned.map_or(0, |planned| planned.submissions);
             let fewest =
                 usize::from(!planned.is_some_and(|planned| planned.submission_may_be_lost));
-            let most = 1 + planned.map_or(0, |planned| planned.resubmissions_allowed);
-            if !(fewest..=most).contains(&submissions) {
+            if !(fewest..=1).contains(&submissions) {
                 return Err(format!(
                     "I7: the record says the queued prompt of {task_id} was submitted, but the app-server got it {submissions} times"
                 ));
@@ -679,7 +675,31 @@ fn turn_key(thread_id: &str, turn_id: &str) -> (String, String) {
 
 /// 커널이 쓴 판단 사건이다 (plan 19 Q3-2). 기록기 스레드가 쓰고, 시뮬레이션은 커널을 버린 뒤에 읽는다.
 #[derive(Default)]
-struct SimKernelLog(Mutex<Vec<RecordedKernelEvent>>);
+struct SimKernelLog(Mutex<Vec<RecordedKernelEvent>>, WriteStall);
+
+/// 디스크가 멈춘 동안이다 (#3934). 기록기는 쓰기를 끝내지 못하고, 커널은 기록을 기다리는 효과를 내지 못한다.
+#[derive(Default)]
+struct WriteStall(Mutex<bool>, std::sync::Condvar);
+
+impl WriteStall {
+    fn set(&self, stalled: bool) {
+        *self.0.lock().expect("the stall should lock") = stalled;
+        self.1.notify_all();
+    }
+
+    fn wait(&self) {
+        let stalled = self.0.lock().expect("the stall should lock");
+        drop(self.1.wait_while(stalled, |stalled| *stalled));
+    }
+}
+
+struct ReleaseDiskOnDrop(Arc<SimKernelLog>);
+
+impl Drop for ReleaseDiskOnDrop {
+    fn drop(&mut self) {
+        self.0.1.set(false);
+    }
+}
 
 /// 강제 종료한 커널이 쓴 기록 가운데 디스크에 닿은 개수를 고른다 (#2806).
 type KeepWritten<'a> = dyn Fn(&[RecordedKernelEvent]) -> usize + 'a;
@@ -703,6 +723,7 @@ impl KernelEventLogPort for SimKernelLog {
         _workspace_dir: &str,
         records: &[RecordedKernelEvent],
     ) -> anyhow::Result<()> {
+        self.1.wait();
         self.0
             .lock()
             .expect("kernel log should lock")
@@ -933,6 +954,8 @@ fn check_client_operation_ends(
 }
 
 struct Simulation {
+    /// 커널보다 먼저 버린다. 멈춘 디스크가 남으면 기록기가 끝나지 않아 실패한 시험이 멈춘다.
+    _disk: ReleaseDiskOnDrop,
     rng: SimRng,
     settings: ScenarioSettings,
     host: KernelHostLoop,
@@ -998,6 +1021,10 @@ struct Simulation {
     ended_turns: Vec<(String, String)>,
     /// 가짜 바깥 세계가 본 위반이다. 다음 커널 주기가 돌려준다.
     world_violation: Option<String>,
+    /// 디스크가 멈췄다 (#3934). 기록과, 기록을 기다리는 효과가 커널 안에 남는다.
+    disk_stalled: bool,
+    /// 나간 효과가 이미 저장된 것으로 본 기록의 수이다. 강제 종료는 이보다 앞의 기록을 잃을 수 없다.
+    effects_left_through: usize,
 }
 
 impl Simulation {
@@ -1022,6 +1049,7 @@ impl Simulation {
         host.runtime
             .attach_kernel_event_log(kernel_log.clone(), "/sim");
         Self {
+            _disk: ReleaseDiskOnDrop(kernel_log.clone()),
             rng,
             settings,
             host,
@@ -1064,6 +1092,8 @@ impl Simulation {
             accepted_resets: VecDeque::new(),
             ended_turns: Vec::new(),
             world_violation: None,
+            disk_stalled: false,
+            effects_left_through: 0,
         }
     }
 
@@ -1194,6 +1224,11 @@ impl Simulation {
                 // 잃는 위치는 기록기가 다 쓴 뒤에 정한다. 그 전의 길이는 기록기 스레드의 속도를 따라 seed 를 따르지 않는다.
                 let pick = self.rng.next_u64();
                 let drop_effects = self.rng.percent(50);
+                // 디스크가 멈춘 채로 한 주기를 돌면 기록을 기다리는 효과가 남는다 (#3934). 저장 앞뒤에서 죽는 경우이다.
+                if self.rng.percent(50) {
+                    self.stall_disk(true);
+                    self.run_host_cycle(Duration::from_millis(10))?;
+                }
                 return self.crash_kernel(
                     &|written: &[RecordedKernelEvent]| (pick % (written.len() as u64 + 1)) as usize,
                     drop_effects,
@@ -1270,30 +1305,50 @@ impl Simulation {
     }
 
     /*
-     * 기록을 다 쓰지 못한 강제 종료 뒤의 재시작이다 (#2806). 기록 확정과 바깥 효과의 완료를 따로 정한다. `keep` 은 죽은
-     * 커널이 쓴 기록 가운데 디스크에 닿은 개수를 고른다. `drop_effects` 이면 그 커널이 마지막으로 낸 효과는 바깥 세계에
-     * 닿지 않았다 (기록은 남았을 수 있다). 아니면 효과는 닿았다 (기록은 잃었을 수 있다).
+     * 기록을 다 쓰지 못한 강제 종료 뒤의 재시작이다 (#2806). `keep` 은 죽은 커널이 쓴 기록 가운데 디스크에 닿은 개수를
+     * 고른다. 이미 나간 효과가 기다린 기록은 디스크에 있으므로 잃지 않는다 (#3934). 기록을 기다리던 효과는 그 기록이
+     * 남았을 때만 나갔을 수 있다. `drop_effects` 이면 그때도 나가지 않았고, 마지막으로 낸 다른 효과도 닿지 않았다.
      */
     fn crash_kernel(
         &mut self,
         keep: &KeepWritten<'_>,
         drop_effects: bool,
     ) -> Result<(), Violation> {
-        let mut dropped_prompts = BTreeSet::new();
+        self.stall_disk(false);
+        self.host.runtime.wait_for_written_records_for_test();
+        let lifetime_start = self.lifetime_starts.last().copied().unwrap_or(0);
+        let kept = {
+            let records = self.kernel_log.0.lock().expect("kernel log should lock");
+            let written = &records[lifetime_start..];
+            (lifetime_start + keep(written).min(written.len())).max(self.effects_left_through)
+        };
+        let waiting = self.host.runtime.take_effects_awaiting_write_for_test();
+        let mut left = self.effects.take();
+        let mut dropped = Vec::new();
         if drop_effects {
-            for effect in self.effects.take() {
-                if let CoreEffect::SubmitTurn { request, .. } = &effect {
-                    dropped_prompts.insert(request.prompt.clone());
-                }
-                self.record(format!(
-                    "crash: the effect {} did not leave the kernel",
-                    variant_name(&format!("{effect:?}"))
-                ));
-            }
-        } else {
-            self.accept_effects()?;
+            dropped.append(&mut left);
         }
-        self.replace_kernel(Some((keep, dropped_prompts)))
+        for (sequence, effect) in waiting {
+            if drop_effects || sequence > kept as i64 {
+                dropped.push(effect);
+            } else {
+                left.push(effect);
+            }
+        }
+        for effect in left {
+            self.accept_effect(effect)?;
+        }
+        let mut dropped_prompts = BTreeSet::new();
+        for effect in dropped {
+            if let CoreEffect::SubmitTurn { request, .. } = &effect {
+                dropped_prompts.insert(request.prompt.clone());
+            }
+            self.record(format!(
+                "crash: the effect {} did not leave the kernel",
+                variant_name(&format!("{effect:?}"))
+            ));
+        }
+        self.replace_kernel(Some((kept, dropped_prompts)))
     }
 
     /*
@@ -1302,7 +1357,7 @@ impl Simulation {
      */
     fn replace_kernel(
         &mut self,
-        crash: Option<(&KeepWritten<'_>, BTreeSet<String>)>,
+        crash: Option<(usize, BTreeSet<String>)>,
     ) -> Result<(), Violation> {
         self.restarts += 1;
         let SimKernel {
@@ -1314,8 +1369,8 @@ impl Simulation {
         // 이전 커널을 버려야 기록기가 남은 사건을 다 쓴다. 새 커널은 그 뒤에 기록을 읽는다.
         drop(std::mem::replace(&mut self.host, host));
         let crashed = crash.is_some();
-        if let Some((keep, dropped_prompts)) = crash {
-            self.lose_record_tail(keep, &dropped_prompts);
+        if let Some((kept, dropped_prompts)) = crash {
+            self.lose_record_tail(kept, &dropped_prompts);
         }
         self.expect_client_ops_after_restart(crashed);
         self.accepted_decisions.clear();
@@ -1376,13 +1431,8 @@ impl Simulation {
     }
 
     /// 죽은 커널이 쓴 기록의 끝을 잃고, 그 기록이 없어서 달라지는 기대값을 고친다 (#2806 계약 C1~C4).
-    fn lose_record_tail(&mut self, keep: &KeepWritten<'_>, dropped_prompts: &BTreeSet<String>) {
+    fn lose_record_tail(&mut self, kept: usize, dropped_prompts: &BTreeSet<String>) {
         let lifetime_start = self.lifetime_starts.last().copied().unwrap_or(0);
-        let kept = {
-            let records = self.kernel_log.0.lock().expect("kernel log should lock");
-            let written = &records[lifetime_start..];
-            lifetime_start + keep(written).min(written.len())
-        };
         let lost = self.kernel_log.lose_tail(kept);
         self.record(format!(
             "kernel crashed: {} record(s) did not reach the disk, {} turn submission(s) dropped",
@@ -1400,33 +1450,15 @@ impl Simulation {
             }
         }
         for record in &lost {
-            match &record.event {
-                KernelEvent::CommandReceived { op_id, .. } => {
-                    for (_, prompt, _) in self
-                        .sent_thread_prompts
-                        .iter()
-                        .filter(|(_, _, sent)| sent == op_id)
-                    {
-                        self.lost_command_prompts.insert(prompt.clone());
-                    }
-                }
-                KernelEvent::ThreadPromptSettled {
-                    task_id,
-                    settlement: ThreadPromptSettlement::Submitted,
-                    ..
-                } => {
-                    let planned =
-                        self.ledger
-                            .planned_prompts
-                            .iter_mut()
-                            .find(|(prompt, planned)| {
-                                planned.task_id == *task_id && !dropped_prompts.contains(*prompt)
-                            });
-                    if let Some((_, planned)) = planned {
-                        planned.resubmissions_allowed += 1;
-                    }
-                }
-                _ => {}
+            let KernelEvent::CommandReceived { op_id, .. } = &record.event else {
+                continue;
+            };
+            for (_, prompt, _) in self
+                .sent_thread_prompts
+                .iter()
+                .filter(|(_, _, sent)| sent == op_id)
+            {
+                self.lost_command_prompts.insert(prompt.clone());
             }
         }
     }
@@ -1804,13 +1836,13 @@ impl Simulation {
      * 처음의 영수증을 답한다. 다시 실행하면 planner 가 같은 프롬프트를 두 번 준비하고 작업이 둘이 된다.
      *
      * 예외는 계약 C1 이다: 강제 종료가 받은 기록을 잃었으면 새 커널은 그 키를 모르고 명령을 새 연산으로 다시 실행한다.
+     * 그 명령의 준비는 나가지 않았으므로 planner 는 그래도 한 번만 준비한다 (#3934).
      */
     fn resend_thread_prompt(&mut self) -> Result<(), Violation> {
         self.prompt_resends += 1;
         let index = self.rng.index(self.sent_thread_prompts.len());
         let (thread_id, prompt, first_op_id) = self.sent_thread_prompts[index].clone();
         if self.lost_command_prompts.remove(&prompt) {
-            self.ledger.prepared_prompts.remove(&prompt);
             let KernelCommandOutcome::Handled {
                 operation: Some(receipt),
                 ..
@@ -1849,7 +1881,31 @@ impl Simulation {
         }
     }
 
+    /// 디스크가 멈추지 않았으면 기록이 모두 저장되고, 기다리던 효과가 나간다 (#3934).
+    fn finish_writes(&mut self) {
+        if self.disk_stalled {
+            return;
+        }
+        self.host.runtime.wait_for_written_records_for_test();
+        self.host.runtime.release_written_effects_for_test();
+        self.effects_left_through = self.stored_records();
+    }
+
+    fn stored_records(&self) -> usize {
+        self.kernel_log
+            .0
+            .lock()
+            .expect("kernel log should lock")
+            .len()
+    }
+
+    fn stall_disk(&mut self, stalled: bool) {
+        self.disk_stalled = stalled;
+        self.kernel_log.1.set(stalled);
+    }
+
     fn accept_effects(&mut self) -> Result<(), Violation> {
+        self.finish_writes();
         for effect in self.effects.take() {
             self.accept_effect(effect)?;
         }
@@ -1976,6 +2032,7 @@ impl Simulation {
             self.host.handle_pending_inputs(),
             "the simulation never shuts the host down"
         );
+        self.finish_writes();
         self.host.run_cycle(now, Duration::ZERO);
         self.queued_core_inputs = 0;
         self.ledger.mark_approval_inputs_delivered(self.restarts);
@@ -2574,7 +2631,6 @@ impl Simulation {
                 task_id: task_id.clone(),
                 thread_id,
                 submissions: 0,
-                resubmissions_allowed: 0,
                 submission_may_be_lost: false,
                 finished_while_down: false,
             },
@@ -3331,38 +3387,54 @@ fn keep_before(matches: impl Fn(&KernelEvent) -> bool) -> impl Fn(&[RecordedKern
     }
 }
 
+/// 강제 종료가 명령을 자르는 곳이다 (#3934).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum CrashPoint {
+    BeforeTheRecordIsStored,
+    AfterTheRecordIsStored,
+    AfterTheEffectLeft,
+}
+
+const CRASH_POINTS: [CrashPoint; 3] = [
+    CrashPoint::BeforeTheRecordIsStored,
+    CrashPoint::AfterTheRecordIsStored,
+    CrashPoint::AfterTheEffectLeft,
+];
+
+/// `point` 에서 죽는다. 효과가 나간 뒤이면 시뮬레이션은 `record` 앞에서 자르려 해도 그 기록을 잃지 않는다.
+fn crash_at(
+    simulation: &mut Simulation,
+    point: CrashPoint,
+    record: impl Fn(&KernelEvent) -> bool,
+) -> Result<(), Violation> {
+    match point {
+        CrashPoint::AfterTheRecordIsStored => {
+            simulation.crash_kernel(&|written| written.len(), true)
+        }
+        _ => simulation.crash_kernel(&keep_before(record), false),
+    }
+}
+
 #[test]
-fn kernel_simulation_submits_a_queued_prompt_again_when_a_crash_lost_its_settlement() {
+fn kernel_simulation_submits_a_queued_prompt_at_most_once_wherever_a_crash_cuts_it() {
     /*
-     * #2806 계약 C2: 남김은 디스크에 있고 끝남(`submitted`)은 잃었다. 새 커널은 그 프롬프트를 다시 낸다. 순서: 프롬프트가
-     * 큐에 남는다 → 정상 재시작 → 새 커널이 그 프롬프트를 낸다 → 끝남 기록이 닿기 전에 죽는다 → 다음 커널이 한 번 더 낸다.
+     * 계약 C2: 프롬프트가 큐에 남는다 → 정상 재시작 → 새 커널이 그 프롬프트를 내는 곳에서 죽는다 → 다음 커널. 끝남 기록
+     * 앞에서 죽으면 턴도 나가지 않았으므로 다음 커널이 처음으로 낸다. 기록 뒤이면 다시 내지 않는다.
      */
-    let (trace, _) = run_script(|simulation| {
-        let cycle = Duration::from_millis(10);
-        simulation.open_client_session();
-        simulation.run_host_cycle(cycle)?;
-        simulation.deliver_completion();
-        simulation.run_host_cycle(cycle)?;
+    for point in CRASH_POINTS {
+        let (trace, _) = run_script(|simulation| {
+            let cycle = Duration::from_millis(10);
+            simulation.open_client_session();
+            simulation.run_host_cycle(cycle)?;
+            simulation.deliver_completion();
+            simulation.run_host_cycle(cycle)?;
+            queue_a_thread_prompt_behind_a_turn(simulation)?;
 
-        simulation.submit_thread_prompt();
-        simulation.run_host_cycle(cycle)?;
-        simulation.submit_manual_turn();
-        simulation.run_host_cycle(cycle)?;
-        let turn = simulation
-            .turns
-            .first()
-            .cloned()
-            .expect("the manual turn should reach the app-server");
-        simulation.start_turn(turn);
-        simulation.run_host_cycle(cycle)?;
-        simulation.deliver_completion();
-        simulation.run_host_cycle(cycle)?;
-
-        simulation.restart_kernel()?;
-        // 새 커널은 planning 을 읽은 뒤에 낸다 (#2803).
-        deliver_everything(simulation, cycle)?;
-        simulation.crash_kernel(
-            &keep_before(|event| {
+            simulation.restart_kernel()?;
+            simulation.stall_disk(point != CrashPoint::AfterTheEffectLeft);
+            // 새 커널은 planning 을 읽은 뒤에 낸다 (#2803).
+            deliver_everything(simulation, cycle)?;
+            crash_at(simulation, point, |event| {
                 matches!(
                     event,
                     KernelEvent::ThreadPromptSettled {
@@ -3370,51 +3442,60 @@ fn kernel_simulation_submits_a_queued_prompt_again_when_a_crash_lost_its_settlem
                         ..
                     }
                 )
-            }),
-            false,
-        )?;
-        simulation.settle()
-    });
-    let resubmitted = trace
-        .iter()
-        .filter(|line| line.contains("submitted after the restart"))
-        .count();
-    assert_eq!(resubmitted, 2, "{}", trace.join("\n"));
+            })?;
+            simulation.settle()
+        });
+        let submitted = trace
+            .iter()
+            .filter(|line| line.contains("submitted after the restart"))
+            .count();
+        let expected = usize::from(point != CrashPoint::AfterTheRecordIsStored);
+        assert_eq!(submitted, expected, "{point:?}: {}", trace.join("\n"));
+    }
 }
 
 #[test]
-fn kernel_simulation_runs_a_resend_again_when_a_crash_lost_its_command_record() {
+fn kernel_simulation_prepares_a_resent_prompt_at_most_once_wherever_a_crash_cuts_it() {
     /*
-     * #2806 계약 C1: 받은 기록을 잃었다. 새 커널은 멱등 키를 모르므로 같은 키의 재전송을 새 연산으로 다시 실행한다.
-     * 죽은 커널이 낸 준비는 바깥에 닿았으므로 planner 는 같은 프롬프트를 두 번 준비한다.
+     * 계약 C1: 받은 기록이 저장되기 전에 죽으면 재전송이 새 연산으로 실행된다. 앞의 준비는 나가지 않았으므로 준비는 한
+     * 번이다. 기록 뒤이면 재전송은 처음의 영수증을 받고 다시 실행되지 않는다.
      */
-    let (trace, _) = run_script(|simulation| {
-        let cycle = Duration::from_millis(10);
-        simulation.open_client_session();
-        simulation.run_host_cycle(cycle)?;
-        simulation.deliver_completion();
-        simulation.run_host_cycle(cycle)?;
+    for point in CRASH_POINTS {
+        let (trace, _) = run_script(|simulation| {
+            let cycle = Duration::from_millis(10);
+            simulation.open_client_session();
+            simulation.run_host_cycle(cycle)?;
+            simulation.deliver_completion();
+            simulation.run_host_cycle(cycle)?;
 
-        simulation.submit_thread_prompt();
-        simulation.crash_kernel(
-            &keep_before(|event| matches!(event, KernelEvent::CommandReceived { .. })),
-            false,
-        )?;
-        simulation.run_host_cycle(cycle)?;
-        simulation.deliver_completion();
-        simulation.run_host_cycle(cycle)?;
-        simulation.resend_thread_prompt()?;
-        simulation.settle()
-    });
-    let reruns = trace
-        .iter()
-        .filter(|line| line.contains("ran again as operation"))
-        .count();
-    let prepared = trace
-        .iter()
-        .filter(|line| line.contains("planner: prepare 'request 1'"))
-        .count();
-    assert_eq!((reruns, prepared), (1, 2), "{}", trace.join("\n"));
+            simulation.stall_disk(point != CrashPoint::AfterTheEffectLeft);
+            simulation.submit_thread_prompt();
+            simulation.run_host_cycle(cycle)?;
+            crash_at(simulation, point, |event| {
+                matches!(event, KernelEvent::CommandReceived { .. })
+            })?;
+            simulation.run_host_cycle(cycle)?;
+            simulation.deliver_completion();
+            simulation.run_host_cycle(cycle)?;
+            simulation.resend_thread_prompt()?;
+            simulation.settle()
+        });
+        let count = |text: &str| trace.iter().filter(|line| line.contains(text)).count();
+        let expected = match point {
+            CrashPoint::BeforeTheRecordIsStored => (1, 1),
+            CrashPoint::AfterTheRecordIsStored => (0, 0),
+            CrashPoint::AfterTheEffectLeft => (0, 1),
+        };
+        assert_eq!(
+            (
+                count("ran again as operation"),
+                count("planner: prepare 'request 1'")
+            ),
+            expected,
+            "{point:?}: {}",
+            trace.join("\n")
+        );
+    }
 }
 
 #[test]

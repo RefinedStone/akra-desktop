@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::application::port::outbound::kernel_event_log_port::KernelEventLogPort;
 use crate::composition::kernel_event_recorder::KernelEventRecorder;
+use crate::core::runtime::CoreInputWaker;
 use crate::domain::kernel_event::{
     KernelEvent, KernelEventPage, KernelEventStream, MAX_KERNEL_EVENT_PAGE, OperationStatus,
     RecordedKernelEvent,
@@ -142,6 +143,13 @@ impl KernelJournal {
         self.store
             .as_ref()
             .is_none_or(|store| store.recorder.is_caught_up())
+    }
+
+    /// `sequence` 까지 쓰기가 끝났다 (#3934). 아직이면 끝날 때 `waker` 를 깨운다. 저장소가 없으면 기다릴 것이 없다.
+    pub(super) fn has_written(&self, sequence: i64, waker: &CoreInputWaker) -> bool {
+        self.store
+            .as_ref()
+            .is_none_or(|store| store.recorder.has_finished(sequence, waker))
     }
 
     /// 저장했거나 기록기에 넘긴 기록을 조회와 클라이언트에 보이게 한다.
