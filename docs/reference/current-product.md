@@ -1513,6 +1513,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   Archived threads: the sidebar ends with the closed section "보관한 스레드". Desktop reads it only when the user opens it
   (`thread/list` with `archived: true`, 30 threads for each page, "더 보기" for the next page). "되돌리기" sends the
   official `thread/unarchive`, puts the thread back in the list and opens it.
+  Sent messages: a user message draws its images (a click makes one larger) and names its files with their lines, notes and
+  the viewed location. The JSON that carries files to the model is not shown, also not in the thread title.
   Turns that end without an answer: a failed or stopped turn says why and what to do next in Korean, with the text of the
   server below it (`desktop/src/renderer/conversation/turnEnding.ts`; an error of an unclear kind shows only the server text).
   The last turn also offers "이어서 하기" and "입력 다시 쓰기". Both put text in the draft and send nothing. While app-server

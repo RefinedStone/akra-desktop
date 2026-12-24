@@ -2,7 +2,7 @@ import { setDraft, setFileList, useUiStore } from "../session/uiStore";
 import { currentFileTarget, reviewFiles, type ManifestRequest } from "./attachmentSource";
 import { AttachmentError, fileMessage, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
 import { recordAttachmentRequest } from "./attachmentReceipt";
-import type { ViewingLocation } from "./viewingLocation";
+import type { ViewingLocation } from "./viewingLabel";
 
 export function attachmentBatch(target: DraftTarget, request: ManifestRequest) {
   const scope = targetKey(target);

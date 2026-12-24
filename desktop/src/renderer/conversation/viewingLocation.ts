@@ -2,11 +2,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { type PanelId, useUiStore } from "../session/uiStore";
-
-export type ViewingLocation =
-  | { readonly kind: "commit"; readonly cwd: string; readonly commit: string }
-  | { readonly kind: "browser"; readonly url: string; readonly title: string | null }
-  | { readonly kind: "issue"; readonly provider: string; readonly repositoryId: string; readonly issueId: string; readonly number: number | null };
+import type { ViewingLocation } from "./viewingLabel";
 
 /** 패널마다 알린 위치이다. 화면 사건(plan 36 AU7)도 이 값의 바뀜을 `selection` 으로 듣는다. */
 export const useViewingStore = create<Partial<Record<PanelId, ViewingLocation>>>(() => ({}));
@@ -25,12 +21,4 @@ export function useViewingLocation(panel: PanelId, location: ViewingLocation | n
 export function useCurrentViewing(): ViewingLocation | null {
   const panel = useUiStore((state) => state.panel);
   return useViewingStore((state) => (panel ? state[panel] : undefined) ?? null);
-}
-
-export function viewingLabel(location: ViewingLocation): string {
-  switch (location.kind) {
-    case "commit": return `커밋 ${location.commit.slice(0, 12)}`;
-    case "browser": return location.title?.trim() || location.url;
-    case "issue": return location.number === null ? "이슈" : `이슈 #${location.number}`;
-  }
 }
