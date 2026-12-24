@@ -665,6 +665,7 @@ export function App() {
       rename: async (threadId, name) => live().renameThread(threadId, name),
       archive: async (threadId) => live().archiveThread(threadId),
       unarchive: async (threadId) => live().unarchiveThread(threadId),
+      listArchived: async (cursor) => live().listArchivedThreads(cursor),
       openFolder: (path) => window.akra.openFolder(path),
     };
   }, []);

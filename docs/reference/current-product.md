@@ -1510,6 +1510,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   read-only with `thread/read` and `thread/turns/list`, and shows a lock card in place of the composer input. A saved
   draft stays stored and returns with the input. The card's "다시 시도" tries `thread/resume` again and reads the newest history when the lock is still held
   (`desktop/src/renderer/session/desktopSession.ts`).
+  Archived threads: the sidebar ends with the closed section "보관한 스레드". Desktop reads it only when the user opens it
+  (`thread/list` with `archived: true`, 30 threads for each page, "더 보기" for the next page). "되돌리기" sends the
+  official `thread/unarchive`, puts the thread back in the list and opens it.
   Conversation fork (#2625, first slice): the writer-lock card and the top bar of a normal local thread both show "채팅 브랜치".
   The lock card explains that the fork shares the original working directory. Both send one official `thread/fork` through the existing
   Gateway path with `lastTurnId` pinned to the newest finished turn (completed, interrupted, or failed) read just

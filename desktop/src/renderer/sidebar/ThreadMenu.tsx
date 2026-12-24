@@ -1,7 +1,7 @@
 // 사이드바 스레드의 오른쪽 클릭 메뉴와 이름 바꾸기 칸이다 (#2841). 로컬 스레드에만 쓴다. 원격·dot 스레드는 읽기 전용이다.
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
-import type { WorkspaceThread } from "../session/desktopStore";
+import type { WorkspaceFolder, WorkspaceThread } from "../session/desktopStore";
 import { useFittedMenuPosition } from "../views/menuPosition";
 
 /** 스레드에 대한 요청이다. App 이 열린 세션으로 보낸다. */
@@ -13,6 +13,8 @@ export interface ThreadActions {
   rename(threadId: string, name: string): Promise<void>;
   archive(threadId: string): Promise<void>;
   unarchive(threadId: string): Promise<void>;
+  /** 보관한 스레드의 한 쪽이다. 처음은 `null` 로 읽는다. */
+  listArchived(cursor: string | null): Promise<{ folders: WorkspaceFolder[]; nextCursor: string | null }>;
   openFolder(path: string): Promise<boolean>;
 }
 
