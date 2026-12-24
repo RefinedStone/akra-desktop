@@ -18,11 +18,12 @@ const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("th
 const old = { ...listed, id: "old-thread", name: "지난달 배포", cwd: "/work/billing" };
 const turns = Array.from({ length: 25 }, (_, index) => 25 - index).map((number) => ({
   id: `turn-${number}`, status: "completed", error: null, startedAt: null, completedAt: null, durationMs: null,
-  items: [{ type: "agentMessage", id: `a-${number}`, phase: null, text: `${"앞의 글\n\n".repeat(20)}${number === 9 ? "결제 재시도 간격은 30초입니다." : `answer ${number}`}` }],
+  items: [{ type: "agentMessage", id: `a-${number}`, phase: null, text: `${"앞의 글\n\n".repeat(20)}${number === 9 ? "결제 재시도 간격은 30초입니다." : number === 2 ? "마감 알림을 보냅니다." : `answer ${number}`}` }],
 }));
 const searches = [];
 const experimental = [];
 let fail = false;
+let held;
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "initialize") experimental.push(params.capabilities.experimentalApi);
@@ -30,13 +31,15 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
       searches.push(params.searchTerm);
       if (fail) return { error: { code: -32600, message: "thread/search requires experimentalApi capability" } };
       const hits = params.searchTerm === "결제 재시도" ? [{ thread: old, snippet: "... 앞의 글 결제 재시도 간격은 30초입니다." }]
-        : params.searchTerm === "Run node" ? [{ thread: listed, snippet: "Run node --version" }] : [];
+        : params.searchTerm === "마감 알림" ? [{ thread: old, snippet: "... 마감 알림을 보냅니다." }]
+        : params.searchTerm === "Run node" ? [{ thread: { ...listed, preview: "Run node --version" }, snippet: "Run node --version" }]
+        : params.searchTerm === "--version" ? [{ thread: { ...listed, preview: "Run node" }, snippet: "... the --version flag prints it" }] : [];
       return { result: { data: hits, nextCursor: null, backwardsCursor: null } };
     }
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...(params.threadId === old.id ? old : listed), turns: [] } } };
     if (method !== "thread/turns/list") return undefined;
     const from = Number(params.cursor ?? 0);
-    return { result: { data: turns.slice(from, from + 10), nextCursor: from + 10 < turns.length ? String(from + 10) : null, backwardsCursor: null } };
+    return { replyAfter: from > 0 ? held?.promise : undefined, result: { data: turns.slice(from, from + 10), nextCursor: from + 10 < turns.length ? String(from + 10) : null, backwardsCursor: null } };
   },
 });
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
@@ -68,16 +71,36 @@ try {
   await input.press("Enter");
   await page.getByTestId("find-count").filter({ hasText: "턴 1/1" }).waitFor();
   assert.equal(await page.getByTestId("find-input").inputValue(), "결제 재시도");
-  await page.waitForFunction(() => {
+  const shown = (wanted) => page.waitForFunction((text) => {
     const [range] = CSS.highlights.get("akra-find-current") ?? [];
-    if (range?.toString() !== "결제 재시도") return false;
+    if (range?.toString() !== text) return false;
     const view = document.querySelector("[data-testid=conversation]").getBoundingClientRect(), box = range.getBoundingClientRect();
     return box.height > 0 && box.top >= view.top && box.bottom <= view.bottom;
-  });
+  }, wanted);
+  await shown("결제 재시도");
   assert.equal(await page.getByTestId("thread-entry").filter({ hasText: "지난달 배포" }).count(), 1);
   console.log("PASS a word in an old conversation opens it at that word");
 
+  // 이전 턴을 읽는 동안 같은 대화의 다른 결과를 고르면, 그 글로 이어서 찾는다.
+  await page.reload();
+  await page.getByTestId("thread-entry").first().waitFor();
+  held = Promise.withResolvers();
   await page.keyboard.press("ControlOrMeta+k");
+  await input.fill("결제 재시도");
+  await hit.click();
+  await page.getByTestId("find-older").filter({ hasText: "찾는 중" }).waitFor();
+  await page.keyboard.press("ControlOrMeta+k");
+  await input.fill("마감 알림");
+  await hit.click();
+  assert.equal(await page.getByTestId("find-input").inputValue(), "마감 알림");
+  held.resolve();
+  await shown("마감 알림");
+  console.log("PASS a newer request continues the running search");
+
+  await page.keyboard.press("ControlOrMeta+k");
+  await input.fill("--version");
+  await palette.getByText("the --version flag prints it").waitFor();
+  assert.equal(await palette.getByRole("button", { name: /Run node/ }).count(), 2, "a match after the first message keeps its own line");
   await input.fill("Run node");
   await palette.getByText("대화 내용에서 찾는 중…").waitFor({ state: "detached" });
   assert.equal(await palette.getByRole("button", { name: /Run node/ }).count(), 1, "a thread found by its name is shown once");
@@ -87,7 +110,7 @@ try {
   await input.fill("no such word");
   await palette.getByText("대화 내용은 찾지 못했습니다").waitFor();
   assert.equal(await palette.getByText("결과가 없습니다").count(), 0, "a failed search does not say that nothing exists");
-  assert.deepEqual(experimental, [false, true, true], "one search connection serves one open palette");
+  assert.deepEqual(experimental, [false, true, false, true, true, true], "one search connection serves one open palette");
   await page.keyboard.press("Escape");
   assert.equal(await page.getByTestId("connection-phase").innerText(), "연결됨", "closing the search leaves the window connected");
   console.log("PASS a failed search is not shown as no result");
