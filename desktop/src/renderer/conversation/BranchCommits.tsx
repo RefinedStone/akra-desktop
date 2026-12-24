@@ -33,6 +33,9 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
           if (result.ok) {
             done(result.url);
             onChanged();
+          } else if (result.unconfirmed) {
+            toast(`${label} 결과 미확인: ${result.message}`);
+            onChanged();
           } else if (!result.cancelled) {
             toast(`${label} 실패: ${result.message}`);
           }
