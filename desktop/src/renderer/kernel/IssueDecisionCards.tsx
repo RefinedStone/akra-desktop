@@ -140,7 +140,11 @@ export function IssueDecisionCards({ decisions, asOfUnixMs, busy, onAnswer, draf
 const noAnswer = async () => {};
 
 /** 끝난 결정이다. 한 줄로 접어 두고, 펼치면 그때의 질문과 선택지를 보인다. */
-export function IssueDecisionHistory({ decisions, history }: { decisions: readonly IssueDecisionRequestState[]; history: ReadyIssueDetail["decision_history"] }) {
+export function IssueDecisionHistory({ decisions, history, opened, onToggle }: {
+  decisions: readonly IssueDecisionRequestState[]; history: ReadyIssueDetail["decision_history"];
+  /** 펼친 결정의 id 이다. 상세를 다시 읽으면 이 목록이 새로 그려지므로 부모가 가진다. */
+  opened: ReadonlySet<string>; onToggle(id: string, open: boolean): void;
+}) {
   const openIds = new Set(decisions.map((request) => request.id));
   const resolved = (history ?? []).filter((entry) => !openIds.has(entry.decision.decision_id));
   if (resolved.length === 0) return null;
@@ -150,7 +154,7 @@ export function IssueDecisionHistory({ decisions, history }: { decisions: readon
       {resolved.map(({ decision, request, resolution_reason }) => {
         const origin = decision.state === "answered" ? issueDecisionAnswerOrigin(decision.answer_by) : null;
         return (
-          <details key={decision.decision_id} className="issues-history-item">
+          <details key={decision.decision_id} className="issues-history-item" open={opened.has(decision.decision_id)} onToggle={(event) => onToggle(decision.decision_id, event.currentTarget.open)}>
             <summary>
               <strong>{ISSUE_DECISION_KIND_LABEL[decision.kind] ?? "이전 결정"}</strong>
               <span className="issues-status">{ISSUE_DECISION_STATE_LABEL[decision.state] ?? decision.state}</span>

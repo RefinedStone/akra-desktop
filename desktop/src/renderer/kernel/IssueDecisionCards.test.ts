@@ -43,6 +43,7 @@ describe("arbiter decision cards", () => {
     for (const answer_by of ["arbiter", "human"] as const) {
       for (const visible of [true, false]) {
         const html = renderToStaticMarkup(createElement(IssueDecisionHistory, {
+          opened: new Set<string>(), onToggle: () => {},
           decisions: [], history: [{ decision: { ...arbiterFact(request), answer_by, option: "approve" }, ...(visible ? { request } : {}) }],
         }));
         expect(html).toContain(answer_by === "arbiter" ? "중재자가 답변했습니다" : "사람이 답변했습니다");

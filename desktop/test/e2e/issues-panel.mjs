@@ -653,7 +653,10 @@ try {
   automation.binding_pause.paused = false;
   automation.binding_pause.pending = null;
   gateway.sendKernelEvent(stateEvent());
-  check("resume completion leaves collection mode intact", await until(async () => await pauseToggle.isEnabled() && (await panel.getByTestId("issues-binding-pause").count()) === 0 && (await panel.getByTestId("issues-sync").count()) === 1));
+  check("resume completion leaves collection mode intact", await until(async () => await pauseToggle.isEnabled() && (await panel.getByTestId("issues-binding-pause").count()) === 0));
+  await panel.getByTestId("issues-policy-tab").click();
+  check("pause and resume leave the collection mode as it was", (await mode.inputValue()) === "observe");
+  await panel.getByTestId("issues-list-tab").click();
 
   const quotaRetry = panel.getByRole("button", { name: "한도 다시 확인" });
   await quotaRetry.click();

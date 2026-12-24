@@ -937,6 +937,17 @@ try {
   // 알림으로 열면 끝난 결정이 한 줄로 보인다. 펼치면 그때의 질문이 있다.
   await panel.getByTestId("issue-decision-history").locator("summary").first().click();
   await appliedCard.waitFor();
+  const reading = panel.locator(".issues-scroll");
+  const readingPlace = await reading.evaluate((element) => { element.scrollTop = element.scrollHeight; return element.scrollTop; });
+  assert.ok(readingPlace > 0);
+  const detailReads = () => requests.filter((entry) => entry.params.query?.type === "issue").length;
+  const readsBefore = detailReads();
+  await panel.getByTestId("issue-execution-refresh").click();
+  await until(async () => detailReads() > readsBefore);
+  await appliedCard.waitFor();
+  assert.equal(await panel.getByTestId("issue-detail-tab-progress").getAttribute("aria-pressed"), "true");
+  await until(async () => await reading.evaluate((element) => element.scrollTop) === readingPlace);
+  console.log("PASS a refresh keeps the tab, the opened decision and the reading place");
   assert.match(await appliedCard.getByTestId("issue-decision-origin").innerText(), /중재자가 답변했습니다/);
   assert.match(await answeredArbiter.getByTestId("issue-decision-origin").textContent(), /사람이 답변했습니다/);
   assert.equal(await appliedCard.getByTestId("issue-decision-answer").count(), 0);

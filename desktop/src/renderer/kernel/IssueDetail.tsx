@@ -96,6 +96,7 @@ function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, bus
   // 처음 읽었을 때 실행 기록이 있거나 결정이 모두 끝났으면 진행을, 아니면 이슈 내용을 보인다. 그 뒤에는 사람이 고를 때만 바뀐다.
   const [tab, setTab] = useState<DetailTab | null>(null);
   if (current && tab === null) setTab(current.execution || (current.decision_history?.length && !current.open_decisions?.length) ? "progress" : "content");
+  const [openHistory, setOpenHistory] = useState<ReadonlySet<string>>(new Set());
   // 다시 읽는 동안 내용이 사라진다. 돌아오면 보던 자리로 되돌린다.
   const scroll = useRef<HTMLDivElement>(null);
   const place = useRef(0);
@@ -157,7 +158,12 @@ function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, bus
             </nav>
             <div hidden={tab !== "progress"}>
               <IssueExecutionTracking execution={current.execution} feedback={current.feedback} timeline={current.timeline} onOpenUrl={onOpenUrl} />
-              <IssueDecisionHistory decisions={current.open_decisions ?? []} history={current.decision_history} />
+              <IssueDecisionHistory decisions={current.open_decisions ?? []} history={current.decision_history} opened={openHistory} onToggle={(id, open) => setOpenHistory((previous) => {
+                if (previous.has(id) === open) return previous;
+                const next = new Set(previous);
+                if (open) next.add(id); else next.delete(id);
+                return next;
+              })} />
               {recorded.length > 0 && <section aria-label="기록된 댓글 요청" className="issues-detail-section issues-comment-requests">
                 <h3>기록된 댓글 요청</h3>
                 <p className="issues-section-description">이 이슈에서 기록한 요청입니다 (최대 100건). 자동으로 적용하지 않습니다.</p>
