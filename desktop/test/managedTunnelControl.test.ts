@@ -15,16 +15,15 @@ test.each(["before startup", "during bundle lookup"])("defers automatic recovery
   const root = await mkdtemp(join(tmpdir(), "akra-desktop-recovery-lock-"));
   const cli = join(root, "fixture.cjs");
   const trace = join(root, "operations");
-  const preference = join(root, "intent");
   await writeFile(cli, `const {appendFileSync} = require('node:fs');
 process.on('message', ({id, operation}) => {
   appendFileSync(${JSON.stringify(trace)}, operation + '\\n');
   process.send({id, ok: true});
 });`);
-  const bundle = { artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1 } as const;
+  const bundle = { artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1, desktopManagedOwnershipVersion: 1 } as const;
   let locked = lockTime === "before startup";
   const installed = vi.fn(async () => bundle);
-  const control = new ManagedTunnelControl(installed, () => root, preference, () => locked);
+  const control = new ManagedTunnelControl(installed, () => root, () => locked);
 
   try {
     expect(await control.control({ operation: "start" })).toEqual({ status: "ok" });
@@ -40,6 +39,7 @@ process.on('message', ({id, operation}) => {
     expect(await readFile(trace, "utf8")).toBe("start\nconfiguration\n");
 
     locked = false;
+    control.setPowerHold("locked", true);
     control.setPowerHold("locked", false);
     expect(await control.control({ operation: "configuration" })).toEqual({ status: "ok" });
     expect(await readFile(trace, "utf8")).toBe("start\nconfiguration\nrecover\nconfiguration\n");
@@ -52,7 +52,6 @@ process.on('message', ({id, operation}) => {
 test("serializes start and stop and resumes recovery after both power holds release", async () => {
   const root = await mkdtemp(join(tmpdir(), "akra-desktop-control-"));
   const cli = join(root, "fixture.cjs");
-  const preference = join(root, "intent");
   const trace = join(root, "operations");
   const stateTrace = join(root, "client-state-directory");
   const home = join(root, "home");
@@ -65,19 +64,16 @@ process.on('message', ({id, operation}) => {
   process.send({id, ok: true});
 });`);
   const control = new ManagedTunnelControl(async () => ({
-    artifactHome: join(root, "bundle"), manager: root, node: process.execPath, cli, desktopControlVersion: 1,
-  }), () => home, preference);
+    artifactHome: join(root, "bundle"), manager: root, node: process.execPath, cli, desktopControlVersion: 1, desktopManagedOwnershipVersion: 1,
+  }), () => home);
   try {
-    await writeFile(preference, home);
     control.watch();
     expect(await control.control({ operation: "configuration" })).toEqual({ status: "ok" });
-    expect(await readFile(trace, "utf8")).toBe("configuration\n");
+    expect(await readFile(trace, "utf8")).toBe("recover\nconfiguration\n");
     await writeFile(trace, "");
     expect(await Promise.all([control.control({ operation: "start" }), control.control({ operation: "stop" })]))
       .toEqual([{ status: "ok" }, { status: "ok" }]);
-    await expect(readFile(preference, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     expect(await control.control({ operation: "start" })).toEqual({ status: "ok" });
-    expect(await readFile(preference, "utf8")).toBe(JSON.stringify([home, state]));
     control.setPowerHold("locked", true);
     control.setPowerHold("suspended", true);
     control.watch();
@@ -92,31 +88,29 @@ process.on('message', ({id, operation}) => {
     expect(await stop).toEqual({ status: "ok" });
     await control.control({ operation: "configuration" });
     expect(await readFile(trace, "utf8")).toBe("start\nstop\nstart\nrecover\nconfiguration\nstop\nconfiguration\n");
-    expect((await readFile(stateTrace, "utf8")).trimEnd().split("\n")).toEqual(Array(8).fill(state));
+    expect((await readFile(stateTrace, "utf8")).trimEnd().split("\n")).toEqual(Array(9).fill(state));
   } finally {
     control.dispose();
     await rm(root, { recursive: true, force: true, maxRetries: 6 });
   }
 });
 
-test("disposing Desktop releases its control connection and preserves recovery intent", async () => {
+test("disposing the control releases its connection and sends no more operations", async () => {
   const root = await mkdtemp(join(tmpdir(), "akra-desktop-recovery-dispose-"));
   const cli = join(root, "fixture.cjs");
   const trace = join(root, "operations");
-  const preference = join(root, "intent");
   await writeFile(cli, `const {appendFileSync} = require("node:fs");
 process.on("message", ({id, operation}) => {
   appendFileSync(${JSON.stringify(trace)}, operation + "\\n");
   process.send({id, ok: true});
 });
 process.on("disconnect", () => appendFileSync(${JSON.stringify(trace)}, "disconnect\\n"));`);
-  const bundle = { artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1 } as const;
-  const control = new ManagedTunnelControl(async () => bundle, () => root, preference);
-  const reopened = new ManagedTunnelControl(async () => bundle, () => root, preference);
+  const bundle = { artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1, desktopManagedOwnershipVersion: 1 } as const;
+  const control = new ManagedTunnelControl(async () => bundle, () => root);
+  const reopened = new ManagedTunnelControl(async () => bundle, () => root);
 
   try {
     expect(await control.control({ operation: "start" })).toEqual({ status: "ok" });
-    const binding = await readFile(preference, "utf8");
 
     control.setPowerHold("suspended", true);
     control.watch();
@@ -125,7 +119,6 @@ process.on("disconnect", () => appendFileSync(${JSON.stringify(trace)}, "disconn
     control.watch();
     expect(await control.control({ operation: "configuration" })).toEqual({ status: "unavailable" });
     await vi.waitFor(async () => expect(await readFile(trace, "utf8")).toBe("start\ndisconnect\n"));
-    expect(await readFile(preference, "utf8")).toBe(binding);
 
     reopened.watch();
     await vi.waitFor(async () => expect(await readFile(trace, "utf8")).toBe("start\ndisconnect\nrecover\n"));
@@ -138,10 +131,9 @@ process.on("disconnect", () => appendFileSync(${JSON.stringify(trace)}, "disconn
   }
 });
 
-test("a lost stop reply does not re-enable recovery after unlock or restart", async () => {
+test("a lost stop reply fails and the next request starts a new worker", async () => {
   const root = await mkdtemp(join(tmpdir(), "akra-desktop-stop-"));
   const cli = join(root, "fixture.cjs");
-  const preference = join(root, "intent");
   const trace = join(root, "operations");
   await writeFile(cli, `const {appendFileSync} = require('node:fs');
 process.on('message', ({id, operation}) => {
@@ -149,32 +141,16 @@ process.on('message', ({id, operation}) => {
   if (operation === 'stop') process.exit(0);
   process.send({id, ok: true});
 });`);
-  const createControl = () => new ManagedTunnelControl(async () => ({
-    artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1,
-  }), () => root, preference);
-  const control = createControl();
-  const restarted = createControl();
+  const control = new ManagedTunnelControl(async () => ({
+    artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1, desktopManagedOwnershipVersion: 1,
+  }), () => root);
 
   try {
     expect(await control.control({ operation: "start" })).toEqual({ status: "ok" });
-    control.setPowerHold("locked", true);
     expect(await control.control({ operation: "stop" })).toEqual({ status: "failed" });
-    control.setPowerHold("locked", false);
     expect(await control.control({ operation: "configuration" })).toEqual({ status: "ok" });
-    control.dispose();
-
-    restarted.watch();
-    expect(await restarted.control({ operation: "configuration" })).toEqual({ status: "ok" });
-    expect(await readFile(trace, "utf8")).toBe("start\nstop\nconfiguration\nconfiguration\n");
-    await expect(readFile(preference, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
-
-    expect(await restarted.control({ operation: "start" })).toEqual({ status: "ok" });
-    restarted.setPowerHold("suspended", true);
-    restarted.setPowerHold("suspended", false);
-    expect(await restarted.control({ operation: "configuration" })).toEqual({ status: "ok" });
-    expect(await readFile(trace, "utf8")).toBe("start\nstop\nconfiguration\nconfiguration\nstart\nrecover\nconfiguration\n");
+    expect(await readFile(trace, "utf8")).toBe("start\nstop\nconfiguration\n");
   } finally {
-    restarted.dispose();
     control.dispose();
     await rm(root, { recursive: true, force: true, maxRetries: 6 });
   }
@@ -182,11 +158,11 @@ process.on('message', ({id, operation}) => {
 
 test.each([
   { stopWhileRecovering: false, expected: "start\nrecover\nrecover\nconfiguration\n" },
-  { stopWhileRecovering: true, expected: "start\nrecover\nstop\nconfiguration\n" },
-])("retains a wake during recovery without undoing a queued stop ($stopWhileRecovering)", async ({ stopWhileRecovering, expected }) => {
+  // The bundle's ownership record already says stopped when this recovery arrives.
+  { stopWhileRecovering: true, expected: "start\nrecover\nstop\nrecover\nconfiguration\n" },
+])("retains a wake during recovery and sends a queued stop first ($stopWhileRecovering)", async ({ stopWhileRecovering, expected }) => {
   const root = await mkdtemp(join(tmpdir(), "akra-desktop-recovery-wake-"));
   const cli = join(root, "fixture.cjs");
-  const preference = join(root, "intent");
   const trace = join(root, "operations");
   const reply = join(root, "release-first-recovery");
   await writeFile(cli, `const {appendFileSync, existsSync} = require('node:fs');
@@ -203,8 +179,8 @@ process.on('message', ({id, operation}) => {
   timer.unref();
 });`);
   const control = new ManagedTunnelControl(async () => ({
-    artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1,
-  }), () => root, preference);
+    artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1, desktopManagedOwnershipVersion: 1,
+  }), () => root);
 
   try {
     expect(await control.control({ operation: "start" })).toEqual({ status: "ok" });
@@ -233,16 +209,15 @@ process.on('message', ({id, operation}) => {
 test("a queued stop skips recovery that has not been sent to the worker", async () => {
   const root = await mkdtemp(join(tmpdir(), "akra-desktop-recovery-stop-priority-"));
   const cli = join(root, "fixture.cjs");
-  const preference = join(root, "intent");
   const trace = join(root, "operations");
   await writeFile(cli, `const {appendFileSync} = require("node:fs");
 process.on("message", ({id, operation}) => {
   appendFileSync(${JSON.stringify(trace)}, operation + "\\n");
   process.send({id, ok: true});
 });`);
-  const bundle = { artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1 } as const;
+  const bundle = { artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1, desktopManagedOwnershipVersion: 1 } as const;
   const installed = vi.fn(async () => bundle);
-  const control = new ManagedTunnelControl(installed, () => root, preference);
+  const control = new ManagedTunnelControl(installed, () => root);
   let completeLookup: (() => void) | undefined;
 
   try {
@@ -258,7 +233,6 @@ process.on("message", ({id, operation}) => {
     completeLookup?.();
     expect(await stopping).toEqual({ status: "ok" });
     expect(await readFile(trace, "utf8")).toBe("start\nstop\n");
-    await expect(readFile(preference, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
 
     expect(await control.control({ operation: "start" })).toEqual({ status: "ok" });
     control.setPowerHold("suspended", true);
@@ -272,10 +246,9 @@ process.on("message", ({id, operation}) => {
   }
 });
 
-test("a queued stop stays with its requested profile and keeps another profile's recovery", async () => {
+test("a queued stop stays with its requested profile", async () => {
   const root = await mkdtemp(join(tmpdir(), "akra-desktop-stop-profile-"));
   const cli = join(root, "fixture.cjs");
-  const preference = join(root, "intent");
   const trace = join(root, "operations");
   const first = join(root, "first");
   const second = join(root, "second");
@@ -285,16 +258,15 @@ process.on("message", ({id, operation}) => {
   appendFileSync(${JSON.stringify(trace)}, JSON.stringify([operation, process.env.AKRA_TUNNEL_HOME]) + "\\n");
   process.send({id, ok: true});
 });`);
-  const bundle = { artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1 } as const;
+  const bundle = { artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1, desktopManagedOwnershipVersion: 1 } as const;
   const installed = vi.fn(async () => bundle);
   let home = second;
   let releaseLookup: (() => void) | undefined;
-  const control = new ManagedTunnelControl(installed, () => home, preference);
+  const control = new ManagedTunnelControl(installed, () => home);
   const operations = async () => (await readFile(trace, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line) as [string, string]);
 
   try {
     expect(await control.control({ operation: "start" })).toEqual({ status: "ok" });
-    const secondIntent = await readFile(preference, "utf8");
     home = first;
     installed.mockImplementationOnce(async () => {
       await new Promise<void>(resolve => { releaseLookup = resolve; });
@@ -310,7 +282,6 @@ process.on("message", ({id, operation}) => {
     expect(await reading).toEqual({ status: "ok" });
     expect(await stopped).toEqual({ status: "ok" });
     expect(await operations()).toEqual([["start", second], ["configuration", first], ["stop", first]]);
-    expect(await readFile(preference, "utf8")).toBe(secondIntent);
 
     control.watch();
     await vi.waitFor(async () => expect((await operations()).at(-1)).toEqual(["recover", second]));
@@ -321,42 +292,28 @@ process.on("message", ({id, operation}) => {
   }
 });
 
-test("recovery stays bound to the profile that received the start request", async () => {
+test("recovery is not sent when the profile changes during the bundle lookup", async () => {
   const root = await mkdtemp(join(tmpdir(), "akra-desktop-recovery-profile-"));
   const cli = join(root, "fixture.cjs");
   const trace = join(root, "operations");
-  const started = join(root, "reply-to-start");
-  const preference = join(root, "intent");
   const originalHome = await realpath(root);
   const otherHome = join(originalHome, "other");
   let home = originalHome;
   await mkdir(otherHome);
-  await writeFile(cli, `const {appendFileSync, existsSync} = require('node:fs');
+  await writeFile(cli, `const {appendFileSync} = require('node:fs');
 process.on('message', ({id, operation}) => {
   appendFileSync(${JSON.stringify(trace)}, JSON.stringify([operation, process.env.AKRA_TUNNEL_HOME]) + '\\n');
-  if (operation !== 'start') return process.send({id, ok: true});
-  const timer = setInterval(() => {
-    if (!existsSync(${JSON.stringify(started)})) return;
-    clearInterval(timer);
-    process.send({id, ok: true});
-  }, 10);
-  timer.unref();
+  process.send({id, ok: true});
 });`);
-  const bundle = { artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1 } as const;
+  const bundle = { artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1, desktopManagedOwnershipVersion: 1 } as const;
   const installed = vi.fn(async (): Promise<typeof bundle> => bundle);
-  const control = new ManagedTunnelControl(installed, () => home, preference);
+  const control = new ManagedTunnelControl(installed, () => home);
   const readTrace = async () => (await readFile(trace, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
   let resumeInstallation: (() => void) | undefined;
 
   try {
-    const start = control.control({ operation: "start" });
-    await vi.waitFor(async () => expect(await readTrace()).toEqual([["start", originalHome]]));
-    home = otherHome;
-    await writeFile(started, "");
-    expect(await start).toEqual({ status: "ok" });
-    expect(await readFile(preference, "utf8")).toBe(JSON.stringify([originalHome, join(originalHome, "client-state")]));
+    expect(await control.control({ operation: "start" })).toEqual({ status: "ok" });
 
-    home = originalHome;
     installed.mockImplementationOnce(async () => {
       await new Promise<void>(resolve => { resumeInstallation = resolve; });
       return bundle;
@@ -374,11 +331,10 @@ process.on('message', ({id, operation}) => {
   }
 });
 
-test("recovery of the default home is bound to its client state directory", async () => {
+test("the default home follows its client state directory", async () => {
   const root = await mkdtemp(join(tmpdir(), "akra-desktop-state-recovery-"));
   const cli = join(root, "fixture.cjs");
   const trace = join(root, "operations");
-  const preference = join(root, "intent");
   const firstState = join(root, "first-state");
   const secondState = join(root, "second-state");
   vi.stubEnv("APPDATA", root);
@@ -386,8 +342,8 @@ test("recovery of the default home is bound to its client state directory", asyn
   vi.stubEnv("XDG_CONFIG_HOME", root);
   vi.stubEnv("TUNNEL_CLIENT_STATE_DIR", firstState);
   const home = resolveTunnelHome({ ...process.env, AKRA_TUNNEL_HOME: undefined }, root);
-  const bundle = { artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1 } as const;
-  const control = new ManagedTunnelControl(async () => bundle, () => home, preference);
+  const bundle = { artifactHome: root, manager: root, node: process.execPath, cli, desktopControlVersion: 1, desktopManagedOwnershipVersion: 1 } as const;
+  const control = new ManagedTunnelControl(async () => bundle, () => home);
   const operations = async () => (await readFile(trace, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line) as [string, string]);
 
   try {
@@ -401,12 +357,7 @@ process.on("message", ({id, operation}) => {
     vi.stubEnv("TUNNEL_CLIENT_STATE_DIR", secondState);
     control.watch();
     expect(await control.control({ operation: "configuration" })).toEqual({ status: "ok" });
-    expect(await operations()).toEqual([["start", firstState], ["configuration", secondState]]);
-
-    vi.stubEnv("TUNNEL_CLIENT_STATE_DIR", firstState);
-    control.setPowerHold("suspended", false);
-    expect(await control.control({ operation: "configuration" })).toEqual({ status: "ok" });
-    expect((await operations()).slice(2)).toEqual([["recover", firstState], ["configuration", firstState]]);
+    expect(await operations()).toEqual([["start", firstState], ["recover", secondState], ["configuration", secondState]]);
   } finally {
     control.dispose();
     vi.unstubAllEnvs();

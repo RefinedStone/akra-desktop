@@ -25,7 +25,6 @@ export class DelegatedChatController {
   private retiring: Promise<void> = Promise.resolve();
   private retirePending = false;
   private stopFailed = false;
-  private closed = false;
 
   constructor(private readonly options: {
     preference: DelegatedChatPreference;
@@ -47,7 +46,7 @@ export class DelegatedChatController {
 
   /** expectedRevision binds a native confirmation to the unchanged setting it displayed. */
   setEnabled(enabled: boolean, expectedRevision?: number): Promise<DelegatedChatSettingsState> {
-    if (this.closed || (enabled && expectedRevision !== undefined && expectedRevision !== this.state.revision)) {
+    if (enabled && expectedRevision !== undefined && expectedRevision !== this.state.revision) {
       return Promise.resolve(this.snapshot());
     }
     if (!enabled) {
@@ -89,7 +88,7 @@ export class DelegatedChatController {
 
   /** Retry after app startup without requiring a Tunnel installation on this machine. */
   refresh(): Promise<DelegatedChatSettingsState> {
-    if (this.closed || !this.state.enabled) return Promise.resolve(this.snapshot());
+    if (!this.state.enabled) return Promise.resolve(this.snapshot());
     if (!this.options.allowed()) {
       ++this.generation;
       this.starting = undefined;
@@ -101,7 +100,7 @@ export class DelegatedChatController {
     if (this.runtime && this.state.active) return Promise.resolve(this.snapshot());
     const generation = this.generation;
     this.publish(true, false, "starting");
-    const current = () => !this.closed && generation === this.generation && this.state.enabled;
+    const current = () => generation === this.generation && this.state.enabled;
     const promise = (async () => {
       try {
         await this.retiring;
@@ -124,18 +123,6 @@ export class DelegatedChatController {
     })();
     this.starting = { generation, promise };
     return promise;
-  }
-
-  close(): Promise<void> {
-    if (!this.closed) {
-      this.closed = true;
-      ++this.generation;
-      this.starting = undefined;
-      const retired = this.stopRuntime();
-      this.publish(false, false, "disabled");
-      return retired;
-    }
-    return this.retiring;
   }
 
   private stopRuntime(): Promise<void> {
