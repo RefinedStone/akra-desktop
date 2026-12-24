@@ -363,22 +363,10 @@ function TopBar({ goalVisible, tree, documentCount, changedDocumentCount, onNavi
   );
 }
 
-/** 버전이 맞지 않거나 세션 요청이 실패했을 때만 위 막대 아래에 보인다. */
+/** 세션 요청이 실패했을 때만 위 막대 아래에 보인다. */
 function SessionBanner() {
-  const versionCheck = useDesktopStore((state) => state.versionCheck);
   const sessionError = useDesktopStore((state) => state.sessionError);
-  const mismatch = versionCheck && !versionCheck.matches;
-  if (!mismatch && !sessionError) return null;
-  return (
-    <div className="banner">
-      {mismatch && (
-        <span className="warning" data-testid="version-warning">
-          생성 타입은 codex {versionCheck.generated ?? "?"} 기준인데 Gateway 는 {versionCheck.gateway ?? "?"} 를 실행 중입니다. 타입을 다시 생성하세요.
-        </span>
-      )}
-      {sessionError && <span className="error">{sessionError}</span>}
-    </div>
-  );
+  return sessionError && <div className="banner"><span className="error">{sessionError}</span></div>;
 }
 
 /**
