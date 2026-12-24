@@ -61,7 +61,7 @@
 
 고른 시안: A
 
-고른 근거: 대기
+고른 근거: [PR #3998 의 선택 댓글](https://github.com/RefinedStone/akra-desktop/pull/3998#issuecomment-8039232245). 사용자가 맡긴 대로 추천안을 골랐다. 된 것과 남은 것을 함께 보이고, 안내를 보았는지 저장할 필요가 없다.
 
 ### core 범위
 
