@@ -1,40 +1,49 @@
 /* 저장 공간 탐색은 기존 패널과 같은 토큰을 사용한다. */
-.storage-panel { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4); min-width: 0; overflow: auto; height: 100%; }
+/* 목록과 고른 폴더의 상세가 패널을 반씩 쓰고 따로 스크롤한다 (커밋 그래프와 같은 모양). 그래서 할 일이 늘 보인다. */
+.storage-panel { display: flex; flex-direction: column; gap: var(--space-2-half); padding: var(--space-3) var(--space-4); min-width: 0; overflow: hidden; height: 100%; }
 .storage-panel > * { flex-shrink: 0; }
-.storage-panel h2, .storage-panel h3, .storage-panel h4 { margin: 0 0 var(--space-2); }
+.storage-panel > .storage-list, .storage-panel > .storage-details { flex: 1 1 0; min-height: 0; overflow-y: auto; }
+.storage-panel > .segmented { align-self: flex-start; }
+.storage-panel h3, .storage-panel h4 { margin: 0 0 var(--space-2); }
 .storage-panel p { margin: var(--space-1-half) 0; }
-.storage-controls, .storage-filters { display: flex; align-items: end; flex-wrap: wrap; gap: var(--space-2-half); }
-.storage-controls label, .storage-filters label { display: flex; flex-direction: column; gap: var(--space-1); color: var(--text-2); font-size: var(--text-s); }
+.storage-controls, .storage-filters { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2-half); }
+.storage-filters label { display: flex; align-items: center; gap: var(--space-1); color: var(--text-2); }
 .storage-panel :is(select, input) { min-width: 0; }
 .storage-panel button { border: 1px solid var(--line-strong); border-radius: var(--radius-s); padding: var(--space-1-half) var(--space-2); color: var(--text); background: var(--bg-elevated); cursor: pointer; }
 .storage-panel button:hover { background: var(--bg-hover); }
+.storage-panel .segmented button { padding: var(--space-half) var(--space-2-half); border: 0; background: transparent; }
+.storage-panel .segmented button.selected { background: var(--bg-elevated); }
 .storage-panel button:disabled { opacity: .5; cursor: default; }
 .storage-panel button:focus-visible, .storage-tree-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.storage-progress { padding: var(--space-2-half) var(--space-3); background: var(--bg-sunken); border-radius: var(--radius-m); }
+.storage-progress { font-size: var(--text-s); }
 .storage-error { padding: var(--space-2-half); background: var(--bad-bg); color: var(--bad); border-radius: var(--radius-s); overflow-wrap: anywhere; }
 .storage-error button { display: block; margin-top: var(--space-2); }
-.storage-tree { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-s); }
-.storage-tree-header, .storage-tree-row { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(90px, auto) minmax(125px, auto) 72px; min-width: 490px; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-2); border-bottom: 1px solid var(--line); }
+.storage-tree { border: 1px solid var(--line); border-radius: var(--radius-s); }
+.storage-tree-header, .storage-tree-row { display: grid; grid-template-columns: minmax(0, 1fr) 110px 130px; align-items: center; gap: var(--space-2); padding: var(--space-1-half) var(--space-2); border-bottom: 1px solid var(--line); }
 .storage-tree-header { color: var(--text-2); background: var(--bg-sunken); font-size: var(--text-s); }
 .storage-tree-row { cursor: pointer; font-size: var(--text-s); }
 .storage-tree-row.selected { background: var(--accent-bg); }
-.storage-tree-row [role="gridcell"]:first-child { display: flex; align-items: center; min-width: 0; gap: var(--space-half); }
+.storage-tree-row [role="gridcell"]:first-child { display: flex; align-items: center; min-width: 0; gap: var(--space-1); }
+.storage-tree-row small { flex: none; font-size: var(--text-xs); }
 .storage-tree-row [role="gridcell"]:first-child span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .storage-tree-row button { border: 0; padding: 0 var(--space-1); background: transparent; }
 .storage-ratio { position: relative; isolation: isolate; padding: var(--space-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .storage-ratio-bar { position: absolute; inset: 0 auto 0 0; background: var(--accent-bg); z-index: -1; border-radius: 2px; }
-.storage-details { border-top: 1px solid var(--line); padding-top: var(--space-4); }
-.storage-details h3 { overflow-wrap: anywhere; }
-.storage-details dl { display: grid; grid-template-columns: 95px 1fr; gap: var(--space-2); font-size: var(--text-s); margin: var(--space-2-half) 0 var(--space-4); }
-.storage-details dt { color: var(--text-2); }
-.storage-details dd { margin: 0; overflow-wrap: anywhere; }
-.storage-protection { margin: var(--space-1-half) 0; padding: var(--space-2) var(--space-2); border-left: 3px solid var(--warn); background: var(--warn-bg); }
+.storage-details { border-top: 1px solid var(--line-strong); padding-top: var(--space-2-half); font-size: var(--text-s); }
+.storage-details-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.storage-details-head h3 { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.storage-actions { display: flex; flex: none; gap: var(--space-1-half); }
+.storage-protections { margin: var(--space-2) 0; padding: var(--space-1-half) var(--space-2-half); border-left: 3px solid var(--warn); background: var(--warn-bg); }
+.storage-protections summary { cursor: pointer; }
+.storage-protections > summary { color: var(--warn); }
+.storage-protections ul { margin: var(--space-1) 0 0; padding: 0; list-style: none; }
+.storage-protections li { padding: var(--space-half) 0; overflow-wrap: anywhere; }
+.storage-protections li p { margin: var(--space-half) 0 0 var(--space-3); }
 .storage-share { margin-top: var(--space-3); padding: var(--space-3); border: 1px solid var(--accent); border-radius: var(--radius-m); }
 .storage-share pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-xs); max-height: 240px; overflow: auto; }
 .storage-share button { margin: var(--space-2) var(--space-2) 0 0; }
 .storage-summary-row { display: grid; grid-template-columns: 1fr auto; gap: var(--space-1-half); text-align: left; width: 100%; margin-bottom: var(--space-1-half); }
 .storage-summary-row small { grid-column: 1 / -1; color: var(--text-2); }
-.storage-map-toggle { display: flex; align-items: center; gap: var(--space-1-half); margin: var(--space-4) 0 var(--space-2-half); }
 .storage-treemap { position: relative; height: 220px; border: 1px solid var(--line); border-radius: var(--radius-s); overflow: hidden; margin-bottom: var(--space-4); }
 .storage-treemap > button, .storage-treemap > div { position: absolute; overflow: hidden; border: 2px solid var(--bg); border-radius: 0; padding: var(--space-2); font-size: var(--text-xs); background: var(--accent-bg); text-align: left; }
 .storage-treemap > button:nth-child(3n) { background: var(--add-bg); }
@@ -42,8 +51,8 @@
 .storage-treemap > div { background: var(--bg-sunken); color: var(--text-2); }
 .storage-treemap small { display: block; margin-top: var(--space-1); }
 .storage-treemap .selected { box-shadow: inset 0 0 0 2px var(--accent); }
-.storage-filters { margin-bottom: var(--space-2-half); }
-.storage-filters input:not([type="checkbox"]) { width: 140px; }
+.storage-filters { margin: var(--space-2-half) 0 var(--space-1); }
+.storage-filters input:not([type="checkbox"]) { flex: 1; width: 90px; }
 .storage-files { border-collapse: collapse; width: 100%; font-size: var(--text-s); }
 .storage-files caption { color: var(--text-2); text-align: left; padding: var(--space-1-half) 0; }
 .storage-files th, .storage-files td { border-bottom: 1px solid var(--line); text-align: left; padding: var(--space-2) var(--space-1); }
@@ -51,9 +60,6 @@
 .storage-files button { border: 0; padding: 0; background: transparent; text-align: left; }
 .storage-evidence-link { border: 1px solid var(--line-strong); border-radius: var(--radius-s); padding: var(--space-1) var(--space-2); color: var(--accent); background: var(--accent-bg); cursor: pointer; font: inherit; }
 
-.storage-live-tree .storage-tree-header, .storage-live-tree .storage-tree-row { grid-template-columns: minmax(160px, 1fr) minmax(160px, 1fr); min-width: 350px; }
-
-.storage-protection details { margin-top: var(--space-1-half); overflow-wrap: anywhere; }
-.storage-protection summary { cursor: pointer; font-size: var(--text-s); }
+.storage-live-tree .storage-tree-header, .storage-live-tree .storage-tree-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 
 .storage-treemap > .storage-treemap-tiny { padding: 0; border: 0; pointer-events: none; }

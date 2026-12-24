@@ -20,7 +20,7 @@ function ratioTenths(ratio: StorageRatio): bigint | null {
 }
 export function formatRatio(ratio: StorageRatio): string {
   const tenths = ratioTenths(ratio);
-  if (tenths === null) return ratio.reason === "root" ? "— 보기의 루트" : ratio.reason === "zero_denominator" ? "— 부모가 0 B" : "— 비율 미확인";
+  if (tenths === null) return ratio.reason === "root" ? "맨 위 폴더" : ratio.reason === "zero_denominator" ? "— 부모가 0 B" : "— 비율 미확인";
   return `${tenths / 10n}.${tenths % 10n}%${ratio.provisional ? " · 잠정" : ""}`;
 }
 export function ratioWidth(ratio: StorageRatio): number | null {
