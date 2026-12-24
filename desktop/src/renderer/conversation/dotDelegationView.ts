@@ -180,7 +180,10 @@ export interface DotActions {
   /** 이 대화의 dot 일이다. 새것부터 100 건이고, `beforeId` 를 주면 그 일보다 앞의 것이다. */
   list(threadId: string, beforeId?: string): Promise<Delegation[]>;
   result(id: string): Promise<string | null>;
-  /** `target` 은 사람이 본 dot 의 판이다. 그 사이에 정책이 dot 을 바꿨으면 kernel 이 받지 않는다. */
+  /**
+   * `target` 은 사람이 본 dot 의 판이다. 그 사이에 정책이 dot 을 바꿨으면 kernel 이 받지 않는다. 실패한 뒤 같은 값으로
+   * 다시 보내면 같은 일이다: 첫 요청이 접수되었고 답만 잃었으면 kernel 이 그 일을 돌려준다.
+   */
   send(threadId: string, instruction: string, settings: DotSettings | null, target: string | null): Promise<Delegation>;
   retry(id: string): Promise<Delegation>;
   /** 보내지 않은 일만 취소한다. 보내기가 먼저 시작되었으면 `refused` 가 `already_sent` 이다. */
@@ -203,6 +206,7 @@ export function dotActions(request: KernelRequest): DotActions {
     if (!response.processed || response.result?.type !== expected) throw new Error("Gateway 에서 위임 요청의 결과를 확인할 수 없습니다.");
     return response.result;
   };
+  let unconfirmed: { input: string; key: string } | null = null;
   return {
     async status() {
       return (await read<{ dot_room?: DotBackendStatus | null }>({ type: "dot_backend" })).dot_room ?? null;
@@ -215,12 +219,16 @@ export function dotActions(request: KernelRequest): DotActions {
       return (await read<{ text: string | null }>({ type: "delegation_result", id })).text;
     },
     async send(threadId, instruction, settings, target) {
-      const key = crypto.randomUUID();
-      return (await run({
-        type: "submit_delegation", instruction, idempotency_key: key, session: { mode: "new" },
+      const input = JSON.stringify([threadId, instruction, settings, target]);
+      const sent = unconfirmed?.input === input ? unconfirmed : { input, key: crypto.randomUUID() };
+      unconfirmed = sent;
+      const { delegation } = await run({
+        type: "submit_delegation", instruction, idempotency_key: sent.key, session: { mode: "new" },
         source_thread_id: threadId, backend: "dot_room",
         ...(settings ? { dot_settings: settings } : {}), ...(target ? { expected_dot_target: target } : {}),
-      }, key, "delegation_submitted")).delegation;
+      }, sent.key, "delegation_submitted");
+      if (unconfirmed === sent) unconfirmed = null;
+      return delegation;
     },
     async retry(id) {
       return (await run({ type: "retry_delegation", id }, crypto.randomUUID(), "delegation_retried")).delegation;
