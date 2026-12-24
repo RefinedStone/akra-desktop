@@ -891,7 +891,7 @@ jobs:
           targets: ${{ matrix.targetTriple }}
 
       - name: Download immutable validation plan
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.scope.outputs.impact-plan-artifact }}
           path: artifacts/ci-plan
@@ -1009,13 +1009,13 @@ jobs:
           node-version: 22
 
       - name: Download immutable validation plan
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.scope.outputs.impact-plan-artifact }}
           path: artifacts/ci-plan
 
       - name: Download every selected row result
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ci-plan-result-${{ github.run_id }}-*
           path: artifacts/ci-plan-results
