@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { captureSelection, checkBundle, fileMessage } from "./fileAttachment";
+import { captureSelection, checkBundle, fileMessage, parseFileMessage } from "./fileAttachment";
 import { saveDraft, storedDraftRecords } from "../session/draftStorage";
 import type { GitFileDiff } from "../../shared/bridge";
 
@@ -49,4 +49,17 @@ it("adds the viewing location only when the chip is on and keeps the file-only w
   const both = JSON.parse(fileMessage("look", [item], commit));
   expect(both.quotedContext).toEqual(filesOnly.quotedContext);
   expect(both.viewing).toEqual(commit);
+});
+
+it("reads back only the messages that it wrote", async () => {
+  const commit = { kind: "commit", cwd: "/repo", commit: "a".repeat(40) } as const;
+  const item = await capture("line\n");
+  expect(parseFileMessage(fileMessage("look", [item]))).toMatchObject({ instruction: "look", quotedContext: [{ filePath: "file.txt", startLine: 1 }], viewing: null });
+  expect(parseFileMessage(fileMessage("look", [], commit))).toEqual({ instruction: "look", quotedContext: [], viewing: commit });
+  const written = (value: unknown) => parseFileMessage(JSON.stringify(value, null, 2));
+  for (const value of [{ instruction: "mine" }, { instruction: "mine", steps: [] }, { instruction: "mine", quotedContext: ["x"] }, { instruction: 1, viewing: commit }, { name: "mine" }]) {
+    expect(written(value)).toBeNull();
+  }
+  expect(parseFileMessage("look")).toBeNull();
+  expect(parseFileMessage('{\n  "instruction": broken')).toBeNull();
 });

@@ -90,6 +90,20 @@ export function fileMessage(instruction: string, items: readonly FileAttachment[
 
 const object = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const optionalText = (value: unknown) => value === null || typeof value === "string";
+
+/** `fileMessage` 가 쓴 글이면 나눈다. 사람이 쓴 다른 JSON 은 null 이다. */
+export function parseFileMessage(text: string): { instruction: string; quotedContext: Record<string, unknown>[]; viewing: Record<string, unknown> | null } | null {
+  if (!text.startsWith('{\n  "instruction": ')) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { return null; }
+  if (!object(parsed) || typeof parsed.instruction !== "string") return null;
+  const { instruction, quotedContext = [], viewing = null, ...rest } = parsed;
+  const fromAkra = Object.keys(rest).length === 0 && Object.keys(parsed).length > 1
+    && Array.isArray(quotedContext) && quotedContext.every((item) => object(item) && typeof item.filePath === "string" && typeof item.sourceKind === "string")
+    && (viewing === null || (object(viewing) && typeof viewing.kind === "string"));
+  return fromAkra ? { instruction, quotedContext: quotedContext as Record<string, unknown>[], viewing: viewing as Record<string, unknown> | null } : null;
+}
+
 export function isFileAttachment(item: unknown): item is FileAttachment {
   return object(item) && item.schemaVersion === 1 && Number.isSafeInteger(item.draftRevision)
     && ["attachmentId", "createdAt", "repositoryId", "worktreeId", "snapshotId", "filePath", "manifestId", "fingerprint",

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { fileMessage } from "./fileAttachment";
 import { appendText } from "./quote";
 import { applyNotification, type Transcript } from "./transcript";
 import { turnInput, turnProblem } from "./turnEnding";
@@ -26,6 +27,10 @@ describe("turn ending", () => {
     ] as Transcript["turns"][number]["items"];
     expect(turnInput({ items })).toBe("고쳐 줘\n\n시험도");
     expect(turnInput({ items: [] })).toBe("");
+    const sent = (text: string) => turnInput({ items: [{ type: "userMessage", id: "u", content: [{ type: "text", text, text_elements: [] }] }] as unknown as typeof items });
+    expect(sent(fileMessage("이 커밋을 봐", [], { kind: "commit", cwd: "/repo", commit: "a".repeat(40) }))).toBe("이 커밋을 봐");
+    const own = JSON.stringify({ instruction: "내 설정", steps: [] }, null, 2);
+    expect(sent(own)).toBe(own);
   });
 
   it("keeps the draft when text is added", () => {
