@@ -577,6 +577,31 @@ fn storage_analysis_index_of_a_killed_commit_can_be_read_and_cleaned() {
 }
 
 #[test]
+fn storage_analysis_sums_of_many_folders_take_few_commits() {
+    let f = Fixture::new();
+    let db = synthetic(&f, "sums");
+    db.conn.execute_batch("BEGIN").unwrap();
+    for n in 0..5_000 {
+        let folder = directory(&db, 1, &format!("folder-{n}"));
+        file(&db, folder, "data", 4096, &format!("file-{n}"));
+    }
+    db.conn.execute_batch("COMMIT").unwrap();
+    // SQLite counts the commits in the header of the index.
+    let commits = || {
+        let index = fs::read(f.index.join("sums/index.sqlite3")).unwrap();
+        u32::from_be_bytes(index[24..28].try_into().unwrap())
+    };
+    let before = commits();
+    db.aggregate().unwrap();
+    assert_eq!(commits() - before, 2);
+    let known: String = db
+        .conn
+        .query_row("SELECT known FROM nodes WHERE id=1", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(known.parse::<u64>().unwrap(), 5_000 * 4096);
+}
+
+#[test]
 fn storage_analysis_git_observation_preserves_index_and_protection_reasons() {
     let f = Fixture::new();
     let git = |args: &[&str]| {

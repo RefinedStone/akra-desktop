@@ -176,8 +176,12 @@ pub(super) fn scan(
         db.save_snapshot(&snapshot)?;
         db.conn.execute_batch("COMMIT")?;
     }
-    db.aggregate()?;
-    if !cancelled.load(Ordering::Acquire) {
+    if cancelled.load(Ordering::Acquire) {
+        // The host drops a cancelled result, so its sums stay unknown.
+        db.conn
+            .execute("UPDATE nodes SET unknown=1 WHERE kind='directory'", [])?;
+    } else {
+        db.aggregate()?;
         worktree::annotate(db, cancelled, runtime_probe)?;
     }
     let partial: bool = db
