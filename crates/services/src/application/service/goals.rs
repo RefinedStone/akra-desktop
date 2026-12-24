@@ -113,6 +113,42 @@ impl GoalService {
     }
 }
 
+/// Full automation confirms this step in the next `tick`. `pace` uses the same rule.
+fn confirms_step(g: &Goal) -> bool {
+    g.auto
+        && g.phase == Phase::Verify
+        && g.active.is_none()
+        && !g.process_unconfirmed
+        && !g.human_boundary_pending()
+        && !g.pending_evidence
+        && !g.stop_requested
+        && !g.handoff_pending()
+        && g.verification.as_ref().is_some_and(|record| {
+            record.status == CriterionStatus::Passed
+                && record.plan_version == g.plan_version
+                && record.attempt == g.sequence
+                && g.tasks
+                    .get(g.index)
+                    .is_some_and(|task| task.id == record.task_id)
+                && record
+                    .criteria
+                    .iter()
+                    .all(|criterion| criterion.status == CriterionStatus::Passed)
+        })
+}
+
+/// Full automation looks for the end of the answer's processes in every `tick`. `pace` uses the same rule.
+fn rechecks_processes(g: &Goal) -> bool {
+    g.auto
+        && g.phase == Phase::Verify
+        && g.process_unconfirmed
+        && g.active.is_none()
+        && !g.pending_evidence
+        && g.verification.is_none()
+        && !g.stop_requested
+        && !g.handoff_pending()
+}
+
 /// The receipt of a keyed change (#3737). `list` reads and `plan` uses its own `requestId`.
 fn control_receipt(p: &Value) -> Result<Option<ControlReceipt>> {
     use sha2::{Digest, Sha256};
@@ -417,15 +453,14 @@ impl GoalService {
             return Ok(());
         }
         if let Some(g) = book.goals.iter_mut().find(|g| g.active.is_some()) {
-            if !g.stop_requested && g.probe_after.is_some_and(|at| now < at) {
-                return Ok(());
-            }
-            if g.phase == Phase::Paused {
+            let early = !g.stop_requested && g.probe_after.is_some_and(|at| now < at);
+            if g.phase == Phase::Paused || early && g.probe_after == Some(i64::MAX) {
                 return Ok(());
             }
             // Full automation sends a step again once when the page refused its model before
             // sending. The retry keeps the page's model, so it cannot be refused the same way.
-            if g.auto
+            if !early
+                && g.auto
                 && commands::can_retry_not_sent(g)
                 && executor.model_fallback(&g.thread_id).is_some()
             {
@@ -438,7 +473,10 @@ impl GoalService {
             }
             let before = g.clone();
             self.observe(executor, g, now)?;
-            if *g != before {
+            // The deadline spaces out the retries of an unknown request and protects their budget. The end of the
+            // request does not wait for it, so an early look keeps only an end.
+            let keep = !early || g.active.is_none();
+            if keep && *g != before {
                 self.save(&mut book)?;
             }
             return Ok(());
@@ -467,42 +505,12 @@ impl GoalService {
             return Ok(());
         }
         // Full automation confirms a step whose current verification passed, as a person would.
-        if let Some(g) = book.goals.iter_mut().find(|g| {
-            g.auto
-                && g.phase == Phase::Verify
-                && g.active.is_none()
-                && !g.process_unconfirmed
-                && !g.human_boundary_pending()
-                && !g.pending_evidence
-                && !g.stop_requested
-                && !g.handoff_pending()
-                && g.verification.as_ref().is_some_and(|record| {
-                    record.status == CriterionStatus::Passed
-                        && record.plan_version == g.plan_version
-                        && record.attempt == g.sequence
-                        && g.tasks
-                            .get(g.index)
-                            .is_some_and(|task| task.id == record.task_id)
-                        && record
-                            .criteria
-                            .iter()
-                            .all(|criterion| criterion.status == CriterionStatus::Passed)
-                })
-        }) {
+        if let Some(g) = book.goals.iter_mut().find(|g| confirms_step(g)) {
             g.finish_step(now);
             return self.save(&mut book);
         }
         // Full automation does not wait for a person to confirm that the answer's processes ended.
-        if let Some(g) = book.goals.iter_mut().find(|g| {
-            g.auto
-                && g.phase == Phase::Verify
-                && g.process_unconfirmed
-                && g.active.is_none()
-                && !g.pending_evidence
-                && g.verification.is_none()
-                && !g.stop_requested
-                && !g.handoff_pending()
-        }) {
+        if let Some(g) = book.goals.iter_mut().find(|g| rechecks_processes(g)) {
             let before = g.clone();
             // A failed check leaves the step as it was. A person can still confirm it.
             if self

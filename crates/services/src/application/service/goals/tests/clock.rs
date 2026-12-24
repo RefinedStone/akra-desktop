@@ -51,6 +51,9 @@ impl GoalExecutorPort for Held<'_> {
     fn sample(&self, thread: &str, key: &str, now: i64) -> Sample {
         self.0.sample(thread, key, now)
     }
+    fn host_evidence(&self, intent: &ExecutionIntent) -> HostEvidence {
+        self.0.host_evidence(intent)
+    }
     fn stop(&mut self, thread: &str, key: &str) -> Result<()> {
         self.0.stop(thread, key)
     }
@@ -88,6 +91,26 @@ async fn the_next_step_starts_when_the_answer_ends_not_at_the_next_period() {
     host.start();
     sends(&page, 2).await;
     report(&mut page.driver.lock().unwrap(), "T1", "done", "ready");
+    page.wake.lock().unwrap().as_ref().unwrap()();
+    let wait = sends(&page, 3).await;
+    assert!(wait < Duration::from_secs(1), "waited {wait:?}");
+    assert_eq!(item(&journal).index, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_end_of_an_answer_does_not_wait_for_the_retry_deadline() {
+    let (journal, page, host) = approved();
+    host.start();
+    sends(&page, 2).await;
+    page.driver.lock().unwrap().host_evidence = HostEvidence::Active;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(item(&journal).probe_after.is_some(), "a command runs");
+    // Deadlines use the wall clock, which does not move here: this one is not due in the test.
+    {
+        let mut driver = page.driver.lock().unwrap();
+        driver.host_evidence = HostEvidence::Settled;
+        report(&mut driver, "T1", "done", "ready");
+    }
     page.wake.lock().unwrap().as_ref().unwrap()();
     let wait = sends(&page, 3).await;
     assert!(wait < Duration::from_secs(1), "waited {wait:?}");
@@ -138,7 +161,7 @@ async fn a_change_without_a_wake_up_is_found_in_the_safety_period() {
 }
 
 #[test]
-fn a_wake_up_before_the_next_probe_does_not_use_the_budget() {
+fn a_look_before_the_next_probe_does_not_use_the_budget() {
     let journal = Journal::default();
     let mut driver = Driver::default();
     ready(&journal, &mut driver);
@@ -149,12 +172,63 @@ fn a_wake_up_before_the_next_probe_does_not_use_the_budget() {
     let probed = item(&journal);
     let next = probed.probe_after.expect("a deadline");
     assert_eq!(probed.probes, 1);
-    // Ten turn ends in the same period, for example of other conversations.
+    // The answer goes on while its commands end and start.
     for now in 14..24 {
+        driver.host_evidence = match now % 2 {
+            0 => HostEvidence::Settled,
+            _ => HostEvidence::Active,
+        };
         let wait = host.advance(&mut driver, now).unwrap();
         assert!(wait >= Duration::from_secs(1), "waited {wait:?}");
     }
-    assert_eq!(item(&journal).probes, 1);
+    assert_eq!(item(&journal), probed);
     host.advance(&mut driver, next).unwrap();
     assert_eq!(item(&journal).probes, 2);
+}
+
+#[test]
+fn a_used_up_budget_waits_for_a_person_even_when_the_answer_ends() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    let host = service(&journal);
+    host.tick(&mut driver, 12).unwrap();
+    let mut book = journal.load().unwrap();
+    book.goals[0].probe_after = Some(i64::MAX);
+    journal.save(&mut book).unwrap();
+    report(&mut driver, "T1", "done", "ready");
+    let wait = host.advance(&mut driver, 13).unwrap();
+    assert_eq!(wait, Duration::from_secs(30));
+    assert!(item(&journal).active.is_some());
+}
+
+#[test]
+fn only_a_goal_that_can_still_move_without_an_event_is_looked_at_often() {
+    let journal = Journal::default();
+    ready(&journal, &mut Driver::default());
+    let look = |change: &dyn Fn(&mut Goal)| {
+        let mut book = journal.load().unwrap();
+        let goal = &mut book.goals[0];
+        (goal.auto, goal.coordinate, goal.last) = (true, true, Some("turn".into()));
+        goal.awaiting_decision = true;
+        goal.report = Some(r#"{"question":"Expand scope?","needsUser":true}"#.into());
+        change(goal);
+        pace::next_look(&book, 20)
+    };
+    let (often, rarely) = (Duration::from_secs(2), Duration::from_secs(30));
+
+    // The processes of the answer can end at any time, also when a person has to decide after that.
+    let unconfirmed = look(&|goal| {
+        goal.phase = Phase::Verify;
+        goal.process_unconfirmed = true;
+    });
+    assert_eq!(unconfirmed, often);
+    // The coordinator can answer a question, but not one that only a person can decide.
+    let person = look(&|goal| goal.phase = Phase::Blocked);
+    assert_eq!(person, rarely);
+    let coordinator = look(&|goal| {
+        goal.phase = Phase::Blocked;
+        goal.report = Some(r#"{"question":"Which test?"}"#.into());
+    });
+    assert_eq!(coordinator, often);
 }
