@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Seek, Write},
-    path::Path,
+    io::Read,
+    path::{Path, PathBuf},
 };
 
 fn digest(bytes: impl AsRef<[u8]>) -> String {
@@ -18,22 +18,34 @@ fn stream(intent: &ExecutionIntent) -> String {
     digest(format!("akra-execution-v1/{}", intent.goal))
 }
 
-fn ledger(directory: &Path, id: &str, create: bool) -> Result<(File, Option<Value>)> {
-    let path = directory.join(format!("execution-{id}.json"));
+fn ledger_path(directory: &Path, id: &str) -> PathBuf {
+    directory.join(format!("execution-{id}.json"))
+}
+
+fn private_file() -> OpenOptions {
     let mut opts = OpenOptions::new();
-    opts.read(true).write(true);
+    opts.write(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    let (mut file, fresh) = if create && !path.try_exists()? {
-        (opts.create_new(true).open(&path)?, true)
-    } else {
-        ensure!(
-            fs::symlink_metadata(&path)?.is_file(),
-            "invalid execution ledger"
-        );
-        (opts.open(&path)?, false)
-    };
-    file.try_lock()?;
+    opts
+}
+
+/// Returns the lock and the last grant. `replace` renames a new file over the ledger, so the lock is a file of its own.
+fn ledger(directory: &Path, id: &str) -> Result<(File, Option<Value>)> {
+    let path = ledger_path(directory, id);
+    let lock = private_file()
+        .create(true)
+        .truncate(false)
+        .open(path.with_extension("lock"))?;
+    lock.try_lock()?;
+    if !path.try_exists()? {
+        return Ok((lock, None));
+    }
+    ensure!(
+        fs::symlink_metadata(&path)?.is_file(),
+        "invalid execution ledger"
+    );
+    let mut file = File::open(&path)?;
     #[cfg(windows)]
     ensure!(
         crate::private_fs::windows_file_link_count(&file)? == 1,
@@ -49,22 +61,25 @@ fn ledger(directory: &Path, id: &str, create: bool) -> Result<(File, Option<Valu
         meta.is_file() && meta.len() <= 2048,
         "invalid execution file"
     );
-    if fresh {
-        return Ok((file, None));
-    }
     let mut raw = Vec::new();
     file.read_to_end(&mut raw)?;
     let old: Value = serde_json::from_slice(&raw)?;
     ensure!(old["stream"] == id && old["version"] == 1, "invalid owner");
-    Ok((file, Some(old)))
+    Ok((lock, Some(old)))
 }
 
-fn replace(mut file: File, value: &Value) -> Result<()> {
-    file.rewind()?;
-    file.set_len(0)?;
+/// A crash leaves the old or the new ledger, never an empty one. The caller holds the lock from `ledger`.
+fn replace(directory: &Path, id: &str, value: &Value) -> Result<()> {
+    let path = ledger_path(directory, id);
+    let next = path.with_extension("tmp");
+    let _ = fs::remove_file(&next);
+    let mut file = private_file().create_new(true).open(&next)?;
     serde_json::to_writer(&mut file, value)?;
-    file.flush()?;
     file.sync_all()?;
+    drop(file);
+    fs::rename(&next, &path)?;
+    #[cfg(unix)]
+    File::open(directory)?.sync_all()?;
     Ok(())
 }
 
@@ -126,7 +141,7 @@ fn issue(directory: &Path, intent: &ExecutionIntent, now: i64) -> Result<String>
         "unsupported host"
     );
     let id = stream(intent);
-    let (file, old) = ledger(directory, &id, true)?;
+    let (_lock, old) = ledger(directory, &id)?;
     if let Some(previous) = old {
         ensure!(
             previous["taskJournal"] == journal,
@@ -155,7 +170,8 @@ fn issue(directory: &Path, intent: &ExecutionIntent, now: i64) -> Result<String>
         })
     });
     replace(
-        file,
+        directory,
+        &id,
         &json!({
             "version":1, "instance":instance, "stream":id, "generation":intent.generation,
             "role":"developer","workspace":workspace,"taskJournal":journal, "work":work, "attempt":digest(&intent.request), "threadId":intent.thread,
@@ -196,20 +212,17 @@ pub(super) fn prepare(turn: &PendingTurn, mut instruction: String, now: i64) -> 
 
 fn revoke(directory: &Path, intent: &ExecutionIntent) -> Result<()> {
     let id = stream(intent);
-    if !directory
-        .join(format!("execution-{id}.json"))
-        .try_exists()?
-    {
+    if !ledger_path(directory, &id).try_exists()? {
         return Ok(());
     }
-    let (file, old) = ledger(directory, &id, false)?;
+    let (_lock, old) = ledger(directory, &id)?;
     if let Some(mut previous) = old
         && previous["attempt"] == digest(&intent.request)
         && previous["generation"] == intent.generation
     {
         previous["expiresAt"] = json!(0);
         previous["digest"] = Value::Null;
-        replace(file, &previous)?;
+        replace(directory, &id, &previous)?;
     }
     Ok(())
 }
@@ -263,6 +276,8 @@ mod tests {
         .unwrap();
         let first = issue(&dir, &intent, 1).unwrap();
         assert!(issue(&dir, &intent, 2).is_err());
+        let path = ledger_path(&dir, &stream(&intent));
+        let mut before = File::open(&path).unwrap();
         let read = || {
             serde_json::from_slice::<Value>(
                 &fs::read(dir.join(format!("execution-{}.json", stream(&intent)))).unwrap(),
@@ -287,7 +302,13 @@ mod tests {
             durable_instruction(&intent).unwrap(),
             durable_instruction(&changed).unwrap()
         );
+        // 쓰다가 멈춘 이전 실행의 조각은 다음 쓰기를 막지 않는다.
+        fs::write(path.with_extension("tmp"), "{\"version\"").unwrap();
         let second = issue(&dir, &next, 4).unwrap();
+        // 쓰는 도중에 프로세스가 끝나도 장부가 비지 않게, 옛 파일은 그대로 두고 새 파일로 바꾼다.
+        let mut kept = String::new();
+        before.read_to_string(&mut kept).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), old);
         revoke(&dir, &intent).unwrap();
         assert_ne!(first, second);
         assert_eq!(read()["digest"], digest(&second));
@@ -299,6 +320,9 @@ mod tests {
         fs::write(dir.join("managed-v1.json"), json!({"version":1,"instance":"a".repeat(64),"capacityProtocol":1,"queueProtocol":1,"toolPolicy":1,"taskJournal":"c".repeat(64)}).to_string()).unwrap();
         next.generation += 1;
         assert!(issue(&dir, &next, 7).is_err());
+        // 빈 장부는 이전 실행을 알 수 없다. 처음 실행으로 보지 않는다.
+        fs::write(&path, "").unwrap();
+        assert!(issue(&dir, &next, 8).is_err());
         intent.target = None;
         assert!(issue(&dir, &intent, 6).is_err());
         fs::remove_dir_all(dir).unwrap();
