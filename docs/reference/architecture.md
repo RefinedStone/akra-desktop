@@ -921,8 +921,8 @@ strategy in the production TUI.
   project ID, and issue ID. The raw body is the ADF description converted to Markdown; a node outside
   the supported subset stays in the text as `[unsupported: <type>]`. `issue_field_requirement_port`
   reads the required fields of the issue's project and issue type from the edit metadata: supported
-  fields become `IssueFieldRequirement`, the others are listed as unsupported. No caller is wired to
-  it yet.
+  fields become `IssueFieldRequirement`, the others are listed as unsupported. The Jira
+  draft service (`src/composition/jira_draft.rs`) uses it.
 - `JiraIssueUpdateAdapter` implements `issue_update_port` for the same Jira Cloud site and runs
   behind `IssueJournaledPublishService`; Jira has no journal or approval logic of its own. The
   compared body is the Markdown form of the description (`JIRA_BODY_REPRESENTATION_VERSION` 1):
@@ -935,13 +935,13 @@ strategy in the production TUI.
   is one `PUT /rest/api/3/issue/{id}` with `summary` and `description` only, sent once through an
   injected function, and the answer is a re-read of the issue. Jira has no conditional update, so
   the same read-to-write race remains. A refusal after the intent is `sent` leaves the intent in
-  `needs_confirmation` with the remote unchanged; the user reviews and abandons it. No production
-  transport and no caller are wired yet.
+  `needs_confirmation` with the remote unchanged; the user reviews and abandons it. The Jira
+  draft service (`src/composition/jira_draft.rs`) uses it.
 - A board field write (`issue_board_field_port`, implemented by `GithubIssueBoardFieldAdapter`) is a
   separate operation from an issue body write: it needs an `IssueWriteApproval` with
   `IssueWriteOperation::BoardField` for the same issue. The adapter re-reads the issue's project
   items, then sends one `updateProjectV2ItemFieldValue` with one project, item, field, and option
-  ID. No caller is wired to it yet.
+  ID. Issue collection (`src/composition/issue_collection.rs`) uses it.
 - An issue title and body write goes through `IssueJournaledPublishService`
   (`application/service/issue_publish_journal`). It sends the text of an `IssueValidationPassed` only
   when the `IssuePublishApproval` matches the target, the field hash of that text, the policy version,

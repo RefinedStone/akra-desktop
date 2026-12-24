@@ -255,7 +255,7 @@ Auto의 전달 허가는 별도 [Auto 전달 계약](issue-auto-delivery.md)을 
 얻지 않는다. 별도의 [전달 게이트](task-delivery-evidence.md)는 기본 `observe`에서 판정을
 기록하고, 명시적인 `enforce`에서 현재 호스트 검증 또는 Human 면제를 요구한다. 기준별
 Human 면제는 기존 정확한 native 확인 대상으로만 허용하며 Delivery·Spec·Integrate 승인을
-대신하지 않는다. Desktop 기준 카드·증거 열기 E4는 후속 범위다.
+대신하지 않는다. Desktop 기준 카드에서 검증을 요청하고 증거를 열 수 있다.
 
 회귀는 domain/SQLite 예약·finish 계약, fake worker 비동기 완료와 복구, 실제 임시 Git·파일,
 공개 DTO·생성 타입·renderer 검증 및 이벤트 ACK 재전달을 다룬다. 실제 모델이나 사용자

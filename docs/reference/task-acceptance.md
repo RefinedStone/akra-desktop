@@ -13,11 +13,11 @@
 이 계약은 기준의 내용과 변경 이력을 저장한다. channel을 지정해도 명령이나 브라우저를 실행하지
 않고, 기준을 저장했다는 사실을 pass로 판정하지 않는다. 증거 기록과 기준별 수동 면제는
 [Task 증거 계약](task-evidence.md)에 정의한다. `command` 기준은 선택적인 고정 recipe로
-[호스트 검증](task-verification.md)을 요청할 수 있다. enforce 전달 게이트는 후속 범위다.
+[호스트 검증](task-verification.md)을 요청할 수 있다. [전달 게이트](task-delivery-evidence.md)는 `enforce`에서 필수 기준을 요구한다.
 기준이 없는 기존 task도 계속 실행할 수 있다.
 
-Desktop의 일반 Kernel `planning` 조회는 큐 요약과 선택적인 증거 metadata를 제공한다. Desktop 기준
-편집이나 증거 탐색 화면은 별도 후속 범위다. 기존 관리자 HTML 편집은 기준을 생략하여 그대로 보존한다.
+Desktop의 일반 Kernel `planning` 조회는 큐 요약과 선택적인 증거 metadata를 제공한다. Desktop 커널 패널에서
+기준을 편집하고 증거를 볼 수 있다. 기존 관리자 HTML 편집은 기준을 생략하여 그대로 보존한다.
 
 ## 기준과 호스트 버전
 
@@ -27,7 +27,7 @@ Desktop의 일반 Kernel `planning` 조회는 큐 요약과 선택적인 증거 
 | `scenario` | 확인할 동작과 기대 결과를 설명하는 비어 있지 않은 문자열 |
 | `channel` | `command`, `data`, `http`, `screen` 중 하나 |
 | `essential` | 후속 증거 정책에서 필수 기준인지 구분하는 boolean |
-| `verification_recipe` | 선택적 `git_diff_check_v1`; `command` 기준에만 허용 |
+| `verification_recipe` | 선택적 `git_diff_check_v1`, `repo_git_grep_v1`, `repo_snapshot_test_v1`, `repo_declared_command_v1`; `command` 기준에만 허용 |
 | task의 `acceptance_revision` | 호스트가 관리하는 unsigned 64-bit 기준 버전 |
 
 `id`, `scenario`, `channel`, `essential`은 필수다. 알 수 없는 필드, channel, recipe,
