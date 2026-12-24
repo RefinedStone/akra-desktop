@@ -198,7 +198,7 @@ async fn ensure_gateway(endpoint: &str) -> Result<bool, GatewayStartupFailure> {
     #[cfg(unix)]
     if exit.is_none() {
         // The daemon outlives the client. Reap it if it stops before the client exits.
-        super::super::core_effect_worker::try_spawn_worker_with_panic_fallback(
+        crate::kernel::core_effect_worker::try_spawn_worker_with_panic_fallback(
             move || {
                 if let Err(error) = child.wait() {
                     tracing::warn!(%error, "failed to reap the Akra Gateway process");

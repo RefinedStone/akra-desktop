@@ -22,7 +22,7 @@ impl StopCommands {
     ) -> Result<Self> {
         let (requests, incoming) = mpsc::channel();
         let stopped = updates.clone();
-        crate::composition::core_effect_worker::try_spawn_worker_with_panic_fallback(
+        crate::kernel::core_effect_worker::try_spawn_worker_with_panic_fallback(
             move || {
                 for () in incoming {
                     let outcome = send_once(gateway.as_ref(), KernelCommand::StopAll {});

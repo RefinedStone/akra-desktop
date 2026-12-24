@@ -2,10 +2,10 @@
 
 use super::*;
 
-use crate::composition::native_client_runtime::tests::{
+use crate::composition::repository_kernel::RepositoryKernelRegistry;
+use crate::kernel::native_client_runtime::tests::{
     RecordedTurns, TurnGate, recording_runtime_with_turn_gate_for_test,
 };
-use crate::composition::repository_kernel::RepositoryKernelRegistry;
 
 /// Every new kernel gets a runtime whose app-server lists `thread-2` and whose turns wait for the gate.
 fn kernels_with_fake_app_server(

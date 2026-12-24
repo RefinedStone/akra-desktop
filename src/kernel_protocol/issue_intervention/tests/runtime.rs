@@ -4,11 +4,11 @@ use crate::application::port::inbound::stored_command_port::{
     StoredCommandOutcome, StoredCommandPort,
 };
 use crate::application::port::outbound::kernel_event_log_port::KernelEventLogPort;
-use crate::composition::native_client_runtime::tests::recording_runtime_for_test;
-use crate::composition::native_client_runtime::{
+use crate::domain::kernel_event::{KernelEvent, RecordedKernelEvent};
+use crate::kernel::native_client_runtime::tests::recording_runtime_for_test;
+use crate::kernel::native_client_runtime::{
     ClientCommandDispatch, KernelClientCommand, StoredCommandEnd,
 };
-use crate::domain::kernel_event::{KernelEvent, RecordedKernelEvent};
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]

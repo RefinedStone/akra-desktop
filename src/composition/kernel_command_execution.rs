@@ -7,7 +7,6 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
-use super::stored_command_recording::{self, StoredCommandRecordEnd};
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::adapter::outbound::filesystem::{
     FilesystemPlanningWorkspaceAdapter, KernelLockHolder, RepositoryKernelLock,
@@ -41,6 +40,7 @@ use crate::domain::kernel_spec::{
 use crate::domain::planning::{
     PlanningAuthorityLocation, PlanningResetRequest, PlanningResetTarget, PriorityQueueService,
 };
+use crate::kernel::stored_command_recording::{self, StoredCommandRecordEnd};
 use crate::kernel_protocol::{
     CommandRejection, CommandRequest, CommandResponse, IssueAutomationPolicyState,
     IssueAutomationState, IssueState, IssuesState, KernelCommand, KernelCommandInput,
@@ -164,11 +164,15 @@ impl CommandOnlyKernel {
         // command-only에는 host cycle이 없다. 내구 원장의 총 receipt 상한만큼만 복구하고,
         // 실패한 사건은 ACK하지 않아 다음 명령이나 live kernel 부착에서 다시 읽는다.
         let max_batches = crate::domain::planning::evidence::MAX_TASK_EVIDENCE_RECEIPTS as usize
-            / super::task_evidence_outbox::TASK_EVIDENCE_OUTBOX_BATCH
+            / crate::kernel::task_evidence_outbox::TASK_EVIDENCE_OUTBOX_BATCH
             + 1;
         for _ in 0..max_batches {
-            let result =
-                super::task_evidence_outbox::drain(&service, log, &self.workspace, last_sequence);
+            let result = crate::kernel::task_evidence_outbox::drain(
+                &service,
+                log,
+                &self.workspace,
+                last_sequence,
+            );
             if result.retry {
                 tracing::warn!("task evidence remains in the command-only durable outbox");
                 break;

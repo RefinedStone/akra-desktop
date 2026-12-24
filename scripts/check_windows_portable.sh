@@ -88,7 +88,7 @@ node scripts/run_native_rust_contracts.mjs --include-members --all-features --ta
   'task_evidence_outbox::tests::host_verification_' \
   'application::service::task_verification::tests::' \
   'application::service::task_evidence::tests::verification::' \
-  'composition::native_client_runtime::task_verification_tests::' \
+  'kernel::native_client_runtime::task_verification_tests::' \
   'composition::kernel_command_execution::tests::task_verification::' \
   'trusted_executable::fingerprint::tests::' \
   'subprocess::controlled::tests::' \
@@ -118,7 +118,7 @@ node scripts/run_native_rust_contracts.mjs --include-members --all-features --ta
   'application::service::parallel_mode::orchestrator_loop::tests::automatic_verification::' \
   'application::service::post_turn_evaluation::tests::automatic_verification::' \
   'application::service::parallel_mode::tests::automatic_verification::' \
-  'composition::kernel_host::simulation::issue_decision::human_confirmation::autonomy::' \
+  'kernel::kernel_host::simulation::issue_decision::human_confirmation::autonomy::' \
   'sqlite_issue_automation_store::autonomy::tests::' \
   'application::service::issue_coordinator::tests::auto_delivery::' \
   'kernel_protocol::issue_autonomy::' \
@@ -136,8 +136,8 @@ node scripts/run_native_rust_contracts.mjs --include-members --all-features --ta
   'sqlite_planning_authority_adapter::work_orders::tests::permits::action::' \
   'adapter::outbound::issue_assessment_model::tests::denied_actual_dispatch_never_falls_back_to_an_unguarded_backend' \
   'kernel_protocol::issue_binding_pause::' \
-  'composition::native_client_runtime::tests::binding_pause::' \
-  'composition::kernel_host::simulation::issue_decision::human_confirmation::binding_pause::' \
+  'kernel::native_client_runtime::tests::binding_pause::' \
+  'kernel::kernel_host::simulation::issue_decision::human_confirmation::binding_pause::' \
   'kernel_events::tests::binding_pause_receipt_deduplicates_after_retention_and_rejects_changed_payload' \
   'provider_credentials' \
   'provider_work' \

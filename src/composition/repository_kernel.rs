@@ -38,13 +38,13 @@ use crate::application::service::issue_binding_admission::IssueBindingAdmission;
 use crate::application::service::issue_collection::IssueCollectionService;
 #[cfg(test)]
 use crate::composition::issue_collection::build_for_kernel_test_with_admission as build_issue_collection;
-use crate::composition::kernel_host::{KernelCallError, KernelClientHandle, KernelHost};
-use crate::composition::native_client_runtime::NativeClientRuntime;
 use crate::composition::production;
-use crate::composition::repository_observer::RepositoryObservation;
 use crate::core::attention::RepositoryAttentionSources;
 use crate::domain::issue_automation::IssueAutomationAutonomy;
 use crate::domain::issue_automation::autonomy::IssueAutonomyProjection;
+use crate::kernel::kernel_host::{KernelCallError, KernelClientHandle, KernelHost};
+use crate::kernel::native_client_runtime::NativeClientRuntime;
+use crate::kernel::repository_observer::RepositoryObservation;
 
 /// 클라이언트도 남은 일도 없는 커널을 내리기까지 기다리는 시간이다 (10분). 잠깐 떠났다 돌아오는 클라이언트가
 /// 커널을 다시 만들지 않게 한다.
@@ -240,7 +240,7 @@ impl RepositoryKernelRegistry {
         workspace: &str,
     ) -> Result<(
         crate::application::port::outbound::issue_automation_restart_registry_port::IssueAutomationRestartEntry,
-        super::kernel_host::KernelInbox,
+        crate::kernel::kernel_host::KernelInbox,
     )>{
         self.ensure_running()?;
         let target = production::issue_automation_restart_target(workspace)?
@@ -846,7 +846,7 @@ pub(crate) mod tests {
     use std::sync::atomic::AtomicU64;
 
     use crate::adapter::outbound::filesystem::RepositoryKernelLockHeld;
-    use crate::composition::native_client_runtime::tests::recording_runtime_for_test;
+    use crate::kernel::native_client_runtime::tests::recording_runtime_for_test;
 
     /// 그 저장소의 커널 자리를 잠근다. 돌려준 송신자를 버리면 풀린다. 커널 만들기가 오래 걸리는 경우를 흉내 낸다.
     pub(crate) fn hold_repository_for_test(
@@ -896,15 +896,21 @@ pub(crate) mod tests {
     #[test]
     fn assembly_binds_execution_workspace_without_a_view() {
         let (mut runtime, _turns) = recording_runtime_for_test();
-        assert_eq!(runtime.execution_workspace(), None);
+        assert_eq!(runtime.execution_workspace_for_test(), None);
         assert_eq!(runtime.parallel_view_for_test(), None);
         assert!(runtime.bind_repository_workspace("").is_err());
         runtime.bind_repository_workspace("/repo/worktree").unwrap();
-        assert_eq!(runtime.execution_workspace(), Some("/repo/worktree"));
+        assert_eq!(
+            runtime.execution_workspace_for_test(),
+            Some("/repo/worktree")
+        );
         assert_eq!(runtime.parallel_view_for_test(), None);
         assert!(!runtime.supervisor_subscription_for_test());
         assert!(runtime.bind_repository_workspace("/another/repo").is_err());
-        assert_eq!(runtime.execution_workspace(), Some("/repo/worktree"));
+        assert_eq!(
+            runtime.execution_workspace_for_test(),
+            Some("/repo/worktree")
+        );
     }
 
     #[test]

@@ -25,6 +25,8 @@ pub(crate) mod composition;
  * import하거나 domain/outbound adapter를 대체하지 않는다.
  */
 pub mod core;
+// kernel은 저장소 커널의 실행부이다. composition 이 만들고 입구가 좁은 인터페이스로 쓴다 (#3933).
+pub(crate) mod kernel;
 // kernel_protocol은 akra/kernel/* 응용 프로토콜의 직렬화 타입과 core 변환이다 (plan 18 K3). 입구 adapter 와 composition 이 같이
 // 쓰므로 둘보다 아래에 둔다 (#3931).
 pub mod kernel_protocol;

@@ -120,7 +120,7 @@ impl GatewayConversationClient {
         updates: mpsc::Sender<ClientUpdate>,
     ) -> Result<Self> {
         let (requests, incoming) = mpsc::channel::<HistoryRead>();
-        super::super::core_effect_worker::try_spawn_worker_with_panic_fallback(
+        crate::kernel::core_effect_worker::try_spawn_worker_with_panic_fallback(
             move || {
                 for HistoryRead {
                     correlation,

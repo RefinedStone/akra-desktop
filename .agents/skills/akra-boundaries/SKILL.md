@@ -19,7 +19,8 @@ It runs, in order, `cargo test --locked --test architecture_boundaries`,
 `cargo test --locked --test kernel_headless_boundaries`, and `node scripts/check_crate_boundaries.mjs`. It prints one
 JSON line with each result and its log path. A failed check also prints its last log lines on stderr.
 
-Dependency direction: `adapter/inbound -> core or application -> domain`. `src/composition` connects the layers.
+Dependency direction: `adapter/inbound -> core or application -> domain`. `src/composition` connects the layers
+and builds the kernel; `src/kernel` names neither composition nor an adapter.
 
 ## Read a failure
 

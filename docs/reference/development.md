@@ -22,6 +22,8 @@ GitHub delivery workflow. `AGENTS.md` remains the compact instruction entrypoint
 - `desktop/`: Electron client of the Gateway
 - `crates/outbound/src/adapter/outbound/{app_server,db,filesystem,git,github,telegram}/`: concrete boundaries (package `akra-outbound`)
 - `src/adapter/outbound/`: only the outbound adapter tests that need services or composition
+- `src/kernel/`: the running repository kernel (host thread, runtime, effects, event journal). `src/kernel/mod.rs`
+  reexports the names that an inbound adapter may use
 - `src/composition/`: production dependency wiring
 - `schema/`: checked-in app-server protocol snapshot and provenance, and the exported Akra kernel spec
   `akra-kernel-spec.json` (rewrite it with `bash scripts/refresh_akra_kernel_spec.sh` after a kernel
@@ -111,7 +113,7 @@ checks host executable trust/ACL behavior, which can legitimately reject a devel
 mutable Node or package-manager install. The full `cargo test --locked` suite remains Ubuntu/CI-owned
 because many subprocess and filesystem tests intentionally assume a POSIX host.
 
-The kernel simulation test (`src/composition/kernel_host/simulation.rs`) runs the real kernel host
+The kernel simulation test (`src/kernel/kernel_host/simulation.rs`) runs the real kernel host
 with a fake clock, fake effect executor, and fake app-server, and checks kernel invariants for 24
 seeds on every `cargo test`. Run more seeds with `AKRA_SIM_SEEDS=<count>`, and reproduce a reported
 failure with `AKRA_SIM_SEED=<seed> cargo test --locked kernel_simulation`.

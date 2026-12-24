@@ -70,7 +70,7 @@ With Rust installed, run this from the repository root. You can skip Desktop set
 cargo test --locked --lib kernel_simulation_replay_fixture_or_file
 ```
 
-The test feeds [a recorded sequence of inputs](src/composition/kernel_host/simulation/replay/fixtures/manual-turn-v1.json)
+The test feeds [a recorded sequence of inputs](src/kernel/kernel_host/simulation/replay/fixtures/manual-turn-v1.json)
 to the real repository kernel with a simulated clock and worker. It checks that a manual turn
 finishes and automatic follow-up stops. Expect one passing test. No model request is sent.
 [Replay guide](docs/validation/kernel-scenario-replay.md)

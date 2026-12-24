@@ -33,15 +33,14 @@ use crate::application::port::inbound::stored_command_port::issue_confirmation::
     IssueConfirmationBinding, IssueConfirmationIntent, IssueConfirmationTarget,
     VerifiedHumanConfirmation,
 };
-use crate::composition::kernel_host::{
-    KernelCallError, KernelClientHandle, KernelCommandOutcome, KernelCommandSender,
-    KernelHostEvent, ParallelHostView,
-};
-use crate::composition::native_client_runtime::{KernelClientCommand, StoredCommandEnd};
 use crate::composition::production::{delegation_runtime, delegation_store};
 use crate::composition::repository_kernel::RepositoryKernelRegistry;
 use crate::domain::issue_automation::collection::IssueCollectionQuery;
 use crate::domain::kernel_event::KernelCommandDescriptor;
+use crate::kernel::{
+    KernelCallError, KernelClientCommand, KernelClientHandle, KernelCommandOutcome,
+    KernelCommandSender, KernelHostEvent, ParallelHostView, StoredCommandEnd,
+};
 use crate::kernel_protocol::{
     AttachRequest, AttachResponse, CommandRejection, CommandRequest, CommandResponse,
     CommandResult, ERROR_INVALID_PARAMS, ERROR_KERNEL_TIMEOUT, ERROR_KERNEL_UNAVAILABLE,
@@ -1314,11 +1313,11 @@ mod tests {
     use crate::application::port::inbound::stored_command_port::task_evidence::{
         PrepareTaskEvidenceRequest, WaiveTaskCriterionRequest,
     };
-    use crate::composition::kernel_host::KernelHost;
-    use crate::composition::native_client_runtime::tests::recording_runtime_for_test;
     use crate::domain::issue_automation::IssueAutomationBindingId;
     use crate::domain::issue_automation::collection::{IssueCollectionItem, IssueCollectionPage};
     use crate::domain::issue_work::{IssueProjectScope, IssueProvider, IssueReference};
+    use crate::kernel::kernel_host::KernelHost;
+    use crate::kernel::native_client_runtime::tests::recording_runtime_for_test;
 
     fn waiver_request() -> WaiveTaskCriterionRequest {
         WaiveTaskCriterionRequest {
@@ -1590,7 +1589,7 @@ mod tests {
 
     #[tokio::test]
     async fn policy_query_uses_the_host_workspace_without_starting_collection_or_turns() {
-        use crate::composition::native_client_runtime::tests::recording_runtime_with_issue_queries_for_test;
+        use crate::kernel::native_client_runtime::tests::recording_runtime_with_issue_queries_for_test;
 
         struct Workspace(std::path::PathBuf);
         impl Drop for Workspace {

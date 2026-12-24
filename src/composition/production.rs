@@ -105,6 +105,7 @@ use crate::application::service::parallel_mode::admin::ParallelModeAdminService;
 use crate::application::service::parallel_mode::{
     ParallelModeService, PrValidationSchedulerConfig, PrValidationSchedulerRuntime,
     PrValidationSchedulerService, control_plane::ParallelModeControlPlaneComposition,
+    parallel_mode_integration_branch_for_repo,
 };
 use crate::application::service::planning::{
     PlanningAdminFacadeService, PlanningControlFacadeService, PlanningControlService,
@@ -119,8 +120,9 @@ use crate::application::service::startup_service::StartupService;
 use crate::application::service::stored_command::StoredCommandService;
 use crate::application::service::task_verification::TaskVerificationHandle;
 use crate::application::service::work_context::WorkContextService;
-use crate::composition::native_client_runtime::NativeClientRuntime;
+use crate::core::app::{GithubReviewPollingSetupMode, GithubReviewPollingSetupRequest};
 use crate::domain::github_review::GithubPullRequestTarget;
+use crate::kernel::native_client_runtime::NativeClientRuntime;
 
 mod delivery_evidence;
 pub(crate) use delivery_evidence::task_delivery_evidence_for_workspace;
@@ -1211,7 +1213,7 @@ fn recover_issue_interventions_in_primary_checkout(workspace_dir: &str) -> Resul
 
 /// Only the OS owner of this exact repository may restore an open admission graph.
 #[cfg(test)]
-pub(in crate::composition) fn restore_native_tui_issue_bindings(
+pub(crate) fn restore_native_tui_issue_bindings(
     kernel_lock: Option<&RepositoryKernelLock>,
     target: &RepositoryKernelTarget,
     pause: &crate::application::service::issue_binding_pause::IssueBindingPauseService,
@@ -1435,7 +1437,7 @@ pub(crate) fn build_headless_kernel_runtime(
         runtime.attach_pr_creation_offers(offers);
     }
     runtime.attach_feature(Box::new(
-        super::task_evidence_outbox::TaskEvidenceFeature::new(super::task_evidence::build(
+        crate::kernel::task_evidence_outbox::TaskEvidenceFeature::new(super::task_evidence::build(
             workspace_dir,
         )),
     ));
@@ -1470,6 +1472,7 @@ impl NativeApplicationAssembly {
             self.conversation,
             self.parallel,
             self.turn_options,
+            load_github_review_polling_setup,
         );
         (runtime, self.issue_work_steering)
     }
@@ -1565,14 +1568,32 @@ fn maintain_prompt_logs_best_effort(workspace_dir: &str, capture_enabled: bool) 
     }
 }
 
-pub(crate) fn build_github_review_poller_service(
-    repo_root: &Path,
-) -> Result<GithubReviewPollerService> {
+fn load_github_review_polling_setup(
+    request: &GithubReviewPollingSetupRequest,
+) -> Result<Option<(GithubPullRequestTarget, GithubReviewPollerService)>> {
+    let workspace = Path::new(&request.workspace_directory);
+    match &request.mode {
+        GithubReviewPollingSetupMode::Explicit { target } => {
+            let service = build_github_review_poller_service(workspace)?;
+            Ok(Some((target.clone(), service)))
+        }
+        GithubReviewPollingSetupMode::Discover => {
+            let integration_branch = parallel_mode_integration_branch_for_repo(
+                &GitParallelModeRuntimeAdapter::new(),
+                &request.workspace_directory,
+            )
+            .map_err(anyhow::Error::msg)?;
+            discover_github_review_poller_service_for_current_branch(workspace, &integration_branch)
+        }
+    }
+}
+
+fn build_github_review_poller_service(repo_root: &Path) -> Result<GithubReviewPollerService> {
     let adapter = GithubReviewPollerAdapter::from_local_github_credentials(repo_root)?;
     Ok(compose_pr_review_poller(repo_root, adapter))
 }
 
-pub(crate) fn discover_github_review_poller_service_for_current_branch(
+fn discover_github_review_poller_service_for_current_branch(
     repo_root: &Path,
     base_branch: &str,
 ) -> Result<Option<(GithubPullRequestTarget, GithubReviewPollerService)>> {

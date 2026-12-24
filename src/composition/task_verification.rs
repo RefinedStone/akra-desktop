@@ -10,9 +10,9 @@ use crate::adapter::outbound::git::task_verification::GitTaskVerificationRunnerA
 use crate::application::service::task_verification::{
     TaskVerificationDependencies, TaskVerificationHandle, TaskVerificationService, VerificationWake,
 };
-use crate::composition::native_client_runtime::NativeClientRuntime;
-use crate::composition::native_client_runtime::feature::KernelFeature;
-use crate::composition::native_client_runtime::journal::KernelJournal;
+use crate::kernel::native_client_runtime::NativeClientRuntime;
+use crate::kernel::native_client_runtime::feature::KernelFeature;
+use crate::kernel::native_client_runtime::journal::KernelJournal;
 
 const FEATURE_NAME: &str = "task_verification";
 
@@ -45,7 +45,7 @@ impl KernelFeature for TaskVerificationFeature {
 }
 
 /// 검증을 런타임의 것으로 만든다. 실패하면 붙이지 않고 그 서비스를 닫는다.
-pub(in crate::composition) fn attach(
+pub(crate) fn attach(
     runtime: &mut NativeClientRuntime,
     service: Arc<TaskVerificationService>,
     handle: &TaskVerificationHandle,
@@ -69,7 +69,7 @@ pub(in crate::composition) fn attach(
 }
 
 /// 저장소 커널 owner 만 부른다. 실패하면 검증은 쓸 수 없고(fail-closed) recipe 가 있는 완료는 보류된다.
-pub(in crate::composition) fn attach_owned(
+pub(crate) fn attach_owned(
     runtime: &mut NativeClientRuntime,
     handle: &TaskVerificationHandle,
     build: impl FnOnce(VerificationWake) -> Result<Arc<TaskVerificationService>>,
@@ -105,8 +105,10 @@ pub(crate) fn build(
             authority: store,
             runner: Arc::new(GitTaskVerificationRunnerAdapter::new()),
             spawn: Arc::new(|work, recover| {
-                super::core_effect_worker::try_spawn_worker_with_panic_fallback(work, recover)
-                    .map(|_| ())
+                crate::kernel::core_effect_worker::try_spawn_worker_with_panic_fallback(
+                    work, recover,
+                )
+                .map(|_| ())
             }),
             wake,
         })?

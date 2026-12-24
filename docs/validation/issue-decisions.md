@@ -143,6 +143,6 @@ default/arbiter 답, 잘못된 확인 참조, 주체와 confirmation이 맞지 �
 - 질문한 연결(`asked_by`)의 답은 `own_issue_question`으로 거절한다. 답에는 검증된 사람 확인이 필요하다.
 - 사람의 답은 IA4-1의 재개 claim으로 같은 thread에 한 번 간다. 결과 모름은 자동 재전송하지 않는다.
 
-검증: `src/composition/kernel_host/simulation/issue_decision/agent_question.rs`의 커널 시뮬레이션 시험과
+검증: `src/kernel/kernel_host/simulation/issue_decision/agent_question.rs`의 커널 시뮬레이션 시험과
 `src/application/service/issue_coordinator/tests/execution_questions/agent_ask.rs`의 서비스 시험.
 가짜 실행기를 쓰며 모델 턴이 없다.

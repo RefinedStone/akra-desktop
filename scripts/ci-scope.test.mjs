@@ -168,7 +168,7 @@ test("portable native selectors cover host verification through the actual Windo
     "task_evidence_outbox::tests::host_verification_",
     "application::service::task_verification::tests::",
     "application::service::task_evidence::tests::verification::",
-    "composition::native_client_runtime::task_verification_tests::",
+    "kernel::native_client_runtime::task_verification_tests::",
     "composition::kernel_command_execution::tests::task_verification::",
     "trusted_executable::fingerprint::tests::",
     "subprocess::controlled::tests::",
@@ -221,7 +221,7 @@ test("portable native selectors cover immutable evidence policy and the delivery
     "composition::production::delivery_evidence::tests::",
     "domain::planning::delivery_evidence::",
     "application::service::task_delivery_evidence::tests::",
-    "composition::kernel_host::simulation::issue_decision::human_confirmation::autonomy::",
+    "kernel::kernel_host::simulation::issue_decision::human_confirmation::autonomy::",
     "sqlite_issue_automation_store::autonomy::tests::",
     "application::service::issue_coordinator::tests::auto_delivery::",
     "application::service::issue_coordinator::tests::autonomy::",
@@ -291,8 +291,8 @@ test("portable native selectors cover binding pause without rerunning inherited 
     "sqlite_planning_authority_adapter::work_orders::tests::permits::action::",
     "adapter::outbound::issue_assessment_model::tests::denied_actual_dispatch_never_falls_back_to_an_unguarded_backend",
     "kernel_protocol::issue_binding_pause::",
-    "composition::native_client_runtime::tests::binding_pause::",
-    "composition::kernel_host::simulation::issue_decision::human_confirmation::binding_pause::",
+    "kernel::native_client_runtime::tests::binding_pause::",
+    "kernel::kernel_host::simulation::issue_decision::human_confirmation::binding_pause::",
     "kernel_events::tests::binding_pause_receipt_deduplicates_after_retention_and_rejects_changed_payload",
   ]) {
     for (const [platform, filters] of selectors) {
