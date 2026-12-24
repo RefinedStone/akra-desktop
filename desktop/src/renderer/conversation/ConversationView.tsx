@@ -644,7 +644,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
     [],
   );
 
-  const loadOlder = async () => {
+  const readOlder = async () => {
     setOlderError(null);
     setLoadingOlder(true);
     followBottom.current = false;
@@ -658,18 +658,24 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
       // 앞에 붙은 턴이 없으면 돌아갈 자리도 없다. 남겨 두면 새 출력을 더 따라가지 않는다.
       const index = conversationStore.getState().transcript?.turns.findIndex((turn) => turn.id === anchor) ?? -1;
       if (index <= 0) anchorTurnId.current = null;
+      olderRead.current = null;
       setLoadingOlder(false);
     }
   };
+  /** 이전 쪽을 읽는다. 이미 읽는 중이면 그 읽기를 함께 기다린다. */
+  const olderRead = useRef<Promise<void> | null>(null);
+  const loadOlder = () => olderRead.current ??= readOlder();
 
   // 대화는 최근 턴부터 한 페이지씩 읽는다. 읽은 턴에 없는 글은 이전 턴을 더 읽으며 찾는다.
   const sought = useRef("");
   sought.current = findOpen ? query.trim() : "";
   // 화면을 떠나면 이전 턴을 더 읽지 않는다.
   useEffect(() => () => { sought.current = ""; }, []);
+  /** 이전 턴에서 찾아 달라고 한 글이다. 찾는 중에 다른 글을 찾아 달라고 하면 그 글로 이어서 찾는다. */
+  const olderNeedle = useRef("");
   const findInOlder = async () => {
-    const needle = sought.current;
-    if (!needle || findingOlder || loadingOlder) return;
+    olderNeedle.current = sought.current;
+    if (!olderNeedle.current || findingOlder) return;
     setFindingOlder(true);
     try {
       for (;;) {
@@ -678,8 +684,9 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
         if (!cursor) return;
         await loadOlder();
         const after = conversationStore.getState().transcript;
-        // 찾는 글이나 스레드가 바뀌었거나, 더 읽지 못했으면 그만둔다.
-        if (sought.current !== needle || after?.threadId !== before.threadId || after.olderTurnsCursor === cursor) return;
+        const needle = sought.current;
+        // 찾는 글만 바꾸었거나, 스레드가 바뀌었거나, 더 읽지 못했으면 그만둔다.
+        if (!needle || needle !== olderNeedle.current || after?.threadId !== before.threadId || after.olderTurnsCursor === cursor) return;
         // 앞에 붙은 턴만 센다. 읽는 동안 온 새 답은 이전 턴이 아니다.
         const added = findTurns(after.turns.slice(0, after.turns.findIndex((turn) => turn.id === before.turns[0]?.id)), needle).length;
         if (added > 0) {
@@ -741,7 +748,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
             {matches.length > 0 ? `턴 ${matchAt + 1}/${matches.length}` : unreadOlder ? `최근 ${turns.length}턴에 없음` : query.trim() ? "없음" : ""}
           </span>
           {unreadOlder && (
-            <button type="button" className="ghost" title={olderError ?? "아직 읽지 않은 이전 턴을 읽으며 찾습니다"} disabled={findingOlder || loadingOlder} data-testid="find-older"
+            <button type="button" className="ghost" title={olderError ?? "아직 읽지 않은 이전 턴을 읽으며 찾습니다"} disabled={findingOlder} data-testid="find-older"
               onClick={(event) => {
                 // 다 읽으면 이 단추가 사라지므로 포커스를 입력에 둔다.
                 event.currentTarget.parentElement?.querySelector("input")?.focus();

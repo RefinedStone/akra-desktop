@@ -128,6 +128,10 @@ function searchEntry({ thread, snippet }: ThreadSearchResult, term: string, onOp
   };
 }
 
+function inFirstMessage({ thread, snippet }: ThreadSearchResult): boolean {
+  return thread.preview.replace(/\s+/g, " ").includes(snippet.replace(/^\.\.\. | \.\.\.$/g, ""));
+}
+
 function Snippet({ text, term }: { text: string; term: string }) {
   const match = matchRanges(text, term.toLowerCase())[0];
   return <span className="palette-snippet">{match ? <>{text.slice(0, match.start)}<mark>{text.slice(match.start, match.end)}</mark>{text.slice(match.end)}</> : text}</span>;
@@ -162,8 +166,8 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion 
     return [...paletteCommands(onOpenThread), ...tools, ...chat, ...dots, ...threads]
       .filter((entry) => entry.label.toLowerCase().includes(needle) || entry.matches?.(needle)).slice(0, PALETTE_LIMIT);
   }, [folders, query, onOpenThread, startChat, panels]);
-  // 이름으로 이미 찾은 스레드는 한 번만 보인다.
-  const found = useMemo(() => (hits ?? []).filter(({ thread }) => !named.some(({ id }) => id === thread.id)).map((hit) => searchEntry(hit, term, onOpenThread)), [hits, named, term, onOpenThread]);
+  // 이름은 대개 첫 글이다. 이름으로 찾은 스레드의 첫 글에서 찾은 줄은 다시 보이지 않는다.
+  const found = useMemo(() => (hits ?? []).filter((hit) => !named.some(({ id }) => id === hit.thread.id) || !inFirstMessage(hit)).map((hit) => searchEntry(hit, term, onOpenThread)), [hits, named, term, onOpenThread]);
   const entries = [...named, ...found];
   const close = () => useUiStore.setState({ overlay: null });
   const run = (entry: PaletteEntry | undefined) => {
