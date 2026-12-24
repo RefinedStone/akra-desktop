@@ -189,10 +189,12 @@ $grantId = Read-Host 'Desktop에서 발급한 grant ID'
 $nodeId = Read-Host '공유 루트 node ID'
 $inputJson = @{ grant_id = $grantId; node_id = $nodeId } | ConvertTo-Json -Compress
 
-akra extensions call akra.storage-analysis shared_get_node --scope local_user --thread-id $threadId --input $inputJson --json
-akra extensions call akra.storage-analysis shared_list_children --scope local_user --thread-id $threadId --input $inputJson --json
-akra extensions call akra.storage-analysis shared_find_hotspots --scope local_user --thread-id $threadId --input $inputJson --json
+$inputJson | akra extensions call akra.storage-analysis shared_get_node --scope local_user --thread-id $threadId --input - --json
+$inputJson | akra extensions call akra.storage-analysis shared_list_children --scope local_user --thread-id $threadId --input - --json
+$inputJson | akra extensions call akra.storage-analysis shared_find_hotspots --scope local_user --thread-id $threadId --input - --json
 ```
+
+`--input -`는 표준 입력에서 JSON을 읽습니다. Windows PowerShell 5.1은 프로그램 인자 안의 큰따옴표를 지우므로 JSON을 인자로 넘기지 않습니다.
 
 `--thread-id`는 같은 연결에서 서버의 `thread/resume` 응답을 검증하며 `excludeTurns: true`를 사용합니다. 새 모델 턴을 시작하지 않습니다. ID가 다르거나 서버가 확인하지 못하면 공유 조회를 허용하지 않습니다. 임의 경로나 cwd로 grant를 보완하지 않습니다.
 
