@@ -628,7 +628,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
     setOlderError(null);
     setLoadingOlder(true);
     followBottom.current = false;
-    const anchor = turns[0]?.id ?? null;
+    const anchor = conversationStore.getState().transcript?.turns[0]?.id ?? null;
     anchorTurnId.current = anchor;
     try {
       await onLoadOlder();
@@ -642,12 +642,43 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
     }
   };
 
+  // 대화는 최근 턴부터 한 페이지씩 읽는다. 읽은 턴에 없는 글은 이전 턴을 더 읽으며 찾는다.
+  const sought = useRef("");
+  sought.current = findOpen ? query.trim() : "";
+  const [findingOlder, setFindingOlder] = useState(false);
+  const findInOlder = async () => {
+    const needle = sought.current;
+    if (!needle || findingOlder || loadingOlder) return;
+    setFindingOlder(true);
+    try {
+      for (;;) {
+        const before = conversationStore.getState().transcript;
+        const cursor = before?.olderTurnsCursor;
+        if (!cursor) return;
+        await loadOlder();
+        const after = conversationStore.getState().transcript;
+        // 찾는 글이나 스레드가 바뀌었거나, 더 읽지 못했으면 그만둔다.
+        if (sought.current !== needle || after?.threadId !== before.threadId || after.olderTurnsCursor === cursor) return;
+        const added = findTurns(after.turns, needle).length - findTurns(before.turns, needle).length;
+        if (added > 0) {
+          // 새로 찾은 것 가운데 보던 자리에 가장 가까운 턴으로 간다.
+          requestAnimationFrame(() => goToMatchRef.current(added - 1));
+          return;
+        }
+      }
+    } finally {
+      setFindingOlder(false);
+    }
+  };
+
   if (transcriptError) {
     return <p className="error empty">{transcriptError}</p>;
   }
   if (!transcript) {
     return <p className="muted empty">불러오는 중…</p>;
   }
+
+  const unreadOlder = query.trim() !== "" && transcript.olderTurnsCursor !== null;
 
   const onScroll = () => {
     const element = scrollRef.current;
@@ -677,14 +708,25 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                 event.preventDefault();
-                goToMatch(matchAt + (event.shiftKey ? -1 : 1));
+                if (matches.length === 0) void findInOlder();
+                else goToMatch(matchAt + (event.shiftKey ? -1 : 1));
               }
             }}
             data-testid="find-input"
           />
           <span className="find-count" data-testid="find-count">
-            {matches.length > 0 ? `턴 ${matchAt + 1}/${matches.length}` : query.trim() ? "없음" : ""}
+            {matches.length > 0 ? `턴 ${matchAt + 1}/${matches.length}` : unreadOlder ? `최근 ${turns.length}턴에 없음` : query.trim() ? "없음" : ""}
           </span>
+          {unreadOlder && (
+            <button type="button" className="ghost" title={olderError ?? "아직 읽지 않은 이전 턴을 읽으며 찾습니다"} disabled={findingOlder || loadingOlder} data-testid="find-older"
+              onClick={(event) => {
+                // 다 읽으면 이 단추가 사라지므로 포커스를 입력에 둔다.
+                event.currentTarget.parentElement?.querySelector("input")?.focus();
+                void findInOlder();
+              }}>
+              {findingOlder ? "이전 턴에서 찾는 중…" : olderError ? "읽지 못함 · 다시 시도" : "이전 턴에서 찾기"}
+            </button>
+          )}
           <button type="button" className="ghost" title="이전 (⇧⏎)" onClick={() => goToMatch(matchAt - 1)} disabled={matches.length === 0}>
             이전
           </button>
