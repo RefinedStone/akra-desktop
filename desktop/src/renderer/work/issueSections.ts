@@ -23,13 +23,23 @@ export function splitBody(labels: readonly string[], body: string): IssueSection
     from = at + 1;
     return at;
   });
-  if (heads.length === 0 || heads.includes(-1) || lines.slice(0, heads[0]).some((line) => line.trim())) return [{ label: null, head: "", value: body }];
+  if (heads.length === 0 || heads.includes(-1) || lines.slice(0, heads[0]).some((line) => line.trim())) return oneField(body);
   return unique.map((label, index) => ({
     label,
     head: lines[heads[index]!] + GAP,
     value: lines.slice(heads[index]! + 1, heads[index + 1]).join("\n").replace(/^\n+|\n+$/g, ""),
   }));
 }
+
+/** 이미 있는 이슈의 본문을 나눈다. 합친 글이 원문과 다르거나 한 줄 칸에 여러 줄이 있으면 나누지 않는다. 고치지 않은 글이 바뀌면 안 된다. */
+export function splitExisting(inputs: IssueDraftTemplate["requiredInputs"], requiredSections: readonly string[], body: string): IssueSection[] {
+  const sections = splitBody([...inputs.map((input) => input.label), ...requiredSections], body);
+  const oneLine = new Set(inputs.filter(({ kind }) => kind === "input" || kind === "dropdown").map(({ label }) => label.trim()));
+  const same = composeBody(sections).trimEnd() === body.trimEnd() && !sections.some(({ label, value }) => label !== null && oneLine.has(label) && value.includes("\n"));
+  return same ? sections : oneField(body);
+}
+
+export const oneField = (body: string): IssueSection[] => [{ label: null, head: "", value: body }];
 
 export function composeBody(sections: readonly IssueSection[]): string {
   if (sections[0]?.label === null) return sections[0].value;

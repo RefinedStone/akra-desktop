@@ -11,11 +11,11 @@ import {
   type IssueCreationPreview, type IssueCreationPublished, type IssueCreationTarget,
 } from "./issueCreation";
 import {
-  cancelledByUser, expectedLabels, issueReadinessDisplay, shiftSpans, validationErrorText, type IssueDraftSpan, type IssueDraftValidationError,
+  cancelledByUser, expectedLabels, shiftSpans, validationErrorText, type IssueDraftSpan, type IssueDraftValidationError,
 } from "./issueDraft";
-import { IssueReadinessPanel } from "./IssueReadinessPanel";
+import { IssueAutomationForecast } from "./IssueReadinessPanel";
 import { addMissingSections, composeBody, splitBody, templateChanged } from "./issueSections";
-import { IssueWriteStep, type IssueWriting } from "./IssueWriteStep";
+import { IssueWriteStep, writingStatus, type IssueWriting } from "./IssueWriteStep";
 import type { GatewayRequest } from "./notionHub";
 import { newValidationId, ValidationCancel } from "./ValidationCancel";
 import "./IssueDraftPanel.css";
@@ -236,7 +236,7 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
     setTried(true);
     root.current?.querySelector<HTMLElement>(".issue-create-field:has(b, i) :is(input, textarea, select), .issue-create-asks")?.focus();
   };
-  const status = stale ? { text: "쓰는 동안 템플릿이 바뀌었습니다. 다시 읽어도 쓰던 글은 남습니다.", warn: true } : writingStatus(draft, strict, canReview);
+  const status = stale ? { text: "쓰는 동안 템플릿이 바뀌었습니다. 다시 읽어도 쓰던 글은 남습니다.", warn: true } : writingStatus(draft, strict, canReview, "만들");
   const approvedNow = Boolean(reviewing && preview?.approval && sameCreationApproval(reviewing.approval, preview.approval));
   const blockedReasons = blocked.length > 0 && <ul className="issue-create-warn" data-testid="issue-draft-errors">
     {blocked.map((each, index) => <li key={index}>{validationErrorText(each)}</li>)}
@@ -275,14 +275,14 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
                 <p className="muted">이 내용이 {name} 에 그대로 올라갑니다.</p>
                 <SharedCopyView copy={reviewing.copy} />
                 {blockedReasons}
-                <details className="issue-create-auto" data-testid="issue-create-auto">
-                  <summary><Icon name="bolt" size={13} />만든 뒤 자동화: {automationLine(preview)}</summary>
-                  <IssueReadinessPanel result={draft?.readiness} pending={preview === null && error === null} labels={labelInput} disabled={busy}
-                    onLabelsChange={(value) => { setPreview(null); setLabelInput(value); }}
-                    onRefresh={() => { setPreview(null); setRefresh((value) => value + 1); }} />
-                </details>
-              </> : <IssueWriteStep opened={opened} writing={writing} body={body} preview={draft} strict={strict} disabled={busy}
-                onTitle={editTitle} onSection={editSection} onSpans={changeSpans} onNotice={setNotice} />}
+                <IssueAutomationForecast label="만든 뒤 자동화" result={draft?.readiness} pending={preview === null && error === null} labels={labelInput} disabled={busy}
+                  onLabelsChange={(value) => { setPreview(null); setLabelInput(value); }}
+                  onRefresh={() => { setPreview(null); setRefresh((value) => value + 1); }} />
+              </> : <>
+                {intent.predecessorIntentId && <p className="muted" data-testid="issue-create-predecessor">앞에 쓴 이슈와 별도의 새 이슈를 만듭니다.</p>}
+                <IssueWriteStep opened={opened} writing={writing} body={body} preview={draft} strict={strict} disabled={busy}
+                  onTitle={editTitle} onSection={editSection} onSpans={changeSpans} onNotice={setNotice} />
+              </>}
             </div>
             <footer className="issue-create-bar" data-testid="issue-create-status" data-status={creationStatus(intent)}>
               <div>{error || notice ? messages
@@ -299,21 +299,4 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
           </>}
     </aside>
   );
-}
-
-function writingStatus(draft: IssueCreationPreview["preview"] | null, strict: boolean, canReview: boolean): { text: string; warn: boolean } {
-  if (!draft) return { text: "검사하는 중…", warn: false };
-  if (draft.status === "needs_confirmation") return { text: `가린 글 ${draft.spanIndexes.length}개의 처리를 고르세요.`, warn: true };
-  if (draft.status === "invalid_span") return { text: `가린 글 ${draft.spanIndex + 1}의 범위가 맞지 않습니다. 지우고 다시 가리세요.`, warn: true };
-  if (draft.validatorAbsent) return { text: "검증기가 없어서 만들 수 없습니다. 템플릿을 고치세요.", warn: true };
-  const count = draft.errors.length;
-  if (count > 0) return strict ? { text: `고칠 것 ${count}개`, warn: true } : { text: `필수 ${count}칸을 채우세요.`, warn: false };
-  return canReview ? { text: "만들 수 있습니다. 아직 보내지 않았습니다.", warn: false } : { text: "지금은 만들 수 없습니다. 이 화면을 닫고 다시 여세요.", warn: true };
-}
-
-function automationLine(preview: IssueCreationPreview | null): string {
-  const display = issueReadinessDisplay(preview?.preview.readiness, preview === null);
-  if (display.status === "pending") return "검사하는 중…";
-  if (display.status === "unavailable") return "결과 없음";
-  return display.status === "assessed" ? display.assessment.modeSummary : display.summary;
 }

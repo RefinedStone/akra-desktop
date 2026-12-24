@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addMissingSections, composeBody, sectionStart, splitBody, templateChanged } from "./issueSections";
+import { addMissingSections, composeBody, sectionStart, splitBody, splitExisting, templateChanged } from "./issueSections";
 
 const SCAFFOLD = "### 현상\n\n\n\n### 확인\n\n- [ ] 다시 해 보았다\n\n### 완료 기준\n\n\n";
 
@@ -41,4 +41,15 @@ it("다시 읽은 템플릿의 새 섹션은 끝에 더해서 있던 글의 자�
   const after = addMissingSections(before, splitBody(["완료 기준", "현상"], "### 완료 기준\n\n\n\n### 현상\n\n\n"));
   expect(after.map(({ label, value }) => [label, value])).toEqual([["현상", "재고가 -1"], ["완료 기준", ""]]);
   expect(sectionStart(after, 0)).toBe(sectionStart(before, 0));
+});
+
+it("이미 있는 본문은 합친 글이 원문과 같을 때만 나눈다", () => {
+  const inputs = [{ label: "버전", kind: "input", options: [] }];
+  const labels = (body: string) => splitExisting(inputs, ["현상"], body).map(({ label }) => label);
+  expect(labels("### 버전\n\n1.2\n\n### 현상\n\n재고가 -1")).toEqual(["버전", "현상"]);
+  // 제목 바로 다음 줄의 글, 셋 이상의 빈 줄, 한 줄 칸의 여러 줄은 나누면 글이 바뀐다.
+  for (const body of ["### 버전\n1.2\n### 현상\n재고가 -1", "### 버전\n\n1.2\n\n\n\n### 현상\n\n재고가 -1", "### 버전\n\n1.2\n1.3\n\n### 현상\n\n재고가 -1"]) {
+    expect(labels(body)).toEqual([null]);
+    expect(composeBody(splitExisting(inputs, ["현상"], body))).toBe(body);
+  }
 });

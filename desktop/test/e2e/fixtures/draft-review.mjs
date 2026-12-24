@@ -13,28 +13,37 @@ export function reviewRequest(params, evaluate) {
   Object.assign(reviewJob, { state: "running", can_cancel: true, reason: null });
   return reviewJob;
 }
-export async function exerciseReview({panel, issue, approve, body, check, until}) {
+/** 검토는 두 번째 단계에 있다. 쓰기로 돌아가도 맡긴 검토는 남는다. */
+export async function exerciseReview({panel, issue, body, check, until, toReview, toWrite}) {
   const request = panel.getByRole("button", { name: "공유본 검토 요청" });
   const refresh = panel.getByRole("button", { name: "검토 결과 확인" });
   const apply = panel.getByRole("button", { name: "권고 적용" });
+  const publish = panel.getByTestId("issue-draft-publish");
+  await toReview();
   check("review only starts on request", !issue.requests.some(entry => entry.method === "akra/issue/review"));
-  await approve.check();
+  await panel.getByTestId("issue-draft-advice").locator("summary").click();
   await request.click();
   await panel.getByRole("button", { name: "검토 취소" }).click();
-  check("cancel is visible and does not invalidate publication", await until(async () => (await panel.innerText()).includes("fixture cancellation")) && await approve.isChecked());
+  check("cancel is visible and does not invalidate publication", await until(async () => (await panel.innerText()).includes("fixture cancellation")) && await publish.isEnabled());
   await request.click();
+  await refresh.waitFor();
+  await toWrite();
   const before = await body.inputValue();
   await body.fill(before + "new edit");
   Object.assign(reviewJob, { state: "succeeded", can_cancel: false });
+  await toReview();
   await refresh.click();
   await apply.waitFor();
-  check("a late recommendation cannot replace a newer edit", await apply.isDisabled() && (await body.inputValue()).endsWith("new edit"));
+  check("a late recommendation cannot replace a newer edit", await apply.isDisabled());
   await request.click();
   Object.assign(reviewJob, { state: "succeeded", can_cancel: false });
   await refresh.click();
-  await approve.check();
+  await until(() => apply.isEnabled());
   await apply.click();
-  check("applying the recommendation invalidates approval and preserves private text", !(await approve.isChecked()) && (await body.inputValue()) === (before + "new edit").replace("run with", "reproduce with"));
-  check("the revised preview keeps both masks", await until(async () => (await panel.getByTestId("issue-draft-shared-body").innerText()).includes("reproduce with [removed]")) && (await panel.getByTestId("issue-draft-span").count()) === 2);
+  check("applying the recommendation returns to writing and preserves private text", await until(async () => await body.isVisible()) && (await body.inputValue()) === (before + "new edit").replace("run with", "reproduce with"));
+  check("the recommendation keeps both masks", (await panel.getByTestId("issue-draft-span").count()) === 2);
+  await toReview();
+  check("the new shared copy has the recommendation and hides the secret", (await panel.getByTestId("issue-create-copy").innerText()).includes("reproduce with [removed]"));
   check("review does not publish", !issue.requests.some(entry => entry.method === "akra/issue/publish"));
+  await toWrite();
 }
