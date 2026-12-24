@@ -157,6 +157,10 @@ describe("drafts that survive a restart (#2839)", () => {
       expect(ui.storedDrafts()).toEqual({ "dot:d1": "dot text" });
       ui.handOffToNewThread("moved text");
       expect(ui.storedDrafts()[ui.HOME_DRAFT]).toBe("moved text");
+      ui.setDraft(ui.HOME_DRAFT, "typed prompt");
+      ui.handOffToNewThread("moved text");
+      ui.handOffToNewThread("moved text");
+      expect(ui.storedDrafts()[ui.HOME_DRAFT]).toBe("typed prompt\n\nmoved text");
     } finally {
       Object.assign(window, { localStorage: original });
     }

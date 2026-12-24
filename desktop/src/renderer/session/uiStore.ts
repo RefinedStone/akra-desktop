@@ -330,10 +330,12 @@ function saveContents(key: string, text: string, files: readonly FileAttachment[
     memoryOnly: { ...state.memoryOnly, [key]: !saved } }));
 }
 
-/** 글을 새 스레드 화면의 입력창에 채운다. 바로 보내지 않는다. */
+/** 글을 새 스레드 화면의 입력창에 채운다. 바로 보내지 않는다. 쓰던 글이 있으면 그 뒤에 붙인다. */
 export function handOffToNewThread(text: string): void {
   visit({ view: "home" });
-  setDraft(HOME_DRAFT, text);
+  const written = useUiStore.getState().drafts[HOME_DRAFT] ?? "";
+  if (written.includes(text)) return;
+  setDraft(HOME_DRAFT, written.trim() ? `${written}\n\n${text}` : text);
 }
 
 /** 이 폭보다 좁은 창에는 오른쪽 패널과 dot 옆 칸을 함께 둘 자리가 없다. 나중에 연 것만 남긴다. */
