@@ -325,35 +325,6 @@ pub trait GithubAutomationPort: Send + Sync {
         anyhow::bail!("exact frozen-target default branch inspection is unavailable")
     }
 
-    // agent/slot branch를 remote에 push한다. rebase recovery나 retry에서는
-    // `force_with_lease`를 사용해 원격 변경을 무작정 덮어쓰지 않는 안전장치를 유지한다.
-    fn push_branch(&self, repo_root: &str, branch_name: &str, force_with_lease: bool)
-    -> Result<()>;
-
-    fn push_branch_to_remote(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        branch_name: &str,
-        force_with_lease: bool,
-    ) -> Result<()> {
-        self.push_branch(repo_root, branch_name, force_with_lease)
-    }
-
-    // Frozen distributor 결과를 mutable local branch 이름으로 다시 해석하지 않고,
-    // 검증된 commit OID 자체를 remote source branch에 publish한다. 구현하지 않은
-    // adapter가 기존 branch-name push로 조용히 후퇴하면 enqueue 이후 commit drift가
-    // 원격에 노출될 수 있으므로 기본 구현은 명시적으로 실패한다.
-    fn push_frozen_commit_to_branch(
-        &self,
-        _repo_root: &str,
-        _push_remote: &str,
-        _source_commit_sha: &str,
-        _branch_name: &str,
-    ) -> Result<()> {
-        anyhow::bail!("exact frozen-commit push is unavailable")
-    }
-
     fn push_frozen_commit_to_delivery_target(
         &self,
         _repo_root: &str,
@@ -389,34 +360,6 @@ pub trait GithubAutomationPort: Send + Sync {
         anyhow::bail!("exact frozen-target pull request lookup is unavailable")
     }
 
-    // source branch에 대한 PR을 보장한다. 이미 열려 있으면 기존 PR을 반환하고,
-    // 없으면 title/body로 새 PR을 만들어 delivery state가 PR number를 추적할 수 있게 한다.
-    fn ensure_pull_request(
-        &self,
-        // GitHub remote가 설정된 repository root이다.
-        repo_root: &str,
-        // PR target branch이다.
-        base_branch: &str,
-        // PR source branch이다.
-        head_branch: &str,
-        // PR title이다.
-        title: &str,
-        // PR body이다. distributor는 worker result와 validation summary를 여기에 담는다.
-        body: &str,
-    ) -> Result<GithubAutomationPullRequest>;
-
-    fn ensure_pull_request_for_remote(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        base_branch: &str,
-        head_branch: &str,
-        title: &str,
-        body: &str,
-    ) -> Result<GithubAutomationPullRequest> {
-        self.ensure_pull_request(repo_root, base_branch, head_branch, title, body)
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn ensure_pull_request_for_delivery_target(
         &self,
@@ -431,25 +374,6 @@ pub trait GithubAutomationPort: Send + Sync {
         anyhow::bail!("exact frozen-target pull request ensure is unavailable")
     }
 
-    // 이미 알고 있는 PR number의 현재 상태를 다시 읽는다. blocked/retry/recovery 흐름은
-    // 이 값을 통해 PR이 여전히 같은 head/base를 가리키는지 확인한다.
-    fn inspect_pull_request(
-        &self,
-        // repository root이다.
-        repo_root: &str,
-        // 조회할 PR number이다.
-        pr_number: u64,
-    ) -> Result<GithubAutomationPullRequest>;
-
-    fn inspect_pull_request_for_remote(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        pr_number: u64,
-    ) -> Result<GithubAutomationPullRequest> {
-        self.inspect_pull_request(repo_root, pr_number)
-    }
-
     fn inspect_pull_request_for_delivery_target(
         &self,
         _repo_root: &str,
@@ -458,36 +382,6 @@ pub trait GithubAutomationPort: Send + Sync {
         _pr_number: u64,
     ) -> Result<GithubAutomationPullRequest> {
         anyhow::bail!("exact frozen-target pull request inspection is unavailable")
-    }
-
-    // integration branch를 push한다. adapter는 local result가 frozen old OID의 후손인지
-    // 확인하고 그 OID에 대한 exact force-with-lease CAS로만 원격 ref를 갱신한다.
-    fn push_integration_branch(
-        &self,
-        repo_root: &str,
-        branch_name: &str,
-        expected_old_commit_sha: &str,
-    ) -> Result<()>;
-
-    fn push_integration_branch_to_remote(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        branch_name: &str,
-        expected_old_commit_sha: &str,
-    ) -> Result<()> {
-        self.push_integration_branch(repo_root, branch_name, expected_old_commit_sha)
-    }
-
-    fn push_integration_branch_to_delivery_target(
-        &self,
-        _repo_root: &str,
-        _push_remote: &str,
-        _credential_redacted_push_url: &str,
-        _branch_name: &str,
-        _expected_old_commit_sha: &str,
-    ) -> Result<()> {
-        anyhow::bail!("exact frozen-target integration push is unavailable")
     }
 
     /// Publish only the result OID that passed the host delivery gate. Implementations must
@@ -505,18 +399,6 @@ pub trait GithubAutomationPort: Send + Sync {
         anyhow::bail!("exact verified integration result push is unavailable")
     }
 
-    // 더 이상 필요 없는 PR을 닫는다. 통합 완료나 recovery cleanup에서 중복 PR을 정리할 때 쓰인다.
-    fn close_pull_request(&self, repo_root: &str, pr_number: u64) -> Result<()>;
-
-    fn close_pull_request_for_remote(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        pr_number: u64,
-    ) -> Result<()> {
-        self.close_pull_request(repo_root, pr_number)
-    }
-
     fn close_pull_request_for_delivery_target(
         &self,
         _repo_root: &str,
@@ -525,15 +407,6 @@ pub trait GithubAutomationPort: Send + Sync {
         _pr_number: u64,
     ) -> Result<()> {
         anyhow::bail!("exact frozen-target pull request close is unavailable")
-    }
-
-    fn remote_branch_head(
-        &self,
-        _repo_root: &str,
-        _push_remote: &str,
-        _branch_name: &str,
-    ) -> Result<Option<String>> {
-        anyhow::bail!("remote branch head inspection is unavailable")
     }
 
     fn remote_branch_head_for_delivery_target(
@@ -565,16 +438,6 @@ pub trait GithubAutomationPort: Send + Sync {
         _tracking_ref: &str,
     ) -> Result<String> {
         anyhow::bail!("isolated frozen-target fetch is unavailable")
-    }
-
-    fn delete_branch_if_unchanged(
-        &self,
-        _repo_root: &str,
-        _push_remote: &str,
-        _branch_name: &str,
-        _expected_sha: &str,
-    ) -> Result<bool> {
-        anyhow::bail!("conditional remote branch cleanup is unavailable")
     }
 
     fn delete_branch_if_unchanged_for_delivery_target(

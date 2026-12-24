@@ -1427,46 +1427,11 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
         run_command("git", ["-C", repo_root, "rev-parse", tracking_ref], None)
             .ok_or_else(|| anyhow::anyhow!("test tracking ref is unavailable"))
     }
-    fn push_branch(
-        &self,
-        repo_root: &str,
-        branch_name: &str,
-        force_with_lease: bool,
-    ) -> anyhow::Result<()> {
-        self.operations
-            .lock()
-            .expect("fake github operations mutex poisoned")
-            .push(format!("push:{branch_name}:{force_with_lease}"));
-        if force_with_lease
-            && let Some(error) = self
-                .force_push_error
-                .lock()
-                .expect("fake github force-push error mutex poisoned")
-                .clone()
-        {
-            anyhow::bail!(error);
-        }
-        if !force_with_lease
-            && let Some(error) = self
-                .source_push_error
-                .lock()
-                .expect("fake github source-push error mutex poisoned")
-                .clone()
-        {
-            anyhow::bail!(error);
-        }
-        let mut args = vec!["push"];
-        if force_with_lease {
-            args.push("--force-with-lease");
-        }
-        args.extend([DEFAULT_PUSH_REMOTE_NAME, branch_name]);
-        run_git_result(Path::new(repo_root), &args)?;
-        Ok(())
-    }
-    fn push_frozen_commit_to_branch(
+    fn push_frozen_commit_to_delivery_target(
         &self,
         repo_root: &str,
         push_remote: &str,
+        _credential_redacted_push_url: &str,
         source_commit_sha: &str,
         branch_name: &str,
     ) -> anyhow::Result<()> {
@@ -1487,19 +1452,11 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
         self.run_boundary_hook(FakeGithubAutomationBoundary::SourcePushed);
         Ok(())
     }
-    fn push_frozen_commit_to_delivery_target(
+    fn ensure_pull_request_for_delivery_target(
         &self,
         repo_root: &str,
-        push_remote: &str,
+        _push_remote: &str,
         _credential_redacted_push_url: &str,
-        source_commit_sha: &str,
-        branch_name: &str,
-    ) -> anyhow::Result<()> {
-        self.push_frozen_commit_to_branch(repo_root, push_remote, source_commit_sha, branch_name)
-    }
-    fn ensure_pull_request(
-        &self,
-        repo_root: &str,
         base_branch: &str,
         head_branch: &str,
         title: &str,
@@ -1586,21 +1543,11 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
         self.run_boundary_hook(FakeGithubAutomationBoundary::PullRequestEnsured);
         Ok(pull_request)
     }
-    fn ensure_pull_request_for_delivery_target(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        _credential_redacted_push_url: &str,
-        base_branch: &str,
-        head_branch: &str,
-        title: &str,
-        body: &str,
-    ) -> anyhow::Result<GithubAutomationPullRequest> {
-        self.ensure_pull_request(repo_root, base_branch, head_branch, title, body)
-    }
-    fn inspect_pull_request(
+    fn inspect_pull_request_for_delivery_target(
         &self,
         _repo_root: &str,
+        _push_remote: &str,
+        _credential_redacted_push_url: &str,
         pr_number: u64,
     ) -> anyhow::Result<GithubAutomationPullRequest> {
         let ensured_base_branch = self
@@ -1796,50 +1743,6 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
             });
         Ok(pull_request)
     }
-    fn inspect_pull_request_for_delivery_target(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        _credential_redacted_push_url: &str,
-        pr_number: u64,
-    ) -> anyhow::Result<GithubAutomationPullRequest> {
-        self.inspect_pull_request(repo_root, pr_number)
-    }
-    fn push_integration_branch(
-        &self,
-        repo_root: &str,
-        branch_name: &str,
-        _expected_old_commit_sha: &str,
-    ) -> anyhow::Result<()> {
-        self.operations
-            .lock()
-            .expect("fake github operations mutex poisoned")
-            .push(format!("push-integration:{branch_name}"));
-        if let Some(error) = self
-            .integration_push_error
-            .lock()
-            .expect("fake github integration-push error mutex poisoned")
-            .clone()
-        {
-            anyhow::bail!(error);
-        }
-        let target_refspec = format!("HEAD:refs/heads/{branch_name}");
-        run_git_result(
-            Path::new(repo_root),
-            &["push", DEFAULT_PUSH_REMOTE_NAME, target_refspec.as_str()],
-        )?;
-        Ok(())
-    }
-    fn push_integration_branch_to_delivery_target(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        _credential_redacted_push_url: &str,
-        branch_name: &str,
-        expected_old_commit_sha: &str,
-    ) -> anyhow::Result<()> {
-        self.push_integration_branch(repo_root, branch_name, expected_old_commit_sha)
-    }
     fn push_frozen_integration_commit_to_delivery_target(
         &self,
         repo_root: &str,
@@ -1875,7 +1778,13 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
         )?;
         Ok(())
     }
-    fn close_pull_request(&self, _repo_root: &str, pr_number: u64) -> anyhow::Result<()> {
+    fn close_pull_request_for_delivery_target(
+        &self,
+        _repo_root: &str,
+        _push_remote: &str,
+        _credential_redacted_push_url: &str,
+        pr_number: u64,
+    ) -> anyhow::Result<()> {
         self.operations
             .lock()
             .expect("fake github operations mutex poisoned")
@@ -1890,35 +1799,6 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
         }
         self.run_boundary_hook(FakeGithubAutomationBoundary::PullRequestClosed);
         Ok(())
-    }
-    fn close_pull_request_for_delivery_target(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        _credential_redacted_push_url: &str,
-        pr_number: u64,
-    ) -> anyhow::Result<()> {
-        self.close_pull_request(repo_root, pr_number)
-    }
-    fn remote_branch_head(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
-        branch_name: &str,
-    ) -> anyhow::Result<Option<String>> {
-        Ok(run_command(
-            "git",
-            [
-                "-C",
-                repo_root,
-                "ls-remote",
-                "--heads",
-                push_remote,
-                &format!("refs/heads/{branch_name}"),
-            ],
-            None,
-        )
-        .and_then(|line| line.split_whitespace().next().map(str::to_string)))
     }
     fn remote_branch_head_for_delivery_target(
         &self,
@@ -1939,12 +1819,25 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
                 *remaining_reads -= 1;
             }
         }
-        self.remote_branch_head(repo_root, push_remote, branch_name)
+        Ok(run_command(
+            "git",
+            [
+                "-C",
+                repo_root,
+                "ls-remote",
+                "--heads",
+                push_remote,
+                &format!("refs/heads/{branch_name}"),
+            ],
+            None,
+        )
+        .and_then(|line| line.split_whitespace().next().map(str::to_string)))
     }
-    fn delete_branch_if_unchanged(
+    fn delete_branch_if_unchanged_for_delivery_target(
         &self,
         _repo_root: &str,
         _push_remote: &str,
+        _credential_redacted_push_url: &str,
         branch_name: &str,
         _expected_sha: &str,
     ) -> anyhow::Result<bool> {
@@ -1954,16 +1847,6 @@ impl GithubAutomationPort for FakeGithubAutomationPort {
             .lock()
             .expect("fake github source cleanup counter mutex poisoned") += 1;
         Ok(true)
-    }
-    fn delete_branch_if_unchanged_for_delivery_target(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
-        _credential_redacted_push_url: &str,
-        branch_name: &str,
-        expected_sha: &str,
-    ) -> anyhow::Result<bool> {
-        self.delete_branch_if_unchanged(repo_root, push_remote, branch_name, expected_sha)
     }
 }
 
@@ -2099,28 +1982,11 @@ impl GithubAutomationPort for GitBackedGithubAutomationPort {
         run_command("git", ["-C", repo_root, "rev-parse", tracking_ref], None)
             .ok_or_else(|| anyhow::anyhow!("test tracking ref is unavailable"))
     }
-    fn push_branch(
-        &self,
-        repo_root: &str,
-        branch_name: &str,
-        force_with_lease: bool,
-    ) -> anyhow::Result<()> {
-        self.operations
-            .lock()
-            .expect("git-backed github operations mutex poisoned")
-            .push(format!("push:{branch_name}:{force_with_lease}"));
-        let mut args = vec!["push"];
-        if force_with_lease {
-            args.push("--force-with-lease");
-        }
-        args.extend([DEFAULT_PUSH_REMOTE_NAME, branch_name]);
-        run_git_result(Path::new(repo_root), &args)?;
-        Ok(())
-    }
-    fn push_frozen_commit_to_branch(
+    fn push_frozen_commit_to_delivery_target(
         &self,
         repo_root: &str,
         push_remote: &str,
+        _credential_redacted_push_url: &str,
         source_commit_sha: &str,
         branch_name: &str,
     ) -> anyhow::Result<()> {
@@ -2132,19 +1998,11 @@ impl GithubAutomationPort for GitBackedGithubAutomationPort {
         run_git_result(Path::new(repo_root), &["push", push_remote, &refspec])?;
         Ok(())
     }
-    fn push_frozen_commit_to_delivery_target(
+    fn ensure_pull_request_for_delivery_target(
         &self,
         repo_root: &str,
-        push_remote: &str,
+        _push_remote: &str,
         _credential_redacted_push_url: &str,
-        source_commit_sha: &str,
-        branch_name: &str,
-    ) -> anyhow::Result<()> {
-        self.push_frozen_commit_to_branch(repo_root, push_remote, source_commit_sha, branch_name)
-    }
-    fn ensure_pull_request(
-        &self,
-        repo_root: &str,
         base_branch: &str,
         head_branch: &str,
         _title: &str,
@@ -2179,21 +2037,11 @@ impl GithubAutomationPort for GitBackedGithubAutomationPort {
             .insert(pr_number, pull_request.clone());
         Ok(pull_request)
     }
-    fn ensure_pull_request_for_delivery_target(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        _credential_redacted_push_url: &str,
-        base_branch: &str,
-        head_branch: &str,
-        title: &str,
-        body: &str,
-    ) -> anyhow::Result<GithubAutomationPullRequest> {
-        self.ensure_pull_request(repo_root, base_branch, head_branch, title, body)
-    }
-    fn inspect_pull_request(
+    fn inspect_pull_request_for_delivery_target(
         &self,
         _repo_root: &str,
+        _push_remote: &str,
+        _credential_redacted_push_url: &str,
         pr_number: u64,
     ) -> anyhow::Result<GithubAutomationPullRequest> {
         self.operations
@@ -2206,42 +2054,6 @@ impl GithubAutomationPort for GitBackedGithubAutomationPort {
             .get(&pr_number)
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("test pull request #{pr_number} was not ensured"))
-    }
-    fn inspect_pull_request_for_delivery_target(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        _credential_redacted_push_url: &str,
-        pr_number: u64,
-    ) -> anyhow::Result<GithubAutomationPullRequest> {
-        self.inspect_pull_request(repo_root, pr_number)
-    }
-    fn push_integration_branch(
-        &self,
-        repo_root: &str,
-        branch_name: &str,
-        _expected_old_commit_sha: &str,
-    ) -> anyhow::Result<()> {
-        self.operations
-            .lock()
-            .expect("git-backed github operations mutex poisoned")
-            .push(format!("push-integration:{branch_name}"));
-        let target_refspec = format!("HEAD:refs/heads/{branch_name}");
-        run_git_result(
-            Path::new(repo_root),
-            &["push", DEFAULT_PUSH_REMOTE_NAME, target_refspec.as_str()],
-        )?;
-        Ok(())
-    }
-    fn push_integration_branch_to_delivery_target(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        _credential_redacted_push_url: &str,
-        branch_name: &str,
-        expected_old_commit_sha: &str,
-    ) -> anyhow::Result<()> {
-        self.push_integration_branch(repo_root, branch_name, expected_old_commit_sha)
     }
     fn push_frozen_integration_commit_to_delivery_target(
         &self,
@@ -2270,26 +2082,24 @@ impl GithubAutomationPort for GitBackedGithubAutomationPort {
         )?;
         Ok(())
     }
-    fn close_pull_request(&self, _repo_root: &str, pr_number: u64) -> anyhow::Result<()> {
+    fn close_pull_request_for_delivery_target(
+        &self,
+        _repo_root: &str,
+        _push_remote: &str,
+        _credential_redacted_push_url: &str,
+        pr_number: u64,
+    ) -> anyhow::Result<()> {
         self.operations
             .lock()
             .expect("git-backed github operations mutex poisoned")
             .push(format!("close-pr:{pr_number}"));
         Ok(())
     }
-    fn close_pull_request_for_delivery_target(
-        &self,
-        repo_root: &str,
-        _push_remote: &str,
-        _credential_redacted_push_url: &str,
-        pr_number: u64,
-    ) -> anyhow::Result<()> {
-        self.close_pull_request(repo_root, pr_number)
-    }
-    fn remote_branch_head(
+    fn remote_branch_head_for_delivery_target(
         &self,
         repo_root: &str,
         push_remote: &str,
+        _credential_redacted_push_url: &str,
         branch_name: &str,
     ) -> anyhow::Result<Option<String>> {
         let output = run_command(
@@ -2306,23 +2116,20 @@ impl GithubAutomationPort for GitBackedGithubAutomationPort {
         );
         Ok(output.and_then(|line| line.split_whitespace().next().map(str::to_string)))
     }
-    fn remote_branch_head_for_delivery_target(
+    fn delete_branch_if_unchanged_for_delivery_target(
         &self,
         repo_root: &str,
         push_remote: &str,
-        _credential_redacted_push_url: &str,
-        branch_name: &str,
-    ) -> anyhow::Result<Option<String>> {
-        self.remote_branch_head(repo_root, push_remote, branch_name)
-    }
-    fn delete_branch_if_unchanged(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
+        credential_redacted_push_url: &str,
         branch_name: &str,
         expected_sha: &str,
     ) -> anyhow::Result<bool> {
-        let Some(remote_head) = self.remote_branch_head(repo_root, push_remote, branch_name)?
+        let Some(remote_head) = self.remote_branch_head_for_delivery_target(
+            repo_root,
+            push_remote,
+            credential_redacted_push_url,
+            branch_name,
+        )?
         else {
             return Ok(true);
         };
@@ -2336,16 +2143,6 @@ impl GithubAutomationPort for GitBackedGithubAutomationPort {
             &["push", lease.as_str(), push_remote, delete_refspec.as_str()],
         )?;
         Ok(true)
-    }
-    fn delete_branch_if_unchanged_for_delivery_target(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
-        _credential_redacted_push_url: &str,
-        branch_name: &str,
-        expected_sha: &str,
-    ) -> anyhow::Result<bool> {
-        self.delete_branch_if_unchanged(repo_root, push_remote, branch_name, expected_sha)
     }
 }
 

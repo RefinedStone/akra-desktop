@@ -33,19 +33,6 @@ fn curl_spawn_retry_error_classifier_is_narrow() {
 }
 
 #[test]
-fn parses_github_credential_lines() {
-    // credential file에는 Git remote URL처럼 생긴 한 줄이 들어온다. adapter는 이 URL 전체를 저장하지 않고,
-    // Basic-auth password 위치의 token만 curl bearer token으로 승격한다. 이 테스트는 credential format이 바뀌었을 때
-    // token extraction boundary가 바로 실패하도록 고정한다.
-    let token = GithubReviewPollerAdapter::parse_github_credential_token(
-        "https://octo-user:abc123@github.com",
-    )
-    .expect("token should parse");
-
-    assert_eq!(token, "abc123");
-}
-
-#[test]
 fn local_credential_constructor_prefers_trimmed_environment_token() {
     let _guard = env_lock()
         .lock()
@@ -385,21 +372,6 @@ fn encodes_branch_head_filter_for_pull_request_lookup() {
 }
 
 #[test]
-fn resolves_windows_home_for_current_user_case_insensitively() {
-    // WSL 환경에서는 Windows user directory casing이 login casing과 다를 수 있다. credential fallback이
-    // GitHub token을 놓치지 않도록 user lookup을 case-insensitive로 유지한다.
-    let users_root = unique_temp_dir("users-root");
-    fs::create_dir_all(users_root.join("Akra")).expect("user home should be created");
-
-    let resolved =
-        GithubReviewPollerAdapter::resolve_current_user_windows_home(&users_root, "akra")
-            .expect("user home lookup should succeed");
-
-    assert_eq!(resolved, Some(users_root.join("Akra")));
-    let _ = fs::remove_dir_all(&users_root);
-}
-
-#[test]
 fn parses_pull_request_locator_response_json() {
     // branch-to-PR lookup endpoint는 PR number만 필요하다. locator response를 작게 유지하면 이후 full
     // PR fetch와 activity fetch를 명확히 분리할 수 있다. list endpoint의 DTO가 full PR payload에 결합되지 않게 하는 fixture다.
@@ -554,58 +526,8 @@ fn skips_pending_reviews_without_submitted_timestamp() {
 }
 
 #[test]
-fn named_github_credentials_read_repo_local_token() {
-    // poller credential discovery는 git worktree의 actual git-dir을 기준으로 repo-local credential을 찾는다.
-    // raw credential URL은 adapter 안에 보존하지 않고 bearer token만 남겨야 한다.
-    let repo_root = init_git_repo("review-poller-credential");
-    fs::write(
-        repo_root.join(".git/akra-github-credentials"),
-        "\n  https://octo-user:repo-token-123@github.com  \n",
-    )
-    .expect("credential fixture should be written");
-
-    let token = GithubReviewPollerAdapter::read_named_github_credential_token(&repo_root)
-        .expect("repo-local credential lookup should not fail")
-        .expect("repo-local credential should be found");
-
-    assert_eq!(token, "repo-token-123");
-    let _ = fs::remove_dir_all(&repo_root);
-}
-
-#[test]
-fn read_first_non_empty_line_trims_blank_lines_and_rejects_empty_files() {
-    // credential helper는 wrapper-managed file의 leading blank lines를 tolerate하지만,
-    // usable token line이 없으면 silent empty token으로 진행하지 않는다.
-    let root = unique_temp_dir("review-poller-line");
-    fs::create_dir_all(&root).expect("fixture root should be created");
-    let credential_path = root.join("akra-github-credentials");
-    fs::write(
-        &credential_path,
-        "\n \n  https://octo-user:file-token@github.com  \n",
-    )
-    .expect("credential fixture should be written");
-
-    let line = GithubReviewPollerAdapter::read_first_non_empty_line(&credential_path)
-        .expect("non-empty line should be found");
-
-    assert_eq!(line, "https://octo-user:file-token@github.com");
-
-    let empty_path = root.join("empty-credentials");
-    fs::write(&empty_path, "\n  \n").expect("empty fixture should be written");
-    let error = GithubReviewPollerAdapter::read_first_non_empty_line(&empty_path)
-        .expect_err("blank credential file should fail");
-    assert!(
-        error
-            .to_string()
-            .contains("legacy GitHub credential file has no usable token line")
-    );
-    let _ = fs::remove_dir_all(&root);
-}
-
-#[test]
-fn parse_helpers_reject_malformed_repository_and_credentials() {
-    // unsupported remotes and empty token slots must fail before any GitHub request is built.
-    // This keeps provider identity and credential shape errors on the outbound boundary.
+fn repository_parser_rejects_other_hosts_and_a_missing_name() {
+    // An unsupported remote must fail before any GitHub request is built.
     let unsupported = GithubReviewPollerAdapter::parse_repository_full_name(
         "https://gitlab.com/acme/widgets.git",
     )
@@ -623,15 +545,6 @@ fn parse_helpers_reject_malformed_repository_and_credentials() {
         malformed
             .to_string()
             .contains("failed to parse GitHub repository identity")
-    );
-
-    let empty_token =
-        GithubReviewPollerAdapter::parse_github_credential_token("https://octo-user:@github.com")
-            .expect_err("empty token should be rejected");
-    assert!(
-        empty_token
-            .to_string()
-            .contains("failed to parse GitHub credential token")
     );
 }
 
@@ -915,142 +828,6 @@ exit 2
 }
 
 #[test]
-fn named_credentials_cover_plain_token_missing_files_and_common_dir_fallback() {
-    let missing_repo = init_git_repo("review-poller-no-named-credential");
-    let missing = GithubReviewPollerAdapter::read_named_github_credential_token(&missing_repo)
-        .expect("missing credential lookup should not fail");
-    assert_eq!(missing, None);
-    let _ = fs::remove_dir_all(&missing_repo);
-
-    let plain_repo = init_git_repo("review-poller-plain-named-credential");
-    fs::write(
-        plain_repo.join(".git/github-credentials"),
-        "\n plain-token-123 \n",
-    )
-    .expect("plain credential fixture should be written");
-    let plain = GithubReviewPollerAdapter::read_named_github_credential_token(&plain_repo)
-        .expect("plain credential lookup should not fail");
-    assert_eq!(plain.as_deref(), Some("plain-token-123"));
-    let _ = fs::remove_dir_all(&plain_repo);
-
-    let common_repo = init_git_repo("review-poller-common-named-credential");
-    let linked_worktree = unique_temp_dir("review-poller-linked-worktree");
-    run_git(
-        &common_repo,
-        &["worktree", "add", path_str(&linked_worktree), "HEAD"],
-    );
-    let common_dir = GithubReviewPollerAdapter::resolve_git_common_dir(&linked_worktree)
-        .expect("linked worktree common dir should resolve");
-    fs::write(
-        common_dir.join("refinedstone-credentials"),
-        "common-token-123\n",
-    )
-    .expect("common credential fixture should be written");
-
-    let common = GithubReviewPollerAdapter::read_named_github_credential_token(&linked_worktree)
-        .expect("common credential lookup should not fail");
-
-    assert_eq!(common.as_deref(), Some("common-token-123"));
-    let _ = fs::remove_dir_all(&common_repo);
-    let _ = fs::remove_dir_all(&linked_worktree);
-}
-
-#[test]
-fn git_credential_files_cover_home_fallback() {
-    let _guard = env_lock()
-        .lock()
-        .expect("environment fixture lock should not be poisoned");
-    let home_root = unique_temp_dir("review-poller-home-git-credentials");
-    fs::create_dir_all(&home_root).expect("home credential fixture root should exist");
-    fs::write(
-        home_root.join(".git-credentials"),
-        "https://ci:home-token-123@github.com\n",
-    )
-    .expect("home git credential fixture should be written");
-    let _env = EnvVarGuard::apply(&[("HOME", Some(home_root.to_string_lossy().as_ref()))]);
-
-    let token = GithubReviewPollerAdapter::read_git_credential_file_token_for_root(Path::new(
-        "/mnt/c/Users",
-    ))
-    .expect("home git credential lookup should not fail");
-
-    assert_eq!(token.as_deref(), Some("home-token-123"));
-    let _ = fs::remove_dir_all(&home_root);
-}
-
-#[test]
-fn windows_git_credential_candidates_stay_on_current_user_profile() {
-    let _guard = env_lock()
-        .lock()
-        .expect("environment fixture lock should not be poisoned");
-    let users_root = unique_temp_dir("review-poller-windows-credential-candidates");
-    let home_root = unique_temp_dir("review-poller-home-credential-priority");
-    let userprofile_root = unique_temp_dir("review-poller-userprofile-credential-priority");
-    let alice_home = users_root.join("Alice");
-    let linux_home = users_root.join("linux-akra");
-    let akra_home = users_root.join("akra");
-    fs::create_dir_all(&alice_home).expect("other Windows home should exist");
-    fs::create_dir_all(&linux_home).expect("wrong USER Windows home should exist");
-    fs::create_dir_all(&akra_home).expect("current Windows home should exist");
-    fs::create_dir_all(&home_root).expect("home credential root should exist");
-    fs::create_dir_all(&userprofile_root).expect("userprofile credential root should exist");
-    fs::write(
-        home_root.join(".git-credentials"),
-        "https://home:home-token-123@github.com\n",
-    )
-    .expect("home credential fixture should be written");
-    fs::write(
-        userprofile_root.join(".git-credentials"),
-        "https://userprofile:userprofile-token-123@github.com\n",
-    )
-    .expect("userprofile credential fixture should be written");
-    fs::write(
-        alice_home.join(".git-credentials"),
-        "https://alice:alice-token-123@github.com\n",
-    )
-    .expect("other-user credential fixture should be written");
-    fs::write(
-        linux_home.join(".git-credentials"),
-        "https://linux-akra:linux-token-123@github.com\n",
-    )
-    .expect("wrong-user credential fixture should be written");
-    fs::write(
-        akra_home.join(".git-credentials"),
-        "https://akra:akra-token-123@github.com\n",
-    )
-    .expect("current-user credential fixture should be written");
-    let _env = EnvVarGuard::apply(&[
-        ("HOME", Some(home_root.to_string_lossy().as_ref())),
-        (
-            "USERPROFILE",
-            Some(userprofile_root.to_string_lossy().as_ref()),
-        ),
-        ("USER", Some("linux-akra")),
-        ("USERNAME", Some("akra")),
-    ]);
-
-    let candidates =
-        GithubReviewPollerAdapter::git_credential_file_candidates_for_root(&users_root)
-            .expect("candidate lookup should not fail");
-    assert_eq!(
-        candidates,
-        vec![
-            akra_home.join(".git-credentials"),
-            home_root.join(".git-credentials"),
-            userprofile_root.join(".git-credentials"),
-        ]
-    );
-
-    let token =
-        GithubReviewPollerAdapter::read_git_credential_file_token_from_candidates(candidates)
-            .expect("current-user credential lookup should not fail");
-    assert_eq!(token.as_deref(), Some("akra-token-123"));
-    let _ = fs::remove_dir_all(&users_root);
-    let _ = fs::remove_dir_all(&home_root);
-    let _ = fs::remove_dir_all(&userprofile_root);
-}
-
-#[test]
 fn local_credential_constructor_does_not_restore_windows_file_scanning_with_legacy_flag() {
     let _guard = env_lock()
         .lock()
@@ -1126,83 +903,6 @@ exit 2
     let _ = fs::remove_dir_all(&users_root);
     let _ = fs::remove_dir_all(&home_root);
     let _ = fs::remove_dir_all(&userprofile_root);
-}
-#[test]
-fn windows_home_resolution_covers_absent_permission_and_error_edges() {
-    let empty_root = unique_temp_dir("review-poller-windows-users-empty");
-    fs::create_dir_all(&empty_root).expect("empty users root should be created");
-    let missing = GithubReviewPollerAdapter::resolve_current_user_windows_home(&empty_root, "akra")
-        .expect("empty users root should resolve as no home");
-    assert_eq!(missing, None);
-    let _ = fs::remove_dir_all(&empty_root);
-
-    let file_root = unique_temp_dir("review-poller-windows-users-file");
-    fs::write(&file_root, "not a directory").expect("file fixture should be written");
-    let error = GithubReviewPollerAdapter::resolve_current_user_windows_home(&file_root, "akra")
-        .expect_err("non-directory users root should report read_dir failure");
-    assert!(
-        error
-            .to_string()
-            .contains("failed to inspect legacy Windows credential profiles")
-    );
-    let _ = fs::remove_file(&file_root);
-
-    let users_root = unique_temp_dir("review-poller-windows-users-permission");
-    fs::create_dir_all(users_root.join("akra")).expect("direct user home should be created");
-    let mut permissions = fs::metadata(&users_root)
-        .expect("users root metadata should be readable")
-        .permissions();
-    permissions.set_mode(0o300);
-    fs::set_permissions(&users_root, permissions).expect("users root permissions should update");
-
-    let resolved =
-        GithubReviewPollerAdapter::resolve_current_user_windows_home(&users_root, "akra")
-            .expect("permission denied scan should fall back to direct match");
-
-    assert_eq!(resolved, Some(users_root.join("akra")));
-    let mut permissions = fs::metadata(&users_root)
-        .expect("users root metadata should be readable")
-        .permissions();
-    permissions.set_mode(0o700);
-    fs::set_permissions(&users_root, permissions).expect("users root permissions should restore");
-    let _ = fs::remove_dir_all(&users_root);
-
-    let file_entry_root = unique_temp_dir("review-poller-windows-users-file-entry");
-    fs::create_dir_all(&file_entry_root).expect("file entry root should be created");
-    fs::write(file_entry_root.join("Akra"), "not a directory")
-        .expect("file entry should be written");
-    let no_home =
-        GithubReviewPollerAdapter::resolve_current_user_windows_home(&file_entry_root, "akra")
-            .expect("file entries matching the user should not count as homes");
-    assert_eq!(no_home, None);
-    let _ = fs::remove_dir_all(&file_entry_root);
-}
-
-#[test]
-fn windows_credential_path_respects_empty_and_missing_user_names() {
-    let _guard = env_lock()
-        .lock()
-        .expect("environment fixture lock should not be poisoned");
-    let _env = EnvVarGuard::apply(&[("USER", Some("   "))]);
-
-    let credential_line = GithubReviewPollerAdapter::find_windows_github_credential_line_in_root(
-        Path::new("/mnt/c/Users"),
-    )
-    .expect("empty USER should be handled as absent");
-
-    assert_eq!(credential_line, None);
-    drop(_env);
-
-    let _env = EnvVarGuard::apply(&[(
-        "USER",
-        Some("akra-user-that-should-not-exist-for-review-poller-test"),
-    )]);
-    let credential_path =
-        GithubReviewPollerAdapter::resolve_windows_credential_path_for_current_user_in_root(
-            Path::new("/mnt/c/Users"),
-        )
-        .expect("missing Windows home should not fail");
-    assert_eq!(credential_path, None);
 }
 
 #[test]
@@ -1677,10 +1377,6 @@ impl Drop for EnvVarGuard {
             }
         }
     }
-}
-
-fn path_str(path: &Path) -> &str {
-    path.to_str().expect("fixture path should be valid UTF-8")
 }
 
 #[test]

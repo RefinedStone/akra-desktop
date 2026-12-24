@@ -32,9 +32,7 @@ fn commit_result(fixture: &GitFixture, name: &str) -> String {
 }
 
 fn prepare_remote(fixture: &GitFixture, adapter: &GithubAutomationAdapter) -> (String, String) {
-    adapter
-        .push_branch(path_str(&fixture.repo), "main", false)
-        .unwrap();
+    git(&fixture.repo, &["push", "origin", "main"]);
     let base = git_stdout(&fixture.remote, &["rev-parse", "refs/heads/main"]);
     let url = adapter
         .credential_redacted_push_url_for_remote(path_str(&fixture.repo), "origin")

@@ -221,29 +221,6 @@ impl GithubAutomationPort for FakeGithub {
     fn inspect_capabilities(&self, _: &str) -> GithubAutomationCapabilities {
         panic!("not needed")
     }
-    fn push_branch(&self, _: &str, _: &str, _: bool) -> Result<()> {
-        panic!("not needed")
-    }
-    fn ensure_pull_request(
-        &self,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: &str,
-    ) -> Result<GithubAutomationPullRequest> {
-        panic!("unfrozen write")
-    }
-    fn inspect_pull_request(&self, _: &str, _: u64) -> Result<GithubAutomationPullRequest> {
-        panic!("unfrozen read")
-    }
-    fn push_integration_branch(&self, _: &str, _: &str, _: &str) -> Result<()> {
-        panic!("not needed")
-    }
-    fn close_pull_request(&self, _: &str, _: u64) -> Result<()> {
-        panic!("not needed")
-    }
-
     fn credential_redacted_push_url_for_remote(&self, _: &str, remote: &str) -> Result<String> {
         assert_eq!(remote, "origin");
         Ok(self.target.push_url.clone())

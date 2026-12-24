@@ -98,9 +98,10 @@ fn propose_flow_collects_approves_creates_pr_and_returns_one_status_comment() {
 
     let reviewed_head = fixture
         .github
-        .remote_branch_head(
+        .remote_branch_head_for_delivery_target(
             &services.workspace,
             DEFAULT_PUSH_REMOTE_NAME,
+            "",
             &worker.lease.branch_name,
         )
         .unwrap()

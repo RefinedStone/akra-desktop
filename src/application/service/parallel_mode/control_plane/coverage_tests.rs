@@ -3,7 +3,7 @@ use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::adapter::outbound::filesystem::FilesystemPlanningWorkspaceAdapter;
 use crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter;
 use crate::application::port::outbound::github_automation_port::{
-    GithubAutomationCapabilities, GithubAutomationPort, GithubAutomationPullRequest,
+    GithubAutomationCapabilities, GithubAutomationPort,
 };
 use crate::application::port::outbound::parallel_agent_worker_port::NoopParallelAgentWorkerPort;
 use crate::application::port::outbound::planning_authority_port::{
@@ -59,61 +59,6 @@ impl GithubAutomationPort for ReadyGithubAutomationPort {
     ) -> anyhow::Result<Vec<String>> {
         Ok(Vec::new())
     }
-
-    fn push_branch(
-        &self,
-        _repo_root: &str,
-        _branch_name: &str,
-        _force_with_lease: bool,
-    ) -> anyhow::Result<()> {
-        Ok(())
-    }
-
-    fn ensure_pull_request(
-        &self,
-        _repo_root: &str,
-        base_branch: &str,
-        head_branch: &str,
-        _title: &str,
-        _body: &str,
-    ) -> anyhow::Result<GithubAutomationPullRequest> {
-        Ok(GithubAutomationPullRequest::new(
-            1,
-            "https://github.example/pr/1",
-            "open",
-            base_branch,
-            head_branch,
-            false,
-        ))
-    }
-
-    fn inspect_pull_request(
-        &self,
-        _repo_root: &str,
-        pr_number: u64,
-    ) -> anyhow::Result<GithubAutomationPullRequest> {
-        Ok(GithubAutomationPullRequest::new(
-            pr_number,
-            "https://github.example/pr/1",
-            "open",
-            "prerelease",
-            "akra-agent/slot-1/task",
-            false,
-        ))
-    }
-
-    fn push_integration_branch(
-        &self,
-        _repo_root: &str,
-        _branch_name: &str,
-        _expected_old_commit_sha: &str,
-    ) -> anyhow::Result<()> {
-        Ok(())
-    }
-
-    fn close_pull_request(&self, _repo_root: &str, _pr_number: u64) -> anyhow::Result<()> {
-        Ok(())
-    }
 }
 
 struct GatedGithubAutomationPort {
@@ -145,57 +90,6 @@ impl GithubAutomationPort for GatedGithubAutomationPort {
             credential_redacted_push_url,
             branch_prefix,
         )
-    }
-
-    fn push_branch(
-        &self,
-        repo_root: &str,
-        branch_name: &str,
-        force_with_lease: bool,
-    ) -> anyhow::Result<()> {
-        ReadyGithubAutomationPort.push_branch(repo_root, branch_name, force_with_lease)
-    }
-
-    fn ensure_pull_request(
-        &self,
-        repo_root: &str,
-        base_branch: &str,
-        head_branch: &str,
-        title: &str,
-        body: &str,
-    ) -> anyhow::Result<GithubAutomationPullRequest> {
-        ReadyGithubAutomationPort.ensure_pull_request(
-            repo_root,
-            base_branch,
-            head_branch,
-            title,
-            body,
-        )
-    }
-
-    fn inspect_pull_request(
-        &self,
-        repo_root: &str,
-        pr_number: u64,
-    ) -> anyhow::Result<GithubAutomationPullRequest> {
-        ReadyGithubAutomationPort.inspect_pull_request(repo_root, pr_number)
-    }
-
-    fn push_integration_branch(
-        &self,
-        repo_root: &str,
-        branch_name: &str,
-        expected_old_commit_sha: &str,
-    ) -> anyhow::Result<()> {
-        ReadyGithubAutomationPort.push_integration_branch(
-            repo_root,
-            branch_name,
-            expected_old_commit_sha,
-        )
-    }
-
-    fn close_pull_request(&self, repo_root: &str, pr_number: u64) -> anyhow::Result<()> {
-        ReadyGithubAutomationPort.close_pull_request(repo_root, pr_number)
     }
 }
 

@@ -2243,32 +2243,11 @@ mod tests {
     }
 
     #[test]
-    fn noop_github_helper_methods_and_failed_git_diagnostics_are_covered() {
+    fn noop_github_capabilities_and_failed_git_diagnostics_are_covered() {
         let github = NoopGithubAutomationPort;
         let capabilities = github.inspect_capabilities("/tmp/repo");
         assert!(capabilities.push_ready());
         assert!(capabilities.pull_request_workflow_ready());
-        github
-            .push_branch("/tmp/repo", "feature/test", false)
-            .expect("noop push should succeed");
-        let pr = github
-            .ensure_pull_request("/tmp/repo", "prerelease", "feature/test", "title", "body")
-            .expect("noop PR ensure should succeed");
-        assert_eq!(pr.base_branch, "prerelease");
-        assert_eq!(
-            github
-                .inspect_pull_request("/tmp/repo", 12)
-                .expect("noop PR inspect should succeed")
-                .number,
-            12
-        );
-        github
-            .push_integration_branch("/tmp/repo", "prerelease", "a".repeat(40).as_str())
-            .expect("noop integration push should succeed");
-        github
-            .close_pull_request("/tmp/repo", 12)
-            .expect("noop PR close should succeed");
-
         let temp = TempGitWorkspace::new("parallel-run-git-failure");
         let panic = std::panic::catch_unwind(|| {
             run_git(
