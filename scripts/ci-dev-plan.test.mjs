@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { workspaceFixture } from './ci-dev-workspace.fixture.mjs';
 import { planDev,rootModule,digest } from './ci-dev-plan.mjs';
@@ -77,6 +78,24 @@ test('desktop-only changes avoid Rust while shared protocol changes broaden',()=
   assert.equal(planDev(input(changed('desktop/src/shared/protocol/api.ts'))).globalChange,true);
   const packaging=planDev(input(changed('desktop/packaging/package-sbom.mjs')));
   assert.deepEqual(packaging.requiredLanes,['node']);assert.equal(packaging.nodeScope,'all');
+});
+
+test('a change to only a test that the Node lane runs selects the lane that runs it',()=>{
+  // The desktop scope runs `npm test` with its posttest files. The other tests run only in check_node_surfaces.sh.
+  const scopeOf=file=>file.startsWith('npm/')?'npm':file.startsWith('desktop/')&&!file.startsWith('desktop/packaging/')?'desktop':'all';
+  const files=execFileSync('git',['ls-files','*.test.mjs','*.test.js','*.test.py','tests/*.py','examples/tech-blog/'],
+    {cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim().split('\n').filter(file=>!file.startsWith('docs/competitive/'));
+  for(const file of ['tests/test_tech_blog.py','tests/test_tech_blog_studio.py','examples/tech-blog/pr-review-handoff/brief.json',
+    'scripts/ci-dev-plan.test.mjs','scripts/sonar-unpack-report.test.py','scripts/agent/guard-tool-use.test.mjs',
+    'desktop/scripts/run-e2e.test.mjs','desktop/test/fixtures/gate0Cleanup.test.mjs','desktop/packaging/package-sbom.test.mjs']) {
+    assert.ok(files.includes(file),file);
+  }
+  for(const stage of ['pre','after']) for(const file of files) {
+    const p=planDev(input(changed(file),stage));
+    assert.ok(p.requiredLanes.includes('node'),file);
+    if(p.nodeTestFiles.length) assert.deepEqual(p.nodeTestFiles,[file]);
+    else assert.equal(p.nodeScope,scopeOf(file),file);
+  }
 });
 
 const npmVerificationFiles = [
