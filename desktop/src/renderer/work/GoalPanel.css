@@ -42,10 +42,14 @@
 .goal-head h3 { max-height: 4.5em; overflow: auto; font-size: var(--text-l); }
 .goal-head select { width: 100%; font-weight: 600; }
 .goal-head .icon-button { margin-inline-start: auto; }
-.goal-scroll { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-2); min-height: 0; padding: var(--space-3) var(--space-4); overflow: auto; overscroll-behavior: contain; }
-.goal-next { display: grid; flex: none; gap: var(--space-2); max-height: 60%; padding: var(--space-3) var(--space-4); overflow: auto; border-top: 1px solid var(--line-strong); background: var(--bg-elevated); }
+/* 세로 flex 이다. grid 에서는 자식이 자기 칸 안에만 붙어서 고정한 줄이 스크롤을 따라 내려간다. */
+.goal-scroll > *, .goal-next > * { flex: none; min-width: 0; }
+.goal-scroll { display: flex; flex: 1; flex-direction: column; gap: var(--space-2); min-height: 0; padding: var(--space-3) var(--space-4); overflow: auto; overscroll-behavior: contain; }
+.goal-next { display: flex; flex: none; flex-direction: column; gap: var(--space-2); max-height: 60%; padding: var(--space-3) var(--space-4); overflow: auto; border-top: 1px solid var(--line-strong); background: var(--bg-elevated); }
+/* 근거나 질문이 길면 그것만 스크롤한다. 단추 줄은 늘 아래에 남는다. */
+.goal-next .goal-moves { position: sticky; z-index: 1; bottom: calc(var(--space-3) * -1); margin-bottom: calc(var(--space-3) * -1); padding-block: var(--space-2) var(--space-3); background: var(--bg-elevated); }
 .goal-next > strong, .goal-decision strong { font-size: var(--text-l); }
-.goal-next > p, .goal-account span { color: var(--text-2); }
+.goal-next > p, .goal-decision span, .goal-account span { color: var(--text-2); }
 .goal-account { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2); border-radius: var(--radius-s); background: var(--warn-bg); }
 .goal-account span { flex: 1 1 12em; color: var(--warn); }
 
