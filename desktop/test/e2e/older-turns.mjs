@@ -45,8 +45,11 @@ try {
     return element.scrollHeight - element.scrollTop - element.clientHeight < 40;
   }, null, { timeout: 5_000 });
 
+  // 숨긴 창은 1초에 한 번만 그릴 수 있다 (예: 화면이 꺼진 PC). 스크롤 이벤트는 그릴 때 오므로 시간이 아니라 프레임을 기다린다.
+  const frames = (count) => page.evaluate(async (wanted) => { for (let frame = 0; frame < wanted; frame += 1) await new Promise(requestAnimationFrame); }, count);
+  await frames(4);
   await conversation.evaluate((element) => { element.scrollTop = 300; });
-  await page.waitForTimeout(200);
+  await frames(2);
   await conversation.evaluate((element) => { element.scrollTop = 0; });
   await page.getByTestId("load-older").waitFor({ state: "detached" });
   assert.deepEqual(olderReads, ["older"]);
@@ -54,7 +57,7 @@ try {
   for (let previous = -1, height = 0; previous !== height;) {
     previous = height;
     height = await conversation.evaluate((element) => { element.scrollTop = element.scrollHeight; return element.scrollHeight; });
-    await page.waitForTimeout(200);
+    await frames(2);
   }
   await atBottom();
 
