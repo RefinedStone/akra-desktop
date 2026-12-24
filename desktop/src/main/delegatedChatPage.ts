@@ -127,7 +127,7 @@ declare function getComputedStyle(node: PageElement): { visibility: string; disp
  * Runs in the page. Counts, sizes, and button states only: never text, URLs, tokens, or
  * conversation IDs. The selectors follow the core's `chat-dom.mjs`.
  */
-function delegatedChatDiagnostic() {
+export function delegatedChatDiagnostic() {
   const selectors = {
     composer: '#prompt-textarea,[data-lexical-editor][contenteditable="true"],div.ProseMirror[contenteditable="true"]',
     send: 'button[data-testid="send-button"],button#composer-submit-button,button[aria-label="Send prompt"],button[aria-label="메시지 보내기"]',
