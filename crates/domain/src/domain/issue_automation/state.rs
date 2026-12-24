@@ -96,6 +96,8 @@ pub enum IssueTransition {
     Complete,
     /// 일반 조회/CI 오류가 아니다. 실행 시도 한도가 소진된 사실이다.
     ExhaustAttempts,
+    /// 한도가 남은 실패 뒤에 같은 작업이 다시 실행된 사실이다. 한도 확인은 호출자가 한다.
+    ResumeExecution,
     /// 실행 중인 작업의 취소 확인은 상위 경계의 책임이다. 외부 이슈의 닫힘을 직접 뜻하지 않는다.
     Cancel,
 }
@@ -189,6 +191,9 @@ pub(super) fn next_state(
         {
             plain(State::Failed)
         }
+        Transition::ResumeExecution if matches!(state, State::Failed | State::Running) => {
+            plain(State::Running)
+        }
         Transition::Cancel if state != State::Done => plain(State::Cancelled),
         _ => Err(refused()),
     }
@@ -220,6 +225,7 @@ pub(super) fn validate_state_replacement(
         IssueTransition::Rework,
         IssueTransition::Complete,
         IssueTransition::ExhaustAttempts,
+        IssueTransition::ResumeExecution,
         IssueTransition::Cancel,
     ];
     if transitions

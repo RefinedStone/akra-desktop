@@ -299,4 +299,20 @@ pub(crate) fn exercise_interrupted_issue_completion() {
             .is_none()
     );
     assert_eq!(current_branch(&archive), lease.branch_name);
+
+    // The retry result must be deliverable: the tracked issue may not stay failed.
+    fixture
+        .complete_worker(&restarted, task_ids[0].clone(), replacement)
+        .unwrap();
+    restarted.tick(50).unwrap();
+    let tracked = restarted
+        .store
+        .get_issue(&restarted.workspace, &fixture.issue)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        tracked.state(),
+        crate::domain::issue_automation::IssueAutomationState::Running
+    );
+    assert!(restarted.work().unwrap().unwrap().delivery_granted);
 }

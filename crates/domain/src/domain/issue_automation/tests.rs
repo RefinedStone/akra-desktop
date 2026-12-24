@@ -259,7 +259,14 @@ fn persisted_transition_table_rejects_every_unlisted_edge() {
             "failed",
             State::Failed,
             None,
-            &["failed", "await_failed", "discovered", "done", "cancelled"],
+            &[
+                "failed",
+                "await_failed",
+                "discovered",
+                "running",
+                "done",
+                "cancelled",
+            ],
         ),
         ("cancelled", State::Cancelled, None, &["cancelled"]),
         (
@@ -468,6 +475,10 @@ fn exhausted_attempts_and_cancelled_work_do_not_restart_automatically() {
         assert_eq!(issue.state(), IssueAutomationState::Failed);
         assert!(!issue.transition(IssueTransition::ExhaustAttempts).unwrap());
         assert!(issue.transition(IssueTransition::Start).is_err());
+        let failed = issue.clone();
+        assert!(issue.transition(IssueTransition::ResumeExecution).unwrap());
+        assert_eq!(issue.state(), IssueAutomationState::Running);
+        failed.validate_replacement(&issue).unwrap();
     }
 
     let mut issue = persisted(IssueAutomationState::Queued, None);
