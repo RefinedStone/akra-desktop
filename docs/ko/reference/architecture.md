@@ -547,76 +547,7 @@ Subprocess는 `crates/platform/src/subprocess.rs`를 사용합니다. Linux는 p
 containment, Windows는 kill-on-close Job, 그 밖의 Unix는 process-group containment를 보장합니다.
 같은 OS 사용자 프로세스의 악의적인 race는 filesystem-only threat boundary 밖입니다.
 
-## TUI 소유권
-
-> 과거 설계: 전체 화면 어댑터는 #3553에서 제거했습니다. 아래는 이전 작업의 이력이며 현재 개발 지침이 아닙니다.
-
-TUI 변경은 state/reducer, controller/effect, projection/copy, theme/chrome, rendering/layout,
-terminal-adapter 책임을 분리합니다. 시각 token은 `AkraTheme` 뒤에 두며 대화와 운영 stream은
-앱이 소유하는 fullscreen viewport 하나에 유지합니다.
-
-실제 shell overlay identity 변경은 reducer가 `from`, `to`, exit mode를 담은 typed
-`ShellOverlayTransition` 하나로 발행합니다. Root TUI coordinator는 reduced state를 먼저 적용한 뒤
-그 transition을 유일한 overlay cleanup owner에 전달합니다. Cleanup owner는 wildcard 없이 모든
-`ShellOverlay` variant와 `Suspend`/`Exit` mode를 명시합니다. `Approval`로 진입하는 전환은
-suspension으로 departed overlay의 local state를 보존합니다. 이 중 `DirectionsMaintenance`와
-read-only `WorkCenter`만 approval close 뒤 원래 overlay로 복귀하고, 다른 approval
-interruption은 in-flight local state를 지우지 않은 채 hidden chrome으로 돌아갑니다. 명시적
-close는 `OverlayClosed`만 dispatch하고, exit cleanup은 반환된 transition에서 정확히 한 번
-파생합니다.
-
-같은 terminal transaction은 parallel mode, 진행 중 effect, supervisor inspection, withheld
-reason, event-stream fact도 각각 한 번만 캡처합니다. `ConversationViewModel.messages`는 유일한
-canonical transcript입니다. Assistant streaming은 `item_id` row를 제자리 갱신하고 tool row는
-즉시 추가합니다. Supersession row plan, app-owned stream geometry, prompt lock, animation, draw는 control-plane mutex나 별도 clock을
-다시 읽지 않고 이 immutable projection을 사용합니다. 자주 실행되는 prompt, pulse, scheduler
-검사는 panel 전용 경량 projection을 공유하며 transcript나 event-stream row를 복제하지 않습니다.
-
-`Terminal::draw` 전에 terminal transaction은 conversation projection과 활성 overlay 하나를
-owned `FullscreenShellFrameModel`로 합칩니다. 그 안의 `FullscreenInspectionFrameModel` variant가 view,
-widget-local state, geometry에 따른 scroll 결정, feedback 비교 기준을 소유합니다.
-`ShellRuntime`은 Client Runtime을 `ConversationProjectionFrameInput`으로 한 번만 sample하고,
-UI capture 경계는 네 private app slice를 conversation, startup, session, selection, planning,
-directions 전용 frame input으로 낮춥니다. Production `shell_presentation/**` builder는
-`NativeTuiApp`을 받을 수 없으며 test-only app wrapper는 architecture guard가 production
-contract에서 제외합니다. Capture boundary는 UI-local state만 읽을 수 있고 Core,
-application service, parallel control plane,
-outbound I/O를 다시 조회할 수 없습니다. Production `shell_rendering.rs`와
-`shell_rendering/**`는 이 owned frame model만 소비하고 Ratatui `Frame`만 변경한 뒤
-`FullscreenFrameRenderReceipt`를 반환합니다. `NativeTuiApp`, command dispatch, clock, retained
-adapter state는 renderer 경계를 넘지 않습니다.
-
-Terminal transaction은 draw와 draw 이후 terminal size 및 resize epoch 검증이 성공한 뒤에만
-receipt를 commit합니다.
-Receipt 적용은 capture 당시 baseline과 현재 값을 비교하므로 activity, editor, help, approval,
-session list, queue hit area에 관한 오래된 frame feedback이 더 최신 UI edit를 덮을 수 없습니다.
-
-Session frame capture는 presentation 전에 owned `SessionOverlayScreenModel` 하나를 만듭니다. 이
-model은 Core가 발행한 catalog projection, workspace, committed/edited query, project filter,
-page projection, stable selected thread identity, page-local selected index, rename editor state,
-warning, key availability를 합칩니다. Page projection과 selection repair는 한 번만 수행하며
-list/detail/warning/key builder와 renderer는 `NativeTuiApp`이나 service를 다시 읽지 않습니다.
-Capture가 owned overlay view와 frame-local Ratatui `ListState`를 완성하고, 안정적으로 전달된
-receipt만 그 state를 compare-and-apply합니다. 반복 redraw와 resize는 catalog 작업이나 service
-호출을 일으키지 않습니다.
-
-Core는 session catalog의 유일한 admission/correlation authority입니다. Adapter는 startup 또는
-overlay open에서 ensure-loaded intent, 명시적 reload에서 refresh intent만 보내며 display
-`SessionState`를 보고 요청을 억제하거나 `Loading`을 미리 쓰지 않습니다. Core가 settled-state
-정책과 동일 workspace/limit in-flight coalescing을 적용하고 generation/workspace/limit 전체
-correlation과 함께 accepted `Loading`을 발행합니다. Adapter의 `SessionState`는 이 Core event의
-presentation projection일 뿐입니다. Core가 수락한 rename의 catalog/active-stream semantic
-projection은 항상 적용되고, exact local pending receipt는 editor draft, feedback, selection,
-status settlement만 제어합니다.
-
-Planning worker 진단은 Core가 시작한 post-turn event부터 비동기 completion과 screen model까지
-domain `PlanningWorkerPanelState`를 sealed read-only Core projection 안에 보관합니다. 승인된 Core
-start/completion 또는 conversation `Idle | Loading` lifecycle event만 이 projection을
-교체하거나 reset할 수 있고, draft/session UI intent는 이를 optimistic하게 지울 수 없습니다.
-TUI presentation은 adapter 소유 status DTO나 왕복 mapper 없이 label과 content visibility만
-파생합니다.
-
-상세한 test-guarded 계약은 [TUI 계층 아키텍처](tui-contract.md)를 참고하세요.
+전체 화면 TUI 는 #3553 에서 제거했습니다. 과거 설계는 [TUI 계층 아키텍처](tui-contract.md)에 있습니다.
 
 ## 금지 방향과 gate
 
