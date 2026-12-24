@@ -1145,12 +1145,11 @@ impl NativeClientRuntime {
         self.poll_binding_pause(now);
         self.poll_issue_observer(now);
         self.expire_pr_creation_offers(now);
-        let mut facts_changed = false;
-        for feature in &mut self.features {
-            facts_changed |= feature.run(now, &mut self.journal);
-        }
-        if facts_changed {
-            self.catch_up_features(now);
+        for index in 0..self.features.len() {
+            // 저장한 사실은 바로 전달한다. 뒤의 기능이 먼저 기록을 넣으면 기록기가 바빠서 전달이 1초 밀린다.
+            if self.features[index].run(now, &mut self.journal) {
+                self.catch_up_features(now);
+            }
         }
         (now, outcomes)
     }
@@ -3215,6 +3214,41 @@ pub(crate) mod tests {
                 [(1, "repository_changed")]
             );
         }
+    }
+
+    #[test]
+    fn a_stored_fact_is_delivered_before_the_next_feature_records() {
+        type Calls = Arc<std::sync::Mutex<Vec<&'static str>>>;
+        struct Fake(&'static str, Calls);
+        impl KernelFeature for Fake {
+            fn name(&self) -> &'static str {
+                self.0
+            }
+            fn catch_up(&mut self, _: Instant, _: &mut KernelJournal) {
+                if self.0 == "deliver" {
+                    self.1.lock().unwrap().push("deliver");
+                }
+            }
+            fn run(&mut self, _: Instant, _: &mut KernelJournal) -> bool {
+                if self.0 != "deliver" {
+                    self.1.lock().unwrap().push(self.0);
+                }
+                self.0 == "store a fact"
+            }
+        }
+
+        let calls = Calls::default();
+        let (mut runtime, _turns) = recording_runtime_for_test();
+        for name in ["store a fact", "deliver", "record"] {
+            runtime.attach_feature(Box::new(Fake(name, calls.clone())));
+        }
+        calls.lock().unwrap().clear();
+        runtime.run_host_cycle(Instant::now(), Duration::ZERO, 32);
+        // A record in between makes the recorder busy, and then the delivery waits a second.
+        assert_eq!(
+            *calls.lock().unwrap(),
+            ["store a fact", "deliver", "record"]
+        );
     }
 
     #[test]
