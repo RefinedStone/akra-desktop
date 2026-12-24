@@ -26,11 +26,26 @@ async function fleet(page) {
   await page.getByTestId("connection-phase").filter({hasText:"연결됨"}).waitFor();
   await page.getByTestId("thread-entry").first().click();
   await page.getByRole("button",{name:/현황판/}).click();
-  return page.getByTestId("kernel-attention");
+  return page;
 }
-async function choices(view, labels) {
-  for (const name of labels) await view.getByRole("button", {name, exact:true}).waitFor();
-  assert.equal(await view.getByRole("button",{name:/Profile demand/}).count(), 1);
+/** 고정한 일은 줄에 "고정" 이 보이고, 미룬 일은 "미룬 일" 에 접힌다. 어느 쪽이든 한 번만 있다. */
+async function choices(view, marked) {
+  const row = view.getByTestId("fleet-row").filter({hasText:"Profile demand"});
+  const later = view.getByTestId("fleet-later");
+  if (marked) {
+    await later.getByText("미룬 일 1").waitFor();
+    if (!await row.isVisible()) await later.locator("summary").click();
+    await row.getByText(/^고정 · /).waitFor();
+  } else {
+    await row.waitFor();
+    await later.waitFor({state:"detached"});
+    assert.equal(await row.getByText(/^고정 · /).count(), 0);
+  }
+  assert.equal(await row.count(), 1);
+}
+async function choose(view, name) {
+  await view.getByTestId("fleet-menu").click();
+  await view.getByRole("button", {name, exact:true}).click();
 }
 let app;
 try {
@@ -39,26 +54,25 @@ try {
   const opening = app.waitForEvent("window");
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("new-window").click());
   const second = await fleet(await opening);
-  await choices(second, ["읽음","고정","1시간 미루기"]);
-  await first.getByRole("button", {name:"읽음",exact:true}).click();
-  await second.getByRole("button", {name:"고정",exact:true}).click();
-  await first.getByRole("button", {name:"1시간 미루기",exact:true}).click();
-  const marked = ["안 읽음","고정 해제","미루기 해제"];
-  await choices(first, marked);
-  await choices(second, marked);
+  await choices(second, false);
+  await choose(second, "맨 위에 고정");
+  await first.getByText(/^고정 · /).waitFor();
+  await choose(first, "1시간 미루기");
+  await choices(first, true);
+  await choices(second, true);
   await app.close();
   app = await launch();
   const restarted = await fleet(await app.firstWindow());
-  await choices(restarted, marked);
+  await choices(restarted, true);
   available = false;
   gateway.sendKernelEvent({type:"resync"});
-  await restarted.getByText("커널 확인 항목을 아직 읽지 못했습니다.").waitFor();
+  await restarted.getByTestId("fleet-current").waitFor();
   available = true;
   gateway.sendKernelEvent({type:"resync"});
-  await choices(restarted, marked);
+  await choices(restarted, true);
   item.id = "task:t:r2"; item.revision = "r2";
   gateway.sendKernelEvent({type:"resync"});
-  await choices(restarted, ["읽음","고정","1시간 미루기"]);
+  await choices(restarted, false);
   assert.equal(gateway.receivedMethods.includes("akra/kernel/command"), false);
   console.log("PASS separate windows, process restart, outage/recovery, new revision, no execution commands");
 } finally {

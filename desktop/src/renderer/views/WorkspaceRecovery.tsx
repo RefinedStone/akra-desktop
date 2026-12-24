@@ -30,7 +30,7 @@ export function WorkspaceRecovery({ cwd, request }: { readonly cwd: string; read
       {!error && !page && <p role="status">격리 공간 확인 중…</p>}
       {page && <>
         {page.items.length === 0 && <p role="status">저장된 격리 공간이 없습니다.</p>}
-        {page.items.map(item => <article key={item.record.requestId} className="fleet-card" data-testid="workspace-recovery-entry">
+        {page.items.map(item => <article key={item.record.requestId} className="recovery-entry" data-testid="workspace-recovery-entry">
           <strong>{item.record.requestId}</strong>
           <span style={{ overflowWrap: "anywhere" }}>{item.record.workspaceDir}</span>
           <span style={{ overflowWrap: "anywhere" }}>{item.record.branch}</span>
