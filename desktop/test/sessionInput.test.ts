@@ -717,6 +717,25 @@ describe("AI screen control registration (plan 36 §5.9)", () => {
   });
 });
 
+describe("MCP write approval answers", () => {
+  it("keeps the request until the Gateway accepts the answer", async () => {
+    const { useMcpWriteApprovals } = await import("../src/renderer/session/mcpWriteApprovals");
+    const { session, sent, receive } = harness();
+    const waiting = () => useMcpWriteApprovals.getState().requests.map((item) => item.id);
+    receive({ jsonrpc: "2.0", method: "akra/mcp/writeApproval/requested", params: { id: "w1", server: "notion", tool: "update", arguments: {} } });
+    const failed = session.answerMcpWrite("w1", true);
+    expect(waiting()).toEqual(["w1"]);
+    receive({ jsonrpc: "2.0", id: sent.at(-1)?.id, error: { code: -32000, message: "answer failed" } });
+    await expect(failed).rejects.toThrow("answer failed");
+    expect(waiting()).toEqual(["w1"]);
+    const answered = session.answerMcpWrite("w1", false);
+    receive({ jsonrpc: "2.0", id: sent.at(-1)?.id, result: { accepted: true } });
+    await answered;
+    expect(waiting()).toEqual([]);
+    session.stop();
+  });
+});
+
 describe("approvals", () => {
   const request = { jsonrpc: "2.0", id: 7, method: "item/commandExecution/requestApproval", params: { threadId: "t1", turnId: "turn-1", itemId: "i1", command: "npm test", kind: "command" } };
 
