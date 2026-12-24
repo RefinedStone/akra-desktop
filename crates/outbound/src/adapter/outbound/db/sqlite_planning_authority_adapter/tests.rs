@@ -76,8 +76,8 @@ mod authority_store_published_v5;
 use super::test_support::*;
 use super::{
     ADMIN_FILE_SYNC_CLAIM_KIND, ADMIN_TASK_MUTATION_CLAIM_KIND, DISTRIBUTOR_QUEUE_CLAIM_KIND,
-    OFFICIAL_REFRESH_CLAIM_KIND, OFFICIAL_REFRESH_SCOPE_KEY, open_authority_connection,
-    task_authority_rows::replace_task_authority_tables,
+    OFFICIAL_REFRESH_CLAIM_KIND, OFFICIAL_REFRESH_SCOPE_KEY, RETAINED_TASK_MUTATION_REVISIONS,
+    open_authority_connection, task_authority_rows::replace_task_authority_tables,
 };
 #[cfg(windows)]
 use super::{
@@ -9051,6 +9051,56 @@ fn concurrent_review_updates_keep_every_inbox_item() {
             .expect("history should load"),
         vec![history]
     );
+}
+
+#[test]
+fn a_task_change_removes_mutation_records_older_than_the_kept_revisions() {
+    let workspace_dir = temp_workspace("task-mutation-retention");
+    let adapter = SqlitePlanningAuthorityAdapter::new();
+    let queue_projection = empty_test_queue_projection();
+    let commit = |task_id: &str| {
+        let committed = adapter
+            .commit_task_authority_snapshot(
+                &workspace_dir,
+                PlanningTaskAuthorityCommit {
+                    observed_planning_revision: None,
+                    task_authority: &task_authority_for_direction(task_id, "direction-1"),
+                    queue_projection: &queue_projection,
+                },
+            )
+            .expect("task authority should commit");
+        let PlanningTaskAuthorityCommitResult::Committed {
+            planning_revision, ..
+        } = committed
+        else {
+            panic!("task authority should change")
+        };
+        planning_revision
+    };
+    let set_revision = |revision: i64| {
+        authority_connection(&workspace_dir)
+            .execute(
+                "UPDATE authority_metadata SET value = ?1 WHERE key = 'planning_revision'",
+                [revision.to_string()],
+            )
+            .expect("planning revision should move");
+    };
+    let recorded_revisions = || {
+        adapter
+            .load_task_authority_mutations(&workspace_dir, 0, i64::MAX)
+            .expect("mutation records should load")
+            .into_iter()
+            .map(|record| record.planning_revision)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+
+    let first = commit("task-1");
+    set_revision(first + RETAINED_TASK_MUTATION_REVISIONS - 2);
+    let second = commit("task-2");
+    assert_eq!(recorded_revisions(), [first, second].into());
+
+    let third = commit("task-3");
+    assert_eq!(recorded_revisions(), [second, third].into());
 }
 
 #[test]

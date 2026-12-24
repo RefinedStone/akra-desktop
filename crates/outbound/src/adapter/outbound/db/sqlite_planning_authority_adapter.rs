@@ -3546,6 +3546,9 @@ fn parse_metadata_i64(key: &str, value: Option<String>) -> Result<Option<i64>> {
         .transpose()
 }
 
+// The only reader asks for the revisions of one turn, so this distance is far more than a reader needs.
+const RETAINED_TASK_MUTATION_REVISIONS: i64 = 10_000;
+
 fn insert_task_authority_mutation_records(
     transaction: &rusqlite::Transaction<'_>,
     records: &[PlanningTaskAuthorityMutationRecord],
@@ -3571,6 +3574,14 @@ fn insert_task_authority_mutation_records(
                     record.task_id
                 )
             })?;
+    }
+    if let Some(record) = records.last() {
+        transaction
+            .execute(
+                "DELETE FROM planning_task_mutation_events WHERE planning_revision <= ?1",
+                params![record.planning_revision - RETAINED_TASK_MUTATION_REVISIONS],
+            )
+            .context("failed to trim old planning task mutation events")?;
     }
     Ok(())
 }
