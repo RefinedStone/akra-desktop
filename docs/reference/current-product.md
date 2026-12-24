@@ -1637,21 +1637,27 @@ The Gateway records the external documents that a thread mentions, without a mod
   names the thread and opens it on click. The taskbar overlay (Windows) or Dock badge (macOS)
   counts unresolved kernel attention from repositories with a current report in an open main window.
   Windows attached to the same kernel count once. Failed reads and closed windows withdraw their
-  report; read and snooze do not hide a demand. Only the focused native window shows a grouped
+  report; pin and snooze do not change the count. Only the focused native window shows a grouped
   toast for new demands. `Cmd/Ctrl+Y` cycles thread subjects; it distinguishes no target from
   an unavailable list
   (`desktop/src/main/windowState.ts`, `desktop/src/main/contextMenuItems.ts`,
   `desktop/src/renderer/session/navHistory.ts`, `desktop/src/renderer/conversation/find.ts`,
   `desktop/src/renderer/session/attention.ts`).
-- Fleet shows the selected repository's kernel attention. **모든 저장소 확인** also reads the other
-  listed workspace folders through `akra/kernel/fleet_attention`. The Gateway reads only existing
-  kernels: it does not attach, create a repository identity or start a kernel. The total counts each
-  known kernel once and reports unconfirmed folders separately. Refresh other folders with
-  **다른 저장소 새로 고침**. Opening an item selects that workspace and checks the kernel, item ID
-  and revision against the attached kernel before navigating. Preferences remain kernel-scoped. A detached kernel
-  or failed read is not a zero count. Turn failures come from kernel items; the fleet's own
-  **확인 필요** column and the sidebar count keep only approval marks. A task opens its exact ID; a decision opens its issue coordinate. The PR link shows
+- Fleet is one list of what the user must do in every listed workspace folder (plan 53). It joins kernel attention,
+  unanswered approvals and questions, failed turns, and ChatGPT goals that need the user, in three groups:
+  "답을 기다리는 일" (work stands still until an answer), "확인할 결과" (failed or unconfirmed), and "제안". Chips filter by
+  repository. Below it are unread and running threads; other threads stay in the sidebar. When fleet opens, and on
+  **새로 고침**, it reads the folders that are not attached through `akra/kernel/fleet_attention`. The Gateway reads only
+  existing kernels: it does not attach, create a repository identity or start a kernel. Folders that share a kernel
+  count once. A folder whose kernel does not answer is listed as unknown with **연결**, never as empty.
+  An approval row shows the command and reason and is answered in place. Failure details and the PR registration
+  decision work only for the attached repository; a row of another repository offers to connect first. Opening an item
+  selects that workspace and checks the kernel, item ID and revision against the attached kernel before navigating.
+  Pin and "1시간 미루기" are in the row menu, stay kernel-scoped on this device, and send no answer: a snoozed item moves
+  to "미룬 일 N" and still counts in the badge. The sidebar badge counts only the attached repository's kernel items
+  plus approval marks. A task opens its exact ID; a decision opens its issue coordinate. The PR link shows
   the requested PR number and reports when the current validation record no longer matches it.
+  (`desktop/src/renderer/kernel/fleetDemands.ts`, `desktop/src/renderer/views/Fleet.tsx`)
 - Desktop settings (plan 26 U2): the settings dialog opens from the app menu ("설정…", `Cmd/Ctrl+,`), the
   sidebar footer, and the command palette. It fills the app window (plan 52). The contents on the left list five groups
   ("화면", "대화와 AI", "연결", "알림과 전원", "확장") and follow the scroll; all groups are in one scrolling page. "확장 관리" in the

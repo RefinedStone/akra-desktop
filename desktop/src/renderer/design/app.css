@@ -2282,6 +2282,42 @@ a {
   padding: var(--space-5);
 }
 
+.fleet-inner,
+.fleet-groups,
+.fleet section {
+  display: grid;
+  align-content: start;
+}
+
+.fleet-inner {
+  gap: var(--space-4);
+  max-width: 860px;
+  margin: 0 auto;
+}
+
+.fleet-groups {
+  gap: var(--space-4);
+}
+
+.fleet-groups:empty {
+  display: none;
+}
+
+.fleet section {
+  gap: var(--space-2);
+}
+
+.fleet h2 {
+  margin: 0;
+  font-size: var(--text-m);
+  font-weight: 600;
+}
+
+.fleet summary {
+  cursor: pointer;
+  color: var(--text-2);
+}
+
 .home-inner {
   display: grid;
   gap: var(--space-3);
@@ -2299,8 +2335,7 @@ a {
   text-align: center;
 }
 
-.home h3,
-.fleet-column h3 {
+.home h3 {
   margin-top: var(--space-3);
   color: var(--text-3);
   font-size: var(--text-s);
@@ -2393,106 +2428,214 @@ a {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-2) var(--space-3);
-  margin-bottom: var(--space-2);
+  gap: var(--space-1) var(--space-3);
 }
 
-.fleet-header h1 {
-  flex: none;
+.fleet-header .icon-button {
+  align-self: center;
 }
 
-.fleet-header label {
+.fleet-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-half);
+}
+
+.fleet-chips button {
+  padding: var(--space-1) var(--space-2-half);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: var(--text-s);
+}
+
+.fleet-chips button[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.fleet-list {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: var(--bg-elevated);
+}
+
+details > .fleet-list {
+  margin-top: var(--space-2);
+}
+
+.fleet-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: start;
+  padding: var(--space-3);
+}
+
+.fleet-row + .fleet-row {
+  border-top: 1px solid var(--line);
+}
+
+.fleet-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: var(--space-1-half);
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+}
+
+.fleet-row[data-group="stopped"] .fleet-dot {
+  border-color: transparent;
+  background: var(--warn);
+}
+
+.fleet-row[data-group="check"] .fleet-dot {
+  border-color: transparent;
+  background: var(--bad);
+}
+
+.fleet-text {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.fleet-text p {
+  color: var(--text-2);
+  font-size: var(--text-s);
+  overflow-wrap: anywhere;
+}
+
+.fleet-title {
+  min-width: 0;
+  padding: 0;
+  font-weight: 500;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.fleet-title:hover {
+  text-decoration: underline;
+}
+
+.fleet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1-half);
+}
+
+/* 긴 명령과 변경은 줄 안에서 스크롤한다. 단추는 옆에 남는다. */
+.fleet-approval {
+  display: grid;
+  gap: var(--space-1);
+  width: 100%;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.fleet-approval .approval-command {
+  margin: 0;
+}
+
+.fleet-failure {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  width: 100%;
+}
+
+.fleet-toggle {
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-2);
+  font-size: var(--text-s);
+}
+
+.fleet-peek {
+  width: 100%;
+  max-height: 160px;
+  padding: var(--space-2);
+  overflow: auto;
+  border-radius: var(--radius-s);
+  background: var(--bg-hover);
+  white-space: pre-wrap;
+}
+
+.fleet-menu-note {
+  max-width: 220px;
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-s);
+  white-space: normal;
+}
+
+.fleet-follows {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.fleet-follows li {
   display: flex;
   align-items: baseline;
-  gap: var(--space-1-half);
-  min-width: 0;
-}
-
-.fleet-header select {
-  min-width: 0;
-  max-width: 320px;
-}
-
-.fleet-columns {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: var(--space-4);
-}
-
-.fleet-column {
-  display: grid;
-  align-content: start;
   gap: var(--space-2);
-  min-width: 0;
 }
 
-.fleet-thread {
-  display: grid;
-  gap: var(--space-half);
-  min-width: 0;
+.fleet-follows .fleet-title {
+  font-weight: 400;
 }
 
-.fleet-card {
+.fleet-follows .muted {
+  flex: none;
+  font-size: var(--text-s);
+}
+
+.fleet-unknown {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-m);
+  background: var(--bg-sunken);
+  color: var(--text-2);
+}
+
+p.fleet-unknown,
+.fleet-unknown li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.fleet-unknown li {
+  padding-top: var(--space-1);
+}
+
+.fleet-unknown .button {
+  margin-left: auto;
+}
+
+.offer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-half);
+}
+
+.recovery-entry {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1-half);
   padding: var(--space-2-half) var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-m);
   background: var(--bg-elevated);
-  text-align: left;
-  transition: border-color var(--motion-fast);
 }
 
-.fleet-card:hover {
-  border-color: var(--line-strong);
-}
-
-.fleet-card-title {
-  display: flex;
-  gap: var(--space-2);
-  font-weight: 500;
-}
-
-.fleet-card-meta {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  color: var(--text-3);
-  font-size: var(--text-xs);
-}
-
-.fleet-empty {
-  padding: var(--space-2-half) var(--space-half);
-  font-size: var(--text-s);
-}
-
-.fleet-card-title {
-  text-align: left;
-}
-
-.fleet-card-reason {
-  overflow-wrap: anywhere;
-  color: var(--text-2);
-  font-size: var(--text-s);
-}
-
-.fleet-card-reason.mine,
 .thread-reason.mine {
   color: var(--warn);
-}
-
-.fleet-card-peek {
-  max-height: 120px;
-  padding: var(--space-2);
-  overflow: auto;
-  border-radius: var(--radius-s);
-  background: var(--bg-hover);
-  color: var(--text-2);
-  font-size: var(--text-s);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 /* ---- 사용자 흐름 (plan 33): 주의 묶음, 전달 띠, 본 파일 표시, 새 내용 구분선 ---- */

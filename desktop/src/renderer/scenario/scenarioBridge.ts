@@ -12,8 +12,8 @@ export type GatewayAnswer = { result: unknown } | { error: { code: number; messa
 /** 단계 하나이다. 단계마다 기대 화면을 적는다: 화면이 비어도 통과하는 것을 막는다. */
 export interface ScenarioStage {
   name: string;
-  /** 연결된 뒤에 보낼 Gateway 알림이다. */
-  notifications?: readonly { method: string; params?: unknown }[];
+  /** 연결된 뒤에 보낼 Gateway 알림이다. `id` 가 있으면 답을 기다리는 서버 요청이다 (예: 명령 승인). */
+  notifications?: readonly { id?: string; method: string; params?: unknown }[];
   /** 앱이 뜬 뒤에 차례로 할 일이다: `data-testid` 를 누르거나(예: 목록의 항목) 그것이 그림 범위에 오게 스크롤한다. */
   steps?: readonly ScenarioStep[];
   /** 이 단계에서 보여야 하는 글자와 `data-testid` 이다. 하나 이상 적는다. */
@@ -203,7 +203,7 @@ export function createScenarioBridge(scenario: Scenario, base: ScenarioBase, sta
   };
   const sendStage = () => {
     for (const notification of stage.notifications ?? []) {
-      emit("onMessage", JSON.stringify({ jsonrpc: "2.0", method: notification.method, params: notification.params ?? {} }));
+      emit("onMessage", JSON.stringify({ jsonrpc: "2.0", id: notification.id, method: notification.method, params: notification.params ?? {} }));
     }
   };
   const reply = (id: unknown, method: string, answer: GatewayAnswer) => {

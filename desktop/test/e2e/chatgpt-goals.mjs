@@ -463,10 +463,10 @@ try {
   await toggleGoals(second);
   await line.waitFor();
   await second.getByRole("button", { name: /현황판/ }).click();
-  const waiting = second.locator('[data-fleet-group="mine"]').getByTestId("fleet-goal");
+  const waiting = second.locator('[data-fleet-group="stopped"]').getByTestId("fleet-goal");
   await waiting.getByText("외부 실행 종료 확인 필요").waitFor();
   assert.match(await waiting.innerText(), /Diff 가독성 개선/);
-  await waiting.click();
+  await waiting.getByRole("button", { name: "목표 열기" }).click();
   await second.locator('[data-testid="goal-panel"]:focus').waitFor();
   await reopened.getByRole("button", { name: "외부 실행 종료 확인" }).click();
   await reopened.getByRole("button", { name: "외부 실행 종료 확인" }).waitFor({ state: "hidden" });

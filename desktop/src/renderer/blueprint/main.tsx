@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { BlueprintApp } from "./BlueprintApp";
 import "../design/tokens.css";
 import "../design/app.css";
+import "./fleet.css";
 
 const container = document.getElementById("root");
 if (!container) {
