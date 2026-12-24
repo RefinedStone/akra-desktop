@@ -3,9 +3,10 @@ use crate::domain::kernel_extension::ExtensionCallRejection;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{Read, Write};
 
-pub(super) const USAGE: &str = "Usage: akra extensions list [--scope local_user|repository] [--workspace <path>] --json\n       akra extensions call <extension> <action> --version <n> --input <json> [--idempotency-key <key>] [--thread-id <verified-thread>] [--scope local_user|repository] --json";
+pub(super) const USAGE: &str = "Usage: akra extensions list [--scope local_user|repository] [--workspace <path>] --json\n       akra extensions call <extension> <action> --version <n> --input <json | -> [--idempotency-key <key>] [--thread-id <verified-thread>] [--scope local_user|repository] --json";
+const MAX_PIPED_INPUT_BYTES: u64 = 1024 * 1024;
 struct Invocation {
     scope: String,
     workspace: String,
@@ -13,7 +14,7 @@ struct Invocation {
     thread_id: Option<String>,
 }
 pub(super) fn run(args: &[OsString], stdout: &mut impl Write) -> Result<i32> {
-    let result = parse(args).and_then(|i| {
+    let result = parse(args, &mut std::io::stdin()).and_then(|i| {
         crate::composition::kernel_extensions::cli_request(
             &i.scope,
             &i.workspace,
@@ -35,7 +36,7 @@ fn rejection_json(error: &anyhow::Error) -> Value {
         None => json!({"error":{"message":format!("{error:#}")}}),
     }
 }
-fn parse(args: &[OsString]) -> Result<Invocation> {
+fn parse(args: &[OsString], stdin: &mut impl Read) -> Result<Invocation> {
     let args = args
         .iter()
         .map(|a| a.to_str().context("extension arguments must be UTF-8"))
@@ -108,8 +109,17 @@ fn parse(args: &[OsString]) -> Result<Invocation> {
                 .copied()
                 .unwrap_or("1")
                 .parse::<u32>()?;
-            let input: Value =
-                serde_json::from_str(flags.get("input").context("--input is required")?)?;
+            let input = *flags.get("input").context("--input is required")?;
+            // Windows PowerShell 5.1 removes the double quotes of a native argument.
+            let input: Value = if input == "-" {
+                let mut piped = String::new();
+                stdin
+                    .take(MAX_PIPED_INPUT_BYTES)
+                    .read_to_string(&mut piped)?;
+                serde_json::from_str(piped.trim_start_matches('\u{feff}'))?
+            } else {
+                serde_json::from_str(input)?
+            };
             Some(
                 json!({"extension":extension,"version":version,"action":action,"input":input,
                 "idempotency_key":flags.get("idempotency-key")}),
@@ -130,6 +140,15 @@ mod tests {
     fn words(args: &[&str]) -> Vec<OsString> {
         args.iter().map(OsString::from).collect()
     }
+    fn parse_words(args: &[OsString]) -> Result<Invocation> {
+        parse(args, &mut std::io::empty())
+    }
+    #[test]
+    fn extension_cli_reads_json_from_a_pipe() {
+        let args = words(&["call", "akra.example", "echo", "--input", "-", "--json"]);
+        let parsed = parse(&args, &mut "\u{feff}{\"text\":\"hello\"}\r\n".as_bytes()).unwrap();
+        assert_eq!(parsed.call.unwrap()["input"], json!({"text":"hello"}));
+    }
     #[test]
     fn extension_cli_preserves_authoritative_rejection_code_message_and_data() {
         let rejection = ExtensionCallRejection {
@@ -142,7 +161,7 @@ mod tests {
     }
     #[test]
     fn extension_cli_preserves_json_and_rejects_unknown_flags() {
-        let parsed = parse(&words(&[
+        let parsed = parse_words(&words(&[
             "call",
             "akra.example",
             "echo",
@@ -152,9 +171,9 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(parsed.call.unwrap()["input"], json!({"text":"hello"}));
-        assert!(parse(&words(&["list", "--host", "another-user"])).is_err());
+        assert!(parse_words(&words(&["list", "--host", "another-user"])).is_err());
         assert!(
-            parse(&words(&[
+            parse_words(&words(&[
                 "list",
                 "--scope",
                 "local_user",
@@ -179,7 +198,7 @@ mod tests {
             ("export", json!({"id":"article","revision":2})),
         ] {
             let encoded = input.to_string();
-            let parsed = parse(&words(&[
+            let parsed = parse_words(&words(&[
                 "call",
                 "akra.tech-blog",
                 action,
@@ -213,7 +232,7 @@ mod tests {
             ("akra.storage-analysis", "jobs", json!({})),
         ] {
             let encoded = input.to_string();
-            let parsed = parse(&words(&[
+            let parsed = parse_words(&words(&[
                 "call", extension, action, "--input", &encoded, "--json",
             ]))
             .unwrap();
