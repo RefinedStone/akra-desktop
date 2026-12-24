@@ -159,6 +159,20 @@ try {
     try { Menu.getApplicationMenu().getMenuItemById("reload").click({}, undefined); } finally { webContents.getFocusedWebContents = original; }
     return reloads === 1;
   }));
+  // 빈 팝업(`window.open("")` 도 about:blank 로 온다)은 보일 것이 없다. 주소가 있는 새 창만 같은 보기에서 연다.
+  const loads = await app.evaluate(async ({ BrowserWindow }, address) => {
+    const contents = BrowserWindow.getAllWindows()[0].contentView.children.find(child => child.webContents).webContents;
+    const load = contents.loadURL;
+    const urls = [];
+    contents.loadURL = (url) => { urls.push(url); return load.call(contents, url); };
+    try {
+      for (const url of ["", "about:blank", address]) await contents.executeJavaScript(`window.open(${JSON.stringify(url)}, "_blank"); null`, true);
+    } finally { contents.loadURL = load; }
+    return urls;
+  }, `http://${origin}/echo`);
+  check("a blank popup keeps the page and a popup with an address opens in the same view",
+    loads.join("|") === `http://${origin}/echo` && await titleIs("cookie:akra=1"), loads.join("|"));
+
   await page.getByTestId("composer-input").focus();
   await chooseMenu("zoom-in", "app");
   await page.waitForFunction(async () => Object.entries(await window.akra.zoom.get()).some(([scope, value]) =>

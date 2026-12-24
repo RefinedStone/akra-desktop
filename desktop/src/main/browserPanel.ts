@@ -183,9 +183,9 @@ export class BrowserPanelService {
     contents.on("will-navigate", (event, url) => {
       if (!isWebUrl(url)) event.preventDefault();
     });
-    // 새 창은 열지 않고 같은 보기에서 연다.
+    // 새 창은 열지 않고 같은 보기에서 연다. 빈 팝업은 보일 것이 없으므로 지금 페이지를 지우지 않는다.
     contents.setWindowOpenHandler(({ url }) => {
-      if (isWebUrl(url)) void contents.loadURL(url).catch(() => undefined);
+      if (url !== "about:blank" && isWebUrl(url)) void contents.loadURL(url).catch(() => undefined);
       return { action: "deny" };
     });
     for (const event of ["did-start-loading", "did-stop-loading", "did-navigate", "did-navigate-in-page", "page-title-updated"] as const) {
