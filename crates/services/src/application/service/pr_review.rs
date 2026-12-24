@@ -160,6 +160,8 @@ impl PrReviewService {
                 result,
             },
             Ok(false) => ReviewRecord::Cancelled,
+            // The durable job keeps its result. The next poll reads the revision again.
+            Err(_) if backend.resumes_durable_job() => return None,
             Err(_) => ReviewRecord::SourceUnavailable,
         })
     }
