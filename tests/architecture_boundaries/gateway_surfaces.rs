@@ -127,3 +127,41 @@ fn vault_confirmation_evidence_comes_only_from_the_unlock_service_ledger() {
         ]
     );
 }
+
+#[test]
+fn vault_key_and_work_order_acceptance_reach_only_their_known_callers() {
+    // composition 이 다른 crate 이므로 이 셋은 `pub` 이다. 제품에서 쓰는 곳은 crate 를 나누기 전과 같다 (plan 50 §6.2).
+    for (item, expected) in [
+        (
+            "existing_key",
+            [
+                "crates/services/src/application/service/evidence_vault_backup.rs",
+                "crates/services/src/application/service/evidence_vault_unlock.rs",
+                "src/composition/desktop_restore.rs",
+            ]
+            .as_slice(),
+        ),
+        (
+            "LocalVaultMaintenance",
+            &[
+                "crates/services/src/application/service/evidence_vault_lifecycle.rs",
+                "src/composition/desktop_restore.rs",
+            ],
+        ),
+        (
+            "from_verified_receipt",
+            &[
+                "crates/services/src/application/service/planning/task_mutation/work_order/acceptance.rs",
+                "src/composition/issue_work_execution/criteria.rs",
+            ],
+        ),
+    ] {
+        let mut owners = code_mentions(item)
+            .into_iter()
+            .map(|(path, _)| path)
+            .filter(|path| !super::is_test_only_path(std::path::Path::new(path)))
+            .collect::<Vec<_>>();
+        owners.sort();
+        assert_eq!(owners, expected, "{item}");
+    }
+}
