@@ -2531,6 +2531,16 @@ fn get_me_identity_must_match_before_the_runner_can_bind() {
 }
 
 #[test]
+fn the_largest_poll_answer_stays_inside_the_adapter_limit() {
+    // 메시지와 인용한 메시지가 각각 4,096자이고, JSON 은 한 글자를 `\uXXXX` 로 쓴다. 나머지 필드에 8 KiB 를 둔다.
+    let largest_update = 2 * 4096 * 6 + 8 * 1024;
+    assert!(
+        usize::from(super::DEFAULT_POLL_LIMIT) * largest_update
+            <= crate::adapter::outbound::telegram::MAX_TELEGRAM_RESPONSE_BYTES
+    );
+}
+
+#[test]
 fn runner_lease_deadline_outlives_every_allowed_curl_poll() {
     for timeout in [1, 30, super::MAX_POLL_TIMEOUT_SECONDS] {
         assert!(

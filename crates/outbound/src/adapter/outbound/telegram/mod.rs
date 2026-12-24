@@ -21,7 +21,7 @@ use std::process::Command;
 const TELEGRAM_API_BASE_URL: &str = "https://api.telegram.org";
 const CURL_CONNECT_TIMEOUT_SECONDS: &str = "10";
 const DEFAULT_ALLOWED_UPDATES: [&str; 1] = ["message"];
-const MAX_TELEGRAM_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_TELEGRAM_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_TELEGRAM_ERROR_BYTES: usize = 64 * 1024;
 
 pub struct CurlTelegramBotAdapter {
