@@ -4,7 +4,7 @@ import { devNull } from "node:os";
 import type { GitPublishResult, PullRequestDraft } from "../shared/bridge";
 import { clearPullRequestCache, parseGitHubRemote } from "./gitBranch";
 import { failureMessage, requireDirectory, runGit } from "./gitStatus";
-import { type GhRunner, runGh } from "./githubService";
+import { type GhRunner, GhTimeoutError, runGh, runGhWrite } from "./githubService";
 
 const PUSH_TIMEOUT_MS = 120_000;
 /** git 이 암호를 물으려고 터미널이나 창을 띄우지 않게 한다. 자격 증명이 없으면 바로 실패한다. */
@@ -126,16 +126,18 @@ export async function planPullRequest(cwdInput: unknown, input: unknown, run: Gh
 }
 
 /** gh 로 PR 을 만든다. gh 는 저장소 밖에서 실행한다. 그래서 저장소와 브랜치를 인자로 준다. */
-export async function executePullRequest(plan: PullRequestPlan, run: GhRunner = runGh): Promise<GitPublishResult> {
+export async function executePullRequest(plan: PullRequestPlan, run: GhRunner = runGhWrite): Promise<GitPublishResult> {
   // 본문은 표준 입력으로 준다. Windows 는 명령행 전체가 32,767자를 넘으면 프로세스를 만들지 못한다. 본문은 60,000자까지 받는다.
   const args = ["pr", "create", "--repo", plan.repository, `--head=${plan.branch}`, `--base=${plan.base}`, `--title=${plan.title}`, "--body-file", "-"];
   try {
     const output = await run(plan.draft ? [...args, "--draft"] : args, plan.body);
-    // 방금 만든 PR 이 바로 보이게 한다.
-    clearPullRequestCache();
     const url = output.split(/\s+/).find((word) => word.startsWith("https://github.com/")) ?? null;
     return { ok: true, url };
   } catch (error) {
+    if (error instanceof GhTimeoutError) return refuse("결과 미확인: 응답이 늦어 PR 이 만들어졌는지 모릅니다. GitHub 에서 확인한 뒤에 다시 시도하십시오.");
     return refuse(error instanceof Error ? error.message : String(error));
+  } finally {
+    // 방금 만든 PR 이 바로 보이게 한다. 실패해도 PR 이 있을 수 있다.
+    clearPullRequestCache();
   }
 }

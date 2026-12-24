@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+
+import { describe, expect, it, vi } from "vitest";
+
+const { spawn } = vi.hoisted(() => ({ spawn: vi.fn() }));
+vi.mock("node:child_process", () => ({ spawn }));
 
 import {
+  GhTimeoutError,
   parseProjectPage,
   parseProjectRef,
   parsePullRequestUrl,
@@ -9,6 +16,8 @@ import {
   readProject,
   readReviewPrompt,
   reviewPrompt,
+  runGh,
+  runGhWrite,
 } from "../src/main/githubService";
 
 const summaryJson = JSON.stringify({
@@ -192,5 +201,32 @@ describe("GitHub Project", () => {
       }),
     ).rejects.toThrow("owner/번호");
     expect(called).toBe(false);
+  });
+});
+
+describe("gh time limit", () => {
+  it("reports a stopped gh as a timeout and gives a write request more time", async () => {
+    vi.useFakeTimers();
+    try {
+      const start = () => {
+        const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+          kill: vi.fn(() => child.emit("close", null)) });
+        spawn.mockReturnValueOnce(child);
+        return child;
+      };
+      start();
+      const read = expect(runGh(["api", "user"])).rejects.toBeInstanceOf(GhTimeoutError);
+      vi.advanceTimersByTime(20_000);
+      await read;
+
+      const child = start();
+      const write = expect(runGhWrite(["pr", "create"])).rejects.toBeInstanceOf(GhTimeoutError);
+      vi.advanceTimersByTime(119_000);
+      expect(child.kill).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1_000);
+      await write;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

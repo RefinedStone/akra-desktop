@@ -1,11 +1,13 @@
 // GitHub 업무 패널의 데이터이다 (R4). 공식 CLI `gh` 로 GraphQL 을 호출한다. 자격 증명은 gh 가 OS 키체인에 둔다.
-// 앱은 토큰을 읽거나 저장하지 않는다 (D-14). 모두 읽기 요청이다.
+// 앱은 토큰을 읽거나 저장하지 않는다 (D-14). PR 만들기(`runGhWrite`)를 빼면 모두 읽기 요청이다.
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 
 import type { GitHubProject, GitHubProjectItem, GitHubPullRequest, GitHubSummary } from "../shared/bridge";
 
 const GH_TIMEOUT_MS = 20_000;
+/** 저장소 밖에 쓰는 요청의 한도이다. 보낸 뒤에 끊으면 결과를 알 수 없으므로 읽기보다 오래 기다린다. push 와 같다. */
+const GH_WRITE_TIMEOUT_MS = 120_000;
 const OUTPUT_LIMIT = 8 << 20;
 const MAX_COMMENT_CHARS = 2_000;
 const MAX_PROMPT_CHARS = 20_000;
@@ -20,10 +22,16 @@ export type GhRunner = (args: string[], stdin?: string) => Promise<string>;
 /** gh 를 셸 없이 실행한다. 저장소 폴더 밖(홈)에서 실행해서 git 을 부르지 않게 하고, 대화형 질문을 끈다. */
 export const runGh: GhRunner = (args, stdin) => collectGh(args, stdin);
 
+/** GitHub 에 쓰는 요청이다. */
+export const runGhWrite: GhRunner = (args, stdin) => collectGh(args, stdin, 0, GH_WRITE_TIMEOUT_MS);
+
 /** Keep the end of a log without storing all of its earlier output. */
 export const runGhTail: GhRunner = (args) => collectGh(args, undefined, 32 * 1024);
 
-function collectGh(args: string[], stdin?: string, tailBytes = 0): Promise<string> {
+/** 한도 안에 끝나지 않아 gh 를 끊었다. 쓰는 요청이면 GitHub 이 이미 처리했을 수 있다. */
+export class GhTimeoutError extends Error {}
+
+function collectGh(args: string[], stdin?: string, tailBytes = 0, timeoutMs = GH_TIMEOUT_MS): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn("gh", args, {
       cwd: homedir(),
@@ -33,7 +41,11 @@ function collectGh(args: string[], stdin?: string, tailBytes = 0): Promise<strin
     const chunks: Buffer[] = [];
     let size = 0;
     let stderr = "";
-    const timer = setTimeout(() => child.kill(), GH_TIMEOUT_MS);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, timeoutMs);
     child.stdout.on("data", (chunk: Buffer) => {
       size += chunk.length;
       if (tailBytes > 0) {
@@ -56,6 +68,7 @@ function collectGh(args: string[], stdin?: string, tailBytes = 0): Promise<strin
         const output = Buffer.concat(chunks);
         resolve((tailBytes ? output.subarray(-tailBytes) : output).toString("utf8"));
       }
+      else if (timedOut) reject(new GhTimeoutError(`gh 가 ${timeoutMs / 1000}초 안에 끝나지 않았습니다.`));
       else reject(new Error(stderr.trim() || `gh 가 실패했습니다 (종료 코드 ${code}). \`gh auth login\` 을 확인하세요.`));
     });
     // gh 가 입력을 다 읽기 전에 끝날 수 있다. 실패는 종료 코드가 알린다.
