@@ -22,7 +22,7 @@ const resultUrl = "https://github.com/sample/widgets/issues/501";
 const hash = (copy) => ({ version: 1, sha256: createHash("sha256").update(JSON.stringify(copy)).digest("hex") });
 const clone = (value) => structuredClone(value);
 const readiness = readinessFixture();
-const issue = { policy: "p1", intent: null, approval: null, sequence: 0, outcome: "held", creates: 0, loseNextRestartReply: false, form: null, requests: [], violations: [] };
+const issue = { policy: "p1", intent: null, approval: null, sequence: 0, outcome: "held", creates: 0, loseNextRestartReply: false, form: null, validatorFails: false, requests: [], violations: [] };
 
 function newIntent(predecessorIntentId = null) {
   issue.approval = null;
@@ -45,6 +45,7 @@ function opened() {
     spanActions: { secret: "remove", name: "restorable_mask", path: "restorable_mask", log: "restorable_mask" },
   });
 }
+const sectionText = (body, label) => body.split(new RegExp("^### " + label + "$", "m"))[1]?.split(/^### /m)[0];
 function makePreview(text) {
   const undecided = text.spans.flatMap((span, index) => span.class === null && span.decision === null ? [index] : []);
   if (undecided.length) return { preview: { status: "needs_confirmation", spanIndexes: undecided }, approval: null };
@@ -58,10 +59,12 @@ function makePreview(text) {
   }
   const errors = [
     ...(!copy.title.trim() ? [{ field: "title", label: null, kind: "empty" }] : []),
-    ...[["template_field", "Steps"], ["required_section", "Impact"]].flatMap(([field, label]) => {
-      const value = copy.body.split(new RegExp("^### " + label + "$", "m"))[1]?.split(/^### /m)[0];
+    ...[["template_field", "Steps"], ...(issue.form?.requiredSections ?? ["Impact"]).filter((label) => label !== "Steps").map((label) => ["required_section", label])].flatMap(([field, label]) => {
+      const value = sectionText(copy.body, label);
       return value?.trim() ? [] : [{ field, label, kind: value === undefined ? "missing" : "empty" }];
     }),
+    ...(issue.form?.template.requiredInputs ?? []).flatMap(({ label, kind, options }) =>
+      kind === "dropdown" && !options.includes(sectionText(copy.body, label)?.trim()) ? [{ field: "template_field", label, kind: "invalid_format" }] : []),
   ];
   const unreadable = issue.form?.template.status === "unreadable";
   if (unreadable) errors.length = 0;
@@ -106,6 +109,10 @@ function answerCreate(method, params) {
     const result = prepared ? makePreview(params.text) : frozenPreview(params.text);
     if (!result.preview.publishable) return { status: "blocked", preview: result };
     if (!result.approval || JSON.stringify(params.approval) !== JSON.stringify(result.approval)) return { status: "refused", reason: "approval_mismatch" };
+    if (issue.validatorFails) {
+      const preview = { ...result.preview, publishable: false, errors: [{ field: "code_validator", label: "policy-check", kind: "failed" }] };
+      return { status: "blocked", preview: { preview, approval: null } };
+    }
     if (prepared) {
       issue.intent.sharedCopy = clone(result.preview.sharedCopy);
       issue.approval = clone(params.approval);
@@ -300,10 +307,23 @@ try {
 
   issue.outcome = "recorded";
   await fillValid("기록된 생성");
-  await reviewAndPublish();
+  // 코드 검증은 만들 때만 돈다. 다음 미리보기가 와도 이유가 남아야 한다.
+  const previewCount = () => issue.requests.filter(({ method }) => method === "akra/issue/create/preview").length;
+  const blockedReasonStays = async (send) => {
+    issue.validatorFails = true;
+    const before = previewCount();
+    await send.click();
+    const shown = await until(async () => previewCount() > before && await send.isEnabled() && (await panel.getByTestId("issue-draft-errors").count()) === 1);
+    issue.validatorFails = false;
+    return shown && (await panel.getByTestId("issue-draft-errors").innerText()).includes("policy-check");
+  };
+  await review();
+  check("검증이 실패한 이유가 공유본 단계에 남고 다시 만들 수 있다", await blockedReasonStays(publish) && issue.creates === 0);
+  await publish.click();
   check("Recorded도 기존 공유본을 고정하여 재개한다", await statusIs("recorded") && (await title.count()) === 0);
   const sharedOnly = panel.getByTestId("issue-create-shared-only");
   check("복원 없이 만든다는 것을 적은 단추만 고정된 공유본을 보낸다", issue.creates === 0 && (await sharedOnly.innerText()).includes("복원 없이"));
+  check("보류된 공유본도 검증이 실패한 이유를 보여 준다", await blockedReasonStays(sharedOnly) && issue.creates === 0);
   await sharedOnly.click();
   check("공유본만 게시한 뒤에는 결과 확인 상태로 바뀐다", await statusIs("needs_confirmation") && issue.creates === 1);
   const sharedRequest = issue.requests.filter(({ method }) => method === "akra/issue/create/publish").at(-1).params;
@@ -385,6 +405,22 @@ try {
   await review();
   const formCopy = await panel.getByTestId("issue-create-copy").innerText();
   check("고른 값과 한 줄 값이 그 섹션에 들어간다", /### Severity\n\nhigh\n\n### Version\n\n1\.2\.3\n\n### Steps/.test(formCopy));
+  // 쓰는 동안 선택지가 바뀌고 필수 섹션이 늘었다. 쓰던 글을 잃지 않고 고칠 수 있어야 한다.
+  await panel.getByTestId("issue-create-back").click();
+  issue.form = { ...issue.form, template: { ...template, requiredInputs: [{ label: "Severity", kind: "dropdown", options: ["minor", "critical"] }, template.requiredInputs[1]] },
+    requiredSections: ["Steps", "Impact", "Logs"], body: issue.form.body + "\n### Logs\n\n\n" };
+  await mark("재현", "log");
+  const reread = panel.getByTestId("issue-create-refresh-template");
+  check("쓰는 동안 템플릿이 바뀌면 다시 읽는 단추를 준다", await until(() => reread.isVisible()) && (await status.innerText()).includes("템플릿이 바뀌었습니다"));
+  await reread.click();
+  check("새 선택지와 새 섹션이 보이고 쓰던 글과 가림이 남는다", await until(async () => (await section("Logs").count()) === 1) &&
+    (await section("Severity").locator("option").allInnerTexts()).join() === "high,minor,critical" && await title.inputValue() === "템플릿의 칸" &&
+    await section("Steps").inputValue() === "재현" && (await panel.getByTestId("issue-draft-span").innerText()).includes("재현"));
+  await section("Severity").selectOption("critical");
+  await section("Logs").fill("로그");
+  await review();
+  const rereadCopy = await panel.getByTestId("issue-create-copy").innerText();
+  check("바뀐 템플릿으로 공유본을 만든다", rereadCopy.includes("critical") && rereadCopy.includes("[[masked:1]]") && /### Logs\n\n로그/.test(rereadCopy));
   await panel.getByTestId("issue-create-close").click();
   await discard.getByRole("button", { name: "닫기", exact: true }).click();
   issue.form = { template: { ...template, status: "unreadable", requiredInputs: [], unsupportedInputs: [] }, requiredSections: [], body: "" };

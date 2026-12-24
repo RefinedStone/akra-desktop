@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { composeBody, sectionStart, splitBody } from "./issueSections";
+import { addMissingSections, composeBody, sectionStart, splitBody, templateChanged } from "./issueSections";
 
 const SCAFFOLD = "### 현상\n\n\n\n### 확인\n\n- [ ] 다시 해 보았다\n\n### 완료 기준\n\n\n";
 
@@ -24,4 +24,21 @@ it("나눌 수 없는 본문은 한 칸이고 그대로 보낸다", () => {
     expect(sections).toEqual([{ label: null, head: "", value: body }]);
     expect(composeBody(sections)).toBe(body);
   }
+});
+
+it("지금 칸으로 고칠 수 없는 오류만 템플릿이 바뀐 것으로 본다", () => {
+  const inputs = [{ label: "심각도", kind: "dropdown", options: ["low", "high"] }];
+  const sections = (value: string) => splitBody(["심각도", "현상"], `### 심각도\n\n${value}\n\n### 현상\n\n\n`);
+  const invalid = [{ field: "template_field", label: "심각도", kind: "invalid_format" }] as const;
+  expect(templateChanged(sections("low"), inputs, invalid)).toBe(true);
+  expect(templateChanged(sections("low"), inputs, [{ field: "required_section", label: "완료 기준", kind: "missing" }])).toBe(true);
+  expect(templateChanged(sections(""), inputs, [{ field: "template_field", label: "심각도", kind: "empty" }, { field: "title", label: null, kind: "empty" }])).toBe(false);
+  expect(templateChanged(splitBody([], "글"), [], [{ field: "required_section", label: "완료 기준", kind: "missing" }])).toBe(false);
+});
+
+it("다시 읽은 템플릿의 새 섹션은 끝에 더해서 있던 글의 자리가 바뀌지 않는다", () => {
+  const before = splitBody(["현상"], "### 현상\n\n재고가 -1\n");
+  const after = addMissingSections(before, splitBody(["완료 기준", "현상"], "### 완료 기준\n\n\n\n### 현상\n\n\n"));
+  expect(after.map(({ label, value }) => [label, value])).toEqual([["현상", "재고가 -1"], ["완료 기준", ""]]);
+  expect(sectionStart(after, 0)).toBe(sectionStart(before, 0));
 });

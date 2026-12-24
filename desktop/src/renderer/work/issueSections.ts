@@ -1,3 +1,5 @@
+import type { IssueDraftTemplate, IssueDraftValidationError } from "./issueDraft";
+
 // 새 이슈의 본문을 템플릿의 섹션마다 한 칸으로 나누고 다시 합친다 (plan 55). 칸의 경계는 화면의 상태가 가진다. 그래서 글 안에 같은 제목을
 // 써도 칸이 섞이지 않는다.
 
@@ -32,6 +34,23 @@ export function splitBody(labels: readonly string[], body: string): IssueSection
 export function composeBody(sections: readonly IssueSection[]): string {
   if (sections[0]?.label === null) return sections[0].value;
   return sections.map(({ head, value }) => head + value).join(GAP) + "\n";
+}
+
+/** 다시 읽은 템플릿에만 있는 섹션을 끝에 더한다. 있던 글과 그 자리는 그대로이다. 한 칸인 본문은 사용자가 직접 고친다. */
+export function addMissingSections(sections: readonly IssueSection[], current: readonly IssueSection[]): IssueSection[] {
+  if (sections[0]?.label === null) return [...sections];
+  return [...sections, ...current.filter(({ label }) => label !== null && !sections.some((section) => section.label === label))];
+}
+
+/** 지금 칸으로는 고칠 수 없는 오류가 있는지이다. 쓰는 동안 템플릿이나 정책이 바뀐 것이다: 칸이 없거나, 고른 값이 더는 선택지가 아니다. */
+export function templateChanged(sections: readonly IssueSection[], inputs: IssueDraftTemplate["requiredInputs"], errors: readonly IssueDraftValidationError[]): boolean {
+  if (sections[0]?.label === null) return false;
+  return errors.some(({ field, kind, label }) => {
+    if (field === "title" || field === "code_validator") return false;
+    const section = sections.find((each) => each.label === label?.trim());
+    const options = inputs.find((input) => input.kind === "dropdown" && input.label.trim() === section?.label)?.options;
+    return !section || (kind === "invalid_format" && Boolean(options?.includes(section.value)));
+  });
 }
 
 /** 그 칸의 글이 본문에서 시작하는 자리이다. */

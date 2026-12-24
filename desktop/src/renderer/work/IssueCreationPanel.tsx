@@ -14,7 +14,7 @@ import {
   cancelledByUser, expectedLabels, issueReadinessDisplay, shiftSpans, validationErrorText, type IssueDraftSpan, type IssueDraftValidationError,
 } from "./issueDraft";
 import { IssueReadinessPanel } from "./IssueReadinessPanel";
-import { composeBody, splitBody } from "./issueSections";
+import { addMissingSections, composeBody, splitBody, templateChanged } from "./issueSections";
 import { IssueWriteStep, type IssueWriting } from "./IssueWriteStep";
 import type { GatewayRequest } from "./notionHub";
 import { newValidationId, ValidationCancel } from "./ValidationCancel";
@@ -211,12 +211,22 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
     target, previousIntentId: intent.intentId, acknowledgeUncertain,
   }, installOpened, true);
   const reopen = () => perform<IssueCreationOpened>(ISSUE_CREATE_METHOD.open, target, installOpened);
+  /** 쓰던 글을 두고 템플릿만 다시 읽는다. 준비 중인 기록을 여는 것은 새 기록을 만들지 않는다. */
+  const refreshTemplate = () => perform<IssueCreationOpened>(ISSUE_CREATE_METHOD.open, target, (next) => {
+    if (next.intent.intentId !== intent?.intentId || next.intent.state !== "prepared") {
+      setError("다른 곳에서 이 이슈의 기록이 바뀌었습니다. 쓰던 글을 복사한 뒤 이 화면을 닫고 다시 여세요.");
+      return;
+    }
+    setOpened(next);
+    setWriting({ ...writing, sections: addMissingSections(sections, startWriting(next).sections) });
+  });
   const close = async () => { if (!dirty || await askConfirm("쓰던 이슈는 저장되지 않습니다. 닫을까요?", "닫기")) onClose(); };
 
   const name = target.owner + "/" + target.repository;
   const draft = preview?.preview ?? null;
   const ready = draft?.status === "ready" ? draft : null;
   const strict = tried || dirty;
+  const stale = Boolean(opened && ready && templateChanged(sections, opened.template.requiredInputs, ready.errors));
   const canReview = Boolean(ready?.publishable && preview?.approval);
   const next = () => {
     if (ready && preview?.approval && canReview) { setReviewing({ copy: ready.sharedCopy, approval: preview.approval }); setNotice(null); return; }
@@ -224,8 +234,11 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
     setTried(true);
     root.current?.querySelector<HTMLElement>(".issue-create-field:has(b, i) :is(input, textarea, select), .issue-create-asks")?.focus();
   };
-  const status = writingStatus(draft, strict, canReview);
+  const status = stale ? { text: "쓰는 동안 템플릿이 바뀌었습니다. 다시 읽어도 쓰던 글은 남습니다.", warn: true } : writingStatus(draft, strict, canReview);
   const approvedNow = Boolean(reviewing && preview?.approval && sameCreationApproval(reviewing.approval, preview.approval));
+  const blockedReasons = blocked.length > 0 && <ul className="issue-create-warn" data-testid="issue-draft-errors">
+    {blocked.map((each, index) => <li key={index}>{validationErrorText(each)}</li>)}
+  </ul>;
   const messages = <>
     {error && <span className="error" role="alert" data-testid="issue-create-error">{error}</span>}
     {notice && <span className="issue-create-warn" role="status" data-testid="issue-create-notice">{notice}</span>}
@@ -251,6 +264,7 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
             onSharedOnly={() => { if (preview?.approval) publish(preview.approval, true); }} onOpenUrl={(url) => void openExternal(url)} />
           <ValidationCancel validationId={validationId} request={request} testId="issue-create-cancel-validation" />
           {messages}
+          {blockedReasons}
           {error && resumable && !preview && <button type="button" className="button" onClick={() => setRefresh((value) => value + 1)}>다시 검사</button>}
         </div></div>
           : <>
@@ -258,7 +272,7 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
               {reviewing ? <>
                 <p className="muted">이 내용이 {name} 에 그대로 올라갑니다.</p>
                 <SharedCopyView copy={reviewing.copy} />
-                {blocked.length > 0 && <ul className="issue-create-warn" data-testid="issue-draft-errors">{blocked.map((each, index) => <li key={index}>{validationErrorText(each)}</li>)}</ul>}
+                {blockedReasons}
                 <details className="issue-create-auto" data-testid="issue-create-auto">
                   <summary><Icon name="bolt" size={13} />만든 뒤 자동화: {automationLine(preview)}</summary>
                   <IssueReadinessPanel result={draft?.readiness} pending={preview === null && error === null} labels={labelInput} disabled={busy}
@@ -276,7 +290,9 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
                 <ValidationCancel validationId={validationId} request={request} testId="issue-create-cancel-validation" />
                 <button type="button" className="button" disabled={busy} onClick={() => { setReviewing(null); setBlocked([]); setNotice(null); }} data-testid="issue-create-back">고치기</button>
                 <button type="button" className="button primary" disabled={busy || !approvedNow} onClick={() => publish(reviewing.approval, false)} data-testid="issue-create-publish">{busy ? "만드는 중…" : "이 내용으로 이슈 만들기"}</button>
-              </> : <button type="button" className="button primary" disabled={busy || !preview} onClick={next} data-testid="issue-create-next">다음: 공유본 확인</button>}
+              </> : stale
+                ? <button type="button" className="button primary" disabled={busy} onClick={() => void refreshTemplate()} data-testid="issue-create-refresh-template">템플릿 새로 고침</button>
+                : <button type="button" className="button primary" disabled={busy || !preview} onClick={next} data-testid="issue-create-next">다음: 공유본 확인</button>}
             </footer>
           </>}
     </aside>
