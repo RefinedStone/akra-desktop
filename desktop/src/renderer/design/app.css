@@ -1275,6 +1275,31 @@ a {
   font-size: var(--text-s);
 }
 
+/* 답 없이 끝난 턴의 까닭과 다음 할 일이다. 사람이 멈춘 턴은 오류의 색을 쓰지 않는다. */
+.turn-ending {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: start;
+  color: var(--text-2);
+  font-size: var(--text-s);
+}
+
+.turn-ending.failed > p:first-child {
+  color: var(--bad);
+}
+
+.turn-ending-detail {
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+.turn-ending-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
 /* What the ChatGPT PoC host did with a tool approval card (plan 37 C3). A status, not an error. */
 .chatgpt-approval-note {
   color: var(--text-3);

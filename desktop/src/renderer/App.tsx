@@ -27,7 +27,7 @@ import { answerUiCall, useAgentUi } from "./agentUi/agentUiHost";
 import { useSettings } from "./session/settingsStore";
 import { ApprovalPrompt } from "./conversation/ApprovalPrompt";
 import { AreaBoundary } from "./views/AreaBoundary";
-import { appendDraftQuote, appendQuote, appendTerminalOutput } from "./conversation/quote";
+import { appendDraftQuote, appendQuote, appendTerminalOutput, appendText } from "./conversation/quote";
 import { attentionFailureTurn } from "./conversation/attentionFailure";
 import { currentFileTarget } from "./conversation/attachmentSource";
 import { targetKey } from "./conversation/fileAttachment";
@@ -916,6 +916,7 @@ export function App() {
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]')?.focus());
   }, []);
   const quoteIntoDraft = useCallback((text: string) => addToDraft(appendQuote, text), [addToDraft]);
+  const reuseInDraft = useCallback((text: string) => addToDraft(appendText, text), [addToDraft]);
   const quoteTerminal = useCallback((text: string) => addToDraft(appendTerminalOutput, text), [addToDraft]);
 
   // 이동 기록에서 뒤나 앞으로 간다 (plan 26 N1). 기록의 자리만 옮기고, 그 항목의 스레드를 연다.
@@ -1329,7 +1330,7 @@ export function App() {
                 <AreaBoundary resetKey={openThreadId ?? ""} area="대화">
                   <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()}
                     onDraftTask={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? openTaskEditor : undefined}
-                    onQuote={writerElsewhere ? undefined : quoteIntoDraft} onFork={() => void forkOpenThread()}
+                    onQuote={writerElsewhere ? undefined : quoteIntoDraft} onDraft={writerElsewhere ? undefined : reuseInDraft} onFork={() => void forkOpenThread()}
                     onAnswer={(text) => {
                       const sender = session.current;
                       return submitAgentAnswer(window.akra.agentUi, openThreadId, text,
