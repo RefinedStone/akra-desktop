@@ -1,3 +1,4 @@
+import { closeApp } from "./fixtures/closeApp.mjs";
 import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
@@ -218,7 +219,5 @@ try {
   assert.ok(!gateway.receivedMethods.some(method => ["turn/start", "turn/steer"].includes(method)));
   console.log("PASS Gateway-only reads, draft-only handoff, late-response fence, secret-free DOM/IPC/RPC and no model turns");
 } finally {
-  const exited = once(app.process(), "close", { signal: AbortSignal.timeout(15_000) });
-  for (const window of app.windows()) await window.close();
-  await exited; await gateway.close(); await rm(userData, { recursive: true, force: true });
+  await closeApp(app); await gateway.close(); await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
 }

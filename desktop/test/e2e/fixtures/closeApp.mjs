@@ -1,5 +1,5 @@
 // 시험이 연 창을 닫고 앱이 스스로 끝나는지 본다. playwright 의 app.close() 로 강제 종료하지 않는다.
-/** 앱이 10초 안에 스스로 끝나면 true 이다. 끝나지 않으면 프로세스를 끝내고 false 를 돌려준다. */
+/** 앱이 10초 안에 스스로 끝나면 true 이다. 끝나지 않으면 프로세스를 끝내고, 시험을 실패로 두고, false 를 돌려준다. */
 export async function closeApp(app) {
   // 앱이 끝난 뒤의 app.process() 는 오류이다. 프로세스를 먼저 받는다.
   const child = app.process();
@@ -18,6 +18,8 @@ export async function closeApp(app) {
   const closed = await Promise.race([exited, new Promise((resolve) => { timer = setTimeout(() => resolve(false), 10_000); })]);
   clearTimeout(timer);
   if (!closed) {
+    console.error("FAIL the app exits after closing its windows");
+    process.exitCode = 1;
     process.kill(pid, "SIGKILL");
     await exited;
   }

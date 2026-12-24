@@ -1,4 +1,5 @@
 // Real Electron UI with a synthetic Gateway. No provider or model process is used.
+import { closeApp } from "./fixtures/closeApp.mjs";
 import { closePop, openPop, option } from "./fixtures/composerBar.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -112,9 +113,7 @@ try {
   assert.deepEqual(starts()[2].params.sandboxPolicy, workspaceWrite);
   console.log("PASS current policy and source, consent before a wider sandbox, policy only in the next turn/start, unchanged steer and inheritance; no model calls");
 } finally {
-  const exited = new Promise(resolve => app.process().once("exit", resolve));
-  for (const window of app.windows()) await window.close();
-  await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 10_000))]);
+  await closeApp(app);
   await gateway.close();
   rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
 }
