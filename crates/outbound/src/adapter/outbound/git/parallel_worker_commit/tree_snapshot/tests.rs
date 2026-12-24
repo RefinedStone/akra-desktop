@@ -373,3 +373,33 @@ fn one_host_operation_reads_the_worktree_autocrlf_policy_once() {
     git(workspace, &["config", "core.autocrlf", "input"]);
     assert_eq!(windows_host_autocrlf_policy(workspace).unwrap(), "input");
 }
+
+#[test]
+fn a_repository_with_many_tracked_files_stays_inside_the_inventory_limit() {
+    use std::io::Write;
+
+    let fixture = Fixture::new();
+    let blob = git(&fixture.root, &["rev-parse", "HEAD:README.md"]);
+    // The index alone is enough here: no list below reads the worktree files.
+    let entries = (0..12_000)
+        .map(|index| format!("100644 {blob}\t{}{index:05}.txt\n", "nested/".repeat(10)))
+        .collect::<String>();
+    assert!(entries.len() > MAX_GIT_STDOUT_BYTES);
+    let mut child = crate::test_utils::git_command()
+        .arg("-C")
+        .arg(&fixture.root)
+        .args(["update-index", "--index-info"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(entries.as_bytes()).unwrap();
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    git(&fixture.root, &["commit", "-q", "-m", "many files"]);
+
+    reject_unsafe_index_state(&fixture.root).unwrap();
+    assert!(tracked_gitlink_paths(&fixture.root).unwrap().is_empty());
+    let head = gitlink_entries_at_head(&fixture.root).unwrap();
+    ensure_index_gitlinks_match_head(&fixture.root, &head, None).unwrap();
+}
