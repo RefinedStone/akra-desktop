@@ -51,7 +51,7 @@ try {
   const atTop = (number) => page.waitForFunction((text) => {
     const view = document.querySelector("[data-testid=conversation]").getBoundingClientRect();
     const asked = [...document.querySelectorAll(".user-message")].find((message) => message.innerText.startsWith(`${text}\n`))?.getBoundingClientRect();
-    return asked && asked.top >= view.top && asked.top < view.top + 80;
+    return asked && asked.top >= view.top && asked.top < view.top + 20;
   }, `질문 ${number}`);
 
   await open("single");
@@ -82,6 +82,13 @@ try {
   await page.waitForFunction(() => [...document.querySelectorAll(".user-message")].every((message) => message.getBoundingClientRect().bottom < document.querySelector("[data-testid=conversation]").getBoundingClientRect().top || !message.innerText.startsWith("질문 18")));
   await reads(18);
   await current.click();
+  await atTop(18);
+  await reads(18);
+  // 앞 답의 마지막 줄이 맨 위에 보이면 아직 그 답의 질문이다. 목록 앞에는 여백과 "이전 턴 더 보기" 가 있다.
+  await page.getByTestId("conversation").evaluate((element) => { element.scrollTop -= 40; });
+  await reads(17);
+  await list.click();
+  await question(18).click();
   await atTop(18);
   await reads(18);
   console.log("PASS the list and the line go to a question");

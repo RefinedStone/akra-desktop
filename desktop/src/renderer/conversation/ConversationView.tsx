@@ -35,8 +35,10 @@ const ESTIMATED_TURN_HEIGHT = 320;
 const BOTTOM_THRESHOLD_PX = 64;
 /** 답의 시작을 보일 때 그 위에 남기는 높이이다. 작업 과정의 줄이 보인다. */
 const ANSWER_MARGIN_PX = 48;
-/** 질문으로 갈 때 그 위에 두는 틈이다. 목록 위의 여백보다 작아야 맨 위에 걸친 턴이 그 질문의 턴이다. */
+/** 질문으로 갈 때 그 위에 두는 틈이다. */
 const QUESTION_MARGIN_PX = 16;
+/** 이 높이에 걸친 턴의 질문을 보인다. 질문 위의 틈보다 크고 턴 사이의 빈 칸(28px)보다 작아야 한다. */
+const TOP_LINE_PX = 24;
 
 const STEP_ICON: Record<StepKind, IconName> = { read: "file", search: "search", edit: "pencil", command: "terminal", tool: "bolt", web: "globe" };
 const STEP_VERB: Record<StepKind, string> = { read: "읽음", search: "검색", edit: "수정", command: "실행", tool: "도구", web: "웹 검색" };
@@ -768,13 +770,14 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
   };
   findInOlderRef.current = findInOlder;
 
-  /** 화면 맨 위에 걸친 턴이다. 목록의 `scrollOffset` 은 스크롤 처리기보다 늦게 바뀌므로 쓰지 않는다. */
-  const topTurn = () => virtualizer.getVirtualItemForOffset(scrollRef.current?.scrollTop ?? 0);
-  // 스크롤이 없는 짧은 대화이거나 턴의 높이를 다시 재면, 스크롤 이벤트 없이 맨 위의 턴이 정해진다.
-  useLayoutEffect(() => {
-    const top = topTurn();
+  const readTopTurn = () => {
+    const view = scrollRef.current, list = view?.querySelector<HTMLElement>(".turn-list");
+    // 목록 앞에는 여백과 "이전 턴 더 보기" 가 있다.
+    const top = view && list && virtualizer.getVirtualItemForOffset(view.scrollTop + view.offsetTop - list.offsetTop + TOP_LINE_PX);
     setTopTurnId(top ? String(top.key) : null);
-  });
+  };
+  // 스크롤이 없는 짧은 대화이거나 턴의 높이를 다시 재면, 스크롤 이벤트 없이 맨 위의 턴이 정해진다.
+  useLayoutEffect(readTopTurn);
 
   if (transcriptError) {
     return <p className="error empty">{transcriptError}</p>;
@@ -802,10 +805,10 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
       const upward = element.scrollTop < lastScrollTop.current;
       lastScrollTop.current = element.scrollTop;
       if (upward && !revealing.current && element.scrollTop < OLDER_READ_DISTANCE_PX && transcript.olderTurnsCursor && !olderError) void loadOlder();
-      // 보던 자리를 기억한다: 화면 맨 위에 걸친 턴과 그 안의 위치이다.
-      const top = topTurn();
+      // 보던 자리를 기억한다: 화면 맨 위에 걸친 턴과 그 안의 위치이다. 목록의 `scrollOffset` 은 이 처리기보다 늦게 바뀌므로 쓰지 않는다.
+      const top = virtualizer.getVirtualItemForOffset(element.scrollTop);
       position.current = followBottom.current || !top ? null : { turnId: String(top.key), offset: element.scrollTop - top.start };
-      setTopTurnId(top ? String(top.key) : null);
+      readTopTurn();
     }
   };
 
