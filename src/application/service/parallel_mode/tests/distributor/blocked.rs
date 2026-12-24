@@ -1132,7 +1132,7 @@ fn a_reopened_pull_request_continues_its_delivery() {
     let inspect_state = github.inspect_state.clone();
     let inspect_error = github.inspect_error.clone();
     let service = test_parallel_mode_service_with_github(Arc::new(github));
-    enqueue_single_commit_ready_result(&service, &repo, "turn-pr-reopened");
+    let lease = enqueue_single_commit_ready_result(&service, &repo, "turn-pr-reopened");
     let process = || {
         service
             .process_distributor_queue(&repo.workspace_dir())
@@ -1157,15 +1157,23 @@ fn a_reopened_pull_request_continues_its_delivery() {
     *inspect_error
         .lock()
         .expect("fake github inspect error mutex poisoned") = Some("gh is offline".to_string());
+    // 깨끗한 checkout을 되돌리는 복구가 닫힘 기록을 지우면 안 된다.
+    run_git(
+        Path::new(&lease.worktree_path),
+        &["checkout", "--detach", "--quiet"],
+    );
     process();
     assert_eq!(
         remote_writes(),
         writes_before_reopen,
         "a closed or unreadable pull request must not be pushed or created again"
     );
-    assert_eq!(
-        authority_queue_record(&repo).queue_state,
-        ParallelModeQueueItemState::Blocked
+    let waiting = authority_queue_record(&repo);
+    assert_eq!(waiting.queue_state, ParallelModeQueueItemState::Blocked);
+    assert!(
+        waiting.integration_note.contains("is not open"),
+        "{}",
+        waiting.integration_note
     );
 
     *inspect_error
