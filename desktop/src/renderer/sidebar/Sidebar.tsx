@@ -541,7 +541,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
           <span>새 스레드</span>
           <kbd>{MOD_KEY}N</kbd>
         </button>
-        <button type="button" className={view === "fleet" ? "nav-item selected" : "nav-item"} onClick={() => showView("fleet")}>
+        <button type="button" className={view === "fleet" ? "nav-item selected" : "nav-item"} onClick={() => showView("fleet")} data-testid="fleet-open">
           <Icon name="grid" />
           <span>현황판</span>
           {attention > 0 && <span className="badge badge-warn">{attention}</span>}
