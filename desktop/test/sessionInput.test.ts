@@ -493,6 +493,27 @@ describe("sending input", () => {
     expect(state.openThreadId).toBe("new-thread");
     expect(state.folders?.[0]?.threads[0]?.id).toBe("new-thread");
   });
+
+  it("lists a thread but keeps the open one when the user moved before the reply, and still sends the first message once", async () => {
+    const h = harness(); h.emitState("connected");
+    let here = true;
+    const pending = h.session.startThread("/work/example-app", undefined, undefined, () => here);
+    here = false;
+    h.openWith(transcript("completed"));
+    const shown = h.state.transcript;
+    h.replyTo("thread/start", { thread: { id: "new-thread", cwd: "/work/example-app", name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 } });
+    await expect(pending).resolves.toBe("new-thread");
+    expect(h.state.openThreadId).toBe("t1");
+    expect(h.state.transcript).toBe(shown);
+    expect(h.state.folders?.[0]?.threads[0]?.id).toBe("new-thread");
+    const sending = h.session.sendFirstMessage("new-thread", " first ");
+    h.replyTo("turn/start", { turn: { id: "first-turn" } }); await sending;
+    expect(h.sent.filter((message) => message.method === "turn/start").map((message) => message.params)).toMatchObject([
+      { threadId: "new-thread", input: [{ text: "first" }] },
+    ]);
+    expect(h.sent.some((message) => message.method === "thread/unsubscribe")).toBe(false);
+    h.session.stop();
+  });
 });
 
 describe("goal changes of the Gateway", () => {
