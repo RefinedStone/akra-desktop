@@ -125,7 +125,10 @@ export function ApprovalPrompt({
             <strong>{APPROVAL_TITLE[approval.kind]}</strong>
             {approval.cwd && <span className="approval-cwd">{approval.cwd}</span>}
           </header>
-          <ApprovalDetails approval={approval} />
+          {answersWithDecision(approval.kind) ? <div className="approval-body" data-testid="approval-body">
+            <ApprovalDetails approval={approval} />
+            <span className="approval-more" data-testid="approval-more">아래에 내용이 더 있습니다</span>
+          </div> : <ApprovalDetails approval={approval} />}
           {approval.questions && <UserInputForm questions={approval.questions} onRespond={(result) => onRespond(approval.requestId, result)} />}
           {approval.elicitation && <ElicitationForm request={approval.elicitation} onRespond={(result) => onRespond(approval.requestId, result)} />}
           {answersWithDecision(approval.kind) && <div className="approval-buttons" data-approval-decisions role="group" tabIndex={-1}
@@ -142,7 +145,6 @@ export function ApprovalPrompt({
                 {DECISION_KEY[decision] && <kbd>{DECISION_KEY[decision]}</kbd>}
               </button>
             ))}
-            <span className="approval-more" data-testid="approval-more">아래에 내용이 더 있습니다</span>
           </div>}
         </div>
       ))}

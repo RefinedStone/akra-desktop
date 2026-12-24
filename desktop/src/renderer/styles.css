@@ -125,29 +125,41 @@
   }
 }
 
-/* 긴 명령과 변경은 위에서 스크롤한다. 답하는 단추는 늘 보인다. 바탕은 카드와 같은 색이고 뒤의 글을 가린다. */
-.approvals [data-approval-decisions] {
+/* 긴 명령과 변경은 카드 안에서 스크롤한다. 제목과 답하는 단추는 늘 함께 보인다. */
+.approvals .approval-card:has(> .approval-body) {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+}
+
+.approval-body {
+  position: relative;
+  container-type: scroll-state;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* 내용의 끝 줄 위에 겹쳐 둔다. 자리를 차지하지 않아 짧은 카드의 높이가 그대로이다. */
+.approval-more {
   position: sticky;
   bottom: 0;
-  container-type: scroll-state;
-  align-items: center;
-  margin: 0 calc(-1 * var(--space-4)) calc(-1 * var(--space-3));
-  padding: var(--space-2-half) var(--space-4) var(--space-3);
-  border-radius: var(--radius-m);
-  background: linear-gradient(var(--warn-bg), var(--warn-bg)), var(--bg);
-}
-
-.approval-more {
-  display: none;
-  margin-left: auto;
-  color: var(--text-2);
+  display: block;
+  visibility: hidden;
+  width: fit-content;
+  height: 22px;
+  margin: -22px var(--space-2) 0 auto;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-s);
+  background: var(--text);
+  color: var(--bg);
   font-size: var(--text-s);
+  line-height: 22px;
 }
 
-/* 단추 줄이 붙어 있으면 그 뒤에 아직 보지 않은 내용이 있다. */
-@container scroll-state(stuck: bottom) {
+/* 아래로 더 스크롤할 수 있으면 아직 보지 않은 내용이 있다. */
+@container scroll-state(scrollable: bottom) {
   .approval-more {
-    display: inline;
+    visibility: visible;
   }
 }
 
