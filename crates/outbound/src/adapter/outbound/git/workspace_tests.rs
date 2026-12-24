@@ -184,6 +184,39 @@ fn a_checkout_protects_an_ignored_file_whose_name_is_not_utf8() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_checkout_stops_when_the_repository_path_is_not_utf8() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let link = temp_repository("switch-path-bytes");
+    commit_file(&link, ".gitignore", "*.local\n", "base");
+    git(&link, &["switch", "--quiet", "-c", "next"]);
+    std::fs::write(link.join("a.local"), "from the branch\n").unwrap();
+    git(&link, &["add", "--force", "."]);
+    git(&link, &["commit", "--quiet", "-m", "next"]);
+    git(&link, &["switch", "--quiet", "main"]);
+    std::fs::write(link.join("a.local"), "mine\n").unwrap();
+    let mut name = link.clone().into_os_string().into_vec();
+    name.push(0xff);
+    let directory = PathBuf::from(std::ffi::OsString::from_vec(name));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::rename(&link, &directory).unwrap();
+    std::os::unix::fs::symlink(&directory, &link).unwrap();
+
+    assert!(
+        GitWorkspaceAdapter
+            .switch_branch(link.to_str().unwrap(), "next")
+            .is_err()
+    );
+    assert_eq!(
+        std::fs::read_to_string(directory.join("a.local")).unwrap(),
+        "mine\n"
+    );
+    let _ = std::fs::remove_file(&link);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 /// macOS 의 경로는 1024 바이트까지라서, 같은 크기의 목록에 파일이 훨씬 많이 필요하다.
 #[cfg(not(target_os = "macos"))]
 #[test]

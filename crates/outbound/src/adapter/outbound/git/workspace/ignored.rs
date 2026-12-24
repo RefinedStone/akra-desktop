@@ -70,6 +70,10 @@ fn ensure_preserved(repo: &Path, incoming: &str) -> Result<()> {
     }
     let root = read(repo, &["rev-parse", "--show-toplevel"])?;
     let root = Path::new(root.trim_end_matches(['\r', '\n']));
+    // UTF-8 이 아닌 저장소 경로는 글로 읽으면 없는 폴더가 된다. 그러면 모든 자리가 비어 보인다.
+    if !root.is_dir() {
+        bail!("the repository folder cannot be read; ignored files cannot be protected");
+    }
     // 무시된 파일을 모두 나열하면 큰 `node_modules` 에서 출력 한도를 넘는다. 들어올 자리만 묻는다.
     let occupied = incoming
         .split('\0')
