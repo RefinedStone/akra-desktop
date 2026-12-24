@@ -542,6 +542,41 @@ fn storage_analysis_orphan_scan_is_interrupted_without_automatic_restart() {
 }
 
 #[test]
+fn storage_analysis_index_of_a_killed_commit_can_be_read_and_cleaned() {
+    let f = Fixture::new();
+    let db = synthetic(&f, "hot");
+    let dir = f.index.join("hot");
+    let files = ["index.sqlite3", "index.sqlite3-journal"];
+    // A small cache writes pages to the index before the commit, as a big scan does.
+    db.conn
+        .execute_batch("PRAGMA cache_size=4; BEGIN IMMEDIATE")
+        .unwrap();
+    for n in 0..500 {
+        directory(&db, 1, &format!("{n:0>200}"));
+    }
+    for file in files {
+        fs::copy(dir.join(file), f.base.join(file)).unwrap();
+    }
+    drop(db);
+    let leave_hot_journal = || {
+        for file in files {
+            fs::copy(f.base.join(file), dir.join(file)).unwrap();
+        }
+    };
+    let adapter = f.adapter();
+
+    leave_hot_journal();
+    assert_eq!(
+        adapter.snapshot("hot").unwrap().state,
+        StorageState::Interrupted
+    );
+    assert!(!dir.join("index.sqlite3-journal").exists());
+    leave_hot_journal();
+    adapter.cleanup("hot").unwrap();
+    assert!(!dir.exists());
+}
+
+#[test]
 fn storage_analysis_git_observation_preserves_index_and_protection_reasons() {
     let f = Fixture::new();
     let git = |args: &[&str]| {
