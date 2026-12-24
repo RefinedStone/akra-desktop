@@ -1902,6 +1902,70 @@ fn a_pull_request_that_never_closes_releases_its_slot_after_the_last_retry() {
     assert_eq!(*source_branch_cleanup_calls.lock().unwrap(), 0);
 }
 
+// The state of the slot has no effect on the remaining GitHub steps, so it may not stop their count.
+#[test]
+fn a_dirty_slot_does_not_hide_the_retry_limit_of_a_published_delivery() {
+    let repo = TempGitRepo::new("distributor-pr-close-dirty-slot");
+    let github = FakeGithubAutomationPort::with_close_error("close rejected by policy");
+    let operations = github.operations.clone();
+    let service = test_parallel_mode_service_with_github(Arc::new(github));
+    let lease = enqueue_single_commit_ready_result(&service, &repo, "turn-pr-close-dirty");
+    let process = || {
+        service
+            .process_distributor_queue(&repo.workspace_dir())
+            .expect("distributor queue should process");
+        // Only the wait time is skipped. The count stays as the product wrote it.
+        let mut record = authority_queue_record(&repo);
+        if record.retry_not_before.is_some() {
+            record.retry_not_before = Some("2020-01-01T00:00:00Z".to_string());
+            SqlitePlanningAuthorityAdapter::upsert_runtime_distributor_queue_record(
+                &repo.workspace_dir(),
+                &record,
+            )
+            .expect("elapsed wait fixture should persist");
+        }
+        record
+    };
+    let close_calls = || {
+        operations
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|operation| operation.starts_with("close-pr:"))
+            .count()
+    };
+    process();
+    assert_eq!(close_calls(), 1);
+    fs::write(
+        Path::new(&lease.worktree_path).join("late-notes.txt"),
+        "written after the push\n",
+    )
+    .expect("late file should be written");
+
+    // Each retry needs at most one pass that defers it and one pass that runs it.
+    let mut record = authority_queue_record(&repo);
+    for _ in 0..20 {
+        record = process();
+        if repo.read_slot_lease(1).state == ParallelModeSlotLeaseState::CleanupPending {
+            break;
+        }
+    }
+
+    assert_eq!(record.retry_attempts, 8, "{record:?}");
+    assert_eq!(close_calls(), 9);
+    assert_eq!(
+        repo.read_slot_lease(1).state,
+        ParallelModeSlotLeaseState::CleanupPending
+    );
+    assert!(
+        Path::new(&lease.worktree_path)
+            .join("late-notes.txt")
+            .exists()
+    );
+    process();
+    assert_eq!(close_calls(), 9);
+}
+
 #[test]
 fn distributor_blocks_when_cleanup_cannot_delete_branch_checked_out_elsewhere() {
     let repo = TempGitRepo::new("distributor-cleanup-branch-held");

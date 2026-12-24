@@ -2378,20 +2378,66 @@ fn recover_retryable_blocked_queue_record(
         return Ok(());
     }
 
-    let epoch_rearm = record
-        .integration_note
-        .contains("parallel automation epoch closed before distributor");
     let human_gate = is_human_review_gate(&record.integration_note);
-    if !human_gate && !epoch_rearm && record.retry_attempts >= DISTRIBUTOR_RETRY_MAX_ATTEMPTS {
+    if claim_distributor_retry(planning_authority, runtime, repo_root, pool_root, record)?
+        != DistributorRetryClaim::Claimed
+    {
         return Ok(());
     }
-    if !epoch_rearm && record.retry_attempts > 0 {
+
+    record.queue_state = ParallelModeQueueItemState::Queued;
+    record.integration_state = "queued".to_string();
+    record.recovery_note = Some(
+        if human_gate {
+            REVIEW_GATE_RECHECK_NOTE
+        } else {
+            "recovered retryable distributor block before retry"
+        }
+        .to_string(),
+    );
+    record.integration_note = "recovered retryable distributor block and queued retry".to_string();
+    record.updated_at = current_timestamp();
+    write_distributor_queue_record(planning_authority, runtime, repo_root, pool_root, record)?;
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DistributorRetryClaim {
+    /// 이 재시도를 세었다. 호출자가 record를 다음 상태로 옮기고 저장한다.
+    Claimed,
+    Deferred,
+    Exhausted,
+}
+
+/*
+차단된 record의 자동 재시도 한 번을 센다. 한도와 대기 시간은 slot의 상태와 무관하다. 그래서 slot을 쓰는
+재시도와, push 뒤에 남은 외부 단계만 다시 하는 재시도가 같은 횟수를 쓴다.
+*/
+fn claim_distributor_retry(
+    planning_authority: &dyn PlanningAuthorityPort,
+    runtime: &dyn ParallelModeRuntimePort,
+    repo_root: &str,
+    pool_root: &Path,
+    record: &mut ParallelModeDistributorQueueRecord,
+) -> Result<DistributorRetryClaim, String> {
+    if record
+        .integration_note
+        .contains("parallel automation epoch closed before distributor")
+    {
+        record.retry_not_before = None;
+        return Ok(DistributorRetryClaim::Claimed);
+    }
+    if record.retry_attempts >= DISTRIBUTOR_RETRY_MAX_ATTEMPTS
+        && !is_human_review_gate(&record.integration_note)
+    {
+        return Ok(DistributorRetryClaim::Exhausted);
+    }
+    if record.retry_attempts > 0 {
         if let Some(not_before) = record.retry_not_before.as_deref() {
-            let Ok(not_before) = DateTime::parse_from_rfc3339(not_before) else {
-                return Ok(());
-            };
-            if Utc::now() < not_before.with_timezone(&Utc) {
-                return Ok(());
+            if DateTime::parse_from_rfc3339(not_before).map_or(true, |not_before| {
+                Utc::now() < not_before.with_timezone(&Utc)
+            }) {
+                return Ok(DistributorRetryClaim::Deferred);
             }
         } else {
             let exponent = record.retry_attempts.saturating_sub(1).min(16);
@@ -2415,28 +2461,12 @@ fn recover_retryable_blocked_queue_record(
                 pool_root,
                 record,
             )?;
-            return Ok(());
+            return Ok(DistributorRetryClaim::Deferred);
         }
     }
-
-    record.queue_state = ParallelModeQueueItemState::Queued;
-    record.integration_state = "queued".to_string();
-    record.recovery_note = Some(
-        if human_gate {
-            REVIEW_GATE_RECHECK_NOTE
-        } else {
-            "recovered retryable distributor block before retry"
-        }
-        .to_string(),
-    );
-    record.integration_note = "recovered retryable distributor block and queued retry".to_string();
-    if !epoch_rearm {
-        record.retry_attempts = record.retry_attempts.saturating_add(1);
-    }
+    record.retry_attempts = record.retry_attempts.saturating_add(1);
     record.retry_not_before = None;
-    record.updated_at = current_timestamp();
-    write_distributor_queue_record(planning_authority, runtime, repo_root, pool_root, record)?;
-    Ok(())
+    Ok(DistributorRetryClaim::Claimed)
 }
 
 fn distributor_retry_is_due(
@@ -2685,27 +2715,39 @@ fn recover_integrated_queue_record(
             &integration_target.commit_sha,
         )
     {
-        let waits_for_retry = record.queue_state == ParallelModeQueueItemState::Blocked
-            && is_retryable_distributor_block(&record.integration_note);
-        if waits_for_retry && record.retry_attempts >= DISTRIBUTOR_RETRY_MAX_ATTEMPTS {
-            // GitHub가 계속 거절하는 PR 하나가 slot과 queue 전체를 붙잡지 않게 한다.
-            unfinished_delivery = Some(record.integration_note.clone());
-        } else if waits_for_retry && !distributor_retry_is_due(record, Utc::now()) {
-            return Ok(());
-        } else {
-            record.queue_state = ParallelModeQueueItemState::Integrating;
-            record.integration_note = format!(
-                "recovered after restart: branch is already integrated into {} and the remaining delivery steps are pending",
-                integration_target.integration_branch
-            );
-            record.updated_at = current_timestamp();
-            return write_distributor_queue_record(
+        // slot 재시도가 이미 센 record는 Queued로 오므로 두 번 세지 않는다.
+        let claim = if record.queue_state == ParallelModeQueueItemState::Blocked {
+            claim_distributor_retry(
                 planning_authority,
                 runtime,
                 &context.repo_root,
                 &context.pool_root,
                 record,
-            );
+            )?
+        } else {
+            DistributorRetryClaim::Claimed
+        };
+        match claim {
+            DistributorRetryClaim::Deferred => return Ok(()),
+            // GitHub가 계속 거절하는 PR 하나가 slot과 queue 전체를 붙잡지 않게 한다.
+            DistributorRetryClaim::Exhausted => {
+                unfinished_delivery = Some(record.integration_note.clone());
+            }
+            DistributorRetryClaim::Claimed => {
+                record.queue_state = ParallelModeQueueItemState::Integrating;
+                record.integration_note = format!(
+                    "recovered after restart: branch is already integrated into {} and the remaining delivery steps are pending",
+                    integration_target.integration_branch
+                );
+                record.updated_at = current_timestamp();
+                return write_distributor_queue_record(
+                    planning_authority,
+                    runtime,
+                    &context.repo_root,
+                    &context.pool_root,
+                    record,
+                );
+            }
         }
     }
     if let Some(lease) = matching_lease {
