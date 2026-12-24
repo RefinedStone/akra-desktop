@@ -14,7 +14,7 @@ on:
         options: [all, akra-issue-core, akra-verification]
         default: all
       shard:
-        description: Shard k/n counted from 0 (empty = this week's shard of 4, all = every mutant)
+        description: Shard k/n counted from 0 (empty = this week's shard of 4, all = every mutant, can stop the runner)
         type: string
         default: ''
   schedule:

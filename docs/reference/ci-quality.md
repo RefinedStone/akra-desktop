@@ -865,7 +865,9 @@ Windows x64 실제 설치 트리와 SBOM의 대조는 [#3103 측정 기록](../v
     artifact 는 job 종료 전에 남는다. 60초보다 적게 남으면 그 package 는 "not run" 기록만 남긴다.
   - 메모리: 끝나지 않는 loop 가 buffer 를 키우는 mutant 가 있다. 프로세스마다 가상 메모리를 8 GiB 로 제한하고
     mutant 의 시험은 20초 뒤 멈춘다. 2026-12-16 과 2026-12-22 예약 실행은 검사 중에
-    runner 가 멈춰 artifact 를 남기지 못했다. 메모리 고갈로 추정하지만 확인하지는 못했다.
+    runner 가 멈춰 artifact 를 남기지 못했다. 메모리 고갈로 추정하지만 확인하지는 못했다. 제한을 넣은 뒤
+    shard 4개는 따로 실행하면 모두 끝난다(2026-12-25). 같은 날의 수동 `all` 실행은 8분 뒤 runner 가 다시
+    멈췄고 원인을 찾지 못했다. 모든 mutant 가 필요하면 `all` 대신 shard 를 하나씩 실행한다.
   - mutated code 는 cargo-mutants 의 temp 복사본에만 있다. `mutants.out` 원본(log, diff)은 실행 뒤 항상
     지우고, 기록에는 정제한 결과만 남긴다.
 - 결과 판정:
