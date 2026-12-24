@@ -121,6 +121,35 @@ describe("window next-turn queue", () => {
     queue.dispose();
   });
 
+  it("does not send an entry while the user edits it, then sends the saved text", () => {
+    const { queue, pending } = harness();
+    queue.enqueue("t1", "old text", "active");
+    queue.enqueue("t1", "later", "active");
+    const [first] = queue.snapshot("t1").items;
+    queue.setEditing("t1", first!.id, "half written");
+    queue.terminal("t1", "active", "completed");
+    expect(pending).toHaveLength(0);
+    expect(queue.snapshot("t1").items[0]?.editing).toBe("half written");
+    expect(() => queue.edit("t1", first!.id, " ")).toThrow();
+    expect(pending).toHaveLength(0);
+    queue.edit("t1", first!.id, "new text");
+    expect(pending.map((value) => value.text)).toEqual(["new text"]);
+    queue.dispose();
+  });
+
+  it.each(["cancel", "move"] as const)("continues with the original text after %s of an open edit", (action) => {
+    const { queue, pending } = harness();
+    queue.enqueue("t1", "first", "active");
+    queue.enqueue("t1", "second", "active");
+    const [first, second] = queue.snapshot("t1").items;
+    queue.setEditing("t1", first!.id, "half written");
+    queue.terminal("t1", "active", "completed");
+    if (action === "cancel") queue.setEditing("t1", first!.id, null);
+    else queue.move("t1", second!.id, -1);
+    expect(pending.map((value) => value.text)).toEqual([action === "cancel" ? "first" : "second"]);
+    queue.dispose();
+  });
+
   it("holds unknown delivery and does not retry on reconnect or late response", async () => {
     vi.useFakeTimers();
     const { queue, pending } = harness();

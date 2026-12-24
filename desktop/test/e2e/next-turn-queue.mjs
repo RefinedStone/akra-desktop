@@ -70,10 +70,17 @@ try {
   await queued.getByRole("button", { name: "삭제", exact: true }).last().click();
   if (!(await queued.textContent()).includes("이 창을 닫으면 지워집니다")) throw new Error("missing memory lifetime notice");
   if (process.env.AKRA_QA_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.AKRA_QA_SCREENSHOT_DIR, "next-turn-queue.png"), animations: "disabled" });
+  await queued.getByRole("button", { name: "수정", exact: true }).click();
+  await queued.getByRole("textbox", { name: "예약 입력 수정" }).fill("턴이 끝난 뒤 저장한 작업");
   await page.getByTestId("approval-accept").click();
   await page.locator('[data-testid="turn"][data-status="completed"]').last().waitFor({ timeout: 15_000 });
+  await page.waitForTimeout(500);
+  if (requests.length !== 0 || await queued.getByRole("textbox", { name: "예약 입력 수정" }).inputValue() !== "턴이 끝난 뒤 저장한 작업") {
+    throw new Error("the queue sent or closed an entry during its edit");
+  }
+  await queued.getByRole("button", { name: "수정 저장", exact: true }).click();
   await queued.waitFor({ state: "detached", timeout: 15_000 });
-  if (requests.length !== 1 || requests[0].method !== "turn/start" || requests[0].params.input[0].text !== "수정한 다음 작업") {
+  if (requests.length !== 1 || requests[0].method !== "turn/start" || requests[0].params.input[0].text !== "턴이 끝난 뒤 저장한 작업") {
     throw new Error("queued input did not dispatch once as a new turn: " + JSON.stringify(requests));
   }
   console.log("PASS reservation/edit/delete waits for completion and starts exactly one synthetic turn");
