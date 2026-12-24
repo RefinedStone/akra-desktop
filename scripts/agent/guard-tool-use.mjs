@@ -196,7 +196,7 @@ export function decide(input, { root, identity, branch }) {
     const generated = GENERATED.find(({ prefix }) => path === prefix || path.startsWith(prefix));
     if (generated) return { block: true, reason: `${path} is generated. Do not edit it by hand. Fix: ${generated.fix}.` };
   }
-  if (input.tool_name !== "Bash" || typeof toolInput.command !== "string") return { block: false };
+  if ((input.tool_name !== "Bash" && input.tool_name !== "PowerShell") || typeof toolInput.command !== "string") return { block: false };
   const command = toolInput.command;
   const pushed = protectedPush(command, branch, input.cwd ?? root);
   if (pushed) {
