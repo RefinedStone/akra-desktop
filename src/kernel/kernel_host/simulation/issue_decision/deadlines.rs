@@ -458,6 +458,86 @@ fn kernel_simulation_reminder_append_ack_loss_replays_one_durable_event_after_re
     drop(sim);
 }
 
+/// The first write waits for the test. Later writes go through, as a direct append does while the recorder is busy.
+struct FirstWriteStalls {
+    inner: Arc<SimKernelLog>,
+    stall: std::sync::Mutex<Option<(mpsc::Sender<()>, Receiver<()>)>>,
+}
+
+impl KernelEventLogPort for FirstWriteStalls {
+    fn append_kernel_events(
+        &self,
+        workspace: &str,
+        records: &[RecordedKernelEvent],
+    ) -> anyhow::Result<()> {
+        let stall = self.stall.lock().unwrap().take();
+        if let Some((started, release)) = stall {
+            started.send(())?;
+            release.recv_timeout(WAIT)?;
+        }
+        self.inner.append_kernel_events(workspace, records)
+    }
+
+    fn last_kernel_event_sequence(&self, workspace: &str) -> anyhow::Result<i64> {
+        self.inner.last_kernel_event_sequence(workspace)
+    }
+
+    fn load_kernel_events(
+        &self,
+        workspace: &str,
+        kinds: &[&str],
+    ) -> anyhow::Result<Vec<KernelEvent>> {
+        self.inner.load_kernel_events(workspace, kinds)
+    }
+}
+
+#[test]
+fn kernel_simulation_an_outbox_fact_waits_until_earlier_records_are_stored() {
+    let fixture = Fixture::new();
+    let source = Source::new();
+    let (services, coordinator) = services(&fixture, source, Arc::new(NoExecution::default()));
+    seed_default(&services, "slow-recorder");
+    let log = Arc::new(SimKernelLog::default());
+    let clock = FakeClock::new();
+    let (mut sim, completions) =
+        boot_with_clock(&fixture, &services, coordinator, log.clone(), &clock);
+    let (started, writing) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    sim.host.runtime.attach_kernel_event_log(
+        Arc::new(FirstWriteStalls {
+            inner: log.clone(),
+            stall: std::sync::Mutex::new(Some((started, released))),
+        }),
+        &fixture.workspace,
+    );
+    let _ = sim.host.runtime.dispatch_client_event(
+        crate::core::native_client_port::NativeClientEvent::core(CoreInput::Command(
+            AppCommand::SetAutoFollowMaxTurns { value: 2 },
+        )),
+    );
+    writing.recv_timeout(WAIT).unwrap();
+
+    run_tracking(&mut sim, &completions, &clock, REMINDER_MS);
+    assert_eq!(
+        count(&log, "issue_decision_reminded"),
+        0,
+        "a later sequence must not reach the disk first"
+    );
+    assert!(sim.host.runtime.has_remaining_work());
+
+    release.send(()).unwrap();
+    sim.host.runtime.wait_for_written_records_for_test();
+    sim.host.run_cycle(clock.at(REMINDER_MS), Duration::ZERO);
+    sim.host.runtime.wait_for_written_records_for_test();
+    let records = log.0.lock().unwrap();
+    assert!(
+        records
+            .iter()
+            .any(|record| record.event.kind() == "issue_decision_reminded")
+    );
+    assert!(records.is_sorted_by_key(|record| record.sequence));
+}
+
 #[test]
 fn kernel_simulation_short_deadlines_wake_before_the_five_second_tracking_interval() {
     let fixture = Fixture::new();
