@@ -183,6 +183,10 @@ pub trait GoalVerifierPort: Send + Sync {
     fn artifact_digest(&self, _room: &Room, _task: &Task) -> Option<String> {
         None
     }
+    /// True only when every local file criterion of the task passes now.
+    fn artifact_criteria_pass(&self, _room: &Room, _task: &Task) -> bool {
+        false
+    }
 }
 
 /// What a backend may ask the goal journal while it holds its own lock. Every method only reads the journal.

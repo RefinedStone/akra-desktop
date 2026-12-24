@@ -193,7 +193,9 @@ fn validate_termination(executor: &dyn GoalExecutorPort, g: &Goal, now: i64) -> 
     Ok(())
 }
 
-/// Finishes the step and accepts what it changed in the artifacts of earlier verified steps.
+/// Finishes the step and accepts what it changed in the artifacts of earlier verified steps, but
+/// only while their file criteria still pass. A broken artifact keeps its old digest, so a handoff
+/// is refused.
 pub(super) fn finish_step(verifier: &dyn GoalVerifierPort, g: &mut Goal, room: &Room, now: i64) {
     let (earlier, index) = (g.verified_steps.len(), g.index);
     g.finish_step(now);
@@ -203,6 +205,7 @@ pub(super) fn finish_step(verifier: &dyn GoalVerifierPort, g: &mut Goal, room: &
     for record in &mut g.verified_steps[..earlier] {
         if record.artifact_digest.is_some()
             && let Some(task) = g.tasks.iter().find(|task| task.id == record.task_id)
+            && verifier.artifact_criteria_pass(room, task)
             && let Some(current) = verifier.artifact_digest(room, task)
         {
             record.artifact_digest = Some(current);

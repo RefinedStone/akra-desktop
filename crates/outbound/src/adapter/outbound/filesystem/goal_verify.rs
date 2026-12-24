@@ -206,6 +206,10 @@ impl GoalVerifierPort for WorkspaceVerifier {
     fn artifact_digest(&self, room: &Room, task: &Task) -> Option<String> {
         artifact_digest(local_root(room)?, &task.acceptance_criteria)
     }
+
+    fn artifact_criteria_pass(&self, room: &Room, task: &Task) -> bool {
+        local_root(room).is_some_and(|root| file_criteria_pass(root, &task.acceptance_criteria))
+    }
 }
 
 fn valid_identity(value: &str) -> bool {
@@ -261,6 +265,13 @@ fn artifact_digest(root: &Path, criteria: &[String]) -> Option<String> {
         }
     }
     Some(format!("{:x}", digest.finalize()))
+}
+
+fn file_criteria_pass(root: &Path, criteria: &[String]) -> bool {
+    criteria
+        .iter()
+        .filter(|criterion| file_predicate(criterion).is_some())
+        .all(|criterion| matches!(check(root, criterion), Evidence::Pass))
 }
 
 fn file_predicate(criterion: &str) -> Option<(&str, Option<&str>)> {
@@ -353,15 +364,18 @@ fn plan40_evidence_is_scoped_and_does_not_run_commands() {
     }
     let criteria = ["file:artifact".into(), "contains:artifact:hello".into()];
     let missing = artifact_digest(&p, &criteria).unwrap();
+    assert!(!file_criteria_pass(&p, &criteria));
     fs::write(p.join("artifact"), "hello").unwrap();
     let created = artifact_digest(&p, &criteria).unwrap();
     assert_ne!(created, missing);
+    assert!(file_criteria_pass(&p, &criteria));
     fs::write(p.join("unrelated"), "changed").unwrap();
     assert_eq!(
         artifact_digest(&p, &criteria).as_deref(),
         Some(created.as_str())
     );
     fs::write(p.join("artifact"), "world").unwrap();
+    assert!(!file_criteria_pass(&p, &criteria));
     assert_ne!(
         artifact_digest(&p, &criteria).as_deref(),
         Some(created.as_str())
