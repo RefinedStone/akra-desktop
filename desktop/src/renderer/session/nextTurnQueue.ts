@@ -13,7 +13,14 @@ export interface QueuedAttachment {
   scope: string;
   prepare(signal: AbortSignal): Promise<PreparedAttachment>;
 }
-interface QueuedInput { id: string; text: string; state: QueuedInputState; attachment?: QueuedAttachment }
+interface QueuedInput {
+  id: string;
+  text: string;
+  state: QueuedInputState;
+  attachment?: QueuedAttachment;
+  /** Unsaved edit. The queue stops at this entry until the user saves or cancels it. */
+  editing?: string;
+}
 export interface NextTurnQueueState {
   items: readonly QueuedInput[];
   waitingTurnId: string | null;
@@ -76,10 +83,19 @@ export class NextTurnQueue {
     void this.drain(threadId);
   }
 
+  /** Keeps the unsaved text of an open edit; null cancels the edit. */
+  setEditing(threadId: string, id: string, editing: string | null): void {
+    this.change(threadId, id, { editing: editing ?? undefined });
+  }
+
   edit(threadId: string, id: string, text: string): void {
-    const value = this.validText(text);
+    this.change(threadId, id, { text: this.validText(text), editing: undefined });
+  }
+
+  private change(threadId: string, id: string, value: Partial<QueuedInput>): void {
     const state = this.snapshot(threadId);
-    this.set(threadId, { ...state, items: state.items.map((item) => item.id === id && item.state === "queued" && !item.attachment ? { ...item, text: value } : item) });
+    this.set(threadId, { ...state, items: state.items.map((item) => item.id === id && item.state === "queued" && !item.attachment ? { ...item, ...value } : item) });
+    void this.drain(threadId);
   }
 
   remove(threadId: string, id: string): void {
@@ -102,6 +118,7 @@ export class NextTurnQueue {
     if (index < 0 || other < 0 || other >= items.length || items[index]?.state !== "queued" || items[other]?.state !== "queued") return;
     [items[index], items[other]] = [items[other]!, items[index]!];
     this.set(threadId, { ...state, items });
+    void this.drain(threadId);
   }
 
   pause(threadId: string, reason: string): void {
@@ -149,7 +166,7 @@ export class NextTurnQueue {
   private async drain(threadId: string): Promise<void> {
     const state = this.snapshot(threadId);
     const item = state.items[0];
-    if (this.disposed || this.inFlight.has(threadId) || state.paused || state.waitingTurnId || item?.state !== "queued" || !this.canDispatch(threadId)) return;
+    if (this.disposed || this.inFlight.has(threadId) || state.paused || state.waitingTurnId || item?.state !== "queued" || item.editing !== undefined || !this.canDispatch(threadId)) return;
     const refusal = this.preflight(threadId);
     if (refusal) { this.set(threadId, { ...state, paused: refusal }); return; }
     const active = { id: item.id, controller: new AbortController() };
