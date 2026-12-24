@@ -509,11 +509,25 @@ pub(crate) struct GatewayBackend {
     /// 이슈 초안, 미리보기, 게시이다 (#2426).
     pub(crate) issue_drafts:
         Arc<dyn crate::application::port::inbound::issue_draft_port::IssueDraftPort>,
-    pub(crate) delegations: Arc<crate::adapter::inbound::gateway::Delegations>,
+    pub(crate) delegations: crate::adapter::inbound::gateway::DelegationRoute,
+}
+
+/// 위임 호스트는 작업을 진행하고, Gateway 는 요청과 Desktop 연결만 맡는다 (#3930).
+pub(crate) fn build_delegations(
+    dots: Option<Arc<dyn DotsPort>>,
+) -> crate::adapter::inbound::gateway::DelegationRoute {
+    delegation_route_of(Arc::new(build_delegation_desktop(dots)))
+}
+
+pub(crate) fn delegation_route_of(
+    desktop: Arc<crate::adapter::inbound::gateway::Delegations>,
+) -> crate::adapter::inbound::gateway::DelegationRoute {
+    let host = build_delegation_host(&desktop);
+    crate::adapter::inbound::gateway::DelegationRoute { desktop, host }
 }
 
 /// `dots` 가 있으면 `dot_room` 위임 백엔드를 붙인다 (plan 43). 켜고 끄는 것은 위임 정책이 정한다.
-pub(crate) fn build_delegations(
+pub(crate) fn build_delegation_desktop(
     dots: Option<Arc<dyn DotsPort>>,
 ) -> crate::adapter::inbound::gateway::Delegations {
     use crate::adapter::outbound::app_server::codex_thread::{
@@ -521,15 +535,7 @@ pub(crate) fn build_delegations(
     };
     use crate::adapter::outbound::app_server::dot_room::DotRoomBackend;
     use crate::application::port::outbound::agent_backend_port::AgentBackendPort;
-    use crate::application::port::outbound::agent_backend_port::TextDispatchProfile;
-    use crate::application::service::delegation::{DelegationCoordinator, InteractiveBackends};
-    use crate::application::service::issue_review::{
-        ISSUE_DRAFT_REVIEW_SKILL_TEXT, IssueReviewOutcome, parse_model_reply,
-    };
 
-    let coordinator = Arc::new(DelegationCoordinator::new(|| {
-        chrono::Utc::now().timestamp_millis()
-    }));
     let dot = dots.map(|dots| {
         Arc::new(DotRoomBackend::new(
             dots,
@@ -540,21 +546,6 @@ pub(crate) fn build_delegations(
         )) as Arc<dyn AgentBackendPort>
     });
     crate::adapter::inbound::gateway::Delegations::new(
-        Arc::new(move |tick| {
-            let coordinator = coordinator.clone();
-            Box::pin(async move {
-                let backends = InteractiveBackends {
-                    chat: tick.chat,
-                    codex: tick.codex,
-                    dot: tick.dot,
-                    workspace: tick.workspace,
-                    issue_review_profile: tick.issue_review_profile,
-                };
-                coordinator
-                    .reconcile(tick.store, tick.job, backends, tick.account)
-                    .await
-            })
-        }),
         Arc::new(CodexThreadDriver::default()),
         dot,
         Arc::new(|| {
@@ -568,13 +559,31 @@ pub(crate) fn build_delegations(
                 chat_account_id(&chats_auth_path().ok()?)
             }
         }),
-        TextDispatchProfile {
+    )
+}
+
+/// 호스트는 상태 조회와 같은 백엔드와 계정을 쓴다.
+pub(crate) fn build_delegation_host(
+    desktop: &Arc<crate::adapter::inbound::gateway::Delegations>,
+) -> Arc<crate::application::service::delegation_host::DelegationHost> {
+    use crate::application::port::outbound::agent_backend_port::TextDispatchProfile;
+    use crate::application::service::delegation_host::{DelegationHost, DelegationHostBackends};
+    use crate::application::service::issue_review::{
+        ISSUE_DRAFT_REVIEW_SKILL_TEXT, IssueReviewOutcome, parse_model_reply,
+    };
+
+    DelegationHost::new(DelegationHostBackends {
+        chat: desktop.clone(),
+        codex: desktop.codex.clone(),
+        dot: desktop.dot.clone(),
+        read_account: desktop.read_account.clone(),
+        issue_review_profile: TextDispatchProfile {
             developer_instructions: ISSUE_DRAFT_REVIEW_SKILL_TEXT,
             accepts_reply: |reply| {
                 !matches!(parse_model_reply(reply), IssueReviewOutcome::Failed { .. })
             },
         },
-    )
+    })
 }
 
 /// Read or explicitly update the Gateway-owned context ledger. Never fall back to a second ledger owner.
@@ -668,9 +677,10 @@ pub(crate) fn build_gateway_backend(
         )),
     );
     let dots = build_dots()?;
-    let delegations = Arc::new(build_delegations(dots.clone()));
+    let delegations = build_delegations(dots.clone());
     let chats = build_chats()?;
-    let chatgpt = crate::composition::chatgpt_shim::build_host(delegations.clone(), chats.clone());
+    let chatgpt =
+        crate::composition::chatgpt_shim::build_host(delegations.desktop.clone(), chats.clone());
     let mut other_hosts = build_other_hosts()?;
     other_hosts.extend(crate::composition::claude_host::build_host());
     if let Some(host) = chatgpt.host.as_ref() {

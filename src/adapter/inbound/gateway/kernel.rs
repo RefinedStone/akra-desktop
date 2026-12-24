@@ -23,7 +23,7 @@ use tokio::sync::mpsc::error::TrySendError;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::confirmation::ConfirmationRegistration;
-use super::delegation::{self, Delegations};
+use super::delegation::{self, DelegationRoute};
 use super::recorder::{RecordDirection, SessionRecording};
 use crate::adapter::inbound::desktop_confirmation_bridge::{
     protocol::valid_intent, storage::random_id,
@@ -95,7 +95,7 @@ impl KernelRequests {
         kernels: Arc<RepositoryKernelRegistry>,
         outbox: mpsc::Sender<Message>,
         recording: Option<Arc<SessionRecording>>,
-        delegations: Arc<Delegations>,
+        delegations: DelegationRoute,
     ) -> Self {
         let (sender, requests) = mpsc::channel(KERNEL_REQUEST_QUEUE_CAPACITY);
         let conversation = Arc::new(super::storage_context::StorageConversationContext::default());
@@ -186,7 +186,7 @@ struct KernelSession {
     request_conversation: Option<super::storage_context::VerifiedConversation>,
     connection_id: String,
     confirmation: Option<ConfirmationRegistration>,
-    delegations: Arc<Delegations>,
+    delegations: DelegationRoute,
 }
 
 struct AttachedKernel {
@@ -339,6 +339,8 @@ impl KernelSession {
             attached?.map_err(|error| unavailable(format!("{error:#}")))?;
         if let Some(store) = delegation_store(runtime.clone(), true) {
             self.delegations
+                .host
+                .clone()
                 .track(runtime.clone(), store, issue_workspace.clone());
         }
         tracing::info!(
@@ -471,16 +473,44 @@ impl KernelSession {
         &self,
         workspace: &str,
     ) -> Result<delegation::DelegationStore, KernelProtocolError> {
+        Ok(self.delegation_ledger(workspace).await?.1)
+    }
+
+    async fn delegation_ledger(
+        &self,
+        workspace: &str,
+    ) -> Result<(std::path::PathBuf, delegation::DelegationStore), KernelProtocolError> {
         let root = workspace.to_owned();
         let runtime = blocking(move || delegation_runtime(&root))
             .await?
             .map_err(|error| unavailable(error.to_string()))?;
         if let Some(store) = delegation_store(runtime.clone(), true) {
-            self.delegations
-                .track(runtime, store.clone(), workspace.to_owned());
-            return Ok(store);
+            self.delegations.host.clone().track(
+                runtime.clone(),
+                store.clone(),
+                workspace.to_owned(),
+            );
+            return Ok((runtime, store));
         }
-        Ok(delegation_store(runtime, false).expect("store creation enabled"))
+        let store = delegation_store(runtime.clone(), false).expect("store creation enabled");
+        Ok((runtime, store))
+    }
+
+    /// 장부를 바꾸고 위임 호스트를 깨운다. 바꾸지 못한 요청도 깨운다: 한 번 더 볼 뿐이다.
+    async fn change_delegations<T: Send + 'static>(
+        &self,
+        workspace: &str,
+        change: impl FnOnce(&delegation::DelegationStore) -> anyhow::Result<T> + Send + 'static,
+    ) -> Result<anyhow::Result<T>, KernelProtocolError> {
+        let (runtime, store) = self.delegation_ledger(workspace).await?;
+        let host = self.delegations.host.clone();
+        // 접속이 끊겨도 깨우도록 장부를 바꾼 스레드에서 부른다.
+        Ok(delegation::db(store, move |store| {
+            let changed = change(&store);
+            host.wake(&runtime);
+            changed
+        })
+        .await)
     }
 
     async fn dispatch_command(
@@ -542,10 +572,11 @@ impl KernelSession {
                 let workspace = attached.issue_workspace.clone();
                 let digest = if session.selected_url().is_some() {
                     self.delegations
+                        .desktop
                         .account_id()
                         .await
                         .as_deref()
-                        .map(delegation::account_fingerprint)
+                        .map(crate::domain::delegation::account_fingerprint)
                 } else {
                     None
                 };
@@ -587,14 +618,14 @@ impl KernelSession {
                 only_if_not_sent,
             } => {
                 use crate::application::port::outbound::delegation_store_port::UnsentCancel;
-                let store = self.delegation_store(&attached.issue_workspace).await?;
-                let outcome = delegation::db(store, move |store| {
-                    if !only_if_not_sent {
-                        return Ok(store.cancel(&id)?.map(UnsentCancel::Cancelled));
-                    }
-                    store.cancel_unsent(&id)
-                })
-                .await;
+                let outcome = self
+                    .change_delegations(&attached.issue_workspace, move |store| {
+                        if !only_if_not_sent {
+                            return Ok(store.cancel(&id)?.map(UnsentCancel::Cancelled));
+                        }
+                        store.cancel_unsent(&id)
+                    })
+                    .await?;
                 let mut response = CommandResponse::from_core(Some(&[]));
                 match outcome {
                     Ok(Some(UnsentCancel::Cancelled(delegation))) => {
@@ -615,27 +646,32 @@ impl KernelSession {
                 return to_result(response);
             }
             KernelCommandInput::CheckpointDelegation { id, token, message } => {
-                let store = self.delegation_store(&attached.issue_workspace).await?;
                 return delegation_command_result(
-                    delegation::db(store, move |store| store.checkpoint(&id, &token, &message))
-                        .await,
+                    self.change_delegations(&attached.issue_workspace, move |store| {
+                        store.checkpoint(&id, &token, &message)
+                    })
+                    .await?,
                     |delegation| CommandResult::DelegationCheckpointed { delegation },
                     "delegation callback rejected",
                 );
             }
             KernelCommandInput::ReportDelegationResult { id, token, result } => {
-                let store = self.delegation_store(&attached.issue_workspace).await?;
                 return delegation_command_result(
-                    delegation::db(store, move |store| store.report(&id, &token, &result)).await,
+                    self.change_delegations(&attached.issue_workspace, move |store| {
+                        store.report(&id, &token, &result)
+                    })
+                    .await?,
                     |delegation| CommandResult::DelegationResultReported { delegation },
                     "delegation callback rejected",
                 );
             }
             KernelCommandInput::RetryDelegation { id } => {
-                let store = self.delegation_store(&attached.issue_workspace).await?;
                 let key = request_key.expect("validated retry request key");
                 return delegation_command_result(
-                    delegation::db(store, move |store| store.retry(&id, &key)).await,
+                    self.change_delegations(&attached.issue_workspace, move |store| {
+                        store.retry(&id, &key)
+                    })
+                    .await?,
                     |delegation| CommandResult::DelegationRetried { delegation },
                     "delegation not found",
                 );
@@ -744,10 +780,10 @@ impl KernelSession {
                 let workspace = attached.issue_workspace.clone();
                 let store = self.delegation_store(&workspace).await?;
                 let (mut chatgpt_chat, mut codex_thread, dot_room, circuits) = tokio::join!(
-                    self.delegations.status(),
-                    self.delegations.codex_status(),
-                    self.delegations.dot_status(),
-                    self.delegations.circuits(store, workspace),
+                    self.delegations.desktop.status(),
+                    self.delegations.desktop.codex_status(),
+                    self.delegations.desktop.dot_status(),
+                    self.delegations.desktop.circuits(store, workspace),
                 );
                 let dot_circuit = match circuits {
                     Ok((chat, codex, dot)) => {
@@ -768,8 +804,8 @@ impl KernelSession {
                 let workspace = attached.issue_workspace.clone();
                 let store = self.delegation_store(&workspace).await?;
                 let (dot_room, circuits) = tokio::join!(
-                    self.delegations.dot_status(),
-                    self.delegations.circuits(store, workspace),
+                    self.delegations.desktop.dot_status(),
+                    self.delegations.desktop.circuits(store, workspace),
                 );
                 let dot_circuit = circuits.ok().and_then(|(_, _, dot)| dot);
                 return to_result(KernelQueryAnswer::DotBackend {

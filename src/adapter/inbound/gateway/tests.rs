@@ -394,7 +394,7 @@ async fn delegation_selected_chat_crosses_gateway_with_account_and_bounded_recov
         crate::adapter::outbound::app_server::cloud_upstream::chat_account_id(&auth_path)
     });
     let services = super::session::GatewayServices {
-        delegations: Arc::new(delegation),
+        delegations: crate::composition::production::delegation_route_of(Arc::new(delegation)),
         ..Default::default()
     };
     let mut client = connect_kernel_client_with_services(kernels.clone(), services.clone()).await;
@@ -611,7 +611,7 @@ async fn delegation_selected_chat_crosses_gateway_with_account_and_bounded_recov
     assert_eq!(persisted.view.session.selected_url(), Some(URL));
     assert_eq!(
         persisted.account_digest.as_deref(),
-        Some(super::delegation::account_fingerprint(ACCOUNT).as_slice())
+        Some(crate::domain::delegation::account_fingerprint(ACCOUNT).as_slice())
     );
     driver.abort();
 }
@@ -1647,7 +1647,7 @@ async fn local_control_registers_replaces_and_fences_drivers_without_codex() {
         vec![("chatgpt-poc".to_string(), EchoUpstream::new(true) as _)],
     );
     let services = super::session::GatewayServices::default();
-    let delegations = services.delegations.clone();
+    let delegations = services.delegations.desktop.clone();
     let connect = |path| connect_to_hosts(path, services.clone(), hosts.clone());
     let mut first = connect("/host/akra-control").await;
     let mut next = connect("/host/akra-control").await;
@@ -1765,7 +1765,7 @@ async fn local_control_registers_replaces_and_fences_drivers_without_codex() {
         registered["result"]["generation"]
     );
     let mut observer = connect("/host/akra-control").await;
-    let pending = reverse(services.delegations.clone());
+    let pending = reverse(services.delegations.desktop.clone());
     let _ = next_text(&mut next).await;
     next.close(None).await.unwrap();
     assert!(pending.await.unwrap().is_err());

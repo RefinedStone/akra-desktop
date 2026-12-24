@@ -1,12 +1,10 @@
 //! When the goal host looks again (#3928). A finished stage goes on at once. A request on its way is observed
 //! every `OBSERVE_MS`, because tool receipts and host capacity send no event. So is a process that can still end.
 //! A stored deadline waits for its time. Everything else waits for a wake-up, and a lost wake-up costs
-//! `SAFETY_MS` at most.
+//! one safety period at most (`host_clock`).
 use super::*;
+use crate::application::service::host_clock::{self, OBSERVE_MS};
 use std::time::Duration;
-
-const OBSERVE_MS: i64 = 2_000;
-const SAFETY_MS: i64 = 30_000;
 
 /// How long the host can wait after a step that changed `before` into `after`.
 pub(super) fn after_step(before: &Book, after: &Book, now: i64) -> Duration {
@@ -37,10 +35,8 @@ pub(super) fn next_look(book: &Book, now: i64) -> Duration {
             let may_send = slot_is_free && project_gate(&book.goals, g) != ProjectGate::Wait;
             next_check_at(g, may_send, now)
         })
-        .min()
-        .unwrap_or(i64::MAX);
-    let wait = next.saturating_sub(now).clamp(OBSERVE_MS, SAFETY_MS);
-    Duration::from_millis(wait.unsigned_abs())
+        .min();
+    host_clock::wait_until(next, now)
 }
 
 /// What the next step of a goal depends on. Counters and observations are not a stage.
