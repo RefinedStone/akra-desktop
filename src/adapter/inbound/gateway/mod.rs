@@ -387,7 +387,8 @@ fn leave_start_folder(run_dir: &Path) -> Result<()> {
     // 자식 프로세스가 물려받는 폴더이므로 확장 경로(`\\?\`)를 쓰지 않는다. cmd.exe 가 거절한다.
     #[cfg(windows)]
     let run_dir = crate::trusted_executable::windows_process_argument_path(run_dir)?;
-    std::env::set_current_dir(&run_dir).context("failed to leave the Gateway start folder")
+    crate::trusted_executable::leave_start_folder(Path::new(&run_dir))
+        .context("failed to leave the Gateway start folder")
 }
 
 /// 같은 프로필의 두 번째 Gateway 는 시작하지 않는다. 잠금은 프로세스가 끝나면 OS 가 푼다.
