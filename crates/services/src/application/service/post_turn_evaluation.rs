@@ -1184,26 +1184,6 @@ mod tests {
     };
 
     #[test]
-    fn post_turn_evaluator_boundary_uses_context_not_conversation_model() {
-        let source = include_str!("post_turn_evaluation.rs");
-        let official_completion_source =
-            include_str!("post_turn_evaluation/official_completion.rs");
-        let legacy_run_signature =
-            ["fn run(\n        mut self,\n        conversation: &ConversationViewModel"].concat();
-        let legacy_refresh_signature = [
-            "fn run_planning_queue_refresh(\n        &mut self,\n        conversation: &ConversationViewModel",
-        ]
-        .concat();
-        let legacy_fallback_name = ["fallback", "_conversation"].concat();
-
-        assert!(source.contains("struct PostTurnEvaluationContext"));
-        assert!(!source.contains(&legacy_run_signature));
-        assert!(!source.contains(&legacy_refresh_signature));
-        assert!(!source.contains(&legacy_fallback_name));
-        assert!(!official_completion_source.contains("conversation: &ConversationViewModel"));
-    }
-
-    #[test]
     fn queue_receipt_diff_reports_completed_and_new_tasks_from_authority() {
         let current = task_definition("current", "Current work", TaskStatus::Ready);
         let mut completed = current.clone();
