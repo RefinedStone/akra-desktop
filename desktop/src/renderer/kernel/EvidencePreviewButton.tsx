@@ -23,8 +23,8 @@ export function EvidencePreviewButton({ target, runReview }: {
       setStatus("failed");
     }
   };
-  return <><button type="button" disabled={status === "pending"} onClick={() => void show()}>정제된 증거 열기</button>
-    {runReview && <><button type="button" disabled={status === "pending"} onClick={() => void show("pass")}>증거 보고 통과 확인</button>
-      <button type="button" disabled={status === "pending"} onClick={() => void show("fail")}>증거 보고 실패 확인</button></>}
+  return <><button type="button" className="button" disabled={status === "pending"} onClick={() => void show()}>증거 열기</button>
+    {runReview && <><button type="button" className="button" disabled={status === "pending"} onClick={() => void show("pass")}>증거 보고 통과로 확인</button>
+      <button type="button" className="button" disabled={status === "pending"} onClick={() => void show("fail")}>증거 보고 실패로 확인</button></>}
     {status === "failed" && <span role="status">증거를 열 수 없습니다. 현재 기준을 다시 조회하세요.</span>}</>;
 }

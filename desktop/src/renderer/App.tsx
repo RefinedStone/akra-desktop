@@ -757,14 +757,14 @@ export function App() {
   const kernelPhase = useDesktopStore((state) => state.kernel.phase);
   const attachedWorkspace = useDesktopStore((state) => state.kernel.workspace);
   const [taskEditor, setTaskEditor] = useState<{ workspace: string; source?: TaskDraftSource; initialTaskId?: string } | null>(null);
-  const openTaskEditor = useCallback((source?: TaskDraftSource) => {
+  const openTaskEditor = useCallback((source?: TaskDraftSource, initialTaskId?: string) => {
     const current = useDesktopStore.getState();
     if (!session.current || !attachedWorkspace || kernelPhase !== "attached"
       || current.connection?.phase !== "connected" || current.kernel.phase !== "attached"
       || current.kernel.workspace !== attachedWorkspace
       || (source && (current.openThreadId !== source.threadId || openThreadCwd(current) !== attachedWorkspace))) return;
     session.current.taskAuthoring.beginDraft(attachedWorkspace);
-    setTaskEditor({ workspace: attachedWorkspace, source });
+    setTaskEditor({ workspace: attachedWorkspace, source, initialTaskId });
   }, [attachedWorkspace, kernelPhase]);
   useEffect(() => {
     if (taskEditor && kernelWorkspace !== taskEditor.workspace) setTaskEditor(null);
@@ -1420,7 +1420,7 @@ export function App() {
               {panel === "kernel" && <KernelPanel attentionPr={attentionPr?.workspace === kernelWorkspace ? attentionPr.number : null} onRefresh={async () => session.current?.refreshKernel()}
                 runReview={async (confirm) => session.current?.reviewKernelEvidence(confirm)}
                 onSetParallelEnabled={async (enabled) => session.current?.setParallelEnabled(enabled)} onOpenThread={openThread}
-                onEditTasks={() => openTaskEditor()}
+                onEditTasks={(taskId) => openTaskEditor(undefined, taskId)}
                 onRequestVerification={async (target) => session.current?.requestTaskVerification(target)}
                 onWaiveCriterion={async (target, reason) => session.current?.waiveTaskCriterion(target, reason) ?? "rejected"} />}
               {panel === "issues" && (

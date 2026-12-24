@@ -1,0 +1,28 @@
+/* 작업의 완료 기준이다. Akra 패널과 작업의 결과가 같이 쓴다. */
+.task-evidence { min-width: 0; margin-top: var(--space-1); font-size: var(--text-s); }
+.task-evidence summary, .task-evidence-criteria summary, .task-evidence-record > summary { cursor: pointer; }
+.task-evidence > summary { padding: var(--space-half) 0; color: var(--text-2); }
+.task-evidence p, .task-evidence-criteria p { margin: 0; }
+.task-evidence-failed { color: var(--bad); }
+.task-evidence-criteria { display: grid; margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; user-select: text; }
+.task-evidence-criterion > details > summary { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 0 var(--space-2); padding: var(--space-1-half) 0; border-radius: var(--radius-s); list-style: none; }
+.task-evidence-criterion > details > summary::-webkit-details-marker { display: none; }
+.task-evidence-criterion > details > summary:hover { background: var(--bg-hover); }
+.task-evidence-criterion > details > summary > svg { margin-top: var(--space-half); color: var(--text-3); }
+.task-evidence-scenario { white-space: pre-wrap; line-height: 1.5; }
+.task-evidence-outcome { grid-column: 2; color: var(--text-3); font-size: var(--text-s); }
+.task-evidence-criterion[data-tone="confirmed"] > details > summary > svg { color: var(--ok); }
+.task-evidence-criterion[data-tone="failed"] > details > summary > svg, .task-evidence-criterion[data-tone="failed"] > details > summary > .task-evidence-outcome { color: var(--bad); }
+.task-evidence-body { display: grid; gap: var(--space-2); margin: 0 0 var(--space-2) var(--space-1-half); padding: var(--space-1) 0 var(--space-1) var(--space-3); border-left: 2px solid var(--line-strong); font-size: var(--text-s); }
+.task-evidence-host { display: grid; gap: var(--space-1); }
+.task-evidence-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-half); }
+.task-evidence-line > span:first-child { flex: 1; min-width: 160px; }
+.task-evidence-record { min-width: 0; color: var(--text-2); font-size: var(--text-s); }
+.task-evidence-record > :not(summary) { margin-top: var(--space-2); }
+.task-evidence-record h4 { margin-bottom: 0; }
+.task-evidence-record label { display: grid; gap: var(--space-1); }
+.task-evidence-record textarea { box-sizing: border-box; width: 100%; resize: vertical; }
+.task-evidence-metadata { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--space-1) var(--space-2); margin-bottom: 0; overflow-wrap: anywhere; user-select: text; }
+.task-evidence-metadata dt { color: var(--text-3); }
+.task-evidence-metadata dd { min-width: 0; margin: 0; }
+.task-evidence-metadata code { font-family: var(--font-mono); white-space: normal; }

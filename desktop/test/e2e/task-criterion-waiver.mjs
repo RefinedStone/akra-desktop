@@ -87,6 +87,7 @@ try {
   await clickTool(page, "kernel-toggle");
   const evidence = page.locator('[data-testid="task-evidence"][data-task-id="task-1"]');
   await evidence.locator("summary").first().click();
+  await evidence.getByTestId("task-evidence-criterion").locator("summary").first().click();
   let form = evidence.getByTestId("task-criterion-waiver");
   await form.locator("summary").first().click();
   assert.equal(await form.getByTestId("task-waiver-confirm").isDisabled(), true);
@@ -111,7 +112,7 @@ try {
   snapshot.planning_revision++;
   kernel.queries.planning.revision = snapshot.planning_revision;
   gateway.sendKernelEvent(kernel.queries.planning);
-  await evidence.getByTestId("task-evidence-status").filter({ hasText: "이전 범위의 보고" }).waitFor();
+  await evidence.getByTestId("task-evidence-status").filter({ hasText: "이전 기준의 보고" }).waitFor();
   form = evidence.getByTestId("task-criterion-waiver");
   await form.locator("summary").first().click();
   assert.equal(await form.getByTestId("task-waiver-reason").inputValue(), "");
@@ -125,15 +126,14 @@ try {
   await form.getByTestId("task-waiver-confirm").click();
   await until(() => app.evaluate(() => globalThis.waiverDialogs.length === 3));
   await app.evaluate(() => globalThis.answerWaiver(0));
-  await evidence.getByTestId("task-evidence-status").filter({ hasText: /^사람 면제$/ }).waitFor();
+  await evidence.getByTestId("task-evidence-status").filter({ hasText: /^사람이 면제$/ }).waitFor();
   assert.equal(submitted().length, 2);
   const command = submitted()[1].params.request.command;
   assert.equal(command.scope_id, task.scope.scope_id);
   assert.equal(command.expected_acceptance_revision, 4);
   assert.equal(command.criterion_id, "criterion with spaces");
   assert.equal(command.reason, "현재 범위의 면제 사유");
-  assert.equal(await form.getByTestId("task-waiver-reason").inputValue(), "");
-  assert.equal(await form.getByTestId("task-waiver-confirm").isDisabled(), true);
+  assert.equal(await form.count(), 0, "a waived criterion has nothing left to waive");
   assert.equal(requests.some((request) => request.method === "akra/kernel/command" && request.params.command?.type === "waive_criterion"), false);
   assert.equal(gateway.receivedMethods.some((method) => ["turn/start", "turn/steer"].includes(method)), false);
   const text = await page.locator("body").innerText();

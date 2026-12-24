@@ -12,23 +12,25 @@ export function TaskCriterionWaiverView({ task, entry, snapshot, freshness, waiv
 } & TaskCriterionWaiverActions) {
   const [reason, setReason] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
-  if (!onWaiveCriterion) return null;
+  // 지금 기준이 이미 면제되었으면 더 할 일이 없다. 면제의 기록은 위의 줄에 있다.
+  if (!onWaiveCriterion || (entry.state === "waived" && freshness === "current" && !task.unavailable)) return null;
   const target = verificationTarget(task, entry.criterion.id);
   const request = waiverRequests?.[verificationTargetKey(target)];
   const blocked = waiverBlockReason(snapshot, freshness, target);
   const confirming = request?.status === "confirming";
   const unknown = request?.status === "unknown";
   const disabled = blocked !== null || confirming || request?.status === "accepted";
+  const tooLong = reason.trim() !== "" && !waiverReasonValid(reason);
   return (
     <details className="task-evidence-record" data-testid="task-criterion-waiver">
-      <summary>사람 면제</summary>
-      <p className="muted">이 범위의 완료 기준을 면제합니다. 작업자 보고와 호스트 검증 결과는 그대로 남습니다. 시스템 확인 창에서 대상을 확인한 뒤 승인해 주세요.</p>
+      <summary>이 기준 면제하기</summary>
+      <p className="muted">확인하지 않고 넘어갑니다. 작업자의 보고와 Akra 의 확인 결과는 그대로 남습니다.</p>
       <label>면제 사유
         <textarea data-testid="task-waiver-reason" value={reason} disabled={disabled || unknown} rows={3}
           onChange={(event) => { setReason(event.target.value); setNotice(null); }} />
       </label>
-      <p className="muted">사유는 최대 4,096바이트입니다. 증거 조회에는 사유의 SHA-256만 표시됩니다.</p>
-      <button type="button" data-testid="task-waiver-confirm" disabled={disabled || (!unknown && !waiverReasonValid(reason))}
+      <p className={tooLong ? "warning" : "muted"}>{tooLong ? "사유가 너무 깁니다. 최대 4,096바이트입니다." : "저장한 뒤에는 이 화면에서 사유의 원문을 볼 수 없습니다."}</p>
+      <button type="button" className="button" data-testid="task-waiver-confirm" disabled={disabled || (!unknown && !waiverReasonValid(reason))}
         title={blocked ?? undefined} onClick={() => {
           setNotice(null);
           void onWaiveCriterion(target, reason).then((outcome) => {
@@ -36,7 +38,7 @@ export function TaskCriterionWaiverView({ task, entry, snapshot, freshness, waiv
             if (outcome === "accepted") setReason("");
           });
         }}>
-        {confirming ? "시스템 확인 중…" : unknown ? "같은 면제 요청 확인" : "시스템 확인 후 면제"}
+        {confirming ? "시스템 확인 중…" : unknown ? "같은 면제 요청 확인" : "면제하기…"}
       </button>
       {blocked && <p className="muted">{blocked}</p>}
       {(request || notice) && <p role="status" data-testid="task-waiver-notice"

@@ -188,30 +188,34 @@ try {
 
   await page.getByTestId("kernel-thread").waitFor({ timeout: 10_000 });
   const threadRow = (await page.getByTestId("kernel-thread").textContent()) ?? "";
+  check("the thread that waits for an answer is a link", (await page.getByTestId("kernel-thread").getByRole("button").count()) === 1);
   check("a thread_activity event shows the running thread with its approval", threadRow.includes("승인 대기: run tests"));
 
   const evidenceCard = page.locator('[data-testid="task-evidence"][data-task-id="task-1"]');
   const evidenceStatus = evidenceCard.getByTestId("task-evidence-status").first();
-  const openReportMetadata = async () => {
-    const summary = evidenceCard.locator("summary").filter({ hasText: "작업자 보고 정보" }).first();
+  const criterion = evidenceCard.getByTestId("task-evidence-criterion").first();
+  const openCriterion = async () => {
+    const summary = criterion.locator("summary").first();
     if (!(await summary.evaluate((element) => element.parentElement.open))) await summary.click();
   };
   await evidenceCard.locator("summary").first().focus();
   await evidenceCard.locator("summary").first().press("Enter");
   await evidenceStatus.filter({ hasText: /^작업자 보고: 통과$/ }).waitFor();
-  await openReportMetadata();
+  await openCriterion();
   check("the evidence card opens by keyboard and shows the agreed criterion",
     (await evidenceCard.innerText()).includes("The expected output exists."));
   check("worker reports and human waivers have distinct labels",
     (await evidenceCard.innerText()).includes("fixture-worker")
-    && (await evidenceCard.innerText()).includes("사람 면제"));
+    && (await evidenceCard.innerText()).includes("사람이 면제"));
+  check("ids and hashes stay folded until the record is opened", !(await evidenceCard.innerText()).includes("f".repeat(64)));
+  check("the folded line answers how many criteria are confirmed",
+    (await evidenceCard.locator("summary").first().innerText()).includes("완료 기준 2개 가운데 0개 확인"));
   const emptyEvidence = page.locator('[data-testid="task-evidence"][data-task-id="task-2"]');
   await emptyEvidence.locator("summary").first().click();
   check("an explicitly empty criterion list is identified",
-    (await emptyEvidence.innerText()).includes("등록된 완료 기준이 없습니다."));
+    (await emptyEvidence.innerText()).includes("완료 기준이 없습니다."));
   if (process.env.AKRA_EVIDENCE_SCREENSHOT) {
     // Hidden Windows windows use Electron capturePage, as in the other screen fixtures.
-    await evidenceCard.locator("summary").filter({ hasText: "작업자 보고 정보" }).first().click();
     await evidenceCard.evaluate((element) => element.scrollIntoView({ block: "start" }));
     const capture = () => app.evaluate(async ({ BrowserWindow }) =>
       (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true })).toPNG().toString("base64"));
@@ -225,7 +229,7 @@ try {
   staleSnapshot.tasks[0].source.tree.tree_sha = "9".repeat(40);
   kernel.queries.planning = { ...kernel.queries.planning, task_evidence: staleSnapshot };
   gateway.sendKernelEvent(planningNotification(kernel.queries.planning));
-  await evidenceStatus.filter({ hasText: "이전 범위의 보고" }).waitFor();
+  await evidenceStatus.filter({ hasText: "이전 기준의 보고" }).waitFor();
   check("a changed source removes the current worker pass badge",
     !(await evidenceStatus.innerText()).includes("작업자 보고: 통과"));
 
@@ -254,7 +258,8 @@ try {
   const commandsBeforeEvidence = planningRefreshes();
   gateway.sendKernelEvent(evidenceRecorded(oldReceipt, 50));
   await evidenceStatus.filter({ hasText: /^작업자 보고: 실패$/ }).waitFor();
-  await openReportMetadata();
+  check("a failed criterion is named on the folded line", (await evidenceCard.locator("summary").first().innerText()).includes("1개 실패"));
+  await openCriterion();
   check("recorded evidence triggers a query instead of projecting its older pass receipt",
     planningReads() > readsBeforeEvidence && (await evidenceCard.innerText()).includes("query-worker"));
   check("the passive evidence update does not send a planning mutation",
@@ -278,14 +283,14 @@ try {
   gateway.sendKernelEvent(planningNotification(kernel.queries.planning));
   const hostStatus = evidenceCard.getByTestId("task-host-status").first();
   const hostButton = evidenceCard.getByTestId("task-host-request").first();
-  await hostStatus.filter({ hasText: /^호스트 검증 대기$/ }).waitFor();
+  await hostStatus.filter({ hasText: /^Akra 의 확인 대기$/ }).waitFor();
   check("worker failure does not invent a host failure", (await evidenceStatus.innerText()).includes("작업자 보고: 실패"));
   nextHostAttempt = structuredClone(hostEntry.host_verification.attempt);
   await hostButton.click();
-  await hostStatus.filter({ hasText: /^호스트 검증 중$/ }).waitFor();
+  await hostStatus.filter({ hasText: /^Akra 가 확인하는 중$/ }).waitFor();
   check("accepted verification is not shown as passed", await hostButton.isDisabled()
     && (await evidenceCard.getByTestId("task-host-request-status").innerText()).includes("접수")
-    && !(await hostStatus.innerText()).includes("통과"));
+    && await hostStatus.getAttribute("data-state") === "running");
   const requestedHost = requests.filter(({ method, params }) => method === "akra/kernel/command"
     && params.command?.type === "request_task_verification");
   check("the click sends exact scope and a stable logical request ID", requestedHost.length === 1
@@ -296,16 +301,16 @@ try {
   kernel.queries.planning = { ...kernel.queries.planning, task_evidence: hostFinished };
   gateway.sendKernelEvent({ type: "recorded", sequence: 60, recorded_at: "2026-11-23T00:00:04Z",
     event: { kind: "task_verification_finished", ...structuredClone(hostEntry.host_verification.receipt) } });
-  await hostStatus.filter({ hasText: /^호스트 검증 통과$/ }).waitFor();
+  await hostStatus.filter({ hasText: /^Akra 가 확인$/ }).waitFor();
   check("finished host events reread the current snapshot", planningReads() > readsBeforeHost
     && (await evidenceStatus.innerText()).includes("작업자 보고: 실패"));
-  await evidenceCard.locator("summary").filter({ hasText: "호스트 검증 정보" }).first().click();
+  await criterion.getByTestId("task-evidence-record").locator("summary").click();
   check("host metadata names the fixed check and preserves empty output", (await evidenceCard.innerText()).includes("종료 코드 0")
     && (await evidenceCard.innerText()).includes("0 바이트")
-    && (await evidenceCard.innerText()).includes("빌드·기능 테스트의 통과 여부는 별도로"));
+    && (await evidenceCard.innerText()).includes("빌드와 시험의 통과는 따로 확인해야 합니다"));
   for (const [state, result, label] of [
-    ["not_run", { kind: "not_run", reason: "lease_changed" }, "호스트 검증 미실행"],
-    ["not_run", { kind: "interrupted" }, "호스트 검증 중단"],
+    ["not_run", { kind: "not_run", reason: "lease_changed" }, "Akra 가 확인하지 못함"],
+    ["not_run", { kind: "interrupted" }, "Akra 의 확인 중단"],
   ]) {
     const snapshot = structuredClone(hostFinished);
     const host = snapshot.tasks[0].criteria[0].host_verification;
@@ -316,21 +321,21 @@ try {
     kernel.queries.planning = { ...kernel.queries.planning, task_evidence: snapshot };
     gateway.sendKernelEvent(planningNotification(kernel.queries.planning));
     await hostStatus.filter({ hasText: label }).waitFor();
-    check(label + " is not a pass", !(await hostStatus.innerText()).includes("통과"));
+    check(label + " is not a pass", await criterion.getAttribute("data-tone") !== "confirmed");
   }
   const failedHost = structuredClone(hostFinished);
   failedHost.tasks[0].criteria[0].host_verification.state = "failed";
   failedHost.tasks[0].criteria[0].host_verification.receipt.verification.result.observation.outcome.exit_code = 1;
   kernel.queries.planning = { ...kernel.queries.planning, task_evidence: failedHost };
   gateway.sendKernelEvent(planningNotification(kernel.queries.planning));
-  await hostStatus.filter({ hasText: /^호스트 검증 실패$/ }).waitFor();
+  await hostStatus.filter({ hasText: /^Akra 의 확인 실패$/ }).waitFor();
   const staleHost = structuredClone(hostFinished);
   staleHost.tasks[0].scope.scope_id = "9".repeat(64);
   staleHost.tasks[0].criteria[0].state = "stale";
   staleHost.tasks[0].criteria[0].host_verification.state = "stale";
   kernel.queries.planning = { ...kernel.queries.planning, task_evidence: staleHost };
   gateway.sendKernelEvent(planningNotification(kernel.queries.planning));
-  await hostStatus.filter({ hasText: "이전 범위의 호스트 검증" }).waitFor();
+  await hostStatus.filter({ hasText: "이전 기준의 Akra 확인" }).waitFor();
   check("a changed scope never retains a current host pass", await hostStatus.getAttribute("data-current") === "false");
   const unavailableHost = structuredClone(hostFinished);
   unavailableHost.tasks[0].criteria[0].host_verification.state = "unavailable";
@@ -338,22 +343,28 @@ try {
   delete unavailableHost.tasks[0].criteria[0].host_verification.receipt.verification.artifact;
   kernel.queries.planning = { ...kernel.queries.planning, task_evidence: unavailableHost };
   gateway.sendKernelEvent(planningNotification(kernel.queries.planning));
-  await hostStatus.filter({ hasText: "호스트 검증 확인 불가" }).waitFor();
+  await hostStatus.filter({ hasText: "Akra 의 확인 결과를 읽을 수 없음" }).waitFor();
   check("unavailable artifacts do not present a current pass", await hostStatus.getAttribute("data-current") === "false");
 
   // 워커 상태판 (#2378): 두 워커의 상태와 worktree 를 한 화면에서 구분하고, 실패한 워커에서 실패 카드와 로그로 간다.
   const workers = page.getByTestId("kernel-agent");
   const workerTexts = await workers.allInnerTexts();
   check(
-    "two workers show their own status and worktree",
-    (await workers.nth(0).getAttribute("data-status")) === "running" &&
-      (await workers.nth(1).getAttribute("data-status")) === "failed" &&
-      workerTexts[0]?.includes("slot-1 · akra/task-2") === true &&
-      workerTexts[1]?.includes("slot-2 · akra/task-1") === true &&
-      workerTexts[1]?.includes("tests failed") === true,
+    "two workers show their own status and worktree, and the failed one is first",
+    (await workers.nth(0).getAttribute("data-status")) === "failed" &&
+      (await workers.nth(1).getAttribute("data-status")) === "running" &&
+      workerTexts[0]?.includes("slot-2 · akra/task-1") === true &&
+      workerTexts[0]?.includes("tests failed") === true &&
+      workerTexts[1]?.includes("slot-1 · akra/task-2") === true,
   );
-  check("a worker without a thread has no link", (await workers.nth(0).getByRole("button").count()) === 0);
-  await workers.nth(1).getByRole("button").click();
+  check("a worker without a thread has no link", (await workers.nth(1).getByRole("button").count()) === 0);
+  // 작업의 제목은 그 작업의 내용과 결과를 연다.
+  await page.locator('[data-testid="kernel-task"][data-task-id="task-2"]').getByRole("button").first().click();
+  await page.getByTestId("task-editor").waitFor();
+  check("the task title opens that task in the editor", requests.some(({ method, params }) => method === "akra/kernel/query" && params.query?.type === "list_tasks"));
+  await page.keyboard.press("Escape");
+  await page.getByTestId("task-editor").waitFor({ state: "detached" });
+  await workers.nth(0).getByRole("button").click();
   const failedCard = page.locator('[data-testid="item-command"][data-status="failed"]');
   await failedCard.waitFor({ timeout: 10_000 });
   check("the failed card starts folded", (await failedCard.locator(".step-output").count()) === 0);

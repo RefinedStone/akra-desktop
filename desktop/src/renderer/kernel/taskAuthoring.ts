@@ -39,7 +39,7 @@ export function taskCriteriaError(fields: TaskFields): string | null {
     if (!criterion.id.trim() || !criterion.scenario.trim()) return "완료 기준 내용을 입력하세요.";
     if (ids.has(criterion.id.trim())) return "완료 기준 ID가 중복되었습니다.";
     ids.add(criterion.id.trim());
-    if (criterion.verification_recipe && criterion.channel !== "command") return "호스트 검증은 명령 채널에서만 지정할 수 있습니다.";
+    if (criterion.verification_recipe && criterion.channel !== "command") return "Akra 의 확인은 명령으로 확인하는 기준에만 쓸 수 있습니다.";
   }
   return null;
 }
