@@ -12,7 +12,7 @@
 | 값 | 동작 |
 | --- | --- |
 | `observe` | 내장 기본값. 판정과 이유를 기록하고 증거 부족만으로 기존 전달을 막지 않는다. |
-| `enforce` | 필수 기준이 현재 호스트 검증 또는 현재 Human 면제로 충족되지 않으면 전달을 보류한다. |
+| `enforce` | 필수 기준이 현재 호스트 검증, 현재 Human 면제, 또는 `command`가 아닌 기준의 현재 Human 통과로 충족되지 않으면 전달을 보류한다. |
 
 대표 checkout에서 다음과 같이 설정한다.
 
@@ -39,6 +39,7 @@ akra config get parallel.evidence_mode
 만족해야 한다.
 
 - 현재 Task·criterion·acceptance scope에 결속된 정확한 native Human 면제가 있다.
+- `data`, `http`, `screen` 기준에서 사람이 현재 session, lease, source tree의 증거를 통과로 기록했다.
 - 현재 선택한 recipe의 호스트 실행이 성공했고, 기준 scope, session, frozen base,
   source tree, 검증 환경과 sealed capture가 여전히 해당 실행에 맞는다.
 
