@@ -91,6 +91,14 @@ impl IssueCreationIntentRecord {
     pub fn adoption_intent_id(&self) -> String {
         format!("create:{}", self.intent_id)
     }
+
+    /// Starting again after an uncertain attempt needs the user's acknowledgement that both
+    /// issues may exist. A later record that names this one is that acknowledgement.
+    pub fn acknowledged_in(&self, records: &[Self]) -> bool {
+        records
+            .iter()
+            .any(|later| later.predecessor_intent_id.as_deref() == Some(self.intent_id.as_str()))
+    }
 }
 
 #[cfg(test)]

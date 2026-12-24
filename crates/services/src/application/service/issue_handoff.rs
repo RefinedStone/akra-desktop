@@ -117,11 +117,7 @@ fn approved_creation(
         .filter(|record| record.repository.contains(issue))
     {
         let Some(created) = &record.created else {
-            // Starting again needs the user's acknowledgement that both issues may exist.
-            let acknowledged = records.iter().any(|later| {
-                later.predecessor_intent_id.as_deref() == Some(record.intent_id.as_str())
-            });
-            if record.state.may_have_been_sent() && !acknowledged {
+            if record.state.may_have_been_sent() && !record.acknowledged_in(records) {
                 bail!("the issue creation needs confirmation before hand-off");
             }
             continue;

@@ -142,7 +142,7 @@ impl crate::application::port::outbound::issue_creation_provenance_port::IssueCr
             created_issue_ids: std::collections::BTreeSet::new(),
             unresolved: false,
         };
-        for record in records {
+        for record in &records {
             if record.repository.provider != repository.provider
                 || record.repository.server_id != repository.server_id
                 || record.repository.repository_id != repository.repository_id
@@ -159,7 +159,8 @@ impl crate::application::port::outbound::issue_creation_provenance_port::IssueCr
             } else if matches!(
                 record.state,
                 IssueCreationIntentState::Sent | IssueCreationIntentState::NeedsConfirmation
-            ) {
+            ) && !record.acknowledged_in(&records)
+            {
                 snapshot.unresolved = true;
             }
         }

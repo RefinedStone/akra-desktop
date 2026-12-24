@@ -2,6 +2,7 @@ use super::test_support::*;
 use super::*;
 use crate::application::port::outbound::issue_creation_journal_port::IssueCreationJournalPort;
 use crate::application::port::outbound::issue_creation_provenance_port::IssueCreationProvenancePort;
+use crate::domain::issue_creation::IssueCreationIntentState;
 use crate::domain::issue_work::IssueFieldHash;
 use std::process::{Command, Stdio};
 
@@ -37,6 +38,24 @@ fn absent_provenance_is_read_only_and_sent_is_visible_under_reservation() {
             .unwrap(),
         vec![sent]
     );
+}
+
+#[test]
+fn an_acknowledged_attempt_does_not_hold_other_issues() {
+    let fixture = Fixture::new();
+    let adapter = fixture.adapter();
+    let mut tx = adapter.begin(&fixture.workspace()).unwrap();
+    let mut lost = fixture.sent();
+    lost.state = IssueCreationIntentState::NeedsConfirmation;
+    tx.save(&lost).unwrap();
+    assert!(adapter.load(&fixture.source()).unwrap().unresolved);
+    let mut next = lost.clone();
+    next.intent_id = "next-intent".into();
+    next.predecessor_intent_id = Some(lost.intent_id.clone());
+    next.state = IssueCreationIntentState::Prepared;
+    next.approved = None;
+    tx.save(&next).unwrap();
+    assert!(!adapter.load(&fixture.source()).unwrap().unresolved);
 }
 
 #[test]

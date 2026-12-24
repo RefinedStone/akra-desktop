@@ -59,6 +59,28 @@ fn provenance_reads_durable_sent_while_the_writer_keeps_its_remote_request_lease
 }
 
 #[test]
+fn provenance_is_not_held_by_an_attempt_that_the_user_acknowledged() {
+    let fixture = Fixture::new("provenance-acknowledged");
+    let adapter = fixture.adapter();
+    let mut lost = fixture.record();
+    approve(&mut lost);
+    lost.state = IssueCreationIntentState::NeedsConfirmation;
+    let mut next = fixture.record();
+    next.intent_id = "intent-2".into();
+    next.predecessor_intent_id = Some(lost.intent_id.clone());
+    let mut transaction = adapter.begin(fixture.workspace.to_str().unwrap()).unwrap();
+    transaction.save(&lost).unwrap();
+    assert!(adapter.load(&repository(&lost)).unwrap().unresolved);
+    transaction.save(&next).unwrap();
+    assert!(!adapter.load(&repository(&lost)).unwrap().unresolved);
+    // 새 시도의 결과를 모르면 그 시도가 다시 막는다.
+    approve(&mut next);
+    next.state = IssueCreationIntentState::Sent;
+    transaction.save(&next).unwrap();
+    assert!(adapter.load(&repository(&lost)).unwrap().unresolved);
+}
+
+#[test]
 fn provenance_uses_exact_created_identity_and_ignores_other_repository_attempts() {
     let fixture = Fixture::new("provenance-exact");
     let adapter = fixture.adapter();
