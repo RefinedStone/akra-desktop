@@ -76,6 +76,28 @@ fn only_the_missing_server_is_discovered_and_failed_discovery_is_not_cached() {
 }
 
 #[test]
+fn a_server_that_cannot_start_does_not_hide_the_tools_of_the_others() {
+    let backend = backend();
+    let cannot_start =
+        |name: &str| anyhow::anyhow!("required MCP servers failed to initialize: {name}");
+    let catalogs = backend
+        .catalogs_at(1000, |name, _| match name {
+            "one" => Err(cannot_start(name)),
+            _ => Ok(vec![status(name)]),
+        })
+        .unwrap();
+    assert_eq!(catalogs.len(), 1);
+    assert_eq!(catalogs[0].name, "two");
+
+    backend.invalidate_tool_catalogs().unwrap();
+    let error = backend
+        .catalogs_at(1001, |name, _| Err(cannot_start(name)))
+        .unwrap_err();
+    assert!(error.to_string().contains("failed to initialize"));
+    std::fs::remove_dir_all(&backend.home).unwrap();
+}
+
+#[test]
 fn empty_success_is_cached_but_authentication_failure_is_not() {
     let backend = backend();
     backend

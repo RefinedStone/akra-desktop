@@ -37,6 +37,7 @@ impl CodexMcpHubBackend {
         };
         let identity = format!("{fingerprint}:{generation:?}");
         let mut catalogs = Vec::new();
+        let mut failure = None;
         for server in registered_servers_in(&document) {
             if document
                 .get("mcp_servers")
@@ -62,7 +63,19 @@ impl CodexMcpHubBackend {
                     Err(error) => tracing::warn!(error = %error, "MCP catalog cache read failed"),
                 }
             }
-            let statuses = discover(&server.name, &identity)?;
+            // 시작하지 못한 서버 하나가 다른 서버의 도구까지 숨기지 않게 한다.
+            let statuses = match discover(&server.name, &identity) {
+                Ok(statuses) => statuses,
+                Err(error) => {
+                    tracing::warn!(
+                        server = %server.name,
+                        error = %format!("{error:#}"),
+                        "MCP server tools are unavailable"
+                    );
+                    failure = Some(error);
+                    continue;
+                }
+            };
             let Some(status) = statuses
                 .into_iter()
                 .find(|status| status.name == server.name)
@@ -89,7 +102,10 @@ impl CodexMcpHubBackend {
             }
             catalogs.push(catalog);
         }
-        Ok(catalogs)
+        match failure {
+            Some(error) if catalogs.is_empty() => Err(error),
+            _ => Ok(catalogs),
+        }
     }
 
     fn current_catalog_fingerprint(&self) -> Result<String> {
