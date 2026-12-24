@@ -119,7 +119,11 @@ pub(super) fn withdraw(executor: &mut dyn GoalExecutorPort, g: &mut Goal, now: i
 }
 
 /// Starts one coordinator request. The caller saves the book before it calls `send`.
-pub(super) fn start(executor: &dyn GoalExecutorPort, g: &mut Goal, now: i64) -> Option<String> {
+pub(super) fn start(
+    executor: &dyn GoalExecutorPort,
+    g: &mut Goal,
+    now: i64,
+) -> Option<(Room, String)> {
     if !(g.auto && g.coordinate && g.coordinations < COORDINATION_LIMIT) {
         return None;
     }
@@ -141,7 +145,7 @@ pub(super) fn start(executor: &dyn GoalExecutorPort, g: &mut Goal, now: i64) -> 
         at: now,
     });
     g.record_event(EventKind::Status, REQUESTED, now);
-    Some(prompt(g, &question))
+    Some((room, prompt(g, &question)))
 }
 
 fn prompt(g: &Goal, question: &str) -> String {

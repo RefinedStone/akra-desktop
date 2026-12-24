@@ -1,0 +1,139 @@
+//! The one owner of every goal in this Akra home (#3927): the clock, the goal requests and the order of sends.
+//! The backend runs turns and answers questions. It never moves a goal.
+use super::goals::GoalService;
+use crate::application::port::goal_protocol::VERSION;
+use crate::application::port::inbound::goal_host_port::{GoalHostPort, GoalRequestError};
+use crate::application::port::outbound::goal_port::{GoalExecutionPort, GoalOwner};
+use crate::domain::goal::GoalReadiness;
+use futures_util::future::BoxFuture;
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+const TICK: Duration = Duration::from_secs(2);
+
+pub struct GoalHost {
+    service: Arc<GoalService>,
+    execution: Arc<dyn GoalExecutionPort>,
+    /// One change at a time. The backend asks `GoalTurnGuardPort` while it holds its own lock, so that port
+    /// must never wait for this one.
+    writer: Mutex<()>,
+}
+
+impl GoalHost {
+    pub fn new(service: Arc<GoalService>, execution: Arc<dyn GoalExecutionPort>) -> Arc<Self> {
+        Arc::new(Self {
+            service,
+            execution,
+            writer: Mutex::new(()),
+        })
+    }
+
+    /// Starts the clock on the current runtime. It stops when the host is dropped.
+    pub fn start(self: &Arc<Self>) {
+        let host = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(TICK).await;
+                let Some(host) = host.upgrade() else { break };
+                let _ = tokio::task::spawn_blocking(move || host.step()).await;
+            }
+        });
+    }
+
+    /// Reconciles the existing requests before it reserves another turn.
+    pub fn step(&self) {
+        if !self.execution.attached() {
+            return;
+        }
+        let _writer = self.writer();
+        let mut executor = self.execution.executor(None);
+        if self.service.tick(executor.as_mut(), now_millis()).is_err() {
+            tracing::warn!("goal reconciliation deferred");
+        }
+    }
+
+    fn writer(&self) -> MutexGuard<'_, ()> {
+        // The journal is saved in whole books, so a panic leaves the last saved one.
+        self.writer.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn control(&self, params: &Value, owner: Option<GoalOwner>) -> Result<Value, GoalRequestError> {
+        // Reading does not wait for a slow verification.
+        let _writer = (params["action"] != "list").then(|| self.writer());
+        let mut executor = self.execution.executor(owner);
+        self.service
+            .control(executor.as_mut(), params, now_millis())
+            .map_err(refused)
+    }
+
+    async fn admit(&self, params: &Value) -> Result<Value, GoalRequestError> {
+        let readiness = self.execution.admission(thread(params)?).await.readiness;
+        Ok(json!({ "state": readiness }))
+    }
+
+    async fn plan(self: Arc<Self>, params: Value) -> Result<Value, GoalRequestError> {
+        let admission = self.execution.admission(thread(&params)?).await;
+        if admission.readiness != GoalReadiness::Ready {
+            let state = json!(admission.readiness);
+            return Err(refused(format!("goal dispatch refused: {state}")));
+        }
+        let owner = admission
+            .owner
+            .ok_or_else(|| refused("web_host_unavailable"))?;
+        if params["action"] != "plan" {
+            return Err(refused("expected a plan"));
+        }
+        blocking(move || self.control(&params, Some(owner))).await
+    }
+}
+
+impl GoalHostPort for GoalHost {
+    fn request(
+        self: Arc<Self>,
+        method: String,
+        params: Value,
+    ) -> BoxFuture<'static, Result<Value, GoalRequestError>> {
+        Box::pin(async move {
+            match method.as_str() {
+                "goal/capabilities" => {
+                    let backend = self.execution.executor(None).goal_backend().id;
+                    Ok(json!({ "version": VERSION, "backendId": backend }))
+                }
+                "goal/readiness" => self.admit(&params).await,
+                "goal/plan" => self.plan(params).await,
+                "goal/control" => blocking(move || self.control(&params, None)).await,
+                "goal/publish" => {
+                    blocking(move || self.service.publish(&params).map_err(refused)).await
+                }
+                _ => Err(GoalRequestError::Unsupported),
+            }
+        })
+    }
+
+    fn has_pending_work(&self) -> bool {
+        self.service.has_pending_work()
+    }
+}
+
+fn thread(params: &Value) -> Result<&str, GoalRequestError> {
+    params["threadId"]
+        .as_str()
+        .ok_or_else(|| refused("threadId is required"))
+}
+
+fn refused(reason: impl std::fmt::Display) -> GoalRequestError {
+    GoalRequestError::Refused(reason.to_string())
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, GoalRequestError> + Send + 'static,
+) -> Result<T, GoalRequestError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|_| Err(refused("the goal request stopped")))
+}
+
+fn now_millis() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}

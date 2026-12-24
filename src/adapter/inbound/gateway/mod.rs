@@ -17,6 +17,7 @@ mod dots;
 mod evidence_preview;
 mod git;
 mod git_operator;
+mod goals;
 mod hosts;
 mod issue;
 mod issue_draft;
@@ -32,7 +33,7 @@ mod router;
 mod session;
 mod storage_context;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod turn_activity;
 mod turn_context;
 mod web_conversation;
@@ -231,6 +232,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
     let listener = GatewayListener::bind(&run_dir, &providers.profile.id)?;
     let production::GatewayBackend {
         host_recovered,
+        goals,
         upstream,
         other_hosts,
         web_conversation,
@@ -280,6 +282,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             configured_auxiliary: Some(Arc::default()),
             web_conversation,
             delegations,
+            goals,
             git_graph: Some(git_graph),
             git_operations: Some(git_operations),
             turn_activity: Some(turn_activity),
@@ -478,7 +481,7 @@ async fn serve(
                 // session, proving inactivity and dropping the listener. Never evict a writer.
                 while sessions.try_join_next().is_some() {}
                 if sessions.len() == 1 && recovery == Some(true) && activity.is_idle()
-                    && lifecycle::no_work(&hosts, &kernels, &services.delegations).await
+                    && lifecycle::no_work(&hosts, &kernels, &services).await
                     && !reply.is_closed()
                 {
                     return Some(lifecycle::PendingStop { reply, sessions });
@@ -492,7 +495,7 @@ async fn serve(
             }
             () = idle_sweep.wait() => {
                 let inactive = sessions.is_empty() && recovery == Some(true) && activity.is_idle()
-                    && lifecycle::no_work(&hosts, &kernels, &services.delegations).await;
+                    && lifecycle::no_work(&hosts, &kernels, &services).await;
                 if idle.expired(idle_sweep.now(), inactive) {
                     return None;
                 }

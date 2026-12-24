@@ -3,7 +3,6 @@
 
 use super::super::observation::RECEIPT_BYTES_READ;
 use super::*;
-use crate::application::port::outbound::goal_port::GoalExecutorPort;
 use crate::domain::goal::{Outcome, ToolReceiptState};
 use crate::subprocess::{spawn, wait_with_output_timeout};
 use std::io::{Read, Write};

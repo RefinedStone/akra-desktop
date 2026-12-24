@@ -1,181 +1,419 @@
-use crate::adapter::outbound::chatgpt_shim::test_support::*;
+//! Goal requests and conversations through one real Gateway session (#3927). The page driver is synthetic.
+use crate::adapter::inbound::gateway::tests::spawn_goal_session;
+use crate::adapter::outbound::chatgpt_shim::ChatgptShimGatewayUpstream;
+use crate::adapter::outbound::chatgpt_shim::test_support::{self, *};
 use crate::adapter::outbound::db::goal_store::SqliteGoals;
 use crate::adapter::outbound::filesystem::goal_verify::WorkspaceVerifier;
+use crate::application::port::inbound::goal_host_port::GoalHostPort;
 use crate::application::port::outbound::chats_port::ChatRecord;
-use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamPort;
-use crate::application::port::outbound::goal_port::{GoalExecutorPort, GoalStorePort};
+use crate::application::port::outbound::gateway_upstream_port::{
+    GatewayUpstreamPort, GatewayUpstreamStream,
+};
+use crate::application::port::outbound::goal_port::{
+    GoalStorePort, GoalVerifierPort, VerifyGoalAttempt,
+};
+use crate::application::service::goal_host::GoalHost;
 use crate::application::service::goals::GoalService;
 use crate::domain::delegation::AccountMatch;
-use crate::domain::goal::Phase;
+use crate::domain::goal::{Book, Outcome, Phase, Room, Task, VerificationEvidence};
+use futures_util::SinkExt;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
+use tokio_tungstenite::tungstenite::Message;
 
-fn open_goal_shim(directory: &std::path::Path) -> Shim {
+const TEST_TIMEOUT: Duration = Duration::from_secs(10);
+const GOAL_HOST: &str = "chatgpt-poc";
+
+struct GoalShim {
+    upstream: Arc<ChatgptShimGatewayUpstream>,
+    driver: Arc<FakeDriver>,
+    chats: Arc<FakeChats>,
+    /// Its clock runs only when a test starts it.
+    goals: Arc<GoalHost>,
+}
+
+fn open_goal_shim(directory: &Path) -> GoalShim {
     open_goal_shim_with(directory, FakeDriver::new())
 }
 
-fn open_goal_shim_with(directory: &std::path::Path, driver: FakeDriver) -> Shim {
+fn open_goal_shim_with(directory: &Path, driver: FakeDriver) -> GoalShim {
     let shim = open_shim_with(directory, driver);
     let verifier = WorkspaceVerifier::new(
         |_, _| panic!("planning does not read tool-host evidence"),
         |_, _| panic!("planning does not read GitHub checks"),
     );
-    Shim {
-        upstream: shim.upstream.with_goals(Arc::new(GoalService::new(
-            Box::new(SqliteGoals::open(directory).unwrap()),
-            Box::new(verifier),
-        ))),
-        ..shim
+    let journal = SqliteGoals::open(directory).unwrap();
+    goal_shim(shim, Box::new(journal), Box::new(verifier))
+}
+
+fn goal_shim(
+    shim: Shim,
+    journal: Box<dyn GoalStorePort>,
+    verifier: Box<dyn GoalVerifierPort>,
+) -> GoalShim {
+    let service = Arc::new(GoalService::new(journal, verifier));
+    let upstream = Arc::new(shim.upstream.with_goal_guard(service.clone()));
+    GoalShim {
+        goals: GoalHost::new(service, upstream.clone()),
+        upstream,
+        driver: shim.driver,
+        chats: shim.chats,
     }
 }
 
-#[tokio::test]
-async fn plan40_gateway_restart_observes_the_original_request_before_releasing_the_queue() {
-    let directory = temp_directory("goal-queue-restart");
-    let shim = open_goal_shim(&directory);
-    let state = shim_state(&shim.upstream);
-    let (outbox, mut replies) = tokio::sync::mpsc::unbounded_channel();
-    let connection = state.lock().unwrap().connect(outbox);
-    let mut call = |method: &str, params: Value| {
-        let request = json!({"id": 1, "method": method, "params": params});
-        assert!(
-            state
-                .lock()
-                .unwrap()
-                .handle_text(connection, &request.to_string())
-                .is_empty()
-        );
-        loop {
-            let response: Value = serde_json::from_str(&replies.try_recv().unwrap()).unwrap();
-            if response["id"] == 1 {
-                assert!(
-                    response.get("result").is_some(),
-                    "{method} failed: {response}"
-                );
-                return response["result"].clone();
-            }
-        }
-    };
-    for id in ["first", "second"] {
-        let thread = call("thread/start", json!({}));
-        call(
-            "goal/control",
-            json!({"action": "plan", "requestId": id, "threadId": thread["thread"]["id"], "goal": id}),
-        );
-    }
+/// A client of the ChatGPT host. Its goal requests go to the goal host, everything else to the shim.
+async fn connect(shim: &GoalShim) -> Client {
+    let (client_side, gateway_side) = tokio::io::duplex(64 * 1024);
+    let route = (GOAL_HOST.into(), shim.goals.clone() as _);
+    spawn_goal_session(gateway_side, route, shim.upstream.clone());
+    let stream: Box<dyn GatewayUpstreamStream> = Box::new(client_side);
+    let path = format!("ws://localhost/host/{GOAL_HOST}/rpc");
+    tokio_tungstenite::client_async(path, stream)
+        .await
+        .expect("the Gateway must accept the client")
+        .0
+}
 
-    *shim.driver.observe_fails.lock().unwrap() = true;
-    let mut turns = state.lock().unwrap().tick_goals();
-    assert_eq!(turns.len(), 1);
-    let turn = turns.pop().unwrap();
-    let manual = json!({"id": 99, "method": "turn/start", "params": {"threadId": "another"}});
-    assert!(
-        state
-            .lock()
-            .unwrap()
-            .handle_text(connection, &manual.to_string())
-            .is_empty()
-    );
+/// The answer to one request. Turn notifications of an earlier send can come first.
+async fn answer(client: &mut Client, id: u64, method: &str, params: Value) -> Value {
+    let request = json!({"id": id, "method": method, "params": params});
+    client
+        .send(Message::text(request.to_string()))
+        .await
+        .unwrap();
     loop {
-        let reply: Value = serde_json::from_str(&replies.try_recv().unwrap()).unwrap();
-        if reply["id"] == 99 {
-            assert_eq!(reply["error"]["code"], -32043);
-            let block = &reply["error"]["data"];
-            assert!(block["goalId"].is_string());
-            assert_eq!(block["global"], true);
-            assert_eq!(block["canCheck"], true);
-            assert!(block.get("target").is_none());
-            break;
+        let message = next_message(client).await;
+        if message["id"] == id {
+            return message;
         }
     }
-    let (thread, request) = (turn.thread_id.clone(), turn.turn_id.clone());
-    let runner = tokio::spawn(drive_turn(
-        state.clone(),
-        shim_links(&shim.upstream).clone(),
-        turn,
-    ));
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let sample = state.lock().unwrap().sample(
-                &thread,
-                &request,
-                chrono::Utc::now().timestamp_millis(),
-            );
-            if sample.activity.transport_lost_at.is_some() {
-                break;
-            }
+}
+
+async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        while !done() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
     .await
-    .expect("the page driver must disconnect after the send");
-    assert!(state.lock().unwrap().tick_goals().is_empty());
-    assert_eq!(shim.driver.submits()[0].0, request);
-    assert_eq!(shim.driver.submits().len(), 1);
-    state.lock().unwrap().disconnect(connection);
-    runner.abort();
-    assert!(runner.await.unwrap_err().is_cancelled());
-    drop(shim);
+    .unwrap_or_else(|_| panic!("timeout: {what}"));
+}
 
-    let shim = open_goal_shim(&directory);
-    let state = shim_state(&shim.upstream);
-    let (outbox, _replies) = tokio::sync::mpsc::unbounded_channel();
-    state.lock().unwrap().connect(outbox);
-    assert!(state.lock().unwrap().tick_goals().is_empty());
-    let mut pending = state.lock().unwrap().unfinished_turns();
-    assert_eq!(pending.len(), 1);
-    let resumed = pending.pop().unwrap();
-    assert!(resumed.resumed);
-    assert_eq!(resumed.turn_id, request);
-    assert_eq!(resumed.thread_id, thread);
+fn stored(directory: &Path) -> Book {
+    SqliteGoals::open(directory).unwrap().load().unwrap()
+}
 
-    let answer = json!([{
-        "id": "T1", "title": "Draft a note", "scope": "Write one note",
-        "deliverables": ["note.txt"], "acceptanceCriteria": ["file:note.txt"]
-    }]);
+/// The page shows this plan as the answer to the planning turn.
+fn answer_with_plan(shim: &GoalShim, tasks: &Value) {
     *shim.chats.override_record.lock().unwrap() = Some(ChatRecord {
         id: CHAT_URL.rsplit('/').next().unwrap().into(),
         title: "Synthetic plan".into(),
         messages: vec![
             record_message("user", &format!("{MARKER}\n\nPlan the work")),
-            record_message("assistant", &answer.to_string()),
+            record_message("assistant", &tasks.to_string()),
         ],
         truncated: false,
     });
+}
+
+/// One Gateway process. Dropping it stops the running turns like a crash.
+fn gateway_process() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn plan40_gateway_restart_observes_the_original_request_before_releasing_the_queue() {
+    let directory = temp_directory("goal-queue-restart");
+    let first = gateway_process();
+    let (thread, sent) = first.block_on(send_one_of_two_goals(&directory));
+    drop(first);
+    let second = gateway_process();
+    second.block_on(resume_the_sent_goal(&directory, &thread, sent));
+    drop(second);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+async fn send_one_of_two_goals(directory: &Path) -> (String, String) {
+    let shim = open_goal_shim(directory);
+    let state = shim_state(&shim.upstream);
+    let mut client = connect(&shim).await;
+    for (index, id) in [(1, "first"), (3, "second")] {
+        let thread = start_thread(&mut client, index).await;
+        let plan = json!({"action": "plan", "requestId": id, "threadId": thread, "goal": id});
+        let planned = answer(&mut client, index + 1, "goal/control", plan).await;
+        assert!(planned["result"].is_object(), "{planned}");
+    }
+
+    *shim.driver.observe_fails.lock().unwrap() = true;
+    shim.goals.step();
+    let manual = answer(
+        &mut client,
+        99,
+        "turn/start",
+        json!({"threadId": "another"}),
+    )
+    .await;
+    assert_eq!(manual["error"]["code"], -32043);
+    let block = &manual["error"]["data"];
+    assert!(block["goalId"].is_string());
+    assert_eq!(block["global"], true);
+    assert_eq!(block["canCheck"], true);
+    assert!(block.get("target").is_none());
+
+    let goal = stored(directory).goals.remove(0);
+    let (thread, sent) = (goal.thread_id, goal.active.unwrap());
+    wait_until("the page driver must disconnect after the send", || {
+        let now = chrono::Utc::now().timestamp_millis();
+        let sample = state.lock().unwrap().sample(&thread, &sent, now);
+        sample.activity.transport_lost_at.is_some()
+    })
+    .await;
+    shim.goals.step();
+    assert_eq!(shim.driver.submits().len(), 1);
+    assert_eq!(shim.driver.submits()[0].0, sent);
+    (thread, sent)
+}
+
+async fn resume_the_sent_goal(directory: &Path, thread: &str, sent: String) {
+    let shim = open_goal_shim(directory);
+    let state = shim_state(&shim.upstream);
+    set_resumed(&shim.upstream, true);
+    let _client = connect(&shim).await;
+    shim.goals.step();
+    let mut pending = state.lock().unwrap().unfinished_turns();
+    assert_eq!(pending.len(), 1);
+    let resumed = pending.pop().unwrap();
+    assert!(resumed.resumed);
+    assert_eq!(resumed.turn_id, sent);
+    assert_eq!(resumed.thread_id, thread);
+
+    let tasks = json!([{
+        "id": "T1", "title": "Draft a note", "scope": "Write one note",
+        "deliverables": ["note.txt"], "acceptanceCriteria": ["file:note.txt"]
+    }]);
+    answer_with_plan(&shim, &tasks);
     tokio::time::timeout(
-        Duration::from_secs(5),
+        TEST_TIMEOUT,
         drive_turn(state.clone(), shim_links(&shim.upstream).clone(), resumed),
     )
     .await
     .expect("the shim must read the existing answer");
-    assert_eq!(*shim.driver.observed.lock().unwrap(), [request]);
+    assert_eq!(*shim.driver.observed.lock().unwrap(), [sent]);
     assert!(shim.driver.submits().is_empty());
 
-    assert!(state.lock().unwrap().tick_goals().is_empty());
-    let book = SqliteGoals::open(&directory).unwrap().load().unwrap();
+    shim.goals.step();
+    let book = stored(directory);
     assert_eq!(book.goals[0].phase, Phase::Review);
     assert_eq!(book.goals[0].tasks.len(), 1);
     assert_eq!(book.goals[1].phase, Phase::Queued);
-    let next = state.lock().unwrap().tick_goals();
-    assert_eq!(next.len(), 1);
-    assert_eq!(next[0].thread_id, book.goals[1].thread_id);
-    drop(shim);
-    std::fs::remove_dir_all(directory).unwrap();
+    shim.goals.step();
+    let next = stored(directory).goals.remove(1).active.unwrap();
+    wait_until("the second goal must start", || {
+        !shim.driver.submits().is_empty()
+    })
+    .await;
+    assert_eq!(shim.driver.submits()[0].0, next);
+}
+
+/// Stops the goal host at one point until the test lets it go on.
+struct Pause {
+    reached: mpsc::Sender<()>,
+    resume: Mutex<mpsc::Receiver<()>>,
+}
+
+impl Pause {
+    fn new() -> (Self, mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (reached, at_pause) = mpsc::channel();
+        let (go_on, resume) = mpsc::channel();
+        let resume = Mutex::new(resume);
+        (Self { reached, resume }, at_pause, go_on)
+    }
+
+    fn wait(&self) {
+        // The second time the test no longer listens and this returns at once.
+        if self.reached.send(()).is_ok() {
+            let _ = self.resume.lock().unwrap().recv_timeout(TEST_TIMEOUT);
+        }
+    }
+}
+
+struct SlowVerifier(Pause);
+
+impl GoalVerifierPort for SlowVerifier {
+    fn verify(
+        &self,
+        _: &Room,
+        _: &Task,
+        _: VerifyGoalAttempt<'_>,
+        _: &str,
+    ) -> VerificationEvidence {
+        panic!("no step has finished")
+    }
+
+    fn artifact_digest(&self, _: &Room, _: &Task) -> Option<String> {
+        self.0.wait();
+        None
+    }
+}
+
+/// #3927: before the split the shim held its state lock for the whole goal operation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_goal_verification_does_not_block_a_conversation() {
+    let directory = temp_directory("goal-slow-verification");
+    let (pause, at_pause, go_on) = Pause::new();
+    let shim = goal_shim(
+        open_shim(&directory),
+        Box::new(SqliteGoals::open(&directory).unwrap()),
+        Box::new(SlowVerifier(pause)),
+    );
+    let mut ade = connect(&shim).await;
+    let thread = start_thread(&mut ade, 1).await;
+    let plan =
+        json!({"action":"plan","threadId":thread,"requestId":"slow","goal":"Draft","auto":true});
+    assert!(answer(&mut ade, 2, "goal/plan", plan).await["result"].is_object());
+    let tasks = json!([{"id":"T1","title":"Draft a note","dependsOn":[],"scope":"Write one note",
+        "deliverables":["note.txt"],"acceptanceCriteria":["file:note.txt"]}]);
+    answer_with_plan(&shim, &tasks);
+    shim.goals.step();
+    let state = shim_state(&shim.upstream).clone();
+    wait_until("the planning turn must end", || {
+        state.lock().unwrap().unfinished_turns().is_empty()
+    })
+    .await;
+
+    let goals = shim.goals.clone();
+    let host = tokio::task::spawn_blocking(move || {
+        goals.step();
+        goals.step();
+    });
+    tokio::task::spawn_blocking(move || at_pause.recv_timeout(TEST_TIMEOUT))
+        .await
+        .unwrap()
+        .expect("the goal host must reach the verification");
+    let mut person = connect(&shim).await;
+    let other = start_thread(&mut person, 1).await;
+    let input = json!([{"type":"text","text":"Hello","text_elements":[]}]);
+    let turn = json!({"threadId":other,"input":input});
+    let started = answer(&mut person, 2, "turn/start", turn).await;
+    assert_eq!(started["result"]["turn"]["status"], "inProgress");
+    let list = answer(&mut person, 3, "goal/control", json!({"action":"list"})).await;
+    assert_eq!(list["result"]["goals"][0]["id"], "slow");
+    assert!(!host.is_finished());
+
+    go_on.send(()).unwrap();
+    host.await.unwrap();
+    // The page runs one turn at a time. The person came first, so the goal gave its reservation back.
+    assert_eq!(stored(&directory).goals[0].active, None);
+    wait_until("the person's turn must end", || {
+        state.lock().unwrap().unfinished_turns().is_empty()
+    })
+    .await;
+    shim.goals.step();
+    assert!(stored(&directory).goals[0].active.is_some());
+}
+
+/// Holds the journal write that reserves the goal's first turn, before or after it is on disk.
+struct PausedReservation {
+    journal: SqliteGoals,
+    before: Option<Pause>,
+    after: Option<Pause>,
+}
+
+impl GoalStorePort for PausedReservation {
+    fn load(&self) -> anyhow::Result<Book> {
+        self.journal.load()
+    }
+
+    fn save(&self, book: &mut Book) -> anyhow::Result<()> {
+        let reserves = book.goals.iter().any(|goal| goal.active.is_some());
+        if let Some(pause) = self.before.as_ref().filter(|_| reserves) {
+            pause.wait();
+        }
+        self.journal.save(book)?;
+        if let Some(pause) = self.after.as_ref().filter(|_| reserves) {
+            pause.wait();
+        }
+        Ok(())
+    }
+}
+
+/// #3927: a person and the goal host ask for the same room at the same time. One of them sends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_and_a_goal_never_both_send_whichever_comes_first() {
+    for person_first in [true, false] {
+        let directory = temp_directory(&format!("goal-send-order-{person_first}"));
+        let (pause, at_pause, go_on) = Pause::new();
+        let (before, after) = if person_first {
+            (Some(pause), None)
+        } else {
+            (None, Some(pause))
+        };
+        let journal = PausedReservation {
+            journal: SqliteGoals::open(&directory).unwrap(),
+            before,
+            after,
+        };
+        let shim = goal_shim(
+            open_shim(&directory),
+            Box::new(journal),
+            Box::new(SlowVerifier(Pause::new().0)),
+        );
+        let mut ade = connect(&shim).await;
+        let thread = start_thread(&mut ade, 1).await;
+        let plan = json!({"action":"plan","threadId":thread,"requestId":"order","goal":"Draft"});
+        assert!(answer(&mut ade, 2, "goal/plan", plan).await["result"].is_object());
+
+        let goals = shim.goals.clone();
+        let host = tokio::task::spawn_blocking(move || goals.step());
+        tokio::task::spawn_blocking(move || at_pause.recv_timeout(TEST_TIMEOUT))
+            .await
+            .unwrap()
+            .expect("the goal host must reserve its turn");
+        // Hold the page answer so that the person's turn is still running at the goal's send.
+        *shim.driver.manual.lock().unwrap() = true;
+        let input = json!([{"type":"text","text":"Hello","text_elements":[]}]);
+        let turn = json!({"threadId":thread,"input":input});
+        let manual = answer(&mut ade, 3, "turn/start", turn).await;
+        go_on.send(()).unwrap();
+        host.await.unwrap();
+        wait_until("one turn must be sent", || {
+            !shim.driver.submits().is_empty()
+        })
+        .await;
+
+        let goal = stored(&directory).goals.remove(0);
+        let sent = shim.driver.submits();
+        assert_eq!(sent.len(), 1, "person first: {person_first}");
+        if person_first {
+            assert_eq!(manual["result"]["turn"]["id"], json!(sent[0].0));
+            assert_eq!(goal.active, None);
+            assert_eq!(goal.phase, Phase::Queued);
+            assert!(goal.events.last().unwrap().message.contains("보내지 않음"));
+        } else {
+            assert_eq!(manual["error"]["code"], -32043);
+            assert_eq!(goal.active.as_ref(), Some(&sent[0].0));
+        }
+    }
 }
 
 #[tokio::test]
 async fn managed_execution_missing_host_stays_unsent_after_restart() {
-    use crate::domain::goal::{ExecutionIntent, Outcome};
+    use crate::domain::goal::ExecutionIntent;
     let directory = temp_directory("execution-not-sent");
     let shim = open_shim(&directory);
-    let mut client = connect(&shim.upstream).await;
+    let mut client = test_support::connect(&shim.upstream).await;
     let thread = start_thread(&mut client, 1).await;
     let key = "goal-test-1";
     let mut turn = {
         let mut state = shim_state(&shim.upstream).lock().unwrap();
         state.submit(&thread, key, "one step", false).unwrap();
-        state.tick_goals().pop().unwrap()
+        state.take_started().pop().unwrap()
     };
     let mut source = tool_source(vec![], None);
     source.observation_directory = Some(directory.clone());
@@ -220,7 +458,7 @@ async fn plan40_goal_readiness_reports_login_and_pinned_account_without_sending(
     use sha2::{Digest, Sha256};
     let directory = temp_directory("goal-login-readiness");
     let shim = open_goal_shim(&directory);
-    let mut client = connect(&shim.upstream).await;
+    let mut client = connect(&shim).await;
     let thread = start_thread(&mut client, 1).await;
     let id = thread.as_str();
     {
@@ -271,45 +509,21 @@ async fn plan40_goal_readiness_reports_login_and_pinned_account_without_sending(
 async fn two_connections_get_the_same_goal_control_result_and_refusal() {
     let directory = temp_directory("goal-control-conformance");
     let shim = open_goal_shim(&directory);
-    let state = shim_state(&shim.upstream);
-    let (desktop_out, mut desktop_in) = tokio::sync::mpsc::unbounded_channel();
-    let (cli_out, mut cli_in) = tokio::sync::mpsc::unbounded_channel();
-    let desktop = state.lock().unwrap().connect(desktop_out);
-    let cli = state.lock().unwrap().connect(cli_out);
-    let call = |connection,
-                replies: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
-                method: &str,
-                params: Value| {
-        let request = json!({"id": 7, "method": method, "params": params});
-        assert!(
-            state
-                .lock()
-                .unwrap()
-                .handle_text(connection, &request.to_string())
-                .is_empty()
-        );
-        loop {
-            let response: Value = serde_json::from_str(&replies.try_recv().unwrap()).unwrap();
-            if response["id"] == 7 {
-                return response;
-            }
-        }
-    };
-
-    let thread = call(desktop, &mut desktop_in, "thread/start", json!({}));
-    let thread = thread["result"]["thread"]["id"].clone();
+    let mut desktop = connect(&shim).await;
+    let mut cli = connect(&shim).await;
+    let thread = start_thread(&mut desktop, 1).await;
     let plan = json!({"action": "plan", "requestId": "conformance-goal", "threadId": thread, "goal": "Draft"});
-    let from_desktop = call(desktop, &mut desktop_in, "goal/control", plan.clone());
-    let from_cli = call(cli, &mut cli_in, "goal/control", plan);
+    let from_desktop = answer(&mut desktop, 7, "goal/control", plan.clone()).await;
+    let from_cli = answer(&mut cli, 7, "goal/control", plan).await;
     let goal = &from_desktop["result"]["goals"][0];
     assert_eq!(from_cli["result"]["goals"][0]["id"], goal["id"]);
     assert_eq!(from_cli["result"]["goals"].as_array().unwrap().len(), 1);
 
     let pause = json!({"action": "pause", "id": goal["id"], "revision": goal["revision"],
         "requestKey": "conformance-pause-1"});
-    let first = call(desktop, &mut desktop_in, "goal/control", pause.clone());
+    let first = answer(&mut desktop, 7, "goal/control", pause.clone()).await;
     assert_eq!(first["result"]["replayed"], false, "{first}");
-    let replay = call(cli, &mut cli_in, "goal/control", pause.clone());
+    let replay = answer(&mut cli, 7, "goal/control", pause.clone()).await;
     assert_eq!(replay["result"]["replayed"], true, "{replay}");
     assert_eq!(replay["result"]["goals"], first["result"]["goals"]);
 
@@ -319,12 +533,12 @@ async fn two_connections_get_the_same_goal_control_result_and_refusal() {
     let advise = json!({"action": "advise", "id": goal["id"], "revision": goal["revision"],
         "answer": "dev", "confirmed": true});
     for refused in [reuse, advise] {
-        let a = call(desktop, &mut desktop_in, "goal/control", refused.clone());
-        let b = call(cli, &mut cli_in, "goal/control", refused);
+        let a = answer(&mut desktop, 7, "goal/control", refused.clone()).await;
+        let b = answer(&mut cli, 7, "goal/control", refused).await;
         assert!(a["error"]["message"].is_string(), "{a}");
         assert_eq!(a["error"], b["error"]);
     }
-    let list = call(cli, &mut cli_in, "goal/control", json!({"action": "list"}));
+    let list = answer(&mut cli, 7, "goal/control", json!({"action": "list"})).await;
     assert_eq!(list["result"]["goals"], first["result"]["goals"]);
 }
 
@@ -335,10 +549,8 @@ async fn cli_and_ade_share_room_selection_goal_receipts_and_owner_checks() {
 
     let directory = temp_directory("cli-goal-ade");
     let shim = open_goal_shim(&directory);
-    // This test drives the host over the real socket protocol but never starts its goal clock.
-    set_resumed(&shim.upstream, true);
-    let mut ade = connect(&shim.upstream).await;
-    let mut cli = connect(&shim.upstream).await;
+    let mut ade = connect(&shim).await;
+    let mut cli = connect(&shim).await;
     let room = json!({"requestKey":"cli-empty-goal-room-1","akraToolHost":null,
         "model":"chatgpt-thinking", "effort":"xhigh"});
     let mut bad_model = room.clone();
@@ -428,7 +640,7 @@ async fn cli_and_ade_share_room_selection_goal_receipts_and_owner_checks() {
     );
     // A status read remains available without fresh dispatch permission. Compare a
     // new CLI connection against ADE's persisted selection, not a cached reply.
-    let mut reader = connect(&shim.upstream).await;
+    let mut reader = connect(&shim).await;
     let summary = over_socket(&mut reader, Request::Status("cli-goal".to_owned()))
         .await
         .unwrap();
@@ -485,8 +697,7 @@ async fn owner_alone_can_tick_an_admitted_goal_but_a_different_matching_account_
         // Each Windows socket task can retain the prior database until the next poll.
         let directory = temp_directory(&format!("cli-owner-only-{switch}-{stop}"));
         let shim = open_goal_shim(&directory);
-        set_resumed(&shim.upstream, true);
-        let mut cli = connect(&shim.upstream).await;
+        let mut cli = connect(&shim).await;
         let opened = over_socket(
             &mut cli,
             Request::CreateThread(json!({"requestKey":"cli-standalone-room", "akraToolHost":null})),
@@ -531,15 +742,9 @@ async fn owner_alone_can_tick_an_admitted_goal_but_a_different_matching_account_
         let mut missing = FakeDriver::new();
         missing.has_owner = false;
         let offline = open_goal_shim_with(&directory, missing);
-        assert!(
-            shim_state(&offline.upstream)
-                .lock()
-                .unwrap()
-                .tick_goals()
-                .is_empty()
-        );
-        set_resumed(&offline.upstream, true);
-        let mut offline_cli = connect(&offline.upstream).await;
+        offline.goals.step();
+        assert_eq!(stored(&directory).goals[0].active, None);
+        let mut offline_cli = connect(&offline).await;
         assert!(
             over_socket(&mut offline_cli, Request::Control(plan.clone()))
                 .await
@@ -557,14 +762,19 @@ async fn owner_alone_can_tick_an_admitted_goal_but_a_different_matching_account_
         }
         let owner = open_goal_shim_with(&directory, driver);
         let state = shim_state(&owner.upstream);
-        let mut turns = state.lock().unwrap().tick_goals();
-        assert_eq!(turns.len(), 1);
-        let pending = turns.pop().unwrap();
-        assert_eq!(pending.thread_id, thread);
-        let key = pending.turn_id.clone();
         if stop {
+            // The process that stored the turn ends before its runner starts.
+            let ended = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            {
+                let _process = ended.enter();
+                owner.goals.step();
+            }
+            ended.shutdown_background();
             set_resumed(&owner.upstream, true);
-            let mut stopper = connect(&owner.upstream).await;
+            let key = stored(&directory).goals.remove(0).active.unwrap();
+            let mut stopper = connect(&owner).await;
             let current = over_socket(&mut stopper, Request::List).await.unwrap();
             let stopped = over_socket(
                 &mut stopper,
@@ -578,18 +788,20 @@ async fn owner_alone_can_tick_an_admitted_goal_but_a_different_matching_account_
             drop(stopper);
             drop(owner);
             let restarted = open_goal_shim(&directory);
-            let mut host = shim_state(&restarted.upstream).lock().unwrap();
-            assert!(host.tick_goals().is_empty());
+            restarted.goals.step();
+            let host = shim_state(&restarted.upstream).lock().unwrap();
             assert!(host.stop_requested(&key));
             assert!(restarted.driver.submits().is_empty());
             continue;
         }
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            drive_turn(state.clone(), shim_links(&owner.upstream).clone(), pending),
-        )
-        .await
-        .unwrap();
+        owner.goals.step();
+        let goal = stored(&directory).goals.remove(0);
+        assert_eq!(goal.thread_id, thread);
+        let key = goal.active.unwrap();
+        wait_until("the turn must end", || {
+            state.lock().unwrap().unfinished_turns().is_empty()
+        })
+        .await;
         if switch {
             assert!(owner.driver.submits().is_empty());
             let sample =
@@ -597,7 +809,7 @@ async fn owner_alone_can_tick_an_admitted_goal_but_a_different_matching_account_
                     .lock()
                     .unwrap()
                     .sample(thread, &key, chrono::Utc::now().timestamp_millis());
-            assert_eq!(sample.state, crate::domain::goal::Outcome::NotSent);
+            assert_eq!(sample.state, Outcome::NotSent);
         } else {
             assert_eq!(owner.driver.submits().len(), 1);
             assert_eq!(owner.driver.submits()[0].0, key);
@@ -607,14 +819,13 @@ async fn owner_alone_can_tick_an_admitted_goal_but_a_different_matching_account_
 
 // In-process Gateway duplex and synthetic Web Host, not an installed-app test.
 // ADE closes after plan admission and before the first send. No polling client,
-// no direct calls to tick_goals, and no exception to the account or approval gates.
+// no direct calls to the goal host, and no exception to the account or approval gates.
 #[tokio::test]
 async fn ade_exit_keeps_the_owner_clock_and_restores_both_turns_without_resending() {
     let directory = temp_directory("ade-exit");
     let shim = open_goal_shim(&directory);
-    // Hold the real two-second owner clock until we know the ADE socket has gone away.
-    set_resumed(&shim.upstream, true);
-    let mut ade = connect(&shim.upstream).await;
+    // Hold the real two-second goal clock until we know the ADE socket has gone away.
+    let mut ade = connect(&shim).await;
     let opened = request(&mut ade, 1, "thread/start", json!({"akraToolHost":null})).await;
     let thread = opened["result"]["thread"]["id"].clone();
     assert_eq!(next_message(&mut ade).await["method"], "thread/started");
@@ -632,21 +843,13 @@ async fn ade_exit_keeps_the_owner_clock_and_restores_both_turns_without_resendin
     .await
     .unwrap();
     assert!(shim.driver.submits().is_empty());
-    assert!(shim.upstream.has_pending_work());
+    assert!(!shim.upstream.has_pending_work());
+    assert!(shim.goals.has_pending_work());
 
     let tasks = json!([{"id":"T1","title":"Draft a note","dependsOn":[],"scope":"Write one note",
         "deliverables":["note.txt"],"acceptanceCriteria":["file:note.txt"]}]);
-    *shim.chats.override_record.lock().unwrap() = Some(ChatRecord {
-        id: CHAT_URL.rsplit('/').next().unwrap().into(),
-        title: "Synthetic plan".into(),
-        messages: vec![
-            record_message("user", &format!("{MARKER}\n\nPlan the work")),
-            record_message("assistant", &tasks.to_string()),
-        ],
-        truncated: false,
-    });
-    set_resumed(&shim.upstream, false);
-    shim.upstream.resume_saved_turns();
+    answer_with_plan(&shim, &tasks);
+    shim.goals.start();
     tokio::time::timeout(Duration::from_secs(20), async {
         while shim.driver.submits().len() < 2 {
             tokio::time::sleep(Duration::from_millis(30)).await;
@@ -660,7 +863,7 @@ async fn ade_exit_keeps_the_owner_clock_and_restores_both_turns_without_resendin
     assert_eq!(sent[1].2["mode"], "continue");
     assert!(!state.lock().unwrap().may_dispatch("no-such-thread"));
 
-    let mut reopened = connect(&shim.upstream).await;
+    let mut reopened = connect(&shim).await;
     let list = request(&mut reopened, 3, "goal/control", json!({"action":"list"})).await;
     let goal = &list["result"]["goals"][0];
     assert_eq!(goal["id"], "ade-exit");
@@ -701,18 +904,18 @@ async fn first_authenticated_chat_is_eligible_but_legacy_url_cannot_inherit_curr
     for legacy in [false, true] {
         let directory = temp_directory(&format!("first-chat-goal-{legacy}"));
         let thread = {
-            let shim = if legacy {
-                open_shim(&directory)
+            let (upstream, _goals) = if legacy {
+                (Arc::new(open_shim(&directory).upstream), None)
             } else {
-                open_goal_shim(&directory)
+                let shim = open_goal_shim(&directory);
+                (shim.upstream, Some(shim.goals))
             };
-            set_resumed(&shim.upstream, true);
-            let mut ade = connect(&shim.upstream).await;
+            let mut ade = test_support::connect(&upstream).await;
             let thread = start_thread(&mut ade, 1).await;
             let first = turn_end(&mut ade, 2, &thread, "Hello").await;
             assert_eq!(first["status"], "completed", "{first}");
             assert!(
-                shim_state(&shim.upstream)
+                shim_state(&upstream)
                     .lock()
                     .unwrap()
                     .conversation_url(&thread)
@@ -721,8 +924,7 @@ async fn first_authenticated_chat_is_eligible_but_legacy_url_cannot_inherit_curr
             thread
         };
         let shim = open_goal_shim(&directory);
-        set_resumed(&shim.upstream, true);
-        let mut ade = connect(&shim.upstream).await;
+        let mut ade = connect(&shim).await;
         let readiness = request(&mut ade, 3, "goal/readiness", json!({"threadId":thread})).await;
         let admitted = request(&mut ade, 4,"goal/plan",json!({"action":"plan","requestId":"after-chat","goal":"Draft notes","threadId":thread})).await;
         if legacy {
@@ -751,8 +953,7 @@ async fn handoff_to_ade_blank_room_persists_both_pins_before_owner_only_restart(
         let directory = temp_directory(&format!("ade-manual-handoff-{switched}"));
         let to = {
             let shim = open_goal_shim(&directory);
-            set_resumed(&shim.upstream, true);
-            let mut ade = connect(&shim.upstream).await;
+            let mut ade = connect(&shim).await;
             let from = start_thread(&mut ade, 1).await;
             let to = start_thread(&mut ade, 2).await;
             // Model a verified source and the actual empty, unkeyed ADE destination.
@@ -774,7 +975,7 @@ async fn handoff_to_ade_blank_room_persists_both_pins_before_owner_only_restart(
             assert!(host.may_dispatch(&to));
             host.submit(&to, "goal-handoff-1", "Draft one note", false)
                 .unwrap();
-            let mut pending = host.tick_goals();
+            let mut pending = host.take_started();
             assert_eq!(pending.len(), 1);
             pending.pop().unwrap()
         };
@@ -788,6 +989,6 @@ async fn handoff_to_ade_blank_room_persists_both_pins_before_owner_only_restart(
         let mut host = state.lock().unwrap();
         host.submit(&to, "goal-handoff-1", "Draft one note", false)
             .unwrap();
-        assert!(host.tick_goals().is_empty());
+        assert!(host.take_started().is_empty());
     }
 }
