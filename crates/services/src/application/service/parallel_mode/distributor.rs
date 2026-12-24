@@ -2260,22 +2260,10 @@ fn recover_mismatched_slot_worktree(
     if !runtime.path_exists(Path::new(&record.worktree_path)) {
         return Ok(());
     }
-    let mutation_lock = match acquire_pool_mutation_lock(planning_authority, runtime, repo_root) {
-        Ok(mutation_lock) => mutation_lock,
-        Err(error) => {
-            record.integration_note =
-                format!("slot checkout recovery could not acquire the pool mutation lock: {error}");
-            record.recovery_note = Some(record.integration_note.clone());
-            record.updated_at = current_timestamp();
-            write_distributor_queue_record(
-                planning_authority,
-                runtime,
-                repo_root,
-                pool_root,
-                record,
-            )?;
-            return Ok(());
-        }
+    // 바쁜 잠금은 이 record의 문제가 아니다. 원래 차단 이유를 그대로 두어야 다음 확인에서 재시도할 수 있다.
+    let Ok(mutation_lock) = acquire_pool_mutation_lock(planning_authority, runtime, repo_root)
+    else {
+        return Ok(());
     };
     let locked_context =
         load_pool_runtime_context_with_runtime(runtime, planning_authority, repo_root)
@@ -2495,6 +2483,8 @@ fn is_retryable_distributor_block(detail: &str) -> bool {
         || detail.contains("provider_link default branch could not be verified")
         || detail.contains("permit_unavailable: ")
         || detail.contains("could not cherry-pick")
+        || detail
+            .contains("integration worktree preparation could not acquire the pool mutation lock")
         || detail.contains("integration worktree must be checked out to `")
         || detail.contains("integration worktree must be clean before cherry-pick delivery")
         || detail.contains("push capability is unavailable for distributor delivery")
@@ -2833,6 +2823,9 @@ mod tests {
         ));
         assert!(is_retryable_distributor_block(
             "source branch was pushed but GitHub automation is unavailable: gh auth missing"
+        ));
+        assert!(is_retryable_distributor_block(
+            "dedicated integration worktree preparation could not acquire the pool mutation lock: busy"
         ));
     }
 }
