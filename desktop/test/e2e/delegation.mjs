@@ -19,7 +19,7 @@ const userData = await mkdtemp(join(tmpdir(), "akra-delegation-"));
 const instruction = "Summarize the fixture.\nKeep line breaks.";
 const conversationUrl = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
 const record = (id, state) => ({
-  id, state, caller: "akra-desktop", delivery: "observed", phase: "working",
+  id, state, instruction_preview: `Task of ${id}\nsecond line`, caller: "akra-desktop", delivery: "observed", phase: "working",
   reason: null, conversation_url: null, outcome_unknown: false, created_at: 1795219200000, updated_at: 1795219200000,
   current_backend: "chatgpt_chat", can_cancel: ["awaiting_human", "queued"].includes(state), can_retry: state === "failed",
 });
@@ -226,7 +226,7 @@ try {
   const login = panel.getByRole("button", { name: "ChatGPT 로그인 열기" });
   const capture = async (output, scrollTop) => {
     if (!output) return;
-    await panel.locator(".work-scroll").evaluate(async (scroll, top) => {
+    await panel.locator(".delegation-lower").evaluate(async (scroll, top) => {
       scroll.scrollTop = top ? 0 : scroll.scrollHeight;
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     }, scrollTop);
@@ -260,26 +260,31 @@ try {
   await refresh.click();
   await backendStatus.getByText("계정 불일치", { exact: false }).waitFor();
   await panel.getByTestId("delegation-my-turn").getByText("ChatGPT 계정 확인 필요").waitFor();
+  assert.equal(await panel.getByTestId(`delegation-job-${running.id}`).count(), 1, "a job that waits for the person is listed once, at the top");
   await capture(process.env.AKRA_E2E_DELEGATION_SCREENSHOT, true);
   await page.getByTestId("delegation-maximize").click();
   assert.equal(await page.getByTestId("right-panel").getAttribute("data-maximized"), "true");
   await page.getByTestId("delegation-restore").click();
 
-  await panel.getByRole("button", { name: "fixture-fini" }).click();
+  assert.match(await panel.getByTestId(`delegation-job-${finished.id}`).innerText(), /Task of fixture-finished/, "a row shows the instruction, not the id");
+  await panel.getByTestId(`delegation-job-${finished.id}`).click();
   await detail.getByTestId("delegation-result").waitFor();
   assert.equal(await detail.getByTestId("delegation-result").textContent(), "First line.\nSecond line.");
   assert.equal(await detail.getByRole("button", { name: "위임 취소" }).count(), 0);
   assert.deepEqual(await app.evaluate(() => globalThis.delegationManualOpens), []);
+  await detail.getByTestId("delegation-trace").locator("> summary").click();
   await detail.getByText("전달 확인됨 · 완료 · 복구 횟수를 모두 씀 (2회)", { exact: false }).waitFor();
   await detail.getByText("Codex → ChatGPT", { exact: false }).waitFor();
   await detail.getByText("ChatGPT 화면 ·", { exact: false }).waitFor();
   await capture(process.env.AKRA_E2E_DELEGATION_DETAIL_SCREENSHOT, false);
   await detail.getByRole("button", { name: "ChatGPT 대화 열기" }).click();
+  await panel.getByRole("button", { name: "새 위임", exact: true }).click();
   assert.equal(await submit.isDisabled(), true);
   console.log("PASS list, completed detail, multiline result, and no automatic login");
 
-  await panel.getByTestId("delegation-my-turn").getByRole("button", { name: running.id, exact: true }).click();
+  await panel.getByTestId("delegation-my-turn").getByTestId(`delegation-job-${running.id}`).click();
   await detail.getByText("로그인 필요").waitFor();
+  await detail.getByTestId("delegation-trace").locator("> summary").click();
   await detail.getByRole("button", { name: "이 위임의 계정 확인" }).click();
   const readCount = detailReads.length;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -297,11 +302,18 @@ try {
   assert.deepEqual(cancellations, [running.id]);
   console.log("PASS explicit login, login error, and cancellation");
 
-  await panel.getByRole("button", { name: "fixture-fail", exact: true }).click();
+  await panel.getByTestId(`delegation-job-${failed.id}`).click();
   await detail.getByRole("button", { name: "위임 다시 내기" }).click();
-  await detail.getByText("fixture-retried", { exact: true }).waitFor();
+  await detail.getByText("Task of fixture-retried").waitFor();
   assert.deepEqual(retries, [failed.id]);
 
+  records.set("fixture-retried", { ...record("fixture-retried", "succeeded"), phase: "complete" });
+  gateway.sendKernelEvent({ type: "delegations", revision: 7 });
+  await detail.getByText("완료", { exact: false }).first().waitFor();
+  await panel.getByTestId("delegation-job-fixture-retried").getByText("완료", { exact: true }).waitFor();
+  console.log("PASS a kernel event updates the list and the open delegation without a refresh");
+
+  await panel.getByRole("button", { name: "새 위임", exact: true }).click();
   await input.fill(instruction);
   await panel.getByLabel("대상 대화").selectOption("continue");
   const chatInput = panel.getByLabel("ChatGPT 대화 주소");
@@ -312,7 +324,8 @@ try {
   await panel.getByText("fixture request failed").waitFor();
   assert.equal(await input.inputValue(), instruction);
   await submit.click();
-  await detail.getByText("fixture-submitted", { exact: true }).waitFor();
+  await detail.getByText("Task of fixture-submitted").waitFor();
+  await panel.getByRole("button", { name: "새 위임", exact: true }).click();
   assert.equal(await input.inputValue(), "");
   assert.equal(submissions.length, 2);
   assert.equal(submissions[0].instruction, instruction);

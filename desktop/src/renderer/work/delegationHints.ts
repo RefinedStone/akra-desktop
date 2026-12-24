@@ -9,6 +9,14 @@ const WORDS: Readonly<Record<string, string>> = {
   // 끝난 이유와 복구
   transient: "일시적 오류", interrupted: "중단됨", needs_human: "사람의 확인 필요", rejected: "거절됨", result_invalid: "결과를 읽을 수 없음",
   in_progress: "진행 중", exhausted: "횟수를 모두 씀",
+  rate_limited: "요청이 너무 많음", usage_limit_exceeded: "사용 한도에 닿음", deadline_exceeded: "기한이 지남", policy_blocked: "정책이 막음",
+  budget_exhausted: "지금은 더 맡길 수 없습니다. 앞의 일을 아직 멈추는 중이거나 오늘 맡길 수 있는 수를 다 썼습니다.",
+  outcome_unknown: "전달 여부를 확인하지 못함", chat_manual_action: "ChatGPT 화면에서 할 일이 있음", chat_approval: "ChatGPT 화면에서 승인이 필요함",
+  chat_account_unknown: "ChatGPT 계정을 확인하지 못함", chat_model_unconfirmed: "ChatGPT 모델을 확인하지 못함",
+  chat_job_missing: "ChatGPT 작업을 찾지 못함", chat_recovery_exhausted: "다시 시도한 횟수를 모두 씀",
+  chat_queue_full: "ChatGPT 대기 줄이 참", chat_host_busy: "ChatGPT 창이 다른 일을 하는 중",
+  desktop_unavailable: "Akra Desktop 에 연결할 수 없음", codex_unavailable: "Codex 에 연결할 수 없음",
+  codex_restart: "Codex 가 다시 시작됨", codex_interrupted: "Codex 가 중단됨",
   // 확인한 곳
   browser: "ChatGPT 화면", stream: "응답 흐름", callback: "완료 알림", coordinator: "Akra",
 };
