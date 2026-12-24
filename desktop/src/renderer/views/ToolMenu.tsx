@@ -2,7 +2,7 @@ import { Fragment, type ReactNode, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../design/icons";
 import { isPanelId, type Panel, panelGroups, type PanelId } from "../extensions/panelDefinitions";
-import { togglePanel, useUiStore } from "../session/uiStore";
+import { openSettings, togglePanel, useUiStore } from "../session/uiStore";
 
 const storage = "akra.topbar.pins";
 function savedPins(): PanelId[] {
@@ -79,7 +79,7 @@ export function ToolMenu({ tools, label, name, testId, className, top }: {
       })}
       {!entries.length && <p className="empty-row">일치하는 도구가 없습니다.</p>}
       {top && <button type="button" className="tool-launch manage-tools" data-testid="extensions-manage"
-        onClick={() => { close(); useUiStore.setState({ overlay: "settings" }); }}>
+        onClick={() => { close(); openSettings("extensions"); }}>
         <Icon name="sliders" />확장 관리
       </button>}
     </div>, document.body)}

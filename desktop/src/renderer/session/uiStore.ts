@@ -14,6 +14,8 @@ export { DOTS_CLOUD_HOST } from "../../shared/bridge";
 
 export type View = "home" | "thread" | "fleet" | "remote";
 export type Theme = "light" | "dark";
+/** 설정의 묶음이다 (plan 52). */
+export type SettingsGroupId = "screen" | "chat" | "connect" | "notify" | "extensions";
 export type Overlay = "palette" | "shortcuts" | "settings" | "diagnostics";
 
 /** 단축키 표시에 쓰는 보조 키 이름이다. macOS 는 ⌘, 나머지는 Ctrl 이다. */
@@ -37,6 +39,8 @@ export interface UiState {
   terminalOpen: boolean;
   /** 화면을 덮는 창은 한 번에 하나만 열린다. */
   overlay: Overlay | null;
+  /** 설정을 열 때 처음 볼 묶음이다. null 이면 맨 위이다. */
+  settingsGroup: SettingsGroupId | null;
   /** 대화 안 찾기 막대가 열려 있다 (plan 26 R1). */
   findOpen: boolean;
   /** 이 창의 이동 기록이다 (plan 26 N1). */
@@ -152,6 +156,7 @@ export const useUiStore = create<UiState>(() => ({
   panelMaximized: false,
   terminalOpen: false,
   overlay: null,
+  settingsGroup: null,
   findOpen: false,
   nav: INITIAL_NAV,
   navigationRevision: 0,
@@ -298,6 +303,11 @@ export function fitSideColumns(): void {
     if (state.dotDock !== null) set({ dotDock: null });
     if (state.chatDock !== null) set({ chatDock: null });
   }
+}
+
+/** 설정을 연다. 묶음을 주면 그 묶음부터 보인다 (plan 52). */
+export function openSettings(settingsGroup: SettingsGroupId | null = null): void {
+  set({ overlay: "settings", settingsGroup });
 }
 
 /** 오른쪽 패널을 연다. 패널을 여는 곳은 모두 이것을 쓴다: 좁은 창에서는 옆 칸을 닫아 자리를 만든다. */

@@ -60,7 +60,7 @@ try {
   const allow = page.getByTestId(`settings-remote-write-${HOST}`);
   await allow.waitFor({ timeout: 10_000 });
   check("the permission is off by default and names Claude Code",
-    !(await allow.isChecked()) && (await page.getByTestId("settings").innerText()).includes("Claude Code 대화 허용"));
+    !(await allow.isChecked()) && (await page.getByTestId("settings").innerText()).includes("Claude Code 대화"));
   await allow.check();
   await page.getByTestId("settings").getByTitle("닫기").click();
 

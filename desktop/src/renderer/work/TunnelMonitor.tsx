@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { createTunnelRefresh } from "./tunnelRefresh";
 import type { DelegatedChatSettingsState } from "../../shared/delegatedChatSettings";
-import { useUiStore } from "../session/uiStore";
+import { openSettings } from "../session/uiStore";
 import { delegatedChatSettingsText } from "../views/useDelegatedChatSettings";
 import type { TunnelControlRequest, TunnelImageJob, TunnelMonitorBridge, TunnelObservation } from "../../shared/tunnelMonitor";
 
@@ -208,7 +208,7 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationS
             </li>)}</ul>}
       </section>
       {openDelegation && <button type="button" onClick={openDelegation}>위임에서 계정 확인</button>}
-      <button type="button" onClick={() => useUiStore.setState({ overlay: "settings" })}>ChatGPT 위임 설정</button>
+      <button type="button" onClick={() => openSettings("connect")}>ChatGPT 위임 설정</button>
     </section><section className="work-section">
       <button type="button" aria-expanded={imagesOpen} onClick={() => setImagesOpen(!imagesOpen)}>{imagesOpen ? "이미지 작업 닫기" : "이미지 작업 보기"}</button>
     </section>{imagesOpen && <ImageJobs bridge={bridge} />}</div>

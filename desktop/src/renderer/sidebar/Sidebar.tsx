@@ -6,7 +6,7 @@ import { Icon } from "../design/icons";
 import { CLAUDE_HOST } from "../session/desktopSession";
 import { executionGroups, executionText, toolHostText, type ToolHostList } from "../session/akraExecution";
 import { remoteHostKey, remoteHostStore, useDesktopStore, type WorkspaceFolder, type WorkspaceThread } from "../session/desktopStore";
-import { accountServiceHost, closeChat, closeDot, isDotDockVisible, MOD_KEY, showChat, showDot, showHome, shownRemoteHosts, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
+import { accountServiceHost, closeChat, closeDot, isDotDockVisible, MOD_KEY, openSettings, showChat, showDot, showHome, shownRemoteHosts, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
 import { limitWindows, resetLabel, useAccountLimits, windowLabel } from "../session/accountLimits";
 import { DotAvatar } from "../views/DotChat";
 import { DiagnosticsDialog } from "../views/DiagnosticsDialog";
@@ -606,7 +606,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
         <button type="button" className="icon-button" title="단축키" onClick={() => useUiStore.setState({ overlay: "shortcuts" })}>
           <Icon name="keyboard" />
         </button>
-        <button type="button" className="icon-button" title={`설정 (${MOD_KEY},)`} onClick={() => useUiStore.setState({ overlay: "settings" })} data-testid="settings-open">
+        <button type="button" className="icon-button" title={`설정 (${MOD_KEY},)`} onClick={() => openSettings()} data-testid="settings-open">
           <Icon name="sliders" />
         </button>
         <button type="button" className="icon-button" title="밝은 화면 / 어두운 화면" onClick={toggleTheme}>

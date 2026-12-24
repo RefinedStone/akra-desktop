@@ -62,7 +62,7 @@ try {
   await filter.fill("ChatGPT");
   const delegated = page.getByTestId("settings-row-delegated-chat");
   const separated = await delegated.evaluate(row => {
-    const panel = row.closest(".settings");
+    const panel = row.closest(".settings-body");
     panel.style.width = "320px";
     panel.style.fontSize = "20px";
     const text = row.firstElementChild.getBoundingClientRect();
@@ -93,13 +93,41 @@ try {
   const prediction = page.getByTestId("settings-row-next-prompt");
   await prediction.waitFor();
   check("prediction support is visible without a toggle promising an unsafe route",
-    (await prediction.getByText("미지원 / 설정 안 됨", { exact: true }).count()) === 1 && (await prediction.getByRole("button").count()) === 0);
+    (await prediction.getByText("미지원 / 설정 안 됨", { exact: true }).count()) === 1 && (await prediction.getByRole("button").allInnerTexts()).join() === "자세히");
   await page.getByTestId("settings-search").fill("AI 대화 제목");
   const autoTitle = page.getByTestId("settings-row-auto-title");
   await autoTitle.waitFor();
   check("title generation support is visible without a toggle promising an unsafe route",
-    (await autoTitle.getByText("미지원 / 설정 안 됨", { exact: true }).count()) === 1 && (await autoTitle.getByRole("button").count()) === 0);
+    (await autoTitle.getByText("미지원 / 설정 안 됨", { exact: true }).count()) === 1 && (await autoTitle.getByRole("button").allInnerTexts()).join() === "자세히");
   await page.getByTestId("settings-search").fill("");
+
+  // 설정은 앱 창을 모두 쓴다. 목차로 가고, 스크롤하면 목차가 따라온다 (plan 52).
+  const size = await page.getByTestId("settings").evaluate((node) => {
+    const { x, y, width, height } = node.getBoundingClientRect();
+    return [x, y, width - innerWidth, height - innerHeight, document.querySelector(".settings-body").scrollWidth - document.querySelector(".settings-body").clientWidth];
+  });
+  check("the settings fill the window without side scrolling", size.join() === "0,0,0,0,0", size.join());
+  const currentGroup = () => page.locator(".settings-nav [aria-current]").innerText();
+  const inBody = (id) => page.getByTestId(id).evaluate((node) => {
+    const box = node.closest(".settings-body").getBoundingClientRect(), own = node.getBoundingClientRect();
+    return own.top >= box.top && own.bottom <= box.bottom;
+  });
+  for (const [group, name, row] of [["connect", "연결", "delegated-chat"], ["extensions", "확장", "akra.tech-blog"], ["screen", "화면", "theme"]]) {
+    await page.getByTestId(`settings-nav-${group}`).click();
+    await page.waitForTimeout(100);
+    check(`the contents go to ${group}`, (await currentGroup()) === name && (await inBody(`settings-row-${row}`)));
+  }
+  await page.locator(".settings-body").evaluate((node) => { node.scrollTop = node.scrollHeight; });
+  await page.waitForTimeout(100);
+  check("the contents follow the scroll", (await currentGroup()) === "확장");
+  const longText = page.getByText("서버 이름은 직접 검토·저장할 때만 바뀝니다", { exact: false });
+  check("the full explanation is folded at first", (await longText.count()) === 0);
+  await autoTitle.getByRole("button", { name: "자세히" }).click();
+  check("자세히 opens the full explanation", await longText.isVisible());
+  if (process.platform === "darwin") {
+    check("the title leaves room for the macOS window buttons", (await page.locator(".settings header strong").evaluate((node) => node.getBoundingClientRect().left)) >= 84);
+  }
+
   const detail = page.getByTestId("settings-conversation-detail");
   check("conversation detail defaults to normal", (await detail.locator(".selected").getAttribute("data-value")) === "normal");
   await detail.getByRole("button",{name:"자세히",exact:true}).click();
