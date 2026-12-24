@@ -1568,7 +1568,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   The upper half lists the jobs: the ones that wait for you first, each with the start of its instruction.
   The lower half shows the selected job, or the form for a new one (**새 위임**). The two halves scroll apart.
   A job shows its status and result; **기록 정보** holds its id, attempts, fallbacks and observations.
-  The panel reads again when the kernel reports a change, so a finished job appears without **새로 고침**.
+  The panel reads the ledger again when the kernel reports a change, so a finished job appears without **새로 고침**.
+  Changes that arrive during a read cause one more read. The backend check starts a Codex process, so it runs only
+  when the panel opens, on **새로 고침**, and after the login window closes.
   **위임 취소** cancels an active item. The status line opens by itself when a backend needs you;
   it holds **ChatGPT 로그인 열기**, which opens the dedicated login view.
   Desktop reports when the connected Gateway does not support delegation.

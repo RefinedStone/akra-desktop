@@ -26,14 +26,24 @@ export interface DelegationDetail extends DelegationSummary {
   evidence?: readonly { source: string; observedAt: string; text?: string }[];
 }
 
-export interface DelegationOverview {
+export interface DelegationJobs {
   jobs: readonly DelegationSummary[];
-  backends: readonly { name: string; status: string; details: readonly string[]; hint?: string; needsLogin: boolean }[];
   myTurn: readonly { id: string; reason: string }[];
 }
 
+export interface DelegationBackend {
+  name: string;
+  status: string;
+  details: readonly string[];
+  hint?: string;
+  needsLogin: boolean;
+}
+
 export interface DelegationActions {
-  overview(): Promise<DelegationOverview>;
+  /** 장부만 읽는다. */
+  jobs(): Promise<DelegationJobs>;
+  /** Gateway 가 Codex 를 띄워 확인한다. 느리므로 패널을 열 때, 사람이 새로 고칠 때, 로그인 창을 닫을 때만 부른다. */
+  backends(): Promise<readonly DelegationBackend[]>;
   onManualClosed(listener: () => void): () => void;
   accountStatus(): Promise<string>;
   detail(id: string): Promise<DelegationDetail>;
@@ -56,20 +66,49 @@ function readError(cause: unknown): Extract<ReadState<never>, { phase: "failed" 
   };
 }
 
+/**
+ * `version` 이 바뀔 때마다 읽는다. 읽는 중에 여러 번 바뀌면 끝난 뒤 한 번만 더 읽는다. Gateway 는 한 연결의 요청을 차례로
+ * 처리하므로, 밀린 읽기가 사람의 취소를 늦추지 않게 한다. 다시 읽는 동안 앞의 값을 그대로 둔다.
+ */
+function useRead<T>(read: () => Promise<T>, enabled: boolean, version: string): ReadState<T> {
+  const [state, setState] = useState<ReadState<T>>({ phase: "loading" });
+  const [finished, setFinished] = useState(0);
+  const running = useRef(false);
+  const readVersion = useRef<string | null>(null);
+  useEffect(() => {
+    if (!enabled) readVersion.current = null;
+    if (!enabled || running.current || readVersion.current === version) return;
+    running.current = true;
+    readVersion.current = version;
+    void read().then(
+      (value) => setState({ phase: "ready", value }),
+      (cause: unknown) => setState(readError(cause)),
+    ).finally(() => {
+      running.current = false;
+      setFinished((count) => count + 1);
+    });
+  }, [read, enabled, version, finished]);
+  return state;
+}
+
 function DelegationDetailView({
   actions,
   id,
-  revision,
+  version,
+  reload,
   refresh,
   select,
 }: {
   actions: DelegationActions;
   id: string;
-  revision: string;
+  version: string;
+  /** 장부를 다시 읽는다. */
+  reload(): void;
+  /** 장부와 백엔드의 상태를 다시 읽는다. */
   refresh(): void;
   select(id: string): void;
 }) {
-  const [state, setState] = useState<ReadState<DelegationDetail>>({ phase: "loading" });
+  const state = useRead(useCallback(() => actions.detail(id), [actions, id]), true, version);
   const cancelAction = useAction();
   const login = useAction();
   const awaitingLogin = useRef(false);
@@ -79,16 +118,6 @@ function DelegationDetailView({
     refresh();
   }), [actions, refresh]);
   const retry = useRef<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    // 다시 읽는 동안 앞의 내용을 그대로 둔다. 위임이 바뀔 때마다 상세가 깜박이지 않게 한다.
-    actions.detail(id).then(
-      (value) => { if (active) setState({ phase: "ready", value }); },
-      (cause: unknown) => { if (active) setState(readError(cause)); },
-    );
-    return () => { active = false; };
-  }, [actions, id, revision]);
 
   if (state.phase === "loading") return <p className="muted work-section" role="status">상세 읽는 중…</p>;
   if (state.phase === "failed") return <p className="error work-section" role="alert">{state.message}</p>;
@@ -121,13 +150,13 @@ function DelegationDetailView({
             retry.current ??= crypto.randomUUID();
             select(await actions.retry(id, retry.current));
             retry.current = null;
-            refresh();
+            reload();
           })}>위임 다시 내기</button>
         )}
         {task.canCancel && (
           <button type="button" disabled={cancelAction.busy} onClick={() => void cancelAction.run(async () => {
             await actions.cancel(id);
-            refresh();
+            reload();
           })}>{cancelAction.busy ? "취소 중…" : "위임 취소"}</button>
         )}
       </div>
@@ -176,26 +205,20 @@ function DelegationRow({ task, note, selected, select }: { task: DelegationSumma
 
 /** `changes` 는 커널이 위임이 바뀔 때마다 올리는 수이다. 바뀌면 목록과 고른 위임을 다시 읽는다. */
 export function DelegationPanel({ actions, changes, ready, message }: { actions: DelegationActions; changes: number; ready: boolean; message: string }) {
-  const [list, setList] = useState<ReadState<DelegationOverview>>({ phase: "loading" });
   const [draft, setDraft] = useState("");
   const [mode, setMode] = useState<DelegatedChatSession["mode"]>("new");
   const [chatUrl, setChatUrl] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
-  const [revision, setRevision] = useState(0);
+  const [reloads, setReloads] = useState(0);
+  const [refreshes, setRefreshes] = useState(0);
   const submission = useRef<{ text: string; target: string; key: string } | null>(null);
   const submitAction = useAction();
   const loginAction = useAction();
-  const refresh = useCallback(() => setRevision((value) => value + 1), []);
-
-  useEffect(() => {
-    if (!ready) return;
-    let active = true;
-    actions.overview().then(
-      (value) => { if (active) setList({ phase: "ready", value }); },
-      (cause: unknown) => { if (active) setList(readError(cause)); },
-    );
-    return () => { active = false; };
-  }, [actions, ready, revision, changes]);
+  const reload = useCallback(() => setReloads((value) => value + 1), []);
+  const refresh = useCallback(() => setRefreshes((value) => value + 1), []);
+  const version = `${changes}:${reloads}:${refreshes}`;
+  const list = useRead(actions.jobs, ready, version);
+  const status = useRead(actions.backends, ready && list.phase !== "loading", String(refreshes));
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -212,15 +235,15 @@ export function DelegationPanel({ actions, changes, ready, message }: { actions:
       submission.current = null;
       setDraft("");
       setSelected(id);
-      refresh();
+      reload();
     });
   }
 
   const unsupported = list.phase === "failed" && list.unsupported;
   const validTarget = mode === "new" || CHAT_CONVERSATION.test(chatUrl.trim());
-  const overview = list.phase === "ready" ? list.value : null;
-  const jobs = overview?.jobs ?? [];
-  const waiting = overview?.myTurn ?? [];
+  const jobs = list.phase === "ready" ? list.value.jobs : [];
+  const waiting = list.phase === "ready" ? list.value.myTurn : [];
+  const backends = status.phase === "ready" ? status.value : [];
   const others = jobs.filter(({ id }) => !waiting.some((item) => item.id === id));
   return (
     <section className="work-panel" aria-label="ChatGPT 위임" data-testid="delegation-panel">
@@ -232,10 +255,11 @@ export function DelegationPanel({ actions, changes, ready, message }: { actions:
         </div>
       </div>
       {!ready && <p className="muted work-section" role="status">{message}</p>}
-      {ready && overview && (
-        <details className="work-section delegation-backends" data-testid="delegation-backends" open={overview.backends.some(({ needsLogin, hint }) => needsLogin || hint)}>
-          <summary>{overview.backends.map(({ name, status }) => `${name} ${status}`).join(" · ")}</summary>
-          <ul>{overview.backends.map((backend) => (backend.details.length > 0 || backend.hint) && (
+      {ready && !unsupported && (
+        <details className="work-section delegation-backends" data-testid="delegation-backends" open={backends.some(({ needsLogin, hint }) => needsLogin || hint)}>
+          <summary>{status.phase === "loading" ? "ChatGPT 와 Codex 의 상태를 확인하는 중…" : status.phase === "failed" ? `상태를 확인하지 못했습니다. ${status.message}`
+            : backends.map((backend) => `${backend.name} ${backend.status}`).join(" · ")}</summary>
+          <ul>{backends.map((backend) => (backend.details.length > 0 || backend.hint) && (
             <li key={backend.name}>
               <span className="muted">{[backend.name, ...backend.details].join(" · ")}</span>
               {backend.hint && <p className="warning">{backend.hint}</p>}
@@ -259,14 +283,14 @@ export function DelegationPanel({ actions, changes, ready, message }: { actions:
               task={jobs.find((job) => job.id === id) ?? { id, label: `위임 ${id.slice(0, 12)}`, status: "", backend: "", updatedAt: 0 }} />
           ))}</ul>
         </section>}
-        {overview && (others.length > 0 || waiting.length === 0) && <section>
+        {list.phase === "ready" && (others.length > 0 || waiting.length === 0) && <section>
           {waiting.length > 0 && <h3>그 밖의 위임</h3>}
           {others.length === 0 ? <p className="muted">아직 맡긴 일이 없습니다. 아래에 지시를 쓰면 ChatGPT 가 따로 일합니다.</p>
             : <ul>{others.map((task) => <DelegationRow key={task.id} task={task} selected={selected === task.id} select={setSelected} />)}</ul>}
         </section>}
       </div>}
       <div className="delegation-lower" key={selected}>
-        {ready && selected ? <DelegationDetailView key={selected} actions={actions} id={selected} revision={`${changes}:${revision}`} refresh={refresh} select={setSelected} />
+        {ready && selected ? <DelegationDetailView key={selected} actions={actions} id={selected} version={version} reload={reload} refresh={refresh} select={setSelected} />
           : <form className="work-section work-form delegation-form" onSubmit={submit}>
             <label>
               위임 지시

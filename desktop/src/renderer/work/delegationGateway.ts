@@ -113,30 +113,29 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
       if (chat.account_match === "match") return "계정 일치";
       return "미확인";
     },
-    async overview() {
-      const [list, backendAnswer, attention] = await Promise.all([
+    async jobs() {
+      const [list, attention] = await Promise.all([
         read<{ type: "delegations"; delegations: DelegationRecord[] }>({ type: "delegations" }),
-        read<{ type: "delegation_backends"; chatgpt_chat: BackendStatus; codex_thread?: BackendStatus; dot_room?: BackendStatus }>({ type: "delegation_backends" }),
         read<{ type: "delegation_my_turn"; items: { id: string; reason: string }[] }>({ type: "delegation_my_turn" }),
       ]);
+      return { jobs: list.delegations.map(summary), myTurn: attention.items };
+    },
+    async backends() {
+      const backendAnswer = await read<{ type: "delegation_backends"; chatgpt_chat: BackendStatus; codex_thread?: BackendStatus; dot_room?: BackendStatus }>({ type: "delegation_backends" });
       const backends: [string, BackendStatus][] = [["chatgpt_chat", backendAnswer.chatgpt_chat]];
       if (backendAnswer.codex_thread) backends.push(["codex_thread", backendAnswer.codex_thread]);
       if (backendAnswer.dot_room) backends.push(["dot_room", backendAnswer.dot_room]);
-      return {
-        jobs: list.delegations.map(summary),
-        backends: backends.map(([key, value]) => ({
-          name: backendName(key),
-          status: value.tunnel?.readiness === "login_required" ? delegationWord("login_required")
-            : value.account_match === "mismatch" ? delegationWord("mismatch") : delegationWord(value.state),
-          needsLogin: value.tunnel?.readiness === "login_required" || value.account_match === "mismatch",
-          ...hintField(backendHint(value.reason)),
-          details: [value.reason, value.circuit === "closed" ? null : value.circuit, value.tunnel?.readiness, value.account_match,
-            value.tunnel?.install && `설치 ${value.tunnel.install}`, value.tunnel?.connection && `연결 ${value.tunnel.connection}`].filter(
-            (item): item is string => typeof item === "string" && item.length > 0,
-          ).map(delegationWord),
-        })),
-        myTurn: attention.items,
-      };
+      return backends.map(([key, value]) => ({
+        name: backendName(key),
+        status: value.tunnel?.readiness === "login_required" ? delegationWord("login_required")
+          : value.account_match === "mismatch" ? delegationWord("mismatch") : delegationWord(value.state),
+        needsLogin: value.tunnel?.readiness === "login_required" || value.account_match === "mismatch",
+        ...hintField(backendHint(value.reason)),
+        details: [value.reason, value.circuit === "closed" ? null : value.circuit, value.tunnel?.readiness, value.account_match,
+          value.tunnel?.install && `설치 ${value.tunnel.install}`, value.tunnel?.connection && `연결 ${value.tunnel.connection}`].filter(
+          (item): item is string => typeof item === "string" && item.length > 0,
+        ).map(delegationWord),
+      }));
     },
     async detail(id) {
       const { delegation } = await read<{ type: "delegation"; delegation: DelegationRecord | null }>({ type: "delegation", id });
