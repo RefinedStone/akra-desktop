@@ -27,6 +27,7 @@ export function DotDock({ host, dotId, request, visible }: { host: string; dotId
     <aside className="dot-dock" style={{ width }} aria-label={`${dot.displayName} 과의 대화`} data-testid="dot-dock">
       <div className="resize-handle" onPointerDown={startResize} />
       <DotChat
+        key={dot.id}
         dot={dot}
         live={live}
         replies={replies}

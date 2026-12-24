@@ -368,7 +368,7 @@ export function DotChat({ dot, live, replies, request, visible = true, onSeen, o
                 {...ime.props}
                 onKeyDown={onKeyDown}
                 placeholder={`${dot.displayName} 에게 메시지`}
-                disabled={sending}
+                readOnly={sending}
                 data-testid="dot-composer-input"
               />
               <div className="composer-bar">

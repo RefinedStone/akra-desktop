@@ -257,6 +257,8 @@ export async function startFakeGateway(
     dots?: unknown[];
     /** 원격 접속의 `akra/dots/messages` 답이다. 방 id 는 보지 않는다. */
     dotMessages?: unknown[];
+    /** `akra/dots/send` 를 처리하기 전에 기다린다. 거절하면 오류로 답하고 방에 넣지 않는다. */
+    beforeDotSend?(): Promise<void> | undefined;
   } & FakeChatOptions = {},
 ): Promise<FakeGateway> {
   // 작업 컨텍스트의 바뀜 상태이다: `스레드 id\n문서 키`. 읽은 문서는 같은 버전으로 다시 바뀜이 되지 않는다.
@@ -407,17 +409,22 @@ export async function startFakeGateway(
       }
       if (remote && hasId && options.dotMessages && message.method === "akra/dots/send") {
         const params = (message as { params?: { text?: unknown } }).params;
-        options.dotMessages.push({ id: `sent-${options.dotMessages.length}`, createdAt: "2026-11-14T02:00:00Z", author: "Me", fromDot: false, text: String(params?.text ?? "") });
-        // dot 은 바로 답을 만들기 시작하고 조금 뒤에 답한다. 방을 보는 접속에는 실시간 상태를 민다. 답보다 먼저 중간
-        // 메시지를 방에 넣는다. 실제 서비스처럼 그 메시지는 알리지 않는다.
         const messages = options.dotMessages;
-        pushDotLive(socket, true);
-        setTimeout(() => messages.push({ id: `interim-${messages.length}`, createdAt: "2026-11-14T02:00:01Z", author: "Mika", fromDot: true, text: "Let me check." }), 500);
-        setTimeout(() => {
-          messages.push({ id: `reply-${messages.length}`, createdAt: "2026-11-14T02:00:03Z", author: "Mika", fromDot: true, text: "On it." });
-          pushDotLive(socket, false);
-        }, 4_000);
-        socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { sent: true } }));
+        const accept = () => {
+          messages.push({ id: `sent-${messages.length}`, createdAt: "2026-11-14T02:00:00Z", author: "Me", fromDot: false, text: String(params?.text ?? "") });
+          // dot 은 바로 답을 만들기 시작하고 조금 뒤에 답한다. 방을 보는 접속에는 실시간 상태를 민다. 답보다 먼저 중간
+          // 메시지를 방에 넣는다. 실제 서비스처럼 그 메시지는 알리지 않는다.
+          pushDotLive(socket, true);
+          setTimeout(() => messages.push({ id: `interim-${messages.length}`, createdAt: "2026-11-14T02:00:01Z", author: "Mika", fromDot: true, text: "Let me check." }), 500);
+          setTimeout(() => {
+            messages.push({ id: `reply-${messages.length}`, createdAt: "2026-11-14T02:00:03Z", author: "Mika", fromDot: true, text: "On it." });
+            pushDotLive(socket, false);
+          }, 4_000);
+          socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { sent: true } }));
+        };
+        const held = options.beforeDotSend?.();
+        if (held) void held.then(accept, (error: unknown) => socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32000, message: String(error) } })));
+        else accept();
         return;
       }
       if (options.hosts && hasId && message.method === "akra/gateway/info") {

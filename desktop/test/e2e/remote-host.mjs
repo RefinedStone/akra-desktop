@@ -21,9 +21,13 @@ const dotMessages = [
   { id: "m1", createdAt: "2026-11-14T01:00:00Z", author: "Me", fromDot: false, text: "status?" },
   { id: "m2", createdAt: "2026-11-14T01:00:05Z", author: "Mika", fromDot: true, text: "All **green**." },
 ];
+const dots = [{ id: "dot-1", displayName: "Mika", status: "active", kind: "orbit", paused: false, rootThreadId: "01a1abfb-8f0a-7581-a8e4-c2953347f470", messagingRoomId: "room-1" }];
+/** 값이 있으면 dot 에 보낸 글의 답을 이 약속이 끝날 때까지 미룬다. */
+let heldDotSend;
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   hosts: ["cloud"],
-  dots: [{ id: "dot-1", displayName: "Mika", status: "active", kind: "orbit", paused: false, rootThreadId: "01a1abfb-8f0a-7581-a8e4-c2953347f470", messagingRoomId: "room-1" }],
+  dots,
+  beforeDotSend: () => heldDotSend?.promise,
   dotMessages,
   chats: [{ id: "chat-1", title: "내 ChatGPT 대화" }],
   // 첫 목록 조회는 제한된다. 사용자가 다시 읽을 수 있어야 한다.
@@ -362,6 +366,30 @@ try {
   await toggleRemoteAgents();
   await page.getByTestId("remote-host").waitFor({ state: "detached", timeout: 10_000 });
   check("turning it off hides the section and leaves the remote conversation", (await page.getByTestId("remote-banner").count()) === 0);
+
+  // dot 이 둘이다. 보낸 뒤에도 포커스가 입력창에 남고, 늦게 온 실패는 다른 dot 에 보이지 않는다.
+  dots.push({ ...dots[0], id: "dot-2", displayName: "Noa", messagingRoomId: "room-2" });
+  await toggleRemoteAgents();
+  const dotEntry = (name) => page.getByTestId("remote-dot-entry").filter({ hasText: name });
+  const dotInput = page.getByTestId("dot-composer-input");
+  await dotEntry("Noa").click({ timeout: 15_000 });
+  await page.getByTestId("dot-allow-send").click();
+  await dotInput.waitFor();
+  await dotEntry("Mika").click();
+  await page.getByTestId("dot-dock").getByText("Mika", { exact: true }).first().waitFor();
+  await dotInput.fill("to Mika");
+  heldDotSend = Promise.withResolvers();
+  await dotInput.press("Enter");
+  await page.waitForFunction(() => document.querySelector('[data-testid="dot-composer-send"]')?.disabled);
+  check("the dot input keeps the focus while a message is being sent", await dotInput.evaluate((element) => element === document.activeElement));
+  await dotEntry("Noa").click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="dot-composer-input"]')?.value === "");
+  heldDotSend.reject(new Error("rejected by the room"));
+  await page.waitForTimeout(500);
+  check("a failed send to one dot is not shown on another dot", (await page.getByTestId("dot-dock").getByText("rejected by the room").count()) === 0);
+  await dotEntry("Mika").click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="dot-composer-input"]')?.value === "to Mika");
+  check("the text of the failed send stays with its dot", await dotInput.isEditable());
   check("no turn, thread start, or kernel request went to the remote host", !gateway.remoteReceivedMethods.some((method) => method.startsWith("turn/") || method === "thread/start" || method.startsWith("akra/kernel/")));
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
