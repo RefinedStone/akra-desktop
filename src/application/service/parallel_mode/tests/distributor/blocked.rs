@@ -591,6 +591,38 @@ fn distributor_queue_blocks_after_push_when_pull_request_workflow_is_required_an
     );
 }
 
+#[test]
+fn a_failed_gh_check_in_auto_mode_is_retried() {
+    let repo = TempGitRepo::new("distributor-auto-gh-retry");
+    run_git(&repo.repo_root, &["config", "akra.githubPrMode", "auto"]);
+    let offline = test_parallel_mode_service_with_github(Arc::new(
+        FakeGithubAutomationPort::with_capabilities(push_ready_pr_unavailable_capabilities()),
+    ));
+    enqueue_single_commit_ready_result(&offline, &repo, "turn-auto-gh-retry");
+
+    let blocked = offline
+        .process_distributor_queue(&repo.workspace_dir())
+        .expect("the failed check should block the delivery");
+    assert!(
+        blocked
+            .iter()
+            .any(|notice| notice.contains("gh is missing in this test")),
+        "the notice must name the failed check: {blocked:?}"
+    );
+
+    let online =
+        test_parallel_mode_service_with_github(Arc::new(FakeGithubAutomationPort::ready()));
+    let retried = online
+        .process_distributor_queue(&repo.workspace_dir())
+        .expect("the delivery should be retried");
+    assert!(
+        retried
+            .iter()
+            .any(|notice| notice.contains("distributor integrated queue head")),
+        "{retried:?}"
+    );
+}
+
 // 기본 auto 모드에서는 git push가 가능하고 PR workflow만 불가능한 환경을 direct delivery로
 // 처리해야 한다. 이 경로가 있어야 gh 인증이 없는 사용자의 로컬 git push 가능 상태와 같은
 // 동작을 제공할 수 있다.

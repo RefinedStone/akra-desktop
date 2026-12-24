@@ -319,12 +319,15 @@ pub(super) fn distributor_prepare_pull_request_or_skip(
                 &resolution.context.pool_root,
                 Some(&resolution.lease),
                 record,
-                if requires_auto_delivery {
-                    "issue Auto integration cannot bypass an unavailable pull request workflow"
-                        .to_string()
-                } else {
-                    "automatic PR fallback requires explicit autonomous delivery opt-in".to_string()
-                },
+                format!(
+                    "{}; pull request workflow is unavailable: {}",
+                    if requires_auto_delivery {
+                        "issue Auto integration requires a pull request"
+                    } else {
+                        "automatic PR fallback requires explicit autonomous delivery opt-in"
+                    },
+                    pull_request_workflow_unavailable_summary(&capabilities)
+                ),
             )?]),
             PullRequestDeliveryMode::Required => Ok(vec![block_distributor_queue_record(
                 planning_authority,
