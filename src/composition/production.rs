@@ -1451,7 +1451,6 @@ struct NativeApplicationAssembly {
     session: SessionService,
     conversation: ConversationService,
     parallel: ParallelModeControlPlaneComposition,
-    turn_options: Arc<dyn ConversationThreadTurnOptionsPort>,
     issue_work_steering: Arc<
         dyn crate::application::port::outbound::issue_work_steering_port::IssueWorkSteeringPort,
     >,
@@ -1471,7 +1470,6 @@ impl NativeApplicationAssembly {
             self.session,
             self.conversation,
             self.parallel,
-            self.turn_options,
             load_github_review_polling_setup,
         );
         (runtime, self.issue_work_steering)
@@ -1538,7 +1536,6 @@ fn build_native_application_for_workspace(
         session: session_service,
         conversation: conversation_service,
         parallel: parallel_mode_control_plane,
-        turn_options: ports.conversation_thread_turn_options_port,
         issue_work_steering,
     }
 }

@@ -1,5 +1,4 @@
 use super::ManualPromptPreparationAdmission;
-use super::ReviewCenterSnapshot;
 use super::{
     AppSnapshot, ConversationReadySnapshot, ConversationRuntimeSnapshot, ConversationSnapshot,
     SessionCatalogReadySnapshot, SessionCatalogSnapshot,
@@ -9,22 +8,11 @@ use super::{
 };
 use super::{
     ConversationLoadCorrelation, GithubReviewPollCorrelation, GithubReviewPollingSetupCorrelation,
-    GithubReviewPollingSetupResult, ParallelPeekLoadCorrelation, PlanningDoctorSnapshot,
-    PlanningEditorMutationResult, PlanningEditorSessionSnapshot, PlanningEditorStageSnapshot,
-    PlanningRuntimeRefreshCorrelation, PlanningRuntimeRefreshSnapshot,
-    PlanningSimpleDraftPromotionSnapshot, PlanningSimpleDraftStageSnapshot,
-    PlanningWorkspaceOperationAdmission, PlanningWorkspaceOperationCorrelation,
-    PlanningWorkspaceResetSnapshot, PostTurnEvaluationCorrelation, PostTurnRouteResolution,
-    ReviewCenterLoadCorrelation, SessionCatalogLoadCorrelation, SessionRenameAdmission,
-    SessionRenameCorrelation, StartupCheckCorrelation,
-};
-use super::{
-    ConversationPreferencePersistenceCorrelation, ConversationPreferencePersistenceResult,
-};
-use super::{DirectionsMaintenanceLoadCorrelation, DirectionsMaintenanceSummarySnapshot};
-use super::{
-    QueueAuthorityLoadCorrelation, QueueAuthorityLoadError, QueueAuthoritySnapshot,
-    QueueMutationCorrelation, QueueMutationResult,
+    GithubReviewPollingSetupResult, PlanningDoctorSnapshot, PlanningRuntimeRefreshCorrelation,
+    PlanningRuntimeRefreshSnapshot, PlanningWorkspaceOperationAdmission,
+    PlanningWorkspaceOperationCorrelation, PlanningWorkspaceResetSnapshot,
+    PostTurnEvaluationCorrelation, PostTurnRouteResolution, SessionCatalogLoadCorrelation,
+    SessionRenameAdmission, SessionRenameCorrelation, StartupCheckCorrelation,
 };
 use super::{StartupReadySnapshot, StartupSnapshot};
 use super::{StopRequestAdmission, StopRequestAttempt, StopRequestCorrelation};
@@ -94,22 +82,6 @@ pub enum CoreEffectCompletion {
         correlation: ConversationLoadCorrelation,
         result: Result<Box<ConversationReadySnapshot>, String>,
     },
-    ParallelPeekConversationLoaded {
-        correlation: ParallelPeekLoadCorrelation,
-        result: Result<Box<ConversationReadySnapshot>, String>,
-    },
-    ReviewCenterLoaded {
-        correlation: ReviewCenterLoadCorrelation,
-        snapshot: ReviewCenterSnapshot,
-    },
-    QueueAuthorityLoaded {
-        correlation: QueueAuthorityLoadCorrelation,
-        result: Result<Box<QueueAuthoritySnapshot>, QueueAuthorityLoadError>,
-    },
-    DirectionsMaintenanceLoaded {
-        correlation: DirectionsMaintenanceLoadCorrelation,
-        result: Result<Box<DirectionsMaintenanceSummarySnapshot>, String>,
-    },
     PlanningRuntimeLoaded {
         correlation: PlanningRuntimeRefreshCorrelation,
         result: Result<Box<PlanningRuntimeRefreshSnapshot>, String>,
@@ -117,30 +89,6 @@ pub enum CoreEffectCompletion {
     PlanningWorkspaceResetCompleted {
         correlation: PlanningWorkspaceOperationCorrelation,
         result: Result<Box<PlanningWorkspaceResetSnapshot>, String>,
-    },
-    PlanningSimpleDraftStaged {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningSimpleDraftStageSnapshot>, String>,
-    },
-    PlanningEditorStaged {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningEditorStageSnapshot>, String>,
-    },
-    PlanningEditorMutationCompleted {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningEditorMutationResult>, String>,
-    },
-    PlanningSimpleEditorLoaded {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningEditorSessionSnapshot>, String>,
-    },
-    PlanningSimpleDraftPromoted {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningSimpleDraftPromotionSnapshot>, String>,
-    },
-    QueueMutationCompleted {
-        correlation: QueueMutationCorrelation,
-        result: Box<QueueMutationResult>,
     },
     StopRequestAttemptCompleted {
         correlation: StopRequestCorrelation,
@@ -158,10 +106,6 @@ pub enum CoreEffectCompletion {
     ApprovalReviewPersisted {
         correlation: ApprovalReviewPersistenceCorrelation,
         result: Result<(), String>,
-    },
-    ConversationPreferencesPersisted {
-        correlation: ConversationPreferencePersistenceCorrelation,
-        result: ConversationPreferencePersistenceResult,
     },
     GithubReviewPollingSetupCompleted {
         correlation: GithubReviewPollingSetupCorrelation,
@@ -200,31 +144,6 @@ pub enum AppEvent {
         correlation: Option<ConversationLoadCorrelation>,
         snapshot: ConversationSnapshot,
     },
-    ParallelPeekConversationLoaded {
-        correlation: ParallelPeekLoadCorrelation,
-        result: Result<Box<ConversationReadySnapshot>, String>,
-    },
-    ReviewCenterLoadStarted {
-        correlation: ReviewCenterLoadCorrelation,
-    },
-    ReviewCenterLoaded {
-        correlation: ReviewCenterLoadCorrelation,
-        snapshot: ReviewCenterSnapshot,
-    },
-    QueueAuthorityLoadStarted {
-        correlation: QueueAuthorityLoadCorrelation,
-    },
-    QueueAuthorityLoaded {
-        correlation: QueueAuthorityLoadCorrelation,
-        result: Result<Box<QueueAuthoritySnapshot>, QueueAuthorityLoadError>,
-    },
-    DirectionsMaintenanceLoadStarted {
-        correlation: DirectionsMaintenanceLoadCorrelation,
-    },
-    DirectionsMaintenanceLoaded {
-        correlation: DirectionsMaintenanceLoadCorrelation,
-        result: Result<Box<DirectionsMaintenanceSummarySnapshot>, String>,
-    },
     PlanningRuntimeRefreshStarted {
         correlation: PlanningRuntimeRefreshCorrelation,
     },
@@ -239,33 +158,6 @@ pub enum AppEvent {
     PlanningWorkspaceResetCompleted {
         correlation: PlanningWorkspaceOperationCorrelation,
         result: Result<Box<PlanningWorkspaceResetSnapshot>, String>,
-    },
-    PlanningSimpleDraftStaged {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningSimpleDraftStageSnapshot>, String>,
-    },
-    PlanningEditorStaged {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningEditorStageSnapshot>, String>,
-    },
-    PlanningEditorMutationCompleted {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningEditorMutationResult>, String>,
-    },
-    PlanningSimpleEditorLoaded {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningEditorSessionSnapshot>, String>,
-    },
-    PlanningSimpleDraftPromoted {
-        correlation: PlanningWorkspaceOperationCorrelation,
-        result: Result<Box<PlanningSimpleDraftPromotionSnapshot>, String>,
-    },
-    QueueMutationStarted {
-        correlation: QueueMutationCorrelation,
-    },
-    QueueMutationCompleted {
-        correlation: QueueMutationCorrelation,
-        result: Box<QueueMutationResult>,
     },
     StopRequestAdmissionResolved(StopRequestAdmission),
     StopRequestAttemptCompleted {
@@ -284,10 +176,6 @@ pub enum AppEvent {
     ApprovalDecisionSubmissionCompleted {
         correlation: ApprovalDecisionCorrelation,
         result: Result<(), String>,
-    },
-    ConversationPreferencesPersisted {
-        correlation: ConversationPreferencePersistenceCorrelation,
-        result: ConversationPreferencePersistenceResult,
     },
     ConversationRuntimeAuthorityChanged(Box<ConversationRuntimeSnapshot>),
     GithubReviewPollingSetupStarted {

@@ -292,7 +292,7 @@ enum PendingCompletion {
     },
     /// app-server 는 일을 했지만 worker 의 완료가 늦게 온다 (#2805). 그 사이 턴과 승인은 이어서 바뀐다.
     LateCompletion {
-        input: CoreInput,
+        input: Box<CoreInput>,
         op: usize,
         succeeded: bool,
     },
@@ -1672,7 +1672,7 @@ impl Simulation {
                 self.client_ops[op].label
             ));
             self.pending.push(PendingCompletion::LateCompletion {
-                input,
+                input: Box::new(input),
                 op,
                 succeeded,
             });
@@ -1761,9 +1761,7 @@ impl Simulation {
         correlation: PlanningWorkspaceOperationCorrelation,
         op: Option<usize>,
     ) {
-        let target = correlation
-            .reset_target()
-            .expect("the simulation resets only through the reset operation");
+        let target = correlation.target;
         let input =
             CoreInput::EffectCompleted(CoreEffectCompletion::PlanningWorkspaceResetCompleted {
                 correlation,
@@ -2545,7 +2543,7 @@ impl Simulation {
                     "worker: the late completion of '{}' arrives",
                     self.client_ops[op].label
                 ));
-                self.send_client_completion(op, input, succeeded);
+                self.send_client_completion(op, *input, succeeded);
             }
         }
     }

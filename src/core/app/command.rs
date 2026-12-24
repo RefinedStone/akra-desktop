@@ -1,9 +1,7 @@
 use super::{
-    ConversationPreferencePersistenceRequest, GithubReviewPollingSetupRequest,
-    ManualPromptPreparationIntent, PlanningEditorMutationRequest, PlanningEditorSessionIdentity,
-    PlanningEditorStageTarget, PlanningWorkspaceResetIntent, PostTurnEvaluationCorrelation,
-    PostTurnRouteResolution, QueueMutationIntent, SessionCatalogLoadIntent, ThreadPromptSubmission,
-    TurnSubmissionRequest,
+    GithubReviewPollingSetupRequest, ManualPromptPreparationIntent, PlanningWorkspaceResetIntent,
+    PostTurnEvaluationCorrelation, PostTurnRouteResolution, SessionCatalogLoadIntent,
+    ThreadPromptSubmission, TurnSubmissionRequest,
 };
 use crate::domain::conversation::{
     ConversationApprovalDecision, ConversationApprovalRequestIdentity, ConversationTurnSteerRequest,
@@ -71,46 +69,10 @@ pub enum AppCommand {
         fallback_workspace_directory: String,
     },
     InvalidateConversationLoad,
-    LoadParallelPeekConversation {
-        thread_id: String,
-    },
-    LoadReviewCenter {
-        workspace_directory: String,
-        active_thread_id: Option<String>,
-    },
-    LoadQueueAuthority {
-        workspace_directory: String,
-        active_thread_id: Option<String>,
-    },
-    LoadDirectionsMaintenance {
-        workspace_directory: String,
-    },
     RefreshPlanningRuntime {
         workspace_directory: String,
     },
     ResetPlanningWorkspace(PlanningWorkspaceResetIntent),
-    StageSimplePlanningDraft {
-        workspace_directory: String,
-    },
-    StagePlanningEditor {
-        workspace_directory: String,
-        target: PlanningEditorStageTarget,
-    },
-    MutatePlanningEditor {
-        workspace_directory: String,
-        request: Box<PlanningEditorMutationRequest>,
-    },
-    LoadSimplePlanningEditor {
-        workspace_directory: String,
-        draft_name: String,
-        source_session: PlanningEditorSessionIdentity,
-    },
-    PromoteSimplePlanningDraft {
-        workspace_directory: String,
-        draft_name: String,
-        source_session: PlanningEditorSessionIdentity,
-    },
-    SubmitQueueMutation(Box<QueueMutationIntent>),
     PrepareManualPrompt(Box<ManualPromptPreparationIntent>),
     CancelManualPromptPreparation,
     SubmitTurn(Box<TurnSubmissionRequest>),
@@ -124,7 +86,6 @@ pub enum AppCommand {
         request_identity: ConversationApprovalRequestIdentity,
         decision: ConversationApprovalDecision,
     },
-    PersistConversationPreferences(Box<ConversationPreferencePersistenceRequest>),
     SetAutoFollowMaxTurns {
         value: usize,
     },

@@ -22,9 +22,6 @@ use crate::application::port::inbound::stored_command_port::issue_confirmation::
 use crate::application::port::inbound::stored_command_port::{
     StoredCommand, StoredCommandOutcome, StoredCommandPort, StoredCommandResult,
 };
-use crate::application::port::outbound::conversation_thread_turn_options_port::ConversationThreadTurnOptionsPort;
-#[cfg(test)]
-use crate::application::port::outbound::conversation_thread_turn_options_port::NoopConversationThreadTurnOptionsPort;
 use crate::application::port::outbound::kernel_event_log_port::KernelEventLogPort;
 use crate::application::service::conversation_service::ConversationService;
 use crate::application::service::github_review_poller_service::GithubReviewPollerService;
@@ -442,7 +439,6 @@ impl NativeTuiApplicationComposition {
         session_service: SessionService,
         conversation_service: ConversationService,
         parallel_control_plane: ParallelModeControlPlaneComposition,
-        thread_turn_options_port: Arc<dyn ConversationThreadTurnOptionsPort>,
     ) -> Self {
         let planning_feature = parallel_control_plane.planning().clone();
         let parallel_mode_turn_service = parallel_control_plane.parallel_mode_turn_service();
@@ -452,7 +448,6 @@ impl NativeTuiApplicationComposition {
             conversation_service,
             planning_feature,
             parallel_mode_turn_service,
-            thread_turn_options_port.clone(),
         );
         Self {
             core_runtime,
@@ -527,7 +522,6 @@ impl NativeClientRuntime {
         session_service: SessionService,
         conversation_service: ConversationService,
         parallel_control_plane: ParallelModeControlPlaneComposition,
-        thread_turn_options_port: Arc<dyn ConversationThreadTurnOptionsPort>,
         github_review_polling_setup_loader: impl Fn(
             &GithubReviewPollingSetupRequest,
         ) -> anyhow::Result<
@@ -544,7 +538,6 @@ impl NativeClientRuntime {
             conversation_service,
             planning_feature,
             parallel_mode_turn_service,
-            thread_turn_options_port,
             |runner| {
                 runner.with_github_review_polling_setup_loader(github_review_polling_setup_loader)
             },
@@ -561,7 +554,6 @@ impl NativeCoreRuntime {
         conversation_service: ConversationService,
         planning_feature: PlanningServices,
         parallel_mode_turn_service: ParallelModeTurnService,
-        thread_turn_options_port: Arc<dyn ConversationThreadTurnOptionsPort>,
     ) -> Self {
         Self::new_with_effect_runner_configuration(
             startup_service,
@@ -569,7 +561,6 @@ impl NativeCoreRuntime {
             conversation_service,
             planning_feature,
             parallel_mode_turn_service,
-            thread_turn_options_port,
             |runner| runner,
         )
     }
@@ -580,7 +571,6 @@ impl NativeCoreRuntime {
         conversation_service: ConversationService,
         planning_feature: PlanningServices,
         parallel_mode_turn_service: ParallelModeTurnService,
-        thread_turn_options_port: Arc<dyn ConversationThreadTurnOptionsPort>,
         configure_effect_runner: impl FnOnce(CoreEffectRunner) -> CoreEffectRunner,
     ) -> Self {
         let (input_sender, input_receiver) = core_input_channel();
@@ -595,7 +585,6 @@ impl NativeCoreRuntime {
             planning_feature,
             parallel_mode_turn_service,
             post_turn_evaluation_service,
-            thread_turn_options_port,
             input_sender,
         ));
 
@@ -688,7 +677,6 @@ impl NativeClientRuntime {
                 conversation_service,
                 planning_feature,
                 parallel_mode_turn_service,
-                Arc::new(NoopConversationThreadTurnOptionsPort),
             ),
             parallel_control_plane,
         )
@@ -749,7 +737,6 @@ impl NativeClientRuntime {
                 conversation_service,
                 planning_feature,
                 parallel_mode_turn_service,
-                Arc::new(NoopConversationThreadTurnOptionsPort),
                 |runner| runner.with_github_review_polling_setup_loader(loader),
             ),
             parallel_control_plane,
@@ -2282,8 +2269,7 @@ pub(crate) mod tests {
     use crate::adapter::outbound::filesystem::FilesystemPlanningWorkspaceAdapter;
     use crate::core::app::PostTurnAuthoritySnapshot;
     use crate::core::app::{
-        CoreEffect, CoreEffectCompletion, ParallelPeekLoadCorrelation,
-        PlanningRuntimeRefreshCorrelation, TurnStreamEvent,
+        CoreEffect, CoreEffectCompletion, PlanningRuntimeRefreshCorrelation, TurnStreamEvent,
     };
     use crate::domain::conversation::{
         ConversationRuntimeControlTruth, ConversationSnapshot, ConversationTurnOptions,
@@ -2392,8 +2378,8 @@ pub(crate) mod tests {
                     correlation: refresh.clone(),
                 },
             ],
-            effects: vec![CoreEffect::LoadParallelPeekConversation {
-                correlation: ParallelPeekLoadCorrelation::new(1, "thread-initial"),
+            effects: vec![CoreEffect::LoadPlanningRuntime {
+                correlation: PlanningRuntimeRefreshCorrelation::new(1, "/initial"),
             }],
             snapshot: Arc::new(AppSnapshot::initial()),
         };
@@ -2406,8 +2392,8 @@ pub(crate) mod tests {
                     route_resolution: PostTurnRouteResolution::NoContinuation,
                 },
             ],
-            effects: vec![CoreEffect::LoadParallelPeekConversation {
-                correlation: ParallelPeekLoadCorrelation::new(2, "thread-resolved"),
+            effects: vec![CoreEffect::LoadPlanningRuntime {
+                correlation: PlanningRuntimeRefreshCorrelation::new(2, "/resolved"),
             }],
             snapshot: Arc::new(resolved_snapshot),
         };

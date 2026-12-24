@@ -2445,9 +2445,7 @@ fn core_effect_workers_share_one_redacted_panic_totality_boundary() {
         "Core effect worker entrypoints must stay private behind exhaustive CoreEffect dispatch"
     );
     assert!(
-        production_runner.contains("failed_review_center_snapshot(")
-            && production_runner.contains("queue_mutation_panic_completion(")
-            && production_runner.contains("post_turn_evaluation_failure_execution("),
+        production_runner.contains("post_turn_evaluation_failure_execution("),
         "non-Result completion shapes must keep explicit typed panic settlements"
     );
     assert!(
@@ -3994,7 +3992,7 @@ fn core_conversation_turn_feature_reducer_owns_one_correlated_lifecycle_slice() 
 }
 
 #[test]
-fn core_controller_owns_exactly_eight_private_typed_feature_slices() {
+fn core_controller_owns_exactly_six_private_typed_feature_slices() {
     let controller_source = fs::read_to_string("src/core/app/controller.rs")
         .expect("core controller source should load");
     let app_module_source =
@@ -4022,7 +4020,7 @@ fn core_feature_reducer_analyzer_rejects_raw_writers_without_test_fixture_noise(
         verify_core_feature_reducer_contract(&raw_controller, &app_module_source, &reducer_sources)
             .expect_err("a raw root generation writer must be rejected");
     assert!(
-        error.contains("exactly the eight typed private slices"),
+        error.contains("exactly the six typed private slices"),
         "unexpected controller analyzer error: {error}"
     );
 
@@ -4050,8 +4048,8 @@ fn core_feature_reducer_analyzer_rejects_raw_writers_without_test_fixture_noise(
 
     let mut forbidden_dependency_sources = reducer_sources.clone();
     forbidden_dependency_sources
-        .get_mut("read_model_reducer")
-        .expect("read-model reducer fixture should exist")
+        .get_mut("session_reducer")
+        .expect("session reducer fixture should exist")
         .push_str(
             "\nfn escaped_dependency(_: crate::application::service::PlanningServices, _: AppEvent) {}\n",
         );
@@ -4068,8 +4066,8 @@ fn core_feature_reducer_analyzer_rejects_raw_writers_without_test_fixture_noise(
 
     let mut harmless_fixture_sources = reducer_sources.clone();
     harmless_fixture_sources
-        .get_mut("read_model_reducer")
-        .expect("read-model reducer fixture should exist")
+        .get_mut("session_reducer")
+        .expect("session reducer fixture should exist")
         .push_str(
             r#"
 const ARCHITECTURE_EXAMPLE: &str = "crate::application::service::PlanningServices AppEvent";
@@ -4183,27 +4181,13 @@ fn planning_reset_enters_through_one_core_owned_async_coordinator() {
             && core_controller.contains(".accept_workspace_operation(&correlation)")
             && planning_reducer.contains(".begin(intent)")
             && planning_reducer.contains(".accept(correlation)")
-            && core_controller.contains("correlation.reset_target() == Some(snapshot.target)")
-            && core_controller.contains("PlanningWorkspaceOperationKind::StageSimpleDraft")
-            && core_controller.contains("PlanningWorkspaceOperationKind::StageEditor")
-            && core_controller.contains("PlanningWorkspaceOperationKind::MutateEditor")
-            && core_controller.contains("AppCommand::MutatePlanningEditor")
-            && core_controller.contains("PlanningWorkspaceOperationKind::LoadSimpleEditor")
-            && core_controller.contains("PlanningWorkspaceOperationKind::PromoteSimpleDraft"),
-        "CoreController must delegate reset and simple-authoring admission plus exact settlement to one coordinator"
+            && core_controller.contains("correlation.target == snapshot.target"),
+        "CoreController must delegate reset admission plus exact settlement to one coordinator"
     );
     let coordinator = fs::read_to_string("src/core/app/planning_workspace.rs").unwrap();
     for required in [
         "PlanningWorkspaceOperationAdmission::Coalesced",
         "PlanningWorkspaceOperationAdmission::Busy",
-        "PlanningEditorSessionIdentity",
-        "PlanningEditorStageTarget",
-        "PlanningEditorMutationIdentity",
-        "PlanningEditorMutationRequest",
-        "StageEditor",
-        "MutateEditor",
-        "LoadSimpleEditor",
-        "PromoteSimpleDraft",
         "checked_add(1)",
     ] {
         assert!(
@@ -4211,15 +4195,7 @@ fn planning_reset_enters_through_one_core_owned_async_coordinator() {
             "planning workspace coordinator is missing contract: {required}"
         );
     }
-    for forbidden in [
-        "VecDeque",
-        "cancel(",
-        "actor",
-        "saving…",
-        "promoting…",
-        "planning editor save",
-        "planning editor promotion",
-    ] {
+    for forbidden in ["VecDeque", "cancel(", "actor"] {
         assert!(
             !coordinator.contains(forbidden),
             "planning workspace coordinator must not add queue/actor/cancellation machinery: {forbidden}"
@@ -4229,7 +4205,7 @@ fn planning_reset_enters_through_one_core_owned_async_coordinator() {
     let effect_runner = fs::read_to_string("src/kernel/core_effect_runner.rs").unwrap();
     let reset_worker = effect_runner
         .split_once("fn spawn_planning_workspace_reset(")
-        .and_then(|(_, body)| body.split_once("fn spawn_simple_planning_draft_stage("))
+        .and_then(|(_, body)| body.split_once("\n    fn "))
         .map(|(body, _)| body)
         .expect("planning reset worker should have a bounded source body");
     assert!(
@@ -4237,49 +4213,6 @@ fn planning_reset_enters_through_one_core_owned_async_coordinator() {
             && reset_worker.contains("catch_redacted_worker_unwind")
             && reset_worker.contains("PlanningWorkspaceResetCompleted"),
         "planning reset provider I/O and redacted panic conversion must stay in the Core effect worker"
-    );
-    for required in [
-        "fn spawn_simple_planning_draft_stage(",
-        "fn spawn_planning_editor_stage(",
-        "fn spawn_planning_editor_mutation(",
-        "fn spawn_simple_planning_editor_load(",
-        "fn spawn_simple_planning_draft_promotion(",
-        "PlanningSimpleDraftStaged",
-        "PlanningEditorStaged",
-        "PlanningEditorMutationCompleted",
-        "PlanningSimpleEditorLoaded",
-        "PlanningSimpleDraftPromoted",
-        "planning simple draft stage worker panicked",
-        "planning editor stage worker panicked",
-        "planning editor mutation worker panicked",
-        "planning simple editor load worker panicked",
-        "planning simple draft promotion worker panicked",
-    ] {
-        assert!(
-            effect_runner.contains(required),
-            "simple authoring effect runner is missing typed async contract: {required}"
-        );
-    }
-    assert!(
-        effect_runner.contains(
-            "fn simple_draft_stage_dispatch_returns_within_300ms_while_provider_stays_gated()"
-        ) && effect_runner.contains(
-            "fn planning_editor_stage_dispatch_is_non_blocking_and_exact_duplicates_coalesce()"
-        ) && effect_runner.contains(
-            "fn planning_editor_stage_runner_rejects_wrong_operation_target_session_and_draft()"
-        ) && effect_runner.contains(
-            "fn planning_editor_mutation_rejects_every_identity_mismatch_before_provider_io()"
-        ) && effect_runner.contains(
-            "fn planning_editor_mutation_dispatch_is_non_blocking_and_coordinates_duplicates()"
-        ) && effect_runner.contains(
-            "fn planning_editor_stage_worker_panic_is_redacted_and_reopens_admission()"
-        ) && effect_runner.contains(
-            "fn planning_editor_save_and_promote_panics_are_redacted_once_and_reopen_admission()"
-        ) && effect_runner.contains(
-            "fn simple_editor_worker_panic_returns_one_redacted_completion_and_reopens_admission()"
-        ) && effect_runner
-            .contains("fn mismatched_simple_authoring_source_session_never_calls_the_provider()"),
-        "simple authoring workers must prove bounded dispatch, fail-closed source identity, and panic settlement"
     );
 }
 
@@ -8072,13 +8005,8 @@ const CORE_CONTROLLER_SLICE_CONTRACTS: &[(&str, &str)] = &[
     ("startup", "StartupFeatureReducer"),
     ("session_feature", "SessionFeatureReducer"),
     ("conversation_turn", "ConversationTurnFeatureReducer"),
-    ("read_models", "ReadModelFeatureReducer"),
     ("planning", "PlanningFeatureReducer"),
     ("github_review", "GithubReviewFeatureReducer"),
-    (
-        "conversation_preferences",
-        "ConversationPreferenceFeatureReducer",
-    ),
 ];
 
 const CORE_FEATURE_REDUCER_CONTRACTS: &[(&str, &str, &str)] = &[
@@ -8098,11 +8026,6 @@ const CORE_FEATURE_REDUCER_CONTRACTS: &[(&str, &str, &str)] = &[
         "ConversationTurnFeatureReducer",
     ),
     (
-        "read_model_reducer",
-        "src/core/app/read_model_reducer.rs",
-        "ReadModelFeatureReducer",
-    ),
-    (
         "planning_reducer",
         "src/core/app/planning_reducer.rs",
         "PlanningFeatureReducer",
@@ -8111,11 +8034,6 @@ const CORE_FEATURE_REDUCER_CONTRACTS: &[(&str, &str, &str)] = &[
         "github_review_reducer",
         "src/core/app/github_review_reducer.rs",
         "GithubReviewFeatureReducer",
-    ),
-    (
-        "conversation_preferences",
-        "src/core/app/conversation_preferences.rs",
-        "ConversationPreferenceFeatureReducer",
     ),
 ];
 
@@ -8186,7 +8104,7 @@ fn verify_core_feature_reducer_contract(
         .collect::<Vec<_>>();
     if actual_fields != expected_fields {
         return Err(format!(
-            "CoreController must own exactly the eight typed private slices; expected={expected_fields:?}, actual={actual_fields:?}"
+            "CoreController must own exactly the six typed private slices; expected={expected_fields:?}, actual={actual_fields:?}"
         ));
     }
 
@@ -9133,26 +9051,6 @@ const CORE_EFFECT_LAUNCH_CONTRACTS: &[(&str, &str, &str)] = &[
         "spawn_effect_completion_worker",
     ),
     (
-        "LoadParallelPeekConversation",
-        "spawn_parallel_peek_conversation_load",
-        "spawn_effect_completion_worker",
-    ),
-    (
-        "LoadReviewCenter",
-        "spawn_review_center_load",
-        "spawn_effect_completion_worker",
-    ),
-    (
-        "LoadQueueAuthority",
-        "spawn_queue_authority_load",
-        "spawn_effect_completion_worker",
-    ),
-    (
-        "LoadDirectionsMaintenance",
-        "spawn_directions_maintenance_load",
-        "spawn_effect_completion_worker",
-    ),
-    (
         "LoadPlanningRuntime",
         "spawn_planning_runtime_projection_load",
         "spawn_effect_completion_worker",
@@ -9160,36 +9058,6 @@ const CORE_EFFECT_LAUNCH_CONTRACTS: &[(&str, &str, &str)] = &[
     (
         "ResetPlanningWorkspace",
         "spawn_planning_workspace_reset",
-        "spawn_effect_completion_worker",
-    ),
-    (
-        "StageSimplePlanningDraft",
-        "spawn_simple_planning_draft_stage",
-        "spawn_effect_completion_worker",
-    ),
-    (
-        "StagePlanningEditor",
-        "spawn_planning_editor_stage",
-        "spawn_effect_completion_worker",
-    ),
-    (
-        "MutatePlanningEditor",
-        "spawn_planning_editor_mutation",
-        "spawn_effect_completion_worker",
-    ),
-    (
-        "LoadSimplePlanningEditor",
-        "spawn_simple_planning_editor_load",
-        "spawn_effect_completion_worker",
-    ),
-    (
-        "PromoteSimplePlanningDraft",
-        "spawn_simple_planning_draft_promotion",
-        "spawn_effect_completion_worker",
-    ),
-    (
-        "ExecuteQueueMutation",
-        "spawn_queue_mutation",
         "spawn_effect_completion_worker",
     ),
     (
@@ -9215,11 +9083,6 @@ const CORE_EFFECT_LAUNCH_CONTRACTS: &[(&str, &str, &str)] = &[
     (
         "PersistApprovalReview",
         "spawn_approval_review_persistence",
-        "spawn_effect_completion_worker",
-    ),
-    (
-        "PersistConversationPreferences",
-        "spawn_conversation_preference_persistence",
         "spawn_effect_completion_worker",
     ),
     (
