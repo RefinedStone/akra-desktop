@@ -372,6 +372,8 @@ export class KernelConnection {
   private issueStateError: string | null = null;
   private issuePageError: string | null = null;
   private issueCommandError: string | null = null;
+  /** 끊기기 전에 붙어 있던 커널이다. 다시 붙은 커널이 같을 때만 고른 이슈를 이어 간다. */
+  private disconnectedKernel: string | null = null;
   /** 같은 저장소·커널의 결과 불명 안내만 재접속 뒤 유지한다. 명령이나 본문은 저장하지 않는다. */
   private uncertainIssueOutcome: { workspace: string; kernel: string; notice: string } | null = null;
 
@@ -450,7 +452,11 @@ export class KernelConnection {
     this.overviewRefreshRequest += 1;
     this.invalidatePlanningEvidence();
     this.eventCounts.clear();
+    const { kernel, issues: { selectedIssue } } = this.store.getKernel();
+    this.disconnectedKernel = kernel ?? this.disconnectedKernel;
     this.invalidateIssues();
+    // 잠깐 끊겨도 상세를 닫지 않는다. 닫으면 쓰던 답변을 잃는다.
+    if (selectedIssue) this.updateIssues({ selectedIssue, detailStale: true });
     void this.attach();
   }
 
@@ -724,6 +730,7 @@ export class KernelConnection {
   }
 
   async refreshIssueDetail(): Promise<void> {
+    if (!this.canRead("issues")) return this.refreshIssues();
     const issue = this.store.getKernel().issues.selectedIssue;
     if (issue !== null) await this.readIssueDetail(issue);
   }
@@ -1092,7 +1099,7 @@ export class KernelConnection {
     const workspace = this.wanted;
     if (workspace === null) return;
     if (!this.connected) {
-      this.store.setKernel({ ...EMPTY_KERNEL_VIEW, workspace, message: "Gateway 연결을 기다립니다." });
+      this.store.setKernel({ ...EMPTY_KERNEL_VIEW, workspace, message: "Gateway 연결을 기다립니다.", issues: this.store.getKernel().issues });
       return;
     }
     const generation = ++this.generation;
@@ -1103,12 +1110,13 @@ export class KernelConnection {
       attached = await this.client.request<AttachResponse>(KERNEL_METHOD.attach, { workspace, client_name: CLIENT_NAME });
     } catch (error) {
       if (generation === this.generation) {
-        this.store.setKernel({ ...EMPTY_KERNEL_VIEW, phase: "failed", workspace, message: failureMessage(error) });
+        this.store.setKernel({ ...EMPTY_KERNEL_VIEW, phase: "failed", workspace, message: failureMessage(error), issues: this.store.getKernel().issues });
       }
       return;
     }
     if (generation !== this.generation) return;
-    const kept = previous.kernel === attached.kernel ? this.store.getKernel() : EMPTY_KERNEL_VIEW;
+    const kept = previous.kernel === attached.kernel ? this.store.getKernel()
+      : { ...EMPTY_KERNEL_VIEW, issues: this.disconnectedKernel === attached.kernel ? this.store.getKernel().issues : EMPTY_KERNEL_ISSUES };
     this.store.setKernel({ ...kept, phase: "attached", workspace, kernel: attached.kernel, message: null });
     this.syncTaskVerificationRequests();
     this.syncTaskCriterionWaiverRequests();

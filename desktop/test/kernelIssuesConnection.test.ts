@@ -973,7 +973,7 @@ describe("issue kernel connection", () => {
     expect(h.requests("akra/kernel/command")).toHaveLength(0);
   });
 
-  it("reconnects without replaying detail selection and rejects late detail and policy errors", async () => {
+  it("keeps the selected issue through a reconnect and rejects late detail and policy errors", async () => {
     const h = harness({ autoPolicy: false });
     await h.openIssues();
     const oldDetail = h.connection.selectIssue(issueReference());
@@ -981,18 +981,54 @@ describe("issue kernel connection", () => {
     const oldPolicy = h.connection.refreshIssueAutomationPolicy();
     const oldPolicyRequest = h.query("issue_automation_policy");
     h.connection.connectionChanged(false);
+    expect(h.view().issues).toMatchObject({ selectedIssue: issueReference(), detail: null, detailStale: true, page: null });
     h.connection.connectionChanged(true);
     await h.answerAttach();
     h.fail(oldDetailRequest, "disconnected detail failed");
     h.fail(oldPolicyRequest, "disconnected policy failed");
     await Promise.all([oldDetail, oldPolicy]);
-    expect(h.view().issues).toMatchObject({ selectedIssue: null, detail: null, detailError: null, policy: null, policyLoading: true, policyError: null });
+    expect(h.view().issues).toMatchObject({ selectedIssue: issueReference(), detail: null, detailError: null, policy: null, policyLoading: true, policyError: null });
     h.answerIssueReads(issuePage(["I_reconnected"], 8, null), automation(8));
     await h.answerPolicyBootstrap(policyAnswer("reconnected-policy"));
     await h.when(() => !h.view().issues.loading && !h.view().issues.policyLoading);
     expect(h.view().issues.policy).toMatchObject({ version: "reconnected-policy" });
-    expect(h.queries("issue")).toHaveLength(1);
+    expect(h.queries("issue")).toHaveLength(2);
+    h.reply(h.query("issue"), issueDetail(issueReference(), 8, "reconnected-body"));
+    await h.when(() => !h.view().issues.detailLoading);
+    expect(h.view().issues).toMatchObject({ detail: { revision: 8 }, detailStale: false });
     expect(h.requests("akra/kernel/command")).toHaveLength(0);
+  });
+
+  it("keeps the selected issue when the attach fails and reads it again on refresh", async () => {
+    const h = harness();
+    await h.openIssues();
+    const selected = h.connection.selectIssue(issueReference());
+    h.reply(h.query("issue"), issueDetail(issueReference()));
+    await selected;
+    h.connection.connectionChanged(false);
+    h.connection.connectionChanged(true);
+    h.fail(h.requests("akra/kernel/attach").at(-1));
+    await h.when(() => h.view().phase === "failed");
+    expect(h.view().issues).toMatchObject({ selectedIssue: issueReference(), detail: null, detailStale: true });
+    void h.connection.refreshIssueDetail();
+    await h.answerAttach();
+    expect(h.queries("issue")).toHaveLength(2);
+  });
+
+  it("drops the selected issue when the reconnect attaches another kernel or the user goes back", async () => {
+    for (const goBack of [false, true]) {
+      const h = harness();
+      await h.openIssues();
+      const selected = h.connection.selectIssue(issueReference());
+      h.reply(h.query("issue"), issueDetail(issueReference()));
+      await selected;
+      h.connection.connectionChanged(false);
+      if (goBack) h.connection.clearIssueSelection();
+      h.connection.connectionChanged(true);
+      await h.answerAttach(goBack ? "repo" : "other-repo");
+      expect(h.view().issues).toMatchObject({ selectedIssue: null, detail: null, detailStale: false });
+      expect(h.queries("issue")).toHaveLength(1);
+    }
   });
 
   it("keeps not-found and unavailable details distinct and clears selection when changing pages", async () => {
@@ -1595,7 +1631,7 @@ describe("issue decisions and interventions", () => {
     await h.answerAttach();
     h.answerIssueReads();
     await h.when(() => !h.view().issues.loading);
-    expect(h.view().issues.selectedIssue).toBeNull();
+    expect(h.view().issues.selectedIssue).toEqual(issueReference());
     expect(h.view().issues.notice).toContain("확인하지 못했습니다");
     expect(h.requests("akra/kernel/command")).toHaveLength(sentBefore);
     expect(confirmation).toHaveBeenCalledTimes(confirmedBefore);

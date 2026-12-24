@@ -654,8 +654,11 @@ export function GoalPanel({ session, backendId, openThread, newGoal }: Props) {
   const loaded = useConversationStore(state => !!state.transcript && state.transcript.threadId === state.openThreadId);
   const empty = useConversationStore(state => state.transcript?.turns.length === 0);
   const { goals, checkedAt } = useGoalFeed();
+  const shown = useRef<string | null>(null);
+  if (connected && loaded) shown.current = threadId;
   if (!session || !threadId) return <p className="muted goal-stale">ChatGPT 대화를 열면 목표가 보입니다.</p>;
-  if (!connected || !loaded) {
+  // 한 번 보인 목표는 잠깐 끊겨도 닫지 않는다. 닫으면 쓰던 계획 수정과 답변을 잃는다. 그동안 GoalView 가 끊김을 알리고 잠근다.
+  if (shown.current !== threadId) {
     const last = goalOf(goals, threadId);
     return <div className="goal-stale" role="status">{connected ? "대화를 읽고 있습니다."
       : last ? `연결 끊김 · 마지막 확인 ${new Date(checkedAt).toLocaleString()} · ${goalPhaseLabel(last)} · ${last.goal}` : "연결 끊김"}</div>;
@@ -737,7 +740,7 @@ function GoalView({ session, backendId, openThread, newGoal, threadId, empty }: 
     }
   };
   // 좋은 상태는 메뉴에만 있다. 문제가 있으면 지금 할 일의 위에 나온다.
-  const account = readiness && !ready && <div className="goal-account" data-testid="goal-auth-readiness">
+  const account = readiness && !ready && !offline && <div className="goal-account" data-testid="goal-auth-readiness">
     <span role="status">{goalReadinessLabels[readiness]}</span>
     <button type="button" onClick={() => void openLogin()}>ChatGPT 로그인 열기</button>
     <button type="button" onClick={() => void readReadiness()}>인증 상태 재확인</button>

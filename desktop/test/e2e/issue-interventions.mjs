@@ -655,9 +655,11 @@ try {
   gateway.disconnectClients();
   await until(async () => requests.filter((entry) => entry.method === "akra/kernel/attach").length > attachBeforeReconnect
     && await page.getByTestId("connection-phase").innerText() === "연결됨"
-    && await panel.getByTestId("issues-title").count() === 1);
+    && await action("untrack_issue").count() === 1 && await action("untrack_issue").isEnabled(), "the same issue after a reconnect");
+  assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), "시험 추가 지시 unknown", "a reconnect keeps the typed instruction");
   assert.equal(commandRequests("steer_issue").length, 3);
   assert.match(await panel.getByTestId("issues-command-notice").innerText(), /자동으로 다시 보내지 않습니다/);
+  await panel.getByTestId("issues-detail-back").click();
   await panel.getByTestId("issues-title").click();
   await until(async () => await action("untrack_issue").isEnabled());
   assert.match(await panel.getByTestId("issues-command-notice").innerText(), /자동으로 다시 보내지 않습니다/, "an unknown result stays after navigation");
