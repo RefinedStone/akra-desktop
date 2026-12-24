@@ -80,7 +80,7 @@ impl IssueBindingPauseService {
             binding_revision: binding.revision,
             autonomy_revision,
             policy_version: policy.version,
-            effective_level: policy.policy.binding.github.mode,
+            effective_level: policy.policy.selected_mode(),
         };
         basis.validate().map_err(|reason| anyhow!(reason))?;
         Ok(basis)
