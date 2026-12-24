@@ -717,6 +717,35 @@ fn prepare_missing_commit_ready_result(
 }
 
 #[test]
+fn a_dirty_commit_ready_result_does_not_hold_back_a_clean_one() {
+    let repo = TempGitRepo::new("commit-ready-recovery-dirty-sibling");
+    let service =
+        test_parallel_mode_service_with_github(Arc::new(FakeGithubAutomationPort::ready()));
+    let dirty =
+        prepare_missing_commit_ready_result(&service, &repo, "task-dirty", "agent-dirty", "dirty");
+    let clean =
+        prepare_missing_commit_ready_result(&service, &repo, "task-clean", "agent-clean", "clean");
+    fs::write(
+        Path::new(&dirty.worktree_path).join("operator-dirty.txt"),
+        "operator inspection in progress\n",
+    )
+    .expect("dirty recovery fixture should write");
+
+    service
+        .process_distributor_queue(&repo.workspace_dir())
+        .expect("the clean result should not wait for the dirty one");
+
+    let queued_sessions =
+        SqlitePlanningAuthorityAdapter::load_runtime_projections(&repo.workspace_dir())
+            .expect("runtime projection should load")
+            .distributor_queue_records
+            .into_iter()
+            .map(|record| record.session_key)
+            .collect::<Vec<_>>();
+    assert_eq!(queued_sessions, vec![clean.session_key()]);
+}
+
+#[test]
 fn stale_base_enqueue_rejects_source_that_already_incorporated_the_advanced_target() {
     let repo = TempGitRepo::new("commit-ready-recovery-source-drift");
     let service =
