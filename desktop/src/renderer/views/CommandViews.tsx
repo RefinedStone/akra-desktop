@@ -3,6 +3,7 @@ import { command, type CommandId, COMMANDS, commandForKey, commandMatches, PALET
 import type { ThreadSearchResult } from "../../shared/protocol/generated/v2/ThreadSearchResult";
 import { matchRanges } from "../conversation/find";
 import { Icon, type IconName } from "../design/icons";
+import { useReturnFocus } from "../design/useReturnFocus";
 import type { Panel } from "../extensions/panelDefinitions";
 import { openCommitActions } from "../git/openCommitActions";
 import { nextAttentionPlace, type AttentionPlace } from "../kernel/attentionNavigation";
@@ -197,9 +198,11 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion 
   const entries = [...named, ...found];
   const cursor = Math.max(0, entries.findIndex(({ id }) => id === chosen));
   const close = () => useUiStore.setState({ overlay: null });
+  const giveBackFocus = useReturnFocus(true);
   const run = (entry: PaletteEntry | undefined) => {
     if (!entry) return;
     close();
+    giveBackFocus();
     entry.run();
   };
   return (

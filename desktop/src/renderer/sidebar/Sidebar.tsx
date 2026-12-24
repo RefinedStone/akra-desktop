@@ -1,8 +1,9 @@
 // 사이드바: 작업 폴더(스레드 cwd)별 스레드 목록이다 (D-16). 스레드마다 상태를 표시한다: 진행 중, 승인 대기, 실패, 읽지 않음.
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ConnectionState } from "../../shared/bridge";
 import { Icon } from "../design/icons";
+import { useReturnFocus } from "../design/useReturnFocus";
 import { codexVersionNote } from "../session/codexVersion";
 import { CLAUDE_HOST } from "../session/desktopSession";
 import { executionGroups, executionText, toolHostText, type ToolHostList } from "../session/akraExecution";
@@ -86,6 +87,8 @@ function ThreadRow({ thread, folder, showFolder, secondLine, usual, row, pinned,
   // false: not renaming. A string: start from an AI suggestion the person asked for.
   const [renaming, setRenaming] = useState<boolean | string>(false);
   const closeMenu = useCallback(() => setMenu(null), []);
+  const entry = useRef<HTMLButtonElement>(null);
+  useReturnFocus(menu !== null || renaming !== false, entry);
   const reason = row?.group === "mine" || row?.group === "read" ? row.reason : null;
   const branch = !reason && thread.branch !== usual ? thread.branch : null;
   if (renaming && actions) {
@@ -117,7 +120,7 @@ function ThreadRow({ thread, folder, showFolder, secondLine, usual, row, pinned,
           onArchive={onArchive}
           onOpenFolder={() => actions.openFolder(folder).then((opened) => { if (!opened) toast("폴더를 열지 못했습니다."); })} />
       )}
-      <button type="button" className={["thread", selected && "selected", chosen && "chosen"].filter(Boolean).join(" ")} aria-pressed={chosen || undefined} data-thread-id={thread.id} title={[thread.title, folder, thread.branch && `브랜치 ${thread.branch}`].filter(Boolean).join("\n")} onClick={() => onOpenThread(thread.id)} data-testid="thread-entry"
+      <button ref={entry} type="button" className={["thread", selected && "selected", chosen && "chosen"].filter(Boolean).join(" ")} aria-pressed={chosen || undefined} data-thread-id={thread.id} title={[thread.title, folder, thread.branch && `브랜치 ${thread.branch}`].filter(Boolean).join("\n")} onClick={() => onOpenThread(thread.id)} data-testid="thread-entry"
         onContextMenu={actions ? (event) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY }); } : undefined}>
         <StatusMark mark={mark} />
         <span className="thread-text">
