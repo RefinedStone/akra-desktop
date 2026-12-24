@@ -1,4 +1,4 @@
-// 시안들이 같이 쓰는 부품이다: 할 일의 순서, 한 줄, 단추, "⋯" 메뉴, 진행 중인 대화. 단추는 이 시나리오 안에서 줄을 없애거나 옮긴다.
+// 시안의 부품이다: 할 일의 순서, 한 줄, 단추, "⋯" 메뉴, 진행 중인 대화. 단추는 이 시나리오 안에서 줄을 없애거나 옮긴다.
 import { Fragment, useSyncExternalStore, type ReactNode } from "react";
 
 import { Icon } from "../../src/renderer/design/icons";
@@ -23,7 +23,7 @@ const GROUP: Record<AttentionCause, GroupId> = {
   criteria_not_met: "check", evidence_stale: "check", planning_invalid: "check",
   task_proposed: "offer", pr_creation_offered: "offer",
 };
-export const groupOf = (demand: Demand): GroupId => GROUP[demand.item.cause];
+const groupOf = (demand: Demand): GroupId => GROUP[demand.item.cause];
 
 // 눌러 본 결과이다. 페이지를 다시 열면 처음으로 돌아간다.
 interface Marks { done: ReadonlySet<string>; later: ReadonlySet<string>; pinned: ReadonlySet<string>; seen: boolean }
@@ -103,8 +103,8 @@ export function DemandRow({ demand, board, repo }: { demand: Demand; board: Boar
   </li>;
 }
 
-export function Failure({ failure, open }: { failure: NonNullable<Demand["failure"]>; open?: boolean }) {
-  return <details className="c53-failure" open={open}><summary>실패한 까닭 보기</summary><p>{failure.error}</p><p>{failure.answer}</p></details>;
+function Failure({ failure }: { failure: NonNullable<Demand["failure"]> }) {
+  return <details className="c53-failure"><summary>실패한 까닭 보기</summary><p>{failure.error}</p><p>{failure.answer}</p></details>;
 }
 
 export function Silent({ board }: { board: Board }) {

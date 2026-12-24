@@ -72,4 +72,4 @@ Plans are not implementation truth. Read each plan's status line and evidence da
 | 50 | [50. 루트 crate 를 계층 crate 로 나누기](50-crate-layers.md) | 완료 | 2026-12-24 |
 | 51 | [51. 목표 패널에서 지금 할 일 하나만 크게 보이기](51-goal-panel.md) | 완료 | 2026-12-24 |
 | 52 | [52. 설정 창에서 원하는 설정으로 바로 가기](52-settings.md) | 완료 | 2026-12-24 |
-| 53 | [53. 현황판에서 지금 할 일을 찾고 끝내기](53-fleet-board.md) | 제안 | 2026-12-24 |
+| 53 | [53. 현황판에서 지금 할 일을 찾고 끝내기](53-fleet-board.md) | 설계 중 | 2026-12-24 |
