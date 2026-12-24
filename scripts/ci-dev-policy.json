@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 4,
+  "revision": 5,
   "integrationTransfers": [],
   "rootFileContracts": [{
     "paths": [
@@ -30,7 +30,9 @@
   "rootPreFilters": [
     "composition::kernel_host::simulation::kernel_simulation_keeps_the_invariants_for_every_seed",
     "domain::kernel_event::task_verification::tests::",
-    "kernel_protocol::"
+    "kernel_protocol::",
+    "composition::native_client_runtime::",
+    "composition::repository_observer::"
   ],
   "rootAfterFilters": [
     "composition::kernel_host::simulation::",
@@ -38,7 +40,9 @@
     "domain::parallel_mode::pr_validation::recovery_tests::",
     "application::service::issue_timeline::tests::",
     "git_execution_guard::tests::",
-    "kernel_protocol::"
+    "kernel_protocol::",
+    "composition::native_client_runtime::",
+    "composition::repository_observer::"
   ],
   "rootDeferredFilters": [
     "application::service::parallel_mode::",

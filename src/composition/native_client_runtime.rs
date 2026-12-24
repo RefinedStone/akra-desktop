@@ -3241,6 +3241,63 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_attached_feature_runs_in_the_host_cycle_whether_the_log_comes_before_or_after() {
+        use crate::application::port::outbound::repository_state_port::RepositoryStatePort;
+        use crate::composition::repository_observer::RepositoryObservation;
+        use crate::domain::kernel_event::RepositoryState;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingPort(Arc<AtomicUsize>);
+        impl RepositoryStatePort for CountingPort {
+            fn repository_state(&self, _: &str) -> anyhow::Result<Option<RepositoryState>> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(Some(RepositoryState {
+                    head: "a".to_string(),
+                    branch: None,
+                }))
+            }
+        }
+
+        for log_first in [true, false] {
+            let log = Arc::new(MemoryKernelEventLog::default());
+            let reads = Arc::new(AtomicUsize::new(0));
+            let (mut runtime, _turns) = recording_runtime_for_test();
+            let observation = Box::new(RepositoryObservation::new(Arc::new(CountingPort(
+                reads.clone(),
+            ))));
+            if log_first {
+                runtime.attach_kernel_event_log(log, "/workspace");
+                runtime.attach_feature(observation);
+            } else {
+                runtime.attach_feature(observation);
+                runtime.run_host_cycle(Instant::now(), Duration::ZERO, 32);
+                assert_eq!(reads.load(Ordering::SeqCst), 0, "no log, no observation");
+                runtime.attach_kernel_event_log(log, "/workspace");
+            }
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut records = Vec::new();
+            while records.is_empty() {
+                assert!(
+                    Instant::now() < deadline,
+                    "the feature must run in the cycle"
+                );
+                runtime.run_host_cycle(Instant::now(), Duration::from_millis(1), 32);
+                records = runtime.take_published_kernel_records();
+            }
+            // The same state is one record, however many cycles see it.
+            runtime.run_host_cycle(Instant::now(), Duration::ZERO, 32);
+            records.extend(runtime.take_published_kernel_records());
+            assert_eq!(
+                records
+                    .iter()
+                    .map(|record| (record.sequence, record.event.kind()))
+                    .collect::<Vec<_>>(),
+                [(1, "repository_changed")]
+            );
+        }
+    }
+
+    #[test]
     fn each_kernel_run_names_its_history_cursor_range() {
         use crate::domain::kernel_event::TurnEndOutcome;
         let log = Arc::new(MemoryKernelEventLog::default());
