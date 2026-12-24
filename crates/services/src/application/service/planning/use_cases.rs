@@ -447,6 +447,7 @@ pub struct PlanningPostTurnAutoFollowRequest<'a> {
     pub stop_keyword: &'a str,
     pub stop_keyword_matched: bool,
     pub no_file_changes_stop_matched: bool,
+    pub workspace_directory: &'a str,
     pub runtime_projection: &'a PlanningRuntimeProjection,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -827,30 +828,37 @@ impl PlanningRuntimeUseCases {
     }
     pub fn build_queued_task_handoff(
         &self,
+        workspace_directory: &str,
         projection: &PlanningRuntimeProjection,
-    ) -> Option<PlanningMainSessionHandoff> {
+    ) -> anyhow::Result<Option<PlanningMainSessionHandoff>> {
         // queued-task handoff는 caller가 따로 들고 있는 queue state가 아니라 current runtime projection에서 파생한다.
-        self.runtime_facade.build_queued_task_handoff(projection)
+        self.runtime_facade
+            .build_queued_task_handoff(workspace_directory, projection)
     }
     pub fn build_main_session_task_handoff(
         &self,
+        workspace_directory: &str,
         task: &PriorityQueueTask,
-    ) -> PlanningMainSessionHandoff {
-        self.runtime_facade.build_main_session_task_handoff(task)
+    ) -> anyhow::Result<PlanningMainSessionHandoff> {
+        self.runtime_facade
+            .build_main_session_task_handoff(workspace_directory, task)
     }
     pub fn build_sub_session_task_handoff(
         &self,
+        workspace_directory: &str,
         task: &PriorityQueueTask,
-    ) -> PlanningSubSessionHandoff {
-        self.runtime_facade.build_sub_session_task_handoff(task)
+    ) -> anyhow::Result<PlanningSubSessionHandoff> {
+        self.runtime_facade
+            .build_sub_session_task_handoff(workspace_directory, task)
     }
     pub fn build_sub_session_task_handoff_with_agent_profile(
         &self,
+        workspace_directory: &str,
         task: &PriorityQueueTask,
         profile: &ParallelAgentProfile,
-    ) -> PlanningSubSessionHandoff {
+    ) -> anyhow::Result<PlanningSubSessionHandoff> {
         self.runtime_facade
-            .build_sub_session_task_handoff_with_agent_profile(task, profile)
+            .build_sub_session_task_handoff_with_agent_profile(workspace_directory, task, profile)
     }
     pub fn decide_auto_follow(
         &self,
@@ -1052,6 +1060,7 @@ impl PlanningRuntimeUseCases {
             );
         }
         match self.decide_auto_follow(PlanningRuntimeAutoFollowRequest {
+            workspace_directory: request.workspace_directory,
             stop_keyword: request.stop_keyword,
             last_message,
             projection: request.runtime_projection,
@@ -2403,6 +2412,7 @@ mod tests {
             "queue summary".to_string(),
             Some(sample_queue_head()),
         );
+        let workspace = TempPlanningWorkspace::new("planning-auto-follow-description");
 
         assert_eq!(
             decide_auto_follow_skip(&planning, &ready_with_task, |request| {
@@ -2446,8 +2456,7 @@ mod tests {
             }),
             PlanningPostTurnAutoFollowSkipReason::NoFileChanges
         );
-
-        let decision =
+        let decide = || {
             planning
                 .runtime
                 .decide_post_turn_auto_follow(PlanningPostTurnAutoFollowRequest {
@@ -2457,10 +2466,24 @@ mod tests {
                     stop_keyword: "stop",
                     stop_keyword_matched: false,
                     no_file_changes_stop_matched: false,
+                    workspace_directory: workspace.path_str(),
                     runtime_projection: &ready_with_task,
-                });
+                })
+        };
+        assert_eq!(
+            decide(),
+            PlanningPostTurnAutoFollowDecision::Skip(
+                PlanningPostTurnAutoFollowSkipReason::PlanningBlocked
+            ),
+            "a task whose full request cannot be read must not run from its title alone"
+        );
 
-        let PlanningPostTurnAutoFollowDecision::QueuePrompt(prompt) = decision else {
+        seed_runtime_authority(
+            &NoopPlanningTaskRepositoryPort,
+            workspace.path_str(),
+            &sample_queue_head(),
+        );
+        let PlanningPostTurnAutoFollowDecision::QueuePrompt(prompt) = decide() else {
             panic!("ready queue head should build an auto-follow prompt");
         };
         assert_eq!(
@@ -2471,6 +2494,7 @@ mod tests {
             Some("task-1")
         );
         assert!(prompt.prompt.contains("Queue head"));
+        assert!(prompt.prompt.contains("[description]\nQueue head task"));
         assert_eq!(
             prompt.transcript_text,
             crate::application::service::planning::QUEUED_TASK_TRANSCRIPT_TEXT
@@ -2929,6 +2953,65 @@ mod tests {
             .expect("task authority should commit");
     }
 
+    #[test]
+    fn a_worker_handoff_carries_the_full_request_and_its_acceptance_criteria() {
+        let planning =
+            planning_services(Arc::new(ScriptedPlanningWorkspacePort::with_result_output(
+                "# Result Output\n- Keep completion copy.",
+            )));
+        let workspace = TempPlanningWorkspace::new("planning-worker-handoff-description");
+        let repository = NoopPlanningTaskRepositoryPort;
+        let queue_head = sample_queue_head();
+        assert!(
+            planning
+                .runtime
+                .build_sub_session_task_handoff(workspace.path_str(), &queue_head)
+                .is_err(),
+            "a worker must not start from the title alone"
+        );
+        seed_runtime_authority(&repository, workspace.path_str(), &queue_head);
+        let mut snapshot = repository
+            .load_task_authority_snapshot(workspace.path_str())
+            .expect("task authority should load")
+            .expect("task authority should exist");
+        let task = &mut snapshot.task_authority.tasks[0];
+        task.description = "Update the retry code.\n\nKeep the old API.".to_string();
+        task.acceptance = [("limit", true), ("notes", false)]
+            .map(
+                |(id, essential)| crate::domain::planning::TaskAcceptanceCriterion {
+                    id: id.to_string(),
+                    scenario: format!("check {id}"),
+                    channel: crate::domain::planning::TaskAcceptanceChannel::Command,
+                    essential,
+                    verification_recipe: None,
+                },
+            )
+            .to_vec();
+        task.acceptance_revision = 1;
+        repository
+            .commit_task_authority_snapshot(
+                workspace.path_str(),
+                PlanningTaskAuthorityCommit {
+                    observed_planning_revision: None,
+                    task_authority: &snapshot.task_authority,
+                    queue_projection: &snapshot.queue_projection,
+                },
+            )
+            .expect("task authority should commit");
+
+        let handoff = planning
+            .runtime
+            .build_sub_session_task_handoff(workspace.path_str(), &queue_head)
+            .expect("the queued task should load");
+
+        for expected in [
+            "[description]\nUpdate the retry code.\n\nKeep the old API.\n",
+            "[acceptance-criteria]\n- (required) check limit\n- (optional) check notes\n",
+        ] {
+            assert!(handoff.prompt.contains(expected), "{}", handoff.prompt);
+        }
+    }
+
     fn decide_auto_follow_skip(
         planning: &PlanningServices,
         projection: &PlanningRuntimeProjection,
@@ -2941,6 +3024,7 @@ mod tests {
             stop_keyword: "stop",
             stop_keyword_matched: false,
             no_file_changes_stop_matched: false,
+            workspace_directory: "/unused",
             runtime_projection: projection,
         };
         mutate(&mut request);

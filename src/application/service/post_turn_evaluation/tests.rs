@@ -815,7 +815,10 @@ fn auto_follow_decision_queues_prompt_with_handoff_provenance() {
         let executor = test_executor();
         let mut context = test_context(ready_projection(Some(queue_task())));
         context.parallel_mode_enabled = true;
-        let request = test_request(context.clone());
+        let workspace = TempPlanningWorkspace::new("auto-follow-queued-handoff");
+        seed_ready_queue_authority(&workspace.path);
+        let mut request = test_request(context.clone());
+        request.workspace_directory = workspace.path.clone();
 
         let decision = executor.auto_follow_decision_from_projection(
             &context,
