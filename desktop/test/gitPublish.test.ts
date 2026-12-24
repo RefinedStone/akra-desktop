@@ -9,7 +9,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { readBranchSummary } from "../src/main/gitBranch";
 import * as gitStatus from "../src/main/gitStatus";
 import { executePullRequest, executePush, planPullRequest, planPush } from "../src/main/gitPublish";
-import type { GhRunner } from "../src/main/githubService";
+import { type GhRunner, GhTimeoutError } from "../src/main/githubService";
 import { canCreatePullRequest, canPush, initialPullRequestDraft, type LoadedSummary } from "../src/renderer/conversation/branchPublish";
 
 describe("push and create a PR", () => {
@@ -230,6 +230,14 @@ describe("push and create a PR", () => {
       throw new Error("a pull request for branch feat/x already exists");
     };
     expect(await executePullRequest(planned.plan, rejected)).toEqual({ ok: false, message: "a pull request for branch feat/x already exists" });
+
+    // 시간 초과는 실패가 아니다. GitHub 이 PR 을 만들었을 수 있으므로 저장한 "PR 없음" 도 버린다.
+    const list = vi.fn<GhRunner>(async () => "[]");
+    await readBranchSummary(root, false, list);
+    const slow = await executePullRequest(planned.plan, async () => { throw new GhTimeoutError("gh 가 120초 안에 끝나지 않았습니다."); });
+    expect(slow).toEqual({ ok: false, message: expect.stringContaining("결과 미확인") });
+    await readBranchSummary(root, false, list);
+    expect(list).toHaveBeenCalledTimes(2);
   });
 });
 
