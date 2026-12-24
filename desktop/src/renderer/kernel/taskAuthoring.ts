@@ -100,7 +100,9 @@ export class TaskAuthoringController {
       : { type: "create_task" as const, task: { ...structuredClone(fields), status: "awaiting_user" as const } };
     const commandJson = JSON.stringify(command);
     const prior = this.attempts.get(workspace);
-    if (prior && (!prior.outcome || prior.outcome.kind === "uncertain" || prior.running || prior.commandJson === commandJson)) {
+    // 확정 거절은 바뀐 것이 없다. 거절한 이유가 풀렸을 수 있으므로 같은 내용도 새 요청으로 보낸다.
+    if (prior && prior.outcome?.kind !== "rejected"
+      && (!prior.outcome || prior.outcome.kind === "uncertain" || prior.running || prior.commandJson === commandJson)) {
       if (prior.commandJson !== commandJson) return Promise.resolve({ kind: "uncertain", message: UNCERTAIN });
       return this.execute(prior);
     }
