@@ -127,6 +127,32 @@ fn rejected_replacement_and_stale_intent_preserve_the_previous_active_connection
 }
 
 #[test]
+fn a_full_operation_history_drops_old_finished_operations_and_keeps_the_active_connection() {
+    let harness = Harness::new();
+    harness.connect("first", 0);
+    let original = harness.active();
+    harness.verifier.reject.store(true, Ordering::SeqCst);
+    for index in 0..MAX_OPERATIONS + 3 {
+        let id = format!("rejected-{index}");
+        let failed = harness.connect(&id, 1);
+        assert_eq!(failed.status, CredentialOperationStatus::Failed);
+    }
+    let ledger = harness.ledger.load(Provider::Linear).unwrap();
+    assert!(ledger.operations.len() < MAX_OPERATIONS);
+    assert_eq!(ledger.operations[0].receipt.operation_id, "first");
+    assert_eq!(harness.active(), original);
+
+    harness.verifier.reject.store(false, Ordering::SeqCst);
+    let replaced = harness.connect("replacement", 1);
+    assert_eq!(replaced.status, CredentialOperationStatus::Committed);
+    let disconnected = harness
+        .service
+        .disconnect(disconnect("disconnect", 2))
+        .unwrap();
+    assert_eq!(disconnected.status, CredentialOperationStatus::Committed);
+}
+
+#[test]
 fn cancel_during_an_os_write_fences_late_completion_and_keeps_the_previous_connection() {
     let harness = Harness::new();
     harness.connect("first", 0);
