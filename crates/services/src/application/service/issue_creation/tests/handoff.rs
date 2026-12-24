@@ -8,6 +8,7 @@ use super::support::{
     CreateBehavior, Fixture, RAW_FIRST, WORKSPACE, intent, issue, location, request, shared_copy,
     snapshot, target,
 };
+use crate::application::port::inbound::issue_draft_port::IssueCreationRestartRequest;
 use crate::application::port::inbound::issue_handoff_port::{
     IssueHandoffPort, IssueHandoffRequest,
 };
@@ -209,4 +210,38 @@ fn creation_handoff_does_not_fall_back_when_the_snapshot_is_unavailable() {
         shared_copy()
     );
     assert_eq!(fixture.creates(), 1);
+}
+
+#[test]
+fn an_acknowledged_uncertain_creation_does_not_block_the_replacement_issue() {
+    let fixture = Fixture::new(CreateBehavior::ApplyAndLoseAnswer);
+    let opened = fixture.service().open(&target()).unwrap();
+    fixture
+        .service()
+        .publish(request(&opened.intent_id, Some(RAW_FIRST)))
+        .unwrap();
+    assert!(
+        handoff(&fixture).handoff_copy(handoff_request()).is_err(),
+        "an uncertain creation still blocks the hand-off"
+    );
+    let next = fixture
+        .service()
+        .restart(&IssueCreationRestartRequest {
+            target: target(),
+            previous_intent_id: opened.intent_id.clone(),
+            acknowledge_uncertain: true,
+        })
+        .unwrap();
+    *fixture.remote.behavior.lock().unwrap() = CreateBehavior::Answer;
+    // Without a Vault adoption, only the creation journal can approve the copy.
+    let mut creation = request(&next.intent_id, None);
+    creation.shared_copy_only = true;
+    let created = intent(fixture.service().publish(creation).unwrap());
+    assert_eq!(created.state, IssueCreationIntentState::Confirmed);
+    assert!(fixture.publish_journal.records.lock().unwrap().is_empty());
+
+    assert_eq!(
+        handoff(&fixture).handoff_copy(handoff_request()).unwrap(),
+        shared_copy()
+    );
 }
