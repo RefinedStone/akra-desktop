@@ -44,6 +44,18 @@ test('small dev PR runs cancel only the same PR and always create the required g
   assert.doesNotMatch(header(pr), /contents: write|pull_request_target/);
 });
 
+test('a partial PR rerun reads the plan and each lane report from the attempt that made them', () => {
+  assert.match(job(pr, 'plan'), /plan_attempt: \$\{\{ github\.run_attempt \}\}/);
+  for (const name of ['rust', 'node', 'gate']) {
+    assert.match(job(pr, name), /name: ci-dev-plan-\$\{\{ github\.run_id \}\}-\$\{\{ needs\.plan\.outputs\.plan_attempt \}\}/, name);
+  }
+  for (const lane of ['rust', 'node']) {
+    assert.match(job(pr, lane), /\n      attempt: \$\{\{ github\.run_attempt \}\}/);
+    assert.ok(job(pr, 'gate').includes(`name: ci-dev-result-${lane}-\${{ github.run_id }}-\${{ needs.${lane}.outputs.attempt }}`));
+  }
+  assert.match(job(pr, 'gate'), /PLAN_ATTEMPT: \$\{\{ needs\.plan\.outputs\.plan_attempt \}\}/);
+});
+
 test('after-merge cancellation groups the branch rather than commit or run', () => {
   assert.match(events(after), /push:[\s\S]*?- dev/);
   assert.match(events(after), /workflow_dispatch:/);

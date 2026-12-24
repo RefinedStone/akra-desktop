@@ -276,6 +276,9 @@ gh run rerun 실제_AFTER_RUN_ID --failed --repo RefinedStone/akra-desktop
 정책이 아직 적용되지 않았거나 원래 계획·보고서를 사용할 수 없으면 **Re-run all jobs**
 또는 새 dispatch로 검증한다. 소스, 검증 기준 또는 계획이 바뀌었을 때도 이 경로를 사용한다.
 
+`Dev PR Checks`도 **Re-run failed jobs**로 실패한 작업만 다시 실행할 수 있다. 각 작업은 자기 attempt를 job output으로
+남긴다. `Dev Gate`는 그 attempt의 계획과 결과 파일을 읽고 같은 계획 해시를 요구한다.
+
 주기 실행은 즉시성을 보장하지 않는 보정 수단이다. dev가 지속적으로 전진해 after 검사가
 끝나지 못하면 병합을 잠시 멈추고 현재 HEAD 검사를 완료시킨다. 자동 merge 규칙을 무한 재시도나
 모든 PR에 대한 임의 대기로 구현하지 않는다. dev와 main의 시간/커밋 간격, 취소 횟수, 큐 대기,

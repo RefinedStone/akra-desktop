@@ -107,7 +107,7 @@ export async function selectBaseline(api, { headSha, sourcePath, policy }) {
     reason: 'no-compatible-complete-successful-first-parent-ancestor' };
 }
 
-export function readLaneReports(directory, runId, attempt) {
+export function readLaneReports(directory, runId, attemptOf) {
   requireCondition(existsSync(directory), 'result directory is missing');
   const reports = [];
   for (const artifact of readdirSync(directory)) {
@@ -119,7 +119,7 @@ export function readLaneReports(directory, runId, attempt) {
     requireCondition(lstatSync(file).isFile() && !lstatSync(file).isSymbolicLink() && lstatSync(file).size <= 2 * 1024 * 1024,
       'invalid lane result file');
     const report = readJson(file);
-    requireCondition(artifact === `ci-dev-result-${report.lane}-${runId}-${attempt}`, 'lane artifact name does not match the run/attempt');
+    requireCondition(artifact === `ci-dev-result-${report.lane}-${runId}-${attemptOf(report.lane)}`, 'lane artifact name does not match the run/attempt');
     requireCondition(files[0] === `${report.lane}.json`, 'lane report filename mismatch');
     const unsigned = { ...report }; delete unsigned.resultHash;
     requireCondition(report.resultHash === digest(unsigned), 'lane result hash mismatch');
@@ -139,19 +139,22 @@ export async function sealEvidence(api, options) {
   const runId = process.env.GITHUB_RUN_ID;
   const runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
   requireCondition(/^[1-9][0-9]*$/.test(runId || '') && Number.isSafeInteger(runAttempt) && runAttempt > 0, 'GitHub run identity required');
-  const planAttempt = stage === 'after' ? Number(process.env.PLAN_ATTEMPT || runAttempt) : runAttempt;
+  const planAttempt = Number(process.env.PLAN_ATTEMPT || runAttempt);
   requireCondition(Number.isSafeInteger(planAttempt) && planAttempt > 0 && planAttempt <= runAttempt, 'invalid plan artifact attempt');
   const run = stage === 'after' ? await api.request(`actions/runs/${runId}`) : null;
   if (stage === 'after') {
     requireCondition(String(run?.id) === runId && run.head_sha === plan.sourceSha && run.head_branch === 'dev' &&
       run.run_attempt === runAttempt, 'API run identity mismatch');
   }
-  const retry = planAttempt < runAttempt ? await api.retryLaneReports(run, plan, planAttempt) : null;
-  const reports = retry ? retry.reports : readLaneReports(options.results, runId, runAttempt);
+  const jobResults = JSON.parse(process.env.NEEDS_JSON || '{}');
+  // Only after-merge evidence is published, so only that stage proves a reused lane from the job history.
+  const retry = stage === 'after' && planAttempt < runAttempt ? await api.retryLaneReports(run, plan, planAttempt) : null;
+  const reports = retry ? retry.reports : readLaneReports(options.results, runId,
+    lane => Number(jobResults[LANE_JOBS[lane]?.id]?.outputs?.attempt || runAttempt));
   const needs = retry ? Object.fromEntries([
     ['plan', AFTER_PLAN], ...Object.values(LANE_JOBS).map(job => [job.id, job.name]),
   ].map(([id, name]) => [id, { result: retry.producers[name].conclusion }]))
-    : JSON.parse(process.env.NEEDS_JSON || '{}');
+    : jobResults;
   validateLaneReports(plan, reports, needs, stage);
   requireCondition(git(['rev-parse', 'HEAD'], options['source-path']).trim() === plan.sourceSha, 'gate source SHA mismatch');
   requireCondition(git(['rev-parse', 'HEAD^{tree}'], options['source-path']).trim() === plan.sourceTreeSha, 'gate source tree mismatch');

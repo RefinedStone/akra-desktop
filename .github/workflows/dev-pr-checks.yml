@@ -23,6 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
+      plan_attempt: ${{ github.run_attempt }}
       transfer_inventory: ${{ steps.plan.outputs.transfer_inventory }}
       rust_required: ${{ steps.plan.outputs.rust_required }}
       node_required: ${{ steps.plan.outputs.node_required }}
@@ -80,6 +81,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.rust_required == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      attempt: ${{ github.run_attempt }}
     timeout-minutes: 35
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/dev
@@ -110,7 +113,7 @@ jobs:
         components: rustfmt,clippy
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
-        name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        name: ci-dev-plan-${{ github.run_id }}-${{ needs.plan.outputs.plan_attempt }}
         path: ci-state
     - name: Prepare compatible Rust cache
       id: cache
@@ -162,6 +165,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.node_required == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      attempt: ${{ github.run_attempt }}
     timeout-minutes: 15
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/dev
@@ -187,7 +192,7 @@ jobs:
         node-version: 22
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
-        name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        name: ci-dev-plan-${{ github.run_id }}-${{ needs.plan.outputs.plan_attempt }}
         path: ci-state
     - name: Install required search tool
       shell: bash
@@ -255,18 +260,25 @@ jobs:
     - if: needs.plan.result == 'success'
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
-        name: ci-dev-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        name: ci-dev-plan-${{ github.run_id }}-${{ needs.plan.outputs.plan_attempt }}
         path: ci-state
-    - name: Download exact lane reports
-      if: needs.plan.result == 'success' && (needs.rust.result == 'success' || needs.node.result == 'success')
+    # A partial rerun keeps the lanes that passed, so each report has the attempt of its own job.
+    - name: Download the exact Rust lane report
+      if: needs.rust.result == 'success'
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
-        pattern: ci-dev-result-*-${{ github.run_id }}-${{ github.run_attempt }}
-        path: results
-        merge-multiple: false
+        name: ci-dev-result-rust-${{ github.run_id }}-${{ needs.rust.outputs.attempt }}
+        path: results/ci-dev-result-rust-${{ github.run_id }}-${{ needs.rust.outputs.attempt }}
+    - name: Download the exact Node lane report
+      if: needs.node.result == 'success'
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: ci-dev-result-node-${{ github.run_id }}-${{ needs.node.outputs.attempt }}
+        path: results/ci-dev-result-node-${{ github.run_id }}-${{ needs.node.outputs.attempt }}
     - name: Verify the complete planned result set
       env:
         NEEDS_JSON: ${{ toJSON(needs) }}
+        PLAN_ATTEMPT: ${{ needs.plan.outputs.plan_attempt }}
         GH_TOKEN: ${{ github.token }}
       shell: bash
       run: |-
