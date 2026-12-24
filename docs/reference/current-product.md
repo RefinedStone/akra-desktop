@@ -906,7 +906,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   or `commit: null` for an unknown sha. `commit` must be a full sha (40 or 64 hexadecimal characters). A diff over
   2 MiB is not read; the answer has `diffTooLarge: true` and an empty `diff`.
   Since plan 27 G3 the Gateway also changes a repository, only through the operation engine
-  (`src/application/service/git_operation.rs`). The operations are `reset` (move the checked-out
+  (`crates/services/src/application/service/git_operation.rs`). The operations are `reset` (move the checked-out
   branch and its worktree to a commit), `move_branch` (move a branch that no worktree has checked
   out), `checkout_branch`, and `checkout_commit` (detached). `akra/git/plan` with `{ cwd, operation }`
   returns a plan and changes nothing: `expectation` (the HEAD position and, for `move_branch` and
@@ -1394,9 +1394,9 @@ The Gateway records the external documents that a thread mentions, without a mod
 - Admin: `src/adapter/inbound/admin_api/`
 - Telegram: `src/adapter/inbound/telegram_bot/`
 - Gateway: `src/adapter/inbound/gateway/`, `crates/outbound/src/adapter/outbound/app_server/gateway_upstream.rs`
-- Work context: `crates/domain/src/domain/work_context.rs`, `src/application/service/work_context.rs`,
+- Work context: `crates/domain/src/domain/work_context.rs`, `crates/services/src/application/service/work_context.rs`,
   `src/adapter/inbound/gateway/context.rs`, `desktop/src/renderer/work/threadDocuments.ts`
-- MCP hub: `src/adapter/inbound/cli/mcp.rs`, `src/application/service/mcp_hub.rs`,
+- MCP hub: `src/adapter/inbound/cli/mcp.rs`, `crates/services/src/application/service/mcp_hub.rs`,
   `crates/outbound/src/adapter/outbound/mcp_hub/`
 - Desktop (in development, plan P2): `desktop/` — Electron shell that connects each window to `akra-gateway`;
   see `desktop/AGENTS.md`. The "Akra" side panel attaches to the repository kernel of the open thread's
@@ -1669,7 +1669,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   without using its failure budget, and stale credential revisions cannot publish a version.
   A changed response displays the existing per-thread "바뀜" mark until read.
   No reverse Desktop version request or credential transfer is used
-  (`src/application/service/provider_work.rs`, `desktop/src/renderer/work/LinearPanel.tsx`,
+  (`crates/services/src/application/service/provider_work.rs`, `desktop/src/renderer/work/LinearPanel.tsx`,
   `crates/domain/src/domain/work_context.rs`).
   The "Projects" view reads one GitHub Project (`owner/number` or its address, kept in the renderer's local
   storage) with `gh api graphql` (`ProjectV2`, `read:project` scope, at most 500 items). It shows the open
@@ -1688,7 +1688,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   without a folder, manual reading uses the current applicable AI policy and grants no automatic
   execution authority. See [the approved-copy contract and evidence](../validation/issue-handoff-approved-copy.md)
   (`desktop/src/renderer/work/githubProjects.ts`, `desktop/src/renderer/work/GitHubProjectPanel.tsx`,
-  `src/adapter/inbound/gateway/issue.rs`, `src/application/service/issue_handoff.rs`).
+  `src/adapter/inbound/gateway/issue.rs`, `crates/services/src/application/service/issue_handoff.rs`).
   The "변경" side panel lists the working-tree changes of the open thread's folder and can stage, unstage, discard,
   or open one file; the main process reads the file's state from git again before it acts, asks before a discard,
   and refuses conflicted files, files with a content filter (LFS), and discarding a folder
@@ -1770,8 +1770,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   a connection closes, the Gateway forgets what it saw on it. Operations wait in one queue per
   repository (all worktrees of a repository share it), so a long operation in one repository does
   not hold another. "되돌리기" of a reset or a checkout shows only in the worktree that ran it.
-- Planning: `src/application/service/planning/`, `crates/domain/src/domain/planning/`
-- Parallel: `src/application/service/parallel_mode/`, `crates/domain/src/domain/parallel_mode/`
+- Planning: `crates/services/src/application/service/planning/`, `crates/domain/src/domain/planning/`
+- Parallel: `crates/services/src/application/service/parallel_mode/`, `crates/domain/src/domain/parallel_mode/`
 - App-server adapter: `crates/outbound/src/adapter/outbound/app_server/`
 - SQLite authority: `crates/outbound/src/adapter/outbound/db/sqlite_planning_authority_adapter.rs`
 

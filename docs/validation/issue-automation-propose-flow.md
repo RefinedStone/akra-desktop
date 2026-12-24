@@ -46,7 +46,7 @@ Rust 회귀는 실제 helper 구현·private IPC·Gateway 검증·SQLite를 한 
 
 현재 후속 기준 `48b6d49a344890fa53fc2c046694e55484b00156`의 [IssuePublishIntentJournalAdapter](../../crates/outbound/src/adapter/outbound/filesystem/issue_publish_intent_journal.rs)는 Windows에서 별도 `windows::PublicationLease`와 private SQLite transaction을 사용한다. 따라서 현재 제품 전체에 Windows publication이 없다고 설명하면 안 된다. 이 변경만으로 실제 Propose 전체 흐름이 검증된 것은 아니다.
 
-#2857에서 [parallel_mode tests 등록부](../../src/application/service/parallel_mode/tests.rs)를
+#2857에서 [parallel_mode tests 등록부](../../crates/services/src/application/service/parallel_mode/tests.rs)를
 Unix/Windows 양쪽으로 열고, policy fixture에 Windows의 실제 owner-private ACL 설정·검증을
 추가했다. ACK 유실 회귀도 Unix의 lock 파일과 Windows의 SQLite reservation 파일을 각각
 확인하며, Windows에 금지된 legacy lock 파일이 생기지 않는지 단언한다. 현재 9개 시나리오는
@@ -238,7 +238,7 @@ full tick의 gate 취득·시험 이슈 action 계산·질문 저장 이벤트�
 - 구현 worker 1회
 - 공식 완료를 반영하는 planning worker 1회 이상
 
-[parallel_mode/orchestrator_loop.rs](../../src/application/service/parallel_mode/orchestrator_loop.rs)의 `run_parallel_dispatch_official_completion`은 [planning worker orchestration](../../src/application/service/planning/worker/orchestration.rs)을 거쳐 [AppServerPlanningWorkerAdapter](../../crates/outbound/src/adapter/outbound/app_server/planning_worker.rs)를 호출한다. [app_server 구현](../../crates/outbound/src/adapter/outbound/app_server/mod.rs)의 `run_hidden_planning_thread_stream`은 실제 모델 턴을 시작한다. 조사 시점의 planning 모델 상수는 `gpt-5.4`다.
+[parallel_mode/orchestrator_loop.rs](../../crates/services/src/application/service/parallel_mode/orchestrator_loop.rs)의 `run_parallel_dispatch_official_completion`은 [planning worker orchestration](../../crates/services/src/application/service/planning/worker/orchestration.rs)을 거쳐 [AppServerPlanningWorkerAdapter](../../crates/outbound/src/adapter/outbound/app_server/planning_worker.rs)를 호출한다. [app_server 구현](../../crates/outbound/src/adapter/outbound/app_server/mod.rs)의 `run_hidden_planning_thread_stream`은 실제 모델 턴을 시작한다. 조사 시점의 planning 모델 상수는 `gpt-5.4`다.
 
 현재 계획 작업자는 같은 app-server 연결에서 모델 목록을 확인한다. `gpt-5.4`가 `medium`을 지원하면 기존 모델을 사용한다. 그 외에는 app-server가 스레드에 적용한 기본 모델을 확인한다. 목록에서 그 모델의 `medium` 지원을 확인한 뒤에만 첫 턴을 시작한다. [모델 호출 없이 확인한 계정 목록과 기본값](https://github.com/RefinedStone/akra-desktop/issues/2555#issuecomment-7573521847)
 

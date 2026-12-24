@@ -12,7 +12,9 @@ GitHub delivery workflow. `AGENTS.md` remains the compact instruction entrypoint
   (package `akra-domain`)
 - `crates/platform/src/`: configuration, diagnostics, private files, local IPC, subprocesses, and the shared
   test helpers (package `akra-platform`)
-- `src/application/service/`: use-case orchestration and control-plane services
+- `crates/services/src/application/service/`: use-case orchestration and control-plane services (package
+  `akra-services`)
+- `src/application/service/`: only the service tests that need outbound adapters or composition
 - `crates/ports/src/application/port/`: adapter-independent boundary contracts (package `akra-ports`)
 - `crates/ports/src/application/port/inbound/`: adapter-facing use-case interfaces and request/response contracts
 - `crates/ports/src/application/port/outbound/`: application-owned integration capability contracts

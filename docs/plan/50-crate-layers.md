@@ -1,6 +1,6 @@
 # 50. 루트 crate 를 계층 crate 로 나누기
 
-상태: **결정됨**. 사람이 Q-50-1 – Q-50-3 을 모두 권장안으로 골랐다 (2026-12-23, §9). C0, C1, C2a, C2b 는 `dev` 에 있다. C3 은 `dev` PR 단계이다. `akra-domain` 으로 옮긴 시험 561 개, `akra-platform` 으로 옮긴 118 개, `akra-ports` 로 옮긴 102 개, `akra-outbound` 로 옮긴 1,912 개 (Windows. Linux 는 2,057 개) 의 이름, 개수, ignored 상태가 이동 전과 같다. · 기준일: 2026-12-23 (Asia/Seoul) · 기준 커밋: `40d2628c5` (`origin/dev`) ·
+상태: **결정됨**. 사람이 Q-50-1 – Q-50-3 을 모두 권장안으로 골랐다 (2026-12-23, §9). C0 – C3 은 `dev` 에 있다. 판정을 통과했다 (§7). C4 는 `dev` PR 단계이다. `akra-domain` 으로 옮긴 시험 561 개, `akra-platform` 으로 옮긴 118 개, `akra-ports` 로 옮긴 102 개, `akra-outbound` 로 옮긴 1,912 개 (Windows. Linux 는 2,057 개), `akra-services` 로 옮긴 982 개 (macOS) 의 이름, 개수, ignored 상태가 이동 전과 같다. · 기준일: 2026-12-23 (Asia/Seoul) · 기준 커밋: `40d2628c5` (`origin/dev`) ·
 관련: [crate 경계](../reference/ci-crate-boundaries.md), [Workspace 결정 기록](../reference/ci-workspace-decision.md), [CI 빌드 비용](../validation/ci-build-cost.md), [실행 소유권 A0](../validation/execution-ownership-a0.md), [아키텍처](../reference/architecture.md)
 
 ## 한 줄 요약
@@ -210,6 +210,17 @@ C3 에서 옮긴 코드의 `cfg(test)` (2026-12-24):
   시험이 확인한다.
 - service 나 composition 이 필요한 시험은 루트의 `src/adapter/outbound/` 에 남는다 (Windows 121 개, Linux 122 개). 시험의 이름은 같다.
 
+C4 에서 옮긴 코드의 `cfg(test)` (2026-12-24):
+
+- 제품 함수 안의 hook 은 `test-support` 에서 켜진다. 값은 thread 마다 있거나 (`parallel_mode` 의 전달, 완료, PR 검사), 시험이 준
+  경로에만 듣거나 (`normalization_recovery`), service 의 필드이다. 시험이 값을 넣지 않으면 제품과 같다.
+- 원자적이지 않은 계획 저장 (`planning/authoring/init.rs`, `planning/repair/reset.rs`) 은 fake 가
+  `allows_non_atomic_planning_authority_rewrite_for_tests()` 로 직접 허용할 때만 한다. 허용하지 않으면 제품과 같은 오류이다.
+- 병렬 작업자의 기본 profile (`orchestrator_loop.rs`) 은 `cfg(test)` 로 남긴다. 열면 제품의 오류가 기본값으로 바뀐다. 루트의 단위
+  시험은 제품 규칙을 쓴다. 그래서 dispatch 를 시험하는 곳은 제품과 같은 profile 저장소를 넣는다.
+- outbound adapter 나 composition 이 필요한 시험은 루트의 `src/application/service/` 에 남는다 (macOS 1,019 개). 시험의 이름은 같다.
+  두 package 의 시험이 함께 쓰는 fixture 는 `akra-services` 의 `test_support` 모듈에 있다.
+
 ### 6.2 확인 증거의 생성 제한이 풀린다
 
 `pub(in crate::...)` 와 `pub(crate)` 는 crate 를 넘지 못한다. port 만 옮기면 생성자를 `pub` 으로 열어야 하고, 그러면 어느
@@ -228,6 +239,10 @@ crate 나 "사용자가 확인했다" 는 증거를 만들 수 있다. [crate �
 - C2b 의 결과: 두 타입의 필드는 private 이고 `Deserialize` 가 없다. 장부 `VaultGrantLedger` 와 trait
   `BrokerVerifiedAction` 은 `pub` 이다. 장부를 새로 만들거나 trait 을 구현하는 일은 컴파일러가 막지 못하므로 경계 시험이
   한 곳으로 고정한다.
+
+- C4 의 결과: composition 이 부르던 `VerifiedWorkOrderAcceptance::from_verified_receipt` 는 `pub` 이다. `akra-services` 를 소비하는
+  package 는 루트뿐이므로 부를 수 있는 범위는 전과 같다. 필드는 private 이다. 병렬 pool 의 `FreshPoolIntegrationTargetProof` 는
+  필드를 열지 않고, 시험용 생성자만 `test-support` 에서 연다.
 
 ### 6.3 C1 의 PR 이 자기 `Dev Gate` 를 통과하지 못한다
 
@@ -290,6 +305,23 @@ C3 에서 정한 native 시험의 범위 (2026-12-24):
 - 그래서 소유 표에 `"nativeTests": "contracts"` 를 적은 package 는 루트처럼 계약 필터만 실행한다. 필터 126 개 (Windows) 가 고르는
   시험은 옮기기 전과 같은 1,121 개이다. 나머지는 전과 같이 Linux 의 workspace 전체 검사가 실행한다. C4 의 `akra-services` 도 같은
   표시가 필요하다.
+
+판정의 결과 (2026-12-24): **통과. C4 로 간다.**
+
+같은 편집 12 건을 C3 앞과 뒤의 `dev` 에 각각 적용한 PR (#3916, #3917) 의 `Dev Rust` 이다. 24 건 모두 cache 는 fallback 이다.
+
+| `Dev Rust` 12 건의 중앙값 | C3 앞 | C3 뒤 |
+| --- | ---: | ---: |
+| Cargo 빌드 | 183.5초 (168 – 235) | 140초 (92 – 161) |
+| 그중 시험 빌드 | 121.5초 | 79.5초 |
+| job 전체 | 258초 (236 – 300) | 198.5초 (153 – 240) |
+| 시험 실행 | 0.36초 (16.5 개) | 0.43초 (143.5 개, 최대 21.8초) |
+
+- 빌드는 24%, job 은 23% 줄었다. C3 뒤에는 어느 실행도 루트의 시험 library 를 빌드하지 않았다.
+- 실행 번호 (앞): 51449628297, 51449648451, 51450646529, 51450773015, 51451646880, 51451782622, 51452574624, 51452777829,
+  51453645012, 51453869841, 51454558802, 51454732588.
+- 실행 번호 (뒤): 51475550766, 51475567869, 51476239858, 51476250152, 51476863147, 51476930354, 51477604461, 51477616770,
+  51478156794, 51478361430, 51478846347, 51479218222.
 
 모든 조각의 공통 조건:
 

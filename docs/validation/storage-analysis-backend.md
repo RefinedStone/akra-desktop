@@ -38,7 +38,7 @@
 `c690571b`와 `3379ca69` 사이에 이어, `d7d165bb`·K `0d639e8f`를 반영한 후속 통합에서도 저장 공간 domain·service·native adapter·공유 service와 해당 composition 파일의 diff가 없음을 확인했습니다. 최신 통합 checkout에서 아래 명령은 종료 코드 0을 반환합니다. native 측정 원시 JSON과 18회 scan·3회 취소의 관측값은 측정 당시 SHA에 그대로 연결하며, 이를 새 통합 커밋에서 다시 측정한 결과로 표시하지 않습니다.
 
 ```text
-git diff --exit-code c690571b HEAD -- src/domain/storage_analysis src/application/service/storage_analysis src/application/service/storage_sharing src/adapter/outbound/storage_analysis src/composition/storage_extension.rs src/composition/storage_extension src/composition/repository_kernel/storage.rs
+git diff --exit-code c690571b HEAD -- src/domain/storage_analysis crates/services/src/application/service/storage_analysis crates/services/src/application/service/storage_sharing src/adapter/outbound/storage_analysis src/composition/storage_extension.rs src/composition/storage_extension src/composition/repository_kernel/storage.rs
 ```
 
 ### 중간 이력 — 최종 게이트가 아님
@@ -99,7 +99,7 @@ git diff --exit-code c690571b HEAD -- src/domain/storage_analysis src/applicatio
 | [A3 #2633](https://github.com/RefinedStone/codex-exec-loop/issues/2633) | 동일 스키마·CLI 경로, `--thread-id` 서버 확인, scope-first 조회·hotspot 계산, HMAC cursor, 기본 10/요청 최대 100, 실제 페이지 최대 20·64KiB, 생략 표시를 구현했습니다. | 전용 신규 MCP 어댑터는 없습니다. CLI는 발급된 grant를 읽으며 preview와 create를 서로 다른 단발 연결에서 이어 붙이지 않습니다. |
 | [A4 #2634](https://github.com/RefinedStone/codex-exec-loop/issues/2634) | 근거 참조의 host/thread/grant/snapshot/revision/node를 검사하고 허용 조상을 반환합니다. 같은 이름 검색으로 대체하지 않습니다. | 최신 사용자 탐색만 선택·초점을 변경하는 Desktop 동작과 키보드 왕복은 Desktop 검증 기록에서 따로 확인합니다. backend resolve 성공만으로 UI 검증을 통과시키지 않습니다. |
 
-소스: [공유 서비스](../../src/application/service/storage_sharing/mod.rs), [공유 projection](../../src/application/service/storage_sharing/projection.rs), [공유 테스트](../../src/application/service/storage_sharing/tests.rs), [실제 등록 서비스 통합 시험](../../src/composition/storage_extension/tests.rs), [CLI thread 확인](../../crates/outbound/src/adapter/outbound/extension_gateway_client.rs).
+소스: [공유 서비스](../../crates/services/src/application/service/storage_sharing/mod.rs), [공유 projection](../../crates/services/src/application/service/storage_sharing/projection.rs), [공유 테스트](../../crates/services/src/application/service/storage_sharing/tests.rs), [실제 등록 서비스 통합 시험](../../src/composition/storage_extension/tests.rs), [CLI thread 확인](../../crates/outbound/src/adapter/outbound/extension_gateway_client.rs).
 
 ### V — 증거와 측정
 
@@ -121,7 +121,7 @@ git diff --exit-code c690571b HEAD -- src/domain/storage_analysis src/applicatio
 - 다른 host/thread/activation, 범위 밖·없는 node, 변조·다른 grant cursor, 외부 부모·사유 문자열, 긴 이름과 응답 예산을 검사합니다.
 - 조회 I/O 및 최종 snapshot 확인 중 revoke, preview 도중 새 scan, 대화 이동, 이전 snapshot 정리를 barrier로 재현합니다.
 
-근거: [domain 시험](../../crates/domain/src/domain/storage_analysis/mod.rs), [threshold 시험](../../crates/domain/src/domain/storage_analysis/hotspots.rs), [adapter fixture](../../crates/outbound/src/adapter/outbound/storage_analysis/tests.rs), [공유 fixture](../../src/application/service/storage_sharing/tests.rs).
+근거: [domain 시험](../../crates/domain/src/domain/storage_analysis/mod.rs), [threshold 시험](../../crates/domain/src/domain/storage_analysis/hotspots.rs), [adapter fixture](../../crates/outbound/src/adapter/outbound/storage_analysis/tests.rs), [공유 fixture](../../crates/services/src/application/service/storage_sharing/tests.rs).
 
 ### 실제 작은 Windows fixture
 
