@@ -161,7 +161,7 @@ pub(super) enum CreateBehavior {
 }
 
 pub(super) struct FakeRemote {
-    behavior: CreateBehavior,
+    pub(super) behavior: Mutex<CreateBehavior>,
     pub(super) creates: AtomicUsize,
     pub(super) updates: AtomicUsize,
     pub(super) reads: AtomicUsize,
@@ -176,7 +176,7 @@ pub(super) struct FakeRemote {
 impl FakeRemote {
     fn new(behavior: CreateBehavior) -> Self {
         Self {
-            behavior,
+            behavior: Mutex::new(behavior),
             creates: AtomicUsize::new(0),
             updates: AtomicUsize::new(0),
             reads: AtomicUsize::new(0),
@@ -205,27 +205,28 @@ impl IssueCreatePort for FakeRemote {
 
     fn create_issue(&self, request: IssueCreateRequest) -> Result<IssueCreateResponse> {
         self.creates.fetch_add(1, Ordering::SeqCst);
+        let behavior = *self.behavior.lock().unwrap();
         self.posts.lock().unwrap().push(request.clone());
         request.ensure_authorized()?;
         if let Some(before_create) = self.before_create.lock().unwrap().clone() {
             before_create();
         }
-        if self.behavior == CreateBehavior::FailWithoutApply {
+        if behavior == CreateBehavior::FailWithoutApply {
             bail!("remote connection failed without a usable response")
         }
         self.snapshots
             .lock()
             .unwrap()
             .insert(7, snapshot(issue(), request.shared_copy.clone()));
-        if self.behavior == CreateBehavior::ApplyAndLoseAnswer {
+        if behavior == CreateBehavior::ApplyAndLoseAnswer {
             bail!("remote issue was created but the response was lost")
         }
         let mut created = location();
         let mut published_copy = request.shared_copy;
-        if self.behavior == CreateBehavior::WrongRepositoryAnswer {
+        if behavior == CreateBehavior::WrongRepositoryAnswer {
             created.issue.repository_id = "R_OTHER".to_string();
         }
-        if self.behavior == CreateBehavior::WrongCopyAnswer {
+        if behavior == CreateBehavior::WrongCopyAnswer {
             published_copy.body = "Contradictory response".to_string();
         }
         Ok(IssueCreateResponse {
