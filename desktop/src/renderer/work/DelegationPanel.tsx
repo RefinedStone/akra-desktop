@@ -198,15 +198,21 @@ function DelegationRow({ task, note, selected, select }: { task: DelegationSumma
 }
 
 type DelegationTarget = { mode: DelegatedChatSession["mode"]; chatUrl: string };
-/** `sent` 는 마지막으로 낸 요청이다. 답을 잃은 뒤 같은 글을 같은 대상에 다시 내면 같은 키를 쓴다. */
-type DelegationForm = DelegationTarget & { text: string; sent?: { text: string; target: string; key: string } };
+/** `id` 는 초안 하나의 이름이다. 접수되어 초안을 지우면 다음 초안은 새 이름을 받는다. */
+type DelegationForm = DelegationTarget & { text: string; id: string };
+
+/** 답을 잃은 뒤 같은 초안의 같은 글을 같은 대상에 다시 내면 같은 키이다. 글에서 만들므로 앱을 다시 켜도 같다. */
+async function submissionKey(id: string, text: string, target: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([text, target])));
+  return `${id}-${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
 
 /** `changes` 는 커널이 위임이 바뀔 때마다 올리는 수이다. 바뀌면 목록과 고른 위임을 다시 읽는다. `retry` 는 커널에 붙지 못했을 때만 있다. */
 export function DelegationPanel({ workspace, actions, changes, ready, message, retry }: { workspace: string | null; actions: DelegationActions; changes: number; ready: boolean; message: string; retry?: (() => void) | undefined }) {
   const draftKey = `delegation:${workspace ?? ""}`;
   // 접수한 뒤에도 고른 대상은 패널을 닫을 때까지 남는다.
   const [lastTarget, setLastTarget] = useState<DelegationTarget>({ mode: "new", chatUrl: "" });
-  const form: DelegationForm = useFormDraft<DelegationForm>(draftKey) ?? { ...lastTarget, text: "" };
+  const form: DelegationForm = useFormDraft<DelegationForm>(draftKey) ?? { ...lastTarget, text: "", id: crypto.randomUUID() };
   const { text: draft, mode, chatUrl } = form;
   const edit = (change: Partial<DelegationForm>) => setFormDraft(draftKey, { ...form, ...change });
   const [selected, setSelected] = useState<string | null>(null);
@@ -238,11 +244,9 @@ export function DelegationPanel({ workspace, actions, changes, ready, message, r
     const target = mode === "continue" ? chatUrl.trim() : "";
     if (mode === "continue" && !CHAT_CONVERSATION.test(target)) return;
     void submitAction.run(async () => {
-      const sent = form.sent?.text === text && form.sent.target === target ? form.sent : { text, target, key: crypto.randomUUID() };
-      edit({ sent });
       const submitted = useUiStore.getState().drafts[draftKey];
       const session: DelegatedChatSession = mode === "continue" ? { mode, chatUrl: target } : { mode };
-      const id = await actions.submit(text, session, sent.key);
+      const id = await actions.submit(text, session, await submissionKey(form.id, text, target));
       setLastTarget({ mode, chatUrl });
       // 기다리는 동안 패널을 다시 열고 고친 글은 지우지 않는다.
       if (useUiStore.getState().drafts[draftKey] === submitted) setFormDraft(draftKey, null);

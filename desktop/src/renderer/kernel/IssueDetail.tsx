@@ -83,13 +83,6 @@ function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, bus
     if (decisions.length !== drafts.decisions.length || steer !== drafts.steer) saveDrafts({ decisions, steer });
     setControls((previous) => previous.basis === basis ? previous : { basis, steering, cancelling });
   }, [current, missing, basis, drafts]);
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  // 패널을 닫은 뒤에 온 답은 `unavailable` 이다. 접수된 지시가 다시 연 칸에 남아 두 번 나가지 않게 보낸 것으로 본다.
-  const intervene: typeof onIntervene = async (action, text, confirm) => {
-    const outcome = await onIntervene(action, text, confirm);
-    return outcome === "unavailable" && !mounted.current ? "succeeded" : outcome;
-  };
   const [openingOriginal, setOpeningOriginal] = useState(false);
   const [originalError, setOriginalError] = useState<string | null>(null);
   const item = current?.item ?? null;
@@ -193,7 +186,7 @@ function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, bus
         </div>
       )}
       </div>
-      {form && <IssueInterventions detail={form} busy={busy} stale={stale} onIntervene={intervene} onOpenConversation={onOpenConversation} draft={{ message, steering, cancelling }} onDraftChange={(draft, submitted) => {
+      {form && <IssueInterventions detail={form} busy={busy} stale={stale} onIntervene={onIntervene} onOpenConversation={onOpenConversation} draft={{ message, steering, cancelling }} onDraftChange={(draft, submitted) => {
         // 늦은 성공은 새 입력이나 다시 연 확인 폼을 덮지 않는다. 그사이에 패널을 닫았어도 보낸 지시는 지운다.
         const latest = formDraft<IssueDrafts>(draftKey) ?? NO_DRAFTS;
         if (!submitted || (latest.steer?.basis === basis && latest.steer.message === submitted.message)) {

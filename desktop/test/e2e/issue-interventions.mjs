@@ -154,11 +154,15 @@ const kernel = {
     }
     assert.deepEqual(command.issue, issue);
     assert.match(command.command_id, /^[0-9a-f-]{36}$/);
+    const held = heldInterventionReply;
+    heldInterventionReply = null;
+    if (held) held.requested = true;
+    const late = held ? { replyAfter: held.replyAfter } : {};
     if (nextInterventionFailure) {
       const failure = nextInterventionFailure;
       nextInterventionFailure = null;
-      if (failure === "connection") return { error: { code: -32013, message: "fixture Gateway 응답을 확인하지 못했습니다." } };
-      return { result: failure === "rejected"
+      if (failure === "connection") return { ...late, error: { code: -32013, message: "fixture Gateway 응답을 확인하지 못했습니다." } };
+      return { ...late, result: failure === "rejected"
         ? { processed: false, rejection: { reason: "issue_automation_off", message: "fixture 요청이 거절됐습니다.", next: [] } }
         : { processed: false, failure: "fixture 작업자 응답을 확인하지 못했습니다." } };
     }
@@ -170,16 +174,10 @@ const kernel = {
     if (command.type === "untrack_issue") control.tracked = false;
     if (command.type !== "steer_issue") control.authorization_epoch++;
     revision++;
-    const reply = { result: { processed: true, result: { type: "issue_intervened", receipt: {
+    return { ...late, result: { processed: true, result: { type: "issue_intervened", receipt: {
       issue, command_id: command.command_id, action: command.type, work_order_id: "work-order-fixture",
       authorization_epoch: control.authorization_epoch, changed: true, delivery: command.type === "steer_issue" ? nextDelivery : null,
     } } } };
-    if (!heldInterventionReply) return reply;
-    const held = heldInterventionReply;
-    heldInterventionReply = null;
-    held.requested = true;
-    // 같은 socket의 후속 resync 읽기를 늦은 응답이 도착했다는 bounded barrier로 쓴다.
-    return { ...reply, replyAfter: held.replyAfter, events: [{ type: "resync" }] };
   },
 };
 const endpoint = fake.uniqueTestEndpoint();
@@ -459,13 +457,16 @@ try {
   assert.equal(await currentCard().getByTestId("issue-decision-note").inputValue(), draftNote);
   assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), draftMessage);
   assert.equal(await panel.getByTestId("issue-steer-send").isEnabled(), true);
-  const reopenIssue = async () => {
+  const reopenWhileSending = async () => {
     await clickTool(page, "issues-toggle");
     await panel.waitFor({ state: "detached" });
     await clickTool(page, "issues-toggle");
     await panel.getByTestId("issues-title").click();
-    const steer = panel.getByTestId("issue-action-steer_issue");
-    await until(async () => await steer.count() === 1 && await steer.isEnabled(), "the reopened issue");
+    await panel.getByTestId("issue-action-steer_issue").waitFor();
+  };
+  const reopenIssue = async () => {
+    await reopenWhileSending();
+    await until(async () => await panel.getByTestId("issue-action-steer_issue").isEnabled(), "the reopened issue");
   };
   await reopenIssue();
   assert.equal(await currentCard().locator('input[value="approve"]').isChecked(), true, "closing the panel keeps the answer");
@@ -754,38 +755,34 @@ try {
     await panel.getByTestId("issue-steer-message").fill("이전 선택에서 보낸 지시");
     await panel.getByTestId("issue-steer-send").click();
     await until(() => held.requested, "the delayed intervention receipt");
-    assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), "이전 선택에서 보낸 지시");
     try {
-      await clickTool(page, "issues-toggle");
-      await panel.waitFor({ state: "detached" });
       if (changedBasis) control = { ...control, authorization_epoch: control.authorization_epoch + 1 };
       revision++;
-      await clickTool(page, "issues-toggle");
-      await panel.getByTestId("issues-title").click();
-      await until(async () => await action("steer_issue").isEnabled());
-      if (changedBasis) await act("steer_issue");
-      assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), changedBasis ? "" : "이전 선택에서 보낸 지시");
-      const freshMessage = changedBasis ? "새 기준에서 작성한 지시" : "같은 기준에서 새로 작성한 지시";
-      await panel.getByTestId("issue-steer-message").fill(freshMessage);
-      const detailReads = requests.filter((entry) => entry.params.query?.type === "issue").length;
+      await reopenWhileSending();
+      if (changedBasis) assert.equal(await panel.getByTestId("issue-steer-message").count(), 0, "a new basis drops the old instruction");
+      else {
+        assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), "이전 선택에서 보낸 지시");
+        assert.equal(await panel.getByTestId("issue-steer-send").isDisabled(), true, "the reopened panel cannot send it twice");
+      }
       held.release();
-      await until(async () => requests.filter((entry) => entry.params.query?.type === "issue").length > detailReads
-        && await panel.getByTestId("issue-steer-send").isEnabled(), "the resync after a late receipt");
-      assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), freshMessage);
+      await until(async () => await action("steer_issue").isEnabled(), "the panel after a late receipt");
+      if (changedBasis) await act("steer_issue");
+      await until(async () => await panel.getByTestId("issue-steer-message").inputValue() === "", "a sent instruction leaves the reopened form");
       assert.equal(commandRequests("steer_issue").length, before + 1);
     } finally {
       held.release();
     }
   }
-  const lateReply = holdNextInterventionReply();
-  await panel.getByTestId("issue-steer-message").fill("닫은 뒤에 접수되는 지시");
+  const lateRefusal = holdNextInterventionReply();
+  nextInterventionFailure = "rejected";
+  await panel.getByTestId("issue-steer-message").fill("닫은 뒤에 거절되는 지시");
   await panel.getByTestId("issue-steer-send").click();
-  await until(() => lateReply.requested, "the intervention that ends after the panel closes");
-  await reopenIssue();
-  assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), "닫은 뒤에 접수되는 지시");
-  lateReply.release();
-  await until(async () => await panel.getByTestId("issue-steer-message").inputValue() === "", "a sent instruction leaves the reopened form");
-  console.log("PASS pending submission preserves its draft and a late success cannot erase a newer draft or basis");
+  await until(() => lateRefusal.requested, "the intervention that is refused after the panel closes");
+  await reopenWhileSending();
+  lateRefusal.release();
+  await until(async () => await panel.getByTestId("issue-steer-send").isEnabled() && await panel.getByTestId("issues-error").count() === 1, "the late refusal");
+  assert.equal(await panel.getByTestId("issue-steer-message").inputValue(), "닫은 뒤에 거절되는 지시", "a refused instruction stays");
+  console.log("PASS a pending instruction cannot be sent twice from a reopened panel; a late receipt clears it and a late refusal keeps it");
 
 
   await clickTool(page, "issues-toggle");
