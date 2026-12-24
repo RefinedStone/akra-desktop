@@ -56,7 +56,7 @@ service, adapter, composition, core를 참조하지 않는다 (plan 50 Q-50-1). 
 - `BrokerVerifiedAction`과 `VaultGrantLedger`는 다른 crate가 쓰므로 `pub`이다. 누가 구현하고 만드는지는
   컴파일러가 막지 못한다. `tests/architecture_boundaries/gateway_surfaces.rs`가 한 곳으로 고정한다.
 - 계층 crate의 `test-support` feature는 다른 crate의 시험이 쓰는 항목을 더하기만 한다. 동작을 바꾸지
-  않는다. 제품 함수 안의 hook은 시험이 자기 thread에 값을 넣을 때만 일한다. root는 dev-dependency에서만 켠다.
+  않는다. 제품 함수 안의 hook은 시험이 값을 넣을 때만 일한다. 값은 thread, 경로, service 필드 중 하나로 구분한다. root는 dev-dependency에서만 켠다.
 - 의존 crate에서는 `cfg(test)`가 꺼진다. root의 단위시험에만 필요한 규칙은 root의 `cfg(test)`가 고른다
   (`src/git_subprocess.rs`). feature로 고르지 않는다.
 - 제품 버전은 root `Cargo.toml`의 `[workspace.package]`가 정한다. root와 계층 crate는
