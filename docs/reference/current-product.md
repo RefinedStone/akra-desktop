@@ -1717,7 +1717,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   The "Projects" view reads one GitHub Project (`owner/number` or its address, kept in the renderer's local
   storage) with `gh api graphql` (`ProjectV2`, `read:project` scope, at most 500 items). It shows the open
   issues, pull requests, and drafts grouped by the Status field and counts the closed ones. The repository
-  filter starts at the `origin` of the open thread's folder. Hand-off of an issue fills the composer with the
+  filter starts at the `origin` of the open thread's folder. Every hand-off to the new-thread screen adds its text after a
+  prompt that is already typed there. Hand-off of an issue fills the composer with the
   shared copy of the issue title and body and a `Closes owner/name#N` request, and picks the first workspace
   folder whose `origin` is the issue's repository; without one, sending asks for a folder. Comments are not
   included. The shared copy comes from the Gateway method `akra/issue/handoffCopy` (params
