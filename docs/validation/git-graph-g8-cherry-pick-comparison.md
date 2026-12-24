@@ -24,7 +24,7 @@ topological 순서, `git cherry`, `merge-tree` 분류를 재현한다. 기존 �
 | 기준 ref 이동 | 예상 이전 SHA로 ref 갱신을 시도하니 Git이 요청을 거부했고 이동한 ref를 보존했다. |
 | 체크아웃된 ref 갱신 | ref 갱신은 성공했다. 새 `HEAD`와 이전 인덱스 사이에 차이가 생겼다. |
 
-현재 [서비스](../../src/application/service/git_operation/sequence_start.rs)는 보호 규칙과
+현재 [서비스](../../crates/services/src/application/service/git_operation/sequence_start.rs)는 보호 규칙과
 작업 일지를 사용해 시작 위치와 각 커밋을 확인한다. 이 경로를 유지하면 기준 ref가 움직였을 때의
 중단, 충돌 일시정지, 그룹 복구 계약을 계속 쓸 수 있다. G8 후보는 제품에 연결하지 않는다.
 

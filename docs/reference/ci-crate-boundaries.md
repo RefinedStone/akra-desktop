@@ -12,6 +12,7 @@
 | akra-platform | 설정, 진단, private 파일·SQLite·IPC, subprocess, Git 실행 감사, Gateway 주소, 사용자 자원 위치와 함께 있는 단위시험 | `crate::` 경로 재노출. `install_runtime_roots`. 단위시험이 쓰는 Git 실행 규칙의 선택 |
 | akra-ports | service와 adapter의 약속: trait, 요청, 응답 (`crates/ports/src/application/port/`), 확인 증거와 발급 장부, 함께 있는 단위시험 | `crate::application::port` 재노출 한 줄. 약속의 구현과 조립 |
 | akra-outbound | 바깥 시스템의 adapter: Codex, SQLite, 파일, Git, GitHub 등 (`crates/outbound/src/adapter/outbound/`) 과 함께 있는 단위시험 | `crate::adapter::outbound` 재노출. service나 composition이 필요한 단위시험 (`src/adapter/outbound/`). `install_runtime_roots` |
+| akra-services | 유스케이스와 순서 (`crates/services/src/application/service/`) 와 함께 있는 단위시험 | `crate::application::service` 재노출. outbound나 composition이 필요한 단위시험 (`src/application/service/`). 조립 |
 | akra-issue-core | issue_work/policy/template/markdown/validation/masking/secret_spans/review/publish_intent/creation와 함께 있는 단위시험 | 파일 읽기 Port, provider/DB/Vault adapter, 게시/승인 서비스 |
 | akra-native | 프로세스 생존, 신뢰 실행 파일, private 파일/디렉터리 identity 원시부와 OS 계약시험 | 제품 설정·조립. SQLite 연결과 제품 정책은 akra-platform에 있다 |
 | akra-verification | 독립 가능한 evidence/verification 규칙·요청·결과와 fake Port 시험 | pool/issue admission/Kernel owner 및 저장소 조립 |
@@ -45,6 +46,11 @@ service, adapter, composition, core를 참조하지 않는다 (plan 50 Q-50-1). 
   부르고, 그 폴더에는 시험만 둔다. 경계 시험이 둘 다 확인한다.
 - `src/adapter/outbound/mod.rs`의 시험 모듈은 재노출한 모듈과 같은 경로를 쓴다. 그래서 나뉜 시험의 이름이 옮기기
   전과 같다. 두 package에 같은 이름의 시험을 두지 않는다.
+- `akra-services`는 `akra-domain`, `akra-platform`, `akra-ports`, `akra-issue-core`, `akra-verification`만 소비한다.
+  outbound를 dev-dependency로도 넣지 않는다. root의 `src/application/service/mod.rs`에는 outbound와 같은 규칙을
+  쓴다. `src/test_utils.rs`는 이 package의 `instant_replay` 도우미를 재노출한다.
+- 두 package의 시험이 함께 쓰는 fixture는 `test_support` 모듈에 둔다. 경계 시험이 이 모듈을 시험 코드로 보므로,
+  선언에는 `any(test, feature = "test-support")`가 있어야 한다. 이것도 경계 시험이 확인한다.
 - `VaultUserConfirmation`과 `VerifiedHumanConfirmation`은 `akra-ports` 밖에서 만들거나 역직렬화할 수 없다.
   `crates/ports/src/lib.rs`의 컴파일 실패 시험이 확인한다. 거절되는 예제마다 컴파일되는 대조 예제가 있다.
 - `BrokerVerifiedAction`과 `VaultGrantLedger`는 다른 crate가 쓰므로 `pub`이다. 누가 구현하고 만드는지는

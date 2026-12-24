@@ -10,7 +10,8 @@
 - `src/core/`: headless app command/effect/completion/snapshot runtime
 - `crates/domain/src/domain/`: 순수 conversation, session, planning, parallel, terminal, review model (package `akra-domain`)
 - `crates/platform/src/`: 설정, 진단, private 파일, 로컬 IPC, subprocess 와 공용 시험 도우미 (package `akra-platform`)
-- `src/application/service/`: use-case orchestration과 control-plane service
+- `crates/services/src/application/service/`: use-case orchestration과 control-plane service (package `akra-services`)
+- `src/application/service/`: outbound adapter나 composition이 필요한 service 시험만 둔다
 - `crates/ports/src/application/port/`: adapter와 독립적인 application 경계 계약 (package `akra-ports`)
 - `crates/ports/src/application/port/inbound/`: adapter-facing use-case interface와 request/response 계약
 - `crates/ports/src/application/port/outbound/`: application 소유 integration capability 계약

@@ -33,7 +33,7 @@ Unsupported execution profiles hold viewing; see [Desktop restore window](#deskt
 
 - `VaultGrantLedger` (`crates/ports/src/application/port/vault_unlock_grant.rs`) is the only code that makes a
   `VaultUserConfirmation`, and only from a live grant. `EvidenceVaultUnlockService`
-  (`src/application/service/evidence_vault_unlock.rs`) is the only owner of a ledger; a boundary test
+  (`crates/services/src/application/service/evidence_vault_unlock.rs`) is the only owner of a ledger; a boundary test
   enforces this. Adapters, core, and composition cannot construct a confirmation.
 - A viewing session starts with `begin_session` and ends with `end_session` or when the process
   stops. Sessions are held in memory only.
