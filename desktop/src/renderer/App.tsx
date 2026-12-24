@@ -570,6 +570,7 @@ export function App() {
   const goalsEnabled = sessionHostKey.split(",").includes(CHATGPT_POC_HOST) && writeHostKey.split(",").includes(CHATGPT_POC_HOST);
   useObserveGoals(remoteSessions, goalsEnabled, view === "fleet" || (view === "remote" && remoteHost === CHATGPT_POC_HOST));
   // 목표 패널은 ChatGPT 대화를 볼 때에만 있다 (plan 51). 그리기 전에 닫아서 빈 패널이 보이지 않게 한다.
+  const dotJobsShown = useDotJobs((state) => state.status !== null);
   const goalVisible = goalsEnabled && view === "remote" && remoteHost === CHATGPT_POC_HOST;
   useLayoutEffect(() => {
     if (panel === "goal" && !goalVisible) useUiStore.setState({ panel: null, panelMaximized: false });
@@ -1470,7 +1471,7 @@ export function App() {
       {chatStart && chatSession && <NewChatDialog start={chatStart} session={chatSession}
         create={createChat} close={() => setChatStart(null)} />}
       {overlay === "palette" && <CommandPalette startChat={startChat} onOpenThread={openThread}
-        panels={availablePanels({ goal: goalVisible, delegation: delegationEnabled, dotJobs: useDotJobs.getState().status !== null, extensions: enabledExtensions })} />}
+        panels={availablePanels({ goal: goalVisible, delegation: delegationEnabled, dotJobs: dotJobsShown, extensions: enabledExtensions })} />}
       {overlay === "shortcuts" && <ShortcutsDialog />}
       {overlay === "settings" && <SettingsDialog chatSetup={setup && {
         label: setup === "goal" ? "목표 시작" : "ChatGPT로 대화",
