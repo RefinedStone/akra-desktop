@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { command, type CommandId, COMMANDS, commandForKey, commandMatches, PALETTE_ORDER } from "../../shared/commands";
 import { Icon, type IconName } from "../design/icons";
 import type { Panel } from "../extensions/panelDefinitions";
@@ -91,6 +91,13 @@ export function CommandPalette({ onOpenThread, startChat, panels }: {
   const folders = useDesktopStore((state) => state.folders);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
+  const list = useRef<HTMLUListElement>(null);
+  // 포커스는 입력에 남으므로 브라우저가 고른 줄을 따라 스크롤하지 않는다. 스크롤로 줄이 마우스 밑에 와도 고르지 않게
+  // 줄은 mouseenter 가 아니라 mousemove 로 고른다.
+  const move = (index: number) => {
+    setCursor(index);
+    list.current?.children[index]?.scrollIntoView({ block: "nearest" });
+  };
   const entries = useMemo(() => {
     const chat: PaletteEntry[] = [
       { id: "chatgpt-new", icon: "message", label: "ChatGPT로 대화", hint: "새 대화", run: () => startChat("chat") },
@@ -121,15 +128,15 @@ export function CommandPalette({ onOpenThread, startChat, panels }: {
             placeholder="스레드 이름이나 명령을 입력하십시오"
             onChange={(event) => {
               setQuery(event.target.value);
-              setCursor(0);
+              move(0);
             }}
             onKeyDown={(event) => {
               if (event.key === "ArrowDown") {
                 event.preventDefault();
-                setCursor(Math.min(cursor + 1, entries.length - 1));
+                move(Math.min(cursor + 1, entries.length - 1));
               } else if (event.key === "ArrowUp") {
                 event.preventDefault();
-                setCursor(Math.max(cursor - 1, 0));
+                move(Math.max(cursor - 1, 0));
               } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                 run(entries[cursor]);
               }
@@ -137,10 +144,10 @@ export function CommandPalette({ onOpenThread, startChat, panels }: {
           />
           <kbd>esc</kbd>
         </div>
-        <ul>
+        <ul ref={list}>
           {entries.map((entry, index) => (
             <li key={entry.id}>
-              <button type="button" className={index === cursor ? "selected" : undefined} onMouseEnter={() => setCursor(index)} onClick={() => run(entry)}>
+              <button type="button" className={index === cursor ? "selected" : undefined} onMouseMove={() => setCursor(index)} onClick={() => run(entry)}>
                 <Icon name={entry.icon} />
                 <span>{entry.label}</span>
                 <span className="palette-hint">{entry.hint}</span>
