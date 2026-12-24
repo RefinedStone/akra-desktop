@@ -145,16 +145,16 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
         ...hintField(delegationReasonHint(delegation.reason)),
         result: text ?? undefined,
         attempts: delegation.attempts?.map((item) => [
-          backendName(item.backend), item.delivery, item.phase, item.reason,
-          item.recovery && `복구 ${item.recovery}${item.resumes === undefined ? "" : ` (${item.resumes}회)`}`,
+          backendName(item.backend), delegationWord(item.delivery), delegationWord(item.phase), item.reason && delegationWord(item.reason),
+          item.recovery && item.recovery !== "none" && `복구 ${delegationWord(item.recovery)}${item.resumes === undefined ? "" : ` (${item.resumes}회)`}`,
         ].filter(Boolean).join(" · ")),
         fallbacks: delegation.fallbacks?.map(({ from, to, reason, at }) =>
-          `${backendName(from)} → ${backendName(to)} · ${reason} · ${new Date(at).toISOString()}`,
+          `${backendName(from)} → ${backendName(to)} · ${delegationWord(reason)} · ${new Date(at).toLocaleString()}`,
         ),
         evidence: delegation.attempts?.flatMap((item) => item.observations.map((evidence) => ({
-          source: evidence.source,
+          source: delegationWord(evidence.source),
           observedAt: new Date(evidence.at).toISOString(),
-          text: `${evidence.delivery} · ${evidence.phase}`,
+          text: `${delegationWord(evidence.delivery)} · ${delegationWord(evidence.phase)}`,
         }))),
       };
     },

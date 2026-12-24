@@ -2044,10 +2044,8 @@ mod tests {
 
     #[test]
     fn explicit_parallel_command_accepts_then_reports_readiness_failure_without_replaying() {
-        use crate::adapter::inbound::kernel_protocol::{
-            CommandRequest, KernelCommand, KernelCommandInput,
-        };
         use crate::domain::kernel_event::OperationReceipt;
+        use crate::kernel_protocol::{CommandRequest, KernelCommand, KernelCommandInput};
 
         // Real readiness rejects this missing repository. No test hook forces the mode on/off.
         let workspace = crate::test_utils::platform_safe_temp_dir()

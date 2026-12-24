@@ -4,7 +4,7 @@
 mod goals;
 #[cfg(test)]
 mod recovery_baseline;
-use crate::application::port::outbound::goal_port::GoalControllerPort;
+use crate::application::port::outbound::goal_port::GoalTurnGuardPort;
 use std::sync::Arc;
 
 use std::collections::{HashMap, HashSet};
@@ -55,13 +55,14 @@ const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/
 pub(super) type ConnectionId = u64;
 
 pub struct ChatgptShimState {
-    pub(super) goals: Option<Arc<dyn GoalControllerPort>>,
+    pub(super) goals: Option<Arc<dyn GoalTurnGuardPort>>,
+    /// The signal of the goal host for a turn that ended or a client that joined.
+    pub(super) wake_goals: Option<Box<dyn Fn() + Send + Sync>>,
     pub(super) owner: Option<
         std::sync::Weak<
             dyn crate::application::port::outbound::chat_page_driver_port::ChatPageDriverPort,
         >,
     >,
-    pending_plan_account: Option<String>,
     activity: HashMap<String, crate::domain::goal::Activity>,
     observation: std::cell::RefCell<super::observation::ObservationReader>,
     store: ChatgptShimStore,
@@ -181,8 +182,8 @@ impl ChatgptShimState {
             .collect();
         Ok(Self {
             goals: None,
+            wake_goals: None,
             owner: None,
-            pending_plan_account: None,
             activity: HashMap::new(),
             observation: Default::default(),
             store,
@@ -207,7 +208,15 @@ impl ChatgptShimState {
     pub fn connect(&mut self, outbox: UnboundedSender<String>) -> ConnectionId {
         self.next_connection += 1;
         self.connections.insert(self.next_connection, outbox);
+        self.wake_goal_host();
         self.next_connection
+    }
+
+    /// The goal host reads this state after the lock is released.
+    fn wake_goal_host(&self) {
+        if let Some(wake) = &self.wake_goals {
+            wake();
+        }
     }
 
     pub fn disconnect(&mut self, connection: ConnectionId) {
@@ -233,8 +242,7 @@ impl ChatgptShimState {
         };
         let params = message.get("params").cloned().unwrap_or(Value::Null);
         let mut notifications = Vec::new();
-        let response = match self.dispatch(connection, method, &params, &mut notifications, id) {
-            Ok(_) if method == "goal/publish" => return Vec::new(),
+        let response = match self.dispatch(connection, method, &params, &mut notifications) {
             Ok(result) => wire::result(id, result),
             Err(error) => {
                 let mut response = wire::error(id, error.code, error.message);
@@ -298,13 +306,7 @@ impl ChatgptShimState {
                 "tool turns require approvalHandoff: chatgpt_poc",
             ))
         } else {
-            self.dispatch(
-                NO_SUBSCRIBER,
-                method,
-                params,
-                &mut notifications,
-                &Value::Null,
-            )
+            self.dispatch(NO_SUBSCRIBER, method, params, &mut notifications)
         };
         for (thread_id, notification) in notifications {
             self.broadcast(&thread_id, &notification);
@@ -321,7 +323,6 @@ impl ChatgptShimState {
         method: &str,
         params: &Value,
         notifications: &mut Vec<(String, Value)>,
-        id: &Value,
     ) -> RequestResult {
         match method {
             "initialize" => Ok(wire::initialize(&self.home)),
@@ -334,42 +335,12 @@ impl ChatgptShimState {
             "thread/resume" => self.resume_thread(connection, params),
             "thread/unsubscribe" => Ok(self.unsubscribe(connection, params)),
             "thread/start" => self.start_thread(connection, params, notifications),
-            "goal/publish" => {
-                let service = self
-                    .goals
-                    .clone()
-                    .ok_or_else(|| RequestError::invalid("목표 저장소를 사용할 수 없습니다."))?;
-                let call = params.clone();
-                let id = id.clone();
-                let sender = self
-                    .connections
-                    .get(&connection)
-                    .cloned()
-                    .ok_or_else(|| RequestError::invalid("연결이 종료됐습니다."))?;
-                tokio::task::spawn_blocking(move || {
-                    let response = match service.publish(&call) {
-                        Ok(v) => wire::result(&id, v),
-                        Err(e) => wire::error(&id, INVALID_PARAMS, e.to_string()),
-                    };
-                    let _ = sender.send(response.to_string());
-                });
-                Ok(Value::Null)
-            }
-            "goal/capabilities" => Ok(json!({
-                "version": crate::application::port::goal_protocol::VERSION, "backendId": "chatgpt-poc",
-            })),
-            "goal/control" => {
-                let service = self.goals.clone().ok_or_else(|| {
-                    RequestError::invalid("목표 실행 저장소를 사용할 수 없습니다.")
-                })?;
-                service
-                    .control(self, params, now_millis())
-                    .map_err(|e| RequestError::invalid(e.to_string()))
-            }
             "turn/start" => {
-                if let Some(service) = &self.goals {
+                // The goal host saves its reservation before it sends. This check and the send share one
+                // lock, so either this turn is refused here or the goal's send is refused in `submit_from`.
+                if let Some(goals) = &self.goals {
                     let thread = params.get("threadId").and_then(Value::as_str);
-                    let block = service.turn_blocker(thread).map_err(|_| RequestError {
+                    let block = goals.turn_blocker(thread).map_err(|_| RequestError {
                         code: GOAL_WORK_IN_PROGRESS,
                         message: "목표 상태를 읽지 못해 전송하지 않았습니다. 연결을 확인하세요."
                             .into(),
@@ -854,14 +825,8 @@ impl ChatgptShimState {
         Ok(json!({}))
     }
 
-    /// Reconcile existing requests before reserving another turn.
-    pub fn tick_goals(&mut self) -> Vec<PendingTurn> {
-        if (!self.connections.is_empty() || self.has_web_owner())
-            && let Some(service) = self.goals.clone()
-            && service.tick(self, now_millis()).is_err()
-        {
-            tracing::warn!("goal reconciliation deferred");
-        }
+    /// The turns that the last request stored. The caller starts their runners outside the lock.
+    pub fn take_started(&mut self) -> Vec<PendingTurn> {
         std::mem::take(&mut self.started)
     }
 
@@ -874,10 +839,6 @@ impl ChatgptShimState {
                     .iter()
                     .any(|turn| turn.record.status == "inProgress")
             })
-            || self
-                .goals
-                .as_ref()
-                .is_some_and(|goals| goals.has_pending_work())
     }
 
     pub fn unfinished_turns(&self) -> Vec<PendingTurn> {
@@ -1323,6 +1284,7 @@ impl ChatgptShimState {
 
     /// 끝난 턴을 저장하고 알릴 값을 만든다. 저장에 실패해도 메모리의 기록으로 끝을 알린다.
     fn finish_turn(&mut self, turn: TurnRecord) -> Value {
+        self.wake_goal_host();
         let items = self
             .stored_thread(&turn.thread_id)
             .ok()

@@ -1,4 +1,5 @@
 // 실제 Electron IPC·utility confirmation을 가짜 Gateway에만 연결한다. 모델 턴은 시작하지 않는다.
+import { closeApp } from "./fixtures/closeApp.mjs";
 import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -633,8 +634,15 @@ try {
   assert.match(await panel.getByTestId("issues-command-notice").innerText(), /자동으로 다시 보내지 않습니다/);
   await panel.getByTestId("issues-title").click();
   await until(async () => await action("untrack_issue").isEnabled());
+  assert.match(await panel.getByTestId("issues-command-notice").innerText(), /자동으로 다시 보내지 않습니다/, "an unknown result stays after navigation");
   await action("untrack_issue").click();
   await until(async () => !control.tracked && await action("track_issue").isEnabled());
+  await panel.getByTestId("issues-command-notice").filter({ hasText: "요청을 처리했습니다." }).waitFor();
+  await panel.getByTestId("issues-policy-tab").click();
+  await panel.getByTestId("issues-command-notice").waitFor({ state: "detached" });
+  await panel.getByTestId("issues-list-tab").click();
+  await panel.getByTestId("issues-title").click();
+  await until(async () => await action("track_issue").isEnabled());
   await action("track_issue").click();
   await until(async () => control.tracked && await action("untrack_issue").isEnabled());
   await action("retriage_issue").click();
@@ -971,14 +979,7 @@ try {
   }
   throw error;
 } finally {
-  if (app && appProcess?.exitCode === null) {
-    const exited = new Promise((resolve) => appProcess.once("exit", resolve));
-    for (const window of app.windows()) await window.close();
-    let timer;
-    const closed = await Promise.race([exited.then(() => true), new Promise((resolve) => { timer = setTimeout(() => resolve(false), 10_000); })]);
-    clearTimeout(timer);
-    if (!closed) { appProcess.kill(); throw new Error("hidden fixture application did not close"); }
-  }
+  if (app && appProcess?.exitCode === null) await closeApp(app);
   await gateway.close();
   await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
 }

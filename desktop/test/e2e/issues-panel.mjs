@@ -1,6 +1,7 @@
 // 화면 시험 (#2539): 이슈 목록은 가짜 저장소 커널이 준 표시와 순서를 그대로 사용한다.
 // 숨긴 Electron 창과 임시 userData만 쓰며 실제 모델, GitHub, 브라우저는 호출하지 않는다.
 // AKRA_QA_SCREENSHOT=<png>이면 목록·최대화·상세·정책 오류 증거를 같은 경로 접두사로 저장한다.
+import { closeApp } from "./fixtures/closeApp.mjs";
 import { clickTool } from "./fixtures/toolMenu.mjs";
 import { createRequire } from "node:module";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -421,8 +422,12 @@ try {
   check("manual sync is disabled while automation is Off", await panel.getByTestId("issues-sync").isDisabled());
   check("the first issues query has no cursor", (issueQueries()[0]?.params.query.after ?? null) === null);
 
+  // 알림이 없을 때 화면을 옮긴 뒤에도 첫 성공 알림은 보여야 한다.
+  await panel.getByTestId("issues-report-tab").click();
+  await panel.getByTestId("issues-list-tab").click();
   await mode.selectOption("observe");
   check("changing mode sends one Observe command", await until(() => kernelCommands("set_issue_automation_mode").length === 1 && automation.mode === "observe"));
+  check("the first success notice shows", await until(async () => (await panel.getByTestId("issues-command-notice").allTextContents()).join() === "요청을 처리했습니다."));
   const modeRequest = kernelCommands("set_issue_automation_mode")[0]?.params;
   check("a mode mutation carries a UUID idempotency key", typeof modeRequest?.idempotency_key === "string" && UUID.test(modeRequest.idempotency_key));
   check("the mode command contains only the requested mode", modeRequest?.command.type === "set_issue_automation_mode" && modeRequest.command.mode === "observe" && Object.keys(modeRequest.command).sort().join("|") === "mode|type");
@@ -668,20 +673,8 @@ try {
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {
-  // 현재 시험이 연 창만 닫는다. app.close()로 Electron을 강제 종료하지 않는다.
-  if (app && app.process().exitCode === null) {
-    const exited = new Promise((resolve) => app.process().once("exit", resolve));
-    for (const window of app.windows()) await window.close();
-    let timer;
-    const closed = await Promise.race([
-      exited.then(() => true),
-      new Promise((resolve) => { timer = setTimeout(() => resolve(false), 10_000); }),
-    ]);
-    clearTimeout(timer);
-    if (!closed) {
-      check("the hidden test application exits after closing its windows", false);
-      app.process().kill();
-    }
+  if (app && app.process().exitCode === null && !(await closeApp(app))) {
+    check("the hidden test application exits after closing its windows", false);
   }
   await gateway.close();
   await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });

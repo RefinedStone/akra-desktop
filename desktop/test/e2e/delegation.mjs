@@ -152,7 +152,7 @@ try {
   const preview = monitor.getByRole("img", { name: "release-card 이미지 결과" });
   await preview.waitFor();
   assert.equal(await preview.evaluate(image => image.decode().then(() => image.naturalWidth)), 1);
-  await monitor.getByRole("button", { name: "작업 기록 다시 읽기" }).click();
+  await monitor.getByRole("button", { name: "작업 기록 새로 고침" }).click();
   await preview.waitFor();
   await clickTool(page, "tunnel-toggle");
 
@@ -270,9 +270,9 @@ try {
   assert.equal(await detail.getByTestId("delegation-result").textContent(), "First line.\nSecond line.");
   assert.equal(await detail.getByRole("button", { name: "위임 취소" }).count(), 0);
   assert.deepEqual(await app.evaluate(() => globalThis.delegationManualOpens), []);
-  await detail.getByText("exhausted (2회)", { exact: false }).waitFor();
+  await detail.getByText("전달 확인됨 · 완료 · 복구 횟수를 모두 씀 (2회)", { exact: false }).waitFor();
   await detail.getByText("Codex → ChatGPT", { exact: false }).waitFor();
-  await detail.getByText("browser", { exact: false }).waitFor();
+  await detail.getByText("ChatGPT 화면 ·", { exact: false }).waitFor();
   await capture(process.env.AKRA_E2E_DELEGATION_DETAIL_SCREENSHOT, false);
   await detail.getByRole("button", { name: "ChatGPT 대화 열기" }).click();
   assert.equal(await submit.isDisabled(), true);

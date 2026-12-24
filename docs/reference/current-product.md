@@ -646,7 +646,7 @@ The detail can show integration complete with an open external issue, a contract
 or an unconfirmed publication at the same time. Recovery reasons and next-action summaries come
 from the server, while available intervention commands remain the existing server actions.
 Opening the conversation rechecks its exact stored target through the existing navigation path.
-The “다시 확인” button sends only the issue detail query: it does not wake collection, reconcile
+The “새로 고침” button sends only the issue detail query: it does not wake collection, reconcile
 execution, retry feedback, or start a model turn.
 
 The recent timeline contains at most 20 real recorded events for the full stable issue identity.
@@ -1063,7 +1063,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   the section appear only when the Gateway registers a remote host
   (`desktop/src/main/gatewayConnection.ts`, `desktop/src/renderer/session/`).
 - Desktop remote host writes (plan 37 A2, ChatGPT PoC): Settings has one "쓰기 허용" switch per remote host
-  under "원격 호스트". All are off by default and are separate from "Dots 켜기 / 끄기". The Dots cloud host
+  under "연결". All are off by default and are separate from "Dots 켜기 / 끄기". The Dots cloud host
   (`cloud`) has no switch and stays read-only. An allowed host shows in the sidebar even while Dots is off,
   with a new-thread button. Its threads open with `thread/resume`, and its view has a source banner (host
   name; its tools run without Akra approval and sandbox) and a composer. The session can send only
@@ -1517,8 +1517,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   **이미지 작업 보기** shows the current local user's persisted Tunnel image worker records across repositories.
   Selecting a validated result reads its hash-checked PNG, JPEG, or WebP cache. Refreshing only reads saved state.
   Starting new image requests and controlling the Tunnel connection remain in Tunnel.
-- Open **설정 → Tunnel → ChatGPT 위임** to enable or disable the Desktop chat driver.
-  The Tunnel panel's **ChatGPT 위임 설정** button opens the same settings. New profiles default to off.
+- Open **설정 → 연결 → ChatGPT 위임** to enable or disable the Desktop chat driver.
+  The Tunnel panel's **ChatGPT 위임 설정** button opens the settings at that group. New profiles default to off.
   Enabling asks for confirmation in a native dialog and saves the choice before registering the driver.
   Settings live in `userData/delegated-chat-settings.json` as `{ "version": 1, "enabled": false }`.
   Only when that file is absent does `AKRA_DESKTOP_DELEGATED_CHAT=1` migrate the previous opt-in once;
@@ -1637,23 +1637,32 @@ The Gateway records the external documents that a thread mentions, without a mod
   names the thread and opens it on click. The taskbar overlay (Windows) or Dock badge (macOS)
   counts unresolved kernel attention from repositories with a current report in an open main window.
   Windows attached to the same kernel count once. Failed reads and closed windows withdraw their
-  report; read and snooze do not hide a demand. Only the focused native window shows a grouped
+  report; pin and snooze do not change the count. Only the focused native window shows a grouped
   toast for new demands. `Cmd/Ctrl+Y` cycles thread subjects; it distinguishes no target from
   an unavailable list
   (`desktop/src/main/windowState.ts`, `desktop/src/main/contextMenuItems.ts`,
   `desktop/src/renderer/session/navHistory.ts`, `desktop/src/renderer/conversation/find.ts`,
   `desktop/src/renderer/session/attention.ts`).
-- Fleet shows the selected repository's kernel attention. **모든 저장소 확인** also reads the other
-  listed workspace folders through `akra/kernel/fleet_attention`. The Gateway reads only existing
-  kernels: it does not attach, create a repository identity or start a kernel. The total counts each
-  known kernel once and reports unconfirmed folders separately. Refresh other folders with
-  **다른 저장소 새로 읽기**. Opening an item selects that workspace and checks the kernel, item ID
-  and revision against the attached kernel before navigating. Preferences remain kernel-scoped. A detached kernel
-  or failed read is not a zero count. Turn failures come from kernel items; the fleet's own
-  **확인 필요** column and the sidebar count keep only approval marks. A task opens its exact ID; a decision opens its issue coordinate. The PR link shows
+- Fleet is one list of what the user must do in every listed workspace folder (plan 53). It joins kernel attention,
+  unanswered approvals and questions, failed turns, and ChatGPT goals that need the user, in three groups:
+  "답을 기다리는 일" (work stands still until an answer), "확인할 결과" (failed or unconfirmed), and "제안". Chips filter the
+  whole page by repository. Below it are unread and running threads; other threads stay in the sidebar. Folders that are not
+  attached are read through `akra/kernel/fleet_attention` on connection, when fleet opens, every minute while the
+  window is visible, and on **새로 고침**, which also reads the attached kernel again. The Gateway reads only
+  existing kernels: it does not attach, create a repository identity or start a kernel. Folders that share a kernel
+  count once. A folder whose kernel does not answer is listed as unknown with **연결**, never as empty.
+  An approval row shows the command and reason and is answered in place. Failure details and the PR registration
+  decision work only for the attached repository; a row of another repository offers to connect first. Opening an item
+  selects that workspace and checks the kernel, item ID and revision against the attached kernel before navigating.
+  Pin and "1시간 미루기" are in the row menu, stay kernel-scoped on this device, and send no answer: a snoozed item moves
+  to "미룬 일 N". The sidebar badge shows the same number as "할 일 N개": every repository, without snoozed items. A task opens its exact ID; a decision opens its issue coordinate. The PR link shows
   the requested PR number and reports when the current validation record no longer matches it.
+  (`desktop/src/renderer/kernel/fleetFeed.ts`, `desktop/src/renderer/kernel/fleetDemands.ts`, `desktop/src/renderer/views/Fleet.tsx`)
 - Desktop settings (plan 26 U2): the settings dialog opens from the app menu ("설정…", `Cmd/Ctrl+,`), the
-  sidebar footer, and the command palette. It has a search field and these settings: theme, zoom per area, font size
+  sidebar footer, and the command palette. It fills the app window (plan 52). The contents on the left list five groups
+  ("화면", "대화와 AI", "연결", "알림과 전원", "확장") and follow the scroll; all groups are in one scrolling page. "확장 관리" in the
+  tool menu opens it at "확장". Each setting shows one sentence, with cost and permission warnings; "자세히" shows the rest.
+  It has a search field that looks in every group, and these settings: theme, zoom per area, font size
   for the UI, the conversation, code and diffs, and the terminal (10–24 px); OS notifications (off, only when
   no app window has focus, always) and their sound; sleep prevention (off, only while a turn runs, always).
   main validates the values, saves them in `userData/app-settings.json`, and sends them to every window.

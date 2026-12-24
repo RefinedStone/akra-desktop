@@ -141,6 +141,7 @@ export function planDev(input) {
     rootPreFilters:list(p.rootPreFilters, 'rootPreFilters'), rootAfterFilters:list(p.rootAfterFilters, 'rootAfterFilters'),
     rootDeferredFilters:list(p.rootDeferredFilters, 'rootDeferredFilters'),
     rootAfterIntegrationTargets:list(p.rootAfterIntegrationTargets ?? [], 'rootAfterIntegrationTargets'),
+    ...(p.rootFilterRenames ? {rootFilterRenames:p.rootFilterRenames} : {}),
     integrationTransfers:p.integrationTransfers ?? [],
     contractPackages:contractPackages(p.contractPackages ?? {}),
     boundedPackages:p.boundedPackages ?? {},
@@ -154,7 +155,8 @@ export function planDev(input) {
   assert(Number.isInteger(policy.rootMaximumDirectTests) && policy.rootMaximumDirectTests > 0, 'bounded direct-test limit required');
   for (const rule of policy.rootFileContracts) assert(rule.paths.length && rule.filters.length, 'empty file contract');
   for (const f of [...policy.rootPreFilters, ...policy.rootAfterFilters, ...policy.rootDeferredFilters,
-    ...policy.rootFileContracts.flatMap(rule=>rule.filters), ...Object.values(policy.boundedPackages).flat()]) assert(!/[\x00-\x1f\x7f]/.test(f) && !f.startsWith('-'), 'invalid test filter');
+    ...policy.rootFileContracts.flatMap(rule=>rule.filters), ...Object.values(policy.boundedPackages).flat(),
+    ...list(Object.values(policy.rootFilterRenames ?? {}), 'rootFilterRenames')]) assert(!/[\x00-\x1f\x7f]/.test(f) && !f.startsWith('-'), 'invalid test filter');
   const policyHash = digest(policy);
   const policyDigest = input.policyDigest ?? policyHash;
   assert(/^[a-f0-9]{64}$/.test(policyDigest), 'policyDigest required');
@@ -249,6 +251,7 @@ export function planDev(input) {
     sourceSha,sourceTreeSha,baseSha,policyDigest,policyHash,
     rootPackage, integrationTargets, headInventoryHash:digest(head),
     changedPackages:unique(direct),compilePackages,unitPackages,memberContracts,...(memberModules.length ? {memberModules} : {}),rootRequired,rootFilters,rootModules,rootIntegrationTargets,
+    ...(policy.rootFilterRenames ? {rootFilterRenames:policy.rootFilterRenames} : {}),
     rootDeferredFilters:policy.rootDeferredFilters,rootModuleMinimumDepth:policy.rootModuleMinimumDepth,rootMaximumDirectTests:policy.rootMaximumDirectTests,
     platformPackages,nodeRequired,nodeScope,nodeTestFiles,requiredLanes,globalChange,broadenedInputs:unique(broadened),
     docsOnly:!rustRequired && changes.length>0 && docs.length === changes.reduce((n,c)=>n+(c.oldPath?2:1),0),noChanges:changes.length===0 && mode!=='bootstrap',

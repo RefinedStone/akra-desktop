@@ -72,10 +72,15 @@ const HEXAGONAL_GUARDED_ROOTS: &[&str] = &[
     // Only tests: `root_service_modules_hold_only_tests` guards it.
     "src/application/service",
     "src/core",
+    "src/kernel_protocol",
     "src/adapter/inbound",
     "crates/outbound/src/adapter/outbound",
     "src/composition",
 ];
+
+/// The wire protocol was an inbound module (#3931). It still turns a client request into a Core command,
+/// so it obeys the rules that keep clients away from host decisions.
+const CLIENT_INGRESS_PATHS: &[&str] = &["src/adapter/inbound", "src/kernel_protocol"];
 
 const PARALLEL_CONTROL_PLANE_BYPASS_DEBTS: &[PatternDebtRule] = &[
     PatternDebtRule {
@@ -542,6 +547,104 @@ fn outbound_adapters_implement_outbound_ports_without_service_dependencies() {
     });
 }
 
+/// Outbound ports that an application service implements. An adapter that calls one of these enters the application
+/// through its back door: the adapter, not the host, then decides when the use case runs (#3927).
+/// These ask one question or keep one permission. Remove a line when its port goes; do not add a use case here.
+const OUTBOUND_PORTS_OF_SERVICES: &[&str] = &[
+    "EvidenceVaultRestorePort",
+    "ExternalResourceVersionPort",
+    "GoalTurnGuardPort",
+    "IssueSourcePort",
+    "McpWriteApprovalPort",
+    "ParallelAgentWorkerStartAuthorization",
+    "PrValidationRemediationPort",
+    "ProviderCredentialMigrationPort",
+    "ProviderCredentialMutationPort",
+    "ProviderCredentialReadPort",
+    "ProviderLinkPort",
+    "ProviderMutationAuthorizationPort",
+    "ProviderMutationSendGuardPort",
+];
+
+#[test]
+fn services_implement_no_new_outbound_port() {
+    let root = repo_root();
+    let outbound: HashSet<String> =
+        rust_files_under(&root.join("crates/ports/src/application/port/outbound"))
+            .iter()
+            .flat_map(|path| public_traits(&fs::read_to_string(path).expect("port source")))
+            .collect();
+    assert!(
+        outbound.contains("GoalTurnGuardPort"),
+        "the port scan is empty"
+    );
+
+    let services = root.join("crates/services/src/application/service");
+    let mut implemented: Vec<String> = rust_files_under(&services)
+        .iter()
+        .filter(|path| !is_test_only_path(path))
+        .flat_map(|path| production_trait_impls(&fs::read_to_string(path).expect("service source")))
+        .filter(|name| outbound.contains(name))
+        .collect();
+    implemented.sort();
+    implemented.dedup();
+    assert_eq!(
+        implemented, OUTBOUND_PORTS_OF_SERVICES,
+        "a service implements an outbound port. Give the use case an inbound port and let its host call the \
+         adapter; see GoalHostPort and GoalExecutionPort"
+    );
+}
+
+fn public_traits(source: &str) -> Vec<String> {
+    parse_architecture_source(source)
+        .items
+        .into_iter()
+        .filter_map(|item| match item {
+            syn::Item::Trait(item) if matches!(item.vis, syn::Visibility::Public(_)) => {
+                Some(item.ident.to_string())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The last path segment of each trait that product code implements.
+fn production_trait_impls(source: &str) -> Vec<String> {
+    #[derive(Default)]
+    struct TraitImpls(Vec<(usize, String)>);
+    impl<'ast> Visit<'ast> for TraitImpls {
+        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            if let Some((_, path, _)) = &item.trait_
+                && let Some(name) = path.segments.last()
+            {
+                self.0
+                    .push((path.span().start().line, name.ident.to_string()));
+            }
+            visit::visit_item_impl(self, item);
+        }
+    }
+    let syntax = parse_architecture_source(source);
+    let mut impls = TraitImpls::default();
+    impls.visit_file(&syntax);
+    let product: HashSet<usize> = production_lines_in_syntax(source, &syntax)
+        .iter()
+        .map(|line| line.number)
+        .collect();
+    impls
+        .0
+        .into_iter()
+        .filter(|(line, _)| product.contains(line))
+        .map(|(_, name)| name)
+        .collect()
+}
+
+#[test]
+fn the_service_port_scan_reads_product_impls_only() {
+    let source = "impl a::GoalTurnGuardPort for Service {}\nimpl Service {}\n\
+        #[cfg(test)]\nmod tests {\n    impl FakePort for Fake {}\n}\n";
+    assert_eq!(production_trait_impls(source), ["GoalTurnGuardPort"]);
+}
+
 #[test]
 fn root_outbound_modules_hold_only_tests() {
     // The rules above read `crates/outbound`. Product code in the root module would escape them.
@@ -704,13 +807,18 @@ fn issue_publish_goes_only_through_the_publish_intent_journal() {
     // 실사용 게시는 게시 의도를 기록하는 서비스로만 한다 (#2424). composition 은 기록 없는 게시 서비스를 만들지 않는다.
     assert_no_forbidden_references_in_paths(
         "composition, core, and inbound adapters must not reach the unjournaled issue publish service",
-        &["src/composition", "src/core", "src/adapter/inbound"],
+        &[
+            "src/composition",
+            "src/core",
+            "src/adapter/inbound",
+            "src/kernel_protocol",
+        ],
         &["issue_publish::", "IssuePublishService"],
     );
     // 쓰기 포트를 조립하는 곳은 composition 뿐이다 (#2426). 게시 명령은 `issue_draft_port` 로 들어온다.
     assert_no_forbidden_references_in_paths(
         "core and inbound adapters must not reach the issue update contract",
-        &["src/core", "src/adapter/inbound"],
+        &["src/core", "src/adapter/inbound", "src/kernel_protocol"],
         &[
             "issue_update_port",
             "IssueUpdatePort",
@@ -4462,19 +4570,51 @@ fn approval_review_persistence_enters_through_core_runtime() {
 
 #[test]
 fn kernel_protocol_only_maps_wire_types_to_core() {
-    // plan 18 K3-1: the protocol adapter translates JSON-RPC types to core commands and events. It
-    // does not reach application services, composition, or outbound adapters; the kernel host does.
+    // plan 18 K3-1, #3931: the protocol translates JSON-RPC types to core commands and events. It is below the
+    // inbound adapters and composition, and both use it, so it must not reach either of them.
     assert_no_forbidden_references_in_paths(
         "kernel protocol must stay a pure wire/core mapping",
-        &["src/adapter/inbound/kernel_protocol"],
+        &["src/kernel_protocol"],
         &[
             "crate::application::service",
+            "crate::application::port::outbound::review_center_repository_port",
             "crate::composition",
-            "crate::adapter::outbound",
+            "crate::adapter",
+            "crate::core::app::CoreController",
+            "crate::core::app::AppState",
+            "crate::core::app::TurnStreamState",
+            "crate::core::app::turn_stream::TurnStreamState",
+            "crate::core::runtime",
             "std::thread",
             "tokio",
         ],
     );
+}
+
+#[test]
+fn composition_reaches_inbound_adapters_only_to_assemble_the_gateway() {
+    // #3931: composition runs the kernel, so a kernel module that needs an inbound type makes a cycle. Only the
+    // files that build the Gateway process can name it. Do not add a file: move the shared type down instead.
+    const GATEWAY_ASSEMBLY: &[&str] = &[
+        "src/composition/production.rs",
+        "src/composition/production/gateway_startup.rs",
+    ];
+    let repo_root = repo_root();
+    let mut violations = Vec::new();
+    for path in rust_files_under(&repo_root.join("src/composition")) {
+        let relative_path = relative_path(&repo_root, &path);
+        if is_test_only_path(&path) || GATEWAY_ASSEMBLY.contains(&relative_path.as_str()) {
+            continue;
+        }
+        collect_forbidden_references(
+            &fs::read_to_string(&path).expect("composition source should load"),
+            &relative_path,
+            "composition must not depend on inbound adapters outside the Gateway assembly",
+            &["crate::adapter::inbound"],
+            &mut violations,
+        );
+    }
+    assert!(violations.is_empty(), "{}", format_violations(&violations));
 }
 
 #[test]
@@ -4550,7 +4690,7 @@ fn inbound_adapters_do_not_block_switching_conversations_while_a_turn_runs() {
     // one in the background, so no inbound adapter may refuse the switch.
     assert_no_forbidden_references_in_paths(
         "inbound adapters must not refuse conversation switches while work runs",
-        &["src/adapter/inbound"],
+        CLIENT_INGRESS_PATHS,
         &[
             "wait for completion before switching sessions",
             "wait for completion before starting a new draft",
@@ -4565,7 +4705,7 @@ fn inbound_adapters_do_not_drive_the_runtime_host_or_its_internal_decisions() {
     // auto-follow submission. Inbound adapters only send user commands and view state.
     assert_no_forbidden_references_in_paths(
         "inbound adapters must not construct host-only Core inputs",
-        &["src/adapter/inbound"],
+        CLIENT_INGRESS_PATHS,
         &[
             "CoreInput::Tick",
             "ResolvePostTurnContinuation",
@@ -4580,7 +4720,7 @@ fn inbound_adapters_do_not_drive_the_runtime_host_or_its_internal_decisions() {
     );
     assert_no_production_callable_reference_named_in_paths(
         "inbound production code must not submit the auto-follow turn; the host does",
-        &["src/adapter/inbound"],
+        CLIENT_INGRESS_PATHS,
         "SubmitAutoFollowTurn",
     );
     assert!(
@@ -4624,7 +4764,7 @@ fn inbound_adapters_do_not_drive_the_runtime_host_or_its_internal_decisions() {
 fn github_review_polling_enters_through_core_runtime() {
     assert_no_forbidden_references_in_paths(
         "inbound adapters must not start GitHub review polling setup",
-        &["src/adapter/inbound"],
+        CLIENT_INGRESS_PATHS,
         &[
             "SetupGithubReviewPolling",
             "maybe_start_github_review_polling_setup",
@@ -4681,40 +4821,42 @@ fn inbound_adapters_only_wire_outbound_adapters_in_explicit_composition_roots() 
 fn inbound_adapters_do_not_mutate_parallel_durable_state_directly() {
     // Static guard: these method names are the durable mutation boundary. Flow tests exercise dispatch/recovery
     // behavior, while this check prevents inbound surfaces from reaching around the application service.
-    assert_no_forbidden_references(BoundaryRule {
-        name: "inbound adapters must not directly mutate parallel durable/runtime state",
-        root: "src/adapter/inbound",
-        fix: "call the parallel mode application service method that owns the change instead of the durable mutation method",
-        forbidden_patterns: &[
-            "abandon_next_official_refresh_order",
-            "acquire_official_refresh_claim",
-            "apply_parallel_pool_reset_report",
-            "claim_next_dispatch_command",
-            "cancel_runtime_dispatch_commands",
-            "clear_parallel_runtime_projections",
-            "clear_parallel_runtime_projections_for_tasks",
-            "enqueue_runtime_dispatch_command",
-            "mark_workspace_slot_running",
-            "release_distributor_queue_claim",
-            "release_official_refresh_claim",
-            "release_workspace_slot_lease_after_failed_start",
-            "reserve_next_official_refresh_order",
-            "try_acquire_distributor_queue_claim",
-            "try_claim_next_runtime_dispatch_command",
-            "update_runtime_dispatch_command",
-            "upsert_runtime_distributor_queue_record",
-            "upsert_runtime_session_detail",
-            "upsert_runtime_slot_lease",
-            "replace_runtime_slot_lease_if_matches",
-            "upsert_runtime_task_dispatch_block",
-            "transition_slot_lease",
-            "write_slot_lease",
-            "remove_slot_lease",
-            "cleanup_slot(",
-            "reset_slot_worktree_to_akra",
-            "build_dispatch_plan(",
-        ],
-    });
+    for root in CLIENT_INGRESS_PATHS {
+        assert_no_forbidden_references(BoundaryRule {
+            name: "inbound adapters must not directly mutate parallel durable/runtime state",
+            root,
+            fix: "call the parallel mode application service method that owns the change instead of the durable mutation method",
+            forbidden_patterns: &[
+                "abandon_next_official_refresh_order",
+                "acquire_official_refresh_claim",
+                "apply_parallel_pool_reset_report",
+                "claim_next_dispatch_command",
+                "cancel_runtime_dispatch_commands",
+                "clear_parallel_runtime_projections",
+                "clear_parallel_runtime_projections_for_tasks",
+                "enqueue_runtime_dispatch_command",
+                "mark_workspace_slot_running",
+                "release_distributor_queue_claim",
+                "release_official_refresh_claim",
+                "release_workspace_slot_lease_after_failed_start",
+                "reserve_next_official_refresh_order",
+                "try_acquire_distributor_queue_claim",
+                "try_claim_next_runtime_dispatch_command",
+                "update_runtime_dispatch_command",
+                "upsert_runtime_distributor_queue_record",
+                "upsert_runtime_session_detail",
+                "upsert_runtime_slot_lease",
+                "replace_runtime_slot_lease_if_matches",
+                "upsert_runtime_task_dispatch_block",
+                "transition_slot_lease",
+                "write_slot_lease",
+                "remove_slot_lease",
+                "cleanup_slot(",
+                "reset_slot_worktree_to_akra",
+                "build_dispatch_plan(",
+            ],
+        });
+    }
 }
 
 #[test]
@@ -4761,7 +4903,7 @@ fn post_turn_execution_uses_core_owned_planning_history() {
 
     assert_no_forbidden_references_in_paths(
         "inbound adapters must not request post-turn evaluation; the host starts it from Core state",
-        &["src/adapter/inbound"],
+        CLIENT_INGRESS_PATHS,
         &[
             "AppCommand::EvaluatePostTurn",
             "AppCommand::EvaluateCompletedTurn",
@@ -4789,7 +4931,7 @@ fn post_turn_execution_uses_core_owned_planning_history() {
 
     assert_no_production_callable_reference_named_in_paths(
         "production inbound adapters must not call or retain the old post-turn panel-state helper",
-        &["src/adapter/inbound"],
+        CLIENT_INGRESS_PATHS,
         "post_turn_worker_panel_start_state",
     );
     for source in [
@@ -5565,7 +5707,7 @@ fn headless_runtime_construction_stays_private_to_composition() {
 fn production_driving_adapters_depend_on_inbound_ports_not_application_services() {
     assert_no_forbidden_references_in_paths(
         "production driving adapters must enter through core/domain contracts or application inbound ports",
-        &["src/adapter/inbound"],
+        CLIENT_INGRESS_PATHS,
         &["crate::application::service"],
     );
 
@@ -6858,8 +7000,6 @@ fn verify_client_runtime_api_boundary(
     let expected_facade_api = [
         // plan 19 Q3-1: the repository kernel attaches its event log and restores queued prompts.
         "attach_kernel_event_log",
-        // plan 20 §4.1: the repository kernel attaches the git observer after its event log.
-        "attach_repository_observer",
         // plan 18 K4-9d: the repository kernel holds the lock, so it attaches the stored command executor.
         "attach_stored_commands",
         "current_parallel_epoch_id_for_workspace",

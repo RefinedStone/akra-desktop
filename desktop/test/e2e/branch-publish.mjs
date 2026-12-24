@@ -1,11 +1,11 @@
 // 게시 화면을 실제 Electron 에서 확인한다. 원격 쓰기는 가짜 IPC 응답으로 막는다.
+import { closeApp } from "./fixtures/closeApp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { once } from "node:events";
 import { _electron as electron } from "playwright-core";
 import { refreshReview } from "./fixtures/reviewMenu.mjs";
 
@@ -249,9 +249,7 @@ try {
   assert.equal(gateway.receivedMethods.filter(method => method === "thread/archive").length,1);
   console.log("PASS unread reopens as read and only explicit current-PR cleanup archives the thread");
 } finally {
-  const exited = once(app.process(), "exit");
-  for (const window of app.windows()) await window.close();
-  await exited;
+  await closeApp(app);
   await gateway.close();
   await rm(userData, { recursive: true, force: true });
 }

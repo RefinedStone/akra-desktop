@@ -1,6 +1,5 @@
 use super::GatewayKernelClientRuntime;
 use super::commands::Mutation;
-use crate::adapter::inbound::kernel_protocol::{ApprovalDecision, KernelCommand};
 use crate::core::app::{
     AppCommand, AppEvent, AppSnapshot, ConversationSnapshot, CoreInput, SessionCatalogSnapshot,
     TurnSteerAdmission,
@@ -8,6 +7,7 @@ use crate::core::app::{
 use crate::core::native_client_port::{
     NativeClientDispatchOutcome, NativeClientEvent, NativeClientPort, NativeParallelDispatchOutcome,
 };
+use crate::kernel_protocol::{ApprovalDecision, KernelCommand};
 use std::time::{Duration, Instant};
 
 impl NativeClientPort for GatewayKernelClientRuntime {

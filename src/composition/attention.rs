@@ -1,9 +1,7 @@
-use crate::adapter::inbound::kernel_protocol::{
-    AttentionItem, delivery_wait_items, terminal_turn_item,
-};
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::domain::issue_automation::decision::StoredIssueDecision;
 use crate::domain::kernel_event::RecordedKernelEvent;
+use crate::kernel_protocol::{AttentionItem, delivery_wait_items, terminal_turn_item};
 use anyhow::Result;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -18,7 +16,7 @@ pub(crate) fn project(
     view: &super::kernel_host::KernelHostView,
     live: LiveAttentionSources,
 ) -> Result<Vec<AttentionItem>> {
-    use crate::adapter::inbound::kernel_protocol::{issue_decision_attention, snapshot_attention};
+    use crate::kernel_protocol::{issue_decision_attention, snapshot_attention};
     let mut items = snapshot_attention(
         &view.snapshot.planning_parallel.planning_runtime,
         &view.thread_activity,

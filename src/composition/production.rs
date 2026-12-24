@@ -476,6 +476,11 @@ pub(crate) fn build_telegram_application(workspace_dir: String) -> ProductionTel
 /// Gateway 가 쓰는 upstream app-server 와 저장소 커널 목록이다. 커널은 같은 upstream 에 붙는다 (K3-5).
 pub(crate) struct GatewayBackend {
     pub(crate) host_recovered: bool,
+    /// 목표를 실행하는 host 의 id 와 그 목표 호스트이다 (#3927).
+    pub(crate) goals: Option<(
+        String,
+        Arc<dyn crate::application::port::inbound::goal_host_port::GoalHostPort>,
+    )>,
     pub(crate) upstream: Arc<dyn GatewayUpstreamPort>,
     /// `local` 외의 호스트이다. 지금은 `AKRA_DOTS_CLOUD` 이 켜졌을 때의 `cloud`(dots) 하나이다 (D-19).
     pub(crate) other_hosts: Vec<(String, Arc<dyn GatewayUpstreamPort>)>,
@@ -504,11 +509,25 @@ pub(crate) struct GatewayBackend {
     /// 이슈 초안, 미리보기, 게시이다 (#2426).
     pub(crate) issue_drafts:
         Arc<dyn crate::application::port::inbound::issue_draft_port::IssueDraftPort>,
-    pub(crate) delegations: Arc<crate::adapter::inbound::gateway::Delegations>,
+    pub(crate) delegations: crate::adapter::inbound::gateway::DelegationRoute,
+}
+
+/// 위임 호스트는 작업을 진행하고, Gateway 는 요청과 Desktop 연결만 맡는다 (#3930).
+pub(crate) fn build_delegations(
+    dots: Option<Arc<dyn DotsPort>>,
+) -> crate::adapter::inbound::gateway::DelegationRoute {
+    delegation_route_of(Arc::new(build_delegation_desktop(dots)))
+}
+
+pub(crate) fn delegation_route_of(
+    desktop: Arc<crate::adapter::inbound::gateway::Delegations>,
+) -> crate::adapter::inbound::gateway::DelegationRoute {
+    let host = build_delegation_host(&desktop);
+    crate::adapter::inbound::gateway::DelegationRoute { desktop, host }
 }
 
 /// `dots` 가 있으면 `dot_room` 위임 백엔드를 붙인다 (plan 43). 켜고 끄는 것은 위임 정책이 정한다.
-pub(crate) fn build_delegations(
+pub(crate) fn build_delegation_desktop(
     dots: Option<Arc<dyn DotsPort>>,
 ) -> crate::adapter::inbound::gateway::Delegations {
     use crate::adapter::outbound::app_server::codex_thread::{
@@ -516,15 +535,7 @@ pub(crate) fn build_delegations(
     };
     use crate::adapter::outbound::app_server::dot_room::DotRoomBackend;
     use crate::application::port::outbound::agent_backend_port::AgentBackendPort;
-    use crate::application::port::outbound::agent_backend_port::TextDispatchProfile;
-    use crate::application::service::delegation::{DelegationCoordinator, InteractiveBackends};
-    use crate::application::service::issue_review::{
-        ISSUE_DRAFT_REVIEW_SKILL_TEXT, IssueReviewOutcome, parse_model_reply,
-    };
 
-    let coordinator = Arc::new(DelegationCoordinator::new(|| {
-        chrono::Utc::now().timestamp_millis()
-    }));
     let dot = dots.map(|dots| {
         Arc::new(DotRoomBackend::new(
             dots,
@@ -535,21 +546,6 @@ pub(crate) fn build_delegations(
         )) as Arc<dyn AgentBackendPort>
     });
     crate::adapter::inbound::gateway::Delegations::new(
-        Arc::new(move |tick| {
-            let coordinator = coordinator.clone();
-            Box::pin(async move {
-                let backends = InteractiveBackends {
-                    chat: tick.chat,
-                    codex: tick.codex,
-                    dot: tick.dot,
-                    workspace: tick.workspace,
-                    issue_review_profile: tick.issue_review_profile,
-                };
-                coordinator
-                    .reconcile(tick.store, tick.job, backends, tick.account)
-                    .await
-            })
-        }),
         Arc::new(CodexThreadDriver::default()),
         dot,
         Arc::new(|| {
@@ -563,13 +559,31 @@ pub(crate) fn build_delegations(
                 chat_account_id(&chats_auth_path().ok()?)
             }
         }),
-        TextDispatchProfile {
+    )
+}
+
+/// 호스트는 상태 조회와 같은 백엔드와 계정을 쓴다.
+pub(crate) fn build_delegation_host(
+    desktop: &Arc<crate::adapter::inbound::gateway::Delegations>,
+) -> Arc<crate::application::service::delegation_host::DelegationHost> {
+    use crate::application::port::outbound::agent_backend_port::TextDispatchProfile;
+    use crate::application::service::delegation_host::{DelegationHost, DelegationHostBackends};
+    use crate::application::service::issue_review::{
+        ISSUE_DRAFT_REVIEW_SKILL_TEXT, IssueReviewOutcome, parse_model_reply,
+    };
+
+    DelegationHost::new(DelegationHostBackends {
+        chat: desktop.clone(),
+        codex: desktop.codex.clone(),
+        dot: desktop.dot.clone(),
+        read_account: desktop.read_account.clone(),
+        issue_review_profile: TextDispatchProfile {
             developer_instructions: ISSUE_DRAFT_REVIEW_SKILL_TEXT,
             accepts_reply: |reply| {
                 !matches!(parse_model_reply(reply), IssueReviewOutcome::Failed { .. })
             },
         },
-    )
+    })
 }
 
 /// Read or explicitly update the Gateway-owned context ledger. Never fall back to a second ledger owner.
@@ -663,21 +677,30 @@ pub(crate) fn build_gateway_backend(
         )),
     );
     let dots = build_dots()?;
-    let delegations = Arc::new(build_delegations(dots.clone()));
+    let delegations = build_delegations(dots.clone());
     let chats = build_chats()?;
-    let (chatgpt, host_recovered) =
-        crate::composition::chatgpt_shim::build_host(delegations.clone(), chats.clone());
+    let chatgpt =
+        crate::composition::chatgpt_shim::build_host(delegations.desktop.clone(), chats.clone());
     let mut other_hosts = build_other_hosts()?;
     other_hosts.extend(crate::composition::claude_host::build_host());
-    if let Some(host) = chatgpt.as_ref() {
+    if let Some(host) = chatgpt.host.as_ref() {
         other_hosts.push((
             crate::composition::chatgpt_shim::CHATGPT_SHIM_HOST_ID.into(),
             host.clone(),
         ));
     }
-    let web_conversation = chatgpt.map(crate::composition::chatgpt_shim::web_conversation);
+    let goals = chatgpt.goals.map(|goals| {
+        (
+            crate::composition::chatgpt_shim::CHATGPT_SHIM_HOST_ID.into(),
+            goals,
+        )
+    });
+    let web_conversation = chatgpt
+        .host
+        .map(crate::composition::chatgpt_shim::web_conversation);
     Ok(GatewayBackend {
-        host_recovered,
+        host_recovered: chatgpt.recovered,
+        goals,
         upstream,
         other_hosts,
         web_conversation,
@@ -1386,9 +1409,15 @@ pub(crate) fn build_headless_kernel_runtime(
         .expect("one binding pause owner per runtime");
     // A failed private-owner initialization leaves verification unavailable. It cannot
     // turn this ordinary runtime into a command-only execution/recovery path.
-    let verification = runtime.attach_owned_task_verification(&verification_handle, |wake| {
-        super::task_verification::build(workspace_dir, wake, admission, issues.automation_store())
-    });
+    let verification =
+        super::task_verification::attach_owned(&mut runtime, &verification_handle, |wake| {
+            super::task_verification::build(
+                workspace_dir,
+                wake,
+                admission,
+                issues.automation_store(),
+            )
+        });
     // 실행 중인 app-server의 제어 권한은 조립 안에서 저장 명령에 주입한다.
     // 클라이언트 facade에는 별도 제어 접근자를 남기지 않는다.
     let pr_creation_offers = super::pr_creation_offer::build(workspace_dir);
@@ -1405,7 +1434,11 @@ pub(crate) fn build_headless_kernel_runtime(
     if let Some(offers) = pr_creation_offers {
         runtime.attach_pr_creation_offers(offers);
     }
-    runtime.attach_task_evidence(super::task_evidence::build(workspace_dir));
+    runtime.attach_feature(Box::new(
+        super::task_evidence_outbox::TaskEvidenceFeature::new(super::task_evidence::build(
+            workspace_dir,
+        )),
+    ));
     runtime
 }
 
@@ -1592,9 +1625,9 @@ impl PrReviewSettings {
 pub(crate) fn query_pr_review(
     workspace: &str,
     number: Option<u64>,
-) -> Result<crate::adapter::inbound::kernel_protocol::KernelQueryAnswer> {
-    use crate::adapter::inbound::kernel_protocol::KernelQueryAnswer;
+) -> Result<crate::kernel_protocol::KernelQueryAnswer> {
     use crate::application::port::outbound::pr_review_port::PrReviewJournalPort;
+    use crate::kernel_protocol::KernelQueryAnswer;
     let PrReviewSettings {
         repository,
         journal,

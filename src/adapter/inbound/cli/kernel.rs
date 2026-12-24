@@ -8,12 +8,12 @@ use anyhow::{Context, Result, bail, ensure};
 use rand::RngCore;
 use serde_json::{Map, Value, json};
 
-use crate::adapter::inbound::kernel_protocol::{CommandRequest, KernelQuery};
 use crate::application::port::inbound::kernel_command_port::KernelCommandPort;
 use crate::composition::production;
 use crate::composition::production::gateway_threads::InitialThreadSettings;
 use crate::domain::kernel_spec::{CommandEffect, CommandState, KernelCallError};
 use crate::domain::pr_review::ReviewMode;
+use crate::kernel_protocol::{CommandRequest, KernelQuery};
 
 mod workspace;
 
@@ -1254,7 +1254,7 @@ mod tests {
             else {
                 panic!("submit is a command");
             };
-            let crate::adapter::inbound::kernel_protocol::KernelCommand::SubmitDelegation {
+            let crate::kernel_protocol::KernelCommand::SubmitDelegation {
                 source_thread_id,
                 origin,
                 dot_settings,

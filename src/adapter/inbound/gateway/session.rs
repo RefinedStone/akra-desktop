@@ -39,7 +39,6 @@ use super::resource_version::{self, ProviderSession};
 use super::router::{
     ClientTextRoute, refuse_kernel_on_remote_host, respond_to_akra_request, route_client_text,
 };
-use crate::adapter::inbound::kernel_protocol::{is_confirmation_frame, is_confirmation_method};
 use crate::application::port::inbound::git_graph_port::GitGraphPort;
 use crate::application::port::inbound::git_operation_port::GitOperationPort;
 use crate::application::port::inbound::issue_draft_port::IssueDraftPort;
@@ -52,6 +51,7 @@ use crate::application::port::outbound::gateway_upstream_port::{
     GatewayUpstreamPort, GatewayUpstreamReadiness, GatewayUpstreamStream,
 };
 use crate::composition::repository_kernel::RepositoryKernelRegistry;
+use crate::kernel_protocol::{is_confirmation_frame, is_confirmation_method};
 
 /// proxy 는 바이트만 전달하므로 호스트 이름은 의미가 없다. app-server 의 WebSocket 경로이다.
 const UPSTREAM_WEBSOCKET_URL: &str = "ws://localhost/rpc";
@@ -81,7 +81,9 @@ pub(super) struct GatewayServices {
     pub(super) stop: Option<mpsc::Sender<tokio::sync::oneshot::Sender<bool>>>,
     pub(super) auxiliary: Option<AuxiliaryService>,
     pub(super) configured_auxiliary: Option<Arc<OnceLock<Option<AuxiliaryService>>>>,
-    pub(super) delegations: Arc<super::delegation::Delegations>,
+    pub(super) delegations: super::delegation::DelegationRoute,
+    /// 목표 호스트이다 (#3927). 그 host 의 접속이 보낸 `goal/*` 에만 답한다.
+    pub(super) goals: Option<super::goals::GoalRoute>,
     pub(super) web_conversation: Option<Arc<dyn crate::application::port::inbound::web_conversation_port::WebConversationPort>>,
     pub(super) providers: Option<crate::composition::provider_credentials::ProviderServices>,
     pub(super) mcp_hub: Option<Arc<GatewayMcpHub>>,
@@ -239,6 +241,12 @@ where
     }
     // 클라이언트로 가는 메시지는 upstream 응답과 `akra/*` 응답 두 곳에서 오므로 쓰기 작업 하나로 모은다.
     let (outbox, writer) = start_client_writer(client_sink);
+    let goals = services
+        .goals
+        .clone()
+        .filter(|(goal_host, _)| goal_host == host_id)
+        .map(|(_, goals)| goals);
+    let goal_changes = goals.as_ref().map(|goals| goals.changes());
     // 커널 요청은 따로 처리한다. 읽기 고리는 커널을 기다리지 않고 app-server 메시지를 계속 전달한다.
     let kernel_requests = is_local.then(|| {
         KernelRequests::start(
@@ -252,7 +260,8 @@ where
         .as_ref()
         .map(KernelRequests::conversation_context);
     let turn_context = Arc::new(super::turn_context::TurnContext::default());
-    let delegation_driver = is_local.then(|| services.delegations.connection(outbox.clone()));
+    let delegation_driver =
+        is_local.then(|| services.delegations.desktop.connection(outbox.clone()));
     // 이 기기의 git 작업만 이 기록을 읽는다. 접속이 끝나면 관찰자가 이 접속의 기록을 지운다.
     let turn_activity = services
         .turn_activity
@@ -342,6 +351,11 @@ where
                                 if let Some(provider) = &provider_session {
                                     provider.answer(&id, text.as_str());
                                 }
+                                continue;
+                            }
+                            if goals.as_ref().is_some_and(|goals| {
+                                super::goals::accept(goals, text.as_str(), &outbox)
+                            }) {
                                 continue;
                             }
                             let (text, approved_context) = match turn_context
@@ -619,9 +633,8 @@ where
                             let sensitive_provider =
                                 provider_credentials::is_provider_method(&method);
                             // 초안과 결정 답의 note에는 가리기 전의 로컬 글이 있다. 녹화에 남기지 않는다.
-                            if !crate::adapter::inbound::kernel_protocol::is_extension_request(
-                                &method,
-                            ) && !is_issue_draft_method(&method)
+                            if !crate::kernel_protocol::is_extension_request(&method)
+                                && !is_issue_draft_method(&method)
                                 && !is_sensitive_issue_command(&method, text.as_str())
                                 && !sensitive_confirmation
                                 && !sensitive_provider
@@ -927,10 +940,18 @@ where
         SessionEnd::UpstreamRestarted
     };
 
+    let announce_goals = async {
+        if let Some(changes) = goal_changes {
+            super::goals::announce(changes, &outbox).await;
+        }
+        std::future::pending().await
+    };
+
     let end = tokio::select! {
         end = client_to_upstream => end,
         end = upstream_to_client => end,
         end = upstream_restarted => end,
+        end = announce_goals => end,
     };
     if let Some(context) = &storage_conversation {
         context.invalidate();
@@ -959,7 +980,7 @@ where
 {
     let (sink, mut stream) = websocket.split();
     let (outbox, writer) = start_client_writer(sink);
-    let driver = services.delegations.connection(outbox.clone());
+    let driver = services.delegations.desktop.connection(outbox.clone());
     let kernel = KernelRequests::start(kernels, outbox.clone(), None, services.delegations.clone());
     while let Some(Ok(message)) = stream.next().await {
         let Message::Text(text) = message else {
@@ -985,7 +1006,7 @@ where
                     Some(GatewayUpstreamReadiness::Ready) => "ready",
                     _ => "unavailable",
                 };
-                let account = if services.delegations.account_id().await.is_some() {
+                let account = if services.delegations.desktop.account_id().await.is_some() {
                     "identity_available"
                 } else {
                     "auth_required"
@@ -1032,7 +1053,7 @@ where
             // Passive CLI inspections must not open a Codex connection. Neither
             // branch permits an attach, arbitrary kernel call or issue mutation.
             ClientTextRoute::AkraRequest { id, method }
-                if method == crate::adapter::inbound::kernel_protocol::METHOD_FLEET_ATTENTION =>
+                if method == crate::kernel_protocol::METHOD_FLEET_ATTENTION =>
             {
                 kernel.submit(id, method, text.to_string()).err()
             }

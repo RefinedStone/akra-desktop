@@ -1,12 +1,12 @@
 use super::*;
-use crate::adapter::inbound::kernel_protocol::{
+use crate::application::port::inbound::extension_host_port::ExtensionHostPort;
+use crate::domain::kernel_extension::ExtensionContext;
+use crate::domain::kernel_extension::{ExtensionEvent, ExtensionScope as HostScope};
+use crate::kernel_protocol::{
     METHOD_EXTENSION_ATTACH, METHOD_EXTENSION_CHANGED, METHOD_EXTENSION_DETACH,
     METHOD_EXTENSION_LIST,
     extensions::{ExtensionAttachRequest, ExtensionAttachResponse, ExtensionCall, ExtensionScope},
 };
-use crate::application::port::inbound::extension_host_port::ExtensionHostPort;
-use crate::domain::kernel_extension::ExtensionContext;
-use crate::domain::kernel_extension::{ExtensionEvent, ExtensionScope as HostScope};
 
 pub(super) struct AttachedExtension {
     host: Arc<dyn ExtensionHostPort>,

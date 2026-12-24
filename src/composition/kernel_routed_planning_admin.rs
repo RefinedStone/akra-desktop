@@ -7,7 +7,6 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 
 use super::kernel_command_execution;
-use crate::adapter::inbound::kernel_protocol::{CommandResponse, CommandResult, KernelCommand};
 use crate::application::port::inbound::parallel_agent_profile_port::{
     ParallelAgentProfileConfig, ParallelAgentProfilePort,
 };
@@ -24,6 +23,7 @@ use crate::application::port::inbound::stored_command_port::StoredCommand;
 use crate::application::port::outbound::kernel_gateway_port::KernelGatewayPort;
 use crate::application::service::planning::PlanningAdminFacadeService;
 use crate::domain::planning::PlanningResetRequest;
+use crate::kernel_protocol::{CommandResponse, CommandResult, KernelCommand};
 
 /*
  * 입구(admin)의 `PlanningAdminPort` 이다. 읽기와 초안의 편집은 facade 가 직접 한다. 작업, 방향, 파일의 변경과 초안의

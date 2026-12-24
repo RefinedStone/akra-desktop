@@ -72,7 +72,8 @@ function inCapturedArea(element) {
     box = { left: Math.max(box.left, area.left), top: Math.max(box.top, area.top), right: Math.min(box.right, area.right), bottom: Math.min(box.bottom, area.bottom) };
   };
   clip({ left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight });
-  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+  // 모달 창은 맨 위 층에 그려지므로 그 바깥의 스크롤 영역에 잘리지 않는다.
+  for (let parent = element.matches(":modal") ? null : element.parentElement; parent; parent = parent.matches(":modal") ? null : parent.parentElement) {
     const style = window.getComputedStyle(parent);
     if (style.overflowX !== "visible" || style.overflowY !== "visible") clip(parent.getBoundingClientRect());
   }
@@ -105,6 +106,10 @@ const SLOT_REGIONS = {
   "review-panel": '[data-slot="review-panel"]',
   // ChatGPT 대화 위의 목표 한 줄이다 (plan 51).
   "goal-panel": '[data-slot="goal-panel"]',
+  // 설정 창이다 (plan 52). 시안이 창의 크기도 바꾼다.
+  settings: ".settings-modal",
+  // 작업 편집 창 (plan 54) 과 새 이슈 화면 (plan 55) 이다.
+  "task-editor": '[data-slot="task-editor"]', "issue-create": '[data-slot="issue-create"]',
 };
 
 /**

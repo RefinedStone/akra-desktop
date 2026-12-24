@@ -1,0 +1,88 @@
+/* 목표 화면(blueprint)의 네 칸 현황판이다. 제품의 현황판은 한 목록이다 (plan 53). */
+.fleet-column h3 {
+  margin-top: var(--space-3);
+  color: var(--text-3);
+  font-size: var(--text-s);
+  font-weight: 600;
+}
+
+.fleet-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-4);
+}
+
+.fleet-column {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.fleet-thread {
+  display: grid;
+  gap: var(--space-half);
+  min-width: 0;
+}
+
+.fleet-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1-half);
+  padding: var(--space-2-half) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: var(--bg-elevated);
+  text-align: left;
+  transition: border-color var(--motion-fast);
+}
+
+.fleet-card:hover {
+  border-color: var(--line-strong);
+}
+
+.fleet-card-title {
+  display: flex;
+  gap: var(--space-2);
+  font-weight: 500;
+}
+
+.fleet-card-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+}
+
+.fleet-empty {
+  padding: var(--space-2-half) var(--space-half);
+  font-size: var(--text-s);
+}
+
+.fleet-card-title {
+  text-align: left;
+}
+
+.fleet-card-reason {
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+  font-size: var(--text-s);
+}
+
+.fleet-card-reason.mine {
+  color: var(--warn);
+}
+
+.fleet-card-peek {
+  max-height: 120px;
+  padding: var(--space-2);
+  overflow: auto;
+  border-radius: var(--radius-s);
+  background: var(--bg-hover);
+  color: var(--text-2);
+  font-size: var(--text-s);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

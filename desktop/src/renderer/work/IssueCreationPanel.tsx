@@ -255,7 +255,7 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
       </div>
       <div className="work-scroll">
         {!opened && !error && <p className="muted work-section">생성 의도와 템플릿을 읽는 중…</p>}
-        {!opened && error && <button type="button" className="work-section" onClick={() => void reopen()} disabled={busy}>다시 읽기</button>}
+        {!opened && error && <button type="button" className="work-section" onClick={() => void reopen()} disabled={busy}>다시 시도</button>}
         {opened && intent && <>
           {intent.predecessorIntentId && <p className="muted work-section" data-testid="issue-create-predecessor">
             이전 시도에서 새 초안으로 전환했으며, 이 초안의 게시는 별도의 새 이슈를 만듭니다.
@@ -302,7 +302,7 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
               <strong>생성 결과 확인 필요</strong>
               <p className="muted">이슈가 이미 생성됐을 수 있어 자동으로 다시 보내지 않습니다. 결과를 다시 조회하거나 생성된 이슈의 정확한 URL을 입력하세요.</p>
               {unknownRequest
-                ? <button type="button" disabled={busy} onClick={() => void reopen()} data-testid="issue-create-reopen">생성 기록 다시 읽기</button>
+                ? <button type="button" disabled={busy} onClick={() => void reopen()} data-testid="issue-create-reopen">생성 기록 다시 확인</button>
                 : <>
                   <button type="button" disabled={busy} onClick={() => void recheck()} data-testid="issue-create-recheck">결과 다시 확인</button>
                   <label>생성된 이슈 URL

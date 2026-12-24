@@ -46,18 +46,10 @@ impl GoalStorePort for SqliteGoals {
             book.schema <= GOAL_BOOK_SCHEMA,
             "새 버전의 목표 기록입니다 · 이 버전은 목표를 읽거나 바꾸지 않습니다"
         );
-        ensure!(
-            book.generation == generation
-                && book.goals.iter().filter(|g| g.holds_slot()).count() <= 1,
-            "invalid goal journal"
-        );
+        ensure!(book.generation == generation, "invalid goal journal");
         Ok(book)
     }
     fn save(&self, book: &mut Book) -> Result<()> {
-        ensure!(
-            book.goals.iter().filter(|g| g.holds_slot()).count() <= 1,
-            "이미 실행 중인 작업이 있습니다."
-        );
         let mut db = self
             .0
             .lock()
@@ -105,11 +97,9 @@ fn plan40_stale_writer_cannot_take_the_active_slot() {
     );
     goal.reserve(2);
     goal.resumes = 1;
-    book.goals.push(goal.clone());
+    book.goals.push(goal);
     db.save(&mut book).unwrap();
     assert!(db.save(&mut stale).unwrap_err().is::<StaleGoalBook>());
-    book.goals.push(goal);
-    assert!(db.save(&mut book).is_err());
     drop(db);
     let restored = SqliteGoals::open(&path).unwrap().load().unwrap();
     assert_eq!(restored.goals.len(), 1);

@@ -5,9 +5,6 @@ use std::sync::{Arc, mpsc};
 use anyhow::{Context, Result};
 
 use super::ClientUpdate;
-use crate::adapter::inbound::kernel_protocol::{
-    CommandRequest, CommandResponse, KernelCommand, OperationAdmission,
-};
 use crate::adapter::outbound::app_server::CodexAppServerAdapter;
 use crate::application::port::outbound::kernel_gateway_port::{
     KernelGatewayPort, KernelGatewayReply,
@@ -16,6 +13,7 @@ use crate::core::app::{
     ConversationReadySnapshot, TurnSteerAdmission, TurnSteerCorrelation, TurnSubmissionCorrelation,
 };
 use crate::domain::conversation::ConversationTurnSteerRequest;
+use crate::kernel_protocol::{CommandRequest, CommandResponse, KernelCommand, OperationAdmission};
 
 mod steering;
 mod stop;

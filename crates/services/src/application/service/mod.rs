@@ -117,5 +117,10 @@ pub mod conversation_workspace;
 
 pub mod git_operator;
 
+// goal host 는 목표의 시계, 요청, 전송 순서를 맡는 하나뿐인 주체이다 (#3927). 판단은 goals 에 있다.
+pub mod goal_host;
+// delegation host 는 위임 장부의 시계와 수명을 맡는다 (#3930). 판단은 delegation 에 있다.
+pub mod delegation_host;
 pub mod goals;
+mod host_clock;
 pub mod pr_creation_offer;

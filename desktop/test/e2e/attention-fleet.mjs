@@ -93,44 +93,45 @@ try {
   assert.deepEqual(await resumeRows.locator(".recent-title .thread-reason").allTextContents(),
     [await pinned.getByTestId("thread-reason").innerText(), "읽지 않음", "작업 진행 중", "최근 스레드"]);
   await page.getByRole("button", {name:/현황판/}).click();
-  const fleet = page.getByTestId("kernel-attention");
-  const row = fleet.getByRole("button", {name:/Kernel-supplied reason/});
+  const fleet = page.getByTestId("fleet");
+  const row = fleet.getByTestId("fleet-row").filter({hasText:"Kernel-supplied reason"});
   await row.waitFor();
-  assert.match(await row.innerText(), /planning → ask_user/);
-  await row.click();
+  assert.match(await row.innerText(), /제안된 작업을 받을지 정하세요/);
+  assert.doesNotMatch(await row.innerText(), /task_proposed|ask_user/);
+  await row.getByRole("button",{name:"작업 열기"}).click();
   await page.getByTestId("task-editor").waitFor();
   await page.waitForFunction(id => document.querySelector('[data-testid="task-editor-select"]')?.value === id, task.task_id);
   await page.getByRole("button", {name: "작업 편집 닫기"}).click();
   answer = {error: {code:-32013, message:"synthetic authority disconnected"}};
   gateway.sendKernelEvent({type:"resync"});
-  await fleet.getByText("커널 확인 항목을 아직 읽지 못했습니다.").waitFor();
+  await fleet.getByTestId("fleet-current").getByText("확인 항목을 아직 읽지 못했습니다.",{exact:false}).waitFor();
   assert.equal(await row.count(), 0);
   answer = {result: {type:"attention", items:[]}};
   gateway.sendKernelEvent({type:"resync"});
-  await fleet.getByText("없음", {exact:true}).waitFor();
+  await fleet.getByTestId("fleet-current").waitFor({state:"detached"});
+  await fleet.getByTestId("fleet-unknown").waitFor();
+  assert.equal(await fleet.getByText("지금 할 일이 없습니다").count(), 0, "an unanswered repository is not an empty one");
   answer = {result:{type:"attention",items:[
     {...item,id:"old-failure",revision:`turn:${failedTurn.id}:3`,cause:"turn_failed",subject:{kind:"thread",id:failedThread.id},summary:"Earlier kernel turn failed"},
     {...item,id:"decision:1",cause:"issue_decision_pending",subject:{kind:"issue_decision",id:"decision-1",issue},summary:"Choose the next step"},
   ]}};
   gateway.sendKernelEvent({type:"resync"});
   await fleet.getByText("Earlier kernel turn failed").waitFor();
-  await page.getByTestId("fleet-card").filter({hasText:firstThread.name}).getByRole("img",{name:"승인 대기"}).waitFor();
-  const approvalCard = page.getByTestId("fleet-approval");
+  const approvalCard = page.locator('[data-fleet-group="stopped"]').getByTestId("fleet-row").filter({has:page.getByTestId("fleet-approval")});
+  await approvalCard.filter({hasText:firstThread.name}).first().waitFor();
   const sendApproval = (id, reason) => gateway.sendServerRequest("local", {id, method:"item/commandExecution/requestApproval",
-    params:{threadId:firstThread.id,turnId:"approval-fixture",itemId:id,command:"npm test",cwd:firstThread.cwd,reason}});
+    params:{threadId:firstThread.id,turnId:"approval-fixture",itemId:id,command:"npm test",cwd:firstThread.cwd + "/packages/app",reason}});
   sendApproval("dashboard-accept","Check the selected workspace");
   const accept = approvalCard.filter({hasText:"Check the selected workspace"});
-  await accept.locator("summary").click();
-  await accept.getByText(firstThread.cwd,{exact:true}).waitFor();
+  await accept.getByText(firstThread.cwd + "/packages/app",{exact:true}).waitFor();
+  await accept.getByText("npm test",{exact:false}).waitFor();
   await accept.getByText("Check the selected workspace",{exact:true}).waitFor();
   await accept.getByRole("button",{name:"허용",exact:true}).click();
   sendApproval("dashboard-deny","Decline the second request");
   const deny = approvalCard.filter({hasText:"Decline the second request"});
-  await deny.locator("summary").click();
   await deny.getByRole("button",{name:"거부",exact:true}).click();
   sendApproval("dashboard-resolved","Answered in another window");
   const resolved = approvalCard.filter({hasText:"Answered in another window"});
-  await resolved.locator("summary").click();
   const staleButton = await resolved.getByRole("button",{name:"허용",exact:true}).elementHandle();
   gateway.resolveServerRequest("dashboard-resolved");
   await resolved.waitFor({state:"detached"});
@@ -140,33 +141,39 @@ try {
   ]);
   assert.equal(gateway.serverRequestReplies.filter(reply => reply.requestId === "dashboard-resolved").length, 0);
   gateway.sendAppServerNotification("serverRequest/resolved", {threadId:firstThread.id,requestId:0});
-  const fleetMine = page.locator('[data-fleet-group="mine"]');
-  await fleetMine.getByRole("heading",{name:"내 차례 2",exact:true}).waitFor();
-  assert.equal(await fleetMine.locator(":scope > .fleet-empty").count(),0);
+  await page.locator('[data-fleet-group="stopped"]').getByRole("heading",{name:"답을 기다리는 일 1",exact:true}).waitFor();
+  await page.locator('[data-fleet-group="check"]').getByRole("heading",{name:"확인할 결과 1",exact:true}).waitFor();
+  await page.getByTestId("fleet-running").getByText(runningThread.name,{exact:true}).waitFor();
 
   const failure = page.getByTestId("fleet-failure");
-  const workspaceSelect = page.getByTestId("attention-workspace");
+  const failureRow = fleet.getByTestId("fleet-row").filter({hasText:"Earlier kernel turn failed"});
+  const handOff = async () => { await failureRow.getByTestId("fleet-menu").click(); await page.getByRole("button",{name:"실패 기록 넘기기"}).click(); };
+  // 이 시험의 Gateway 는 붙지 않은 저장소를 읽지 못한다. 떠난 저장소의 항목은 다시 읽을 때까지 남고, 그 뒤에 "연결" 단추가 보인다.
+  const connectOther = async () => {
+    await fleet.getByRole("button",{name:"새로 고침",exact:true}).click();
+    await page.getByTestId("fleet-unknown").getByRole("button",{name:/연결$/}).click();
+  };
   let releaseRead;
   pendingFailureRead = new Promise(resolve => { releaseRead = resolve; });
   const requested = new Promise(resolve => { observeFailureRead = resolve; });
-  await failure.getByRole("button",{name:"실패 기록 넘기기"}).click();
+  await handOff();
   const readTimeout = AbortSignal.timeout(5000);
   await Promise.race([requested, new Promise((_, reject) => {
     readTimeout.addEventListener("abort", () => reject(new Error("Failure read did not reach the Gateway")), {once:true});
   })]);
-  await workspaceSelect.selectOption(secondRepo);
+  await connectOther();
   await fleet.getByText("Second repository demand").waitFor();
   releaseRead();
   pendingFailureRead = undefined;
-  await workspaceSelect.selectOption(firstThread.cwd);
+  await connectOther();
   await fleet.getByText("Earlier kernel turn failed").waitFor();
   assert.equal(await page.evaluate(() => Object.values(localStorage).some(value => value.includes("failure-turn-42"))), false);
-  await failure.getByRole("button",{name:"엿보기"}).click();
+  await failure.getByRole("button",{name:"실패한 까닭 보기"}).click();
   await failure.getByText("Exact last answer",{exact:true}).waitFor();
   assert.equal(await failure.getByText("First answer",{exact:true}).count(),0);
-  await failure.getByRole("button",{name:"실패 기록 넘기기"}).click();
+  await handOff();
   await page.getByText("스레드 초안에 실패 기록을 추가했습니다.",{exact:true}).waitFor();
-  await fleet.getByRole("button",{name:/Earlier kernel turn failed/}).click();
+  await failureRow.getByRole("button",{name:"대화 열기"}).click();
   const composer = page.getByTestId("composer-input");
   await composer.waitFor();
   assert.equal(await composer.inputValue(),
@@ -174,10 +181,13 @@ try {
   assert.ok(failureReads >= 1);
   assert.equal(gateway.receivedMethods.filter(method => method === "turn/start" || method === "turn/steer").length,0);
   await page.getByRole("button",{name:/현황판/}).click();
-  await fleet.getByRole("button",{name:/Choose the next step/}).click();
-  await workspaceSelect.selectOption(secondRepo);
+  await fleet.getByRole("button",{name:"Choose the next step",exact:true}).click();
+  await connectOther();
   await fleet.getByText("Second repository demand").waitFor();
-  assert.equal(await fleet.getByText("Earlier kernel turn failed").count(),0);
+  // 떠난 저장소의 마지막 목록은 그 저장소의 것으로 남는다. 다시 읽어서 답이 없으면 거둔다.
+  assert.equal(await failureRow.getAttribute("data-workspace"),firstThread.cwd);
+  await fleet.getByRole("button",{name:"새로 고침",exact:true}).click();
+  await failureRow.waitFor({state:"detached"});
   console.log("PASS kernel attention, status groups, pins, resume order, exact approval and denial, stale reply rejection, and failure draft without model turns");
 } catch (error) {
   const page = app.windows()[0];

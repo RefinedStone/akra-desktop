@@ -103,7 +103,7 @@ fn params<T: serde::de::DeserializeOwned>(text: &str) -> Option<T> {
 /// 요청 하나를 블로킹 작업으로 처리하고 답을 접속의 보내기 함으로 보낸다. 녹화하지 않는다.
 pub(super) fn spawn_request(
     drafts: Arc<dyn IssueDraftPort>,
-    delegations: Arc<super::delegation::Delegations>,
+    delegations: super::delegation::DelegationRoute,
     id: Value,
     method: String,
     text: String,
@@ -121,7 +121,9 @@ pub(super) fn spawn_request(
                     .await;
                     match result {
                         Ok(Ok((workspace, runtime, store, job))) => {
-                            delegations.track(runtime, store, workspace);
+                            let host = delegations.host;
+                            host.clone().track(runtime.clone(), store, workspace);
+                            host.wake(&runtime);
                             json!({"jsonrpc":"2.0","id":id,"result":job}).to_string()
                         }
                         _ => error_response(

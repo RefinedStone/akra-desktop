@@ -724,21 +724,22 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
               <button type="button" className="subtle-button" disabled={disabled || hasReservation || attachments.length > 0 || sentViewing !== null || (!draft.trim() && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">
                 {queueHasItems ? "대기열 끝에 추가" : inProgress ? "끝나면 보내기" : "대기열로 즉시 전송"}
               </button>}
-            <span className="bar-spacer" />
-            {compaction ? <div data-agent-deny style={{ display: "contents" }}><ContextButton key={compaction.threadId} {...compaction} percent={percent} ring={percent === null ? null : <ContextRing percent={percent} />} /></div>
-              : percent !== null && <ContextRing percent={percent} />}
-            {inProgress && (
-              <button type="button" className="round-button stop" title="중단" onClick={() => void run(actions.interrupt)} disabled={!connected || sending} data-testid="composer-interrupt">
-                <span className="stop-square" />{poc && "중단"}
+            <div className="bar-end">
+              {compaction ? <div data-agent-deny style={{ display: "contents" }}><ContextButton key={compaction.threadId} {...compaction} percent={percent} ring={percent === null ? null : <ContextRing percent={percent} />} /></div>
+                : percent !== null && <ContextRing percent={percent} />}
+              {inProgress && (
+                <button type="button" className="round-button stop" title="중단" onClick={() => void run(actions.interrupt)} disabled={!connected || sending} data-testid="composer-interrupt">
+                  <span className="stop-square" />{poc && "중단"}
+                </button>
+              )}
+              <button type="button" className={sendArmed ? "round-button send agent-armed" : "round-button send"} title={sendTitle} aria-label={sendTitle} onClick={() => send()} disabled={disabled || hasReservation || (draft.trim().length === 0 && attachments.length === 0 && !files?.some(item => item.included))} data-testid="composer-send"
+                {...(home ? {} : { "data-agent-action": "send", "data-agent-class": "commit" })}>
+                {sending ? "처리 중" : sendTitle}<Icon name="arrowUp" />
               </button>
-            )}
-            <button type="button" className={sendArmed ? "round-button send agent-armed" : "round-button send"} title={sendTitle} aria-label={sendTitle} onClick={() => send()} disabled={disabled || hasReservation || (draft.trim().length === 0 && attachments.length === 0 && !files?.some(item => item.included))} data-testid="composer-send"
-              {...(home ? {} : { "data-agent-action": "send", "data-agent-class": "commit" })}>
-              {sending ? "처리 중" : sendTitle}<Icon name="arrowUp" />
-            </button>
-            {!home && <AgentArmedMark name="composer/send" />}
-            {!home && after?.({ text: draft, attached: attachments.length > 0 || !!files?.some(item => item.included),
-              hold: () => holdDraft(draftKey, clearDraft) })}
+              {!home && <AgentArmedMark name="composer/send" />}
+              {!home && after?.({ text: draft, attached: attachments.length > 0 || !!files?.some(item => item.included),
+                hold: () => holdDraft(draftKey, clearDraft) })}
+            </div>
           </div>
         </div>}
       </div>

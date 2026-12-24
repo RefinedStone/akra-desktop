@@ -1,4 +1,5 @@
 // 워커 상태판의 계산이다 (#2378). 커널의 roster 상태를 화면의 상태 여섯 가지로 줄인다. 순수 함수이다.
+import type { ParallelMergeState, ParallelPrValidationPhase, ParallelPrValidationState } from "../../shared/kernel-protocol/generated";
 import type { ParallelAgentState } from "./protocol";
 
 export type WorkerStatus = "waiting" | "running" | "blocked" | "done" | "failed" | "unknown";
@@ -28,6 +29,21 @@ export const WORKER_STEP: Record<ParallelAgentState, string> = {
   official_refresh_recovery_needed: "복구 필요",
   failed: "실패",
   unknown: "알 수 없음",
+};
+
+/** 병합 큐에 있는 항목의 단계이다. */
+export const MERGE_STEP: Record<ParallelMergeState, string> = {
+  idle: "쉬는 중", queued: "대기", pushing: "push 중", pr_pending: "PR 대기", merge_pending: "병합 대기",
+  integrating: "통합 중", cleaning: "정리 중", done: "완료", blocked: "막힘", failed: "실패",
+};
+
+export const PR_VALIDATION_STATE: Record<ParallelPrValidationState, string> = {
+  pending: "대기", blocking: "지적 있음", remediation: "고치는 중", terminal: "끝남", blocked: "막힘", failed: "실패",
+};
+
+export const PR_VALIDATION_PHASE: Record<ParallelPrValidationPhase, string> = {
+  registered: "등록됨", pre_merge_observation: "병합 전 확인", remediation_queued: "고치기 대기", remediation_running: "고치는 중",
+  post_merge_observation: "병합 뒤 확인", settled: "확인 끝", blocked: "막힘", failed: "실패",
 };
 
 const STATUS: Record<ParallelAgentState, WorkerStatus> = {

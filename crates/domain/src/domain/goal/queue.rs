@@ -77,6 +77,11 @@ pub struct ControlReceipt {
 pub const CONTROL_RECEIPTS: usize = 256;
 
 impl Book {
+    /// One goal at a time may use the execution slot of an Akra home.
+    pub fn has_one_owner(&self) -> bool {
+        self.goals.iter().filter(|goal| goal.holds_slot()).count() <= 1
+    }
+
     pub fn remember_control(&mut self, receipt: ControlReceipt) {
         self.controls.push(receipt);
         let excess = self.controls.len().saturating_sub(CONTROL_RECEIPTS);
@@ -427,6 +432,19 @@ impl Goal {
             self.events.remove(0);
         }
     }
+    /// Undoes a reservation that the backend refused before it stored anything. The next reservation may use
+    /// the same key. The revision never goes back: a client can already hold the reserved one.
+    pub fn release_unsent(&mut self, before: Goal, now: i64) {
+        let revision = self.revision;
+        *self = before;
+        self.revision = revision + 1;
+        self.record_event(
+            EventKind::Status,
+            "다른 턴이 먼저 시작되어 보내지 않음 · 다시 확인",
+            now,
+        );
+    }
+
     pub fn reserve(&mut self, now: i64) -> String {
         // A new worker turn can ask a new question. Settings/revision changes
         // alone must not resubmit a failed or escalated coordinator request.

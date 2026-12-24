@@ -1,24 +1,24 @@
-.diagnostics-overlay { padding-top: 24px; }
+.diagnostics-overlay { padding-top: var(--space-5); }
 .dialog.diagnostics {
   box-sizing: border-box;
   width: min(760px, calc(100vw - 40px));
   max-height: calc(100vh - 48px);
   overflow-y: auto;
-  padding: 18px;
+  padding: var(--space-4);
 }
-.diagnostics p { margin: 12px 0; }
-.diagnostics-inventory { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-.diagnostics-inventory h4 { margin: 4px 0; }
-.diagnostics-inventory ul { padding-left: 18px; margin: 6px 0 14px; }
-.diagnostics-inventory li { margin: 4px 0; overflow-wrap: anywhere; }
+.diagnostics p { margin: var(--space-3) 0; }
+.diagnostics-inventory { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); }
+.diagnostics-inventory h4 { margin: var(--space-1) 0; }
+.diagnostics-inventory ul { padding-left: 18px; margin: var(--space-1-half) 0 var(--space-4); }
+.diagnostics-inventory li { margin: var(--space-1) 0; overflow-wrap: anywhere; }
 .diagnostics-content {
   display: block;
   box-sizing: border-box;
   width: 100%;
   height: 180px;
   resize: vertical;
-  margin-top: 6px;
-  padding: 10px;
+  margin-top: var(--space-1-half);
+  padding: var(--space-2-half);
   color: inherit;
   background: var(--bg);
   font: 12px/1.5 monospace;

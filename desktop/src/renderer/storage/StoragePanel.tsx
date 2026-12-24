@@ -199,7 +199,7 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
   return <section className="storage-panel" aria-label="저장 공간 분석기">
     <header><h2>저장 공간</h2><p className="muted">이 PC · 현재 사용자. 분석 결과만 읽고 파일을 변경하지 않습니다.</p></header>
     {!enabled && <p role="status">확장이 꺼졌거나 끄는 중입니다. 설정에서 현재 상태를 확인하세요.</p>}
-    {model.error && <div className="storage-error" role="alert">{model.error}<button type="button" onClick={() => { model.setError(""); void model.refresh(); }}>상태 다시 확인</button></div>}
+    {model.error && <div className="storage-error" role="alert">{model.error}<button type="button" onClick={() => { model.setError(""); void model.refresh(); }}>상태 새로 고침</button></div>}
     <div className="storage-controls">
       <label>드라이브<select aria-label="분석할 드라이브" value={model.volumeId} onChange={event => { model.interaction.current++; model.setVolumeId(event.target.value); }} disabled={!enabled || model.busy || model.restoring || isActiveJob(job)}>
         {!model.volumes.length && <option value="">드라이브 확인 중</option>}

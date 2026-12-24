@@ -466,6 +466,36 @@ describe("sending input", () => {
   });
 });
 
+describe("goal changes of the Gateway", () => {
+  it("knows an older Gateway by its capabilities reply or refusal", async () => {
+    const { session, sent, reply, receive } = harness();
+    const ask = async (answer: () => void) => {
+      const announces = session.announcesGoalChanges();
+      expect(sent.at(-1)).toMatchObject({ method: "goal/capabilities" });
+      answer();
+      return announces;
+    };
+    expect(await ask(() => reply({ version: 1, backendId: "chatgpt-poc", announcesChanges: true }))).toBe(true);
+    expect(await ask(() => reply({ version: 1, backendId: "chatgpt-poc" }))).toBe(false);
+    expect(await ask(() => receive({ jsonrpc: "2.0", id: sent.at(-1)?.id, error: { code: -32601, message: "unknown" } }))).toBe(false);
+    session.stop();
+  });
+
+  // An older Desktop has no listener. The notification must not change its conversation.
+  it("ignores the notification without a listener", () => {
+    const { session, state, receive, openWith } = harness();
+    openWith(transcript("inProgress"));
+    const before = structuredClone(state);
+    const changed = vi.fn();
+    receive({ jsonrpc: "2.0", method: "goal/changed", params: {} });
+    expect(state).toEqual(before);
+    session.onGoalsChanged(changed);
+    receive({ jsonrpc: "2.0", method: "goal/changed", params: {} });
+    expect(changed).toHaveBeenCalledTimes(1);
+    session.stop();
+  });
+});
+
 describe("browser conversations", () => {
   const thread = { id: "browser-thread", cwd: "/work/example-app", name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 };
   const browserStatus = {

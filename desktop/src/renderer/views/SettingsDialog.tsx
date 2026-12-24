@@ -1,27 +1,39 @@
-// 설정 화면이다 (plan 26 S1). 글자 크기(Z4), 알림(A2), 잠자기 방지(W5), 화면 밝기와 확대를 한곳에서 바꾼다.
-// 값은 main 이 저장하고 모든 창에 적용한다. 위의 입력란은 항목의 이름과 설명에서 찾는다.
+// 설정 화면이다 (plan 26 S1, plan 52). 앱 창을 모두 쓴다. 묶음이 한 번에 이어지고 왼쪽 목차가 지금 자리를 따라온다.
+// 값은 main 이 저장하고 모든 창에 적용한다. 찾는 칸은 항목의 이름, 설명, 묶음 이름에서 찾는다.
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AuxiliaryKindUsage, AuxiliaryUsageSnapshot, TokenObservation } from "../session/auxiliaryUsage";
 
 import { type AppSettings, DEFAULT_SETTINGS, type FontArea, type KeepAwakeMode, MAX_FONT_PX, MIN_FONT_PX, type NotificationMode } from "../../shared/settings";
-import { Icon } from "../design/icons";
+import { Icon, type IconName } from "../design/icons";
 import type { RepositoryExtensions } from "../extensions/repositoryExtensions";
 import { extensionPanels, panelForExtension } from "../extensions/registry";
 import { CLAUDE_HOST } from "../session/desktopSession";
 import { updateSettings, useSettings } from "../session/settingsStore";
 import { matchesSetting } from "../session/settingsView";
-import { DOTS_CLOUD_HOST, MOD_KEY, openPanel, setRemoteHostWrites, toggleTheme, useUiStore } from "../session/uiStore";
+import { DOTS_CLOUD_HOST, MOD_KEY, openPanel, type SettingsGroupId, setRemoteHostWrites, toggleTheme, useUiStore } from "../session/uiStore";
 import { remoteHostKey, useDesktopStore } from "../session/desktopStore";
 import { BODY_ZOOM_SCOPES, nextZoom, OTHER_ZOOM_SCOPES, panelZoomScope, SHELL_ZOOM_SCOPES, type ZoomScope } from "../../shared/zoom";
 import { panels } from "../extensions/panelDefinitions";
 import { useZoomFactor, zoomTargetLabel } from "./useZoom";
+import { Slot } from "../slots";
 import { delegatedChatSettingsText, useDelegatedChatSettings } from "./useDelegatedChatSettings";
 
-interface Row {
+/** 설정의 묶음이다 (plan 52). 화면에 이 순서로 보인다. */
+const SETTINGS_GROUPS: readonly { id: SettingsGroupId; name: string; icon: IconName }[] = [
+  { id: "screen", name: "화면", icon: "sun" },
+  { id: "chat", name: "대화와 AI", icon: "message" },
+  { id: "connect", name: "연결", icon: "globe" },
+  { id: "notify", name: "알림과 전원", icon: "clock" },
+  { id: "extensions", name: "확장", icon: "grid" },
+];
+
+/** 설정 항목 하나이다. `hint` 는 늘 보인다: 비용과 권한의 경고는 여기에 적는다. `detail` 은 "자세히" 를 누르면 보인다. */
+interface SettingRow {
   id: string;
-  section: string;
+  group: SettingsGroupId;
   label: string;
   hint: string;
+  detail?: string;
   control: ReactNode;
 }
 
@@ -185,13 +197,13 @@ function AuxiliaryUsageControl({ read }: { read?: (signal: AbortSignal) => Promi
   </div>;
 }
 
-function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null>): Row[] {
-  const fontRows = FONT_ROWS.map<Row>(([area, label, hint]) => {
+function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null>): SettingRow[] {
+  const fontRows = FONT_ROWS.map<SettingRow>(([area, label, hint]) => {
     const size = settings.fonts[area];
     const setSize = (next: number) => updateSettings({ fonts: { [area]: next } });
     return {
       id: `font-${area}`,
-      section: "글자",
+      group: "screen",
       label,
       hint,
       control: <Stepper value={`${size}px`} label={label} onStep={(delta) => setSize(size + delta)} onReset={() => setSize(DEFAULT_SETTINGS.fonts[area])} canDecrease={size > MIN_FONT_PX} canIncrease={size < MAX_FONT_PX} testId={`settings-font-${area}`} />,
@@ -200,7 +212,7 @@ function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?:
   return [
     {
       id: "theme",
-      section: "화면",
+      group: "screen",
       label: "밝기",
       hint: "밝은 화면 또는 어두운 화면",
       control: (
@@ -217,68 +229,74 @@ function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?:
     },
     {
       id: "zoom",
-      section: "화면",
+      group: "screen",
       label: "확대",
-      hint: `영역마다 따로인 배율. ${MOD_KEY}+ · ${MOD_KEY}− · ${MOD_KEY}0 은 포커스한 영역을, ${MOD_KEY}휠은 포인터 아래 영역을 바꾼다. 사이드바와 위 막대는 여기서만 바꾼다`,
+      hint: "영역마다 배율이 따로 있습니다.",
+      detail: `${MOD_KEY}+ · ${MOD_KEY}− · ${MOD_KEY}0 은 포커스한 영역을, ${MOD_KEY}휠은 포인터 아래 영역을 바꾼다. 사이드바와 위 막대는 여기서만 바꾼다`,
       control: <ZoomControl />,
     },
     ...fontRows,
     {
       id: "conversation-detail",
-      section: "대화",
+      group: "chat",
       label: "대화 보기 수준",
-      hint: "자세히를 선택하면 도구 호출과 결과를 기본으로 펼칩니다.",
+      hint: "자세히는 도구 호출과 결과를 펼쳐 둡니다.",
       control: <Segmented value={settings.conversationDetail}
         options={[["normal", "보통"], ["detailed", "자세히"]]}
         onChange={conversationDetail => updateSettings({ conversationDetail })} testId="settings-conversation-detail" />,
     },
     {
       id: "auto-title",
-      section: "대화",
+      group: "chat",
       label: "AI 대화 제목",
-      hint: "기본은 꺼짐입니다. Codex 인증 경로 또는 별도 OpenAI API 모델을 Gateway에 명시적으로 설정합니다. Codex 사용량 또는 API 비용이 발생할 수 있습니다. 서버 이름은 직접 검토·저장할 때만 바뀝니다.",
+      hint: "대화 제목을 AI 가 제안합니다. 사용량이나 API 비용이 들 수 있습니다.",
+      detail: "기본은 꺼짐입니다. Codex 인증 경로 또는 별도 OpenAI API 모델을 Gateway에 명시적으로 설정합니다. Codex 사용량 또는 API 비용이 발생할 수 있습니다. 서버 이름은 직접 검토·저장할 때만 바뀝니다.",
       control: <AuxiliaryStatus kind="title" />,
     },
     {
       id: "next-prompt",
-      section: "대화",
+      group: "chat",
       label: "다음 입력 예측",
-      hint: "기본은 꺼짐입니다. 설정한 Codex 인증 경로 또는 별도 OpenAI API로 다음 입력을 제안합니다. Tab으로 초안에만 넣으며 Codex 사용량 또는 API 비용이 발생할 수 있습니다.",
+      hint: "다음에 쓸 말을 제안합니다. 사용량이나 API 비용이 들 수 있습니다.",
+      detail: "기본은 꺼짐입니다. 설정한 Codex 인증 경로 또는 별도 OpenAI API로 다음 입력을 제안합니다. Tab으로 초안에만 넣으며 Codex 사용량 또는 API 비용이 발생할 수 있습니다.",
       control: <AuxiliaryStatus kind="nextPrompt" />,
     },
     {
       id: "auxiliary-usage",
-      section: "대화",
+      group: "chat",
       label: "보조 AI 사용량",
-      hint: "제목과 다음 입력의 관측 토큰·처리 시간입니다. 누락된 사용량은 미확인으로 표시하며 Gateway 재시작 시 초기화됩니다.",
+      hint: "제목과 다음 입력이 쓴 토큰과 시간입니다.",
+      detail: "제목과 다음 입력의 관측 토큰·처리 시간입니다. 누락된 사용량은 미확인으로 표시하며 Gateway 재시작 시 초기화됩니다.",
       control: <AuxiliaryUsageControl read={readAuxiliaryUsage} />,
     },
     {
       id: "delegated-chat",
-      section: "Tunnel",
-      label: "ChatGPT 위임 · 선택한 지시만 보내기",
-      hint: "선택한 지시를 이 PC의 ChatGPT 계정으로 보냅니다. 켜기 전에 내용을 확인합니다. 끄면 새 전송을 막고, 이미 보낸 요청의 기록은 유지합니다. 같은 사용자의 모든 창에 적용됩니다.",
+      group: "connect",
+      label: "ChatGPT 위임",
+      hint: "고른 지시를 이 PC 의 ChatGPT 계정으로 보냅니다.",
+      detail: "선택한 지시를 이 PC의 ChatGPT 계정으로 보냅니다. 켜기 전에 내용을 확인합니다. 끄면 새 전송을 막고, 이미 보낸 요청의 기록은 유지합니다. 같은 사용자의 모든 창에 적용됩니다.",
       control: <DelegatedChatControl />,
     },
     {
       id: "agent-ui",
-      section: "대화",
+      group: "chat",
       label: "AI 화면 조작",
-      hint: "새로 만들거나 다시 연 대화에 화면 조작 도구를 등록합니다. 끄면 기존 대화에서도 새 화면 조작·질문·뷰 요청을 거절합니다. 허용한 칸의 값과 이미 받은 질문·뷰는 대화 기록에 남습니다.",
+      hint: "AI 가 이 앱의 허용한 칸을 채우고 화면을 엽니다.",
+      detail: "새로 만들거나 다시 연 대화에 화면 조작 도구를 등록합니다. 끄면 기존 대화에서도 새 화면 조작·질문·뷰 요청을 거절합니다. 허용한 칸의 값과 이미 받은 질문·뷰는 대화 기록에 남습니다.",
       control: (
         <input type="checkbox" checked={settings.agentUi} onChange={(event) => updateSettings({ agentUi: event.target.checked })} aria-label="AI 화면 조작" data-testid="settings-agent-ui" />
       ),
     },
     {
       id: "notify-mode",
-      section: "알림",
+      group: "notify",
       label: "운영체제 알림",
       hint: "턴 완료, 실패, 승인 요청, dot 의 답을 알린다",
       control: <Segmented value={settings.notifications.mode} options={NOTIFICATION_MODES} onChange={(mode) => updateSettings({ notifications: { mode } })} testId="settings-notify-mode" />,
     },
     {
       id: "notify-sound",
-      section: "알림",
+      group: "notify",
       label: "알림 소리",
       hint: "알림을 보일 때 소리를 낸다",
       control: (
@@ -287,7 +305,7 @@ function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?:
     },
     {
       id: "keep-awake",
-      section: "전원",
+      group: "notify",
       label: "잠자기 방지",
       hint: "에이전트가 일하는 동안 컴퓨터가 잠들지 않게 한다. 화면은 꺼질 수 있다",
       control: <Segmented value={settings.keepAwake} options={KEEP_AWAKE_MODES} onChange={(keepAwake) => updateSettings({ keepAwake })} testId="settings-keep-awake" />,
@@ -310,12 +328,101 @@ function ExtensionControl({ extensions, id, enabled, compatible, lifecycle }: { 
   </div>;
 }
 
+interface ChatSetup { label: string; connected: boolean; next(): void }
+
+/** `full` 이면 전체 설명을 펼쳐 둔다. */
+function SettingItem({ row, full }: { row: SettingRow; full: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="settings-row" data-testid={`settings-row-${row.id}`}>
+      <div className="settings-text">
+        <span>{row.label}</span>
+        <span className="muted">
+          {row.hint}
+          {row.detail && !full && <> <button type="button" className="settings-more" aria-expanded={open} aria-label={`${row.label} ${open ? "접기" : "자세히"}`} onClick={() => setOpen(!open)}>{open ? "접기" : "자세히"}</button></>}
+        </span>
+        {row.detail && (full || open) && <span className="muted settings-detail">{row.detail}</span>}
+      </div>
+      {row.control}
+    </div>
+  );
+}
+
+/** 왼쪽 목차와 모든 묶음이다. */
+function SettingsList({ entries, chatSetup, remoteHosts, writeHosts }: { entries: readonly SettingRow[]; chatSetup?: ChatSetup | null; remoteHosts: string; writeHosts: readonly string[] }) {
+  const start = useUiStore((state) => state.settingsGroup);
+  const [query, setQuery] = useState(chatSetup ? "chatgpt-poc" : "");
+  const [current, setCurrent] = useState<string>(start ?? "screen");
+  const body = useRef<HTMLDivElement>(null);
+  /** 목차로 옮긴 스크롤이다. 끝의 묶음은 맨 위까지 못 올라오므로, 누른 묶음을 고른 것으로 둔다. */
+  const jumped = useRef(false);
+  const go = (id: string) => {
+    const box = body.current!;
+    const before = box.scrollTop;
+    box.querySelector(`[data-group="${id}"]`)?.scrollIntoView({ block: "start" });
+    jumped.current = box.scrollTop !== before;
+    setCurrent(id);
+  };
+  useEffect(() => { if (start && !chatSetup) go(start); }, []);
+  const follow = () => {
+    if (jumped.current) { jumped.current = false; return; }
+    const box = body.current!;
+    const shown = [...box.querySelectorAll<HTMLElement>("[data-group]")];
+    const atEnd = box.scrollTop > 0 && box.scrollTop + box.clientHeight >= box.scrollHeight - 1;
+    const line = box.getBoundingClientRect().top + 60;
+    const now = atEnd ? shown.at(-1) : shown.filter((section) => section.getBoundingClientRect().top <= line).at(-1);
+    if (now?.dataset.group) setCurrent(now.dataset.group);
+  };
+  const setupVisible = chatSetup && query === "chatgpt-poc";
+  const rows = entries.filter(row => setupVisible ? row.id === "remote-write-chatgpt-poc"
+    : matchesSetting([SETTINGS_GROUPS.find(({ id }) => id === row.group)!.name, row.label, row.hint, row.detail ?? ""], query));
+  return <div className="settings-page">
+    <nav className="settings-nav" aria-label="설정 묶음">
+      <div className="palette-input">
+        <Icon name="search" />
+        <input aria-label="설정 찾기" value={query} placeholder="설정 찾기" onChange={(event) => setQuery(event.target.value)} data-testid="settings-search" />
+      </div>
+      {SETTINGS_GROUPS.map(({ id, name, icon }) => (
+        <button key={id} type="button" aria-current={!query && id === current ? "true" : undefined} disabled={!!query} onClick={() => go(id)} data-testid={`settings-nav-${id}`}>
+          <Icon name={icon} size={14} />{name}
+        </button>
+      ))}
+    </nav>
+    <div className="settings-body" ref={body} onScroll={follow}>
+      {setupVisible && <section className="chat-setup">
+        <h3>{chatSetup.label}</h3>
+        {!remoteHosts.split(",").includes("chatgpt-poc") ? <p role="status">
+          Gateway에 ChatGPT가 없습니다. ChatGPT 기능을 켠 Gateway에 연결하세요.
+          <details><summary>연결 방법</summary>Gateway 시작 환경에 <code>AKRA_CHATGPT_SHIM=1</code>을 설정하세요.</details>
+        </p> : !writeHosts.includes("chatgpt-poc")
+          ? <p>아래에서 쓰기를 허용하면 이 기기에서 ChatGPT 대화와 목표를 시작할 수 있습니다.</p>
+          : chatSetup.connected ? <button type="button" className="button primary" onClick={chatSetup.next}>실행 위치 선택</button>
+          : <p role="status">ChatGPT 연결을 기다립니다. Gateway 상태를 확인하세요.</p>}
+      </section>}
+      {SETTINGS_GROUPS.map(({ id, name }) => {
+        const mine = rows.filter((row) => row.group === id);
+        return mine.length > 0 && <section key={id} data-group={id}>
+          <h3>{name}</h3>
+          {mine.map((row) => <SettingItem key={row.id} row={row} full={!!setupVisible} />)}
+        </section>;
+      })}
+      {rows.length === 0 && !setupVisible && <p className="empty-row">찾는 설정이 없습니다</p>}
+    </div>
+  </div>;
+}
+
+/** 확장이 하는 일이다. 모델 사용량을 쓰면 적는다. */
+const EXTENSION_HINTS: Partial<Record<string, string>> = {
+  "akra.tech-blog": "이 저장소의 작업으로 기술 블로그 글을 자동으로 만듭니다. 모델 사용량을 씁니다.",
+  "akra.storage-analysis": "이 PC 의 저장 공간을 봅니다. 같은 사용자의 다른 창에도 적용됩니다.",
+};
+
 export function SettingsDialog({ extensions, localExtensions, chooseFolder, readAuxiliaryUsage, chatSetup }: {
-  chatSetup?: { label: string; connected: boolean; next(): void } | null;
+  chatSetup?: ChatSetup | null;
   extensions?: RepositoryExtensions; localExtensions?: RepositoryExtensions; chooseFolder?: () => Promise<void>; readAuxiliaryUsage?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null> } = {}) {
   const settings = useSettings();
   const theme = useUiStore((state) => state.theme);
-  const [query, setQuery] = useState(chatSetup ? "chatgpt-poc" : "");
+  const barScale = useZoomFactor("topbar");
   const close = () => useUiStore.setState({ overlay: null });
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -334,9 +441,18 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
   const writeHosts = useUiStore((state) => state.remoteWriteHosts);
   for (const host of remoteHosts ? remoteHosts.split(",") : []) {
     if (host === DOTS_CLOUD_HOST) continue;
-    entries.push({ id: `remote-write-${host}`, section: host === CLAUDE_HOST ? "Claude Code" : "원격 호스트",
-      label: host === "chatgpt-poc" ? "ChatGPT 대화와 목표 · chatgpt-poc 쓰기 허용" : host === CLAUDE_HOST ? "Claude Code 대화 허용" : `${host} 쓰기 허용`,
-      hint: host === CLAUDE_HOST ? "이 PC 에 로그인한 claude CLI 로 대화한다. 그 계정의 사용량을 쓴다. 파일은 묻지 않고 고친다. 명령은 작업 폴더만 쓸 수 있고 네트워크가 없는 sandbox 에서 실행하고, 밖에서 실행하기 전에는 묻는다" : host === "chatgpt-poc" ? "대화 전송·중단과 목표 실행을 허용합니다. 도구는 Akra의 승인과 sandbox 없이 실행됩니다. GitHub 이슈 발행은 미리보기 후 별도로 확인합니다." : "이 호스트에 새 대화, 보내기, 중단만 보낸다. 승인 요청에는 답하지 않는다. 이 호스트의 도구는 Akra 의 승인과 sandbox 없이 실행된다. Dots 와 따로 켠다",
+    entries.push({ id: `remote-write-${host}`, group: "connect",
+      label: host === "chatgpt-poc" ? "ChatGPT 대화와 목표" : host === CLAUDE_HOST ? "Claude Code 대화" : `${host} 쓰기 허용`,
+      ...(host === CLAUDE_HOST ? {
+        hint: "claude CLI 로 대화합니다. 그 계정의 사용량을 쓰고, 파일은 묻지 않고 고칩니다.",
+        detail: "이 PC 에 로그인한 claude CLI 를 씁니다. 명령은 작업 폴더만 쓸 수 있고 네트워크가 없는 sandbox 에서 실행합니다. 밖에서 실행하기 전에는 묻습니다.",
+      } : host === "chatgpt-poc" ? {
+        hint: "대화와 목표를 보냅니다. 도구는 Akra 의 승인과 sandbox 없이 실행됩니다.",
+        detail: "chatgpt-poc 호스트의 쓰기 허용입니다. 대화 전송·중단과 목표 실행을 허용합니다. GitHub 이슈 발행은 미리보기 후 별도로 확인합니다.",
+      } : {
+        hint: "새 대화, 보내기, 중단만 보냅니다. 도구는 Akra 의 승인과 sandbox 없이 실행됩니다.",
+        detail: "승인 요청에는 답하지 않습니다. Dots 와 따로 켭니다.",
+      }),
       control: <input type="checkbox" checked={writeHosts.includes(host)} onChange={(event) => setRemoteHostWrites(host, event.target.checked)}
         aria-label={`${host} 쓰기 허용`} data-testid={`settings-remote-write-${host}`} /> });
   }
@@ -348,11 +464,10 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
     for (const item of items) {
       const panel = panelForExtension(item.id);
       const scopeName = scope === "local_user" ? "이 PC · 현재 사용자" : "현재 저장소";
-      const status = item.lifecycle === "disabling" ? "끄는 중" : item.lifecycle === "error" ? "전환 오류" : item.enabled ? "켜짐" : "꺼짐";
-      const reason = source.error || item.error || item.compatibility_reason;
-      const description = item.id === "akra.tech-blog" ? " · 이 저장소의 작업으로 기술 블로그 글을 자동으로 만듭니다. 모델 사용량을 씁니다." : "";
-      entries.push({ id: item.id, section: "확장", label: panel?.label ?? item.id,
-        hint: `${scopeName} · 버전 ${item.version} · ${status}${description}${reason ? ` · ${reason}` : ""}${scope === "local_user" ? " · 변경하면 같은 사용자의 다른 창에도 적용됩니다." : ""}`,
+      const problem = [item.lifecycle === "error" ? "전환 오류" : "", source.error || item.error || item.compatibility_reason].filter(Boolean).join(" · ");
+      entries.push({ id: item.id, group: "extensions", label: panel?.label ?? item.id,
+        hint: `${EXTENSION_HINTS[item.id] ?? `${scopeName}의 확장입니다.`}${problem ? ` ${scopeName} · ${problem}` : ""}`,
+        detail: `${scopeName} · 버전 ${item.version}`,
         control: source.kernel
           ? <ExtensionControl key={`${source.kernel}:${item.id}`} extensions={source} id={item.id} enabled={item.enabled} compatible={item.compatible} lifecycle={item.lifecycle} />
           : scope === "repository" ? <button onClick={() => void chooseFolder?.()}>저장소 선택</button>
@@ -360,13 +475,9 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
       });
     }
   }
-  const setupVisible = chatSetup && query === "chatgpt-poc";
-  const rows = entries.filter(row => setupVisible ? row.id === "remote-write-chatgpt-poc" : matchesSetting(row, query));
-  const sections = [...new Set(rows.map((row) => row.section))];
   return (
     <dialog ref={dialog} className="settings-modal" aria-label="설정" aria-modal="true"
       onCancel={event => { event.preventDefault(); close(); }}
-      onClick={event => { if (event.target === event.currentTarget) close(); }}
       onKeyDown={event => {
         if (event.key !== "Tab" || event.defaultPrevented) return;
         const items = [...event.currentTarget.querySelectorAll<HTMLElement>(
@@ -379,45 +490,13 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
         }
       }}>
       <div className="dialog settings" data-testid="settings">
-        <header>
+        <header style={{ "--bar-scale": barScale } as React.CSSProperties}>
           <strong>설정</strong>
           <button type="button" className="icon-button" title="닫기" onClick={close}>
             <Icon name="close" />
           </button>
         </header>
-        <div className="palette-input">
-          <Icon name="search" />
-          <input aria-label="설정 찾기" value={query} placeholder="설정 찾기" onChange={(event) => setQuery(event.target.value)} data-testid="settings-search" />
-        </div>
-        <div className="settings-body">
-          {setupVisible && <section className="chat-setup">
-            <h4>{chatSetup.label}</h4>
-            {!remoteHosts.split(",").includes("chatgpt-poc") ? <p role="status">
-              Gateway에 ChatGPT가 없습니다. ChatGPT 기능을 켠 Gateway에 연결하세요.
-              <details><summary>연결 방법</summary>Gateway 시작 환경에 <code>AKRA_CHATGPT_SHIM=1</code>을 설정하세요.</details>
-            </p> : !writeHosts.includes("chatgpt-poc")
-              ? <p>아래에서 쓰기를 허용하면 이 기기에서 ChatGPT 대화와 목표를 시작할 수 있습니다.</p>
-              : chatSetup.connected ? <button type="button" className="button primary" onClick={chatSetup.next}>실행 위치 선택</button>
-              : <p role="status">ChatGPT 연결을 기다립니다. Gateway 상태를 확인하세요.</p>}
-          </section>}
-          {sections.map((section) => (
-            <section key={section}>
-              <h4>{section}</h4>
-              {rows
-                .filter((row) => row.section === section)
-                .map((row) => (
-                  <div key={row.id} className="settings-row" data-testid={`settings-row-${row.id}`}>
-                    <div className="settings-text">
-                      <span>{row.label}</span>
-                      <span className="muted">{row.hint}</span>
-                    </div>
-                    {row.control}
-                  </div>
-                ))}
-            </section>
-          ))}
-          {rows.length === 0 && !setupVisible && <p className="empty-row">찾는 설정이 없습니다</p>}
-        </div>
+        <Slot name="settings"><SettingsList entries={entries} chatSetup={chatSetup} remoteHosts={remoteHosts} writeHosts={writeHosts} /></Slot>
       </div>
     </dialog>
   );

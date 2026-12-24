@@ -5,7 +5,6 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use super::*;
-use crate::adapter::inbound::kernel_protocol::{CommandRequest, KernelCommandInput};
 use crate::adapter::outbound::db::sqlite_pr_creation_offers::SqlitePrCreationOffers;
 use crate::application::port::inbound::stored_command_port::{
     StoredCommandOutcome, StoredCommandResult,
@@ -24,6 +23,7 @@ use crate::domain::kernel_spec::ReasonCode;
 use crate::domain::pr_creation_offer::{
     ObservedCommand, PrCreationOfferResolution, PrIdentity, PrPollEvidence, WorktreeHead,
 };
+use crate::kernel_protocol::{CommandRequest, KernelCommandInput};
 
 const STARTED: u64 = 1_796_710_800;
 
