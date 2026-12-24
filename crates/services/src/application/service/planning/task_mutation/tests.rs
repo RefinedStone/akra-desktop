@@ -382,6 +382,57 @@ fn update_preserves_unspecified_fields() {
     assert_eq!(updated.source_turn_id.as_deref(), Some("turn-2"));
 }
 #[test]
+fn update_that_makes_two_tasks_wait_for_each_other_is_rejected() {
+    let repo = repo();
+    let workspace = workspace("mutual-blockers");
+    let mut first = task("task-1", TaskStatus::Ready);
+    first.blocked_by = vec!["task-2".to_string()];
+    seed(
+        repo.as_ref(),
+        &workspace,
+        TaskAuthorityDocument {
+            version: PLANNING_FORMAT_VERSION,
+            tasks: vec![first, task("task-2", TaskStatus::Ready)],
+        },
+    );
+    let service = PlanningTaskMutationService::new(
+        repo.clone(),
+        crate::domain::planning::PriorityQueueService::new(),
+    );
+
+    let error = service
+        .apply_commands(PlanningTaskMutationRequest {
+            workspace_directory: workspace.clone(),
+            source: PlanningTaskMutationSource::Worker,
+            legacy_source_turn_id: None,
+            provenance: provenance(),
+            commands: vec![PlanningTaskMutationCommand::UpdateTask(
+                PlanningTaskUpdateInput {
+                    acceptance: None,
+                    expected_planning_revision: None,
+                    task_id: "task-2".to_string(),
+                    direction_id: None,
+                    direction_relation_note: None,
+                    title: None,
+                    description: None,
+                    status: None,
+                    base_priority: None,
+                    dynamic_priority_delta: None,
+                    priority_reason: None,
+                    depends_on: None,
+                    blocked_by: Some(vec!["task-1".to_string()]),
+                },
+            )],
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("wait for each other"));
+    let snapshot = repo
+        .load_task_authority_snapshot(&workspace)
+        .unwrap()
+        .unwrap();
+    assert!(snapshot.task_authority.tasks[1].blocked_by.is_empty());
+}
+#[test]
 fn worker_update_preserves_existing_description_even_when_supplied() {
     /*
      * worker-authored updates can refine scheduling fields, but an existing description is user-facing

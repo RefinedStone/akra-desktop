@@ -430,20 +430,46 @@ impl PlanningSemanticValidationService {
          * 않는다. 이 함수는 task authority를 adjacency map으로 바꾼 뒤 DFS용 `detect_cycle`에 넘겨
          * 순환 참조 여부만 bool로 돌려준다.
          */
-        let adjacency_map = task_authority
-            .tasks
-            .iter()
-            .map(|task| {
-                (
-                    task.id.trim().to_string(),
-                    task.depends_on
-                        .iter()
-                        .map(|dependency_id| dependency_id.trim().to_string())
-                        .collect::<Vec<_>>(),
-                )
-            })
-            .collect::<HashMap<_, _>>();
+        self.contains_cycle(
+            task_authority
+                .tasks
+                .iter()
+                .map(|task| {
+                    (
+                        task.id.trim().to_string(),
+                        task.depends_on
+                            .iter()
+                            .map(|dependency_id| dependency_id.trim().to_string())
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .collect(),
+        )
+    }
 
+    /// 끝나지 않은 task가 `depends_on`과 `blocked_by`를 따라 자기 자신을 기다리는지 본다.
+    /// 이미 저장된 순환이 planning 전체를 invalid로 만들지 않도록 `validate`에 넣지 않고, 변경을 받을 때만 쓴다.
+    pub fn contains_waiting_cycle(&self, task_authority: &TaskAuthorityDocument) -> bool {
+        self.contains_cycle(
+            task_authority
+                .tasks
+                .iter()
+                .filter(|task| !task.status.is_terminal())
+                .map(|task| {
+                    (
+                        task.id.trim().to_string(),
+                        task.depends_on
+                            .iter()
+                            .chain(&task.blocked_by)
+                            .map(|task_id| task_id.trim().to_string())
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    fn contains_cycle(&self, adjacency_map: HashMap<String, Vec<String>>) -> bool {
         let mut temporary_marks = HashSet::new();
         let mut permanent_marks = HashSet::new();
 
@@ -871,6 +897,27 @@ mod tests {
 
         assert!(codes.contains(&"missing_dependency_reference"));
         assert!(codes.contains(&"dependency_cycle_detected"));
+    }
+
+    #[test]
+    fn waiting_cycle_follows_blockers_and_ignores_terminal_tasks() {
+        let mut first = task("task-a", TaskStatus::Ready);
+        first.blocked_by = vec!["task-b".to_string()];
+        let mut second = task("task-b", TaskStatus::Ready);
+        second.blocked_by = vec!["task-a".to_string()];
+        let mut ledger = TaskAuthorityDocument {
+            version: 1,
+            tasks: vec![first, second],
+        };
+        let service = PlanningSemanticValidationService::new();
+        assert!(service.contains_waiting_cycle(&ledger));
+
+        // 한쪽이 dependency여도 서로 기다리는 것은 같다.
+        ledger.tasks[0].depends_on = std::mem::take(&mut ledger.tasks[0].blocked_by);
+        assert!(service.contains_waiting_cycle(&ledger));
+
+        ledger.tasks[1].status = TaskStatus::Done;
+        assert!(!service.contains_waiting_cycle(&ledger));
     }
 
     #[test]

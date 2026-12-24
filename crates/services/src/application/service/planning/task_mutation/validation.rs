@@ -1,6 +1,6 @@
 // Context는 queue projection rebuild 실패에 application-level 설명을 붙이고, Result는 validation 실패를
 // mutation caller에게 중단 가능한 오류로 돌려준다.
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 // 이 파일은 domain document를 직접 수정하지 않고, mutation 이후 문서가 여전히 semantic rule과 queue rule을 만족하는지
 // 확인한 뒤 PriorityQueueProjection을 다시 계산한다.
@@ -45,5 +45,19 @@ impl PlanningTaskMutationService {
             .build_projection(directions, task_authority)
             // projection 자체가 실패하면 mutation 적용은 중단되고 이 context가 운영 로그/응답에 남는다.
             .context("failed to rebuild planning queue projection")
+    }
+    // 서로 기다리는 task는 queue가 영원히 건너뛴다. 이미 저장된 순환이 있으면 다른 변경까지 막지 않도록
+    // 이번 변경이 새로 만든 순환만 거절한다.
+    pub(super) fn reject_new_waiting_cycle(
+        &self,
+        current: &TaskAuthorityDocument,
+        candidate: &TaskAuthorityDocument,
+    ) -> Result<()> {
+        let semantics = PlanningSemanticValidationService::new();
+        if semantics.contains_waiting_cycle(candidate) && !semantics.contains_waiting_cycle(current)
+        {
+            bail!("planning task mutation failed validation: tasks would wait for each other");
+        }
+        Ok(())
     }
 }
