@@ -1,4 +1,5 @@
 // 공급자와 모델 호출 없이, 응답 순서를 직접 바꾸어 연결·페이지·명령 경계를 검증한다.
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { EMPTY_KERNEL_VIEW, KernelConnection, type KernelView, type IssueConfirmationBridge } from "../src/renderer/kernel/kernelConnection";
 import { JsonRpcClient } from "../src/renderer/rpc/jsonRpcClient";
@@ -210,6 +211,21 @@ describe("issue kernel connection", () => {
     expect(h.requests("akra/kernel/command")).toHaveLength(0);
     expect(h.view().issues).toMatchObject({ page, pageNumber: 1, canGoBack: false, loading: false, stale: false, error: null });
     expect(h.view().planning).toBeNull();
+  });
+
+  // 제공자 이름은 계약 파일에서 읽는다. 커널에 새 제공자가 생기면 이 시험이 그 이름도 보낸다.
+  const spec = JSON.parse(readFileSync(new URL("../../schema/akra-kernel-spec.json", import.meta.url), "utf8")) as { $defs: { IssueEventProvider: { enum: IssueEventReference["provider"][] } } };
+  it.each(spec.$defs.IssueEventProvider.enum)("shows a page with a %s issue and opens its detail", async (provider) => {
+    const h = harness();
+    const page = issuePage(["I_first", "I_other"]);
+    page.items[1]!.issue = { ...page.items[1]!.issue, provider };
+    await h.openIssues(page);
+    expect(h.view().issues).toMatchObject({ page, stale: false, error: null });
+    const issue = page.items[1]!.issue;
+    const selected = h.connection.selectIssue(issue);
+    h.reply(h.query("issue"), issueDetail(issue));
+    await selected;
+    expect(h.view().issues).toMatchObject({ selectedIssue: issue, detailError: null, detail: { status: "ready" } });
   });
 
   it("changes interests without reattaching and does not send a late overview refresh", async () => {

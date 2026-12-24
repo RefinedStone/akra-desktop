@@ -17,6 +17,7 @@ import {
   type IssueAutomationModeRecord,
   type IssueAutomationPolicyAnswer,
   type IssueDetailAnswer,
+  type IssueEventProvider,
   type IssueEventReference,
   type IssuesPageAnswer,
   KERNEL_METHOD,
@@ -247,8 +248,11 @@ function isNamedValue(value: unknown, names: readonly string[]): value is string
   return typeof value === "string" && names.includes(value);
 }
 
+/** 생성된 타입의 모든 이름을 요구한다. 커널에 제공자가 생기면 여기에 적을 때까지 컴파일되지 않는다. */
+const ISSUE_PROVIDERS: Record<IssueEventProvider, true> = { github: true, jira: true, linear: true };
+
 function isIssueReference(value: unknown): value is IssueEventReference {
-  if (!isRecord(value) || !isNamedValue(value.provider, ["github", "jira"]) || !isRecord(value.project_scope)) return false;
+  if (!isRecord(value) || !isNamedValue(value.provider, Object.keys(ISSUE_PROVIDERS)) || !isRecord(value.project_scope)) return false;
   return [value.server_id, value.repository_id, value.issue_id, value.project_scope.workspace_dir]
     .every((part) => typeof part === "string" && part.length > 0 && part.trim() === part && !/[\u0000-\u001f\u007f]/.test(part));
 }
