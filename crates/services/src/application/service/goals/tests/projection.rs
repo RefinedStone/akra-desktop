@@ -88,6 +88,18 @@ fn delivery_unknown() -> RecoveryStatus {
 }
 
 #[test]
+fn projection_shows_why_a_tool_receipt_is_limited() {
+    let room = Driver::default().room("thread").unwrap();
+    let mut goal = Goal::create("example".into(), "goal".into(), room, 100);
+    goal.tool_receipt.limit = Some(ToolReceiptLimit::LegacyReader);
+    let view = GoalService::snapshot(&Book {
+        goals: vec![goal],
+        ..Book::default()
+    });
+    assert_eq!(view["goals"][0]["toolReceipt"]["limit"], "legacyReader");
+}
+
+#[test]
 fn projection_does_not_copy_journal_or_infer_execution_from_a_reconnect() {
     let driver = Driver::default();
     for key in contract()["scenarios"].as_array().unwrap() {
