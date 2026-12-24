@@ -1285,10 +1285,10 @@ export class DesktopSession {
     pending?.answer(NO_RESPONSE);
   }
 
-  /** MCP hub 쓰기 도구 호출에 답한다 (#2830). 다른 창이 먼저 답했으면 Gateway 가 받지 않는다. */
+  /** MCP hub 쓰기 도구 호출에 답한다 (#2830). 다른 창이 먼저 답했으면 Gateway 가 받지 않는다. 답이 닿기 전에는 요청을 남긴다. */
   async answerMcpWrite(id: string, approve: boolean): Promise<void> {
-    removeMcpWriteApproval(id);
     await this.client.request(MCP_WRITE_APPROVAL_ANSWER, { id, approve });
+    removeMcpWriteApproval(id);
   }
 
   private dropPendingApprovals(): void {
