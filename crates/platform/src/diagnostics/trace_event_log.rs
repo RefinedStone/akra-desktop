@@ -16,10 +16,18 @@ use tracing_subscriber::registry::LookupSpan;
 use crate::private_fs::{
     WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT, WINDOWS_FILE_FLAG_BACKUP_SEMANTICS,
     WINDOWS_FILE_FLAG_OPEN_REPARSE_POINT, WINDOWS_FILE_SHARE_ALL, WINDOWS_GENERIC_READ,
-    WINDOWS_GENERIC_WRITE, WINDOWS_READ_CONTROL, WINDOWS_WRITE_DAC, retry_identity,
-    set_windows_private_acl, validate_windows_path_identity,
-    validate_windows_private_owner_and_acl,
+    WINDOWS_READ_CONTROL, WINDOWS_WRITE_DAC, retry_identity, set_windows_private_acl,
+    validate_windows_path_identity, validate_windows_private_owner_and_acl,
 };
+#[cfg(windows)]
+use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_WRITE, FILE_WRITE_DATA};
+
+/// `access_mode` 는 `append` 를 덮는다. `FILE_WRITE_DATA` 가 없는 핸들만 언제나 파일 끝에 쓴다.
+#[cfg(windows)]
+const WINDOWS_TRACE_APPEND_ACCESS: u32 = WINDOWS_GENERIC_READ
+    | (FILE_GENERIC_WRITE & !FILE_WRITE_DATA)
+    | WINDOWS_READ_CONTROL
+    | WINDOWS_WRITE_DAC;
 
 pub const AKRA_EVENT_TARGET: &str = "akra_ade::diagnostics::akra_event";
 /// filter 의 target 은 접두사로 비교한다. 이 접두사는 workspace 의 모든 crate 이름을 포함한다 (plan 50 §6.4).
@@ -570,12 +578,7 @@ fn open_private_trace_file(path: &Path) -> Result<std::fs::File, String> {
 
         create_options
             .read(true)
-            .access_mode(
-                WINDOWS_GENERIC_READ
-                    | WINDOWS_GENERIC_WRITE
-                    | WINDOWS_READ_CONTROL
-                    | WINDOWS_WRITE_DAC,
-            )
+            .access_mode(WINDOWS_TRACE_APPEND_ACCESS)
             .share_mode(WINDOWS_FILE_SHARE_ALL)
             .custom_flags(WINDOWS_FILE_FLAG_OPEN_REPARSE_POINT);
     }
@@ -597,12 +600,7 @@ fn open_private_trace_file(path: &Path) -> Result<std::fs::File, String> {
 
                 existing_options
                     .read(true)
-                    .access_mode(
-                        WINDOWS_GENERIC_READ
-                            | WINDOWS_GENERIC_WRITE
-                            | WINDOWS_READ_CONTROL
-                            | WINDOWS_WRITE_DAC,
-                    )
+                    .access_mode(WINDOWS_TRACE_APPEND_ACCESS)
                     .share_mode(WINDOWS_FILE_SHARE_ALL)
                     .custom_flags(WINDOWS_FILE_FLAG_OPEN_REPARSE_POINT);
             }
@@ -2832,6 +2830,25 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&victim).expect("victim content should remain readable"),
             "do-not-append\n"
+        );
+    }
+
+    #[test]
+    fn a_reopened_trace_file_keeps_its_old_lines() {
+        let path = unique_temp_dir("trace-reopen").join("exact.jsonl");
+        for line in ["the first run\n", "second\n"] {
+            let (mut writer, guard) =
+                non_blocking_writer(TraceDestination::ExactFile(path.clone()))
+                    .expect("exact trace file should open");
+            writer
+                .write_all(line.as_bytes())
+                .expect("trace line should queue");
+            drop(writer);
+            drop(guard);
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("trace file should be readable"),
+            "the first run\nsecond\n"
         );
     }
 
