@@ -120,6 +120,49 @@ fn official_refresh_permit_waits_for_earlier_claim_then_cancels_on_drop() {
 }
 
 #[test]
+fn a_failed_official_refresh_lets_the_next_order_continue() {
+    let workspace = workspace("official-completion-failed-head");
+    let repo = Arc::new(NoopPlanningTaskRepositoryPort);
+    seed_authority(repo.as_ref(), &workspace);
+    let workspace_port = Arc::new(RecordingPlanningWorkspacePort::new(
+        "# Result Output\n- Summarize completed work.",
+    ));
+    let worker = Arc::new(RecordingPlanningWorkerPort {
+        response: std::sync::Mutex::new(None),
+        requests: Default::default(),
+        after_run: None,
+    });
+    let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
+    let failed_order = authority
+        .reserve_next_official_refresh_order(&workspace)
+        .expect("first order should reserve");
+    let next_order = authority
+        .reserve_next_official_refresh_order(&workspace)
+        .expect("second order should reserve");
+    let service =
+        orchestration_service_with_authority(worker, workspace_port, repo, authority.clone());
+    let contract = official_completion_contract_with_order(failed_order);
+
+    service
+        .refresh_queue_from_official_completion(PlanningOfficialCompletionRefreshRequest {
+            workspace_directory: &workspace,
+            parent_thread_id: None,
+            latest_user_message: None,
+            latest_main_reply: "done",
+            previous_handoff_task: None,
+            contract: &contract,
+        })
+        .expect_err("the refresh worker should fail");
+
+    assert_eq!(
+        authority
+            .acquire_official_refresh_claim(&workspace, next_order, "next-owner")
+            .expect("next order should be readable"),
+        PlanningAuthorityOfficialRefreshClaimStatus::Acquired
+    );
+}
+
+#[test]
 fn official_refresh_permit_wait_stops_when_post_turn_continuation_is_superseded() {
     let workspace = workspace("official-completion-cancelled-wait");
     let repo = Arc::new(NoopPlanningTaskRepositoryPort);

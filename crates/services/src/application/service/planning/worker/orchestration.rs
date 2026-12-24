@@ -430,12 +430,21 @@ impl PlanningWorkerOrchestrationService {
                 })?;
                 Ok(outcome)
             }
-            Err(worker_error) => match permit.cancel() {
-                Ok(()) => Err(worker_error),
-                Err(cancel_error) => Err(anyhow::anyhow!(
-                    "{worker_error:#}; official refresh claim cancellation also failed: {cancel_error:#}"
-                )),
-            },
+            Err(worker_error) => {
+                // 대체된 실행만 같은 순번을 다시 쓴다. 다른 실패는 재시도하지 않으므로 다음 순번이 기다리지 않게 넘긴다.
+                let superseded = continuation_permit.is_some_and(|permit| !permit.is_current());
+                let settlement = if superseded {
+                    permit.cancel()
+                } else {
+                    permit.complete()
+                };
+                match settlement {
+                    Ok(()) => Err(worker_error),
+                    Err(settle_error) => Err(anyhow::anyhow!(
+                        "{worker_error:#}; official refresh claim settlement also failed: {settle_error:#}"
+                    )),
+                }
+            }
         }
     }
     #[tracing::instrument(level = "trace", skip(self, request))]
