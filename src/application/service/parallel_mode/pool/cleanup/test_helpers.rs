@@ -40,4 +40,5 @@ where
         &mutation_lock,
         (before_detach, after_detach),
     )
+    .is_ok()
 }
