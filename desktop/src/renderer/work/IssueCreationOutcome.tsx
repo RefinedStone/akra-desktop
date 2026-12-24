@@ -28,6 +28,7 @@ export function IssueCreationOutcome({ intent, name, unknownRequest, busy, share
   if (unknownRequest || creationNeedsConfirmation(intent)) return <>
     <h3><Icon name="alert" size={15} />이슈가 만들어졌는지 모릅니다</h3>
     <p>GitHub 의 답을 확인하지 못했습니다. 두 번 만들지 않으려고 다시 보내지 않았습니다.</p>
+    {unknownRequest && state === "prepared" && <p>기록을 읽어서 보내지 않은 것이 확인되면 쓰던 글을 돌려줍니다.</p>}
     {unknownRequest
       ? <button type="button" className="button primary" disabled={busy} onClick={onReopen} data-testid="issue-create-reopen">만든 기록 다시 읽기</button>
       : <>

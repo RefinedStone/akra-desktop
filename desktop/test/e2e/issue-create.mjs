@@ -22,7 +22,7 @@ const resultUrl = "https://github.com/sample/widgets/issues/501";
 const hash = (copy) => ({ version: 1, sha256: createHash("sha256").update(JSON.stringify(copy)).digest("hex") });
 const clone = (value) => structuredClone(value);
 const readiness = readinessFixture();
-const issue = { policy: "p1", intent: null, approval: null, sequence: 0, outcome: "held", creates: 0, loseNextRestartReply: false, form: null, validatorFails: false, requests: [], violations: [] };
+const issue = { policy: "p1", intent: null, approval: null, sequence: 0, outcome: "held", creates: 0, loseNextRestartReply: false, nextPublish: null, form: null, validatorFails: false, requests: [], violations: [] };
 
 function newIntent(predecessorIntentId = null) {
   issue.approval = null;
@@ -104,6 +104,9 @@ function answerCreate(method, params) {
     return Promise.resolve(readiness.reply(result.preview, frozen)).then((preview) => ({ ...result, preview }));
   }
   if (method === "akra/issue/create/publish") {
+    const answer = issue.nextPublish;
+    issue.nextPublish = null;
+    if (answer) return answer();
     const prepared = issue.intent.state === "prepared";
     if (!prepared && !["held", "recorded"].includes(issue.intent.state)) return { status: "refused", reason: "intent_requires_confirmation" };
     const result = prepared ? makePreview(params.text) : frozenPreview(params.text);
@@ -244,12 +247,13 @@ try {
   // 패널을 바꾸거나 닫는 다른 길도 같은 것을 묻는다.
   const rightPanel = page.getByTestId("right-panel");
   const kept = async () => await title.inputValue() === "새 오류" && await section("Steps").inputValue() === SECRET + "\n" + LOG;
-  const asksAndKeeps = async (leave) => {
+  const asks = async (leave) => {
     await leave();
-    const asked = await until(async () => (await discard.count()) === 1) && await kept();
+    const asked = await until(async () => (await discard.count()) === 1);
     await discard.getByRole("button", { name: "취소", exact: true }).click();
-    return asked && await until(async () => (await discard.count()) === 0) && await kept();
+    return asked && await until(async () => (await discard.count()) === 0);
   };
+  const asksAndKeeps = async (leave) => await asks(leave) && await kept();
   check("다른 탭을 누르면 먼저 묻고 취소하면 글이 남는다", await asksAndKeeps(() => rightPanel.locator('.panel-tab-items button[aria-pressed="false"]').first().click()));
   check("패널 닫기도 먼저 묻는다", await asksAndKeeps(() => rightPanel.getByTitle("패널 닫기").click()));
   check("단축키로 패널을 닫아도 먼저 묻는다", await asksAndKeeps(() => page.keyboard.press("ControlOrMeta+\\")));
@@ -314,6 +318,17 @@ try {
   await panel.getByTestId("issue-create-auto").locator("summary").click();
   await panel.getByTestId("issue-draft-readiness-refresh").click();
   check("보고 있는 동안 정책이 바뀌면 그 화면에서 만들지 못한다", await until(async () => (await publish.count()) === 0) && (await panel.getByTestId("issue-create-notice").innerText()).includes("다시 확인"));
+  const written = async () => await title.inputValue() === "수정한 새 오류" && await section("Steps").inputValue() === SECRET + "\n" + LOG && (await panel.getByTestId("issue-draft-span").count()) === 2;
+  issue.nextPublish = () => { throw new Error("저장소를 읽지 못했습니다."); };
+  await reviewAndPublish();
+  await panel.getByTestId("issue-create-reopen").waitFor();
+  check("보내기 전에 실패해도 기록을 읽기 전에는 다시 보낼 수 없고, 닫기 전에 묻는다", (await publish.count()) === 0 && await asks(() => panel.getByTestId("issue-create-close").click()));
+  await panel.getByTestId("issue-create-reopen").click();
+  check("보내지 않은 것이 확인되면 쓰던 글과 가림이 돌아온다", await until(async () => (await title.count()) === 1) && await written() && issue.creates === 0);
+  issue.nextPublish = () => ({ status: "refused", reason: "intent_not_current" });
+  await reviewAndPublish();
+  check("다른 기록 때문에 거절되면 쓰던 글을 복사할 수 있게 남긴다", await until(async () => (await panel.getByTestId("issue-create-notice").count()) > 0) && await written() &&
+    (await panel.getByTestId("issue-create-notice").innerText()).includes("복사"));
   await reviewAndPublish();
   check("복원 자료를 기록하지 못한 생성은 Held로 고정된다", await statusIs("held"));
   check("Held는 원문 편집기를 닫고 승인한 공유본만 보여 준다", (await title.count()) === 0 && (await panel.getByTestId("issue-create-copy").innerText()).includes("[[masked:2]]"));

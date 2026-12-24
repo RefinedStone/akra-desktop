@@ -1737,7 +1737,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   place. The second step shows the exact shared copy, a one-line automation forecast that expands to the expected
   labels and gates, and "이 내용으로 이슈 만들기". That button is the approval: it sends the approval value of the copy
   on the screen, and a changed copy, policy, or template returns to the first step. The written text is never
-  stored. Closing the screen, closing the side panel, or opening another panel asks before it discards text
+  stored. When the create request fails, the screen only reads the record again; it returns the written text if the
+  record is still `prepared`, and it never sends again by itself. Closing the screen, closing the side panel, or opening another panel asks before it discards text
   (`askBeforeLeavingPanel` in `desktop/src/renderer/session/uiStore.ts`); changing the conversation keeps the screen.
   The screen that edits an existing issue (`desktop/src/renderer/work/IssueDraftPanel.tsx`) asks in the same way.
   Closing the window, quitting the app, or "새로 고침" in the menu asks in an OS dialog
