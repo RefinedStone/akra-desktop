@@ -42,6 +42,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const STALE_LEDGER_REFRESHING_AFTER_SECS: i64 = 300;
+// 사람을 기다린 재확인에서 온 record를 표시한다. 그 횟수는 실제 실패의 재시도 한도에 들어가지 않는다.
+const REVIEW_GATE_RECHECK_NOTE: &str = "rechecking the pull request review gate";
 const DISTRIBUTOR_RETRY_BASE_DELAY_SECS: i64 = 5;
 const DISTRIBUTOR_RETRY_MAX_DELAY_SECS: i64 = 300;
 const DISTRIBUTOR_RETRY_MAX_ATTEMPTS: u32 = 8;
@@ -2364,7 +2366,14 @@ fn recover_retryable_blocked_queue_record(
 
     record.queue_state = ParallelModeQueueItemState::Queued;
     record.integration_state = "queued".to_string();
-    record.recovery_note = Some("recovered retryable distributor block before retry".to_string());
+    record.recovery_note = Some(
+        if human_gate {
+            REVIEW_GATE_RECHECK_NOTE
+        } else {
+            "recovered retryable distributor block before retry"
+        }
+        .to_string(),
+    );
     record.integration_note = "recovered retryable distributor block and queued retry".to_string();
     if !epoch_rearm {
         record.retry_attempts = record.retry_attempts.saturating_add(1);

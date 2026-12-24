@@ -1125,6 +1125,54 @@ fn distributor_rechecks_required_review_and_completes_after_approval() {
 }
 
 #[test]
+fn waiting_for_a_review_does_not_use_up_the_retries_of_a_failed_push() {
+    let repo = TempGitRepo::new("distributor-review-then-push-failure");
+    let github = FakeGithubAutomationPort::with_review_decision("CHANGES_REQUESTED");
+    let review_decision = github.inspect_review_decision.clone();
+    let source_push_error = github.source_push_error.clone();
+    let service = test_parallel_mode_service_with_github(Arc::new(github));
+    enqueue_single_commit_ready_result(&service, &repo, "turn-review-then-push-failure");
+    service
+        .process_distributor_queue(&repo.workspace_dir())
+        .expect("first delivery should block for review");
+    let mut record = authority_queue_record(&repo);
+    record.retry_attempts = 8;
+    record.retry_not_before = Some("2020-01-01T00:00:00Z".to_string());
+    SqlitePlanningAuthorityAdapter::upsert_runtime_distributor_queue_record(
+        &repo.workspace_dir(),
+        &record,
+    )
+    .expect("long review wait fixture should persist");
+    *review_decision
+        .lock()
+        .expect("fake review decision mutex poisoned") = Some("APPROVED".to_string());
+
+    *source_push_error
+        .lock()
+        .expect("fake github source-push error mutex poisoned") = Some("network down".to_string());
+    let failed = service
+        .process_distributor_queue(&repo.workspace_dir())
+        .expect("the push failure should be recorded");
+    assert!(
+        failed.iter().any(|notice| notice.contains("network down")),
+        "{failed:?}"
+    );
+
+    *source_push_error
+        .lock()
+        .expect("fake github source-push error mutex poisoned") = None;
+    let retried = service
+        .process_distributor_queue(&repo.workspace_dir())
+        .expect("the push should be retried");
+    assert!(
+        retried
+            .iter()
+            .any(|notice| notice.contains("distributor integrated queue head")),
+        "{retried:?}"
+    );
+}
+
+#[test]
 fn repeated_retryable_review_failure_is_durably_backed_off() {
     let repo = TempGitRepo::new("distributor-review-backoff");
     let github = FakeGithubAutomationPort::with_review_decision("CHANGES_REQUESTED");
