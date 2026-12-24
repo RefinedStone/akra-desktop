@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Icon } from "../design/icons";
-import { toast } from "../session/uiStore";
+import { toast, useUiStore } from "../session/uiStore";
 import type { ThreadActions } from "./ThreadMenu";
 import { allThreads, folderName, type ListedThread, relativeAge } from "./threadStatus";
 
@@ -15,7 +15,7 @@ export function ArchivedThreads({ actions, listed, onOpenThread }: { actions: Th
   const [open, setOpen] = useState(false);
   const [threads, setThreads] = useState<readonly ListedThread[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ text: string; from: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const reading = useRef(0);
 
@@ -31,7 +31,7 @@ export function ArchivedThreads({ actions, listed, onOpenThread }: { actions: Th
       setThreads((shown) => from === null || !shown ? next : [...shown, ...next.filter((thread) => shown.every((other) => other.id !== thread.id))]);
       setCursor(page.nextCursor);
     } catch (cause) {
-      if (reading.current === current) setError(failure(cause));
+      if (reading.current === current) setError({ text: failure(cause), from });
     } finally {
       if (reading.current === current) setBusy(false);
     }
@@ -44,11 +44,14 @@ export function ArchivedThreads({ actions, listed, onOpenThread }: { actions: Th
   }, [open, listed]);
 
   const restore = async (thread: ListedThread) => {
+    const revision = useUiStore.getState().navigationRevision;
     setBusy(true);
     try {
       await actions.unarchive(thread.id);
       setThreads((shown) => shown?.filter((other) => other.id !== thread.id) ?? null);
-      onOpenThread(thread.id);
+      // 기다리는 동안 다른 화면으로 옮겼으면 끌고 오지 않는다.
+      if (useUiStore.getState().navigationRevision === revision) onOpenThread(thread.id);
+      else toast(`‘${thread.title}’ 을(를) 목록에 되돌렸습니다.`);
     } catch (cause) {
       toast(`보관을 되돌리지 못했습니다: ${failure(cause)}`);
     } finally {
@@ -65,8 +68,8 @@ export function ArchivedThreads({ actions, listed, onOpenThread }: { actions: Th
           <span>보관한 스레드</span>
         </button>
       </header>
-      {open && error && <p className="empty-row error" role="alert">보관한 스레드를 읽지 못했습니다: {error}{" "}
-        <button type="button" className="subtle-button" onClick={() => void read(null)}>다시 읽기</button></p>}
+      {open && error && <p className="empty-row error" role="alert">보관한 스레드를 읽지 못했습니다: {error.text}{" "}
+        <button type="button" className="subtle-button" onClick={() => void read(error.from)}>다시 시도</button></p>}
       {open && !error && !threads && <p className="empty-row" role="status">읽는 중…</p>}
       {open && threads?.length === 0 && !cursor && <p className="empty-row">보관한 스레드가 없습니다.</p>}
       {open && threads && threads.length > 0 && <ul>
