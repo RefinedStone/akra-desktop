@@ -184,6 +184,36 @@ try {
   }));
   check("setting hints do not look like errors", hintStyles.length > 0 && hintStyles.every((style) => style === "0px 400"), JSON.stringify(hintStyles));
 
+  // 가장 작은 창, 어두운 화면, 가장 큰 UI 글자와 위 막대에서도 모든 묶음과 닫기를 쓸 수 있다 (plan 52).
+  const window = await app.browserWindow(page);
+  const [fullWidth, fullHeight] = await window.evaluate((own) => own.getSize());
+  await window.evaluate((own) => own.setSize(800, 600));
+  await page.getByTestId("settings-theme").locator('[data-value="dark"]').click();
+  await page.evaluate(async () => {
+    await window.akra.settings.set({ fonts: { ui: 24 } });
+    for (let step = 0; step < 10; step += 1) window.akra.zoom.step("topbar", "in");
+  });
+  await page.waitForFunction(() => innerWidth <= 800 && document.documentElement.style.getPropertyValue("--text-m") === "24px");
+  await page.waitForFunction(async () => (await window.akra.zoom.get()).topbar === 2);
+  await page.waitForTimeout(200);
+  const tight = await page.getByTestId("settings").evaluate((node) => {
+    const inside = (own) => { const box = own.getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight; };
+    return {
+      wide: [node, ...node.querySelectorAll(".settings-body, .settings-nav, .settings-row")].filter((own) => own.scrollWidth > own.clientWidth + 1).map((own) => own.dataset.testid ?? own.className),
+      hidden: [...node.querySelectorAll("header button, .settings-nav > button")].filter((own) => !inside(own)).map((own) => own.textContent || own.title),
+      header: node.querySelector("header").getBoundingClientRect().height,
+    };
+  });
+  check("the smallest window with the largest text hides nothing", tight.wide.length === 0 && tight.hidden.length === 0, JSON.stringify(tight));
+  // main 은 창 단추를 배율을 곱한 막대의 가운데에 둔다: 200% 이면 아래 끝이 52px 이다.
+  if (process.platform === "darwin") check("the header covers the lowered macOS window buttons", tight.header >= 88, String(tight.header));
+  await page.getByTestId("settings-nav-extensions").click();
+  await page.waitForTimeout(100);
+  check("the contents still work in the smallest window", (await currentGroup()) === "확장" && (await page.getByTestId("settings-row-akra.tech-blog").isVisible()));
+  await page.evaluate(async () => { window.akra.zoom.step("topbar", "reset"); await window.akra.settings.set({ fonts: { ui: 12 } }); });
+  await page.getByTestId("settings-theme").locator('[data-value="light"]').click();
+  await window.evaluate((own, [width, height]) => own.setSize(width, height), [fullWidth, fullHeight]);
+
   // 설정 찾기.
   await page.getByTestId("settings-search").fill("터미널");
   check("search keeps only the matching setting", (await page.locator('[data-testid^="settings-row-"]').count()) === 1 && (await page.getByTestId("settings-row-font-terminal").count()) === 1);

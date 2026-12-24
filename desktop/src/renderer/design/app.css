@@ -869,8 +869,8 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 }
 .settings-modal header { flex: none; min-height: 44px; padding-block: 7px; -webkit-app-region: drag; }
 .settings-modal header button { -webkit-app-region: no-drag; }
-/* macOS 창 단추의 자리이다. */
-.inset-title-bar .settings-modal header { padding-left: 84px; }
+/* macOS 창 단추의 자리이다. 단추는 위 막대의 확대를 따라 내려오므로 머리의 높이도 같이 바꾼다. */
+.inset-title-bar .settings-modal header { min-height: calc(44px * var(--bar-scale, 1)); padding-left: 84px; }
 .settings-page {
   display: grid;
   flex: 1;
