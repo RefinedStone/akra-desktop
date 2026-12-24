@@ -805,18 +805,6 @@ fn only_composition_imports_the_chatgpt_shim_host() {
 
 #[test]
 fn issue_publish_goes_only_through_the_publish_intent_journal() {
-    // 실사용 게시는 게시 의도를 기록하는 서비스로만 한다 (#2424). composition 은 기록 없는 게시 서비스를 만들지 않는다.
-    assert_no_forbidden_references_in_paths(
-        "composition, core, and inbound adapters must not reach the unjournaled issue publish service",
-        &[
-            "src/composition",
-            "src/core",
-            "src/kernel",
-            "src/adapter/inbound",
-            "src/kernel_protocol",
-        ],
-        &["issue_publish::", "IssuePublishService"],
-    );
     // 쓰기 포트를 조립하는 곳은 composition 뿐이다 (#2426). 게시 명령은 `issue_draft_port` 로 들어온다.
     assert_no_forbidden_references_in_paths(
         "core and inbound adapters must not reach the issue update contract",

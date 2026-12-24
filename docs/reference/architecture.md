@@ -1021,18 +1021,16 @@ strategy in the production TUI.
   `IssueWriteOperation::BoardField` for the same issue. The adapter re-reads the issue's project
   items, then sends one `updateProjectV2ItemFieldValue` with one project, item, field, and option
   ID. No caller is wired to it yet.
-- An issue title and body write goes through `IssuePublishService`
-  (`application/service/issue_publish`). It sends the text of an `IssueValidationPassed` only when
-  the `IssuePublishApproval` matches the target, the field hash of that text, the policy version,
+- An issue title and body write goes through `IssueJournaledPublishService`
+  (`application/service/issue_publish_journal`). It sends the text of an `IssueValidationPassed` only
+  when the `IssuePublishApproval` matches the target, the field hash of that text, the policy version,
   and the template version; a mismatch is `Refused` with no remote call. It then reads the remote
   through `issue_snapshot_port`; a field hash other than the edit basis is `Conflict` with no write.
   The write is `issue_update_port` (`GithubIssueUpdateAdapter`, one GraphQL `updateIssue` with the
   issue ID, title, and body; no create, comment, attachment, or board field). GitHub has no
   conditional update, so a race remains between that read and the write: an edit made in between
-  is overwritten. A failed write has an unknown result, so composition must not build this service
-  directly.
-- The journaled path is `IssueJournaledPublishService` (`application/service/issue_publish_journal`).
-  It runs the same approval and conflict checks, and saves an `IssuePublishIntentRecord`
+  is overwritten.
+- Before that write the service saves an `IssuePublishIntentRecord`
   (`domain/issue_publish_intent`: target, previous field hash, approved field hash, pending Vault
   record fields; no text) through `issue_publish_intent_journal_port` before the write. The file
   adapter (`IssuePublishIntentJournalAdapter`) keeps one JSON line per intent in
@@ -1045,8 +1043,8 @@ strategy in the production TUI.
   `needs_confirmation` intent with `abandon`. Restorable spans are saved to the Vault under
   `VaultRecordBinding::PublishIntent` first; without a key or after a failed save the publish is
   `held` until the user repeats it with `shared_copy_only`. `finalize_restore_link` rebinds the
-  records to `ConfirmedVersion` only for a `confirmed` intent. Composition builds only this
-  journaled service (`build_issue_drafts`); the boundary test forbids `IssuePublishService` there.
+  records to `ConfirmedVersion` only for a `confirmed` intent. Composition builds it in
+  `build_issue_drafts`.
 - The inbound caller is `IssueDraftPort` (`application/service/issue_draft`), served by the Gateway
   as `akra/issue/open`, `preview`, `publish`, `recheck`, and `abandon` on host `local`. A client
   sends the local title, body, and sensitive spans (UTF-16 offsets); the service masks, runs the
@@ -1114,11 +1112,10 @@ strategy in the production TUI.
 - `mask_issue_text` (`application/service/issue_masking`) is the only path from local issue text to
   an `IssueSharedCopy`. Removed values leave it in no output; masked plaintext leaves it only as
   `VaultPlaintext`. Callers write drafts, autosave, and Vault entries from its result only.
-- The LLM draft review (`application/service/issue_review`) takes an `IssueValidationPassed` and
-  returns only `IssueReviewSuggestion` values through `issue_review_model_port`. It cannot publish,
-  restore, or build an `IssueValidationPassed`. `apply_issue_review_suggestion` gives a local draft
-  (`IssueReviewAppliedDraft`) that must pass `mask_issue_text` and validation again. Only
-  `FakeIssueReviewModelAdapter` implements the port; a real model adapter is proposed.
+- The LLM draft review (`application/service/issue_review`) builds the model input from an
+  `IssueValidationPassed` and parses the reply into `IssueReviewSuggestion` values. It cannot publish,
+  restore, or build an `IssueValidationPassed`. An applied suggestion is a local draft that must pass
+  `mask_issue_text` and validation again.
 - The issue template convention (`domain/issue_template`) comes only from `IssueTemplateService`.
   A missing, unreadable, or invalid template and an unsupported required input are separate
   results; callers must not treat them as "no requirement". A draft keeps the template version

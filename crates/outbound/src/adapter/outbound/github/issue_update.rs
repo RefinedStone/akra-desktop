@@ -3,7 +3,7 @@
 //!
 //! 쓰기는 `updateIssue` 하나이다. 인자는 이슈 ID, 제목, 본문뿐이다. 새 이슈, 댓글, 첨부, 라벨, 보드 필드는 쓰지
 //! 않는다. `updateIssue` 는 조건 없는 쓰기이다: 원격이 그 사이에 바뀌었어도 덮어쓴다. 쓰기 직전의 비교는
-//! `IssuePublishService` 가 한다. 아직 이 어댑터를 연결한 곳이 없다 (게시 의도 기록 #2424 뒤에 연결한다).
+//! `IssueJournaledPublishService` 가 한다.
 
 use std::path::PathBuf;
 

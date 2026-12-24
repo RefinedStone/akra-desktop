@@ -19,10 +19,8 @@ pub mod git;
 // issue_code_validator 는 승인한 코드 검증기를 격리된 임시 작업 공간에서 실행한다 (#2431).
 pub mod issue_code_validator;
 // issue_work_fake 는 Issue Core 와 Evidence Vault 계약의 메모리 가짜 구현이다 (#2415).
-pub mod issue_work_fake;
-// issue_review_model_fake 는 이슈 초안 검토 모델의 메모리 가짜 구현이다 (#2430).
 pub mod issue_assessment_model;
-pub mod issue_review_model_fake;
+pub mod issue_work_fake;
 pub mod openai_auxiliary;
 // parallel_worker_engine 은 작업자 엔진(Codex, Claude)마다 맞는 adapter 를 고른다.
 pub mod openai_review;

@@ -61,8 +61,6 @@ pub mod issue_policy_source_port;
 pub mod issue_automation_policy_source_port;
 // vault key store port 는 Vault 키를 두는 OS 키 저장소의 계약이다 (#2422).
 pub mod vault_key_store_port;
-// issue review model port 는 이슈 초안 품질 검토에 쓰는 모델의 경계이다 (#2430).
-pub mod issue_review_model_port;
 // deadline assessment has a bounded read-only model and immutable repository evidence.
 pub mod issue_account_quota_port;
 pub mod issue_assessment_evidence_port;
