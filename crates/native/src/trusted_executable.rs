@@ -916,6 +916,8 @@ fn resolve_from_path_with_policy(
         for name in executable_names(program) {
             let candidate = directory.join(name);
             match fs::symlink_metadata(&candidate) {
+                // A shell skips a directory with the name of the program, too.
+                Ok(metadata) if metadata.is_dir() => {}
                 Ok(_) => {
                     return validate_candidate_with_policy(&candidate, &untrusted_roots, policy)
                         .with_context(|| {
@@ -1037,7 +1039,10 @@ fn path_is_untrusted(path: &Path, roots: &[PathBuf]) -> bool {
 
 fn untrusted_roots(cwd: &Path) -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    push_root(&mut roots, cwd);
+    // A process that starts in `/` or `C:\` would otherwise refuse every executable on the drive.
+    if cwd.parent().is_some() {
+        push_root(&mut roots, cwd);
+    }
     // This private workspace crate lives at crates/native. Keep the original
     // workspace source root excluded when caller cwd is outside the checkout.
     let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -1172,7 +1177,7 @@ fn validate_windows_path(path: &Path, directory: bool) -> Result<()> {
 
     use crate::private_fs::{
         WINDOWS_FILE_FLAG_BACKUP_SEMANTICS, WINDOWS_FILE_FLAG_OPEN_REPARSE_POINT,
-        WINDOWS_FILE_SHARE_ALL, WINDOWS_GENERIC_READ, WINDOWS_READ_CONTROL,
+        WINDOWS_FILE_SHARE_ALL, WINDOWS_GENERIC_READ, WINDOWS_READ_CONTROL, retry_identity,
         validate_windows_trusted_executable_acl, validate_windows_trusted_executable_path_identity,
     };
     let file = fs::OpenOptions::new()
@@ -1189,7 +1194,8 @@ fn validate_windows_path(path: &Path, directory: bool) -> Result<()> {
         )
         .open(path)
         .with_context(|| format!("failed to open trusted Windows path `{}`", path.display()))?;
-    validate_windows_trusted_executable_path_identity(path, &file, directory)?;
+    // Another program that creates a file in a parent directory changes its times between the two opens.
+    retry_identity(|| validate_windows_trusted_executable_path_identity(path, &file, directory))?;
     validate_windows_trusted_executable_acl(path, &file, directory)
 }
 

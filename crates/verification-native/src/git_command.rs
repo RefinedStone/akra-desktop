@@ -83,14 +83,13 @@ fn trusted_git_from_environment(cwd: &Path) -> anyhow::Result<PathBuf> {
 
 #[cfg(not(test))]
 fn trusted_git_from_environment(cwd: &Path) -> anyhow::Result<PathBuf> {
-    static PINNED_GIT: OnceLock<Result<PathBuf, String>> = OnceLock::new();
-    PINNED_GIT
-        .get_or_init(|| {
-            akra_native::trusted_executable::resolve_native_from_current_path("git", cwd)
-                .map_err(|error| error.to_string())
-        })
-        .clone()
-        .map_err(anyhow::Error::msg)
+    // Pin only a success. One failed check must not disable Git until the process ends.
+    static PINNED_GIT: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(git) = PINNED_GIT.get() {
+        return Ok(git.clone());
+    }
+    let git = akra_native::trusted_executable::resolve_native_from_current_path("git", cwd)?;
+    Ok(PINNED_GIT.get_or_init(|| git).clone())
 }
 
 #[cfg(unix)]

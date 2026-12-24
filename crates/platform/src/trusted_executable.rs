@@ -62,14 +62,14 @@ pub fn pinned_codex_command() -> Result<TrustedCommand> {
     use std::sync::OnceLock;
 
     let cwd = std::env::current_dir().context("failed to resolve cwd for Codex executable pin")?;
-    static PINNED_CODEX: OnceLock<Result<TrustedCommand, String>> = OnceLock::new();
-    PINNED_CODEX
-        .get_or_init(|| {
-            let path = std::env::var_os("PATH").ok_or_else(|| "PATH is unavailable".to_string())?;
-            resolve_codex_command_from_path(&path, &cwd).map_err(|error| format!("{error:#}"))
-        })
-        .clone()
-        .map_err(anyhow::Error::msg)
+    // Pin only a success, so that a later start can find a Codex that was missing or being replaced.
+    static PINNED_CODEX: OnceLock<TrustedCommand> = OnceLock::new();
+    if let Some(command) = PINNED_CODEX.get() {
+        return Ok(command.clone());
+    }
+    let path = std::env::var_os("PATH").context("PATH is unavailable")?;
+    let command = resolve_codex_command_from_path(&path, &cwd)?;
+    Ok(PINNED_CODEX.get_or_init(|| command).clone())
 }
 
 /// Optional runtimes installed by the operator can use the same strict setting as Codex.
@@ -148,6 +148,7 @@ fn resolve_codex_command_from_path_for_policy(
         for name in executable_names("codex") {
             let candidate = directory.join(name);
             match fs::symlink_metadata(&candidate) {
+                Ok(metadata) if metadata.is_dir() => {}
                 Ok(_) => {
                     let source_executable = validate_absolute_with_policy(&candidate, cwd, policy)
                         .with_context(|| {
@@ -571,6 +572,30 @@ mod tests {
     #[cfg(windows)]
     use std::process::Command;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn codex_search_skips_a_directory_with_the_name_of_the_program() {
+        let root = std::env::temp_dir().join(format!(
+            "akra-codex-directory-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("codex")).unwrap();
+        let error = super::resolve_codex_command_from_path_with_policy(
+            root.as_os_str(),
+            Path::new("."),
+            super::CodexExecutableTrustPolicy::AllowUntrusted,
+        )
+        .err()
+        .map(|error| format!("{error:#}"))
+        .unwrap();
+        assert!(!error.contains("unsafe"), "{error}");
+        assert!(error.contains("`codex` was not found"), "{error}");
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn credential_config_opt_out_does_not_consult_user_environment() {
