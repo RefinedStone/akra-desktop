@@ -93,7 +93,9 @@ fn title(text: &str) -> Result<String> {
             && !text.to_ascii_lowercase().contains("bindingtoken"),
         "공개할 제목에서 경로·인증 정보·멘션을 제거한 뒤 다시 검토하세요."
     );
-    Ok(text.chars().take(120).collect())
+    // GitHub 은 제목 끝의 공백을 지운다. 남기면 게시한 이슈를 우리 것으로 알아보지 못한다.
+    let title: String = text.chars().take(120).collect();
+    Ok(title.trim_end().to_owned())
 }
 
 struct Plan {
