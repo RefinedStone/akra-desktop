@@ -155,8 +155,7 @@ client keeps the kernel up. The automatic follow-up
 settings are kept: the kernel records them (`auto_follow_configured`) and the next Gateway kernel
 restores the last record.
 
-Stored commands change stored data only, so they run without a running kernel. They are the
-commands with `state: store` in `akra describe --json`, for example `reset_planning` and
+Stored commands do not need a kernel that is already running. They are the commands with `state: store` in `akra describe --json`, for example `reset_planning` and
 `create_task`. The process that holds the repository lock runs them at once: the Gateway kernel,
 or the command-only kernel when no Gateway runs or the running Gateway is an older version that
 does not know the command. The answer of `create_task`, `update_task`, and `delete_task` comes
