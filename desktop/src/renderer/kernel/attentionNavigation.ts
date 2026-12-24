@@ -11,9 +11,14 @@ function demandThread(demand: FleetDemand): string | null {
   return demand.thread.id;
 }
 
-/** 현황판의 순서로 대화를 돌고, 대화가 아닌 할 일이 남았으면 마지막에 현황판을 연다. 미룬 일은 뺀다. */
+/**
+ * 현황판의 묶음 순서로 대화를 돌고, 대화가 아닌 할 일이 남았으면 마지막에 현황판을 연다. 미룬 일은 뺀다.
+ * 묶음 안에서는 저장소를 경로 순서로 돈다. 현황판의 저장소 순서는 대화를 열 때마다 바뀌어서, 그 순서로 돌면 두 저장소를 오간다.
+ */
 export function nextAttentionPlace(rows: readonly FleetRow[], current: AttentionPlace | null): AttentionPlace | null {
-  const open = rows.filter((row) => !row.snoozed).sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  const path = (row: FleetRow) => row.demand.workspace ?? "";
+  const open = rows.filter((row) => !row.snoozed)
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || (path(a) < path(b) ? -1 : Number(path(a) > path(b))));
   const threads = FLEET_GROUPS.flatMap((group) => open.filter((row) => row.demand.group === group.id)).map((row) => demandThread(row.demand));
   const places: AttentionPlace[] = [...new Set(threads.filter((id) => id !== null))].map((threadId) => ({ view: "thread", threadId }));
   if (threads.includes(null)) places.push({ view: "fleet" });

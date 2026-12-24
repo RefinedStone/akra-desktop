@@ -3,8 +3,8 @@ import { newAttentionCount, nextAttentionPlace } from "./attentionNavigation";
 import type { FleetRow } from "./fleetFeed";
 import type { AttentionItem } from "../../shared/kernel-protocol/generated";
 const item = (id: string, subject = id): AttentionItem => ({ id, revision: "1", cause: "approval_pending", subject: { kind: "thread", id: subject }, summary: id, next: [] });
-const row = (value: AttentionItem, group: FleetRow["demand"]["group"] = "stopped", flags: Partial<FleetRow> = {}): FleetRow =>
-  ({ demand: { kind: "item", key: value.id, group, workspace: "/w", kernel: "k", item: value, thread: null }, pinned: false, snoozed: false, ...flags });
+const row = (value: AttentionItem, group: FleetRow["demand"]["group"] = "stopped", flags: Partial<FleetRow> = {}, workspace = "/w"): FleetRow =>
+  ({ demand: { kind: "item", key: value.id, group, workspace, kernel: "k", item: value, thread: null }, pinned: false, snoozed: false, ...flags });
 const task = (id: string) => ({ ...item(id), subject: { kind: "task", id } }) as AttentionItem;
 const thread = (threadId: string) => ({ view: "thread", threadId }) as const;
 describe("attention navigation", () => {
@@ -16,6 +16,19 @@ describe("attention navigation", () => {
     expect(nextAttentionPlace(rows, thread("not-a-demand"))).toEqual(thread("b"));
     expect(nextAttentionPlace([row(task("x"))], thread("a"))).toEqual({ view: "fleet" });
     expect(nextAttentionPlace([row(item("z"), "stopped", { snoozed: true })], null)).toBeNull();
+  });
+  it("대화를 열어 연결된 저장소가 바뀌어도 모든 저장소를 돈다", () => {
+    const repositories = [row(item("a"), "check", {}, "/a"), row(item("b"), "check", {}, "/b"), row(item("c"), "check", {}, "/c"), row(task("x"), "check", {}, "/c")];
+    // 현황판은 연결된 저장소를 앞에 둔다.
+    const shown = (attached: string) => [...repositories].sort((a, b) => Number(b.demand.workspace === attached) - Number(a.demand.workspace === attached));
+    let place = nextAttentionPlace(shown("/b"), null);
+    const visited = [place];
+    for (let count = 0; count < 4; count++) {
+      const open = place;
+      place = nextAttentionPlace(shown(open?.view === "thread" ? `/${open.threadId}` : "/c"), open);
+      visited.push(place);
+    }
+    expect(visited).toEqual([thread("a"), thread("b"), thread("c"), { view: "fleet" }, thread("a")]);
   });
   it("does not toast all items on first attach or failed read, counts unique changed revisions", () => {
     expect(newAttentionCount(null, [item("a")])).toBe(0);
