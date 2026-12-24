@@ -148,7 +148,9 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   }, [legacyKey, draftKey]);
   const sending = useComposerRequests((state) => state.pendingKeys.includes(draftKey));
   const setDraft = (text: string) => setDraftFor(draftKey, text);
-  const readOnly = !connected || (!home && !transcript) || writerElsewhere;
+  /** 글도 쓸 수 없다. 연결만 끊겼으면 초안은 이 기기에 있으므로 이어서 쓴다. 그때 막는 것은 요청을 보내는 일이다. */
+  const locked = (!home && !transcript) || writerElsewhere;
+  const readOnly = !connected || locked;
   const [rejected, setRejected] = useState<{ id?: string; checkedAt: number } | null>(null);
   const checkingBlock = useGoalFeed(state => !!rejected && state.checkedAt === rejected.checkedAt);
   const blocker = useGoalFeed(state => {
@@ -583,7 +585,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
         {above}
         {!home && transcript && actions.queue && actions.resumeQueuedMessages && <QueuedInputs key={draftKey} queue={actions.queue} threadId={transcript.threadId} scope={draftKey} resume={actions.resumeQueuedMessages} />}
         {livePlan && livePlan.length > 0 && <PlanStrip steps={livePlan} />}
-        {!connected && <p className="muted">연결이 끊겨 입력할 수 없습니다.</p>}
+        {!connected && <p className="muted">연결이 끊겨 지금은 보낼 수 없습니다. 글은 이어서 쓸 수 있습니다.</p>}
         {!editor && blocker && actions.openGoal && (draft.trim() || attachments.length > 0 || rejected) ? <div className="composer-blocked" data-testid="blocked-send">
           <span role="status"><strong title={blocker.goal}>{blocker.goal}</strong> · {blockedSendLabel(blocker)}</span>
           <button type="button" className="button" disabled={sending} onClick={() => {
@@ -693,7 +695,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
               attachFiles(images);
             }}
             placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : steerBlocked ? "턴이 끝난 뒤 보낼 수 있습니다" : inProgress ? "진행 중인 작업에 추가할 내용을 입력하세요" : promptText ?? (poc ? "ChatGPT에 메시지 보내기" : "무엇을 할까요?")}
-            disabled={readOnly || (home && sending)}
+            disabled={locked || (home && sending)}
             data-testid="composer-input"
             {...(home ? {} : { "data-agent-field": "message" })}
           />
