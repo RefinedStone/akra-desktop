@@ -285,15 +285,6 @@ pub(super) fn register_distributor_pr_validation_with_ports(
             key.as_str()
         )),
         None => {
-            let registered = if post_merge_gate_is_absent(
-                runtime,
-                workspace_dir,
-                &record.effective_source_commit_sha(),
-            ) {
-                registered.without_required_post_merge_checks()
-            } else {
-                registered
-            };
             super::pr_validation_store::persist_pr_validation_record(
                 planning_authority,
                 runtime,
@@ -307,12 +298,36 @@ pub(super) fn register_distributor_pr_validation_with_ports(
     }
 }
 
-/// True only when Git proves it. An unreadable commit keeps the gate required.
-fn post_merge_gate_is_absent(
+/// The integrated commit decides once whether the built-in gate exists. A merge commit that GitHub
+/// made may not be fetched yet; then the PR head decides. The gate stays required without proof.
+fn settle_post_merge_gate(
+    runtime: &dyn ParallelModeRuntimePort,
+    workspace_dir: &str,
+    current: &PrValidationRecord,
+    next: PrValidationRecord,
+) -> PrValidationRecord {
+    let Some(evidence_sha) = next.evidence_sha() else {
+        return next;
+    };
+    if current.evidence_sha().is_some() {
+        return next;
+    }
+    let gate_is_defined = [evidence_sha, next.target_shas().source_sha()]
+        .into_iter()
+        .find_map(|sha| post_merge_gate_is_defined(runtime, workspace_dir, sha.as_str()));
+    if gate_is_defined == Some(false) {
+        next.without_post_merge_gate()
+    } else {
+        next
+    }
+}
+
+/// `None` when Git cannot read the commit.
+fn post_merge_gate_is_defined(
     runtime: &dyn ParallelModeRuntimePort,
     workspace_dir: &str,
     commit_sha: &str,
-) -> bool {
+) -> Option<bool> {
     let args = [
         "-C",
         workspace_dir,
@@ -326,10 +341,12 @@ fn post_merge_gate_is_absent(
         ":(top).github/workflows",
     ]
     .map(OsString::from);
-    const GIT_GREP_NO_MATCH: i32 = 1;
-    runtime
-        .run_git_command(&args, None)
-        .is_ok_and(|output| output.exit_code == Some(GIT_GREP_NO_MATCH))
+    // `git grep` exits with 0 for a match, 1 for no match, and more for an error.
+    match runtime.run_git_command(&args, None).ok()?.exit_code? {
+        0 => Some(true),
+        1 => Some(false),
+        _ => None,
+    }
 }
 
 pub fn attest_distributor_pr_validation_with_ports(
@@ -441,6 +458,7 @@ pub fn attest_distributor_pr_validation_with_ports(
                     return Err(transition_error(error));
                 }
             };
+        let next = settle_post_merge_gate(runtime, workspace_dir, &current, next);
         if next == current {
             return Ok(());
         }
@@ -543,22 +561,6 @@ pub(super) fn transition_pr_validation_remediation_with_ports(
 }
 
 impl ParallelModeService {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn register_distributor_pr_validation(
-        &self,
-        workspace_dir: &str,
-        pool_root: &std::path::Path,
-        record: &PlanningAuthorityDistributorQueueRecord,
-    ) -> Result<PrValidationRecordKey, String> {
-        register_distributor_pr_validation_with_ports(
-            self.planning_authority.as_ref(),
-            self.parallel_runtime.as_ref(),
-            workspace_dir,
-            pool_root,
-            record,
-        )
-    }
-
     /// Executes one poll/trigger delivery. Waiting is represented by returning `Waiting`; this
     /// service never acquires a pool mutation lock, worktree, or slot lease between deliveries.
     pub fn poll_pr_validation_into_normal_queue(
@@ -801,6 +803,12 @@ impl ParallelModeService {
                 }
                 Err(error) => return Err(transition_error(error).into()),
             };
+            next = settle_post_merge_gate(
+                self.parallel_runtime.as_ref(),
+                &request.workspace_dir,
+                &current,
+                next,
+            );
         }
         let starting_post_merge =
             !was_post_merge && next.phase() == PrValidationPhase::PostMergeObservation;
@@ -808,8 +816,15 @@ impl ParallelModeService {
         let fingerprint = snapshot_fingerprint(&snapshot);
         let contract_decision =
             snapshot.evaluate_post_merge_contract(next.post_merge_validation_contract());
-        let required_workflow_containers_caught_up =
-            required_workflow_containers_caught_up(&snapshot, &contract_decision)?;
+        let required_workflow_containers_caught_up = if next
+            .post_merge_validation_contract()
+            .required_check_contexts()
+            .is_empty()
+        {
+            observed_workflows_succeeded(&snapshot)?
+        } else {
+            required_workflow_containers_caught_up(&snapshot, &contract_decision)?
+        };
         let prior_fingerprint = next.evidence_fingerprint().map(str::to_string);
         let had_post_merge_checkpoint = next.has_post_merge_checkpoint();
         let mut requested_remediation = None;
@@ -1240,9 +1255,13 @@ fn observation_projection(
     snapshot: &GithubPrValidationSnapshot,
     contract_decision: &GithubPostMergeValidationDecision,
 ) -> Result<PrValidationObservationProjection, String> {
-    let required_checks = contract_decision
-        .required
-        .iter()
+    let mut required_checks = contract_decision.required.iter().collect::<Vec<_>>();
+    // A repository without the gate can report more checks than the projection holds. The checks
+    // that did not succeed come first.
+    required_checks.sort_by_key(|check| check.status == GithubExpectedCheckStatus::Succeeded);
+    required_checks.truncate(PrValidationObservationProjection::MAX_CHECKS);
+    let required_checks = required_checks
+        .into_iter()
         .map(|evaluation| observed_check(snapshot, evaluation))
         .collect();
     let optional_checks = contract_decision
@@ -1313,6 +1332,19 @@ fn observation_projection(
         .collect::<Result<Vec<_>, _>>()?;
     PrValidationObservationProjection::new(required_checks, optional_checks, workflows, providers)?
         .with_workflow_history(workflow_history)
+}
+
+/// Without a required gate, a run that has not made its checks yet or that failed before it made
+/// one is not success.
+fn observed_workflows_succeeded(snapshot: &GithubPrValidationSnapshot) -> Result<bool, String> {
+    Ok(select_latest_workflows_by_name(&snapshot.workflow_runs)?
+        .iter()
+        .all(|selection| {
+            matches!(
+                selection.workflow.status,
+                GithubValidationRunStatus::Succeeded | GithubValidationRunStatus::Skipped
+            )
+        }))
 }
 
 /// Active workflow containers delay provider catch-up only when they replace the container that

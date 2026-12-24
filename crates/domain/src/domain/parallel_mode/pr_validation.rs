@@ -403,13 +403,15 @@ pub struct PrValidationObservationProjection {
 }
 
 impl PrValidationObservationProjection {
+    pub const MAX_CHECKS: usize = 64;
+
     pub fn new(
         required_checks: Vec<PrValidationObservedCheck>,
         optional_checks: Vec<PrValidationObservedCheck>,
         workflows: Vec<PrValidationObservedWorkflow>,
         providers: Vec<PrValidationObservedProvider>,
     ) -> Result<Self, String> {
-        if required_checks.len() + optional_checks.len() > 64
+        if required_checks.len() + optional_checks.len() > Self::MAX_CHECKS
             || workflows.len() > 32
             || providers.len() > 16
         {
@@ -526,8 +528,9 @@ pub enum PrValidationCompletionSource {
     CheckRuns,
 }
 
-/// Immutable expected-check snapshot captured when a validation record is registered. Workflow
-/// configuration can evolve without changing the success contract of an already integrated SHA.
+/// Expected-check snapshot captured when a validation record is registered and settled when its
+/// integrated SHA is known. Workflow configuration can evolve without changing the success contract
+/// of an already integrated SHA.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PostMergeValidationContract {
     version: u32,
@@ -1337,12 +1340,13 @@ impl PrValidationRecord {
         }
     }
 
-    /// For a repository whose workflows do not define the built-in gate. Such a check never
-    /// arrives, so waiting for it would block or poll the record forever.
-    pub fn without_required_post_merge_checks(mut self) -> Self {
+    /// For an integrated commit whose workflows do not define the built-in gate. Such a check never
+    /// arrives, so waiting for it would block or poll the record forever. The observed checks and
+    /// workflow runs decide instead. A legacy record keeps its own required check.
+    pub fn without_post_merge_gate(mut self) -> Self {
         self.post_merge_validation_contract
             .required_check_contexts
-            .clear();
+            .retain(|context| context.context() != PostMergeValidationContract::POST_MERGE_GATE);
         self
     }
 
