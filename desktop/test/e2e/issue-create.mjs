@@ -241,6 +241,23 @@ try {
   check("쓰던 글이 있으면 닫기 전에 묻는다", await until(async () => (await discard.count()) === 1) && (await discard.innerText()).includes("저장되지 않습니다"));
   await discard.getByRole("button", { name: "취소", exact: true }).click();
   check("취소하면 쓰던 글이 남는다", await title.inputValue() === "새 오류" && await section("Steps").inputValue() === SECRET + "\n" + LOG);
+  // 패널을 바꾸거나 닫는 다른 길도 같은 것을 묻는다.
+  const rightPanel = page.getByTestId("right-panel");
+  const kept = async () => await title.inputValue() === "새 오류" && await section("Steps").inputValue() === SECRET + "\n" + LOG;
+  const asksAndKeeps = async (leave) => {
+    await leave();
+    const asked = await until(async () => (await discard.count()) === 1) && await kept();
+    await discard.getByRole("button", { name: "취소", exact: true }).click();
+    return asked && await until(async () => (await discard.count()) === 0) && await kept();
+  };
+  check("다른 탭을 누르면 먼저 묻고 취소하면 글이 남는다", await asksAndKeeps(() => rightPanel.locator('.panel-tab-items button[aria-pressed="false"]').first().click()));
+  check("패널 닫기도 먼저 묻는다", await asksAndKeeps(() => rightPanel.getByTitle("패널 닫기").click()));
+  check("단축키로 패널을 닫아도 먼저 묻는다", await asksAndKeeps(() => page.keyboard.press("ControlOrMeta+\\")));
+  const conversation = page.getByTestId("conversation");
+  await page.getByTestId("new-thread").first().click();
+  const left = await until(async () => (await conversation.count()) === 0) && await kept();
+  await page.getByTestId("thread-entry").first().click();
+  check("대화를 떠났다가 돌아와도 글이 남고 묻지 않는다", left && await until(async () => (await conversation.count()) === 1) && await kept() && (await discard.count()) === 0);
   await mark(SECRET, "secret");
   await mark(LOG, "unknown");
   check("종류를 모르는 구간은 처리를 고르기 전에 넘어가지 않는다", await until(async () => (await status.innerText()).includes("처리를 고르세요")));
@@ -421,8 +438,11 @@ try {
   await review();
   const rereadCopy = await panel.getByTestId("issue-create-copy").innerText();
   check("바뀐 템플릿으로 공유본을 만든다", rereadCopy.includes("critical") && rereadCopy.includes("[[masked:1]]") && /### Logs\n\n로그/.test(rereadCopy));
-  await panel.getByTestId("issue-create-close").click();
+  await rightPanel.locator('.panel-tab-items button[aria-pressed="false"]').first().click();
   await discard.getByRole("button", { name: "닫기", exact: true }).click();
+  check("버린다고 답하면 누른 패널이 열린다", await until(async () => (await panel.count()) === 0) && (await rightPanel.getAttribute("data-panel")) !== "work");
+  await clickTool(page, "work-toggle");
+  await page.getByTestId("github-toggle").click();
   issue.form = { template: { ...template, status: "unreadable", requiredInputs: [], unsupportedInputs: [] }, requiredSections: [], body: "" };
   await openGitHub();
   check("읽지 못한 템플릿을 알리고 본문은 한 칸으로 보인다", (await panel.getByTestId("issue-draft-template-problem").innerText()).includes("읽지 못했습니다") && (await body.count()) === 1);

@@ -1,5 +1,9 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { askConfirm } from "../design/askConfirm";
 import { stepNav } from "./navHistory";
+import { holdUnsavedEdits } from "./unsavedEdits";
+
+vi.mock("../design/askConfirm", () => ({ askConfirm: vi.fn() }));
 
 let ui: typeof import("./uiStore");
 let initial: import("./uiStore").UiState;
@@ -310,5 +314,49 @@ describe("account sidebar ownership", () => {
       .toEqual(["chatgpt-poc", "cloud", "other"]);
     expect(ui.shownRemoteHosts(false, ["other", "chatgpt-poc"], "chatgpt-poc,cloud,other,chatgpt-poc"))
       .toEqual(["chatgpt-poc", "other"]);
+  });
+});
+
+describe("버릴 글이 있는 패널", () => {
+  let release: () => void;
+  let answer: (discard: boolean) => void;
+  const panel = () => ui.useUiStore.getState().panel;
+  const reply = async (discard: boolean) => { answer(discard); await Promise.resolve(); await Promise.resolve(); };
+  beforeEach(() => {
+    vi.mocked(askConfirm).mockReset().mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    ui.useUiStore.setState({ panel: "work" });
+    release = holdUnsavedEdits("버릴까요?");
+  });
+  afterEach(() => release());
+
+  it("바꾸기 전에 한 번 묻고, 취소하면 그대로이고, 버리면 마지막에 부른 패널을 연다", async () => {
+    ui.openPanel("review");
+    expect(panel()).toBe("work");
+    await reply(false);
+    expect(panel()).toBe("work");
+    ui.openPanel("review");
+    ui.togglePanel("graph");
+    expect(askConfirm).toHaveBeenCalledTimes(2);
+    await reply(true);
+    expect(panel()).toBe("graph");
+  });
+
+  it("닫기도 묻고, 함께 바뀌는 보기는 바로 바뀐다", async () => {
+    ui.useUiStore.setState({ panel: null, view: "fleet" });
+    expect(ui.useUiStore.getState()).toMatchObject({ panel: "work", view: "fleet" });
+    await reply(true);
+    expect(panel()).toBeNull();
+  });
+
+  it("대화를 옮기거나, 버릴 글이 없거나, 이미 버린다고 답했으면 묻지 않는다", () => {
+    ui.visit({ view: "thread", threadId: "thread-a" });
+    expect(panel()).toBe("work");
+    ui.discardingUnsaved(() => ui.openPanel("review"));
+    expect(panel()).toBe("review");
+    release();
+    release = holdUnsavedEdits();
+    ui.openPanel("work");
+    expect(panel()).toBe("work");
+    expect(askConfirm).not.toHaveBeenCalled();
   });
 });
