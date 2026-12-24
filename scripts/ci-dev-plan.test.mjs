@@ -337,6 +337,18 @@ test('registered contract with no runnable matches is a failure',()=>{
   assert.throws(()=>selectRootTests(selectionPlan,['unrelated::test']),/zero runnable/);
   assert.throws(()=>selectRootTests(selectionPlan,['smoke::a'],['smoke::a']),/zero runnable/);
 });
+test('a contract that moves runs under exactly one of its two names',()=>{
+  const plan={...selectionPlan,rootFilters:['old::a::'],rootModules:[],rootFilterRenames:{'old::a::':'new::a::'}};
+  assert.deepEqual(selectRootTests(plan,['old::a::t','x::y']).names,['old::a::t']);
+  assert.deepEqual(selectRootTests(plan,['new::a::t','x::y']).names,['new::a::t']);
+  assert.throws(()=>selectRootTests(plan,['new::a::t','old::a::t']),/both names/);
+  assert.throws(()=>selectRootTests(plan,['x::y']),/zero runnable/);
+  assert.throws(()=>selectRootTests(plan,['new::a::t'],['new::a::t']),/zero runnable/);
+  const renames=rootFilterRenames=>planDev({...input(changed('src/lib.rs')),policy:{...policy,rootFilterRenames}});
+  const old=policy.rootPreFilters[0];
+  assert.deepEqual(renames({[old]:'new::'}).rootFilterRenames,{[old]:'new::'});
+  assert.throws(()=>renames({[old]:'-x'}),/invalid test filter/);
+});
 test('executed count comes from the final libtest summary and rejects ignored or missing results',()=>{
   assert.equal(passedTests('test result: ok. 99 passed; 0 failed; 0 ignored;\ntest result: ok. 2 passed; 0 failed; 0 ignored;'),2);
   assert.throws(()=>passedTests('test result: ok. 0 passed; 0 failed; 1 ignored;'));
@@ -383,6 +395,17 @@ test('Goal policy and advance alone require both sibling suites without relaxing
       assert.equal(p.rootModuleMinimumDepth,policy.rootModuleMinimumDepth);
       assert.equal(p.rootMaximumDirectTests,policy.rootMaximumDirectTests);
     }
+  }
+});
+
+// #3931: a top-level layer is shallower than the module depth limit, so its tests are a named contract.
+test('a kernel protocol change always runs the wire contract tests',()=>{
+  const wire=['tests::the_desktop_schema_matches','confirmation::tests::one','task_acceptance::tests::one'].map(n=>'kernel_protocol::'+n);
+  for (const stage of ['pre','after']) for (const file of ['tests.rs','confirmation.rs','task_acceptance.rs']) {
+    const p=planDev(input(changed('src/kernel_protocol/'+file),stage));
+    const others=p.rootFilters.filter(f=>f!=='kernel_protocol::').map(f=>f+'smoke');
+    assert.deepEqual(selectRootTests(p,[...others,...wire]).names,[...others,...wire].sort());
+    assert.throws(()=>selectRootTests(p,others),/zero runnable/);
   }
 });
 

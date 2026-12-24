@@ -1,0 +1,36 @@
+import { expect, it } from "vitest";
+
+import type { PlanningCriterionEvidenceState, PlanningTaskDetails, PlanningTaskStatus, TaskCriterionEvidenceState } from "../../shared/kernel-protocol/generated";
+import { criterionOutcome, taskRows } from "./taskList";
+
+const task = (task_id: string, title: string, status: PlanningTaskStatus | undefined, minute = 0): PlanningTaskDetails =>
+  ({ task_id, acceptance_revision: 1, updated_at: `2026-12-24T00:${String(minute).padStart(2, "0")}:00Z`, fields: { title, status } });
+const tasks = [task("t-1", "대기 중인 일", "ready"), task("t-2", "끝난 일", "done"), task("t-3", "답할 일", undefined, 1), task("t-4", "새로 답할 일", "awaiting_user", 5), task("t-5", "취소한 일", "cancelled")];
+const ids = (rows: PlanningTaskDetails[]) => rows.map((row) => row.task_id);
+
+it("사용자의 답이 필요한 작업이 먼저이고, 같은 상태에서는 새것이 먼저이다", () => {
+  expect(ids(taskRows(tasks, "", false))).toEqual(["t-4", "t-3", "t-1"]);
+  expect(ids(taskRows(tasks, " ", true))).toEqual(["t-2", "t-5"]);
+});
+
+it("찾기는 끝난 작업까지 제목과 작업 ID 로 찾는다", () => {
+  expect(ids(taskRows(tasks, "일", false))).toHaveLength(5);
+  expect(ids(taskRows(tasks, "T-2", false))).toEqual(["t-2"]);
+  expect(taskRows(tasks, "없음", false)).toEqual([]);
+});
+
+const entry = (state: TaskCriterionEvidenceState | null, host?: Record<string, unknown>): PlanningCriterionEvidenceState => ({
+  criterion: { id: "c", scenario: "된다", channel: "command", essential: true, verification_recipe: host ? "git_diff_check_v1" : null }, state, host_verification: host,
+} as PlanningCriterionEvidenceState);
+
+it("작업자의 통과 보고는 확인이 아니고, Akra 의 확인과 다르면 나쁜 쪽을 따른다", () => {
+  expect(criterionOutcome(entry("pass"))).toEqual({ tone: "reported", label: "작업자 보고: 통과" });
+  expect(criterionOutcome(entry("pass", { state: "passed" }))).toEqual({ tone: "confirmed", label: "Akra 가 확인 · 작업자 보고: 통과" });
+  expect(criterionOutcome(entry("pass", { state: "failed" }))).toEqual({ tone: "failed", label: "Akra 의 확인 실패 · 작업자 보고: 통과" });
+  expect(criterionOutcome(entry("fail", { state: "passed" })).tone).toBe("failed");
+  expect(criterionOutcome(entry("pending", { state: "passed", unavailable: "stale" }))).toEqual({ tone: "waiting", label: "Akra 의 확인 대기" });
+  expect(criterionOutcome(entry("human_passed", { state: "failed" })).tone).toBe("confirmed");
+  expect(criterionOutcome(entry("waived")).tone).toBe("waived");
+  expect(criterionOutcome(entry("pending")).label).toBe("아직 확인 안 함");
+  expect(criterionOutcome(entry(null))).toEqual({ tone: "waiting", label: "확인할 수 없음" });
+});

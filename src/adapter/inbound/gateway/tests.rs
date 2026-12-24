@@ -195,6 +195,22 @@ async fn connect_client(upstream: Arc<EchoUpstream>) -> WebSocketStream<DuplexSt
     websocket
 }
 
+/// 원격 host 하나와 그 목표 호스트를 가진 실제 세션이다. host 의 시험이 `gateway_side` 의 반대쪽에 붙는다 (#3927).
+pub(crate) fn spawn_goal_session(
+    gateway_side: DuplexStream,
+    (host_id, goals): super::goals::GoalRoute,
+    upstream: Arc<dyn GatewayUpstreamPort>,
+) {
+    let hosts = GatewayHosts::new(EchoUpstream::new(true), vec![(host_id.clone(), upstream)]);
+    let services = super::session::GatewayServices {
+        goals: Some((host_id, goals)),
+        ..Default::default()
+    };
+    tokio::spawn(async move {
+        let _ = run_session(gateway_side, hosts, Arc::default(), services, None).await;
+    });
+}
+
 async fn next_text(websocket: &mut WebSocketStream<DuplexStream>) -> String {
     loop {
         let message = tokio::time::timeout(TEST_TIMEOUT, websocket.next())
@@ -378,7 +394,7 @@ async fn delegation_selected_chat_crosses_gateway_with_account_and_bounded_recov
         crate::adapter::outbound::app_server::cloud_upstream::chat_account_id(&auth_path)
     });
     let services = super::session::GatewayServices {
-        delegations: Arc::new(delegation),
+        delegations: crate::composition::production::delegation_route_of(Arc::new(delegation)),
         ..Default::default()
     };
     let mut client = connect_kernel_client_with_services(kernels.clone(), services.clone()).await;
@@ -595,7 +611,7 @@ async fn delegation_selected_chat_crosses_gateway_with_account_and_bounded_recov
     assert_eq!(persisted.view.session.selected_url(), Some(URL));
     assert_eq!(
         persisted.account_digest.as_deref(),
-        Some(super::delegation::account_fingerprint(ACCOUNT).as_slice())
+        Some(crate::domain::delegation::account_fingerprint(ACCOUNT).as_slice())
     );
     driver.abort();
 }
@@ -772,7 +788,7 @@ async fn a_client_attaches_commands_and_receives_kernel_events() {
     .await;
     assert_eq!(
         attached["result"]["protocol_version"],
-        json!(crate::adapter::inbound::kernel_protocol::PROTOCOL_VERSION),
+        json!(crate::kernel_protocol::PROTOCOL_VERSION),
         "{attached}"
     );
     assert!(
@@ -1631,7 +1647,7 @@ async fn local_control_registers_replaces_and_fences_drivers_without_codex() {
         vec![("chatgpt-poc".to_string(), EchoUpstream::new(true) as _)],
     );
     let services = super::session::GatewayServices::default();
-    let delegations = services.delegations.clone();
+    let delegations = services.delegations.desktop.clone();
     let connect = |path| connect_to_hosts(path, services.clone(), hosts.clone());
     let mut first = connect("/host/akra-control").await;
     let mut next = connect("/host/akra-control").await;
@@ -1749,7 +1765,7 @@ async fn local_control_registers_replaces_and_fences_drivers_without_codex() {
         registered["result"]["generation"]
     );
     let mut observer = connect("/host/akra-control").await;
-    let pending = reverse(services.delegations.clone());
+    let pending = reverse(services.delegations.desktop.clone());
     let _ = next_text(&mut next).await;
     next.close(None).await.unwrap();
     assert!(pending.await.unwrap().is_err());

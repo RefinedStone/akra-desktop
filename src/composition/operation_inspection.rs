@@ -6,11 +6,11 @@ use anyhow::{Context, Result, anyhow, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::adapter::inbound::kernel_protocol::{FleetAttention, METHOD_FLEET_ATTENTION};
 use crate::adapter::outbound::gateway_kernel_client::request_inspection;
 use crate::adapter::outbound::github::GithubReviewPollerAdapter;
 use crate::application::port::inbound::issue_draft_port::{IssueDraftPreview, IssueDraftText};
 use crate::domain::issue_work::IssueSharedCopy;
+use crate::kernel_protocol::{FleetAttention, METHOD_FLEET_ATTENTION};
 
 const HANDOFF: &str = "akra/issue/handoffCopy";
 

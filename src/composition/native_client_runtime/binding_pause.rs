@@ -56,18 +56,15 @@ impl NativeClientRuntime {
     }
 
     pub(super) fn drain_binding_pause_outbox(&mut self, now: Instant) {
-        let (Some(service), Some((log, workspace))) =
-            (self.binding_pause.clone(), self.kernel_event_log.clone())
-        else {
+        let Some(service) = self.binding_pause.clone() else {
             return;
         };
+        if !self.journal.is_attached() {
+            return;
+        }
         // All recorder enqueue and this append run on the same kernel thread. A completed
         // async batch is required before reserving a later sequence for the direct append.
-        if self
-            .kernel_events
-            .as_ref()
-            .is_some_and(|recorder| !recorder.is_caught_up())
-        {
+        if !self.journal.is_caught_up() {
             self.binding_pause_outbox_deadline = now.checked_add(Duration::from_secs(1));
             return;
         }
@@ -76,24 +73,15 @@ impl NativeClientRuntime {
             let full = pending.len() >= OUTBOX_BATCH;
             for event in pending.into_iter().take(OUTBOX_BATCH) {
                 let record_event = KernelEvent::issue_binding_pause(&event);
-                if !log.has_issue_binding_pause_event(&workspace, &record_event)? {
-                    self.last_kernel_sequence = self
-                        .last_kernel_sequence
-                        .checked_add(1)
-                        .ok_or_else(|| anyhow::anyhow!("kernel event sequence exhausted"))?;
-                    let record = RecordedKernelEvent {
-                        sequence: self.last_kernel_sequence,
-                        recorded_at: chrono::Utc::now()
-                            .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
-                        event: record_event,
-                    };
-                    log.append_kernel_events(&workspace, std::slice::from_ref(&record))?;
-                    self.recent_kernel_records.push_back(record.clone());
-                    self.published_kernel_records.push(record);
-                    self.published_issue_change = true;
-                    while self.recent_kernel_records.len() > RECENT_KERNEL_RECORDS {
-                        self.recent_kernel_records.pop_front();
+                let stored = match self.journal.log() {
+                    Some((log, workspace)) => {
+                        log.has_issue_binding_pause_event(workspace, &record_event)?
                     }
+                    None => anyhow::bail!("the kernel event log is not attached"),
+                };
+                if !stored {
+                    self.journal.append_now(record_event)?;
+                    self.published_issue_change = true;
                 }
                 // ACK only the exact immutable receipt after its append is known durable.
                 service.acknowledge_event(&event)?;

@@ -1,6 +1,10 @@
 //! The host supplies a scoped execution capability, never a generic shell.
-use crate::domain::goal::{GoalVerificationSource, Room, Sample, Task, VerificationEvidence};
+use crate::domain::goal::{
+    ExecutionIntent, GoalReadiness, GoalVerificationSource, Room, Sample, Task,
+    VerificationEvidence,
+};
 use anyhow::Result;
+use futures_util::future::BoxFuture;
 use serde_json::Value;
 
 /// Admission requires durable attempt lookup, stable room identity and observable termination.
@@ -57,6 +61,41 @@ impl GoalCapability {
     }
 }
 
+/// One execution backend, as the goal host sees it. It runs what the host asks for and decides nothing.
+pub trait GoalExecutionPort: Send + Sync {
+    /// False while no client and no Web Host can run or observe a turn.
+    fn attached(&self) -> bool;
+    /// Calls `wake` when a turn ends or a client joins, so that the host looks at its goals. The backend can hold
+    /// its lock during the call: `wake` only sets a signal. A lost call is safe.
+    fn on_change(&self, wake: Box<dyn Fn() + Send + Sync>);
+    /// The backend for one goal operation. Each call locks the backend only for that call, so a slow
+    /// operation of the host never blocks a conversation. A new plan is pinned to `owner`.
+    fn executor(&self, owner: Option<GoalOwner>) -> Box<dyn GoalExecutorPort + '_>;
+    /// Checks the live account and browser for one conversation. It never sends.
+    fn admission<'a>(&'a self, thread: &'a str) -> BoxFuture<'a, GoalAdmission>;
+}
+
+pub struct GoalAdmission {
+    pub readiness: GoalReadiness,
+    /// The verified account of a new plan. `None` while no Web Host is registered.
+    pub owner: Option<GoalOwner>,
+}
+
+/// The digest of the verified account. It never comes from a request.
+pub struct GoalOwner(pub String);
+
+/// Another turn started after the host read the room. The backend refused before it stored or sent anything.
+#[derive(Debug)]
+pub struct RoomChanged;
+
+impl std::fmt::Display for RoomChanged {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("다른 턴이 먼저 시작되어 보내지 않았습니다.")
+    }
+}
+
+impl std::error::Error for RoomChanged {}
+
 pub trait GoalExecutorPort: GoalBackendPort {
     /// Only a newly validated plan may install a private execution binding.
     fn plan_room(&mut self, thread: &str) -> Result<Room> {
@@ -67,13 +106,10 @@ pub trait GoalExecutorPort: GoalBackendPort {
         true
     }
     /// Advisory only. The host arbitrates the actual tool invocation atomically.
-    fn host_evidence(
-        &self,
-        _: &crate::domain::goal::ExecutionIntent,
-    ) -> crate::domain::goal::HostEvidence {
+    fn host_evidence(&self, _: &ExecutionIntent) -> crate::domain::goal::HostEvidence {
         crate::domain::goal::HostEvidence::Legacy
     }
-    fn tool_denial(&self, _: &crate::domain::goal::ExecutionIntent) -> Option<&'static str> {
+    fn tool_denial(&self, _: &ExecutionIntent) -> Option<&'static str> {
         None
     }
     fn capacity(&self, _thread: &str, _now: i64) -> Value {
@@ -93,13 +129,16 @@ pub trait GoalExecutorPort: GoalBackendPort {
     }
     fn transfer(&mut self, from: &str, to: &str) -> Result<()>;
     fn room(&self, thread: &str) -> Result<Room>;
-    fn submit(&mut self, thread: &str, key: &str, instruction: &str, planning: bool) -> Result<()>;
+    /// Starts one turn. The backend checks `room` again under the lock that also starts a person's turn,
+    /// and returns `RoomChanged` when another turn runs or the conversation moved.
+    fn submit(&mut self, room: &Room, key: &str, instruction: &str, planning: bool) -> Result<()>;
     fn submit_execution(
         &mut self,
-        intent: &crate::domain::goal::ExecutionIntent,
+        room: &Room,
+        intent: &ExecutionIntent,
         text: &str,
     ) -> Result<()> {
-        self.submit(&intent.thread, &intent.request, text, false)
+        self.submit(room, &intent.request, text, false)
     }
     fn sample(&self, thread: &str, key: &str, now: i64) -> Sample;
     fn stop(&mut self, thread: &str, key: &str) -> Result<()>;
@@ -146,39 +185,13 @@ pub trait GoalVerifierPort: Send + Sync {
     }
 }
 
-pub trait GoalControllerPort: Send + Sync {
-    fn active_execution(
-        &self,
-        _thread: &str,
-        _request: &str,
-    ) -> Option<crate::domain::goal::ExecutionIntent> {
-        None
-    }
-    fn control(
-        &self,
-        executor: &mut dyn GoalExecutorPort,
-        request: &Value,
-        now: i64,
-    ) -> Result<Value>;
-    fn tick(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<()>;
-    /// Read-only lifetime guard. A durable queue must include work between turns as well.
-    fn has_pending_work(&self) -> bool {
-        !matches!(self.turn_blocker(None), Ok(None))
-    }
-    /// A manual turn must wait for this goal. Storage errors must also prevent dispatch.
+/// What a backend may ask the goal journal while it holds its own lock. Every method only reads the journal.
+/// A backend never moves a goal: the goal host owns the clock, the requests and the order of sends (#3927).
+pub trait GoalTurnGuardPort: Send + Sync {
+    /// The approved execution that owns this request, for a turn that a restart left open.
+    fn active_execution(&self, thread: &str, request: &str) -> Option<ExecutionIntent>;
+    /// A person's turn must wait for this goal. A storage error must also prevent the turn.
     fn turn_blocker(&self, manual_thread: Option<&str>) -> Result<Option<Value>>;
-    fn publish(&self, params: &Value) -> Result<Value>;
-    /// A coordinator AI answer (#3743). Not a user instruction or approval. Gateway clients cannot call it.
-    // shortcut: only tests call it; the coordinator wake applies answers inside the tick. Remove if no outside caller comes.
-    #[allow(dead_code)]
-    fn advise(
-        &self,
-        _executor: &mut dyn GoalExecutorPort,
-        _request: &Value,
-        _now: i64,
-    ) -> Result<Value> {
-        anyhow::bail!("조정 AI 답변을 받을 수 없습니다.")
-    }
     /// True only for the active request of an approved goal in full automation.
     fn auto_approves_tools(&self, _turn_id: &str) -> bool {
         false

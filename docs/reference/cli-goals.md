@@ -105,4 +105,4 @@ Gateway가 조회 요청을 거절하면 RPC 오류 코드와 CLI 공통 안내�
   `read`, `watch`, `interrupt`, `request-approval`은 기존 웹 절차와 승인 경계를 유지한다.
   웹 실행기가 지원하지 않는 조향을 새 전송으로 대체하지 않는다.
 - `tests/goal_cli.rs`는 격리한 가짜 Gateway와 실제 CLI를, `chatgpt_shim/tests/goals.rs`는
-  가짜 실행기와 실제 호스트의 두 연결을 검증한다. 설치본이나 실계정 검증을 뜻하지 않는다.
+  가짜 실행기와 실제 Gateway 세션의 두 연결을 검증한다. 설치본이나 실계정 검증을 뜻하지 않는다.

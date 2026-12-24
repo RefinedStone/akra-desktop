@@ -302,7 +302,7 @@ fn kernel_simulation_off_makes_no_source_calls_and_mode_answers_bypass_planning(
     sim.host
         .run_cycle(now + Duration::from_secs(86_400), Duration::ZERO);
     assert_eq!(collector.calls.load(Ordering::SeqCst), 0);
-    use crate::adapter::inbound::kernel_protocol::CommandResponse;
+    use crate::kernel_protocol::CommandResponse;
     use serde_json::json;
 
     let answer = mode_command(&mut sim, IssueCollectionMode::Observe);

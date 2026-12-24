@@ -1,14 +1,44 @@
-.task-editor-dialog { width: min(680px, calc(100vw - 48px)); max-height: calc(100vh - 48px); box-sizing: border-box; overflow: auto; border: 1px solid var(--line); border-radius: 12px; padding: 20px; background: var(--bg); color: var(--text); }
-.task-editor-dialog::backdrop { background: rgb(0 0 0 / 45%); }
-.task-editor-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.task-editor-header h2 { margin: 0; }
-.task-editor-workspace { overflow-wrap: anywhere; }
-.task-editor-dialog > label, .task-editor-fields { display: grid; gap: 8px; }
-.task-editor-dialog select, .task-editor-dialog textarea, .task-editor-dialog input:not([type="checkbox"]) { box-sizing: border-box; width: 100%; }
-.task-editor-fields { border: 0; padding: 16px 0 0; margin: 0; min-width: 0; }
-.task-editor-source { margin-top: 12px; }
-.task-editor-source blockquote { margin: 12px 0; padding-left: 12px; border-left: 2px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
-.task-editor-actions { display: flex; justify-content: space-between; gap: 12px; margin-top: 16px; }
-
-.task-editor-id-lookup { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
-.task-editor-id-lookup input { min-width: 160px; flex: 1; }
+.task-editor-dialog { box-sizing: border-box; width: min(920px, calc(100vw - 48px)); height: min(640px, calc(100vh - 48px)); flex-direction: column; margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--radius-m); background: var(--bg-elevated); color: var(--text); font-size: var(--text-m); box-shadow: var(--shadow); }
+.task-editor-dialog[open] { display: flex; }
+.task-editor-dialog::backdrop { background: rgb(0 0 0 / 35%); }
+.task-editor-header { display: flex; align-items: center; gap: var(--space-2); flex: none; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); }
+.task-editor-header h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; font-size: var(--text-l); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.task-editor-split { display: flex; flex: 1; min-height: 0; }
+.task-editor-list { display: flex; flex: none; flex-direction: column; gap: var(--space-2); box-sizing: border-box; width: 280px; min-height: 0; padding: var(--space-3); border-right: 1px solid var(--line); background: var(--bg-sidebar); }
+.task-editor-list-top { display: flex; gap: var(--space-2); }
+.task-editor-list-top input { flex: 1; min-width: 0; }
+.task-editor-list fieldset { flex: 1; min-width: 0; min-height: 0; margin: 0; padding: 0; overflow: auto; border: 0; }
+.task-editor-list ul { margin: 0; padding: 0; list-style: none; }
+.task-editor-list p { margin: 0; padding: var(--space-2); }
+.task-editor-row { display: grid; gap: var(--space-1); width: 100%; padding: var(--space-2); border-radius: var(--radius-s); text-align: left; }
+.task-editor-row:hover:enabled { background: var(--bg-hover); }
+.task-editor-row[aria-current] { background: var(--bg-active); }
+.task-editor-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-editor-row-meta { display: flex; align-items: center; gap: var(--space-2); color: var(--text-3); font-size: var(--text-s); }
+.task-status { flex: none; padding: 0 var(--space-1-half); border-radius: var(--radius-s); background: var(--bg-active); color: var(--text-2); font-size: var(--text-s); }
+.task-status[data-status="awaiting_user"], .task-status[data-status="proposed"] { background: var(--accent-bg); color: var(--accent); }
+.task-status[data-status="blocked"] { background: var(--warn-bg); color: var(--warn); }
+.task-status[data-status="done"] { background: var(--add-bg); color: var(--ok); }
+.task-editor-tabs { display: flex; flex: none; gap: var(--space-1); }
+.task-editor-detail > .task-editor-tabs { padding: var(--space-2) var(--space-4) 0; }
+.task-editor-tabs button { padding: var(--space-1) var(--space-2-half); border-radius: var(--radius-s); color: var(--text-2); font-size: var(--text-s); }
+.task-editor-tabs button:hover { background: var(--bg-hover); }
+.task-editor-tabs button[aria-pressed="true"], .task-editor-tabs button[aria-selected="true"] { background: var(--bg-active); color: var(--text); font-weight: 600; }
+.task-editor-detail { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.task-editor-scroll { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: auto; }
+.task-editor-none { margin: auto; }
+.task-editor-form { display: grid; align-content: start; gap: var(--space-3); padding: var(--space-3) var(--space-4) var(--space-4); }
+.task-editor-form p { margin: 0; }
+.task-editor-fields { display: grid; justify-items: start; gap: var(--space-1); min-width: 0; margin: 0; padding: 0; border: 0; }
+.task-editor-fields > label { color: var(--text-3); font-size: var(--text-s); }
+.task-editor-fields > input, .task-editor-fields > textarea { box-sizing: border-box; width: 100%; margin-bottom: var(--space-2); }
+.task-editor-fields > textarea { field-sizing: content; min-height: 88px; max-height: 280px; resize: vertical; }
+#task-editor-task-title { font-size: var(--text-l); font-weight: 600; }
+.task-editor-note { padding: var(--space-2) var(--space-3); border-radius: var(--radius-s); background: var(--warn-bg); color: var(--warn); }
+.task-editor-source blockquote { max-height: 160px; margin: var(--space-3) 0; padding-left: var(--space-3); overflow: auto; border-left: 2px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
+.task-editor-more { color: var(--text-3); font-size: var(--text-s); }
+.task-editor-more p { margin-top: var(--space-1); overflow-wrap: anywhere; }
+.task-editor-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; padding: var(--space-2) var(--space-4); border-top: 1px solid var(--line); }
+.task-editor-actions > button { flex: none; }
+.task-editor-status { display: grid; flex: 1; gap: var(--space-1); min-width: 0; max-height: 96px; overflow: auto; font-size: var(--text-s); overflow-wrap: anywhere; }
+.task-editor-status p { margin: 0; }

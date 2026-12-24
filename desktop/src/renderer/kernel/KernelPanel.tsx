@@ -8,7 +8,7 @@ import { toast } from "../session/uiStore";
 import type { KernelView, ParallelControlView, PlanningEvidenceFreshness } from "./kernelConnection";
 import { TaskEvidenceView, type TaskEvidenceViewProps, type TaskEvidenceActions } from "./TaskEvidenceView";
 import type { ParallelAgent, ParallelState, PlanningState, PlanningTask, ThreadActivity } from "./protocol";
-import { WORKER_STATUS_LABEL, WORKER_STEP, workerStatus, type WorkerStatus } from "./workerStatus";
+import { MERGE_STEP, PR_VALIDATION_PHASE, PR_VALIDATION_STATE, WORKER_STATUS_LABEL, WORKER_STEP, workerStatus, type WorkerStatus } from "./workerStatus";
 import { folderName } from "../sidebar/threadStatus";
 
 const PLANNING_STATUS: Record<PlanningState["status"], string> = {
@@ -191,7 +191,7 @@ function ParallelSection({ parallel, control, canControl, onSetEnabled, onOpenTh
                     <span>{item.task_title}</span>
                     <div className="work-meta">
                       <span className="muted">{item.branch}</span>
-                      <span className="work-badge">{item.state}</span>
+                      <span className="work-badge">{MERGE_STEP[item.state] ?? item.state}</span>
                     </div>
                   </li>
                 ))}
@@ -200,7 +200,7 @@ function ParallelSection({ parallel, control, canControl, onSetEnabled, onOpenTh
           )}
           {supervisor.pr_validation && (
             <p data-testid="kernel-pr-validation">
-              PR #{supervisor.pr_validation.pull_request_number} 검증: {supervisor.pr_validation.state} ({supervisor.pr_validation.phase})
+              PR #{supervisor.pr_validation.pull_request_number} 검증: {PR_VALIDATION_STATE[supervisor.pr_validation.state] ?? supervisor.pr_validation.state} ({PR_VALIDATION_PHASE[supervisor.pr_validation.phase] ?? supervisor.pr_validation.phase})
               {supervisor.pr_validation.blocker ? ` · ${supervisor.pr_validation.blocker}` : ""}
             </p>
           )}
@@ -314,7 +314,7 @@ export function KernelPanel({ attentionPr, onRefresh, onSetParallelEnabled, onOp
       {attentionPr && <section className="work-section" aria-live="polite" data-testid="attention-pr-target">
         <h3>PR #{attentionPr} 검증</h3>
         {validation && String(validation.pull_request_number) === attentionPr
-          ? <p>{validation.state} · {validation.phase} · {validation.blocker ?? validation.reason}</p>
+          ? <p>{PR_VALIDATION_STATE[validation.state] ?? validation.state} · {PR_VALIDATION_PHASE[validation.phase] ?? validation.phase} · {validation.blocker ?? validation.reason}</p>
           : <p>현재 이 PR의 검증 기록을 확인하지 못했습니다.</p>}
       </section>}
       <KernelBody kernel={kernel} threadTitle={threadTitle} onSetParallelEnabled={onSetParallelEnabled} onOpenThread={onOpenThread} {...actions} />

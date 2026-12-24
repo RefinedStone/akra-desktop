@@ -54,8 +54,8 @@ try {
   page.setDefaultTimeout(15_000);
   await page.getByTestId("thread-entry").first().click();
   await page.getByRole("button", { name: /현황판/ }).click();
-  const list = page.getByTestId("kernel-attention");
-  const card = item => list.locator("div.fleet-card").filter({ hasText: item.summary });
+  const list = page.getByTestId("fleet");
+  const card = item => list.getByTestId("fleet-row").filter({ hasText: item.summary });
   await card(register).waitFor();
 
   // 같은 제안 기록이 두 번 와도 다시 읽은 목록의 카드는 하나이다.

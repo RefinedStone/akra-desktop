@@ -60,7 +60,7 @@ export function GroupPlanControls({ cwd, branch, base, picks, disabled, plan }: 
   }
 
   return (
-    <div>
+    <div className="git-action-buttons git-group-plan">
       <button type="button" disabled={unavailable} onClick={preview}>이 커밋을 새 base로 계획</button>
       {order.length > 0 && order.length <= 32 && (
         <details>
@@ -83,7 +83,7 @@ export function GroupPlanControls({ cwd, branch, base, picks, disabled, plan }: 
       )}
       <button type="button" disabled={disabled || checking} onClick={() => void inspect()}>원격 단계 검토</button>
       {publish && <button type="button" onClick={() => { setPublish(undefined); setNote(LOCAL_ONLY); }}>로컬만</button>}
-      <small role="status">{note}</small>
+      <small className="muted" role="status">{note}</small>
     </div>
   );
 }

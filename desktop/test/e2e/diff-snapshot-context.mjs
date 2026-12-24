@@ -1,7 +1,7 @@
 // Native Electron IPC with a real Git repository. The Gateway never starts a model turn.
+import { closeApp } from "./fixtures/closeApp.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -51,9 +51,7 @@ try {
   assert.equal(await git("diff", "--cached"), indexBefore);
   console.log("PASS native snapshot IPC: old INDEX_ONLY, new WORKTREE_ONLY, immutable stale context, unchanged index");
 } finally {
-  const exited = once(app.process(), "exit", { signal: AbortSignal.timeout(10_000) });
-  for (const window of app.windows()) await window.close();
-  await exited;
+  await closeApp(app);
   await gateway.close();
   await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
 }

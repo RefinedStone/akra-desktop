@@ -55,6 +55,9 @@ try {
     await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
     await page.getByTestId("thread-entry").first().click();
     await clickTool(page, "work-toggle");
+    await editFromProjects();
+  };
+  const editFromProjects = async () => {
     await page.getByTestId("projects-toggle").click();
     const edit = projects.getByTestId("github-project-edit").first();
     await projects.getByTestId("github-project-form").or(edit).first().waitFor({ timeout: 10_000 });
@@ -137,6 +140,20 @@ try {
   check("a content change clears the approval", await until(async () => !(await approve.isChecked()) && (await panel.getByTestId("issue-draft-notice").count()) > 0));
   check("publish is disabled without an approval", await panel.getByTestId("issue-draft-publish").isDisabled());
 
+  // 고친 글이 있으면 어느 길로 떠나도 먼저 묻는다. 취소하면 글과 가림이 남는다.
+  const discard = page.getByTestId("confirm");
+  const rightPanel = page.getByTestId("right-panel");
+  const asksAndKeeps = async (leave) => {
+    await leave();
+    const asked = await until(async () => (await discard.count()) === 1) && (await discard.innerText()).includes("저장되지 않습니다");
+    await discard.getByRole("button", { name: "취소", exact: true }).click();
+    return asked && await until(async () => (await discard.count()) === 0) && (await title.inputValue()) === "New title"
+      && (await body.inputValue()).includes(SECRET) && (await panel.getByTestId("issue-draft-span").count()) === 2;
+  };
+  check("closing an edited draft asks first and cancel keeps it", await asksAndKeeps(() => panel.getByTestId("issue-draft-close").click()));
+  check("another panel tab asks first and cancel keeps the draft", await asksAndKeeps(() => rightPanel.locator('.panel-tab-items button[aria-pressed="false"]').first().click()));
+  check("closing the side panel asks first and cancel keeps the draft", await asksAndKeeps(() => rightPanel.getByTitle("패널 닫기").click()));
+
   // #2858: 게시 중 실행되는 코드 검증기를 취소한다. 원격 쓰기는 없다.
   await until(async () => (await panel.getByTestId("issue-draft-shared-title").innerText()) === "New title");
   await approve.check();
@@ -195,6 +212,11 @@ try {
   check("a lost answer is shown as publish result needs confirmation", await statusIs("needs_confirmation"));
   check("the needs-confirmation status names its state", (await status.innerText()).includes("게시 결과 확인 필요"));
   check("no new publish can start while the result is unknown", await panel.getByTestId("issue-draft-publish").isDisabled());
+  await panel.getByTestId("issue-draft-close").click();
+  check("closing with an unknown result says that the sent publish is not cancelled", await until(async () => (await discard.count()) === 1)
+    && (await discard.innerText()).includes("이미 보낸 게시는 닫아도 취소되지 않습니다"));
+  await discard.getByRole("button", { name: "취소", exact: true }).click();
+  check("cancel keeps the unknown result on the screen", await until(async () => (await discard.count()) === 0) && await statusIs("needs_confirmation"));
   check("unknown publish results lock text edits", await title.isDisabled() && await body.isDisabled());
   check("unknown publish results lock sensitive span edits", await panel.getByTestId("issue-draft-mark-body").isDisabled() && await decision.isDisabled());
   const publishes = issue.requests.filter((request) => request.method === "akra/issue/publish").length;
@@ -227,6 +249,24 @@ try {
 
   await panel.getByTestId("issue-draft-done").click();
   check("closing returns to the project list", await until(async () => (await page.getByTestId("github-project-panel").count()) > 0));
+
+  await editFromProjects();
+  await title.waitFor({ timeout: 10_000 });
+  await panel.getByTestId("issue-draft-close").click();
+  check("closing an unedited draft does not ask", await until(async () => (await panel.count()) === 0) && (await discard.count()) === 0);
+  await editFromProjects();
+  await title.waitFor({ timeout: 10_000 });
+  const remoteTitle = await title.inputValue();
+  await title.fill("Discarded title");
+  await title.fill(remoteTitle);
+  await panel.getByTestId("issue-draft-close").click();
+  check("a draft put back to the remote text does not ask", await until(async () => (await panel.count()) === 0) && (await discard.count()) === 0);
+  await editFromProjects();
+  await select("## Steps");
+  await panel.getByTestId("issue-draft-mark-body").click();
+  await rightPanel.locator('.panel-tab-items button[aria-pressed="false"]').first().click();
+  await discard.getByRole("button", { name: "닫기", exact: true }).click();
+  check("confirming discards a draft with only a marked span and opens the chosen panel", await until(async () => (await panel.count()) === 0) && (await rightPanel.getAttribute("data-panel")) !== "work");
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {

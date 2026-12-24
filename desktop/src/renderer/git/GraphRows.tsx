@@ -194,7 +194,7 @@ export function GraphRows({ graph, folders, selected, preview, top, picks, toggl
           <div className="error work-section" data-testid="git-graph-more-error">
             {state.moreError}{" "}
             <button type="button" onClick={() => void loadMore()}>
-              다시 읽기
+              다시 시도
             </button>
           </div>
         )}

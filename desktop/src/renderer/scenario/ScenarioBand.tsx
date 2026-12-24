@@ -1,4 +1,20 @@
 // 시나리오 화면임을 알리는 띠이다. 캡처를 실제 동작으로 잘못 읽지 않게 항상 보인다 (plan 44 §5.3).
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+
+/** 열린 모달 창이다. 모달이 열리면 그 밖의 것은 눌리지 않으므로 띠를 그 안에 그린다. */
+function useOpenModal(): Element | null {
+  const [modal, setModal] = useState<Element | null>(null);
+  useEffect(() => {
+    const look = () => setModal(document.querySelector("dialog:modal"));
+    const observer = new MutationObserver(look);
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] });
+    look();
+    return () => observer.disconnect();
+  }, []);
+  return modal;
+}
+
 interface ScenarioBandProps {
   label: string;
   stages: readonly string[];
@@ -22,7 +38,8 @@ const BUTTON = { className: "scenario-band-button", type: "button" } as const;
 export function ScenarioBand({ label, stages, current, variants, variant }: ScenarioBandProps) {
   const index = stages.indexOf(current);
   const next = stages[index + 1];
-  return (
+  const modal = useOpenModal();
+  const band = (
     <div
       data-testid="scenario-band"
       role="status"
@@ -67,4 +84,5 @@ export function ScenarioBand({ label, stages, current, variants, variant }: Scen
       ))}
     </div>
   );
+  return modal ? createPortal(band, modal) : band;
 }

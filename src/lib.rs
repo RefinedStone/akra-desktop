@@ -25,6 +25,9 @@ pub(crate) mod composition;
  * import하거나 domain/outbound adapter를 대체하지 않는다.
  */
 pub mod core;
+// kernel_protocol은 akra/kernel/* 응용 프로토콜의 직렬화 타입과 core 변환이다 (plan 18 K3). 입구 adapter 와 composition 이 같이
+// 쓰므로 둘보다 아래에 둔다 (#3931).
+pub mod kernel_protocol;
 // configuration, diagnostics, private 파일, subprocess 는 `akra-platform` 에 있다 (plan 50). 이 crate 의 코드는
 // 전과 같은 `crate::` 경로로 부른다.
 #[cfg(windows)]

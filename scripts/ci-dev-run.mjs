@@ -31,7 +31,11 @@ export function selectRootTests(plan,inventory,ignored=[]) {
   const selected=new Set(),deferred=[];
   const allowed=names=>names.filter(n=>!plan.rootDeferredFilters.some(prefix=>n.startsWith(prefix)));
   for(const filter of plan.rootFilters) {
-    const matches=allowed(available.filter(n=>n.startsWith(filter)));
+    const runnable=prefix=>allowed(available.filter(n=>n.startsWith(prefix)));
+    // The policy comes from the base, so a move needs both names until it merges. Only one may exist.
+    const renamed=plan.rootFilterRenames?.[filter],moved=renamed?runnable(renamed):[],original=runnable(filter);
+    assert(!moved.length||!original.length,'root contract exists under both names: '+filter);
+    const matches=moved.length?moved:original;
     assert(matches.length>0,'root contract matched zero runnable tests: '+filter);
     matches.forEach(n=>selected.add(n));
   }

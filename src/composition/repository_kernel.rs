@@ -41,6 +41,7 @@ use crate::composition::issue_collection::build_for_kernel_test_with_admission a
 use crate::composition::kernel_host::{KernelCallError, KernelClientHandle, KernelHost};
 use crate::composition::native_client_runtime::NativeClientRuntime;
 use crate::composition::production;
+use crate::composition::repository_observer::RepositoryObservation;
 use crate::core::attention::RepositoryAttentionSources;
 use crate::domain::issue_automation::IssueAutomationAutonomy;
 use crate::domain::issue_automation::autonomy::IssueAutonomyProjection;
@@ -804,7 +805,9 @@ fn assemble_recovered_kernel_with_runtime(
     }
     let mut runtime = build_runtime()?;
     runtime.attach_kernel_event_log(production::kernel_event_log_port(), workspace_dir);
-    runtime.attach_repository_observer(production::repository_state_port());
+    runtime.attach_feature(Box::new(RepositoryObservation::new(
+        production::repository_state_port(),
+    )));
     runtime.attach_issue_collection(issues)?;
     start_repository_kernel(lock, runtime, workspace_dir)
 }

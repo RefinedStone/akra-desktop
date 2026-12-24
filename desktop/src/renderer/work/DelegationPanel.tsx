@@ -131,7 +131,7 @@ function DelegationDetailView({
           <h3>진행 근거</h3>
           <ul>{task.evidence.map((item, index) => (
             <li key={index} className="work-item">
-              <div className="work-meta muted">{item.source} · <time dateTime={item.observedAt}>{item.observedAt}</time></div>
+              <div className="work-meta muted">{item.source} · <time dateTime={item.observedAt}>{new Date(item.observedAt).toLocaleString()}</time></div>
               {item.text && <p className="delegation-text">{item.text}</p>}
             </li>
           ))}</ul>

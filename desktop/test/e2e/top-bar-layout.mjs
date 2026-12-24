@@ -81,6 +81,16 @@ try {
   assert.equal(await header.getByTestId("work-toggle").count(), 0);
   const buttons = header.locator("button:not(:disabled)");
   const labels = await buttons.evaluateAll(items => items.map(item => item.getAttribute("data-testid") ?? item.title ?? item.textContent));
+  // 패널을 연 1200px 창에서는 입력창의 단추들이 두 줄이 된다. 보내기는 그때도 오른쪽 끝에 있다.
+  await targetWindow.evaluate(window => window.setSize(1200, 800));
+  await assertHidden("wrapped composer resize");
+  await page.waitForFunction(() => innerWidth <= 1200);
+  const send = await page.getByTestId("composer-send").evaluate(element => {
+    const bar = element.closest(".composer-bar"), box = element.getBoundingClientRect();
+    return { visible: element.checkVisibility(), wrapped: box.top >= bar.firstElementChild.getBoundingClientRect().bottom,
+      gap: bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight) - box.right };
+  });
+  assert.ok(send.visible && send.wrapped && Math.abs(send.gap) <= 1, `the send button stays at the right end of the second line: ${JSON.stringify(send)}`);
   for (const [name, width, height, mode] of [
     ["narrow-split", 1000, 800, "split"], ["wide-split", 1600, 1000, "split"],
     ["wide-unified", 1600, 1000, "unified"], ["narrow-unified", 1000, 800, "unified"],

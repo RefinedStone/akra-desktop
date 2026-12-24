@@ -50,7 +50,7 @@ export function CompactionStatus({ controller, threadId }: CompactionProps) {
   };
   return <div className="thread-compaction">
     <p role={failure || state.phase === "failed" ? "alert" : "status"} data-testid="compact-status" data-phase={state.phase}>{failure ?? state.message}</p>
-    {state.phase === "unknown" && <button type="button" className="chip-button" data-testid="compact-refresh" disabled={state.checking} onClick={refresh}>{state.checking ? "확인하는 중…" : "상태 다시 확인"}</button>}
+    {state.phase === "unknown" && <button type="button" className="chip-button" data-testid="compact-refresh" disabled={state.checking} onClick={refresh}>{state.checking ? "확인 중…" : "상태 다시 확인"}</button>}
     {settled && <button type="button" className="icon-button" title="압축 결과 닫기" aria-label="압축 결과 닫기" onClick={() => setDismissed(state)}><Icon name="close" size={12} /></button>}
   </div>;
 }

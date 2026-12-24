@@ -1,0 +1,259 @@
+/* 새 이슈 (plan 55). 쓰기와 확인의 바닥 막대는 늘 보이고, 가운데만 스크롤한다. */
+.issue-create {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font-size: var(--text-m);
+}
+
+.issue-create-head,
+.issue-create-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.issue-create-head {
+  border-bottom: 1px solid var(--line);
+}
+
+.issue-create-bar {
+  border-top: 1px solid var(--line);
+  background: var(--bg-elevated);
+}
+
+.issue-create-bar > div {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-s);
+  overflow-wrap: anywhere;
+}
+
+.issue-create-bar .button {
+  flex: none;
+}
+
+.issue-create-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-m);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.issue-create-head h2 > span {
+  font-weight: 400;
+}
+
+.issue-create-steps {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-s);
+}
+
+.issue-create-steps li {
+  padding: var(--space-half) var(--space-2);
+  border-radius: var(--radius-s);
+  color: var(--text-3);
+}
+
+.issue-create-steps li[aria-current] {
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.issue-create-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-3);
+  overflow: auto;
+  outline: none;
+}
+
+.issue-create-body > * {
+  flex: none;
+}
+
+.issue-create-body p,
+.issue-create ul {
+  margin: 0;
+}
+
+.issue-create ul {
+  padding-left: var(--space-4);
+  font-size: var(--text-s);
+}
+
+.issue-create-warn {
+  color: var(--warn);
+}
+
+.issue-create-field {
+  display: grid;
+  gap: var(--space-1);
+  width: 100%;
+  color: var(--text-2);
+  font-size: var(--text-s);
+}
+
+.issue-create-field > span {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.issue-create-field i {
+  color: var(--text-3);
+  font-style: normal;
+}
+
+.issue-create-field b {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.issue-create-field :is(input, textarea, select) {
+  box-sizing: border-box;
+  width: 100%;
+  color: var(--text);
+  font-size: var(--text-m);
+}
+
+.issue-create-field:has(b) :is(input, textarea, select),
+.issue-create-asks {
+  border-color: var(--warn);
+}
+
+.issue-create-field textarea {
+  field-sizing: content;
+  min-height: 72px;
+  resize: vertical;
+}
+
+.issue-create-mask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-s);
+}
+
+.issue-create-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-half);
+  max-width: 100%;
+  padding: var(--space-half) var(--space-2);
+  border-radius: var(--radius-s);
+  background: var(--bg-active);
+}
+
+.issue-create-chip > span {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.issue-create-chip em {
+  flex: none;
+  color: var(--text-3);
+  font-style: normal;
+}
+
+.issue-create-chip button {
+  display: inline-flex;
+  padding: var(--space-half);
+}
+
+.issue-create-copy {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  background: var(--bg-elevated);
+  user-select: text;
+}
+
+.issue-create-copy h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-l);
+}
+
+.issue-create-copy pre {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-m);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.issue-create-auto > summary {
+  color: var(--text-2);
+  font-size: var(--text-s);
+}
+
+.issue-create-auto > summary svg {
+  margin-right: var(--space-1);
+  vertical-align: -2px;
+}
+
+.issue-create-auto .issue-draft-readiness {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+
+.issue-create-outcome {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+  max-width: 560px;
+}
+
+.issue-create-outcome > h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-half);
+  margin: 0;
+  font-size: var(--text-l);
+}
+
+.issue-create-outcome > details {
+  width: 100%;
+}
+
+.issue-create-outcome > details > :not(summary) {
+  margin-top: var(--space-2);
+}
+
+.issue-create-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-half);
+  font-size: var(--text-s);
+}
+
+.issue-create-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

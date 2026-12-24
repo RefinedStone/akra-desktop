@@ -1,8 +1,7 @@
 //! Bind one intent to one durable driver request. Never retry turn/start on a lost reply.
+//! The goal host reaches this state through `goal_executor.rs`.
 use super::*;
-use crate::application::port::outbound::goal_port::{
-    GoalBackend, GoalBackendPort, GoalExecutorPort,
-};
+use crate::application::port::outbound::goal_port::RoomChanged;
 use crate::domain::delegation::{AccountMatch, BackendState, ChatBackendStatus, TunnelReadiness};
 use crate::domain::goal::{
     Activity, GoalConflict, GoalReadiness, Outcome, Room, Sample, ToolReceiptState,
@@ -68,7 +67,12 @@ fn confirmed_stop(message: &str) -> bool {
 }
 
 impl ChatgptShimState {
-    pub(super) fn has_web_owner(&self) -> bool {
+    /// A client or a Web Host can run or observe a turn.
+    pub(in crate::adapter::outbound::chatgpt_shim) fn attached(&self) -> bool {
+        !self.connections.is_empty() || self.has_web_owner()
+    }
+
+    fn has_web_owner(&self) -> bool {
         self.owner
             .as_ref()
             .and_then(std::sync::Weak::upgrade)
@@ -108,19 +112,6 @@ impl ChatgptShimState {
             self.store.append(StoreRecord::Thread(record))?;
         }
         Ok(())
-    }
-
-    pub(crate) fn admit_owner_plan(&mut self, params: &Value, account: &str) -> Result<Value> {
-        ensure!(params["action"] == "plan", "expected a plan");
-        let service = self
-            .goals
-            .clone()
-            .ok_or_else(|| anyhow!("goal journal unavailable"))?;
-        // The caller holds the host lock. This private pin never comes from JSON.
-        self.pending_plan_account = Some(format!("{:x}", Sha256::digest(account.as_bytes())));
-        let result = service.control(self, params, now_millis());
-        self.pending_plan_account = None;
-        result
     }
 
     fn goal_connection(&self, thread: &str) -> Result<ConnectionId> {
@@ -227,26 +218,15 @@ impl ChatgptShimState {
     }
 }
 
-impl GoalBackendPort for ChatgptShimState {
-    fn goal_backend(&self) -> GoalBackend {
-        GoalBackend {
-            id: "chatgpt-poc",
-            missing: &[],
-        }
-    }
-}
-
-impl GoalExecutorPort for ChatgptShimState {
-    fn plan_room(&mut self, thread: &str) -> Result<Room> {
-        let room = self.room(thread)?;
-        let Some(hash) = self.pending_plan_account.clone() else {
-            return Ok(room);
-        };
-        self.bind_owner_account(thread, &hash)?;
+impl ChatgptShimState {
+    /// Pins a new plan to the verified account and reads the room it will use.
+    pub fn plan_room(&mut self, thread: &str, owner: &str) -> Result<Room> {
+        self.room(thread)?;
+        self.bind_owner_account(thread, owner)?;
         self.room(thread)
     }
 
-    fn may_dispatch(&self, thread: &str) -> bool {
+    pub fn may_dispatch(&self, thread: &str) -> bool {
         !self.connections.is_empty()
             || (self.has_web_owner()
                 && self.store.thread(thread).is_some_and(|t| {
@@ -256,7 +236,7 @@ impl GoalExecutorPort for ChatgptShimState {
                 }))
     }
 
-    fn host_evidence(
+    pub fn host_evidence(
         &self,
         intent: &crate::domain::goal::ExecutionIntent,
     ) -> crate::domain::goal::HostEvidence {
@@ -271,10 +251,7 @@ impl GoalExecutorPort for ChatgptShimState {
             intent,
         )
     }
-    fn tool_denial(&self, intent: &crate::domain::goal::ExecutionIntent) -> Option<&'static str> {
-        super::super::admission::denial(intent)
-    }
-    fn capacity(&self, thread: &str, now: i64) -> Value {
+    pub fn capacity(&self, thread: &str, now: i64) -> Value {
         let tools = self
             .store
             .thread(thread)
@@ -287,7 +264,7 @@ impl GoalExecutorPort for ChatgptShimState {
             now,
         )
     }
-    fn configure_capacity(&self, thread: &str, command: &Value) -> Result<()> {
+    pub fn configure_capacity(&self, thread: &str, command: &Value) -> Result<()> {
         let tools = self
             .store
             .thread(thread)
@@ -298,7 +275,7 @@ impl GoalExecutorPort for ChatgptShimState {
             .ok_or_else(|| anyhow!("로컬 호스트 확인 필요"))?;
         super::super::admission::capacity::change(dir, command)
     }
-    fn allocation_ready(&self, thread: &str, recovery: bool) -> bool {
+    pub fn allocation_ready(&self, thread: &str, recovery: bool) -> bool {
         let Some(t) = self.store.thread(thread) else {
             return true;
         };
@@ -308,7 +285,7 @@ impl GoalExecutorPort for ChatgptShimState {
             .and_then(|s| s.observation_directory.as_deref());
         super::super::admission::ready(directory, recovery, thread)
     }
-    fn room_exhausted(&self, thread: &str, key: &str) -> bool {
+    pub fn room_exhausted(&self, thread: &str, key: &str) -> bool {
         self.store.thread(thread).and_then(|t|t.turns.last()).is_some_and(|turn|{
             let r=&turn.record;
             r.id==key && !r.send_started && r.status=="failed" &&
@@ -316,7 +293,7 @@ impl GoalExecutorPort for ChatgptShimState {
                 "the ChatGPT page did not send the message (chat_conversation_read_only)"))
         })
     }
-    fn open_successor(&mut self, from: &str, key: &str) -> Result<String> {
+    pub fn open_successor(&mut self, from: &str, key: &str) -> Result<String> {
         let old = self
             .store
             .thread(from)
@@ -339,7 +316,7 @@ impl GoalExecutorPort for ChatgptShimState {
             .map(str::to_owned)
             .ok_or_else(|| anyhow!("새 방 식별자 없음"))
     }
-    fn transfer(&mut self, from: &str, to: &str) -> Result<()> {
+    pub fn transfer(&mut self, from: &str, to: &str) -> Result<()> {
         let old = self
             .store
             .thread(from)
@@ -370,7 +347,7 @@ impl GoalExecutorPort for ChatgptShimState {
         // observe Ready. Dispatch still rechecks the live owner, account and room.
         self.bind_owner_account(to, &saved)
     }
-    fn room(&self, thread: &str) -> Result<Room> {
+    pub fn room(&self, thread: &str) -> Result<Room> {
         let t = self
             .store
             .thread(thread)
@@ -417,7 +394,13 @@ impl GoalExecutorPort for ChatgptShimState {
             ),
         })
     }
-    fn submit(&mut self, thread: &str, key: &str, instruction: &str, planning: bool) -> Result<()> {
+    pub fn submit(
+        &mut self,
+        thread: &str,
+        key: &str,
+        instruction: &str,
+        planning: bool,
+    ) -> Result<()> {
         ensure!(
             key.starts_with("goal-") && !instruction.is_empty(),
             "유효하지 않은 작업 요청"
@@ -460,17 +443,37 @@ impl GoalExecutorPort for ChatgptShimState {
         }
         Ok(())
     }
-    fn submit_execution(
+    /// The last check before a goal turn is stored. A person's turn takes the same lock.
+    pub fn submit_from(
         &mut self,
+        room: &Room,
+        key: &str,
+        instruction: &str,
+        planning: bool,
+    ) -> Result<()> {
+        let stored = self
+            .store
+            .threads()
+            .iter()
+            .any(|thread| thread.turns.iter().any(|turn| turn.record.id == key));
+        if !stored {
+            let now = self.room(&room.thread_id)?;
+            ensure!(!now.busy && now.last == room.last, RoomChanged);
+        }
+        self.submit(&room.thread_id, key, instruction, planning)
+    }
+    pub fn submit_execution(
+        &mut self,
+        room: &Room,
         intent: &crate::domain::goal::ExecutionIntent,
         text: &str,
     ) -> Result<()> {
-        let room = self.room(&intent.thread)?;
+        let now = self.room(&intent.thread)?;
         ensure!(
-            room.target == intent.target && room.cwd == intent.scope,
+            now.target == intent.target && now.cwd == intent.scope,
             "실행 대상 변경"
         );
-        self.submit(&intent.thread, &intent.request, text, false)?;
+        self.submit_from(room, &intent.request, text, false)?;
         if let Some(turn) = self
             .started
             .iter_mut()
@@ -484,7 +487,7 @@ impl GoalExecutorPort for ChatgptShimState {
         }
         Ok(())
     }
-    fn sample(&self, thread: &str, key: &str, now: i64) -> Sample {
+    pub fn sample(&self, thread: &str, key: &str, now: i64) -> Sample {
         let unknown = |state| Sample {
             state,
             activity: Activity::default(),
@@ -595,13 +598,13 @@ impl GoalExecutorPort for ChatgptShimState {
         activity.running = reading.running;
         Sample { state, activity }
     }
-    fn model_fallback(&self, thread: &str) -> Option<String> {
+    pub fn model_fallback(&self, thread: &str) -> Option<String> {
         self.store
             .thread(thread)
             .filter(|t| t.refused_model_choice())
             .map(|_| format!("chatgpt-poc · {}", super::super::model::PAGE_MODEL_ID))
     }
-    fn stop(&mut self, thread: &str, key: &str) -> Result<()> {
+    pub fn stop(&mut self, thread: &str, key: &str) -> Result<()> {
         self.request_stop(&json!({"threadId":thread,"turnId":key}))
             .map_err(|e| anyhow!(e.message))?;
         Ok(())
@@ -644,6 +647,45 @@ fn plan40_handoff_keeps_page_model_and_reuses_the_same_empty_thread() {
         host.started.last().unwrap().driver_input,
         Some(ChatgptModelCatalog::page_input())
     );
+    drop(host);
+    std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn a_goal_turn_is_not_stored_when_the_room_moved_after_the_goal_read_it() {
+    let path = std::env::temp_dir().join(new_id("goal-room-moved"));
+    let mut host = ChatgptShimState::open(&path).unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let conn = host.connect(tx);
+    let started = host
+        .start_thread(conn, &json!({}), &mut vec![])
+        .ok()
+        .unwrap();
+    let id = started["thread"]["id"].as_str().unwrap();
+    let read = host.room(id).unwrap();
+    // A person's turn comes between the read and the send.
+    host.submit(id, "goal-manual", "hello", false).unwrap();
+    let manual = host.take_started().pop().unwrap();
+    let refused = |host: &mut ChatgptShimState, room: &Room| {
+        host.submit_from(room, "goal-one", "step", false)
+            .unwrap_err()
+            .is::<RoomChanged>()
+    };
+    assert!(refused(&mut host, &read), "the room is busy");
+    let (woken, wakes) = std::sync::mpsc::channel();
+    host.wake_goals = Some(Box::new(move || {
+        let _ = woken.send(());
+    }));
+    host.end_turn(&manual, "completed", None);
+    assert!(wakes.try_recv().is_ok(), "the goal host looks again");
+    assert!(refused(&mut host, &read), "the last request moved");
+    assert!(host.take_started().is_empty());
+
+    let read = host.room(id).unwrap();
+    host.submit_from(&read, "goal-one", "step", false).unwrap();
+    // A repeated request finds its stored turn, although the room now moved because of it.
+    host.submit_from(&read, "goal-one", "step", false).unwrap();
+    assert_eq!(host.take_started().len(), 1);
     drop(host);
     std::fs::remove_dir_all(path).unwrap();
 }
@@ -706,10 +748,19 @@ fn plan40_intent_survives_response_loss_and_rejects_conflicting_replay() {
 impl super::super::ChatgptShimGatewayUpstream {
     // Keep the private shim state here. Composition can drive it only through the executor port.
     pub fn with_persisted_dom_goal(
-        check: impl FnOnce(&mut dyn GoalExecutorPort, &Path, &str, &str, i64),
+        check: impl FnOnce(
+            &mut dyn crate::application::port::outbound::goal_port::GoalExecutorPort,
+            &Path,
+            &str,
+            &str,
+            i64,
+        ),
     ) {
-        let path = std::env::temp_dir().join(new_id("goal-dom-human-boundary"));
-        let mut host = ChatgptShimState::open(&path).unwrap();
+        use crate::application::port::outbound::goal_port::GoalExecutionPort;
+        let path =
+            crate::test_utils::platform_safe_temp_dir().join(new_id("goal-dom-human-boundary"));
+        let shim = super::super::test_support::open_shim(&path);
+        let mut host = shim.upstream.state.lock().unwrap();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let conn = host.connect(tx);
         let thread = host
@@ -754,9 +805,11 @@ impl super::super::ChatgptShimGatewayUpstream {
             ToolReceiptState::NoToolHost
         );
 
-        check(&mut host, &path, id, key, now);
-        assert!(host.started.is_empty());
         drop(host);
+        check(shim.upstream.executor(None).as_mut(), &path, id, key, now);
+        assert!(shim.upstream.state.lock().unwrap().started.is_empty());
+        assert!(shim.driver.submits().is_empty());
+        drop(shim);
         std::fs::remove_dir_all(path).unwrap();
     }
 }

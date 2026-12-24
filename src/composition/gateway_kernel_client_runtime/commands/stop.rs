@@ -5,9 +5,9 @@ use std::sync::{Arc, mpsc};
 use anyhow::{Context, Result};
 
 use super::{MutationOutcome, send_once};
-use crate::adapter::inbound::kernel_protocol::KernelCommand;
 use crate::application::port::outbound::kernel_gateway_port::KernelGatewayPort;
 use crate::composition::gateway_kernel_client_runtime::ClientUpdate;
+use crate::kernel_protocol::KernelCommand;
 
 pub(super) struct StopCommands {
     requests: mpsc::Sender<()>,

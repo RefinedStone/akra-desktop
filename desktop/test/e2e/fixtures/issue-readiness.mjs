@@ -68,6 +68,7 @@ async function flushReplies(page) {
   }), id);
 }
 
+/** `approval` 은 따로 켜는 승인 칸이다. 없는 화면은 게시 단추가 승인이므로, 검사가 끝난 뒤에도 단추가 켜져 있는지를 본다. */
 export async function exerciseReadiness({ page, panel, fixture, requests, previewMethod, approval, publish, errorId, until, check }) {
   const readiness = panel.getByTestId("issue-draft-readiness");
   const assessed = panel.getByTestId("issue-draft-readiness-assessed");
@@ -87,18 +88,19 @@ export async function exerciseReadiness({ page, panel, fixture, requests, previe
     (await readiness.innerText()).includes("실행 허가가 아닙니다."));
   check("예상 위험도는 renderer에서 판정하지 않는다",
     (await panel.getByTestId("issue-draft-readiness-risk").innerText()).includes("서버 예상: 높음"));
-  await approval.check();
+  await approval?.check();
+  const stillApproved = () => approval ? approval.isChecked() : until(() => publish.isEnabled());
 
   fixture.current = readinessBlocked();
   await refresh.click();
   check("잘못된 자동화 정책은 준비검사만 막는다",
     await until(async () => (await blocked.count()) === 1 && (await blocked.getAttribute("data-reason")) === "policy_blocked") &&
-    await approval.isChecked() && await publish.isEnabled());
+    await stillApproved() && await publish.isEnabled());
   fixture.current = readinessBlocked("disclosure_confirmation_required");
   await refresh.click();
   check("AI 전달 확인은 게시 승인과 별도 상태로 표시한다",
     await until(async () => (await blocked.count()) === 1 && (await blocked.getAttribute("data-reason")) === "disclosure_confirmation_required") &&
-    await approval.isChecked());
+    await stillApproved());
 
   fixture.current = readinessAnswer({ summary: "지연된 예전 결과" });
   fixture.holdNext = true;
@@ -114,7 +116,7 @@ export async function exerciseReadiness({ page, panel, fixture, requests, previe
   const lastPreview = requests.filter(({ method }) => method === previewMethod).at(-1);
   check("입력한 예상 라벨만 preview에 전달하고 게시 승인은 유지한다",
     JSON.stringify(lastPreview.params.expectedLabels) === JSON.stringify(["akra:gated", "bug"]) &&
-    await approval.isChecked());
+    await stillApproved());
   const delayedSuccess = fixture.pending[pendingCount];
   delayedSuccess.resolve(delayedSuccess.result);
   await flushReplies(page);
@@ -131,7 +133,7 @@ export async function exerciseReadiness({ page, panel, fixture, requests, previe
   await flushReplies(page);
   check("뒤늦은 오류는 새 결과와 기존 게시 승인을 지우지 않는다",
     (await assessed.innerText()).includes("오래된 오류 이후 현재 결과") &&
-    (await panel.getByTestId(errorId).count()) === 0 && await approval.isChecked());
+    (await panel.getByTestId(errorId).count()) === 0 && await stillApproved());
   check("준비검사는 게시나 생성 요청을 보내지 않는다",
     !requests.some(({ method }) => method.endsWith("/publish")));
 }

@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
-use crate::adapter::inbound::kernel_protocol::{AttentionItem, pr_creation_offer_item};
 use crate::adapter::outbound::db::sqlite_pr_creation_offers::SqlitePrCreationOffers;
 use crate::adapter::outbound::git::repository_state::GitRepositoryStateAdapter;
 use crate::adapter::outbound::github::GithubReviewPollerAdapter;
@@ -21,6 +20,7 @@ use crate::application::service::pr_creation_offer::PrCreationOfferService;
 use crate::domain::github_review::GithubPullRequestTarget;
 use crate::domain::pr_creation_offer::{ObservedCommand, PrIdentity, PrPollEvidence, WorktreeHead};
 use crate::domain::pr_review::ReviewMode;
+use crate::kernel_protocol::{AttentionItem, pr_creation_offer_item};
 
 /// 작업 트리와 GitHub 를 읽는 증거 어댑터이다. 작업 트리 신원은 그 작업 트리 맨 위 폴더의 실제 경로이다.
 pub(crate) struct HostPrCreationEvidence;

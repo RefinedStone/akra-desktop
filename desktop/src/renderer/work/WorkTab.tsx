@@ -7,6 +7,7 @@ import { GitHubPanel } from "./GitHubPanel";
 import { GitHubProjectPanel } from "./GitHubProjectPanel";
 import { type IssueDraftTarget, issueDraftTarget } from "./issueDraft";
 import { IssueDraftPanel } from "./IssueDraftPanel";
+import { Slot } from "../slots";
 import { IssueCreationPanel } from "./IssueCreationPanel";
 import { type IssueCreationTarget, issueCreationTarget } from "./issueCreation";
 import { findFolderForRepository, readIssueHandoffPrompt } from "./githubProjects";
@@ -81,7 +82,7 @@ export function WorkTab({ reviewJobs, request, onHandOff, onLinearHandOff }: {
     if (!target) throw new Error("이 저장소의 작업 폴더가 없습니다. 그 저장소의 폴더를 사이드바에 추가하세요.");
     setCreating(target);
   };
-  if (creating) return <IssueCreationPanel request={request} target={creating} onClose={() => setCreating(null)} openExternal={(url) => window.akra.github.openExternal(url)} />;
+  if (creating) return <Slot name="issue-create"><IssueCreationPanel request={request} target={creating} onClose={() => setCreating(null)} openExternal={(url) => window.akra.github.openExternal(url)} /></Slot>;
   if (editing) return <IssueDraftPanel reviewJobs={reviewJobs} request={request} target={editing} onClose={() => setEditing(null)} />;
   return (
     <div className="work-tab">

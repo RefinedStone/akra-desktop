@@ -8,11 +8,6 @@ use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
 use super::stored_command_recording::{self, StoredCommandRecordEnd};
-use crate::adapter::inbound::kernel_protocol::{
-    CommandRejection, CommandRequest, CommandResponse, IssueAutomationPolicyState,
-    IssueAutomationState, IssueState, IssuesState, KernelCommand, KernelCommandInput,
-    KernelProtocolError, KernelQuery, KernelQueryAnswer, PlanningState, ResetTarget, reason_next,
-};
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::adapter::outbound::filesystem::{
     FilesystemPlanningWorkspaceAdapter, KernelLockHolder, RepositoryKernelLock,
@@ -45,6 +40,11 @@ use crate::domain::kernel_spec::{
 };
 use crate::domain::planning::{
     PlanningAuthorityLocation, PlanningResetRequest, PlanningResetTarget, PriorityQueueService,
+};
+use crate::kernel_protocol::{
+    CommandRejection, CommandRequest, CommandResponse, IssueAutomationPolicyState,
+    IssueAutomationState, IssueState, IssuesState, KernelCommand, KernelCommandInput,
+    KernelProtocolError, KernelQuery, KernelQueryAnswer, PlanningState, ResetTarget, reason_next,
 };
 
 /// 커널 기록의 호출자 이름이다 (설계 §3.5). 입구마다 하나이다.

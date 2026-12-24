@@ -9,7 +9,7 @@ import { useSettings } from "../session/settingsStore";
 import { hasUnsavedEdits } from "../session/unsavedEdits";
 import { useAgentUi } from "./agentUiHost";
 import { invalidateScreenWatch, runningTurnId, screenWatchEpoch, subscribeScreenWatchEpoch, watchScreen } from "./screenEvents";
-import { useUiStore } from "../session/uiStore";
+import { discardingUnsaved, useUiStore } from "../session/uiStore";
 
 /** 칩에 보일 목적지이다. 사람이 어디로 가는지 알고 누른다. */
 export function describeReference(reference: AkraReference): string {
@@ -55,6 +55,7 @@ export function AgentUiBar({ bridge, threadId, onOpenThread, onReconnect }: {
   const openPointed = (reference: AkraReference) => {
     useAgentUi.setState({ pointer: null });
     if (reference.kind === "thread") onOpenThread(reference.id);
+    else if (confirming) discardingUnsaved(() => openAkraReference(reference));
     else openAkraReference(reference);
   };
   const requestOpen = (reference: AkraReference) => {

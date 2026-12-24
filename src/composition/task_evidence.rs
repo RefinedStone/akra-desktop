@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
-use crate::adapter::inbound::kernel_protocol::{PlanningState, TaskEvidenceState};
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::adapter::outbound::filesystem::{
     FilesystemTaskEvidenceArtifactAdapter, FilesystemTaskEvidenceArtifactRemovalAdapter,
@@ -19,6 +18,7 @@ use crate::application::port::task_evidence_maintenance_contract::TaskEvidenceMa
 use crate::application::service::task_evidence::TaskEvidenceService;
 use crate::application::service::task_evidence_maintenance::TaskEvidenceMaintenanceService;
 use crate::domain::planning::evidence::TaskEvidenceError;
+use crate::kernel_protocol::{PlanningState, TaskEvidenceState};
 
 fn existing_binding(workspace: &str) -> Result<TaskEvidenceMaintenanceBinding> {
     let location =
