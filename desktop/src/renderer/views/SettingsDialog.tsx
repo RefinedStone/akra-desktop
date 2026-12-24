@@ -15,9 +15,11 @@ import { remoteHostKey, useDesktopStore } from "../session/desktopStore";
 import { BODY_ZOOM_SCOPES, nextZoom, OTHER_ZOOM_SCOPES, panelZoomScope, SHELL_ZOOM_SCOPES, type ZoomScope } from "../../shared/zoom";
 import { panels } from "../extensions/panelDefinitions";
 import { useZoomFactor, zoomTargetLabel } from "./useZoom";
+import { Slot } from "../slots";
 import { delegatedChatSettingsText, useDelegatedChatSettings } from "./useDelegatedChatSettings";
 
-interface Row {
+/** 설정 항목 하나이다. */
+export interface SettingRow {
   id: string;
   section: string;
   label: string;
@@ -185,8 +187,8 @@ function AuxiliaryUsageControl({ read }: { read?: (signal: AbortSignal) => Promi
   </div>;
 }
 
-function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null>): Row[] {
-  const fontRows = FONT_ROWS.map<Row>(([area, label, hint]) => {
+function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null>): SettingRow[] {
+  const fontRows = FONT_ROWS.map<SettingRow>(([area, label, hint]) => {
     const size = settings.fonts[area];
     const setSize = (next: number) => updateSettings({ fonts: { [area]: next } });
     return {
@@ -310,12 +312,58 @@ function ExtensionControl({ extensions, id, enabled, compatible, lifecycle }: { 
   </div>;
 }
 
+interface ChatSetup { label: string; connected: boolean; next(): void }
+
+export interface SettingsListProps { entries: readonly SettingRow[]; chatSetup?: ChatSetup | null; remoteHosts: string; writeHosts: readonly string[] }
+
+/** 찾는 칸과 항목의 목록이다. 시안이 이 자리를 바꾼다 (plan 52). */
+function SettingsList({ entries, chatSetup, remoteHosts, writeHosts }: SettingsListProps) {
+  const [query, setQuery] = useState(chatSetup ? "chatgpt-poc" : "");
+  const setupVisible = chatSetup && query === "chatgpt-poc";
+  const rows = entries.filter(row => setupVisible ? row.id === "remote-write-chatgpt-poc" : matchesSetting(row, query));
+  const sections = [...new Set(rows.map((row) => row.section))];
+  return <>
+    <div className="palette-input">
+      <Icon name="search" />
+      <input aria-label="설정 찾기" value={query} placeholder="설정 찾기" onChange={(event) => setQuery(event.target.value)} data-testid="settings-search" />
+    </div>
+    <div className="settings-body">
+      {setupVisible && <section className="chat-setup">
+        <h4>{chatSetup.label}</h4>
+        {!remoteHosts.split(",").includes("chatgpt-poc") ? <p role="status">
+          Gateway에 ChatGPT가 없습니다. ChatGPT 기능을 켠 Gateway에 연결하세요.
+          <details><summary>연결 방법</summary>Gateway 시작 환경에 <code>AKRA_CHATGPT_SHIM=1</code>을 설정하세요.</details>
+        </p> : !writeHosts.includes("chatgpt-poc")
+          ? <p>아래에서 쓰기를 허용하면 이 기기에서 ChatGPT 대화와 목표를 시작할 수 있습니다.</p>
+          : chatSetup.connected ? <button type="button" className="button primary" onClick={chatSetup.next}>실행 위치 선택</button>
+          : <p role="status">ChatGPT 연결을 기다립니다. Gateway 상태를 확인하세요.</p>}
+      </section>}
+      {sections.map((section) => (
+        <section key={section}>
+          <h4>{section}</h4>
+          {rows
+            .filter((row) => row.section === section)
+            .map((row) => (
+              <div key={row.id} className="settings-row" data-testid={`settings-row-${row.id}`}>
+                <div className="settings-text">
+                  <span>{row.label}</span>
+                  <span className="muted">{row.hint}</span>
+                </div>
+                {row.control}
+              </div>
+            ))}
+        </section>
+      ))}
+      {rows.length === 0 && !setupVisible && <p className="empty-row">찾는 설정이 없습니다</p>}
+    </div>
+  </>;
+}
+
 export function SettingsDialog({ extensions, localExtensions, chooseFolder, readAuxiliaryUsage, chatSetup }: {
-  chatSetup?: { label: string; connected: boolean; next(): void } | null;
+  chatSetup?: ChatSetup | null;
   extensions?: RepositoryExtensions; localExtensions?: RepositoryExtensions; chooseFolder?: () => Promise<void>; readAuxiliaryUsage?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null> } = {}) {
   const settings = useSettings();
   const theme = useUiStore((state) => state.theme);
-  const [query, setQuery] = useState(chatSetup ? "chatgpt-poc" : "");
   const close = () => useUiStore.setState({ overlay: null });
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -360,9 +408,6 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
       });
     }
   }
-  const setupVisible = chatSetup && query === "chatgpt-poc";
-  const rows = entries.filter(row => setupVisible ? row.id === "remote-write-chatgpt-poc" : matchesSetting(row, query));
-  const sections = [...new Set(rows.map((row) => row.section))];
   return (
     <dialog ref={dialog} className="settings-modal" aria-label="설정" aria-modal="true"
       onCancel={event => { event.preventDefault(); close(); }}
@@ -385,39 +430,7 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
             <Icon name="close" />
           </button>
         </header>
-        <div className="palette-input">
-          <Icon name="search" />
-          <input aria-label="설정 찾기" value={query} placeholder="설정 찾기" onChange={(event) => setQuery(event.target.value)} data-testid="settings-search" />
-        </div>
-        <div className="settings-body">
-          {setupVisible && <section className="chat-setup">
-            <h4>{chatSetup.label}</h4>
-            {!remoteHosts.split(",").includes("chatgpt-poc") ? <p role="status">
-              Gateway에 ChatGPT가 없습니다. ChatGPT 기능을 켠 Gateway에 연결하세요.
-              <details><summary>연결 방법</summary>Gateway 시작 환경에 <code>AKRA_CHATGPT_SHIM=1</code>을 설정하세요.</details>
-            </p> : !writeHosts.includes("chatgpt-poc")
-              ? <p>아래에서 쓰기를 허용하면 이 기기에서 ChatGPT 대화와 목표를 시작할 수 있습니다.</p>
-              : chatSetup.connected ? <button type="button" className="button primary" onClick={chatSetup.next}>실행 위치 선택</button>
-              : <p role="status">ChatGPT 연결을 기다립니다. Gateway 상태를 확인하세요.</p>}
-          </section>}
-          {sections.map((section) => (
-            <section key={section}>
-              <h4>{section}</h4>
-              {rows
-                .filter((row) => row.section === section)
-                .map((row) => (
-                  <div key={row.id} className="settings-row" data-testid={`settings-row-${row.id}`}>
-                    <div className="settings-text">
-                      <span>{row.label}</span>
-                      <span className="muted">{row.hint}</span>
-                    </div>
-                    {row.control}
-                  </div>
-                ))}
-            </section>
-          ))}
-          {rows.length === 0 && !setupVisible && <p className="empty-row">찾는 설정이 없습니다</p>}
-        </div>
+        <Slot name="settings"><SettingsList entries={entries} chatSetup={chatSetup} remoteHosts={remoteHosts} writeHosts={writeHosts} /></Slot>
       </div>
     </dialog>
   );

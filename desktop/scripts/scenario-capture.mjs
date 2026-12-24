@@ -105,6 +105,8 @@ const SLOT_REGIONS = {
   "review-panel": '[data-slot="review-panel"]',
   // ChatGPT 대화 위의 목표 한 줄이다 (plan 51).
   "goal-panel": '[data-slot="goal-panel"]',
+  // 설정 창이다 (plan 52). 시안이 창의 크기도 바꾼다.
+  settings: ".settings-modal",
 };
 
 /**
