@@ -158,15 +158,19 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion 
     id: thread.id, icon: "message", label: thread.title, hint: folderName(thread.cwd), run: () => onOpenThread(thread.id), ...(mark !== "idle" && { mark }),
     matches: (needle) => needle.split(/\s+/).every((word) => `${thread.title} ${folderName(thread.cwd)}`.toLowerCase().includes(word)),
   })), [live, order, onOpenThread]);
-  // 지금 보는 스레드로는 갈 일이 없다.
-  const [here] = useState(() => (useUiStore.getState().view === "thread" ? useDesktopStore.getState().openThreadId : null));
+  // 글을 쓰기 전에 보일 스레드이다. 지금 보는 스레드로는 갈 일이 없다. 새 스레드가 생겨도 더하지 않는다. 더하면 명령이 밀린다.
+  const [first] = useState(() => {
+    const here = useUiStore.getState().view === "thread" ? useDesktopStore.getState().openThreadId : null;
+    return order.filter((id) => id !== here).slice(0, PALETTE_THREADS);
+  });
   const [query, setQuery] = useState("");
-  const [cursor, setCursor] = useState(0);
+  // 번호가 아니라 id 로 기억한다. 목록이 바뀌어도 고른 줄이 그대로이다. null 이면 첫 줄이다.
+  const [chosen, setChosen] = useState<string | null>(null);
   const list = useRef<HTMLUListElement>(null);
   // 포커스는 입력에 남으므로 브라우저가 고른 줄을 따라 스크롤하지 않는다. 스크롤로 줄이 마우스 밑에 와도 고르지 않게
   // 줄은 mouseenter 가 아니라 mousemove 로 고른다.
   const move = (index: number) => {
-    setCursor(index);
+    setChosen(entries[index]?.id ?? null);
     list.current?.children[index]?.scrollIntoView({ block: "nearest" });
   };
   const term = query.trim();
@@ -181,15 +185,16 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion 
       .map<PaletteEntry>(({ id, icon, label }) => ({ id, icon, label: `${label} 패널`, hint: "", run: () => togglePanel(id) }));
     const commands = [...paletteCommands(onOpenThread), ...tools, ...chat, ...dots];
     const needle = query.trim().toLowerCase();
-    if (!needle) return [...threads.filter(({ id }) => id !== here).slice(0, PALETTE_THREADS), ...commands];
+    if (!needle) return [...threads.filter(({ id }) => first.includes(id)), ...commands];
     return [...commands, ...threads]
       .filter((entry) => entry.label.toLowerCase().includes(needle) || entry.matches?.(needle)).slice(0, PALETTE_LIMIT);
-  }, [threads, here, query, onOpenThread, startChat, panels]);
+  }, [threads, first, query, onOpenThread, startChat, panels]);
   /** 글을 쓰기 전에 스레드 다음에 오는 첫 명령의 자리이다. */
   const firstCommand = term ? -1 : named.findIndex(({ id }) => id === PALETTE_ORDER[0]);
   // 이름은 대개 첫 글이다. 이름으로 찾은 스레드의 첫 글에서 찾은 줄은 다시 보이지 않는다.
   const found = useMemo(() => (hits ?? []).filter((hit) => !named.some(({ id }) => id === hit.thread.id) || !inFirstMessage(hit)).map((hit) => searchEntry(hit, term, onOpenThread)), [hits, named, term, onOpenThread]);
   const entries = [...named, ...found];
+  const cursor = Math.max(0, entries.findIndex(({ id }) => id === chosen));
   const close = () => useUiStore.setState({ overlay: null });
   const run = (entry: PaletteEntry | undefined) => {
     if (!entry) return;
@@ -207,7 +212,8 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion 
             placeholder="명령, 스레드 이름, 대화 내용 찾기"
             onChange={(event) => {
               setQuery(event.target.value);
-              move(0);
+              setChosen(null);
+              list.current?.children[0]?.scrollIntoView({ block: "nearest" });
             }}
             onKeyDown={(event) => {
               if (event.key === "ArrowDown") {
@@ -229,7 +235,7 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion 
               {index === named.length && <h4 className="palette-heading">대화 내용</h4>}
               {index === 0 && firstCommand > 0 && <h4 className="palette-heading">스레드</h4>}
               {index === firstCommand && index > 0 && <h4 className="palette-heading">명령</h4>}
-              <button type="button" className={index === cursor ? "selected" : undefined} onMouseMove={() => setCursor(index)} onClick={() => run(entry)}>
+              <button type="button" className={index === cursor ? "selected" : undefined} onMouseMove={() => setChosen(entry.id)} onClick={() => run(entry)}>
                 {entry.mark ? <StatusMark mark={entry.mark} /> : <Icon name={entry.icon} />}
                 {entry.snippet ? <span className="palette-found"><span className="palette-title">{entry.label}</span><Snippet text={entry.snippet} term={term} /></span> : <span>{entry.label}</span>}
                 <span className="palette-hint">{entry.hint}</span>

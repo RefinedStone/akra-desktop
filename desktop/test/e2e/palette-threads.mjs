@@ -69,6 +69,24 @@ try {
   await input.fill("새 스레드");
   assert.equal((await lines())[0], "새 스레드");
   console.log("PASS a search finds commands, and threads by name and folder");
+  await page.keyboard.press("Escape");
+
+  // 스레드가 6개보다 적으면 목록이 길어지거나 짧아질 수 있다. 그래도 고른 줄은 그대로이다.
+  const entry = (name) => page.getByTestId("thread-entry").filter({ hasText: name });
+  const archive = async (index) => { gateway.sendAppServerNotification("thread/archived", { threadId: `thread-${index}` }); await entry(`작업 ${index}번`).waitFor({ state: "detached" }); };
+  for (const index of [1, 2, 3, 4, 5, 6, 10, 11]) await archive(index);
+  await openPalette();
+  const selected = () => palette.locator("button.selected > span:not(.palette-hint):not(.status-mark)").innerText();
+  assert.equal((await lines()).indexOf("새 스레드"), 3);
+  for (let press = 0; press < 3; press += 1) await page.keyboard.press("ArrowDown");
+  assert.equal(await selected(), "새 스레드");
+  gateway.sendAppServerNotification("thread/started", { thread: { ...data[0], id: "thread-new", name: "다른 창의 작업", updatedAt: now + 60, turns: [] } });
+  await entry("다른 창의 작업").waitFor();
+  assert.equal(await selected(), "새 스레드", "a new thread does not move the selection");
+  assert.equal((await lines()).includes("다른 창의 작업"), false, "a new thread does not push the commands down");
+  await archive(0);
+  assert.equal(await selected(), "새 스레드", "a removed thread does not move the selection");
+  console.log("PASS the selected line stays when the list of threads changes");
 } finally {
   await app?.close();
   await gateway.close();
