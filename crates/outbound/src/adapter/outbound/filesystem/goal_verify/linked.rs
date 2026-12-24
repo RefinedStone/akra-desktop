@@ -59,6 +59,14 @@ pub(super) fn workspace_source(workspace: &str) -> Option<TaskEvidenceTree> {
         })
 }
 
+/// 브랜치가 없는 작업 폴더는 다시 읽어도 같다. 끝없이 다시 확인하지 않고 사용자에게 넘긴다.
+pub(super) fn unreadable_source(workspace: &str) -> Evidence {
+    match GitRepositoryStateAdapter.repository_state(workspace) {
+        Ok(Some(state)) if state.branch.is_none() => Evidence::NeedsReview,
+        _ => Evidence::Pending,
+    }
+}
+
 pub(super) fn matches_source(expected: &TaskEvidenceTree, current: &TaskEvidenceTree) -> bool {
     expected.tree_sha == current.tree_sha
         && (!expected.worktree_clean || expected.head_commit_sha == current.head_commit_sha)

@@ -111,7 +111,7 @@ impl GoalVerifierPort for WorkspaceVerifier {
                                     Err(_) => Evidence::Pending,
                                 },
                                 Some(_) => Evidence::NeedsReview,
-                                None => Evidence::Pending,
+                                None => linked::unreadable_source(&room.cwd),
                             }
                         }
                         _ => Evidence::NeedsReview,
@@ -124,7 +124,7 @@ impl GoalVerifierPort for WorkspaceVerifier {
                                 .github
                                 .check(room, source, &attempt, number, name, criterion),
                             Some(_) => Evidence::NeedsReview,
-                            None => Evidence::Pending,
+                            None => linked::unreadable_source(&room.cwd),
                         }
                     } else {
                         Evidence::NeedsReview
@@ -336,6 +336,31 @@ fn check(root: &Path, criterion: &str) -> Evidence {
         }
     }
     Evidence::Pass
+}
+
+#[test]
+fn a_worktree_without_a_branch_asks_the_user_instead_of_waiting() {
+    let repository = std::env::temp_dir().join(format!("goal-head-{:x}", rand::random::<u128>()));
+    fs::create_dir(&repository).unwrap();
+    let git = |args: &[&str]| {
+        let output = crate::test_utils::git_command()
+            .arg("-C")
+            .arg(&repository)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "user.email", "test@example.invalid"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "base"]);
+    let workspace = repository.to_str().unwrap();
+    assert_eq!(linked::unreadable_source(workspace), Evidence::Pending);
+    git(&["switch", "-q", "--detach"]);
+    assert!(linked::current_source(workspace, false).is_none());
+    assert_eq!(linked::unreadable_source(workspace), Evidence::NeedsReview);
+    let _ = fs::remove_dir_all(&repository);
 }
 
 #[test]
