@@ -643,6 +643,7 @@ pub(super) fn private_kernel_payload(method: &str, text: &str) -> bool {
                         | "delegation"
                         | "delegation_result"
                         | "delegation_backends"
+                        | "dot_backend"
                         | "delegation_my_turn"
                         | "pr_review_result"
                 )
@@ -1117,6 +1118,16 @@ mod tests {
             store.result(&job.id).unwrap().as_deref(),
             Some("stored answer")
         );
+    }
+
+    #[test]
+    fn a_recording_leaves_out_both_queries_that_return_the_backend_state() {
+        for query in ["delegation_backends", "dot_backend"] {
+            let request = json!({"params":{"query":{"type":query}}}).to_string();
+            assert!(private_kernel_payload("akra/kernel/query", &request));
+        }
+        let public = json!({"params":{"query":{"type":"planning"}}}).to_string();
+        assert!(!private_kernel_payload("akra/kernel/query", &public));
     }
 
     #[tokio::test]

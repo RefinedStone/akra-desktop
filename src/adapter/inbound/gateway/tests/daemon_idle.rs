@@ -166,6 +166,19 @@ async fn last_relay_disconnect_does_not_kill_active_or_approval_waiting_local_pr
     .unwrap();
 }
 
+#[tokio::test]
+async fn a_client_that_sends_no_websocket_request_does_not_hold_a_session() {
+    let (_silent_client, server) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
+    let accepted = tokio::time::timeout(
+        TEST_TIMEOUT,
+        super::super::session::accept_client(server, Duration::from_millis(20)),
+    )
+    .await
+    .expect("the handshake must have a time limit");
+    let error = accepted.expect_err("a silent client is not a session");
+    assert!(error.to_string().contains("timed out"), "{error:#}");
+}
+
 struct GoalsBetweenTurns(AtomicBool);
 
 impl GoalHostPort for GoalsBetweenTurns {
