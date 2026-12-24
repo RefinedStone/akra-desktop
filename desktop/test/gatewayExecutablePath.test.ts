@@ -2,7 +2,21 @@ import { accessSync, chmodSync, constants, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
-import { resolveGatewayExecutablePath } from "../src/main/gatewayExecutablePath";
+import { addHomebrewPath, resolveGatewayExecutablePath } from "../src/main/gatewayExecutablePath";
+
+describe("PATH of an app opened from Finder", () => {
+  it("adds the Homebrew folders after the user's own on macOS only", () => {
+    const finder = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
+    addHomebrewPath(finder, "darwin");
+    expect(finder.PATH).toBe("/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin");
+    const terminal = { PATH: "/opt/homebrew/bin:/usr/bin" };
+    addHomebrewPath(terminal, "darwin");
+    expect(terminal.PATH).toBe("/opt/homebrew/bin:/usr/bin:/usr/local/bin");
+    const linux = { PATH: "/usr/bin" };
+    addHomebrewPath(linux, "linux");
+    expect(linux.PATH).toBe("/usr/bin");
+  });
+});
 
 describe("private helper executable resolution", () => {
   it("pins a PATH-installed gateway before switching to a workspace", () => {

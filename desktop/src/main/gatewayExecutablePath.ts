@@ -1,6 +1,16 @@
 import { accessSync, constants, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
 
+/** Finder starts an app with the system folders only. Homebrew installs `gh` in these two. */
+const HOMEBREW_DIRECTORIES = ["/usr/local/bin", "/opt/homebrew/bin"];
+
+/** Appended, so the user's own order still wins. Children, such as the Gateway, inherit it. */
+export function addHomebrewPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): void {
+  if (platform !== "darwin" || !env.PATH) return;
+  const entries = env.PATH.split(":");
+  env.PATH = [...entries, ...HOMEBREW_DIRECTORIES.filter(directory => !entries.includes(directory))].join(":");
+}
+
 /** Resolve in Desktop main before a helper switches cwd to a renderer-selected workspace. */
 export function resolveGatewayExecutablePath(
   command: string,

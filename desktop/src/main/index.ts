@@ -21,6 +21,7 @@ import { BROWSER_PAGE_WHEEL_ZOOM, isZoomDirection, isZoomScope, stepZoomFactors,
 import { GatewayConnection } from "./gatewayConnection";
 import { gatewayWindowEvents, isGatewayWindowSender, registerGatewayWindowIpc } from "./gatewayWindowIpc";
 import { GatewayWindowSession } from "./gatewayWindowSession";
+import { addHomebrewPath } from "./gatewayExecutablePath";
 import { gitOperator } from "./gitOperator";
 import { resolveAkraHome, resolveGatewayLaunchContext, startGatewayDaemon, type GatewayLaunchContext } from "./gatewayEndpoint";
 import { readChatgptToolHosts } from "./chatgptToolHosts";
@@ -71,6 +72,8 @@ import { createVaultRestoreSource } from "./vaultRestoreSource";
 import { DEFAULT_WINDOW_STATE, loadWindowState, saveWindowState, visibleBounds } from "./windowState";
 import { DiagnosticsService } from "./diagnosticsService";
 import { readDiagnosticLogs } from "./diagnosticLogs";
+
+addHomebrewPath(process.env);
 
 const gatewaySessions = new WeakMap<WebContents, { session: GatewayWindowSession; rendererUrl: string }>();
 const diagnostics = new Map<number, DiagnosticsService>();
