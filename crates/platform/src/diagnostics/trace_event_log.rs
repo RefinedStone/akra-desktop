@@ -1848,12 +1848,12 @@ fn trace_filter_from_rust_log_value(value: &str) -> Option<String> {
 // shortcut: 모듈 경로가 있는 값은 루트 crate만 가리킨다. 그 모듈을 다른 crate로 옮기는 PR에서 경로의 crate 이름을 바꾼다.
 fn with_current_crate_target(filter: &str) -> String {
     filter
-        .replace(
-            "codex_exec_loop_native::adapter::outbound",
-            "akra_outbound::adapter::outbound",
-        )
         .replace("codex_exec_loop_native::", "akra_ade::")
         .replace("codex_exec_loop_native", WORKSPACE_TARGET_PREFIX)
+        .replace(
+            "akra_ade::adapter::outbound",
+            "akra_outbound::adapter::outbound",
+        )
 }
 
 fn concise_trace_settings() -> TraceSettings {
@@ -2236,12 +2236,12 @@ mod tests {
             trace_filter_from_rust_log_value("  akra_ade=debug  "),
             Some("akra_ade=debug".to_string())
         );
-        assert_eq!(
-            trace_filter_from_rust_log_value(
-                "codex_exec_loop_native::adapter::outbound::git=debug"
-            ),
-            Some("akra_outbound::adapter::outbound::git=debug".to_string())
-        );
+        for old in ["codex_exec_loop_native", "akra_ade"] {
+            assert_eq!(
+                trace_filter_from_rust_log_value(&format!("{old}::adapter::outbound::git=debug")),
+                Some("akra_outbound::adapter::outbound::git=debug".to_string())
+            );
+        }
         assert_eq!(
             trace_filter_from_rust_log_value("codex_exec_loop_native::adapter=debug"),
             Some("akra_ade::adapter=debug".to_string())

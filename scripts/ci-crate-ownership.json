@@ -1930,10 +1930,10 @@
     },
     {
       "id": "dirty-snapshot-verification",
-      "owner": "akra-ade",
+      "owner": "akra-outbound",
       "target": {
         "kind": "lib",
-        "name": "akra_ade"
+        "name": "akra_outbound"
       },
       "filter": "adapter::outbound::git::task_verification::tests::a_real_dirty_snapshot_is_checked_and_the_source_index_is_preserved",
       "platforms": [
@@ -1943,7 +1943,7 @@
       ],
       "features": "all",
       "isolation": "process-per-filter",
-      "classification": "root-integration",
+      "classification": "native-contract",
       "reason": "Real parallel worker snapshot plus independent Git verification; source index and worktree preservation",
       "coverage": "retain-full"
     }

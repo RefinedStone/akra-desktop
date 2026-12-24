@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -222,4 +223,13 @@ test("root-local relocation refuses a union that would add unrelated tests", () 
   ], ignored:[]};
   // Only part of the moved prefix belongs to this old contract.
   assert.throws(() => planContractFilters([item], ["domain::automation::selected::"], transfer), /process-per-filter/);
+});
+
+test("a registered contract names the package that its moved tests are in", () => {
+  const registry=JSON.parse(readFileSync(new URL("./ci-crate-ownership.json",import.meta.url),"utf8"));
+  const wrong=registry.contracts.filter(contract=>{
+    const owners=registry.transfers.filter(item=>item.newTestPrefix&&contract.filter.startsWith(item.newTestPrefix)).map(item=>item.owner);
+    return contract.target.name!==contract.owner.replaceAll("-","_")||(owners.length>0&&!owners.includes(contract.owner));
+  }).map(contract=>contract.id);
+  assert.deepEqual(wrong,[]);
 });
