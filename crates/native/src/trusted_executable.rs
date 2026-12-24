@@ -9,6 +9,7 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 mod fingerprint;
 pub use fingerprint::PinnedNativeExecutable;
@@ -1037,7 +1038,25 @@ fn path_is_untrusted(path: &Path, roots: &[PathBuf]) -> bool {
         .any(|root| path == root || path.starts_with(root))
 }
 
+/// The folder a long-lived process moved to, and the untrusted roots of the folder it started in.
+static START_FOLDER_BOUNDARY: OnceLock<(PathBuf, Vec<PathBuf>)> = OnceLock::new();
+
+/// Moves the process to `folder`. Checks against the process folder keep the trust boundary of the
+/// start folder, so an executable of the repository that started the process stays untrusted.
+pub fn leave_start_folder(folder: &Path) -> Result<()> {
+    let start = std::env::current_dir().unwrap_or_else(|_| folder.to_path_buf());
+    let roots = untrusted_roots(&start);
+    std::env::set_current_dir(folder)?;
+    let _ = START_FOLDER_BOUNDARY.set((std::env::current_dir()?, roots));
+    Ok(())
+}
+
 fn untrusted_roots(cwd: &Path) -> Vec<PathBuf> {
+    if let Some((folder, roots)) = START_FOLDER_BOUNDARY.get()
+        && folder == cwd
+    {
+        return roots.clone();
+    }
     let mut roots = Vec::new();
     // A process that starts in `/` or `C:\` would otherwise refuse every executable on the drive.
     if cwd.parent().is_some() {

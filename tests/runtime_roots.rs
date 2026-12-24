@@ -164,6 +164,40 @@ fn child_with_an_unreadable_daemon_configuration() {
     );
 }
 
+/// 데몬이 시작한 폴더를 떠나도, 그 저장소 안의 실행 파일은 계속 믿지 않는다.
+#[test]
+fn the_start_repository_stays_untrusted_after_the_daemon_leaves_it() {
+    let sentinel = Sentinel::new("start-folder-trust");
+    sentinel.run("child_that_leaves_its_start_folder");
+}
+
+#[test]
+#[ignore = "child process of the_start_repository_stays_untrusted_after_the_daemon_leaves_it"]
+fn child_that_leaves_its_start_folder() {
+    let workspace = PathBuf::from(workspace());
+    let start = workspace.join("repository/nested");
+    std::fs::create_dir_all(&start).unwrap();
+    std::fs::create_dir(workspace.join("repository/.git")).unwrap();
+    let program = workspace.join("repository/bin/git");
+    std::fs::create_dir(program.parent().unwrap()).unwrap();
+    std::fs::write(&program, "").unwrap();
+    let program = std::fs::canonicalize(program).unwrap();
+    let run = workspace.join("run");
+    std::fs::create_dir(&run).unwrap();
+    std::env::set_current_dir(&start).unwrap();
+    akra_native::trusted_executable::leave_start_folder(&run).unwrap();
+
+    let current = std::env::current_dir().unwrap();
+    assert!(akra_native::trusted_executable::path_is_repository_controlled(&program, &current));
+    // 다른 저장소의 검사는 그 저장소의 경계를 쓴다.
+    assert!(
+        !akra_native::trusted_executable::path_is_repository_controlled(
+            &program,
+            &workspace.join("other")
+        )
+    );
+}
+
 fn integration_branch(repository: &Path) -> Result<String, String> {
     akra_ade::configuration::integration_branch::for_workspace(
         repository,

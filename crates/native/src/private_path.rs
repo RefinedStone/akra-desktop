@@ -4,7 +4,7 @@
 use anyhow::{Context, Result, bail};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-#[cfg(windows)]
+
 mod pinned_directory;
 pub use pinned_directory::PinnedPrivateDirectory;
 
