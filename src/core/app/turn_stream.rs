@@ -1596,7 +1596,7 @@ mod tests {
             1
         );
         assert_eq!(snapshot.progressive_activity.coalesced_observation_count, 2);
-        assert_eq!(snapshot.progressive_activity.dropped_observation_count, 3);
+        assert_eq!(snapshot.progressive_activity.payload_truncation_count, 3);
         assert_eq!(snapshot.progressive_activity.invalid_observation_count, 4);
         assert_eq!(snapshot.progressive_activity.unknown_observation_count, 5);
     }
