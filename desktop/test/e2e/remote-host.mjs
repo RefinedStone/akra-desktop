@@ -390,6 +390,27 @@ try {
   await dotEntry("Mika").click();
   await page.waitForFunction(() => document.querySelector('[data-testid="dot-composer-input"]')?.value === "to Mika");
   check("the text of the failed send stays with its dot", await dotInput.isEditable());
+  check("the failure is shown when its dot is opened again", (await page.getByTestId("dot-dock").getByText("rejected by the room").count()) === 1);
+
+  // 보낸 dot 으로 이미 돌아온 뒤에 결과가 와도 그 화면이 결과를 안다.
+  const awayAndBack = async () => {
+    heldDotSend = Promise.withResolvers();
+    await dotInput.press("Enter");
+    await page.waitForFunction(() => document.querySelector('[data-testid="dot-composer-send"]')?.disabled);
+    await dotEntry("Noa").click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="dot-composer-input"]')?.value === "");
+    await dotEntry("Mika").click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="dot-composer-input"]')?.value === "to Mika");
+    check("a send that is still waiting blocks a second one", (await page.getByTestId("dot-dock").getByText("rejected by the room").count()) === 0 && !await dotInput.isEditable());
+  };
+  await awayAndBack();
+  heldDotSend.reject(new Error("rejected by the room"));
+  await page.getByTestId("dot-dock").getByText("rejected by the room").waitFor({ timeout: 5_000 });
+  await awayAndBack();
+  heldDotSend.resolve();
+  await page.waitForFunction(() => document.querySelector('[data-testid="dot-composer-input"]')?.value === "");
+  await page.getByTestId("dot-dock").getByText("to Mika", { exact: true }).waitFor({ timeout: 5_000 });
+  check("a late result reaches the dot that was opened again", true);
   check("no turn, thread start, or kernel request went to the remote host", !gateway.remoteReceivedMethods.some((method) => method.startsWith("turn/") || method === "thread/start" || method.startsWith("akra/kernel/")));
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
