@@ -1,3 +1,4 @@
+import { chosenTask } from "./fixtures/taskEditor.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -98,8 +99,7 @@ try {
   // 저장소를 옮기는 동안 떠난 저장소는 다시 읽히지 않는다. 마지막으로 확인한 목록이 남아야 한다.
   aSilent = true;
   await other.getByRole("button",{name:"작업 열기"}).click();
-  await page.getByTestId("task-editor-select").waitFor();
-  await page.waitForFunction(() => document.querySelector('[data-testid="task-editor-select"]')?.value === "shared");
+  await chosenTask(page, "shared").waitFor();
   assert.equal(await page.getByTestId("task-editor").locator("input").evaluateAll(nodes=>nodes.some(n=>n.value === "Second repository demand")),true);
   assert.deepEqual(attaches,[a,b]);
   await page.getByRole("button",{name:"작업 편집 닫기"}).click();

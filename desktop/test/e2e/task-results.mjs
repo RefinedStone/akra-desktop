@@ -1,4 +1,5 @@
 // Stored task result reads in actual Electron against a synthetic Gateway; no model turns.
+import { chosenTask, discardEdits, openTask } from "./fixtures/taskEditor.mjs";
 import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -15,6 +16,7 @@ const userData = await mkdtemp(join(tmpdir(), "akra-task-results-"));
 const requests = [];
 let failResult = false;
 let failTasks = false;
+let removedTask = null;
 let lineageComplete = true;
 let activeWorkspace = "/work/example-app";
 let resultBarrier;
@@ -40,7 +42,7 @@ function pr(number, source, relation = "source") {
     integration_method: null, integration_evidence_sha: null };
 }
 function resultFor(id) {
-  const task = tasks.find((task) => task.task_id === id);
+  const task = tasks.find((task) => task.task_id === id && id !== removedTask);
   const scope = { task_id: id, acceptance_revision: task?.acceptance_revision ?? 1, scope_id: "a".repeat(64), criteria_sha256: "b".repeat(64) };
   const prs = activeWorkspace === "/work/task-results-other" ? [pr(99, id)]
     : id === "completed-task" ? [pr(41, id), pr(42, id)]
@@ -72,7 +74,7 @@ const kernel = {
     }
     if (method !== "akra/kernel/query") return undefined;
     if (params.query?.type === "list_tasks" && failTasks) return { error: { code: -32013, message: "합성 작업 목록 조회 실패" } };
-    if (params.query?.type === "list_tasks") return { result: { type: "list_tasks", available: true, planning_revision: 7, tasks } };
+    if (params.query?.type === "list_tasks") return { result: { type: "list_tasks", available: true, planning_revision: 7, tasks: tasks.filter((task) => task.task_id !== removedTask) } };
     if (params.query?.type === "task_result") {
       if (failResult) return { error: { code: -32013, message: "합성 결과 조회 실패" } };
       return { result: resultFor(params.query.task_id), replyAfter: resultBarrier };
@@ -97,64 +99,62 @@ try {
   await clickTool(page, "kernel-toggle");
   await page.getByTestId("kernel-panel").waitFor();
   await page.getByRole("button", { name: "작업 편집", exact: true }).click();
-  await page.getByTestId("task-editor-select").selectOption("completed-task");
+  await openTask(page, "completed-task");
   assert.equal(requests.some((request) => request.params.query?.type === "task_result"), false, "results are only read when opened");
   const commandsBeforeResults = requests.filter((request) => request.method === "akra/kernel/command");
   const view = page.getByTestId("task-result");
-  await view.locator(":scope > summary").click();
+  await page.getByTestId("task-editor-tab-result").click();
   await page.getByTestId("task-result-pr").filter({ hasText: "PR #42" }).waitFor();
   assert.equal(await page.getByTestId("task-result-pr").count(), 2);
-  const facts = await page.getByTestId("task-result-facts").innerText();
+  const facts = await page.getByTestId("task-result-facts").textContent();
   assert(facts.includes("완료"));
   assert(facts.includes("통과 0개 · 실패 1개 / 전체 기준 1개"), "worker pass cannot become host pass");
   assert(facts.includes("통과 보고 1개"));
   assert(facts.includes("1개에 머지 SHA가 기록됨"));
-  assert(facts.includes("외부 이슈 종료\n확인되지 않음"));
+  assert(facts.includes("외부 이슈 종료확인되지 않음"));
   assert.equal(await page.getByTestId("task-result-pr").filter({ hasText: "PR #43" }).count(), 0);
   await page.getByRole("button", { name: "PR #42 열기", exact: true }).click();
   assert.deepEqual(await app.evaluate(() => globalThis.taskResultOpened), ["https://github.com/synthetic/repository/pull/42"]);
 
-  await page.getByTestId("task-editor-select").selectOption("cancelled-task");
+  await openTask(page, "cancelled-task");
   await page.getByTestId("task-result-pr").filter({ hasText: "PR #43" }).waitFor();
   assert.equal(await page.getByTestId("task-result-pr").count(), 1);
-  assert((await page.getByTestId("task-result-facts").innerText()).includes("취소"));
+  assert((await page.getByTestId("task-result-facts").textContent()).includes("취소"));
   assert.equal(await page.getByTestId("task-result-pr").filter({ hasText: "PR #41" }).count(), 0);
 
-  await page.locator("#task-editor-lookup").fill("supplemental-task");
-  await page.getByRole("button", { name: "ID로 열기", exact: true }).click();
+  await openTask(page, "supplemental-task");
   await page.getByTestId("task-result-pr").filter({ hasText: "PR #44" }).waitFor();
   assert.equal(await page.getByTestId("task-result-pr").count(), 2);
   assert((await page.getByTestId("task-result-pr").filter({ hasText: "PR #41" }).innerText()).includes("이 작업이 보완하는 PR"));
-  assert((await page.getByTestId("task-result-facts").innerText()).includes("0개에 머지 SHA가 기록됨"), "a parent's merge is not this supplemental task's own PR merge");
+  assert((await page.getByTestId("task-result-facts").textContent()).includes("0개에 머지 SHA가 기록됨"), "a parent's merge is not this supplemental task's own PR merge");
 
-  // A failed read of another task keeps the edited task's ID, fields and revision. Both entry paths.
+  // A failed read of another task keeps the edited task's ID, fields and revision.
   const title = page.locator("#task-editor-task-title");
-  const identity = page.getByTestId("task-editor-identity");
+  const content = page.getByRole("tab", { name: "내용", exact: true });
+  const resultTab = page.getByTestId("task-editor-tab-result");
   const editorError = page.getByTestId("task-editor-error").filter({ hasText: "합성 작업 목록 조회 실패" });
   const commandsBeforeFailedReads = requests.filter((request) => request.method === "akra/kernel/command").length;
-  await title.fill("Edited supplemental title");
-  failTasks = true;
-  await page.locator("#task-editor-lookup").fill("completed-task");
-  await page.getByRole("button", { name: "ID로 열기", exact: true }).click();
-  await editorError.waitFor();
-  assert.match(await identity.innerText(), /^supplemental-task /, "a failed ID read keeps the edited task");
-  assert.equal(await title.inputValue(), "Edited supplemental title");
-  failTasks = false;
-  await page.getByRole("button", { name: "ID로 열기", exact: true }).click();
-  await identity.filter({ hasText: /^completed-task / }).waitFor();
-  assert.equal(await title.inputValue(), "Identical title");
-  assert.equal(await editorError.count(), 0);
-
+  await openTask(page, "completed-task");
+  await content.click();
   await title.fill("Edited completed title");
+  await resultTab.click();
+  await page.getByTestId("task-editor-notice").filter({ hasText: "저장하지 않은 내용이 있습니다." }).waitFor();
   failTasks = true;
   await page.getByRole("button", { name: "supplemental-task 열기", exact: true }).click();
+  await discardEdits(page);
   await editorError.waitFor();
-  assert.match(await identity.innerText(), /^completed-task /, "a failed linked-task read keeps the edited task");
-  assert.equal(await title.inputValue(), "Edited completed title");
+  await chosenTask(page, "completed-task").waitFor();
+  await content.click();
+  assert.equal(await title.inputValue(), "Edited completed title", "a failed linked-task read keeps the edited task");
+  await resultTab.click();
   failTasks = false;
   await page.getByRole("button", { name: "supplemental-task 열기", exact: true }).click();
-  await identity.filter({ hasText: /^supplemental-task / }).waitFor();
+  await discardEdits(page);
+  await chosenTask(page, "supplemental-task").waitFor();
+  assert.equal(await editorError.count(), 0);
+  await content.click();
   assert.equal(await title.inputValue(), "Supplemental repair");
+  await resultTab.click();
   assert.equal(requests.filter((request) => request.method === "akra/kernel/command").length, commandsBeforeFailedReads, "failed reads send no save");
   await page.getByTestId("task-result-pr").filter({ hasText: "PR #44" }).waitFor();
 
@@ -165,7 +165,7 @@ try {
   await view.getByRole("alert").filter({ hasText: "합성 결과 조회 실패" }).waitFor();
   assert.equal(await page.getByTestId("task-result-facts").getAttribute("data-current"), "false");
   assert.match(await page.getByTestId("task-result-pr").first().innerText(), /마지막 조회의 관찰/);
-  assert((await page.getByTestId("task-result-facts").innerText()).includes("현재 상태 미확인"));
+  assert((await page.getByTestId("task-result-facts").textContent()).includes("현재 상태 미확인"));
   failResult = false;
   lineageComplete = false;
   await page.getByTestId("task-result-refresh").click();
@@ -174,20 +174,25 @@ try {
   assert.equal(await page.getByTestId("task-result-no-pr").count(), 0);
 
   lineageComplete = true;
-  await page.getByTestId("task-editor-select").selectOption("without-pr");
+  await openTask(page, "without-pr");
   await page.getByTestId("task-result-no-pr").waitFor();
   assert.equal(await page.getByTestId("task-result-pr").count(), 0);
-  await page.locator("#task-editor-lookup").fill("removed-task");
-  await page.getByRole("button", { name: "ID로 열기", exact: true }).click();
+  // A linked task that is gone from the list is an error, not an empty task.
+  await openTask(page, "completed-task");
+  removedTask = "supplemental-task";
+  await page.getByRole("button", { name: "supplemental-task 열기", exact: true }).click();
   await view.getByText("현재 작업 원본에서 이 ID를 찾지 못했습니다.", { exact: true }).waitFor();
-  assert.equal(await page.getByTestId("task-editor-save").isDisabled(), true);
+  await page.getByTestId("task-editor-error").filter({ hasText: "이 작업을 현재 원본에서 찾을 수 없습니다. 작업 ID: supplemental-task" }).waitFor();
   assert.equal(await page.getByTestId("task-result-pr").count(), 0);
+  await content.click();
+  assert.equal(await page.getByTestId("task-editor-save").isDisabled(), true);
+  await resultTab.click();
+  removedTask = null;
   assert.deepEqual(requests.filter((request) => request.method === "akra/kernel/command"), commandsBeforeResults, "result interactions add no command after the existing kernel-panel refresh");
   assert.equal(requests.some((request) => ["turn/start", "turn/steer"].includes(request.method)), false);
 
   if (process.env.AKRA_TASK_RESULTS_SCREENSHOT) {
-    await page.locator("#task-editor-lookup").fill("completed-task");
-    await page.getByRole("button", { name: "ID로 열기", exact: true }).click();
+    await openTask(page, "completed-task");
     await page.getByTestId("task-result-pr").filter({ hasText: "PR #42" }).waitFor();
     const capture = () => app.evaluate(async ({ BrowserWindow }) =>
       (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true })).toPNG().toString("base64"));
@@ -200,8 +205,7 @@ try {
   }
 
   // Hold an old response while changing repositories. The new repository intentionally reuses the ID.
-  await page.locator("#task-editor-lookup").fill("completed-task");
-  await page.getByRole("button", { name: "ID로 열기", exact: true }).click();
+  await openTask(page, "completed-task");
   await page.getByTestId("task-result-pr").filter({ hasText: "PR #42" }).waitFor();
   let releaseOld;
   resultBarrier = new Promise((resolve) => { releaseOld = resolve; });
@@ -219,8 +223,8 @@ try {
   await page.getByRole("option", { name: "폴더 고르기…", exact: true }).click();
   await until(async () => (await page.getByTestId("kernel-identity").getAttribute("data-kernel")) === "task-result-other-repository", "the other repository kernel");
   await page.getByRole("button", { name: "작업 편집", exact: true }).click();
-  await page.getByTestId("task-editor-select").selectOption("completed-task");
-  await page.getByTestId("task-result").locator(":scope > summary").click();
+  await openTask(page, "completed-task");
+  await page.getByTestId("task-editor-tab-result").click();
   await page.getByTestId("task-result-pr").filter({ hasText: "PR #99" }).waitFor();
   releaseOld();
   await page.getByTestId("task-result-refresh").click();

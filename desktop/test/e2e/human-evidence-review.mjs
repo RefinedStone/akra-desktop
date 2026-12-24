@@ -1,4 +1,5 @@
 // Real Electron IPC with a synthetic native-helper outcome and a fake Gateway.
+import { openTask } from "./fixtures/taskEditor.mjs";
 import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -163,9 +164,9 @@ try {
   console.log("PASS delayed planning response did not overwrite the new verdict; renderer sent no command");
 
   await page.getByTestId("kernel-edit-tasks").click();
-  await page.getByTestId("task-editor-select").selectOption(editable.task_id);
+  await openTask(page, editable.task_id);
+  await page.getByTestId("task-editor-tab-result").click();
   const result = page.getByTestId("task-result");
-  await result.locator(":scope > summary").click();
   const resultEvidence = result.getByTestId("task-evidence");
   await resultEvidence.locator(":scope > summary").click();
   await resultEvidence.getByText("작업자 보고 정보", { exact: true }).click();

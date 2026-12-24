@@ -9,9 +9,9 @@ import type { Thread } from "../../src/shared/protocol/generated/v2/Thread";
 import type { Turn } from "../../src/shared/protocol/generated/v2/Turn";
 
 export const WORKSPACE = "/work/shop-api";
-/** `edit` 단계가 여는 작업과 `result` 단계가 여는 작업이다. */
+/** `edit` 단계가 여는 작업과 `result` 단계가 여는 작업이다. 열린 작업과 끝난 작업의 첫 줄이다. */
 export const EDIT_TASK = "task-20261224-0031";
-export const RESULT_TASK = "task-20261223-0018";
+const RESULT_TASK = "task-20261223-0018";
 export const REPLY = "재고가 모자라면 지금은 주문을 막습니다. 예약 주문을 받으려면 상태 하나를 더해야 합니다.";
 const T0 = Date.UTC(2026, 11, 24, 3, 0, 0);
 const ago = (minutes: number) => new Date(T0 - minutes * 60_000).toISOString();
@@ -62,7 +62,7 @@ function result(taskId: string): KernelQueryAnswer | undefined {
     evidence: { planning_revision: planningRevision, evidence_revision: 6, truncated: false, tasks: [{ scope, criteria }] },
     sessions: done ? [{ session_key: "session-7d1f0c", agent_id: "slot-2", branch: "akra-agent/slot-2/stock-message", state: "completed", completion_state: "completed",
       thread_id: "thr_stock_message", worker_validation_summary: "cargo test stock 14개 통과", delivery_outcome: "merged", updated_at: ago(1710) }] : [],
-    pull_requests: done ? [{ record_id: "prv-86-3", number: 86, url: "https://github.com/example/shop-api/pull/86", relation: "source", source_task_id: taskId, state: "merged", phase: "merged",
+    pull_requests: done ? [{ record_id: "prv-86-3", number: 86, url: "https://github.com/example/shop-api/pull/86", relation: "source", source_task_id: taskId, state: "terminal", phase: "settled",
       current: true, reason: "검사 6개가 모두 통과했습니다.", next_action: "없음", merge_sha: "5b1e0c9d7a42", integration_method: "squash", integration_evidence_sha: "5b1e0c9d7a42" }] : [],
   };
   return { ...state, type: "task_result" };

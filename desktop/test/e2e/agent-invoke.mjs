@@ -3,6 +3,7 @@
 // 요청이 없다. commit 버튼(작업 확정)은 누르지 않고 "준비됨"이 된다: 그동안 요청이 없고, ui_fill 은 armed 이고, 사용자가
 // 칸을 고치면 준비가 풀린다. 사용자가 누르면 보통의 누름과 같은 kernel 명령 하나가 나간다. 화면 사건(AU7)은 모델의
 // 누름을 actor agent, 사람의 누름을 actor user 로 적는다. 모델 턴은 쓰지 않는다.
+import { addCriterion, taskListReady } from "./fixtures/taskEditor.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -123,9 +124,16 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-testid="kernel-edit-tasks"]')?.disabled === false, null, { timeout: 15_000 });
   await page.getByTestId("kernel-edit-tasks").click();
   await page.getByTestId("task-editor").waitFor();
-  await page.waitForFunction(() => document.querySelector('[data-testid="task-editor-select"]')?.disabled === false, null, { timeout: 15_000 });
-  await page.getByLabel("완료 기준 추가").selectOption("screen");
-  await page.locator(".task-criterion textarea").fill("재시도 결과가 화면에 보인다.");
+  await taskListReady(page);
+  const listMark = requests.length;
+  const opensDraft = await tool("ui_invoke", { action: "task-editor/new-task" });
+  await page.locator("#task-editor-task-title").waitFor();
+  check("opening an empty draft is a local button", opensDraft.status === "done" && onlyPolling(listMark).length === 0, JSON.stringify(opensDraft));
+  await addCriterion(page, "screen", "재시도 결과가 화면에 보인다.");
+  const discards = await tool("ui_invoke", { action: "task-editor/new-task" });
+  check("a draft with unsaved input is not dropped by the model", discards.status === "awaiting_user"
+    && await page.locator(".task-criterion textarea").inputValue() === "재시도 결과가 화면에 보인다.", JSON.stringify(discards));
+  await page.locator(".task-criterion textarea").fill("재시도 결과가 화면에 보인다."); // 사용자의 입력이 준비를 푼다.
 
   const commandsBefore = commands.length;
   mark = requests.length;

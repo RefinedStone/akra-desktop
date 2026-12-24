@@ -2,6 +2,7 @@
 // 직접 보낸다: 실제 broker(AKRA_GATEWAY_BIN) → Desktop main → 숨긴 창의 renderer. React 상태가 바뀌어 사용자가 누른 저장이
 // 채운 값을 보낸다. 채우는 동안 Gateway 쓰기 요청과 새 IPC 는 없다. stale, user_editing, password 거절, 되돌리기를 본다.
 // 실제 codex 와 모델 턴은 쓰지 않는다 (가짜 Gateway).
+import { addCriterion, discardEdits, newTask, openTask } from "./fixtures/taskEditor.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -91,18 +92,19 @@ try {
   await page.getByTestId("kernel-edit-tasks").click();
   const editor = page.getByTestId("task-editor");
   await editor.waitFor();
-  await page.waitForFunction(() => document.querySelector('[data-testid="task-editor-select"]')?.disabled === false, null, { timeout: 15_000 });
+  await newTask(page);
   // 초안의 제목을 채운 뒤 사용자가 기존 작업을 열면 표시와 되돌리기가 사라진다. 되돌리기가 다른 작업의 값을 덮지 않는다.
   const draftFill = await tool("ui_fill", { field: "task-editor/title", value: "초안의 AI 제목" });
   await page.locator('[data-testid="agent-fill-mark"][data-name="task-editor/title"]').waitFor();
-  await page.getByTestId("task-editor-select").selectOption("task-existing");
+  await openTask(page, "task-existing");
+  await discardEdits(page);
   await page.waitForFunction(() => document.querySelector("#task-editor-task-title")?.value === "Existing task");
   check("opening another task drops the AI marks of the draft", draftFill.status === "done"
     && await page.getByTestId("agent-fill-mark").count() === 0, JSON.stringify(draftFill));
-  await page.getByTestId("task-editor-select").selectOption("");
+  await newTask(page);
   await page.waitForFunction(() => document.querySelector("#task-editor-task-title")?.value === "");
   // 사용자가 기준을 하나 더한다. 검증 채널은 호스트 검증 값을 지우므로 모델에게 보이지 않는다.
-  await page.getByLabel("완료 기준 추가").selectOption("command");
+  await addCriterion(page, "command");
   const tree = String((await tool("ui_snapshot", { surface: "task-editor" })).result);
   const key = /field essential\[([^\]]+)\] \[checkbox\]/.exec(tree)?.[1];
   check("the snapshot shows the criterion fields by key", !!key && tree.includes(`field scenario[${key}] [textarea]`)
