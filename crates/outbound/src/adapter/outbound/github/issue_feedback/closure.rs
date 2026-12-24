@@ -96,7 +96,7 @@ impl GithubIssueFeedbackAdapter {
         };
         let observed = match self.closure_observation(&intent.issue) {
             Ok(observed) => observed.snapshot,
-            Err(_) => return Ok(IssueFeedbackWriteResult::Unconfirmed),
+            Err(_) => return Ok(IssueFeedbackWriteResult::NotSent),
         };
         if !observed.complete
             || observed.closed

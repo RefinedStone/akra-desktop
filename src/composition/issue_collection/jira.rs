@@ -349,7 +349,10 @@ impl IssueFeedbackPort for RoutedIssueFeedback {
             .read_linear_close_state(issue, actor, mapping)
     }
     fn write(&self, intent: &IssueFeedbackIntent) -> Result<IssueFeedbackWriteResult> {
-        self.for_issue(&intent.issue)?.write(intent)
+        let Ok(provider) = self.for_issue(&intent.issue) else {
+            return Ok(IssueFeedbackWriteResult::NotSent);
+        };
+        provider.write(intent)
     }
     fn reconcile(&self, intent: &IssueFeedbackIntent) -> Result<IssueFeedbackReadResult> {
         self.for_issue(&intent.issue)?.reconcile(intent)

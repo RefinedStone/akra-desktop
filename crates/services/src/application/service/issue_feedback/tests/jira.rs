@@ -154,6 +154,25 @@ fn jira_status_uses_the_sent_journal_and_recovery_never_repeats_a_lost_write() {
 }
 
 #[test]
+fn a_write_that_sent_nothing_is_not_unknown_and_the_next_cycle_sends_it() {
+    let fixture = JiraFixture::new();
+    *fixture.base.provider.write_behavior.lock().unwrap() = WriteBehavior::NotSent;
+    fixture.sync();
+    let record = fixture.base.store.record();
+    assert_eq!(record.state, IssueFeedbackIntentState::Abandoned);
+    assert!(record.jira_rejection.is_none());
+    assert!(fixture.base.writes().is_empty());
+    assert_eq!(fixture.base.provider.reconciles.load(Ordering::SeqCst), 0);
+    *fixture.base.provider.write_behavior.lock().unwrap() = WriteBehavior::Ack;
+    fixture.sync();
+    assert_eq!(fixture.base.writes().len(), 1);
+    assert_eq!(
+        fixture.base.store.record().state,
+        IssueFeedbackIntentState::Confirmed
+    );
+}
+
+#[test]
 fn a_ready_connection_different_from_the_observed_source_is_not_adopted() {
     let fixture = JiraFixture::new();
     fixture.provider.connection.lock().unwrap().revision = 2;

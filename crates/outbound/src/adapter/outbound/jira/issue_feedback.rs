@@ -1,5 +1,6 @@
 //! Jira Cloud feedback uses stable cloud/project/issue IDs and one journal-owned send.
 //! Reconciliation reads only; a timeout never grants a retry.
+use std::cell::Cell;
 use std::sync::{Arc, atomic::AtomicBool};
 use std::time::{Duration, Instant};
 
@@ -60,6 +61,8 @@ struct FeedbackContext {
     binding: IssueAutomationJiraBinding,
     lease: ProviderCredentialLease,
     deadline: Instant,
+    /// Set before the one send. Until then a failure proves that nothing was sent.
+    send_started: Cell<bool>,
 }
 #[derive(Clone, PartialEq, Eq)]
 struct IssueStatus {
@@ -126,6 +129,7 @@ impl JiraIssueFeedbackAdapter {
             binding,
             lease,
             deadline: Instant::now() + OPERATION_TIMEOUT,
+            send_started: Cell::new(false),
         };
         let tenant = self.read(&context, JiraIssueFeedbackReadRequest::TenantInfo)?;
         if tenant.get("cloudId").and_then(Value::as_str) != Some(issue.server_id.as_str()) {
@@ -211,6 +215,7 @@ impl JiraIssueFeedbackAdapter {
         intent: &IssueFeedbackIntent,
         request: JiraIssueFeedbackWriteRequest,
     ) -> Result<JiraIssueFeedbackWriteResponse> {
+        context.send_started.set(true);
         let authorization = Arc::new(FeedbackSendAuthorization {
             credential: self
                 .credentials
@@ -292,13 +297,23 @@ impl IssueFeedbackPort for JiraIssueFeedbackAdapter {
             .connection
             .as_ref()
             .ok_or_else(|| anyhow!("Jira feedback connection is missing"))?;
-        let context = self.context(&intent.issue, Some(expected))?;
-        Self::require_intent_actor(&context, intent)?;
-        match &intent.operation {
-            IssueFeedbackOperation::CreateComment { .. }
-            | IssueFeedbackOperation::UpdateComment { .. } => self.write_comment(&context, intent),
-            IssueFeedbackOperation::CloseIssue { .. } => self.write_transition(&context, intent),
-            _ => bail!("unsupported Jira feedback operation"),
+        let Ok(context) = self.context(&intent.issue, Some(expected)) else {
+            return Ok(IssueFeedbackWriteResult::NotSent);
+        };
+        let result =
+            Self::require_intent_actor(&context, intent).and_then(|()| match &intent.operation {
+                IssueFeedbackOperation::CreateComment { .. }
+                | IssueFeedbackOperation::UpdateComment { .. } => {
+                    self.write_comment(&context, intent)
+                }
+                IssueFeedbackOperation::CloseIssue { .. } => {
+                    self.write_transition(&context, intent)
+                }
+                _ => bail!("unsupported Jira feedback operation"),
+            });
+        match result {
+            Err(_) if !context.send_started.get() => Ok(IssueFeedbackWriteResult::NotSent),
+            result => result,
         }
     }
 

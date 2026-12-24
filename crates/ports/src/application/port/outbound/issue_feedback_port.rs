@@ -44,6 +44,8 @@ pub enum IssueFeedbackWriteResult {
     },
     /// 오류 원문/비밀값은 전달하지 않는다. 실제 쓰기는 수행됐을 수도 있다.
     Unconfirmed,
+    /// 이 호출이 아무것도 보내지 않았음을 어댑터가 안다. 보내기 전 읽기나 검사가 실패한 때만 쓴다.
+    NotSent,
     JiraRejected(JiraFeedbackRejection),
     Contradictory,
 }

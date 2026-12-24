@@ -1,5 +1,6 @@
 //! Linear feedback uses the bound team, the stable issue ID and one journal-owned send.
 //! Reconciliation reads only; a lost response never grants a retry.
+use std::cell::Cell;
 use std::sync::{Arc, atomic::AtomicBool};
 use std::time::{Duration, Instant};
 
@@ -59,6 +60,8 @@ struct FeedbackContext {
     binding: IssueAutomationLinearBinding,
     lease: ProviderCredentialLease,
     deadline: Instant,
+    /// Set before the one send. Until then a failure proves that nothing was sent.
+    send_started: Cell<bool>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -122,6 +125,7 @@ impl LinearIssueFeedbackAdapter {
             binding,
             lease,
             deadline: Instant::now() + OPERATION_TIMEOUT,
+            send_started: Cell::new(false),
         };
         let viewer = self.read(&context, LinearIssueReadRequest::Viewer)?;
         if viewer.pointer("/viewer/id").and_then(Value::as_str)
@@ -190,6 +194,7 @@ impl LinearIssueFeedbackAdapter {
         intent: &IssueFeedbackIntent,
         request: LinearIssueWriteRequest,
     ) -> Result<Value> {
+        context.send_started.set(true);
         let authorization = Arc::new(FeedbackSendAuthorization {
             credential: self
                 .credentials
@@ -274,13 +279,21 @@ impl IssueFeedbackPort for LinearIssueFeedbackAdapter {
             .connection
             .as_ref()
             .ok_or_else(|| anyhow!("Linear feedback connection is missing"))?;
-        let context = self.context(&intent.issue, Some(expected))?;
-        Self::require_intent_actor(&context, intent)?;
-        match &intent.operation {
-            IssueFeedbackOperation::CreateComment { .. }
-            | IssueFeedbackOperation::UpdateComment { .. } => self.write_comment(&context, intent),
-            IssueFeedbackOperation::CloseIssue { .. } => self.write_state(&context, intent),
-            _ => bail!("unsupported Linear feedback operation"),
+        let Ok(context) = self.context(&intent.issue, Some(expected)) else {
+            return Ok(IssueFeedbackWriteResult::NotSent);
+        };
+        let result =
+            Self::require_intent_actor(&context, intent).and_then(|()| match &intent.operation {
+                IssueFeedbackOperation::CreateComment { .. }
+                | IssueFeedbackOperation::UpdateComment { .. } => {
+                    self.write_comment(&context, intent)
+                }
+                IssueFeedbackOperation::CloseIssue { .. } => self.write_state(&context, intent),
+                _ => bail!("unsupported Linear feedback operation"),
+            });
+        match result {
+            Err(_) if !context.send_started.get() => Ok(IssueFeedbackWriteResult::NotSent),
+            result => result,
         }
     }
 

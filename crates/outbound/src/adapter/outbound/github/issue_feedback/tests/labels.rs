@@ -228,7 +228,7 @@ fn incomplete_label_membership_blocks_mutation() {
     ]);
     assert_eq!(
         adapter.write(&label_intent(true, None)).unwrap(),
-        IssueFeedbackWriteResult::Unconfirmed
+        IssueFeedbackWriteResult::NotSent
     );
     assert_eq!(mutation_count(&calls), 0);
 }

@@ -148,6 +148,7 @@ pub struct Api {
     pub writes: AtomicUsize,
     reads: AtomicUsize,
     pub lose_ack: AtomicBool,
+    pub malformed_ack: AtomicBool,
     pub rejection: Mutex<Option<JiraFeedbackRejection>>,
     pub write_error: Mutex<Option<ProviderCredentialError>>,
     pub before_send: Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -173,6 +174,7 @@ impl Api {
             writes: AtomicUsize::new(0),
             reads: AtomicUsize::new(0),
             lose_ack: AtomicBool::new(false),
+            malformed_ack: AtomicBool::new(false),
             rejection: Mutex::new(None),
             write_error: Mutex::new(None),
             before_send: Mutex::new(None),
@@ -305,6 +307,10 @@ impl JiraIssueFeedbackApiPort for Api {
         };
         if self.lose_ack.load(Ordering::SeqCst) {
             Err(ProviderCredentialError::OutcomeUnknown)
+        } else if self.malformed_ack.load(Ordering::SeqCst) {
+            Ok(JiraIssueFeedbackWriteResponse::Comment(
+                JiraIssueFeedbackDocument::new(json!({})),
+            ))
         } else {
             Ok(response)
         }

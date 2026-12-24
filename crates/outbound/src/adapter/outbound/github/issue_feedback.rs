@@ -180,7 +180,7 @@ impl IssueFeedbackPort for GithubIssueFeedbackAdapter {
         match self.actor_id(&intent.issue) {
             Ok(actor) if actor == intent.actor_id => {}
             Ok(_) => return Ok(IssueFeedbackWriteResult::Contradictory),
-            Err(_) => return Ok(IssueFeedbackWriteResult::Unconfirmed),
+            Err(_) => return Ok(IssueFeedbackWriteResult::NotSent),
         }
         match &intent.operation {
             IssueFeedbackOperation::CreateComment { .. }
