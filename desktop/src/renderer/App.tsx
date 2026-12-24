@@ -653,7 +653,11 @@ export function App() {
       canSuggestTitle: (threadId) => session.current?.canSuggestTitle(threadId) ?? false,
       suggestTitle: async (threadId) => live().suggestTitle(threadId),
       rename: async (threadId, name) => live().renameThread(threadId, name),
-      archive: async (threadId) => live().archiveThread(threadId),
+      archive: async (threadId) => {
+        await live().archiveThread(threadId);
+        // 보관한 대화를 연 채로 두면 목록에 없는 대화에 이어서 쓰게 된다.
+        if (useUiStore.getState().view === "thread" && useDesktopStore.getState().openThreadId === threadId) showHome();
+      },
       unarchive: async (threadId) => live().unarchiveThread(threadId),
       listArchived: async (cursor) => live().listArchivedThreads(cursor),
       openFolder: (path) => window.akra.openFolder(path),
