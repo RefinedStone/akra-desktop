@@ -24,13 +24,14 @@ type RepoFiles = Record<string, string | { text: string; mode: string; type?: st
 function fakeGitHub() {
   const commits = new Map<string, RepoFiles>();
   const refs = new Map<string, string>();
-  const state = { release: null as string | null, repositoryStatus: 200, failure: null as null | "offline" | "rateLimited", truncated: false, corruptRaw: false };
+  const state = { release: null as string | null, repositoryStatus: 200, failure: null as null | "offline" | "dropped" | "rateLimited", truncated: false, corruptRaw: false };
   const calls: string[] = [];
   const respond = (status: number, body: string | Buffer = "") => ({ status, headers: { get: () => null }, arrayBuffer: async () => new Uint8Array(Buffer.from(body)).buffer as ArrayBuffer });
   const blobSha = (bytes: Buffer) => createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
   const fetcher: SkillFetch = async (url) => {
     calls.push(url);
     if (state.failure === "offline") throw new Error("net::ERR_INTERNET_DISCONNECTED");
+    if (state.failure === "dropped") return { ...respond(200), arrayBuffer: () => Promise.reject(new Error("terminated")) };
     if (state.failure === "rateLimited") return respond(403, "{}");
     const api = /^https:\/\/api\.github\.com\/repos\/sample\/skills(\/.*)?$/.exec(url);
     if (api) {
@@ -491,6 +492,9 @@ describe("skill sources", () => {
     it.each([
       ["offline", (github: FakeGitHub): void => {
         github.state.failure = "offline";
+      }, "offline"],
+      ["cut off during the answer", (github: FakeGitHub): void => {
+        github.state.failure = "dropped";
       }, "offline"],
       ["rate limited", (github: FakeGitHub): void => {
         github.state.failure = "rateLimited";

@@ -68,7 +68,7 @@ function encodePath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 
-async function request(fetcher: SkillFetch, url: string, accept: string): Promise<SkillFetchResponse> {
+async function request(fetcher: SkillFetch, url: string, accept: string): Promise<Buffer> {
   let response: SkillFetchResponse;
   try {
     response = await fetcher(url, {
@@ -76,10 +76,11 @@ async function request(fetcher: SkillFetch, url: string, accept: string): Promis
       signal: AbortSignal.timeout(TIMEOUT_MS),
       redirect: "manual",
     });
+    // 본문을 받는 동안 끊기거나 시간이 지나도 닿지 못한 것이다.
+    if (response.status === 200) return Buffer.from(await response.arrayBuffer());
   } catch (error) {
     throw new SkillSourceError("offline", `GitHub 에 닿지 못했습니다: ${error instanceof Error ? error.message : String(error)}`);
   }
-  if (response.status === 200) return response;
   // 이름을 바꾸거나 옮긴 저장소는 다른 주소로 보낸다. 따라가지 않는다: 사용자가 새 출처를 직접 연결한다.
   if (response.status === 0 || (response.status >= 300 && response.status < 400)) throw new SkillSourceError("moved", "원본 저장소가 다른 주소로 옮겨졌습니다.");
   if (response.status === 403 || response.status === 429) throw new SkillSourceError("rateLimited", "GitHub 요청 한도를 넘었습니다. 나중에 다시 확인하세요.");
@@ -88,9 +89,9 @@ async function request(fetcher: SkillFetch, url: string, accept: string): Promis
 }
 
 async function requestJson(fetcher: SkillFetch, url: string): Promise<unknown> {
-  const response = await request(fetcher, url, "application/vnd.github+json");
+  const bytes = await request(fetcher, url, "application/vnd.github+json");
   try {
-    return JSON.parse(Buffer.from(await response.arrayBuffer()).toString("utf8"));
+    return JSON.parse(bytes.toString("utf8"));
   } catch {
     throw new SkillSourceError("invalid", "GitHub 의 답을 읽지 못했습니다.");
   }
@@ -119,8 +120,8 @@ export async function resolveCommit(fetcher: SkillFetch, source: SkillSource): P
       : policy.kind === "branch"
         ? ([policy.branch, `heads/${policy.branch}`] as const)
         : ([policy.ref, policy.ref] as const);
-  const response = await request(fetcher, `${API}/repos/${source.repository}/commits/${encodePath(lookup)}`, "application/vnd.github.sha");
-  const commit = Buffer.from(await response.arrayBuffer()).toString("utf8").trim();
+  const bytes = await request(fetcher, `${API}/repos/${source.repository}/commits/${encodePath(lookup)}`, "application/vnd.github.sha");
+  const commit = bytes.toString("utf8").trim();
   if (!COMMIT.test(commit)) throw new SkillSourceError("invalid", "GitHub 가 커밋을 돌려주지 않았습니다.");
   return { ref, commit };
 }
@@ -167,8 +168,7 @@ export async function fetchBundle(fetcher: SkillFetch, repository: string, subPa
   }
   const files: SkillFile[] = [];
   for (const file of wanted) {
-    const response = await request(fetcher, `${RAW}/${repository}/${commit}/${encodePath(prefix + file.path)}`, "*/*");
-    const bytes = Buffer.from(await response.arrayBuffer());
+    const bytes = await request(fetcher, `${RAW}/${repository}/${commit}/${encodePath(prefix + file.path)}`, "*/*");
     if (bytes.length !== file.size || gitBlobSha(bytes) !== file.sha) throw new SkillSourceError("invalid", `받은 파일이 커밋의 내용과 다릅니다: ${file.path}`);
     files.push({ path: file.path, bytes, executable: file.executable });
   }
