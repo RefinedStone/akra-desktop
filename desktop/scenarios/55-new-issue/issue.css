@@ -1,22 +1,14 @@
 /* plan 55 의 시안 모양이다. 고른 뒤에 제품으로 옮기거나 지운다. */
 .ni { display: flex; flex-direction: column; height: 100%; min-height: 0; font-size: var(--text-m); }
-.ni-wide { box-sizing: border-box; width: min(1080px, calc(100vw - 48px)); max-width: none; height: min(680px, calc(100vh - 48px)); margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--radius-m); background: var(--bg-elevated); color: var(--text); box-shadow: var(--shadow); }
-.ni-wide:not([open]) { display: none; }
-.ni-wide::backdrop { background: rgb(0 0 0 / 35%); }
 .ni-head { display: flex; align-items: center; gap: var(--space-2); flex: none; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); }
 .ni-head h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; font-size: var(--text-m); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .ni-head h2 > span { font-weight: 400; }
 .ni-steps { display: flex; gap: var(--space-1); margin: 0; padding: 0; list-style: none; font-size: var(--text-s); }
 .ni-steps li { padding: var(--space-half) var(--space-2); border-radius: var(--radius-s); color: var(--text-3); }
 .ni-steps li[aria-current] { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
-.ni-tabs { display: flex; flex: none; gap: var(--space-1); padding: var(--space-2) var(--space-3) 0; }
-.ni-tabs button { padding: var(--space-1) var(--space-2-half); font-size: var(--text-s); }
-.ni-tabs button[aria-selected="true"] { background: var(--bg-active); font-weight: 600; }
 .ni-body { display: flex; flex: 1; flex-direction: column; gap: var(--space-3); min-width: 0; min-height: 0; padding: var(--space-3); overflow: auto; }
 .ni-body > * { flex: none; }
 .ni-body p { margin: 0; }
-.ni-columns { display: flex; flex: 1; min-height: 0; }
-.ni-right { border-left: 1px solid var(--line); background: var(--bg-sunken); }
 .ni-field { display: grid; gap: var(--space-1); color: var(--text-2); font-size: var(--text-s); }
 .ni-field > span { display: flex; justify-content: space-between; }
 .ni-field i { color: var(--text-3); font-style: normal; }
@@ -30,9 +22,6 @@
 .ni-chip > span { overflow: hidden; font-family: var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
 .ni-chip em { color: var(--text-3); font-style: normal; white-space: nowrap; }
 .ni-chip button { display: inline-flex; padding: var(--space-half); }
-.ni-problems { margin: 0; padding: 0; list-style: none; }
-.ni-problems button { display: flex; align-items: center; gap: var(--space-1-half); padding: var(--space-1) var(--space-2); border-radius: var(--radius-s); background: var(--warn-bg); color: var(--warn); font-size: var(--text-s); }
-.ni-problems li + li { margin-top: var(--space-1); }
 .ni-copy { padding: var(--space-3); border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--bg-elevated); user-select: text; }
 .ni-copy h3 { margin: 0 0 var(--space-2); font-size: var(--text-l); }
 .ni-copy pre { margin: 0; font-family: var(--font-sans); font-size: var(--text-m); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }

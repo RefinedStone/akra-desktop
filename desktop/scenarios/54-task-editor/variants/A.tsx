@@ -4,7 +4,7 @@ import { ContentTabs, Empty, SaveBar, TaskDialog, TaskForm, TaskList, TaskResult
 
 export function TaskA(props: VariantProps) {
   const tasks = useTasks(props);
-  return <TaskDialog tasks={tasks} className="te-a">
+  return <TaskDialog tasks={tasks}>
     <div className="te-split">
       <TaskList tasks={tasks} />
       <div className="te-detail">
