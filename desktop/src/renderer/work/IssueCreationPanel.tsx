@@ -34,6 +34,7 @@ const REFUSED: Record<string, string> = {
   policy_version: "이슈 정책이 바뀌었습니다.",
   template_version: "템플릿이 바뀌었습니다.",
 };
+const DISCARD_QUESTION = "쓰던 이슈는 저장되지 않습니다. 닫을까요?";
 const EMPTY: IssueWriting = { title: "", sections: [], spans: [] };
 const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 const startWriting = ({ intent, title, body, template, requiredSections }: IssueCreationOpened): IssueWriting => intent.state === "prepared"
@@ -46,7 +47,6 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
   onClose(): void;
   openExternal(url: string): void | Promise<void>;
 }) {
-  useUnsavedEditsHold();
   const [opened, setOpened] = useState<IssueCreationOpened | null>(null);
   const [writing, setWriting] = useState(EMPTY);
   const [labelInput, setLabelInput] = useState("");
@@ -117,6 +117,8 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
   const body = composeBody(sections);
   const text = () => editable ? { title, body, spans } : { title: intent?.sharedCopy?.title ?? "", body: intent?.sharedCopy?.body ?? "", spans: [] };
   const dirty = editable && (title !== opened!.title || spans.length > 0 || body !== composeBody(startWriting(opened!).sections));
+
+  useUnsavedEditsHold(dirty ? DISCARD_QUESTION : null);
 
   useEffect(() => {
     setPreview(null);
@@ -220,7 +222,7 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
     setOpened(next);
     setWriting({ ...writing, sections: addMissingSections(sections, startWriting(next).sections) });
   });
-  const close = async () => { if (!dirty || await askConfirm("쓰던 이슈는 저장되지 않습니다. 닫을까요?", "닫기")) onClose(); };
+  const close = async () => { if (!dirty || await askConfirm(DISCARD_QUESTION, "닫기")) onClose(); };
 
   const name = target.owner + "/" + target.repository;
   const draft = preview?.preview ?? null;

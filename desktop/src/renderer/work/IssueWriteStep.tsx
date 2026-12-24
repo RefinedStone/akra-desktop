@@ -105,6 +105,6 @@ export function IssueWriteStep({ opened, writing, body, preview, strict, disable
         </span>;
       })}
     </div>
-    <p className="muted">쓰던 글은 저장하지 않습니다. 닫거나 다른 탭으로 가면 사라집니다.</p>
+    <p className="muted">쓰던 글은 저장하지 않습니다. 이 화면이나 앱을 닫으면 사라집니다.</p>
   </>;
 }

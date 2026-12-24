@@ -2,9 +2,10 @@
 import { askConfirm } from "../design/askConfirm";
 import { isPanelId, type PanelId } from "../extensions/panelDefinitions";
 export type { PanelId } from "../extensions/panelDefinitions";
-import { create } from "zustand";
+import { create, type StoreApi } from "zustand";
 
 import { INITIAL_NAV, type NavEntry, type NavHistory, pushNav } from "./navHistory";
+import { unsavedQuestion } from "./unsavedEdits";
 import { saveDraft, storedDraftRecords } from "./draftStorage";
 import { checkBundle, type FileAttachment } from "../conversation/fileAttachment";
 export { storedDrafts } from "./draftStorage";
@@ -144,8 +145,43 @@ export function chosenTheme(): Theme {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
+let discardAllowed = false;
+
+/** 사용자가 이미 버리겠다고 답했다. `run` 이 바로 하는 패널 변경은 다시 묻지 않는다. */
+export function discardingUnsaved(run: () => void): void {
+  discardAllowed = true;
+  try { run(); } finally { discardAllowed = false; }
+}
+
+/**
+ * 버릴 글이 있는 패널을 바꾸거나 닫기 전에 묻는다. 패널을 바꾸는 곳이 많아서 저장소에서 한 번만 막는다. 함께 바뀌는 보기와 나머지는
+ * 바로 바꾸고 패널만 답을 기다린다. 기다리는 동안 다른 패널을 부르면 마지막 것을 연다.
+ */
+function askBeforeLeavingPanel(store: StoreApi<UiState>): void {
+  const apply = store.setState;
+  let wanted: { panel: PanelId | null } | null = null;
+  const guarded = (partial: Parameters<typeof apply>[0]): void => {
+    const state = store.getState();
+    const change = typeof partial === "function" ? partial(state) : partial;
+    const question = unsavedQuestion();
+    if (question === null || discardAllowed || change.panel === undefined || change.panel === state.panel) { apply(change); return; }
+    apply({ ...change, panel: state.panel, panelMaximized: state.panelMaximized });
+    const asking = wanted !== null;
+    wanted = { panel: change.panel };
+    if (asking) return;
+    void askConfirm(question, "닫기").then((discard) => {
+      const { panel } = wanted!;
+      wanted = null;
+      if (discard) apply({ panel, panelMaximized: false });
+      // 남은 패널과 그사이에 열린 옆 칸이 좁은 창에 함께 있지 않게 한다.
+      else fitSideColumns();
+    });
+  };
+  store.setState = guarded as typeof apply;
+}
+
 const restoredRecords = storedDraftRecords();
-export const useUiStore = create<UiState>(() => ({
+export const useUiStore = create<UiState>((_set, _get, store) => { askBeforeLeavingPanel(store); return ({
   theme: chosenTheme(),
   themeRevision: 0,
   view: "home",
@@ -176,7 +212,7 @@ export const useUiStore = create<UiState>(() => ({
   dotDock: null,
   chatDock: null,
   sendingDotIds: [],
-}));
+}); });
 
 const set = useUiStore.setState;
 
