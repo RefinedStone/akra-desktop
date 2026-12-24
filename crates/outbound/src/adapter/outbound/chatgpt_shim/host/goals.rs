@@ -672,7 +672,12 @@ fn a_goal_turn_is_not_stored_when_the_room_moved_after_the_goal_read_it() {
             .is::<RoomChanged>()
     };
     assert!(refused(&mut host, &read), "the room is busy");
+    let (woken, wakes) = std::sync::mpsc::channel();
+    host.wake_goals = Some(Box::new(move || {
+        let _ = woken.send(());
+    }));
     host.end_turn(&manual, "completed", None);
+    assert!(wakes.try_recv().is_ok(), "the goal host looks again");
     assert!(refused(&mut host, &read), "the last request moved");
     assert!(host.take_started().is_empty());
 

@@ -65,6 +65,9 @@ impl GoalCapability {
 pub trait GoalExecutionPort: Send + Sync {
     /// False while no client and no Web Host can run or observe a turn.
     fn attached(&self) -> bool;
+    /// Calls `wake` when a turn ends or a client joins, so that the host looks at its goals. The backend can hold
+    /// its lock during the call: `wake` only sets a signal. A lost call is safe.
+    fn on_change(&self, wake: Box<dyn Fn() + Send + Sync>);
     /// The backend for one goal operation. Each call locks the backend only for that call, so a slow
     /// operation of the host never blocks a conversation. A new plan is pinned to `owner`.
     fn executor(&self, owner: Option<GoalOwner>) -> Box<dyn GoalExecutorPort + '_>;

@@ -1,6 +1,7 @@
 //! The goal host drives this use case (`goal_host.rs`). Reading the UI never dispatches work.
 mod advance;
 mod handoff;
+mod pace;
 mod pull;
 mod wire;
 use crate::application::port::outbound::goal_port::GoalPullReaderPort;
@@ -323,6 +324,22 @@ impl GoalService {
                     _ => true,
                 }
         })
+    }
+
+    /// One step for the goal host. Returns how long it can wait for the next one.
+    pub fn advance(
+        &self,
+        executor: &mut dyn GoalExecutorPort,
+        now: i64,
+    ) -> Result<std::time::Duration> {
+        let before = self.load()?;
+        self.tick(executor, now)?;
+        Ok(pace::after_step(&before, &self.load()?, now))
+    }
+
+    /// How long the host can wait while no backend can run a turn.
+    pub fn next_look(&self, now: i64) -> Result<std::time::Duration> {
+        Ok(pace::next_look(&self.load()?, now))
     }
 
     pub fn tick(&self, executor: &mut dyn GoalExecutorPort, now: i64) -> Result<()> {

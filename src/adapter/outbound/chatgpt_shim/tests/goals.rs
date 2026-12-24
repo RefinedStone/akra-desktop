@@ -827,7 +827,7 @@ async fn owner_alone_can_tick_an_admitted_goal_but_a_different_matching_account_
 async fn ade_exit_keeps_the_owner_clock_and_restores_both_turns_without_resending() {
     let directory = temp_directory("ade-exit");
     let shim = open_goal_shim(&directory);
-    // Hold the real two-second goal clock until we know the ADE socket has gone away.
+    // Hold the goal clock until we know the ADE socket has gone away.
     let mut ade = connect(&shim).await;
     let opened = request(&mut ade, 1, "thread/start", json!({"akraToolHost":null})).await;
     let thread = opened["result"]["thread"]["id"].clone();
