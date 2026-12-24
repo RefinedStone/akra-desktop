@@ -100,6 +100,10 @@ impl FakeAppServer {
                 "AKRA_FAKE_APP_SERVER_LOG".into(),
                 script.with_extension("log").into_os_string(),
             ),
+            (
+                "AKRA_CONFORMANCE_CWD".into(),
+                std::env::current_dir().unwrap().into_os_string(),
+            ),
             ("PYTHONIOENCODING".into(), "utf-8".into()),
         ];
         if let Some(path) = std::env::var_os("PATH") {
@@ -178,17 +182,74 @@ fn a_failed_stream_on_the_shared_app_server_interrupts_its_turn_over_a_new_conne
             "initialize",
             "initialized",
             "turn/interrupt",
+            // The interrupt answer is not proof, so the turn is read until it shows its end.
+            "thread/read",
+            "thread/read",
         ]
     );
-    let interrupt = &requests.last().unwrap()["params"];
+    let interrupt = &requests[6]["params"];
     assert_eq!(interrupt["threadId"], "started-thread");
     assert_eq!(interrupt["turnId"], turn_id.as_str());
     assert!(
         error
             .to_string()
-            .contains("was interrupted over a new connection"),
+            .contains(&format!("turn {turn_id} has ended")),
         "{error:#}"
     );
+}
+
+#[test]
+fn a_shared_turn_without_proof_of_its_end_is_stopped_again_before_the_next_turn() {
+    let fake = FakeAppServer::start_shared("stream_contract_violation_unreadable");
+    let cwd = std::env::current_dir().unwrap();
+    let (sender, _receiver) = conversation_stream_channel();
+    let error = fake
+        .adapter
+        .run_new_thread_stream(
+            cwd.to_str().unwrap(),
+            "prompt",
+            &[],
+            ConversationTurnOptions::default(),
+            sender,
+        )
+        .expect_err("an unscoped item must fail the stream");
+    assert!(
+        error.to_string().contains("may still be running"),
+        "{error:#}"
+    );
+    let first_run = fake.requests().len();
+
+    let (sender, receiver) = conversation_stream_channel();
+    fake.adapter
+        .run_turn_stream(
+            "started-thread",
+            "prompt",
+            &[],
+            ConversationTurnOptions::default(),
+            sender,
+        )
+        .expect_err("an unscoped item must fail the stream");
+
+    let requests = fake.requests();
+    let interrupted = |requests: &[Value]| {
+        requests
+            .iter()
+            .filter(|request| request["method"] == "turn/interrupt")
+            .map(|request| request["params"].clone())
+            .collect::<Vec<_>>()
+    };
+    let next_start = first_run
+        + requests[first_run..]
+            .iter()
+            .position(|request| request["method"] == "turn/start")
+            .expect("the next turn starts");
+    let first_turn = interrupted(&requests[..first_run]);
+    assert_eq!(first_turn.len(), 1);
+    assert_eq!(interrupted(&requests[first_run..next_start]), first_turn);
+    assert!(receiver.try_iter().any(|event| matches!(
+        event,
+        ConversationStreamEvent::StatusUpdated { text } if text.contains("may still be running")
+    )));
 }
 
 #[test]

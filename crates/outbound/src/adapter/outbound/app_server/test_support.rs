@@ -237,6 +237,9 @@ def send_settings(thread_id, model, cwd):
         },
     })
 
+interrupted_turn = None
+reads_after_interrupt = 0
+
 for line in sys.stdin:
     request = json.loads(line)
     log_request(request)
@@ -335,6 +338,14 @@ for line in sys.stdin:
             record["id"] = "another-thread"
         if scenario == "continuation_cwd_mismatch":
             record["cwd"] = "/other"
+        if scenario == "stream_contract_violation_unreadable" and params.get("includeTurns"):
+            send_error(request_id, "forced thread/read failure")
+            continue
+        if interrupted_turn and params.get("includeTurns"):
+            # The interrupt answer comes before the turn ends.
+            reads_after_interrupt += 1
+            status = "inProgress" if reads_after_interrupt == 1 else "interrupted"
+            record["turns"] = [{"id": interrupted_turn, "items": [], "status": status}]
         send({"id": request_id, "result": {"thread": record}})
     elif method == "thread/start":
         if scenario.startswith("cli_empty_"):
@@ -427,7 +438,7 @@ for line in sys.stdin:
                 },
             },
         })
-        if scenario == "stream_contract_violation":
+        if scenario.startswith("stream_contract_violation"):
             send({"method": "item/completed", "params": {"item": {"id": "unscoped"}}})
             continue
         if scenario != "early_runtime_envelope":
@@ -525,6 +536,7 @@ for line in sys.stdin:
             "result": {},
         })
     elif method == "turn/interrupt":
+        interrupted_turn = params.get("turnId")
         send({
             "id": request_id,
             "result": {},

@@ -48,12 +48,12 @@ mod startup_environment;
 mod steering;
 pub mod thread_transcript;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -73,9 +73,8 @@ use self::planning_worker_skill::PlanningWorkerSkillAdapter;
 use self::protocol::{
     ApprovalPolicyValue, ApprovalsReviewerValue, ReasoningEffortValue, SandboxModeValue,
     ThreadListParams, ThreadResumeParams, ThreadSetNameParams, ThreadStartParams, TurnInputItem,
-    TurnInterruptParams, TurnStartParams, initialize_detail, runtime_configuration_request,
-    sort_and_dedup_warnings, thread_title, to_conversation_snapshot, to_runtime_envelope,
-    to_session_summary,
+    TurnStartParams, initialize_detail, runtime_configuration_request, sort_and_dedup_warnings,
+    thread_title, to_conversation_snapshot, to_runtime_envelope, to_session_summary,
 };
 use self::runtime::{
     RequestFailureOutcome, RequestRuntimeMode, SharedAppServerRuntime, SharedRuntimeOutput,
@@ -143,6 +142,7 @@ const MAX_STREAM_CHANGED_PATHS: usize = 256;
 const MAX_STREAM_PATH_BYTES: usize = 16 * 1024;
 const MAX_SNAPSHOT_MESSAGES: usize = 2_048;
 const MAX_SNAPSHOT_TOTAL_TEXT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_UNFINISHED_SHARED_TURNS: usize = 64;
 fn same_cli_thread_workspace(actual: &str, expected: &str) -> bool {
     actual == expected
         || (Path::new(actual).is_absolute()
@@ -736,6 +736,8 @@ pub struct CodexAppServerAdapter {
     connection_config: AppServerConnectionConfig,
     execution_policy: AppServerExecutionPolicy,
     shared_runtime: Arc<Mutex<SharedAppServerRuntime>>,
+    // 멈췄지만 끝난 증거를 찾지 못한 `(thread id, turn id)` 이다. 같은 thread 의 다음 턴을 시작하기 전에 다시 멈춘다.
+    unfinished_shared_turns: Arc<Mutex<VecDeque<(String, String)>>>,
     turn_interrupt_signal: AppServerTurnInterruptSignal,
     approval_broker: Arc<AppServerApprovalBroker>,
     turn_steer_broker: Arc<AppServerTurnSteerBroker>,
@@ -1085,6 +1087,7 @@ impl CodexAppServerAdapter {
             connection_config,
             execution_policy,
             shared_runtime: Arc::new(Mutex::new(SharedAppServerRuntime::default())),
+            unfinished_shared_turns: Arc::default(),
             turn_interrupt_signal: AppServerTurnInterruptSignal::default(),
             approval_broker: Arc::new(AppServerApprovalBroker::default()),
             turn_steer_broker: Arc::new(AppServerTurnSteerBroker::default()),
@@ -1609,7 +1612,7 @@ impl CodexAppServerAdapter {
 
     /*
      * 함께 쓰는 app-server 의 턴은 이 연결이 끊겨도 끝까지 실행된다. 끝을 보지 못하고 실패한 턴은 새 연결로 멈춘 뒤에
-     * 실패를 알린다. 멈추지 못했으면 아직 실행 중일 수 있다고 적는다.
+     * 실패를 알린다. 끝난 증거를 찾지 못했으면 아직 실행 중일 수 있다고 적는다.
      */
     fn interrupt_unfinished_shared_turn(
         &self,
@@ -1619,7 +1622,13 @@ impl CodexAppServerAdapter {
         let Some((thread_id, turn_id)) = failed_connection.take_unfinished_shared_turn() else {
             return error;
         };
-        let interrupted = AppServerConnection::spawn(
+        let stopped = self.stop_shared_turn(&thread_id, &turn_id);
+        let message = format!("{error}; {stopped}");
+        error.context(message)
+    }
+
+    fn stop_shared_turn(&self, thread_id: &str, turn_id: &str) -> String {
+        let ended = AppServerConnection::spawn(
             self.client_name.clone(),
             self.client_version.clone(),
             self.connection_config.clone(),
@@ -1630,18 +1639,42 @@ impl CodexAppServerAdapter {
         )
         .and_then(|mut connection| {
             connection.initialize()?;
-            connection.interrupt_turn(TurnInterruptParams {
-                thread_id,
-                turn_id: turn_id.clone(),
-            })
+            connection.interrupt_turn_until_ended(thread_id, turn_id)
         });
-        let message = match interrupted {
-            Ok(_) => format!("{error}; turn {turn_id} was interrupted over a new connection"),
-            Err(interrupt_error) => format!(
-                "{error}; turn {turn_id} may still be running because its interrupt over a new connection failed ({interrupt_error})"
-            ),
+        let Err(error) = ended else {
+            return format!("turn {turn_id} has ended; a new connection confirmed it");
         };
-        error.context(message)
+        tracing::warn!(turn_id, %error, "could not confirm the end of a shared app-server turn");
+        let mut unfinished = self.lock_unfinished_shared_turns();
+        if unfinished.len() == MAX_UNFINISHED_SHARED_TURNS {
+            unfinished.pop_front();
+        }
+        unfinished.push_back((thread_id.to_string(), turn_id.to_string()));
+        format!(
+            "turn {turn_id} may still be running because a new connection could not confirm its end ({error})"
+        )
+    }
+
+    fn lock_unfinished_shared_turns(&self) -> MutexGuard<'_, VecDeque<(String, String)>> {
+        self.unfinished_shared_turns
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn stop_earlier_shared_turns(&self, thread_id: &str, event_sender: &ConversationStreamSender) {
+        let mut earlier = Vec::new();
+        self.lock_unfinished_shared_turns()
+            .retain(|(unfinished_thread, turn_id)| {
+                let same_thread = unfinished_thread == thread_id;
+                if same_thread {
+                    earlier.push(turn_id.clone());
+                }
+                !same_thread
+            });
+        for turn_id in earlier {
+            let text = self.stop_shared_turn(thread_id, &turn_id);
+            let _ = event_sender.try_send(ConversationStreamEvent::StatusUpdated { text });
+        }
     }
 
     #[tracing::instrument(level = "trace", skip(self, operation))]
@@ -1805,6 +1838,7 @@ impl CodexAppServerAdapter {
                 anyhow::bail!("worker evidence root cannot change the execution policy");
             }
         }
+        self.stop_earlier_shared_turns(&trace_thread_id, event_sender);
         // Admission is retained through ACK or the complete unknown/error response path.
         let action_guard = start_authorization
             .map(|authorization| authorization.acquire())
