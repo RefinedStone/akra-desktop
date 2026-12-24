@@ -6,16 +6,16 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
 
 use crate::adapter::outbound::git::context_path_evidence::github_origin;
-use crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter;
+use crate::adapter::outbound::git::parallel_worker_commit::{
+    WorktreeError, snapshot_parallel_worker_tree,
+};
 use crate::adapter::outbound::git::repository_state::GitRepositoryStateAdapter;
 use crate::application::port::outbound::github_pr_validation_port::{
     GithubExpectedCheckStatus, GithubPrValidationError, GithubPrValidationErrorClass,
     GithubPrValidationObservationRequest, GithubPrValidationSnapshot, GithubValidationRunStatus,
 };
 use crate::application::port::outbound::goal_port::VerifyGoalAttempt;
-use crate::application::port::outbound::parallel_mode_runtime_port::{
-    ParallelModeRuntimePort, ParallelWorkerTreeRequest,
-};
+use crate::application::port::outbound::parallel_mode_runtime_port::ParallelWorkerTreeRequest;
 use crate::application::port::outbound::repository_state_port::RepositoryStatePort;
 use crate::application::port::task_evidence_projection::TaskEvidencePlanningSnapshot;
 use crate::domain::github_review::{GithubCommitSha, GithubPullRequestTarget};
@@ -40,30 +40,28 @@ pub(super) const RECHECK_MS: i64 = 10_000;
 const CI_CACHE_TIME: Duration = Duration::from_secs(20);
 const MAX_CACHED_REQUESTS: usize = 16;
 
-pub(super) fn workspace_source(workspace: &str) -> Option<TaskEvidenceTree> {
-    let current = GitRepositoryStateAdapter
-        .repository_state(workspace)
-        .ok()??;
-    GitParallelModeRuntimeAdapter::new()
-        .snapshot_parallel_worker_tree(ParallelWorkerTreeRequest {
-            workspace_directory: workspace,
-            expected_branch_name: current.branch.as_deref()?,
-            expected_base_commit_sha: &current.head,
-            expected_head_commit_sha: &current.head,
-        })
-        .ok()
-        .map(|snapshot| TaskEvidenceTree {
+/// 브랜치가 없거나 Git 상태 때문에 거절된 작업 폴더는 다시 읽어도 같다.
+/// 끝없이 다시 확인하지 않고 사용자에게 넘긴다.
+fn workspace_source(workspace: &str) -> Result<TaskEvidenceTree, Evidence> {
+    let Ok(Some(current)) = GitRepositoryStateAdapter.repository_state(workspace) else {
+        return Err(Evidence::Pending);
+    };
+    let Some(branch) = current.branch.as_deref() else {
+        return Err(Evidence::NeedsReview);
+    };
+    match snapshot_parallel_worker_tree(ParallelWorkerTreeRequest {
+        workspace_directory: workspace,
+        expected_branch_name: branch,
+        expected_base_commit_sha: &current.head,
+        expected_head_commit_sha: &current.head,
+    }) {
+        Ok(snapshot) => Ok(TaskEvidenceTree {
             head_commit_sha: snapshot.head_commit_sha,
             tree_sha: snapshot.tree_sha,
             worktree_clean: snapshot.worktree_clean,
-        })
-}
-
-/// 브랜치가 없는 작업 폴더는 다시 읽어도 같다. 끝없이 다시 확인하지 않고 사용자에게 넘긴다.
-pub(super) fn unreadable_source(workspace: &str) -> Evidence {
-    match GitRepositoryStateAdapter.repository_state(workspace) {
-        Ok(Some(state)) if state.branch.is_none() => Evidence::NeedsReview,
-        _ => Evidence::Pending,
+        }),
+        Err(WorktreeError::Refused(_)) => Err(Evidence::NeedsReview),
+        Err(WorktreeError::Failed(_)) => Err(Evidence::Pending),
     }
 }
 
@@ -72,14 +70,17 @@ pub(super) fn matches_source(expected: &TaskEvidenceTree, current: &TaskEvidence
         && (!expected.worktree_clean || expected.head_commit_sha == current.head_commit_sha)
 }
 
-pub(super) fn current_source(workspace: &str, with_github: bool) -> Option<GoalVerificationSource> {
+pub(super) fn current_source(
+    workspace: &str,
+    with_github: bool,
+) -> Result<GoalVerificationSource, Evidence> {
     let tree = workspace_source(workspace)?;
     let github_repository = if with_github {
         github_origin(Path::new(workspace)).ok().flatten()
     } else {
         None
     };
-    Some(GoalVerificationSource {
+    Ok(GoalVerificationSource {
         tree,
         github_repository,
     })

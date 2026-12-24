@@ -222,7 +222,7 @@ pub struct Sample {
     pub activity: Activity,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Evidence {
     Pass,
     Fail(String),

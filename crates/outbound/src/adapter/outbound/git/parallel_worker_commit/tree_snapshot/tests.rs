@@ -184,6 +184,9 @@ fn changing_bytes_between_staging_passes_rejects_the_snapshot_and_preserves_inde
     let index = fs::read(fixture.index_path()).unwrap();
     let error = snapshot_with_hook(fixture.request(), || fs::write(&path, "second\n").unwrap())
         .unwrap_err();
+    let WorktreeError::Failed(error) = error else {
+        panic!("a change during the observation can be read again: {error:?}")
+    };
     assert!(error.contains("changed"), "{error}");
     assert_eq!(fs::read(fixture.index_path()).unwrap(), index);
     assert_eq!(git(&fixture.root, &["rev-parse", "HEAD"]), fixture.base);

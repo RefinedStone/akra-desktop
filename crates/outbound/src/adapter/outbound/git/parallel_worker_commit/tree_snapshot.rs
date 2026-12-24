@@ -38,18 +38,20 @@ pub(crate) fn read_commit_tree(
 
 pub(crate) fn snapshot_parallel_worker_tree(
     request: ParallelWorkerTreeRequest<'_>,
-) -> Result<ParallelWorkerTreeSnapshot, String> {
+) -> Result<ParallelWorkerTreeSnapshot, WorktreeError> {
     snapshot_with_hook(request, || {})
 }
 
 fn snapshot_with_hook(
     request: ParallelWorkerTreeRequest<'_>,
     after_first_stage: impl FnOnce(),
-) -> Result<ParallelWorkerTreeSnapshot, String> {
+) -> Result<ParallelWorkerTreeSnapshot, WorktreeError> {
     if request.workspace_directory.trim().is_empty()
         || request.expected_branch_name.trim().is_empty()
     {
-        return Err("parallel worker tree request is incomplete".into());
+        return Err("parallel worker tree request is incomplete"
+            .to_string()
+            .into());
     }
     ensure_valid_object_id(request.expected_base_commit_sha, "frozen integration base")?;
     ensure_valid_object_id(request.expected_head_commit_sha, "observed HEAD")?;
@@ -59,7 +61,9 @@ fn snapshot_with_hook(
     reject_untracked_special_files(workspace)?;
     let split_index = checked_git_output(workspace, ["rev-parse", "--shared-index-path"], None)?;
     if !split_index.stdout.iter().all(u8::is_ascii_whitespace) {
-        return Err("parallel tree observation does not accept a shared/split index".into());
+        return Err(Refused(
+            "parallel tree observation does not accept a shared/split index".into(),
+        ));
     }
     let mut original = index::OriginalIndex::open(workspace)?;
     let original_status = status(workspace)?;
@@ -76,14 +80,20 @@ fn snapshot_with_hook(
     stage_worker_index(workspace, Some(temporary.path()))?;
     let second_tree = read_tree(workspace, temporary.path())?;
     if first_tree != second_tree {
-        return Err("parallel worker tree changed while being observed".into());
+        return Err("parallel worker tree changed while being observed"
+            .to_string()
+            .into());
     }
     ensure_changed_path_set_unchanged(&paths, &collect_changed_paths(workspace, None)?)?;
     if original_files != inspect_changed_path_metadata(workspace, &paths)?
         || strong_identity != snapshot_changed_identities(workspace, &paths)?
         || original_status != status(workspace)?
     {
-        return Err("parallel worker files changed while observing the evidence tree".into());
+        return Err(
+            "parallel worker files changed while observing the evidence tree"
+                .to_string()
+                .into(),
+        );
     }
     original.verify()?;
     temporary.verify()?;
@@ -99,9 +109,9 @@ fn snapshot_with_hook(
 fn validate_context(
     workspace: &Path,
     request: ParallelWorkerTreeRequest<'_>,
-) -> Result<(), String> {
+) -> Result<(), WorktreeError> {
     crate::git_execution_guard::ensure_host_git_execution_config_safe(workspace)
-        .map_err(|error| error.to_string())?;
+        .map_err(config_guard_error)?;
     ensure_exact_worktree_root(workspace)?;
     reject_pending_git_operation(workspace)?;
     reject_unsafe_index_and_submodule_state(workspace)?;
@@ -120,7 +130,8 @@ fn validate_context(
         workspace,
         request.expected_base_commit_sha,
         request.expected_head_commit_sha,
-    )
+    )?;
+    Ok(())
 }
 
 fn status(workspace: &Path) -> Result<Vec<u8>, String> {

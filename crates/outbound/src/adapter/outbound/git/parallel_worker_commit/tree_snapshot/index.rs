@@ -16,16 +16,16 @@ pub(super) struct OriginalIndex {
 }
 
 impl OriginalIndex {
-    pub(super) fn open(workspace: &Path) -> Result<Self, String> {
+    pub(super) fn open(workspace: &Path) -> Result<Self, WorktreeError> {
         let path = checked_git_text(workspace, ["rev-parse", "--git-path", "index"], None)?;
         let path = absolutize(workspace, Path::new(&path));
-        let parent = path.parent().ok_or("Git index has no parent")?;
+        let parent = path.parent().ok_or("Git index has no parent".to_string())?;
         let directory =
             PinnedPrivateDirectory::pin_ancestors(parent).map_err(|error| error.to_string())?;
         let name = path
             .file_name()
             .and_then(OsStr::to_str)
-            .ok_or("Git index filename is not UTF-8")?
+            .ok_or("Git index filename is not UTF-8".to_string())?
             .to_string();
         directory
             .file_path(&name)
@@ -49,15 +49,18 @@ impl OriginalIndex {
         &self.bytes
     }
 
-    pub(super) fn verify(&mut self) -> Result<(), String> {
+    pub(super) fn verify(&mut self) -> Result<(), WorktreeError> {
         validate_index_file(&self.directory, &self.name, &self.file)?;
         if file_identity(&self.file)? != self.identity
             || read_index(&mut self.file)? != self.bytes
             || file_identity(&self.file)? != self.identity
         {
-            return Err("the real Git index changed during evidence observation".into());
+            return Err("the real Git index changed during evidence observation"
+                .to_string()
+                .into());
         }
-        validate_index_file(&self.directory, &self.name, &self.file)
+        validate_index_file(&self.directory, &self.name, &self.file)?;
+        Ok(())
     }
 }
 
@@ -141,9 +144,11 @@ impl Drop for TemporaryIndex {
     }
 }
 
-fn read_index(file: &mut File) -> Result<Vec<u8>, String> {
+fn read_index(file: &mut File) -> Result<Vec<u8>, WorktreeError> {
     if file.metadata().map_err(|error| error.to_string())?.len() > MAX_INDEX_BYTES {
-        return Err("the Git index exceeds the 16 MiB evidence bound".into());
+        return Err(Refused(
+            "the Git index exceeds the 16 MiB evidence bound".into(),
+        ));
     }
     file.seek(SeekFrom::Start(0))
         .map_err(|error| error.to_string())?;
@@ -152,7 +157,9 @@ fn read_index(file: &mut File) -> Result<Vec<u8>, String> {
         .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
     if bytes.is_empty() || bytes.len() as u64 > MAX_INDEX_BYTES {
-        return Err("the Git index is empty or exceeds the evidence bound".into());
+        return Err("the Git index is empty or exceeds the evidence bound"
+            .to_string()
+            .into());
     }
     Ok(bytes)
 }

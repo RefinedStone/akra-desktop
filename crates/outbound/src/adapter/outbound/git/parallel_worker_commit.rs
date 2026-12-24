@@ -9,7 +9,38 @@ use crate::application::port::outbound::parallel_mode_runtime_port::{
 use crate::{git_subprocess, subprocess};
 
 mod tree_snapshot;
-pub(super) use tree_snapshot::{read_commit_tree, snapshot_parallel_worker_tree};
+use WorktreeError::Refused;
+pub(super) use tree_snapshot::read_commit_tree;
+pub(crate) use tree_snapshot::snapshot_parallel_worker_tree;
+
+/// 거절은 다시 읽어도 같다. 실패는 읽는 중의 변경, 파일, Git 오류이므로 다시 읽을 수 있다.
+#[derive(Debug)]
+pub(crate) enum WorktreeError {
+    Refused(String),
+    Failed(String),
+}
+
+impl From<String> for WorktreeError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl From<WorktreeError> for String {
+    fn from(error: WorktreeError) -> Self {
+        match error {
+            WorktreeError::Refused(message) | WorktreeError::Failed(message) => message,
+        }
+    }
+}
+
+fn config_guard_error(error: anyhow::Error) -> WorktreeError {
+    if error.is::<crate::git_execution_guard::UnsafeGitConfig>() {
+        Refused(error.to_string())
+    } else {
+        WorktreeError::Failed(error.to_string())
+    }
+}
 
 const MAX_GIT_STDOUT_BYTES: usize = 1024 * 1024;
 /// The whole-repository lists grow with the tracked files, not with the change of the worker.
@@ -168,7 +199,7 @@ pub(super) fn prepare_parallel_worker_commit(
 /// The host commit and read-only evidence observer share the same bounded staging
 /// checks. Only the observer selects a private index; submodule recursion always
 /// uses each submodule's own index and never inherits this parent override.
-fn stage_worker_index(workspace: &Path, index: Option<&Path>) -> Result<(), String> {
+fn stage_worker_index(workspace: &Path, index: Option<&Path>) -> Result<(), WorktreeError> {
     let head_gitlinks = gitlink_entries_at_head(workspace)?;
     let changed_paths = collect_changed_paths(workspace, index)?;
     let changed_path_snapshot = inspect_changed_path_metadata(workspace, &changed_paths)?;
@@ -181,17 +212,20 @@ fn stage_worker_index(workspace: &Path, index: Option<&Path>) -> Result<(), Stri
     let staged_path_snapshot = inspect_changed_path_metadata(workspace, &staged_paths)?;
     if staged_path_snapshot != changed_path_snapshot {
         return Err(
-            "parallel worker changed file identity while host staging was in progress".to_string(),
+            "parallel worker changed file identity while host staging was in progress"
+                .to_string()
+                .into(),
         );
     }
     reject_unsafe_index_and_submodule_state(workspace)?;
     if index.is_some() {
         reject_unsafe_index_state_with_index(workspace, index)?;
     }
-    ensure_only_staged_changes_remain(workspace, index)
+    ensure_only_staged_changes_remain(workspace, index)?;
+    Ok(())
 }
 
-fn reject_untracked_special_files(workspace: &Path) -> Result<(), String> {
+fn reject_untracked_special_files(workspace: &Path) -> Result<(), WorktreeError> {
     let ignored = ignored_worktree_paths(workspace)?;
     let mut pending = vec![workspace.to_path_buf()];
     let mut inspected = 0usize;
@@ -201,10 +235,10 @@ fn reject_untracked_special_files(workspace: &Path) -> Result<(), String> {
         for entry in entries {
             inspected = inspected.saturating_add(1);
             if inspected > MAX_WORKTREE_SCAN_ENTRIES {
-                return Err(
+                return Err(Refused(
                     "worker worktree contains too many filesystem entries for safe host staging"
                         .to_string(),
-                );
+                ));
             }
             let entry = entry
                 .map_err(|error| format!("worker worktree entry could not be read: {error}"))?;
@@ -232,10 +266,10 @@ fn reject_untracked_special_files(workspace: &Path) -> Result<(), String> {
             if metadata.is_file() && !metadata_is_link_or_reparse(&metadata) {
                 continue;
             }
-            return Err(format!(
+            return Err(Refused(format!(
                 "host staging allows only regular files or repository symlinks; `{}` has an unsupported type",
                 relative.display()
-            ));
+            )));
         }
     }
     Ok(())
@@ -302,7 +336,7 @@ fn ensure_valid_object_id(value: &str, label: &str) -> Result<(), String> {
     }
 }
 
-fn reject_pending_git_operation(workspace: &Path) -> Result<(), String> {
+fn reject_pending_git_operation(workspace: &Path) -> Result<(), WorktreeError> {
     for marker in [
         "MERGE_HEAD",
         "CHERRY_PICK_HEAD",
@@ -313,9 +347,9 @@ fn reject_pending_git_operation(workspace: &Path) -> Result<(), String> {
         let marker_path = checked_git_text(workspace, ["rev-parse", "--git-path", marker], None)?;
         let marker_path = absolutize(workspace, Path::new(&marker_path));
         if std::fs::symlink_metadata(&marker_path).is_ok() {
-            return Err(format!(
+            return Err(Refused(format!(
                 "host-owned parallel worker commit is blocked by pending Git operation `{marker}`"
-            ));
+            )));
         }
     }
     Ok(())
@@ -427,7 +461,7 @@ fn ensure_bounded_result_history(
     }
 }
 
-fn reject_unsafe_index_and_submodule_state(workspace: &Path) -> Result<(), String> {
+fn reject_unsafe_index_and_submodule_state(workspace: &Path) -> Result<(), WorktreeError> {
     reject_unsafe_index_state(workspace)?;
     let canonical_root = std::fs::canonicalize(workspace)
         .map_err(|error| format!("parallel worker worktree could not be canonicalized: {error}"))?;
@@ -444,14 +478,14 @@ fn reject_unsafe_index_and_submodule_state(workspace: &Path) -> Result<(), Strin
     )
 }
 
-fn reject_unsafe_index_state(workspace: &Path) -> Result<(), String> {
+fn reject_unsafe_index_state(workspace: &Path) -> Result<(), WorktreeError> {
     reject_unsafe_index_state_with_index(workspace, None)
 }
 
 fn reject_unsafe_index_state_with_index(
     workspace: &Path,
     index: Option<&Path>,
-) -> Result<(), String> {
+) -> Result<(), WorktreeError> {
     let unmerged = checked_git_output_with_index(
         workspace,
         ["ls-files", "--unmerged", "-z", "--"],
@@ -459,9 +493,9 @@ fn reject_unsafe_index_state_with_index(
         index,
     )?;
     if !unmerged.stdout.is_empty() {
-        return Err(
+        return Err(Refused(
             "host-owned parallel worker commit is blocked by unmerged index entries".to_string(),
-        );
+        ));
     }
 
     let tagged = git_inventory(workspace, &["ls-files", "-v", "-z", "--"], index)?;
@@ -469,9 +503,9 @@ fn reject_unsafe_index_state_with_index(
     if hidden_entries == 0 {
         Ok(())
     } else {
-        Err(format!(
+        Err(Refused(format!(
             "host-owned parallel worker commit is blocked by {hidden_entries} assume-unchanged or skip-worktree index entry(s)"
-        ))
+        )))
     }
 }
 
@@ -499,10 +533,12 @@ fn inspect_tracked_submodules(
     visited: &mut BTreeSet<PathBuf>,
     inspected_count: &mut usize,
     inspected_path_bytes: &mut usize,
-) -> Result<(), String> {
+) -> Result<(), WorktreeError> {
     let submodule_paths = tracked_gitlink_paths(workspace)?;
     if depth >= MAX_SUBMODULE_DEPTH && !submodule_paths.is_empty() {
-        return Err("tracked submodule nesting exceeds the host commit safety limit".to_string());
+        return Err(Refused(
+            "tracked submodule nesting exceeds the host commit safety limit".to_string(),
+        ));
     }
 
     for relative_path in submodule_paths {
@@ -511,9 +547,9 @@ fn inspect_tracked_submodules(
         if *inspected_count > MAX_TRACKED_SUBMODULES
             || *inspected_path_bytes > MAX_SUBMODULE_PATH_BYTES
         {
-            return Err(
+            return Err(Refused(
                 "tracked submodule inventory exceeds the host commit safety limit".to_string(),
-            );
+            ));
         }
         let relative_path = Path::new(&relative_path);
         if relative_path.is_absolute()
@@ -521,23 +557,25 @@ fn inspect_tracked_submodules(
                 .components()
                 .all(|component| matches!(component, Component::Normal(_)))
         {
-            return Err("Git returned an unsafe tracked submodule path".to_string());
+            return Err(Refused(
+                "Git returned an unsafe tracked submodule path".to_string(),
+            ));
         }
         let submodule_path = workspace.join(relative_path);
         let metadata = match std::fs::symlink_metadata(&submodule_path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => {
-                return Err(format!(
-                    "tracked submodule worktree could not be inspected: {error}"
-                ));
+                return Err(
+                    format!("tracked submodule worktree could not be inspected: {error}").into(),
+                );
             }
         };
         if metadata_is_link_or_reparse(&metadata) || !metadata.is_dir() {
-            return Err(
+            return Err(Refused(
                 "tracked submodule path must be a regular directory inside the leased worktree"
                     .to_string(),
-            );
+            ));
         }
         let mut entries = std::fs::read_dir(&submodule_path)
             .map_err(|error| format!("tracked submodule directory could not be read: {error}"))?;
@@ -557,12 +595,14 @@ fn inspect_tracked_submodules(
             .map_err(|error| format!("tracked submodule could not be canonicalized: {error}"))?;
         if canonical_submodule == canonical_root || !canonical_submodule.starts_with(canonical_root)
         {
-            return Err(
+            return Err(Refused(
                 "tracked submodule worktree resolves outside the leased worktree".to_string(),
-            );
+            ));
         }
         if !visited.insert(canonical_submodule.clone()) {
-            return Err("tracked submodule worktree inventory contains a cycle".to_string());
+            return Err(Refused(
+                "tracked submodule worktree inventory contains a cycle".to_string(),
+            ));
         }
 
         crate::git_execution_guard::ensure_verified_submodule_git_execution_config_safe(
@@ -570,7 +610,7 @@ fn inspect_tracked_submodules(
             &canonical_submodule,
             canonical_root,
         )
-        .map_err(|error| error.to_string())?;
+        .map_err(config_guard_error)?;
         reject_pending_git_operation(&submodule_path)?;
         reject_unsafe_index_state(&submodule_path)?;
         let status = checked_git_output(
@@ -586,10 +626,9 @@ fn inspect_tracked_submodules(
             None,
         )?;
         if !status.stdout.is_empty() {
-            return Err(
+            return Err(Refused(
                 "tracked submodule contains staged, unstaged, untracked, ignored, or nested-submodule changes"
-                    .to_string(),
-            );
+                    .to_string()));
         }
         inspect_tracked_submodules(
             &submodule_path,
@@ -759,7 +798,7 @@ struct ChangedPathMetadataSnapshot {
 fn inspect_changed_path_metadata(
     workspace: &Path,
     paths: &BTreeSet<String>,
-) -> Result<BTreeMap<String, ChangedPathMetadataSnapshot>, String> {
+) -> Result<BTreeMap<String, ChangedPathMetadataSnapshot>, WorktreeError> {
     let mut snapshots = BTreeMap::new();
     let mut total_bytes = 0u64;
     for relative_path in paths {
@@ -769,7 +808,9 @@ fn inspect_changed_path_metadata(
                 .components()
                 .all(|component| matches!(component, Component::Normal(_)))
         {
-            return Err("Git returned an unsafe changed path for host staging".to_string());
+            return Err(Refused(
+                "Git returned an unsafe changed path for host staging".to_string(),
+            ));
         }
         ensure_changed_path_ancestors_are_directories(workspace, relative)?;
         let path = workspace.join(relative);
@@ -789,15 +830,16 @@ fn inspect_changed_path_metadata(
             Err(error) => {
                 return Err(format!(
                     "changed path metadata could not be inspected safely: {error}"
-                ));
+                )
+                .into());
             }
         };
         let (kind, size) = if metadata.file_type().is_symlink() {
             #[cfg(windows)]
             {
-                return Err(
+                return Err(Refused(
                     "host staging rejects Windows symlink or reparse-point paths".to_string(),
-                );
+                ));
             }
             #[cfg(not(windows))]
             {
@@ -807,22 +849,22 @@ fn inspect_changed_path_metadata(
             reject_changed_path_hardlinks(&path, &metadata)?;
             (ChangedPathKind::Regular, metadata.len())
         } else {
-            return Err(format!(
+            return Err(Refused(format!(
                 "host staging allows only regular files or repository symlinks; `{relative_path}` has an unsupported type"
-            ));
+            )));
         };
         if size > MAX_CHANGED_FILE_BYTES {
-            return Err(format!(
+            return Err(Refused(format!(
                 "host staging rejects `{relative_path}` because it exceeds the 64 MiB per-file limit"
-            ));
+            )));
         }
         total_bytes = total_bytes
             .checked_add(size)
             .ok_or_else(|| "host staging changed-file byte count overflowed".to_string())?;
         if total_bytes > MAX_CHANGED_TOTAL_BYTES {
-            return Err(
+            return Err(Refused(
                 "host staging rejects changes that exceed the 256 MiB aggregate limit".to_string(),
-            );
+            ));
         }
         snapshots.insert(
             relative_path.clone(),
@@ -839,7 +881,7 @@ fn inspect_changed_path_metadata(
 fn ensure_changed_path_ancestors_are_directories(
     workspace: &Path,
     relative_path: &Path,
-) -> Result<(), String> {
+) -> Result<(), WorktreeError> {
     let mut current = workspace.to_path_buf();
     let component_count = relative_path.components().count();
     for component in relative_path
@@ -853,35 +895,42 @@ fn ensure_changed_path_ancestors_are_directories(
             Err(error) => {
                 return Err(format!(
                     "changed path ancestor could not be inspected safely: {error}"
-                ));
+                )
+                .into());
             }
         };
         if !metadata.is_dir() || metadata_is_link_or_reparse(&metadata) {
-            return Err(
+            return Err(Refused(
                 "host staging rejects changed paths below symlink or reparse-point ancestors"
                     .to_string(),
-            );
+            ));
         }
     }
     Ok(())
 }
 
 #[cfg(unix)]
-fn reject_changed_path_hardlinks(path: &Path, metadata: &std::fs::Metadata) -> Result<(), String> {
+fn reject_changed_path_hardlinks(
+    path: &Path,
+    metadata: &std::fs::Metadata,
+) -> Result<(), WorktreeError> {
     use std::os::unix::fs::MetadataExt;
 
     if metadata.nlink() == 1 {
         Ok(())
     } else {
-        Err(format!(
+        Err(Refused(format!(
             "host staging rejects hard-linked file `{}`",
             path.display()
-        ))
+        )))
     }
 }
 
 #[cfg(windows)]
-fn reject_changed_path_hardlinks(path: &Path, _metadata: &std::fs::Metadata) -> Result<(), String> {
+fn reject_changed_path_hardlinks(
+    path: &Path,
+    _metadata: &std::fs::Metadata,
+) -> Result<(), WorktreeError> {
     let file = std::fs::File::open(path)
         .map_err(|error| format!("changed Windows file could not be opened safely: {error}"))?;
     let links = crate::private_fs::windows_file_link_count(&file)
@@ -889,10 +938,10 @@ fn reject_changed_path_hardlinks(path: &Path, _metadata: &std::fs::Metadata) -> 
     if links == 1 {
         Ok(())
     } else {
-        Err(format!(
+        Err(Refused(format!(
             "host staging rejects hard-linked file `{}`",
             path.display()
-        ))
+        )))
     }
 }
 
@@ -900,7 +949,7 @@ fn reject_changed_path_hardlinks(path: &Path, _metadata: &std::fs::Metadata) -> 
 fn reject_changed_path_hardlinks(
     _path: &Path,
     _metadata: &std::fs::Metadata,
-) -> Result<(), String> {
+) -> Result<(), WorktreeError> {
     Ok(())
 }
 
@@ -936,7 +985,7 @@ fn changed_path_identity(path: &Path, metadata: &std::fs::Metadata) -> Result<St
 fn reject_external_filters_for_changed_paths(
     workspace: &Path,
     index: Option<&Path>,
-) -> Result<(), String> {
+) -> Result<(), WorktreeError> {
     let paths = collect_changed_paths(workspace, index)?;
     if paths.is_empty() {
         return Ok(());
@@ -959,7 +1008,7 @@ fn reject_external_filters_for_changed_paths(
 fn collect_changed_paths(
     workspace: &Path,
     index: Option<&Path>,
-) -> Result<BTreeSet<String>, String> {
+) -> Result<BTreeSet<String>, WorktreeError> {
     let mut paths = BTreeSet::new();
     for args in [
         vec![
@@ -996,11 +1045,13 @@ fn collect_changed_paths(
     Ok(paths)
 }
 
-fn enforce_changed_path_limits(paths: &BTreeSet<String>) -> Result<(), String> {
+fn enforce_changed_path_limits(paths: &BTreeSet<String>) -> Result<(), WorktreeError> {
     if paths.len() > MAX_CHANGED_PATHS
         || paths.iter().map(String::len).sum::<usize>() > MAX_CHANGED_PATH_BYTES
     {
-        return Err("parallel worker changed too many paths for safe host staging".to_string());
+        return Err(Refused(
+            "parallel worker changed too many paths for safe host staging".to_string(),
+        ));
     }
     Ok(())
 }
@@ -1020,7 +1071,7 @@ fn reject_external_filters_for_batch(
     workspace: &Path,
     paths: &[&str],
     index: Option<&Path>,
-) -> Result<(), String> {
+) -> Result<(), WorktreeError> {
     let mut args = vec!["check-attr", "-z", "filter", "--"];
     args.extend(paths.iter().copied());
     let output = checked_git_output_with_index(workspace, args, None, index)?;
@@ -1028,29 +1079,38 @@ fn reject_external_filters_for_batch(
     let mut chunks = fields.chunks_exact(3);
     for chunk in &mut chunks {
         if chunk[1] != "filter" {
-            return Err("Git filter attribute inspection returned an invalid response".to_string());
+            return Err(
+                "Git filter attribute inspection returned an invalid response"
+                    .to_string()
+                    .into(),
+            );
         }
         if !matches!(chunk[2].as_str(), "unspecified" | "unset") {
-            return Err(format!(
+            return Err(Refused(format!(
                 "host staging blocked because `{}` activates Git filter `{}`; commit this path manually after reviewing the filter",
                 chunk[0], chunk[2]
-            ));
+            )));
         }
     }
     if !chunks.remainder().is_empty() {
-        return Err("Git filter attribute inspection returned a truncated response".to_string());
+        return Err(
+            "Git filter attribute inspection returned a truncated response"
+                .to_string()
+                .into(),
+        );
     }
     Ok(())
 }
 
-fn parse_nul_paths(output: &[u8]) -> Result<Vec<String>, String> {
+fn parse_nul_paths(output: &[u8]) -> Result<Vec<String>, WorktreeError> {
     let mut values = Vec::new();
     for field in output
         .split(|byte| *byte == 0)
         .filter(|field| !field.is_empty())
     {
-        let value = std::str::from_utf8(field)
-            .map_err(|_| "parallel worker changed a path that is not valid UTF-8".to_string())?;
+        let value = std::str::from_utf8(field).map_err(|_| {
+            Refused("parallel worker changed a path that is not valid UTF-8".to_string())
+        })?;
         values.push(value.to_string());
     }
     Ok(values)
@@ -1492,7 +1552,7 @@ mod tests {
 
         assert_eq!(deleted_paths.len(), MAX_CHANGED_PATHS + 1);
         assert_eq!(
-            enforce_changed_path_limits(&deleted_paths),
+            enforce_changed_path_limits(&deleted_paths).map_err(String::from),
             Err("parallel worker changed too many paths for safe host staging".to_string())
         );
     }
