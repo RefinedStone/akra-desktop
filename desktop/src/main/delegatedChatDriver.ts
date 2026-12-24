@@ -218,7 +218,6 @@ export class DelegatedChatDriver {
         const [nextId, prompt] = this.queued.entries().next().value!;
         this.queued.delete(nextId);
         this.start(service, nextId, prompt);
-        if (nextId === id) return PENDING;
         return PENDING;
       }
       if (this.queued.has(id)) return PENDING;
