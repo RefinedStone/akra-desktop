@@ -192,7 +192,10 @@ export function planDev(input) {
     if (policy.globalPaths.some(prefix => matches(file, prefix)) || CARGO_INPUT.test(file)) {
       globalChange = true; nodeScope = 'all'; broadened.push(file); continue;
     }
-    if (policy.nodePrefixes.some(prefix => matches(file, prefix))) { nodeScope = mergeNodeScope(nodeScope, 'desktop'); continue; }
+    if (policy.nodePrefixes.some(prefix => matches(file, prefix))) {
+      // Only the full Node surface installs the packaging dependencies.
+      nodeScope = mergeNodeScope(nodeScope, matches(file, 'desktop/packaging/') ? 'all' : 'desktop'); continue;
+    }
     if (DOCS.some(prefix => matches(file,prefix)) && (/\.(md|rst|txt|adoc|png|svg|jpe?g|webp|gif)$/i.test(file) || file === 'LICENSE')) { docs.push(file); continue; }
     const snapshots = change.status[0] === 'A' ? [head] : change.status[0] === 'D' ? [base] : [base,head];
     const owners = unique(snapshots.map(s => owner(file,s)).filter(Boolean));

@@ -75,6 +75,8 @@ test('bootstrap requires the whole after tier even for an empty diff',()=>{
 test('desktop-only changes avoid Rust while shared protocol changes broaden',()=>{
   const p=planDev(input(changed('desktop/src/renderer/App.tsx')));assert.deepEqual(p.requiredLanes,['node']);assert.equal(p.nodeScope,'desktop');
   assert.equal(planDev(input(changed('desktop/src/shared/protocol/api.ts'))).globalChange,true);
+  const packaging=planDev(input(changed('desktop/packaging/package-sbom.mjs')));
+  assert.deepEqual(packaging.requiredLanes,['node']);assert.equal(packaging.nodeScope,'all');
 });
 
 const npmVerificationFiles = [

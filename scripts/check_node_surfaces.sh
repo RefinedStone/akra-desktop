@@ -56,6 +56,10 @@ node --test \
   scripts/*.test.mjs
 python3 -I -B scripts/sonar-unpack-report.test.py
 
+printf '\n==> tech blog worker tests\n'
+python3 -I -B tests/test_tech_blog.py
+python3 -I -B tests/test_tech_blog_studio.py
+
 printf '\n==> admin browser behavior tests\n'
 node --test assets/admin/scripts/*.test.mjs
 
@@ -100,6 +104,10 @@ npm --prefix desktop test
 
 printf '\n==> desktop build\n'
 npm --prefix desktop run build
+
+printf '\n==> desktop package SBOM tests\n'
+npm --prefix desktop/packaging ci --ignore-scripts
+npm --prefix desktop/packaging test
 
 printf '\n==> admin offline asset policy\n'
 if rg -n 'https?://|//(cdnjs|unpkg|esm\.sh|fastly\.jsdelivr)' \
