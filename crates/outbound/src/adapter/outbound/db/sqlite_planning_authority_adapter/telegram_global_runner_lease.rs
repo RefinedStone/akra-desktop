@@ -37,6 +37,9 @@ const MAX_OWNER_TOKEN_BYTES: usize = 128;
 const MAX_PROCESS_START_IDENTITY_BYTES: usize = 256;
 const MAX_WORKSPACE_BYTES: usize = 16 * 1024;
 const COMPLETED_UPDATE_RETENTION_OFFSET: i64 = 511;
+/// Telegram restarts the update numbers at a random value after a week without an update, and it
+/// keeps an unread update for one day. An older cursor protects nothing and can hide new messages.
+const CURSOR_LIFETIME_DAYS: i64 = 7;
 
 /// SQLite implementation of the machine-wide Telegram stream gate.
 #[derive(Debug, Clone, Default)]
@@ -499,6 +502,7 @@ impl TelegramUpdateLedgerPort for SqliteTelegramGlobalRunnerLeaseAdapter {
             transaction.commit()?;
             return Ok(TelegramUpdateClaimDecision::AlreadyCompleted);
         }
+        forget_expired_sequence(&transaction, stream_key)?;
         let existing = transaction
             .query_row(
                 "SELECT update_state FROM telegram_global_update_inbox
@@ -788,17 +792,35 @@ fn checked_next_offset(update_id: i64) -> Result<i64> {
         .context("Telegram update cursor overflowed")
 }
 
+fn cursor_expiry() -> String {
+    (Utc::now() - chrono::Duration::days(CURSOR_LIFETIME_DAYS)).to_rfc3339()
+}
+
+/// The finished updates of an expired sequence must not hide the same numbers of the new one.
+fn forget_expired_sequence(transaction: &Transaction<'_>, stream_key: &str) -> Result<()> {
+    transaction.execute(
+        "DELETE FROM telegram_global_update_inbox
+         WHERE stream_key = ?1 AND update_state = 'completed'
+           AND EXISTS (SELECT 1 FROM telegram_global_update_streams
+                       WHERE stream_key = ?1 AND updated_at <= ?2)",
+        params![stream_key, cursor_expiry()],
+    )?;
+    Ok(())
+}
+
 fn load_global_cursor(transaction: &Transaction<'_>, stream_key: &str) -> Result<Option<i64>> {
     transaction
         .query_row(
-            "SELECT next_offset FROM telegram_global_update_streams WHERE stream_key = ?1",
-            [stream_key],
+            "SELECT next_offset FROM telegram_global_update_streams
+             WHERE stream_key = ?1 AND updated_at > ?2",
+            params![stream_key, cursor_expiry()],
             |row| row.get(0),
         )
         .optional()
         .context("failed to load global Telegram cursor")
 }
 
+/// `updated_at` is the time of the last move, not of the last poll. It gives the age of the cursor.
 fn persist_global_cursor(
     transaction: &Transaction<'_>,
     stream_key: &str,
@@ -809,10 +831,11 @@ fn persist_global_cursor(
         "INSERT INTO telegram_global_update_streams (stream_key, next_offset, updated_at)
          VALUES (?1, ?2, ?3)
          ON CONFLICT(stream_key) DO UPDATE SET
-             next_offset = MAX(telegram_global_update_streams.next_offset, excluded.next_offset),
-             updated_at = CASE WHEN excluded.next_offset >= telegram_global_update_streams.next_offset
-                               THEN excluded.updated_at ELSE telegram_global_update_streams.updated_at END",
-        params![stream_key, next_offset, updated_at],
+             next_offset = excluded.next_offset, updated_at = excluded.updated_at
+         WHERE excluded.next_offset > telegram_global_update_streams.next_offset
+            OR (excluded.next_offset < telegram_global_update_streams.next_offset
+                AND telegram_global_update_streams.updated_at <= ?4)",
+        params![stream_key, next_offset, updated_at, cursor_expiry()],
     )?;
     Ok(())
 }
@@ -2120,6 +2143,75 @@ mod tests {
                 .expect("completed update should remain globally fenced"),
             TelegramUpdateClaimDecision::AlreadyCompleted
         );
+    }
+
+    #[test]
+    fn a_week_without_updates_accepts_a_new_lower_number_sequence() {
+        let fixture = Fixture::new("restarted-numbers");
+        let adapter = fixture.adapter();
+        let (workspace, stream_key, owner) = (&fixture.first_workspace, "bot-id:777014", "owner");
+        adapter
+            .try_acquire_global_runner_lease(
+                workspace,
+                stream_key,
+                owner,
+                std::process::id(),
+                300,
+                TelegramWorkspaceBindingPolicy::Preserve,
+            )
+            .expect("runner should acquire");
+        let run = |update_id| {
+            let decision = adapter
+                .claim_update(workspace, stream_key, owner, update_id)
+                .expect("update should be claimed");
+            assert_eq!(decision, TelegramUpdateClaimDecision::Execute);
+            adapter
+                .complete_update(workspace, stream_key, owner, update_id)
+                .expect("update should complete")
+        };
+        let poll = |offset| {
+            adapter
+                .advance_cursor(workspace, stream_key, owner, offset)
+                .expect("cursor should load")
+        };
+        let age_cursor = |days| {
+            let moved_at = (Utc::now() - chrono::Duration::days(days)).to_rfc3339();
+            Connection::open(&fixture.store)
+                .expect("store should open")
+                .execute(
+                    "UPDATE telegram_global_update_streams SET updated_at = ?1",
+                    [moved_at],
+                )
+                .expect("cursor should age");
+        };
+        assert_eq!(run(10), Some(11));
+        assert_eq!(run(999), Some(1000));
+
+        // A quiet runner polls all the time. A poll must not make the cursor look new.
+        age_cursor(6);
+        assert_eq!(poll(Some(1000)), Some(1000));
+        assert_eq!(
+            adapter
+                .claim_update(workspace, stream_key, owner, 10)
+                .expect("a recent cursor should answer"),
+            TelegramUpdateClaimDecision::AlreadyCompleted
+        );
+        age_cursor(8);
+        assert_eq!(poll(Some(1000)), None);
+
+        // The new sequence can use a number that the old one already used.
+        assert_eq!(run(10), Some(11));
+        assert_eq!(poll(None), Some(11));
+        assert_eq!(
+            adapter
+                .claim_update(workspace, stream_key, owner, 10)
+                .expect("the new sequence should be protected"),
+            TelegramUpdateClaimDecision::AlreadyCompleted
+        );
+
+        // The discard at the start of the bot also moves an expired cursor to the lower number.
+        age_cursor(8);
+        assert_eq!(poll(Some(5)), Some(5));
     }
 
     #[test]
