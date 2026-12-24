@@ -422,6 +422,7 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
   extensions?: RepositoryExtensions; localExtensions?: RepositoryExtensions; chooseFolder?: () => Promise<void>; readAuxiliaryUsage?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null> } = {}) {
   const settings = useSettings();
   const theme = useUiStore((state) => state.theme);
+  const barScale = useZoomFactor("topbar");
   const close = () => useUiStore.setState({ overlay: null });
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -489,7 +490,7 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
         }
       }}>
       <div className="dialog settings" data-testid="settings">
-        <header>
+        <header style={{ "--bar-scale": barScale } as React.CSSProperties}>
           <strong>설정</strong>
           <button type="button" className="icon-button" title="닫기" onClick={close}>
             <Icon name="close" />
