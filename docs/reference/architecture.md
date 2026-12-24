@@ -757,141 +757,16 @@ Subprocesses use `crates/platform/src/subprocess.rs`. Linux uses process-group p
 containment, Windows uses a kill-on-close Job, and other Unix targets guarantee only process-group
 containment. Same-user hostile racing remains outside the filesystem-only threat boundary.
 
-## TUI Ownership
+## Transcript Privacy Projection
 
-> Historical: the fullscreen adapter was removed in #3553. This section describes the
-> old design for migration and does not prescribe current development.
+The app-server protocol adapter projects the user messages of a loaded thread. It recognizes only
+Akra's exact generated main-session prompt document and maps it back to the final operator
+`user-prompt`, preferring a nested manual-intake `original-user-prompt`. Unrecognized or malformed
+text is preserved. Internal execution, reporting, and task-authority sections never become transcript
+messages or session-preview copy.
 
-TUI changes must keep state/reducer, controller/effect, projection/copy, theme/chrome,
-rendering/layout, and terminal-adapter responsibilities separate. Visual tokens belong behind
-`AkraTheme`; conversation and operational streams remain inside one app-owned fullscreen viewport.
-
-Every actual shell-overlay identity change is emitted by the reducer as one typed
-`ShellOverlayTransition` containing its `from`, `to`, and exit mode. The root TUI coordinator
-installs the reduced state and then sends that transition to the sole overlay-cleanup owner, whose
-matches enumerate every `ShellOverlay` and both `Suspend`/`Exit` modes without a wildcard.
-Entering `Approval` suspends cleanup and preserves the departed overlay's local state.
-`DirectionsMaintenance` and the read-only `WorkCenter` are the only overlays restored after
-approval closes; other approval interruptions return to hidden chrome without erasing their
-in-flight local state. Explicit close only dispatches `OverlayClosed`; all exit cleanup is derived
-once from the returned transition.
-
-The fullscreen conversation path combines adapter-local UI state with one owned
-`RevisionedPlanningParallelProjection` from `revisioned_planning_parallel_projection()` into an
-immutable `ConversationScreenModel`. The terminal transaction captures that narrow Core projection
-once; it does not clone the broader `AppSnapshot` or its startup, session-catalog, and conversation
-payloads for a frame. `ConversationViewModel.messages` is the single canonical transcript; streaming
-assistant items update their `item_id` row in place and tool rows append immediately. A single owned
-projection derived from the screen model is painted by the terminal transaction. Tail status, planning, parallel,
-queue, GitHub, transcript, layout, animation, and prompt-focus helpers do not receive
-`NativeTuiApp` or application service handles. Conversation semantic state stores messages, not
-cached Ratatui `Line` values.
-
-Transcript projection carries a typed `ConversationTranscriptLineSurface` beside the existing
-selection metadata. Submitted user rows are projected as `UserPrompt`; wrapping copies that surface
-onto every visual row, and the renderer applies only the semantic `AkraTheme` background. This keeps
-compact prompt-card styling out of canonical conversation state and avoids rediscovering ownership
-from rendered `You:` text.
-
-The same transaction captures parallel mode, in-flight effect, supervisor inspection, withheld
-reason, the typed owned unsettled-cleanup notice projection, and event-stream facts once. The
-`ConversationScreenModel` combines those facts without mutating conversation state, and pure draw
-consumes the result. Supersession row planning, app-owned stream geometry, prompt lock, animation,
-and drawing consume that immutable projection instead of reacquiring the control-plane
-mutex or sampling another clock. High-frequency prompt, pulse, and scheduler checks share a
-panel-only projection and do not clone transcript or event-stream rows.
-
-Focused Supersession and the task composer share one alternate-screen transaction. While the
-supervisor projection is loading, the board hides and locks the composer and preserves its draft.
-After loading, layout planning reserves a composer tail and prompt focus becomes active even when
-the board is displaying a readiness blocker. Explicit board controls are consumed first; with an
-empty composer, board navigation and lane inspection also retain ownership. Every unhandled key,
-and all navigation or `Enter` once task text exists, continues through the ordinary composer
-pipeline. Hidden Supersession while parallel mode remains enabled is passive and leaves the
-composer available. Lane selection stores stable slot/session identities and resolves them against
-each new snapshot, so refresh reorder cannot silently move focus to another worker. The selected
-lane separates typed commit, validation, PR, review, integration, remote-verification, and cleanup
-gates; absence of an owned fact remains `unknown`.
-
-Before `Terminal::draw`, the transaction combines the conversation projection and exactly one
-active overlay into an owned `FullscreenShellFrameModel`. Its `FullscreenInspectionFrameModel` variant owns
-the view, widget-local state, geometry-dependent scroll decisions, and expected feedback baseline.
-`ShellRuntime` samples Client Runtime once into `ConversationProjectionFrameInput`; the UI capture
-boundary then lowers the four private app slices into feature-specific conversation, startup,
-session, selection, planning, and directions frame inputs. Production `shell_presentation/**`
-builders cannot accept `NativeTuiApp`; test-only app wrappers are excluded from the production
-contract by the architecture guard.
-The capture boundary may read UI-local state but cannot reacquire Core, application services, the
-parallel control plane, or outbound I/O. Production `shell_rendering.rs` and
-`shell_rendering/**` consume only this owned frame model, mutate only Ratatui's `Frame`, and return
-an `FullscreenFrameRenderReceipt`; they cannot receive `NativeTuiApp`, dispatch commands, sample
-clocks, or retain adapter state.
-
-The terminal transaction commits a render receipt only after the draw and post-draw terminal-size
-and resize-epoch checks succeed. Receipt application compares the captured baseline before applying activity, editor,
-help, approval, session-list, or queue-hit-area feedback, so an older frame cannot overwrite a
-newer UI edit.
-
-Transcript drag selection is adapter-local UI state. The renderer records the exact stable Ratatui
-cell map in that same receipt; pointer input reduces against the committed map and queues a typed
-terminal effect. The thin terminal frontend alone encodes clipboard text as OSC 52 (including tmux
-passthrough) and owns the unconditional Crossterm mouse-reporting lifecycle. Clipboard payloads and
-selection geometry never enter Core, application authority, or durable conversation state.
-The frontend may coalesce only consecutive mouse-drag coordinates before reduction; button,
-keyboard, resize, and focus ordering remain lossless. An active selection owns `Ctrl+C` before the
-conversation-intent reducer interprets that key as stop, navigation, or exit.
-
-The app-server protocol adapter owns one additional privacy projection for snapshot hydration. It
-recognizes only Akra's exact generated main-session prompt document and maps it back to the final
-operator `user-prompt`, preferring a nested manual-intake `original-user-prompt`. Unrecognized or
-malformed text is preserved, and internal execution/reporting/task-authority sections never become
-canonical TUI transcript messages or session-preview copy.
-
-Activity frame capture joins retained progressive payloads with the Core-published item-lifecycle
-snapshot through exact item identity and authoritative consistency records. The resulting owned
-frame carries typed outcome, summary, elapsed time, and wait reason; presentation must not infer
-these facts from prose. The adapter keeps only weak references to both immutable snapshots, and the
-render receipt owns row hit areas so keyboard and mouse folding update the same bounded expansion
-state without making rendering an input authority.
-
-Session frame capture creates one owned `SessionOverlayScreenModel` before presentation. The model
-combines the Core-published catalog projection with workspace, committed and edited query, project
-filter, one page projection, stable selected thread identity, page-local selected index, rename
-editor state, warnings, and key availability. Page projection and selection repair run once;
-list/detail/warning/key builders and renderers cannot reread `NativeTuiApp` or services. Capture
-builds the owned overlay view and frame-local Ratatui `ListState`; only a stable render receipt may
-compare-and-apply the resulting state. Repeated redraw and resize do not dispatch catalog work or
-call services.
-
-Core is the sole session-catalog admission and correlation authority. The adapter emits typed
-ensure-loaded or explicit-refresh intent without writing `Loading` or suppressing duplicates from
-its display copy. Core applies settled-state policy, coalesces the exact in-flight workspace and
-limit, and publishes every accepted `Loading` transition with a full generation/workspace/limit
-correlation. `SessionState` is only the adapter projection of those Core events. A Core-accepted
-rename always applies its semantic catalog and active-stream projection; an exact local pending
-receipt controls only editor, feedback, selection, and status settlement.
-
-The auto-follow turn-budget overlay keeps only an active, uncommitted edit draft. When the editor
-is closed, status and review presentation read the canonical policy from the Core conversation
-runtime snapshot; the adapter does not retain or reverse-sync a second budget value. Manual and
-auto-follow turn submission are admitted against that same snapshot. An automatic submission must
-consume the exact settled post-turn correlation once; an uncorrelated, stale, duplicate, paused, or
-budget-ineligible request is rejected before a provider effect starts.
-
-Planning-worker diagnostics retain the domain `PlanningWorkerPanelState` inside a sealed,
-read-only Core projection from the Core-started post-turn event through asynchronous completion and
-the screen model. Only accepted Core start/completion or conversation `Idle | Loading` lifecycle
-events can replace/reset that projection; draft/session UI intent cannot clear it optimistically.
-TUI presentation derives labels and content visibility without an adapter-owned status DTO or
-round-trip mapper.
-
-The detailed, test-guarded contract is
+The fullscreen TUI was removed in #3553. Its old design is in
 [TUI Layered Architecture](../design/07-tui-layered-architecture-and-aesthetic-contract.md).
-
-Parallel events use one app-owned `ParallelLiveStreamModel`. Frame capture finalizes its viewport
-geometry before draw, and `render_fullscreen_parallel_event_stream` receives only that typed model.
-There is no host delivery frontier, durable/live split, transcript handoff, or history insertion
-strategy in the production TUI.
 
 ## Forbidden Directions and Gates
 
@@ -1040,7 +915,7 @@ strategy in the production TUI.
 - The issue template convention (`domain/issue_template`) comes only from `IssueTemplateService`.
   A missing, unreadable, or invalid template and an unsupported required input are separate
   results; callers must not treat them as "no requirement". A draft keeps the template version
-  (content SHA-256), and `check_issue_template_version` asks for review when it changed.
+  (content SHA-256), and `issue_publish` refuses an approval that has a different version.
   On Windows, the template-specific reader pins local repository paths, verifies file identity
   and ACLs, rejects reparse points and hard links, and retains the 1 MiB UTF-8 limit. It does not
   enable the generic planning/Vault filesystem adapter. See
@@ -1062,4 +937,4 @@ cargo fmt --all -- --check
 cargo test --locked
 ```
 
-Run `bash scripts/check_native_pr.sh` for broad native/TUI changes.
+Run `bash scripts/check_native_pr.sh` for broad native changes.
