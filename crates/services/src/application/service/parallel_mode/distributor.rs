@@ -1902,6 +1902,8 @@ impl ParallelModeDistributorService {
         if matches!(missing_handoff_recovery, MissingHandoffRecovery::Disabled) {
             return Ok(());
         }
+        let mut queued = false;
+        let mut first_error = None;
         for (_, session_key, lease) in missing_commit_ready_queue_candidates(context) {
             let enqueue = match missing_handoff_recovery {
                 MissingHandoffRecovery::Disabled => unreachable!(
@@ -1914,13 +1916,22 @@ impl ParallelModeDistributorService {
                     self.enqueue_workspace_commit_ready_result_for_lease_guarded(&lease, permit)
                 }
             };
-            enqueue.map_err(|error| {
-                    format!(
-                        "commit-ready distributor enqueue recovery failed for session `{session_key}`: {error}"
-                    )
-                })?;
+            match enqueue {
+                Ok(item) => queued |= item.is_some(),
+                Err(error) => {
+                    first_error.get_or_insert_with(|| {
+                        format!(
+                            "commit-ready distributor enqueue recovery failed for session `{session_key}`: {error}"
+                        )
+                    });
+                }
+            }
         }
-        Ok(())
+        // 넣지 못한 후보는 commit-ready로 남으므로 queue가 다시 비면 그 오류가 보고된다.
+        match first_error {
+            Some(error) if !queued => Err(error),
+            _ => Ok(()),
+        }
     }
 
     pub(super) fn pending_commit_ready_recovery_signature(
