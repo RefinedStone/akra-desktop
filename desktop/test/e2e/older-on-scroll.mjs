@@ -1,0 +1,120 @@
+// 화면 시험: 대화를 위로 올리면 이전 턴을 저절로 읽고, 보던 글은 제자리에 있다. 턴을 보내지 않는다 (가짜 Gateway).
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const userData = await mkdtemp(join(tmpdir(), "akra-older-on-scroll-"));
+const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+const turns = Array.from({ length: 30 }, (_, index) => 30 - index).map((number) => ({
+  id: `turn-${number}`, status: "completed", error: null, startedAt: null, completedAt: null, durationMs: null,
+  // 턴의 높이가 서로 다르다.
+  items: [{ type: "agentMessage", id: `a-${number}`, phase: null, text: Array.from({ length: 5 + (number % 7) * 6 }, (_, line) => `turn ${number} line ${line}`).join("\n\n") }],
+}));
+const reads = [];
+let held = Promise.withResolvers();
+let fail = false;
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method, params) {
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, turns: [] } } };
+    if (method !== "thread/turns/list") return undefined;
+    const from = Number(params.cursor ?? 0);
+    reads.push(from);
+    if (fail) return { error: { code: -32000, message: "읽기 실패" } };
+    return { ...(from > 0 ? { replyAfter: held.promise } : {}),
+      result: { data: turns.slice(from, from + 10), nextCursor: from + 10 < turns.length ? String(from + 10) : null, backwardsCursor: null } };
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(10_000);
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByText("turn 30 line 16", { exact: true }).waitFor();
+  const conversation = page.getByTestId("conversation");
+  await page.waitForTimeout(300);
+  assert.deepEqual(reads, [0], "opening a conversation reads one page");
+  /** 휠처럼 조금씩 위로 올린다. `until` 이 참이면 멈춘다. */
+  const scrollUp = async (until) => {
+    for (let step = 0; step < 200 && !until(); step += 1) {
+      await conversation.evaluate((element) => { element.scrollTop -= 240; });
+      await page.waitForTimeout(30);
+    }
+  };
+  const line = page.getByText("turn 21 line 0", { exact: true });
+  const top = () => line.evaluate((element) => element.getBoundingClientRect().top);
+
+  await scrollUp(() => reads.length > 1);
+  assert.deepEqual(reads, [0, 10]);
+  await line.waitFor();
+  const before = await top();
+  await conversation.evaluate((element) => { element.scrollTop -= 1; });
+  await page.waitForTimeout(200);
+  assert.deepEqual(reads, [0, 10], "a page that is being read is not asked again");
+  held.resolve();
+  await page.waitForFunction(() => document.querySelector("[data-testid=conversation]").scrollTop > 2_000);
+  await page.waitForTimeout(400);
+  const moved = Math.abs(await top() - before);
+  assert.ok(moved <= 2, `the text the person reads stays in place: moved ${moved}px`);
+  assert.deepEqual(reads, [0, 10], "one page is read for one approach");
+  console.log("PASS scrolling up reads the older page and keeps the place");
+
+  fail = true;
+  await scrollUp(() => reads.length > 2);
+  await page.getByText("읽기 실패").waitFor();
+  await scrollUp(() => false || reads.length > 3).catch(() => undefined);
+  assert.deepEqual(reads, [0, 10, 20], "a failed read is not repeated by scrolling");
+  fail = false;
+  held = Promise.withResolvers();
+  await page.getByTestId("load-older").click();
+  const last = page.getByText("turn 11 line 0", { exact: true });
+  const lastTop = () => last.evaluate((element) => element.getBoundingClientRect().top);
+  await page.waitForTimeout(200);
+  const beforeLast = await lastTop();
+  held.resolve();
+  await page.getByTestId("load-older").waitFor({ state: "detached" });
+  await page.waitForTimeout(400);
+  const movedLast = Math.abs(await lastTop() - beforeLast);
+  assert.deepEqual(reads, [0, 10, 20, 20]);
+  assert.ok(movedLast <= 2, `the last page keeps the place too, also when the button goes away: moved ${movedLast}px`);
+  console.log("PASS a failed read waits for the button");
+
+  // 찾은 턴으로 옮기는 스크롤은 이전 턴을 읽지 않는다. 사람이 더 올려 이전 쪽이 붙어도 지금 찾은 턴은 그대로이다.
+  await page.reload();
+  await page.getByTestId("thread-entry").first().waitFor();
+  reads.length = 0;
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByText("turn 30 line 16", { exact: true }).waitFor();
+  await page.keyboard.press("ControlOrMeta+f");
+  await page.getByTestId("find-input").fill("line 0");
+  const current = () => page.evaluate(() => [...CSS.highlights.get("akra-find-current") ?? []][0]?.startContainer.textContent);
+  await page.waitForFunction(() => [...CSS.highlights.get("akra-find-current") ?? []][0]?.startContainer.textContent === "turn 21 line 0");
+  // 숨긴 창은 창을 다시 읽은 뒤 1초에 한 번만 그린다. 그래서 시간이 아니라 프레임을 기다린다.
+  const frames = (count) => page.evaluate(async (wanted) => { for (let frame = 0; frame < wanted; frame += 1) await new Promise(requestAnimationFrame); }, count);
+  await frames(6);
+  assert.deepEqual(reads, [0], "going to a match does not read older turns");
+  await conversation.evaluate((element) => { element.scrollTop += 120; });
+  await frames(2);
+  await conversation.evaluate((element) => { element.scrollTop -= 60; });
+  await page.waitForFunction(() => document.querySelector("[data-testid=conversation]").scrollTop > 2_000);
+  await frames(2);
+  assert.deepEqual(reads, [0, 10]);
+  assert.equal(await current(), "turn 21 line 0", "the current match stays the same turn");
+  console.log("PASS a search keeps its match when older turns arrive");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}

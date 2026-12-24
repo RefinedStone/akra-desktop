@@ -1,4 +1,4 @@
-// 이전 턴이 없는 "이전 턴 더 보기" 뒤에도 맨 아래에서 새 출력을 따라간다. 합성 기록만 쓰고 모델 턴은 보내지 않는다.
+// 위로 올려 읽은 이전 쪽이 비어 있어도, 그 뒤에 맨 아래에서 새 출력을 따라간다. 합성 기록만 쓰고 모델 턴은 보내지 않는다.
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -45,8 +45,9 @@ try {
     return element.scrollHeight - element.scrollTop - element.clientHeight < 40;
   }, null, { timeout: 5_000 });
 
+  await conversation.evaluate((element) => { element.scrollTop = 300; });
+  await page.waitForTimeout(200);
   await conversation.evaluate((element) => { element.scrollTop = 0; });
-  await page.getByTestId("load-older").click();
   await page.getByTestId("load-older").waitFor({ state: "detached" });
   assert.deepEqual(olderReads, ["older"]);
   // 높이를 재며 목록이 자라므로 맨 아래에 머물 때까지 내린다.
