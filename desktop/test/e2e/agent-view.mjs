@@ -128,8 +128,14 @@ try {
     await page.getByTestId("right-panel").waitFor({ timeout: 5_000 });
     assert.equal(starts.length, 0, "an open action sends nothing");
 
+    // 다른 창이 같은 답을 잡고 있으면 보내지 않고 까닭을 보인다. 놓은 뒤에 다시 누르면 그 오류는 사라진다.
+    const claim = await page.evaluate(([thread, id]) => window.akra.agentUi.claimReply(thread, { kind: "view", id }), [threadA, newId]);
+    await reply.click();
+    await latest.getByRole("alert").filter({ hasText: "다른 창" }).waitFor({ timeout: 10_000 });
+    await page.evaluate((token) => window.akra.agentUi.finishReply(token, false), claim);
     await reply.click();
     await latest.getByTestId("agent-view-answered").waitFor({ timeout: 10_000 });
+    assert.equal(await latest.getByRole("alert").count(), 0, "a sent reply clears the error of the try before it");
     assert.equal(await reply.isDisabled(), true, "the answered view cannot send again");
     assert.equal(await otherReply.isDisabled(), true, "every actions part of the view shares one answer");
     await otherReply.click({ force: true }).catch(() => undefined);
