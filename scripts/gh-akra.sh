@@ -237,6 +237,15 @@ curl_config_escape() {
   printf '%s' "${value}"
 }
 
+# Git Bash converts /tmp paths only in arguments. A native curl reads this one from its config.
+curl_config_path() {
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -m "$1"
+  else
+    printf '%s' "$1"
+  fi
+}
+
 run_github_curl() {
   local method
   local endpoint
@@ -251,7 +260,7 @@ run_github_curl() {
 
   config=$(
     printf 'silent\nshow-error\nproto = "=https"\noutput = "%s"\nwrite-out = "%%{http_code}"\nconnect-timeout = 10\nmax-time = 30\nmax-filesize = "%s"\nrequest = "%s"\nheader = "Accept: application/vnd.github+json"\nheader = "Authorization: Bearer %s"\nheader = "User-Agent: gh-akra.sh"\nheader = "X-GitHub-Api-Version: 2022-11-28"\nurl = "https://api.github.com%s"\n' \
-      "$(curl_config_escape "${response_file}")" \
+      "$(curl_config_escape "$(curl_config_path "${response_file}")")" \
       "${github_response_max_bytes}" \
       "$(curl_config_escape "${method}")" \
       "$(curl_config_escape "${token}")" \
