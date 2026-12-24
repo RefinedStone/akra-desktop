@@ -1,10 +1,8 @@
-// plan 52 의 시안이다: 설정 창에서 묶음을 찾아 가고, 긴 설명은 필요할 때만 읽는다.
+// plan 52 의 고른 시안 C 이다: 설정 창에서 묶음을 찾아 가고, 긴 설명은 필요할 때만 읽는다.
 // 항목과 단추는 제품의 것이다. 눌러 보면 이 시나리오 안에서 실제로 바뀐다.
 // 열기: `npm run scenario -- 52-settings` · 찍기: `npm run scenario:capture -- 52-settings`
 import type { Scenario, ScenarioStep } from "../../src/renderer/scenario/scenarioBridge";
 import { answer, bridge, WORKSPACE } from "./core";
-import { SettingsA } from "./variants/A";
-import { SettingsB } from "./variants/B";
 import { SettingsC } from "./variants/C";
 
 const steps: readonly ScenarioStep[] = [{ click: "settings-open" }];
@@ -22,12 +20,6 @@ export const scenario: Scenario = {
   answer,
   bridge,
   variants: [
-    { id: "A", label: "A · 목차와 한 묶음", slots: { settings: SettingsA }, stages: each("c52-a") },
-    { id: "B", label: "B · 한 줄씩", slots: { settings: SettingsB }, stages: each("c52-b") },
     { id: "C", label: "C · 창 전체", slots: { settings: SettingsC }, stages: each("c52-c") },
-    { id: "now", label: "지금", slots: {}, stages: {
-      connect: { steps: [...steps, { scroll: "settings-row-delegated-chat" }], expect: { testIds: ["settings-row-delegated-chat"] } },
-      extensions: { steps: [...steps, { scroll: "settings-row-akra.tech-blog" }], expect: { testIds: ["settings-row-akra.tech-blog"] } },
-    } },
   ],
 };

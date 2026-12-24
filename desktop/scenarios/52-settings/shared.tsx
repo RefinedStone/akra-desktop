@@ -1,4 +1,4 @@
-// plan 52 의 시안들이 같이 쓰는 것이다. 항목과 단추는 제품의 것이라 눌러 보면 실제로 바뀐다. 묶음과 짧은 설명만 새로 정한다.
+// plan 52 의 시안 C 가 쓰는 묶음, 짧은 설명, 항목이다. 항목과 단추는 제품의 것이라 눌러 보면 실제로 바뀐다. 묶음과 짧은 설명만 새로 정한다.
 import { isValidElement, type ReactNode, useState } from "react";
 
 import { Icon, type IconName } from "../../src/renderer/design/icons";
@@ -31,11 +31,6 @@ const SHORT: Record<string, string> = {
   "akra.tech-blog": "이 저장소의 작업으로 기술 블로그 글을 만듭니다. 모델 사용량을 씁니다.",
   "akra.storage-analysis": "이 PC 의 저장 공간을 봅니다. 같은 사용자의 다른 창에도 적용됩니다.",
 };
-/** 설명을 모두 접는 시안 B 에서도 남기는 경고이다. */
-const WARNING: Record<string, string> = {
-  "auto-title": "비용이 들 수 있습니다", "next-prompt": "비용이 들 수 있습니다", "akra.tech-blog": "모델 사용량을 씁니다",
-  "remote-write-chatgpt-poc": "승인과 sandbox 없이 도구를 실행합니다", "remote-write-claude": "묻지 않고 파일을 고칩니다",
-};
 const NAMES: Record<string, string> = {
   "remote-write-chatgpt-poc": "ChatGPT 대화와 목표", "remote-write-claude": "Claude Code 대화", "delegated-chat": "ChatGPT 위임",
 };
@@ -44,7 +39,6 @@ const NAMES: Record<string, string> = {
 export function entriesOf(children: ReactNode): readonly SettingRow[] {
   return isValidElement<SettingsListProps>(children) ? children.props.entries : [];
 }
-export const inGroup = (rows: readonly SettingRow[], group: Group) => rows.filter((row) => group.has(row.id));
 
 /** 단계마다 처음에 볼 묶음과 찾는 글이다. */
 export const startAt = (stage: string) => ({ group: stage === "connect" || stage === "extensions" ? stage : "screen", query: stage === "search" ? "알림" : "" });
@@ -58,28 +52,25 @@ export function SearchField({ query, onChange }: { query: string; onChange(query
   </div>;
 }
 
-/** `dense` 이면 설명을 모두 접고 경고만 남긴다. */
-export function SettingItem({ row, dense = false }: { row: SettingRow; dense?: boolean }) {
+export function SettingItem({ row }: { row: SettingRow }) {
   const [open, setOpen] = useState(false);
   const short = SHORT[row.id];
-  const line = dense ? WARNING[row.id] : short ?? row.hint;
-  const more = dense || short !== undefined;
   const name = NAMES[row.id] ?? row.label;
   return <div className="settings-row" data-testid={`c52-row-${row.id}`}>
     <div className="settings-text">
-      <span>{name}{more && dense && <button type="button" className="c52-info" aria-expanded={open} aria-label={`${name} 설명`} title="설명" onClick={() => setOpen(!open)}>?</button>}</span>
-      {line && <span className={dense ? "c52-warning" : "muted"}>{line}{more && !dense && <> <button type="button" className="c52-more" aria-expanded={open} aria-label={`${name} ${open ? "접기" : "자세히"}`} onClick={() => setOpen(!open)}>{open ? "접기" : "자세히"}</button></>}</span>}
+      <span>{name}</span>
+      <span className="muted">{short ?? row.hint}{short !== undefined && <> <button type="button" className="c52-more" aria-expanded={open} aria-label={`${name} ${open ? "접기" : "자세히"}`} onClick={() => setOpen(!open)}>{open ? "접기" : "자세히"}</button></>}</span>
       {open && <span className="muted c52-full">{row.hint}</span>}
     </div>
     {row.control}
   </div>;
 }
 
-/** 찾은 항목을 묶음의 이름과 함께 보인다. 묶음을 고르지 않아도 모든 묶음에서 찾는다. */
-export function Results({ rows, dense }: { rows: readonly SettingRow[]; dense?: boolean }) {
+/** 묶음마다 이름과 항목을 이어서 보인다. 찾을 때는 맞는 항목이 있는 묶음만 남는다. */
+export function Results({ rows }: { rows: readonly SettingRow[] }) {
   if (!rows.length) return <p className="empty-row">찾는 설정이 없습니다</p>;
   return <>{GROUPS.map((group) => {
-    const mine = inGroup(rows, group);
-    return mine.length > 0 && <section key={group.id} data-group={group.id}><h3>{group.name}</h3>{mine.map((row) => <SettingItem key={row.id} row={row} dense={dense} />)}</section>;
+    const mine = rows.filter((row) => group.has(row.id));
+    return mine.length > 0 && <section key={group.id} data-group={group.id}><h3>{group.name}</h3>{mine.map((row) => <SettingItem key={row.id} row={row} />)}</section>;
   })}</>;
 }
