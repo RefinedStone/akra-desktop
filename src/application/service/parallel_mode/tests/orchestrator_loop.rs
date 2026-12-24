@@ -20,6 +20,11 @@ use crate::application::port::outbound::planning_worker_port::{
     test_planning_worker_runtime_envelope,
 };
 use crate::application::service::parallel_agent_profile::ParallelAgentProfileService;
+use crate::application::service::parallel_mode::automation_guard::ParallelModeAutomationGuard;
+use crate::application::service::parallel_mode::orchestrator_loop::test_support::worker_request_with_secret_bodies;
+use crate::application::service::parallel_mode::orchestrator_loop::{
+    ParallelDispatchWorkerRequest, run_parallel_dispatch_worker,
+};
 use crate::application::service::parallel_mode::turn::ParallelModeTurnService;
 use crate::application::service::parallel_mode::{
     ParallelModeDispatchOrchestratorTickRequest, ParallelModeOrchestratorLoopEvent,
@@ -2192,6 +2197,50 @@ fn dispatch_hands_the_leased_task_document_manifest_to_the_worker() {
         serde_json::to_value(selected_entries).unwrap()
     );
     assert!(!launches[0].prompt.contains("private-origin"));
+}
+
+pub(super) fn unstarted_worker_request(
+    workspace: &str,
+    lease: &ParallelModeSlotLeaseSnapshot,
+) -> ParallelDispatchWorkerRequest {
+    let mut request = worker_request_with_secret_bodies();
+    request.planning_workspace_directory = workspace.to_string();
+    request.worktree_directory = lease.worktree_path.clone();
+    request.handoff_task.task_id = lease.task_id.clone();
+    request.expected_lease = lease.clone();
+    request
+}
+
+#[test]
+fn an_operator_stop_before_the_turn_frees_the_slot_and_does_not_block_the_task() {
+    let repo = TempGitRepo::new("operator-stop-before-turn");
+    let workspace = repo.workspace_dir();
+    let service = test_parallel_mode_service();
+    let lease = service
+        .acquire_slot_lease(
+            &workspace,
+            sample_lease_request("task-1", "Task One", "agent-1", "task-one"),
+        )
+        .unwrap();
+    let worker = Arc::new(CountingParallelAgentWorkerPort::default());
+
+    // 새 guard 에는 열린 epoch 가 없다. 배분한 뒤 사용자가 병렬 모드를 끈 상태와 같다.
+    let result = run_parallel_dispatch_worker(
+        unstarted_worker_request(&workspace, &lease),
+        worker.clone(),
+        ParallelModeTurnService::new(service)
+            .with_automation_guard(ParallelModeAutomationGuard::default()),
+        build_test_planning_services(Arc::new(SqlitePlanningAuthorityAdapter::new())),
+    );
+
+    assert_eq!(worker.launch_count(), 0);
+    let projection = SqlitePlanningAuthorityAdapter::load_runtime_projections(&workspace).unwrap();
+    assert!(
+        !projection.slot_leases.contains_key(&lease.slot_id),
+        "{:?}",
+        result.notices
+    );
+    assert!(projection.task_dispatch_blocks.is_empty());
 }
 
 #[test]

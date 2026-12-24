@@ -523,15 +523,13 @@ pub fn dispatch_parallel_queue_pool(
                     .turn_service
                     .automation_epoch_is_active(workspace_directory, epoch_id)
                 {
-                    let _ = context.turn_service.finalize_stream_completion(
-                        &lease.worktree_path,
-                        false,
-                        true,
-                        true,
-                        true,
-                    );
                     blocked_details
                         .push("parallel automation epoch closed before worker launch".to_string());
+                    blocked_details.extend(
+                        context
+                            .turn_service
+                            .release_unstarted_work_order_after_control(&lease),
+                    );
                     break;
                 }
                 event_log::emit_lazy("parallel_dispatch_slot_lease_acquired", || {
@@ -928,18 +926,16 @@ pub fn run_parallel_dispatch_worker(
                     .into(),
             ]);
         }
-        // lease 세대로 막는다. 늦은 작업 스레드가 새 epoch 가 다시 빌린 slot 을 돌려주면 안 된다.
-        let _ = turn_service.finalize_stream_completion_for_lease(
-            &request.expected_lease,
-            false,
-            true,
-            true,
-            true,
-        );
-        return ParallelDispatchWorkerRunResult::launch_failed(vec![format!(
+        let mut notices = vec![format!(
             "parallel automation epoch closed before worker launch / task: {}",
             request.handoff_task.task_title
-        )]);
+        )];
+        // lease 세대로 막는다. 늦은 작업 스레드가 새 epoch 가 다시 빌린 slot 을 돌려주면 안 된다.
+        // 사용자가 끈 것은 시작 실패가 아니다. 시작 실패로 남기면 다시 켜도 이 작업이 배분되지 않는다.
+        notices.extend(
+            turn_service.release_unstarted_work_order_after_control(&request.expected_lease),
+        );
+        return ParallelDispatchWorkerRunResult::launch_failed(notices);
     }
     if let Some(claim) = request.continuation.as_deref() {
         if let Err(notice) = turn_service

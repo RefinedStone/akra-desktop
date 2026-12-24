@@ -749,7 +749,7 @@ impl ParallelModeService {
         )
     }
 
-    /// An authorization change before TurnStarted is not a worker startup failure.
+    /// An authorization change or an operator stop before TurnStarted is not a worker startup failure.
     /// Release only this unstarted generation without fencing the task until it changes.
     pub fn release_unstarted_work_order_lease_for_control(
         &self,
@@ -774,14 +774,6 @@ impl ParallelModeService {
             return Ok(None);
         }
         let authority_workspace = resolution.context.canonical_repo_root.display().to_string();
-        if self
-            .planning_authority
-            .work_order_control_for_task(&authority_workspace, &resolution.lease.task_id)
-            .map_err(|error| error.to_string())?
-            .is_none()
-        {
-            return Ok(None);
-        }
         if !self
             .planning_authority
             .work_order_cleanup_allowed_for_task(&authority_workspace, &resolution.lease.task_id)
