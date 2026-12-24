@@ -140,4 +140,25 @@ describe("dot jobs of a conversation (plan 45 variant B)", () => {
     expect(failureText("backend_not_in_route")).toBe("이 저장소의 위임 경로에 dot 이 없습니다.");
     expect(failureText("other")).toBe("other");
   });
+
+  it("sends the same draft again as the same job until the kernel confirms it", async () => {
+    const keys: string[] = [];
+    let lost = true;
+    const actions = dotActions(async <T,>(_method: string, params: unknown) => {
+      keys.push((params as { idempotency_key: string }).idempotency_key);
+      if (lost) throw new Error("연결이 끊겼습니다.");
+      return { processed: true, result: { type: "delegation_submitted", delegation: job() } } as T;
+    });
+    const send = (text: string, effort = "low") => actions.send("thr-1", text, { model: "gpt-5.5", effort }, "v1");
+    await expect(send("요청")).rejects.toThrow();
+    // 고른 값이 다르면 다른 일이다.
+    await expect(send("요청", "high")).rejects.toThrow();
+    lost = false;
+    await send("요청", "high");
+    // 접수를 확인한 뒤에 같은 글을 보내면 새 일이다.
+    await send("요청", "high");
+    expect(keys[1]).not.toBe(keys[0]);
+    expect(keys[2]).toBe(keys[1]);
+    expect(keys[3]).not.toBe(keys[2]);
+  });
 });
