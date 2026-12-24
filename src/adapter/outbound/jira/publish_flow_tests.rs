@@ -520,7 +520,7 @@ fn a_copy_on_another_jira_site_has_no_restore_binding() {
 }
 
 #[test]
-fn a_remote_body_with_unsupported_content_goes_to_review_and_is_not_overwritten() {
+fn a_remote_body_with_unsupported_content_is_refused_with_its_reason_and_not_overwritten() {
     let description = json!({ "type": "doc", "version": 1, "content": [
         { "type": "paragraph", "content": [{ "type": "text", "text": "old body" }] },
         { "type": "panel", "content": [] }
@@ -528,18 +528,15 @@ fn a_remote_body_with_unsupported_content_goes_to_review_and_is_not_overwritten(
     let fixture = Fixture::with_description(description, PutBehavior::Answer);
     let before = fixture.jira.stored();
 
-    let IssueJournaledPublishOutcome::NeedsConfirmation(record) = fixture.publish() else {
-        panic!("not sent to review")
-    };
+    let error = fixture
+        .publisher()
+        .publish(fixture.request(fixture.remote_hash()))
+        .unwrap_err();
 
+    assert!(format!("{error:#}").contains("이 쓰기가 지우는 내용"));
     assert_eq!(fixture.jira.put_count(), 0);
     assert_eq!(fixture.jira.stored(), before);
-    assert_eq!(record.observed_hash, Some(record.previous_hash.clone()));
+    let record = fixture.journal.records.lock().unwrap()[0].clone();
+    assert_eq!(record.state, IssuePublishIntentState::Abandoned);
     assert!(fixture.finalize(&record.intent_id).is_err());
-    // 사용자가 검토를 끝내면 이 의도를 버린다. 그 뒤의 게시는 새 승인으로 한다.
-    let abandoned = fixture
-        .publisher()
-        .abandon(WORKSPACE, &record.intent_id)
-        .unwrap();
-    assert_eq!(abandoned.state, IssuePublishIntentState::Abandoned);
 }

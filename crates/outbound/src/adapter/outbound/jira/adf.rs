@@ -257,7 +257,8 @@ fn list_marker(line: &str) -> Option<(Option<u64>, usize)> {
 }
 
 /// 쓸 수 있는 본문의 ADF 문서를 준다. ADF 로 옮긴 뒤 다시 읽은 글이 `markdown` 과 같을 때만 준다. `None` 은 이
-/// 표현으로 보존하지 못하는 글이다 (예: `[unsupported: x]` 자리, 닫지 않은 표시, `\r`). 그 글은 쓰지 않는다.
+/// 표현으로 보존하지 못하는 글이거나 (예: `[unsupported: x]` 자리, 닫지 않은 표시, `\r`) Jira 가 거절하는 문서이다.
+/// 그 글은 쓰지 않는다.
 pub(super) fn writable_adf(markdown: &str) -> Option<Value> {
     // 줄 끝의 `\r` 은 공급자가 지울 수 있다. 지워지면 다시 읽은 글이 승인한 글과 다르다.
     if markdown.contains('\r') {
@@ -266,7 +267,23 @@ pub(super) fn writable_adf(markdown: &str) -> Option<Value> {
     let lines: Vec<&str> = markdown.split('\n').collect();
     let document = json!({ "type": "doc", "version": 1, "content": block_nodes(&lines) });
     let read_back = adf_to_markdown(&document);
-    (read_back.markdown == markdown && read_back.unsupported.is_empty()).then_some(document)
+    (read_back.markdown == markdown
+        && read_back.unsupported.is_empty()
+        && !breaks_adf_schema(&document))
+    .then_some(document)
+}
+
+/// ADF 규칙이 막는 모양이다: `link` 밖의 표시와 함께 쓴 `code`, 목록 항목 안의 제목, 빈 목록 항목.
+fn breaks_adf_schema(node: &Value) -> bool {
+    let marks = node["marks"].as_array().map_or(&[][..], Vec::as_slice);
+    let content = children(node);
+    let code_with_other_mark = marks.iter().any(|mark| mark["type"] == "code")
+        && marks
+            .iter()
+            .any(|mark| mark["type"] != "code" && mark["type"] != "link");
+    let invalid_item = node_type(node) == "listItem"
+        && (content.is_empty() || content.iter().any(|child| node_type(child) == "heading"));
+    code_with_other_mark || invalid_item || content.iter().any(breaks_adf_schema)
 }
 
 fn starts_block(line: &str) -> bool {
@@ -684,6 +701,11 @@ mod tests {
             "1. one\n3. three",
             "```\nnever closed",
             "**[link](https://example.invalid/)**",
+            // Jira 가 거절하는 문서이다.
+            "**`x`**",
+            "- first\n- # title",
+            "- ",
+            "- first\n  1. ",
         ] {
             assert_eq!(writable_adf(body), None, "{body:?}");
         }
