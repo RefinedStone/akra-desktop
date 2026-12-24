@@ -21,11 +21,11 @@ function fixture(t, files) {
 test("the CI shards cover the discovered default suite exactly once, preserving manual exclusions", () => {
   const files = readdirSync(join(desktopRoot, "test", "e2e"));
   const specs = defaultE2eSpecs(files);
-  const shards = [1, 2, 3].map((index) => e2ePlan(desktopRoot, {}, ["--shard", `${index}/3`]).selectedSpecs);
+  const shards = [1, 2, 3, 4].map((index) => e2ePlan(desktopRoot, {}, ["--shard", `${index}/4`]).selectedSpecs);
   assert.deepEqual(shards.flat().sort(), specs);
   assert.equal(new Set(shards.flat()).size, specs.length);
   assert.deepEqual(files.filter((name) => name.endsWith(".mjs") && !specs.includes(name)).sort(), [...MANUAL_E2E_SPECS.keys()].sort());
-  assert.deepEqual(partitionE2eSpecs([...specs].reverse(), 3), shards);
+  assert.deepEqual(partitionE2eSpecs([...specs].reverse(), 4), shards);
 });
 
 test("timing weights balance deterministically and invalid or empty shards fail closed", (t) => {
