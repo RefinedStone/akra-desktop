@@ -356,6 +356,35 @@ describe("queued session input", () => {
     session.stop();
   });
 
+  it("keeps an acknowledged turn ahead of a new reservation before the start notification", async () => {
+    const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
+    const manual = h.session.sendMessage("manual first");
+    h.replyTo("turn/start", { turn: { id: "acknowledged" } }); await manual;
+    h.session.queueMessage("reserved");
+    expect(h.sent.filter((message) => message.method === "turn/start")).toHaveLength(1);
+    expect(h.session.nextTurnQueue.snapshot("t1").waitingTurnId).toBe("acknowledged");
+    h.receive({ method: "turn/completed", params: { threadId: "t1", turn: { id: "acknowledged", status: "completed", items: [], error: null } } });
+    expect(h.sent.filter((message) => message.method === "turn/start")).toHaveLength(2);
+    h.session.stop();
+  });
+
+  it("sends a reservation after a reconnect when the previous turn ended offline", async () => {
+    const h = harness(); h.emitState("connected"); h.openWith(transcript("inProgress"));
+    const steer = h.session.sendMessage("more detail");
+    h.replyTo("turn/steer", { turnId: "turn-1" }); await steer;
+    h.session.nextTurnQueue.started("t1", "turn-1");
+    h.emitState("disconnected"); h.emitState("connected");
+    const reopening = h.session.reopenThread();
+    // 다시 읽기 전의 화면은 끝난 턴을 진행 중으로 보인다. 그 턴을 기다리는 예약은 받지 않는다.
+    expect(() => h.session.queueMessage("too early")).toThrow("다시 읽는 중");
+    h.replyTo("thread/resume", { thread: { id: "t1", name: "t", preview: "", cwd: "/work/example-app", status: { type: "idle" },
+      turns: [{ id: "turn-1", status: "completed", items: [], error: null }] } });
+    await reopening;
+    h.session.queueMessage("next work");
+    expect(h.sent.at(-1)).toMatchObject({ method: "turn/start", params: { threadId: "t1", input: [{ text: "next work" }] } });
+    h.session.stop();
+  });
+
   it("reserves the current thread and starts once only after its terminal notification", async () => {
     const { session, sent, receive, replyTo, openWith, emitState } = harness();
     emitState("connected");

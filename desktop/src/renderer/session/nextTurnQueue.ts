@@ -71,7 +71,8 @@ export class NextTurnQueue {
       throw new Error("이 초안의 기존 예약을 확인하거나 취소하세요.");
     }
     if (state.items.length >= MAX_ITEMS) throw new Error("예약은 대화마다 20개까지 추가할 수 있습니다.");
-    const waiting = state.waitingTurnId ?? activeTurnId;
+    // Without reservations, the stored turn can have ended while disconnected. Only the caller knows the running turn.
+    const waiting = (state.items.length ? state.waitingTurnId : null) ?? activeTurnId;
     const completed = waiting && this.terminals.get(this.key(threadId, waiting));
     this.set(threadId, {
       ...state,

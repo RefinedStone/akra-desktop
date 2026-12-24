@@ -707,9 +707,14 @@ export class DesktopSession {
     if (!threadId || !this.connected) throw new Error("연결된 대화에서 입력을 예약하세요.");
     if (this.compaction.isBlocking(threadId)) throw new Error("문맥 압축의 결과를 확인한 뒤 입력을 예약하세요.");
     if (this.pendingTurnStarts.has(threadId) && !this.nextTurnQueue.hasInFlight(threadId)) throw new Error("새 턴의 접수 확인 후 예약하세요.");
+    if (this.loading) throw new Error("대화를 다시 읽는 중입니다. 잠시 뒤 예약하세요.");
+    this.nextTurnQueue.enqueue(threadId, text, this.runningTurnId(threadId), attachment);
+  }
+
+  /** 접수된 턴은 시작 알림이 화면에 반영되기 전에도 진행 중이다. */
+  private runningTurnId(threadId: string): string | null {
     const transcript = this.store.getTranscript();
-    const turnId = isTurnInProgress(transcript) ? transcript?.turns.at(-1)?.id ?? null : null;
-    this.nextTurnQueue.enqueue(threadId, text, turnId, attachment);
+    return this.acknowledgedTurnStarts.get(threadId) ?? (isTurnInProgress(transcript) ? transcript?.turns.at(-1)?.id ?? null : null);
   }
 
   resumeQueuedMessages(): void {
@@ -718,9 +723,7 @@ export class DesktopSession {
     const threadId = this.store.getOpenThreadId();
     this.assertSubscribed(threadId);
     if (!threadId) return;
-    const transcript = this.store.getTranscript();
-    this.nextTurnQueue.resume(threadId, isTurnInProgress(transcript)
-      ? transcript?.turns.at(-1)?.id ?? null : this.acknowledgedTurnStarts.get(threadId) ?? null);
+    this.nextTurnQueue.resume(threadId, this.runningTurnId(threadId));
   }
 
   private assertTurnSubmissionAvailable(threadId: string, fromQueue = false): void {
