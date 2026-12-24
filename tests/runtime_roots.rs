@@ -198,6 +198,31 @@ fn child_that_leaves_its_start_folder() {
     );
 }
 
+/// 홈처럼 저장소가 아닌 폴더에서 시작한 데몬은 그 아래에 설치된 Git 을 믿을 수 있다.
+#[test]
+fn a_start_folder_outside_every_repository_is_no_boundary_after_the_daemon_leaves_it() {
+    let sentinel = Sentinel::new("start-folder-home");
+    sentinel.run("child_that_leaves_a_folder_without_a_repository");
+}
+
+#[test]
+#[ignore = "child process of a_start_folder_outside_every_repository_is_no_boundary_after_the_daemon_leaves_it"]
+fn child_that_leaves_a_folder_without_a_repository() {
+    let workspace = PathBuf::from(workspace());
+    let start = workspace.join("home");
+    let program = start.join("bin/git");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    std::fs::write(&program, "").unwrap();
+    let program = std::fs::canonicalize(program).unwrap();
+    let run = workspace.join("run");
+    std::fs::create_dir(&run).unwrap();
+    std::env::set_current_dir(&start).unwrap();
+    akra_native::trusted_executable::leave_start_folder(&run).unwrap();
+
+    let current = std::env::current_dir().unwrap();
+    assert!(!akra_native::trusted_executable::path_is_repository_controlled(&program, &current));
+}
+
 fn integration_branch(repository: &Path) -> Result<String, String> {
     akra_ade::configuration::integration_branch::for_workspace(
         repository,
