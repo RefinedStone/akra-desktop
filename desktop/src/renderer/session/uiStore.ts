@@ -44,6 +44,8 @@ export interface UiState {
   settingsGroup: SettingsGroupId | null;
   /** 대화 안 찾기 막대가 열려 있다 (plan 26 R1). */
   findOpen: boolean;
+  /** 명령 창에서 찾은 글이다. 그 대화를 읽으면 찾기 막대가 받아 그 자리로 간다. */
+  findRequest: string | null;
   /** 이 창의 이동 기록이다 (plan 26 N1). */
   nav: NavHistory;
   /** A → 홈 → A도 구별하는 사용자의 화면 이동 세대이다. */
@@ -211,6 +213,7 @@ export const useUiStore = create<UiState>((_set, _get, store) => { askBeforeLeav
   overlay: null,
   settingsGroup: null,
   findOpen: false,
+  findRequest: null,
   nav: INITIAL_NAV,
   navigationRevision: 0,
   zoomNotice: null,
@@ -257,13 +260,13 @@ function viewOf(entry: NavEntry): Partial<UiState> {
 
 /** 보기를 바꾸고 이동 기록에 적는다. 보기를 바꾸는 곳은 모두 이것을 쓴다. 스레드의 내용은 부르는 쪽이 연다. */
 export function visit(entry: NavEntry): void {
-  set((state) => ({ ...viewOf(entry), ...reviewAfterNavigation(state), panelMaximized: false, overlay: null, findOpen: false, nav: pushNav(state.nav, entry), navigationRevision: state.navigationRevision + 1 }));
+  set((state) => ({ ...viewOf(entry), ...reviewAfterNavigation(state), panelMaximized: false, overlay: null, findOpen: false, findRequest: null, nav: pushNav(state.nav, entry), navigationRevision: state.navigationRevision + 1 }));
 }
 
 /** 뒤로 가기와 앞으로 가기가 쓴다. 기록의 자리만 옮기고 새로 적지 않는다. */
 export function showNavEntry(nav: NavHistory): NavEntry | null {
   const entry = nav.entries[nav.index] ?? null;
-  if (entry) set(state => ({ ...viewOf(entry), ...reviewAfterNavigation(state), panelMaximized: false, overlay: null, findOpen: false, nav, navigationRevision: state.navigationRevision + 1 }));
+  if (entry) set(state => ({ ...viewOf(entry), ...reviewAfterNavigation(state), panelMaximized: false, overlay: null, findOpen: false, findRequest: null, nav, navigationRevision: state.navigationRevision + 1 }));
   return entry;
 }
 

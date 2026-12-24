@@ -50,6 +50,7 @@ export const BRIDGE_KINDS = {
   ready: "notify",
   chooseFolder: "call",
   openFolder: "call",
+  searchThreads: "call",
   gitStatus: "call",
   gitFileDiff: "call",
   gitDiffContext: "call",

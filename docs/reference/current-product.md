@@ -1155,6 +1155,10 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   the tools with something to report (documents, tech blog). The command palette opens every panel that is
   available now (`availablePanels`) and also finds commands by their id and by common words such as "linear" or
   "다크 모드" (`desktop/src/shared/commands.ts`). "위임" opens Tunnel while delegation is off.
+  From two characters on, it also asks the local Codex (`thread/search`) for that text in the messages and answers of
+  threads that are not archived. It shows up to 20 matching threads with the matching line, and a click opens the thread at that text.
+  This request needs the experimental app-server API, so Desktop opens a separate short Gateway connection for it; the
+  connection of the window keeps that API off. When the search fails, the palette says so and still shows names and commands.
 - Desktop installed skills (#2383): the "스킬" panel lists installed skills, one row per runtime, host
   (`local` only), install scope, and install path. Codex rows come from `skills/list`; Claude Code rows
   come from `~/.claude/skills` and `<work folder>/.claude/skills` on disk (install state only). Only a

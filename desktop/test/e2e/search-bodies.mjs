@@ -1,0 +1,93 @@
+// 화면 시험: 명령 창이 대화 내용에서도 찾고, 고르면 그 대화의 찾은 자리로 간다. 턴을 보내지 않는다 (가짜 Gateway).
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const userData = await mkdtemp(join(tmpdir(), "akra-search-bodies-"));
+const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+// 사이드바의 목록에 없는 오래된 대화이다. 찾는 글은 최근 10턴 밖에 있다.
+const old = { ...listed, id: "old-thread", name: "지난달 배포", cwd: "/work/billing" };
+const turns = Array.from({ length: 25 }, (_, index) => 25 - index).map((number) => ({
+  id: `turn-${number}`, status: "completed", error: null, startedAt: null, completedAt: null, durationMs: null,
+  items: [{ type: "agentMessage", id: `a-${number}`, phase: null, text: `${"앞의 글\n\n".repeat(20)}${number === 9 ? "결제 재시도 간격은 30초입니다." : `answer ${number}`}` }],
+}));
+const searches = [];
+const experimental = [];
+let fail = false;
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method, params) {
+    if (method === "initialize") experimental.push(params.capabilities.experimentalApi);
+    if (method === "thread/search") {
+      searches.push(params.searchTerm);
+      if (fail) return { error: { code: -32600, message: "thread/search requires experimentalApi capability" } };
+      const hits = params.searchTerm === "결제 재시도" ? [{ thread: old, snippet: "... 앞의 글 결제 재시도 간격은 30초입니다." }]
+        : params.searchTerm === "Run node" ? [{ thread: listed, snippet: "Run node --version" }] : [];
+      return { result: { data: hits, nextCursor: null, backwardsCursor: null } };
+    }
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...(params.threadId === old.id ? old : listed), turns: [] } } };
+    if (method !== "thread/turns/list") return undefined;
+    const from = Number(params.cursor ?? 0);
+    return { result: { data: turns.slice(from, from + 10), nextCursor: from + 10 < turns.length ? String(from + 10) : null, backwardsCursor: null } };
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(10_000);
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await page.getByTestId("thread-entry").first().waitFor();
+  const palette = page.getByTestId("palette");
+  const input = palette.locator("input");
+
+  await page.keyboard.press("ControlOrMeta+k");
+  await input.pressSequentially("결제 재시도");
+  const hit = palette.getByRole("button", { name: /지난달 배포/ });
+  await hit.filter({ hasText: "간격은 30초입니다" }).waitFor();
+  assert.deepEqual(searches, ["결제 재시도"], "typing asks once, after it stops");
+  assert.deepEqual(experimental, [false, true], "only the search connection turns the experimental API on");
+  assert.equal(await hit.locator("mark").innerText(), "결제 재시도");
+  if (process.env.SHOT) for (let shot = 0; shot < 3; shot += 1) {
+    await page.waitForTimeout(150);
+    writeFileSync(process.env.SHOT, Buffer.from(await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64")), "base64"));
+  }
+  await input.press("Enter");
+  await page.getByTestId("find-count").filter({ hasText: "턴 1/1" }).waitFor();
+  assert.equal(await page.getByTestId("find-input").inputValue(), "결제 재시도");
+  await page.waitForFunction(() => {
+    const [range] = CSS.highlights.get("akra-find-current") ?? [];
+    if (range?.toString() !== "결제 재시도") return false;
+    const view = document.querySelector("[data-testid=conversation]").getBoundingClientRect(), box = range.getBoundingClientRect();
+    return box.height > 0 && box.top >= view.top && box.bottom <= view.bottom;
+  });
+  assert.equal(await page.getByTestId("thread-entry").filter({ hasText: "지난달 배포" }).count(), 1);
+  console.log("PASS a word in an old conversation opens it at that word");
+
+  await page.keyboard.press("ControlOrMeta+k");
+  await input.fill("Run node");
+  await palette.getByText("대화 내용에서 찾는 중…").waitFor({ state: "detached" });
+  assert.equal(await palette.getByRole("button", { name: /Run node/ }).count(), 1, "a thread found by its name is shown once");
+  await input.fill("no such words");
+  await palette.getByText("결과가 없습니다").waitFor();
+  fail = true;
+  await input.fill("no such word");
+  await palette.getByText("대화 내용은 찾지 못했습니다").waitFor();
+  assert.equal(await palette.getByText("결과가 없습니다").count(), 0, "a failed search does not say that nothing exists");
+  console.log("PASS a failed search is not shown as no result");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}

@@ -480,6 +480,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
     overscan: 3,
   });
 
+  const findRequest = useUiStore((state) => state.findRequest);
   // 다시 연 스레드의 기억이다. 열 때 한 번 읽는다 (#2843).
   const remembered = useRef(threadViewMemory.get(threadId) ?? null);
   const restored = useRef(false);
@@ -500,7 +501,8 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
 
   // 내용이 바뀔 때마다, 맨 아래를 보고 있었으면 맨 아래로 간다. 이전 턴을 붙였으면 보던 턴으로 돌아간다.
   useLayoutEffect(() => {
-    if (!restored.current && turns.length > 0 && restoreRequestedAt.current !== turns[0]?.id) {
+    // 명령 창에서 찾은 자리로 갈 때는 보던 자리를 되살리지 않는다.
+    if (!restored.current && findRequest === null && turns.length > 0 && restoreRequestedAt.current !== turns[0]?.id) {
       // 새 내용이 있으면 그 앞에서, 아니면 보던 자리에서 시작한다. 둘 다 없으면 맨 아래이다.
       const startTurn = dividerTurnId ?? remembered.current?.position?.turnId ?? null;
       const step = restoreStep(turns.map((turn) => turn.id), startTurn, Boolean(transcript?.olderTurnsCursor), restorePages.current);
@@ -547,7 +549,11 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
   const findOpen = useUiStore((state) => state.findOpen);
   const [query, setQuery] = useState("");
   const [findAt, setFindAt] = useState(0);
+  /** 명령 창에서 온 글이면 처음이 아니라 가장 최근의 자리로 간다. */
+  const seekLatest = useRef(false);
   const matches = useMemo(() => (findOpen ? findTurns(turns, query) : []), [findOpen, turns, query]);
+  const matchCount = useRef(0);
+  matchCount.current = matches.length;
   const matchAt = Math.min(findAt, Math.max(0, matches.length - 1));
   const currentTurn = matches[matchAt];
   /** 지금 턴 안의 첫 표시이다. 턴을 아직 그리지 않았으면 null 이다. */
@@ -589,9 +595,23 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
   };
   const goToMatchRef = useRef(goToMatch);
   goToMatchRef.current = goToMatch;
+  const [findingOlder, setFindingOlder] = useState(false);
+  const findInOlderRef = useRef(async () => {});
+  const hasTurns = turns.length > 0;
+  useEffect(() => {
+    if (findRequest === null || !hasTurns) return;
+    restored.current = true;
+    seekLatest.current = true;
+    setQuery(findRequest);
+    useUiStore.setState({ findOpen: true, findRequest: null });
+  }, [findRequest, hasTurns]);
   // 찾는 글을 바꾸면 처음 찾은 턴으로 간다.
   useEffect(() => {
-    if (findOpen) goToMatchRef.current(0);
+    if (!findOpen || !query.trim()) return;
+    const latest = seekLatest.current;
+    seekLatest.current = false;
+    if (latest && matchCount.current === 0) void findInOlderRef.current();
+    else goToMatchRef.current(latest ? matchCount.current - 1 : 0);
   }, [findOpen, query]);
 
   // 그릴 때마다 표시를 다시 만든다: 스크롤하면 그려진 턴이 바뀐다. 찾기 막대가 열려 있을 때만 일한다.
@@ -647,7 +667,6 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
   sought.current = findOpen ? query.trim() : "";
   // 화면을 떠나면 이전 턴을 더 읽지 않는다.
   useEffect(() => () => { sought.current = ""; }, []);
-  const [findingOlder, setFindingOlder] = useState(false);
   const findInOlder = async () => {
     const needle = sought.current;
     if (!needle || findingOlder || loadingOlder) return;
@@ -673,6 +692,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
       setFindingOlder(false);
     }
   };
+  findInOlderRef.current = findInOlder;
 
   if (transcriptError) {
     return <p className="error empty">{transcriptError}</p>;
