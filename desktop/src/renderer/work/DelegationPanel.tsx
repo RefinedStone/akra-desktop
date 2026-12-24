@@ -97,6 +97,7 @@ function DelegationDetailView({
   version,
   reload,
   refresh,
+  openLogin,
   select,
 }: {
   actions: DelegationActions;
@@ -106,17 +107,12 @@ function DelegationDetailView({
   reload(): void;
   /** 장부와 백엔드의 상태를 다시 읽는다. */
   refresh(): void;
+  openLogin(): Promise<void>;
   select(id: string): void;
 }) {
   const state = useRead(useCallback(() => actions.detail(id), [actions, id]), true, version);
   const cancelAction = useAction();
   const login = useAction();
-  const awaitingLogin = useRef(false);
-  useEffect(() => actions.onManualClosed(() => {
-    if (!awaitingLogin.current) return;
-    awaitingLogin.current = false;
-    refresh();
-  }), [actions, refresh]);
   const retry = useRef<string | null>(null);
 
   if (state.phase === "loading") return <p className="muted work-section" role="status">상세 읽는 중…</p>;
@@ -134,10 +130,7 @@ function DelegationDetailView({
       {task.hint && <p className="warning" data-testid="delegation-hint">{task.hint}</p>}
       <div className="delegation-actions">
         {task.loginRequired && <>
-          <button type="button" disabled={login.busy} onClick={() => void login.run(async () => {
-            awaitingLogin.current = true;
-            try { await actions.openLogin(); } catch (error) { awaitingLogin.current = false; throw error; }
-          })}>이 위임의 계정 확인</button>
+          <button type="button" disabled={login.busy} onClick={() => void login.run(openLogin)}>이 위임의 계정 확인</button>
           <button type="button" onClick={refresh}>같은 위임 다시 확인</button>
         </>}
         {task.conversationUrl && (
@@ -216,6 +209,17 @@ export function DelegationPanel({ actions, changes, ready, message }: { actions:
   const loginAction = useAction();
   const reload = useCallback(() => setReloads((value) => value + 1), []);
   const refresh = useCallback(() => setRefreshes((value) => value + 1), []);
+  // 로그인 창을 닫으면 계정이 바뀌었을 수 있다. 어느 단추로 열었든 한 번 다시 읽는다.
+  const awaitingLogin = useRef(false);
+  useEffect(() => actions.onManualClosed(() => {
+    if (!awaitingLogin.current) return;
+    awaitingLogin.current = false;
+    refresh();
+  }), [actions, refresh]);
+  const openLogin = useCallback(async () => {
+    awaitingLogin.current = true;
+    try { await actions.openLogin(); } catch (error) { awaitingLogin.current = false; throw error; }
+  }, [actions]);
   const version = `${changes}:${reloads}:${refreshes}`;
   const list = useRead(actions.jobs, ready, version);
   const status = useRead(actions.backends, ready && list.phase !== "loading", String(refreshes));
@@ -265,7 +269,7 @@ export function DelegationPanel({ actions, changes, ready, message }: { actions:
               {backend.hint && <p className="warning">{backend.hint}</p>}
             </li>
           ))}</ul>
-          <button type="button" disabled={loginAction.busy} onClick={() => void loginAction.run(actions.openLogin)}>
+          <button type="button" disabled={loginAction.busy} onClick={() => void loginAction.run(openLogin)}>
             {loginAction.busy ? "여는 중…" : "ChatGPT 로그인 열기"}
           </button>
           {loginAction.error && <p className="error" role="alert">{loginAction.error}</p>}
@@ -290,7 +294,7 @@ export function DelegationPanel({ actions, changes, ready, message }: { actions:
         </section>}
       </div>}
       <div className="delegation-lower" key={selected}>
-        {ready && selected ? <DelegationDetailView key={selected} actions={actions} id={selected} version={version} reload={reload} refresh={refresh} select={setSelected} />
+        {ready && selected ? <DelegationDetailView key={selected} actions={actions} id={selected} version={version} reload={reload} refresh={refresh} openLogin={openLogin} select={setSelected} />
           : <form className="work-section work-form delegation-form" onSubmit={submit}>
             <label>
               위임 지시
