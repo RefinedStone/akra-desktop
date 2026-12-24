@@ -75,7 +75,7 @@ describe("terminal service", () => {
       [IPC_CHANNELS.terminalData, result.ok && result.id, "tail"],
       [IPC_CHANNELS.terminalExit, result.ok && result.id, 3],
     ]);
-    expect(service.openCount).toBe(0);
+    expect(service.openCountOf(1)).toBe(0);
   });
 
   it("only lets the owning window write, resize and close", () => {

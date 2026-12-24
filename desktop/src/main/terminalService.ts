@@ -149,10 +149,6 @@ export class TerminalService {
     return [...this.terminals.values()].filter(terminal => terminal.ownerId === owner).length;
   }
 
-  get openCount(): number {
-    return this.terminals.size;
-  }
-
   /** 다른 창의 터미널에는 쓰지 못하게 한다. */
   private owned(ownerId: number, id: unknown): OpenTerminal | null {
     const terminal = typeof id === "number" ? this.terminals.get(id) : undefined;

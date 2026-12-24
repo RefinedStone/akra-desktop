@@ -38,7 +38,7 @@ export class DelegatedChatWindow {
   private readonly origin: string;
   private readonly startUrl: string;
 
-  constructor(startUrl = DELEGATED_CHAT_URL, private readonly manualClosed?: () => void) {
+  constructor(startUrl = DELEGATED_CHAT_URL) {
     this.startUrl = startUrl;
     this.origin = new URL(startUrl).origin;
   }
@@ -75,10 +75,6 @@ export class DelegatedChatWindow {
   enableAutomationEmulation(contents: Electron.WebContents, params: Parameters<Electron.WebContents["enableDeviceEmulation"]>[0]): void {
     contents.enableDeviceEmulation(params);
     this.emulatedContents = contents;
-  }
-
-  ownsPopup(window: BrowserWindow): boolean {
-    return this.popups.has(window);
   }
 
   getContents(): Electron.WebContents {
@@ -246,10 +242,8 @@ export class DelegatedChatWindow {
 
   /** Sign-in popups never outlive the manual session. */
   private endManual(): void {
-    const wasManual = this.manual;
     this.manual = false;
     for (const popup of this.popups) popup.destroy();
     this.popups.clear();
-    if (wasManual) this.manualClosed?.();
   }
 }

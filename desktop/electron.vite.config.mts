@@ -15,7 +15,6 @@ export default defineConfig({
         input: {
           index: resolve(import.meta.dirname, "src/main/bootstrap.ts"),
           desktopMain: resolve(import.meta.dirname, "src/main/index.ts"),
-          tunnelUserService: resolve(import.meta.dirname, "src/tunnel-service/main.ts"),
           webHost: resolve(import.meta.dirname, "src/web-host/main.ts"),
           runtimeSupervisor: resolve(import.meta.dirname, "src/runtime-supervisor/main.ts"),
           browserMcp: resolve(import.meta.dirname, "src/browser-mcp/main.ts"),
