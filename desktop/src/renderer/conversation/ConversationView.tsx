@@ -32,6 +32,8 @@ import { activitySummary, advisoryResult, answerText, foldsWork, formatDuration,
 
 const ESTIMATED_TURN_HEIGHT = 320;
 const BOTTOM_THRESHOLD_PX = 64;
+/** 답의 시작을 보일 때 그 위에 남기는 높이이다. 작업 과정의 줄이 보인다. */
+const ANSWER_MARGIN_PX = 48;
 
 const STEP_ICON: Record<StepKind, IconName> = { read: "file", search: "search", edit: "pencil", command: "terminal", tool: "bolt", web: "globe" };
 const STEP_VERB: Record<StepKind, string> = { read: "읽음", search: "검색", edit: "수정", command: "실행", tool: "도구", web: "웹 검색" };
@@ -542,12 +544,13 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
     if (memory) threadViewMemory.set(threadId, memory);
   }, [threadId]);
 
+  const showAnswer = conversationStore((state) => state.showAnswer);
   // 내용이 바뀔 때마다, 맨 아래를 보고 있었으면 맨 아래로 간다.
   useLayoutEffect(() => {
     // 명령 창에서 찾은 자리로 갈 때는 보던 자리를 되살리지 않는다.
     if (!restored.current && findRequest === null && turns.length > 0 && restoreRequestedAt.current !== turns[0]?.id) {
       // 새 내용이 있으면 그 앞에서, 아니면 보던 자리에서 시작한다. 둘 다 없으면 맨 아래이다.
-      const startTurn = dividerTurnId ?? remembered.current?.position?.turnId ?? null;
+      const startTurn = dividerTurnId ?? (showAnswer ? null : remembered.current?.position?.turnId) ?? null;
       const step = restoreStep(turns.map((turn) => turn.id), startTurn, Boolean(transcript?.olderTurnsCursor), restorePages.current);
       if (step.kind === "loadOlder") {
         // 보던 턴이 아직 읽히지 않았다. 한 페이지 더 읽고, 붙은 뒤 다시 고른다. 그동안은 맨 아래를 보인다.
@@ -596,11 +599,8 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
   const reveals = useRef(0);
   /** 찾은 자리로 옮기는 중이다. 이때의 스크롤은 사람이 위로 올린 것이 아니므로 이전 턴을 읽지 않는다. */
   const revealing = useRef(false);
-  /**
-   * 찾은 턴으로 옮긴 뒤, 그 턴 안의 첫 표시가 화면 밖이면 가운데로 옮긴다. 문단은 화면보다 길 수 있으므로 문단이 아니라
-   * 글자를 본다. 턴의 높이를 재는 동안에는 자리가 바뀌므로, 두 프레임이 같을 때까지 기다린다.
-   */
-  const revealMatch = () => {
+  /** 턴으로 옮긴 뒤 그 안의 자리로 더 옮긴다. 턴의 높이를 재는 동안에는 자리가 바뀌므로, 두 프레임이 같을 때까지 기다린다. */
+  const reveal = (rectOf: () => DOMRect | undefined, distance: (rect: DOMRect, view: DOMRect) => number) => {
     const turn = ++reveals.current;
     let last = Number.NaN;
     let frames = REVEAL_FRAMES;
@@ -613,18 +613,29 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
       const root = scrollRef.current;
       if (!root || turn !== reveals.current) return;
       if (frames-- === 0) { finish(); return; }
-      const rect = firstMatch.current?.getBoundingClientRect();
+      const rect = rectOf();
       if (!rect || rect.top !== last) {
         last = rect?.top ?? Number.NaN;
         requestAnimationFrame(step);
         return;
       }
-      const view = root.getBoundingClientRect();
       // 화면 좌표의 차이를 본문 확대 전의 스크롤 거리로 바꾼다.
-      if (rect.top < view.top || rect.bottom > view.bottom) virtualizer.scrollBy((rect.top - view.top - view.height / 2) / root.currentCSSZoom);
+      const moved = distance(rect, root.getBoundingClientRect()) / root.currentCSSZoom;
+      if (moved !== 0) virtualizer.scrollBy(moved);
       finish();
     };
     requestAnimationFrame(step);
+  };
+  /** 찾은 턴 안의 첫 표시가 화면 밖이면 가운데로 옮긴다. 문단은 화면보다 길 수 있으므로 문단이 아니라 글자를 본다. */
+  const revealMatch = () => reveal(() => firstMatch.current?.getBoundingClientRect(),
+    (rect, view) => (rect.top < view.top || rect.bottom > view.bottom ? rect.top - view.top - view.height / 2 : 0));
+  /** 마지막 답의 시작을 보인다. 답이 화면에 모두 들어오면 맨 아래에 그대로 있는다. */
+  const revealAnswer = () => {
+    followBottom.current = true;
+    setAtBottom(true);
+    virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
+    reveal(() => [...scrollRef.current?.querySelectorAll(`.turn-row[data-index="${turns.length - 1}"] > .turn > [data-testid="item-agent"]`) ?? []].at(-1)?.getBoundingClientRect(),
+      (rect, view) => Math.min(0, rect.top - view.top - ANSWER_MARGIN_PX));
   };
 
   const goToMatch = (position: number) => {
@@ -649,6 +660,16 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
     setQuery(findRequest);
     useUiStore.setState({ findOpen: true, findRequest: null });
   }, [findRequest, hasTurns]);
+  // 안 보는 사이에 끝난 답은 처음부터 보인다. 열 때 "새 내용" 줄이 있거나 찾는 글이 있으면 그 자리가 먼저이다.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!hasTurns) return;
+    const startsAtDivider = !opened.current && dividerTurnId !== null;
+    opened.current = true;
+    if (!showAnswer) return;
+    conversationStore.setState({ showAnswer: false });
+    if (!startsAtDivider && !useUiStore.getState().findOpen && turns.at(-1)?.status === "completed") revealAnswer();
+  }, [hasTurns, showAnswer]);
   // 찾는 글을 바꾸면 처음 찾은 턴으로 간다.
   useEffect(() => {
     if (!findOpen || !query.trim()) return;
@@ -761,10 +782,9 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
       const upward = element.scrollTop < lastScrollTop.current;
       lastScrollTop.current = element.scrollTop;
       if (upward && !revealing.current && element.scrollTop < OLDER_READ_DISTANCE_PX && transcript.olderTurnsCursor && !olderError) void loadOlder();
-      // 보던 자리를 기억한다: 화면 맨 위에 걸친 턴과 그 안의 위치이다.
-      const offset = virtualizer.scrollOffset ?? element.scrollTop;
-      const top = virtualizer.getVirtualItems().find((row) => row.end > offset);
-      position.current = followBottom.current || !top ? null : { turnId: String(top.key), offset: offset - top.start };
+      // 보던 자리를 기억한다: 화면 맨 위에 걸친 턴과 그 안의 위치이다. 목록의 `scrollOffset` 은 이 처리기보다 늦게 바뀌므로 쓰지 않는다.
+      const top = virtualizer.getVirtualItemForOffset(element.scrollTop);
+      position.current = followBottom.current || !top ? null : { turnId: String(top.key), offset: element.scrollTop - top.start };
     }
   };
 

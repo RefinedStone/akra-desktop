@@ -216,6 +216,8 @@ export interface DesktopState {
   activeRefills: number;
   /** 사용자가 표시했거나 보지 않는 동안 턴이 끝난 스레드다. 이 창에서 다시 열면 빠진다. */
   unreadThreadIds: string[];
+  /** 열린 대화가 마지막 답의 시작을 보여야 한다. 읽지 않은 스레드를 열 때 켜지고, 대화가 보인 뒤에 끈다. */
+  showAnswer: boolean;
   /** 보이는 창이 없을 때 모델이 폼으로 물은 스레드 id 이다 (plan 36 §5.7). 이 창의 메모리에만 있다. 스레드를 열면 빠진다. */
   askThreadIds: string[];
   /** 열린 스레드의 대화가 화면에 있다. 새 스레드 화면이나 현황판을 보는 동안은 false 이다. */
@@ -240,6 +242,8 @@ export interface DesktopState {
   /** thread/list 의 상태로 진행 중 표시를 한 번에 채운다. */
   setActiveThreads(threadIds: string[]): void;
   markThreadUnread(threadId: string): void;
+  /** 이미 열려 있던 스레드로 돌아왔다. 읽지 않음을 지운다. */
+  readThread(threadId: string): void;
   setOpenThread(threadId: string | null): void;
   markAsked(threadId: string): void;
   setTranscript(transcript: Transcript | null, error?: string | null): void;
@@ -300,6 +304,7 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
   activeThreadIds: [],
   activeRefills: 0,
   unreadThreadIds: [],
+  showAnswer: false,
   askThreadIds: [],
   threadVisible: true,
   openThreadId: null,
@@ -331,6 +336,8 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
   setActiveThreads: (activeThreadIds) => set((state) => ({ activeThreadIds, activeRefills: state.activeRefills + 1 })),
   markThreadUnread: (threadId) => set(state => state.unreadThreadIds.includes(threadId)
     ? {} : { unreadThreadIds: [...state.unreadThreadIds, threadId] }),
+  readThread: (threadId) => set(state => state.unreadThreadIds.includes(threadId)
+    ? { unreadThreadIds: state.unreadThreadIds.filter((id) => id !== threadId), showAnswer: true } : {}),
   setThreadFailed: (threadId, failed) =>
     set((state) => {
       const changed = state.folders.some((folder) => folder.threads.some((thread) => thread.id === threadId && thread.failed !== failed));
@@ -339,6 +346,7 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
     }),
   setOpenThread: (openThreadId) =>
     set((state) => ({ openThreadId, transcript: null, transcriptError: null, writerElsewhere: false, unreadThreadIds: state.unreadThreadIds.filter((id) => id !== openThreadId),
+      showAnswer: openThreadId !== null && state.unreadThreadIds.includes(openThreadId),
       askThreadIds: state.askThreadIds.filter((id) => id !== openThreadId) })),
   markAsked: (threadId) =>
     set((state) => (state.askThreadIds.includes(threadId) || (state.threadVisible && state.openThreadId === threadId)

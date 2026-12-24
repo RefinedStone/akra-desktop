@@ -1,0 +1,125 @@
+// 화면 시험: 안 보는 사이에 끝난 스레드를 열면 긴 답의 끝이 아니라 시작이 보인다. 턴을 보내지 않는다 (가짜 Gateway).
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const userData = await mkdtemp(join(tmpdir(), "akra-open-at-answer-"));
+const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+const ask = (id, text) => ({ type: "userMessage", id, content: [{ type: "text", text, text_elements: [] }] });
+const say = (id, text, phase) => ({ type: "agentMessage", id, text, phase });
+const long = (name, lines) => `${name}의 첫 문장입니다.\n\n${Array.from({ length: lines }, (_, line) => `- ${name}의 ${line}번째 설명`).join("\n")}\n\n${name}의 끝 문장입니다.`;
+const turn = (id, answer) => ({ id, status: answer ? "completed" : "inProgress", error: null, startedAt: 1, completedAt: answer ? 61 : null, durationMs: answer ? 60_000 : null,
+  items: [ask(`${id}-ask`, `${id} 부탁`), say(`${id}-say`, `${id} 코드를 찾습니다.`, "commentary"), ...(answer ? [say(`${id}-answer`, answer, "final_answer")] : [])] });
+const ids = ["long", "short", "watched", "board", "other"];
+const threads = Object.fromEntries(ids.map((id) => [id, id === "other" ? [] : [turn(`${id}-1`)]]));
+const listing = ids.map((id, index) => ({ ...listed, id, name: `스레드 ${id}`, updatedAt: 100 - index, status: id === "other" ? { type: "idle" } : { type: "active", activeFlags: [] } }));
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method, params) {
+    if (method === "thread/list") return { result: { data: params.archived ? [] : listing, nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listing.find(({ id }) => id === params.threadId), turns: [] } } };
+    if (method === "thread/turns/list") return { result: { data: threads[params.threadId], nextCursor: null, backwardsCursor: null } };
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+/** 턴이 끝난다. 목록과 기록도 끝난 상태가 된다. */
+function finish(threadId, answer) {
+  const done = turn(`${threadId}-1`, answer);
+  threads[threadId] = [done];
+  gateway.sendAppServerNotification("item/completed", { threadId, turnId: done.id, completedAtMs: 1, item: done.items.at(-1) });
+  gateway.sendAppServerNotification("turn/completed", { threadId, turn: { ...done, items: [] } });
+  gateway.sendAppServerNotification("thread/status/changed", { threadId, status: { type: "idle" } });
+}
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(10_000);
+  await page.evaluate(() => {
+    window.notes = [];
+    window.Notification = class { static permission = "granted"; constructor(title) { this.title = title; window.notes.push(this); } close() {} };
+  });
+  const entry = (id) => page.getByTestId("thread-entry").filter({ hasText: `스레드 ${id}` });
+  const open = (id) => entry(id).click({ timeout: 30_000 });
+  // 숨긴 창은 1초에 한 번만 그릴 수 있다. 그래서 시간이 아니라 프레임을 기다린다.
+  const frames = (count) => page.evaluate(async (wanted) => { for (let frame = 0; frame < wanted; frame += 1) await new Promise(requestAnimationFrame); }, count);
+  const conversation = page.getByTestId("conversation");
+  /** 글의 위와 아래가 대화의 위에서 떨어진 거리와, 대화의 높이이다. */
+  const place = async (text) => {
+    await frames(6);
+    return page.getByText(text, { exact: true }).evaluate((element) => {
+      const view = document.querySelector("[data-testid=conversation]").getBoundingClientRect(), box = element.getBoundingClientRect();
+      return { top: box.top - view.top, bottom: box.bottom - view.top, height: view.height };
+    });
+  };
+  const left = () => conversation.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight);
+
+  for (const id of ["long", "short"]) {
+    await open(id);
+    await page.getByText(`${id}-1 코드를 찾습니다.`).waitFor();
+    await frames(3);
+  }
+  await open("other");
+  await page.getByText("아직 메시지가 없습니다.").waitFor();
+  finish("long", long("긴 답", 60));
+  finish("short", long("짧은 답", 3));
+
+  await open("long");
+  const start = await place("긴 답의 첫 문장입니다.");
+  assert.ok(start.top >= 0 && start.top <= 60, `a long answer starts at the top: ${JSON.stringify(start)}`);
+  assert.equal(await page.getByTitle("맨 아래로").count(), 1);
+  console.log("PASS a thread that finished unseen opens at the start of its answer");
+
+  await conversation.evaluate((element) => { element.scrollTop += 300; });
+  await frames(3);
+  const read = await place("긴 답의 20번째 설명");
+  await open("short");
+  const whole = await place("짧은 답의 첫 문장입니다.");
+  assert.ok(whole.top >= 0 && await left() <= 2, "a short answer is whole and the bottom shows");
+  await open("long");
+  const again = await place("긴 답의 20번째 설명");
+  assert.ok(Math.abs(again.top - read.top) <= 2, `a thread that was read opens at the reading place: ${read.top} ${again.top}`);
+  console.log("PASS a read thread keeps the reading place");
+
+  // 대화를 연 채 다른 앱을 쓰는 사람이다: 끝날 때에는 맨 아래를 따라가고, 알림을 누르면 답의 시작으로 간다.
+  await open("watched");
+  await page.getByText("watched-1 코드를 찾습니다.").waitFor();
+  await frames(3);
+  await page.evaluate(() => { window.notes.length = 0; });
+  finish("watched", long("보던 답", 60));
+  await page.getByText("보던 답의 끝 문장입니다.", { exact: true }).waitFor();
+  await frames(4);
+  assert.ok(await left() <= 2, "a conversation in view follows the bottom");
+  await page.waitForFunction(() => window.notes.length === 1);
+  await page.evaluate(() => window.notes[0].onclick());
+  const noticed = await place("보던 답의 첫 문장입니다.");
+  assert.ok(noticed.top >= 0 && noticed.top <= 60, `the notification shows the start of the answer: ${JSON.stringify(noticed)}`);
+  console.log("PASS a click on the notification shows the start of the answer");
+
+  // 스레드를 연 채 현황판을 보는 동안 끝난다. 뒤로 가기로 돌아온다.
+  await open("board");
+  await page.getByText("board-1 코드를 찾습니다.").waitFor();
+  await frames(3);
+  await page.getByRole("button", { name: /현황판/ }).click();
+  await page.getByTestId("fleet").waitFor();
+  finish("board", long("현황판 뒤의 답", 60));
+  await page.waitForTimeout(300);
+  await page.getByTitle(/^뒤로/).click();
+  const returned = await place("현황판 뒤의 답의 첫 문장입니다.");
+  assert.ok(returned.top >= 0 && returned.top <= 60, `going back shows the start of the answer: ${JSON.stringify(returned)}`);
+  console.log("PASS going back from another view shows the start of the answer");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
