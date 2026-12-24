@@ -238,3 +238,27 @@ fn invalid_utf8_ranges_take_precedence_over_pending_confirmation() {
     assert_eq!(blocked, IssueMaskingBlocked::InvalidSpan { span_index: 1 });
     assert!(!format!("{blocked:?}").contains(body));
 }
+
+#[test]
+fn formatted_markdown_secrets_leave_only_their_surrounding_text_in_the_shared_copy() {
+    use crate::issue_secret_spans::secret_spans;
+
+    let body = "안내: `password:` `synthetic-값-0001` 을 쓴다.\n**`token:`** ``synthetic`0002`` 끝 문장.\n";
+    let mut spans = secret_spans(IssueTextField::Body, body);
+    // A detector that already found part of the same value must not break the plan.
+    let start = body.find("synthetic-값").unwrap();
+    spans.push(IssueSensitiveSpan {
+        field: IssueTextField::Body,
+        range: start..start + "synthetic".len(),
+        class: Some(IssueSensitiveSpanClass::Secret),
+        user_decision: None,
+    });
+
+    let plan = plan_issue_masking("t", body, &spans, &IssueDisclosurePolicy::builtin()).unwrap();
+
+    let copy = &plan.shared_copy.body;
+    assert!(!copy.contains("synthetic") && !copy.contains("0001") && !copy.contains("0002"));
+    assert!(copy.starts_with("안내: `password:` `"), "{copy}");
+    assert!(copy.contains("` 을 쓴다.\n**`token:`** ``"), "{copy}");
+    assert!(copy.ends_with("`` 끝 문장.\n"), "{copy}");
+}
