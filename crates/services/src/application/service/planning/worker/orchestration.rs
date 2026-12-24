@@ -1217,7 +1217,6 @@ fn has_non_delivery_work_signal(text: &str, words: &HashSet<&str>) -> bool {
         "implement",
         "investigate",
         "parser",
-        "planning behavior",
         "prompt",
         "refactor",
         "repair",

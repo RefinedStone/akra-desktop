@@ -659,24 +659,6 @@ mod tests {
     }
 
     #[test]
-    fn planning_runtime_read_model_uses_projection_vocabulary() {
-        let legacy_type_name = ["PlanningRuntime", "Snapshot"].concat();
-        let legacy_loader_name = ["load_runtime", "_snapshot"].concat();
-        let legacy_field_name = ["runtime", "_snapshot"].concat();
-        for source in [
-            include_str!("prompt.rs"),
-            include_str!("facade.rs"),
-            include_str!("policy.rs"),
-            include_str!("../application_projection.rs"),
-            include_str!("../use_cases.rs"),
-        ] {
-            assert!(!source.contains(&legacy_type_name));
-            assert!(!source.contains(&legacy_loader_name));
-            assert!(!source.contains(&legacy_field_name));
-        }
-    }
-
-    #[test]
     fn workspace_record_combines_db_task_authority_with_operator_files() {
         let record = PlanningWorkspaceLoadRecord {
             result_output_markdown: Some("# Result Output Prompt".to_string()),

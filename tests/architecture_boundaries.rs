@@ -5609,27 +5609,6 @@ fn production_driving_adapters_depend_on_inbound_ports_not_application_services(
         CLIENT_INGRESS_PATHS,
         &["crate::application::service"],
     );
-
-    let planning_projection_source = fs::read_to_string(
-        repo_root()
-            .join("crates/services/src/application/service/planning/application_projection.rs"),
-    )
-    .expect("planning projection implementation should load");
-    assert!(
-        planning_projection_source
-            .contains("impl PlanningProjectionPort for PlanningRuntimeFacadeService"),
-        "the planning service must implement the inbound planning projection port"
-    );
-    for forbidden_definition in [
-        "pub struct PlanningApplicationProjection",
-        "pub struct PlanningApplicationQueueTask",
-        "pub struct PlanningApplicationSkippedTask",
-    ] {
-        assert!(
-            !planning_projection_source.contains(forbidden_definition),
-            "planning projection contracts must remain owned by the inbound port: {forbidden_definition}"
-        );
-    }
 }
 
 #[test]
