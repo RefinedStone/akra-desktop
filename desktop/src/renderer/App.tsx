@@ -468,6 +468,7 @@ export function App() {
     }
   }, [delegationSettings, delegationEnabled, panel]);
   const openCwd = useDesktopStore(openThreadCwd);
+  const threadLoaded = useDesktopStore((state) => state.transcript !== null && state.transcript.threadId === state.openThreadId);
   const localReview = useUiStore((state) => state.panel === "review" && state.reviewMode === "local");
   const tree = useWorkingTree(window.akra, localReview);
   useZoom(currentBodyScope);
@@ -1378,7 +1379,7 @@ export function App() {
             )}
             </Slot>
             </div>
-            <TerminalDock bridge={window.akra.terminal} onQuote={view === "thread" && openThreadId && !writerElsewhere ? quoteTerminal : undefined} />
+            <TerminalDock bridge={window.akra.terminal} onQuote={view === "thread" && threadLoaded && !writerElsewhere ? quoteTerminal : undefined} />
           </main>
           <Slot name="right-panel">
           {panel && (

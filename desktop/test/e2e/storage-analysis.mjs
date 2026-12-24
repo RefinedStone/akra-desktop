@@ -47,8 +47,11 @@ const baseThread = structuredClone(fake.loadReplayTable(fake.INTERRUPTED_TURN_RE
 baseThread.thread.turns = [{ id: "storage-answer", status: "completed", itemsView: "full", startedAt: 1, completedAt: 2, durationMs: 1, error: null, items: [
   { type: "agentMessage", id: "storage-evidence-answer", text: `target은 9 GiB로 worktree 12 GiB의 75%입니다. [target 75%](${reference}) [assets](${assetsReference})`, phase: "final_answer", memoryCitation: null, delivery: null, questions: null },
 ]}];
+/** 대화를 읽는 답을 미룬다. */
+let heldThread = null;
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   readThread: () => structuredClone(baseThread),
+  appServer: (method) => heldThread && (method === "thread/resume" || method === "thread/read") ? { result: structuredClone(baseThread), replyAfter: heldThread } : undefined,
   kernel: { kernel: repoKernel, queries: {}, onRequest(method, params) {
     if (method === "akra/kernel/extensions/attach") return { result: { kernel: localKernel, scope: "local_user", generation: "host-1" } };
     if (method === "akra/kernel/extensions/detach") return { result: {} };
@@ -234,14 +237,20 @@ try {
   await clickTool(view, "storage-toggle");
   await target.waitFor();
   assert.equal(scans, 1, "reopen only reads the current job");
+  let releaseThread;
+  heldThread = new Promise(resolve => { releaseThread = resolve; });
   await view.getByTestId("thread-entry").first().click();
-  const draft = view.getByTestId("composer-input");
-  await draft.fill("Existing conversation draft");
   await panel.locator('[data-node-id="root"]').click();
   const beforeShare = calls.filter(call => call.action === "share_preview" || call.action === "share_create").length;
   assert.equal(beforeShare, 0, "click and keyboard navigation do not share");
   await panel.getByRole("button", { name: "이 폴더를 AI에 묻기", exact: true }).click();
   await panel.getByRole("region", { name: "폴더 공유 미리보기" }).waitFor();
+  await panel.getByRole("button", { name: "대화 입력창에 공유", exact: true }).click();
+  await view.getByText("대화를 다 읽은 뒤에 공유하세요.").waitFor();
+  assert.equal(grants, 0, "a conversation that is not read yet has no draft to share into");
+  releaseThread(); heldThread = null;
+  const draft = view.getByTestId("composer-input");
+  await draft.fill("Existing conversation draft");
   await panel.getByRole("button", { name: "대화 입력창에 공유", exact: true }).click();
   await panel.getByRole("button", { name: "공유 해제", exact: true }).waitFor();
   assert.equal(grants, 1);

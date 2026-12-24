@@ -13,7 +13,12 @@ import * as fake from "../fake-gateway/fakeGateway.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-terminal-clipboard-"));
-const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING]);
+/** 대화를 읽는 답을 미룬다. */
+let held = null;
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer: (method) => method === "thread/resume" && held
+    ? { ...fake.loadReplayTable(fake.INTERRUPTED_TURN_RECORDING).get(method), replyAfter: held.promise } : undefined,
+});
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 const mac = process.platform === "darwin", windows = process.platform === "win32";
@@ -100,7 +105,12 @@ try {
   await select("error[E0308]:");
   await page.waitForTimeout(100);
   assert.equal(await quote.count(), 0, "without an open conversation there is nothing to add to");
+  held = Promise.withResolvers();
   await page.getByTestId("thread-entry").first().click();
+  await page.getByText("불러오는 중…", { exact: true }).first().waitFor();
+  assert.equal(await quote.count(), 0, "a conversation that is not read yet shows no draft to add to");
+  held.resolve();
+  held = null;
   const composer = page.getByTestId("composer-input");
   await composer.waitFor();
   await quote.waitFor();
@@ -168,5 +178,5 @@ try {
 } finally {
   if (app) await app.close();
   await gateway.close();
-  await rm(userData, { recursive: true, force: true });
+  await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
