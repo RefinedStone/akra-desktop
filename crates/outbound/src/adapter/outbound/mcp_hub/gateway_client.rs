@@ -14,6 +14,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use super::registry;
+use crate::adapter::outbound::app_server::gateway_relay::connect_with_retry;
 use crate::application::port::outbound::mcp_hub_backend_port::McpHubBackendPort;
 use crate::domain::mcp_hub::{
     MCP_HUB_GATEWAY_CALL, MCP_HUB_GATEWAY_CATALOGS, MCP_HUB_GATEWAY_OTHER_HUB,
@@ -70,7 +71,7 @@ async fn request_over_gateway(
     timeout: Duration,
 ) -> Result<GatewayReply> {
     let connected = tokio::time::timeout(CONNECT_TIMEOUT, async {
-        let stream = connect(endpoint).await.ok()?;
+        let stream = connect_with_retry(endpoint).await.ok()?;
         tokio_tungstenite::client_async(GATEWAY_WEBSOCKET_URL, stream)
             .await
             .ok()
@@ -109,18 +110,6 @@ async fn request_over_gateway(
     .with_context(|| format!("the gateway did not answer `{method}` in time"))?;
     let _ = websocket.close(None).await;
     reply
-}
-
-#[cfg(unix)]
-async fn connect(endpoint: &str) -> std::io::Result<tokio::net::UnixStream> {
-    tokio::net::UnixStream::connect(endpoint).await
-}
-
-#[cfg(windows)]
-async fn connect(
-    endpoint: &str,
-) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
-    tokio::net::windows::named_pipe::ClientOptions::new().open(endpoint)
 }
 
 /// Gateway 의 JSON-RPC 응답을 해석한다. 모르는 메서드(오래된 Gateway)와 다른 hub 폴더는 처리하지 않았다는 뜻이다.
@@ -307,6 +296,43 @@ mod tests {
         );
         assert!(reply_from_close(Some(CloseCode::Restart)).is_err());
         assert!(reply_from_close(None).is_err());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_busy_gateway_pipe_is_retried_instead_of_reported_as_unavailable() {
+        let endpoint = format!(r"\\.\pipe\akra-mcp-hub-test-{}", rand::random::<u64>());
+        let mut listener = crate::private_ipc::PrivateIpcListener::bind(&endpoint).unwrap();
+        // 다른 클라이언트가 하나뿐인 pipe 를 먼저 쓴다.
+        let first = crate::adapter::outbound::gateway_kernel_client::connect(&endpoint)
+            .await
+            .unwrap();
+        let gateway = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let _first = listener.accept().await.unwrap();
+            let stream = listener.accept().await.unwrap();
+            let mut session = tokio_tungstenite::accept_async(stream).await.unwrap();
+            session.next().await.unwrap().unwrap();
+            let reply = json!({ "id": 1, "result": { "gateway": true } });
+            session
+                .send(Message::text(reply.to_string()))
+                .await
+                .unwrap();
+            while let Some(Ok(_)) = session.next().await {}
+        });
+
+        let reply = request_over_gateway(
+            &endpoint,
+            MCP_HUB_GATEWAY_CALL,
+            json!({}),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(reply, GatewayReply::Done(json!({ "gateway": true })));
+        drop(first);
+        gateway.await.unwrap();
     }
 
     struct ScriptedGateway {
