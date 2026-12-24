@@ -1394,6 +1394,34 @@ impl IsolatedGithubNetworkContext {
         })
     }
 
+    /// Git offers the server only what refs reach. Without these refs every fetch would download
+    /// the whole branch history again.
+    fn write_known_tips(&self, source_repo_root: &str, branch_name: &str) -> Result<()> {
+        // A shallow or partial clone does not own the history behind its tips.
+        let incomplete =
+            run_git_stdout(source_repo_root, &["rev-parse", "--is-shallow-repository"])? != "false"
+                || run_git_stdout(
+                    source_repo_root,
+                    &["config", "--get-regexp", r"^remote\..*\.promisor$"],
+                )
+                .is_ok();
+        if incomplete {
+            return Ok(());
+        }
+        let tracking = format!("--glob=refs/remotes/*/{branch_name}");
+        // A repository without a first commit has no tip to offer.
+        let tips = run_git_stdout(
+            source_repo_root,
+            &["rev-list", "--no-walk", "HEAD", &tracking],
+        )
+        .unwrap_or_default();
+        for (index, tip) in tips.lines().enumerate() {
+            let known = format!(".git/refs/heads/akra-known-{index}");
+            write_private_file(&self.repo_root.join(known), &format!("{tip}\n"))?;
+        }
+        Ok(())
+    }
+
     fn configure_command(&self, command: &mut Command) -> Result<()> {
         command
             .env("HOME", &self.home)
@@ -2177,6 +2205,7 @@ fn fetch_branch_oid_isolated(
     run_git(repo_root, &["check-ref-format", "--branch", branch_name])?;
     let network_context =
         IsolatedGithubNetworkContext::for_git(repo_root, credential_redacted_push_url)?;
+    network_context.write_known_tips(repo_root, branch_name)?;
     let fetched_ref = "refs/heads/akra-frozen-fetch-result";
     let fetch_refspec = format!("+refs/heads/{branch_name}:{fetched_ref}");
     let output = run_git_command_in_network_context(
@@ -2904,6 +2933,15 @@ printf '%s\n' 'trusted-helper-executed'
     #[test]
     fn isolated_fetch_keeps_previously_unseen_objects_in_the_source_repository() {
         let fixture = GitFixture::new("github-network-fetch-objects");
+        for index in 0..120 {
+            fs::write(
+                fixture.repo.join(format!("shared-{index}.txt")),
+                format!("shared {index}\n"),
+            )
+            .expect("shared history fixture should write");
+        }
+        git(&fixture.repo, &["add", "."]);
+        git(&fixture.repo, &["commit", "-m", "Shared history"]);
         git(&fixture.repo, &["push", "origin", "main"]);
         let fixture_root = fixture
             .repo
@@ -2959,6 +2997,9 @@ printf '%s\n' 'trusted-helper-executed'
             &fixture.repo,
             &["cat-file", "-e", &format!("{remote_only_sha}^{{commit}}")],
         );
+        // Git keeps a transfer of 100 or more objects as a pack. The shared history is not sent.
+        let counts = git_stdout(&fixture.repo, &["count-objects", "-v"]);
+        assert!(counts.lines().any(|line| line == "in-pack: 0"), "{counts}");
     }
 
     #[test]
