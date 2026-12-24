@@ -61,6 +61,8 @@ import { parseAuxiliaryUsage, type AuxiliaryUsageSnapshot } from "./auxiliaryUsa
 import { type DotLiveState, type DotSummary, type GatewayInfo, type SessionStore, sortFolders, type WorkspaceFolder, type WorkspaceThread } from "./desktopStore";
 
 const THREAD_LIST_LIMIT = 100;
+/** 보관한 스레드는 펼칠 때 한 쪽씩 보인다. */
+const ARCHIVED_LIST_LIMIT = 30;
 /** 스레드를 열 때와 "이전 턴 더 보기" 한 번에 읽는 턴 수이다. 가장 큰 실측 스레드에서 10턴은 약 11 MB, 270ms 였다. */
 const TURN_PAGE_SIZE = 10;
 /** 첫 턴 전의 새 스레드에 대한 app-server 오류이다 (2026-11-05 실측: `no rollout found for thread id …`). */
@@ -1142,6 +1144,14 @@ export class DesktopSession {
     this.removedThreadIds.delete(threadId);
     this.addedThreads.set(threadId, response.thread);
     this.store.mergeFolders(groupThreadsByCwd([response.thread]));
+  }
+
+  /** 보관한 스레드를 최근 순서로 한 쪽 읽는다. 사이드바의 목록에는 넣지 않는다. */
+  async listArchivedThreads(cursor: string | null): Promise<{ folders: WorkspaceFolder[]; nextCursor: string | null }> {
+    const response = await this.client.request<ThreadListResponse>("thread/list", {
+      archived: true, limit: ARCHIVED_LIST_LIMIT, sortKey: "updated_at", ...(cursor ? { cursor } : {}),
+    });
+    return { folders: groupThreadsByCwd(response.data), nextCursor: response.nextCursor };
   }
 
   /** 대화 폴더의 파일을 찾는다 (#2837). 상위 20개의 폴더 기준 경로이다. */

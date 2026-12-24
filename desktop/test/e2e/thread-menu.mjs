@@ -22,7 +22,12 @@ const check = (name, ok, detail = "") => {
 const listed = readFileSync(fake.APPROVAL_THREAD_LIST_RECORDING, "utf8").split(/\r?\n/).filter(Boolean)
   .map((line) => JSON.parse(JSON.parse(line).text)).find((message) => message.result?.data)?.result.data[0];
 const requests = [];
+const restored = [];
+const opened = [];
 let failUnarchive = true;
+// 보관한 스레드의 두 쪽이다. 둘째 쪽은 첫 쪽의 스레드를 다시 준다.
+const archivedThreads = ["a", "b", "c"].map((id, index) => ({ ...listed, id: `archived-${id}`, name: `보관한 대화 ${id}`, updatedAt: listed.updatedAt - index }));
+let failArchivedList = true;
 const userData = mkdtempSync(join(tmpdir(), "akra-e2e-thread-menu-"));
 const endpoint = fake.uniqueTestEndpoint();
 let newThreads = 0;
@@ -38,8 +43,22 @@ const gateway = await fake.startFakeGateway(endpoint, [external, fake.APPROVAL_T
     if (method === "thread/start") return { result: { thread: { ...listed, name: null, preview: "", id: `new-${++newThreads}`, turns: [] } } };
     if (method === "turn/start") return { result: { turn: { id: "active-fixture", status: "inProgress", items: [] } } };
     if (method === "turn/steer") return { result: { turnId: params.expectedTurnId } };
+    if (method === "thread/list" && params?.archived) {
+      requests.push({ method, params });
+      if (failArchivedList) {
+        failArchivedList = false;
+        return { error: { code: -32000, message: "목록 오류" } };
+      }
+      const kept = archivedThreads.filter((thread) => !restored.includes(thread.id));
+      return { result: params.cursor ? { data: kept.slice(1), nextCursor: null, backwardsCursor: null } : { data: kept.slice(0, 2), nextCursor: "page-2", backwardsCursor: null } };
+    }
+    if (method === "thread/resume" && restored.includes(params.threadId)) opened.push(params.threadId);
     if (!["thread/name/set", "thread/archive", "thread/unarchive"].includes(method)) return undefined;
     requests.push({ method, params });
+    if (method === "thread/unarchive" && params.threadId.startsWith("archived-")) {
+      restored.push(params.threadId);
+      return { result: { thread: archivedThreads.find((thread) => thread.id === params.threadId) } };
+    }
     if (method === "thread/unarchive" && failUnarchive) {
       failUnarchive = false;
       return { error: { code: -32000, message: "일시 오류" } };
@@ -86,6 +105,32 @@ try {
   await page.getByTestId("archived-notice").waitFor({ state: "detached", timeout: 5_000 });
   check("the undo notice closes after a successful undo", true);
   check("undo sends thread/unarchive and brings the thread back", requests.at(-1)?.method === "thread/unarchive");
+
+  // 알림을 닫은 뒤에도 보관한 스레드를 찾아 되돌린다. 펼치기 전에는 읽지 않는다.
+  const archivedReads = () => requests.filter((request) => request.method === "thread/list");
+  check("archived threads are not read before the section opens", archivedReads().length === 0);
+  await page.getByTestId("archived-toggle").click();
+  await page.getByText("보관한 스레드를 읽지 못했습니다: 목록 오류").waitFor({ timeout: 5_000 });
+  await page.getByRole("button", { name: "다시 읽기" }).click();
+  const archivedRows = page.getByTestId("archived-thread");
+  await archivedRows.nth(1).waitFor({ timeout: 5_000 });
+  check("the first page asks for archived threads only", archivedReads().at(-1).params.archived === true && !archivedReads().at(-1).params.cursor);
+  await page.getByTestId("archived-more").click();
+  await archivedRows.nth(2).waitFor({ timeout: 5_000 });
+  check("the next page joins without repeated threads", (await archivedRows.count()) === 3 && archivedReads().at(-1).params.cursor === "page-2"
+    && (await page.getByTestId("archived-more").count()) === 0);
+  if (process.env.SHOT) for (let shot = 0; shot < 3; shot += 1) {
+    await page.waitForTimeout(150);
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    writeFileSync(process.env.SHOT, Buffer.from(png, "base64"));
+  }
+  const listedBefore = await page.getByTestId("thread-entry").count();
+  await page.getByRole("button", { name: "‘보관한 대화 c’ 되돌리기" }).click();
+  await page.getByTestId("thread-entry").filter({ hasText: "보관한 대화 c" }).waitFor({ timeout: 5_000 });
+  await page.waitForTimeout(200);
+  check("restoring puts the thread back in the list and opens it", (await page.getByTestId("thread-entry").count()) === listedBefore + 1
+    && opened.includes("archived-c") && (await archivedRows.filter({ hasText: "보관한 대화 c" }).count()) === 0, JSON.stringify(opened));
+  await page.getByTestId("archived-toggle").click();
 
   // 사이드바가 150% 일 때도 메뉴는 누른 자리에 열린다.
   await page.locator(".sidebar").evaluate((sidebar) => { sidebar.style.zoom = "1.5"; });

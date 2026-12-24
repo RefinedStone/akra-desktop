@@ -11,6 +11,7 @@ import { limitWindows, resetLabel, useAccountLimits, windowLabel } from "../sess
 import { DotAvatar } from "../views/DotChat";
 import { DiagnosticsDialog } from "../views/DiagnosticsDialog";
 import { useZoomFactor, zoomStyle } from "../views/useZoom";
+import { ArchivedThreads } from "./ArchivedThreads";
 import { type ThreadActions, ThreadMenu, ThreadRenameInput } from "./ThreadMenu";
 import { ATTENTION_GROUPS, attentionThreads, type AttentionThread } from "./threadAttention";
 import { useThreadMarks } from "./threadMarks";
@@ -557,7 +558,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
             <button type="button" className="button" data-testid="archived-undo" disabled={undoing} onClick={() => {
               const thread = archived;
               setUndoing(true);
-              // 실패하면 알림을 남겨 다시 누를 수 있게 한다. 보관한 스레드를 되돌릴 다른 화면이 없다.
+              // 실패하면 알림을 남겨 다시 누를 수 있게 한다.
               threadActions.unarchive(thread.id).then(
                 () => setArchived((current) => (current === thread ? null : current)),
                 (cause: unknown) => toast(`보관을 되돌리지 못했습니다: ${failure(cause)}`),
@@ -586,6 +587,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
             <ul>{members.map(renderThread)}</ul>
           </section>;
         })}
+        {phase === "connected" && threadActions && <ArchivedThreads actions={threadActions} listed={rows.length} onOpenThread={onOpenThread} />}
       </div>
       <AccountLimitsLine />
       <footer className="sidebar-footer">

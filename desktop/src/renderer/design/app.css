@@ -474,6 +474,18 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   background: var(--bg-hover);
 }
 
+/* 보관한 스레드의 줄이다. 빈 상태 점을 두어 글이 위 스레드의 제목과 같은 세로줄에서 시작한다. */
+.archived-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1-half) var(--space-2);
+}
+
+.archived-row .button {
+  flex: none;
+}
+
 .thread.selected {
   background: var(--bg-active);
 }
