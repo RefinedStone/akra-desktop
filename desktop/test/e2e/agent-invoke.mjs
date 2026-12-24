@@ -42,7 +42,8 @@ const kernel = {
   },
   onRequest(method, params) {
     if (method === "akra/kernel/query" && params.query?.type === "list_tasks") {
-      return { result: { type: "list_tasks", available: true, planning_revision: 1, tasks: [] } };
+      return { result: { type: "list_tasks", available: true, planning_revision: 1, tasks: [{
+        task_id: "existing-task", fields: { title: "기존 작업", status: "ready", acceptance: [] }, acceptance_revision: 1, updated_at: "2026-11-25T00:00:00Z" }] } };
     }
     if (method === "akra/kernel/command") commands.push(params);
     return undefined;
@@ -125,9 +126,19 @@ try {
   await page.getByTestId("kernel-edit-tasks").click();
   await page.getByTestId("task-editor").waitFor();
   await taskListReady(page);
+  const title = page.locator("#task-editor-task-title");
+  const opensExisting = await tool("ui_invoke", { action: "task-editor/open-existing" });
+  check("the model prepares the task list but does not choose a task", opensExisting.status === "awaiting_user" && await title.count() === 0, JSON.stringify(opensExisting));
+  await page.getByTestId("task-editor-row").click();
+  await title.waitFor();
+  check("the user's choice opens the task", await title.inputValue() === "기존 작업");
+  await title.fill("고친 제목");
+  const leavesExisting = await tool("ui_invoke", { action: "task-editor/new-task" });
+  check("an edited task is not dropped by the model", leavesExisting.status === "awaiting_user" && await title.inputValue() === "고친 제목", JSON.stringify(leavesExisting));
+  await title.fill("기존 작업"); // 되돌리면 버릴 내용이 없고, 입력이 준비를 푼다.
   const listMark = requests.length;
   const opensDraft = await tool("ui_invoke", { action: "task-editor/new-task" });
-  await page.locator("#task-editor-task-title").waitFor();
+  await page.waitForFunction(() => document.querySelector("#task-editor-task-title")?.value === "", null, { timeout: 5_000 });
   check("opening an empty draft is a local button", opensDraft.status === "done" && onlyPolling(listMark).length === 0, JSON.stringify(opensDraft));
   await addCriterion(page, "screen", "재시도 결과가 화면에 보인다.");
   const discards = await tool("ui_invoke", { action: "task-editor/new-task" });
