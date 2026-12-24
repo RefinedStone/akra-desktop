@@ -25,7 +25,8 @@ GitHub delivery workflow. `AGENTS.md` remains the compact instruction entrypoint
 - `src/kernel/`: the running repository kernel (host thread, runtime, effects, event journal). `src/kernel/mod.rs`
   reexports the names that an inbound adapter may use
 - `src/composition/`: production dependency wiring
-- `schema/`: checked-in app-server protocol snapshot and provenance, and the exported Akra kernel spec
+- `schema/`: checked-in app-server protocol snapshot and provenance (rewrite it with
+  `bash scripts/refresh_codex_app_server_schema.sh` after a Codex upgrade), and the exported Akra kernel spec
   `akra-kernel-spec.json` (rewrite it with `bash scripts/refresh_akra_kernel_spec.sh` after a kernel
   protocol change; a test fails when it is stale)
 - `templates/admin/`, `assets/admin/`: Admin UI templates and packaged assets
