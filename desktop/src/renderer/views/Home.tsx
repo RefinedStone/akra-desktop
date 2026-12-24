@@ -11,6 +11,7 @@ import { StatusMark } from "../sidebar/Sidebar";
 import { useThreadMarks } from "../sidebar/threadMarks";
 import { ATTENTION_GROUPS, attentionThreads } from "../sidebar/threadAttention";
 import { folderName, relativeAge } from "../sidebar/threadStatus";
+import { Slot } from "../slots";
 import type { GatewayRequest } from "../work/notionHub";
 import { WorkspaceRecovery } from "./WorkspaceRecovery";
 
@@ -132,6 +133,7 @@ export function Home({ startChat, actions, request, onChooseFolder, onOpenThread
     <div className="home" data-testid="home">
       <div className="home-inner">
         <h1>무엇을 할까요?</h1>
+        <Slot name="home-start" />
         <div className="home-pickers">
           <Picker icon={<Icon name="folder" size={12} />} value={homeCwd ?? CHOOSE_FOLDER} options={options} onChange={choose} />
           <label>작업 위치 <select aria-label="작업 위치" value={workspaceMode} onChange={event => useUiStore.setState({ homeWorkspaceMode: event.target.value === "isolated" ? "isolated" : "existing" })}>
