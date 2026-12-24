@@ -919,9 +919,9 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
           requestAnimationFrame(() => document.querySelector<HTMLInputElement>("[data-find-input]")?.select());
         }} />}
       <section className={findOpen && query.trim() ? "conversation finding" : "conversation"} data-testid="conversation" ref={scrollRef} onScroll={onScroll}
-        // 접힌 것을 펴면 스크롤 이벤트 없이 높이만 바뀐다. 새 글이 편 자리를 밀어내지 않게 따라가기를 멈추고, 그린 뒤에 다시 잰다.
+        // 접힌 것을 펴거나 그림을 키우면 스크롤 이벤트 없이 높이만 바뀐다. 새 글이 편 자리를 밀어내지 않게 따라가기를 멈추고, 그린 뒤에 다시 잰다.
         onClick={(event) => {
-          if (!(event.target as Element).closest("[aria-expanded], summary")) return;
+          if (!(event.target as Element).closest("[aria-expanded], [aria-pressed], summary")) return;
           followBottom.current = false;
           requestAnimationFrame(onScroll);
         }}
