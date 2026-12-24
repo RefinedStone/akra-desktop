@@ -69,16 +69,8 @@ import { inspectBackup } from "./vaultBackupPreview";
 import { exportBackup } from "./vaultBackupExport";
 import { createVaultRestoreSource } from "./vaultRestoreSource";
 import { DEFAULT_WINDOW_STATE, loadWindowState, saveWindowState, visibleBounds } from "./windowState";
-import { keepCredentialIdentity, prepareUserData } from "./userDataMigration";
 import { DiagnosticsService } from "./diagnosticsService";
 import { readDiagnosticLogs } from "./diagnosticLogs";
-
-// 이전 safeStorage 암호문을 계속 풀 수 있게 OS 키 저장소 항목 이름을 고정한다 (#2588). 다른 어떤 Electron 호출보다 먼저 한다.
-void keepCredentialIdentity(app);
-// 시험용이다. 브라우저 프로필의 쿠키와 설정이 사용자의 실제 앱 데이터 폴더에 쓰이지 않게 한다. ready 전에 정해야 한다.
-// 제품명(Akra ADE)으로 바뀐 userData 위치로 이전 폴더를 한 번 옮긴다 (#2588). 못 옮기면 이전 폴더를 계속 쓴다.
-const userDataMigration = prepareUserData(app, process.env.AKRA_DESKTOP_USER_DATA);
-if (userDataMigration.kind !== "none") console.warn("[akra] userData migration", userDataMigration);
 
 const gatewaySessions = new WeakMap<WebContents, { session: GatewayWindowSession; rendererUrl: string }>();
 const diagnostics = new Map<number, DiagnosticsService>();
@@ -1397,6 +1389,22 @@ void app.whenReady().then(async () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow();
     }
+  });
+  // 사용자가 앱을 한 번 더 켰다. 새 앱은 바로 끝나고(`bootstrap.ts`) 이 앱이 창을 보인다.
+  app.on("second-instance", () => {
+    if (closingAgents) {
+      if (!HIDDEN_WINDOWS) app.relaunch();
+      return;
+    }
+    exitGuard.restore();
+    if (HIDDEN_WINDOWS) return;
+    const [window] = [...mainWindows].sort((a, b) => (focusOrder.get(b.webContents.id) ?? 0) - (focusOrder.get(a.webContents.id) ?? 0));
+    if (!window) {
+      createWindow();
+      return;
+    }
+    if (window.isMinimized()) window.restore();
+    window.focus();
   });
 });
 
