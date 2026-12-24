@@ -398,6 +398,9 @@ fn run_config_with_paths(
             let path = ConfigurationService::set_with_paths(paths.clone(), scope, key, value)?;
             writeln!(stdout, "updated: {}", path.display())?;
             writeln!(stdout, "{} = {} ({})", key, value, scope.label())?;
+            if key.is_retired() {
+                writeln!(stdout, "notice: {key} has no effect in this version")?;
+            }
             Ok(0)
         }
         "unset" if positional.len() == 2 => {
@@ -1002,6 +1005,13 @@ mod tests {
             .expect("global config set should succeed");
         assert_eq!(set_exit, 0);
         assert!(config_path.exists());
+        let rendered_set = String::from_utf8(set_output).expect("set output should be UTF-8");
+        assert!(rendered_set.contains("notice: conversation.model has no effect"));
+        let mut live_output = Vec::new();
+        let live_args = ["set", "github.push_remote", "origin"].map(std::ffi::OsString::from);
+        run_config_with_paths(&live_args, &[], &mut live_output, paths.clone())
+            .expect("live config set should succeed");
+        assert!(!String::from_utf8(live_output).unwrap().contains("notice"));
 
         let mut get_output = Vec::new();
         let get_args = ["get", "conversation.model"].map(std::ffi::OsString::from);

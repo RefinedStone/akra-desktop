@@ -42,6 +42,7 @@ const CONFIG_LOCK_WAIT: Duration = Duration::from_secs(5);
 const CONFIG_LOCK_RETRY: Duration = Duration::from_millis(20);
 
 static INSTALLED_CONFIG: OnceLock<ResolvedAkraConfig> = OnceLock::new();
+static UNREADABLE_DAEMON_CONFIG: OnceLock<String> = OnceLock::new();
 
 /// The source that supplied an effective leaf setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -423,6 +424,19 @@ impl SettingKey {
             .ok_or_else(|| anyhow!("unknown configuration key `{normalized}`"))
     }
 
+    /// 이 키를 읽는 제품 코드가 없다. 전체 화면 TUI 와 함께 마지막 사용처가 없어졌다. 옛 파일이 오류가 되지 않게 이름만 받는다.
+    pub const fn is_retired(self) -> bool {
+        matches!(
+            self,
+            Self::ConversationModel
+                | Self::ConversationReasoningEffort
+                | Self::TuiShowStartupVisual
+                | Self::TuiPlanningWorkerVisibility
+                | Self::GithubAutoDiscoverPullRequest
+                | Self::GithubReviewPollIntervalSecs
+        )
+    }
+
     pub const fn project_allowed(self) -> bool {
         !matches!(
             self,
@@ -521,6 +535,26 @@ pub fn install_process_config(config: ResolvedAkraConfig) -> Result<()> {
         .map_err(|_| anyhow!("Akra configuration was installed more than once in one process"))
 }
 
+/// Gateway 데몬은 모든 저장소를 맡으므로 시작한 폴더의 project 계층을 고르지 않는다. 저장소마다 다시 묶는다.
+/// 읽지 못한 설정은 데몬을 막지 않는다. 대신 저장소 설정을 묻는 전달이 이 오류를 받아 멈춘다.
+pub fn install_daemon_config() -> Result<()> {
+    let resolved = global_config_path().and_then(|global| {
+        let paths = ConfigPaths {
+            global,
+            project: None,
+            workspace_root: None,
+        };
+        ConfigurationService::resolve_with_paths(paths, &[])
+    });
+    match resolved {
+        Ok(config) => install_process_config(config),
+        Err(error) => {
+            let _ = UNREADABLE_DAEMON_CONFIG.set(format!("{error:#}"));
+            Err(error)
+        }
+    }
+}
+
 pub fn current_process_config() -> Option<&'static ResolvedAkraConfig> {
     INSTALLED_CONFIG.get()
 }
@@ -595,6 +629,11 @@ fn reject_removed_environment_values(is_set: &dyn Fn(&str) -> bool) -> Result<()
 /// Return the installed snapshot rebound to an explicitly selected workspace.
 /// A missing process snapshot keeps test and standalone fallback paths intact.
 pub fn current_process_config_for_workspace(cwd: &Path) -> Result<Option<ResolvedAkraConfig>> {
+    if let Some(error) = UNREADABLE_DAEMON_CONFIG.get() {
+        bail!(
+            "the Gateway could not read the Akra configuration; correct it and restart the Gateway: {error}"
+        )
+    }
     current_process_config()
         .map(|config| config.resolve_for_workspace(cwd))
         .transpose()
@@ -2896,31 +2935,38 @@ fn legacy_git_key(key: SettingKey) -> &'static str {
 }
 
 fn read_legacy_git_values(repo_root: &Path) -> Result<BTreeMap<SettingKey, SettingValue>> {
+    // 데몬은 저장소마다 이 값을 다시 읽는다. 키마다 Git 을 띄우지 않는다.
+    let output = crate::git_subprocess::command([
+        "-C",
+        repo_root.to_string_lossy().as_ref(),
+        "config",
+        "--null",
+        "--get-regexp",
+        r"^akra\.",
+    ])
+    .output()
+    .context("failed to read legacy Git configuration")?;
+    // Git 은 맞는 키가 없으면 1 로 끝난다.
+    if !output.status.success() {
+        return Ok(BTreeMap::new());
+    }
+    let stdout =
+        String::from_utf8(output.stdout).context("legacy Git configuration must be valid UTF-8")?;
+    // 같은 키가 여러 번 있으면 `git config --get` 처럼 마지막 값이 이긴다. Git 은 이름을 소문자로 준다.
+    let configured = stdout
+        .split('\0')
+        .filter_map(|entry| entry.split_once('\n'))
+        .collect::<BTreeMap<_, _>>();
     let mut values = BTreeMap::new();
     for key in [
         SettingKey::GithubPushRemote,
         SettingKey::GithubPullRequestMode,
         SettingKey::ParallelIntegrationBranch,
     ] {
-        let mut command = crate::git_subprocess::command([
-            "-C",
-            repo_root.to_string_lossy().as_ref(),
-            "config",
-            "--get",
-            legacy_git_key(key),
-        ]);
-        let output = command.output().with_context(|| {
-            format!(
-                "failed to read legacy Git configuration {}",
-                legacy_git_key(key)
-            )
-        })?;
-        if output.status.success() {
-            let raw = String::from_utf8(output.stdout)
-                .context("legacy Git configuration must be valid UTF-8")?;
-            let value = parse_cli_value(key, raw.trim()).with_context(|| {
-                format!("invalid legacy Git configuration {}", legacy_git_key(key))
-            })?;
+        let name = legacy_git_key(key);
+        if let Some(raw) = configured.get(name.to_ascii_lowercase().as_str()) {
+            let value = parse_cli_value(key, raw.trim())
+                .with_context(|| format!("invalid legacy Git configuration {name}"))?;
             values.insert(key, value);
         }
     }

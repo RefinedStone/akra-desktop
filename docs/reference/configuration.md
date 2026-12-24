@@ -15,6 +15,8 @@ Every linked Git worktree has its own project file. A non-Git directory has no p
 
 When a command explicitly targets a different workspace, Akra resolves that target's project-TOML and legacy Git layers. Its global, environment, and `-c/--config` inputs remain pinned to the process-start snapshot.
 
+The Gateway daemon serves every repository, so it pins only the global file and its environment. It reads the project TOML and the legacy Git values of each repository when that repository needs them. The folder from which the first client started the daemon selects nothing: `subprocess.timeout_secs` and `app_server.response_timeout_secs` of a project file do not apply to the daemon. A change of the global file needs a Gateway restart. If the global file or an environment value is invalid, the daemon still starts, but delivery stops and names the error.
+
 An effective leaf uses this fixed highest-to-lowest order:
 
     -c/--config > environment > project TOML > legacy repository Git config > global TOML > built-in
@@ -27,16 +29,17 @@ The first generated global file contains these canonical built-ins. Project file
 
 | Group | Keys and built-ins | Project |
 | --- | --- | --- |
-| conversation | model = "gpt-5.6-sol"; reasoning_effort = "medium" | yes |
-| tui (legacy compatibility) | show_startup_visual = true; planning_worker_visibility = "normal" | yes |
-| github | auto_discover_pull_request = true; review_poll_interval_secs = 60; push_remote = "origin"; pull_request_mode = "required" | yes |
+| conversation (legacy, no effect) | model = "gpt-5.6-sol"; reasoning_effort = "medium" | yes |
+| tui (legacy, no effect) | show_startup_visual = true; planning_worker_visibility = "normal" | yes |
+| github (legacy, no effect) | auto_discover_pull_request = true; review_poll_interval_secs = 60 | yes |
+| github | push_remote = "origin"; pull_request_mode = "required" | yes |
 | parallel | integration_branch = "prerelease"; evidence_mode = "observe" | yes |
 | app_server | response_timeout_secs = 15; prompt_log = false | timeout only |
 | subprocess | timeout_secs = 30 | yes |
 | diagnostics | trace = "off"; spans = "none"; max_files = 7; max_file_bytes = 16777216; max_total_bytes = 67108864; tokio_console = false | no |
 | admin | graphic_enabled = true; graphic_poll_interval_ms = 10000 | yes |
 
-conversation.model = "default" and conversation.reasoning_effort = "default" explicitly request app-server defaults. They differ from unset, which resumes inheritance. Custom model IDs are accepted as bounded, whitespace-free strings. The picker preserves one temporarily as Configured: <id> rather than silently changing it to a catalog model. Sol recommends medium; Terra and Luna recommend max.
+No product code reads the legacy keys. Their last reader was the retired fullscreen TUI. Akra still accepts them, so an old file stays valid, and `akra config set` prints a notice. Select the model and the reasoning effort of a conversation in Desktop.
 
 The validator rejects malformed TOML, unknown keys, wrong types, invalid values, unsupported schema versions, and project-only violations before normal startup. Enum values are lower-case: worker visibility normal|debug, PR mode required|auto|disabled, trace off|on|planning|full (or a valid tracing filter), and spans none|close|full. Existing trace aliases such as 1 and off remain accepted for environment compatibility.
 
@@ -54,7 +57,7 @@ Without a scope, list and get display effective values with their origin. set an
 
 -c/--config may repeat and is process-only. For example:
 
-    akra -c conversation.model=gpt-5.6-terra -c conversation.reasoning_effort=max
+    akra -c parallel.integration_branch=dev -c github.push_remote=origin parallel-tick
 
 ## Task delivery evidence
 
@@ -84,13 +87,9 @@ Environment values remain above TOML until removed. The resolver records the win
 
 AKRA_GITHUB_PR, RUST_LOG, and AKRA_TRACE_FILE keep their existing specialized contracts and appear as diagnostic shadowing rather than TOML keys. The former `CODEX_EXEC_LOOP_*` names of these variables were removed (#2588). If one is still set, every Akra binary stops at startup and names the `AKRA_*` replacement; it is not ignored silently, so a restricted sandbox setting cannot fall back to the default. Legacy repository Git values remain compatible below project TOML: akra.githubPushRemote, akra.githubPrMode, and akra.parallelIntegrationBranch.
 
-## Persistence, conversation, and safety
+## Persistence and safety
 
 Global files are owner-only and their global directory must be current-user-owned and not group- or world-writable; project files are normal, reviewable worktree files. Both readers and writers reject symlinks, hard links/reparse points, non-regular files, unsafe global ownership/permissions, oversized files, and object changes during open. Writes use a path-hashed, OS-backed interprocess file lock below AKRA_HOME, reread under the lock, preserve comments with toml_edit, and atomically replace the target. The lock file may remain, but the operating system releases its exclusion when a writer exits unexpectedly.
-
-Changing :model, :model default, or :think changes the live selection immediately, queues the next-new-thread global default, and, for an active thread, persists its own model/reasoning row. Core serializes rapid selections in request order; a failed global or thread write never rolls the live selection back and is shown separately. A new thread records the submitted options; reopening a saved Akra thread restores them. A pre-existing or external thread with no row deliberately sends None/None to app-server and keeps app-server defaults—later global changes do not rewrite it or another running Akra process.
-
-Hidden planning and parallel workers retain their explicit model policy and do not inherit the interactive conversation default.
 
 ## Issue policy file
 

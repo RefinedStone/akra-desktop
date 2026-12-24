@@ -131,7 +131,11 @@ fn gateway_start_closes_captured_cli_streams_while_the_daemon_is_still_running()
         cmd.args(["gateway", action, "--json"]);
         cmd
     };
+    // The daemon must leave the folder of the client that started it, such as a worktree.
+    let start_folder = root.join("worktree");
+    std::fs::create_dir(&start_folder).unwrap();
     let mut child = gateway("start")
+        .current_dir(&start_folder)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -143,16 +147,22 @@ fn gateway_start_closes_captured_cli_streams_while_the_daemon_is_still_running()
         let _ = tx.send(child.wait_with_output());
     });
     let before_stop = rx.recv_timeout(Duration::from_secs(5));
-    let mut stopped = serde_json::Value::Null;
-    for _ in 0..50 {
-        let result = gateway("stop").output().unwrap();
-        stopped = serde_json::from_slice(&result.stdout).unwrap();
-        if stopped["error"]["code"] != "gateway_busy" {
-            break;
+    let left_start_folder = std::fs::remove_dir(&start_folder);
+    let stop = || {
+        let mut stopped = serde_json::Value::Null;
+        for _ in 0..50 {
+            let result = gateway("stop").output().unwrap();
+            stopped = serde_json::from_slice(&result.stdout).unwrap();
+            if stopped["error"]["code"] != "gateway_busy" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
-        std::thread::sleep(Duration::from_millis(100));
-    }
+        stopped
+    };
+    let stopped = stop();
     assert_eq!(stopped["already_stopped"], false, "{stopped}");
+    left_start_folder.expect("the daemon must not hold the start folder");
     reader.join().unwrap();
     assert!(status.success());
     let captured = before_stop
@@ -160,6 +170,19 @@ fn gateway_start_closes_captured_cli_streams_while_the_daemon_is_still_running()
         .unwrap();
     let started: serde_json::Value = serde_json::from_slice(&captured.stdout).unwrap();
     assert_eq!(started["endpoint"], expected);
+
+    // A Gateway that is stopping still owns the lock. The start waits for it and then launches again.
+    let owner = std::fs::File::open(root.join("fixture/run/gateway.lock")).unwrap();
+    owner.lock().unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        drop(owner);
+    });
+    let restarted = gateway("start").output().unwrap();
+    release.join().unwrap();
+    let stopped = stop();
+    assert!(restarted.status.success(), "{restarted:?}");
+    assert_eq!(stopped["already_stopped"], false, "{stopped}");
     std::fs::remove_dir_all(root).unwrap();
 }
 

@@ -68,6 +68,20 @@ pub fn install_runtime_roots() -> anyhow::Result<()> {
     })
 }
 
+/// Gateway 데몬의 두 진입점이 설정과 진단을 같은 순서로 준비한다.
+pub fn init_daemon() -> diagnostics::DiagnosticsGuards {
+    let configured = configuration::install_daemon_config();
+    let guards = diagnostics::init_from_env();
+    if let Err(error) = configured {
+        eprintln!("Akra configuration is unreadable: {error:#}");
+        tracing::warn!(
+            error = format!("{error:#}"),
+            "akra_gateway_configuration_unreadable"
+        );
+    }
+    guards
+}
+
 // Embedded Gateway/relay bytes never pass through the operator CLI formatter.
 pub fn run() -> anyhow::Result<i32> {
     install_runtime_roots()?;
@@ -81,7 +95,7 @@ pub fn run() -> anyhow::Result<i32> {
         && args.next().is_none()
     {
         configuration::reject_removed_environment_variables()?;
-        let _diagnostics_guards = diagnostics::init_from_env();
+        let _diagnostics_guards = init_daemon();
         tokio::runtime::Runtime::new()?
             .block_on(adapter::inbound::gateway::run_with_args(Vec::new()))?;
         return Ok(0);

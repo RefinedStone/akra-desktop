@@ -182,8 +182,18 @@ async fn ensure_gateway(endpoint: &str) -> Result<bool, GatewayStartupFailure> {
     let mut child = start_gateway(&executable, argument)
         .map_err(|error| GatewayStartupFailure::new("launch_failed", error))?;
     let startup = tokio::time::timeout(Duration::from_secs(10), async {
+        let mut relaunched = false;
         // The winner of a concurrent launch may still be starting when our child exits.
         while !endpoint_ready(endpoint).await? {
+            // The owner that refused our child may have been stopping. Start once more when it is gone.
+            if !relaunched
+                && matches!(child.try_wait(), Ok(Some(_)))
+                && gateway_owner_present().is_ok_and(|present| !present)
+            {
+                child = start_gateway(&executable, argument)
+                    .map_err(|error| GatewayStartupFailure::new("launch_failed", error))?;
+                relaunched = true;
+            }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         Ok::<_, GatewayStartupFailure>(())

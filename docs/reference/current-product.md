@@ -91,8 +91,11 @@ auto-follow; unsupported commands are rejected by the kernel contract.
 
 `akra gateway start --json` starts the user profile's local Gateway or reuses its listening
 endpoint. It returns the endpoint and a reuse flag. The daemon keeps running after this
-CLI invocation exits. A failed start returns a JSON error with a code, such as
-`access_denied`, `launch_failed`, `daemon_exited`, or `startup_timeout`.
+CLI invocation exits. It does not stay in the start folder: its working directory is
+`$AKRA_HOME/run`, so a worktree that started it can be deleted. If the previous Gateway is
+still stopping, the command waits for it and then starts a new one. A failed start returns a
+JSON error with a code, such as `access_denied`, `launch_failed`, `daemon_exited`, or
+`startup_timeout`.
 
 ADE and local CLI runtime mutations can also start this daemon. Help, reads and stored
 commands do not launch it. A remote target never launches a substitute local daemon.
