@@ -1141,6 +1141,16 @@ a {
   color: var(--text-2);
 }
 
+/* 편 과정은 왼쪽 선 안에 둔다. 선이 끝난 곳부터 답이다 (plan 58). */
+.turn-work-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  margin: var(--space-2) 0 0 var(--space-1-half);
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--line);
+}
+
 .steps {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

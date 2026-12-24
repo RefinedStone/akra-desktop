@@ -1539,6 +1539,10 @@ The Gateway records the external documents that a thread mentions, without a mod
   Desktop also reads the next older page when the user scrolls up near the first turn that it has read, and keeps the text
   in place. After a failed read, only the button "이전 턴 더 보기" reads again. When all turns are read,
   "대화의 처음입니다." takes the place of the button.
+  Finished turns: when the model marked its answer (`phase: "final_answer"`), Desktop folds the work between the question and
+  the answer into one line with the number of commands and failures. A click or a search opens it. It stays open when the turn
+  ends while the user reads above, and when the setting "대화 보기 수준" is "자세히". A turn without a marked answer, and a turn that runs, failed
+  or was stopped, shows all its work. "복사" below a turn leaves out the text that the model marked as `commentary`.
   A code block has "줄 바꿈" next to "복사".
   Turns that end without an answer: a failed or stopped turn says why and what to do next in Korean, with the text of the
   server below it (`desktop/src/renderer/conversation/turnEnding.ts`; an error of an unclear kind shows only the server text).

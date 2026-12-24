@@ -153,6 +153,13 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
   return blocks;
 }
 
+/** 복사할 답이다. 일하는 동안 쓴 글은 모델이 그렇게 표시했을 때 뺀다. 그런 글뿐이면 모두 준다. */
+export function answerText(items: readonly ThreadItem[]): string {
+  const written = items.filter((item) => item.type === "agentMessage");
+  const answers = written.filter((item) => item.phase !== "commentary");
+  return (answers.length > 0 ? answers : written).map((item) => item.text).join("\n\n");
+}
+
 /** 답에 이르는 과정이다: 일하는 동안 쓴 글, 생각, 도구 호출이 둘 이상 이어진 것이다. */
 export type WorkBlock = { type: "work"; id: string; blocks: TurnBlock[] };
 

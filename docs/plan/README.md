@@ -77,4 +77,4 @@ Plans are not implementation truth. Read each plan's status line and evidence da
 | 55 | [55. 새 이슈를 쓰고, 공유본을 보고, 만들기](55-new-issue.md) | 완료 | 2026-12-24 |
 | 56 | [56. 이슈 패널에서 결정부터 보이기](56-issue-panel.md) | 완료 | 2026-12-24 |
 | 57 | [57. 처음 쓰는 사람이 준비할 것을 알고 첫 부탁을 보내기](57-first-run.md) | 완료 | 2026-12-25 |
-| 58 | [58. 끝난 턴에서 질문과 답을 바로 잇기](58-finished-turn.md) | 설계 중 | 2026-12-25 |
+| 58 | [58. 끝난 턴에서 질문과 답을 바로 잇기](58-finished-turn.md) | 완료 | 2026-12-25 |

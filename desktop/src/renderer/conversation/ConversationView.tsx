@@ -2,7 +2,7 @@
 // 도구 호출은 한 줄 요약으로 접고, 계획은 체크 목록으로, 변경은 요약 카드로 보여 준다 (R10).
 // 사용자가 맨 아래를 보고 있으면 새 내용이 올 때 맨 아래를 따라간다. 위로 올려 읽는 중이면 따라가지 않는다.
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
@@ -28,7 +28,7 @@ import { Slot } from "../slots";
 import { Markdown } from "./Markdown";
 import type { TurnView } from "./transcript";
 import { CONTINUE_PROMPT, turnInput, turnProblem } from "./turnEnding";
-import { activitySummary, advisoryResult, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, writtenText } from "./turnBlocks";
+import { activitySummary, advisoryResult, answerText, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, writtenText } from "./turnBlocks";
 
 const ESTIMATED_TURN_HEIGHT = 320;
 const BOTTOM_THRESHOLD_PX = 64;
@@ -247,6 +247,31 @@ const Block = memo(function Block({ block, turnStatus }: { block: TurnBlock; tur
   }
 }, sameBlock);
 
+/** 대화 안에서 찾는 글이다 (소문자). 접힌 과정에 그 글이 있으면 편다. */
+const FindNeedleContext = createContext("");
+/** 맨 아래를 보고 있는지이다. */
+const FollowBottomContext = createContext<{ readonly current: boolean }>({ current: true });
+
+/** 답에 이르는 과정을 한 줄로 접는다 (plan 58). `keepOpen` 은 위의 글을 읽는 중에 턴이 끝났을 때이다: 읽던 글이 사라지지 않게 편 채로 둔다. */
+function Work({ block, turnStatus, keepOpen, children }: { block: WorkBlock; turnStatus: TurnStatus; keepOpen: boolean; children: ReactNode }) {
+  const detailed = useSettings((state) => state.conversationDetail === "detailed");
+  const needle = useContext(FindNeedleContext);
+  const found = needle !== "" && block.blocks.some((each) => each.type === "agent" && each.text.toLowerCase().includes(needle));
+  const [chosen, setChosen] = useState<boolean | null>(keepOpen || null);
+  const open = found || (chosen ?? detailed);
+  const steps = block.blocks.flatMap((each) => (each.type === "activity" ? each.steps : []));
+  const failed = steps.filter((step) => stepStatus(step, turnStatus) === "failed").length;
+  return (
+    <div className="turn-work">
+      <button type="button" className="activity-summary" aria-expanded={open} disabled={found} onClick={() => setChosen(!open)} data-testid="turn-work">
+        <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
+        <span>{["작업 과정", activitySummary(steps), failed > 0 && `실패 ${failed}`].filter(Boolean).join(" · ")}</span>
+      </button>
+      {open && <div className="turn-work-open">{children}</div>}
+    </div>
+  );
+}
+
 function useElapsed(startedAtSeconds: number | null): string | null {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -279,7 +304,7 @@ function Working({ turn }: { turn: TurnView }) {
 }
 
 function copyAnswer(turn: TurnView): void {
-  copyText(turn.items.flatMap((item) => (item.type === "agentMessage" ? [item.text] : [])).join("\n\n"), "답을 복사했습니다");
+  copyText(answerText(turn.items), "답을 복사했습니다");
 }
 
 /** 답 없이 끝난 턴이다. 까닭과 다음 할 일을 말한다. 마지막 턴이면 초안에 넣는 단추를 둔다. 보내지는 않는다. */
@@ -302,9 +327,15 @@ function TurnEnding({ turn, onDraft }: { turn: TurnView; onDraft?: ((text: strin
 const Turn = memo(function Turn({ turn, onDraft }: { turn: TurnView; onDraft?: ((text: string) => void) | undefined }) {
   const blocks = useMemo(() => groupWork(turn, turnBlocks(turn.items)), [turn]);
   const draw = (block: TurnBlock) => <Block key={block.id} block={block} turnStatus={turn.status} />;
+  const followBottom = useContext(FollowBottomContext);
+  const watched = useRef(turn.status === "inProgress");
   return (
     <article className="turn" data-testid="turn" data-turn-id={turn.id} data-status={turn.status}>
-      {blocks.map((block) => (block.type === "work" ? <Slot key={block.id} name="turn-work">{block.blocks.map(draw)}</Slot> : draw(block)))}
+      {blocks.map((block) => (block.type === "work" ? (
+        <Slot key={block.id} name="turn-work">
+          <Work block={block} turnStatus={turn.status} keepOpen={watched.current && !followBottom.current}>{block.blocks.map(draw)}</Work>
+        </Slot>
+      ) : draw(block)))}
       {turn.plan && turn.plan.length > 0 && (
         <div className="plan-card">
           <header>
@@ -822,6 +853,8 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
             </div>
           )}
           {turns.length === 0 && <p className="muted">아직 메시지가 없습니다.</p>}
+          <FindNeedleContext.Provider value={findOpen ? query.trim().toLowerCase() : ""}>
+          <FollowBottomContext.Provider value={followBottom}>
           <AgentAnswerContext.Provider value={answerChannel}>
           <div className="turn-list" style={{ height: virtualizer.getTotalSize() }}>
             {virtualizer.getVirtualItems().map((row) => {
@@ -835,6 +868,8 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
             })}
           </div>
           </AgentAnswerContext.Provider>
+          </FollowBottomContext.Provider>
+          </FindNeedleContext.Provider>
           <Slot name="conversation-end" />
         </div>
       </section>
