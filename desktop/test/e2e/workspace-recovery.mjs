@@ -135,12 +135,12 @@ try {
   console.log("PASS inventory pagination preserves the server cursor and explains missing paths");
 
   malformed = true;
-  await page.getByRole("button", { name: "처음부터 새로 읽기", exact: true }).click();
+  await page.getByRole("button", { name: "목록 새로 고침", exact: true }).click();
   await page.getByRole("alert").waitFor();
   assert.equal(await rows.count(), 0);
   assert.match(await page.getByRole("alert").innerText(), /응답을 검증하지 못했습니다/);
   malformed = false;
-  await page.getByRole("button", { name: "처음부터 새로 읽기", exact: true }).click();
+  await page.getByRole("button", { name: "목록 새로 고침", exact: true }).click();
   await rows.filter({ hasText: first.record.requestId }).waitFor();
   console.log("PASS malformed cleanup authorization fails closed and explicit refresh recovers");
 

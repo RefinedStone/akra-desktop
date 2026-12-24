@@ -503,7 +503,7 @@ export class KernelConnection {
       const latestStateRead = stateRequest === null || (stateRequest === this.overviewRequest
         && (this.eventCounts.get("parallel") ?? 0) === stateEvents);
       if (this.overviewScopeCurrent(generation, interest) && latestStateRead) {
-        this.updateParallelControl({ uncertain: true, error: "병렬 실행 요청의 처리 결과를 확인하지 못했습니다: " + failureMessage(error) + " 현재 상태를 다시 읽어 주세요." });
+        this.updateParallelControl({ uncertain: true, error: "병렬 실행 요청의 처리 결과를 확인하지 못했습니다: " + failureMessage(error) + " 새로 고침으로 현재 상태를 확인하세요." });
       }
     } finally {
       if (this.overviewScopeCurrent(generation, interest)) this.updateParallelControl({ pending: null });
@@ -558,7 +558,7 @@ export class KernelConnection {
 
   private interruptTaskVerificationRequests(): void {
     for (const attempt of this.taskCriterionWaiverAttempts.values()) {
-      if (attempt.view.status === "confirming") attempt.view = { status: "unknown", message: "연결이 바뀌어 면제 결과를 확인하지 못했습니다. 현재 상태를 다시 읽어 주세요." };
+      if (attempt.view.status === "confirming") attempt.view = { status: "unknown", message: "연결이 바뀌어 면제 결과를 확인하지 못했습니다. 새로 고침으로 현재 상태를 확인하세요." };
     }
     for (const attempt of this.taskVerificationAttempts.values()) {
       if (attempt.view.status === "sending") attempt.view = { ...attempt.view, status: "unknown",
@@ -1359,7 +1359,7 @@ export class KernelConnection {
     if (restart && this.issueCurrent(token, this.issuePageRequest)) {
       this.updateIssues({ stale: this.store.getKernel().issues.page !== null, canGoBack: false });
       if (retried) {
-        this.issuePageError = "이슈 목록이 조회 중 바뀌었습니다. 첫 페이지를 다시 읽어 주세요.";
+        this.issuePageError = "이슈 목록이 조회 중 바뀌었습니다. 새로 고침을 누르세요.";
         this.updateIssues({});
       } else {
         await this.readIssuesPage(null, [], null, true);
@@ -1448,7 +1448,7 @@ export class KernelConnection {
     }
     if (restart && this.detailCurrent(token, issue)) {
       if (retried) {
-        this.updateIssues({ detailError: "이슈 상세가 조회 중 바뀌었습니다. 다시 읽어 주세요.", detailStale: true });
+        this.updateIssues({ detailError: "이슈 상세가 조회 중 바뀌었습니다. 새로 고침을 누르세요.", detailStale: true });
       } else {
         await this.readIssueDetail(issue, true);
       }
@@ -1521,7 +1521,7 @@ export class KernelConnection {
           : `커널이 요청을 거절했습니다: ${response.rejection.message}`);
       }
       if (response.failure) throw new Error(response.failure);
-      if (!response.processed) throw new Error("커널이 요청을 처리하지 못했습니다. 상태를 다시 읽어 주세요.");
+      if (!response.processed) throw new Error("커널이 요청을 처리하지 못했습니다. 새로 고침으로 상태를 확인하세요.");
       const resolved = response.result?.type === "issue_decision_resolved" ? response.result : null;
       if (submittedDecision && submittedDetail?.status === "ready" && resolved
         && typeof resolved.changed === "boolean" && isRevision(resolved.catalog_revision)

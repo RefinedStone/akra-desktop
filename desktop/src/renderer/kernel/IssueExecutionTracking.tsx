@@ -34,7 +34,7 @@ export function IssueExecutionTracking({ execution, feedback, timeline, onOpenUr
       <div className="issues-execution-heading">
         <h3>실행 추적</h3>
       </div>
-      <p className="issues-section-description">다시 확인하면 현재 상태를 읽습니다.</p>
+      <p className="issues-section-description">새로 고침을 누르면 현재 상태를 읽습니다.</p>
       {current ? (
         <>
           <p className="issues-execution-state" data-testid="issue-execution-state" data-state={current.state}>{current.state_label}</p>
@@ -104,7 +104,7 @@ export function IssueExecutionTracking({ execution, feedback, timeline, onOpenUr
             {timeline.has_older && <p className="issues-section-description" data-testid="issue-timeline-older">최근 기록을 최대 20개까지 표시합니다. 이전 기록은 이 화면에 표시되지 않습니다.</p>}
           </>
         ) : timeline?.status === "unavailable" ? (
-          <p className="issues-inline-notice error" data-testid="issue-timeline-unavailable">최근 기록을 읽지 못했습니다. 다시 확인해 주세요.</p>
+          <p className="issues-inline-notice error" data-testid="issue-timeline-unavailable">최근 기록을 읽지 못했습니다. 새로 고침으로 다시 확인하세요.</p>
         ) : <p className="issues-section-description">최근 기록을 아직 제공하지 않습니다.</p>}
       </section>
     </section>

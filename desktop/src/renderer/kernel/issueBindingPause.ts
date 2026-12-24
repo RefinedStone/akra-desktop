@@ -60,7 +60,7 @@ export function bindingPauseRequestNotice(
   value: unknown,
   command: Extract<KernelCommand, { type: "set_issue_binding_paused" }>,
 ): { notice: string; known: boolean } {
-  const unknown = { notice: "요청의 접수 여부를 확인하지 못했습니다. 현재 상태를 새로 읽고 확인해 주세요. 같은 요청을 자동으로 다시 보내지 않습니다.", known: false };
+  const unknown = { notice: "요청의 접수 여부를 확인하지 못했습니다. 새로 고침으로 현재 상태를 확인하세요. 같은 요청을 자동으로 다시 보내지 않습니다.", known: false };
   if (!record(value) || !fields(value, ["command_id", "binding_id", "requested_paused", "accepted_revision", "receipt"])
     || value.command_id !== command.command_id || value.binding_id !== command.binding_id || value.requested_paused !== command.paused
     || !revision(value.accepted_revision) || value.accepted_revision < command.expected_revision) return unknown;

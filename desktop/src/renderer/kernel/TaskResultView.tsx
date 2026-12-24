@@ -60,10 +60,10 @@ export function TaskResultView({ workspace, taskId, revision, controller, onOpen
     {open && <>
       <div className="task-result-heading">
         <code>{taskId}</code>
-        <button type="button" onClick={() => setReload((value) => value + 1)} disabled={!scope || freshness === "refreshing"} data-testid="task-result-refresh">결과 다시 읽기</button>
+        <button type="button" onClick={() => setReload((value) => value + 1)} disabled={!scope || freshness === "refreshing"} data-testid="task-result-refresh">결과 새로 고침</button>
       </div>
       <p className={freshness === "current" ? "muted" : "warning"}>
-        {!scope ? "이 저장소 커널에 연결한 뒤 결과를 다시 읽으세요."
+        {!scope ? "이 저장소 커널에 연결한 뒤 새로 고침을 누르세요."
           : freshness === "current" ? "저장소에서 마지막으로 읽은 사실입니다. 각 상태는 별도로 표시합니다."
           : freshness === "refreshing" ? "결과를 읽는 중입니다. 이전 조회 내용은 현재 판정으로 사용하지 않습니다."
             : "현재 상태를 확인하지 못했습니다. 남아 있는 내용은 마지막 조회입니다."}

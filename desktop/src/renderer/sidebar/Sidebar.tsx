@@ -327,7 +327,7 @@ function ChatsSection({ host, onReload }: { host: string; onReload(host: string)
           <span>ChatGPT</span>
         </button>
         {phase !== "connected" && <span className="connection">{PHASE_LABEL[phase]}</span>}
-        <button type="button" className="icon-button" title="ChatGPT 대화 목록 다시 읽기" aria-label="ChatGPT 대화 목록 다시 읽기" onClick={() => onReload(host)} disabled={phase !== "connected"} data-testid="chats-reload">
+        <button type="button" className="icon-button" title="ChatGPT 대화 목록 새로 고침" aria-label="ChatGPT 대화 목록 새로 고침" onClick={() => onReload(host)} disabled={phase !== "connected"} data-testid="chats-reload">
           <Icon name="refresh" size={14} />
         </button>
       </header>
@@ -428,7 +428,7 @@ function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts, onR
           <span className="project-note">{access}</span>
         </button>
         {claude && (
-          <button type="button" className="icon-button" title="터미널에서 새로 한 대화를 다시 읽기" aria-label="Claude 대화 다시 읽기" disabled={phase !== "connected" || reloading}
+          <button type="button" className="icon-button" title="Claude 대화 목록 새로 고침 · 터미널에서 한 대화도 찾습니다" aria-label="Claude 대화 목록 새로 고침" disabled={phase !== "connected" || reloading}
             onClick={() => { setReloading(true); void onReload(host).finally(() => setReloading(false)); }} data-testid="remote-reload">
             <Icon name="refresh" size={14} />
           </button>

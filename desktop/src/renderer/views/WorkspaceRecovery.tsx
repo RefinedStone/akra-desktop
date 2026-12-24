@@ -25,7 +25,7 @@ export function WorkspaceRecovery({ cwd, request }: { readonly cwd: string; read
     <button type="button" className="button" aria-expanded={opened} onClick={() => setOpened(value => !value)}>격리 공간 복구 목록</button>
     {opened && <>
       <p className="muted">저장된 준비 기록입니다. 대화 소유권과 원격 보관 상태가 확인되지 않은 공간은 그대로 보존합니다.</p>
-      <button type="button" className="button" onClick={() => { setAfter(null); setRevision(value => value + 1); }}>처음부터 새로 읽기</button>
+      <button type="button" className="button" onClick={() => { setAfter(null); setRevision(value => value + 1); }}>목록 새로 고침</button>
       {error && <p role="alert">{error}</p>}
       {!error && !page && <p role="status">격리 공간 확인 중…</p>}
       {page && <>
