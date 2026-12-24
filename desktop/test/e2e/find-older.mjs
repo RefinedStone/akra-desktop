@@ -22,6 +22,7 @@ const turns = Array.from({ length: 40 }, (_, index) => 40 - index).map((number) 
 }));
 const reads = [];
 let fail = false;
+let held;
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, turns: [] } } };
@@ -29,7 +30,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     const from = Number(params.cursor ?? 0);
     reads.push(from);
     if (fail) return { error: { code: -32000, message: "읽기 실패" } };
-    return { result: { data: turns.slice(from, from + 10), nextCursor: from + 10 < turns.length ? String(from + 10) : null, backwardsCursor: null } };
+    return { replyAfter: held?.promise, result: { data: turns.slice(from, from + 10), nextCursor: from + 10 < turns.length ? String(from + 10) : null, backwardsCursor: null } };
   },
 });
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
@@ -79,6 +80,40 @@ try {
   await input.fill("no such text");
   await count.filter({ hasText: /^없음$/ }).waitFor();
   console.log("PASS a failed read can be repeated, and 없음 is said only when every turn was read");
+
+  // 첫 이전 쪽의 답을 붙잡아 두고 찾기를 시작한다.
+  const searchHeld = async (text) => {
+    await page.reload();
+    await page.getByTestId("thread-entry").first().click();
+    await page.getByText("answer 40", { exact: true }).waitFor();
+    reads.length = 0;
+    held = Promise.withResolvers();
+    await page.getByTestId("conversation").focus();
+    await page.keyboard.press("ControlOrMeta+f");
+    await input.fill(text);
+    await input.press("Enter");
+    await older.filter({ hasText: "찾는 중" }).waitFor();
+  };
+
+  // 읽는 동안 온 새 답에 같은 글이 있어도 이전 턴을 계속 찾는다.
+  await searchHeld("rollback");
+  gateway.sendAppServerNotification("turn/started", { threadId: listed.id, turn: { id: "live", status: "inProgress", items: [], error: null, startedAt: null, completedAt: null, durationMs: null } });
+  gateway.sendAppServerNotification("item/completed", { threadId: listed.id, turnId: "live", item: { type: "agentMessage", id: "live-answer", phase: null, text: "rollback now" } });
+  await count.filter({ hasText: "턴 1/1" }).waitFor();
+  held.resolve();
+  await count.filter({ hasText: "턴 1/2" }).waitFor();
+  await seen("rollback plan 17");
+  assert.deepEqual(reads, [10, 20]);
+  console.log("PASS a new answer is not taken for an older match");
+
+  // 찾는 중에 화면을 떠나면 읽던 한 쪽에서 멈춘다.
+  await searchHeld("no such text");
+  await page.getByTestId("fleet-open").click();
+  await page.getByTestId("conversation").waitFor({ state: "detached" });
+  held.resolve();
+  await page.waitForTimeout(1_000);
+  assert.deepEqual(reads, [10], "leaving the conversation stops the search");
+  console.log("PASS leaving the conversation stops the search");
 } finally {
   await app?.close();
   await gateway.close();

@@ -645,6 +645,8 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
   // 대화는 최근 턴부터 한 페이지씩 읽는다. 읽은 턴에 없는 글은 이전 턴을 더 읽으며 찾는다.
   const sought = useRef("");
   sought.current = findOpen ? query.trim() : "";
+  // 화면을 떠나면 이전 턴을 더 읽지 않는다.
+  useEffect(() => () => { sought.current = ""; }, []);
   const [findingOlder, setFindingOlder] = useState(false);
   const findInOlder = async () => {
     const needle = sought.current;
@@ -659,7 +661,8 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
         const after = conversationStore.getState().transcript;
         // 찾는 글이나 스레드가 바뀌었거나, 더 읽지 못했으면 그만둔다.
         if (sought.current !== needle || after?.threadId !== before.threadId || after.olderTurnsCursor === cursor) return;
-        const added = findTurns(after.turns, needle).length - findTurns(before.turns, needle).length;
+        // 앞에 붙은 턴만 센다. 읽는 동안 온 새 답은 이전 턴이 아니다.
+        const added = findTurns(after.turns.slice(0, after.turns.findIndex((turn) => turn.id === before.turns[0]?.id)), needle).length;
         if (added > 0) {
           // 새로 찾은 것 가운데 보던 자리에 가장 가까운 턴으로 간다.
           requestAnimationFrame(() => goToMatchRef.current(added - 1));
