@@ -45,7 +45,7 @@ fn slow_recorder_cannot_publish_a_higher_evidence_sequence_before_older_kernel_r
         AppCommand::SetAutoFollowMaxTurns { value: 2 },
     )));
     started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(!runtime.kernel_events.as_ref().unwrap().is_caught_up());
+    assert!(!runtime.journal.is_caught_up());
     let (service, _, _) = crate::composition::task_evidence_outbox::tests::fixture(
         crate::domain::kernel_event::sample_task_evidence_events().to_vec(),
     );
@@ -64,7 +64,7 @@ fn slow_recorder_cannot_publish_a_higher_evidence_sequence_before_older_kernel_r
         .expect("pending writer schedules a bounded retry");
     release_tx.send(()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !runtime.kernel_events.as_ref().unwrap().is_caught_up() {
+    while !runtime.journal.is_caught_up() {
         assert!(
             Instant::now() < deadline,
             "writer did not finish its accepted batch"

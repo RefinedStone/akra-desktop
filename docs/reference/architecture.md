@@ -247,8 +247,15 @@ is created on first use, without a schema version change, so older binaries stil
 `RepositoryObserver` (`src/composition/repository_observer.rs`) reads the workspace git state through
 `RepositoryStatePort` on its own thread, so the kernel thread never waits for git. Each host cycle
 takes the latest state; `RepositoryState::change_from` in the domain decides whether it is a
-`repository_changed` record. The runtime restores the last state from the log when the observer
-attaches.
+`repository_changed` record. The last state comes from the log when the log attaches.
+
+`KernelJournal` (`src/composition/native_client_runtime/journal.rs`) owns the record numbers, the recorder,
+the latest records, and the records the host still has to publish. Every kernel record goes through it, so one
+place gives the sequence. `KernelFeature` (`feature.rs` beside it) is the shape of a feature that only records
+events in the host cycle: the runtime calls each attached feature with the journal and does not know which
+feature it is. Repository observation is such a feature. A feature that answers commands or client queries
+(issue collection, PR creation offers) does not fit and stays in the runtime.
+
 The TUI runtime drops kernel records. Reopening a thread
 shows its live runtime state; its transcript is reloaded from the provider.
 
