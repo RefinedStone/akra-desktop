@@ -73,8 +73,9 @@ use self::planning_worker_skill::PlanningWorkerSkillAdapter;
 use self::protocol::{
     ApprovalPolicyValue, ApprovalsReviewerValue, ReasoningEffortValue, SandboxModeValue,
     ThreadListParams, ThreadResumeParams, ThreadSetNameParams, ThreadStartParams, TurnInputItem,
-    TurnStartParams, initialize_detail, runtime_configuration_request, sort_and_dedup_warnings,
-    thread_title, to_conversation_snapshot, to_runtime_envelope, to_session_summary,
+    TurnInterruptParams, TurnStartParams, initialize_detail, runtime_configuration_request,
+    sort_and_dedup_warnings, thread_title, to_conversation_snapshot, to_runtime_envelope,
+    to_session_summary,
 };
 use self::runtime::{
     RequestFailureOutcome, RequestRuntimeMode, SharedAppServerRuntime, SharedRuntimeOutput,
@@ -1603,7 +1604,44 @@ impl CodexAppServerAdapter {
         connection.initialize()?;
         let result = operation(&mut connection);
         let _ = connection.take_warnings();
-        result
+        result.map_err(|error| self.interrupt_unfinished_shared_turn(&mut connection, error))
+    }
+
+    /*
+     * 함께 쓰는 app-server 의 턴은 이 연결이 끊겨도 끝까지 실행된다. 끝을 보지 못하고 실패한 턴은 새 연결로 멈춘 뒤에
+     * 실패를 알린다. 멈추지 못했으면 아직 실행 중일 수 있다고 적는다.
+     */
+    fn interrupt_unfinished_shared_turn(
+        &self,
+        failed_connection: &mut AppServerConnection,
+        error: anyhow::Error,
+    ) -> anyhow::Error {
+        let Some((thread_id, turn_id)) = failed_connection.take_unfinished_shared_turn() else {
+            return error;
+        };
+        let interrupted = AppServerConnection::spawn(
+            self.client_name.clone(),
+            self.client_version.clone(),
+            self.connection_config.clone(),
+            self.approval_broker.clone(),
+            AppServerApprovalMode::Unattended,
+            // 새 stop 요청이 이 interrupt 를 끊으면 안 되므로 공유 신호를 쓰지 않는다.
+            AppServerTurnInterruptSignal::default(),
+        )
+        .and_then(|mut connection| {
+            connection.initialize()?;
+            connection.interrupt_turn(TurnInterruptParams {
+                thread_id,
+                turn_id: turn_id.clone(),
+            })
+        });
+        let message = match interrupted {
+            Ok(_) => format!("{error}; turn {turn_id} was interrupted over a new connection"),
+            Err(interrupt_error) => format!(
+                "{error}; turn {turn_id} may still be running because its interrupt over a new connection failed ({interrupt_error})"
+            ),
+        };
+        error.context(message)
     }
 
     #[tracing::instrument(level = "trace", skip(self, operation))]
@@ -1640,6 +1678,7 @@ impl CodexAppServerAdapter {
                  * child close in progress. Resetting forces the next short request to
                  * reconnect and keeps the original stream error visible as a notice.
                  */
+                let error = self.interrupt_unfinished_shared_turn(runtime.connection_mut()?, error);
                 runtime.reset();
                 runtime.push_notice(format!(
                     "shared runtime reset after turn stream failure; the next request will reconnect ({error})"

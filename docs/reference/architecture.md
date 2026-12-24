@@ -392,6 +392,9 @@ governs admission and lifecycle but does not narrow which runtime sessions recei
 A stop also records each running background turn as a target. That record names one turn, has no
 attempt of its own, and does not block new turns; a turn that has not started yet is interrupted
 alone once it starts. When its thread is shown again, a new `:stop` replaces the record.
+A turn on the shared Gateway app-server continues after its connection closes. The adapter therefore keeps
+a stop pending until `turn/start` returns the turn id. When the stream of such a turn fails, the adapter
+interrupts the turn over a new connection before it reports the failure.
 Provider execution runs outside command dispatch. If a turn or conversation transition invalidates
 an in-flight attempt, Core invalidates the worker permit and keeps the stop lease until its exact
 completion; new turn admission and a newly requested conversation load wait for that settlement.

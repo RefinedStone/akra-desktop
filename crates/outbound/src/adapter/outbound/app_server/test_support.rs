@@ -427,6 +427,9 @@ for line in sys.stdin:
                 },
             },
         })
+        if scenario == "stream_contract_violation":
+            send({"method": "item/completed", "params": {"item": {"id": "unscoped"}}})
+            continue
         if scenario != "early_runtime_envelope":
             send({
                 "method": "item/started",
