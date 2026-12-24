@@ -103,7 +103,8 @@ try {
   await page.getByTestId("chosen-archive").click();
   await row(9).waitFor({ state: "detached" });
   await page.getByTestId("archived-notice").getByText("3개를 보관했습니다.").waitFor();
-  console.log("PASS the open thread starts a range");
+  await page.getByTestId("new-folder-thread").and(page.locator(".selected")).waitFor();
+  console.log("PASS the open thread starts a range, and archiving it leaves the conversation");
 } finally {
   await app?.close();
   await gateway.close();
