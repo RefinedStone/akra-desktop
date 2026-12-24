@@ -54,22 +54,28 @@ impl IssueFeedbackService {
             IssueFeedbackClaimResult::Existing(record) => return Ok(Some(record)),
             IssueFeedbackClaimResult::Conflict => return self.abandon_recorded(&record),
         };
-        if cancel.is_cancelled() {
-            return self.unconfirmed(&sent, false, None);
-        }
-        lease.verify_identity()?;
-        let Some(last) = self.current(&intent.issue)? else {
-            return self.unconfirmed(&sent, false, None);
+        let still_allowed = || -> Result<bool> {
+            if cancel.is_cancelled() {
+                return Ok(false);
+            }
+            lease.verify_identity()?;
+            let Some(last) = self.current(&intent.issue)? else {
+                return Ok(false);
+            };
+            Ok(authority_matches(current.fence(), last.fence())
+                && self.intent_policy_current(&intent, &last)?
+                && action_guard.validate().is_ok())
         };
-        if !authority_matches(current.fence(), last.fence())
-            || !self.intent_policy_current(&intent, &last)?
-        {
-            return self.unconfirmed(&sent, false, None);
+        // Nothing left this process yet, so a stop here must not look like an unknown remote write.
+        match still_allowed() {
+            Ok(true) => {}
+            Ok(false) => return self.not_dispatched(&sent),
+            Err(error) => {
+                self.not_dispatched(&sent)?;
+                return Err(error);
+            }
         }
         // Sent is durable before this sole mutation. Cancellation gates never hold during remote I/O.
-        if action_guard.validate().is_err() {
-            return self.unconfirmed(&sent, false, None);
-        }
         let answer = if matches!(
             &intent.operation,
             IssueFeedbackOperation::SetBoardField { .. }
@@ -185,6 +191,17 @@ impl IssueFeedbackService {
             &record.intent.intent_id,
             record.revision,
             &IssueFeedbackCompletion::Abandoned,
+        )
+    }
+    fn not_dispatched(
+        &self,
+        record: &IssueFeedbackIntentRecord,
+    ) -> Result<Option<IssueFeedbackIntentRecord>> {
+        self.store.complete(
+            &record.intent.issue,
+            &record.intent.intent_id,
+            record.revision,
+            &IssueFeedbackCompletion::NotDispatched,
         )
     }
     fn unconfirmed(

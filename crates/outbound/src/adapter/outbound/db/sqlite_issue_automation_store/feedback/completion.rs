@@ -104,6 +104,16 @@ fn next_record(
             next.state = IssueFeedbackIntentState::Abandoned;
             next.jira_rejection = Some(*reason);
         }
+        IssueFeedbackCompletion::NotDispatched => {
+            if previous.state != IssueFeedbackIntentState::Sent
+                || previous.acknowledged_comment_id.is_some()
+                || previous.closure_acknowledged
+                || previous.contradictory_response
+            {
+                bail!("only an unanswered sent feedback intent can be marked as not dispatched");
+            }
+            next.state = IssueFeedbackIntentState::Abandoned;
+        }
         IssueFeedbackCompletion::Abandoned => {
             if previous.state == IssueFeedbackIntentState::Abandoned {
                 return Ok(next);

@@ -5,6 +5,7 @@ pub struct FakeStore {
     pub after_snapshot: Hook,
     pub after_record: Hook,
     pub after_record_read: Hook,
+    pub after_claim: Hook,
     pub fail_ack_save: AtomicBool,
 }
 pub struct Data {
@@ -23,6 +24,7 @@ impl FakeStore {
             after_snapshot: Mutex::new(None),
             after_record: Mutex::new(None),
             after_record_read: Mutex::new(None),
+            after_claim: Mutex::new(None),
             fail_ack_save: AtomicBool::new(false),
         }
     }
@@ -141,6 +143,10 @@ impl IssueFeedbackStorePort for FakeStore {
         let result = record.clone();
         data.snapshot.state.revision += 1;
         data.snapshot.publication_attempts += 1;
+        drop(data);
+        if let Some(hook) = self.after_claim.lock().unwrap().take() {
+            hook();
+        }
         Ok(IssueFeedbackClaimResult::Claimed(result))
     }
     fn complete(
@@ -191,6 +197,13 @@ impl IssueFeedbackStorePort for FakeStore {
                 );
                 next.state = IssueFeedbackIntentState::Abandoned;
                 next.jira_rejection = Some(*reason);
+            }
+            IssueFeedbackCompletion::NotDispatched => {
+                anyhow::ensure!(
+                    next.state == IssueFeedbackIntentState::Sent,
+                    "only sent can be not dispatched"
+                );
+                next.state = IssueFeedbackIntentState::Abandoned;
             }
             IssueFeedbackCompletion::Abandoned => {
                 anyhow::ensure!(

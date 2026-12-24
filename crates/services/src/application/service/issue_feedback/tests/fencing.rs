@@ -61,6 +61,21 @@ fn cancellation_after_recording_prevents_sent_and_the_external_call() {
 }
 
 #[test]
+fn a_stop_between_the_claim_and_the_write_leaves_no_unresolved_feedback() {
+    let fixture = Fixture::new(true, false);
+    let store = fixture.store.clone();
+    *fixture.store.after_claim.lock().unwrap() = Some(Box::new(move || {
+        store.data.lock().unwrap().snapshot.authorization_epoch += 1;
+    }));
+    fixture.sync().unwrap();
+    assert!(fixture.writes().is_empty());
+    assert_eq!(
+        fixture.store.record().state,
+        IssueFeedbackIntentState::Abandoned
+    );
+}
+
+#[test]
 fn unknown_title_body_publication_blocks_feedback_for_the_same_remote_issue_alias() {
     let fixture = Fixture::new(true, true);
     fixture
