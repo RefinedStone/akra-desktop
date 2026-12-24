@@ -403,7 +403,8 @@ try {
   await panel.waitFor({ timeout: 10_000 });
   const rows = panel.getByTestId("issues-row");
   const mode = panel.getByTestId("issues-mode");
-  check("the server's first page renders all three issues", await until(async () => (await rows.count()) === 3 && (await mode.inputValue()) === "off" && await mode.isEnabled()));
+  const collectOn = panel.getByTestId("issues-collect-on");
+  check("the server's first page renders all three issues", await until(async () => (await rows.count()) === 3 && await collectOn.isEnabled()));
   const readRows = async () => Promise.all((await rows.all()).map(async (row) => ({
     number: (await row.getByTestId("issues-number").innerText()).trim(),
     title: (await row.getByTestId("issues-title").innerText()).trim(),
@@ -418,13 +419,14 @@ try {
   }));
   check("numbers, titles, states and reasons follow the server's group order", JSON.stringify(await readRows()) === JSON.stringify(expected));
   check("the server's group label is displayed", (await panel.getByTestId("issues-group").count()) === 1 && (await panel.getByTestId("issues-group").getAttribute("aria-label")) === "수집한 이슈" && (await panel.getByTestId("issues-group-title").innerText()).startsWith("수집한 이슈"));
+  check("an Off list offers to turn collection on instead of a sync", (await panel.getByTestId("issues-sync").count()) === 0 && (await collectOn.innerText()) === "수집 켜기");
+  await panel.getByTestId("issues-policy-tab").click();
   check("the saved Off mode is displayed without writing it again", (await mode.inputValue()) === "off" && kernelCommands("set_issue_automation_mode").length === 0);
-  check("manual sync is disabled while automation is Off", await panel.getByTestId("issues-sync").isDisabled());
   check("the first issues query has no cursor", (issueQueries()[0]?.params.query.after ?? null) === null);
 
   // 알림이 없을 때 화면을 옮긴 뒤에도 첫 성공 알림은 보여야 한다.
-  await panel.getByTestId("issues-report-tab").click();
   await panel.getByTestId("issues-list-tab").click();
+  await panel.getByTestId("issues-policy-tab").click();
   await mode.selectOption("observe");
   check("changing mode sends one Observe command", await until(() => kernelCommands("set_issue_automation_mode").length === 1 && automation.mode === "observe"));
   check("the first success notice shows", await until(async () => (await panel.getByTestId("issues-command-notice").allTextContents()).join() === "요청을 처리했습니다."));
@@ -434,6 +436,7 @@ try {
   const confirmationDialogs = await app.evaluate(() => globalThis.issuesFixture.confirmations);
   check("Observe goes through one native dialog and the main-only confirmed command", confirmationDialogs.length === 1 && kernelCommands("set_issue_automation_mode")[0]?.method === "akra/kernel/command_confirmed");
   check("native confirmation uses server copy and defaults to cancel", confirmationDialogs[0]?.message === CONFIRMATION_DISPLAY.message && confirmationDialogs[0]?.detail === CONFIRMATION_DISPLAY.detail && confirmationDialogs[0]?.buttons[0] === CONFIRMATION_DISPLAY.confirm_label && confirmationDialogs[0]?.defaultId === 1 && confirmationDialogs[0]?.cancelId === 1);
+  await panel.getByTestId("issues-list-tab").click();
   await panel.getByTestId("issues-sync").click();
   check("manual sync sends one read command", await until(() => kernelCommands("sync_issues").length === 1));
   const syncRequest = kernelCommands("sync_issues")[0]?.params;
@@ -500,7 +503,7 @@ try {
   await page.getByTestId("issues-restore").click();
 
   detailVariant = "stale_triage";
-  await panel.getByTestId("issues-refresh").click();
+  await panel.getByTestId("issue-execution-refresh").click();
   check("a current shared copy remains visible when only its saved triage is stale", await until(async () => (await detail.getByTestId("issues-triage-stale").count()) === 1 && (await detail.getByTestId("issues-shared-copy").innerText()) === UPDATED_SHARED_BODY));
   check("a stale triage keeps the server's disabled gate flags", (await detail.getByTestId("issues-triage-gate").evaluateAll((elements) => elements.every((element) => element.dataset.enabled === "false"))));
   for (const [variant, expectedMessage] of [
@@ -509,14 +512,14 @@ try {
     ["legacy", "아직 현재 공유본을 관찰하지 않았습니다."],
   ]) {
     detailVariant = variant;
-    await panel.getByTestId("issues-refresh").click();
+    await panel.getByTestId("issue-execution-refresh").click();
     check(`${variant} detail does not reuse a previous shared body`, await until(async () => (await detail.getByTestId("issues-shared-unavailable").count()) === 1 && (await detail.getByTestId("issues-shared-unavailable").innerText()) === expectedMessage) && (await detail.getByTestId("issues-shared-copy").count()) === 0 && !(await detail.innerText()).includes(UPDATED_SHARED_BODY));
   }
   failNextDetailQuery = true;
-  await panel.getByTestId("issues-refresh").click();
+  await panel.getByTestId("issue-execution-refresh").click();
   check("a detail query failure is visible without recovering an old body", await until(async () => (await detail.getByTestId("issues-detail-error").count()) === 1) && (await detail.getByTestId("issues-shared-copy").count()) === 0);
   detailVariant = "shared";
-  await panel.getByTestId("issues-refresh").click();
+  await panel.getByTestId("issue-execution-refresh").click();
   check("refresh recovers the selected detail", await until(async () => (await detail.getByTestId("issues-shared-copy").count()) === 1 && (await detail.getByTestId("issues-detail-error").count()) === 0));
   await detail.getByTestId("issues-detail-back").click();
   check("returning from detail restores the server's list order", await until(async () => (await rows.count()) === 3 && JSON.stringify(await readRows()) === JSON.stringify(expected)));
@@ -621,12 +624,13 @@ try {
   gateway.disconnectClients();
   check("a reconnect attaches and reads the issue list again", await until(async () => (
     countRequests("akra/kernel/attach") > attachments && issueQueries().length > reads
-      && (await rows.count()) === 3 && (await mode.inputValue()) === "observe"
+      && (await rows.count()) === 3 && await panel.getByTestId("issues-sync").isEnabled()
   ), 20_000));
   check("a reconnect does not replay mode or sync commands", kernelCommands("set_issue_automation_mode").length === 1 && kernelCommands("sync_issues").length === 1);
   check("the main process rejected every malicious URL", JSON.stringify(await app.evaluate(() => globalThis.issuesFixture.opened)) === JSON.stringify([expectedRows[0].url]));
 
   const pauseToggle = panel.getByTestId("issues-binding-pause-toggle");
+  check("a running binding shows only the pause button", (await panel.getByTestId("issues-binding-pause").count()) === 0 && (await pauseToggle.innerText()) === "일시정지");
   await pauseToggle.click();
   check("Pause is accepted without a native confirmation and remains pending until completion", await until(async () =>
     kernelCommands("set_issue_binding_paused").length === 1 && await pauseToggle.isDisabled()
@@ -638,6 +642,9 @@ try {
   automation.binding_pause.pending = null;
   gateway.sendKernelEvent(stateEvent());
   check("completed Pause offers Resume", await until(async () => await pauseToggle.isEnabled() && (await pauseToggle.innerText()).includes("재개")));
+  await rows.first().getByTestId("issues-title").click();
+  check("an open issue still says that the binding is paused", (await panel.getByTestId("issues-binding-pause").innerText()).includes("일시정지됨") && await pauseToggle.isEnabled());
+  await panel.getByTestId("issues-detail-back").click();
   await pauseToggle.click();
   check("Resume uses the exact native confirmation path and remains pending", await until(async () => kernelCommands("set_issue_binding_paused").length === 2 && await pauseToggle.isDisabled()));
   const resumeRequest = kernelCommands("set_issue_binding_paused")[1];
@@ -646,7 +653,10 @@ try {
   automation.binding_pause.paused = false;
   automation.binding_pause.pending = null;
   gateway.sendKernelEvent(stateEvent());
-  check("resume completion leaves collection mode intact", await until(async () => await pauseToggle.isEnabled() && (await mode.inputValue()) === "observe"));
+  check("resume completion leaves collection mode intact", await until(async () => await pauseToggle.isEnabled() && (await panel.getByTestId("issues-binding-pause").count()) === 0));
+  await panel.getByTestId("issues-policy-tab").click();
+  check("pause and resume leave the collection mode as it was", (await mode.inputValue()) === "observe");
+  await panel.getByTestId("issues-list-tab").click();
 
   const quotaRetry = panel.getByRole("button", { name: "한도 다시 확인" });
   await quotaRetry.click();

@@ -2,13 +2,14 @@
 import { useEffect, useState } from "react";
 import { Icon } from "../design/icons";
 import { useViewingLocation } from "../conversation/viewingLocation";
+import { isBindingPauseQuiet } from "./issueBindingPause";
 import { useDesktopStore } from "../session/desktopStore";
 import { folderName } from "../sidebar/threadStatus";
 import { IssueDetail } from "./IssueDetail";
 import { ISSUE_DONE_NOTICE, type IssueDecisionAttention } from "./kernelConnection";
 import { IssueBindingPauseControl } from "./IssueBindingPauseControl";
 import { IssueAutonomyControl } from "./IssueAutonomyControl";
-import type { IssueAutonomyLevel, IssueCommandOutcome, IssueInterventionName } from "./issueInteractions";
+import { ISSUE_AUTONOMY_LABEL, type IssueAutonomyLevel, type IssueCommandOutcome, type IssueInterventionName } from "./issueInteractions";
 import { IssueObserveReport } from "./IssueObserveReport";
 import { IssuePolicy, type IssuePolicyFileScope } from "./IssuePolicy";
 import type { IssueAutomationModeRecord, IssueCollectionFailureState, IssueEventReference, IssueListItem, IssueQuotaLane, IssueSourceFailureState } from "./protocol";
@@ -71,12 +72,14 @@ function IssueRow({ item, onSelectIssue, onOpenUrl }: { item: IssueListItem; onS
   return (
     <li className="issues-row" data-testid="issues-row">
       <div className="issues-row-heading">
-        <span className="issues-number" data-testid="issues-number">{shown.number == null ? "번호 미확인" : `#${shown.number}`}</span>
-        <span className="issues-status" data-testid="issues-status" data-status={shown.status.code}>{shown.status.label}</span>
+        <button type="button" className="issues-title" onClick={() => void onSelectIssue(item.issue)} aria-label={title + ", 상세 보기"} data-testid="issues-title">{title}</button>
         {shown.url && <button type="button" className="icon-button issues-external" title="브라우저에서 열기" aria-label={title + ", 브라우저에서 열기"} onClick={() => onOpenUrl(shown.url!)} data-testid="issues-external"><Icon name="popOut" size={14} /></button>}
       </div>
-      <button type="button" className="issues-title" onClick={() => void onSelectIssue(item.issue)} aria-label={title + ", 상세 보기"} data-testid="issues-title">{title}</button>
-      <p className="issues-reason" title={shown.reason.summary} data-testid="issues-reason">{shown.reason.summary}</p>
+      <div className="issues-row-facts">
+        <span className="issues-number" data-testid="issues-number">{shown.number == null ? "번호 미확인" : `#${shown.number}`}</span>
+        <span className="issues-status" data-testid="issues-status" data-status={shown.status.code}>{shown.status.label}</span>
+        <span className="issues-reason" title={shown.reason.summary} data-testid="issues-reason">{shown.reason.summary}</span>
+      </div>
     </li>
   );
 }
@@ -91,8 +94,11 @@ export function IssuePanel({ attentionTarget = null, onRefresh, onSelectIssue, o
   // 무효화된 페이지의 과거 제목을 새 관찰 결과처럼 보여 주지 않는다.
   const page = !issues.stale && issues.page?.status === "ready" ? issues.page : null;
   const selected = view === "list" ? issues.selectedIssue : null;
+  const paged = issues.canGoBack || (issues.page?.status === "ready" && issues.page.next_after != null);
+  const known = [...(issues.detail?.status === "ready" ? [issues.detail.item] : []), ...(issues.page?.status === "ready" ? issues.page.items : [])]
+    .find((item) => item.issue.issue_id === selected?.issue_id && item.issue.repository_id === selected.repository_id);
   useViewingLocation("issues", selected
-    ? { kind: "issue", provider: selected.provider, repositoryId: selected.repository_id, issueId: selected.issue_id } : null);
+    ? { kind: "issue", provider: selected.provider, repositoryId: selected.repository_id, issueId: selected.issue_id, number: known?.presentation.number ?? null } : null);
   // 성공 알림은 화면을 옮기면 숨긴다. 그 뒤에 온 새 알림은 보인다. 결과를 모르는 요청의 알림은 화면을 옮겨도 남는다.
   const place = selected ? `${selected.provider}/${selected.repository_id}/${selected.issue_id}` : view;
   const [noticeLeft, setNoticeLeft] = useState(false);
@@ -105,33 +111,43 @@ export function IssuePanel({ attentionTarget = null, onRefresh, onSelectIssue, o
   const refreshLabel = view === "policy" ? "정책 새로 고침" : selected ? "이슈 상세 새로 고침" : view === "report" ? "관찰 보고 새로 고침" : "이슈 목록 새로 고침";
   const busy = issues.commandPending !== null;
   const connectedFolder = automation?.binding?.project_scope.workspace_dir ?? kernel.workspace;
+  const pause = automation?.binding_pause;
+  const pauseControl = automation?.binding_id && pause ? <IssueBindingPauseControl state={pause} connected={attached} busy={busy} onChange={onSetBindingPaused} /> : null;
+  const quietPause = isBindingPauseQuiet(pause);
+  const autonomy = automation?.autonomy;
   const changeMode = (value: string) => {
     if (value === "off" || value === "observe") void onSetMode(value);
   };
 
+  // 스크롤 밖에 둔다. 아래쪽에서 누른 단추의 결과도 바로 보인다.
+  const notices = (
+    <div className="issues-notices">
+      {!attached && (
+        <p className={kernel.phase === "failed" ? "issues-notice error" : "issues-notice muted"} role={kernel.phase === "failed" ? "alert" : "status"} data-testid="issues-connection">
+          {kernel.message ?? "커널에 연결하는 중…"}
+        </p>
+      )}
+      {!quietPause && pauseControl}
+      {(["start", "arbiter"] as const).map((lane) => {
+        const wait = automation?.account_quota?.[lane];
+        if (!wait?.hold) return null;
+        const message = { exhausted: "계정 사용 한도에 도달했습니다.", unknown: "계정 사용 한도를 확인하지 못했습니다.", retry_queued: "계정 사용 한도를 다시 확인할 예정입니다." }[wait.hold];
+        return <p key={lane} className="issues-quota" role="status">
+          <span>{lane === "start" ? "자동 시작" : "자동 중재"}: {message}</span>
+          {onRetryQuota && <button type="button" className="issues-action-button" disabled={!attached || busy || wait.hold === "retry_queued"}
+            onClick={() => void onRetryQuota(lane, wait.revision)}>한도 다시 확인</button>}
+        </p>;
+      })}
+      {attached && kernel.message && <p className="issues-notice warning">{kernel.message}</p>}
+      {issues.error && <p className="issues-notice error" role="alert" data-testid="issues-error">{issues.error}</p>}
+      {notice && <p className="issues-notice" role="status" data-testid="issues-command-notice">{notice}</p>}
+      {automation?.last_failure && <p className="issues-notice error" role="alert" data-testid="issues-error">수집 오류: {collectionFailureText(automation.last_failure)}</p>}
+      {issues.automation?.status === "unavailable" && <p className="issues-notice error" role="alert" data-testid="issues-error">수집 설정을 읽을 수 없습니다. 새로 고침으로 다시 확인하세요.</p>}
+    </div>
+  );
+
   return (
     <section className="issues-panel" aria-label="저장소 이슈" data-testid="issues-panel">
-      <header className="issues-header">
-        <div className="issues-heading">
-          <Icon name="eye" size={18} />
-          <strong>이슈</strong>
-          {kernel.workspace && <span className="issues-workspace" title={kernel.workspace}>{folderName(kernel.workspace)}</span>}
-          <button type="button" className="icon-button" title={refreshLabel} aria-label={refreshLabel} disabled={!attached || refreshing} onClick={() => void refresh()} data-testid="issues-refresh">
-            <Icon name="refresh" size={15} />
-          </button>
-        </div>
-        {kernel.workspace && (
-          <p className="issues-binding" data-testid="issues-binding">
-            <Icon name="branch" size={13} />
-            {automation?.binding ? (
-              <span title={automation.binding.project_scope.workspace_dir}>
-                {automation.binding.provider === "github" ? "GitHub" : "Jira"} · {connectedFolder ? folderName(connectedFolder) : automation.binding.server_id}
-              </span>
-            ) : <span>저장소 연결 확인 전</span>}
-          </p>
-        )}
-      </header>
-
       {kernel.workspace === null ? (
         <div className="issues-empty" data-testid="issues-workspace-empty">
           <Icon name="folder" size={24} />
@@ -139,70 +155,52 @@ export function IssuePanel({ attentionTarget = null, onRefresh, onSelectIssue, o
           <p>대화를 열면 그 작업 폴더에 연결된 이슈를 보여 줍니다.</p>
         </div>
       ) : (
-        <>
-          {automation?.binding_id && <IssueBindingPauseControl state={automation.binding_pause} connected={attached} busy={busy} onChange={onSetBindingPaused} />}
-          {(["start", "arbiter"] as const).map((lane) => {
-            const wait = automation?.account_quota?.[lane];
-            if (!wait?.hold) return null;
-            const message = { exhausted: "계정 사용 한도에 도달했습니다.", unknown: "계정 사용 한도를 확인하지 못했습니다.", retry_queued: "계정 사용 한도를 다시 확인할 예정입니다." }[wait.hold];
-            return <p key={lane} className="issues-quota" role="status">
-              {lane === "start" ? "자동 시작" : "자동 중재"}: {message}{" "}
-              {onRetryQuota && <button type="button" className="button" disabled={!attached || busy || wait.hold === "retry_queued"}
-                onClick={() => void onRetryQuota(lane, wait.revision)}>한도 다시 확인</button>}
-            </p>;
-          })}
-          <nav className="issues-tabs" aria-label="이슈 보기">
-            <button type="button" aria-pressed={view === "list"} onClick={() => { setView("list"); onClearIssueSelection(); }} data-testid="issues-list-tab">목록</button>
-            <button type="button" aria-pressed={view === "report"} onClick={() => setView("report")} data-testid="issues-report-tab">관찰 보고</button>
-            <button type="button" aria-pressed={view === "policy"} onClick={() => setView("policy")} data-testid="issues-policy-tab">정책</button>
-          </nav>
-          {view === "list" && !selected && (
-            <>
-              <div className="issues-controls">
-                <label className="issues-mode-label">
-                  <span>수집 모드</span>
-                  <select aria-label="이슈 수집 모드" value={automation?.mode ?? ""} disabled={!attached || !automation || busy} onChange={(event) => changeMode(event.target.value)} data-testid="issues-mode">
-                    {!automation && <option value="" disabled>확인 중</option>}
-                    <option value="off">끄기</option>
-                    <option value="observe">관찰</option>
-                  </select>
-                </label>
-                <button type="button" className="issues-sync" disabled={!attached || !automation || automation.mode !== "observe" || busy || automation.collecting === true} title={automation?.mode === "off" ? "관찰 모드에서 동기화할 수 있습니다." : undefined} onClick={() => void onSync()} data-testid="issues-sync">
-                  <Icon name="refresh" size={14} />
+        selected ? (
+          <IssueDetail selectedIssue={selected} detail={issues.detail} loading={issues.detailLoading} stale={issues.detailStale} error={issues.detailError} busy={busy || !attached} onAnswer={onAnswerDecision} onIntervene={onIntervene} onConfirmCommentRequest={onConfirmCommentRequest} onOpenConversation={onOpenConversation} onRefresh={onRefreshDetail} onBack={onClearIssueSelection} onOpenUrl={onOpenUrl}>{notices}</IssueDetail>
+        ) : <>
+          <header className="issues-header">
+            <nav className="issues-tabs" aria-label="이슈 보기">
+              <button type="button" aria-pressed={view === "list"} onClick={() => { setView("list"); onClearIssueSelection(); }} data-testid="issues-list-tab">목록</button>
+              <button type="button" aria-pressed={view === "report"} onClick={() => setView("report")} data-testid="issues-report-tab">관찰 보고</button>
+              <button type="button" aria-pressed={view === "policy"} onClick={() => setView("policy")} data-testid="issues-policy-tab">자동화 설정</button>
+            </nav>
+            <button type="button" className="icon-button" title={refreshLabel} aria-label={refreshLabel} disabled={!attached || refreshing} onClick={() => void refresh()} data-testid="issues-refresh">
+              <Icon name="refresh" size={15} />
+            </button>
+          </header>
+          {view === "list" && (
+            <div className="issues-line">
+              <p aria-live="polite">
+                {automation?.binding
+                  ? <span title={connectedFolder ?? undefined}>{automation.binding.provider === "github" ? "GitHub" : "Jira"} · {connectedFolder ? folderName(connectedFolder) : automation.binding.server_id}</span>
+                  : <span>저장소 연결 확인 전</span>}
+                <span>{issues.commandPending === "mode" ? "수집 설정 저장 중…" : !automation ? "수집 상태 확인 중" : automation.mode === "off" ? "수집 꺼짐" : "수집 켜짐"}</span>
+                {autonomy?.status === "ready" && <span>자율 수준 {ISSUE_AUTONOMY_LABEL[autonomy.effective_level] ?? autonomy.effective_level}</span>}
+                {autonomy?.status === "policy_blocked" && <span className="warning">정책 확인 필요</span>}
+                <span>마지막 수집 <span data-testid="issues-last-success">{successTime(automation?.last_success_at_ms)}</span></span>
+              </p>
+              {automation?.mode === "off" ? (
+                <button type="button" className="issues-action-button" disabled={!attached || busy} onClick={() => changeMode("observe")} data-testid="issues-collect-on">수집 켜기</button>
+              ) : (
+                <button type="button" className="issues-action-button" disabled={!attached || !automation || busy || automation.collecting === true} onClick={() => void onSync()} data-testid="issues-sync">
                   {issues.commandPending === "sync" ? "요청하는 중…" : automation?.collecting ? "수집 중…" : "지금 동기화"}
                 </button>
-              </div>
-
-              <IssueAutonomyControl autonomy={automation?.autonomy} connected={attached} busy={busy} onChange={onSetAutonomy} />
-              <div className="issues-collection-status" aria-live="polite">
-                <span>{issues.commandPending === "mode" ? "모드를 저장하는 중…" : automation ? (automation.collecting ? "이슈를 수집하고 있습니다." : automation.mode === "off" ? "자동 수집이 꺼져 있습니다." : "다음 수집을 기다리고 있습니다.") : "수집 상태를 확인하고 있습니다."}</span>
-                <span className="issues-last-success"><Icon name="clock" size={12} />마지막 성공 <span data-testid="issues-last-success">{successTime(automation?.last_success_at_ms)}</span></span>
-              </div>
-
-            </>
+              )}
+              {quietPause && pauseControl}
+            </div>
           )}
-
-          <div className="issues-scroll" aria-busy={view === "policy" ? issues.policyLoading : selected ? issues.detailLoading || issues.detailStale : issues.loading || issues.stale}>
-            {!attached && (
-              <p className={kernel.phase === "failed" ? "issues-notice error" : "issues-notice muted"} role={kernel.phase === "failed" ? "alert" : "status"} data-testid="issues-connection">
-                {kernel.message ?? "커널에 연결하는 중…"}
-              </p>
-            )}
-            {attached && kernel.message && <p className="issues-notice warning">{kernel.message}</p>}
-            {issues.error && <p className="issues-notice error" role="alert" data-testid="issues-error">{issues.error}</p>}
-            {notice && <p className="issues-notice" role="status" data-testid="issues-command-notice">{notice}</p>}
-            {automation?.last_failure && <p className="issues-notice error" role="alert" data-testid="issues-error">수집 오류: {collectionFailureText(automation.last_failure)}</p>}
-            {issues.automation?.status === "unavailable" && <p className="issues-notice error" role="alert" data-testid="issues-error">수집 설정을 읽을 수 없습니다. 새로 고침으로 다시 확인하세요.</p>}
-            {issues.page?.status === "unavailable" && <p className="issues-notice error" role="alert" data-testid="issues-error">이슈 목록을 읽을 수 없습니다. 새로 고침으로 다시 확인하세요.</p>}
-            {(issues.loading || issues.stale) && <p className="issues-notice muted" role="status">이슈 목록을 확인하는 중…</p>}
-            {view === "list" && !selected && page && page.items.length === 0 && (
+          {notices}
+          <div className="issues-scroll" aria-busy={view === "policy" ? issues.policyLoading : issues.loading || issues.stale}>
+            {view !== "policy" && issues.page?.status === "unavailable" && <p className="issues-notice error" role="alert" data-testid="issues-error">이슈 목록을 읽을 수 없습니다. 새로 고침으로 다시 확인하세요.</p>}
+            {view !== "policy" && (issues.loading || issues.stale) && <p className="issues-notice muted" role="status">이슈 목록을 확인하는 중…</p>}
+            {view === "list" && page && page.items.length === 0 && (
               <div className="issues-empty">
                 <Icon name="eye" size={24} />
                 <strong>아직 수집한 이슈가 없습니다</strong>
-                <p>관찰 모드에서 동기화하면 연결된 저장소의 이슈를 확인할 수 있습니다.</p>
+                <p>{automation?.mode === "off" ? "수집을 켜면" : "동기화하면"} 연결된 저장소의 이슈를 확인할 수 있습니다.</p>
               </div>
             )}
-            {view === "list" && !selected && page?.groups.map((group) => (
+            {view === "list" && page?.groups.map((group) => (
               <section className="issues-group" key={group.id} aria-label={group.label} data-testid="issues-group">
                 <h3 data-testid="issues-group-title">{group.label}<span>{group.item_indices.length}</span></h3>
                 <ul>
@@ -213,12 +211,22 @@ export function IssuePanel({ attentionTarget = null, onRefresh, onSelectIssue, o
                 </ul>
               </section>
             ))}
-            {selected && <IssueDetail selectedIssue={selected} detail={issues.detail} loading={issues.detailLoading} stale={issues.detailStale} error={issues.detailError} busy={busy || !attached} onAnswer={onAnswerDecision} onIntervene={onIntervene} onConfirmCommentRequest={onConfirmCommentRequest} onOpenConversation={onOpenConversation} onRefresh={onRefreshDetail} onBack={onClearIssueSelection} onOpenUrl={onOpenUrl} />}
             {view === "report" && <IssueObserveReport report={page?.report} />}
-            {view === "policy" && <IssuePolicy key={kernel.workspace} policy={issues.policy} loading={issues.policyLoading} error={issues.policyError} onOpenFile={onOpenPolicyFile} />}
+            {view === "policy" && <IssuePolicy key={kernel.workspace} policy={issues.policy} loading={issues.policyLoading} error={issues.policyError} onOpenFile={onOpenPolicyFile}>
+              <h2>수집과 자율 수준</h2>
+              <label className="issues-mode-label">
+                <span>수집</span>
+                <select aria-label="이슈 수집" value={automation?.mode ?? ""} disabled={!attached || !automation || busy} onChange={(event) => changeMode(event.target.value)} data-testid="issues-mode">
+                  {!automation && <option value="" disabled>확인 중</option>}
+                  <option value="off">끄기</option>
+                  <option value="observe">켜기</option>
+                </select>
+              </label>
+              <IssueAutonomyControl autonomy={autonomy} connected={attached} busy={busy} onChange={onSetAutonomy} />
+            </IssuePolicy>}
           </div>
 
-          {view === "list" && !selected && (
+          {view === "list" && paged && (
             <footer className="issues-pagination">
               <span data-testid="issues-page-count">{issues.pageNumber}페이지{page ? ` · ${page.items.length}개` : ""}</span>
               <div>

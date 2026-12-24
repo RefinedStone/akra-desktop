@@ -640,6 +640,17 @@ tracking to the existing issue detail. The list continues to use the server's ru
 done groups. The detail exposes a saved execution projection, server-generated state/recovery
 summaries, and the existing conversation, issue, and PR links.
 
+The panel shows what needs an answer first (plan 56). The list starts with one status line: binding,
+collection, autonomy level, and last collection. The collection mode and the autonomy choice are in the
+"자동화 설정" tab; an Off list offers "수집 켜기" in place of "지금 동기화". A pause that is in effect, pending, or
+uncertain is a strip above the list and above an open issue. The detail shows the title, the open decisions,
+and the comment requests that can be applied, then the tabs "진행", "이슈 내용", and "판정". It opens on "진행" when
+an execution is recorded or when only finished decisions exist. Finished decisions are closed rows in "진행" and
+show the recorded answer when opened. Issue controls stay in a bar at the bottom; the less common ones and the
+reasons for disabled ones are behind "작업 제어"
+(`desktop/src/renderer/kernel/IssuePanel.tsx`, `desktop/src/renderer/kernel/IssueDetail.tsx`,
+`desktop/src/renderer/kernel/IssueInterventions.tsx`).
+
 Implementation attempts use the current effective policy limit; a failed policy read leaves the
 limit unknown. Verification attempts and feedback publication attempts are separate counts. The
 executor's revoked or completed execution limit is not used as the display budget. A missing
@@ -652,10 +663,10 @@ The detail can show integration complete with an open external issue, a contract
 or an unconfirmed publication at the same time. Recovery reasons and next-action summaries come
 from the server, while available intervention commands remain the existing server actions.
 Opening the conversation rechecks its exact stored target through the existing navigation path.
-The “새로 고침” button sends only the issue detail query: it does not wake collection, reconcile
+The refresh button of an open issue sends only the issue detail query: it does not wake collection, reconcile
 execution, retry feedback, or start a model turn.
 
-The recent timeline contains at most 20 real recorded events for the full stable issue identity.
+The recent timeline shows at most 20 real recorded events, newest first, for the full stable issue identity.
 It merges retained storage with recent runtime records, deduplicates by sequence, and preserves
 sequence order even if wall-clock timestamps move backwards. The query asks for one extra matching
 record to report that older retained records exist. An unavailable event store is explicit; missing

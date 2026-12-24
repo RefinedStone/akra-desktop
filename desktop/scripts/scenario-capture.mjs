@@ -109,7 +109,7 @@ const SLOT_REGIONS = {
   // 설정 창이다 (plan 52). 시안이 창의 크기도 바꾼다.
   settings: ".settings-modal",
   // 작업 편집 창 (plan 54) 과 새 이슈 화면 (plan 55) 이다.
-  "task-editor": '[data-slot="task-editor"]', "issue-create": '[data-slot="issue-create"]',
+  "task-editor": '[data-slot="task-editor"]', "issue-create": '[data-slot="issue-create"]', "issue-panel": '[data-slot="issue-panel"]',
 };
 
 /**
@@ -205,6 +205,9 @@ try {
       const before = await missingNow(page, stage);
       assert.deepEqual(before, [], `${where}: not shown before the capture: ${before.join(", ")}`);
       const png = join(dir, `${stageName}.png`);
+      // 숨긴 창의 첫 캡처는 지난 프레임일 수 있다. 한 번 찍어 새 프레임을 그리게 한 뒤 다시 찍는다.
+      await hidden.captureViewport({ path: png, stage: where });
+      await page.waitForTimeout(SETTLE_MS);
       await hidden.captureViewport({ path: png, stage: where });
       const after = await missingNow(page, stage);
       assert.deepEqual(after, [], `${where}: not shown after the capture: ${after.join(", ")}`);

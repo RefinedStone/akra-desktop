@@ -35,7 +35,7 @@ export function IssueAutonomyControl({ autonomy, busy, connected, onChange }: {
       {autonomy.pending && <p className="issues-autonomy-help" role="status">실행 허가를 정리하며 변경을 적용하고 있습니다.</p>}
       {(autonomy.requested_level === "auto" || autonomy.effective_level === "auto") && <p className="issues-autonomy-help" data-testid="issues-autonomy-auto-help">공개 저장소와 공개 범위를 확인할 수 없는 저장소에서는 제안 단계로 제한합니다. 전달에는 필수 검증과 정책이 정한 사람 승인이 필요합니다. 이번 실행에서 자동 통합을 따로 허용하지 않았다면 PR에 사람 승인이 필요하며, 자동 선택만으로 통합이 켜지지는 않습니다.</p>}
       {autonomy.choices.filter((choice) => !choice.enabled && choice.reason).map((choice) => <p key={choice.level} className="issues-autonomy-help" data-testid="issues-autonomy-reason">{ISSUE_AUTONOMY_LABEL[choice.level]}: {choice.reason}</p>)}
-      <p className="issues-autonomy-help">수집 모드와 별개입니다. 자율 수준을 높이면 시스템 확인 창을 엽니다.</p>
+      <p className="issues-autonomy-help">수집과 별개입니다. 자율 수준을 높이면 시스템 확인 창을 엽니다.</p>
     </section>
   );
 }

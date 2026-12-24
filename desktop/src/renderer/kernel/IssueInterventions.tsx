@@ -1,5 +1,11 @@
+import { useId, useState } from "react";
+import { Icon } from "../design/icons";
 import { ISSUE_ACTION_LABEL, issueTextBytes, type IssueCommandOutcome, type IssueInterventionDraft, type IssueInterventionName, type ReadyIssueDetail } from "./issueInteractions";
 
+/** 지금 할 수 있으면 막대에 바로 보인다. 나머지는 "작업 제어" 안에 있다. */
+const FRONT_ACTIONS: readonly IssueInterventionName[] = ["steer_issue", "release_issue", "track_issue"];
+
+/** 이슈 상세의 아래에 늘 보이는 막대이다. 추가 지시와 취소 확인은 막대 위에 열린다. */
 export function IssueInterventions({ detail, busy, onIntervene, onOpenConversation, draft, onDraftChange }: {
   detail: ReadyIssueDetail;
   busy: boolean;
@@ -9,6 +15,8 @@ export function IssueInterventions({ detail, busy, onIntervene, onOpenConversati
   onOpenConversation(): Promise<void>;
 }) {
   const { message, steering, cancelling } = draft;
+  const [open, setOpen] = useState(false);
+  const listId = useId();
   const setMessage = (message: string) => onDraftChange({ ...draft, message });
   const actions = detail.actions ?? [];
   const control = detail.control;
@@ -25,21 +33,19 @@ export function IssueInterventions({ detail, busy, onIntervene, onOpenConversati
     if (action === "cancel_issue_work") onDraftChange({ ...draft, cancelling: false }, draft);
   };
   const act = (action: IssueInterventionName) => {
+    setOpen(false);
     if (action === "steer_issue") { onDraftChange({ ...draft, steering: !steering, cancelling: false }); return; }
     if (action === "cancel_issue_work") { onDraftChange({ ...draft, cancelling: true, steering: false }); return; }
     void submit(action);
   };
+  const inFront = (action: (typeof actions)[number]) => action.enabled && FRONT_ACTIONS.includes(action.command);
+  const button = (action: (typeof actions)[number]) => <button type="button" className={"issues-action-button" + (action.command === "cancel_issue_work" ? " destructive" : "")} key={action.command} disabled={busy || !action.enabled} title={action.reason ?? undefined} aria-expanded={action.command === "steer_issue" ? steering : undefined} onClick={() => act(action.command)} data-testid={"issue-action-" + action.command}>{ISSUE_ACTION_LABEL[action.command]}</button>;
   return (
     <section className="issues-interventions" aria-label="이슈 개입" data-testid="issue-interventions">
-      <div className="issues-intervention-heading">
-        <h3>작업 제어</h3>
-        {control && <span className="issues-control-state" data-testid="issue-control-state">{control.cancelled ? "작업 취소됨" : control.taken_over ? "사용자가 맡음" : control.held ? "보류 중" : !control.tracked ? "추적 중지됨" : "추적 중"}</span>}
+      <div id={listId} className="issues-more-actions" hidden={!open}>
+        <div className="issues-action-list">{actions.filter((action) => !inFront(action)).map(button)}</div>
+        {actions.filter((action) => !action.enabled && action.reason).map((action) => <p key={action.command} className="issues-action-reason" data-testid="issue-action-reason">{ISSUE_ACTION_LABEL[action.command]}: {action.reason}</p>)}
       </div>
-      <div className="issues-action-list">
-        {actions.map((action) => <button type="button" className={"issues-action-button" + (action.command === "cancel_issue_work" ? " destructive" : "")} key={action.command} disabled={busy || !action.enabled} title={action.reason ?? undefined} onClick={() => act(action.command)} data-testid={"issue-action-" + action.command}>{ISSUE_ACTION_LABEL[action.command]}</button>)}
-        <button type="button" className="issues-action-button" disabled={busy || !conversation || conversation.kind === "unavailable"} title={conversation?.kind === "unavailable" ? conversation.reason : undefined} onClick={() => void onOpenConversation()} data-testid="issue-open-conversation">내 대화로 열기</button>
-      </div>
-      {actions.filter((action) => !action.enabled && action.reason).map((action) => <p key={action.command} className="issues-action-reason" data-testid="issue-action-reason">{ISSUE_ACTION_LABEL[action.command]}: {action.reason}</p>)}
       {steering && steer?.enabled && (
         <form className="issues-steer" onSubmit={(event) => {
           event.preventDefault();
@@ -63,6 +69,12 @@ export function IssueInterventions({ detail, busy, onIntervene, onOpenConversati
           </div>
         </div>
       )}
+      <div className="issues-control-bar">
+        {control && <span className="issues-control-state" data-testid="issue-control-state">{control.cancelled ? "작업 취소됨" : control.taken_over ? "사용자가 맡음" : control.held ? "보류 중" : !control.tracked ? "추적 중지됨" : "추적 중"}</span>}
+        {actions.filter(inFront).map(button)}
+        <button type="button" className="issues-action-button" disabled={busy || !conversation || conversation.kind === "unavailable"} title={conversation?.kind === "unavailable" ? conversation.reason : undefined} onClick={() => void onOpenConversation()} data-testid="issue-open-conversation">내 대화로 열기</button>
+        {actions.length > 0 && <button type="button" className="issues-action-button" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)} data-testid="issue-actions-more">작업 제어<Icon name={open ? "chevronDown" : "chevronRight"} size={13} /></button>}
+      </div>
     </section>
   );
 }

@@ -1,15 +1,15 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { isVaultRestoreTarget } from "../../shared/vaultRestore";
 import { Markdown } from "../conversation/Markdown";
 import { Icon } from "../design/icons";
 import { IssueTriageView } from "./IssueTriageView";
-import { IssueDecisionCards } from "./IssueDecisionCards";
+import { IssueDecisionCards, IssueDecisionHistory } from "./IssueDecisionCards";
 import { IssueInterventions } from "./IssueInterventions";
 import { IssueExecutionTracking } from "./IssueExecutionTracking";
 import {
   EMPTY_ISSUE_DECISION_DRAFT, EMPTY_ISSUE_INTERVENTION_DRAFT,
   decisionDraftIdentity, interventionDraftIdentity, issueDraftIdentity,
-  type IssueCommandOutcome, type IssueDecisionDraft, type IssueInterventionName,
+  type IssueCommandOutcome, type IssueDecisionDraft, type IssueInterventionName, type ReadyIssueDetail,
 } from "./issueInteractions";
 import type { IssueDetailAnswer, IssueEventReference } from "./protocol";
 
@@ -27,7 +27,16 @@ interface IssueDetailProps {
   onRefresh(): Promise<void>;
   onBack(): void;
   onOpenUrl(url: string): void;
+  /** 패널의 알림이다. 머리글 바로 아래에 두어 내용을 내려도 보인다. */
+  children?: ReactNode;
 }
+
+type DetailTab = "progress" | "content" | "triage";
+const DETAIL_TABS: readonly { id: DetailTab; label: string }[] = [
+  { id: "progress", label: "진행" }, { id: "content", label: "이슈 내용" }, { id: "triage", label: "판정" },
+];
+
+type CommentRequest = NonNullable<ReadyIssueDetail["comment_requests"]>[number];
 
 function sameIssue(left: IssueEventReference, right: IssueEventReference): boolean {
   return left.provider === right.provider
@@ -42,7 +51,7 @@ export function IssueDetail(props: IssueDetailProps) {
 }
 
 /** 현재 선택과 일치하는 최신 응답에서만 공유본을 읽는다. 저장된 판정의 stale 여부는 본문과 별개다. */
-function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, busy, onAnswer, onIntervene, onConfirmCommentRequest, onOpenConversation, onRefresh, onBack, onOpenUrl }: IssueDetailProps) {
+function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, busy, onAnswer, onIntervene, onConfirmCommentRequest, onOpenConversation, onRefresh, onBack, onOpenUrl, children }: IssueDetailProps) {
   const current = !stale && detail?.status === "ready" && sameIssue(selectedIssue, detail.item.issue) ? detail : null;
   // 재조회 중에는 서버의 과거 표시값을 숨기되 사용자 초안만 이슈 상세 수명에 보관한다.
   const [storedDrafts, setDrafts] = useState(() => ({
@@ -84,43 +93,52 @@ function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, bus
     catch { setOriginalError("로컬 복원본 창을 열 수 없습니다. 현재 이슈를 다시 확인해 주세요."); }
     finally { setOpeningOriginal(false); }
   }
+  // 처음 읽었을 때 실행 기록이 있거나 결정이 모두 끝났으면 진행을, 아니면 이슈 내용을 보인다. 그 뒤에는 사람이 고를 때만 바뀐다.
+  const [tab, setTab] = useState<DetailTab | null>(null);
+  if (current && tab === null) setTab(current.execution || (current.decision_history?.length && !current.open_decisions?.length) ? "progress" : "content");
+  const [openHistory, setOpenHistory] = useState<ReadonlySet<string>>(new Set());
+  // 다시 읽는 동안 내용이 사라진다. 돌아오면 보던 자리로 되돌린다.
+  const scroll = useRef<HTMLDivElement>(null);
+  const place = useRef(0);
+  const shown = current !== null;
+  useLayoutEffect(() => { if (shown && scroll.current) scroll.current.scrollTop = place.current; }, [shown]);
+  const requests = current?.comment_requests ?? [];
+  const canApply = (record: CommentRequest) => record.status === "pending" && record.kind !== "approve" && onConfirmCommentRequest !== undefined;
+  const commentRequest = (record: CommentRequest) => (
+    <li key={record.comment_id}>
+      <code>/akra {record.kind}</code> · 작성자 {record.author_id} · 댓글 {record.comment_id}
+      {record.status && <> · {COMMENT_STATUS[record.status]}</>}
+      {canApply(record) && <button type="button" className="issues-action-button" disabled={busy || loading} onClick={() => void onConfirmCommentRequest?.(record.comment_id)}>요청 적용</button>}
+      {record.status === "applied" && record.receipt && sameIssue(record.receipt.issue, selectedIssue) &&
+        <span> · 영수증 <code>{record.receipt.command_id}</code></span>}
+    </li>
+  );
+  const pending = requests.filter(canApply);
+  const recorded = requests.filter((record) => !canApply(record));
   return (
     <article className="issues-detail" aria-label="이슈 상세" data-testid="issues-detail" aria-busy={loading}>
       <div className="issues-detail-toolbar">
-        <button type="button" className="issues-back" onClick={onBack} data-testid="issues-detail-back"><Icon name="chevronLeft" size={14} />목록으로</button>
-        <button type="button" className="issues-file-open" disabled={loading} onClick={() => void onRefresh()} data-testid="issue-execution-refresh"><Icon name="refresh" size={14} />새로 고침</button>
+        <button type="button" className="issues-back" onClick={onBack} data-testid="issues-detail-back"><Icon name="chevronLeft" size={14} />목록</button>
+        {item && <>
+          <span className="issues-number">{item.presentation.number == null ? "번호 미확인" : `#${item.presentation.number}`}</span>
+          <span className="issues-status" data-status={item.presentation.status.code}>{item.presentation.status.label}</span>
+          {item.presentation.url && <button type="button" className="icon-button" title="브라우저에서 열기" aria-label="브라우저에서 열기" onClick={() => onOpenUrl(item.presentation.url!)} data-testid="issues-detail-external"><Icon name="popOut" size={14} /></button>}
+        </>}
+        <button type="button" className="icon-button" title="이슈 상세 새로 고침" aria-label="이슈 상세 새로 고침" disabled={loading} onClick={() => void onRefresh()} data-testid="issue-execution-refresh"><Icon name="refresh" size={15} /></button>
       </div>
+      {children}
+      <div className="issues-scroll" ref={scroll} onScroll={(event) => { if (shown) place.current = event.currentTarget.scrollTop; }}>
       {error && <p className="issues-inline-notice error" role="alert" data-testid="issues-detail-error">{error}</p>}
       {loading && <p className="issues-inline-notice muted" role="status" data-testid="issues-detail-loading">현재 이슈 상세를 확인하고 있습니다.</p>}
       {!loading && stale && !error && <p className="issues-inline-notice muted" role="status">새로 고침으로 현재 이슈 상세를 확인하세요.</p>}
       {!loading && !stale && detail?.status === "not_found" && <p className="issues-inline-notice muted" role="status">현재 저장소에서 이 이슈를 찾을 수 없습니다.</p>}
       {!loading && !stale && detail?.status === "unavailable" && <p className="issues-inline-notice error" role="alert">이슈 상세를 읽을 수 없습니다. 새로 고침으로 다시 확인하세요.</p>}
-      {item && (
-        <>
-          <header className="issues-detail-heading">
-            <div className="issues-row-heading">
-              <span className="issues-number">{item.presentation.number == null ? "번호 미확인" : `#${item.presentation.number}`}</span>
-              <span className="issues-status" data-status={item.presentation.status.code}>{item.presentation.status.label}</span>
-              {item.presentation.url && <button type="button" className="icon-button issues-external" title="브라우저에서 열기" aria-label="브라우저에서 열기" onClick={() => onOpenUrl(item.presentation.url!)} data-testid="issues-detail-external"><Icon name="popOut" size={14} /></button>}
-            </div>
+      {item && current && (
+        <div className="issues-detail-body">
+          <div className="issues-detail-lead">
             <h2 data-testid="issues-detail-title">{item.presentation.title ?? "제목을 확인할 수 없습니다."}</h2>
             <p className="issues-detail-reason">{item.presentation.reason.summary}</p>
-          </header>
-          {current && <>
-            <IssueExecutionTracking execution={current.execution} feedback={current.feedback} timeline={current.timeline} onOpenUrl={onOpenUrl} />
-            {Boolean(current.comment_requests?.length) && <section aria-label="기록된 댓글 요청" className="issues-detail-section">
-              <h3>기록된 댓글 요청</h3>
-              <p>이 이슈에서 기록한 요청입니다 (최대 100건). 댓글은 승인 영수증이 아니며 자동으로 적용하지 않습니다.</p>
-              <ul>{current.comment_requests?.map(record => <li key={record.comment_id}>
-                <code>/akra {record.kind}</code> · 작성자 {record.author_id} · 댓글 {record.comment_id}
-                {record.status && <> · {COMMENT_STATUS[record.status]}</>}
-                {record.status === "pending" && record.kind !== "approve" && onConfirmCommentRequest &&
-                  <button type="button" disabled={busy || loading} onClick={() => void onConfirmCommentRequest(record.comment_id)}>요청 적용</button>}
-                {record.status === "applied" && record.receipt && sameIssue(record.receipt.issue, selectedIssue) &&
-                  <span> · 영수증 <code>{record.receipt.command_id}</code></span>}
-              </li>)}</ul>
-            </section>}
-            <IssueDecisionCards decisions={current.open_decisions ?? []} history={current.decision_history} asOfUnixMs={current.as_of_unix_ms} busy={busy || loading} onAnswer={onAnswer} drafts={drafts.decisions} onDraftChange={(key, draft) => {
+            <IssueDecisionCards decisions={current.open_decisions ?? []} asOfUnixMs={current.as_of_unix_ms} busy={busy || loading} onAnswer={onAnswer} drafts={drafts.decisions} onDraftChange={(key, draft) => {
               setDrafts((previous) => {
                 if (!previous.decisions.has(key)) return previous;
                 const decisions = new Map(previous.decisions);
@@ -128,16 +146,31 @@ function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, bus
                 return { ...previous, decisions };
               });
             }} />
-            <IssueInterventions detail={current} busy={busy || loading} onIntervene={onIntervene} onOpenConversation={onOpenConversation} draft={drafts.intervention} onDraftChange={(draft, submitted) => {
-              // 늦은 성공은 같은 기준의 새 입력이나 다시 연 확인 폼도 덮지 않는다.
-              const expected = drafts.interventionBasis;
-              setDrafts((previous) => previous.interventionBasis === expected && (!submitted || previous.intervention === submitted)
-                ? { ...previous, intervention: draft } : previous);
-            }} />
-          </>}
-          <div className="issues-detail-columns">
-            <section className="issues-detail-section" aria-label="현재 공유본">
-              <h3>현재 공유본</h3>
+            {pending.length > 0 && <section aria-label="적용할 댓글 요청" className="issues-detail-section issues-comment-requests">
+              <h3>적용할 댓글 요청</h3>
+              <p className="issues-section-description">댓글은 승인이 아닙니다. 적용하기 전에 시스템 확인 창에서 한 번 더 확인합니다.</p>
+              <ul>{pending.map(commentRequest)}</ul>
+            </section>}
+          </div>
+          <div className="issues-detail-rest">
+            <nav className="issues-tabs" aria-label="이슈 상세 보기">
+              {DETAIL_TABS.map(({ id, label }) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => setTab(id)} data-testid={"issue-detail-tab-" + id}>{label}{id === "triage" && item.triage?.stale ? " · 확인 필요" : ""}</button>)}
+            </nav>
+            <div hidden={tab !== "progress"}>
+              <IssueExecutionTracking execution={current.execution} feedback={current.feedback} timeline={current.timeline} onOpenUrl={onOpenUrl} />
+              <IssueDecisionHistory decisions={current.open_decisions ?? []} history={current.decision_history} opened={openHistory} onToggle={(id, open) => setOpenHistory((previous) => {
+                if (previous.has(id) === open) return previous;
+                const next = new Set(previous);
+                if (open) next.add(id); else next.delete(id);
+                return next;
+              })} />
+              {recorded.length > 0 && <section aria-label="기록된 댓글 요청" className="issues-detail-section issues-comment-requests">
+                <h3>기록된 댓글 요청</h3>
+                <p className="issues-section-description">이 이슈에서 기록한 요청입니다 (최대 100건). 자동으로 적용하지 않습니다.</p>
+                <ul>{recorded.map(commentRequest)}</ul>
+              </section>}
+            </div>
+            <section className="issues-detail-section" aria-label="현재 공유본" hidden={tab !== "content"}>
               {restoreTarget && <button type="button" className="issues-back" disabled={busy || loading || openingOriginal} onClick={() => void openOriginal()} data-testid="issues-detail-original">원문 보기</button>}
               {originalError && <p className="issues-inline-notice error" role="alert">{originalError}</p>}
               {shared ? (
@@ -150,10 +183,17 @@ function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, bus
                 </p>
               )}
             </section>
-            <IssueTriageView triage={item.triage} />
+            <div hidden={tab !== "triage"}><IssueTriageView triage={item.triage} /></div>
           </div>
-        </>
+        </div>
       )}
+      </div>
+      {current && <IssueInterventions detail={current} busy={busy || loading} onIntervene={onIntervene} onOpenConversation={onOpenConversation} draft={drafts.intervention} onDraftChange={(draft, submitted) => {
+        // 늦은 성공은 같은 기준의 새 입력이나 다시 연 확인 폼도 덮지 않는다.
+        const expected = drafts.interventionBasis;
+        setDrafts((previous) => previous.interventionBasis === expected && (!submitted || previous.intervention === submitted)
+          ? { ...previous, intervention: draft } : previous);
+      }} />}
     </article>
   );
 }

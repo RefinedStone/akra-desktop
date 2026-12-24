@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { IssueDecisionCards } from "./IssueDecisionCards";
+import { IssueDecisionCards, IssueDecisionHistory } from "./IssueDecisionCards";
 import { decisionDraftIdentity } from "./issueInteractions";
 import { arbiterFact, arbiterRequest } from "../../../test/fixtures/issueArbiter";
 
@@ -11,7 +11,7 @@ describe("arbiter decision cards", () => {
       basis: { ...arbiterRequest().basis, work_order_id: null }, criteria_scenarios: ["원래 이슈의 완료 기준"],
       options: [{ id: "start", label: "시작", effect: "작업 생성" }] };
     const render = (criteria: import("./protocol").TaskAcceptanceCriterion[]) => renderToStaticMarkup(createElement(IssueDecisionCards, {
-      decisions: [request], history: [], busy: false, onAnswer: vi.fn(), onDraftChange: vi.fn(),
+      decisions: [request], busy: false, onAnswer: vi.fn(), onDraftChange: vi.fn(),
       drafts: new Map([[decisionDraftIdentity(request), { option: "start", note: "", criteria }]]),
     }));
     const empty = render([]);
@@ -26,7 +26,7 @@ describe("arbiter decision cards", () => {
     const request = { ...arbiterRequest(), arbiter_wait: { reason: "low_confidence" as const } };
     const answer = vi.fn(async () => {});
     const html = renderToStaticMarkup(createElement(IssueDecisionCards, {
-      decisions: [request], history: [], busy: false, onAnswer: answer, onDraftChange: vi.fn(),
+      decisions: [request], busy: false, onAnswer: answer, onDraftChange: vi.fn(),
       drafts: new Map([[decisionDraftIdentity(request), { option: "approve", note: "검토하던 메모" }]]),
     }));
     expect(html).toContain("사람 답변 대기");
@@ -42,13 +42,15 @@ describe("arbiter decision cards", () => {
     const request = { ...arbiterRequest(), state: "answered" as const };
     for (const answer_by of ["arbiter", "human"] as const) {
       for (const visible of [true, false]) {
-        const html = renderToStaticMarkup(createElement(IssueDecisionCards, {
+        const html = renderToStaticMarkup(createElement(IssueDecisionHistory, {
+          opened: new Set<string>(), onToggle: () => {},
           decisions: [], history: [{ decision: { ...arbiterFact(request), answer_by, option: "approve" }, ...(visible ? { request } : {}) }],
-          busy: false, onAnswer: vi.fn(async () => {}), onDraftChange: vi.fn(), drafts: new Map(),
         }));
         expect(html).toContain(answer_by === "arbiter" ? "중재자가 답변했습니다" : "사람이 답변했습니다");
         expect(html).not.toContain('data-testid="issue-decision-answer"');
         expect(html).not.toContain('data-testid="issue-arbiter-wait"');
+        // 무엇을 골랐는지 보인다.
+        if (visible) expect(html.match(/<input[^>]*value="approve"[^>]*>/)?.[0]).toContain("checked");
       }
     }
   });

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Icon } from "../design/icons";
 import type { IssueAutomationPolicyAnswer } from "./protocol";
 
@@ -9,12 +9,14 @@ interface IssuePolicyProps {
   loading: boolean;
   error: string | null;
   onOpenFile(workspace: string, scope: IssuePolicyFileScope, expectedPath: string): Promise<void>;
+  /** 이 화면에서 바꾸는 값이다: 수집과 자율 수준. */
+  children?: ReactNode;
 }
 
 const FILE_STATUS = { missing: "파일 없음", readable: "읽기 가능", unavailable: "읽기 불가" } as const;
 
 /** 서버가 확정한 값·출처·해석 문구와 경로만 표시한다. 파일 열기는 좁은 host IPC 의도다. */
-export function IssuePolicy({ policy, loading, error, onOpenFile }: IssuePolicyProps) {
+export function IssuePolicy({ policy, loading, error, onOpenFile, children }: IssuePolicyProps) {
   const [opening, setOpening] = useState<IssuePolicyFileScope | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
   const current = !loading && !error && policy?.status !== "unavailable" ? policy : null;
@@ -31,8 +33,9 @@ export function IssuePolicy({ policy, loading, error, onOpenFile }: IssuePolicyP
     }
   };
   return (
-    <section className="issues-policy" aria-label="이슈 자동화 정책" data-testid="issues-policy" aria-busy={loading}>
-      <h2>정책</h2>
+    <section className="issues-policy" aria-label="이슈 자동화 설정" data-testid="issues-policy" aria-busy={loading}>
+      {children}
+      <h2>정책 파일의 값</h2>
       <p className="issues-section-description">현재 작업 폴더에 적용되는 유효 정책과 출처입니다.</p>
       {loading && <p className="issues-inline-notice muted" role="status">정책을 확인하고 있습니다.</p>}
       {error && <p className="issues-inline-notice error" role="alert" data-testid="issues-policy-error">{error}</p>}
