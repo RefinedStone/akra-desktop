@@ -167,11 +167,13 @@ function ArticleView({ id, call, epoch, workspace, onBack }: { id: string; call:
   const back = <button type="button" className="ghost blog-back" onClick={onBack}>← 글 목록</button>;
   if (!article) return <div className="blog-view">{back}<p role={error ? "alert" : "status"}>{error || "글을 읽는 중…"}</p></div>;
   const errorLine = error && <p role="alert">{error}</p>;
-  // 상태보다 먼저 본다: 다른 창이 작업을 시작해도 쓰던 글이 있는 편집기를 닫지 않는다.
-  if (editing) return <Editor article={article} working={working} act={act} onDone={() => setEditing(false)}>{errorLine}</Editor>;
-  if (article.state === "running" || article.state === "stopped")
-    return <Progress article={article} back={back} working={working} act={act}>{errorLine}</Progress>;
-  return <Result article={article} back={back} working={working} act={act} workspace={workspace} onEdit={() => setEditing(true)}>{errorLine}</Result>;
+  return <>
+    {/* 상태와 따로 둔다: 다른 창이 작업을 시작해도 쓰던 글이 있는 편집기를 닫지 않는다. */}
+    {editing && <Editor article={article} working={working} act={act} onDone={() => setEditing(false)}>{errorLine}</Editor>}
+    {article.state === "running" || article.state === "stopped"
+      ? !editing && <Progress article={article} back={back} working={working} act={act}>{errorLine}</Progress>
+      : <Result article={article} back={back} working={working} act={act} workspace={workspace} hidden={editing} onEdit={() => setEditing(true)}>{errorLine}</Result>}
+  </>;
 }
 
 type ViewProps = { article: Article; back: React.ReactNode; working: boolean; act(action: string, extra?: Record<string, unknown>): Promise<boolean>; children: React.ReactNode };
@@ -237,10 +239,12 @@ function FindingItem({ finding, article }: { finding: Finding; article: Article 
   </li>;
 }
 
-function Result({ article, back, working, act, workspace, onEdit, children }: ViewProps & { workspace: string | null; onEdit(): void }) {
+/** `hidden` 은 편집기가 열려 있는 동안이다. 그리지 않고 남아서, 다시 쓰기에 쓰던 요청을 잃지 않는다. */
+function Result({ article, back, working, act, workspace, hidden, onEdit, children }: ViewProps & { workspace: string | null; hidden: boolean; onEdit(): void }) {
   const [raw, setRaw] = useState(false);
   const [asking, setAsking] = useState(false);
   const [request, setRequest] = useState("");
+  if (hidden) return null;
   const findings = article.review?.findings ?? [];
   const used = article.evidence?.commits ?? [];
   const canRewrite = article.version === 2 && !!article.draft.trim();
