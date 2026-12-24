@@ -60,8 +60,8 @@ integration capability는 outbound port로 유지합니다. CLI와 Telegram은 �
 `PlanningAdminPort`, `ParallelModeAdminPort`, `AdminDebugPort`, `ParallelAgentProfilePort`,
 `AppServerPromptLogQueryPort`만 보유하며 Axum state에는 concrete application service나 outbound
 repository capability가 없습니다. Review center, parallel agent profile, app-server prompt-log
-값은 domain 계약이며 repository port는 이를 저장하지만 소유하지 않습니다. 화면 없는 런타임은 타입이 정해진 core 입력을 사용합니다. 공용 planning 조회 계약은
-`PlanningProjectionPort`가 소유하며 구현은 application 계층에 남습니다.
+값은 domain 계약이며 repository port는 이를 저장하지만 소유하지 않습니다. 화면 없는 런타임은 타입이 정해진 core 입력을 사용합니다. planning 조회 모델은
+application service(`services/planning/application_projection.rs`)에 있고, Admin은 `PlanningAdminPort`로 읽습니다.
 
 Driving adapter가 application use case에 진입하는 지점에는 inbound port가 필요합니다. 반대로 내부
 단일 목적 helper는 이름이 service라는 이유만으로 구현과 같은 모양의 interface를 추가하지 않습니다.

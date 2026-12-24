@@ -2,28 +2,8 @@
 
 use std::time::Instant;
 
-#[cfg(test)]
-use crate::core::app::AppSnapshot;
 use crate::core::app::{CoreDispatchOutcome, CoreInput};
 use crate::domain::parallel_mode::ParallelModeSupervisorSnapshot;
-
-/// Gateway protocol fixture; production has no terminal client.
-#[cfg(test)]
-pub(crate) trait NativeClientPort: Send {
-    #[must_use = "dispatch outcomes carry projection events that the inbound adapter must apply"]
-    fn dispatch_client_event(&mut self, event: NativeClientEvent) -> NativeClientDispatchOutcome;
-    fn run_host_cycle(
-        &mut self,
-        now: Instant,
-        wait: std::time::Duration,
-        max_inputs: usize,
-    ) -> Vec<NativeClientDispatchOutcome>;
-    fn snapshot(&self) -> AppSnapshot;
-    /// 이 클라이언트는 Gateway 의 커널에 붙어 그 값을 읽는다 (plan 18 K6-2). 커널을 프로세스 안에 쥐지 않는다.
-    fn is_gateway_kernel_client(&self) -> bool {
-        false
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParallelViewState {

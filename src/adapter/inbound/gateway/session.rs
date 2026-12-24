@@ -35,7 +35,6 @@ use super::mcp::{
 };
 use super::provider_credentials::{self, ProviderSession as CredentialSession};
 use super::recorder::{GatewayRecorder, RecordDirection, SessionRecording};
-use super::resource_version::{self, ProviderSession};
 use super::router::{
     ClientTextRoute, refuse_kernel_on_remote_host, respond_to_akra_request, route_client_text,
 };
@@ -90,8 +89,6 @@ pub(super) struct GatewayServices {
     pub(super) providers: Option<crate::composition::provider_credentials::ProviderServices>,
     pub(super) mcp_hub: Option<Arc<GatewayMcpHub>>,
     pub(super) work_context: Option<Arc<dyn WorkContextPort>>,
-    pub(super) resource_versions:
-        Option<Arc<dyn crate::application::port::inbound::resource_version_provider_port::ResourceVersionProviderPort>>,
     /// 커밋 그래프이다 (plan 27). 이 기기의 저장소를 읽으므로 `local` 접속에만 답한다.
     pub(super) git_graph: Option<Arc<dyn GitGraphPort>>,
     /// git 작업 엔진이다 (plan 27 G3). `git_graph` 와 같은 `akra/git/*` 에서 답한다. `local` 접속에만 답한다.
@@ -284,15 +281,6 @@ where
         .map(|registry| {
             super::turn_activity::TurnActivityTracker::new(registry.clone().observe_connection())
         });
-    let provider_session = if is_local {
-        services
-            .resource_versions
-            .as_ref()
-            .map(|service| ProviderSession::start(service.clone(), outbox.clone()))
-            .transpose()?
-    } else {
-        None
-    };
 
     let credential_session = services
         .providers
@@ -358,12 +346,6 @@ where
                                     .is_err()
                                 {
                                     return SessionEnd::ClientClosed;
-                                }
-                                continue;
-                            }
-                            if let Some(id) = resource_version::response_id(text.as_str()) {
-                                if let Some(provider) = &provider_session {
-                                    provider.answer(&id, text.as_str());
                                 }
                                 continue;
                             }
@@ -721,11 +703,6 @@ where
                                     Some(driver) => driver.request(id, &method),
                                     None => refuse_kernel_on_remote_host(id, &method),
                                 })
-                            } else if method.starts_with(resource_version::METHOD_PREFIX) {
-                                Some(match &provider_session {
-                                    Some(provider) => provider.request(id, &method, text.as_str()),
-                                    None => refuse_kernel_on_remote_host(id, &method),
-                                })
                             } else if method.starts_with(KERNEL_METHOD_PREFIX) {
                                 match &kernel_requests {
                                     Some(kernel_requests) => kernel_requests
@@ -970,7 +947,6 @@ where
     if let Some(context) = &storage_conversation {
         context.invalidate();
     }
-    drop(provider_session);
     drop(credential_session);
     drop(delegation_driver);
     // Kernel workers can hold additional outbox senders; stop them before flushing.

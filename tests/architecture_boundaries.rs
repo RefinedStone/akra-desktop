@@ -1844,17 +1844,6 @@ fn native_kernel_uses_one_composition_owned_client_runtime_ingress() {
         .filter(|character| !character.is_whitespace())
         .collect::<String>();
 
-    let contract = syn::parse_file(&client_contract_source).expect("native client port must parse");
-    for item in &contract.items {
-        if let syn::Item::Trait(port) = item
-            && port.ident == "NativeClientPort"
-        {
-            assert!(
-                attributes_are_test_only(&port.attrs),
-                "the retired TUI port must stay test-only"
-            );
-        }
-    }
     assert!(
         !compact_client_contract.contains("ClearParallelDispatchWithheldReason"),
         "a TUI-only reset must not become a kernel command"
