@@ -25,6 +25,8 @@ use crate::domain::work_context::{
 const DIRECTORY: &str = "work-context";
 const FILE: &str = "ledger.sqlite";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Manifests that no turn used and that one repository keeps. A manifest of a delivered turn always stays.
+const RETAINED_UNUSED_MANIFESTS: i64 = 1000;
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS resources (
     id INTEGER PRIMARY KEY,
@@ -355,12 +357,15 @@ impl WorkContextStorePort for SqliteWorkContextStore {
             if let Some(existing) = existing {
                 anyhow::ensure!(existing == payload, "stored manifest identity mismatch");
             } else {
-                let count: i64 = tx.query_row(
-                    "SELECT count(*) FROM context_manifests WHERE repository=?1",
-                    [repository],
-                    |row| row.get(0),
+                tx.execute(
+                    "DELETE FROM context_manifests WHERE rowid IN (
+                       SELECT m.rowid FROM context_manifests m
+                       WHERE m.repository=?1 AND NOT EXISTS (
+                         SELECT 1 FROM context_turn_deliveries d
+                         WHERE d.repository=m.repository AND d.manifest_id=m.id)
+                       ORDER BY m.rowid DESC LIMIT -1 OFFSET ?2)",
+                    params![repository, RETAINED_UNUSED_MANIFESTS - 1],
                 )?;
-                anyhow::ensure!(count < 1000, "manifest retention limit reached");
                 tx.execute(
                     "INSERT INTO context_manifests (repository,id,payload) VALUES (?1,?2,?3)",
                     params![repository, manifest.id, payload],
@@ -817,6 +822,66 @@ mod tests {
         tampered.entries[0].selected = false;
         assert!(reopened.save_manifest("repo-a", &tampered).is_err());
         drop(reopened);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_full_manifest_history_drops_the_oldest_one_that_no_turn_used() {
+        use crate::domain::work_context::ContextManifestEntry;
+        let (store, directory) = store("manifest-retention");
+        let manifest = |version: i64| {
+            ContextManifest::capture(
+                "scope".into(),
+                vec![ContextManifestEntry {
+                    kind: "github".into(),
+                    key: "owner/repo#1".into(),
+                    selected: true,
+                    reason: "task_link".into(),
+                    observed_version: Some(version.to_string()),
+                }],
+            )
+            .unwrap()
+        };
+        store.save_manifest("repo-a", &manifest(0)).unwrap();
+        store.save_manifest("repo-a", &manifest(1)).unwrap();
+        store
+            .reserve_turn_context(
+                "repo-a",
+                &TurnContextDelivery {
+                    proposal_id: "proposal".into(),
+                    manifest_id: manifest(0).id,
+                    thread_id: "thread".into(),
+                    request_id: "request".into(),
+                },
+            )
+            .unwrap();
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+                     INSERT INTO context_manifests SELECT 'repo-a', 'filler-' || i, '{}' FROM n",
+                    [RETAINED_UNUSED_MANIFESTS - 1],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let newest = manifest(2);
+        store.save_manifest("repo-a", &newest).unwrap();
+        assert_eq!(
+            store.load_manifest("repo-a", &newest.id).unwrap(),
+            Some(newest)
+        );
+        assert_eq!(
+            store.load_manifest("repo-a", &manifest(0).id).unwrap(),
+            Some(manifest(0)),
+            "a turn used this manifest"
+        );
+        assert_eq!(
+            store.load_manifest("repo-a", &manifest(1).id).unwrap(),
+            None
+        );
+        drop(store);
         std::fs::remove_dir_all(directory).unwrap();
     }
 
