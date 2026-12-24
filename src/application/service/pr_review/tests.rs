@@ -23,6 +23,8 @@ struct SyntheticGithub {
     writes: Mutex<Vec<Option<u64>>>,
     lose_response: bool,
     fail_diffs: AtomicUsize,
+    /// The number of the revision read that fails. Zero fails none.
+    failed_read: AtomicUsize,
 }
 
 impl GithubReviewPollerPort for SyntheticGithub {
@@ -43,7 +45,11 @@ impl GithubReviewPollerPort for SyntheticGithub {
 
 impl PrReviewGithubPort for SyntheticGithub {
     fn revision(&self, _: &GithubPullRequestTarget) -> Result<Option<ReviewRevision>> {
-        self.reads.fetch_add(1, Ordering::Relaxed);
+        let read = self.reads.fetch_add(1, Ordering::Relaxed) + 1;
+        ensure!(
+            read != self.failed_read.load(Ordering::Relaxed),
+            "synthetic network failure"
+        );
         Ok(Some(ReviewRevision {
             head: self.head.lock().unwrap().to_string(),
             base: BASE.into(),
@@ -81,6 +87,10 @@ impl PrReviewGithubPort for SyntheticGithub {
 struct SyntheticBackend(AtomicUsize);
 
 impl DefensivePrReviewBackend for SyntheticBackend {
+    fn resumes_durable_job(&self) -> bool {
+        true
+    }
+
     fn review(
         &self,
         _: &GithubPullRequestTarget,
@@ -122,6 +132,7 @@ impl Fixture {
                 writes: Mutex::default(),
                 lose_response,
                 fail_diffs: AtomicUsize::new(0),
+                failed_read: AtomicUsize::new(0),
             }),
             backend: Arc::default(),
             target: GithubPullRequestTarget::new("acme/widget", 1),
@@ -191,6 +202,23 @@ fn a_failed_source_read_leaves_the_head_reviewable_by_the_next_poll() {
     f.github.fail_diffs.store(1, Ordering::Relaxed);
     assert!(f.service(true).poll(&f.target).is_err());
     assert_eq!(f.journal().latest(&f.target).unwrap(), None);
+    f.service(true).poll(&f.target).unwrap();
+    assert!(matches!(
+        f.journal().result(&f.target, HEAD).unwrap(),
+        Some(ReviewRecord::Reviewed { .. })
+    ));
+}
+
+#[test]
+fn a_finished_review_survives_a_failed_read_of_the_revision() {
+    let f = Fixture::new(false);
+    f.journal()
+        .set_mode("acme/widget", ReviewMode::Observe)
+        .unwrap();
+    // The third read of a poll checks the revision after the backend finished.
+    f.github.failed_read.store(3, Ordering::Relaxed);
+    f.service(true).poll(&f.target).unwrap();
+    assert_eq!(f.journal().result(&f.target, HEAD).unwrap(), None);
     f.service(true).poll(&f.target).unwrap();
     assert!(matches!(
         f.journal().result(&f.target, HEAD).unwrap(),
