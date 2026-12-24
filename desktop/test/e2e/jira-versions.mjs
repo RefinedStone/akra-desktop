@@ -135,7 +135,9 @@ try {
   assert.equal(submissions.length,1); assert.equal(submissions[0].params.target.jira.issueId,"10002");
   assert.deepEqual(submissions[0].params.target.jira.connection,state.activeConnection.reference);
   assert.ok(draftFixture.requests.some(r=>r.method==="akra/issue/recheck"));
+  await draft.getByTestId("issue-draft-done").waitFor();
   await draft.getByTestId("issue-draft-close").click();
+  await draft.waitFor({state:"detached"});
   console.log("PASS selected Jira work item opened a revision-bound draft and reread an unknown outcome with no retry");
   assert.equal(gateway.receivedMethods.some(method => method.startsWith("akra/resourceVersion/")), false);
   assert.equal(await app.evaluate(() => globalThis.jiraOwnerFixture.httpCalls), 0);
