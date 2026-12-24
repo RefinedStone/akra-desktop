@@ -163,7 +163,6 @@ pub(in crate::adapter::outbound::app_server) struct ActiveTurnNotificationState 
 #[derive(Debug, Clone, Default)]
 struct ItemEffectIdentityLedger {
     records: Vec<ItemEffectIdentityRecord>,
-    exhausted: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -179,7 +178,6 @@ enum ItemEffectIdentityObservation {
     FirstCompletion,
     DuplicateCompletion,
     KindMismatch,
-    Exhausted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,9 +216,15 @@ impl ItemEffectIdentityLedger {
             }
             return ItemEffectIdentityObservation::Accepted;
         }
-        if self.exhausted || self.records.len() == MAX_RETAINED_ITEM_EFFECT_IDENTITIES {
-            self.exhausted = true;
-            return ItemEffectIdentityObservation::Exhausted;
+        if self.records.len() == MAX_RETAINED_ITEM_EFFECT_IDENTITIES {
+            // The bound limits memory, not the length of a turn. Forget the oldest finished item,
+            // because an open item still needs its boundary for later deltas.
+            let oldest = self
+                .records
+                .iter()
+                .position(|record| record.completion_seen)
+                .unwrap_or(0);
+            self.records.remove(oldest);
         }
         self.records.push(ItemEffectIdentityRecord {
             identity_fingerprint,
@@ -603,7 +607,7 @@ pub(in crate::adapter::outbound::app_server) fn handle_turn_notification(
                     notification.warning_text("with an invalid item lifecycle observation"),
                 ));
             }
-            let identity_observation = state.item_effect_identities.observe(
+            state.item_effect_identities.observe(
                 thread_id,
                 turn_id,
                 &observation.item_id,
@@ -617,11 +621,6 @@ pub(in crate::adapter::outbound::app_server) fn handle_turn_notification(
                 },
                 "item/started",
             )?;
-            if identity_observation == ItemEffectIdentityObservation::Exhausted {
-                anyhow::bail!(
-                    "bounded item identity ledger exhausted after retaining lifecycle observation"
-                );
-            }
             Ok(TurnNotificationHandling::Consumed)
         }
         "item/completed" => {
@@ -701,11 +700,6 @@ pub(in crate::adapter::outbound::app_server) fn handle_turn_notification(
                 ItemEffectIdentityObservation::KindMismatch => {
                     anyhow::bail!(
                         "active item identity changed kind after retaining lifecycle observation"
-                    );
-                }
-                ItemEffectIdentityObservation::Exhausted => {
-                    anyhow::bail!(
-                        "bounded item identity ledger exhausted after retaining lifecycle observation"
                     );
                 }
                 ItemEffectIdentityObservation::FirstCompletion => {}
