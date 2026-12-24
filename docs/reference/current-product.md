@@ -1560,6 +1560,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   Opening a thread: a thread whose turn ended while the user did not look at it opens at the start of its last answer, and so does
   a click on the notification of a finished turn. When whole turns are new, it opens at the line "새 내용". A thread that the user has
   read opens at the place where the user left it.
+  Questions in a conversation: with two or more questions, one line above the conversation shows the question of the answer at the
+  top of the view. A click goes to that question. "질문 목록" lists the first line of every question that was read, with its age;
+  a click goes there, and "이전 질문 더 보기" reads older turns (`desktop/src/renderer/conversation/QuestionBar.tsx`).
   A code block has "줄 바꿈" next to "복사".
   Turns that end without an answer: a failed or stopped turn says why and what to do next in Korean, with the text of the
   server below it (`desktop/src/renderer/conversation/turnEnding.ts`; an error of an unclear kind shows only the server text).

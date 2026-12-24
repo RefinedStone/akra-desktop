@@ -1,31 +1,25 @@
-// 대화의 질문 목록과, 지금 읽는 답의 질문이다 (plan 59). 화면은 `question-nav` 자리에 있다.
-import { createContext } from "react";
-
+// 대화의 질문 목록과, 지금 읽는 답의 질문이다 (plan 59). 화면은 `QuestionBar.tsx` 이다.
 import type { TurnView } from "./transcript";
 import { turnInput } from "./turnEnding";
 
 export interface Question {
-  readonly turnId: string;
+  /** 읽은 턴 가운데 순번이다. */
+  readonly index: number;
   /** 질문의 첫 줄이다. */
   readonly text: string;
   readonly askedAt: number | null;
 }
 
-/** 턴마다 처음 쓴 글의 첫 줄이다. 이미지만 보낸 턴처럼 글이 없으면 넣지 않는다. */
+/** 턴마다 사람이 처음 쓴 글의 첫 줄이다. 사람의 글 없이 시작한 턴은 넣지 않는다. */
 export function questionsOf(turns: readonly TurnView[]): Question[] {
-  return turns.flatMap((turn) => {
+  return turns.flatMap((turn, index) => {
+    if (!turn.items.some(({ type }) => type === "userMessage")) return [];
     const text = turnInput(turn).split("\n").find((line) => line.trim())?.trim();
-    return text ? [{ turnId: turn.id, text, askedAt: turn.startedAt }] : [];
+    return [{ index, text: text ?? "글 없이 보낸 첨부", askedAt: turn.startedAt }];
   });
 }
 
-export interface QuestionNav {
-  readonly questions: readonly Question[];
-  /** 화면 맨 위에 걸친 턴이다. 그 질문이 화면 위로 지나갔을 때만 있다. */
-  readonly behind: string | null;
-  goTo(turnId: string): void;
-  /** 아직 읽지 않은 이전 턴이 있으면 읽는다. */
-  readonly loadOlder: (() => void) | null;
+/** 화면 맨 위에 걸친 턴의 질문이다. 사람의 글 없이 시작한 턴이면 그 앞의 질문이다. 아직 재지 않았으면(-1) 마지막 질문이다. */
+export function questionAt(questions: readonly Question[], topIndex: number): Question | undefined {
+  return topIndex < 0 ? questions.at(-1) : questions.findLast(({ index }) => index <= topIndex) ?? questions[0];
 }
-
-export const QuestionNavContext = createContext<QuestionNav>({ questions: [], behind: null, goTo: () => undefined, loadOlder: null });

@@ -749,6 +749,64 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 
 /* ---- 대화 ---- */
 
+/* 지금 읽는 답의 질문이다 (plan 59). */
+.question-bar {
+  flex: none;
+  padding: 0 var(--space-5);
+  border-bottom: 1px solid var(--line);
+}
+
+.question-bar > .column {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.question-current {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-1-half);
+  min-width: 0;
+  padding: var(--space-1-half) 0;
+  color: var(--text-2);
+  font-size: var(--text-s);
+  text-align: left;
+}
+
+.question-current:hover {
+  color: var(--text);
+}
+
+.question-current > svg {
+  flex: none;
+}
+
+.pop-menu-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.question-current > span,
+.question-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.question-list {
+  width: min(420px, 80vw);
+  max-height: min(380px, 50vh);
+  overflow-y: auto;
+  /* 초점의 테두리가 잘리지 않게 한다. */
+  padding: var(--space-half);
+}
+
+.menu button[aria-current] {
+  background: var(--bg-active);
+}
+
 .conversation-wrap {
   position: relative;
   display: flex;

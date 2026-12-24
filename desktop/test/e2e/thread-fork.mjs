@@ -166,7 +166,7 @@ try {
   await page.getByTestId("forked-from-banner").waitFor({ timeout: 15_000 });
   await page.getByTestId("thread-entry").first().click();
   await card.waitFor({ timeout: 15_000 });
-  await page.getByText("진행 중 질문", { exact: true }).waitFor({ timeout: 15_000 });
+  await page.getByTestId("conversation").getByText("진행 중 질문", { exact: true }).waitFor({ timeout: 15_000 });
   check("a locked running turn offers no interrupt", (await page.getByTestId("composer-interrupt").count()) === 0);
   check("a locked thread offers no quote into the hidden draft", !await quoteOffered());
   const resumes = sourceResumes();

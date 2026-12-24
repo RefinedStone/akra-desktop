@@ -6,7 +6,8 @@ import type { ThreadItem } from "../../src/shared/protocol/generated/v2/ThreadIt
 import type { Turn } from "../../src/shared/protocol/generated/v2/Turn";
 
 const WORKSPACE = "/work/shop-web";
-const T0 = Date.UTC(2026, 11, 25, 3, 0, 0) / 1000;
+// 목록에 지난 시간이 보인다. 언제 찍어도 같은 글이 되게 지금을 기준으로 쓴다.
+const T0 = Math.floor(Date.now() / 1000);
 /** 질문과 답의 문단 수이다. */
 const TALK: readonly [ask: string, paragraphs: number][] = [
   ["결제 재시도 간격을 설정으로 옮겨 줘.", 5],

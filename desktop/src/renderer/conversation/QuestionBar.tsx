@@ -1,0 +1,38 @@
+// 긴 답을 읽는 동안 그 질문을 대화 위에 한 줄로 보이고, 앞의 질문으로 간다 (plan 59).
+// 글 위에 겹치지 않고 제 자리를 차지한다: 겹치면 답의 첫 줄을 가린다. 질문이 화면에 있어도 남는다: 다른 질문을 이어서 고를 수 있다.
+import { useMemo } from "react";
+
+import { Icon } from "../design/icons";
+import { PopMenu } from "../design/PopMenu";
+import { relativeAge } from "../sidebar/threadStatus";
+import { type Question, questionAt, questionsOf } from "./questionNav";
+import type { TurnView } from "./transcript";
+
+export function QuestionBar({ turns, topTurnId, older, onGoTo }: {
+  turns: readonly TurnView[];
+  topTurnId: string | null;
+  /** 아직 읽지 않은 이전 턴이 있을 때만 있다. */
+  older: { label: string; load(): void } | null;
+  onGoTo(turnId: string): void;
+}) {
+  const questions = useMemo(() => questionsOf(turns), [turns]);
+  const current = questionAt(questions, turns.findIndex(({ id }) => id === topTurnId));
+  const goTo = ({ index }: Question) => onGoTo(turns[index]!.id);
+  // 질문이 하나이면 스레드의 제목이 이미 그 질문이다.
+  if (!current || (questions.length < 2 && !older)) return null;
+  return <nav className="question-bar" aria-label="대화의 질문" data-testid="question-bar">
+    <div className="column">
+      <button type="button" className="question-current" title={`이 질문으로 가기: ${current.text}`} onClick={() => goTo(current)} data-testid="question-current">
+        <Icon name="arrowUp" size={12} /><span>{current.text}</span>
+      </button>
+      <PopMenu name="질문 목록" label icon="chevronDown" testId="question-list">{(close) => <div className="question-list">
+        {older && <button type="button" className="muted" onClick={older.load} data-testid="question-older">{older.label}</button>}
+        {questions.map((question) => <button key={turns[question.index]!.id} type="button" title={question.text} aria-current={question === current || undefined}
+          onClick={() => { close(); goTo(question); }} data-testid="question">
+          <span className="question-text">{question.text}</span>
+          {question.askedAt !== null && <span className="menu-hint">{relativeAge(question.askedAt, Date.now())}</span>}
+        </button>)}
+      </div>}</PopMenu>
+    </div>
+  </nav>;
+}
