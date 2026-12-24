@@ -930,33 +930,6 @@ impl ConfigurationService {
         Ok(path)
     }
 
-    /// Save the two interactive defaults as one comment-preserving, locked
-    /// mutation.  The TUI calls this after changing its in-memory choice, so a
-    /// failed disk write never rolls the live selection back.
-    pub fn set_conversation_defaults(
-        cwd: &Path,
-        model: Option<&str>,
-        reasoning_effort: Option<&str>,
-    ) -> Result<PathBuf> {
-        let model = parse_cli_value(SettingKey::ConversationModel, model.unwrap_or("default"))?;
-        let reasoning_effort = parse_cli_value(
-            SettingKey::ConversationReasoningEffort,
-            reasoning_effort.unwrap_or("default"),
-        )?;
-        let paths = ConfigPaths::discover(cwd)?;
-        let global = paths.global;
-        let path = global.clone();
-        mutate_layer_file(&path, ConfigScope::Global, &global, |layer| {
-            layer.set_value(SettingKey::ConversationModel, model.clone());
-            layer.set_value(
-                SettingKey::ConversationReasoningEffort,
-                reasoning_effort.clone(),
-            );
-            Ok(())
-        })?;
-        Ok(path)
-    }
-
     pub fn doctor(cwd: &Path, overrides: &[ConfigOverride]) -> ConfigDoctorReport {
         let paths = match ConfigPaths::discover(cwd) {
             Ok(paths) => paths,

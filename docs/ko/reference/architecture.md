@@ -88,8 +88,7 @@ adapter에 주입합니다. 파일 읽기와 변경은 configuration 경계에 �
 config를 따로 읽어 resolved setting을 다시 정의하지 않습니다. 명시적으로 지정한 workspace는 project TOML과
 legacy Git 계층만 대상에 맞춰 다시 결합하고, 전역·환경변수·명령행 snapshot은 원래 값을 보존합니다. Thread별 conversation option은 durable
 outbound capability이며 app-server adapter가 제출 option을 기록하고 다른 thread 상태를 바꾸지 않으며
-복원합니다. Interactive preference 저장은 Core의 command/effect/completion을 지나며 single-writer
-coordinator가 빠른 model/effort 선택도 요청 순서대로 보존하고 전역·thread store 실패를 따로 알립니다.
+복원합니다.
 
 ## Core runtime
 
@@ -182,8 +181,8 @@ Mutable client-runtime state는 `CoreRuntime`만 구동합니다. Adapter는 `Co
 completion을 반환할 수 있지만 runtime state의 소유자도 writer도 아닙니다.
 
 `CoreController`는 feature lease를 직접 쌓아두는 구조가 아니라 exhaustive root router입니다.
-Private state는 `AppState`, startup, session, conversation/turn, read-model load, planning, GitHub
-review, 순서 보존 conversation-preference persistence의 8개 typed slice로 고정됩니다. Generation, active correlation, cancellation flag,
+Private state는 `AppState`, startup, session, conversation/turn, planning, GitHub review의 6개 typed
+slice로 고정됩니다. Generation, active correlation, cancellation flag,
 exact-completion 검증은 각 feature reducer가 private하게 소유하고, root는 cross-feature 순서와
 승인된 결과의 `AppState` projection만 조정합니다. Rust-aware guard는 controller raw field,
 외부로 노출된 reducer authority, 금지 의존성, conversation stream authority의 silent wildcard를
@@ -310,17 +309,6 @@ generation의 service로 poll할 수 없습니다. Poll 시각은 Core가 host `
 정합니다. TUI에는 `Pending` / `Discovering` / `Active` / `Disabled` / `SetupError` 표현만
 남습니다.
 
-Parallel peek load는 core-correlated read입니다. Core가 요청 thread에 단조 증가 generation을
-부여하고 최신 요청으로 이전 요청을 대체하며, 일치하지 않거나 중복된 completion은 TUI에 도달하기
-전에 버립니다. TUI는 agent 선택과 loading/status/scroll 표현을 소유하고 다른 shell overlay가
-대체하면 preview를 지웁니다. Peek 결과는 interactive conversation을 절대 교체하지 않습니다.
-
-Review Center read도 같은 latest-wins 경계를 따릅니다. Core가 workspace와 선택적 active thread를
-correlation으로 묶고 effect runner에서 authority read를 시작하며 stale 또는 중복 completion을
-버립니다. Section별 실패는 core 소유 snapshot의 data로 남으므로 한 source의 실패가 다른 section을
-숨기지 않습니다. TUI는 overlay lifecycle과 표시용 thread 문맥만 소유하고 현재 workspace 또는
-thread identity가 바뀌면 새 load를 요청합니다.
-
 Session rename도 core-correlated single-flight 작업입니다. TUI는 Core가 exact correlation과 함께
 accepted admission을 반환한 뒤에만 pending 상태로 진입합니다. Active rename, catalog load,
 conversation load 충돌은 typed rejection으로 반환되어 provider effect를 시작하지 않고 editor draft를
@@ -393,69 +381,13 @@ correlation만 바꾸고 최초 revision을 보존합니다. Stale, duplicate, A
 drift, 더 최신 UI intent completion은 setup 분기나 status를 바꿀 수 없습니다. Inspection 실패는
 workspace 부재와 구분되고, reset 복구는 reset error와 inspection error를 모두 보존합니다.
 
-TUI reset, simple draft stage/load/promotion, planning/directions editor stage/save/promotion은
-Core 소유 planning-workspace operation coordinator 하나를 공유합니다. Core는 정확한 workspace와
-operation kind, 해당되는 reset target, simple draft/session identity, editor-stage target 또는
-editor-mutation identity를 포함한 단조 증가 correlation을 발급합니다. Editor mutation identity는
-action, planning/directions target, draft, 전체 source editor session, session-local buffer
-revision을 포함합니다. Editor-stage target은 planning manual, 정확한 direction id를 가진 direction
-detail, queue-idle prompt를 구분합니다. 완전히 같은 operation을 반복하면 worker를 추가로 시작하지
-않고 coalesce하며 다른 operation은 busy로 응답합니다. Composition은 TUI input thread
-밖에서 provider 작업을 실행하고 panic도 정확히 같은
-correlated error completion으로 변환합니다. 이 worker들은 공용 panic-redaction 경계를 사용하므로
-provider panic payload를 stderr에 노출하지 않습니다. Coordinator는 정확한 completion만 완료합니다. Core는
-correlation과 다른 reset target, editor-stage target/session 또는 빈 draft, editor load session,
-promotion draft를 거절합니다. Runner는 provider I/O 전에 operation, workspace, action, target,
-draft, source session 또는 buffer revision이 request와 다른 editor mutation을 거절한 뒤 기존 save
-또는 promote use case 중 정확히 하나만 호출합니다. Stale, duplicate, workspace drift, target
-drift, wrong-kind, ABA completion은 결과를 표시할 수 없습니다.
-
-수락된 simple stage는 stage generation에서 session identity를 만들고, 수락된 editor load는
-load-generation identity로 교체합니다. TUI는 review/editor state와 이 identity를 함께 보관하므로
-늦은 load가 더 최신 editor를 바꾸거나 늦은 promotion이 더 최신 overlay를 닫을 수 없습니다. Editor
-file body는 typed request/completion payload로만 전달되고 debug output에서는 가려지며 correlation에는
-들어가지 않습니다. Planning manual staging은 기존 planning `Loading` step을 사용하고, directions
-staging은 summary, selection, pending direction을 보존하는 별도 `EditorLoading` step을 사용합니다.
-현재 presentation과 정확히 일치하는 completion만 editor를 엽니다. 실패하면 planning manual은
-detail selection, direction detail은 confirmation, queue-idle은 directions overview로 돌아갑니다.
-Coalesced retry는 현재 presentation revision에 다시 연결됩니다. Overlay close, workspace drift,
-approval 전환은 background operation을 완료하되 더 최신 UI 뒤에서 editor를 열지 않습니다. Exact reset 또는 promotion completion의 workspace가 현재 workspace라면 A→B→A
-회귀 뒤에도 TUI는 항상 post-turn continuation을 멈추고 Core runtime projection을 다시 읽습니다.
-별도 presentation revision은 status와 overlay 변경만 제한하므로 더 최신 UI intent의 문구는
-유지하면서 authority/runtime reconciliation은 계속 수행합니다. Overlay를 닫거나 바꿔도 파괴 작업을
-취소하지 않습니다. Editor buffer revision은 session마다 0에서 시작하고 실제 body mutation 뒤에만
-증가합니다. Save 중에도 편집할 수 있으며 continuation pause나 runtime authority refresh를 실행하지
-않습니다. 정확한 completion은 validation을 갱신하고 dirty를 해제하지만, 이전 revision completion은
-validation을 갱신할 수 있어도 최신 body와 dirty를 보존합니다. Promote 중에도 편집할 수 있습니다.
-현재 workspace의 정확한 promote completion은 presentation이 바뀌었더라도 항상 continuation을
-멈추고 runtime authority를 다시 읽습니다. 양수 성공이며 현재 target, session, buffer revision과
-정확히 일치할 때만 planning을 닫거나 directions maintenance를 overview로 돌립니다. 0건 성공은
-저장된 draft를 reconcile한 뒤 editor를 열어 두고, 오류나 stale presentation/session/revision
-completion은 editor state를 닫거나 교체하지 않습니다. Planning/directions save/promote 진입점
-4개는 모두 typed Core mutation command를 dispatch합니다. Production TUI는 planning workspace
-use-case handle을 직접 노출하지 않으며 Rust-aware architecture guard는 direct method, UFCS, path,
-function pointer, macro 호출 형태를 모두 거절합니다. 이는 coordinator와 worker path 하나이며
-deferred queue, actor, cancellation abstraction이 아닙니다.
-
-TUI Queue overlay를 열면 먼저 shell chrome을 반영한 뒤 core load command를 dispatch합니다. Core는
-workspace와 active thread identity에 단조 증가 generation을 부여하고 최신 요청으로 이전 요청을
-대체하며 stale 또는 중복 completion을 버립니다. Composition은 coherent application read를 실행하고
-runtime projection, planning revision, task, typed failure를 core 소유 snapshot으로 매핑합니다.
-Presentation은 이 immutable screen model만 읽습니다. Loading과 failed 상태에서는 remove/undo를
-비활성화하고, ready 상태는 visible row, selection, revision, destructive-action token을 한 snapshot에
-묶습니다. Workspace, thread, visible revision이 바뀌면 새 correlated load를 시작하며 redraw와
-resize에서는 authority I/O를 수행하지 않습니다.
-
-TUI queue remove와 undo intent는 core command로 진입합니다. Core는 workspace, active thread identity,
-base planning revision, 정확한 task status/update token에 단조 증가 generation을 부여하고 mutation
-하나만 승인하며 stale, duplicate, ABA completion을 버립니다. Composition은 이 core 소유 intent를
-`PlanningQueueUseCases`로 매핑합니다. Application cancellation transaction은 request 제출과 성공/실패
-뒤 coherent runtime 및 queue-authority readback을 함께 수행합니다. TUI controller는 remove/undo
-presentation만 소유하고 승인된 correlation의 mutation kind와 captured receipt로 settlement를
-projection하며, worker를 예약하거나 operation ID를 만들지 않습니다. 같은 workspace/thread context의
-정확히 승인된 correlation만 반환된 authority를 projection에 반영할 수 있습니다. Queue overlay를
-닫아도 승인된 mutation은 유지되고 Core가 completion을 소비할 때까지 중복 destructive intent를
-차단합니다.
+Planning reset은 Core 소유 coordinator 하나를 사용합니다. Core는 정확한 workspace, reset target,
+확인 여부를 포함한 단조 증가 correlation을 발급합니다. 완전히 같은 reset을 반복하면 worker를 추가로
+시작하지 않고 coalesce하며 다른 reset은 busy로 응답합니다. Composition은 커널 host thread 밖에서
+provider 작업을 실행하고 panic도 정확히 같은 correlated error completion으로 변환합니다. 이 worker들은
+공용 panic-redaction 경계를 사용하므로 provider panic payload를 stderr에 노출하지 않습니다.
+Coordinator는 정확한 completion만 완료합니다. Stale, duplicate, workspace drift, target drift, ABA
+completion은 결과를 표시할 수 없습니다.
 
 `AKRA_HOME`은 신뢰할 수 있는 절대 경로여야 합니다. SQLite DB와 sidecar는 private regular
 single-link file이어야 합니다. Repository incarnation marker는 재사용된 checkout 경로가 예전

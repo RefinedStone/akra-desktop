@@ -1,5 +1,3 @@
-#[cfg(test)]
-use super::super::RevisionedPlanningParallelProjection;
 use super::super::{
     AppSnapshot, ConversationReadySnapshot, ConversationRuntimeSnapshot, ConversationSnapshot,
     SessionCatalogReadySnapshot, SessionCatalogSnapshot, StartupReadySnapshot, StartupSnapshot,
@@ -30,16 +28,6 @@ impl AppState {
 
     pub(super) fn shared_snapshot(&self) -> Arc<AppSnapshot> {
         Arc::clone(&self.current)
-    }
-
-    #[cfg(test)]
-    pub(super) fn revisioned_planning_parallel_projection(
-        &self,
-    ) -> RevisionedPlanningParallelProjection {
-        RevisionedPlanningParallelProjection {
-            revision: self.current.revision,
-            planning_parallel: self.current.planning_parallel.clone(),
-        }
     }
 
     pub(super) fn mark_startup_loading(&mut self) {
@@ -241,8 +229,8 @@ impl Default for AppState {
 mod tests {
     use super::*;
     use crate::core::app::{
-        AppEvent, ConversationSnapshot, CoreDispatchOutcome, ParallelModeProjection,
-        PlanningParallelProjection, SessionCatalogSnapshot, StartupSnapshot,
+        AppEvent, ConversationSnapshot, CoreDispatchOutcome, PlanningParallelProjection,
+        SessionCatalogSnapshot, StartupSnapshot,
     };
 
     #[test]
@@ -312,31 +300,6 @@ mod tests {
                 conversation: ConversationSnapshot::Idle,
                 conversation_runtime: ConversationRuntimeSnapshot::initial(),
                 planning_parallel: PlanningParallelProjection::initial(),
-            }
-        );
-    }
-
-    #[test]
-    fn revisioned_planning_parallel_projection_is_a_coherent_narrow_state_slice() {
-        let mut state = AppState::new();
-        state.mark_startup_loading();
-        state.mark_session_catalog_loading();
-        state.mark_conversation_loading();
-        let runtime_projection = RuntimeProjection::invalid("blocked");
-        state.apply_planning_runtime_projection(
-            "/tmp/workspace".to_string(),
-            Box::new(runtime_projection.clone()),
-        );
-
-        assert_eq!(
-            state.revisioned_planning_parallel_projection(),
-            RevisionedPlanningParallelProjection {
-                revision: 4,
-                planning_parallel: PlanningParallelProjection {
-                    planning_runtime_workspace_directory: Some("/tmp/workspace".to_string()),
-                    planning_runtime: Box::new(runtime_projection),
-                    parallel_mode: ParallelModeProjection::default(),
-                },
             }
         );
     }

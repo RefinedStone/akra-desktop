@@ -422,7 +422,7 @@ fn public_preview_cannot_forge_worker_criteria_or_user_host_revision() {
 }
 
 #[test]
-fn genuine_user_preview_and_cancellation_preserve_agreed_acceptance() {
+fn genuine_user_preview_keeps_the_agreed_acceptance() {
     let fixture = Fixture::new("preview-commit", Vec::new());
     let preview = fixture
         .service
@@ -439,23 +439,6 @@ fn genuine_user_preview_and_cancellation_preserve_agreed_acceptance() {
     assert_eq!(before.1.version, TASK_AUTHORITY_FORMAT_VERSION);
     assert_eq!(before.1.tasks[0].acceptance, preview.task.acceptance);
     assert_eq!(before.1.tasks[0].acceptance_revision, 1);
-    fixture
-        .service
-        .cancel_queue_tasks(PlanningQueueCancellationRequest {
-            workspace_directory: fixture.workspace.clone(),
-            expected_planning_revision: before.0,
-            targets: vec![PlanningQueueCancellationTarget {
-                task_id: before.1.tasks[0].id.clone(),
-                expected_status: TaskStatus::Ready,
-                expected_updated_at: before.1.tasks[0].updated_at.clone(),
-            }],
-        })
-        .unwrap();
-    let after = fixture.snapshot();
-    assert_eq!(after.1.version, TASK_AUTHORITY_FORMAT_VERSION);
-    assert_eq!(after.1.tasks[0].status, TaskStatus::Cancelled);
-    assert_eq!(after.1.tasks[0].acceptance, before.1.tasks[0].acceptance);
-    assert_eq!(after.1.tasks[0].acceptance_revision, 1);
 }
 
 #[test]
