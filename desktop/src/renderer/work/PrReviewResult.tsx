@@ -24,9 +24,8 @@ export type PrReviewMode = "off" | "observe" | "on";
 
 const MODE_LABEL: Record<PrReviewMode, string> = { off: "새 검토 꺼짐", observe: "결과는 이 컴퓨터에만 저장", on: "결과를 GitHub 댓글로도 작성" };
 /** 급한 것부터 보인다. 모르는 값은 그대로 적고 뒤에 둔다. */
-const SEVERITIES = ["high", "medium", "low"];
-const SEVERITY_LABEL: Record<string, string> = { high: "높음", medium: "보통", low: "낮음" };
-const severityRank = (severity: string) => (SEVERITIES.indexOf(severity) + SEVERITIES.length + 1) % (SEVERITIES.length + 1);
+const SEVERITY_LABEL: Record<string, string> = { critical: "심각", high: "높음", medium: "보통", low: "낮음" };
+const SEVERITIES = Object.keys(SEVERITY_LABEL).reverse();
 
 export function PrReviewResult({ number, head, read }: {
   number: number;
@@ -54,7 +53,7 @@ export function PrReviewResult({ number, head, read }: {
   // 이 저장소는 위임 검토를 쓰지 않는다. 적을 것이 없다.
   if (loaded?.mode === "off" && !stored) return null;
   const result = stored?.result;
-  const findings = result?.status === "reviewed" ? [...result.result.findings].sort((a, b) => severityRank(a.severity) - severityRank(b.severity)) : [];
+  const findings = result?.status === "reviewed" ? [...result.result.findings].sort((a, b) => SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity)) : [];
   return (
     <section className="work-section" data-testid="pr-review-result">
       <div className="work-header">

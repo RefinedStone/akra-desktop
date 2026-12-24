@@ -30,7 +30,8 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       head: reviewedHead,
       result: { status: "reviewed", backend: "fixture-review", result: {
         summary: "One issue in the fixture.",
-        findings: [{ path: "src/example.rs", line: 23, severity: "medium", body: "<b>Keep this finding as text.</b>" }],
+        findings: [{ path: "src/example.rs", line: 23, severity: "medium", body: "<b>Keep this finding as text.</b>" },
+          ...["unheard-of", "low", "critical", "high"].map((severity) => ({ path: "src/order.rs", line: 1, severity, body: "Order." }))],
       } },
     } } };
   } },
@@ -102,6 +103,7 @@ try {
         : { number: 8, title: "Previous PR", url: "https://github.com/sample/widgets/pull/8", state: "MERGED", isDraft: false, baseBranch: "main", headOid: "b".repeat(40), checks: "SUCCESS" },
     }));
     const policy = { reviewed: false, rules: [], disabled_automatic: [] };
+    globalThis.__protection = policy;
     ipcMain.handle("akra:git-operator", (_event, _cwd, action, name) => {
       if (action === "review") policy.reviewed = true;
       else if (action === "add") policy.rules.push(name);
@@ -146,7 +148,14 @@ try {
   await destination.fill("main");
   await force.click();
   await protectedPush.getByRole("alert").filter({ hasText: "main 은(는) 보호 브랜치입니다." }).waitFor();
-  console.log("PASS opening the section lists the protected branches, and a refusal says what to do");
+  // 다른 곳에서 목적지를 바꾸면 목록은 다시 검토하지 않은 상태가 된다. 다시 펼치면 검토할 수 있다.
+  await app.evaluate(() => { globalThis.__protection.reviewed = false; });
+  const heading = protectedPush.getByText("강제 push 와 보호 브랜치", { exact: true });
+  await heading.click();
+  await heading.click();
+  await protectedPush.getByRole("button", { name: "이 목록으로 검토 완료" }).waitFor();
+  assert.equal(await force.isDisabled(), true, "a list changed elsewhere must be reviewed again");
+  console.log("PASS opening the section lists the protected branches, a refusal says what to do, and reopening reads the list again");
   await page.getByTestId("branch-push").click();
   await page.getByText("push 실패: fixture push denied", { exact: true }).waitFor();
   await delivery.getByRole("button", { name: "푸시 버튼으로 이동", exact: true }).waitFor();
@@ -174,6 +183,7 @@ try {
   await review.getByText("One issue in the fixture.").waitFor();
   await review.getByText("src/example.rs:23").waitFor();
   await review.getByText("보통", { exact: true }).waitFor();
+  assert.deepEqual(await review.locator("li strong").allInnerTexts(), ["심각", "높음", "보통", "낮음", "unheard-of"], "the most severe finding comes first");
   await review.getByText("결과는 이 컴퓨터에만 저장 · 검토한 곳: fixture-review").waitFor();
   await review.getByText("<b>Keep this finding as text.</b>").waitFor();
   assert.equal(await review.locator("b").count(), 0);

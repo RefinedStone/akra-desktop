@@ -1,4 +1,5 @@
-// 강제 push 와, 강제 push 를 막는 브랜치의 목록이다. 펼칠 때 목록을 읽는다. 목록을 바꾸는 일과 강제 push 는 Akra 의 명령이
+// 강제 push 와, 강제 push 를 막는 브랜치의 목록이다. 펼칠 때마다, 그리고 명령이 거절할 때 목록을 다시 읽는다: 다른 작업 트리나
+// 터미널이 목적지와 목록을 바꿀 수 있다. 목록을 바꾸는 일과 강제 push 는 Akra 의 명령이
 // 시스템 창을 띄워 이름을 다시 받은 뒤에 한다. 화면은 그 확인을 대신하지 못한다.
 import { useState } from "react";
 
@@ -34,8 +35,8 @@ export function ProtectedPush({ cwd, branch, git, refresh }: { cwd: string; bran
     try {
       await git.gitOperator(cwd, action, name);
     } catch (error) {
+      await read();
       setNote({ text: protectionError(error), failed: true });
-      setBusy(null);
       return;
     }
     if (action === "force-push") {
@@ -50,7 +51,7 @@ export function ProtectedPush({ cwd, branch, git, refresh }: { cwd: string; bran
   };
 
   return (
-    <details className="protected-push" data-testid="protected-push" onToggle={(event) => { if (event.currentTarget.open && !protection && !busy) { setNote(null); void read(); } }}>
+    <details className="protected-push" data-testid="protected-push" onToggle={(event) => { if (event.currentTarget.open && !busy) { setNote(null); void read(); } }}>
       <summary>강제 push 와 보호 브랜치</summary>
       {busy === "read" && !protection && <p className="muted">보호 목록을 읽는 중…</p>}
       {!protection && busy === null && note && <button type="button" className="button" onClick={() => { setNote(null); void read(); }}>다시 읽기</button>}
