@@ -39,7 +39,7 @@ const node = (id, amount, parent = "root", kind = "directory") => ({ snapshot_id
   name: ({ root: "예시 worktree", target: "target", assets: "assets", direct: "직속 파일 합계", file: "huge-cache.bin", file2: "small-cache.bin", "target-direct": "target 직속 파일", cache: "cache", tiny: "one-byte", zero: "zero-byte", "cache-direct": "cache 직속 파일" })[id] ?? id,
   kind, allocated_bytes: fixtureBytes(id, amount).toString(), known_allocated_bytes: fixtureBytes(id, amount).toString(), logical_bytes: fixtureBytes(id, amount).toString(),
   ratio: { numerator_bytes: fixtureBytes(id, amount).toString(), denominator_bytes: parent ? fixtureBytes(parent, ({ root: 12, target: 9, assets: 2, cache: 2 })[parent] ?? 12).toString() : null, reason: parent ? null : "root", provisional: false },
-  state: "complete", issues: [], protection: id === "root" ? [{ code: "akra_known_repository", detail: "An existing kernel root matched an observed directory identity; no kernel was started", observed_at: "2026-11-23T00:00:00Z" }] : id === "target" ? protectionReasons : [], classification: [],
+  state: "complete", issues: [], protection: id === "root" ? [{ code: "akra_known_repository", detail: "An existing kernel root matched an observed directory identity; no kernel was started", observed_at: "2026-11-23T00:00:00Z" }] : id === "target" ? protectionReasons : [], classification: id === "target" ? [{ kind: "candidate_target", evidence: "Sibling marker Cargo.toml and directory name target; this is classification, not deletion permission" }] : [],
 });
 const nodes = () => [node("root", invalidAllocation ? 8 : 12, null), node("target", 9), node("assets", 2), node("cache", 2, "assets"), node("tiny", 0, "assets"), node("zero", 0, "assets"), node("cache-direct", 2, "cache", "direct_files"), node("target-direct", 9, "target", "direct_files"), node("direct", 1, "root", "direct_files"), node("file", 8, "target", "file"), node("file2", 1, "target", "file")].map(item => invalidAllocation && item.id === "root" ? { ...item, allocated_bytes: "invalid", known_allocated_bytes: "invalid" } : item);
 const page = items => ({ snapshot_id: "scan-1", revision: snapshotRevision, items, total_count: items.length, next_cursor: null });
@@ -150,7 +150,7 @@ try {
   assert.equal(await inView(detail.getByRole("button", { name: "탐색기에서 보기", exact: true })), true, "the actions of the chosen folder are visible without scrolling");
   const protections = detail.getByTestId("storage-protections");
   const reasons = protections.locator(":scope > summary");
-  assert.equal(await reasons.innerText(), "지우기 전에 확인할 점 8개 · 확인하지 못한 점 4개", "what the scan could not observe is counted apart, and an unknown reason counts as a finding");
+  assert.equal(await reasons.innerText(), "지우기 전에 확인할 점 7개 · 확인하지 못한 점 4개", "what the scan could not observe and plain facts are counted apart, and an unknown reason counts as a finding");
   assert.equal(await inView(reasons), true, "the reasons to look at before deleting are next to the action");
   await reasons.click();
   assert.equal(await protections.locator("li").count(), 12, "folding drops no reason");
@@ -160,6 +160,21 @@ try {
   assert.match(await reason("untracked_files"), /전역의 무시 규칙/);
   assert.match(await reason("status_unknown"), /지워도 되는지 판단할 수 없습니다/);
   assert.match(await reason("future_protection_reason"), /그 밖에 확인할 점[\s\S]*추가로 확인한 보호 근거/);
+  assert.match(await detail.innerText(), /Cargo 의 빌드 결과일 수 있습니다[\s\S]*지워도 되는지는 확인하지 않았습니다/, "a guessed kind keeps its limit next to it");
+  // 상세를 끝까지 내린 뒤 다른 폴더로 가도 할 일이 보인다.
+  await detail.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await panel.locator('[data-node-id="assets"]').click();
+  assert.equal(await detail.evaluate((element) => element.scrollTop), 0, "another folder starts at its actions");
+  await target.click();
+  // 가장 좁은 패널 (360px) 에서도 폴더의 이름이 보인다.
+  const nameWidth = await target.evaluate((row) => {
+    const panelElement = row.closest(".storage-panel"), before = panelElement.style.width;
+    panelElement.style.width = "360px";
+    const name = row.querySelector('[role="gridcell"] > span').getBoundingClientRect().width;
+    panelElement.style.width = before;
+    return name;
+  });
+  assert.ok(nameWidth >= 80, `the folder name keeps ${nameWidth}px in the narrowest panel`);
   await panel.getByRole("button", { name: "huge-cache.bin", exact: true }).waitFor();
   await panel.getByRole("button", { name: "파일 다음 항목", exact: true }).click();
   await panel.getByRole("button", { name: "small-cache.bin", exact: true }).waitFor();

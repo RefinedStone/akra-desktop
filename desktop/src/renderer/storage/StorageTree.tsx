@@ -4,6 +4,7 @@ import type { StorageNode } from "./storageTypes";
 import { completenessLabels } from "./storageTypes";
 import { formatBytes, formatRatio, ratioWidth } from "./storageNumbers";
 import { storageTreeRows, storageTreeTabStop } from "./storageNavigation";
+import { reasonGroups } from "./storageReasons";
 
 export function StorageTree({ model, focusRequest }: { model: StorageExplorer; focusRequest: number }) {
   const elements = useRef(new Map<string, HTMLDivElement>());
@@ -36,7 +37,7 @@ export function StorageTree({ model, focusRequest }: { model: StorageExplorer; f
   return <><div className="storage-tree" role="treegrid" aria-label="폴더 트리" aria-colcount={3}>
     <div role="row" className="storage-tree-header"><span role="columnheader">이름</span><span role="columnheader">크기</span><span role="columnheader">상위 폴더 대비</span></div>
     {rows.map(({ node, depth, detailOnly }, index) => {
-      const width = ratioWidth(node.ratio), canExpand = node.kind === "directory";
+      const width = ratioWidth(node.ratio), canExpand = node.kind === "directory", groups = reasonGroups(node.protection);
       return <div key={node.id} role="row" aria-level={depth} aria-selected={model.selectedId === node.id}
         aria-expanded={canExpand ? model.expanded.has(node.id) : undefined}
         tabIndex={tabStop === node.id ? 0 : -1} data-node-id={node.id}
@@ -44,11 +45,12 @@ export function StorageTree({ model, focusRequest }: { model: StorageExplorer; f
         ref={element => { if (element) elements.current.set(node.id, element); else elements.current.delete(node.id); }}
         onFocus={() => { if (model.selectedId !== node.id) model.select(node.id); }}
         onClick={() => focus(node.id)} onKeyDown={event => keyDown(event, node, index)}>
-        <span role="gridcell" style={{ paddingInlineStart: `${(depth - 1) * 18}px` }}>
+        <span role="gridcell" style={{ paddingInlineStart: `${(depth - 1) * 12}px` }}>
           {canExpand && <button type="button" tabIndex={-1} aria-label={`${node.name} ${model.expanded.has(node.id) ? "접기" : "펼치기"}`} onClick={event => { event.stopPropagation(); model.toggle(node.id); }}>{model.expanded.has(node.id) ? "▾" : "▸"}</button>}
           <span title={node.name}>{node.name}{detailOnly ? " · 선택한 파일" : ""}</span>
           {node.state !== "complete" && <small className="muted">{completenessLabels[node.state]}</small>}
-          {node.protection.length > 0 && <small className="warning">확인할 점 {node.protection.length}</small>}
+          {groups[0] && groups[0].kind !== "fact" && <small className={groups[0].kind === "check" ? "warning" : "muted"}>
+            {groups[0].kind === "check" ? "확인할 점" : "확인 못 함"} {groups[0].reasons.length}</small>}
         </span>
         <span role="gridcell" title={`확인한 크기 ${node.known_allocated_bytes} B · 파일 내용의 크기 ${node.logical_bytes} B`}>{formatBytes(node.allocated_bytes ?? node.known_allocated_bytes)}{node.allocated_bytes === null ? " + 미확인" : ""}</span>
         <span role="gridcell" className="storage-ratio">{width !== null && <span className="storage-ratio-bar" style={{ width: `${width}%` }} aria-hidden="true" />}<span>{formatRatio(node.ratio)}</span></span>

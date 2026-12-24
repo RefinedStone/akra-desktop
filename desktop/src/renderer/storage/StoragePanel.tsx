@@ -13,15 +13,12 @@ import { StorageTreemap } from "./StorageTreemap";
 import { StorageProtections } from "./StorageProtection";
 import { prepareStorageNavigation, type StorageNavigation } from "./storageNavigation";
 
-/** 이름과 옆의 파일로 짐작한 폴더의 종류이다. 지워도 된다는 뜻이 아니다. */
+/** 분석기는 폴더의 이름과 옆의 파일만 보고 종류를 짐작한다. 안의 내용은 보지 않는다. 그 한계를 같은 줄에 적는다. */
 function classificationText(kind: string): string {
-  switch (kind) {
-    case "candidate_target": return "Cargo 의 빌드 결과로 보입니다. 빌드하면 다시 생깁니다.";
-    case "candidate_node_modules": return "npm 이 설치한 패키지로 보입니다. 설치하면 다시 생깁니다.";
-    case "candidate_library": return "Unity 가 만든 캐시로 보입니다. 프로젝트를 열면 다시 생깁니다.";
-    case "unclassified": return "이름은 빌드 폴더와 같지만, 어떤 프로젝트의 것인지 확인하지 못했습니다.";
-    default: return kind;
-  }
+  const guess = kind === "candidate_target" ? "Cargo 의 빌드 결과" : kind === "candidate_node_modules" ? "npm 이 설치한 패키지"
+    : kind === "candidate_library" ? "Unity 의 캐시" : null;
+  if (guess) return `${guess}일 수 있습니다. 이름과 옆의 파일로 짐작했습니다. 안의 내용과 지워도 되는지는 확인하지 않았습니다.`;
+  return kind === "unclassified" ? "이름은 빌드 폴더와 같지만, 어떤 프로젝트의 것인지 확인하지 못했습니다." : kind;
 }
 
 export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled }: RegisteredPanelProps) {
@@ -242,7 +239,7 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
         </button>)}
         {summary?.next_cursor && <button type="button" onClick={() => void moreSummary()}>요약 다음 항목</button>}
       </div>}</div>
-      {selected && <section className="storage-details" aria-label="선택 항목 상세">
+      {selected && <section key={selected.id} className="storage-details" aria-label="선택 항목 상세">
         <div className="storage-details-head">
           <h3>{selected.name}</h3>
           {!aggregate && <div className="storage-actions">
