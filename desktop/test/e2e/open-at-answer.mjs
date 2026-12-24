@@ -16,9 +16,11 @@ const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("th
 const ask = (id, text) => ({ type: "userMessage", id, content: [{ type: "text", text, text_elements: [] }] });
 const say = (id, text, phase) => ({ type: "agentMessage", id, text, phase });
 const long = (name, lines) => `${name}의 첫 문장입니다.\n\n${Array.from({ length: lines }, (_, line) => `- ${name}의 ${line}번째 설명`).join("\n")}\n\n${name}의 끝 문장입니다.`;
+const run = (id) => ({ type: "commandExecution", id, command: "npm test", cwd: "/work", processId: null, source: "agent", status: "completed", commandActions: [], aggregatedOutput: "ok", exitCode: 0, durationMs: 10 });
+const work = (id) => Array.from({ length: 12 }, (_, step) => [say(`${id}-say-${step}`, `${id} 단계 ${step} 을 봅니다.`, "commentary"), run(`${id}-run-${step}`)]).flat();
 const turn = (id, answer) => ({ id, status: answer ? "completed" : "inProgress", error: null, startedAt: 1, completedAt: answer ? 61 : null, durationMs: answer ? 60_000 : null,
-  items: [ask(`${id}-ask`, `${id} 부탁`), say(`${id}-say`, `${id} 코드를 찾습니다.`, "commentary"), ...(answer ? [say(`${id}-answer`, answer, "final_answer")] : [])] });
-const ids = ["long", "short", "watched", "board", "other"];
+  items: [ask(`${id}-ask`, `${id} 부탁`), ...work(id), say(`${id}-say`, `${id} 코드를 찾습니다.`, "commentary"), ...(answer ? [say(`${id}-answer`, answer, "final_answer")] : [])] });
+const ids = ["other", "long", "short", "watched", "hidden", "board"];
 const threads = Object.fromEntries(ids.map((id) => [id, id === "other" ? [] : [turn(`${id}-1`)]]));
 const listing = ids.map((id, index) => ({ ...listed, id, name: `스레드 ${id}`, updatedAt: 100 - index, status: id === "other" ? { type: "idle" } : { type: "active", activeFlags: [] } }));
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
@@ -105,6 +107,26 @@ try {
   const noticed = await place("보던 답의 첫 문장입니다.");
   assert.ok(noticed.top >= 0 && noticed.top <= 60, `the notification shows the start of the answer: ${JSON.stringify(noticed)}`);
   console.log("PASS a click on the notification shows the start of the answer");
+
+  // 최소화한 창에는 프레임이 오지 않는다. 끝난 턴이 기록에 반영되기 전에 알림을 눌러도 같다.
+  await open("hidden");
+  await page.getByText("hidden-1 코드를 찾습니다.").waitFor();
+  await frames(3);
+  await page.evaluate(() => {
+    window.notes.length = 0;
+    const draw = window.requestAnimationFrame.bind(window), held = [];
+    window.requestAnimationFrame = (callback) => held.push(callback);
+    window.releaseFrames = () => { window.requestAnimationFrame = draw; for (const callback of held) draw(callback); };
+  });
+  finish("hidden", long("가려진 답", 60));
+  await page.waitForFunction(() => window.notes.length === 1, undefined, { polling: 50 });
+  await page.waitForTimeout(200);
+  assert.equal(await page.getByText("가려진 답의 첫 문장입니다.", { exact: true }).count(), 0, "the finished turn waits for a frame");
+  await page.evaluate(() => { window.notes[0].onclick(); setTimeout(window.releaseFrames, 200); });
+  await page.getByText("가려진 답의 첫 문장입니다.", { exact: true }).waitFor();
+  const late = await place("가려진 답의 첫 문장입니다.");
+  assert.ok(late.top >= 0 && late.top <= 60, `a late frame does not lose the start of the answer: ${JSON.stringify(late)}`);
+  console.log("PASS a notification of a hidden window shows the start of the answer");
 
   // 스레드를 연 채 현황판을 보는 동안 끝난다. 뒤로 가기로 돌아온다.
   await open("board");

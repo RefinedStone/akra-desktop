@@ -789,6 +789,7 @@ export function App() {
     // 이미 열려서 기록이 있는 스레드는 다시 읽지 않는다. 다시 읽으면 실시간으로만 오는 값(턴 diff, 계획, 사용량)을 잃는다.
     const state = useDesktopStore.getState();
     if (state.openThreadId === threadId && state.transcript?.threadId === threadId) {
+      session.current?.catchUp();
       state.readThread(threadId);
       return;
     }
