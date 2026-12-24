@@ -2,7 +2,6 @@ import { parseGoalReadiness, type Goal, type GoalCommand, type GoalPublication, 
 import { displayGoals, parseGoalSnapshot } from "./goalSnapshot";
 import { akraExecution, toolHostList, type AkraExecution, type ToolHostList } from "./akraExecution";
 import { IsolatedWorkspaceStarter, type PreparedWorkspace } from "./isolatedWorkspace";
-import { samePath } from "../git/gitGraph";
 // 접속이 맺어질 때마다 initialize 를 다시 하고 Gateway 정보와 작업 폴더 목록을 읽는다 (P2 §4.5).
 // 스레드를 열면 `thread/resume` 으로 기록을 받고, 그 스레드의 알림을 화면 프레임마다 묶어 반영한다 (P3 §6.1, §7).
 // 다시 연결되면 열려 있던 스레드를 다시 resume 한다 (P3 §6.5).
@@ -188,7 +187,7 @@ export function groupThreadsByCwd(threads: readonly Thread[]): WorkspaceFolder[]
 }
 
 /** 목록의 진행 중 스레드에, 목록을 읽는 동안 받은 상태 변경을 덮어 최종 목록을 만든다. */
-export function activeThreadIds(threads: readonly Thread[], changes: ReadonlyMap<string, boolean>): string[] {
+function activeThreadIds(threads: readonly Thread[], changes: ReadonlyMap<string, boolean>): string[] {
   const active = new Set(threads.filter((thread) => thread.status?.type === "active").map((thread) => thread.id));
   for (const [threadId, isActive] of changes) {
     if (isActive) {
@@ -234,7 +233,7 @@ const READ_ONLY_ERROR = "원격 호스트의 대화는 읽기 전용입니다.";
  * 쓰기를 허용한 원격 host 가 보낼 수 있는 메서드이다 (plan 37 §5.3, A2). 승인 응답, steer, 압축, 분기, 이름 바꾸기,
  * 보관은 들지 않는다. 승인은 C3 (#3219) 가 별도 capability 로 연다.
  */
-export const LIMITED_WRITE_METHODS: ReadonlySet<string> = new Set(["thread/start", "turn/start", "turn/interrupt", "thread/stop"]);
+const LIMITED_WRITE_METHODS: ReadonlySet<string> = new Set(["thread/start", "turn/start", "turn/interrupt", "thread/stop"]);
 
 /** ChatGPT PoC shim 의 host id 이다 (Gateway `CHATGPT_SHIM_HOST_ID`). 이 host 만 도구 승인 카드에 답한다 (C3). */
 export const CHATGPT_POC_HOST = "chatgpt-poc";
@@ -1877,16 +1876,9 @@ export class DesktopSession {
 const FILE_SEARCH_LIMIT = 20;
 
 /** 글과 첨부 이미지(#2838)를 턴 입력으로 만든다. 이미지는 글 뒤에 붙는다. 원본은 로그에 남기지 않는다(Gateway 녹화도 가린다). */
-export function userInput(text: string, images: readonly string[] = []): UserInput[] {
+function userInput(text: string, images: readonly string[] = []): UserInput[] {
   return [
     ...(text ? [{ type: "text" as const, text, text_elements: [] }] : []),
     ...images.map((url) => ({ type: "image" as const, url })),
   ];
-}
-
-/** 메시지 버스와 세션을 잇는다. 반환한 함수로 연결을 끊는다. */
-export function startDesktopSession(bridge: AkraBridge, store: SessionStore, clientVersion: string): () => void {
-  const session = new DesktopSession(bridge, store, clientVersion);
-  session.start();
-  return () => session.stop();
 }

@@ -3,7 +3,7 @@ import type { ExtensionCall } from "./repositoryExtensions";
 
 export type State = "running" | "reviewed" | "findings" | "edited" | "stopped";
 export type Stage = "collect" | "write" | "review" | "revise";
-export type Commit = { sha: string; time: number; subject: string };
+type Commit = { sha: string; time: number; subject: string };
 export type Targets = { commits: Commit[]; fresh: number; selected: string[]; first: boolean; limit: number; codex: boolean };
 export type Task = "generate" | "revise" | "review";
 export type Summary = { id: string; title: string; state: State; stage: Stage | null; task: Task | null; updated: number | null; unread?: boolean; failed?: boolean };

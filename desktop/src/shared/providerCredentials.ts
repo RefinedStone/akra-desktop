@@ -1,6 +1,6 @@
 // Provider credential wire values. A secret never belongs in a public DTO.
 export type Provider = "jira" | "linear";
-export type JiraDeployment = "cloud" | "server";
+type JiraDeployment = "cloud" | "server";
 export interface ConnectionConfiguration {
   readonly siteUrl?: string;
   readonly deployment?: JiraDeployment;
@@ -12,16 +12,16 @@ export interface ConnectionRef {
   readonly connectionId: string;
   readonly revision: number;
 }
-export interface ConnectionMetadata {
+interface ConnectionMetadata {
   readonly configuration: ConnectionConfiguration;
   readonly accountId: string;
   readonly accountName: string;
 }
-export interface ConnectionSummary {
+interface ConnectionSummary {
   readonly reference: ConnectionRef;
   readonly metadata: ConnectionMetadata;
 }
-export interface ConnectRequest {
+interface ConnectRequest {
   readonly operationId: string;
   readonly profileId: string;
   readonly provider: Provider;
@@ -30,8 +30,8 @@ export interface ConnectRequest {
 }
 export type DisconnectRequest = Omit<ConnectRequest, "configuration">;
 export type CredentialOperationRequest = Omit<DisconnectRequest, "expectedRevision">;
-export type CredentialOperationKind = "connect" | "legacyImport" | "disconnect";
-export type CredentialOperationStatus = "awaitingInput" | "prepared" | "verifying" | "storing" | "committed" | "cancelled" | "superseded" | "failed" | "outcomeUnknown";
+type CredentialOperationKind = "connect" | "legacyImport" | "disconnect";
+type CredentialOperationStatus = "awaitingInput" | "prepared" | "verifying" | "storing" | "committed" | "cancelled" | "superseded" | "failed" | "outcomeUnknown";
 export type CredentialError = "invalidRequest" | "unsupported" | "locked" | "unavailable" | "conflict" | "busy" | "cancelled" | "outcomeUnknown" | "corrupt" | "tooLarge" | "capacityExceeded" | "notConnected" | "notFound" | "unauthorized";
 export interface OperationReceipt {
   readonly operationId: string;
@@ -70,7 +70,7 @@ export type LegacyMigrationResult =
   | { readonly kind: "held"; readonly reason: CredentialError }
   | { readonly kind: "unknown"; readonly operationId: string };
 export type LegacyDisconnectPreparation = { readonly kind: "prepared" } | { readonly kind: "held"; readonly reason: CredentialError };
-export interface ProviderLinkRequest {
+interface ProviderLinkRequest {
   readonly connection: ConnectionRef;
   readonly url: string;
 }

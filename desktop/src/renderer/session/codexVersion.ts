@@ -2,7 +2,7 @@
 
 const VERSION_PATTERN = /\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/;
 
-export function extractCodexVersion(text: string | null | undefined): string | null {
+function extractCodexVersion(text: string | null | undefined): string | null {
   return text ? (VERSION_PATTERN.exec(text)?.[0] ?? null) : null;
 }
 

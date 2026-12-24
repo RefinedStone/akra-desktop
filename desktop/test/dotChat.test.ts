@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { reduceDotLive, type DotLiveSlice } from "../src/renderer/session/desktopStore";
-import { allowDotSending, dayLabel, DOT_SEND_WARNING, dotStatusLine, hasDotRepliedSince, nextDotReplyWait, isDotSendingAllowed, isSentDraft, lastReadMessageId, messageTime, resetDotSendPermissions } from "../src/renderer/views/dotSend";
+import { allowDotSending, dayLabel, DOT_SEND_WARNING, dotStatusLine, nextDotReplyWait, isDotSendingAllowed, isSentDraft, lastReadMessageId, resetDotSendPermissions } from "../src/renderer/views/dotSend";
 
 afterEach(() => resetDotSendPermissions());
 
@@ -41,32 +41,6 @@ describe("permission to send to a dot (plan 25, session once)", () => {
     answer(false);
     expect(await pending).toBe(false);
     expect(["dot-1", "dot-2"].map(isDotSendingAllowed)).toEqual([false, true]);
-  });
-});
-
-describe("messageTime", () => {
-  it("keeps a value that is not a time", () => {
-    expect(messageTime("not a time")).toBe("not a time");
-    expect(messageTime("2026-11-14T01:00:00Z")).not.toBe("2026-11-14T01:00:00Z");
-  });
-});
-
-describe("hasDotRepliedSince", () => {
-  const me = (id: string) => ({ id, fromDot: false });
-  const dot = (id: string) => ({ id, fromDot: true });
-
-  it("does not take the message from before the send as the reply", () => {
-    // 보낸 직후의 읽기에 내 글이 아직 없다. 가장 새 메시지는 보내기 전의 dot 메시지이다.
-    expect(hasDotRepliedSince([me("m1"), dot("d1")], "d1")).toBe(false);
-    // 내 글만 도착했다.
-    expect(hasDotRepliedSince([me("m1"), dot("d1"), me("m2")], "d1")).toBe(false);
-  });
-
-  it("sees the reply when the newest message is a new one from the dot", () => {
-    expect(hasDotRepliedSince([me("m1"), dot("d1"), me("m2"), dot("d2")], "d1")).toBe(true);
-    // 빈 방에서 보낸 첫 글의 답이다.
-    expect(hasDotRepliedSince([me("m1"), dot("d1")], null)).toBe(true);
-    expect(hasDotRepliedSince([], null)).toBe(false);
   });
 });
 

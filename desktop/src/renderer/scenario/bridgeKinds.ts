@@ -7,7 +7,7 @@ type AnyFunction = (...args: never[]) => unknown;
  * 멤버 하나의 종류이다. 서명에서 정한다: 해제 함수를 돌려주면 구독, Promise 를 돌려주면 호출, 아무것도 돌려주지 않으면
  * 알림이다. 다른 모양이면 `never` 라서 표를 채울 수 없다. 그때는 이 분류를 먼저 넓힌다.
  */
-export type MemberKind<F extends AnyFunction> =
+type MemberKind<F extends AnyFunction> =
   ReturnType<F> extends () => void
     ? "subscribe"
     : ReturnType<F> extends Promise<unknown>

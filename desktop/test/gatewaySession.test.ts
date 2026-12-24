@@ -12,7 +12,7 @@ import type { ConfirmIssueAutomationModeRequest } from "../src/shared/issueConfi
 import { GatewayConnection } from "../src/main/gatewayConnection";
 import { elicitationFields, elicitationResponse, permissionsResponse, toPendingApproval, userInputResponse } from "../src/renderer/conversation/approvals";
 import { EMPTY_KERNEL_VIEW } from "../src/renderer/kernel/kernelConnection";
-import { DesktopSession, groupThreadsByCwd, startDesktopSession, isAgentThreadSource, type SessionBridge } from "../src/renderer/session/desktopSession";
+import { DesktopSession, groupThreadsByCwd, isAgentThreadSource, type SessionBridge } from "../src/renderer/session/desktopSession";
 import { type DesktopState, mergeWorkspaceFolders, remoteHostKey, removeWorkspaceThread, renameWorkspaceThread, type SessionStore } from "../src/renderer/session/desktopStore";
 import type { Thread } from "../src/shared/protocol/generated/v2/Thread";
 import {
@@ -256,7 +256,9 @@ describe("desktop session over the fake gateway", () => {
     const fake = await gateway();
     const { connection, bridge } = connectBridge(fake.endpoint);
     const store = sessionStore();
-    cleanups.push(startDesktopSession(bridge, store, "test"));
+    const session = new DesktopSession(bridge, store, "test");
+    session.start();
+    cleanups.push(() => session.stop());
     connection.start();
 
     await waitFor(() => (store.snapshot.folders?.length ?? 0) > 0);
@@ -271,7 +273,9 @@ describe("desktop session over the fake gateway", () => {
     const first = await startFakeGateway(endpoint, BASIC_RECORDING);
     const { connection, bridge, states } = connectBridge(endpoint);
     const store = sessionStore();
-    cleanups.push(startDesktopSession(bridge, store, "test"));
+    const session = new DesktopSession(bridge, store, "test");
+    session.start();
+    cleanups.push(() => session.stop());
     connection.start();
     await waitFor(() => first.receivedMethods.includes("thread/list"));
 

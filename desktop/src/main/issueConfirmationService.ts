@@ -4,9 +4,8 @@ import type { ConfirmationControl, ConfirmationDisplay, ConfirmationKind } from 
 import { SerialQueue } from "../shared/serialQueue";
 
 export { SerialQueue as IssueConfirmationQueue } from "../shared/serialQueue";
-export type { ConfirmationDisplay } from "../shared/issueConfirmationProcess";
 
-export interface ConfirmationProcess {
+interface ConfirmationProcess {
   postMessage(message: ConfirmationControl): void;
   on(event: "message", listener: (message: unknown) => void): this;
   once(event: "exit" | "error", listener: () => void): this;

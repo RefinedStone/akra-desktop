@@ -34,7 +34,7 @@ export type TunnelToolHostsResult =
 
 export type TunnelControlRequest = { operation: "configuration" | "start" | "stop" }
   | { operation: "configure"; tunnelId: string; runtimeApiKey: string };
-export type TunnelControlFailure = { status: "unavailable" | "busy" | "external" | "failed" };
+type TunnelControlFailure = { status: "unavailable" | "busy" | "external" | "failed" };
 export type TunnelControlResult = { status: "ok"; configured?: boolean } | TunnelControlFailure;
 
 export type TunnelManagementStatus = TunnelControlFailure | {

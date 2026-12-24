@@ -25,7 +25,7 @@ export function taskRows(tasks: readonly PlanningTaskDetails[], search: string, 
     .sort((a, b) => ORDER.indexOf(taskStatus(a)) - ORDER.indexOf(taskStatus(b)) || Date.parse(b.updated_at) - Date.parse(a.updated_at));
 }
 
-export type CriterionTone = "confirmed" | "waived" | "reported" | "failed" | "waiting";
+type CriterionTone = "confirmed" | "waived" | "reported" | "failed" | "waiting";
 export interface CriterionOutcome { tone: CriterionTone; label: string }
 
 const REPORT_LABEL: Record<TaskCriterionEvidenceState, string | null> = {

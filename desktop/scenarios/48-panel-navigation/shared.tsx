@@ -3,7 +3,6 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 
 import { Icon } from "../../src/renderer/design/icons";
 import type { PanelId } from "../../src/renderer/extensions/panelDefinitions";
-import type { VariantProps } from "../../src/renderer/scenario/scenarioBridge";
 import { openPanel, togglePanel, useUiStore } from "../../src/renderer/session/uiStore";
 import { ADDED, GROUPS, panelAt, REMOVED, toolOf } from "./core";
 import "./navigation.css";

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 
 import { installFixtureCore } from "./fixtures/installedTunnelCore";
-import { delegatedTunnelStatus, tunnelClientStateRoot, tunnelConnection, tunnelConnectionEvidence } from "../src/main/delegatedTunnelStatus";
+import { delegatedTunnelStatus, tunnelClientStateRoot, tunnelConnectionEvidence } from "../src/main/delegatedTunnelStatus";
 
 test("delegated status reads existing and current manifests and rejects unknown schemas", async () => {
   const home = await mkdtemp(join(tmpdir(), "akra-tunnel-manifest-"));
@@ -42,7 +42,7 @@ test("tunnel connection requires current control-plane evidence", async () => {
       .mockResolvedValueOnce(status).mockResolvedValueOnce({ control_plane_poll: { ok: true, value: Date.now() / 1_000 - 120 } })
       .mockResolvedValueOnce(status).mockResolvedValueOnce({ control_plane_poll: { ok: true, value: Date.now() / 1_000 - 1 } });
     for (const result of ["offline", "unknown", "offline", "connected"]) {
-      expect(await tunnelConnection(home, run)).toBe(result);
+      expect((await tunnelConnectionEvidence(home, run)).connection).toBe(result);
     }
     expect(run.mock.calls.map(([, args]) => args[0])).toEqual(["runtimes", "runtimes", "health", "runtimes", "health", "runtimes", "health"]);
     const state = join(await realpath(home), "client-state");
@@ -65,8 +65,8 @@ test("tunnel connection accepts health files only under the home or the tunnel-c
     const run = vi.fn()
       .mockResolvedValueOnce(statusFor(join(stateRoot, "health", "fixture.url"))).mockResolvedValueOnce(fresh)
       .mockResolvedValueOnce(statusFor(join(stateRoot, "..", "elsewhere.url")));
-    expect(await tunnelConnection(home, run, stateRoot)).toBe("connected");
-    expect(await tunnelConnection(home, run, stateRoot)).toBe("unknown");
+    expect((await tunnelConnectionEvidence(home, run, stateRoot)).connection).toBe("connected");
+    expect((await tunnelConnectionEvidence(home, run, stateRoot)).connection).toBe("unknown");
     expect(run).toHaveBeenCalledTimes(3);
   } finally {
     await rm(home, { recursive: true, force: true });

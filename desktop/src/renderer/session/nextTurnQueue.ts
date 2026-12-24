@@ -2,7 +2,7 @@
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { GOAL_WORK_IN_PROGRESS } from "./goalControl";
 
-export type QueuedInputState = "queued" | "sending" | "unknown";
+type QueuedInputState = "queued" | "sending" | "unknown";
 export interface PreparedAttachment {
   wire: string;
   beforeSend(id: number): void;
@@ -13,7 +13,7 @@ export interface QueuedAttachment {
   scope: string;
   prepare(signal: AbortSignal): Promise<PreparedAttachment>;
 }
-export interface QueuedInput { id: string; text: string; state: QueuedInputState; attachment?: QueuedAttachment }
+interface QueuedInput { id: string; text: string; state: QueuedInputState; attachment?: QueuedAttachment }
 export interface NextTurnQueueState {
   items: readonly QueuedInput[];
   waitingTurnId: string | null;

@@ -2,7 +2,7 @@
 // 따로 보낸다. 검증이 아직 등록되지 않았거나 결과가 이미 정해졌으면 Gateway 가 거절하고, 그 사실을 보인다. 창을 닫는 것은 취소가 아니다.
 import { useState } from "react";
 
-export const ISSUE_VALIDATION_CANCEL = "akra/issue/validation/cancel";
+const ISSUE_VALIDATION_CANCEL = "akra/issue/validation/cancel";
 
 /** 게시 요청마다 새 검증 ID 이다. */
 export function newValidationId(): string {

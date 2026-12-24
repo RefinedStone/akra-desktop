@@ -18,7 +18,7 @@ const BACKUP_PREFIX = ".akra-skill-old-";
 const SNAPSHOT_LIMIT = 5;
 
 /** 미리보기 뒤에 로컬 파일이나 출처 상태가 바뀌었다. 아무것도 바꾸지 않았다. */
-export class SkillChangedError extends Error {}
+class SkillChangedError extends Error {}
 
 export interface SkillJournal {
   version: 1;

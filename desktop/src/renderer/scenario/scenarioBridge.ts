@@ -77,7 +77,7 @@ export interface Scenario {
 }
 
 /** `useUiStore` 의 같은 이름 칸에 놓는다. */
-export interface ScenarioUi {
+interface ScenarioUi {
   panel?: PanelId;
   panelMaximized?: boolean;
   homeCwd?: string;
@@ -90,7 +90,7 @@ export interface ScenarioBase {
   bridge: BridgeFixtures;
 }
 
-export interface ScenarioCall {
+interface ScenarioCall {
   path: string;
   args: unknown[];
 }
@@ -124,12 +124,12 @@ const SCENARIO_ENDPOINT = "scenario";
 type Listener = (...args: unknown[]) => void;
 type KindTree = { readonly [key: string]: string | KindTree };
 
-export function stageOf(scenario: Scenario, name: string | null): ScenarioStage {
+function stageOf(scenario: Scenario, name: string | null): ScenarioStage {
   return scenario.stages.find((stage) => stage.name === name) ?? scenario.stages[0];
 }
 
 /** 이름의 시안이다. 없는 이름이면 첫 시안이다. 시안이 없는 시나리오는 null 이다. */
-export function variantOf(scenario: Scenario, id: string | null): ScenarioVariant | null {
+function variantOf(scenario: Scenario, id: string | null): ScenarioVariant | null {
   return scenario.variants?.find((variant) => variant.id === id) ?? scenario.variants?.[0] ?? null;
 }
 

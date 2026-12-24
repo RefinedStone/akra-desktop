@@ -38,7 +38,7 @@ export interface IssueDraftApproval {
   templateVersion: string | null;
 }
 
-export type IssueIntentState = "recorded" | "sent" | "confirmed" | "needs_confirmation" | "conflict" | "held" | "abandoned";
+type IssueIntentState = "recorded" | "sent" | "confirmed" | "needs_confirmation" | "conflict" | "held" | "abandoned";
 
 export interface IssueDraftIntent {
   intentId: string;
@@ -71,7 +71,7 @@ export interface IssueDraftValidationError {
   kind: "missing" | "empty" | "invalid_format" | "failed" | "cancelled" | "isolation_unavailable";
 }
 
-export type IssueDraftAutonomy = "off" | "observe" | "propose" | "gated" | "auto";
+type IssueDraftAutonomy = "off" | "observe" | "propose" | "gated" | "auto";
 
 /** 서버가 현재 AI 전달 공유본으로 계산한 예상이다. 실행 허가와 원격 라벨 변경은 없다. */
 export type IssueDraftReadiness =

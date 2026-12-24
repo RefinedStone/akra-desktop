@@ -4,12 +4,12 @@ import type { SandboxPolicy } from "../../shared/protocol/generated/v2/SandboxPo
 
 /** 사용자가 고를 수 있는 값이다. 좁은 권한부터 넓은 권한 순서이다. */
 export const APPROVAL_CHOICES = ["untrusted", "on-request", "never"] as const;
-export type ApprovalChoice = typeof APPROVAL_CHOICES[number];
+type ApprovalChoice = typeof APPROVAL_CHOICES[number];
 export const SANDBOX_CHOICES = ["readOnly", "workspaceWrite", "dangerFullAccess"] as const;
 export type SandboxChoice = typeof SANDBOX_CHOICES[number];
 /** 서버가 확인한 승인·sandbox 정책이다. null 은 값을 모른다(미확인)는 뜻이다. */
 export interface ThreadPolicy { approvalPolicy: AskForApproval | null; sandbox: SandboxPolicy | null }
-export interface PolicyDraft { approvalPolicy: ApprovalChoice | null; sandbox: SandboxChoice | null; widerConfirmed: boolean }
+interface PolicyDraft { approvalPolicy: ApprovalChoice | null; sandbox: SandboxChoice | null; widerConfirmed: boolean }
 // 고른 sandbox 는 Codex 의 기본 모드 값으로 보낸다. 네트워크와 추가 쓰기 폴더는 열지 않는다.
 const SANDBOX_PARAMS: Record<SandboxChoice, SandboxPolicy> = {
   readOnly: { type: "readOnly", networkAccess: false },
@@ -30,7 +30,7 @@ const rank = (choices: readonly string[], value: unknown): number => typeof valu
 const UNKNOWN_POLICY: ThreadPolicy = { approvalPolicy: null, sandbox: null };
 const NO_POLICY_DRAFT: PolicyDraft = { approvalPolicy: null, sandbox: null, widerConfirmed: false };
 
-export interface ModelChoice {
+interface ModelChoice {
   model: string;
   name: string;
   efforts: readonly { value: string; description: string }[];

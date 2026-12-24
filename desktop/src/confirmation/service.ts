@@ -5,7 +5,6 @@ import type { ConfirmationHelper } from "./transport";
 
 import type { ConfirmationDisplay } from "../shared/issueConfirmationProcess";
 import { SerialQueue } from "../shared/serialQueue";
-export type { ConfirmationDisplay } from "../shared/issueConfirmationProcess";
 export { SerialQueue as IssueConfirmationQueue } from "../shared/serialQueue";
 
 export interface IssueConfirmationDependencies {

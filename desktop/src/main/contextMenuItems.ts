@@ -1,7 +1,7 @@
 // 오른쪽 클릭 메뉴의 항목을 정한다 (plan 26 C1). Electron 의 `context-menu` 이벤트 값만 읽는다.
 // 메뉴를 만드는 일은 main 이 한다. 여기는 무엇을 보일지만 정하므로 Electron 없이 시험한다.
 
-export type EditRole = "cut" | "copy" | "paste" | "pasteAndMatchStyle" | "selectAll";
+type EditRole = "cut" | "copy" | "paste" | "pasteAndMatchStyle" | "selectAll";
 
 export type ContextItem =
   | { kind: "suggestion"; word: string }

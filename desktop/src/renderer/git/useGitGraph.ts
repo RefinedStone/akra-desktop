@@ -3,7 +3,7 @@ import type { GatewayRequest } from "../work/notionHub";
 import { appendPage, fetchCommitDetail, fetchFirstGraphPage, fetchGraphPage, fetchGraphRows, fetchRefsState, loadedFromFirstPage, type GitCommitDetail, type GitGraphState, type GitWorktreeProgress, type LoadedGitGraph } from "./gitGraph";
 
 /** 저장소가 바뀌었는지 보는 주기이다. 패널이 열려 있고 창이 보일 때만 본다. */
-export const REFS_POLL_INTERVAL_MS = 3000;
+const REFS_POLL_INTERVAL_MS = 3000;
 /** 줄을 고른 뒤 이만큼 기다렸다가 상세를 읽는다. 키보드로 빠르게 지나간 줄의 상세는 읽지 않는다. */
 const DETAIL_DELAY_MS = 120;
 function errorText(error: unknown): string {

@@ -15,7 +15,7 @@ export interface AccountLimitsState {
 export const useAccountLimits = create<AccountLimitsState>(() => ({ status: "unknown", snapshot: null }));
 
 export const ACCOUNT_LIMITS_READ = "account/rateLimits/read";
-export const ACCOUNT_LIMITS_UPDATED = "account/rateLimits/updated";
+const ACCOUNT_LIMITS_UPDATED = "account/rateLimits/updated";
 
 function isSnapshot(value: unknown): value is RateLimitSnapshot {
   return value !== null && typeof value === "object" && "primary" in value && "secondary" in value;

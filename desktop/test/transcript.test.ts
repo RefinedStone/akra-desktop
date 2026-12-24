@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { FrameBatcher } from "../src/renderer/conversation/frameBatcher";
-import { applyNotifications, isTurnInProgress, prependOlderTurns, transcriptFromResume } from "../src/renderer/conversation/transcript";
+import { applyNotifications, isTurnInProgress, prependOlderTurns, transcriptFromThread } from "../src/renderer/conversation/transcript";
 import type { ThreadResumeResponse } from "../src/shared/protocol/generated/v2/ThreadResumeResponse";
 import { APPROVAL_TURN_RECORDING, INTERRUPTED_TURN_RECORDING } from "./fake-gateway/fakeGateway";
 
@@ -37,7 +37,7 @@ function loadConversation(path: string) {
 describe("transcript from recorded conversations", () => {
   it("streams the approval turn: command output, agent text and completion", () => {
     const { resume, notifications } = loadConversation(APPROVAL_TURN_RECORDING);
-    const initial = transcriptFromResume(resume);
+    const initial = transcriptFromThread(resume.thread);
     expect(isTurnInProgress(initial)).toBe(true);
 
     const isAgentCompleted = (notification: { method: string; params: unknown }) =>
@@ -49,7 +49,7 @@ describe("transcript from recorded conversations", () => {
       .filter((notification) => notification.method === "item/agentMessage/delta")
       .map((notification) => (notification.params as { delta: string }).delta)
       .join("");
-    const agentText = (transcript: ReturnType<typeof transcriptFromResume>) => {
+    const agentText = (transcript: ReturnType<typeof transcriptFromThread>) => {
       const item = transcript.turns.at(-1)?.items.find((candidate) => candidate.type === "agentMessage");
       return item?.type === "agentMessage" ? item.text : null;
     };
@@ -69,13 +69,13 @@ describe("transcript from recorded conversations", () => {
 
   it("marks the interrupted turn", () => {
     const { resume, notifications } = loadConversation(INTERRUPTED_TURN_RECORDING);
-    const final = applyNotifications(transcriptFromResume(resume), notifications);
+    const final = applyNotifications(transcriptFromThread(resume.thread), notifications);
     expect(final.turns.at(-1)?.status).toBe("interrupted");
   });
 
   it("ignores notifications for other threads and unknown methods", () => {
     const { resume } = loadConversation(APPROVAL_TURN_RECORDING);
-    const initial = transcriptFromResume(resume);
+    const initial = transcriptFromThread(resume.thread);
     const unchanged = applyNotifications(initial, [
       { method: "turn/completed", params: { threadId: "other", turn: { id: "x" } } },
       { method: "item/unknownKind/delta", params: { threadId: initial.threadId } },
@@ -85,7 +85,7 @@ describe("transcript from recorded conversations", () => {
 
   it("takes the new title from thread/name/updated and keeps it when the name is missing", () => {
     const { resume } = loadConversation(APPROVAL_TURN_RECORDING);
-    const initial = transcriptFromResume(resume);
+    const initial = transcriptFromThread(resume.thread);
     const renamed = applyNotifications(initial, [
       { method: "thread/name/updated", params: { threadId: initial.threadId, threadName: "Renamed" } },
       { method: "thread/name/updated", params: { threadId: initial.threadId } },
@@ -114,7 +114,7 @@ describe("FrameBatcher", () => {
 describe("transcript keeps one entry per stored id (#2378)", () => {
   it("does not duplicate turns or items when the same notifications arrive again", () => {
     const { resume, notifications } = loadConversation(APPROVAL_TURN_RECORDING);
-    const once = applyNotifications(transcriptFromResume(resume), notifications);
+    const once = applyNotifications(transcriptFromThread(resume.thread), notifications);
     // 다시 붙은 뒤 같은 알림이 한 번 더 온다.
     const twice = applyNotifications(once, notifications);
     const ids = (transcript: typeof once) => transcript.turns.map((turn) => [turn.id, turn.items.map((item) => item.id)]);
@@ -125,7 +125,7 @@ describe("transcript keeps one entry per stored id (#2378)", () => {
 
   it("does not duplicate a turn that an older page repeats", () => {
     const { resume } = loadConversation(INTERRUPTED_TURN_RECORDING);
-    const initial = transcriptFromResume(resume);
+    const initial = transcriptFromThread(resume.thread);
     const again = prependOlderTurns(initial, [...resume.thread.turns].reverse(), null);
     expect(again.turns.map((turn) => turn.id)).toEqual(initial.turns.map((turn) => turn.id));
   });

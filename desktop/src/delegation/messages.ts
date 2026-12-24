@@ -35,18 +35,3 @@ export type ChatDispatch = (
   method: ChatMethod, jobId: string, instruction?: string, options?: ChatDispatchOptions,
   report?: (value: ChatReport) => void,
 ) => Promise<unknown>;
-
-export type ChatWorkerRequest = {
-  id: number;
-  method: ChatMethod;
-  jobId: string;
-  instruction?: string;
-  options?: ChatDispatchOptions;
-};
-
-export type ChatWorkerMessage =
-  | { type: "start"; endpoint: string }
-  | { type: "result"; id: number; value: unknown }
-  | { type: "error"; id: number }
-  | { type: "callback"; jobId: string; report: ChatReport }
-  | { type: "dispose" };

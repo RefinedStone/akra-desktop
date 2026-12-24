@@ -11,7 +11,7 @@ export const FLEET_GROUPS = [
   { id: "check", title: "확인할 결과" },
   { id: "offer", title: "제안" },
 ] as const;
-export type FleetGroup = (typeof FLEET_GROUPS)[number]["id"];
+type FleetGroup = (typeof FLEET_GROUPS)[number]["id"];
 
 const GROUP: Record<AttentionCause, FleetGroup> = {
   approval_pending: "stopped", issue_decision_pending: "stopped", task_awaiting_user: "stopped", auto_follow_paused: "stopped",

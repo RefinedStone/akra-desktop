@@ -30,7 +30,7 @@ export function DiffCounts({ added, removed }: { added: number; removed: number 
   );
 }
 
-export function DiffLines({ lines, wrap = false }: { lines: DiffLine[]; wrap?: boolean }) {
+function DiffLines({ lines, wrap = false }: { lines: DiffLine[]; wrap?: boolean }) {
   const [offset, setOffset] = useState(0);
   const shown = lines.slice(offset, offset + INITIAL_LINE_LIMIT);
   return (

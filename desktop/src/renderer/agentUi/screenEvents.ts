@@ -11,7 +11,7 @@ import { isAgentFilling } from "./fill";
 import { UiEventBuffer } from "./uiEventBuffer";
 
 /** `field_changed` 는 칸마다 이 시간 동안 묶는다. */
-export const FIELD_DEBOUNCE_MS = 300;
+const FIELD_DEBOUNCE_MS = 300;
 /** 칸의 값은 snapshot 처럼 짧을 때만 싣는다. 긴 값은 글자 수만 싣고, 모델은 `ui_snapshot {surface}` 로 읽는다. */
 const FIELD_VALUE_LIMIT = 120;
 const SELECTION_VALUE_LIMIT = 2_048;

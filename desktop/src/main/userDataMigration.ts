@@ -2,7 +2,7 @@ import { existsSync, readdirSync, renameSync, rmdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 /** userData 폴더 이름이 package 이름에서 제품명으로 바뀌기 전의 위치다 (#2588). */
-export const LEGACY_USER_DATA_SEGMENTS = ["@refinedstone", "akra-desktop"] as const;
+const LEGACY_USER_DATA_SEGMENTS = ["@refinedstone", "akra-desktop"] as const;
 /** package.json 의 productName 과 같은 새 userData 폴더 이름이다. */
 export const USER_DATA_DIRECTORY = "Akra ADE";
 /** productName 을 정하기 전의 Electron 앱 이름(package.json name)이다. OS 키 저장소 항목 이름의 바탕이다. */

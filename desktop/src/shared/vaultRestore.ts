@@ -63,17 +63,17 @@ export type VaultRelockCause =
 export type VaultField = "title" | "body";
 
 /** 게시본에서 표식이 있는 자리이다. `position` 은 필드의 글에서 표식이 시작하는 바이트 위치이다. */
-export interface VaultMarkerPlace {
+interface VaultMarkerPlace {
   field: VaultField;
   position: number;
 }
 
 /** 지금 게시본에서 표식이 있는 자리와 그 앞뒤의 글이다. */
-export interface VaultMarkerCandidate extends VaultMarkerPlace {
+interface VaultMarkerCandidate extends VaultMarkerPlace {
   context: string;
 }
 
-export interface VaultReconnectMarker {
+interface VaultReconnectMarker {
   marker: string;
   /** 연결한 판(기존 공유본)에서의 자리이다. */
   previous: VaultMarkerPlace;

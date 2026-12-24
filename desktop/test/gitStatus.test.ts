@@ -5,9 +5,14 @@ import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { discardCommands, editorUrl, executeGitFilePlan, NO_HELPER_PROGRAMS, parseNumstat, parsePorcelainStatus, planGitFileAction, readGitFileDiff, readGitStatus, resolveGitFile, resolveInside, runGit, runGitFileAction } from "../src/main/gitStatus";
+import { discardCommands, editorUrl, executeGitFilePlan, NO_HELPER_PROGRAMS, parseNumstat, parsePorcelainStatus, planGitFileAction, readGitFileDiff, readGitStatus, resolveGitFile, resolveInside, runGit } from "../src/main/gitStatus";
 import { isConflictStatus, stageState } from "../src/shared/gitChange";
 import { parseGitDiff } from "../src/renderer/conversation/diff";
+
+async function runGitFileAction(cwd: unknown, action: unknown, path: unknown) {
+  const planned = await planGitFileAction(cwd, action, path);
+  return planned.ok ? executeGitFilePlan(planned.plan) : planned;
+}
 
 describe("git status parsing", () => {
   it("reads the branch, renames, untracked folders and plain changes", () => {

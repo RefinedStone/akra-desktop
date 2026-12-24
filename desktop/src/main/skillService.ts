@@ -60,7 +60,7 @@ function changesBehavior(path: string, before: SkillFile | undefined, after: Ski
 }
 
 /** 설치 묶음과 대상 묶음의 파일별 차이이다. 같은 파일은 넣지 않는다. */
-export function diffBundles(local: readonly SkillFile[], target: readonly SkillFile[]): SkillPreviewFile[] {
+function diffBundles(local: readonly SkillFile[], target: readonly SkillFile[]): SkillPreviewFile[] {
   const before = new Map(local.map((file) => [file.path, file]));
   const after = new Map(target.map((file) => [file.path, file]));
   const files: SkillPreviewFile[] = [];

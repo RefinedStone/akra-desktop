@@ -12,7 +12,7 @@ import { invalidateScreenWatch, runningTurnId, screenWatchEpoch, subscribeScreen
 import { discardingUnsaved, useUiStore } from "../session/uiStore";
 
 /** 칩에 보일 목적지이다. 사람이 어디로 가는지 알고 누른다. */
-export function describeReference(reference: AkraReference): string {
+function describeReference(reference: AkraReference): string {
   switch (reference.kind) {
     case "panel": return `패널 ${reference.id}`;
     case "review": return `변경 파일 ${reference.path}${reference.line === undefined ? "" : `:${reference.line}`}`;

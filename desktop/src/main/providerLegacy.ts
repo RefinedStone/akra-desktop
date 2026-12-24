@@ -19,7 +19,7 @@ export interface LegacySecretBox {
   decryptString(data: Buffer): string;
 }
 interface Identity { readonly dev: string; readonly ino: string; }
-export interface LegacyFileExpectation {
+interface LegacyFileExpectation {
   readonly name: string;
   readonly size: number;
   readonly digest: string;

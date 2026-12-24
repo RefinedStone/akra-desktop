@@ -1737,11 +1737,6 @@ button.issues-title:hover {
   color: var(--text-3);
 }
 
-.issues-title-unavailable {
-  color: var(--text-2);
-  font-weight: 400;
-}
-
 .issues-reason {
   overflow: hidden;
   min-width: 0;

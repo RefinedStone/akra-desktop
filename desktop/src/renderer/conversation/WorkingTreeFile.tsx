@@ -83,7 +83,7 @@ function partialNote({ contentStatus, contents }: GitDiffSnapshot): string | nul
   return contents ? "patch 먼저 표시 · 원문 범위 조회" : "변경 문맥만 제공";
 }
 
-export const SOURCE_LABELS: Record<GitDiffSource, string> = {
+const SOURCE_LABELS: Record<GitDiffSource, string> = {
   worktree_file: "작업 파일",
   head_worktree: "HEAD ↔ 작업 트리",
   head_index: "HEAD ↔ 스테이지",

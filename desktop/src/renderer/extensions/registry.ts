@@ -4,7 +4,6 @@ import type { ExtensionCall } from "./repositoryExtensions";
 import type { RegisteredPanelId } from "./panelDefinitions";
 
 export { extensionPanels, panelForExtension, registeredPanel } from "./panelDefinitions";
-export type { ExtensionPanelId } from "./panelDefinitions";
 
 export interface RegisteredPanelProps {
   call: ExtensionCall;

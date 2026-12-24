@@ -20,7 +20,6 @@ export default defineConfig({
           runtimeSupervisor: resolve(import.meta.dirname, "src/runtime-supervisor/main.ts"),
           browserMcp: resolve(import.meta.dirname, "src/browser-mcp/main.ts"),
           issueConfirmation: resolve(import.meta.dirname, "src/confirmation/main.ts"),
-          delegatedChatGateway: resolve(import.meta.dirname, "src/delegation/main.ts"),
         },
       },
     },
