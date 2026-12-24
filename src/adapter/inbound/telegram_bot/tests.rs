@@ -1539,6 +1539,18 @@ fn apply_environment_file_reads_token_and_allowlist() {
     );
 }
 
+// Notepad and Windows PowerShell can save UTF-8 with a byte order mark.
+#[test]
+fn apply_environment_file_reads_the_first_key_after_a_byte_order_mark() {
+    let mut environment = TelegramBotEnvironment::default();
+    apply_environment_file(
+        &mut environment,
+        "\u{feff}AKRA_TELEGRAM_BOT_TOKEN=stored-token\r\n",
+    )
+    .expect("config file should parse");
+    assert_eq!(environment.token.as_deref(), Some("stored-token"));
+}
+
 #[test]
 fn apply_environment_file_reports_malformed_lines_and_bad_chat_ids() {
     let mut environment = TelegramBotEnvironment::default();

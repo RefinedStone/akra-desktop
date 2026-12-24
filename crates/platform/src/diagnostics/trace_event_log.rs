@@ -16,8 +16,9 @@ use tracing_subscriber::registry::LookupSpan;
 use crate::private_fs::{
     WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT, WINDOWS_FILE_FLAG_BACKUP_SEMANTICS,
     WINDOWS_FILE_FLAG_OPEN_REPARSE_POINT, WINDOWS_FILE_SHARE_ALL, WINDOWS_GENERIC_READ,
-    WINDOWS_GENERIC_WRITE, WINDOWS_READ_CONTROL, WINDOWS_WRITE_DAC, set_windows_private_acl,
-    validate_windows_path_identity, validate_windows_private_owner_and_acl,
+    WINDOWS_GENERIC_WRITE, WINDOWS_READ_CONTROL, WINDOWS_WRITE_DAC, retry_identity,
+    set_windows_private_acl, validate_windows_path_identity,
+    validate_windows_private_owner_and_acl,
 };
 
 pub const AKRA_EVENT_TARGET: &str = "akra_ade::diagnostics::akra_event";
@@ -622,10 +623,13 @@ fn open_private_trace_file(path: &Path) -> Result<std::fs::File, String> {
     validate_opened_trace_file(&file, path)?;
     #[cfg(windows)]
     {
-        validate_windows_path_identity(path, &file, false).map_err(|error| error.to_string())?;
+        // Another Akra process may write to the same current-day file.
+        retry_identity(|| validate_windows_path_identity(path, &file, false))
+            .map_err(|error| error.to_string())?;
         set_windows_private_acl(&file, false).map_err(|error| error.to_string())?;
         validate_windows_private_owner_and_acl(path, &file).map_err(|error| error.to_string())?;
-        validate_windows_path_identity(path, &file, false).map_err(|error| error.to_string())?;
+        retry_identity(|| validate_windows_path_identity(path, &file, false))
+            .map_err(|error| error.to_string())?;
     }
     set_private_open_file_permissions(&file, path)?;
     Ok(file)
@@ -984,15 +988,17 @@ impl PrivateRollingFileAppender {
                     &self.file_name_prefix,
                 )
             {
-                let bytes = entry
-                    .metadata()
-                    .map_err(|error| {
-                        format!(
+                let bytes = match entry.metadata() {
+                    Ok(metadata) => metadata.len(),
+                    // Another Akra process prunes the same directory.
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(error) => {
+                        return Err(format!(
                             "failed to inspect rolling trace entry metadata `{}`: {error}",
                             entry.path().display()
-                        )
-                    })?
-                    .len();
+                        ));
+                    }
+                };
                 matching_paths.push((day, sequence, bytes, entry.path()));
             }
         }
@@ -1021,7 +1027,16 @@ impl PrivateRollingFileAppender {
             {
                 continue;
             }
-            std::fs::remove_file(&path).map_err(|error| {
+            let remove = || match std::fs::remove_file(&path) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+                _ => Ok(()),
+            };
+            // Windows denies access for a moment while another process deletes the same file.
+            #[cfg(windows)]
+            let removed: anyhow::Result<()> = retry_identity(remove);
+            #[cfg(not(windows))]
+            let removed: anyhow::Result<()> = remove();
+            removed.map_err(|error| {
                 format!(
                     "failed to remove expired trace log file `{}`: {error}",
                     path.display()
@@ -1264,7 +1279,7 @@ impl TraceDirectoryIdentity {
         }
         #[cfg(windows)]
         {
-            validate_windows_path_identity(path, &self.directory, true)
+            retry_identity(|| validate_windows_path_identity(path, &self.directory, true))
                 .map_err(|error| error.to_string())?;
             if self.require_current_owner {
                 validate_windows_private_owner_and_acl(path, &self.directory)
@@ -1350,7 +1365,7 @@ fn prepare_trace_directory(
     validate_trace_directory_component_ownership(&absolute, &opened_metadata)?;
     #[cfg(windows)]
     {
-        validate_windows_path_identity(&absolute, &directory, true)
+        retry_identity(|| validate_windows_path_identity(&absolute, &directory, true))
             .map_err(|error| error.to_string())?;
         if private {
             set_windows_private_acl(&directory, true).map_err(|error| error.to_string())?;
@@ -1467,12 +1482,12 @@ fn create_private_directory_component(path: &Path) -> Result<(), String> {
                     path.display()
                 )
             })?;
-        validate_windows_path_identity(path, &directory, true)
+        retry_identity(|| validate_windows_path_identity(path, &directory, true))
             .map_err(|error| error.to_string())?;
         set_windows_private_acl(&directory, true).map_err(|error| error.to_string())?;
         validate_windows_private_owner_and_acl(path, &directory)
             .map_err(|error| error.to_string())?;
-        validate_windows_path_identity(path, &directory, true)
+        retry_identity(|| validate_windows_path_identity(path, &directory, true))
             .map_err(|error| error.to_string())?;
     }
     Ok(())
@@ -3146,6 +3161,37 @@ mod tests {
                 .expect("current trace should remain readable")
                 .contains("current trace remains writable")
         );
+    }
+
+    #[test]
+    fn two_processes_can_prune_one_rolling_trace_directory_at_the_same_time() {
+        let directory = unique_temp_dir("trace-shared-retention");
+        std::fs::create_dir_all(&directory).expect("retention directory should create");
+        for round in 0..20 {
+            for day in 1..=28 {
+                std::fs::write(
+                    directory.join(format!("akra-trace.jsonl.2026-01-{day:02}")),
+                    "old trace\n",
+                )
+                .expect("old trace fixture should write");
+            }
+            let start = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| {
+                let open = || {
+                    start.wait();
+                    PrivateRollingFileAppender::new(
+                        directory.clone(),
+                        "akra-trace.jsonl".to_string(),
+                        3,
+                    )
+                    .map(drop)
+                };
+                let other = scope.spawn(open);
+                assert_eq!(open(), Ok(()), "round {round}");
+                assert_eq!(other.join().unwrap(), Ok(()), "round {round}");
+            });
+        }
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[derive(Clone, Default)]

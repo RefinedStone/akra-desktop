@@ -58,6 +58,8 @@ const UPSTREAM_WEBSOCKET_URL: &str = "ws://localhost/rpc";
 const CLIENT_OUTBOX_CAPACITY: usize = 256;
 const CONTROL_PATH: &str = "/host/akra-control";
 const INITIAL_UPSTREAM_WAIT: Duration = Duration::from_secs(30);
+/// 접속한 클라이언트가 WebSocket 요청을 끝낼 때까지 기다리는 시간이다.
+const CLIENT_HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
 type AuxiliaryService = Arc<
     dyn crate::application::port::inbound::conversation_auxiliary_port::ConversationAuxiliaryPort,
 >;
@@ -152,6 +154,35 @@ enum SessionEnd {
     UpstreamRestarted,
 }
 
+/// 요청을 보내지 않는 접속도 세션 하나로 센다. 제한이 없으면 Gateway 가 끝나지 못한다.
+pub(super) async fn accept_client<S>(
+    client: S,
+    wait: Duration,
+) -> Result<(WebSocketStream<S>, String)>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut request_path = String::new();
+    // 오류 타입은 tungstenite 의 `Callback` 이 정한다. 이 콜백은 오류를 만들지 않는다.
+    #[allow(clippy::result_large_err)]
+    let read_path = |request: &Request, response: Response| {
+        request_path = request.uri().path().to_string();
+        Ok(response)
+    };
+    let websocket = tokio::time::timeout(
+        wait,
+        tokio_tungstenite::accept_hdr_async_with_config(
+            client,
+            read_path,
+            Some(websocket_config()),
+        ),
+    )
+    .await
+    .context("client WebSocket handshake timed out")?
+    .context("client WebSocket handshake failed")?;
+    Ok((websocket, request_path))
+}
+
 pub(super) async fn run_session<S>(
     client: S,
     hosts: GatewayHosts,
@@ -162,20 +193,7 @@ pub(super) async fn run_session<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let mut request_path = String::new();
-    // 오류 타입은 tungstenite 의 `Callback` 이 정한다. 이 콜백은 오류를 만들지 않는다.
-    #[allow(clippy::result_large_err)]
-    let read_path = |request: &Request, response: Response| {
-        request_path = request.uri().path().to_string();
-        Ok(response)
-    };
-    let client_websocket = tokio_tungstenite::accept_hdr_async_with_config(
-        client,
-        read_path,
-        Some(websocket_config()),
-    )
-    .await
-    .context("client WebSocket handshake failed")?;
+    let (client_websocket, request_path) = accept_client(client, CLIENT_HANDSHAKE_WAIT).await?;
     if request_path == crate::gateway_endpoint::STOP_PATH {
         return super::lifecycle::stop_request(client_websocket, services.stop).await;
     }
