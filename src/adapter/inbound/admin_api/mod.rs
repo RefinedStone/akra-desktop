@@ -315,10 +315,10 @@ fn harden_admin_response(mut response: Response) -> Response {
             "default-src 'self'; base-uri 'none'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:",
         ),
     );
+    // Chromium serializes form POST origins as `null` under `no-referrer`, and the loopback guard refuses `null`.
     response
         .headers_mut()
-        .entry("referrer-policy")
-        .or_insert(HeaderValue::from_static("no-referrer"));
+        .insert("referrer-policy", HeaderValue::from_static("same-origin"));
     response.headers_mut().insert(
         "cross-origin-opener-policy",
         HeaderValue::from_static("same-origin"),
