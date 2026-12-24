@@ -233,22 +233,19 @@ started/completed projection을 단순 대입할 뿐 display copy를 다음 평�
 application/planning handle을 보관하거나 planning workspace/runtime use case를 직접 호출하지
 않습니다.
 
-Native TUI의 prompt-log privacy maintenance도 이 effect 경로가 소유합니다. Production composition은
-typed maintenance port를 `StartupService`에 주입하지만 app을 build하는 동안 SQLite purge/clear를
-실행하지 않습니다. 같은 startup outbound 계약이 현재 directory, 고정된 Codex executable, 선택적
-trust warning, Git workspace projection을 제공하며, `StartupService`는
-process/filesystem/environment/Git 실행 helper를 import하지 않고 정규화된 값만 조합합니다.
-Startup command는 단조 증가 generation과 요청된 정확한 workspace를 캡처하고, 기존 Core startup
-worker가 같은 workspace에서 maintenance를 먼저 실행한 뒤 startup check를 순서대로 실행합니다.
-Capture가 켜져 있으면 retention purge, 꺼져 있으면 전체 clear를 선택합니다.
-Maintenance error 또는 panic은 원문을 포함하지 않는 고정된 non-fatal startup warning이 됩니다.
+커널, CLI planning, Admin, Telegram composition은 build되는 동안 prompt-log privacy maintenance를
+동기로 실행합니다. Capture가 켜져 있으면 retention purge, 꺼져 있으면 전체 clear를 선택합니다.
+실패하면 오류 원문 없이 경고만 남기고 시작을 계속합니다.
+
+Startup outbound 계약은 현재 directory, 고정된 Codex executable, 선택적 trust warning, Git workspace
+projection을 제공하며, `StartupService`는 process/filesystem/environment/Git 실행 helper를 import하지
+않고 정규화된 값만 조합합니다. Startup command는 단조 증가 generation과 요청된 정확한 workspace를
+캡처하고, 기존 Core startup worker가 같은 workspace에서 startup check를 실행합니다.
 Startup provider panic은 같은 correlation을 가진 redacted failure completion 하나로 돌아옵니다.
 민감한 Core worker 범위는 process 전체에 한 번 설치되는 delegating panic hook을 공유합니다.
 표시된 worker panic은 고정된 redacted 관측만 남기고, 일반 panic은 기존 hook으로 계속 전달합니다.
 Core는 활성 generation/workspace 쌍만 받아들이므로 stale A→B→A 결과와 duplicate completion이 최신
-요청을 완료할 수 없습니다. Maintenance나 startup probe가 막혀 있어도 app construction,
-`prepare_runtime`, 첫 draw는 계속 가능합니다. CLI, Admin, Telegram 등 TUI 밖 composition의 기존
-동기 maintenance semantics는 그대로 유지합니다.
+요청을 완료할 수 없습니다.
 
 Turn submission admission은 core가 소유하는 single-flight 권한입니다. TUI는 prompt intent 단계에서
 editor를 지우거나 transcript history를 추가하지 않고, core가 accepted admission을 반환한 뒤에만

@@ -69,8 +69,7 @@ use crate::application::port::inbound::review_center_query_port::ReviewCenterQue
 use crate::application::port::inbound::stored_command_port::StoredCommandPort;
 use crate::application::port::inbound::work_context_port::WorkContextPort;
 use crate::application::port::outbound::app_server_prompt_log_port::{
-    AppServerPromptLogMaintenanceMode, AppServerPromptLogMaintenancePort, AppServerPromptLogPort,
-    NoopAppServerPromptLogPort,
+    AppServerPromptLogPort, NoopAppServerPromptLogPort,
 };
 use crate::application::port::outbound::chats_port::ChatsPort;
 use crate::application::port::outbound::conversation_thread_turn_options_port::ConversationThreadTurnOptionsPort;
@@ -193,7 +192,6 @@ struct ProductionSharedPorts {
     planning_worker_port: Arc<dyn PlanningWorkerPort>,
     parallel_agent_worker_port: Arc<dyn ParallelAgentWorkerPort>,
     parallel_agent_profile_repository_port: Arc<dyn ParallelAgentProfileRepositoryPort>,
-    app_server_prompt_log_maintenance_port: Arc<dyn AppServerPromptLogMaintenancePort>,
     app_server_prompt_log_port: Arc<dyn AppServerPromptLogPort>,
     conversation_thread_turn_options_port: Arc<dyn ConversationThreadTurnOptionsPort>,
     telegram_update_ledger_port: Arc<dyn TelegramUpdateLedgerPort>,
@@ -1430,6 +1428,7 @@ fn build_native_application_for_workspace(
 ) -> NativeApplicationAssembly {
     let workspace_dir = workspace_dir.to_string();
     let capture_enabled = app_server_prompt_logging_enabled();
+    maintain_prompt_logs_best_effort(&workspace_dir, capture_enabled);
     let ports = build_shared_ports_with_app_server(capture_enabled, app_server);
     let steering_authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
     let issue_work_steering = Arc::new(
@@ -1439,12 +1438,7 @@ fn build_native_application_for_workspace(
             ports.app_server_adapter.clone(),
         ),
     );
-    let maintenance_mode = kernel_prompt_log_maintenance_mode(capture_enabled);
-    let startup_service = StartupService::new(ports.app_server_adapter.clone())
-        .with_prompt_log_maintenance(
-            ports.app_server_prompt_log_maintenance_port.clone(),
-            maintenance_mode,
-        );
+    let startup_service = StartupService::new(ports.app_server_adapter.clone());
     let session_service = SessionService::new(ports.app_server_adapter.clone());
     let review_center_read_service = ReviewCenterReadService::new(
         workspace_dir.clone(),
@@ -1482,14 +1476,6 @@ fn build_native_application_for_workspace(
         conversation: conversation_service,
         parallel: parallel_mode_control_plane,
         issue_work_steering,
-    }
-}
-
-fn kernel_prompt_log_maintenance_mode(capture_enabled: bool) -> AppServerPromptLogMaintenanceMode {
-    if capture_enabled {
-        AppServerPromptLogMaintenanceMode::PurgeExpired
-    } else {
-        AppServerPromptLogMaintenanceMode::ClearAll
     }
 }
 
@@ -1709,8 +1695,6 @@ fn build_shared_ports_with_app_server(
         planning_authority_adapter.clone(),
         prompt_logging_enabled,
     );
-    let app_server_prompt_log_maintenance_port: Arc<dyn AppServerPromptLogMaintenancePort> =
-        planning_authority_adapter.clone();
     let conversation_thread_turn_options_port: Arc<dyn ConversationThreadTurnOptionsPort> =
         planning_authority_adapter.clone();
     let app_server_adapter = app_server_adapter(
@@ -1758,7 +1742,6 @@ fn build_shared_ports_with_app_server(
         planning_worker_port,
         parallel_agent_worker_port,
         parallel_agent_profile_repository_port,
-        app_server_prompt_log_maintenance_port,
         app_server_prompt_log_port,
         conversation_thread_turn_options_port,
         telegram_update_ledger_port,
@@ -2523,15 +2506,33 @@ mod tests {
     }
 
     #[test]
-    fn kernel_prompt_log_maintenance_mode_preserves_capture_policy() {
-        assert_eq!(
-            kernel_prompt_log_maintenance_mode(true),
-            AppServerPromptLogMaintenanceMode::PurgeExpired
+    fn a_starting_kernel_clears_stored_prompts_when_capture_is_disabled() {
+        let workspace = TempWorkspace::new("prompt-log-disabled-kernel-start");
+        initialize_git_workspace(&workspace);
+        let workspace_dir = workspace.path().display().to_string();
+        let _lock = acquire_repository_kernel_lock(&workspace_dir).expect("fixture kernel lock");
+        SqlitePlanningAuthorityAdapter::append_app_server_prompt_interaction_record(
+            &workspace_dir,
+            sample_prompt_record(&workspace_dir),
+        )
+        .expect("prompt log fixture should append");
+        let admission = Arc::new(
+            crate::application::service::issue_binding_admission::IssueBindingAdmission::new(),
         );
-        assert_eq!(
-            kernel_prompt_log_maintenance_mode(false),
-            AppServerPromptLogMaintenanceMode::ClearAll
+        let issues = crate::composition::issue_collection::build_for_kernel_test_with_admission(
+            &workspace_dir,
+            admission.clone(),
         );
+
+        let _runtime = build_headless_kernel_runtime(&workspace_dir, None, issues, admission, None);
+
+        let snapshot =
+            SqlitePlanningAuthorityAdapter::load_recent_app_server_prompt_interaction_records(
+                &workspace_dir,
+                10,
+            )
+            .expect("prompt records should remain readable");
+        assert!(snapshot.records.is_empty());
     }
 
     fn pending_issue_hold_for_startup(
