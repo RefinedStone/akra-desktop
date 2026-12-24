@@ -1471,7 +1471,7 @@ export function App() {
       </div>
       {chatStart && chatSession && <NewChatDialog start={chatStart} session={chatSession}
         create={createChat} close={() => setChatStart(null)} />}
-      {overlay === "palette" && <CommandPalette startChat={startChat} onOpenThread={openThread}
+      {overlay === "palette" && <CommandPalette clientVersion={CLIENT_VERSION} startChat={startChat} onOpenThread={openThread}
         panels={availablePanels({ goal: goalVisible, delegation: delegationEnabled, dotJobs: dotJobsShown, extensions: enabledExtensions })} />}
       {overlay === "shortcuts" && <ShortcutsDialog />}
       {overlay === "settings" && <SettingsDialog chatSetup={setup && {

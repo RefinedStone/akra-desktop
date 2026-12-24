@@ -50,7 +50,6 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
       readyCalls += 1;
     },
     chooseFolder: async () => null,
-    searchThreads: async () => [],
     openFolder: async () => false,
     gitStatus: async () => ({ ok: false, message: "not used" }),
     gitFileDiff: async () => ({ kind: "binary" }),

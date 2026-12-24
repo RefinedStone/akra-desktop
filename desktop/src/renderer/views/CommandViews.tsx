@@ -7,6 +7,7 @@ import type { Panel } from "../extensions/panelDefinitions";
 import { openCommitActions } from "../git/openCommitActions";
 import { nextAttentionPlace, type AttentionPlace } from "../kernel/attentionNavigation";
 import { currentFleet } from "../kernel/fleetFeed";
+import { type ConversationSearch, openConversationSearch } from "../session/conversationSearch";
 import { groupThreadsByCwd } from "../session/desktopSession";
 import { useDesktopStore } from "../session/desktopStore";
 import { MOD_KEY, openPanel, openSettings, showHome, showView, togglePanel, toggleDotsCloud, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
@@ -93,16 +94,22 @@ const SEARCH_MIN_LENGTH = 2;
 const SEARCH_DELAY_MS = 250;
 
 /** 입력을 멈추면 대화 내용에서 찾는다. `hits` 가 null 이면 찾지 못했다. */
-function useConversationSearch(term: string): { searching: boolean; hits: readonly ThreadSearchResult[] | null } {
+function useConversationSearch(term: string, clientVersion: string): { searching: boolean; hits: readonly ThreadSearchResult[] | null } {
   const [answer, setAnswer] = useState<{ term: string; hits: ThreadSearchResult[] | null }>({ term: "", hits: [] });
   const wanted = term.length >= SEARCH_MIN_LENGTH ? term : "";
+  // 처음 찾을 때 접속을 열고, 명령 창을 닫을 때 닫는다.
+  const connection = useRef<ConversationSearch | null>(null);
+  useEffect(() => () => { connection.current?.close(); connection.current = null; }, []);
   useEffect(() => {
     if (!wanted) return;
     let current = true;
     const show = (hits: ThreadSearchResult[] | null) => { if (current) setAnswer({ term: wanted, hits }); };
-    const timer = window.setTimeout(() => window.akra.searchThreads(wanted).then(show, () => show(null)), SEARCH_DELAY_MS);
+    const timer = window.setTimeout(() => {
+      connection.current ??= openConversationSearch(window.akra.remote, clientVersion);
+      connection.current.search(wanted).then(show, () => show(null));
+    }, SEARCH_DELAY_MS);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [wanted]);
+  }, [wanted, clientVersion]);
   if (!wanted) return { searching: false, hits: [] };
   return answer.term === wanted ? { searching: false, hits: answer.hits } : { searching: true, hits: [] };
 }
@@ -127,8 +134,8 @@ function Snippet({ text, term }: { text: string; term: string }) {
 }
 
 /** `panels` 는 지금 쓸 수 있는 패널이다. 명령 표에 없는 것(목표, dot 일, 확장)도 이름으로 연다. */
-export function CommandPalette({ onOpenThread, startChat, panels }: {
-  panels: readonly Panel[]; onOpenThread(threadId: string): void; startChat(mode: "chat" | "goal"): void;
+export function CommandPalette({ onOpenThread, startChat, panels, clientVersion }: {
+  clientVersion: string; panels: readonly Panel[]; onOpenThread(threadId: string): void; startChat(mode: "chat" | "goal"): void;
 }) {
   const folders = useDesktopStore((state) => state.folders);
   const [query, setQuery] = useState("");
@@ -141,7 +148,7 @@ export function CommandPalette({ onOpenThread, startChat, panels }: {
     list.current?.children[index]?.scrollIntoView({ block: "nearest" });
   };
   const term = query.trim();
-  const { searching, hits } = useConversationSearch(term);
+  const { searching, hits } = useConversationSearch(term, clientVersion);
   const named = useMemo(() => {
     const chat: PaletteEntry[] = [
       { id: "chatgpt-new", icon: "message", label: "ChatGPT로 대화", hint: "새 대화", run: () => startChat("chat") },
@@ -180,7 +187,7 @@ export function CommandPalette({ onOpenThread, startChat, panels }: {
             onKeyDown={(event) => {
               if (event.key === "ArrowDown") {
                 event.preventDefault();
-                move(Math.min(cursor + 1, entries.length - 1));
+                move(Math.max(0, Math.min(cursor + 1, entries.length - 1)));
               } else if (event.key === "ArrowUp") {
                 event.preventDefault();
                 move(Math.max(cursor - 1, 0));

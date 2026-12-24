@@ -19,7 +19,6 @@ import { isVaultRestoreTarget, vaultRestoreProfileHold } from "../shared/vaultRe
 import { vaultRestorePowerHold } from "./vaultRestorePower";
 import { BROWSER_PAGE_WHEEL_ZOOM, isZoomDirection, isZoomScope, stepZoomFactors, type ZoomDirection, type ZoomScope } from "../shared/zoom";
 import { GatewayConnection } from "./gatewayConnection";
-import { searchThreads } from "./threadSearch";
 import { gatewayWindowEvents, isGatewayWindowSender, registerGatewayWindowIpc } from "./gatewayWindowIpc";
 import { GatewayWindowSession } from "./gatewayWindowSession";
 import { addHomebrewPath } from "./gatewayExecutablePath";
@@ -1259,11 +1258,6 @@ ipcMain.handle(IPC_CHANNELS.chooseFolder, async (event) => {
   const options = { title: "작업 폴더 선택", properties: ["openDirectory" as const] };
   const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
   return result.canceled ? null : (result.filePaths[0] ?? null);
-});
-
-ipcMain.handle(IPC_CHANNELS.searchThreads, async (_event, searchTerm: unknown) => {
-  if (typeof searchTerm !== "string" || !searchTerm.trim()) return [];
-  return searchThreads(gatewayContext().endpoint, searchTerm.trim(), app.getVersion());
 });
 
 // 스레드의 작업 폴더를 파일 관리자로 연다 (#2841). 절대 경로이고 있는 폴더일 때만 연다. 파일은 열지 않는다 (실행 방지).

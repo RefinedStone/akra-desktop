@@ -52,7 +52,7 @@ type GatewaySocket = Pick<WebSocket, "close" | "send" | "readyState"> & {
 };
 type OpenSocket = (endpoint: string, host?: string) => GatewaySocket;
 
-export function openGatewaySocket(endpoint: string, host?: string): GatewaySocket {
+function openGatewaySocket(endpoint: string, host?: string): GatewaySocket {
   // The URL names the route; the physical transport is the unix socket or named pipe.
   const url = host ? "ws://localhost/host/" + encodeURIComponent(host) : "ws://localhost/";
   return new WebSocket(url, {

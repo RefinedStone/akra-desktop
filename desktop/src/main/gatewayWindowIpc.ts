@@ -1,4 +1,4 @@
-import { type ConnectionState, IPC_CHANNELS, isRemoteHostId } from "../shared/bridge";
+import { type ConnectionState, IPC_CHANNELS, isRelayHostId } from "../shared/bridge";
 import type { GatewayWindowSession } from "./gatewayWindowSession";
 
 type Listen<Event> = (channel: string, handler: (event: Event, ...args: unknown[]) => void) => void;
@@ -23,13 +23,13 @@ export function registerGatewayWindowIpc<Event>(
     if (typeof text === "string") sessionFor(event)?.send(text);
   });
   listen(IPC_CHANNELS.remoteOpen, (event, host) => {
-    if (isRemoteHostId(host)) sessionFor(event)?.openRemote(host);
+    if (isRelayHostId(host)) sessionFor(event)?.openRemote(host);
   });
   listen(IPC_CHANNELS.remoteClose, (event, host) => {
-    if (isRemoteHostId(host)) sessionFor(event)?.closeRemote(host);
+    if (isRelayHostId(host)) sessionFor(event)?.closeRemote(host);
   });
   listen(IPC_CHANNELS.remoteSend, (event, host, text) => {
-    if (isRemoteHostId(host) && typeof text === "string") sessionFor(event)?.send(text, host);
+    if (isRelayHostId(host) && typeof text === "string") sessionFor(event)?.send(text, host);
   });
 }
 

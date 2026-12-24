@@ -42,7 +42,6 @@ export const IPC_CHANNELS = {
   remoteState: "akra:remote-state",
   chooseFolder: "akra:choose-folder",
   openFolder: "akra:open-folder",
-  searchThreads: "akra:search-threads",
   gitStatus: "akra:git-status",
   gitFileDiff: "akra:git-file-diff",
   gitDiffContext: "akra:git-diff-context",
@@ -456,8 +455,13 @@ export function isRemoteHostId(host: unknown): host is string {
   return typeof host === "string" && host !== "local" && /^[A-Za-z0-9_-]{1,64}$/.test(host);
 }
 
+/** 창의 접속과 따로 열 수 있는 접속의 호스트이다. `local` 은 대화 내용을 찾는 둘째 접속이다. */
+export function isRelayHostId(host: unknown): host is string {
+  return host === "local" || isRemoteHostId(host);
+}
+
 /**
- * `local` 이 아닌 Gateway 호스트(클라우드 에이전트, plan 25)의 접속이다. 호스트마다 접속이 하나이고, 메시지와 상태에
+ * `local` 이 아닌 Gateway 호스트(클라우드 에이전트, plan 25)의 접속이다. `local` 로 열면 창의 접속과 별개인 둘째 접속이다. 호스트마다 접속이 하나이고, 메시지와 상태에
  * 호스트 id 가 붙는다. main 은 `open` 을 받기 전에는 접속하지 않는다.
  */
 export interface RemoteHostBridge {
@@ -494,8 +498,6 @@ export interface AkraBridge {
   chooseFolder(): Promise<string | null>;
   /** 있는 폴더를 운영체제의 파일 관리자로 연다. 열지 못하면 false 이다 (#2841). */
   openFolder(path: string): Promise<boolean>;
-  /** 로컬 스레드의 내 글과 답에서 글을 찾는다. 최근 순서로 20개까지이다. 찾지 못하는 상태이면 거절한다. */
-  searchThreads(searchTerm: string): Promise<import("./protocol/generated/v2/ThreadSearchResult").ThreadSearchResult[]>;
   /** 작업 폴더의 바뀐 파일 목록을 읽는다 (R1). */
   gitStatus(cwd: string, localOnly?: boolean): Promise<GitStatusResult>;
   /** 바뀐 파일 하나의 diff 를 읽는다. 새 파일은 내용을 돌려준다. */
