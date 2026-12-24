@@ -1,0 +1,76 @@
+// 화면 시험: 명령 창을 열면 할 일이 있는 스레드가 먼저 보이고, Enter 로 간다. 턴을 보내지 않는다 (가짜 Gateway).
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const userData = await mkdtemp(join(tmpdir(), "akra-palette-threads-"));
+const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+const now = Math.floor(Date.now() / 1000);
+// 번호가 클수록 오래됐다. 8번은 일하는 중이고, 9번은 승인을 기다린다.
+const data = Array.from({ length: 12 }, (_, index) => ({ ...listed, id: `thread-${index}`, name: `작업 ${index}번`, cwd: index % 2 ? "/work/billing" : "/work/shop",
+  updatedAt: now - index * 3_600, status: index === 8 || index === 9 ? { type: "active", activeFlags: [] } : { type: "idle" } }));
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method, params) {
+    if (method === "thread/list") return { result: { data: params.archived ? [] : data, nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/search") return { result: { data: [], nextCursor: null } };
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...data.find(({ id }) => id === params.threadId), turns: [] } } };
+    if (method === "thread/turns/list") return { result: { data: [], nextCursor: null, backwardsCursor: null } };
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(10_000);
+  const palette = page.getByTestId("palette"), input = palette.getByRole("textbox");
+  const openPalette = async () => { await page.keyboard.press("ControlOrMeta+k"); await input.waitFor(); };
+  const lines = () => palette.locator("li button > span:not(.palette-hint):not(.status-mark)").allInnerTexts();
+  const title = page.getByTestId("gateway-info");
+  await page.getByTestId("thread-entry").filter({ hasText: "작업 0번" }).click({ timeout: 30_000 });
+  await page.getByText("아직 메시지가 없습니다.").waitFor();
+  const status = (threadId, type) => gateway.sendAppServerNotification("thread/status/changed", { threadId, status: type === "active" ? { type, activeFlags: [] } : { type } });
+  gateway.sendServerRequest("local", { id: "approval-1", method: "item/commandExecution/requestApproval",
+    params: { threadId: "thread-9", turnId: "turn", itemId: "command", startedAtMs: Date.now(), command: "npm test", cwd: "/work/billing", reason: null } });
+  // 7번은 보지 않는 동안 끝난다.
+  status("thread-7", "active");
+  status("thread-7", "idle");
+  await page.getByTestId("thread-entry").filter({ hasText: "작업 7번" }).getByText("읽지 않음").waitFor();
+  await page.getByTestId("thread-entry").filter({ hasText: "작업 9번" }).getByText("승인", { exact: true }).waitFor();
+
+  await openPalette();
+  assert.deepEqual((await lines()).slice(0, 7), ["작업 9번", "작업 7번", "작업 8번", "작업 1번", "작업 2번", "작업 3번", "새 스레드"],
+    "threads that wait for the person come first, then the running and the recent ones; the open thread is left out");
+  assert.deepEqual(await palette.getByRole("heading").allInnerTexts(), ["스레드", "명령"]);
+  assert.equal(await palette.getByRole("img", { name: "승인 대기" }).count(), 1);
+  // 명령 창이 열려 있는 동안 상태가 바뀌어도 고른 줄은 그대로이다.
+  status("thread-8", "idle");
+  await page.getByTestId("thread-entry").filter({ hasText: "작업 8번" }).getByText("읽지 않음").waitFor();
+  assert.deepEqual((await lines()).slice(0, 3), ["작업 9번", "작업 7번", "작업 8번"], "lines do not move while the palette is open");
+  await page.keyboard.press("Enter");
+  await title.getByText("작업 9번").waitFor();
+  console.log("PASS the palette starts with the threads that wait for the person");
+
+  await openPalette();
+  await input.fill("번 billing");
+  assert.deepEqual((await lines()).slice(0, 2), ["작업 9번", "작업 7번"], "a folder name narrows the threads");
+  assert.equal((await lines()).some((line) => line === "작업 2번"), false);
+  assert.deepEqual(await palette.getByRole("heading").allInnerTexts(), []);
+  await input.fill("새 스레드");
+  assert.equal((await lines())[0], "새 스레드");
+  console.log("PASS a search finds commands, and threads by name and folder");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}

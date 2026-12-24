@@ -6,12 +6,15 @@ import { Icon, type IconName } from "../design/icons";
 import type { Panel } from "../extensions/panelDefinitions";
 import { openCommitActions } from "../git/openCommitActions";
 import { nextAttentionPlace, type AttentionPlace } from "../kernel/attentionNavigation";
-import { currentFleet } from "../kernel/fleetFeed";
+import { currentFleet, useFleetItems } from "../kernel/fleetFeed";
 import { type ConversationSearch, openConversationSearch } from "../session/conversationSearch";
 import { groupThreadsByCwd } from "../session/desktopSession";
 import { useDesktopStore } from "../session/desktopStore";
 import { MOD_KEY, openPanel, openSettings, showHome, showView, togglePanel, toggleDotsCloud, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
-import { allThreads, folderName } from "../sidebar/threadStatus";
+import { StatusMark } from "../sidebar/Sidebar";
+import { attentionThreads, resumeOrder } from "../sidebar/threadAttention";
+import { useThreadMarks } from "../sidebar/threadMarks";
+import { folderName, inOrder, type ThreadMark } from "../sidebar/threadStatus";
 
 interface PaletteEntry {
   id: string;
@@ -20,11 +23,15 @@ interface PaletteEntry {
   hint: string;
   /** 대화 내용에서 찾은 줄이다. */
   snippet?: string;
+  /** 스레드의 상태이다. 할 일이 없는 스레드에는 없다. */
+  mark?: ThreadMark;
   matches?(needle: string): boolean;
   run(): void;
 }
 
 const PALETTE_LIMIT = 50;
+/** 글을 쓰기 전에 명령 위에 보일 스레드의 수이다. */
+const PALETTE_THREADS = 6;
 
 /**
  * 명령 표의 id 마다 renderer 가 하는 일이다 (#2840). 표에 없는 동작은 여기에 없다. 메뉴가 맡는 명령(확대, 새 창)은 main 이
@@ -142,6 +149,17 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion 
   clientVersion: string; panels: readonly Panel[]; onOpenThread(threadId: string): void; startChat(mode: "chat" | "goal"): void;
 }) {
   const folders = useDesktopStore((state) => state.folders);
+  const marks = useThreadMarks();
+  const items = useFleetItems();
+  const live = useMemo(() => resumeOrder(attentionThreads(folders, marks, items)), [folders, marks, items]);
+  // 명령 창이 열려 있는 동안은 순서를 지킨다. 상태가 바뀌어 줄이 움직이면 Enter 가 다른 스레드를 연다.
+  const [order] = useState(() => live.map(({ thread }) => thread.id));
+  const threads = useMemo(() => [...live].sort(inOrder(order, ({ thread }) => thread.id)).map<PaletteEntry>(({ thread, mark }) => ({
+    id: thread.id, icon: "message", label: thread.title, hint: folderName(thread.cwd), run: () => onOpenThread(thread.id), ...(mark !== "idle" && { mark }),
+    matches: (needle) => needle.split(/\s+/).every((word) => `${thread.title} ${folderName(thread.cwd)}`.toLowerCase().includes(word)),
+  })), [live, order, onOpenThread]);
+  // 지금 보는 스레드로는 갈 일이 없다.
+  const [here] = useState(() => (useUiStore.getState().view === "thread" ? useDesktopStore.getState().openThreadId : null));
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const list = useRef<HTMLUListElement>(null);
@@ -161,11 +179,14 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion 
     const dots: PaletteEntry[] = [{ id: "dots-cloud", icon: "sparkle", label: "Dots 켜기 / 끄기", hint: "", run: () => void toggleDotsCloud() }];
     const tools = panels.filter(({ id }) => !COMMANDS.some((spec) => spec.id === id))
       .map<PaletteEntry>(({ id, icon, label }) => ({ id, icon, label: `${label} 패널`, hint: "", run: () => togglePanel(id) }));
-    const threads = allThreads(folders).map<PaletteEntry>((thread) => ({ id: thread.id, icon: "message", label: thread.title, hint: folderName(thread.cwd), run: () => onOpenThread(thread.id) }));
+    const commands = [...paletteCommands(onOpenThread), ...tools, ...chat, ...dots];
     const needle = query.trim().toLowerCase();
-    return [...paletteCommands(onOpenThread), ...tools, ...chat, ...dots, ...threads]
+    if (!needle) return [...threads.filter(({ id }) => id !== here).slice(0, PALETTE_THREADS), ...commands];
+    return [...commands, ...threads]
       .filter((entry) => entry.label.toLowerCase().includes(needle) || entry.matches?.(needle)).slice(0, PALETTE_LIMIT);
-  }, [folders, query, onOpenThread, startChat, panels]);
+  }, [threads, here, query, onOpenThread, startChat, panels]);
+  /** 글을 쓰기 전에 스레드 다음에 오는 첫 명령의 자리이다. */
+  const firstCommand = term ? -1 : named.findIndex(({ id }) => id === PALETTE_ORDER[0]);
   // 이름은 대개 첫 글이다. 이름으로 찾은 스레드의 첫 글에서 찾은 줄은 다시 보이지 않는다.
   const found = useMemo(() => (hits ?? []).filter((hit) => !named.some(({ id }) => id === hit.thread.id) || !inFirstMessage(hit)).map((hit) => searchEntry(hit, term, onOpenThread)), [hits, named, term, onOpenThread]);
   const entries = [...named, ...found];
@@ -206,8 +227,10 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion 
           {entries.map((entry, index) => (
             <li key={entry.id}>
               {index === named.length && <h4 className="palette-heading">대화 내용</h4>}
+              {index === 0 && firstCommand > 0 && <h4 className="palette-heading">스레드</h4>}
+              {index === firstCommand && index > 0 && <h4 className="palette-heading">명령</h4>}
               <button type="button" className={index === cursor ? "selected" : undefined} onMouseMove={() => setCursor(index)} onClick={() => run(entry)}>
-                <Icon name={entry.icon} />
+                {entry.mark ? <StatusMark mark={entry.mark} /> : <Icon name={entry.icon} />}
                 {entry.snippet ? <span className="palette-found"><span className="palette-title">{entry.label}</span><Snippet text={entry.snippet} term={term} /></span> : <span>{entry.label}</span>}
                 <span className="palette-hint">{entry.hint}</span>
               </button>

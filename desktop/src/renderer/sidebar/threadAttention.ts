@@ -21,6 +21,11 @@ const FALLBACK: Record<ThreadMark, { group: Group; reason: string }> = {
   idle: { group: "rest", reason: "최근 스레드" },
 };
 
+/** 이어서 할 순서이다: 내 차례, 읽을 것, 작업 중, 나머지. 묶음 안에서는 최근 것이 앞이다. */
+export function resumeOrder(rows: readonly AttentionThread[]): AttentionThread[] {
+  return ATTENTION_GROUPS.flatMap((group) => rows.filter((row) => row.group === group.id));
+}
+
 export function attentionThreads(
   folders: readonly WorkspaceFolder[],
   marks: ThreadMarkSource,

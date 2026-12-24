@@ -9,7 +9,7 @@ import { isWorkspaceBaseCommit, UnconfirmedWorkspaceThread } from "../session/is
 import { useUiStore } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
 import { useThreadMarks } from "../sidebar/threadMarks";
-import { ATTENTION_GROUPS, attentionThreads } from "../sidebar/threadAttention";
+import { attentionThreads, resumeOrder } from "../sidebar/threadAttention";
 import { folderName, relativeAge } from "../sidebar/threadStatus";
 import { Slot } from "../slots";
 import type { GatewayRequest } from "../work/notionHub";
@@ -62,10 +62,7 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
   const folders = useDesktopStore((state) => state.folders);
   const marks = useThreadMarks();
   const items = useFleetItems();
-  const recent = useMemo(() => {
-    const rows = attentionThreads(folders, marks, items);
-    return ATTENTION_GROUPS.flatMap(group => rows.filter(row => row.group === group.id)).slice(0, RECENT_COUNT);
-  }, [folders, marks, items]);
+  const recent = useMemo(() => resumeOrder(attentionThreads(folders, marks, items)).slice(0, RECENT_COUNT), [folders, marks, items]);
   const options = [...new Set([...(homeCwd ? [homeCwd] : []), ...folders.map((folder) => folder.cwd)]), CHOOSE_FOLDER];
   const choose = (value: string) => {
     if (value !== CHOOSE_FOLDER) {
