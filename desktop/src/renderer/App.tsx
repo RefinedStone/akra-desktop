@@ -14,7 +14,7 @@ import { panelForExtension, registeredPanel } from "./extensions/registry";
 import { useFeedbackOpen } from "./conversation/DiffFeedbackSelection";
 import { PanelTabs } from "./views/PanelTabs";
 import { ToolMenu, useToolPins } from "./views/ToolMenu";
-import { panels as PANELS, isPanelId } from "./extensions/panelDefinitions";
+import { availablePanels, panels as PANELS, isPanelId } from "./extensions/panelDefinitions";
 import { STORAGE_EVIDENCE_EVENT, isStorageReference, queueStorageEvidence, clearStorageEvidence } from "./storage/storageEvidence";
 import type { AkraReference } from "../shared/akraReference";
 import { submitAgentAnswer } from "./conversation/agentAnswerSubmission";
@@ -266,7 +266,7 @@ function TopBar({ goalVisible, tree, documentCount, changedDocumentCount, onNavi
   const paused = useUiStore(state => state.panel === "review" && state.reviewLayout === "conversation");
   const pinned = useToolPins();
   const dotShown = useDotJobs((state) => state.status !== null);
-  const tools = PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (id !== "dot-jobs" || dotShown) && (id !== "goal" || goalVisible) && (!panelForExtension(id) || enabledExtensions.includes(id)));
+  const tools = availablePanels({ goal: goalVisible, delegation: delegationEnabled, dotJobs: dotShown, extensions: enabledExtensions });
   // 열린 패널의 이름은 패널 머리의 탭에 있다. 위 막대에는 고정한 도구와 알릴 것이 있는 도구만 둔다.
   const visible = ({ id }: typeof PANELS[number]) => id === "review"
     || pinned.pins.includes(id) || (id === "docs" && !!documentCount)
@@ -423,7 +423,7 @@ function RightPanel({ goalVisible, panel, maximized, allowReviewSplit, delegatio
   const zoom = useZoomFactor(panelZoomScope(panel));
   const agentOpened = useAgentUi((state) => state.openedPanel === panel);
   const dotShown = useDotJobs((state) => state.status !== null);
-  const tools = PANELS.filter(({ id }) => (id !== "delegation" || delegationEnabled) && (id !== "dot-jobs" || dotShown || id === panel) && (id !== "goal" || goalVisible) && (!panelForExtension(id) || enabledExtensions.includes(id)));
+  const tools = availablePanels({ goal: goalVisible, delegation: delegationEnabled, dotJobs: dotShown || panel === "dot-jobs", extensions: enabledExtensions });
   return (
     <aside className="right-panel" inert={paused} style={paused ? { display: "none" } : maximized ? undefined : { width }} data-testid="right-panel" data-panel={panel} data-maximized={maximized}>
       {!maximized && <div className="resize-handle" onPointerDown={startResize} />}
@@ -1469,7 +1469,8 @@ export function App() {
       </div>
       {chatStart && chatSession && <NewChatDialog start={chatStart} session={chatSession}
         create={createChat} close={() => setChatStart(null)} />}
-      {overlay === "palette" && <CommandPalette startChat={startChat} onOpenThread={openThread} />}
+      {overlay === "palette" && <CommandPalette startChat={startChat} onOpenThread={openThread}
+        panels={availablePanels({ goal: goalVisible, delegation: delegationEnabled, dotJobs: useDotJobs.getState().status !== null, extensions: enabledExtensions })} />}
       {overlay === "shortcuts" && <ShortcutsDialog />}
       {overlay === "settings" && <SettingsDialog chatSetup={setup && {
         label: setup === "goal" ? "목표 시작" : "ChatGPT로 대화",

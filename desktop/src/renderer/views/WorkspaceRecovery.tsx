@@ -3,6 +3,8 @@ import { useDesktopStore } from "../session/desktopStore";
 import type { GatewayRequest } from "../work/notionHub";
 import { readWorkspaceInventory, workspaceRecoveryReason, type WorkspaceInventoryPage } from "../session/workspaceInventory";
 
+const STATE_LABEL = { preparing: "준비 중", prepared: "준비됨", preserved: "보존됨" } as const;
+
 export function WorkspaceRecovery({ cwd, request }: { readonly cwd: string; readonly request: GatewayRequest }) {
   const connection = useDesktopStore(state => state.connection);
   const [opened, setOpened] = useState(false);
@@ -31,11 +33,9 @@ export function WorkspaceRecovery({ cwd, request }: { readonly cwd: string; read
       {page && <>
         {page.items.length === 0 && <p role="status">저장된 격리 공간이 없습니다.</p>}
         {page.items.map(item => <article key={item.record.requestId} className="recovery-entry" data-testid="workspace-recovery-entry">
-          <strong>{item.record.requestId}</strong>
-          <span style={{ overflowWrap: "anywhere" }}>{item.record.workspaceDir}</span>
-          <span style={{ overflowWrap: "anywhere" }}>{item.record.branch}</span>
-          <span className="muted">준비 상태: {item.record.state} · 정리 보류 · 작업 공간 보존</span>
-          <span className="muted">현재 HEAD: {item.currentHead ?? "확인 불가"}</span>
+          <strong style={{ overflowWrap: "anywhere" }}>{item.record.branch}</strong>
+          <span className="muted" style={{ overflowWrap: "anywhere" }}>{item.record.workspaceDir}</span>
+          <span className="muted" title={item.currentHead ?? undefined}>{STATE_LABEL[item.record.state]} · {item.currentHead ? `현재 커밋 ${item.currentHead.slice(0, 7)}` : "현재 커밋을 확인할 수 없음"} · 자동으로 지우지 않습니다</span>
           {item.record.reason && <p>{workspaceRecoveryReason(item.record.reason)}</p>}
           <ul>{item.reasons.map(reason => <li key={reason}>{workspaceRecoveryReason(reason)}</li>)}</ul>
         </article>)}

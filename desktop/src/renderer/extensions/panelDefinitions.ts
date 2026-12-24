@@ -40,4 +40,8 @@ export type ExtensionPanelId = typeof extensionPanels[number]["id"];
 export type RegisteredPanelId = ExtensionPanelId | typeof lazyCorePanels[number]["id"];
 export const panelForExtension = (id: string | null) => extensionPanels.find(panel => panel.id === id);
 export const registeredPanel = (id: string | null) => [...extensionPanels, ...lazyCorePanels].find(panel => panel.id === id);
+/** 지금 쓸 수 있는 패널이다. 도구 메뉴, 패널 탭, 팔레트가 같이 쓴다. */
+export const availablePanels = (on: { goal: boolean; delegation: boolean; dotJobs: boolean; extensions: readonly string[] }): readonly Panel[] =>
+  panels.filter(({ id }) => (id !== "goal" || on.goal) && (id !== "delegation" || on.delegation) && (id !== "dot-jobs" || on.dotJobs)
+    && (!panelForExtension(id) || on.extensions.includes(id)));
 export const isPanelId = (id: unknown): id is PanelId => typeof id === "string" && panels.some(panel => panel.id === id);

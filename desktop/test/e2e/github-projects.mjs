@@ -1,6 +1,7 @@
 // 화면 시험 (R11): 빌드한 앱을 가짜 Gateway 에 붙여 GitHub Project 패널을 확인한다. gh 와 git 은 쓰지 않는다. main 의
 // GitHub IPC 응답을 가짜로 바꾼다. Project 를 저장하고, 현재 저장소로 거르고, 이슈를 넘기면 그 저장소의 폴더가
 // 고른 상태로 새 스레드의 입력창이 채워진다. 다른 저장소의 이슈는 폴더를 고르지 않는다. 턴은 만들지 않는다.
+// GitHub 의 내 PR 도 같은 규칙으로 넘긴다. 팔레트는 다른 이름으로도 명령을 찾는다.
 import { clickTool } from "./fixtures/toolMenu.mjs";
 import { createRequire } from "node:module";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -32,8 +33,12 @@ const check = (name, ok) => {
 const app = await electron.launch({ executablePath: electronPath, args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
 try {
   await app.evaluate(({ ipcMain }) => {
-    for (const channel of ["akra:github-project", "akra:github-repository", "akra:github-summary"]) ipcMain.removeHandler(channel);
-    ipcMain.handle("akra:github-summary", () => ({ login: "fixture", myPullRequests: [], reviewRequests: [] }));
+    for (const channel of ["akra:github-project", "akra:github-repository", "akra:github-summary", "akra:github-review-prompt"]) ipcMain.removeHandler(channel);
+    const pull = (number, repository, checks, unresolvedThreads) => ({ number, title: `PR ${number}`, url: `https://github.com/${repository}/pull/${number}`, repository, isDraft: false, updatedAt: "", author: null, checks, reviewDecision: null, unresolvedThreads });
+    ipcMain.handle("akra:github-summary", () => ({ login: "fixture", reviewRequests: [], myPullRequests: [
+      pull(21, "sample/widgets", "FAILURE", 0), pull(22, "sample/lib", "SUCCESS", 2), pull(23, "sample/widgets", "SUCCESS", 0),
+    ] }));
+    ipcMain.handle("akra:github-review-prompt", (_event, url) => `Prompt for ${url}`);
     const issue = (number, repository, status) => ({ kind: "issue", title: `Issue ${number}`, url: `https://github.com/${repository}/issues/${number}`, repository, number, status });
     ipcMain.handle("akra:github-project", (_event, project) => {
       if (project !== "sample/1") throw new Error(`Unexpected project ${project}`);
@@ -57,7 +62,16 @@ try {
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
 
-  await clickTool(page, "work-toggle");
+  // 팔레트의 이름에는 "linear" 가 없다.
+  await page.keyboard.press("ControlOrMeta+KeyK");
+  const palette = page.getByTestId("palette");
+  await palette.getByRole("textbox").fill("linear");
+  check("the palette finds the work panel by a word that is not in its name", (await palette.getByRole("button").count()) === 1);
+  await page.keyboard.press("Enter");
+  const pulls = page.getByTestId("github-pull");
+  await pulls.first().waitFor({ timeout: 10_000 });
+  check("a PR with failed CI or open reviews can be handed off, a clean PR cannot",
+    (await Promise.all([0, 1, 2].map((index) => pulls.nth(index).getByTestId("github-hand-off").count()))).join() === "1,1,0");
   await page.getByTestId("projects-toggle").click();
   const panel = page.getByTestId("github-project-panel");
   await panel.getByTestId("github-project-form").waitFor({ timeout: 10_000 });
@@ -96,6 +110,19 @@ try {
   check("hand-off of another repository's issue fills the composer", await waitForDraft("Shared body of sample/lib#3 for no folder"));
   check("hand-off of another repository's issue leaves the folder to choose", !(await page.locator(".home-pickers").innerText()).includes("/work/example-app"));
   check("hand-off does not send the message", !gateway.receivedMethods.includes("turn/start"));
+
+  await page.getByTestId("github-toggle").click();
+  await pulls.nth(1).getByTestId("github-hand-off").click();
+  check("hand-off of another repository's PR leaves the folder to choose", await waitForDraft("Prompt for https://github.com/sample/lib/pull/22")
+    && !(await page.locator(".home-pickers").innerText()).includes("/work/example-app"));
+  await pulls.first().getByTestId("github-hand-off").click();
+  check("hand-off of a PR picks the folder of its repository", await waitForDraft("Prompt for https://github.com/sample/widgets/pull/21")
+    && (await page.locator(".home-pickers").innerText()).includes("/work/example-app"));
+  await page.getByTestId("projects-toggle").click();
+  await clickTool(page, "work-toggle");
+  await clickTool(page, "work-toggle");
+  check("the work panel opens on the source used last", await panel.isVisible());
+  await panel.getByTestId("github-project-item").first().waitFor({ timeout: 10_000 });
 
   await filter.selectOption({ label: "전체" });
   console.log("--- projects panel text ---");

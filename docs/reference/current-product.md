@@ -1134,8 +1134,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
 - Desktop panel navigation (plan 48): the right-panel header shows the tabs that fit its width. The selected tab
   is always shown, and "+N" opens the other panels in a searchable menu. The top-bar "도구" menu and the tabs use
   the same groups and order (`panelDefinitions.ts`). The top bar shows the review button, the pinned tools, and
-  the tools with something to report (documents, tech blog). The command palette opens every core panel except
-  "dot 일" and "목표". "위임" opens Tunnel while delegation is off.
+  the tools with something to report (documents, tech blog). The command palette opens every panel that is
+  available now (`availablePanels`) and also finds commands by their id and by common words such as "linear" or
+  "다크 모드" (`desktop/src/shared/commands.ts`). "위임" opens Tunnel while delegation is off.
 - Desktop installed skills (#2383): the "스킬" panel lists installed skills, one row per runtime, host
   (`local` only), install scope, and install path. Codex rows come from `skills/list`; Claude Code rows
   come from `~/.claude/skills` and `<work folder>/.claude/skills` on disk (install state only). Only a
@@ -1692,6 +1693,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   worth a notification. The default mode is "only when no app window has focus"
   (`desktop/src/shared/settings.ts`, `desktop/src/main/appSettings.ts`,
   `desktop/src/renderer/views/SettingsDialog.tsx`).
+  The "업무" side panel opens on the source used last. Its "GitHub" view hands off a PR with failed CI checks or
+  unresolved review threads: the composer of a new thread gets the failed check names and links and the comments,
+  and the folder whose `origin` is the PR's repository (`desktop/src/main/githubService.ts`).
   The "Notion" view of the "업무" side panel reads the `notion` server of the
   MCP hub through `akra/mcp/*`: recently viewed pages, search, open in the browser (https Notion hosts
   only), and hand-off that fills the new-thread screen's composer with the page (`desktop/src/renderer/work/`).
