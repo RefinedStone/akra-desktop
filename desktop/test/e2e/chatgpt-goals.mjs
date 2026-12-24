@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { _electron as electron } from "playwright-core";
 import * as fake from "../fake-gateway/fakeGateway.ts";
+import { closeApp } from "./fixtures/closeApp.mjs";
 import { acceptConfirms } from "./fixtures/confirm.mjs";
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -713,10 +714,9 @@ try {
   assert.equal(manualAttempts, 1);
   console.log("PASS Plan 40 restores verified progress, recovery history and stop after Desktop and fake Gateway restart");
 } finally {
-  if (app) {
-    const exited = new Promise(resolve => app.process().once("exit", resolve));
-    for (const win of app.windows()) await win.close();
-    await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 10_000))]);
+  if (app && !(await closeApp(app))) {
+    console.error("FAIL the app exits after closing its windows");
+    process.exitCode = 1;
   }
   if (gateway) await gateway.close();
   rmSync(userData, { recursive: true, force: true, maxRetries: 5 });

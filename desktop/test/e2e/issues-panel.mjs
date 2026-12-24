@@ -1,6 +1,7 @@
 // 화면 시험 (#2539): 이슈 목록은 가짜 저장소 커널이 준 표시와 순서를 그대로 사용한다.
 // 숨긴 Electron 창과 임시 userData만 쓰며 실제 모델, GitHub, 브라우저는 호출하지 않는다.
 // AKRA_QA_SCREENSHOT=<png>이면 목록·최대화·상세·정책 오류 증거를 같은 경로 접두사로 저장한다.
+import { closeApp } from "./fixtures/closeApp.mjs";
 import { clickTool } from "./fixtures/toolMenu.mjs";
 import { createRequire } from "node:module";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -668,20 +669,8 @@ try {
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {
-  // 현재 시험이 연 창만 닫는다. app.close()로 Electron을 강제 종료하지 않는다.
-  if (app && app.process().exitCode === null) {
-    const exited = new Promise((resolve) => app.process().once("exit", resolve));
-    for (const window of app.windows()) await window.close();
-    let timer;
-    const closed = await Promise.race([
-      exited.then(() => true),
-      new Promise((resolve) => { timer = setTimeout(() => resolve(false), 10_000); }),
-    ]);
-    clearTimeout(timer);
-    if (!closed) {
-      check("the hidden test application exits after closing its windows", false);
-      app.process().kill();
-    }
+  if (app && app.process().exitCode === null && !(await closeApp(app))) {
+    check("the hidden test application exits after closing its windows", false);
   }
   await gateway.close();
   await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });

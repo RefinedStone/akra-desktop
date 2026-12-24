@@ -62,7 +62,7 @@ try {
   for (let step = 0; step < 5; step += 1) await page.keyboard.press("ArrowRight");
   await page.keyboard.type("@main");
   await page.getByTestId("mention-list").waitFor({ timeout: 5_000 });
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("End");
   await page.waitForTimeout(400);
   check("moving the caret out of the mention closes the list", (await page.getByTestId("mention-list").count()) === 0);
   check("the text after the mention stays", (await input.inputValue()) === tail, await input.inputValue());

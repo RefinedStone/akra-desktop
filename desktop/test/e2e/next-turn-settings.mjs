@@ -1,10 +1,12 @@
 // Real Electron UI with a synthetic Gateway. No provider or model process is used.
+import { closeApp } from "./fixtures/closeApp.mjs";
 import { closePop, openPop, option } from "./fixtures/composerBar.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { _electron as electron } from "playwright-core";
 
@@ -37,7 +39,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [
   appServer(method, params) {
     if (method === "model/list") {
       catalogRequests.push(params);
-      if (unavailable) return { error: { code: -32601, message: "synthetic catalog unavailable" } };
+      if (unavailable) return { error: { code: -32601, message: "synthetic catalog unavailable" }, replyAfter: delay(500) };
       return { result: params.cursor === "models-page-2"
         ? { data: [model(modelId, "검증 전용 모델", ["medium", "high"])], nextCursor: null }
         : { data: [model("gpt-6-luna", "기존 대화 모델", ["low"]), model("hidden-test-model", "숨긴 모델", ["low"], true)], nextCursor: "models-page-2" } };
@@ -116,16 +118,18 @@ try {
   await models.getByRole("button", { name: "목록 새로 고침", exact: true }).click();
   await models.getByRole("status").filter({ hasText: "목록을 확인하지 못했습니다" }).waitFor();
   assert.equal(await models.locator("[data-value]:enabled").count(), 0);
-  // 키보드: Escape 로 닫으면 포커스가 단추로 돌아온다.
+  // 키보드: Escape 로 닫으면 포커스가 단추로 돌아온다. 읽는 동안 꺼진 새로 고침 단추는 포커스를 잃으므로, 포커스가 창 밖에 있어도 닫힌다.
+  assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
   await page.keyboard.press("Escape");
   await models.waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-testid")), "next-turn-model");
   assert.equal(starts().length, 2);
   console.log("PASS paged supported models/efforts, pending/current separation, unchanged steer, queued start options, inheritance/reset and catalog failure; no model calls");
 } finally {
-  const exited = new Promise(resolve => app.process().once("exit", resolve));
-  for (const window of app.windows()) await window.close();
-  await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 10_000))]);
+  if (!(await closeApp(app))) {
+    console.error("FAIL the app exits after closing its windows");
+    process.exitCode = 1;
+  }
   await gateway.close();
   rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
 }
