@@ -347,7 +347,7 @@ fn build_router(state: AdminAppState) -> Router {
     /*
      * browser route와 API route를 하나의 table에 둔다.
      * 두 surface는 같은 planning operation을 노출하지만 transport contract가 다르다.
-     * pages.rs는 form field, redirect, HTMX fragment를 다루고 api.rs는 JSON body와 x-csrf-token header를 다룬다.
+     * pages.rs는 form field와 redirect를 다루고 api.rs는 JSON body와 x-csrf-token header를 다룬다.
      * route registration을 한곳에 모으면 새 operation을 추가할 때 HTML/JSON 양쪽 노출 여부를 같은 diff에서 검토할 수 있다.
      */
     Router::new()
