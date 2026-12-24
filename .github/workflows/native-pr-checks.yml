@@ -90,9 +90,11 @@ jobs:
           node-version: 22
 
       # Before the tests: parallel test files run cargo and rustc, and rustup would install the pinned
-      # toolchain in each of them at the same time.
+      # toolchain in each of them at the same time. The components are those of rust-toolchain.toml.
       - name: Install Rust metadata toolchain
         uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff # 1.95.0
+        with:
+          components: rustfmt, clippy
 
       - name: Test CI and agent planning policy
         run: node --test scripts/*.test.mjs
