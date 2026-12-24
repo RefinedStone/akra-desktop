@@ -1674,6 +1674,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   for the UI, the conversation, code and diffs, and the terminal (10–24 px); OS notifications (off, only when
   no app window has focus, always) and their sound; sleep prevention (off, only while a turn runs, always).
   main validates the values, saves them in `userData/app-settings.json`, and sends them to every window.
+  If this file or `browser-settings.json` cannot be read, the app uses the defaults, and the next save first renames
+  the old file to `<name>.corrupt-<time>` (`desktop/src/main/unreadableSettings.ts`).
   Sleep prevention uses Electron `powerSaveBlocker` (`prevent-app-suspension`); each main window reports if it
   has a running turn. For dot replies only "off" applies; Desktop still decides by itself when a dot reply is
   worth a notification. The default mode is "only when no app window has focus"

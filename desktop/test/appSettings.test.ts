@@ -1,5 +1,5 @@
 // 앱 설정의 계산이다 (plan 26 U2): 검증, 저장, 알림과 잠자기 방지의 판정, 글자 크기 토큰, 설정 찾기.
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -33,6 +33,8 @@ describe("app settings", () => {
       const changed = mergeSettings(DEFAULT_SETTINGS, { keepAwake: "on", conversationDetail: "detailed", fonts: { reading: 17 } });
       saveAppSettings(path, changed);
       expect(loadAppSettings(path)).toEqual(changed);
+      const kept = readdirSync(directory).filter((name) => name.startsWith("app-settings.json.corrupt-"));
+      expect(kept.map((name) => readFileSync(join(directory, name), "utf8"))).toEqual(["{broken"]);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

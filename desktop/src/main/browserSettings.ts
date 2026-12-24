@@ -3,6 +3,7 @@
 import { readFile, rename, writeFile } from "node:fs/promises";
 
 import type { BrowserPreset, BrowserProfile, BrowserSettings } from "../shared/bridge";
+import { keepUnreadable, noteUnreadable } from "./unreadableSettings";
 
 const PROFILE_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const MAX_NAME = 60;
@@ -72,7 +73,8 @@ export function validateSettings(input: unknown): BrowserSettings {
 export async function loadSettings(path: string): Promise<BrowserSettings> {
   try {
     return validateSettings(JSON.parse(await readFile(path, "utf8")));
-  } catch {
+  } catch (error) {
+    noteUnreadable(path, error);
     return DEFAULT_SETTINGS;
   }
 }
@@ -105,6 +107,7 @@ export function saveSettings(path: string, input: unknown, writer: BrowserSettin
   const current = previous.catch(() => undefined).then(async () => {
     const temporary = `${path}.tmp`;
     await writer.write(temporary, `${JSON.stringify(settings, null, 2)}\n`);
+    keepUnreadable(path);
     await writer.replace(temporary, path);
     return settings;
   });
