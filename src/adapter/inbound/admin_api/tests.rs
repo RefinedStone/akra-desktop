@@ -3655,7 +3655,11 @@ async fn admin_html_draft_routes_render_editor_and_validation_responses() {
         .await
         .expect("draft save should be served");
     assert_eq!(saved.status(), StatusCode::OK);
-    assert!(text_body(saved).await.contains("draft saved"));
+    // 저장의 답은 화면 전체이다: 알림, 다시 낼 수 있는 폼, 방금 낸 글이 함께 있다.
+    let saved_body = text_body(saved).await;
+    assert!(saved_body.contains("draft saved"));
+    assert!(saved_body.contains(&format!("action=\"{save_uri}\"")));
+    assert!(saved_body.contains("HTML draft round trip"));
 
     let validated = router
         .clone()
