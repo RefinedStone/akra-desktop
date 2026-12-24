@@ -1080,14 +1080,7 @@ impl PrReviewGithubPort for GithubReviewPollerAdapter {
             None,
             MAX_DIFF_BYTES,
         )?;
-        if output.status.code() == Some(63) {
-            return Ok(None);
-        }
-        let diff = review_http_body(output, 200)?;
-        if diff.len() > MAX_DIFF_BYTES {
-            return Ok(None);
-        }
-        Ok(Some(String::from_utf8(diff.to_vec())?))
+        review_diff(output)
     }
 
     fn write_comment(
@@ -1165,6 +1158,23 @@ fn review_pull_endpoint(target: &GithubPullRequestTarget) -> Result<String> {
         "/repos/{}/pulls/{}",
         target.repository, target.number
     ))
+}
+
+/// `None` means that a later read of the same head cannot give a diff either.
+fn review_diff(output: Output) -> Result<Option<String>> {
+    if output.status.code() == Some(63) {
+        return Ok(None);
+    }
+    // GitHub answers 406 when the PR has too many files or lines for the diff media type.
+    let refused = format!("{VALIDATION_HTTP_STATUS_MARKER}406");
+    if output.status.success() && output.stdout.ends_with(refused.as_bytes()) {
+        return Ok(None);
+    }
+    let diff = review_http_body(output, 200)?;
+    if diff.len() > MAX_DIFF_BYTES {
+        return Ok(None);
+    }
+    Ok(String::from_utf8(diff).ok())
 }
 
 fn review_http_body(mut output: Output, status: u16) -> Result<Vec<u8>> {
@@ -1585,6 +1595,33 @@ mod validation_http_tests {
             GithubPrValidationErrorClass::AuthenticationBlocked
         );
         assert!(!hidden_private_repository.message.contains("secret detail"));
+    }
+}
+
+#[cfg(test)]
+mod review_diff_tests {
+    use super::{Output, VALIDATION_HTTP_STATUS_MARKER, review_diff};
+
+    fn answer(status: u16, body: &[u8]) -> Output {
+        let marker = format!("{VALIDATION_HTTP_STATUS_MARKER}{status}");
+        Output {
+            status: Default::default(),
+            stdout: [body, marker.as_bytes()].concat(),
+            stderr: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_diff_that_no_later_read_can_give_is_not_an_error() {
+        assert_eq!(
+            review_diff(answer(200, b"+ change\n")).unwrap().as_deref(),
+            Some("+ change\n")
+        );
+        assert_eq!(review_diff(answer(406, b"{}")).unwrap(), None);
+        assert_eq!(review_diff(answer(200, b"+ caf\xe9\n")).unwrap(), None);
+        for status in [403, 429, 502] {
+            assert!(review_diff(answer(status, b"{}")).is_err(), "{status}");
+        }
     }
 }
 
