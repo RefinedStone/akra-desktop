@@ -48,6 +48,7 @@ function preview(text) {
 export function answerIssue(method, params) {
   issue.requests.push({ method, params });
   if (method === "akra/issue/open") {
+    if (issue.failOpen) throw new Error("synthetic open failure");
     return {
       ...issue.remote,
       editBasis: fieldHash(issue.remote),
@@ -90,8 +91,11 @@ export function answerIssue(method, params) {
     if (params.editBasis.sha256 !== fieldHash(issue.remote).sha256) return { status: "conflict" };
     if (current.markers.length > 0 && !params.sharedCopyOnly) return { status: "held", intent: { intentId: "held-1", state: "held" } };
     // 쓰기는 되었지만 답을 잃은 경우이다.
+    // `loseAnswer` 는 답을 잃은 뒤 기록에 남는 상태이다. `unsent` 는 보내기 전에 실패한 것이다.
+    if (issue.loseAnswer === "unsent") throw new Error("synthetic failure before the write");
     issue.remote = current.sharedCopy;
-    issue.intent = { intentId: "intent-1", state: "needs_confirmation" };
+    issue.published = (issue.published ?? 0) + 1;
+    issue.intent = { intentId: `intent-${issue.published}`, state: issue.loseAnswer ?? "needs_confirmation" };
     if (issue.loseAnswer) throw new Error("synthetic lost answer");
     return { status: "needs_confirmation", intent: issue.intent };
   }
