@@ -10,15 +10,18 @@ export interface IssueDecisionCardsProps {
   decisions: readonly IssueDecisionRequestState[];
   asOfUnixMs?: number | null;
   busy: boolean;
+  /** 다시 읽는 중이다. 쓰던 답만 남기고 서버의 과거 질문과 선택지는 숨긴다. */
+  stale?: boolean;
   drafts: ReadonlyMap<string, IssueDecisionDraft>;
   onDraftChange(key: string, draft: IssueDecisionDraft): void;
   onAnswer(decisionId: string, option: string, note: string, criteria?: TaskAcceptanceCriterion[]): Promise<void>;
 }
 
 /** 질문·선택지·권고는 현재 공개 정책을 통과한 서버 표시값만 사용한다. */
-function DecisionCard({ request, busy, asOfUnixMs, state = request.state, reason, answerBy, onAnswer, draft = EMPTY_ISSUE_DECISION_DRAFT, onDraftChange }: {
+function DecisionCard({ request, busy, stale = false, asOfUnixMs, state = request.state, reason, answerBy, onAnswer, draft = EMPTY_ISSUE_DECISION_DRAFT, onDraftChange }: {
   request: IssueDecisionRequestState;
   busy: boolean;
+  stale?: boolean;
   asOfUnixMs?: number | null;
   state?: string;
   reason?: string;
@@ -48,51 +51,53 @@ function DecisionCard({ request, busy, asOfUnixMs, state = request.state, reason
     <section className="issues-decision-card" data-testid="issue-decision-card" data-decision-id={request.id} data-state={state} aria-label={heading}>
       <div className="issues-decision-heading">
         <strong>{heading}</strong>
-        <span className="issues-status" data-status={state}>{arbiterWait ? "사람 답변 대기" : delivery && open ? "사람 승인 대기" : ISSUE_DECISION_STATE_LABEL[state] ?? state}</span>
+        {!stale && <span className="issues-status" data-status={state}>{arbiterWait ? "사람 답변 대기" : delivery && open ? "사람 승인 대기" : ISSUE_DECISION_STATE_LABEL[state] ?? state}</span>}
       </div>
-      <p className="issues-decision-question" data-testid="issue-decision-question">{request.question}</p>
-      {arbiterWait && <div className="issues-inline-notice muted" data-testid="issue-arbiter-wait" data-reason={arbiterWait.reason}>
-        <p>{ISSUE_ARBITER_WAIT_TEXT[arbiterWait.reason]}</p>
-        <p>사람의 답변을 기다립니다. 아래에서 답변을 선택할 수 있습니다.</p>
-      </div>}
-      {answerOrigin && <p className="issues-inline-notice muted" data-testid="issue-decision-origin">{answerOrigin}</p>}
-      {delivery && <div className="issues-delivery-review" data-testid="issue-delivery-review">
-        <p>{open ? "이 변경에 대한 사람의 답변을 기다립니다." : "이 결정에서 검토한 변경 범위입니다."}</p>
-        <ul className="issues-reasons" aria-label="결과 제출 검토 이유">
-          {delivery.reasons.map((reason) => <li key={reason.code} data-testid="issue-delivery-reason" data-reason={reason.code}>{reason.label}</li>)}
-        </ul>
-        <dl className="issues-facts">
-          <div><dt>비교 기준 커밋</dt><dd><code data-testid="issue-delivery-base">{delivery.baseSha}</code></dd></div>
-          <div><dt>제출 대상 커밋</dt><dd><code data-testid="issue-delivery-source">{delivery.sourceSha}</code></dd></div>
-          <div><dt>변경 파일</dt><dd data-testid="issue-delivery-files">{delivery.files}</dd></div>
-          <div><dt>변경 줄</dt><dd data-testid="issue-delivery-lines">{delivery.lines}</dd></div>
-        </dl>
-      </div>}
-      {deadline && <p className="issues-inline-notice muted" data-testid="issue-decision-deadline">
-        응답 기한 <time dateTime={deadline.dueAt}>{issueDeadlineDateLabel(deadline.dueAt)}</time>
-        {open && <>
-          {" · "}<span data-testid="issue-decision-remaining">{deadline.remaining}{deadline.asOf && <> (<time dateTime={deadline.asOf}>{issueDeadlineDateLabel(deadline.asOf)}</time> 조회 기준)</>}</span>{" "}
-          <span data-testid="issue-decision-timeout">{deadline.afterDeadline}</span>
-        </>}
-      </p>}
-      {reason && <p className="issues-inline-notice muted" data-testid="issue-decision-reason">{reason}</p>}
-      <fieldset disabled={busy || !open} className="issues-decision-options">
-        <legend className="sr-only">답변 선택</legend>
-        {request.options.map((choice) => (
-          <label key={choice.id} className="issues-decision-option" data-recommended={request.recommended === choice.id}>
-            <input type="radio" name={"issue-decision-" + request.id} value={choice.id} checked={option === choice.id} onChange={() => setOption(choice.id)} />
-            <span>
-              <span className="issues-decision-option-label">{choice.label}{request.recommended === choice.id && <span className="issues-recommended">권고</span>}</span>
-              <span className="issues-decision-effect">{choice.effect}</span>
-            </span>
-          </label>
-        ))}
-      </fieldset>
+      {!stale && <>
+        <p className="issues-decision-question" data-testid="issue-decision-question">{request.question}</p>
+        {arbiterWait && <div className="issues-inline-notice muted" data-testid="issue-arbiter-wait" data-reason={arbiterWait.reason}>
+          <p>{ISSUE_ARBITER_WAIT_TEXT[arbiterWait.reason]}</p>
+          <p>사람의 답변을 기다립니다. 아래에서 답변을 선택할 수 있습니다.</p>
+        </div>}
+        {answerOrigin && <p className="issues-inline-notice muted" data-testid="issue-decision-origin">{answerOrigin}</p>}
+        {delivery && <div className="issues-delivery-review" data-testid="issue-delivery-review">
+          <p>{open ? "이 변경에 대한 사람의 답변을 기다립니다." : "이 결정에서 검토한 변경 범위입니다."}</p>
+          <ul className="issues-reasons" aria-label="결과 제출 검토 이유">
+            {delivery.reasons.map((reason) => <li key={reason.code} data-testid="issue-delivery-reason" data-reason={reason.code}>{reason.label}</li>)}
+          </ul>
+          <dl className="issues-facts">
+            <div><dt>비교 기준 커밋</dt><dd><code data-testid="issue-delivery-base">{delivery.baseSha}</code></dd></div>
+            <div><dt>제출 대상 커밋</dt><dd><code data-testid="issue-delivery-source">{delivery.sourceSha}</code></dd></div>
+            <div><dt>변경 파일</dt><dd data-testid="issue-delivery-files">{delivery.files}</dd></div>
+            <div><dt>변경 줄</dt><dd data-testid="issue-delivery-lines">{delivery.lines}</dd></div>
+          </dl>
+        </div>}
+        {deadline && <p className="issues-inline-notice muted" data-testid="issue-decision-deadline">
+          응답 기한 <time dateTime={deadline.dueAt}>{issueDeadlineDateLabel(deadline.dueAt)}</time>
+          {open && <>
+            {" · "}<span data-testid="issue-decision-remaining">{deadline.remaining}{deadline.asOf && <> (<time dateTime={deadline.asOf}>{issueDeadlineDateLabel(deadline.asOf)}</time> 조회 기준)</>}</span>{" "}
+            <span data-testid="issue-decision-timeout">{deadline.afterDeadline}</span>
+          </>}
+        </p>}
+        {reason && <p className="issues-inline-notice muted" data-testid="issue-decision-reason">{reason}</p>}
+        <fieldset disabled={busy || !open} className="issues-decision-options">
+          <legend className="sr-only">답변 선택</legend>
+          {request.options.map((choice) => (
+            <label key={choice.id} className="issues-decision-option" data-recommended={request.recommended === choice.id}>
+              <input type="radio" name={"issue-decision-" + request.id} value={choice.id} checked={option === choice.id} onChange={() => setOption(choice.id)} />
+              <span>
+                <span className="issues-decision-option-label">{choice.label}{request.recommended === choice.id && <span className="issues-recommended">권고</span>}</span>
+                <span className="issues-decision-effect">{choice.effect}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      </>}
       {open && (
         <>
           {adoptingCriteria && <section aria-label="이슈 완료 기준 확정" data-testid="issue-criteria-adoption">
             <p>이슈의 완료 기준을 작업에 연결합니다. 검증 채널과 필수 여부를 확인한 뒤 시작하세요.</p>
-            {(request.criteria_scenarios ?? []).map((scenario, index) => {
+            {!stale && (request.criteria_scenarios ?? []).map((scenario, index) => {
               const id = "issue-criterion-" + (index + 1);
               const added = criteria.some((criterion) => criterion.id === id);
               return <label className="issues-input-label" key={id}>
@@ -117,7 +122,7 @@ function DecisionCard({ request, busy, asOfUnixMs, state = request.state, reason
           {tooLong && <p className="issues-inline-notice error" role="alert">추가 설명은 4,096바이트 이내로 적어 주세요.</p>}
           <div className="issues-decision-footer">
             <span>시스템 확인 창에서 한 번 더 확인합니다.</span>
-            <button type="button" className="issues-action-button primary" disabled={busy || !selected || tooLong || missingNote || invalidCriteria} onClick={() => void onAnswer(request.id, option, note, adoptingCriteria ? criteria : undefined)} data-testid="issue-decision-answer">{busy ? "처리 중…" : "선택 확인"}</button>
+            <button type="button" className="issues-action-button primary" disabled={busy || stale || !selected || tooLong || missingNote || invalidCriteria} onClick={() => void onAnswer(request.id, option, note, adoptingCriteria ? criteria : undefined)} data-testid="issue-decision-answer">{busy ? "처리 중…" : "선택 확인"}</button>
           </div>
         </>
       )}
@@ -125,13 +130,13 @@ function DecisionCard({ request, busy, asOfUnixMs, state = request.state, reason
   );
 }
 
-export function IssueDecisionCards({ decisions, asOfUnixMs, busy, onAnswer, drafts, onDraftChange }: IssueDecisionCardsProps) {
+export function IssueDecisionCards({ decisions, asOfUnixMs, busy, stale = false, onAnswer, drafts, onDraftChange }: IssueDecisionCardsProps) {
   if (decisions.length === 0) return null;
   return (
     <div className="issues-decisions" data-testid="issue-decisions">
       {decisions.map((request) => {
         const key = decisionDraftIdentity(request);
-        return <DecisionCard key={key} request={request} busy={busy} asOfUnixMs={asOfUnixMs} onAnswer={onAnswer} draft={drafts.get(key)} onDraftChange={(draft) => onDraftChange(key, draft)} />;
+        return <DecisionCard key={key} request={request} busy={busy} stale={stale} asOfUnixMs={asOfUnixMs} onAnswer={onAnswer} draft={drafts.get(key)} onDraftChange={(draft) => onDraftChange(key, draft)} />;
       })}
     </div>
   );

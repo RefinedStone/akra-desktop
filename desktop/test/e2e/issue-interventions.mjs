@@ -424,22 +424,34 @@ try {
   const beforeDraftCommands = draftCommandCounts();
   const beforeDraftDialogs = await app.evaluate(() => globalThis.issueInterventionFixture.dialogs.length);
   const refreshDrafts = async (description) => {
+    // 쓰던 칸은 조회 중에도 같은 요소로 남는다. 포커스와 커서가 그대로라 이어서 쓸 수 있다.
+    const note = currentCard().getByTestId("issue-decision-note");
+    const typed = await note.inputValue();
+    await note.focus();
+    await note.press("End");
     const held = holdNextDetailReply();
     revision++;
     gateway.sendKernelEvent(state("issues"));
     try {
       await until(() => held.requested, description + " detail request");
       await panel.getByTestId("issues-detail-loading").waitFor();
-      assert.equal(await currentCard().count(), 0, "stale server decisions stay hidden while the reply is held");
+      assert.equal(await currentCard().getByTestId("issue-decision-question").count(), 0, "stale server decisions stay hidden while the reply is held");
+      assert.equal(await currentCard().locator("input").count(), 0, "stale options stay hidden while the reply is held");
+      assert.equal(await note.evaluate((field) => field === document.activeElement), true, "a refresh keeps the focus in the answer field");
+      await page.keyboard.type("+");
+      assert.equal(await note.inputValue(), typed + "+", "typing goes on while the reply is held");
+      await page.keyboard.press("Backspace");
+      assert.equal(await currentCard().getByTestId("issue-decision-answer").isDisabled(), true, "a stale decision cannot be answered");
       assert.equal(await panel.getByTestId("issues-shared-copy").count(), 0);
       assert.equal(await panel.getByTestId("issues-detail-original").count(), 0, "a stale detail cannot open a native restore target");
-      assert.equal(await panel.getByTestId("issue-steer-message").count(), 0);
+      assert.equal(await panel.getByTestId("issue-action-steer_issue").count(), 0, "stale actions stay hidden");
+      if (await panel.getByTestId("issue-steer-message").count()) assert.equal(await panel.getByTestId("issue-steer-send").isDisabled(), true);
       assert.equal(await panel.getByTestId("issue-cancel-confirm").count(), 0);
       assert.deepEqual(draftCommandCounts(), beforeDraftCommands);
     } finally {
       held.release();
     }
-    await currentCard().waitFor();
+    await currentCard().getByTestId("issue-decision-question").waitFor();
     await until(async () => (await panel.getByTestId("issues-detail-loading").count()) === 0, description + " detail response");
   };
   await refreshDrafts("same basis");
@@ -462,7 +474,7 @@ try {
     await panel.getByTestId("issues-detail-loading").waitFor();
     assert.deepEqual(draftCommandCounts(), beforeDraftCommands);
   } finally { reminderRead.release(); }
-  await currentCard().waitFor();
+  await currentCard().getByTestId("issue-decision-question").waitFor();
   await until(async () => (await panel.getByTestId("issues-detail-loading").count()) === 0, "reminder detail response");
   await until(async () => (await page.evaluate(() => window.issueNotifications.length)) === notificationsBeforeReminder + 1, "one reminder notification");
   assert.match(await currentCard().getByTestId("issue-decision-remaining").innerText(), /2시간 남음.*조회 기준/s);
