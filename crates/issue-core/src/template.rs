@@ -8,7 +8,6 @@ use crate::issue_markdown::IssueMarkdownHeadings;
 use crate::issue_template::{
     IssueTemplateConvention, IssueTemplateFormat, IssueTemplateInputKind,
     IssueTemplateRequiredInput, IssueTemplateResolution, IssueTemplateUnsupportedInput,
-    IssueTemplateVersionCheck, check_issue_template_version,
 };
 use crate::issue_template_source_port::IssueTemplateSourcePort;
 
@@ -47,16 +46,6 @@ impl IssueTemplateService {
                 reason: format!("{error:#}"),
             },
         }
-    }
-
-    /// 게시 전에 부른다. `drafted_version` 은 초안을 쓸 때의 `IssueTemplateResolution::version` 이다.
-    pub fn check_draft_version(
-        &self,
-        workspace_dir: &str,
-        template_path: Option<&str>,
-        drafted_version: Option<&str>,
-    ) -> IssueTemplateVersionCheck {
-        check_issue_template_version(drafted_version, &self.resolve(workspace_dir, template_path))
     }
 }
 
@@ -264,7 +253,7 @@ mod tests {
     use super::{IssueTemplateService, parse_issue_template};
     use crate::issue_template::{
         IssueTemplateConvention, IssueTemplateFormat, IssueTemplateInputKind,
-        IssueTemplateRequiredInput, IssueTemplateResolution, IssueTemplateVersionCheck,
+        IssueTemplateRequiredInput, IssueTemplateResolution,
     };
     use crate::issue_template_source_port::IssueTemplateSourcePort;
 
@@ -500,33 +489,6 @@ body:
         ));
     }
 
-    #[test]
-    fn a_draft_needs_review_when_the_template_changed_before_publish() {
-        let drafted = parse_issue_template("bug.md", "## Summary\n");
-        let service = |contents| {
-            IssueTemplateService::new(Arc::new(FixedIssueTemplateSource {
-                contents: Some(contents),
-                unreadable: false,
-            }))
-        };
-
-        assert_eq!(
-            service("## Summary\n").check_draft_version(
-                "/workspace",
-                Some("bug.md"),
-                drafted.version()
-            ),
-            IssueTemplateVersionCheck::Unchanged
-        );
-        assert!(matches!(
-            service("## Summary\n## Impact\n").check_draft_version(
-                "/workspace",
-                Some("bug.md"),
-                drafted.version()
-            ),
-            IssueTemplateVersionCheck::ReviewRequired { .. }
-        ));
-    }
     #[test]
     fn markdown_templates_share_fence_rules_and_preserve_csharp_labels() {
         for body in [
