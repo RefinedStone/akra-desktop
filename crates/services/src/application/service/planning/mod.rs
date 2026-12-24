@@ -110,7 +110,6 @@ pub use self::runtime::facade::{
 pub use self::runtime::intake::{
     LocalPromptTaskDraftGenerator, PlanningTaskIntakeCommitResult, PlanningTaskIntakeDraft,
     PlanningTaskIntakeProposal, PlanningTaskIntakeRequest, PlanningTaskIntakeValidationError,
-    PlanningTaskIntakeValidationService,
 };
 pub use self::runtime::manual_intake::{
     ManualPromptIntakeOutcome, ManualPromptIntakeRequest, ManualPromptMainSessionHandoff,

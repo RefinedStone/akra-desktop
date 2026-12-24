@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
@@ -20,7 +19,7 @@ use crate::application::service::planning::task_mutation::{
 use crate::domain::planning::PriorityQueueService;
 use crate::domain::planning::RESULT_OUTPUT_FILE_PATH;
 use crate::domain::planning::{
-    DirectionCatalogDocument, DirectionState, PlanningWorkspaceFiles, PriorityQueueTask,
+    DirectionCatalogDocument, PlanningWorkspaceFiles, PriorityQueueTask,
     TASK_AUTHORITY_FORMAT_VERSION, TaskAuthorityDocument, TaskDefinition, TaskMutationProvenance,
     task_authority_format_version_supported,
 };
@@ -102,98 +101,6 @@ impl PlanningTaskIntakeValidationError {
     // public service method는 anyhow error를 반환하지만, test는 structured validation code를 직접 검증한다.
     fn into_anyhow(self) -> anyhow::Error {
         anyhow!("{}", self.message)
-    }
-}
-
-#[derive(Clone, Default)]
-// generated draft가 mutation preview layer로 넘어가기 전 검사하는 stateless validator다.
-pub struct PlanningTaskIntakeValidationService;
-impl PlanningTaskIntakeValidationService {
-    pub fn new() -> Self {
-        Self
-    }
-
-    /*
-     * generated draft를 accepted direction/task authority에 맞춰 검증한다. mutation preview 전 generator mistake를 잡는
-     * 단계이며, blank field, inactive/unknown direction, priority bound, duplicate id, existing task를 가리키지
-     * 않는 dependency/blocker link를 여기서 차단한다.
-     */
-    pub fn validate_draft(
-        &self,
-        request: &PlanningTaskIntakeRequest,
-        draft: &PlanningTaskIntakeDraft,
-        directions: &DirectionCatalogDocument,
-        task_authority: &TaskAuthorityDocument,
-    ) -> std::result::Result<(), PlanningTaskIntakeValidationError> {
-        if normalize_prompt(&request.raw_prompt).is_empty() {
-            return Err(PlanningTaskIntakeValidationError::new(
-                "blank_prompt",
-                "Type a task prompt before previewing runtime intake.",
-            ));
-        }
-        if draft.task.title.trim().is_empty() {
-            return Err(PlanningTaskIntakeValidationError::new(
-                "blank_title",
-                "Generated task title is blank.",
-            ));
-        }
-        if draft.task.description.trim().is_empty() {
-            return Err(PlanningTaskIntakeValidationError::new(
-                "blank_description",
-                "Generated task description is blank.",
-            ));
-        }
-        let direction = directions
-            .directions
-            .iter()
-            .find(|direction| direction.id.trim() == draft.task.direction_id.trim())
-            .ok_or_else(|| {
-                PlanningTaskIntakeValidationError::new(
-                    "unknown_direction",
-                    format!(
-                        "Task direction `{}` is not in direction authority.",
-                        draft.task.direction_id.trim()
-                    ),
-                )
-            })?;
-        if direction.state != DirectionState::Active {
-            return Err(PlanningTaskIntakeValidationError::new(
-                "inactive_direction",
-                format!(
-                    "Task direction `{}` is not active; select an active direction or configure one in the planning controls first.",
-                    direction.id.trim()
-                ),
-            ));
-        }
-        let effective_priority = draft.task.combined_priority();
-        if !(0..=100).contains(&draft.task.base_priority)
-            || !(-100..=100).contains(&draft.task.dynamic_priority_delta)
-            || !(0..=100).contains(&effective_priority)
-        {
-            return Err(PlanningTaskIntakeValidationError::new(
-                "invalid_priority",
-                "Runtime intake priority must stay within 0..100 after delta.",
-            ));
-        }
-        let existing_task_ids = task_authority
-            .tasks
-            .iter()
-            .map(|task| task.id.trim().to_string())
-            .collect::<HashSet<_>>();
-        let task_id = draft.task.id.trim();
-        if existing_task_ids.contains(task_id) {
-            return Err(PlanningTaskIntakeValidationError::new(
-                "duplicate_task_id",
-                format!("Generated task id `{task_id}` already exists."),
-            ));
-        }
-        for dependency_id in &draft.task.depends_on {
-            validate_task_link("dependency", task_id, dependency_id, &existing_task_ids)?;
-        }
-        for blocker_id in &draft.task.blocked_by {
-            validate_task_link("blocker", task_id, blocker_id, &existing_task_ids)?;
-        }
-        Ok(())
     }
 }
 
@@ -433,35 +340,6 @@ fn task_intake_repair_guidance(first_failure: &str) -> &'static str {
     "Next action: run `akra doctor <workspace>` to inspect the workspace."
 }
 
-// generated dependency/blocker link는 existing task만 가리킬 수 있고 draft 자기 자신은 가리킬 수 없다.
-fn validate_task_link(
-    link_kind: &'static str,
-    task_id: &str,
-    target_task_id: &str,
-    existing_task_ids: &HashSet<String>,
-) -> std::result::Result<(), PlanningTaskIntakeValidationError> {
-    let normalized = target_task_id.trim();
-    if normalized.is_empty() {
-        return Err(PlanningTaskIntakeValidationError::new(
-            "blank_task_link",
-            format!("Generated task has a blank {link_kind}."),
-        ));
-    }
-    if normalized == task_id {
-        return Err(PlanningTaskIntakeValidationError::new(
-            "self_reference",
-            format!("Generated task `{task_id}` cannot reference itself as a {link_kind}."),
-        ));
-    }
-    if !existing_task_ids.contains(normalized) {
-        return Err(PlanningTaskIntakeValidationError::new(
-            "missing_task_link",
-            format!("Generated task references unknown {link_kind} `{normalized}`."),
-        ));
-    }
-    Ok(())
-}
-
 // generated draft를 mutation service input shape로 변환한다.
 fn create_input_from_draft(draft: &PlanningTaskIntakeDraft) -> PlanningTaskCreateInput {
     PlanningTaskCreateInput {
@@ -521,12 +399,9 @@ fn build_preview_lines(draft: &PlanningTaskIntakeDraft) -> Vec<String> {
 #[cfg(test)]
 // shared fixture는 sibling intake test에 공개해 generator와 validator expectation을 맞춘다.
 pub(super) mod tests {
-    use chrono::{TimeZone, Utc};
-
     use super::{
-        LocalPromptTaskDraftGenerator, PlanningTaskIntakeGenerationRequest,
-        PlanningTaskIntakeRequest, PlanningTaskIntakeValidationError,
-        PlanningTaskIntakeValidationService, required_workspace_body, task_intake_repair_guidance,
+        PlanningTaskIntakeRequest, PlanningTaskIntakeValidationError, required_workspace_body,
+        task_intake_repair_guidance,
     };
 
     use crate::application::port::outbound::planning_workspace_port::PlanningWorkspaceLoadRecord;
@@ -534,7 +409,7 @@ pub(super) mod tests {
     use crate::domain::planning::RESULT_OUTPUT_FILE_PATH;
     use crate::domain::planning::{
         DirectionCatalogDocument, DirectionDefinition, DirectionState, QueueIdleConfig,
-        TaskAuthorityDocument, TaskMutationProvenance,
+        TaskMutationProvenance,
     };
 
     // active direction 두 개를 두어 generator test가 inactive noise 없이 default direction selection을 검증하게 한다.
@@ -577,146 +452,12 @@ pub(super) mod tests {
         }
     }
 
-    fn draft_for(prompt: &str) -> super::PlanningTaskIntakeDraft {
-        LocalPromptTaskDraftGenerator::new()
-            .generate(&PlanningTaskIntakeGenerationRequest {
-                intake_request: &request(prompt),
-                directions: &directions(),
-                generated_at: Utc.with_ymd_and_hms(2026, 4, 24, 1, 2, 3).unwrap(),
-                collision_suffix: None,
-            })
-            .expect("draft should generate")
-    }
-
     #[test]
     fn validation_error_converts_to_user_facing_anyhow_message() {
         let error =
             PlanningTaskIntakeValidationError::new("custom", "custom intake failure").into_anyhow();
 
         assert_eq!(error.to_string(), "custom intake failure");
-    }
-
-    #[test]
-    // validator test는 가장 중요한 pre-preview guardrail을 하나의 compact fixture에 고정한다.
-    fn validation_rejects_blank_prompt_duplicate_ids_and_priority_bounds() {
-        let directions = directions();
-        let existing_request = request("Existing task");
-        let generated_at = Utc.with_ymd_and_hms(2026, 4, 24, 1, 2, 3).unwrap();
-        let draft = LocalPromptTaskDraftGenerator::new()
-            .generate(&PlanningTaskIntakeGenerationRequest {
-                intake_request: &existing_request,
-                directions: &directions,
-                generated_at,
-                collision_suffix: None,
-            })
-            .expect("draft should generate");
-        let validation = PlanningTaskIntakeValidationService::new();
-        let mut ledger = TaskAuthorityDocument {
-            version: 1,
-            tasks: vec![draft.task.clone()],
-        };
-        let duplicate = validation
-            .validate_draft(&existing_request, &draft, &directions, &ledger)
-            .expect_err("duplicate id should reject");
-        assert_eq!(duplicate.code, "duplicate_task_id");
-
-        ledger.tasks.clear();
-        let blank = validation
-            .validate_draft(&request("   "), &draft, &directions, &ledger)
-            .expect_err("blank prompt should reject");
-        assert_eq!(blank.code, "blank_prompt");
-        let mut invalid_priority = draft.clone();
-        invalid_priority.task.base_priority = 101;
-        let priority = validation
-            .validate_draft(&existing_request, &invalid_priority, &directions, &ledger)
-            .expect_err("priority should reject");
-        assert_eq!(priority.code, "invalid_priority");
-    }
-
-    #[test]
-    fn validation_rejects_blank_generated_fields_and_direction_edges() {
-        let directions = directions();
-        let request = request("Create intake validation coverage");
-        let validation = PlanningTaskIntakeValidationService::new();
-        let ledger = TaskAuthorityDocument {
-            version: 1,
-            tasks: Vec::new(),
-        };
-        let draft = draft_for("Create intake validation coverage");
-
-        let mut blank_title = draft.clone();
-        blank_title.task.title = "  ".to_string();
-        let error = validation
-            .validate_draft(&request, &blank_title, &directions, &ledger)
-            .expect_err("blank generated title should reject");
-        assert_eq!(error.code, "blank_title");
-
-        let mut blank_description = draft.clone();
-        blank_description.task.description = "\n ".to_string();
-        let error = validation
-            .validate_draft(&request, &blank_description, &directions, &ledger)
-            .expect_err("blank generated description should reject");
-        assert_eq!(error.code, "blank_description");
-
-        let mut unknown_direction = draft.clone();
-        unknown_direction.task.direction_id = "missing-direction".to_string();
-        let error = validation
-            .validate_draft(&request, &unknown_direction, &directions, &ledger)
-            .expect_err("unknown generated direction should reject");
-        assert_eq!(error.code, "unknown_direction");
-
-        let mut paused_directions = directions.clone();
-        for direction in &mut paused_directions.directions {
-            if direction.id == draft.task.direction_id {
-                direction.state = DirectionState::Paused;
-            }
-        }
-        let error = validation
-            .validate_draft(&request, &draft, &paused_directions, &ledger)
-            .expect_err("inactive generated direction should reject");
-        assert_eq!(error.code, "inactive_direction");
-    }
-
-    #[test]
-    fn validation_rejects_bad_dependency_and_blocker_links() {
-        let directions = directions();
-        let request = request("Create task link validation coverage");
-        let validation = PlanningTaskIntakeValidationService::new();
-        let draft = draft_for("Create task link validation coverage");
-        let mut existing = draft.task.clone();
-        existing.id = "existing-task".to_string();
-        let ledger = TaskAuthorityDocument {
-            version: 1,
-            tasks: vec![existing],
-        };
-
-        let mut blank_dependency = draft.clone();
-        blank_dependency.task.depends_on = vec!["  ".to_string()];
-        let error = validation
-            .validate_draft(&request, &blank_dependency, &directions, &ledger)
-            .expect_err("blank dependency should reject");
-        assert_eq!(error.code, "blank_task_link");
-
-        let mut self_dependency = draft.clone();
-        self_dependency.task.depends_on = vec![draft.task.id.clone()];
-        let error = validation
-            .validate_draft(&request, &self_dependency, &directions, &ledger)
-            .expect_err("self dependency should reject");
-        assert_eq!(error.code, "self_reference");
-
-        let mut missing_blocker = draft.clone();
-        missing_blocker.task.blocked_by = vec!["missing-task".to_string()];
-        let error = validation
-            .validate_draft(&request, &missing_blocker, &directions, &ledger)
-            .expect_err("missing blocker should reject");
-        assert_eq!(error.code, "missing_task_link");
-
-        let mut valid_links = draft;
-        valid_links.task.depends_on = vec!["existing-task".to_string()];
-        valid_links.task.blocked_by = vec!["existing-task".to_string()];
-        validation
-            .validate_draft(&request, &valid_links, &directions, &ledger)
-            .expect("existing dependency and blocker should validate");
     }
 
     #[test]
