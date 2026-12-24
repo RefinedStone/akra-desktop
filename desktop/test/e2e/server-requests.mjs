@@ -56,8 +56,8 @@ const cases = [
     name: "long command",
     method: "item/commandExecution/requestApproval",
     params: { startedAtMs: 0, cwd: "/work/example-app", reason: "moves the tables", command: Array.from({ length: 80 }, (_, index) => `node migrate.mjs --table orders_${index}`).join("\n") },
-    answer: async (card, page) => {
-      const allow = card.getByTestId("approval-accept"), more = card.getByTestId("approval-more"), box = page.getByTestId("approvals");
+    answer: async (card) => {
+      const allow = card.getByTestId("approval-accept"), more = card.getByTestId("approval-more"), box = card.getByTestId("approval-body");
       // 실제로 누를 수 있는 자리인지 본다. 스크롤 영역 밖에 있거나 다른 것에 가려지면 그 자리에 단추가 없다.
       const reachable = () => allow.evaluate((button) => {
         const { left, top, height } = button.getBoundingClientRect();
@@ -71,6 +71,35 @@ const cases = [
       await allow.click();
     },
     expected: { decision: "accept" },
+  },
+  {
+    name: "two long commands",
+    method: "item/commandExecution/requestApproval",
+    params: { startedAtMs: 0, cwd: "/work/example-app", reason: "first", command: Array.from({ length: 13 }, (_, index) => `node first.mjs --step ${index}`).join("\n") },
+    additionalRequests: [{ id: "second-command", method: "item/commandExecution/requestApproval",
+      params: { startedAtMs: 0, cwd: "/work/example-app", reason: "second", command: Array.from({ length: 60 }, (_, index) => `node second.mjs --step ${index}`).join("\n") } }],
+    answer: async (_card, page) => {
+      const box = page.getByTestId("approvals"), second = page.getByTestId("approval").nth(1);
+      await second.waitFor();
+      // 단추가 그 카드의 제목이나 명령의 첫 줄을 덮으면 무엇을 허용하는지 알 수 없다.
+      const covered = await box.evaluate(async (element) => {
+        const found = [];
+        for (let top = 0; top <= element.scrollHeight - element.clientHeight + 20; top += 20) {
+          element.scrollTop = top;
+          await new Promise(requestAnimationFrame);
+          for (const card of element.querySelectorAll("[data-testid=approval]")) {
+            const button = card.querySelector("[data-testid=approval-accept]").getBoundingClientRect(), first = card.querySelector(".approval-command").getBoundingClientRect();
+            if (button.top < card.getBoundingClientRect().top + 60 || button.top < Math.min(first.top + 20, first.bottom)) found.push(top);
+          }
+        }
+        return found;
+      });
+      check("the answer buttons never cover the title or the command of their own card", covered.length === 0, `scroll positions ${covered}`);
+      await second.getByTestId("approval-accept").click();
+      await page.getByTestId("approval").filter({ hasText: "second.mjs" }).waitFor({ state: "detached" });
+      await page.getByTestId("approval-decline").click();
+    },
+    expectedById: (first) => ({ [first]: { decision: "decline" }, "second-command": { decision: "accept" } }),
   },
   {
     name: "permissions",

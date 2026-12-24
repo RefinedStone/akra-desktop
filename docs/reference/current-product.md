@@ -1132,8 +1132,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   profile for the turn or session, decline grants nothing), tool questions (`item/tool/requestUserInput`),
   and MCP elicitation (`mcpServer/elicitation/request`; form fields of string, number, integer, boolean,
   and enum types, or a URL to visit). A form with a field type Desktop cannot draw offers only decline and
-  cancel. In a long command or file change the answer buttons stay in view while the content scrolls, and the
-  card says that there is more below. `serverRequest/resolved` removes a card that another connection answered. Any other server
+  cancel. The content of a long command or file change scrolls inside its card. The title and the answer
+  buttons stay in view, and the card says when there is more below. `serverRequest/resolved` removes a card that another connection answered. Any other server
   request is refused with `-32601`, and Desktop shows a notice that names the method.
 - Desktop composer bar (plan 47): an open local conversation keeps its controls inside the composer. "+" attaches
   a file line range, images, or related documents; attached ranges show as cards above the text. The bar shows
