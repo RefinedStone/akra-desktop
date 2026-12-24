@@ -10,10 +10,11 @@ The arrows below are **compile-time source dependencies** (`A -> B` means A impo
 owned by B). They are not the order in which a command executes:
 
 ```text
-adapter/inbound/{cli,gateway,admin_api,telegram_bot} -> application inbound ports and domain/core contracts
+adapter/inbound/{cli,gateway,admin_api,telegram_bot} -> kernel_protocol, application inbound ports and domain/core contracts
+kernel_protocol -> core + application ports + domain
 application services -> inbound ports + outbound ports + domain
 adapter/outbound -> application ports + domain
-composition -> core + application + adapter/outbound
+composition -> kernel_protocol + core + application + adapter/outbound
 ```
 
 The normal client **runtime flow** is:
@@ -38,6 +39,7 @@ pre-refactor call sites, writers, test obligations and criteria for extracting a
 | --- | --- | --- |
 | `adapter/inbound` | input mapping, rendering, local focus/editor/selection state | domain policy, durable task truth, dispatch policy |
 | `core` | framework-free client runtime: command/event/effect/completion flow, process-local client state, projections, snapshots | business/domain authority, TUI/HTTP/Telegram types, application services, or concrete DB/Git/filesystem adapters |
+| `kernel_protocol` | `akra/kernel/*` wire types and their conversion to and from core types; inbound adapters and composition both use it | transport, application services, composition, or adapters |
 | `application/service` (package `akra-services`) | implementations of inbound use cases, orchestration, ordering gates, transactions, control-plane handles | widgets, terminal events, transport DTOs |
 | `application/port/inbound` (package `akra-ports`) | adapter-facing use-case interfaces plus request/response contracts | service implementations, transport-specific mapping |
 | `application/port/outbound` (package `akra-ports`) | integration capabilities required by application services | service implementations, concrete integration details |
@@ -46,7 +48,9 @@ pre-refactor call sites, writers, test obligations and criteria for extracting a
 | `adapter/outbound` (package `akra-outbound`) | app-server, DB, filesystem, Git, GitHub, and Telegram integration | business policy |
 | `composition` | dependency construction and concrete wiring | domain decisions |
 
-Mapping stays in adapters. Policy stays in domain or application services. Inbound adapters retain
+Mapping stays in adapters and `kernel_protocol`. Only the two files that assemble the Gateway process
+(`production.rs` and `production/gateway_startup.rs`) reach an inbound adapter from composition; the
+architecture suite rejects a third one. Policy stays in domain or application services. Inbound adapters retain
 only inbound port capabilities; composition injects service/use-case implementations behind those
 traits. Cross-adapter stream contracts live at the application boundary instead of inside a service
 implementation; concrete integration capabilities remain outbound ports. The CLI and Telegram
