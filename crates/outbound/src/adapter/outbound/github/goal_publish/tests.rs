@@ -187,6 +187,12 @@ fn lost_reply_and_no_exact_marker_never_authorize_another_create() {
 }
 
 #[test]
+fn a_shortened_title_does_not_end_with_a_space() {
+    let long = format!("{} tail", "a".repeat(119));
+    assert_eq!(title(&long).unwrap(), "a".repeat(119));
+}
+
+#[test]
 fn rejects_sensitive_public_fields_and_untrusted_repository_names() {
     for value in [
         "key ghp_abcdefghijklmnop",
