@@ -141,6 +141,15 @@ pub trait ParallelModeRuntimePort: Send + Sync {
         true
     }
 
+    // True only with proof that the owner and every worker process that it started are gone.
+    fn process_owner_and_children_have_exited(
+        &self,
+        _process_id: u32,
+        _start_identity: &str,
+    ) -> bool {
+        false
+    }
+
     fn ensure_git_execution_safe(&self, _path: &Path) -> Result<(), String> {
         Err("guarded Git execution is unavailable in this runtime".to_string())
     }

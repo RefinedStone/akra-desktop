@@ -317,8 +317,8 @@ pub struct ParallelModeSlotLeaseSnapshot {
         deserialize_with = "deserialize_lease_generation"
     )]
     pub lease_generation: Option<String>,
-    // Startup recovery releases a Leased slot only after this owner exits. Legacy leases
-    // without an owner keep the age rule.
+    // The process that runs this lease. Recovery releases the slot only after this owner exits.
+    // Legacy Leased slots without an owner keep the age rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_process: Option<ParallelModeSlotLeaseOwnerProcess>,
 }

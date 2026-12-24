@@ -453,6 +453,9 @@ impl ParallelModeService {
 
         let previous_lease = lease.clone();
         lease.state = ParallelModeSlotLeaseState::Running;
+        // 재시작한 Gateway 가 같은 slot 에서 turn 을 시작하면 소유자도 바뀐다. 죽은 이전 소유자를 남기면 정리가
+        // 살아 있는 turn 의 worktree 를 옮긴다.
+        lease.owner_process = current_lease_owner_process(self.parallel_runtime.as_ref());
         // Running 전이는 idempotent하게 유지한다. 중복 event가 elapsed 기준을 갱신하면 UI가
         // 작업 시간을 짧게 보이게 되고 timeout 판단도 흔들릴 수 있다.
         if lease.running_started_at.is_none() {

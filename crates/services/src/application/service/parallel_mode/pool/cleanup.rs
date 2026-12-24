@@ -18,6 +18,7 @@ use std::ffi::OsString;
 
 use super::super::git_sequence::{GitCommandStep, GitCommandStepReport, run_git_sequence};
 use super::super::readiness::{command_succeeds_with_runtime, run_command_with_runtime};
+use super::super::session_detail::record_official_completion_failed_session_detail;
 use super::super::{
     branch_exists, current_timestamp, record_cleaned_session_detail,
     record_failed_start_dispatch_block, record_failed_start_session_detail,
@@ -266,8 +267,20 @@ pub(super) fn recover_interrupted_completion_slots(
             continue;
         };
         let session_key = lease.session_key();
-        // These failures are written only after the worker's confirmed terminal receipt.
+        // An epoch-closed failure is written only after the worker's confirmed terminal receipt. A
+        // running session qualifies only when its owner process and its children are proven gone.
         // Other failed or running sessions may still have a writer or need their original path.
+        let detail = projection.session_details.iter().find(|detail| {
+            detail.session_key == session_key
+                && detail.task_id == lease.task_id
+                && detail.slot_id == lease.slot_id
+                && detail.agent_id == lease.agent_id
+                && detail.branch_name == lease.branch_name
+                && detail.worktree_path == lease.worktree_path
+                && detail.lease_started_at == lease.leased_at
+        });
+        let interrupted = detail
+            .is_some_and(ParallelModeAgentSessionDetailSnapshot::official_completion_interrupted);
         if lease.slot_id != slot_id
             || lease.state != ParallelModeSlotLeaseState::Running
             || lease.running_started_at.is_none()
@@ -275,16 +288,8 @@ pub(super) fn recover_interrupted_completion_slots(
                 .branch_name
                 .starts_with(&format!("{AKRA_AGENT_BRANCH_PREFIX}/{slot_id}/"))
             || projection.invalid_slot_leases.contains(&slot_id)
-            || !projection.session_details.iter().any(|detail| {
-                detail.session_key == session_key
-                    && detail.task_id == lease.task_id
-                    && detail.slot_id == lease.slot_id
-                    && detail.agent_id == lease.agent_id
-                    && detail.branch_name == lease.branch_name
-                    && detail.worktree_path == lease.worktree_path
-                    && detail.lease_started_at == lease.leased_at
-                    && detail.official_completion_interrupted()
-            })
+            || !(interrupted
+                || detail.is_some_and(|detail| running_turn_lost_its_owner(runtime, lease, detail)))
             || projection.distributor_queue_records.iter().any(|record| {
                 record.session_key == session_key
                     || (record.task_id == lease.task_id && record.queue_state.is_active())
@@ -299,7 +304,22 @@ pub(super) fn recover_interrupted_completion_slots(
             continue;
         }
 
-        match archive_interrupted_slot(runtime, context, lease, mutation_lock) {
+        let recorded = if interrupted {
+            Ok(())
+        } else {
+            record_official_completion_failed_session_detail(
+                planning_authority,
+                runtime,
+                context.repo_root,
+                context.pool_root,
+                lease,
+                ParallelModeAgentSessionDetailSnapshot::OWNER_EXITED_DURING_TURN,
+            )
+            .map(|_| ())
+        };
+        match recorded
+            .and_then(|()| archive_interrupted_slot(runtime, context, lease, mutation_lock))
+        {
             Ok(archive) => {
                 if remove_slot_lease(
                     planning_authority,
@@ -324,6 +344,18 @@ pub(super) fn recover_interrupted_completion_slots(
         }
     }
     recovered
+}
+
+fn running_turn_lost_its_owner(
+    runtime: &dyn ParallelModeRuntimePort,
+    lease: &ParallelModeSlotLeaseSnapshot,
+    detail: &ParallelModeAgentSessionDetailSnapshot,
+) -> bool {
+    detail.state_label == "running"
+        && detail.completion_state_label == "in_progress"
+        && lease.owner_process.as_ref().is_some_and(|owner| {
+            runtime.process_owner_and_children_have_exited(owner.process_id, &owner.start_identity)
+        })
 }
 
 fn archive_interrupted_slot(
