@@ -209,6 +209,11 @@ pub(super) fn block_distributor_queue_record(
 ) -> Result<String, String> {
     record.queue_state = ParallelModeQueueItemState::Blocked;
     record.integration_state = "blocked".to_string();
+    if record.recovery_note.as_deref() == Some(super::REVIEW_GATE_RECHECK_NOTE)
+        && !super::is_human_review_gate(&failure_detail)
+    {
+        record.retry_attempts = 0;
+    }
     // 최초 recovery note는 root cause를 보존하고, integration note는 가장 최근 실패를 계속 갱신한다.
     if record.recovery_note.is_none() {
         record.recovery_note = Some(failure_detail.clone());
