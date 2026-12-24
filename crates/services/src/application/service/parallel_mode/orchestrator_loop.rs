@@ -1630,6 +1630,19 @@ pub fn run_parallel_dispatch_official_completion(
         return ParallelDispatchOfficialCompletionOutcome::failed(notices);
     }
 
+    // 이 기록이 있어야 다음 pool 정리가 작업을 보관하고 slot 을 돌려준다. epoch 가 아직 열려 있으면(issue binding
+    // 일시 중지) 기록하지 않는다.
+    let record_epoch_closed = || {
+        if !turn_service.automation_epoch_is_active(
+            &request.planning_workspace_directory,
+            request.automation_epoch_id,
+        ) {
+            turn_service.mark_official_completion_failed_for_lease(
+                &request.expected_lease,
+                ParallelModeAgentSessionDetailSnapshot::EPOCH_CLOSED_AFTER_HOST_COMMIT,
+            );
+        }
+    };
     let continuation = turn_service.automatic_completion_continuation(
         &request.planning_workspace_directory,
         Some(request.automation_epoch_id),
@@ -1667,7 +1680,10 @@ pub fn run_parallel_dispatch_official_completion(
                     Err(detail) => ParallelDispatchOfficialCompletionOutcome::failed(vec![detail]),
                 }
             })
-            .unwrap_or_else(|| ParallelDispatchOfficialCompletionOutcome::failed(Vec::new()));
+            .unwrap_or_else(|| {
+                record_epoch_closed();
+                ParallelDispatchOfficialCompletionOutcome::failed(Vec::new())
+            });
         }
         Err(detail) => {
             return with_verification_commit(continuation.as_ref(), || {
@@ -1688,7 +1704,10 @@ pub fn run_parallel_dispatch_official_completion(
                 notices.push(detail);
                 ParallelDispatchOfficialCompletionOutcome::failed(notices)
             })
-            .unwrap_or_else(|| ParallelDispatchOfficialCompletionOutcome::failed(Vec::new()));
+            .unwrap_or_else(|| {
+                record_epoch_closed();
+                ParallelDispatchOfficialCompletionOutcome::failed(Vec::new())
+            });
         }
     }
 
@@ -1743,6 +1762,7 @@ pub fn run_parallel_dispatch_official_completion(
         Some(Ok(captured)) => captured,
         Some(Err(outcome)) => return outcome,
         None => {
+            record_epoch_closed();
             notices.push("자동 완료 처리가 중단되어 공식 완료 기록을 만들지 않았습니다.".into());
             return ParallelDispatchOfficialCompletionOutcome::failed(notices);
         }
@@ -1757,6 +1777,7 @@ pub fn run_parallel_dispatch_official_completion(
         &request.planning_workspace_directory,
         request.automation_epoch_id,
     ) else {
+        record_epoch_closed();
         notices.push(format!(
             "parallel official completion paused before planning refresh / task: {}",
             request.handoff_task.task_title
@@ -1791,6 +1812,7 @@ pub fn run_parallel_dispatch_official_completion(
         &request.planning_workspace_directory,
         request.automation_epoch_id,
     ) {
+        record_epoch_closed();
         notices.push(format!(
             "parallel delivery paused after planning refresh / task: {}",
             request.handoff_task.task_title

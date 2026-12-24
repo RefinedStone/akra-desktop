@@ -108,23 +108,72 @@ fn automatic_verification_dispatch_epoch_closure_stops_before_run_and_refresh() 
         )
     });
     let job = fixture.take_job();
-    let before =
-        SqlitePlanningAuthorityAdapter::load_runtime_projections(&fixture.workspace()).unwrap();
-    let before_file = fixture.session_detail_bytes();
     guard.cancel(&fixture.workspace());
     let outcome = fixture.join(completion);
     assert!(!outcome.official_completion_refresh_succeeded);
     assert_eq!(fixture.next_refresh_order(), 1);
     assert_eq!(fixture.worker.calls.load(Ordering::SeqCst), 0);
-    let after =
-        SqlitePlanningAuthorityAdapter::load_runtime_projections(&fixture.workspace()).unwrap();
-    assert_eq!(after.session_details, before.session_details);
-    assert_eq!(after.runtime_events, before.runtime_events);
-    assert_eq!(fixture.session_detail_bytes(), before_file);
     job();
     fixture.host.poll(Instant::now() + Duration::from_secs(2));
     assert_eq!(fixture.runner.runs.load(Ordering::SeqCst), 0);
     assert!(!fixture.receipt().unwrap().passed());
+    fixture.assert_interrupted_work_is_archived();
+}
+
+struct EpochClosingPlanner {
+    guard: ParallelModeAutomationGuard,
+    workspace: String,
+}
+
+impl crate::application::port::outbound::planning_worker_port::PlanningWorkerPort
+    for EpochClosingPlanner
+{
+    fn run_planning_session(
+        &self,
+        _request: crate::application::port::outbound::planning_worker_port::PlanningWorkerRequest,
+    ) -> Result<crate::application::port::outbound::planning_worker_port::PlanningWorkerResponse>
+    {
+        self.guard.cancel(&self.workspace);
+        Err(anyhow!("the planning refresh stops with its epoch"))
+    }
+}
+
+#[test]
+fn epoch_closure_during_the_planning_refresh_archives_the_committed_work() {
+    let fixture = Fixture::new("auto-dispatch-cancel-refresh");
+    let guard = ParallelModeAutomationGuard::default();
+    guard.activate(fixture.workspace(), 11);
+    let turn_service = fixture.turn_service().with_automation_guard(guard.clone());
+    let request = request(&fixture);
+    let planning = PlanningServices::from_ports(
+        Arc::new(FilesystemPlanningWorkspaceAdapter::with_repo_scoped_store(
+            fixture.authority.clone(),
+        )),
+        fixture.authority.clone(),
+        fixture.authority.clone(),
+        Arc::new(EpochClosingPlanner {
+            guard,
+            workspace: fixture.workspace(),
+        }),
+    );
+    let completion = std::thread::spawn(move || {
+        run_parallel_dispatch_official_completion(
+            &request,
+            &turn_service,
+            &planning,
+            &ParallelDispatchTurnCompleted::from_receipt(completed_receipt(
+                "auto-dispatch-cancel-refresh-turn",
+                Vec::new(),
+            ))
+            .unwrap(),
+            Some("completed before the operator paused"),
+        )
+    });
+    fixture.take_job()();
+    assert!(fixture.host.poll(Instant::now()));
+    let outcome = fixture.join(completion);
+    assert!(!outcome.official_completion_refresh_succeeded);
+    fixture.assert_interrupted_work_is_archived();
 }
 
 #[test]
@@ -160,11 +209,6 @@ fn automatic_verification_dispatch_epoch_closure_after_success_creates_no_comple
     assert!(fixture.host.poll(Instant::now()));
     at_boundary.recv_timeout(REAL_GIT_WAIT).unwrap();
     assert!(fixture.receipt().unwrap().passed());
-    let before = fixture
-        .authority
-        .load_runtime_projections(&fixture.workspace())
-        .unwrap();
-    let before_file = fixture.session_detail_bytes();
     guard.cancel(&fixture.workspace());
     release.send(()).unwrap();
     let outcome = fixture.join(completion);
@@ -172,13 +216,7 @@ fn automatic_verification_dispatch_epoch_closure_after_success_creates_no_comple
     assert!(!outcome.awaiting_user);
     assert_eq!(fixture.next_refresh_order(), 1);
     assert_eq!(fixture.worker.calls.load(Ordering::SeqCst), 0);
-    let after = fixture
-        .authority
-        .load_runtime_projections(&fixture.workspace())
-        .unwrap();
-    assert_eq!(after.session_details, before.session_details);
-    assert_eq!(after.runtime_events, before.runtime_events);
-    assert_eq!(fixture.session_detail_bytes(), before_file);
+    fixture.assert_interrupted_work_is_archived();
 }
 
 #[test]

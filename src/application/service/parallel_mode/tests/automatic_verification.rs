@@ -217,6 +217,36 @@ impl Fixture {
         fs::read(self.repo.session_detail_path(&self.lease.session_key())).ok()
     }
 
+    pub(crate) fn assert_interrupted_work_is_archived(&self) {
+        let workspace = self.workspace();
+        let before = SqlitePlanningAuthorityAdapter::load_runtime_projections(&workspace).unwrap();
+        let detail = before
+            .session_details
+            .iter()
+            .find(|detail| detail.session_key == self.lease.session_key())
+            .unwrap();
+        assert!(detail.official_completion_interrupted(), "{detail:?}");
+        assert!(before.distributor_queue_records.is_empty());
+
+        reconcile_pool_board(
+            self.authority.as_ref(),
+            &test_parallel_runtime(),
+            &workspace,
+        );
+
+        let after = SqlitePlanningAuthorityAdapter::load_runtime_projections(&workspace).unwrap();
+        assert!(!after.slot_leases.contains_key(&self.lease.slot_id));
+        let archive = self.repo.pool_root().join(format!(
+            ".interrupted-{}-{}",
+            self.lease.slot_id,
+            crate::domain::parallel_mode::stable_short_hash(&self.lease.session_key())
+        ));
+        assert_eq!(
+            fs::read_to_string(archive.join("feature.txt")).unwrap(),
+            "changed\n"
+        );
+    }
+
     pub(crate) fn assert_waiting_session(&self) {
         let tasks = self
             .authority
