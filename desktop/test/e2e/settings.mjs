@@ -117,8 +117,11 @@ try {
     await page.waitForTimeout(100);
     check(`the contents go to ${group}`, (await currentGroup()) === name && (await inBody(`settings-row-${row}`)));
   }
+  // Linux 의 숨긴 창은 요청이 없으면 프레임을 그리지 않고, 프레임이 없으면 스크롤 이벤트도 오지 않는다.
+  const drawn = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await drawn();
   await page.locator(".settings-body").evaluate((node) => { node.scrollTop = node.scrollHeight; });
-  await page.waitForTimeout(100);
+  await drawn();
   check("the contents follow the scroll", (await currentGroup()) === "확장");
   // 느린 화면에서는 목차의 이동과 다음 스크롤이 한 프레임에 합쳐져 이벤트가 하나만 온다.
   await page.getByTestId("settings-nav-screen").evaluate((node) => {
@@ -126,7 +129,7 @@ try {
     const box = document.querySelector(".settings-body");
     box.scrollTop = box.scrollHeight;
   });
-  await page.waitForTimeout(100);
+  await drawn();
   check("the contents follow a scroll in the same frame as a jump", (await currentGroup()) === "확장");
   const longText = page.getByText("서버 이름은 직접 검토·저장할 때만 바뀝니다", { exact: false });
   check("the full explanation is folded at first", (await longText.count()) === 0);
