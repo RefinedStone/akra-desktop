@@ -36,9 +36,9 @@
     "ws": "8.23.1"
   },
   "devDependencies": {
-    "@tanstack/react-virtual": "3.14.33",
-    "@types/node": "26.6.11",
-    "@types/react": "19.3.3",
+    "@tanstack/react-virtual": "3.14.34",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@types/ws": "8.18.2",
     "@vitejs/plugin-react": "6.3.1",
@@ -46,7 +46,7 @@
     "@xterm/addon-fit": "0.11.0",
     "@xterm/addon-webgl": "0.19.0",
     "@xterm/xterm": "6.0.0",
-    "electron": "45.6.0",
+    "electron": "45.6.2",
     "electron-vite": "6.0.0",
     "playwright-core": "1.65.2",
     "react": "19.3.1",
@@ -54,7 +54,7 @@
     "react-markdown": "10.1.0",
     "remark-gfm": "4.0.1",
     "typescript": "7.0.2",
-    "vite": "8.4.2",
+    "vite": "8.4.4",
     "vitest": "5.1.2",
     "zustand": "5.1.0"
   }
