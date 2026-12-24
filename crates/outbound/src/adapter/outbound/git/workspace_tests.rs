@@ -78,3 +78,33 @@ fn every_command_that_touches_files_stays_out_of_submodules() {
     assert_eq!(args[args.len() - 2..], ["switch", "--detach"]);
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[test]
+fn a_checkout_never_overwrites_an_ignored_file() {
+    let directory = temp_repository("switch-ignored");
+    commit_file(&directory, ".gitignore", "local.env\n", "base");
+    git(&directory, &["switch", "--quiet", "-c", "tracked"]);
+    std::fs::write(directory.join("local.env"), "from the branch\n").unwrap();
+    git(&directory, &["add", "--force", "local.env"]);
+    git(&directory, &["commit", "--quiet", "-m", "track"]);
+    let commit = git_text(&directory, &["rev-parse", "HEAD"]);
+    git(&directory, &["switch", "--quiet", "main"]);
+    std::fs::write(directory.join("local.env"), "my secret\n").unwrap();
+    let path = directory.to_str().unwrap();
+
+    for result in [
+        GitWorkspaceAdapter.switch_branch(path, "tracked"),
+        GitWorkspaceAdapter.switch_detached(path, &commit),
+    ] {
+        let error = result.unwrap_err().to_string();
+        assert!(
+            error.contains("ignored file would be overwritten"),
+            "{error}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(directory.join("local.env")).unwrap(),
+            "my secret\n"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&directory);
+}
