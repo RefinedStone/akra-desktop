@@ -772,6 +772,12 @@ pub(super) async fn editor_page(
     )
 }
 
+// 저장하지 못한 초안은 글로만 답한다. 편집 화면을 다시 그리면 사용자가 낸 글 대신 저장된 옛 글이 보인다.
+fn draft_failure_text(error: anyhow::Error) -> Response {
+    let failure = AdminMutationFailure::from_error(error);
+    (failure.status, failure.message).into_response()
+}
+
 pub(super) async fn create_draft_page(
     State(state): State<AdminAppState>,
     jar: CookieJar,
@@ -784,10 +790,13 @@ pub(super) async fn create_draft_page(
      */
     verify_form_csrf(&jar, &form.csrf_token)?;
     let surface = PlanningAdminSurface::from_token(form.surface.as_deref());
-    let session = state
+    let session = match state
         .facade
         .create_draft_session(form.kind, form.direction_id.as_deref())
-        .map_err(internal_server_error)?;
+    {
+        Ok(session) => session,
+        Err(error) => return Ok(draft_failure_text(error)),
+    };
     Ok(Redirect::to(&draft_editor_location(
         surface,
         &session.draft_name,
@@ -811,10 +820,13 @@ pub(super) async fn save_draft_page(
     verify_draft_name_path(&draft_name)?;
     let csrf_token = form.csrf_token.clone();
     let surface = PlanningAdminSurface::from_token(form.surface.as_deref());
-    let session = state
+    let session = match state
         .facade
         .save_draft_session(page_mutation_request(draft_name, form))
-        .map_err(internal_server_error)?;
+    {
+        Ok(session) => session,
+        Err(error) => return Ok(draft_failure_text(error)),
+    };
     render_editor_page(
         jar,
         state.facade.workspace_dir(),
@@ -839,10 +851,13 @@ pub(super) async fn validate_draft_page(
     verify_draft_name_path(&draft_name)?;
     let csrf_token = form.csrf_token.clone();
     let surface = PlanningAdminSurface::from_token(form.surface.as_deref());
-    let session = state
+    let session = match state
         .facade
         .save_draft_session(page_mutation_request(draft_name, form))
-        .map_err(internal_server_error)?;
+    {
+        Ok(session) => session,
+        Err(error) => return Ok(draft_failure_text(error)),
+    };
     render_editor_page(
         jar,
         state.facade.workspace_dir(),
@@ -920,11 +935,12 @@ pub(super) async fn reset_page(
     // reset은 api.rs와 같은 text-to-target parser를 써서 HTML control과 JSON control의 accepted label이 갈라지지 않게 한다.
     verify_form_csrf(&jar, &form.csrf_token)?;
     let request = reset_request(&form.target, form.confirm)?;
-    state
-        .facade
-        .reset_workspace(request)
-        .map_err(internal_server_error)?;
-    Ok(Redirect::to("/admin/controls?notice=planning%20workspace%20reset").into_response())
+    let outcome = state.facade.reset_workspace(request);
+    Ok(controls_mutation_response(
+        &state,
+        jar,
+        outcome.map(|_| "planning workspace reset".to_string()),
+    ))
 }
 
 fn page_mutation_request(

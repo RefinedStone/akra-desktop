@@ -575,11 +575,16 @@ pub(super) async fn create_draft_api(
      * direction_id 조합이 valid draft session request인지 결정한다.
      */
     verify_header_csrf(&jar, &headers)?;
-    let session = state
-        .facade
-        .create_draft_session(request.kind, request.direction_id.as_deref())
-        .map_err(internal_server_error)?;
-    Ok(Json(session).into_response())
+    // 거절은 409 와 이유 코드와 글이고, 실패는 500 과 원인의 글이다 (plan 18 K4-9d).
+    Ok(
+        match state
+            .facade
+            .create_draft_session(request.kind, request.direction_id.as_deref())
+        {
+            Ok(session) => Json(session).into_response(),
+            Err(error) => AdminMutationFailure::from_error(error).into_response(),
+        },
+    )
 }
 
 pub(super) async fn load_draft_api(
@@ -618,16 +623,19 @@ pub(super) async fn save_draft_api(
      */
     verify_header_csrf(&jar, &headers)?;
     verify_draft_name_path(&draft_name)?;
-    let session = state
+    // 거절은 409 와 이유 코드와 글이고, 실패는 500 과 원인의 글이다 (plan 18 K4-9d).
+    let saved = state
         .facade
         .save_draft_session(PlanningAdminDraftMutationRequest {
             draft_name,
             kind: request.kind,
             direction_id: request.direction_id,
             files: request.files,
-        })
-        .map_err(internal_server_error)?;
-    Ok(Json(session).into_response())
+        });
+    Ok(match saved {
+        Ok(session) => Json(session).into_response(),
+        Err(error) => AdminMutationFailure::from_error(error).into_response(),
+    })
 }
 
 pub(super) async fn validate_draft_api(
@@ -644,16 +652,19 @@ pub(super) async fn validate_draft_api(
      */
     verify_header_csrf(&jar, &headers)?;
     verify_draft_name_path(&draft_name)?;
-    let session = state
+    // 거절은 409 와 이유 코드와 글이고, 실패는 500 과 원인의 글이다 (plan 18 K4-9d).
+    let saved = state
         .facade
         .save_draft_session(PlanningAdminDraftMutationRequest {
             draft_name,
             kind: request.kind,
             direction_id: request.direction_id,
             files: request.files,
-        })
-        .map_err(internal_server_error)?;
-    Ok(Json(session).into_response())
+        });
+    Ok(match saved {
+        Ok(session) => Json(session).into_response(),
+        Err(error) => AdminMutationFailure::from_error(error).into_response(),
+    })
 }
 
 pub(super) async fn promote_draft_api(
@@ -792,9 +803,12 @@ pub(super) async fn reset_api(
      * invalid transport label은 facade가 workspace state를 mutate하기 전에 BAD_REQUEST로 거절된다.
      */
     verify_header_csrf(&jar, &headers)?;
+    // 거절은 409 와 이유 코드와 글이고, 실패는 500 과 원인의 글이다 (plan 18 K4-9d).
     let outcome = state
         .facade
-        .reset_workspace(reset_request(&request.target, request.confirm)?)
-        .map_err(internal_server_error)?;
-    Ok(Json(outcome).into_response())
+        .reset_workspace(reset_request(&request.target, request.confirm)?);
+    Ok(match outcome {
+        Ok(outcome) => Json(outcome).into_response(),
+        Err(error) => AdminMutationFailure::from_error(error).into_response(),
+    })
 }
