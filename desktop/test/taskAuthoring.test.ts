@@ -173,6 +173,35 @@ describe("task authoring", () => {
     expect(h.sent.filter((r) => r.method === "akra/kernel/command")).toHaveLength(1);
   });
 
+  it("releases an unknown save only when the lost connection and the unchanged plan prove that nothing was saved", async () => {
+    const h = harness();
+    const recover = async (planningRevision: number) => {
+      const recovery = h.controller.recover("/a");
+      h.answer(h.sent.length - 1, { type: "history", next_after: 0, records: [] });
+      await settled(); await settled(); await settled();
+      if (h.sent.at(-1)?.params.query && (h.sent.at(-1)!.params.query as { type: string }).type === "list_tasks") {
+        h.answer(h.sent.length - 1, { type: "list_tasks", available: true, planning_revision: planningRevision, tasks: [] });
+      }
+      return recovery;
+    };
+    const commands = () => h.sent.filter((request) => request.method === "akra/kernel/command");
+    const save = h.controller.save("/a", null, fields, 7);
+    h.client.reset("lost reply");
+    expect((await save).kind).toBe("uncertain");
+    // 같은 연결이면 아직 처리 중일 수 있고, 계획이 바뀌었으면 이 저장이 바꿨을 수 있다.
+    expect((await recover(7)).kind).toBe("uncertain");
+    h.move({ epoch: 2 });
+    expect((await recover(8)).kind).toBe("uncertain");
+    expect((await h.controller.save("/a", null, { ...fields, title: "different" }, 8)).kind).toBe("uncertain");
+    expect(commands()).toHaveLength(1);
+    expect((await recover(7)).kind).toBe("rejected");
+    expect(commands()).toHaveLength(1);
+    const again = h.controller.save("/a", null, fields, 7);
+    expect(commands()).toHaveLength(2);
+    h.answer(h.sent.length - 1, { processed: true, result: { type: "task_created", task_id: "created", planning_revision: 8 } });
+    expect((await again).kind).toBe("saved");
+  });
+
   it.each([
     { processed: false, result: { type: "task_created", task_id: "bad", planning_revision: 8 } },
     { processed: true, result: { type: "task_updated", task_id: "bad", planning_revision: 8 } },
