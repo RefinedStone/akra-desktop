@@ -10,6 +10,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "../../scripts/is-main.mjs";
 
 export const FIRST_PLAN = 45;
 export const MAX_SCREEN_BYTES = 200 * 1024;
@@ -175,7 +176,7 @@ export function checkRepository(root) {
   return problems;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   // `--root <폴더>` 는 검사할 저장소이다. 없으면 이 스크립트가 든 저장소이다.
   const at = process.argv.indexOf("--root");
   const root = at > 0 ? resolve(process.argv[at + 1]) : resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");

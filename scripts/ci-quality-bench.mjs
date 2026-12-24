@@ -153,7 +153,7 @@ export function readTrustedInputs(harnessRoot) {
   const paths = [...new Set([
     ...Object.keys(CATALOG).map((id) => "scripts/ci-quality-" + id + ".mjs"),
     ...Object.values(CATALOG).flatMap((entry) => entry.configFiles),
-    "scripts/ci-quality-bench.mjs", "scripts/ci-quality-cli.mjs",
+    "scripts/ci-quality-bench.mjs", "scripts/ci-quality-cli.mjs", "scripts/is-main.mjs",
     "scripts/ci-quality-benchmark-runner.mjs", "scripts/ci-quality-benchmark-admission.mjs",
   ])].sort(compareText);
   const files = paths.map((path) => ({ path, sha256: hashBytes(trustedFile(join(harnessRoot, path))) }));

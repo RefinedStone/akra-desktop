@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, copyFileSync, constants, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../../scripts/is-main.mjs";
 import { PLATFORM_CONFIGS } from "../lib/platform.js";
 import { buildBundleContract } from "./native-release/contract.mjs";
 import { parseChecksum, readBoundedRegularFile, sha256File } from "./native-release/files.mjs";
@@ -146,6 +146,6 @@ function main([command, first, second], env = process.env) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   main(process.argv.slice(2));
 }

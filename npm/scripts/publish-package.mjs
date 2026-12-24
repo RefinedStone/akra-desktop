@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../../scripts/is-main.mjs";
 
 import { writeReleasePackageSbom } from "./release-package-sbom.mjs";
 
@@ -648,6 +648,6 @@ export function publishMain(argv, runner = runInstalledNpm) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   process.exitCode = publishMain(process.argv.slice(2));
 }

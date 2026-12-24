@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "../../scripts/is-main.mjs";
 
 /** electron 패키지의 install.js 가 바이너리를 내려받아 path.txt 를 남겼는지 본다. */
 export function electronBinaryReady(electronRoot, exists = existsSync, readText = readUtf8) {
@@ -72,7 +73,7 @@ function buildGateway(repositoryRoot) {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMain(import.meta.url)) {
   const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   ensureElectronBinary(desktopRoot);
   buildGateway(resolve(desktopRoot, ".."));

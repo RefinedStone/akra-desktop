@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../../scripts/is-main.mjs";
 import { resolvePlatformConfig } from "../lib/platform.js";
 import { cleanupVerifiedReleaseAssets, extractVerifiedArchive, findAndVerifyArchive } from "./verify-native-release-assets.mjs";
 import { findAndVerifyLegacyArchive } from "./native-release/legacy.mjs";
@@ -167,7 +167,7 @@ export async function smokeArchive({ directory, version, target, profile = "rele
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const [directory, version, target, profile = "release", ...extra] = process.argv.slice(2);
   const previous = extra.length === 3 && ["--previous", "--previous-legacy"].includes(extra[0]) && extra[1] && extra[2]
     ? { directory: extra[1], version: extra[2], legacy: extra[0] === "--previous-legacy" } : undefined;
