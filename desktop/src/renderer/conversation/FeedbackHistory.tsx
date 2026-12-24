@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { GitFileDiff } from "../../shared/bridge";
 import { currentFileTarget } from "./attachmentSource";
-import type { FeedbackReference } from "./attachmentReceipt";
+import { feedbackReviewKey, type FeedbackReference } from "./attachmentReceipt";
 import { targetKey, type DraftTarget } from "./fileAttachment";
 import { SnapshotDiffView } from "./SnapshotDiffView";
 import { fileFromDiff } from "./diff";
@@ -22,7 +22,7 @@ function loadReview(key: string): Review | null {
 export function FeedbackHistory({ item, receiptKey, target }: {
   item: FeedbackReference; receiptKey: string; target: DraftTarget;
 }) {
-  const key = `akra.feedback-review.v1:${receiptKey}:${item.attachmentId}`;
+  const key = feedbackReviewKey(receiptKey, item.attachmentId);
   const [review, setReview] = useState(() => loadReview(key));
   const [fresh, setFresh] = useState<GitFileDiff | null>(null);
   const [busy, setBusy] = useState(false);

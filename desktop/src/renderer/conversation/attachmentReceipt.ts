@@ -14,6 +14,8 @@ function isFeedbackReference(value: unknown): value is FeedbackReference {
     && ["head_worktree", "head_index", "index_worktree", "untracked", "worktree_file"].some(kind => item.sourceKind === kind);
 }
 
+export const feedbackReviewKey = (receiptKey: string, attachmentId: string) => `akra.feedback-review.v1:${receiptKey}:${attachmentId}`;
+
 type Receipt = Readonly<{
   scope: string;
   requestId: number;
@@ -26,6 +28,8 @@ type Receipt = Readonly<{
 type StoredReceipt = Readonly<{ key: string; receipt: Receipt }>;
 
 const prefix = "akra.attachment-receipt.v1:";
+/** 결과를 아는 접수 기록은 최근 것만 남긴다. 초안과 저장 공간을 나누어 쓴다. */
+export const SETTLED_RECEIPT_LIMIT = 200;
 const readReceipts = (): readonly StoredReceipt[] => {
   if (typeof window === "undefined") return [];
   let storage: Storage;
@@ -54,6 +58,17 @@ const readReceipts = (): readonly StoredReceipt[] => {
     }
   }).sort((a, b) => b.key.localeCompare(a.key));
 };
+
+/** 결과를 아는 오래된 기록과 그 검토 답을 지운다. 결과를 모르는 기록은 사용자가 확인할 때까지 남긴다. */
+function trimReceipts(): readonly StoredReceipt[] {
+  const records = readReceipts();
+  const old = new Set(records.filter(({ receipt }) => receipt.turnId !== null || receipt.rejected).slice(SETTLED_RECEIPT_LIMIT).map(({ key }) => key));
+  if (old.size === 0) return records;
+  for (const key of Object.keys(window.localStorage)) {
+    if (old.has(key) || [...old].some(receipt => key.startsWith(feedbackReviewKey(receipt, "")))) window.localStorage.removeItem(key);
+  }
+  return records.filter(({ key }) => !old.has(key));
+}
 
 export const useAttachmentReceipts = create<{ readonly records: readonly StoredReceipt[] }>(
   () => ({ records: readReceipts() }),
@@ -88,6 +103,7 @@ export function recordAttachmentRequest(batch: Readonly<{
     const records = useAttachmentReceipts.getState().records;
     useAttachmentReceipts.setState({ records: [{ key, receipt }, ...records.filter(record => record.key !== key)] });
   };
+  useAttachmentReceipts.setState({ records: trimReceipts() });
   write(null);
   return { accepted: (turnId: string) => write(turnId), rejected: () => write(null, true) };
 }
