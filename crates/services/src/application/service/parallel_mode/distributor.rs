@@ -2032,13 +2032,37 @@ fn recover_stale_ledger_refreshing_sessions(
     workspace_dir: &str,
     context: &PoolRuntimeContext,
 ) -> Result<(), String> {
+    // 순번 예약과 완료 기록은 pool lock 안에서 함께 일어난다. 같은 lock 안에서 다시 읽어야 방금 예약한
+    // 살아 있는 worker의 순번을 버리지 않는다.
+    let _pool_mutation_lock = if runtime.path_exists(&context.pool_root) {
+        let Some(lock) = try_acquire_pool_mutation_lock_at(runtime, &context.pool_root)? else {
+            return Ok(());
+        };
+        Some(lock)
+    } else {
+        None
+    };
+    let mut session_details = planning_authority
+        .load_runtime_projections(&context.repo_root)
+        .map_err(|error| error.to_string())?
+        .session_details;
+    if session_details.iter().any(|detail| {
+        matches!(
+            detail.state_label.as_str(),
+            "reported_complete" | "ledger_refreshing"
+        ) && !ledger_refreshing_detail_is_stale(detail)
+    }) {
+        return Ok(());
+    }
+    // 맨 앞 순번의 주인은 가장 먼저 완료를 보고한 session이다.
+    session_details.sort_by(|left, right| left.updated_at.cmp(&right.updated_at));
     let pipeline_outcome = abandon_stale_official_refresh_order(
         planning_authority,
         workspace_dir,
         "stale ledger refresh recovery",
     )?;
     let mut recovered_order_consumed = false;
-    for detail in &context.session_details {
+    for detail in &session_details {
         if detail.state_label != "ledger_refreshing" || !ledger_refreshing_detail_is_stale(detail) {
             continue;
         }

@@ -1077,14 +1077,6 @@ impl ParallelModeTurnService {
                 None,
             )
     }
-
-    pub(crate) fn reserve_official_completion_refresh_order_for_lease(
-        &self,
-        expected_lease: &ParallelModeSlotLeaseSnapshot,
-    ) -> Result<Option<u64>, String> {
-        self.parallel_mode_service
-            .reserve_workspace_official_completion_refresh_order_for_lease(expected_lease)
-    }
     pub(crate) fn prepare_host_owned_worker_commit(
         &self,
         expected_lease: &ParallelModeSlotLeaseSnapshot,
