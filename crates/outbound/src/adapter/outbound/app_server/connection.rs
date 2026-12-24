@@ -5,6 +5,7 @@
  */
 #[cfg(test)]
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -1480,6 +1481,8 @@ pub(super) struct AppServerConnection {
     child: ManagedChild,
     stdin_writer: AppServerStdinWriter,
     rx: Receiver<AppServerLine>,
+    // 승인을 기다리는 동안 먼저 읽은 줄이다. `next_line` 이 새 줄보다 먼저, 받은 순서대로 돌려준다.
+    held_lines: VecDeque<AppServerLine>,
     transport_failure: Arc<TransportFailure>,
     diagnostics: ConnectionDiagnostics,
     // Notifications observed while waiting for a normal response are buffered until the active turn stream can consume them.
@@ -1593,6 +1596,7 @@ impl AppServerConnection {
             child,
             stdin_writer,
             rx,
+            held_lines: VecDeque::new(),
             transport_failure,
             diagnostics: ConnectionDiagnostics::default(),
             pending_notifications: PendingNotifications::default(),
@@ -1606,6 +1610,16 @@ impl AppServerConnection {
             approval_mode,
             interrupt_signal,
         })
+    }
+
+    fn next_line(
+        &mut self,
+        timeout: Duration,
+    ) -> std::result::Result<AppServerLine, mpsc::RecvTimeoutError> {
+        match self.held_lines.pop_front() {
+            Some(line) => Ok(line),
+            None => self.rx.recv_timeout(timeout),
+        }
     }
 
     pub(super) fn is_alive(&mut self) -> Result<bool> {
@@ -2150,7 +2164,7 @@ impl AppServerConnection {
             if let Some((_, deadline)) = non_retry_error_candidate.as_ref() {
                 receive_timeout = receive_timeout.min(deadline.saturating_duration_since(now));
             }
-            let received = self.rx.recv_timeout(receive_timeout);
+            let received = self.next_line(receive_timeout);
             match received {
                 Ok(line) => {
                     let progress = self.process_turn_stream_line(
@@ -2801,7 +2815,7 @@ impl AppServerConnection {
                 ));
             }
 
-            let received = self.rx.recv_timeout(
+            let received = self.next_line(
                 self.config
                     .poll_interval
                     .min(deadline.saturating_duration_since(Instant::now())),
@@ -3212,6 +3226,16 @@ impl AppServerConnection {
             );
         }
 
+        // 앞 승인을 기다리는 동안 이 요청이 이미 풀렸다. 화면에 보이지 않고 끝낸다.
+        if let Some(position) = self
+            .held_lines
+            .iter()
+            .position(|line| line.resolves_server_request(request_id))
+        {
+            self.held_lines.remove(position);
+            return Ok(());
+        }
+
         let (approval_id, decision_receiver) = self.approval_broker.register()?;
         let request = ConversationApprovalRequest {
             approval_id: approval_id.clone(),
@@ -3250,6 +3274,11 @@ impl AppServerConnection {
             }
         }
 
+        let mut held_bytes = self
+            .held_lines
+            .iter()
+            .map(AppServerLine::encoded_size_bytes)
+            .sum::<usize>();
         let (result, resolution) = loop {
             if let Err(error) = self.ensure_transport_healthy() {
                 self.approval_broker.cancel(&approval_id);
@@ -3293,11 +3322,27 @@ impl AppServerConnection {
                     ConversationApprovalResolution::TimedOut,
                 );
             }
-            let wait = self
-                .config
-                .poll_interval
-                .min(deadline.saturating_duration_since(now));
-            match decision_receiver.recv_timeout(wait) {
+            // 다른 접속의 답이나 턴의 끝이 이 요청을 풀 수 있으므로 계속 읽는다. 상한에 닿으면 읽지 않고 결정만 기다린다.
+            let mut wait = self.config.poll_interval;
+            if self.held_lines.len() < MAX_PENDING_NOTIFICATIONS
+                && held_bytes < MAX_PENDING_NOTIFICATION_BYTES
+                && let Ok(line) = self.rx.try_recv()
+            {
+                if line.resolves_server_request(request_id) {
+                    self.approval_broker.cancel(&approval_id);
+                    // 어떤 결정이었는지는 알 수 없다. 이 연결은 결정 없이 물러난다.
+                    let _ = event_sender.try_send(ConversationStreamEvent::ApprovalResolved {
+                        request_identity,
+                        resolution: ConversationApprovalResolution::Disconnected,
+                    });
+                    return Ok(());
+                }
+                held_bytes += line.encoded_size_bytes();
+                self.held_lines.push_back(line);
+                wait = Duration::from_millis(1);
+            }
+            match decision_receiver.recv_timeout(wait.min(deadline.saturating_duration_since(now)))
+            {
                 Ok(ConversationApprovalDecision::Accept) => {
                     run_after_approval_decision_received_hook();
                     if approval_context.interrupted() {
@@ -3498,7 +3543,7 @@ impl AppServerConnection {
             if remaining.is_zero() {
                 return Ok(terminal_receipt);
             }
-            let line = match self.rx.recv_timeout(remaining) {
+            let line = match self.next_line(remaining) {
                 Ok(AppServerLine::ReaderFinished {
                     source: AppServerReaderSource::Stdout,
                     ..
@@ -3561,7 +3606,7 @@ impl AppServerConnection {
             if remaining.is_zero() {
                 return Ok(None);
             }
-            let line = match self.rx.recv_timeout(remaining) {
+            let line = match self.next_line(remaining) {
                 Ok(line) => line,
                 Err(mpsc::RecvTimeoutError::Timeout) => return Ok(None),
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -3998,7 +4043,7 @@ impl AppServerConnection {
                 break;
             }
 
-            let received = self.rx.recv_timeout(self.config.drain_poll_interval);
+            let received = self.next_line(self.config.drain_poll_interval);
             if let Some(message) = self.transport_failure.current() {
                 self.diagnostics.record_warning(format!(
                     "app-server connection terminated after bounded transport failure: {message}"
@@ -4153,6 +4198,18 @@ impl AppServerLine {
             Self::ReaderFinished { .. } => 0,
         }
     }
+
+    fn resolves_server_request(&self, request_id: &Value) -> bool {
+        const METHOD: &str = "serverRequest/resolved";
+        let Self::Stdout(line) = self else {
+            return false;
+        };
+        line.contains(METHOD)
+            && serde_json::from_str::<Value>(line).is_ok_and(|value| {
+                value.get("method").and_then(Value::as_str) == Some(METHOD)
+                    && value.pointer("/params/requestId") == Some(request_id)
+            })
+    }
 }
 
 enum BoundedLineRead {
@@ -4303,6 +4360,7 @@ fn spawn_pipe_reader<T: std::io::Read + Send + 'static>(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
     use std::ffi::OsString;
     use std::fmt::Debug;
     use std::fs;
@@ -5829,6 +5887,73 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
                 resolution: ConversationApprovalResolution::Accepted,
             } if resolved_identity == request_identity
         ));
+        assert_eq!(harness.connection.approval_broker.pending_count(), 0);
+    }
+
+    #[test]
+    fn approval_answered_by_another_client_ends_the_wait_without_a_local_decision() {
+        let mut harness = TestConnection::new(true).on_shared_app_server();
+        harness.connection.config.approval_timeout = Duration::from_secs(30);
+        let approval = |id: &str, item_id: &str| {
+            json!({
+                "id": id,
+                "method": "item/commandExecution/requestApproval",
+                "params": {
+                    "threadId": "thread-1",
+                    "turnId": "turn-1",
+                    "itemId": item_id,
+                    "startedAtMs": 1,
+                    "command": "cargo test",
+                    "availableDecisions": ["accept", "decline"]
+                }
+            })
+        };
+        let resolved = |id: &str| {
+            json!({
+                "method": "serverRequest/resolved",
+                "params": { "threadId": "thread-1", "requestId": id }
+            })
+        };
+        harness.send_stdout(approval("approval-first", "command-1"));
+        harness.send_stdout(approval("approval-second", "command-2"));
+        harness.send_stdout(resolved("approval-second"));
+        harness.send_stdout(resolved("approval-first"));
+        harness.send_stdout(completed_turn_notification("thread-1", "turn-1"));
+        let (event_sender, event_receiver) = mpsc::channel();
+        let started_at = Instant::now();
+
+        let receipt = harness
+            .connection
+            .wait_for_turn_stream(
+                "thread-1",
+                "turn-1",
+                &AppServerTurnInterruptSignal::default(),
+                0,
+                &event_sender,
+            )
+            .expect("the turn should finish without a local decision");
+
+        assert!(started_at.elapsed() < Duration::from_secs(10));
+        assert_eq!(receipt.outcome, ConversationTurnTerminalOutcome::Completed);
+        assert!(
+            harness.logged_json_lines(0).is_empty(),
+            "an answer given elsewhere must not be followed by a local one"
+        );
+        let events = event_receiver.try_iter().collect::<Vec<_>>();
+        assert!(
+            matches!(
+                events.as_slice(),
+                [
+                    ConversationStreamEvent::ApprovalRequested { .. },
+                    ConversationStreamEvent::ApprovalResolved {
+                        resolution: ConversationApprovalResolution::Disconnected,
+                        ..
+                    },
+                    ConversationStreamEvent::TurnTerminal { .. },
+                ]
+            ),
+            "{events:?}"
+        );
         assert_eq!(harness.connection.approval_broker.pending_count(), 0);
     }
 
@@ -9259,6 +9384,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             child,
             stdin_writer: AppServerStdinWriter::spawn(stdin, transport_failure.clone()),
             rx,
+            held_lines: VecDeque::new(),
             transport_failure,
             diagnostics: ConnectionDiagnostics::default(),
             pending_notifications: PendingNotifications::default(),
@@ -9391,6 +9517,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             child,
             stdin_writer: AppServerStdinWriter::spawn(stdin, transport_failure.clone()),
             rx,
+            held_lines: VecDeque::new(),
             transport_failure,
             diagnostics: ConnectionDiagnostics::default(),
             pending_notifications: PendingNotifications::default(),
@@ -9451,6 +9578,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             child,
             stdin_writer: AppServerStdinWriter::spawn(stdin, transport_failure.clone()),
             rx,
+            held_lines: VecDeque::new(),
             transport_failure,
             diagnostics: ConnectionDiagnostics::default(),
             pending_notifications: PendingNotifications::default(),
@@ -9866,6 +9994,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
                     child,
                     stdin_writer,
                     rx,
+                    held_lines: VecDeque::new(),
                     transport_failure,
                     diagnostics: ConnectionDiagnostics::default(),
                     pending_notifications: PendingNotifications::default(),
