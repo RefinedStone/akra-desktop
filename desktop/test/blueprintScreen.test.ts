@@ -205,8 +205,9 @@ describe("turnBlocks", () => {
     expect(stepDetail(item({ type: "fileChange", id: "f", changes: [], status: "completed" }) as StepItem)).toEqual({ output: null, error: null });
   });
 
-  it("writes short durations", () => {
-    expect([formatDuration(400), formatDuration(12_300), formatDuration(134_000)]).toEqual(["0.4초", "12초", "2분 14초"]);
+  it("writes durations with the two largest units", () => {
+    expect([400, 12_300, 134_000, 3_599_000, 3_600_000, 86_399_000, 4_239_913_000].map(formatDuration))
+      .toEqual(["0.4초", "12초", "2분 14초", "59분 59초", "1시간 0분", "23시간 59분", "49일 1시간"]);
   });
 });
 

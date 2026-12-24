@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { DiagnosticPreview } from "../../shared/diagnostics";
 import { Icon } from "../design/icons";
+import { codexVersionNote } from "../session/codexVersion";
 import { useDesktopStore } from "../session/desktopStore";
 import { useUiStore } from "../session/uiStore";
 import "./diagnostics.css";
@@ -15,6 +16,7 @@ export function DiagnosticsDialog() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const versionNote = codexVersionNote(useDesktopStore(state => state.versionCheck));
   useEffect(() => {
     let active = true;
     let previewId: string | null = null;
@@ -49,6 +51,7 @@ export function DiagnosticsDialog() {
       <section className="dialog diagnostics" role="dialog" aria-modal="true" aria-label="로컬 연결 진단" data-testid="diagnostics-dialog" onClick={event => event.stopPropagation()}>
         <header><strong>로컬 연결 진단</strong><button type="button" className="icon-button" aria-label="닫기" onClick={close} disabled={saving}><Icon name="close" /></button></header>
         <p>수집한 항목과 저장할 내용을 확인하세요. 선택한 로컬 파일에만 저장합니다.</p>
+        {versionNote && <p data-testid="codex-version-note">{versionNote}</p>}
         {error && <p role="alert">{error}</p>}
         {!preview && !error && <p role="status">진단 묶음을 준비하는 중…</p>}
         {preview && <>

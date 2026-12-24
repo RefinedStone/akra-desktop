@@ -269,5 +269,9 @@ export function activitySummary(steps: readonly StepItem[]): string {
 export function formatDuration(ms: number): string {
   if (ms < 10_000) return `${(ms / 1000).toFixed(1)}초`;
   const seconds = Math.round(ms / 1000);
-  return seconds >= 60 ? `${Math.floor(seconds / 60)}분 ${seconds % 60}초` : `${seconds}초`;
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  if (hours >= 24) return `${Math.floor(hours / 24)}일 ${hours % 24}시간`;
+  if (hours > 0) return `${hours}시간 ${minutes % 60}분`;
+  return minutes > 0 ? `${minutes}분 ${seconds % 60}초` : `${seconds}초`;
 }

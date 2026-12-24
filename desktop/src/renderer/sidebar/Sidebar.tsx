@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { ConnectionState } from "../../shared/bridge";
 import { Icon } from "../design/icons";
+import { codexVersionNote } from "../session/codexVersion";
 import { CLAUDE_HOST } from "../session/desktopSession";
 import { executionGroups, executionText, toolHostText, type ToolHostList } from "../session/akraExecution";
 import { remoteHostKey, remoteHostStore, useDesktopStore, type WorkspaceFolder, type WorkspaceThread } from "../session/desktopStore";
@@ -507,6 +508,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const sectionHosts = useMemo(() => shownRemoteHosts(remoteAgents, writeHosts, remoteHosts), [remoteAgents, writeHosts, remoteHosts]);
   const connection = useDesktopStore((state) => state.connection);
   const codexVersion = useDesktopStore((state) => state.gateway?.codexVersion ?? null);
+  const versionNote = codexVersionNote(useDesktopStore((state) => state.versionCheck));
   const marks = useThreadMarks();
   const items = useFleetItems();
   const rows = useMemo(() => attentionThreads(folders, marks, items), [folders, marks, items]);
@@ -591,7 +593,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
       </div>
       <AccountLimitsLine />
       <footer className="sidebar-footer">
-        <button type="button" className="connection diagnostic-connection" title="Gateway 연결 상태 · 로컬 연결 진단 저장" aria-label="연결 진단 저장" data-testid="diagnostics-open" onClick={() => useUiStore.setState({ overlay: "diagnostics" })}>
+        <button type="button" className="connection diagnostic-connection" title={["Gateway 연결 상태 · 로컬 연결 진단 저장", versionNote].filter(Boolean).join("\n")} aria-label="연결 진단 저장" data-testid="diagnostics-open" onClick={() => useUiStore.setState({ overlay: "diagnostics" })}>
           <span className={`connection-dot connection-${phase}`} />
           <span data-testid="connection-phase">{PHASE_LABEL[phase]}</span>
           {phase === "connected" && codexVersion && <span data-testid="codex-version"> · {codexVersion}</span>}
