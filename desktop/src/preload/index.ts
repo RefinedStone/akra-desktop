@@ -74,6 +74,7 @@ const bridge: AkraBridge = {
     const folder: unknown = await invoke(IPC_CHANNELS.chooseFolder);
     return typeof folder === "string" ? folder : null;
   },
+  searchThreads: (searchTerm) => invoke(IPC_CHANNELS.searchThreads, searchTerm) as ReturnType<AkraBridge["searchThreads"]>,
   async openFolder(path: string): Promise<boolean> {
     return (await invoke(IPC_CHANNELS.openFolder, path)) === true;
   },

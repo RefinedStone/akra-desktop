@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { command, type CommandId, COMMANDS, commandForKey, commandMatches, PALETTE_ORDER } from "../../shared/commands";
+import type { ThreadSearchResult } from "../../shared/protocol/generated/v2/ThreadSearchResult";
+import { matchRanges } from "../conversation/find";
 import { Icon, type IconName } from "../design/icons";
 import type { Panel } from "../extensions/panelDefinitions";
 import { openCommitActions } from "../git/openCommitActions";
 import { nextAttentionPlace, type AttentionPlace } from "../kernel/attentionNavigation";
 import { currentFleet } from "../kernel/fleetFeed";
+import { groupThreadsByCwd } from "../session/desktopSession";
 import { useDesktopStore } from "../session/desktopStore";
 import { MOD_KEY, openPanel, openSettings, showHome, showView, togglePanel, toggleDotsCloud, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
 import { allThreads, folderName } from "../sidebar/threadStatus";
@@ -14,6 +17,8 @@ interface PaletteEntry {
   icon: IconName;
   label: string;
   hint: string;
+  /** 대화 내용에서 찾은 줄이다. */
+  snippet?: string;
   matches?(needle: string): boolean;
   run(): void;
 }
@@ -84,6 +89,43 @@ function paletteCommands(onOpenThread: (id: string) => void): PaletteEntry[] {
   });
 }
 
+const SEARCH_MIN_LENGTH = 2;
+const SEARCH_DELAY_MS = 250;
+
+/** 입력을 멈추면 대화 내용에서 찾는다. `hits` 가 null 이면 찾지 못했다. */
+function useConversationSearch(term: string): { searching: boolean; hits: readonly ThreadSearchResult[] | null } {
+  const [answer, setAnswer] = useState<{ term: string; hits: ThreadSearchResult[] | null }>({ term: "", hits: [] });
+  const wanted = term.length >= SEARCH_MIN_LENGTH ? term : "";
+  useEffect(() => {
+    if (!wanted) return;
+    let current = true;
+    const show = (hits: ThreadSearchResult[] | null) => { if (current) setAnswer({ term: wanted, hits }); };
+    const timer = window.setTimeout(() => window.akra.searchThreads(wanted).then(show, () => show(null)), SEARCH_DELAY_MS);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [wanted]);
+  if (!wanted) return { searching: false, hits: [] };
+  return answer.term === wanted ? { searching: false, hits: answer.hits } : { searching: true, hits: [] };
+}
+
+/** 대화 내용에서 찾은 스레드 한 줄이다. 누르면 그 대화를 열고 찾은 자리로 간다. */
+function searchEntry({ thread, snippet }: ThreadSearchResult, term: string, onOpenThread: (id: string) => void): PaletteEntry {
+  const folders = groupThreadsByCwd([thread]);
+  return {
+    id: `found-${thread.id}`, icon: "message", label: folders[0]!.threads[0]!.title, hint: folderName(thread.cwd), snippet,
+    run: () => {
+      // 오래된 대화는 사이드바의 목록에 없을 수 있다.
+      useDesktopStore.getState().mergeFolders(folders);
+      onOpenThread(thread.id);
+      useUiStore.setState({ findRequest: term });
+    },
+  };
+}
+
+function Snippet({ text, term }: { text: string; term: string }) {
+  const match = matchRanges(text, term.toLowerCase())[0];
+  return <span className="palette-snippet">{match ? <>{text.slice(0, match.start)}<mark>{text.slice(match.start, match.end)}</mark>{text.slice(match.end)}</> : text}</span>;
+}
+
 /** `panels` 는 지금 쓸 수 있는 패널이다. 명령 표에 없는 것(목표, dot 일, 확장)도 이름으로 연다. */
 export function CommandPalette({ onOpenThread, startChat, panels }: {
   panels: readonly Panel[]; onOpenThread(threadId: string): void; startChat(mode: "chat" | "goal"): void;
@@ -98,7 +140,9 @@ export function CommandPalette({ onOpenThread, startChat, panels }: {
     setCursor(index);
     list.current?.children[index]?.scrollIntoView({ block: "nearest" });
   };
-  const entries = useMemo(() => {
+  const term = query.trim();
+  const { searching, hits } = useConversationSearch(term);
+  const named = useMemo(() => {
     const chat: PaletteEntry[] = [
       { id: "chatgpt-new", icon: "message", label: "ChatGPT로 대화", hint: "새 대화", run: () => startChat("chat") },
       { id: "chatgpt-goal", icon: "stack", label: "목표 시작 · ChatGPT", hint: "새 목표", run: () => startChat("goal") },
@@ -111,6 +155,9 @@ export function CommandPalette({ onOpenThread, startChat, panels }: {
     return [...paletteCommands(onOpenThread), ...tools, ...chat, ...dots, ...threads]
       .filter((entry) => entry.label.toLowerCase().includes(needle) || entry.matches?.(needle)).slice(0, PALETTE_LIMIT);
   }, [folders, query, onOpenThread, startChat, panels]);
+  // 이름으로 이미 찾은 스레드는 한 번만 보인다.
+  const found = useMemo(() => (hits ?? []).filter(({ thread }) => !named.some(({ id }) => id === thread.id)).map((hit) => searchEntry(hit, term, onOpenThread)), [hits, named, term, onOpenThread]);
+  const entries = [...named, ...found];
   const close = () => useUiStore.setState({ overlay: null });
   const run = (entry: PaletteEntry | undefined) => {
     if (!entry) return;
@@ -125,7 +172,7 @@ export function CommandPalette({ onOpenThread, startChat, panels }: {
           <input
             autoFocus
             value={query}
-            placeholder="스레드 이름이나 명령을 입력하십시오"
+            placeholder="명령, 스레드 이름, 대화 내용 찾기"
             onChange={(event) => {
               setQuery(event.target.value);
               move(0);
@@ -147,14 +194,17 @@ export function CommandPalette({ onOpenThread, startChat, panels }: {
         <ul ref={list}>
           {entries.map((entry, index) => (
             <li key={entry.id}>
+              {index === named.length && <h4 className="palette-heading">대화 내용</h4>}
               <button type="button" className={index === cursor ? "selected" : undefined} onMouseMove={() => setCursor(index)} onClick={() => run(entry)}>
                 <Icon name={entry.icon} />
-                <span>{entry.label}</span>
+                {entry.snippet ? <span className="palette-found"><span className="palette-title">{entry.label}</span><Snippet text={entry.snippet} term={term} /></span> : <span>{entry.label}</span>}
                 <span className="palette-hint">{entry.hint}</span>
               </button>
             </li>
           ))}
-          {entries.length === 0 && <li className="empty-row">결과가 없습니다</li>}
+          {searching ? <li className="empty-row">대화 내용에서 찾는 중…</li>
+            : hits === null ? <li className="empty-row">대화 내용은 찾지 못했습니다. 이름과 명령만 찾았습니다.</li>
+            : entries.length === 0 && <li className="empty-row">결과가 없습니다</li>}
         </ul>
       </div>
     </div>

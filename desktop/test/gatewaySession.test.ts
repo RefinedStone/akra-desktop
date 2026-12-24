@@ -90,6 +90,7 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
     },
     ready: () => undefined,
     chooseFolder: async () => null,
+    searchThreads: async () => [],
     openFolder: async () => false,
     gitStatus: async () => ({ ok: false, message: "not used" }),
     gitFileDiff: async () => ({ kind: "binary" }),
