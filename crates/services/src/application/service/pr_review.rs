@@ -10,7 +10,7 @@ use crate::domain::{
     github_review::GithubPullRequestTarget,
     pr_review::{ReviewMode, ReviewRecord, ReviewResult, Severity},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 
 #[derive(Clone)]
 pub struct PrReviewService {
@@ -55,15 +55,26 @@ impl PrReviewService {
             "invalid PR revision"
         );
         let head = &revision.head;
-        if !(self.journal.claim(
-            target,
-            head,
-            mode == ReviewMode::On && backend.comments_allowed(),
-        )? || backend.resumes_durable_job() && self.journal.pending(target, head)?)
+        let claimed = self.journal.claimed(target, head)?;
+        if claimed && !(backend.resumes_durable_job() && self.journal.pending(target, head)?) {
+            return Ok(());
+        }
+        // Read before the claim: a failed read must not use up the only review of this head.
+        let source = self.source(target, &revision)?;
+        if !claimed
+            && !self.journal.claim(
+                target,
+                head,
+                mode == ReviewMode::On && backend.comments_allowed(),
+            )?
         {
             return Ok(());
         }
-        let Some(result) = self.review(target, &revision, backend.as_ref()) else {
+        let result = match source {
+            Ok(input) => self.review(target, &revision, backend.as_ref(), input),
+            Err(result) => Some(result),
+        };
+        let Some(result) = result else {
             return Ok(());
         };
         if !self.journal.finish(target, head, &result)? {
@@ -89,30 +100,39 @@ impl PrReviewService {
         Ok(())
     }
 
+    /// The outer error is a failed read that a later poll can repeat. The inner error is final.
+    fn source(
+        &self,
+        target: &GithubPullRequestTarget,
+        revision: &ReviewRevision,
+    ) -> Result<std::result::Result<ReviewInput, ReviewRecord>> {
+        let diff = match self.github.diff(target).context("PR diff unavailable")? {
+            Some(diff) if diff.len() <= MAX_DIFF_BYTES => diff,
+            _ => return Ok(Err(ReviewRecord::DiffTooLarge)),
+        };
+        if !self
+            .matches_revision(target, revision)
+            .context("PR revision unavailable")?
+        {
+            return Ok(Err(ReviewRecord::Cancelled));
+        }
+        if revision.title.len() + revision.body.len() > 64 * 1024 {
+            return Ok(Err(ReviewRecord::SourceUnavailable));
+        }
+        Ok(Ok(ReviewInput {
+            title: revision.title.clone(),
+            body: revision.body.clone(),
+            diff,
+        }))
+    }
+
     fn review(
         &self,
         target: &GithubPullRequestTarget,
         revision: &ReviewRevision,
         backend: &dyn DefensivePrReviewBackend,
+        untrusted: ReviewInput,
     ) -> Option<ReviewRecord> {
-        let diff = match self.github.diff(target) {
-            Ok(Some(diff)) if diff.len() <= MAX_DIFF_BYTES => diff,
-            Ok(_) => return Some(ReviewRecord::DiffTooLarge),
-            Err(_) => return Some(ReviewRecord::SourceUnavailable),
-        };
-        match self.matches_revision(target, revision) {
-            Ok(true) => {}
-            Ok(false) => return Some(ReviewRecord::Cancelled),
-            Err(_) => return Some(ReviewRecord::SourceUnavailable),
-        }
-        if revision.title.len() + revision.body.len() > 64 * 1024 {
-            return Some(ReviewRecord::SourceUnavailable);
-        }
-        let untrusted = ReviewInput {
-            title: revision.title.clone(),
-            body: revision.body.clone(),
-            diff,
-        };
         if !matches!(
             self.journal.mode(&self.repository),
             Ok(ReviewMode::Observe | ReviewMode::On)

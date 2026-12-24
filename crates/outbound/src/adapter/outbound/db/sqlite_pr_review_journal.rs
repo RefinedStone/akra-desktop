@@ -139,6 +139,14 @@ impl PrReviewJournalPort for ReviewJournal {
         Ok(true)
     }
 
+    fn claimed(&self, target: &GithubPullRequestTarget, head: &str) -> Result<bool> {
+        Ok(self.open()?.query_row(
+            "SELECT EXISTS(SELECT 1 FROM reviews WHERE repo=?1 AND pr=?2 AND head=?3)",
+            params![target.repository, target.number, head],
+            |row| row.get(0),
+        )?)
+    }
+
     fn pending(&self, target: &GithubPullRequestTarget, head: &str) -> Result<bool> {
         Ok(self.open()?.query_row("SELECT EXISTS(SELECT 1 FROM reviews WHERE repo=?1 AND pr=?2 AND head=?3 AND result IS NULL)", params![target.repository, target.number, head], |row| row.get(0))?)
     }

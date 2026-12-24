@@ -22,6 +22,7 @@ struct SyntheticGithub {
     reads: AtomicUsize,
     writes: Mutex<Vec<Option<u64>>>,
     lose_response: bool,
+    fail_diffs: AtomicUsize,
 }
 
 impl GithubReviewPollerPort for SyntheticGithub {
@@ -52,6 +53,13 @@ impl PrReviewGithubPort for SyntheticGithub {
     }
 
     fn diff(&self, _: &GithubPullRequestTarget) -> Result<Option<String>> {
+        ensure!(
+            self.fail_diffs
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| left
+                    .checked_sub(1))
+                .is_err(),
+            "synthetic network failure"
+        );
         Ok(Some("+ synthetic change\n".into()))
     }
 
@@ -113,6 +121,7 @@ impl Fixture {
                 reads: AtomicUsize::new(0),
                 writes: Mutex::default(),
                 lose_response,
+                fail_diffs: AtomicUsize::new(0),
             }),
             backend: Arc::default(),
             target: GithubPullRequestTarget::new("acme/widget", 1),
@@ -171,6 +180,22 @@ fn observe_persists_validated_result_and_deduplicates_after_reopen() {
     assert_eq!(backend, "synthetic");
     assert_eq!(result.findings[0].line, 2);
     assert!(f.github.writes.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_failed_source_read_leaves_the_head_reviewable_by_the_next_poll() {
+    let f = Fixture::new(false);
+    f.journal()
+        .set_mode("acme/widget", ReviewMode::Observe)
+        .unwrap();
+    f.github.fail_diffs.store(1, Ordering::Relaxed);
+    assert!(f.service(true).poll(&f.target).is_err());
+    assert_eq!(f.journal().latest(&f.target).unwrap(), None);
+    f.service(true).poll(&f.target).unwrap();
+    assert!(matches!(
+        f.journal().result(&f.target, HEAD).unwrap(),
+        Some(ReviewRecord::Reviewed { .. })
+    ));
 }
 
 #[test]

@@ -88,6 +88,7 @@ pub trait PrReviewJournalPort: Send + Sync {
         head: &str,
         may_comment: bool,
     ) -> Result<bool>;
+    fn claimed(&self, target: &GithubPullRequestTarget, head: &str) -> Result<bool>;
     fn pending(&self, target: &GithubPullRequestTarget, head: &str) -> Result<bool>;
     fn finish(
         &self,
