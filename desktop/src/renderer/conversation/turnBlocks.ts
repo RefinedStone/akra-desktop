@@ -21,7 +21,7 @@ export type TurnBlock =
   | { type: "reasoning"; id: string; text: string }
   | { type: "activity"; id: string; steps: StepItem[] }
   /** `approvals`: what the ChatGPT PoC host did with this turn's tool approval cards (plan 37 C3). */
-  | { type: "agent"; id: string; text: string; approvals?: string[] }
+  | { type: "agent"; id: string; text: string; approvals?: string[]; /** 일하는 동안 쓴 글이다. 답이 아니다. */ commentary?: true }
   /** 모델이 폼으로 물은 도구 호출이다 (plan 36 §5.7). 작업 묶음에 넣지 않고 카드로 그린다. */
   | { type: "ask"; id: string; item: Extract<ThreadItem, { type: "mcpToolCall" }> }
   /** 모델이 그린 올바른 view 이다 (`ui_present`). 틀린 view 는 보통의 단계 줄로 남는다. */
@@ -142,7 +142,7 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
     } else if (item.type === "userMessage") {
       blocks.push({ type: "user", id: item.id, text: userText(item), attachments: userAttachments(item) });
     } else if (item.type === "agentMessage") {
-      blocks.push({ type: "agent", id: item.id, text: item.text, ...chatgptApprovalNotes(item) });
+      blocks.push({ type: "agent", id: item.id, text: item.text, ...chatgptApprovalNotes(item), ...(item.phase === "commentary" && { commentary: true }) });
     } else if (item.type === "reasoning") {
       // 요약이 없는 생각 아이템은 보여 줄 것이 없다.
       if (item.summary.length > 0) blocks.push({ type: "reasoning", id: item.id, text: item.summary.join("\n") });
@@ -151,6 +151,31 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
     }
   }
   return blocks;
+}
+
+/** 답에 이르는 과정이다: 일하는 동안 쓴 글, 생각, 도구 호출이 둘 이상 이어진 것이다. */
+export type WorkBlock = { type: "work"; id: string; blocks: TurnBlock[] };
+
+function isWork(block: TurnBlock): boolean {
+  return block.type === "activity" || block.type === "reasoning" || (block.type === "agent" && block.commentary === true)
+    || (block.type === "other" && block.item.type === "contextCompaction");
+}
+
+/** 답이 나온 턴에서 과정을 묶는다. 사람의 글, 답, 물음과 그림은 묶지 않는다. 모델이 답을 표시하지 않았으면 가려낼 수 없으므로 묶지 않는다. */
+export function groupWork(turn: { status: TurnStatus; items: readonly ThreadItem[] }, blocks: readonly TurnBlock[]): (TurnBlock | WorkBlock)[] {
+  if (turn.status !== "completed" || !turn.items.some((item) => item.type === "agentMessage" && item.phase === "final_answer")) return [...blocks];
+  const groups: WorkBlock[] = [];
+  const shown = blocks.flatMap((block, index): (TurnBlock | WorkBlock)[] => {
+    if (!isWork(block)) return [block];
+    if (index > 0 && isWork(blocks[index - 1]!)) {
+      groups.at(-1)!.blocks.push(block);
+      return [];
+    }
+    const group: WorkBlock = { type: "work", id: `work:${block.id}`, blocks: [block] };
+    groups.push(group);
+    return [group];
+  });
+  return shown.map((block) => (block.type === "work" && block.blocks.length === 1 ? block.blocks[0]! : block));
 }
 
 // The shim adds its tool approval notes to the answer, e.g. an Allow once whose result is unknown.

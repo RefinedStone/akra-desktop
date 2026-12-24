@@ -112,6 +112,8 @@ const SLOT_REGIONS = {
   "task-editor": '[data-slot="task-editor"]', "issue-create": '[data-slot="issue-create"]', "issue-panel": '[data-slot="issue-panel"]',
   // 새 스레드 화면의 제목 아래이다 (plan 57).
   "home-start": '[data-slot="home-start"]',
+  // 끝난 턴의 과정이다 (plan 58). 높이가 바뀌면 대화의 스크롤도 바뀌므로 대화 전체를 뺀다.
+  "turn-work": '[data-testid="conversation"]',
 };
 
 /**
