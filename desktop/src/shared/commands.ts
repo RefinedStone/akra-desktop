@@ -64,7 +64,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "zoom-out", title: "포커스한 영역 축소", accelerator: "CmdOrCtrl+-", keyLabel: "−" },
   { id: "zoom-reset", title: "포커스한 영역 실제 크기", accelerator: "CmdOrCtrl+0", keyLabel: "0" },
   { id: "new-window", title: "새 창", accelerator: "CmdOrCtrl+Shift+N", keyLabel: "⇧N" },
-  { id: "next-attention", title: "다음 응답 필요 스레드", paletteIcon: "message", keys: ["KeyY"], keyLabel: "Y" },
+  { id: "next-attention", title: "다음 할 일", paletteIcon: "message", keys: ["KeyY"], keyLabel: "Y" },
   { id: "fleet", title: "현황판 열기", paletteIcon: "grid" },
   { id: "review", title: "변경 검토 패널", paletteIcon: "diff", keyLabel: "\\" },
   { id: "graph-actions", title: "선택한 커밋 작업", paletteIcon: "branch", keys: ["KeyG"], keyLabel: "G" },

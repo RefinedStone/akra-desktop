@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { command, type CommandId, COMMANDS, commandForKey, PALETTE_ORDER } from "../../shared/commands";
 import { Icon, type IconName } from "../design/icons";
 import { openCommitActions } from "../git/openCommitActions";
-import { nextAttentionThread } from "../kernel/attentionNavigation";
+import { nextAttentionPlace, type AttentionPlace } from "../kernel/attentionNavigation";
+import { currentFleet } from "../kernel/fleetFeed";
 import { useDesktopStore } from "../session/desktopStore";
 import { MOD_KEY, openPanel, openSettings, showHome, showView, togglePanel, toggleDotsCloud, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
 import { allThreads, folderName } from "../sidebar/threadStatus";
@@ -24,12 +25,15 @@ const PALETTE_LIMIT = 50;
 export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThread?: (id: string) => void): Partial<Record<CommandId, () => void>> {
   return {
     "next-attention": () => {
-      const { kernel, openThreadId } = useDesktopStore.getState();
-      if (kernel.phase !== "attached" || kernel.attentionItems === null) { toast("현재 저장소의 응답 필요 항목을 읽지 못했습니다."); return; }
-      const target = nextAttentionThread(kernel.attentionItems, openThreadId);
-      if (!target) { toast("응답이 필요한 스레드가 없습니다."); return; }
-      if (onOpenThread) onOpenThread(target);
-      else toast("현황판에서 스레드를 열어 주세요.");
+      const view = useUiStore.getState().view;
+      const threadId = useDesktopStore.getState().openThreadId;
+      const here: AttentionPlace | null = view === "fleet" ? { view } : view === "thread" && threadId ? { view, threadId } : null;
+      const { rows, complete } = currentFleet();
+      const next = nextAttentionPlace(rows, here);
+      if (!next) toast(complete ? "지금 할 일이 없습니다." : "할 일을 모두 읽지 못했습니다. 현황판에서 확인하세요.");
+      else if (JSON.stringify(next) === JSON.stringify(here)) toast("다른 할 일이 없습니다.");
+      else if (next.view === "fleet") showView("fleet");
+      else onOpenThread?.(next.threadId);
     },
     palette: () => useUiStore.setState((state) => ({ overlay: state.overlay === "palette" ? null : "palette" })),
     "new-thread": () => showHome(),

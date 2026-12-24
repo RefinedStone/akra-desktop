@@ -3,6 +3,7 @@ import { Composer, type ComposerActions } from "../conversation/Composer";
 import { Icon } from "../design/icons";
 import { Picker } from "../design/Picker";
 import { fetchFirstGraphPage, type GitGraphPage, type GitRef } from "../git/gitGraph";
+import { useFleetItems } from "../kernel/fleetFeed";
 import { useDesktopStore } from "../session/desktopStore";
 import { isWorkspaceBaseCommit, UnconfirmedWorkspaceThread } from "../session/isolatedWorkspace";
 import { useUiStore } from "../session/uiStore";
@@ -57,11 +58,11 @@ export function Home({ startChat, actions, request, onChooseFolder, onOpenThread
   const baseCommit = base?.graph?.repository ? (chosen?.key ? branch?.target : base.graph.head) : null;
   const folders = useDesktopStore((state) => state.folders);
   const marks = useThreadMarks();
-  const kernel = useDesktopStore(state => state.kernel);
+  const items = useFleetItems();
   const recent = useMemo(() => {
-    const rows = attentionThreads(folders, marks, kernel.phase === "attached" ? kernel.attentionItems ?? [] : []);
+    const rows = attentionThreads(folders, marks, items);
     return ATTENTION_GROUPS.flatMap(group => rows.filter(row => row.group === group.id)).slice(0, RECENT_COUNT);
-  }, [folders, marks, kernel.phase, kernel.attentionItems]);
+  }, [folders, marks, items]);
   const options = [...new Set([...(homeCwd ? [homeCwd] : []), ...folders.map((folder) => folder.cwd)]), CHOOSE_FOLDER];
   const choose = (value: string) => {
     if (value !== CHOOSE_FOLDER) {
