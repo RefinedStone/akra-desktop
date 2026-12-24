@@ -3,6 +3,14 @@
 import { useEffect } from "react";
 
 const holders = new Map<symbol, string | null>();
+const watchers = new Set<(unsaved: boolean) => void>();
+const changed = () => { for (const watcher of watchers) watcher(unsavedQuestion() !== null); };
+
+/** 버릴 글이 있는지 바뀔 때마다 알린다. 창을 닫기 전에 묻는 main 이 쓴다. */
+export function watchUnsaved(watcher: (unsaved: boolean) => void): () => void {
+  watchers.add(watcher);
+  return () => { watchers.delete(watcher); };
+}
 
 /**
  * AI 의 패널 전환을 막는다. 돌려받은 함수로 푼다. 글 자체는 받지 않는다(민감 입력 경로).
@@ -11,7 +19,8 @@ const holders = new Map<symbol, string | null>();
 export function holdUnsavedEdits(question: string | null = null): () => void {
   const holder = Symbol("unsaved-edits");
   holders.set(holder, question);
-  return () => { holders.delete(holder); };
+  changed();
+  return () => { holders.delete(holder); changed(); };
 }
 
 /** 이 컴포넌트가 붙어 있는 동안 AI 의 패널 전환을 막는다. */

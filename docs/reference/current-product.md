@@ -1721,8 +1721,10 @@ The Gateway records the external documents that a thread mentions, without a mod
   stored. Closing the screen, closing the side panel, or opening another panel asks before it discards text
   (`askBeforeLeavingPanel` in `desktop/src/renderer/session/uiStore.ts`); changing the conversation keeps the screen.
   The screen that edits an existing issue (`desktop/src/renderer/work/IssueDraftPanel.tsx`) asks in the same way.
-  Quitting or reloading the app does not ask. When the result is unknown, the creation screen does not send again: it re-reads the record or checks GitHub,
-  and a rewrite needs an explicit duplicate acknowledgement
+  Closing the window, quitting the app, or "새로 고침" in the menu asks in an OS dialog
+  (`desktop/src/main/desktopExitGuard.ts`); on macOS and Windows that dialog can also keep the window in the tray
+  (not for a reload). The renderer reports only that text exists, never the text. When the result is unknown, the
+  creation screen does not send again: it re-reads the record or checks GitHub, and a rewrite needs an explicit duplicate acknowledgement
   (`desktop/src/renderer/work/IssueCreationPanel.tsx`, `desktop/src/renderer/work/IssueCreationOutcome.tsx`).
   The "변경" side panel lists the working-tree changes of the open thread's folder and can stage, unstage, discard,
   or open one file; the main process reads the file's state from git again before it acts, asks before a discard,

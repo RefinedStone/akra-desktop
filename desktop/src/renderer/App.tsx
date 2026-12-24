@@ -55,6 +55,7 @@ import { ConversationStoreContext, desktopSessionStore, openThreadCwd, remoteHos
 import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
 import { accountServiceHost, closeChat, closeDot, dotDraftKey, fitSideColumns, handOffToNewThread, isDotDockVisible, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openSettings, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleTerminal, useUiStore, visit } from "./session/uiStore";
+import { watchUnsaved } from "./session/unsavedEdits";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
 import { folderName } from "./sidebar/threadStatus";
 import { TerminalDock } from "./terminal/TerminalDock";
@@ -513,6 +514,8 @@ export function App() {
       created.stop();
     };
   }, []);
+
+  useEffect(() => watchUnsaved(window.akra.settings.reportUnsaved), []);
 
   useEffect(() => {
     void showRemoteAgentsWhenDotsAreOn().catch(() => undefined);

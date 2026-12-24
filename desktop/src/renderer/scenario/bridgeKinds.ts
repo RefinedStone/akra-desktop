@@ -150,6 +150,7 @@ export const BRIDGE_KINDS = {
     onOpen: "subscribe",
     reportWorking: "notify",
     reportReservations: "notify",
+    reportUnsaved: "notify",
     reportAttention: "notify",
   },
   skills: { list: "call", link: "call", check: "call", preview: "call", apply: "call", rollback: "call" },
