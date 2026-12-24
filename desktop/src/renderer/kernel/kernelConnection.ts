@@ -248,6 +248,13 @@ function isNamedValue(value: unknown, names: readonly string[]): value is string
   return typeof value === "string" && names.includes(value);
 }
 
+/** 커널은 128자를 넘는 키를 거절한다. 긴 이름은 해시로 줄인다: 같은 결정은 어느 창에서나 같은 키여야 한다. */
+async function shortKeyName(name: string): Promise<string> {
+  if (name.length <= 100) return name;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /** 생성된 타입의 모든 이름을 요구한다. 커널에 제공자가 생기면 여기에 적을 때까지 컴파일되지 않는다. */
 const ISSUE_PROVIDERS: Record<IssueEventProvider, true> = { github: true, jira: true, linear: true };
 
@@ -776,11 +783,12 @@ export class KernelConnection {
     const target = prCreationOfferTarget(item);
     if (!target) throw new Error("PR 제안 항목을 읽을 수 없습니다.");
     const attemptKey = `${item.id}:${target.revision}:${decision}`;
+    const keyName = await shortKeyName(attemptKey);
     try {
       // 재전송의 답에는 결과가 없다. 그때는 새 키로 한 번 더 보낸다: 끝난 제안은 바뀌지 않고 지금 상태를 답한다.
       for (let round = 0; round < 2; round += 1) {
         const attempt = this.prOfferAttempts.get(attemptKey) ?? 0;
-        const key = `pr-offer:${attemptKey}:${attempt}`;
+        const key = `pr-offer:${keyName}:${attempt}`;
         const outcome = await this.sendPrCreationDecision(target, decision, key).catch((error: unknown) => {
           // 실패한 키는 다시 쓰지 않는다. 다시 누르면 새 키로 실제로 다시 실행한다.
           this.prOfferAttempts.set(attemptKey, attempt + 1);

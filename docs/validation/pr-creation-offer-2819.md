@@ -56,8 +56,10 @@ Plan 20 §6.1, first vertical slice. A pull request that a client (Desktop) turn
    `pr_creation_offer_resolved` with `expired`.
 7. **Desktop.** `PrCreationOfferActions` renders [등록] [이번만 무시] on the current kernel's item.
    Both buttons are disabled while a decision is in flight. The idempotency key is
-   `pr-offer:<item id>:<revision>:<decision>:<attempt>`. A double click or a resend uses the same
-   key and runs once. After a failure the attempt number goes up, so pressing again executes again.
+   `pr-offer:<item id>:<revision>:<decision>:<attempt>`. When the part between `pr-offer:` and the
+   attempt is longer than 100 characters, its SHA-256 replaces it, because the kernel refuses a key
+   above 128 characters. A double click or a resend uses the same key and runs once.
+   After a failure the attempt number goes up, so pressing again executes again.
    A replay answer has no result; Desktop then sends once more with the next attempt and shows the
    state the kernel answers, never an assumed "등록됨". The card shows the kernel state (등록됨,
    무시함, 만료됨, 변경됨). `revalidated` and `decision_superseded` re-read the list; the answer
