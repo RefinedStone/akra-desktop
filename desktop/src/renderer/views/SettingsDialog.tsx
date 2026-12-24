@@ -354,19 +354,20 @@ function SettingsList({ entries, chatSetup, remoteHosts, writeHosts }: { entries
   const [query, setQuery] = useState(chatSetup ? "chatgpt-poc" : "");
   const [current, setCurrent] = useState<string>(start ?? "screen");
   const body = useRef<HTMLDivElement>(null);
-  /** 목차로 옮긴 스크롤이다. 끝의 묶음은 맨 위까지 못 올라오므로, 누른 묶음을 고른 것으로 둔다. */
-  const jumped = useRef(false);
+  /** 목차로 옮긴 스크롤 위치이다. 끝의 묶음은 맨 위까지 못 올라오므로, 그 위치에서는 누른 묶음을 고른 것으로 둔다. */
+  const jumpedTo = useRef<number | null>(null);
   const go = (id: string) => {
     const box = body.current!;
-    const before = box.scrollTop;
     box.querySelector(`[data-group="${id}"]`)?.scrollIntoView({ block: "start" });
-    jumped.current = box.scrollTop !== before;
+    jumpedTo.current = box.scrollTop;
     setCurrent(id);
   };
   useEffect(() => { if (start && !chatSetup) go(start); }, []);
   const follow = () => {
-    if (jumped.current) { jumped.current = false; return; }
     const box = body.current!;
+    // 브라우저는 한 프레임의 스크롤을 이벤트 하나로 합친다. 그래서 이벤트 수가 아니라 위치로 구별한다.
+    if (box.scrollTop === jumpedTo.current) return;
+    jumpedTo.current = null;
     const shown = [...box.querySelectorAll<HTMLElement>("[data-group]")];
     const atEnd = box.scrollTop > 0 && box.scrollTop + box.clientHeight >= box.scrollHeight - 1;
     const line = box.getBoundingClientRect().top + 60;
