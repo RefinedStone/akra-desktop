@@ -53,7 +53,7 @@ pub(super) fn observation(
     let (mut body, unsupported) = if description.is_null() {
         (String::new(), false)
     } else {
-        let unsupported_shape = bounded_adf(description)?;
+        let unsupported_shape = unsupported_adf(description);
         let converted = adf_to_markdown(description);
         (
             converted.markdown,
@@ -74,15 +74,20 @@ pub(super) fn observation(
     if unsupported {
         problems.push(IssueSourceContentProblem::UnsupportedAdf);
     }
-    problems.sort();
-    problems.dedup();
     let status_id = numeric(&value["fields"]["status"]["id"])?;
     let status_category = match value["fields"]["status"]["statusCategory"]["key"].as_str() {
         Some("new") => JiraIssueStatusCategory::New,
         Some("indeterminate") => JiraIssueStatusCategory::Indeterminate,
         Some("done") => JiraIssueStatusCategory::Done,
-        _ => return Err(IssueSourceFailure::MalformedResponse),
+        // Jira 의 "No Category" 는 `undefined` 이다. 열린 이슈로 두고 사람이 보게 한다.
+        Some(_) => {
+            problems.push(IssueSourceContentProblem::UnsupportedRequiredField);
+            JiraIssueStatusCategory::Indeterminate
+        }
+        None => return Err(IssueSourceFailure::MalformedResponse),
     };
+    problems.sort();
+    problems.dedup();
     let issue = IssueReference {
         provider: repository.provider,
         server_id: repository.server_id.clone(),
@@ -125,9 +130,6 @@ pub(super) fn observation(
         .get("labels")
         .and_then(Value::as_array)
         .ok_or(IssueSourceFailure::MalformedResponse)?;
-    if raw_labels.len() > 100 {
-        return Err(IssueSourceFailure::MetadataIncomplete);
-    }
     let mut labels = raw_labels
         .iter()
         .map(|value| {
@@ -248,7 +250,7 @@ fn required_problems(
     Ok(result)
 }
 
-fn bounded_adf(value: &Value) -> Result<bool, IssueSourceFailure> {
+fn unsupported_adf(value: &Value) -> bool {
     let mut pending = vec![(value, 0usize)];
     let mut nodes = 0usize;
     let mut unsupported =
@@ -256,7 +258,7 @@ fn bounded_adf(value: &Value) -> Result<bool, IssueSourceFailure> {
     while let Some((node, depth)) = pending.pop() {
         nodes += 1;
         if depth > 64 || nodes > 20_000 {
-            return Err(IssueSourceFailure::MalformedResponse);
+            return true;
         }
         match node {
             Value::Array(items) => pending.extend(items.iter().map(|item| (item, depth + 1))),
@@ -287,7 +289,7 @@ fn bounded_adf(value: &Value) -> Result<bool, IssueSourceFailure> {
             _ => {}
         }
     }
-    Ok(unsupported)
+    unsupported
 }
 
 fn complete<T>(items: Vec<T>) -> IssueMetadataList<T> {

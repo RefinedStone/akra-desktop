@@ -104,8 +104,9 @@ Issue Form YAML이 아니라 description의 내용 예시다. Jira 편집기에�
 있고 목록이 없거나 내용이 비어 있으면 시작 준비를 완료한 것으로 보지 않는다. 이 본문은
 작업 지시의 입력이며, 사람 소유 typed 완료 기준이나 호스트 검증 결과를 자동 생성하지 않는다.
 
-지원하지 않는 ADF 구조, 확인할 수 없는 필수 custom field, 비어 있는 필수 필드는 typed
-`content_problems`와 `needs_info`로 남긴다. 일부 텍스트만 읽었다고 준비 완료로 판정하지 않는다.
+지원하지 않거나 너무 큰 ADF 구조, 범주가 없는 상태(`undefined`), 확인할 수 없는 필수 custom field,
+비어 있는 필수 필드는 typed `content_problems`와 `needs_info`로 남긴다. 이런 이슈 하나가 같은 쪽의
+다른 이슈를 막지 않는다. 일부 텍스트만 읽었다고 준비 완료로 판정하지 않는다.
 공개·마스킹 정책과 공유본 확인도 기존 이슈 정책을 따른다.
 
 일반 Cloud REST 조회로 연결된 PR의 완전한 부재를 확인할 수 없어 PR 유무는 `Unknown`으로

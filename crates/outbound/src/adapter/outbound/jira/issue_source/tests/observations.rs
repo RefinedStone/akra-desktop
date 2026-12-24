@@ -92,6 +92,39 @@ fn oversized_issue_body_becomes_needs_info_without_aborting_the_observation() {
 }
 
 #[test]
+fn one_unusual_issue_does_not_stop_the_import_of_the_page() {
+    let mut no_category = issue("10042", "APP-42");
+    no_category["fields"]["status"]["statusCategory"]["key"] = json!("undefined");
+    let mut many_labels = issue("10042", "APP-42");
+    many_labels["fields"]["labels"] =
+        json!((0..150).map(|n| format!("label-{n}")).collect::<Vec<_>>());
+    let mut large = issue("10042", "APP-42");
+    large["fields"]["description"]["content"] = json!(vec![
+        json!({"type":"paragraph","content":[{"type":"text","text":"x"}]});
+        5_000
+    ]);
+    for (unusual, problems) in [
+        (
+            no_category,
+            vec![IssueSourceContentProblem::UnsupportedRequiredField],
+        ),
+        (many_labels, vec![]),
+        (large, vec![IssueSourceContentProblem::UnsupportedAdf]),
+    ] {
+        let fixture = Fixture::new();
+        fixture
+            .api
+            .page(vec![unusual, issue("10041", "APP-41")], true, None);
+        let page = fixture.adapter.discover(request(None)).unwrap();
+        assert_eq!(page.observations.len(), 2);
+        assert_eq!(page.observations[0].content_problems, problems);
+        assert_eq!(page.observations[0].remote_state, IssueRemoteState::Open);
+        assert_eq!(page.observations[1].issue.issue_id, "10041");
+        assert!(page.observations[1].content_problems.is_empty());
+    }
+}
+
+#[test]
 fn unsupported_or_missing_required_fields_are_not_an_execution_ready_empty_template() {
     let mut unsupported = editmeta();
     unsupported["fields"]["customfield_123"] = json!({"required":true,"name":"Approval","schema":{"type":"array","custom":"plugin:approvers"}});
