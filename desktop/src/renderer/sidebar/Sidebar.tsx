@@ -543,7 +543,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
 }) {
   const [archived, setArchived] = useState<readonly WorkspaceThread[]>([]);
   /** 보관하거나 되돌리는 중이다. */
-  const [moving, setMoving] = useState(false);
+  const [moving, setMoving] = useState(0);
   const { chosen, choose, clear, listProps } = useThreadChoice();
   const [grouping, setGrouping] = useState<"project" | "status">("project");
   const diagnosticOpen = useUiStore(state => state.overlay === "diagnostics");
@@ -574,14 +574,15 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const move = async (threads: readonly WorkspaceThread[], send: (id: string) => Promise<void>, problem: string) => {
     const left: WorkspaceThread[] = [];
     let cause: unknown;
-    setMoving(true);
+    setMoving((count) => count + 1);
     for (const thread of threads) await send(thread.id).catch((error: unknown) => { left.push(thread); cause = error; });
-    setMoving(false);
+    setMoving((count) => count - 1);
     if (left.length > 0) toast(`${left.length > 1 ? `${left.length}개를 ` : ""}${problem}: ${failure(cause)}`);
     return left;
   };
   const archive = async (targets: readonly AttentionThread[]) => {
-    if (!threadActions) return;
+    // 고른 것을 보관하는 동안 메뉴에서 또 시켜도 두 번 보내지 않는다.
+    if (!threadActions || (moving > 0 && targets === chosenRows)) return;
     const threads = targets.map(row => row.thread).filter(thread => !archiveBlocked(thread.id, useDesktopStore.getState()));
     const left = await move(threads, threadActions.archive, "보관하지 못했습니다");
     const done = threads.filter(thread => !left.includes(thread));
@@ -655,17 +656,18 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
       </div>
       {/* 목록 밖에 둔다. 목록 안에 두면 줄이 밀리고, 아래로 내려 보관했을 때 보이지 않는다. */}
       {threadActions && phase === "connected" && (chosenRows.length > 0 ? (
-        <div className="archived-notice" role="status" data-testid="chosen-threads">
+        <div className="archived-notice" role="status" data-testid="chosen-threads" data-choice>
           <span>{chosenRows.length}개 고름{chosenRunning > 0 ? ` · ${chosenRunning}개는 진행 중` : chosenRows.length === 1 ? ` · ${CHOOSE_KEYS} 로 더 고르기` : ""}</span>
-          <button type="button" className="button" disabled={moving || chosenRunning === chosenRows.length} onClick={() => void archive(chosenRows)} data-testid="chosen-archive">{chosenRows.length - chosenRunning}개 보관</button>
+          <button type="button" className="button" disabled={moving > 0 || chosenRunning === chosenRows.length} onClick={() => void archive(chosenRows)} data-testid="chosen-archive">{chosenRows.length - chosenRunning}개 보관</button>
           <button type="button" className="icon-button" title="고르기 취소 (Esc)" onClick={clear}><Icon name="close" size={12} /></button>
         </div>
       ) : archived.length > 0 && (
         <div className="archived-notice" role="status" data-testid="archived-notice">
           <span>{archived.length === 1 ? `‘${archived[0]!.title}’ 을(를)` : `${archived.length}개를`} 보관했습니다.</span>
           {/* 되돌리지 못한 것은 남겨 다시 누를 수 있게 한다. */}
-          <button type="button" className="button" data-testid="archived-undo" disabled={moving}
-            onClick={() => void move(archived, threadActions.unarchive, "보관을 되돌리지 못했습니다").then(setArchived)}>되돌리기</button>
+          <button type="button" className="button" data-testid="archived-undo" disabled={moving > 0}
+            // 그동안 다른 스레드를 보관했으면 그 알림을 남긴다.
+            onClick={() => void move(archived, threadActions.unarchive, "보관을 되돌리지 못했습니다").then((left) => setArchived((now) => (now === archived ? left : now)))}>되돌리기</button>
           <button type="button" className="icon-button" title="닫기" onClick={() => setArchived([])}><Icon name="close" size={12} /></button>
         </div>
       ))}

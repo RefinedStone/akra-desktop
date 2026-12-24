@@ -19,6 +19,8 @@ const threads = Array.from({ length: 10 }, (_, index) => ({ ...listed, id: `t${i
 const sent = [];
 const opened = [];
 let refused = "t5";
+/** 되돌리기의 응답을 늦춘다. */
+let slowUndo;
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : threads, nextCursor: null, backwardsCursor: null } };
@@ -30,7 +32,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method !== "thread/archive" && method !== "thread/unarchive") return undefined;
     sent.push(`${method} ${params.threadId}`);
     if (method === "thread/archive" && params.threadId === refused) return { error: { code: -32000, message: "보관 오류" } };
-    return { result: method === "thread/unarchive" ? { thread: threads.find(({ id }) => id === params.threadId) } : {} };
+    return { ...(method === "thread/unarchive" && slowUndo ? { replyAfter: slowUndo.promise } : {}), result: method === "thread/unarchive" ? { thread: threads.find(({ id }) => id === params.threadId) } : {} };
   },
 });
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
@@ -60,9 +62,23 @@ try {
   assert.deepEqual(opened, [], "choosing does not open a thread");
   console.log("PASS choosing threads opens nothing and moves nothing");
 
+  // 메뉴로 시작하면 포커스가 본문으로 간다. 아래의 줄에 포커스가 있을 때도 Esc 로 놓는다.
+  const chooseByMenu = async () => {
+    await row(1).click({ button: "right" });
+    await page.getByTestId("thread-menu-choose").click();
+    await bar.getByText("1개 고름").waitFor();
+  };
+  await chooseByMenu();
+  await page.keyboard.press("Escape");
+  await bar.waitFor({ state: "detached" });
+  await chooseByMenu();
+  await page.getByTestId("chosen-archive").focus();
+  await page.keyboard.press("Escape");
+  await bar.waitFor({ state: "detached" });
+  console.log("PASS Esc clears the choice after the menu and from the line below");
+
   // 메뉴에서 시작해 Shift 로 폴더를 넘어 고른다.
-  await row(1).click({ button: "right" });
-  await page.getByTestId("thread-menu-choose").click();
+  await chooseByMenu();
   await row(8).click({ modifiers: ["Shift"] });
   await bar.getByText("8개 고름 · 1개는 진행 중").waitFor();
   assert.deepEqual(await chosen(), ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"]);
@@ -105,6 +121,19 @@ try {
   await page.getByTestId("archived-notice").getByText("3개를 보관했습니다.").waitFor();
   await page.getByTestId("new-folder-thread").and(page.locator(".selected")).waitFor();
   console.log("PASS the open thread starts a range, and archiving it leaves the conversation");
+
+  // 되돌리는 동안 다른 스레드를 보관하면, 늦게 끝난 되돌리기가 새 알림을 지우지 않는다.
+  slowUndo = Promise.withResolvers();
+  await page.getByTestId("archived-undo").click();
+  await row(0).click({ button: "right" });
+  await page.getByTestId("thread-menu-archive").click();
+  const notice = page.getByTestId("archived-notice").getByText("‘일 0’ 을(를) 보관했습니다.");
+  await notice.waitFor();
+  slowUndo.resolve();
+  await row(9).waitFor();
+  await page.locator("[data-testid=archived-undo]:enabled").waitFor();
+  assert.equal(await notice.count(), 1);
+  console.log("PASS a late undo keeps the notice of a newer archive");
 } finally {
   await app?.close();
   await gateway.close();
