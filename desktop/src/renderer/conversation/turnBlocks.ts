@@ -160,7 +160,7 @@ export function answerText(items: readonly ThreadItem[]): string {
   return (answers.length > 0 ? answers : written).map((item) => item.text).join("\n\n");
 }
 
-/** 답에 이르는 과정이다: 일하는 동안 쓴 글, 생각, 도구 호출이 둘 이상 이어진 것이다. */
+/** 답에 이르는 과정이다: 이어진 도구 호출과 생각, 그 사이에 쓴 글이다. */
 export type WorkBlock = { type: "work"; id: string; blocks: TurnBlock[] };
 
 function isWork(block: TurnBlock): boolean {
@@ -168,21 +168,21 @@ function isWork(block: TurnBlock): boolean {
     || (block.type === "other" && block.item.type === "contextCompaction");
 }
 
-/** 답이 나온 턴에서 과정을 묶는다. 사람의 글, 답, 물음과 그림은 묶지 않는다. 모델이 답을 표시하지 않았으면 가려낼 수 없으므로 묶지 않는다. */
-export function groupWork(turn: { status: TurnStatus; items: readonly ThreadItem[] }, blocks: readonly TurnBlock[]): (TurnBlock | WorkBlock)[] {
-  if (turn.status !== "completed" || !turn.items.some((item) => item.type === "agentMessage" && item.phase === "final_answer")) return [...blocks];
-  const groups: WorkBlock[] = [];
-  const shown = blocks.flatMap((block, index): (TurnBlock | WorkBlock)[] => {
-    if (!isWork(block)) return [block];
-    if (index > 0 && isWork(blocks[index - 1]!)) {
-      groups.at(-1)!.blocks.push(block);
-      return [];
-    }
-    const group: WorkBlock = { type: "work", id: `work:${block.id}`, blocks: [block] };
-    groups.push(group);
-    return [group];
-  });
-  return shown.map((block) => (block.type === "work" && block.blocks.length === 1 ? block.blocks[0]! : block));
+/** 이어진 과정을 묶는다. 사람의 글, 답, 물음과 그림은 묶지 않는다. 진행 중에도 같게 묶는다: 끝날 때 묶으면 펼친 출력이 다시 만들어지며 접힌다. */
+export function groupWork(blocks: readonly TurnBlock[]): (TurnBlock | WorkBlock)[] {
+  const shown: (TurnBlock | WorkBlock)[] = [];
+  for (const block of blocks) {
+    const last = shown.at(-1);
+    if (!isWork(block)) shown.push(block);
+    else if (last?.type === "work") last.blocks.push(block);
+    else shown.push({ type: "work", id: `work:${block.id}`, blocks: [block] });
+  }
+  return shown;
+}
+
+/** 답이 나온 턴만 과정을 접는다. 모델이 답을 표시하지 않았으면 가려낼 수 없으므로 접지 않는다. */
+export function foldsWork(turn: { status: TurnStatus; items: readonly ThreadItem[] }): boolean {
+  return turn.status === "completed" && turn.items.some((item) => item.type === "agentMessage" && item.phase === "final_answer");
 }
 
 // The shim adds its tool approval notes to the answer, e.g. an Allow once whose result is unknown.

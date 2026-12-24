@@ -1141,6 +1141,12 @@ a {
   color: var(--text-2);
 }
 
+/* 접지 않는 과정은 묶지 않은 것과 같게 놓인다. */
+.turn-work-flat,
+.turn-work-flat > .turn-work-open {
+  display: contents;
+}
+
 /* 편 과정은 왼쪽 선 안에 둔다. 선이 끝난 곳부터 답이다 (plan 58). */
 .turn-work-open {
   display: grid;

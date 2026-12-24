@@ -36,7 +36,8 @@
 
 ## 4. 구현 순서
 
-1. `turnBlocks.ts` 의 `groupWork` 가 이어진 과정을 하나로 묶는다. 자리 `turn-work` 가 그 묶음이다.
+1. `turnBlocks.ts` 의 `groupWork` 가 이어진 과정을 하나로 묶는다. 자리 `turn-work` 가 그 묶음이다. 진행 중에도 같게 묶고 `foldsWork` 인 턴만
+   접는다. 끝날 때 묶으면 펼쳐 둔 출력이 다시 만들어지며 접힌다.
 2. 고른 시안을 `ConversationView.tsx` 에 구현한다. 대화 안 찾기가 접힌 글에서 찾으면 그 묶음을 편다.
 3. 화면 시험을 더하고 [current product](../reference/current-product.md) 를 고친다. 같은 턴으로 다시 잰다.
 

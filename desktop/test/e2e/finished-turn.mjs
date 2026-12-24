@@ -16,7 +16,7 @@ const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("th
 const ask = (id, text) => ({ type: "userMessage", id, content: [{ type: "text", text, text_elements: [] }] });
 const say = (id, text, phase) => ({ type: "agentMessage", id, text, phase });
 const run = (id, failed = false) => ({ type: "commandExecution", id, command: `npm test ${id}`, cwd: "/work", processId: null, source: "agent", commandActions: [],
-  status: failed ? "failed" : "completed", aggregatedOutput: "", exitCode: failed ? 1 : 0, durationMs: 10 });
+  status: failed ? "failed" : "completed", aggregatedOutput: `output of ${id}`, exitCode: failed ? 1 : 0, durationMs: 10 });
 /** 단계 스무 개를 거치는 턴이다. */
 const work = (turn) => Array.from({ length: 20 }, (_, step) => [say(`${turn}-say-${step}`, `${turn} 단계 ${step} 을 살핍니다`, "commentary"), run(`${turn}-run-${step}`, step === 3)]).flat();
 const done = (id, items) => ({ id, status: "completed", error: null, startedAt: 1, completedAt: 61, durationMs: 60_000, items });
@@ -57,6 +57,16 @@ try {
   await page.getByText("marked 단계 0 을 살핍니다").waitFor();
   await fold.click();
   await page.getByText("marked 단계 0 을 살핍니다").waitFor({ state: "detached" });
+  // 손으로 접은 뒤에도 "자세히" 로 바꾸면 펴지고, "보통" 으로 돌아오면 접힌 채이다.
+  const detail = async (label) => {
+    await page.getByTestId("settings-open").click();
+    await page.getByTestId("settings-conversation-detail").getByRole("button", { name: label, exact: true }).click();
+    await page.keyboard.press("Escape");
+  };
+  await detail("자세히");
+  await page.getByText("marked 단계 0 을 살핍니다").waitFor();
+  await detail("보통");
+  await page.getByText("marked 단계 0 을 살핍니다").waitFor({ state: "detached" });
   console.log("PASS a finished turn shows the question and the answer");
 
   await page.keyboard.press("ControlOrMeta+f");
@@ -86,12 +96,20 @@ try {
   await frames(4);
   await page.getByTestId("conversation").evaluate((element) => { element.scrollTop = 0; });
   await frames(3);
+  // 읽던 명령의 출력도 편 채로 남는다.
+  const command = page.getByTestId("item-command").filter({ hasText: "npm test live-run-1" }).first();
+  const activity = page.locator(".activity").nth(1).getByRole("button").first();
+  if (await command.count() === 0) await activity.click();
+  await command.getByRole("button").first().click();
+  await page.getByText("output of live-run-1").waitFor();
+  await frames(3);
   const top = () => line.evaluate((element) => element.getBoundingClientRect().top);
   const before = await top();
   finish("reading");
   await fold.waitFor();
   await frames(3);
   assert.equal(await fold.getAttribute("aria-expanded"), "true", "the text that the person reads does not disappear");
+  assert.equal(await page.getByText("output of live-run-1").count(), 1, "the opened output stays open");
   // 접는 줄이 위에 생기므로 그 높이만큼은 밀릴 수 있다.
   assert.ok(Math.abs(await top() - before) <= 40, `the text stays near its place: moved ${await top() - before}px`);
   console.log("PASS a turn that ends while the person reads above stays open");
