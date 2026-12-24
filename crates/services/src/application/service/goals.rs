@@ -513,7 +513,8 @@ impl GoalService {
         }
         // Full automation confirms a step whose current verification passed, as a person would.
         if let Some(g) = book.goals.iter_mut().find(|g| confirms_step(g)) {
-            g.finish_step(now);
+            let room = executor.room(&g.thread_id)?;
+            handoff::finish_step(self.verifier.as_ref(), g, &room, now);
             return self.save(&mut book);
         }
         // Full automation does not wait for a person to confirm that the answer's processes ended.

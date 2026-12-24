@@ -69,6 +69,7 @@ pub(super) fn open(
 pub(super) fn prepare(
     book: &mut Book,
     executor: &dyn GoalExecutorPort,
+    verifier: &dyn GoalVerifierPort,
     p: &Value,
     now: i64,
 ) -> Result<()> {
@@ -101,8 +102,9 @@ pub(super) fn prepare(
             && matches!(g.phase, Phase::Stopped | Phase::Blocked),
         "인계할 수 없는 상태입니다."
     );
-    validate_rooms(executor, g, to)?;
+    let room = validate_rooms(executor, g, to)?;
     validate_termination(executor, g, now)?;
+    validate_artifacts(verifier, g, &room)?;
     g.terminal_evidence_key = g.last.clone();
     g.handoff = Some(RoomHandoff {
         from: g.thread_id.clone(),
@@ -189,6 +191,23 @@ fn validate_termination(executor: &dyn GoalExecutorPort, g: &Goal, now: i64) -> 
         "이전 실행의 종료를 확인하지 못했습니다."
     );
     Ok(())
+}
+
+/// Finishes the step and accepts what it changed in the artifacts of earlier verified steps.
+pub(super) fn finish_step(verifier: &dyn GoalVerifierPort, g: &mut Goal, room: &Room, now: i64) {
+    let (earlier, index) = (g.verified_steps.len(), g.index);
+    g.finish_step(now);
+    if g.index == index {
+        return;
+    }
+    for record in &mut g.verified_steps[..earlier] {
+        if record.artifact_digest.is_some()
+            && let Some(task) = g.tasks.iter().find(|task| task.id == record.task_id)
+            && let Some(current) = verifier.artifact_digest(room, task)
+        {
+            record.artifact_digest = Some(current);
+        }
+    }
 }
 
 fn validate_artifacts(verifier: &dyn GoalVerifierPort, g: &Goal, room: &Room) -> Result<()> {
