@@ -215,7 +215,8 @@ impl AppServerTurnInterruptSignal {
     }
 
     /*
-     * 이 턴 하나에만 stop 을 요청한다. 다른 stream loop 는 이 요청을 보지 않는다. 그 턴의 loop 가 요청을 꺼내 간다.
+     * 이 턴 하나에만 stop 을 요청한다. 다른 stream loop 는 이 요청을 보지 않는다. 그 턴의 loop 가 끝날 때 지운다.
+     * 그 전에 지우면 interrupt 응답을 기다리는 동안 온 승인 요청이 stop 을 보지 못한다.
      * shortcut: 턴이 이미 끝난 뒤의 요청은 남는다 (작은 쌍 하나). 쌓이는 일이 생기면 stream 종료 때 지운다.
      */
     pub(super) fn request_turn_interrupt(&self, thread_id: &str, turn_id: &str) {
@@ -1866,14 +1867,16 @@ impl AppServerConnection {
         observed_interrupt_generation: u64,
         event_sender: &dyn AppServerEventSender,
     ) -> Result<ConversationTurnTerminalReceipt> {
-        self.wait_for_turn_stream_inner(
+        let result = self.wait_for_turn_stream_inner(
             thread_id,
             turn_id,
             interrupt_signal,
             observed_interrupt_generation,
             event_sender,
             None,
-        )
+        );
+        interrupt_signal.take_turn_interrupt(thread_id, turn_id);
+        result
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1896,6 +1899,7 @@ impl AppServerConnection {
             event_sender,
             Some((broker, &binding)),
         );
+        interrupt_signal.take_turn_interrupt(thread_id, turn_id);
         broker.unbind(
             binding_id,
             if result.is_ok() {
@@ -2259,7 +2263,7 @@ impl AppServerConnection {
         if !*interrupt_sent
             && ((interrupt_generation > observed_interrupt_generation
                 && interrupt_generation > *last_interrupt_generation_attempted)
-                || interrupt_signal.take_turn_interrupt(thread_id, turn_id))
+                || interrupt_signal.turn_interrupt_requested(thread_id, turn_id))
         {
             /*
              * The interrupt signal is process-wide, while this loop owns exactly one
@@ -6041,6 +6045,56 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
         assert_eq!(logged[0]["result"], json!({ "decision": "decline" }));
         assert!(event_receiver.try_recv().is_err());
         assert_eq!(harness.connection.approval_broker.pending_count(), 0);
+    }
+
+    #[test]
+    fn targeted_stop_declines_an_approval_that_arrives_before_the_interrupt_response() {
+        let mut harness = TestConnection::new(true);
+        harness.connection.config.approval_timeout = Duration::from_secs(1);
+        harness.connection.config.interrupt_total_timeout = Duration::from_secs(5);
+        harness.send_stdout(json!({
+            "id": "approval-in-the-pipe",
+            "method": "item/commandExecution/requestApproval",
+            "params": {
+                "threadId": "thread-1",
+                "turnId": "turn-1",
+                "itemId": "command-1",
+                "startedAtMs": 1,
+                "command": "cargo test",
+                "availableDecisions": ["accept", "decline"]
+            }
+        }));
+        harness.send_stdout(json!({ "id": 1, "result": {} }));
+        harness.send_stdout(completed_turn_notification("thread-1", "turn-1"));
+        let signal = AppServerTurnInterruptSignal::default();
+        signal.request_turn_interrupt("thread-1", "turn-1");
+        let (event_sender, event_receiver) = mpsc::channel();
+
+        harness
+            .connection
+            .wait_for_turn_stream(
+                "thread-1",
+                "turn-1",
+                &signal,
+                signal.current_generation(),
+                &event_sender,
+            )
+            .expect("the stopped turn should reach its terminal event");
+
+        let logged = harness.logged_json_lines(2);
+        assert_eq!(logged.len(), 2, "one interrupt and one decline: {logged:?}");
+        assert_eq!(logged[0]["method"], "turn/interrupt");
+        assert_eq!(logged[1]["id"], "approval-in-the-pipe");
+        assert_eq!(logged[1]["result"], json!({ "decision": "decline" }));
+        assert!(
+            event_receiver
+                .try_iter()
+                .all(|event| !matches!(event, ConversationStreamEvent::ApprovalRequested { .. }))
+        );
+        assert!(
+            !signal.turn_interrupt_requested("thread-1", "turn-1"),
+            "a finished turn must not leave its stop request behind"
+        );
     }
 
     #[test]
