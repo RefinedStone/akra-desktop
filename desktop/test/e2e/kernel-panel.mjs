@@ -76,6 +76,10 @@ const kernel = {
       proposed_tasks: [],
       skipped_tasks: [{ task_id: "task-3", title: "Claude backend", status: "blocked", reason: "waits for R7" }],
     },
+    list_tasks: { type: "list_tasks", available: true, planning_revision: 1, tasks: ["task-1", "task-2"].map((task_id, index) => ({
+      task_id, acceptance_revision: 1, updated_at: "2026-12-03T00:00:00Z",
+      fields: { title: ["Show kernel events", "Write the e2e"][index], description: "", status: "ready", direction_id: "direction-1", acceptance: [] },
+    })) },
     parallel: {
       type: "parallel",
       enabled: true,
@@ -345,6 +349,7 @@ try {
   gateway.sendKernelEvent(planningNotification(kernel.queries.planning));
   await hostStatus.filter({ hasText: "Akra 의 확인 결과를 읽을 수 없음" }).waitFor();
   check("unavailable artifacts do not present a current pass", await hostStatus.getAttribute("data-current") === "false");
+  check("the panel says why the result cannot be read", (await page.getByTestId("task-host-unavailable").innerText()) === "증거 파일을 찾지 못했습니다.");
 
   // 워커 상태판 (#2378): 두 워커의 상태와 worktree 를 한 화면에서 구분하고, 실패한 워커에서 실패 카드와 로그로 간다.
   const workers = page.getByTestId("kernel-agent");
@@ -361,7 +366,8 @@ try {
   // 작업의 제목은 그 작업의 내용과 결과를 연다.
   await page.locator('[data-testid="kernel-task"][data-task-id="task-2"]').getByRole("button").first().click();
   await page.getByTestId("task-editor").waitFor();
-  check("the task title opens that task in the editor", requests.some(({ method, params }) => method === "akra/kernel/query" && params.query?.type === "list_tasks"));
+  await page.locator('[data-testid="task-editor-row"][data-task-id="task-2"][aria-current="true"]').waitFor();
+  check("the task title opens that task in the editor", (await page.locator("#task-editor-task-title").inputValue()) === "Write the e2e");
   await page.keyboard.press("Escape");
   await page.getByTestId("task-editor").waitFor({ state: "detached" });
   await workers.nth(0).getByRole("button").click();

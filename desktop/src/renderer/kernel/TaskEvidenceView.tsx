@@ -1,7 +1,7 @@
 /** 작업의 완료 기준이다. 한 줄에 결과를 적고, 펼치면 할 수 있는 일이 있다. ID 와 SHA 는 "기록 정보" 에 있다. 판정과 쓰기 권한은 커널에 남긴다. */
 import { Icon } from "../design/icons";
 import type { PlanningEvidenceFreshness } from "./kernelConnection";
-import { TaskVerificationFacts, TaskVerificationView, type TaskVerificationActions } from "./TaskVerificationView";
+import { EVIDENCE_ERROR_LABEL, TaskVerificationFacts, TaskVerificationView, type TaskVerificationActions } from "./TaskVerificationView";
 import { TaskCriterionWaiverView } from "./TaskCriterionWaiverView";
 import { EvidencePreviewButton, type RunEvidenceReview } from "./EvidencePreviewButton";
 import type { TaskCriterionWaiverActions } from "./taskCriterionWaiver";
@@ -26,19 +26,6 @@ const CHANNEL_LABEL: Record<TaskAcceptanceCriterion["channel"], string> = {
 };
 const REPORT_LABEL = { pass: "작업자 보고: 통과", fail: "작업자 보고: 실패", blocked: "작업자 보고: 막힘" } as const;
 
-const ERROR_LABEL: Record<TaskEvidenceError, string> = {
-  invalid: "증거 정보의 형식이 올바르지 않습니다.",
-  missing: "필요한 증거 정보를 찾지 못했습니다.",
-  artifact_missing: "증거 파일을 찾지 못했습니다.",
-  stale: "조회 기준이 바뀌어 현재 상태를 확인하지 못했습니다.",
-  scope_changed: "완료 기준의 범위가 바뀌었습니다.",
-  lease_changed: "실행 중인 작업의 소유권이 바뀌었습니다.",
-  conflict: "증거 정보가 충돌하여 현재 상태를 확인하지 못했습니다.",
-  unavailable: "증거 정보를 읽지 못했습니다.",
-  limit: "조회 한도를 넘어 증거 정보를 읽지 못했습니다.",
-  human_confirmation_required: "사람의 확인이 필요한 상태입니다.",
-};
-
 const FRESHNESS_LABEL: Record<PlanningEvidenceFreshness, string | null> = {
   current: null,
   refreshing: "다시 확인하는 중입니다. 아래는 이전 조회의 내용입니다.",
@@ -46,7 +33,7 @@ const FRESHNESS_LABEL: Record<PlanningEvidenceFreshness, string | null> = {
 };
 
 function Unavailable({ reason }: { reason: TaskEvidenceError }) {
-  return <p className="warning" data-testid="task-evidence-unavailable" data-reason={reason}>현재 상태를 확인할 수 없습니다. {ERROR_LABEL[reason]}</p>;
+  return <p className="warning" data-testid="task-evidence-unavailable" data-reason={reason}>현재 상태를 확인할 수 없습니다. {EVIDENCE_ERROR_LABEL[reason]}</p>;
 }
 
 function TreeMetadata({ tree }: { tree: TaskEvidenceTree }) {
