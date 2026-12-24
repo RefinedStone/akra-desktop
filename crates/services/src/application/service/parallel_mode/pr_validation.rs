@@ -757,15 +757,10 @@ impl ParallelModeService {
                 provider_metadata,
             ));
         }
+        // 닫힌 PR은 다시 열려 통합될 수 있다. 여기서 끝내면 나중의 통합 증거를 받을 수 없다.
         if snapshot.merge_state == GithubPrMergeState::Closed && next.evidence_sha().is_none() {
-            next = next
-                .transition(PrValidationEvent::Block(
-                    PrValidationTerminalReason::IntegrationEvidenceMissing,
-                ))
-                .map_err(transition_error)?;
-            persist(&next)?;
             return Ok(poll_execution(
-                PrValidationPollResult::Blocked,
+                PrValidationPollResult::Waiting,
                 provider_metadata,
             ));
         }

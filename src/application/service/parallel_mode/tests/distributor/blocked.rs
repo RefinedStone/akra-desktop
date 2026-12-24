@@ -1125,6 +1125,65 @@ fn distributor_rechecks_required_review_and_completes_after_approval() {
 }
 
 #[test]
+fn a_reopened_pull_request_continues_its_delivery() {
+    let repo = TempGitRepo::new("distributor-pr-reopened");
+    let github = FakeGithubAutomationPort::with_inspect_state("CLOSED");
+    let operations = github.operations.clone();
+    let inspect_state = github.inspect_state.clone();
+    let inspect_error = github.inspect_error.clone();
+    let service = test_parallel_mode_service_with_github(Arc::new(github));
+    enqueue_single_commit_ready_result(&service, &repo, "turn-pr-reopened");
+    let process = || {
+        service
+            .process_distributor_queue(&repo.workspace_dir())
+            .expect("distributor queue should process")
+    };
+    let remote_writes = || {
+        operations
+            .lock()
+            .expect("fake github operations mutex poisoned")
+            .iter()
+            .filter(|operation| !operation.starts_with("inspect-pr:"))
+            .count()
+    };
+    let closed = process();
+    assert!(
+        closed.iter().any(|notice| notice.contains("is not open")),
+        "{closed:?}"
+    );
+    let writes_before_reopen = remote_writes();
+
+    process();
+    *inspect_error
+        .lock()
+        .expect("fake github inspect error mutex poisoned") = Some("gh is offline".to_string());
+    process();
+    assert_eq!(
+        remote_writes(),
+        writes_before_reopen,
+        "a closed or unreadable pull request must not be pushed or created again"
+    );
+    assert_eq!(
+        authority_queue_record(&repo).queue_state,
+        ParallelModeQueueItemState::Blocked
+    );
+
+    *inspect_error
+        .lock()
+        .expect("fake github inspect error mutex poisoned") = None;
+    *inspect_state
+        .lock()
+        .expect("fake github inspect state mutex poisoned") = Some("OPEN".to_string());
+    let reopened = process();
+    assert!(
+        reopened
+            .iter()
+            .any(|notice| notice.contains("distributor integrated queue head")),
+        "{reopened:?}"
+    );
+}
+
+#[test]
 fn waiting_for_a_review_does_not_use_up_the_retries_of_a_failed_push() {
     let repo = TempGitRepo::new("distributor-review-then-push-failure");
     let github = FakeGithubAutomationPort::with_review_decision("CHANGES_REQUESTED");

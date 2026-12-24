@@ -1731,14 +1731,21 @@ impl ParallelModeDistributorService {
                 matching_lease.as_ref(),
                 &mut record,
             )?;
-            recover_retryable_blocked_queue_record(
-                self.planning_authority.as_ref(),
-                self.parallel_runtime.as_ref(),
-                &context.repo_root,
-                &context.pool_root,
-                matching_lease.as_ref(),
-                &mut record,
-            )?;
+            // PR을 닫은 것은 거절일 수 있다. 다시 열린 것을 확인하기 전에 재시도하면 같은 작업의 PR을 새로 만든다.
+            if !is_closed_pull_request_block(&record.integration_note)
+                || self
+                    .inspect_recorded_pull_request(&context.repo_root, &record)
+                    .is_some_and(|pull_request| pull_request.state.eq_ignore_ascii_case("open"))
+            {
+                recover_retryable_blocked_queue_record(
+                    self.planning_authority.as_ref(),
+                    self.parallel_runtime.as_ref(),
+                    &context.repo_root,
+                    &context.pool_root,
+                    matching_lease.as_ref(),
+                    &mut record,
+                )?;
+            }
             context.distributor_queue_records[index] = record.clone();
             if !matches!(
                 record.queue_state,
@@ -1832,19 +1839,10 @@ impl ParallelModeDistributorService {
                 context.distributor_queue_records[index] = record;
                 continue;
             }
-            if let Some(pr_number) = record.pull_request_number
-                && let Some(target) = record.delivery_target.as_ref()
-                && let Some(credential_redacted_push_url) =
-                    target.credential_redacted_push_url.as_deref()
-                && let Ok(pull_request) = self
-                    .github_automation
-                    .inspect_pull_request_for_delivery_target(
-                        &context.repo_root,
-                        &target.push_remote,
-                        credential_redacted_push_url,
-                        pr_number,
-                    )
+            if let Some(pull_request) =
+                self.inspect_recorded_pull_request(&context.repo_root, &record)
             {
+                let pr_number = pull_request.number;
                 /*
                 PR inspection is opportunistic recovery data. A fetch failure is
                 ignored here so transient GitHub outages do not turn an otherwise
@@ -1894,6 +1892,22 @@ impl ParallelModeDistributorService {
             context.distributor_queue_records[index] = record;
         }
         Ok(context)
+    }
+
+    fn inspect_recorded_pull_request(
+        &self,
+        repo_root: &str,
+        record: &ParallelModeDistributorQueueRecord,
+    ) -> Option<GithubAutomationPullRequest> {
+        let target = record.delivery_target.as_ref()?;
+        self.github_automation
+            .inspect_pull_request_for_delivery_target(
+                repo_root,
+                &target.push_remote,
+                target.credential_redacted_push_url.as_deref()?,
+                record.pull_request_number?,
+            )
+            .ok()
     }
 
     fn recover_missing_commit_ready_queue_records(
@@ -2464,6 +2478,7 @@ fn is_retryable_distributor_block(detail: &str) -> bool {
         || detail.contains("merge state is not explicitly CLEAN")
         || detail.contains("required checks are failing or unknown")
         || detail.contains("is still a draft")
+        || is_closed_pull_request_block(detail)
         || detail.contains("parallel automation epoch closed before distributor")
 }
 
@@ -2489,6 +2504,11 @@ fn is_human_review_gate(detail: &str) -> bool {
         || detail.contains("merge state is not explicitly CLEAN")
         || detail.contains("required checks are failing or unknown")
         || detail.contains("is still a draft")
+        || is_closed_pull_request_block(detail)
+}
+
+fn is_closed_pull_request_block(detail: &str) -> bool {
+    detail.contains("is `CLOSED` before integration") || detail.contains("is not open (`CLOSED`)")
 }
 
 fn record_is_cleanup_recovery_candidate(record: &ParallelModeDistributorQueueRecord) -> bool {
