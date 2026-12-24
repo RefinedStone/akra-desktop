@@ -6895,6 +6895,8 @@ fn verify_client_runtime_api_boundary(
         "dispatch_input",
         // plan 18 K3-5: the kernel host reads whether core work remains before it unloads an idle kernel.
         "has_remaining_work",
+        // #3934: the host sends an effect that must not repeat only after its record is stored.
+        "hold_effects_until_recorded",
         // plan 19 Q2-4: the other kernel inboxes wake the host wait on the core mailbox.
         "input_waker",
         "new",
@@ -6903,9 +6905,13 @@ fn verify_client_runtime_api_boundary(
         // plan 19 Q2-2: the host asks for the next post-turn step after every dispatch.
         "next_post_turn_host_step",
         "poll_pending_input",
+        // #3934
+        "run_held_effect",
         "snapshot",
         // plan 18 K2-6: the host starts GitHub review setup after the startup checks succeed.
         "startup_ready_workspace",
+        // #3934
+        "take_held_effects",
         // plan 19 Q3-2: the host drains the kernel records after every dispatch.
         "take_kernel_records",
         "wait_pending_input",

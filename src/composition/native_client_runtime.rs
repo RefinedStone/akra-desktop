@@ -12,6 +12,7 @@ mod task_evidence_tests;
 mod task_verification_tests;
 
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::time::{Duration, Instant};
@@ -53,8 +54,9 @@ use crate::composition::issue_observer::{
 };
 use crate::composition::stored_command_recording::{self, StoredCommandRecordEnd};
 use crate::core::app::{
-    AppCommand, AppEvent, AppSnapshot, ConversationRuntimeSnapshot, CoreDispatchOutcome, CoreInput,
-    PostTurnEvaluationCorrelation, PostTurnHostStep, PostTurnRouteResolution, PostTurnRouteWork,
+    AppCommand, AppEvent, AppSnapshot, ConversationRuntimeSnapshot, CoreDispatchOutcome,
+    CoreEffect, CoreInput, PostTurnEvaluationCorrelation, PostTurnHostStep,
+    PostTurnRouteResolution, PostTurnRouteWork,
 };
 #[cfg(test)]
 use crate::core::app::{GithubReviewPollingSetupRequest, TurnSubmissionCorrelation};
@@ -174,6 +176,8 @@ pub(crate) struct NativeClientRuntime {
     next_wait: Option<Box<dyn FnOnce(Duration) + Send>>,
     // 판단 사건 기록이다 (plan 19 Q3-1). 화면 없는 커널만 저장소를 붙인다. 붙이지 않으면 사건을 버린다.
     journal: KernelJournal,
+    /// 이 sequence 까지 저장되면 낼 효과이다 (#3934). 낸 차례대로이다.
+    effects_awaiting_write: VecDeque<(i64, CoreEffect)>,
     /// 붙은 순서로 주기마다 부르는 기능이다 (#3932). 커널 본체는 어떤 기능인지 모른다.
     features: Vec<Box<dyn KernelFeature>>,
     // 저장 명령의 실행기와 그 작업 공간이다 (plan 18 K4-9d). 저장소 커널만 붙인다. 없으면 저장 명령은 실패한다.
@@ -639,6 +643,7 @@ impl NativeClientRuntime {
             #[cfg(test)]
             next_wait: None,
             journal: KernelJournal::default(),
+            effects_awaiting_write: VecDeque::new(),
             features: Vec::new(),
             stored_commands: None,
             pr_creation_offers: None,
@@ -873,6 +878,14 @@ impl NativeClientRuntime {
         // 판단 사건은 화면용 이벤트와 따로 꺼낸다. 기록기가 없으면(TUI) 버린다 (plan 19 Q3-2).
         let events = self.core.runtime.take_kernel_records();
         self.journal.record(events);
+        let held = self.core.runtime.take_held_effects();
+        if !held.is_empty() {
+            let sequence = self.journal.last_sequence();
+            self.effects_awaiting_write
+                .extend(held.into_iter().map(|effect| (sequence, effect)));
+            // 다음 주기가 저장을 확인하고, 아직이면 기록기가 다시 깨운다.
+            self.host_waker().wake();
+        }
         if !routed {
             return NativeClientDispatchOutcome::Core(core_outcome);
         }
@@ -882,6 +895,48 @@ impl NativeClientRuntime {
                 presentation_events: parallel_events,
             },
         }
+    }
+
+    /*
+     * 기록이 저장된 효과를 낸다 (#3934). 커널 스레드는 SQLite 를 기다리지 않는다: 저장되지 않았으면 그대로 두고, 기록기가
+     * 쓰기를 끝내면 커널을 깨워 다시 본다. 그래서 강제 종료 뒤에 "효과는 나갔는데 기록은 없다" 가 생기지 않는다.
+     */
+    fn release_written_effects(&mut self) -> Vec<NativeClientDispatchOutcome> {
+        let mut outcomes = Vec::new();
+        let waker = self.host_waker();
+        while let Some((sequence, effect)) = self.effects_awaiting_write.pop_front() {
+            if !self.journal.has_written(sequence, &waker) {
+                self.effects_awaiting_write.push_front((sequence, effect));
+                break;
+            }
+            if let Some(input) = self.core.runtime.run_held_effect(effect) {
+                outcomes.push(self.dispatch_core_input(input));
+            }
+        }
+        outcomes
+    }
+
+    /// 시뮬레이션이 정한 때에만 저장을 끝낸다 (#3934). 기록기 스레드의 속도가 결과를 바꾸면 안 된다.
+    #[cfg(test)]
+    pub(super) fn wait_for_written_records_for_test(&self) {
+        while !self.journal.is_caught_up() {
+            std::thread::yield_now();
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn release_written_effects_for_test(&mut self) {
+        let outcomes = self.release_written_effects();
+        assert!(
+            outcomes.is_empty(),
+            "the fake world never completes an effect at once"
+        );
+    }
+
+    /// 강제 종료 때 아직 나가지 않은 효과와, 그 효과가 기다린 sequence 이다.
+    #[cfg(test)]
+    pub(super) fn take_effects_awaiting_write_for_test(&mut self) -> Vec<(i64, CoreEffect)> {
+        self.effects_awaiting_write.drain(..).collect()
     }
 
     fn start_post_turn_evaluation(
@@ -1129,6 +1184,7 @@ impl NativeClientRuntime {
             }
         }
         let now = clock();
+        outcomes.extend(self.release_written_effects());
         while outcomes.len() < max_inputs {
             let Some(outcome) = self.poll_pending_client_event() else {
                 break;
@@ -1675,6 +1731,7 @@ impl NativeClientRuntime {
             }
         };
         self.journal.attach(log, workspace_dir, last_sequence);
+        self.core.runtime.hold_effects_until_recorded();
         self.journal.record(
             lost_approvals
                 .iter()
@@ -2025,6 +2082,7 @@ impl NativeClientRuntime {
     /// 확인된 Gated/Auto는 클라이언트가 없어도 진행한다. Observe/Propose의 읽기는 idle 종료를 막지 않는다.
     pub(crate) fn has_remaining_work(&self) -> bool {
         self.core.runtime.has_remaining_work()
+            || !self.effects_awaiting_write.is_empty()
             || self.parallel_control_plane.has_remaining_work()
             || self.issue_automation_keepalive.get()
             || self.features.iter().any(|feature| feature.has_pending())
