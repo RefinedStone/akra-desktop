@@ -1,6 +1,6 @@
 // 화면 시험 (#2838): 입력창에 붙여넣은 이미지가 미리보기로 보이고, 보내면 turn/start 입력의 image 항목으로 간다.
 // 이미지가 아닌 파일과 너무 큰 이미지는 이유와 함께 거절한다. 실제 codex 와 턴은 쓰지 않는다 (가짜 Gateway).
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -76,6 +76,43 @@ try {
     && input.slice(1).every((item) => item.type === "image" && String(item.url).startsWith("data:image/png;base64,")), JSON.stringify(input).slice(0, 200));
   await page.waitForFunction(() => document.querySelector('[data-testid="attachments"]') === null, null, { timeout: 5_000 });
   check("the attachments clear after sending", true);
+
+  // 보낸 메시지에는 내부 이름이 아니라 이미지가 보인다.
+  const picture = await page.evaluate(() => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 600, height: 400 });
+    const context = canvas.getContext("2d");
+    context.fillStyle = "steelblue";
+    context.fillRect(0, 0, 600, 400);
+    return canvas.toDataURL("image/png");
+  });
+  const threadId = starts[0].threadId;
+  gateway.sendAppServerNotification("turn/started", { threadId, turn: { id: "images", status: "inProgress", items: [], error: null, startedAt: 1, completedAt: null, durationMs: null } });
+  gateway.sendAppServerNotification("item/completed", { threadId, turnId: "images", item: { type: "userMessage", id: "sent", content: [
+    { type: "text", text: "이 화면을 보세요", text_elements: [] }, { type: "image", url: picture }, { type: "localImage", path: "/fixture/shot.png" }] } });
+  const message = page.getByTestId("item-user").filter({ hasText: "이 화면을 보세요" }).last();
+  // 파일과 보던 위치를 붙인 메시지는 JSON 하나로 간다. 사람이 쓴 글과 붙인 것의 이름만 보인다.
+  gateway.sendAppServerNotification("item/completed", { threadId, turnId: "images", item: { type: "userMessage", id: "files", content: [{ type: "text", text_elements: [], text: JSON.stringify({
+    instruction: "이 줄을 고쳐 주세요",
+    quotedContext: [{ filePath: "src/pay/Retry.kt", sourceKind: "head_worktree", side: "new", startLine: 3, endLine: 8, before: "", selected: "code", after: "", diffExcerpt: "", partial: true, useOriginal: false, feedback: "여기서 두 번 보냅니다" }],
+    viewing: { kind: "commit", cwd: "/w", commit: "a".repeat(40) },
+  }, null, 2) }] } });
+  const withFiles = page.getByTestId("item-user").filter({ hasText: "이 줄을 고쳐 주세요" });
+  await withFiles.getByText("Retry.kt:3–8").waitFor({ timeout: 5_000 });
+  check("a message with files shows the written text, the files and the notes", (await withFiles.innerText()).includes("여기서 두 번 보냅니다")
+    && !(await withFiles.innerText()).includes("instruction"), await withFiles.innerText());
+  const image = message.getByTestId("sent-image");
+  await image.waitFor({ timeout: 5_000 });
+  await message.getByText("이미지 · shot.png").waitFor({ timeout: 5_000 });
+  const height = () => image.locator("img").evaluate((element) => element.decode().then(() => element.getBoundingClientRect().height));
+  const small = await height();
+  if (process.env.SHOT) for (let shot = 0; shot < 3; shot += 1) {
+    await page.waitForTimeout(150);
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    writeFileSync(process.env.SHOT, Buffer.from(png, "base64"));
+  }
+  await image.click();
+  check("a sent image is drawn small and grows on a click", small === 160 && (await height()) > 300 && (await image.getAttribute("aria-pressed")) === "true", String(small));
+  check("no internal input name is shown", !/\[(image|localImage)\]/.test(await message.innerText()));
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {

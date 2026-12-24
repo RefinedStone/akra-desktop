@@ -5,7 +5,7 @@ import { useUiStore, setFileList } from "../session/uiStore";
 import type { ManifestRequest } from "./attachmentSource";
 import { fileMessage, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
 import type { ManifestLedger } from "./attachmentManifest";
-import type { ViewingLocation } from "./viewingLocation";
+import type { ViewingLocation } from "./viewingLabel";
 import { AgentFillMark } from "../agentUi/AgentFillMark";
 import { Icon } from "../design/icons";
 

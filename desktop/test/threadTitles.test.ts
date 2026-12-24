@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fileMessage } from "../src/renderer/conversation/fileAttachment";
 import { ProvisionalThreadTitles, provisionalThreadTitle, threadDisplayTitle, UNTITLED_THREAD } from "../src/renderer/session/threadTitles";
 
 describe("display-only provisional thread titles", () => {
@@ -6,6 +7,10 @@ describe("display-only provisional thread titles", () => {
     expect(threadDisplayTitle("내가 정한 이름", "다른 이름")).toBe("내가 정한 이름");
     expect(threadDisplayTitle("  ", "\n  Kotlin Kafka #2796\nadditional details")).toBe("Kotlin Kafka #2796");
     expect(threadDisplayTitle(null, "hello")).toBe(UNTITLED_THREAD);
+    const wire = fileMessage('"결제" 를 봐\n둘째 줄', [], { kind: "commit", cwd: "/repo", commit: "a".repeat(40) });
+    expect(threadDisplayTitle(null, wire)).toBe('"결제" 를 봐');
+    expect(threadDisplayTitle(null, '{\n  "instruction": "bad \\q escape",\n  "viewing": {}\n}')).toBe("{");
+    expect(threadDisplayTitle(null, wire.slice(0, wire.indexOf("kind")))).toBe('"결제" 를 봐');
     expect(provisionalThreadTitle("hello!\nFix Kafka #123")).toBe("Fix Kafka #123");
     expect(provisionalThreadTitle("안녕하세요!\nKafka consumer 수정")).toBe("Kafka consumer 수정");
     expect(provisionalThreadTitle("hello\u202e")).toBeNull();

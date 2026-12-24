@@ -2,8 +2,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { PendingApproval } from "../src/renderer/conversation/approvals";
+import { findTurns } from "../src/renderer/conversation/find";
 import { applyNotification, contextPercent, type Transcript } from "../src/renderer/conversation/transcript";
-import { activitySummary, advisoryResult, formatDuration, stepDetail, stepKind, stepLabel, stepStatus, stepSummary, stepTestId, type StepItem, turnBlocks } from "../src/renderer/conversation/turnBlocks";
+import { activitySummary, advisoryResult, formatDuration, stepDetail, stepKind, stepLabel, stepStatus, stepSummary, stepTestId, type StepItem, turnBlocks, writtenText } from "../src/renderer/conversation/turnBlocks";
 import { useDesktopStore, type WorkspaceThread } from "../src/renderer/session/desktopStore";
 import { allThreads, relativeAge, threadMark } from "../src/renderer/sidebar/threadStatus";
 import type { ThreadItem } from "../src/shared/protocol/generated/v2/ThreadItem";
@@ -15,7 +16,7 @@ const command = (id: string, fields: Record<string, unknown> = {}) =>
 describe("turnBlocks", () => {
   it("joins tool calls that follow each other and keeps the message order", () => {
     const blocks = turnBlocks([
-      item({ type: "userMessage", id: "u", content: [{ type: "text", text: "고쳐줘" }, { type: "image" }] }),
+      item({ type: "userMessage", id: "u", content: [{ type: "text", text: "고쳐줘" }, { type: "image", url: "data:image/png;base64,AA==" }, { type: "image", url: "https://example.com/a.png" }, { type: "localImage", path: "C:\\shots\\a.png" }, { type: "skill", name: "deliver", path: "/s/SKILL.md" }] }),
       item({ type: "reasoning", id: "r0", summary: [] }),
       item({ type: "reasoning", id: "r1", summary: ["먼저 읽는다", "그다음 고친다"] }),
       command("c1"),
@@ -25,9 +26,32 @@ describe("turnBlocks", () => {
       item({ type: "plan", id: "p1", text: "계획" }),
     ]);
     expect(blocks.map((block) => block.type)).toEqual(["user", "reasoning", "activity", "agent", "activity", "other"]);
-    expect(blocks[0]).toMatchObject({ text: "고쳐줘\n[image]" });
+    expect(blocks[0]).toMatchObject({ text: "고쳐줘", attachments: [
+      { image: "data:image/png;base64,AA==" }, { label: "이미지" }, { label: "이미지 · a.png", detail: "C:\\shots\\a.png" }, { label: "스킬 · deliver" },
+    ] });
     expect(blocks[1]).toMatchObject({ text: "먼저 읽는다\n그다음 고친다" });
     expect(blocks[2]).toMatchObject({ steps: [{ id: "c1" }, { id: "f1" }] });
+  });
+
+  it("shows what the person wrote instead of the file message JSON", () => {
+    const file = { filePath: "src/pay/Retry.kt", sourceKind: "head_worktree", side: "new", startLine: 3, endLine: 8, before: "", selected: "code", after: "", diffExcerpt: "", partial: true, useOriginal: false, feedback: "여기서 두 번 보낸다" };
+    const text = JSON.stringify({ instruction: "고쳐줘", quotedContext: [file, { ...file, endLine: 3, feedback: "" }], viewing: { kind: "commit", cwd: "/w", commit: "a".repeat(40) } }, null, 2);
+    const sent = item({ type: "userMessage", id: "u", content: [{ type: "text", text }] });
+    expect(turnBlocks([sent])[0]).toMatchObject({ text: "고쳐줘", attachments: [
+      { label: "Retry.kt:3–8", detail: "src/pay/Retry.kt", note: "여기서 두 번 보낸다" }, { label: "Retry.kt:3" }, { label: `보던 위치 · 커밋 ${"a".repeat(12)}` },
+    ] });
+    const block = turnBlocks([sent])[0]!;
+    expect(block.type === "user" && writtenText(block)).toBe("고쳐줘\nRetry.kt:3–8 여기서 두 번 보낸다");
+    const turn = { items: [sent] } as Parameters<typeof findTurns>[0][number];
+    expect([findTurns([turn], "두 번 보낸다"), findTurns([turn], "retry.kt"), findTurns([turn], "quotedContext")]).toEqual([[0], [0], []]);
+  });
+
+  it("shows JSON that only looks like a file message as it was written", () => {
+    for (const value of [{ instruction: "봐", viewing: { kind: "commit" } }, { instruction: "봐", viewing: null }, { instruction: "봐", quotedContext: [] },
+      { instruction: "봐", quotedContext: [{ filePath: "a", sourceKind: "b" }] }]) {
+      const text = JSON.stringify(value, null, 2);
+      expect(turnBlocks([item({ type: "userMessage", id: "u", content: [{ type: "text", text }] })])[0]).toMatchObject({ text, attachments: [] });
+    }
   });
 
   it("names a step from its command action", () => {

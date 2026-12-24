@@ -4,6 +4,8 @@ import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
 import { isAskItem } from "./agentAsk";
 import { viewFromItem } from "./agentView";
+import { parseFileMessage } from "./fileAttachment";
+import { viewingLabel } from "./viewingLabel";
 
 const STEP_TYPES = ["commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "webSearch"] as const;
 export type StepItem = Extract<ThreadItem, { type: (typeof STEP_TYPES)[number] }>;
@@ -11,8 +13,11 @@ export type StepKind = "read" | "search" | "edit" | "command" | "tool" | "web";
 /** `unknown` 은 끝을 받지 못한 실행이다. 완료로 보지 않는다 (#2378). */
 export type StepStatus = "running" | "ok" | "failed" | "interrupted" | "unknown";
 
+/** 사용자 메시지에 글과 함께 보낸 것이다. 창이 그릴 수 있는 이미지는 `image` 이고, 다른 것은 이름만 보인다. */
+export type UserAttachment = { image: string } | { label: string; detail?: string; note?: string };
+
 export type TurnBlock =
-  | { type: "user"; id: string; text: string }
+  | { type: "user"; id: string; text: string; attachments: readonly UserAttachment[] }
   | { type: "reasoning"; id: string; text: string }
   | { type: "activity"; id: string; steps: StepItem[] }
   /** `approvals`: what the ChatGPT PoC host did with this turn's tool approval cards (plan 37 C3). */
@@ -77,9 +82,47 @@ function isStep(item: ThreadItem): item is StepItem {
   return (STEP_TYPES as readonly string[]).includes(item.type);
 }
 
-/** 말풍선에 보이는 사용자 글이다. 찾기도 이 글에서 찾는다. */
+/** 말풍선에 보이는 사용자 글이다. 파일이나 보던 위치를 붙인 메시지는 JSON 하나로 가므로, 사람이 쓴 지시문만 보인다. */
 export function userText(item: Extract<ThreadItem, { type: "userMessage" }>): string {
-  return shownUserText(item.content.map((input) => (input.type === "text" ? input.text : `[${input.type}]`)).join("\n"));
+  return item.content.flatMap((input) => (input.type === "text" ? [parseFileMessage(input.text)?.instruction ?? shownUserText(input.text)] : [])).join("\n");
+}
+
+/** `parseFileMessage` 가 나눈 파일과 보던 위치이다. 사람이 줄에 단 의견은 `note` 이다. */
+function fileMessageAttachments(text: string): UserAttachment[] {
+  const message = parseFileMessage(text);
+  if (!message) return [];
+  const files = message.quotedContext.map(({ filePath, startLine, endLine, feedback }): UserAttachment => ({
+    label: `${fileName(filePath)}:${startLine === endLine ? startLine : `${startLine}–${endLine}`}`,
+    detail: filePath,
+    ...(feedback.trim() && { note: feedback }),
+  }));
+  return message.viewing ? [...files, { label: `보던 위치 · ${viewingLabel(message.viewing)}` }] : files;
+}
+
+/** 복사할 글이다. 사람이 줄에 단 의견도 사람이 쓴 글이다. */
+export function writtenText(block: Extract<TurnBlock, { type: "user" }>): string {
+  const notes = block.attachments.flatMap((shown) => "image" in shown || !shown.note ? [] : [`${shown.label} ${shown.note}`]);
+  return [block.text, ...notes].filter(Boolean).join("\n");
+}
+
+export function userAttachments(item: Extract<ThreadItem, { type: "userMessage" }>): UserAttachment[] {
+  return item.content.flatMap((input): UserAttachment[] => {
+    switch (input.type) {
+      case "text": return fileMessageAttachments(input.text);
+      // 창의 보안 정책이 data URL 만 허용한다. 다른 주소의 이미지는 읽지 않는다.
+      case "image": return ["url" in input && input.url?.startsWith("data:image/") ? { image: input.url } : { label: "이미지" }];
+      case "localImage": return [{ label: `이미지 · ${fileName(input.path)}`, detail: input.path }];
+      case "audio": return [{ label: "음성" }];
+      case "localAudio": return [{ label: `음성 · ${fileName(input.path)}`, detail: input.path }];
+      case "skill": return [{ label: `스킬 · ${input.name}`, detail: input.path }];
+      case "mention": return [{ label: `언급 · ${input.name}`, detail: input.path }];
+      default: return [{ label: "첨부" }];
+    }
+  });
+}
+
+function fileName(path: string): string {
+  return path.split(/[\\/]/).at(-1) || path;
 }
 
 export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
@@ -97,7 +140,7 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
         blocks.push({ type: "activity", id: item.id, steps: [item] });
       }
     } else if (item.type === "userMessage") {
-      blocks.push({ type: "user", id: item.id, text: userText(item) });
+      blocks.push({ type: "user", id: item.id, text: userText(item), attachments: userAttachments(item) });
     } else if (item.type === "agentMessage") {
       blocks.push({ type: "agent", id: item.id, text: item.text, ...chatgptApprovalNotes(item) });
     } else if (item.type === "reasoning") {

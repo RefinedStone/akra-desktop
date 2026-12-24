@@ -1,7 +1,7 @@
 // `akra:` 참조의 위치를 연다 (plan 36 §5.8). 답변의 버튼과 AI 화면 조작의 `ui_open` 이 함께 쓴다.
 import { useEffect, useState } from "react";
 import type { AkraReference } from "../../shared/akraReference";
-import type { ViewingLocation } from "../conversation/viewingLocation";
+import type { ViewingLocation } from "../conversation/viewingLabel";
 import { isPanelId, type PanelId } from "../extensions/panelDefinitions";
 import { useDesktopStore } from "./desktopStore";
 import { openingPanel, openPanel } from "./uiStore";

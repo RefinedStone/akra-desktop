@@ -27,7 +27,7 @@ import { Slot } from "../slots";
 import { Markdown } from "./Markdown";
 import type { TurnView } from "./transcript";
 import { CONTINUE_PROMPT, turnInput, turnProblem } from "./turnEnding";
-import { activitySummary, advisoryResult, formatDuration, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock } from "./turnBlocks";
+import { activitySummary, advisoryResult, formatDuration, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, writtenText } from "./turnBlocks";
 
 const ESTIMATED_TURN_HEIGHT = 320;
 const BOTTOM_THRESHOLD_PX = 64;
@@ -137,6 +137,11 @@ export function PlanList({ steps }: { steps: readonly TurnPlanStep[] }) {
   );
 }
 
+function sameAttachments(a: readonly UserAttachment[], b: readonly UserAttachment[]): boolean {
+  const shown = (attachment: UserAttachment) => "image" in attachment ? attachment.image : `${attachment.label}\n${attachment.note ?? ""}`;
+  return a.length === b.length && a.every((attachment, index) => shown(attachment) === shown(b[index]!));
+}
+
 /** `turnBlocks` 는 덩어리 객체를 매번 새로 만든다. 그래서 내용(원본 아이템과 글)으로 비교한다. */
 function sameBlock(previous: { block: TurnBlock; turnStatus: TurnStatus }, next: { block: TurnBlock; turnStatus: TurnStatus }): boolean {
   const a = previous.block;
@@ -148,6 +153,7 @@ function sameBlock(previous: { block: TurnBlock; turnStatus: TurnStatus }, next:
     return b.type === a.type && a.item === (b as typeof a).item;
   }
   return a.type === b.type && a.id === b.id && a.text === b.text
+    && (a.type !== "user" || sameAttachments(a.attachments, (b as typeof a).attachments))
     && (a.type !== "agent" || String(a.approvals) === String((b as typeof a).approvals));
 }
 
@@ -160,13 +166,32 @@ function MessageCopy({ text }: { text: string }) {
   );
 }
 
+/** 보낸 이미지는 작게 그리고, 누르면 메시지 폭까지 키운다. */
+function SentImage({ url }: { url: string }) {
+  const [large, setLarge] = useState(false);
+  return (
+    <button type="button" className={large ? "sent-image large" : "sent-image"} aria-pressed={large} title={large ? "작게 보기" : "크게 보기"}
+      onClick={() => setLarge(!large)} data-testid="sent-image">
+      <img src={url} alt="보낸 이미지" />
+    </button>
+  );
+}
+
 const Block = memo(function Block({ block, turnStatus }: { block: TurnBlock; turnStatus: TurnStatus }) {
   switch (block.type) {
     case "user":
       return (
         <div className="user-message" data-testid="item-user">
-          <p>{block.text}</p>
-          <MessageCopy text={block.text} />
+          {block.attachments.length > 0 && <div className="sent-attachments">
+            {block.attachments.map((attachment, index) => "image" in attachment
+              ? <SentImage key={index} url={attachment.image} />
+              : <span key={index} className={attachment.note ? "sent-attachment noted" : "sent-attachment"}>
+                <span className="chip" title={attachment.detail}>{attachment.label}</span>{" "}
+                {attachment.note && <span className="sent-note">{attachment.note}</span>}
+              </span>)}
+          </div>}
+          {block.text && <p>{block.text}</p>}
+          {writtenText(block) && <MessageCopy text={writtenText(block)} />}
         </div>
       );
     case "agent":
@@ -357,7 +382,7 @@ function selectedTaskSource(root: HTMLElement, threadId: string, selection: Sele
   const pieces: string[] = [];
   const turnIds = new Set<string>();
   let size = 0;
-  for (const content of root.querySelectorAll<HTMLElement>(".user-message > p, .agent-message > .markdown")) {
+  for (const content of root.querySelectorAll<HTMLElement>(".user-message .sent-attachment.noted, .user-message > p, .agent-message > .markdown")) {
     if (!range.intersectsNode(content)) continue;
     const bounds = document.createRange();
     bounds.selectNodeContents(content);

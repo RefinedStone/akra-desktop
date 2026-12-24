@@ -11,7 +11,8 @@ import type { NextPromptController, PromptSnapshot, PromptSource } from "../sess
 import { HOME_DRAFT, migrateThreadDraft, setDraft as setDraftFor, useUiStore } from "../session/uiStore";
 import { currentFileTarget, type ManifestRequest } from "./attachmentSource";
 import { AttachmentError, fileMessage, targetKey } from "./fileAttachment";
-import { useCurrentViewing, viewingLabel } from "./viewingLocation";
+import { viewingLabel } from "./viewingLabel";
+import { useCurrentViewing } from "./viewingLocation";
 import { attachmentBatch } from "./attachmentBatch";
 import { FileAttachments } from "./FileAttachments";
 import { AttachmentReceipts } from "./AttachmentReceipts";
