@@ -113,7 +113,7 @@ export function JiraPanel({ jira, onEdit, onHandOff }: { jira: JiraBridge; onEdi
       {state?.operation?.cleanupPending && <p className="muted work-section" role="status">{state.operation.kind === "disconnect" ? "연결은 해제했습니다. 저장소에서 자격 증명을 지우는 작업이 남아 있습니다." : "현재 연결은 유지됩니다. 이전 자격 증명 정리가 남아 있습니다."}</p>}
       {error && <div className="error work-section" role="alert" data-testid="jira-error">{error}</div>}
       {(error || connection.pending || state?.operation?.cleanupPending) && <div className="work-section">
-        <button type="button" onClick={() => void run(() => jira.retry())} data-testid="jira-retry">{state?.operation?.kind === "disconnect" && state.operation.cleanupPending ? "삭제 다시 시도" : "상태 확인"}</button>
+        <button type="button" onClick={() => void run(() => jira.retry())} data-testid="jira-retry">{state?.operation?.kind === "disconnect" && state.operation.cleanupPending ? "삭제 다시 시도" : "상태 다시 확인"}</button>
       </div>}
       {active && list.phase === "failed" && <div className="error work-section" data-testid="jira-error">{list.message}</div>}
       {active && list.phase === "loaded" && <div className="work-scroll"><section className="work-section">

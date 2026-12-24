@@ -646,7 +646,7 @@ The detail can show integration complete with an open external issue, a contract
 or an unconfirmed publication at the same time. Recovery reasons and next-action summaries come
 from the server, while available intervention commands remain the existing server actions.
 Opening the conversation rechecks its exact stored target through the existing navigation path.
-The “다시 확인” button sends only the issue detail query: it does not wake collection, reconcile
+The “새로 고침” button sends only the issue detail query: it does not wake collection, reconcile
 execution, retry feedback, or start a model turn.
 
 The recent timeline contains at most 20 real recorded events for the full stable issue identity.
@@ -1647,7 +1647,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   listed workspace folders through `akra/kernel/fleet_attention`. The Gateway reads only existing
   kernels: it does not attach, create a repository identity or start a kernel. The total counts each
   known kernel once and reports unconfirmed folders separately. Refresh other folders with
-  **다른 저장소 새로 읽기**. Opening an item selects that workspace and checks the kernel, item ID
+  **다른 저장소 새로 고침**. Opening an item selects that workspace and checks the kernel, item ID
   and revision against the attached kernel before navigating. Preferences remain kernel-scoped. A detached kernel
   or failed read is not a zero count. Turn failures come from kernel items; the fleet's own
   **확인 필요** column and the sidebar count keep only approval marks. A task opens its exact ID; a decision opens its issue coordinate. The PR link shows

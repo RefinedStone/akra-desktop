@@ -175,7 +175,7 @@ export function Fleet({ onOpenGoal, onOpenThread, onOpenItem, workspace, onWorks
         </label>
         <button type="button" className="button" aria-pressed={all} onClick={() => setAll(!all)}>모든 저장소 확인</button>
         {all && <>
-          <button type="button" className="button" onClick={() => setRefresh(n => n + 1)}>다른 저장소 새로 읽기</button>
+          <button type="button" className="button" onClick={() => setRefresh(n => n + 1)}>다른 저장소 새로 고침</button>
           <p data-testid="fleet-attention-total">확인된 응답 필요 {Array.from(known.values()).reduce((a,b) => a+b,0)}개 · 미확인 폴더 {unknown}개</p>
         </>}
       </header>

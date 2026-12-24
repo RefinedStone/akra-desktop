@@ -383,7 +383,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
       </div>}
       {failure && (
         <div className="error diff-hint" data-testid="working-tree-error">
-          작업 트리를 읽을 수 없습니다. {failure} <button type="button" className="button" onClick={() => tree.refresh()}>다시 읽기</button>
+          작업 트리를 읽을 수 없습니다. {failure} <button type="button" className="button" onClick={() => tree.refresh()}>다시 시도</button>
         </div>
       )}
       {files && files.length === 0 && <div className="muted diff-hint" data-testid="working-tree-empty">바뀐 파일이 없습니다.</div>}

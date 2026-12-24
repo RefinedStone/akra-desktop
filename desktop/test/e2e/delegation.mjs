@@ -152,7 +152,7 @@ try {
   const preview = monitor.getByRole("img", { name: "release-card 이미지 결과" });
   await preview.waitFor();
   assert.equal(await preview.evaluate(image => image.decode().then(() => image.naturalWidth)), 1);
-  await monitor.getByRole("button", { name: "작업 기록 다시 읽기" }).click();
+  await monitor.getByRole("button", { name: "작업 기록 새로 고침" }).click();
   await preview.waitFor();
   await clickTool(page, "tunnel-toggle");
 

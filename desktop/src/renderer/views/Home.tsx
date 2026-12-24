@@ -139,7 +139,7 @@ export function Home({ startChat, actions, request, onChooseFolder, onOpenThread
         </div>
         {isolated && !base && connection?.phase === "connected" && <p role="status">기준 브랜치를 읽는 중…</p>}
         {isolated && base && !base.graph?.head && <p role="status">
-          {base.error ?? "기준으로 쓸 커밋이 없습니다."} <button type="button" className="button" onClick={() => setBaseRead(value => value + 1)}>새로 읽기</button>
+          {base.error ?? "기준으로 쓸 커밋이 없습니다."} <button type="button" className="button" onClick={() => setBaseRead(value => value + 1)}>새로 고침</button>
         </p>}
         <Composer key={homeCwd ?? ""} actions={{...actions, startThread: start}} home />
         <div className="chat-entry" role="group" aria-label="ChatGPT">

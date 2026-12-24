@@ -17,6 +17,10 @@ The repository-wide rules in [`../AGENTS.md`](../AGENTS.md) still apply.
   (`turn/start`, `turn/steer`, …). Use the fake Gateway in `test/fake-gateway/` with recordings.
   Committed fixtures contain only altered content; never commit real recordings.
 
+- Name a button by what it does: "새로 고침" reads the latest state again, "다시 시도" repeats a read or an action that
+  failed, and "다시 확인" checks an unknown result or a condition the user just fixed without sending the request again.
+  While they run, show "읽는 중…" for the first and "확인 중…" for the last. Messages name the button with the same words.
+
 - `src/renderer/blueprint/` is the target UX with mock data. It imports nothing from `session/`, `rpc/`, or
   `window.akra`. The real app follows its look (plan R10). Both read `src/renderer/design/`: `tokens.css` holds
   colors and sizes, `app.css` the shell and shared parts, `icons.tsx` and `Picker.tsx` the shared components.

@@ -62,13 +62,13 @@ try {
   await selected.getByRole("button",{name:"읽음",exact:true}).waitFor();
   await other.getByRole("button",{name:"안 읽음",exact:true}).waitFor();
   failed = true;
-  await page.getByRole("button",{name:"다른 저장소 새로 읽기"}).click();
+  await page.getByRole("button",{name:"다른 저장소 새로 고침"}).click();
   await total.getByText("확인된 응답 필요 1개 · 미확인 폴더 1개").waitFor();
   await other.getByText("이 저장소의 응답 필요 항목은 확인되지 않았습니다.").waitFor();
   await selected.getByText(item(a).summary).waitFor();
   assert.deepEqual(attaches,[a],"background reads never attach another kernel");
   failed = false;
-  await page.getByRole("button",{name:"다른 저장소 새로 읽기"}).click();
+  await page.getByRole("button",{name:"다른 저장소 새로 고침"}).click();
   await other.getByRole("button",{name:/Second repository demand/}).click();
   await page.getByTestId("task-editor-select").waitFor();
   await page.waitForFunction(() => document.querySelector('[data-testid="task-editor-select"]')?.value === "shared");
