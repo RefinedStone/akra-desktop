@@ -97,6 +97,15 @@ impl StorageIndex {
     pub fn open(dir: &Path) -> Result<Self> {
         super::reject_symlink(dir)?;
         super::reject_symlink(&dir.join("index.sqlite3"))?;
+        if dir.join("index.sqlite3-journal").exists() {
+            // A process that died during a commit leaves a hot journal. SQLite rolls it back at the first
+            // read, but only on a writable connection.
+            Connection::open_with_flags(
+                dir.join("index.sqlite3"),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+            )?
+            .query_row("SELECT COUNT(*) FROM meta", [], |_| Ok(()))?;
+        }
         let conn = Connection::open_with_flags(
             dir.join("index.sqlite3"),
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
