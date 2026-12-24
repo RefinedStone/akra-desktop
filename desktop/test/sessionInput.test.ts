@@ -1115,6 +1115,24 @@ describe("paged thread loading", () => {
   });
 });
 
+describe("subscription of the thread that the window leaves", () => {
+  const unsubscribed = (h: ReturnType<typeof harness>) => h.sent.filter((message) => message.method === "thread/unsubscribe").map((message) => message.params?.threadId);
+
+  it("keeps it while a started turn is not acknowledged or not shown yet", async () => {
+    for (const acknowledged of [false, true]) {
+      const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
+      const sending = h.session.sendMessage("first");
+      if (acknowledged) { h.replyTo("turn/start", { turn: { id: "new-turn" } }); await sending; }
+      void h.session.openThread("b");
+      await flush();
+      expect(h.sent.at(-1)).toMatchObject({ method: "thread/resume", params: { threadId: "b" } });
+      expect(unsubscribed(h)).toEqual([]);
+      if (!acknowledged) { h.replyTo("turn/start", { turn: { id: "new-turn" } }); await sending; }
+      h.session.stop();
+    }
+  });
+});
+
 describe("turn list errors on an existing thread", () => {
   it("shows the error instead of an empty history", async () => {
     const { session, state, receive, sent, replyTo, emitState } = harness();

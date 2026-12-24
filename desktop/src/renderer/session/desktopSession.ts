@@ -1300,13 +1300,14 @@ export class DesktopSession {
     await this.resumeOpenThread();
   }
 
-  /** 다른 스레드로 옮기기 전에 이전 스레드의 구독을 끝낸다. 진행 중인 턴이 있거나 읽기만 한 스레드는 그대로 둔다. */
+  /** 다른 스레드로 옮기기 전에 이전 스레드의 구독을 끝낸다. 진행 중이거나 막 보낸 턴이 있거나 읽기만 한 스레드는 그대로 둔다. */
   private leaveOpenThread(nextThreadId: string): void {
     const previousId = this.store.getOpenThreadId();
     const previousSubscribed = previousId !== this.writerElsewhereThreadId;
     // The Gateway drops an unsubscribed thread's sources, so a saved title source cannot be used again.
     if (previousId && previousId !== nextThreadId) this.titleSources.delete(previousId);
-    if (this.canSend() && previousId && previousSubscribed && previousId !== nextThreadId && !isTurnInProgress(this.store.getTranscript())) {
+    if (this.canSend() && previousId && previousSubscribed && previousId !== nextThreadId
+        && !this.pendingTurnStarts.has(previousId) && this.runningTurnId(previousId) === null) {
       void this.client.request("thread/unsubscribe", { threadId: previousId }).catch(() => undefined);
     }
   }
