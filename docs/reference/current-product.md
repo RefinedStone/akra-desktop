@@ -1333,6 +1333,7 @@ call tools on demand.
   Add, remove, login attempts, and explicit Gateway reload invalidate the generation.
   Idle shutdown and normal Gateway shutdown preserve catalogs. An in-flight old generation cannot
   restore invalidated entries. Failed discovery is not cached, including authentication failure.
+  Search skips a server that cannot start and logs a warning. It fails only when no server answers.
   Cache read/write failures use live discovery; explicit invalidation failures are reported.
   Unannounced remote schema or account changes may remain visible in search until expiry.
 - `login` prints the authorization URL on stderr and waits up to 10 minutes for the OAuth callback.
