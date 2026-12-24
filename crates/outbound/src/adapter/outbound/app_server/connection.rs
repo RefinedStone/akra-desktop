@@ -1200,6 +1200,12 @@ impl BoundApprovalContext<'_> {
                 .signal
                 .turn_interrupt_requested(self.thread_id, self.turn_id)
     }
+
+    fn owns_request(&self, request: &Value) -> bool {
+        let id = |name: &str| request.get("params")?.get(name)?.as_str();
+        id("threadId").or_else(|| id("conversationId")) == Some(self.thread_id)
+            && id("turnId").is_none_or(|turn_id| turn_id == self.turn_id)
+    }
 }
 
 /// 턴 하나의 event 를 보낸다. 받는 쪽이 밀려 기다리는 동안에도 그 턴의 stop 을 본다.
@@ -2977,6 +2983,17 @@ impl AppServerConnection {
         let Some(method) = value.get("method").and_then(Value::as_str) else {
             return Ok(false);
         };
+        // 함께 쓰는 app-server 는 구독한 모든 접속에 같은 요청을 보내고 먼저 온 답만 쓴다. 다른 클라이언트가 돌리는
+        // 턴의 요청에 거절로 답하면 그 화면의 카드가 사라지므로, 이 연결이 돌리는 턴이 아니면 답하지 않는다.
+        if self.config.uses_shared_gateway()
+            && !approval_context.is_some_and(|turn| turn.owns_request(value))
+        {
+            tracing::debug!(
+                server_request_method = method,
+                "left a server request to the client that owns its turn"
+            );
+            return Ok(true);
+        }
 
         match method {
             method if INTERACTIVE_APPROVAL_METHODS.contains(&method) => {
@@ -3631,7 +3648,16 @@ impl AppServerConnection {
                     .write_deadline()
                     .expect("live grace recovery always carries a write deadline"),
             );
-            let response = self.handle_server_request(&value, None, None);
+            let signal = self.interrupt_signal.clone();
+            let bound_turn = BoundApprovalContext {
+                thread_id,
+                turn_id,
+                interrupt: ApprovalInterruptContext {
+                    signal: &signal,
+                    observed_generation: signal.current_generation(),
+                },
+            };
+            let response = self.handle_server_request(&value, None, Some(bound_turn));
             self.terminal_recovery_write_deadline = previous_deadline;
             if response.is_err() {
                 self.diagnostics.record_warning(
@@ -5868,6 +5894,100 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             ConversationStreamEvent::StatusUpdated { text }
                 if text.contains("did not match the active thread and turn")
         )));
+        assert_eq!(harness.connection.approval_broker.pending_count(), 0);
+    }
+
+    #[test]
+    fn shared_connection_answers_only_the_requests_of_its_own_turn() {
+        let mut harness = TestConnection::new(true).on_shared_app_server();
+        let request = |id: &str, method: &str, thread_id: &str, turn_id: Value| {
+            json!({
+                "id": id,
+                "method": method,
+                "params": { "threadId": thread_id, "turnId": turn_id, "itemId": "item-1" }
+            })
+        };
+        let approval = "item/commandExecution/requestApproval";
+        let foreign = [
+            request("other-thread", approval, "thread-desktop", json!("turn-1")),
+            request("other-turn", approval, "thread-1", json!("turn-desktop")),
+            request(
+                "other-file",
+                "item/fileChange/requestApproval",
+                "thread-desktop",
+                json!("turn-1"),
+            ),
+            request(
+                "other-permissions",
+                "item/permissions/requestApproval",
+                "thread-desktop",
+                json!("turn-1"),
+            ),
+            request(
+                "other-question",
+                "item/tool/requestUserInput",
+                "thread-desktop",
+                json!("turn-1"),
+            ),
+            request(
+                "other-elicitation",
+                "mcpServer/elicitation/request",
+                "thread-desktop",
+                Value::Null,
+            ),
+        ];
+        let signal = AppServerTurnInterruptSignal::default();
+        let (event_sender, event_receiver) = mpsc::channel();
+
+        for request in &foreign {
+            // Between turns the connection still receives the requests of a thread it has opened.
+            for turn in [
+                None,
+                Some(bound_approval_context(&signal, "thread-1", "turn-1")),
+            ] {
+                assert!(
+                    harness
+                        .connection
+                        .handle_server_request(request, Some(&event_sender), turn)
+                        .expect("a foreign request should be left alone")
+                );
+            }
+        }
+        for own in [
+            request(
+                "own-file",
+                "item/fileChange/requestApproval",
+                "thread-1",
+                json!("turn-1"),
+            ),
+            request(
+                "own-elicitation",
+                "mcpServer/elicitation/request",
+                "thread-1",
+                Value::Null,
+            ),
+        ] {
+            harness
+                .connection
+                .handle_server_request(
+                    &own,
+                    Some(&event_sender),
+                    Some(bound_approval_context(&signal, "thread-1", "turn-1")),
+                )
+                .expect("the owner still answers its own turn");
+        }
+
+        let logged = harness.logged_json_lines(2);
+        assert_eq!(
+            logged.len(),
+            2,
+            "no frame for a foreign request: {logged:?}"
+        );
+        assert_eq!(logged[0]["id"], "own-file");
+        assert_eq!(logged[0]["result"]["decision"], "decline");
+        assert_eq!(logged[1]["id"], "own-elicitation");
+        assert_eq!(logged[1]["result"]["action"], "decline");
+        assert_eq!(event_receiver.try_iter().count(), 2);
         assert_eq!(harness.connection.approval_broker.pending_count(), 0);
     }
 
@@ -9762,6 +9882,13 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
                 tx,
                 log_path,
             }
+        }
+
+        fn on_shared_app_server(mut self) -> Self {
+            self.connection.config.transport = super::AppServerTransport::GatewayProxy {
+                socket_argument: "fixture".to_string(),
+            };
+            self
         }
 
         fn send_stdout(&self, value: Value) {
