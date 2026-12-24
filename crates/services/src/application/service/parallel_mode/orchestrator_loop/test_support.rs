@@ -1,7 +1,6 @@
 use super::ParallelDispatchWorkerRequest;
 use crate::application::port::outbound::github_automation_port::{
-    GithubAutomationCapabilities, GithubAutomationPort, GithubAutomationPullRequest,
-    GithubRepositoryVisibility,
+    GithubAutomationCapabilities, GithubAutomationPort, GithubRepositoryVisibility,
 };
 use crate::application::service::planning::PlanningTaskHandoff;
 use crate::domain::parallel_mode::{
@@ -84,61 +83,6 @@ impl GithubAutomationPort for NoopGithubAutomationPort {
             .output()?;
         anyhow::ensure!(update.status.success(), "test tracking ref update failed");
         Ok(commit_sha)
-    }
-
-    fn push_branch(
-        &self,
-        _repo_root: &str,
-        _branch_name: &str,
-        _force_with_lease: bool,
-    ) -> Result<()> {
-        Ok(())
-    }
-
-    fn ensure_pull_request(
-        &self,
-        _repo_root: &str,
-        base_branch: &str,
-        head_branch: &str,
-        _title: &str,
-        _body: &str,
-    ) -> Result<GithubAutomationPullRequest> {
-        Ok(GithubAutomationPullRequest::new(
-            1,
-            "https://github.example/pr/1",
-            "open",
-            base_branch,
-            head_branch,
-            false,
-        ))
-    }
-
-    fn inspect_pull_request(
-        &self,
-        _repo_root: &str,
-        pr_number: u64,
-    ) -> Result<GithubAutomationPullRequest> {
-        Ok(GithubAutomationPullRequest::new(
-            pr_number,
-            "https://github.example/pr/1",
-            "open",
-            "prerelease",
-            "akra-agent/slot-1/task",
-            false,
-        ))
-    }
-
-    fn push_integration_branch(
-        &self,
-        _repo_root: &str,
-        _branch_name: &str,
-        _expected_old_commit_sha: &str,
-    ) -> Result<()> {
-        Ok(())
-    }
-
-    fn close_pull_request(&self, _repo_root: &str, _pr_number: u64) -> Result<()> {
-        Ok(())
     }
 }
 

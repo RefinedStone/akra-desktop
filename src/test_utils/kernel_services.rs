@@ -4,9 +4,8 @@ use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::adapter::outbound::filesystem::FilesystemParallelAgentProfileRepositoryAdapter;
 use crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter;
 use crate::application::port::outbound::github_automation_port::{
-    GithubAutomationCapabilities, GithubAutomationPort, GithubAutomationPullRequest,
-    GithubRepositoryVisibility, credential_redacted_canonical_github_push_url,
-    parse_github_repository_identity,
+    GithubAutomationCapabilities, GithubAutomationPort, GithubRepositoryVisibility,
+    credential_redacted_canonical_github_push_url, parse_github_repository_identity,
 };
 use crate::application::port::outbound::parallel_agent_worker_port::{
     NoopParallelAgentWorkerPort, ParallelAgentWorkerPort,
@@ -153,16 +152,6 @@ impl GithubAutomationPort for TestGithubAutomationPort {
         Ok(GithubRepositoryVisibility::Private)
     }
 
-    fn remote_branch_head(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
-        branch_name: &str,
-    ) -> Result<Option<String>> {
-        let push_url = test_push_url(repo_root, push_remote)?;
-        self.remote_branch_head_for_delivery_target(repo_root, push_remote, &push_url, branch_name)
-    }
-
     fn remote_branch_head_for_delivery_target(
         &self,
         repo_root: &str,
@@ -263,71 +252,6 @@ impl GithubAutomationPort for TestGithubAutomationPort {
             repo_root,
             &["rev-parse", &format!("{tracking_ref}^{{commit}}")],
         )
-    }
-
-    // Mutating GitHub operations are no-ops because tests assert service state transitions locally.
-    fn push_branch(
-        &self,
-        _repo_root: &str,
-        _branch_name: &str,
-        _force_with_lease: bool,
-    ) -> Result<()> {
-        Ok(())
-    }
-
-    fn ensure_pull_request(
-        &self,
-        _repo_root: &str,
-        base_branch: &str,
-        head_branch: &str,
-        _title: &str,
-        _body: &str,
-    ) -> Result<GithubAutomationPullRequest> {
-        /*
-         * Preserve caller-provided base/head branches in the fake PR. Distributor tests inspect
-         * those fields to verify that slot branches and integration targets were wired correctly.
-         */
-        Ok(GithubAutomationPullRequest::new(
-            1,
-            "https://github.com/RefinedStone/codex-exec-loop/pull/1",
-            "OPEN",
-            base_branch,
-            head_branch,
-            false,
-        ))
-    }
-
-    fn inspect_pull_request(
-        &self,
-        _repo_root: &str,
-        pr_number: u64,
-    ) -> Result<GithubAutomationPullRequest> {
-        /*
-         * Inspection returns a stable open PR for the requested number. The synthetic branch names
-         * match the parallel-mode slot vocabulary so roster/detail projections can be exercised
-         * without asking GitHub for real PR metadata.
-         */
-        Ok(GithubAutomationPullRequest::new(
-            pr_number,
-            format!("https://github.com/RefinedStone/codex-exec-loop/pull/{pr_number}"),
-            "OPEN",
-            "akra",
-            "akra-agent/slot-1/task",
-            false,
-        ))
-    }
-
-    fn push_integration_branch(
-        &self,
-        _repo_root: &str,
-        _branch_name: &str,
-        _expected_old_commit_sha: &str,
-    ) -> Result<()> {
-        Ok(())
-    }
-
-    fn close_pull_request(&self, _repo_root: &str, _pr_number: u64) -> Result<()> {
-        Ok(())
     }
 }
 

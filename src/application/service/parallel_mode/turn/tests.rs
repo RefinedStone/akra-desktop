@@ -6,8 +6,7 @@ use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter;
 use crate::application::port::conversation_stream::ConversationStreamEvent;
 use crate::application::port::outbound::github_automation_port::{
-    GithubAutomationCapabilities, GithubAutomationPort, GithubAutomationPullRequest,
-    GithubRepositoryVisibility,
+    GithubAutomationCapabilities, GithubAutomationPort, GithubRepositoryVisibility,
 };
 use crate::application::service::parallel_mode::ParallelModeService;
 use crate::application::service::parallel_mode::automation_guard::ParallelModeAutomationGuard;
@@ -207,56 +206,6 @@ impl GithubAutomationPort for LocalGithubAutomationPort {
             "test tracking ref could not be resolved"
         );
         Ok(String::from_utf8(output.stdout)?.trim().to_string())
-    }
-    fn push_branch(
-        &self,
-        _repo_root: &str,
-        _branch_name: &str,
-        _force_with_lease: bool,
-    ) -> anyhow::Result<()> {
-        Ok(())
-    }
-    fn ensure_pull_request(
-        &self,
-        _repo_root: &str,
-        base_branch: &str,
-        head_branch: &str,
-        _title: &str,
-        _body: &str,
-    ) -> anyhow::Result<GithubAutomationPullRequest> {
-        Ok(GithubAutomationPullRequest::new(
-            1,
-            "https://example.invalid/pr/1",
-            "OPEN",
-            base_branch,
-            head_branch,
-            false,
-        ))
-    }
-    fn inspect_pull_request(
-        &self,
-        _repo_root: &str,
-        pr_number: u64,
-    ) -> anyhow::Result<GithubAutomationPullRequest> {
-        Ok(GithubAutomationPullRequest::new(
-            pr_number,
-            "https://example.invalid/pr/1",
-            "OPEN",
-            "prerelease",
-            "akra-agent/test",
-            false,
-        ))
-    }
-    fn push_integration_branch(
-        &self,
-        _repo_root: &str,
-        _branch_name: &str,
-        _expected_old_commit_sha: &str,
-    ) -> anyhow::Result<()> {
-        Ok(())
-    }
-    fn close_pull_request(&self, _repo_root: &str, _pr_number: u64) -> anyhow::Result<()> {
-        Ok(())
     }
 }
 fn test_parallel_mode_service() -> ParallelModeService {

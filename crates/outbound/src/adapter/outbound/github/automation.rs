@@ -426,90 +426,6 @@ impl GithubAutomationPort for GithubAutomationAdapter {
         Ok(branch.to_owned())
     }
 
-    fn push_branch(
-        &self,
-        repo_root: &str,
-        branch_name: &str,
-        force_with_lease: bool,
-    ) -> Result<()> {
-        let push_remote = configured_push_remote_name(repo_root)?;
-        self.push_branch_to_remote(repo_root, &push_remote, branch_name, force_with_lease)
-    }
-
-    fn push_branch_to_remote(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
-        branch_name: &str,
-        force_with_lease: bool,
-    ) -> Result<()> {
-        /*
-        slot branch는 보통 upstream tracking과 함께 publish한다.
-        이후 operator나 recovery command가 remote/refspec을 다시 입력하지 않고 branch 이름만 사용할 수 있게 하기 위해서다.
-        rebased distributor recovery는 자신이 방금 검증한 branch만 rewrite하므로 force-with-lease를 쓴다.
-        force push가 필요하지만, 다른 actor가 remote를 이동시킨 경우에는 lease가 실패해 안전하게 멈춘다.
-        */
-        run_git(repo_root, &["check-ref-format", "--branch", branch_name])?;
-        let push_url = self.credential_redacted_push_url_for_remote(repo_root, push_remote)?;
-        let commit_ref = format!("{branch_name}^{{commit}}");
-        let commit_sha = run_git_stdout(repo_root, &["rev-parse", "--verify", &commit_ref])?;
-        let refspec = format!("{commit_sha}:refs/heads/{branch_name}");
-        if force_with_lease {
-            // Automation is not an operator. It may publish a fast-forward but never grant itself a rewrite.
-            let expected_remote_head = self
-                .remote_branch_head_for_delivery_target(
-                    repo_root,
-                    push_remote,
-                    &push_url,
-                    branch_name,
-                )?
-                .ok_or_else(|| anyhow!("force-with-lease target branch is absent"))?;
-            if run_git(
-                repo_root,
-                &[
-                    "merge-base",
-                    "--is-ancestor",
-                    &expected_remote_head,
-                    &commit_sha,
-                ],
-            )
-            .is_err()
-            {
-                bail!("non-fast-forward updates require the interactive operator lease workflow");
-            }
-            let lease =
-                format!("--force-with-lease=refs/heads/{branch_name}:{expected_remote_head}");
-            run_git_to_delivery_target(
-                repo_root,
-                &push_url,
-                &["push", &lease, FROZEN_GITHUB_REMOTE_NAME, &refspec],
-            )
-        } else {
-            run_git_to_delivery_target(
-                repo_root,
-                &push_url,
-                &["push", FROZEN_GITHUB_REMOTE_NAME, &refspec],
-            )
-        }
-    }
-
-    fn push_frozen_commit_to_branch(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
-        source_commit_sha: &str,
-        branch_name: &str,
-    ) -> Result<()> {
-        let push_url = self.credential_redacted_push_url_for_remote(repo_root, push_remote)?;
-        self.push_frozen_commit_to_delivery_target(
-            repo_root,
-            push_remote,
-            &push_url,
-            source_commit_sha,
-            branch_name,
-        )
-    }
-
     fn push_frozen_commit_to_delivery_target(
         &self,
         repo_root: &str,
@@ -580,48 +496,6 @@ impl GithubAutomationPort for GithubAutomationAdapter {
     두 호출 사이에 concurrent actor가 같은 PR을 만들 수도 있다. GitHub의 현재 PR 상태를 다시 읽는 것이 source of truth다.
     URL parsing은 그 다음의 recovery path일 뿐이다.
     */
-    fn ensure_pull_request(
-        &self,
-        repo_root: &str,
-        base_branch: &str,
-        head_branch: &str,
-        title: &str,
-        body: &str,
-    ) -> Result<GithubAutomationPullRequest> {
-        let push_remote = configured_push_remote_name(repo_root)?;
-        let push_url = self.credential_redacted_push_url_for_remote(repo_root, &push_remote)?;
-        self.ensure_pull_request_for_delivery_target(
-            repo_root,
-            &push_remote,
-            &push_url,
-            base_branch,
-            head_branch,
-            title,
-            body,
-        )
-    }
-
-    fn ensure_pull_request_for_remote(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
-        base_branch: &str,
-        head_branch: &str,
-        title: &str,
-        body: &str,
-    ) -> Result<GithubAutomationPullRequest> {
-        let push_url = self.credential_redacted_push_url_for_remote(repo_root, push_remote)?;
-        self.ensure_pull_request_for_delivery_target(
-            repo_root,
-            push_remote,
-            &push_url,
-            base_branch,
-            head_branch,
-            title,
-            body,
-        )
-    }
-
     fn ensure_pull_request_for_delivery_target(
         &self,
         repo_root: &str,
@@ -701,26 +575,6 @@ impl GithubAutomationPort for GithubAutomationAdapter {
         ))
     }
 
-    fn inspect_pull_request(
-        &self,
-        repo_root: &str,
-        pr_number: u64,
-    ) -> Result<GithubAutomationPullRequest> {
-        let push_remote = configured_push_remote_name(repo_root)?;
-        let push_url = self.credential_redacted_push_url_for_remote(repo_root, &push_remote)?;
-        self.inspect_pull_request_for_delivery_target(repo_root, &push_remote, &push_url, pr_number)
-    }
-
-    fn inspect_pull_request_for_remote(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
-        pr_number: u64,
-    ) -> Result<GithubAutomationPullRequest> {
-        let push_url = self.credential_redacted_push_url_for_remote(repo_root, push_remote)?;
-        self.inspect_pull_request_for_delivery_target(repo_root, push_remote, &push_url, pr_number)
-    }
-
     fn inspect_pull_request_for_delivery_target(
         &self,
         repo_root: &str,
@@ -746,59 +600,6 @@ impl GithubAutomationPort for GithubAutomationAdapter {
         let pull_request = serde_json::from_str::<GithubPullRequestJson>(&output)
             .with_context(|| format!("failed to parse `gh pr view` output for PR #{pr_number}"))?;
         Ok(pull_request.into())
-    }
-
-    fn push_integration_branch(
-        &self,
-        repo_root: &str,
-        branch_name: &str,
-        expected_old_commit_sha: &str,
-    ) -> Result<()> {
-        let push_remote = configured_push_remote_name(repo_root)?;
-        let push_url = self.credential_redacted_push_url_for_remote(repo_root, &push_remote)?;
-        self.push_integration_branch_to_delivery_target(
-            repo_root,
-            &push_remote,
-            &push_url,
-            branch_name,
-            expected_old_commit_sha,
-        )
-    }
-
-    fn push_integration_branch_to_remote(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
-        branch_name: &str,
-        expected_old_commit_sha: &str,
-    ) -> Result<()> {
-        let push_url = self.credential_redacted_push_url_for_remote(repo_root, push_remote)?;
-        self.push_integration_branch_to_delivery_target(
-            repo_root,
-            push_remote,
-            &push_url,
-            branch_name,
-            expected_old_commit_sha,
-        )
-    }
-
-    fn push_integration_branch_to_delivery_target(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
-        credential_redacted_push_url: &str,
-        branch_name: &str,
-        expected_old_commit_sha: &str,
-    ) -> Result<()> {
-        let result_commit_sha = run_git_stdout(repo_root, &["rev-parse", "HEAD^{commit}"])?;
-        self.push_frozen_integration_commit_to_delivery_target(
-            repo_root,
-            push_remote,
-            credential_redacted_push_url,
-            branch_name,
-            expected_old_commit_sha,
-            &result_commit_sha,
-        )
     }
 
     fn push_frozen_integration_commit_to_delivery_target(
@@ -862,22 +663,6 @@ impl GithubAutomationPort for GithubAutomationAdapter {
         )
     }
 
-    fn close_pull_request(&self, repo_root: &str, pr_number: u64) -> Result<()> {
-        let push_remote = configured_push_remote_name(repo_root)?;
-        let push_url = self.credential_redacted_push_url_for_remote(repo_root, &push_remote)?;
-        self.close_pull_request_for_delivery_target(repo_root, &push_remote, &push_url, pr_number)
-    }
-
-    fn close_pull_request_for_remote(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
-        pr_number: u64,
-    ) -> Result<()> {
-        let push_url = self.credential_redacted_push_url_for_remote(repo_root, push_remote)?;
-        self.close_pull_request_for_delivery_target(repo_root, push_remote, &push_url, pr_number)
-    }
-
     fn close_pull_request_for_delivery_target(
         &self,
         repo_root: &str,
@@ -895,16 +680,6 @@ impl GithubAutomationPort for GithubAutomationAdapter {
             &["pr", "close", &pr_number.to_string()],
         )?;
         Ok(())
-    }
-
-    fn remote_branch_head(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
-        branch_name: &str,
-    ) -> Result<Option<String>> {
-        let push_url = self.credential_redacted_push_url_for_remote(repo_root, push_remote)?;
-        self.remote_branch_head_for_delivery_target(repo_root, push_remote, &push_url, branch_name)
     }
 
     fn remote_branch_head_for_delivery_target(
@@ -982,23 +757,6 @@ impl GithubAutomationPort for GithubAutomationAdapter {
             credential_redacted_push_url,
             branch_name,
             tracking_ref,
-        )
-    }
-
-    fn delete_branch_if_unchanged(
-        &self,
-        repo_root: &str,
-        push_remote: &str,
-        branch_name: &str,
-        expected_sha: &str,
-    ) -> Result<bool> {
-        let push_url = self.credential_redacted_push_url_for_remote(repo_root, push_remote)?;
-        self.delete_branch_if_unchanged_for_delivery_target(
-            repo_root,
-            push_remote,
-            &push_url,
-            branch_name,
-            expected_sha,
         )
     }
 
@@ -3314,10 +3072,13 @@ exit 23
         let fixture = GitFixture::new("github-automation-pr-lifecycle");
         let repo = fixture.repo;
         let adapter = GithubAutomationAdapter::new();
+        let (remote, url) = push_target(&adapter, &repo);
 
         let existing = adapter
-            .ensure_pull_request(
+            .ensure_pull_request_for_delivery_target(
                 path_str(&repo),
+                &remote,
+                &url,
                 "prerelease",
                 "feature/existing",
                 "Existing",
@@ -3330,8 +3091,10 @@ exit 23
         let created_title = "Created PR title stays out of argv";
         let created_body = "created PR body stays out of argv";
         let created = adapter
-            .ensure_pull_request(
+            .ensure_pull_request_for_delivery_target(
                 path_str(&repo),
+                &remote,
+                &url,
                 "prerelease",
                 "feature/new",
                 created_title,
@@ -3349,8 +3112,10 @@ exit 23
         assert!(!create_args.iter().any(|arg| arg == created_body));
 
         let created_from_second_lookup = adapter
-            .ensure_pull_request(
+            .ensure_pull_request_for_delivery_target(
                 path_str(&repo),
+                &remote,
+                &url,
                 "prerelease",
                 "feature/race",
                 "Race",
@@ -3361,8 +3126,10 @@ exit 23
         assert_eq!(created_from_second_lookup.head_branch, "feature/race");
 
         let no_url = adapter
-            .ensure_pull_request(
+            .ensure_pull_request_for_delivery_target(
                 path_str(&repo),
+                &remote,
+                &url,
                 "prerelease",
                 "feature/no-url",
                 "No URL",
@@ -3376,8 +3143,10 @@ exit 23
         );
 
         let invalid_list = adapter
-            .ensure_pull_request(
+            .ensure_pull_request_for_delivery_target(
                 path_str(&repo),
+                &remote,
+                &url,
                 "prerelease",
                 "feature/bad-list",
                 "Bad List",
@@ -3391,8 +3160,10 @@ exit 23
         );
 
         let list_failure = adapter
-            .ensure_pull_request(
+            .ensure_pull_request_for_delivery_target(
                 path_str(&repo),
+                &remote,
+                &url,
                 "prerelease",
                 "feature/list-fail",
                 "List Fail",
@@ -3404,8 +3175,10 @@ exit 23
         let sensitive_title = "Create Fail Private Title";
         let sensitive_body = "private create body must stay out of surfaced errors";
         let create_failure = adapter
-            .ensure_pull_request(
+            .ensure_pull_request_for_delivery_target(
                 path_str(&repo),
+                &remote,
+                &url,
                 "prerelease",
                 "feature/create-fail",
                 sensitive_title,
@@ -3426,7 +3199,7 @@ exit 23
         assert!(!create_failure_text.contains(sensitive_body));
 
         let invalid_view = adapter
-            .inspect_pull_request(path_str(&repo), 99)
+            .inspect_pull_request_for_delivery_target(path_str(&repo), &remote, &url, 99)
             .expect_err("invalid PR JSON should include parse context");
         assert!(
             invalid_view
@@ -3435,16 +3208,16 @@ exit 23
         );
 
         let view_failure = adapter
-            .inspect_pull_request(path_str(&repo), 13)
+            .inspect_pull_request_for_delivery_target(path_str(&repo), &remote, &url, 13)
             .expect_err("PR view command failure should be reported");
         assert!(view_failure.to_string().contains("view denied"));
 
         adapter
-            .close_pull_request(path_str(&repo), 42)
+            .close_pull_request_for_delivery_target(path_str(&repo), &remote, &url, 42)
             .expect("close should delegate to wrapper");
 
         let close_failure = adapter
-            .close_pull_request(path_str(&repo), 13)
+            .close_pull_request_for_delivery_target(path_str(&repo), &remote, &url, 13)
             .expect_err("PR close command failure should be reported");
         assert!(close_failure.to_string().contains("close denied"));
 
@@ -3465,10 +3238,13 @@ exit 23
             &["config", AKRA_GITHUB_PUSH_REMOTE_CONFIG_KEY, "upstream"],
         );
         let adapter = GithubAutomationAdapter::new();
+        let (remote, url) = push_target(&adapter, &fixture.repo);
 
         adapter
-            .ensure_pull_request(
+            .ensure_pull_request_for_delivery_target(
                 path_str(&fixture.repo),
+                &remote,
+                &url,
                 "prerelease",
                 "feature/existing",
                 "Existing",
@@ -3489,6 +3265,7 @@ exit 23
         let fixture = GitFixture::new("github-automation-pr-timeout");
         let repo = fixture.repo;
         let adapter = GithubAutomationAdapter::new();
+        let (remote, url) = push_target(&adapter, &repo);
         // 프로세스 환경 변수가 아니라 이 스레드에만 1초 제한을 건다 (plan 18 K-D7).
         let _timeout_guard =
             crate::subprocess::TestSubprocessTimeoutGuard::set(std::time::Duration::from_secs(1));
@@ -3496,8 +3273,10 @@ exit 23
         let sensitive_body = "private timeout body must stay out of surfaced errors";
 
         let error = adapter
-            .ensure_pull_request(
+            .ensure_pull_request_for_delivery_target(
                 path_str(&repo),
+                &remote,
+                &url,
                 "prerelease",
                 "feature/create-timeout",
                 sensitive_title,
@@ -3545,42 +3324,7 @@ exit 23
     }
 
     #[test]
-    fn push_methods_publish_local_branches_to_origin() {
-        let fixture = GitFixture::new("github-automation-push");
-        let adapter = GithubAutomationAdapter::new();
-
-        adapter
-            .push_branch(path_str(&fixture.repo), "main", false)
-            .expect("branch push should publish to local origin");
-        assert_eq!(
-            git_stdout(&fixture.remote, &["rev-parse", "refs/heads/main"]),
-            git_stdout(&fixture.repo, &["rev-parse", "main"])
-        );
-
-        fs::write(fixture.repo.join("README.md"), "updated\n")
-            .expect("fixture file should be writable");
-        git(&fixture.repo, &["add", "README.md"]);
-        git(&fixture.repo, &["commit", "-m", "Update readme"]);
-
-        adapter
-            .push_branch(path_str(&fixture.repo), "main", true)
-            .expect("force-with-lease push should publish rewritten branch");
-        adapter
-            .push_integration_branch(
-                path_str(&fixture.repo),
-                "main",
-                &git_stdout(&fixture.remote, &["rev-parse", "refs/heads/main"]),
-            )
-            .expect("integration push should use the same local origin");
-
-        assert_eq!(
-            git_stdout(&fixture.remote, &["rev-parse", "refs/heads/main"]),
-            git_stdout(&fixture.repo, &["rev-parse", "main"])
-        );
-    }
-
-    #[test]
-    fn push_methods_publish_local_branches_to_repo_configured_remote() {
+    fn integration_push_publishes_the_result_to_the_configured_remote() {
         let _guard = github_script_lock()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -3592,21 +3336,31 @@ exit 23
             &fixture.repo,
             &["config", AKRA_GITHUB_PUSH_REMOTE_CONFIG_KEY, "upstream"],
         );
+        git(&fixture.repo, &["push", "upstream", "main"]);
+        let base = git_stdout(&fixture.remote, &["rev-parse", "refs/heads/main"]);
+        fs::write(fixture.repo.join("README.md"), "updated\n")
+            .expect("fixture file should be writable");
+        git(&fixture.repo, &["add", "README.md"]);
+        git(&fixture.repo, &["commit", "-m", "Update readme"]);
+        let result = git_stdout(&fixture.repo, &["rev-parse", "HEAD"]);
+        let (remote, url) = push_target(&adapter, &fixture.repo);
+        assert_eq!(remote, "upstream");
 
         adapter
-            .push_branch(path_str(&fixture.repo), "main", false)
-            .expect("branch push should publish to configured remote");
-        adapter
-            .push_integration_branch(
+            .push_frozen_integration_commit_to_delivery_target(
                 path_str(&fixture.repo),
+                &remote,
+                &url,
                 "main",
-                &git_stdout(&fixture.remote, &["rev-parse", "refs/heads/main"]),
+                &base,
+                &result,
             )
             .expect("integration push should use the configured remote");
 
+        assert_ne!(base, result);
         assert_eq!(
             git_stdout(&fixture.remote, &["rev-parse", "refs/heads/main"]),
-            git_stdout(&fixture.repo, &["rev-parse", "main"])
+            result
         );
     }
 
@@ -3614,6 +3368,7 @@ exit 23
     fn frozen_commit_push_does_not_publish_a_later_local_branch_tip() {
         let fixture = GitFixture::new("github-automation-frozen-source-push");
         let adapter = GithubAutomationAdapter::new();
+        let (remote, url) = push_target(&adapter, &fixture.repo);
         let frozen_commit = git_stdout(&fixture.repo, &["rev-parse", "HEAD"]);
 
         fs::write(fixture.repo.join("README.md"), "drifted\n")
@@ -3624,9 +3379,10 @@ exit 23
         assert_ne!(frozen_commit, drifted_commit);
 
         adapter
-            .push_frozen_commit_to_branch(
+            .push_frozen_commit_to_delivery_target(
                 path_str(&fixture.repo),
-                "origin",
+                &remote,
+                &url,
                 &frozen_commit,
                 "agent/frozen-result",
             )
@@ -3649,9 +3405,8 @@ exit 23
     fn integration_push_exact_lease_rejects_a_remote_race() {
         let fixture = GitFixture::new("github-automation-integration-race");
         let adapter = GithubAutomationAdapter::new();
-        adapter
-            .push_branch(path_str(&fixture.repo), "main", false)
-            .expect("initial integration branch should publish");
+        let (remote, url) = push_target(&adapter, &fixture.repo);
+        git(&fixture.repo, &["push", "origin", "main"]);
         let expected_old = git_stdout(&fixture.remote, &["rev-parse", "refs/heads/main"]);
 
         fs::write(fixture.repo.join("RESULT.md"), "reviewed result\n")
@@ -3676,11 +3431,13 @@ exit 23
         git(&fixture.repo, &["checkout", "--detach", &reviewed_result]);
 
         let error = adapter
-            .push_integration_branch_to_remote(
+            .push_frozen_integration_commit_to_delivery_target(
                 path_str(&fixture.repo),
-                "origin",
+                &remote,
+                &url,
                 "main",
                 &expected_old,
+                &git_stdout(&fixture.repo, &["rev-parse", "HEAD"]),
             )
             .expect_err("exact force-with-lease must reject a moved remote");
 
@@ -3695,9 +3452,8 @@ exit 23
     fn integration_push_rejects_a_local_result_outside_the_frozen_base_history() {
         let fixture = GitFixture::new("github-automation-integration-ancestry");
         let adapter = GithubAutomationAdapter::new();
-        adapter
-            .push_branch(path_str(&fixture.repo), "main", false)
-            .expect("initial integration branch should publish");
+        let (remote, url) = push_target(&adapter, &fixture.repo);
+        git(&fixture.repo, &["push", "origin", "main"]);
         let expected_old = git_stdout(&fixture.remote, &["rev-parse", "refs/heads/main"]);
 
         git(&fixture.repo, &["checkout", "--orphan", "unrelated-result"]);
@@ -3711,11 +3467,13 @@ exit 23
         );
 
         let error = adapter
-            .push_integration_branch_to_remote(
+            .push_frozen_integration_commit_to_delivery_target(
                 path_str(&fixture.repo),
-                "origin",
+                &remote,
+                &url,
                 "main",
                 &expected_old,
+                &git_stdout(&fixture.repo, &["rev-parse", "HEAD"]),
             )
             .expect_err("unrelated local result must not be pushed");
 
@@ -3748,6 +3506,15 @@ exit 23
                 .to_string()
                 .contains("git definitely-not-a-git-command failed")
         );
+    }
+
+    fn push_target(adapter: &GithubAutomationAdapter, repo: &Path) -> (String, String) {
+        let remote = super::configured_push_remote_name(path_str(repo))
+            .expect("the push remote should resolve");
+        let url = adapter
+            .credential_redacted_push_url_for_remote(path_str(repo), &remote)
+            .expect("the push URL should resolve");
+        (remote, url)
     }
 
     struct GitFixture {
