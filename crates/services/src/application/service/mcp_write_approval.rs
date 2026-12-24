@@ -1,7 +1,8 @@
 /*
  * MCP hub 쓰기 도구 호출의 승인 중개이다 (#2830). Gateway 의 local 접속(Desktop)마다 구독자가 하나 있다. 요청은 모든
  * 구독자에게 알리고, 먼저 온 답 하나로 끝난다. 끝나면 모든 구독자에게 끝났다고 알린다. 제한 시간이 지난 뒤에 온 답은
- * 버린다. 그래서 한 번의 요청은 많아야 한 번 실행된다. 다시 시도하면 새 요청이고 새 승인이 필요하다.
+ * 버린다. 그래서 한 번의 요청은 많아야 한 번 실행된다. 다시 시도하면 새 요청이고 새 승인이 필요하다. 요청이 기다리는
+ * 동안 온 구독자(다시 붙은 창)도 그 요청을 받는다.
  */
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, mpsc};
@@ -23,7 +24,12 @@ type Listener = Arc<dyn Fn(&McpWriteApprovalEvent) + Send + Sync>;
 struct Inner {
     next_listener: u64,
     listeners: HashMap<u64, Listener>,
-    pending: HashMap<String, mpsc::Sender<bool>>,
+    pending: HashMap<String, Pending>,
+}
+
+struct Pending {
+    requested: McpWriteApprovalEvent,
+    answer: mpsc::Sender<bool>,
 }
 
 pub struct McpWriteApprovalBroker {
@@ -54,23 +60,27 @@ impl McpWriteApprovalPort for McpWriteApprovalBroker {
     fn request_approval(&self, request: &McpWriteApprovalRequest) -> McpWriteApproval {
         let (sender, receiver) = mpsc::channel();
         let id = format!("mcp-write-{:032x}", rand::random::<u128>());
+        let requested = McpWriteApprovalEvent::Requested {
+            id: id.clone(),
+            server: request.server.clone(),
+            tool: request.tool.clone(),
+            arguments: request.arguments.clone(),
+        };
         let listeners: Vec<Listener> = {
             let mut inner = self.lock();
             if inner.listeners.is_empty() {
                 return McpWriteApproval::NoApprover;
             }
-            inner.pending.insert(id.clone(), sender);
+            inner.pending.insert(
+                id.clone(),
+                Pending {
+                    requested: requested.clone(),
+                    answer: sender,
+                },
+            );
             inner.listeners.values().cloned().collect()
         };
-        Self::notify(
-            &listeners,
-            &McpWriteApprovalEvent::Requested {
-                id: id.clone(),
-                server: request.server.clone(),
-                tool: request.tool.clone(),
-                arguments: request.arguments.clone(),
-            },
-        );
+        Self::notify(&listeners, &requested);
         let outcome = match receiver.recv_timeout(self.timeout) {
             Ok(true) => McpWriteApproval::Approved,
             Ok(false) => McpWriteApproval::Declined,
@@ -100,6 +110,10 @@ impl McpWriteApprovalInboxPort for McpWriteApprovalBroker {
         let mut inner = self.lock();
         inner.next_listener += 1;
         let id = inner.next_listener;
+        // Sent under the lock, so that `Resolved` cannot come before it. A listener must not call the broker.
+        for pending in inner.pending.values() {
+            listener(&pending.requested);
+        }
         inner.listeners.insert(id, Arc::from(listener));
         Box::new(Subscription {
             inner: self.inner.clone(),
@@ -108,8 +122,8 @@ impl McpWriteApprovalInboxPort for McpWriteApprovalBroker {
     }
 
     fn answer(&self, id: &str, approve: bool) -> bool {
-        let sender = self.lock().pending.remove(id);
-        sender.is_some_and(|sender| sender.send(approve).is_ok())
+        let pending = self.lock().pending.remove(id);
+        pending.is_some_and(|pending| pending.answer.send(approve).is_ok())
     }
 }
 
@@ -201,6 +215,26 @@ mod tests {
             broker.request_approval(&request()),
             McpWriteApproval::Declined
         );
+    }
+
+    #[test]
+    fn a_window_that_connects_while_a_request_waits_can_answer_it() {
+        let broker = Arc::new(McpWriteApprovalBroker::new(Duration::from_secs(5)));
+        let (shown, first_window) = mpsc::channel();
+        let closed_window = broker.subscribe(Box::new(move |event| {
+            let _ = shown.send(event.clone());
+        }));
+        let call = {
+            let broker = broker.clone();
+            std::thread::spawn(move || broker.request_approval(&request()))
+        };
+        let waiting = first_window.recv().unwrap();
+        drop(closed_window);
+
+        let (_window, events) = answering(&broker, true);
+
+        assert_eq!(call.join().unwrap(), McpWriteApproval::Approved);
+        assert_eq!(events.lock().unwrap()[0], waiting);
     }
 
     #[test]
