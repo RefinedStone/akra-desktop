@@ -82,8 +82,9 @@ root 모듈 선별에는 최소 깊이와 선택 시험 수 상한을 둔다. �
 검사는 전체 prerelease 단계에 남기고 계획과 결과에 deferred 범위를 기록한다.
 시험 선택 결과가 0개이거나 실행 수가 예상과 다르면 성공으로 인정하지 않는다.
 PR 은 base 의 정책을 쓴다. root 안에서 필수 계약의 모듈을 옮길 때는 먼저 정책의 `rootFilterRenames` 에
-`{옛 이름: 새 이름}` 을 넣는 PR 을 머지하고, 옮기는 PR 이 이름을 바꾸고 그 항목을 지운다. 두 이름 가운데 하나만 있어야
-하고, 둘 다 있거나 둘 다 없으면 실패한다.
+`{옛 이름: 새 이름}` 을 넣는 PR 을 머지하고 `prerelease` 로 승격한다. after-merge 가 그 브랜치의 정책을 읽기 때문이다
+(§4). 그 다음에 옮기는 PR 을 머지한다. 그 PR 은 정책의 이름을 새것으로 바꾸고 전환 항목을 지운다. 두 이름
+가운데 하나만 있어야 하고, 둘 다 있거나 둘 다 없으면 실패한다.
 
 필수 계약의 시험이 root에서 workspace member로 옮겨갈 수 있다. `scripts/ci-dev-policy.json`의
 `contractPackages`는 시험 모듈의 접두사마다 옮겨갈 package를 정한다. 그 package가 head의 Cargo
