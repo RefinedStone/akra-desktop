@@ -1321,8 +1321,8 @@ fn plan40_handoff_is_refused_if_a_verified_artifact_cannot_be_reconfirmed() {
 }
 
 #[test]
-fn plan40_handoff_accepts_an_earlier_artifact_that_a_later_step_changed() {
-    struct SharedFile(Arc<std::sync::atomic::AtomicUsize>);
+fn plan40_handoff_accepts_an_earlier_artifact_that_a_later_step_changed_only_if_it_still_passes() {
+    struct SharedFile(Arc<std::sync::atomic::AtomicUsize>, bool);
     impl GoalVerifierPort for SharedFile {
         fn verify(
             &self,
@@ -1340,33 +1340,44 @@ fn plan40_handoff_accepts_an_earlier_artifact_that_a_later_step_changed() {
                     .to_string(),
             )
         }
+        fn artifact_criteria_pass(&self, _: &Room, _: &Task) -> bool {
+            self.1
+        }
     }
-    let journal = Journal::default();
-    let mut driver = Driver::default();
-    ready(&journal, &mut driver);
-    let file = Arc::new(std::sync::atomic::AtomicUsize::new(1));
-    let host = GoalService::new(
-        Box::new(journal.clone()),
-        Box::new(SharedFile(file.clone())),
-    );
-    host.tick(&mut driver, 12).unwrap();
-    report(&mut driver, "T1", "done", "ready");
-    host.tick(&mut driver, 13).unwrap();
-    host.tick(&mut driver, 14).unwrap();
-    file.store(2, std::sync::atomic::Ordering::Relaxed);
-    report(&mut driver, "T2", "done", "ready");
-    host.tick(&mut driver, 15).unwrap();
-    host.tick(&mut driver, 16).unwrap();
-    action(&host, &mut driver, &journal, "stop");
-    host.tick(&mut driver, 17).unwrap();
-    host.tick(&mut driver, 18).unwrap();
-    let goal = item(&journal);
-    assert_eq!((goal.phase, goal.index), (Phase::Stopped, 2));
-    assert_eq!(goal.verified_steps[0].artifact_digest.as_deref(), Some("2"));
-    let request = json!({"id":goal.id,"revision":goal.revision,"action":"handoff","threadId":"fresh","confirmed":true});
-    host.control(&mut driver, &request, 19).unwrap();
-    host.tick(&mut driver, 20).unwrap();
-    assert_eq!(driver.handoff_calls, 1);
+    for still_passes in [true, false] {
+        let journal = Journal::default();
+        let mut driver = Driver::default();
+        ready(&journal, &mut driver);
+        let file = Arc::new(std::sync::atomic::AtomicUsize::new(1));
+        let host = GoalService::new(
+            Box::new(journal.clone()),
+            Box::new(SharedFile(file.clone(), still_passes)),
+        );
+        host.tick(&mut driver, 12).unwrap();
+        report(&mut driver, "T1", "done", "ready");
+        host.tick(&mut driver, 13).unwrap();
+        host.tick(&mut driver, 14).unwrap();
+        file.store(2, std::sync::atomic::Ordering::Relaxed);
+        report(&mut driver, "T2", "done", "ready");
+        host.tick(&mut driver, 15).unwrap();
+        host.tick(&mut driver, 16).unwrap();
+        action(&host, &mut driver, &journal, "stop");
+        host.tick(&mut driver, 17).unwrap();
+        host.tick(&mut driver, 18).unwrap();
+        let goal = item(&journal);
+        assert_eq!((goal.phase, goal.index), (Phase::Stopped, 2));
+        assert_eq!(
+            goal.verified_steps[0].artifact_digest.as_deref(),
+            Some(if still_passes { "2" } else { "1" })
+        );
+        let request = json!({"id":goal.id,"revision":goal.revision,"action":"handoff","threadId":"fresh","confirmed":true});
+        assert_eq!(
+            host.control(&mut driver, &request, 19).is_ok(),
+            still_passes
+        );
+        host.tick(&mut driver, 20).unwrap();
+        assert_eq!(driver.handoff_calls, usize::from(still_passes));
+    }
 }
 
 #[test]
