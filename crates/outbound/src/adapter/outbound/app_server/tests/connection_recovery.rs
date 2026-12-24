@@ -290,6 +290,43 @@ fn a_shared_turn_without_proof_of_its_end_is_stopped_again_before_the_next_turn(
 }
 
 #[test]
+fn a_shared_connection_that_was_dropped_while_idle_is_replaced_before_the_next_turn() {
+    let fake = FakeAppServer::start_shared("slow_client_disconnected_once");
+    let cwd = std::env::current_dir().unwrap();
+    let (sender, _receiver) = conversation_stream_channel();
+    fake.adapter
+        .run_new_thread_stream(
+            cwd.to_str().unwrap(),
+            "first",
+            &[],
+            ConversationTurnOptions::default(),
+            sender,
+        )
+        .expect("the first turn ends before the connection is dropped");
+
+    let (sender, _receiver) = conversation_stream_channel();
+    fake.adapter
+        .run_turn_stream(
+            "started-thread",
+            "second",
+            &[],
+            ConversationTurnOptions::default(),
+            sender,
+        )
+        .expect("the next turn uses a new connection");
+
+    let requests = fake.requests();
+    let count = |method: &str| {
+        requests
+            .iter()
+            .filter(|request| request["method"] == method)
+            .count()
+    };
+    assert_eq!(count("initialize"), 2);
+    assert_eq!(count("turn/start"), 2, "each turn starts one time");
+}
+
+#[test]
 fn a_failed_shared_connection_is_replaced_before_the_next_turn() {
     let fake = FakeAppServer::start("invalid_utf8_once");
     let mut runtime = SharedAppServerRuntime::default();

@@ -532,6 +532,14 @@ for line in sys.stdin:
                 "turn": terminal_turn,
             },
         })
+        if should_fail_once("slow_client_disconnected_once"):
+            # Another client's turn fills the pipe of the idle client. The proxy child lives until somebody
+            # reads the pipe, and then its connection is gone. The sleep is longer than the drain after a turn.
+            time.sleep(1)
+            for _ in range(2000):
+                send({"method": "item/agentMessage/delta", "params": {
+                    "threadId": thread_id, "turnId": "other-client-turn", "itemId": "agent-2", "delta": "x" * 100}})
+            break
     elif method == "thread/archive":
         if scenario == "fail_thread_archive":
             send_error(request_id, "forced thread/archive failure")

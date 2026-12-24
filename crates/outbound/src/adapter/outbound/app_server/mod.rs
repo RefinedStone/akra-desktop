@@ -1693,6 +1693,23 @@ impl CodexAppServerAdapter {
             .shared_runtime
             .lock()
             .map_err(|_| anyhow!("shared app-server runtime mutex was poisoned"))?;
+        /*
+         * Nobody reads an idle shared connection. A long turn of another client on the
+         * same thread can fill it, and the app-server then drops it while the proxy child
+         * lives. One read finds that before the turn, because a failed turn request must
+         * not be sent again. `ensure_connected` then replaces the failed connection.
+         */
+        if self.connection_config.uses_shared_gateway()
+            && let Ok(connection) = runtime.connection_mut()
+            && matches!(connection.is_alive(), Ok(true))
+        {
+            let stop_generation = self.turn_interrupt_signal.current_generation();
+            if let Err(error) = connection.list_loaded_threads(1)
+                && self.turn_interrupt_signal.requested_after(stop_generation)
+            {
+                return Err(error);
+            }
+        }
         runtime.ensure_connected(self)?;
 
         let (result, warnings, stopped) = {
