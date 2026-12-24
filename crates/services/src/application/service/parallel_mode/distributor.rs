@@ -1310,6 +1310,12 @@ impl ParallelModeDistributorService {
             &preflight_head,
             &self.delivery_safety_policy,
         ) {
+            if is_unavailable_delivery_check(&detail) {
+                return Ok(vec![unverified_delivery_target_notice(
+                    &preflight_head,
+                    &detail,
+                )]);
+            }
             let matching_lease =
                 matching_lease_for_queue_record(&preflight_context, &preflight_head).cloned();
             let notice = block_distributor_queue_record(
@@ -1614,6 +1620,9 @@ impl ParallelModeDistributorService {
                 &record,
                 &self.delivery_safety_policy,
             ) {
+                if is_unavailable_delivery_check(&detail) {
+                    continue;
+                }
                 let _ = block_distributor_queue_record(
                     self.planning_authority.as_ref(),
                     self.parallel_runtime.as_ref(),
@@ -2334,8 +2343,14 @@ fn recover_retryable_blocked_queue_record(
 // retryable block 목록은 delivery가 남기는 integration_note 문구와 맞물린다.
 // 영구 복구가 필요한 상태까지 자동 재시도하지 않도록 명시적으로 알려진 임시 실패만 통과시킨다.
 fn is_retryable_distributor_block(detail: &str) -> bool {
-    detail.contains("pull request ensure failed")
+    is_unavailable_delivery_check(detail)
+        || detail.contains("pull request ensure failed")
         || detail.contains("could not be inspected")
+        || detail.contains("could not be reinspected immediately before integration push")
+        || detail.contains("could not be fetched from frozen remote")
+        || detail.contains("remote source branch head could not be verified")
+        || detail.contains("provider_link default branch could not be verified")
+        || detail.contains("permit_unavailable: ")
         || detail.contains("could not cherry-pick")
         || detail.contains("integration worktree must be checked out to `")
         || detail.contains("integration worktree must be clean before cherry-pick delivery")
@@ -2349,6 +2364,23 @@ fn is_retryable_distributor_block(detail: &str) -> bool {
         || detail.contains("required checks are failing or unknown")
         || detail.contains("is still a draft")
         || detail.contains("parallel automation epoch closed before distributor")
+}
+
+// 배송 대상을 읽지 못한 것은 대상이 달라졌다는 증거가 아니다. push 는 계속 막지만 영구 차단으로 굳히지 않는다.
+fn is_unavailable_delivery_check(detail: &str) -> bool {
+    detail.contains("credential-redacted GitHub push URL could not be verified")
+        || detail.contains("GitHub repository identity could not be verified")
+        || detail.contains("GitHub repository visibility could not be verified")
+}
+
+fn unverified_delivery_target_notice(
+    record: &ParallelModeDistributorQueueRecord,
+    detail: &str,
+) -> String {
+    format!(
+        "distributor queue head waits for the delivery target check / agent: {} / task: {} / {detail}",
+        record.agent_id, record.task_id
+    )
 }
 
 fn is_human_review_gate(detail: &str) -> bool {

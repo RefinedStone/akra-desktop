@@ -160,6 +160,9 @@ pub(super) fn process_distributor_queue_record(
         &resolution.context.repo_root,
         record,
     ) {
+        if is_unavailable_delivery_check(&detail) {
+            return Ok(vec![unverified_delivery_target_notice(record, &detail)]);
+        }
         return Ok(vec![block_distributor_queue_record(
             planning_authority,
             runtime,
