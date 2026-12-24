@@ -27,7 +27,7 @@ import { answerUiCall, useAgentUi } from "./agentUi/agentUiHost";
 import { useSettings } from "./session/settingsStore";
 import { ApprovalPrompt } from "./conversation/ApprovalPrompt";
 import { AreaBoundary } from "./views/AreaBoundary";
-import { appendDraftQuote, appendQuote } from "./conversation/quote";
+import { appendDraftQuote, appendQuote, appendTerminalOutput } from "./conversation/quote";
 import { attentionFailureTurn } from "./conversation/attentionFailure";
 import { currentFileTarget } from "./conversation/attachmentSource";
 import { targetKey } from "./conversation/fileAttachment";
@@ -908,14 +908,16 @@ export function App() {
     toast(forkOutcomeText(outcome));
   }, []);
 
-  // 대화에서 고른 글을 열린 스레드의 초안 뒤에 인용으로 붙이고 입력창으로 간다 (#2842).
-  const quoteIntoDraft = useCallback((text: string) => {
+  // 대화에서 고른 글을 열린 스레드의 초안 뒤에 인용으로 붙이고 입력창으로 간다 (#2842). 터미널의 출력은 코드 블록으로 붙인다.
+  const addToDraft = useCallback((append: (draft: string, text: string) => string, text: string) => {
     const threadId = useDesktopStore.getState().openThreadId;
     if (!threadId) return;
     const key = threadDraftKey(threadId);
-    setDraft(key, appendQuote(useUiStore.getState().drafts[key] ?? "", text));
+    setDraft(key, append(useUiStore.getState().drafts[key] ?? "", text));
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]')?.focus());
   }, []);
+  const quoteIntoDraft = useCallback((text: string) => addToDraft(appendQuote, text), [addToDraft]);
+  const quoteTerminal = useCallback((text: string) => addToDraft(appendTerminalOutput, text), [addToDraft]);
 
   // 이동 기록에서 뒤나 앞으로 간다 (plan 26 N1). 기록의 자리만 옮기고, 그 항목의 스레드를 연다.
   const navigate = useCallback(
@@ -1375,7 +1377,7 @@ export function App() {
             )}
             </Slot>
             </div>
-            <TerminalDock bridge={window.akra.terminal} />
+            <TerminalDock bridge={window.akra.terminal} onQuote={view === "thread" && openThreadId && !writerElsewhere ? quoteTerminal : undefined} />
           </main>
           <Slot name="right-panel">
           {panel && (

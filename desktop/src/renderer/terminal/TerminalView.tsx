@@ -7,6 +7,7 @@ import { Terminal } from "@xterm/xterm";
 import { useEffect, useRef } from "react";
 
 import type { TerminalBridge } from "../../shared/bridge";
+import { copyText } from "../conversation/copyText";
 import { useSettings } from "../session/settingsStore";
 import { useUiStore } from "../session/uiStore";
 
@@ -16,6 +17,20 @@ export interface TerminalViewProps {
   visible: boolean;
   onOpened(info: { cwd: string; shell: string }): void;
   onExited(exitCode: number): void;
+  /** 고른 출력이다. 고른 것이 없으면 빈 글이다. */
+  onSelection(text: string): void;
+}
+
+const WINDOWS = navigator.userAgent.includes("Windows"), MAC = navigator.userAgent.includes("Mac");
+
+/**
+ * 복사와 붙여넣기 키이다. xterm 은 Ctrl+글자를 모두 셸로 보내므로 여기서 먼저 고른다. macOS 는 ⌘ 를 쓰므로 바꿀 것이 없다.
+ * Windows 는 Ctrl+C (고른 글이 있을 때만), Ctrl+V 이고, 모든 곳에서 Shift 를 더한 키도 된다. 고른 글이 없는 Ctrl+C 는 늘 중단이다.
+ */
+function clipboardKey(event: KeyboardEvent, selected: boolean): "copy" | "paste" | null {
+  if (MAC || !event.ctrlKey || event.altKey || event.metaKey || !(event.shiftKey || WINDOWS)) return null;
+  if (event.code === "KeyC") return selected ? "copy" : null;
+  return event.code === "KeyV" ? "paste" : null;
 }
 
 /** 시험이 화면 대신 버퍼를 읽을 수 있게 터미널을 요소에 붙여 둔다 (WebGL 로 그리면 DOM 에 글자가 없다). */
@@ -28,12 +43,12 @@ function terminalFontSize(): number {
   return Math.round(useSettings.getState().fonts.terminal * (useUiStore.getState().zooms.terminal ?? 1));
 }
 
-export function TerminalView({ bridge, cwd, visible, onOpened, onExited }: TerminalViewProps) {
+export function TerminalView({ bridge, cwd, visible, onOpened, onExited, onSelection }: TerminalViewProps) {
   const containerRef = useRef<TerminalElement>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const idRef = useRef<number | null>(null);
-  const callbacks = useRef({ onOpened, onExited });
-  callbacks.current = { onOpened, onExited };
+  const callbacks = useRef({ onOpened, onExited, onSelection });
+  callbacks.current = { onOpened, onExited, onSelection };
 
   useEffect(() => {
     const container = containerRef.current;
@@ -49,6 +64,19 @@ export function TerminalView({ bridge, cwd, visible, onOpened, onExited }: Termi
     terminal.loadAddon(fit);
     terminal.open(container);
     container.akraTerminal = terminal;
+    terminal.attachCustomKeyEventHandler((event) => {
+      const key = clipboardKey(event, terminal.hasSelection());
+      if (key === "copy") {
+        event.preventDefault();
+        if (event.type === "keydown") {
+          copyText(terminal.getSelection(), "고른 출력을 복사했습니다");
+          terminal.clearSelection();
+        }
+      }
+      // 붙여넣기는 브라우저의 기본 동작에 맡긴다. xterm 이 그 paste 이벤트를 받는다.
+      return key === null;
+    });
+    const selection = terminal.onSelectionChange(() => callbacks.current.onSelection(terminal.getSelection()));
     try {
       const webgl = new WebglAddon();
       webgl.onContextLoss(() => webgl.dispose());
@@ -112,6 +140,7 @@ export function TerminalView({ bridge, cwd, visible, onOpened, onExited }: Termi
       unsubscribeData();
       unsubscribeExit();
       input.dispose();
+      selection.dispose();
       resize.dispose();
       if (idRef.current !== null) bridge.close(idRef.current);
       idRef.current = null;
