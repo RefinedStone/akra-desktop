@@ -3946,11 +3946,78 @@ fn cleanup_skips_locked_vanished_worktree_and_continues_with_later_targets() {
 
     assert_success(&output, "cleanup with a locked vanished worktree");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("[skip] locked worktree with a missing path"));
+    assert!(stdout.contains("[skip] locked worktree"));
     assert!(stdout.contains("cleanup complete: removed 1 worktree(s)"));
     assert!(branch_exists(&repo, "feature"));
     assert!(!branch_exists(&repo, "later"));
     assert!(!later_worktree.exists());
+
+    fs::remove_dir_all(root).expect("cleanup fixture should be removed");
+}
+
+#[test]
+fn cleanup_skips_locked_worktree_and_continues_with_later_targets() {
+    let (root, repo, feature_worktree, later_worktree) = make_cleanup_vanished_worktree_fixture();
+    assert_success(
+        &run_git(&repo, &["worktree", "prune"]),
+        "drop the vanished worktree",
+    );
+    assert_success(
+        &run_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                feature_worktree.to_str().expect("utf-8 path"),
+                "feature",
+            ],
+        ),
+        "check out feature again",
+    );
+    assert_success(
+        &run_git(
+            &repo,
+            &[
+                "worktree",
+                "lock",
+                feature_worktree.to_str().expect("utf-8 path"),
+            ],
+        ),
+        "lock the feature worktree",
+    );
+
+    let output = run_cleanup(&repo, &["--apply", "--base", "main"]);
+
+    assert_success(&output, "cleanup with a locked worktree");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("[skip] locked worktree"));
+    assert!(stdout.contains("cleanup complete: removed 1 worktree(s)"));
+    assert!(feature_worktree.is_dir());
+    assert!(branch_exists(&repo, "feature"));
+    assert!(!later_worktree.exists());
+
+    fs::remove_dir_all(root).expect("cleanup fixture should be removed");
+}
+
+#[test]
+fn cleanup_deletes_a_merged_branch_when_the_local_head_is_behind_the_base() {
+    let (root, repo, feature_worktree, _origin) = make_cleanup_remote_fixture();
+    assert_success(
+        &run_git(&repo, &["push", "origin", "main"]),
+        "push the merged base",
+    );
+    assert_success(
+        &run_git(&repo, &["reset", "--hard", "HEAD~1"]),
+        "move the local base behind origin/main",
+    );
+
+    let output = run_cleanup(&repo, &["--apply", "--base", "origin/main"]);
+
+    assert_success(&output, "cleanup with a local HEAD behind the base");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("cleanup complete: removed 1 worktree(s)"));
+    assert!(!feature_worktree.exists());
+    assert!(!branch_exists(&repo, "feature"));
 
     fs::remove_dir_all(root).expect("cleanup fixture should be removed");
 }
