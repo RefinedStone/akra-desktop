@@ -56,7 +56,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
             return { replyAfter, result: { type: "delegations", delegations: [...records.values()] } };
           case "delegation":
             detailReads.push(params.query.id);
-            return { result: { type: "delegation", delegation: records.get(params.query.id) ?? null } };
+            return { replyAfter, result: { type: "delegation", delegation: records.get(params.query.id) ?? null } };
           case "delegation_result":
             return { result: { type: "delegation_result", text: params.query.id === finished.id ? "First line.\nSecond line." : null } };
           case "delegation_backends":
@@ -329,26 +329,48 @@ try {
   await detail.getByRole("button", { name: "위임 취소" }).waitFor();
   await settle();
   const before = { ...reads };
-  const releaseList = hold("delegations");
-  for (let revision = 9; revision < 29; revision += 1) gateway.sendKernelEvent({ type: "delegations", revision });
+  // 첫 읽기가 도착한 것을 본 뒤에 이벤트를 보낸다. 그래서 마지막 읽기는 읽는 중에 온 이벤트가 만든 것이다.
+  let release = hold("delegations");
+  gateway.sendKernelEvent({ type: "delegations", revision: 9 });
+  await settle();
+  assert.equal(reads.delegations, before.delegations + 1);
+  records.set("fixture-tail", record("fixture-tail", "queued"));
+  for (let revision = 10; revision < 30; revision += 1) gateway.sendKernelEvent({ type: "delegations", revision });
   await settle();
   assert.equal(reads.delegations, before.delegations + 1, "changes during a read do not queue more reads");
-  await detail.getByRole("button", { name: "위임 취소" }).click();
-  await detail.getByText("취소됨", { exact: false }).waitFor();
-  assert.deepEqual(cancellations, [running.id, busy.id], "the person can cancel while the list is still being read");
-  releaseList();
-  await panel.getByTestId("delegation-job-fixture-busy").getByText("취소됨", { exact: true }).waitFor();
+  release();
+  await panel.getByTestId("delegation-job-fixture-tail").waitFor();
   await settle();
   assert.equal(reads.delegations, before.delegations + 2, "one read after the held one brings the latest list");
+
+  release = hold("delegations");
+  const releaseDetail = hold("delegation");
+  gateway.sendKernelEvent({ type: "delegations", revision: 30 });
+  await settle();
+  await detail.getByRole("button", { name: "위임 취소" }).click();
+  await settle();
+  assert.deepEqual(cancellations, [running.id, busy.id], "the person can cancel while the list and the detail are still being read");
+  release();
+  releaseDetail();
+  await detail.getByText("취소됨", { exact: false }).waitFor();
+  await panel.getByTestId("delegation-job-fixture-busy").getByText("취소됨", { exact: true }).waitFor();
   assert.equal(reads.delegation_backends, before.delegation_backends, "events and commands never check the backends");
 
   const releaseBackends = hold("delegation_backends");
   await refresh.click();
   records.set("fixture-late", record("fixture-late", "queued"));
-  gateway.sendKernelEvent({ type: "delegations", revision: 30 });
+  gateway.sendKernelEvent({ type: "delegations", revision: 31 });
   await panel.getByTestId("delegation-job-fixture-late").waitFor();
   assert.equal(reads.delegation_backends, before.delegation_backends + 1, "the person's refresh checks the backends once");
   releaseBackends();
+  await settle();
+  // 상단의 로그인 창을 닫아도 상태를 한 번 다시 확인한다.
+  await app.evaluate(() => { globalThis.delegationManualOpens.length = 0; });
+  await login.click();
+  await settle();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("akra:delegated-chat-manual-closed"));
+  await settle();
+  assert.equal(reads.delegation_backends, before.delegation_backends + 2, "closing the login window checks the account once more");
   console.log("PASS bursts of events coalesce, never start a backend check, and never block a cancel");
 
   await panel.getByRole("button", { name: "새 위임", exact: true }).click();
