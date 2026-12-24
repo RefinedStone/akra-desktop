@@ -199,7 +199,7 @@ fn snapshot_and_migrate(
     source_marker: &str,
 ) -> Result<usize> {
     let _directories = prepare_private_authority_directory_tree(Path::new(&location.runtime_dir))?;
-    drop(prepare_private_authority_store_file(temporary)?);
+    prepare_private_authority_store_file(temporary)?;
     {
         let source = open_read_only(legacy_store)?;
         let target = temporary

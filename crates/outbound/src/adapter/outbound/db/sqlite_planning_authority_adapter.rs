@@ -3015,33 +3015,50 @@ fn open_and_secure_private_directory(path: &Path) -> Result<File> {
     }
 }
 
-fn prepare_private_authority_store_file(path: &Path) -> Result<File> {
+/// 경로가 검사한 store를 계속 가리키는지 비교하는 기준이다. Unix에서는 store를 따로 열지 않는다. 이 process가 그 파일의
+/// descriptor를 하나라도 닫으면 POSIX가 다른 연결이 가진 SQLite 잠금까지 풀기 때문이다.
+#[cfg(unix)]
+type AuthorityStoreAnchor = fs::Metadata;
+#[cfg(not(unix))]
+type AuthorityStoreAnchor = File;
+
+fn prepare_private_authority_store_file(path: &Path) -> Result<AuthorityStoreAnchor> {
     retry_private_authority_initialization(|| prepare_private_authority_store_file_once(path))
 }
 
-fn prepare_private_authority_store_file_once(path: &Path) -> Result<File> {
+fn prepare_private_authority_store_file_once(path: &Path) -> Result<AuthorityStoreAnchor> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
-        let store = OpenOptions::new()
-            .read(true)
+        // 새 파일의 descriptor를 닫기 전에 이 process의 다른 thread가 그 파일을 잠그지 못하게 한다.
+        static CREATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _creation = CREATION
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // `create_new`는 이미 있는 파일의 descriptor를 만들지 않는다.
+        match OpenOptions::new()
             .write(true)
-            .create(true)
+            .create_new(true)
             .mode(0o600)
             .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
             .open(path)
-            .with_context(|| format!("failed to securely open {}", path.display()))?;
-        let metadata = store
-            .metadata()
-            .with_context(|| format!("failed to inspect opened store {}", path.display()))?;
+        {
+            Ok(created) => drop(created),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("failed to securely create {}", path.display()));
+            }
+        }
+        let metadata = fs::symlink_metadata(path)
+            .with_context(|| format!("failed to inspect store {}", path.display()))?;
         validate_owned_private_store_metadata(path, &metadata)?;
-        validate_path_identity(path, &metadata, false)?;
-        store
-            .set_permissions(fs::Permissions::from_mode(0o600))
-            .with_context(|| format!("failed to secure {}", path.display()))?;
-        let secured = store
-            .metadata()
+        if metadata.mode() & 0o777 != 0o600 {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+                .with_context(|| format!("failed to secure {}", path.display()))?;
+        }
+        let secured = fs::symlink_metadata(path)
             .with_context(|| format!("failed to verify permissions for {}", path.display()))?;
         validate_owned_private_store_metadata(path, &secured)?;
         if secured.mode() & 0o777 != 0o600 {
@@ -3050,8 +3067,8 @@ fn prepare_private_authority_store_file_once(path: &Path) -> Result<File> {
                 path.display()
             ));
         }
-        validate_path_identity(path, &secured, false)?;
-        Ok(store)
+        validate_path_identity(path, &metadata, false)?;
+        Ok(secured)
     }
     #[cfg(windows)]
     {
@@ -3483,15 +3500,9 @@ fn validate_windows_private_owner_and_acl(path: &Path, file: &File) -> Result<()
     Ok(())
 }
 
-fn validate_authority_store_path_identity(path: &Path, store: &File) -> Result<()> {
+fn validate_authority_store_path_identity(path: &Path, store: &AuthorityStoreAnchor) -> Result<()> {
     #[cfg(unix)]
-    {
-        let metadata = store
-            .metadata()
-            .with_context(|| format!("failed to inspect opened store {}", path.display()))?;
-        validate_owned_private_store_metadata(path, &metadata)?;
-        validate_path_identity(path, &metadata, false)?;
-    }
+    validate_path_identity(path, store, false)?;
     #[cfg(windows)]
     {
         validate_windows_path_identity(path, store, false)?;
