@@ -172,7 +172,7 @@ impl PolicyFixture {
     fn assert_blocked(&self, intent: &IssueFeedbackIntent, writes_before: usize) {
         assert_eq!(
             self.base.adapter.write(intent).unwrap(),
-            IssueFeedbackWriteResult::Unconfirmed
+            IssueFeedbackWriteResult::NotSent
         );
         assert_eq!(self.base.api.writes.load(Ordering::SeqCst), writes_before);
         for _ in 0..2 {
