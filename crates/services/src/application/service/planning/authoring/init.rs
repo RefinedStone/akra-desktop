@@ -14,6 +14,7 @@ use crate::application::port::outbound::planning_workspace_port::{
 use crate::application::service::planning::authoring::bootstrap::{
     PlanningBootstrapMode, PlanningBootstrapService,
 };
+use crate::application::service::planning::authoring::directions::supporting_files::map_edited_documents;
 use crate::application::service::planning::runtime::validation::PlanningValidationService;
 use crate::application::service::planning::shared::authority_mutation_guard::with_authority_mutation_guard;
 use crate::domain::planning::PriorityQueueService;
@@ -174,7 +175,7 @@ impl PlanningInitService {
         let loaded = self
             .planning_workspace_port
             .load_planning_draft_files(workspace_dir, draft_name)?;
-        let validation_report = self.validate_loaded_draft(workspace_dir, &loaded)?;
+        let validation_report = self.validate_loaded_draft(workspace_dir, &loaded, None)?;
         Ok(PlanningDraftEditorSession {
             draft_name: loaded.draft_name,
             draft_directory: loaded.draft_directory,
@@ -232,7 +233,11 @@ impl PlanningInitService {
         let loaded = self.replace_and_load_draft_editor_files(workspace_dir, draft_name, files)?;
         Ok(PlanningDraftSaveResult {
             draft_name: draft_name.to_string(),
-            validation_report: self.validate_loaded_draft(workspace_dir, &loaded)?,
+            validation_report: self.validate_loaded_draft(
+                workspace_dir,
+                &loaded,
+                Some(&active_paths(files)),
+            )?,
         })
     }
     pub fn promote_draft_editor_files(
@@ -253,10 +258,7 @@ impl PlanningInitService {
         files: &[PlanningDraftEditorFile],
         source_planning_revision: i64,
     ) -> Result<PlanningDraftPromoteResult> {
-        let edited_active_paths = files
-            .iter()
-            .map(|file| file.active_path.clone())
-            .collect::<BTreeSet<_>>();
+        let edited_active_paths = active_paths(files);
         let loaded = self.replace_and_load_draft_editor_files(workspace_dir, draft_name, files)?;
         self.promote_loaded_draft(
             workspace_dir,
@@ -368,6 +370,7 @@ impl PlanningInitService {
             workspace_dir,
             &loaded,
             Some(&baseline.task_authority),
+            edited_active_paths.as_ref(),
         )?;
         let validation_report = validation_result.report.clone();
         if !validation_report.is_valid() {
@@ -733,9 +736,10 @@ impl PlanningInitService {
         &self,
         workspace_dir: &str,
         loaded: &PlanningDraftLoadRecord,
+        edited_active_paths: Option<&BTreeSet<String>>,
     ) -> Result<PlanningValidationReport> {
         Ok(self
-            .validate_loaded_draft_result(workspace_dir, loaded, None)?
+            .validate_loaded_draft_result(workspace_dir, loaded, None, edited_active_paths)?
             .report)
     }
 
@@ -744,6 +748,7 @@ impl PlanningInitService {
         workspace_dir: &str,
         loaded: &PlanningDraftLoadRecord,
         preserved_task_authority: Option<&TaskAuthorityDocument>,
+        edited_active_paths: Option<&BTreeSet<String>>,
     ) -> Result<crate::domain::planning::PlanningValidationResult> {
         let staged_file_map = loaded
             .staged_files
@@ -753,7 +758,7 @@ impl PlanningInitService {
         // draft validation은 accepted direction authority가 있으면 그것을 사용하고, 첫 manual draft처럼 아직 authority가
         // 없으면 draft shape에서 bootstrap mode를 복원한다. Simple init draft는 queue-idle prompt를 포함하고,
         // Detail manual draft는 result-output만 stage하므로 staged prompt presence가 현재 mode marker다.
-        let directions = self
+        let mut directions = self
             .planning_task_repository_port
             .load_direction_authority_snapshot(workspace_dir)?
             .map(|snapshot| snapshot.directions)
@@ -762,6 +767,14 @@ impl PlanningInitService {
                     .build_artifacts_for_mode(fallback_mode_for_loaded_draft(&staged_file_map))
                     .directions
             });
+        if let Some(edited_active_paths) = edited_active_paths {
+            map_edited_documents(
+                self.planning_workspace_port.as_ref(),
+                workspace_dir,
+                &mut directions,
+                edited_active_paths,
+            );
+        }
         let task_authority_json = serde_json::to_string(
             preserved_task_authority.unwrap_or(&default_empty_task_authority()),
         )
@@ -978,6 +991,10 @@ impl PlanningInitService {
             validation_report: validation_result.report,
         }
     }
+}
+
+fn active_paths(files: &[PlanningDraftEditorFile]) -> BTreeSet<String> {
+    files.iter().map(|file| file.active_path.clone()).collect()
 }
 
 struct BootstrapWorkspacePlan {

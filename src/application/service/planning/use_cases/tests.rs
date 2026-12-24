@@ -330,6 +330,46 @@ fn git_workspace_use_cases_delegate_revision_bound_maintenance_editors() {
                 .planning_revision
         )
     );
+    let projection = planning
+        .runtime
+        .load_runtime_projection_or_invalid(workspace.path_str());
+    assert_ne!(
+        projection.workspace_status(),
+        crate::domain::planning::RuntimeWorkspaceStatus::Invalid,
+        "a draft must not change the accepted planning data"
+    );
+
+    let mut edited_files = detail_session.editable_files.clone();
+    edited_files[0].body = "# Detail\n".to_string();
+    let promoted = planning
+        .workspace
+        .promote_draft_editor_files_at_revision(
+            workspace.path_str(),
+            &detail_session.draft_name,
+            &edited_files,
+            detail_session
+                .source_planning_revision
+                .expect("detail editor should report its revision"),
+        )
+        .expect("detail draft should promote");
+    assert_eq!(promoted.promoted_file_count, 1);
+    let directions = SqlitePlanningAuthorityAdapter::new()
+        .load_direction_authority_snapshot(workspace.path_str())
+        .expect("direction authority should load")
+        .expect("direction authority should exist")
+        .directions;
+    assert_eq!(
+        directions.directions[0].detail_doc_path,
+        expected_detail_path
+    );
+    assert_ne!(
+        planning
+            .runtime
+            .load_runtime_projection_or_invalid(workspace.path_str())
+            .workspace_status(),
+        crate::domain::planning::RuntimeWorkspaceStatus::Invalid,
+        "promotion must store the document together with its path"
+    );
 
     let prompt_session = planning
         .workspace

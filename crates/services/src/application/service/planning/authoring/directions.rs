@@ -1,6 +1,5 @@
 use crate::application::port::outbound::planning_authority_port::PlanningAuthorityPort;
 use crate::application::port::outbound::planning_task_repository_port::{
-    PlanningDirectionAuthorityCommit, PlanningTaskAuthorityCommitResult,
     PlanningTaskRepositoryPort, load_consistent_planning_authority_snapshots,
 };
 use crate::application::port::outbound::planning_workspace_port::{
@@ -10,25 +9,24 @@ use crate::application::service::planning::authoring::init::{
     PlanningDraftEditorFile, PlanningDraftEditorSession,
 };
 use crate::application::service::planning::runtime::validation::PlanningValidationService;
-use crate::application::service::planning::shared::authority_mutation_guard::with_authority_mutation_guard;
 use crate::application::service::planning::shared::authority_seed::PlanningAuthoritySeedService;
 use crate::application::service::planning::shared::auto_follow_copy::DEFAULT_QUEUE_IDLE_REVIEW_PROMPT_MARKDOWN;
 use crate::application::service::planning::shared::planning_paths::is_valid_planning_markdown_path;
 use crate::domain::planning::PriorityQueueService;
 use crate::domain::planning::{
-    DEFAULT_QUEUE_IDLE_PROMPT_FILE_PATH, PLANNING_DIRECTION_DOCS_DIRECTORY,
-    PLANNING_PROMPTS_DIRECTORY, RESULT_OUTPUT_FILE_PATH, default_direction_detail_doc_path,
+    DirectionCatalogDocument, PlanningValidationReport, QueueIdlePolicy,
 };
 use crate::domain::planning::{
-    DirectionCatalogDocument, PlanningValidationReport, QueueIdlePolicy,
+    PLANNING_DIRECTION_DOCS_DIRECTORY, PLANNING_PROMPTS_DIRECTORY, RESULT_OUTPUT_FILE_PATH,
 };
 use anyhow::{Result, anyhow};
 use chrono::Utc;
 use std::collections::HashSet;
 use std::sync::Arc;
-mod supporting_files;
+pub(crate) mod supporting_files;
 use self::supporting_files::{
-    set_direction_detail_doc_path, set_queue_idle_prompt_path, trimmed_non_empty,
+    detail_doc_editor_path, queue_idle_prompt_editor_path, set_direction_detail_doc_path,
+    set_queue_idle_prompt_path, trimmed_non_empty,
 };
 
 /*
@@ -130,33 +128,6 @@ impl PlanningDirectionsService {
             .map(|snapshot| snapshot.directions)
             .ok_or_else(|| anyhow!("default planning authority seed did not provide directions"))
     }
-    fn commit_direction_catalog(
-        &self,
-        workspace_dir: &str,
-        directions: &DirectionCatalogDocument,
-        observed_planning_revision: i64,
-        authority_mutation_owner_token: &str,
-    ) -> Result<i64> {
-        // direction edit는 catalog만 commit한다. supporting markdown body는 workspace draft에 남고 shared draft
-        // promotion flow가 active file로 옮긴다. path authority와 body authority를 한 commit에 섞지 않는 경계다.
-        match self
-            .planning_task_repository_port
-            .commit_direction_authority_snapshot(
-                workspace_dir,
-                PlanningDirectionAuthorityCommit {
-                    observed_planning_revision: Some(observed_planning_revision),
-                    directions,
-                    authority_mutation_owner_token: Some(authority_mutation_owner_token),
-                },
-            )? {
-            PlanningTaskAuthorityCommitResult::Committed {
-                planning_revision, ..
-            } => Ok(planning_revision),
-            PlanningTaskAuthorityCommitResult::Conflict { .. } => Err(anyhow!(
-                "planning direction authority changed while editing; retry"
-            )),
-        }
-    }
 
     pub fn load_summary(&self, workspace_dir: &str) -> Result<DirectionsMaintenanceSummary> {
         // summary loading은 모든 body를 열어 보여 주기보다 health check에 집중한다. configured path가 expected
@@ -240,8 +211,8 @@ impl PlanningDirectionsService {
         direction_id: &str,
     ) -> Result<PlanningDraftEditorSession> {
         self.require_atomic_maintenance_editor(workspace_dir)?;
-        // detail-doc editor를 열 때 catalog path를 먼저 repair할 수 있다. 선택된 path는 direction authority에 commit하고,
-        // markdown body는 validation과 later promotion을 위해 workspace draft file로 stage한다.
+        // detail-doc editor를 열 때 catalog path를 repair할 수 있다. 고른 path는 이 draft의 validation에만 쓴다. 문서가
+        // 아직 없는 path를 authority에 commit하면 planning이 invalid가 되므로, promotion이 문서와 함께 commit한다.
         let mut workspace = self.load_complete_workspace(workspace_dir)?;
         let selected_direction = workspace
             .directions
@@ -249,26 +220,16 @@ impl PlanningDirectionsService {
             .iter()
             .find(|direction| direction.id.trim() == direction_id.trim())
             .ok_or_else(|| anyhow!("unknown direction id: {}", direction_id.trim()))?;
-        let (detail_doc_path, detail_doc_body) = self.resolve_detail_doc_editor_target(
+        let detail_doc_path = detail_doc_editor_path(
+            self.planning_workspace_port.as_ref(),
             workspace_dir,
-            direction_id,
-            trimmed_non_empty(selected_direction.detail_doc_path.as_str()),
-        )?;
+            selected_direction,
+        );
+        // 문서가 없으면 empty staged body를 연다. operator가 같은 path에 새로 쓸 수 있다.
+        let detail_doc_body = self
+            .load_supporting_file_best_effort(workspace_dir, &detail_doc_path)
+            .unwrap_or_default();
         set_direction_detail_doc_path(&mut workspace.directions, direction_id, &detail_doc_path)?;
-        let source_planning_revision = with_authority_mutation_guard(
-            self.planning_authority_port.as_ref(),
-            workspace_dir,
-            "stage direction detail editor",
-            |owner_token| {
-                self.commit_direction_catalog(
-                    workspace_dir,
-                    &workspace.directions,
-                    workspace.observed_planning_revision,
-                    owner_token,
-                )
-            },
-        )?;
-        workspace.observed_planning_revision = source_planning_revision;
         workspace
             .extra_files
             .retain(|file| file.active_path != detail_doc_path);
@@ -286,28 +247,17 @@ impl PlanningDirectionsService {
         workspace_dir: &str,
     ) -> Result<PlanningDraftEditorSession> {
         self.require_atomic_maintenance_editor(workspace_dir)?;
-        // queue-idle prompt editing도 같은 split을 따른다. authority는 prompt path를 저장하고, workspace draft file은
-        // operator가 편집할 markdown body를 저장한다.
+        // queue-idle prompt editing도 같다. draft는 markdown body만 갖고, prompt path는 promotion이 authority에 commit한다.
         let mut workspace = self.load_complete_workspace(workspace_dir)?;
-        let (prompt_path, prompt_body) = self.resolve_queue_idle_prompt_editor_target(
+        let prompt_path = queue_idle_prompt_editor_path(
+            self.planning_workspace_port.as_ref(),
             workspace_dir,
-            trimmed_non_empty(workspace.directions.queue_idle.prompt_path.as_str()),
-        )?;
+            &workspace.directions,
+        );
+        let prompt_body = self
+            .load_supporting_file_best_effort(workspace_dir, &prompt_path)
+            .unwrap_or_else(|| DEFAULT_QUEUE_IDLE_REVIEW_PROMPT_MARKDOWN.to_string());
         set_queue_idle_prompt_path(&mut workspace.directions, &prompt_path);
-        let source_planning_revision = with_authority_mutation_guard(
-            self.planning_authority_port.as_ref(),
-            workspace_dir,
-            "stage queue-idle prompt editor",
-            |owner_token| {
-                self.commit_direction_catalog(
-                    workspace_dir,
-                    &workspace.directions,
-                    workspace.observed_planning_revision,
-                    owner_token,
-                )
-            },
-        )?;
-        workspace.observed_planning_revision = source_planning_revision;
         workspace
             .extra_files
             .retain(|file| file.active_path != prompt_path);
@@ -531,66 +481,6 @@ impl PlanningDirectionsService {
         } else {
             DirectionsSupportingFileStatus::BrokenMapping
         }
-    }
-
-    fn resolve_detail_doc_editor_target(
-        &self,
-        workspace_dir: &str,
-        direction_id: &str,
-        configured_path: Option<&str>,
-    ) -> Result<(String, String)> {
-        // valid configured path는 file이 없어도 보존한다. empty staged body를 열어 주면 operator가 missing document를
-        // 같은 path에 새로 만들 수 있다.
-        if let Some(path) = configured_path
-            .filter(|path| is_valid_planning_markdown_path(path, PLANNING_DIRECTION_DOCS_DIRECTORY))
-        {
-            match self
-                .planning_workspace_port
-                .load_optional_planning_file(workspace_dir, path)
-            {
-                Ok(Some(body)) => return Ok((path.to_string(), body)),
-                Ok(None) => return Ok((path.to_string(), String::new())),
-                Err(_) => {}
-            }
-        }
-        // invalid/absent mapping은 doctor/admin repair flow와 같은 deterministic detail-doc path로 fallback한다.
-        let fallback_path = default_direction_detail_doc_path(direction_id);
-        let fallback_body = self
-            .load_supporting_file_best_effort(workspace_dir, &fallback_path)
-            .unwrap_or_default();
-        Ok((fallback_path, fallback_body))
-    }
-
-    fn resolve_queue_idle_prompt_editor_target(
-        &self,
-        workspace_dir: &str,
-        configured_path: Option<&str>,
-    ) -> Result<(String, String)> {
-        // valid configured prompt path는 보존하고 loaded content를 operator-owned prompt body로 그대로 연다.
-        if let Some(path) = configured_path
-            .filter(|path| is_valid_planning_markdown_path(path, PLANNING_PROMPTS_DIRECTORY))
-        {
-            match self
-                .planning_workspace_port
-                .load_optional_planning_file(workspace_dir, path)
-            {
-                Ok(Some(body)) => return Ok((path.to_string(), body)),
-                Ok(None) => {
-                    return Ok((
-                        path.to_string(),
-                        DEFAULT_QUEUE_IDLE_REVIEW_PROMPT_MARKDOWN.to_string(),
-                    ));
-                }
-                Err(_) => {}
-            }
-        }
-        // fallback path/body는 Simple-mode bootstrap, doctor repair, queue-idle runtime review를 같은 default prompt
-        // contract에 맞춘다.
-        let fallback_path = DEFAULT_QUEUE_IDLE_PROMPT_FILE_PATH.to_string();
-        let fallback_body = self
-            .load_supporting_file_best_effort(workspace_dir, &fallback_path)
-            .unwrap_or_else(|| DEFAULT_QUEUE_IDLE_REVIEW_PROMPT_MARKDOWN.to_string());
-        Ok((fallback_path, fallback_body))
     }
 }
 

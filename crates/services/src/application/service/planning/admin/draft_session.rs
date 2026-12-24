@@ -17,6 +17,9 @@ use crate::application::port::outbound::planning_workspace_port::{
 };
 #[cfg(test)]
 use crate::application::service::planning::DEFAULT_QUEUE_IDLE_PROMPT_FILE_PATH;
+use crate::application::service::planning::authoring::directions::supporting_files::{
+    detail_doc_editor_path, map_edited_documents, queue_idle_prompt_editor_path,
+};
 use crate::application::service::planning::{
     PlanningDraftEditorFile, PlanningDraftPromoteResult, PlanningDraftSaveResult,
     RESULT_OUTPUT_FILE_PATH, validate_planning_draft_name,
@@ -357,11 +360,11 @@ impl PlanningAdminFacadeService {
             }
             PlanningAdminDraftKind::QueueIdlePrompt => {
                 let directions = self.load_current_direction_catalog()?;
-                let prompt_path = directions.queue_idle.prompt_path.trim();
-                if prompt_path.is_empty() {
-                    return Err(anyhow!("queue-idle prompt path is unavailable"));
-                }
-                Ok(BTreeSet::from([prompt_path.to_string()]))
+                Ok(BTreeSet::from([queue_idle_prompt_editor_path(
+                    self.planning_workspace_port.as_ref(),
+                    self.workspace_dir.as_str(),
+                    &directions,
+                )]))
             }
             PlanningAdminDraftKind::DirectionDetail => {
                 let direction_id = direction_id
@@ -373,13 +376,11 @@ impl PlanningAdminFacadeService {
                     .iter()
                     .find(|direction| direction.id.trim() == direction_id)
                     .ok_or_else(|| anyhow!("unknown direction id: {direction_id}"))?;
-                let detail_doc_path = direction.detail_doc_path.trim();
-                if detail_doc_path.is_empty() {
-                    return Err(anyhow!(
-                        "direction `{direction_id}` detail document path is unavailable"
-                    ));
-                }
-                Ok(BTreeSet::from([detail_doc_path.to_string()]))
+                Ok(BTreeSet::from([detail_doc_editor_path(
+                    self.planning_workspace_port.as_ref(),
+                    self.workspace_dir.as_str(),
+                    direction,
+                )]))
             }
         }
     }
@@ -455,7 +456,7 @@ impl PlanningAdminFacadeService {
         // promote 전 판단이 불가능해진다.
         let editable_active_paths =
             self.resolve_editable_active_paths(&loaded.draft_name, kind, direction_id.as_deref())?;
-        let validation = self.validate_loaded_draft(&loaded)?;
+        let validation = self.validate_loaded_draft(&loaded, &editable_active_paths)?;
         let files = loaded
             .staged_files
             .into_iter()
@@ -486,6 +487,7 @@ impl PlanningAdminFacadeService {
     fn validate_loaded_draft(
         &self,
         loaded: &PlanningDraftLoadRecord,
+        editable_active_paths: &BTreeSet<String>,
     ) -> Result<PlanningAdminDraftValidationSnapshot> {
         // validation은 staged edit와 current authority를 합성한다. direction/task authority는 DB snapshot이 원천이고,
         // result_output은 staged body가 있으면 그것을 우선한다. 이 조합 덕분에 prompt/detail만 편집하는 draft도
@@ -495,11 +497,13 @@ impl PlanningAdminFacadeService {
             .iter()
             .map(|file| (file.active_path.as_str(), file.body.as_str()))
             .collect::<BTreeMap<_, _>>();
-        let directions = self
-            .planning_task_repository_port
-            .load_direction_authority_snapshot(self.workspace_dir.as_str())?
-            .ok_or_else(|| anyhow!("default planning authority seed did not provide directions"))?
-            .directions;
+        let mut directions = self.load_current_direction_catalog()?;
+        map_edited_documents(
+            self.planning_workspace_port.as_ref(),
+            self.workspace_dir.as_str(),
+            &mut directions,
+            editable_active_paths,
+        );
         let task_authority_json = self
             .planning_task_repository_port
             .load_task_authority_snapshot(self.workspace_dir.as_str())?
