@@ -826,8 +826,29 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   position: relative;
 }
 
+/* 긴 내 글은 앞의 12줄만 보인다. 찾는 동안에는 찾은 자리가 보이게 모두 편다. */
+.conversation:not(.finding) .sent-text-short {
+  max-height: calc(12 * 1.55em);
+  overflow: hidden;
+  mask-image: linear-gradient(#000 70%, transparent);
+}
+
+.finding .message-more {
+  display: none;
+}
+
+.message-more {
+  margin-top: var(--space-1);
+  font-size: var(--text-s);
+}
+
+.markdown pre.wrapped {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .message-copy,
-.code-copy {
+.code-tools {
   position: absolute;
   right: 0;
   z-index: 1;
@@ -841,16 +862,22 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   top: 100%;
 }
 
-.code-copy {
+.code-tools {
   top: 6px;
   right: 6px;
+  display: flex;
+  border-radius: var(--radius-s);
+}
+
+.code-tools [aria-pressed="true"] {
+  color: var(--accent);
 }
 
 .user-message:hover > .message-copy,
 .agent-message:hover > .message-copy,
-.code-block:hover > .code-copy,
+.code-block:hover > .code-tools,
 .message-copy:focus-visible,
-.code-copy:focus-visible {
+.code-tools:focus-within {
   opacity: 1;
 }
 

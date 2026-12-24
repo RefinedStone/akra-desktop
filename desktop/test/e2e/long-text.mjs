@@ -1,0 +1,97 @@
+// 화면 시험: 붙여넣은 긴 글은 내 메시지에서 접혀 있고, 펴고 접어도 보던 메시지를 잃지 않는다. 찾는 동안에는 편다.
+// 코드 블록의 긴 줄은 줄을 바꿔 읽는다. 턴을 보내지 않는다 (가짜 Gateway).
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const userData = await mkdtemp(join(tmpdir(), "akra-long-text-"));
+const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+const log = Array.from({ length: 300 }, (_, index) => `ERROR payment.retry attempt=${index} order=${1000 + index}`).join("\n");
+const code = `\`\`\`ts\n${"const answer = await client.request(payload); ".repeat(8)}\n\`\`\``;
+const message = (id, text) => ({ type: "userMessage", id, content: [{ type: "text", text, text_elements: [] }] });
+const turn = (id, items) => ({ id, status: "completed", items, error: null, startedAt: 1, completedAt: 2, durationMs: 1_000 });
+const turns = [
+  turn("first", [message("u1", "짧은 부탁"), { type: "agentMessage", id: "a1", text: "답\n\n".repeat(30), phase: null }]),
+  turn("second", [message("u2", `이 기록을 봐 줘\n${log}`), { type: "agentMessage", id: "a2", text: `고칠 줄입니다.\n\n${code}`, phase: null }]),
+];
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method) {
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, turns: [] } } };
+    if (method === "thread/turns/list") return { result: { data: [...turns].reverse(), nextCursor: null, backwardsCursor: null } };
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(10_000);
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await page.getByTestId("thread-entry").first().click();
+  const long = page.getByTestId("item-user").filter({ hasText: "이 기록을 봐 줘" });
+  const more = page.getByTestId("message-more");
+  await more.filter({ hasText: "모두 보기 · 301줄" }).waitFor();
+  assert.equal(await more.count(), 1, "a short message has nothing to unfold");
+  const height = () => long.evaluate((element) => element.offsetHeight);
+  assert.ok(await height() < 500, `the folded message is short: ${await height()}`);
+  await page.getByText("고칠 줄입니다.").waitFor();
+  if (process.env.SHOT) for (let shot = 0; shot < 3; shot += 1) {
+    await page.waitForTimeout(150);
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    writeFileSync(process.env.SHOT, Buffer.from(png, "base64"));
+  }
+
+  await more.click();
+  assert.equal(await more.getAttribute("aria-expanded"), "true");
+  assert.ok(await height() > 5_000);
+  await more.scrollIntoViewIfNeeded();
+  await more.click();
+  await page.waitForTimeout(300);
+  assert.ok(await height() < 500);
+  const seen = await long.evaluate((element) => {
+    const view = document.querySelector("[data-testid=conversation]").getBoundingClientRect(), box = element.getBoundingClientRect();
+    return box.top < view.bottom && box.bottom > view.top;
+  });
+  assert.equal(seen, true, "folding keeps the message on the screen");
+  console.log("PASS a long sent message folds and unfolds in place");
+
+  await page.getByTestId("conversation").focus();
+  await page.keyboard.press("ControlOrMeta+f");
+  await page.getByTestId("find-input").fill("attempt=250 ");
+  await page.waitForFunction(() => {
+    const [range] = CSS.highlights.get("akra-find-current") ?? [];
+    if (!range) return false;
+    const view = document.querySelector("[data-testid=conversation]").getBoundingClientRect(), box = range.getBoundingClientRect();
+    return box.height > 0 && box.top >= view.top && box.bottom <= view.bottom;
+  }, null, { timeout: 5_000 });
+  await page.keyboard.press("Escape");
+  await more.filter({ hasText: "모두 보기" }).waitFor();
+  assert.ok(await height() < 500, "the message folds again after the search");
+  console.log("PASS a search shows a match inside a folded message");
+
+  const wrap = page.getByTestId("code-wrap");
+  const pre = page.locator(".code-block pre");
+  const overflows = () => pre.evaluate((element) => element.scrollWidth > element.clientWidth);
+  assert.equal(await overflows(), true);
+  await wrap.click();
+  assert.equal(await wrap.getAttribute("aria-pressed"), "true");
+  assert.equal(await overflows(), false, "a long line is read without a side scroll");
+  await wrap.click();
+  assert.equal(await overflows(), true);
+  console.log("PASS a wide code line wraps on request");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}

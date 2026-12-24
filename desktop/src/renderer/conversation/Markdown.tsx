@@ -10,12 +10,13 @@ import remarkGfm from "remark-gfm";
 const COPIED_MS = 1500;
 
 /**
- * 코드 블록과 그 복사 단추이다 (plan 26 R2). 단추는 블록에 마우스를 올리면 보인다. 결과는 단추의 글로 알린다:
+ * 코드 블록과 그 줄 바꿈, 복사 단추이다 (plan 26 R2, Z6). 단추는 블록에 마우스를 올리면 보인다. 결과는 단추의 글로 알린다:
  * 이 파일은 화면 저장소를 읽지 않는다.
  */
 function CodeBlock({ children }: { children?: ReactNode }) {
   const code = useRef<HTMLPreElement>(null);
   const [label, setLabel] = useState("복사");
+  const [wrap, setWrap] = useState(false);
   const copy = () => {
     const show = (text: string) => {
       setLabel(text);
@@ -28,10 +29,11 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   };
   return (
     <div className="code-block">
-      <pre ref={code}>{children}</pre>
-      <button type="button" className="ghost code-copy" onClick={copy} data-testid="code-copy">
-        {label}
-      </button>
+      <pre ref={code} className={wrap ? "wrapped" : undefined}>{children}</pre>
+      <div className="code-tools">
+        <button type="button" className="ghost" aria-pressed={wrap} onClick={() => setWrap(!wrap)} data-testid="code-wrap">줄 바꿈</button>
+        <button type="button" className="ghost" onClick={copy} data-testid="code-copy">{label}</button>
+      </div>
     </div>
   );
 }
