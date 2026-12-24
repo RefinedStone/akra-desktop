@@ -268,8 +268,8 @@ conversation can answer a reviewable command or bounded additional permission re
 Desktop approval controls or the matching approval request IDs in the supported CLI decision.
 Timeout, interrupt, disconnect, invalid payloads, uninspectable file-change requests, and
 unattended workers fail closed. No session-wide grant is cached. On the shared Gateway app-server, the
-kernel answers only the requests of the turn that it runs. It leaves every other request to the client
-that owns the turn.
+kernel answers only the requests of the turn that it runs, and it declines the approval requests of the
+sub-agents that this turn started. It leaves every other request to the client that owns the turn.
 
 ## Planning Contract
 
