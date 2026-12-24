@@ -209,6 +209,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
     let run_dir = akra_home.join(crate::gateway_endpoint::RUN_DIRECTORY_NAME);
     crate::private_directory::ensure_private_directory(&run_dir)?;
     let instance_lock = acquire_instance_lock(&run_dir)?;
+    leave_start_folder(&run_dir)?;
     let providers = crate::composition::provider_credentials::build()?;
     let recovering = providers.credentials.clone();
     tokio::task::spawn_blocking(move || recovering.recover())
@@ -378,6 +379,15 @@ fn parse_args(args: &[String]) -> Result<GatewayCommand> {
         [flag] if flag == "-h" || flag == "--help" => Ok(GatewayCommand::Help),
         [unsupported, ..] => bail!("unsupported argument: {unsupported}\n\n{USAGE}"),
     }
+}
+
+/// 데몬은 처음 시작한 클라이언트의 폴더보다 오래 산다. 그 폴더에 머물면 Windows 는 worktree 를 지우지 못하고,
+/// Unix 는 지운 뒤의 Git 명령이 모두 실패한다. 상대 경로로 정한 진단 위치는 이 앞에서 이미 정해졌다.
+fn leave_start_folder(run_dir: &Path) -> Result<()> {
+    // 자식 프로세스가 물려받는 폴더이므로 확장 경로(`\\?\`)를 쓰지 않는다. cmd.exe 가 거절한다.
+    #[cfg(windows)]
+    let run_dir = crate::trusted_executable::windows_process_argument_path(run_dir)?;
+    std::env::set_current_dir(&run_dir).context("failed to leave the Gateway start folder")
 }
 
 /// 같은 프로필의 두 번째 Gateway 는 시작하지 않는다. 잠금은 프로세스가 끝나면 OS 가 푼다.

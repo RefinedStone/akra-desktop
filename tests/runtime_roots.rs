@@ -116,6 +116,62 @@ async fn child_with_the_roots() {
         .unwrap();
 }
 
+/// 데몬은 저장소를 여러 개 맡는다. 시작한 폴더가 아니라 물어본 저장소의 `.akra/config.toml` 이 전달 대상을 정한다.
+#[test]
+fn the_daemon_configuration_reads_the_project_file_of_each_repository() {
+    let sentinel = Sentinel::new("daemon-config");
+    sentinel.run("child_with_the_daemon_configuration");
+}
+
+#[test]
+#[ignore = "child process of the_daemon_configuration_reads_the_project_file_of_each_repository"]
+fn child_with_the_daemon_configuration() {
+    let workspace = PathBuf::from(workspace());
+    for (repository, branch) in [("one", "dev"), ("two", "release")] {
+        let root = workspace.join(repository);
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir(root.join(".akra")).unwrap();
+        let project = format!("[parallel]\nintegration_branch = \"{branch}\"\n");
+        std::fs::write(root.join(".akra/config.toml"), project).unwrap();
+    }
+    akra_ade::install_runtime_roots().unwrap();
+    akra_ade::configuration::install_daemon_config().unwrap();
+    for (repository, branch) in [("one", "dev"), ("two", "release")] {
+        let resolved = integration_branch(&workspace.join(repository));
+        assert_eq!(resolved.as_deref(), Ok(branch));
+    }
+}
+
+/// 읽지 못한 전역 설정은 전달을 멈춘다. 내장값 `prerelease` 로 보내지 않는다.
+#[test]
+fn an_unreadable_daemon_configuration_stops_the_delivery_target() {
+    let sentinel = Sentinel::new("daemon-config-error");
+    sentinel.run("child_with_an_unreadable_daemon_configuration");
+}
+
+#[test]
+#[ignore = "child process of an_unreadable_daemon_configuration_stops_the_delivery_target"]
+fn child_with_an_unreadable_daemon_configuration() {
+    akra_ade::install_runtime_roots().unwrap();
+    let home = akra_ade::configuration::akra_home_dir().unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("config.toml"), "[parallel\n").unwrap();
+    assert!(akra_ade::configuration::install_daemon_config().is_err());
+    let error = integration_branch(Path::new(&workspace())).unwrap_err();
+    assert!(
+        error.contains("could not read the Akra configuration"),
+        "{error}"
+    );
+}
+
+fn integration_branch(repository: &Path) -> Result<String, String> {
+    akra_ade::configuration::integration_branch::for_workspace(
+        repository,
+        |_| panic!("the snapshot decides"),
+        |_| panic!("the snapshot decides"),
+    )
+}
+
 /// 새 실행 파일이 설정을 잊으면 그 실행 파일의 첫 저장소 호출이 사용자 앞에서 실패한다. 그래서 여기서 먼저 막는다.
 #[test]
 fn every_executable_sets_the_roots_first() {

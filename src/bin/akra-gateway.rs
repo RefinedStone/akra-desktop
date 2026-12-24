@@ -46,7 +46,11 @@ async fn main() -> std::process::ExitCode {
     if let Some(exit) = akra_ade::adapter::inbound::vault_native_confirmation::run_if_requested() {
         return exit;
     }
-    let _diagnostics_guards = akra_ade::diagnostics::init_from_env();
+    let _diagnostics_guards = if args.is_empty() {
+        akra_ade::init_daemon()
+    } else {
+        akra_ade::diagnostics::init_from_env()
+    };
     #[cfg(windows)]
     attach_windowless_console();
     tracing::info!(
