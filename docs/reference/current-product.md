@@ -1141,7 +1141,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   the model, reasoning effort, and permission of the next turn, and the context ring, which opens manual
   compaction. A compaction status and a choice that blocks sending stay visible while the popups are closed.
 - Desktop thread notices: one line above the composer says which MCP servers of the thread did not start, and
-  shows the `warning` and `model/rerouted` notifications of Codex. A click shows the reason that Codex gave. A
+  shows the `warning` and `model/rerouted` notifications of Codex. The next turn removes the note about a changed model. A click shows the reason that Codex gave. A
   closed notice with the same reason stays closed in every thread and after a restart
   (`desktop/src/renderer/session/threadNotices.ts`). Codex sends these notifications when it loads the thread, so a
   window that opens a thread that is already loaded does not get them. Notices without a thread
