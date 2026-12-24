@@ -332,6 +332,8 @@ const Turn = memo(function Turn({ turn, onDraft }: { turn: TurnView; onDraft?: (
 
 const FIND_ALL = "akra-find";
 const FIND_CURRENT = "akra-find-current";
+/** 찾은 글자의 자리가 멈추기를 기다리는 최대 프레임이다 (약 0.5초). */
+const REVEAL_FRAMES = 30;
 
 /** `root` 안의 사용자 글과 에이전트 답에서 `needle`(소문자)이 있는 자리이다. 단추의 글은 뺀다. */
 function findRanges(root: HTMLElement, needle: string): Range[] {
@@ -548,8 +550,32 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
   const matches = useMemo(() => (findOpen ? findTurns(turns, query) : []), [findOpen, turns, query]);
   const matchAt = Math.min(findAt, Math.max(0, matches.length - 1));
   const currentTurn = matches[matchAt];
-  /** 찾은 턴으로 옮긴 뒤, 그 턴 안의 첫 표시가 화면 밖이면 한 번 보이게 한다. */
-  const revealMatch = useRef(false);
+  /** 지금 턴 안의 첫 표시이다. 턴을 아직 그리지 않았으면 null 이다. */
+  const firstMatch = useRef<Range | null>(null);
+  const reveals = useRef(0);
+  /**
+   * 찾은 턴으로 옮긴 뒤, 그 턴 안의 첫 표시가 화면 밖이면 가운데로 옮긴다. 문단은 화면보다 길 수 있으므로 문단이 아니라
+   * 글자를 본다. 턴의 높이를 재는 동안에는 자리가 바뀌므로, 두 프레임이 같을 때까지 기다린다.
+   */
+  const revealMatch = () => {
+    const turn = ++reveals.current;
+    let last = Number.NaN;
+    let frames = REVEAL_FRAMES;
+    const step = () => {
+      const root = scrollRef.current;
+      if (!root || turn !== reveals.current || frames-- === 0) return;
+      const rect = firstMatch.current?.getBoundingClientRect();
+      if (!rect || rect.top !== last) {
+        last = rect?.top ?? Number.NaN;
+        requestAnimationFrame(step);
+        return;
+      }
+      const view = root.getBoundingClientRect();
+      // 화면 좌표의 차이를 본문 확대 전의 스크롤 거리로 바꾼다.
+      if (rect.top < view.top || rect.bottom > view.bottom) virtualizer.scrollBy((rect.top - view.top - view.height / 2) / root.currentCSSZoom);
+    };
+    requestAnimationFrame(step);
+  };
 
   const goToMatch = (position: number) => {
     if (matches.length === 0) return;
@@ -558,8 +584,8 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
     if (index === undefined) return;
     setFindAt(next);
     followBottom.current = false;
-    revealMatch.current = true;
     virtualizer.scrollToIndex(index, { align: "start" });
+    revealMatch();
   };
   const goToMatchRef = useRef(goToMatch);
   goToMatchRef.current = goToMatch;
@@ -573,6 +599,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
     if (typeof CSS === "undefined" || !("highlights" in CSS)) return;
     const needle = query.trim().toLowerCase();
     const root = scrollRef.current;
+    firstMatch.current = null;
     if (!findOpen || needle.length === 0 || !root) {
       CSS.highlights.delete(FIND_ALL);
       CSS.highlights.delete(FIND_CURRENT);
@@ -585,14 +612,7 @@ function ThreadConversation({ threadId, onLoadOlder, onDraftTask, onQuote, onDra
     }
     CSS.highlights.set(FIND_ALL, new Highlight(...others));
     CSS.highlights.set(FIND_CURRENT, new Highlight(...current));
-    const first = current[0];
-    if (revealMatch.current && first) {
-      revealMatch.current = false;
-      const rect = first.getBoundingClientRect();
-      const view = root.getBoundingClientRect();
-      // 문단이 화면보다 길 수 있으므로 문단이 아니라 찾은 글자를 가운데로 옮긴다.
-      if (rect.top < view.top || rect.bottom > view.bottom) root.scrollTop += rect.top - view.top - view.height / 2;
-    }
+    firstMatch.current = current[0] ?? null;
   });
   useEffect(
     () => () => {
