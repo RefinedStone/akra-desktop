@@ -222,6 +222,8 @@ export async function startFakeGateway(
     onRequest?(method: string, params: Record<string, unknown>, host: string): void;
     /** Synthetic native-owner provider responses; never calls a real provider or credential store. */
     providerServices?(method: string, params: Record<string, unknown>): FakeKernelReply | Promise<FakeKernelReply>;
+    /** true 인 동안 Gateway 가 Codex 를 실행하지 못한 것처럼 접속을 1013 으로 닫는다 (plan 57). */
+    codexUnavailable?(): boolean;
     /** app-server 요청의 합성 답이다 (예: thread/fork, #2625). undefined 를 돌려주면 다음 규칙(녹화)으로 답한다. */
     appServer?(method: string, params: Record<string, unknown>, id: number | string):
       (Pick<JsonRpcEnvelope, "result" | "error"> & { replyAfter?: Promise<void> }) | null | undefined;
@@ -303,6 +305,10 @@ export async function startFakeGateway(
     const host = path.startsWith("/host/") ? (path.slice("/host/".length).split("/")[0] ?? "") : "local";
     if (!hostIds.includes(host)) {
       socket.close(1008, "unknown host");
+      return;
+    }
+    if (options.codexUnavailable?.()) {
+      socket.close(1013, "codex app-server upstream is unavailable");
       return;
     }
     const remote = host !== "local";

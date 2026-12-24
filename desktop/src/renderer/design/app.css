@@ -2419,6 +2419,21 @@ a {
 .chat-entry { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; margin-block: var(--space-2); }
 .chat-entry button { display: inline-flex; gap: var(--space-1); align-items: center; }
 .chat-entry svg { color: var(--accent); }
+.start-checks { padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--bg); }
+.start-checks h2 { margin-bottom: var(--space-2); font-size: var(--text-m); }
+.start-checks ul { display: grid; gap: var(--space-2); }
+.start-checks li { display: flex; align-items: flex-start; gap: var(--space-2); }
+.start-checks li:is([data-state="ok"], [data-state="wait"]) { color: var(--text-3); }
+.start-mark { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 18px; height: 18px; border: 1.5px solid var(--line); border-radius: 50%; }
+[data-state="ok"] > .start-mark { border-color: var(--ok); color: var(--ok); }
+[data-state="todo"] > .start-mark { border-color: var(--accent); }
+[data-state="blocked"] > .start-mark { border-color: var(--bad); background: var(--bad); }
+.start-text { display: grid; flex: 1; min-width: 0; font-size: var(--text-s); overflow-wrap: anywhere; }
+.start-text strong { font-size: var(--text-m); font-weight: 550; }
+.start-command { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.start-command code { padding: var(--space-1) var(--space-2); border-radius: var(--radius-s); background: var(--bg-hover); user-select: text; }
+.start-checks > p { margin-top: var(--space-3); color: var(--text-3); font-size: var(--text-s); }
+
 .home-pickers {
   display: flex;
   justify-content: center;

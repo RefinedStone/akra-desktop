@@ -15,6 +15,7 @@ const ANSWERS: Record<string, unknown> = {
   "akra/kernel/attach": { client_id: "scenario-client", kernel: "scenario-kernel", protocol_version: KERNEL_PROTOCOL_VERSION } satisfies AttachResponse,
   "thread/list": { data: [], nextCursor: null, backwardsCursor: null },
   "thread/loaded/list": { data: [] },
+  "account/read": { account: { type: "chatgpt", email: null, planType: "plus", workspaceName: null }, userId: null, requiresOpenaiAuth: true },
   "account/rateLimits/read": {
     rateLimits: {
       limitId: "codex", limitName: null, normalModelSlug: null,

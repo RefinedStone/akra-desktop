@@ -13,6 +13,7 @@ import { ATTENTION_GROUPS, attentionThreads } from "../sidebar/threadAttention";
 import { folderName, relativeAge } from "../sidebar/threadStatus";
 import { Slot } from "../slots";
 import type { GatewayRequest } from "../work/notionHub";
+import { StartChecks } from "./StartChecks";
 import { WorkspaceRecovery } from "./WorkspaceRecovery";
 
 const CHOOSE_FOLDER = "폴더 고르기…";
@@ -25,10 +26,11 @@ type WorkspaceStart = {
 };
 const refKey = (ref: GitRef) => `${ref.kind}:${ref.name}`;
 
-export function Home({ startChat, actions, request, onChooseFolder, onOpenThread, onStartIsolated }: {
+export function Home({ startChat, actions, request, onLogin, onChooseFolder, onOpenThread, onStartIsolated }: {
   readonly startChat: (mode: "chat" | "goal") => void;
   readonly actions: ComposerActions;
   readonly request: GatewayRequest;
+  readonly onLogin: () => void;
   readonly onChooseFolder: () => Promise<string | null>;
   readonly onOpenThread: (threadId: string) => void;
   readonly onStartIsolated: StartIsolated;
@@ -133,7 +135,7 @@ export function Home({ startChat, actions, request, onChooseFolder, onOpenThread
     <div className="home" data-testid="home">
       <div className="home-inner">
         <h1>무엇을 할까요?</h1>
-        <Slot name="home-start" />
+        <Slot name="home-start"><StartChecks onLogin={onLogin} onChooseFolder={() => choose(CHOOSE_FOLDER)} /></Slot>
         <div className="home-pickers">
           <Picker icon={<Icon name="folder" size={12} />} value={homeCwd ?? CHOOSE_FOLDER} options={options} onChange={choose} />
           <label>작업 위치 <select aria-label="작업 위치" value={workspaceMode} onChange={event => useUiStore.setState({ homeWorkspaceMode: event.target.value === "isolated" ? "isolated" : "existing" })}>

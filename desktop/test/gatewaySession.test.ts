@@ -196,6 +196,7 @@ function sessionStore() {
   const store: SessionStore & { snapshot: Partial<DesktopState> } = {
     snapshot,
     setConnection: (connection) => Object.assign(snapshot, { connection }),
+    clearBlock: () => undefined,
     setSession: (session) => Object.assign(snapshot, session, { sessionError: null }),
     setSessionError: (sessionError) => Object.assign(snapshot, { sessionError }),
     setActiveThreads: (threadIds) => {

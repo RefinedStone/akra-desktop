@@ -23,6 +23,8 @@ export interface ConnectionState {
   retryInMs?: number;
   /** 마지막 실패 이유 */
   detail?: string;
+  /** 끊긴 동안 무엇이 막고 있는지이다. 잠깐 끊긴 것일 수 있으면 없다. `codex` 는 Gateway 가 Codex 를 실행하지 못한 것이다. */
+  cause?: "gateway" | "codex";
 }
 
 export const IPC_CHANNELS = {

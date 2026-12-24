@@ -48,6 +48,9 @@ import { KERNEL_METHOD, type IssueAutomationModeRecord, type IssueEventReference
 import { isDefiniteRejection, JsonRpcClient, JsonRpcError, type JsonRpcId, NO_RESPONSE } from "../rpc/jsonRpcClient";
 import { checkCodexVersion } from "./codexVersion";
 import { ChatHistory } from "./chatHistory";
+import { isCodexLoginUrl } from "../../shared/providerLinks";
+import type { LoginAccountResponse } from "../../shared/protocol/generated/v2/LoginAccountResponse";
+import { applyAccountRead, applyLoginNotification, useCodexLogin } from "./codexLogin";
 import { ACCOUNT_LIMITS_READ, applyAccountLimitsNotification, applyAccountLimitsRead, setAccountLimitsStatus, useAccountLimits } from "./accountLimits";
 import { applyMcpWriteApprovalNotification, clearMcpWriteApprovals, MCP_WRITE_APPROVAL_ANSWER, MCP_WRITE_APPROVAL_SUBSCRIBE, removeMcpWriteApproval } from "./mcpWriteApprovals";
 import { NextTurnQueue, type QueuedAttachment } from "./nextTurnQueue";
@@ -1338,6 +1341,7 @@ export class DesktopSession {
     this.kernel.connectionChanged(true);
     try {
       await this.client.request("initialize", initializeParams(this.clientVersion));
+      this.store.clearBlock();
       this.client.notify("initialized");
       // 승인 카드를 띄우는 이 창만 MCP hub 쓰기 승인을 받겠다고 밝힌다 (#2830). 이전 Gateway 는 모르는 method 로 답한다.
       if (!this.readOnly) void this.client.request(MCP_WRITE_APPROVAL_SUBSCRIBE).catch(() => undefined);
@@ -1372,6 +1376,9 @@ export class DesktopSession {
         void this.addThreadsFromRolloutScan(generation, titleReadRevision);
         void this.addLoadedCliThreads(generation, titleReadRevision, new Set(threads.map(thread => thread.id)));
         void this.readAccountLimits();
+        // 앞 접속에서 연 로그인의 결과는 이 접속에 오지 않는다.
+        useCodexLogin.setState({ loginId: null, error: null });
+        void this.readCodexLogin();
       } else {
         if (this.bridge.dotCatalog) void this.loadDots();
         this.chatHistory?.connected();
@@ -1380,7 +1387,8 @@ export class DesktopSession {
         await this.resumeOpenThread();
       }
     } catch (error) {
-      this.store.setSessionError(errorMessage(error));
+      // 끊겨서 실패한 읽기는 연결 상태가 이미 말한다. 내부 요청의 이름을 보이지 않는다.
+      if (this.connected) this.store.setSessionError(errorMessage(error));
     }
   }
 
@@ -1395,6 +1403,26 @@ export class DesktopSession {
       setAccountLimitsStatus(error instanceof JsonRpcError && error.code === -32601 ? "unsupported" : "unavailable");
     } finally {
       this.accountLimitsReading = false;
+    }
+  }
+
+  /** 로그인 상태를 읽는다 (plan 57). 토큰을 새로 받게 하지 않는다. 로그인하지 않은 동안 읽지 못한 사용 한도를 다시 읽는다. */
+  private async readCodexLogin(): Promise<void> {
+    const before = useCodexLogin.getState().state;
+    applyAccountRead(await this.client.request("account/read", { refreshToken: false }).catch(() => undefined));
+    if (before === "out" && useCodexLogin.getState().state === "in") void this.readAccountLimits();
+  }
+
+  /** 공식 ChatGPT 로그인을 시작하고 브라우저로 열 주소를 준다. 실패하면 까닭을 상태에 적고 null 이다. 사람이 누를 때만 부른다. */
+  async startCodexLogin(): Promise<string | null> {
+    try {
+      const response = await this.client.request<LoginAccountResponse>("account/login/start", { type: "chatgpt" });
+      if (response.type !== "chatgpt" || !isCodexLoginUrl(response.authUrl)) throw new Error("로그인 주소를 확인하지 못했습니다.");
+      useCodexLogin.setState({ loginId: response.loginId, error: null });
+      return response.authUrl;
+    } catch (error) {
+      useCodexLogin.setState({ loginId: null, error: `로그인을 시작하지 못했습니다: ${errorMessage(error)}` });
+      return null;
     }
   }
 
@@ -1764,6 +1792,10 @@ export class DesktopSession {
     if (!this.readOnly && applyAccountLimitsNotification(method, params)) {
       // 처음 읽기가 실패했으면 알림이 올 때 기본 버킷을 다시 읽는다. 알림의 버킷을 임의로 보이지 않는다.
       if (useAccountLimits.getState().status === "unavailable" && !this.accountLimitsReading) void this.readAccountLimits();
+      return;
+    }
+    if (!this.readOnly && applyLoginNotification(method, params)) {
+      void this.readCodexLogin();
       return;
     }
     // MCP hub 쓰기 승인은 이 기기의 Gateway(local 접속)만 보낸다 (#2830).
