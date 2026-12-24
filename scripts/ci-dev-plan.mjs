@@ -10,6 +10,8 @@ const DOCS = ['docs/', 'README.md', 'CHANGELOG.md', 'LICENSE', 'LICENSE.md'];
 const CARGO_INPUT = /(^|\/)(Cargo\.toml|Cargo\.lock|build\.rs)$/;
 const NPM_PROVENANCE_VERIFIER = 'npm/scripts/verify-npm-release-provenance.mjs';
 const NPM_TEST_PATH = /^npm\/test\/(?:[^/]+\.test\.js|fixtures\/.+)$/;
+// Only check_node_surfaces.sh runs the Python worker tests, and they read this example.
+const PYTHON_TEST_INPUT = /^(?:tests\/[^/]+\.py$|examples\/tech-blog\/)/;
 const IN_PLACE_NODE_SETTINGS = new Set(['scripts/ci-quality-policy.json', '.github/dependabot.yml']);
 const SONAR_WORKFLOW_TESTS = [
   'scripts/sonar-import.test.mjs', 'scripts/sonar-observation.test.mjs',
@@ -196,6 +198,7 @@ export function planDev(input) {
       // Only the full Node surface installs the packaging dependencies.
       nodeScope = mergeNodeScope(nodeScope, matches(file, 'desktop/packaging/') ? 'all' : 'desktop'); continue;
     }
+    if (PYTHON_TEST_INPUT.test(file)) nodeScope = 'all';
     if (DOCS.some(prefix => matches(file,prefix)) && (/\.(md|rst|txt|adoc|png|svg|jpe?g|webp|gif)$/i.test(file) || file === 'LICENSE')) { docs.push(file); continue; }
     const snapshots = change.status[0] === 'A' ? [head] : change.status[0] === 'D' ? [base] : [base,head];
     const owners = unique(snapshots.map(s => owner(file,s)).filter(Boolean));
