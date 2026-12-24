@@ -344,6 +344,7 @@ impl PlanningTaskMutationService {
             )?;
             let queue_projection =
                 self.validate_and_project(&context.directions, &candidate_task_authority)?;
+            self.reject_new_waiting_cycle(&context.task_authority, &candidate_task_authority)?;
             if !application.changed {
                 // 현재 task definition과 같게 normalize되는 update는 inspected id를 보고하되
                 // authority file은 다시 쓰지 않는다.
