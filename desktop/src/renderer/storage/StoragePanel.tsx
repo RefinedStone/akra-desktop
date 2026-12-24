@@ -144,6 +144,8 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
     const life = shareLifetime.current;
     if (!preview || !threadId || preview.thread_id !== threadId) return;
     const draftKey = threadDraftKey(threadId);
+    // 대화를 읽기 전에는 입력창의 초안 키를 모른다. 넣어도 보이지 않는다.
+    if (draftKey === threadId) { toast("대화를 다 읽은 뒤에 공유하세요."); return; }
     setSharing(true);
     try {
       const value = await call<StorageGrant>("share_create", { preview_id: preview.id, thread_id: threadId });
