@@ -1,5 +1,6 @@
 // #2554: 저장된 실행 표시값과 읽기 동작만 fake Gateway로 검증한다. 실제 모델·공급자를 호출하지 않는다.
 // AKRA_QA_EXECUTION_SCREENSHOT=<png>이면 compact/maximized/timeline/unavailable 증거를 저장한다.
+import { closeApp } from "./fixtures/closeApp.mjs";
 import { clickTool } from "./fixtures/toolMenu.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -331,14 +332,7 @@ try {
   }
   throw error;
 } finally {
-  if (app && appProcess?.exitCode === null) {
-    const exited = new Promise((resolve) => appProcess.once("exit", resolve));
-    for (const window of app.windows()) await window.close();
-    let timer;
-    const closed = await Promise.race([exited.then(() => true), new Promise((resolve) => { timer = setTimeout(() => resolve(false), 10_000); })]);
-    clearTimeout(timer);
-    if (!closed) { appProcess.kill(); throw new Error("hidden execution fixture did not close"); }
-  }
+  if (app && appProcess?.exitCode === null && !(await closeApp(app))) throw new Error("hidden execution fixture did not close");
   await gateway.close();
   await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
 }
