@@ -5,15 +5,17 @@ use anyhow::{Result, ensure};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-pub(super) fn confirm(message: &str, expected: &str) -> Result<()> {
+/// 창이 화면보다 커도 입력할 글자가 보이도록, 길어질 수 있는 `details` 를 맨 뒤에 쓴다.
+pub(super) fn prompt(target: &str, details: &str, expected: &str) -> String {
+    format!("{target}\n계속하려면 다음 글자를 정확히 입력하십시오: {expected}\n{details}")
+}
+
+pub(super) fn confirm(target: &str, details: &str, expected: &str) -> Result<()> {
     ensure!(
         !expected.is_empty() && expected.len() <= 512 && !expected.chars().any(char::is_control),
         "invalid confirmation target"
     );
-    let prompt = format!(
-        "{}\n\n계속하려면 다음 글자를 정확히 입력하십시오: {}",
-        message, expected
-    );
+    let prompt = prompt(target, details, expected);
     #[cfg(windows)]
     let (path, args) = {
         let system = std::env::var_os("SystemRoot").context("missing Windows system directory")?;
