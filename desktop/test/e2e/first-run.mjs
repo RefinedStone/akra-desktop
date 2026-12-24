@@ -68,8 +68,12 @@ try {
   await shot("login");
   await login.click();
   await login.filter({ hasText: "브라우저 다시 열기" }).click();
-  await assert.doesNotReject(async () => { while ((await app.evaluate(() => globalThis.opened)).length < 2) await page.waitForTimeout(50); });
-  assert.deepEqual(await app.evaluate(() => globalThis.opened), [1, 2].map((state) => `https://auth.openai.com/oauth/authorize?state=${state}`));
+  let opened = [];
+  for (let attempt = 0; attempt < 100 && opened.length < 2; attempt += 1) {
+    opened = await app.evaluate(() => globalThis.opened);
+    if (opened.length < 2) await page.waitForTimeout(50);
+  }
+  assert.deepEqual(opened, [1, 2].map((state) => `https://auth.openai.com/oauth/authorize?state=${state}`));
   gateway.sendAppServerNotification("account/login/completed", { loginId: "login-1", success: false, error: "Login cancelled", onboardingEntrypoint: null });
   await page.waitForTimeout(200);
   assert.equal(await page.getByText("Login cancelled").count(), 0, "the replaced login does not look like a failure of the new one");
