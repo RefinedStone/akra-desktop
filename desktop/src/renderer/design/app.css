@@ -1446,6 +1446,16 @@ a {
   padding: var(--space-1-half) var(--space-2) var(--space-2);
 }
 
+/* 보내기 쪽 단추는 한 묶음이다. 자리가 없으면 함께 다음 줄로 가고 오른쪽에 남는다. */
+.bar-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
 .bar-divider {
   width: 1px;
   height: 16px;

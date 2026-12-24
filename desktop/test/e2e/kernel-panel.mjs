@@ -3,7 +3,7 @@
 // 창은 숨긴 채로 돌리고 패널의 글을 출력한다 (숨긴 창 텍스트 캡처).
 import { clickTool } from "./fixtures/toolMenu.mjs";
 import { createRequire } from "node:module";
-import { once } from "node:events";
+import { closeApp } from "./fixtures/closeApp.mjs";
 import { writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -183,6 +183,7 @@ try {
   check("the planning queue renders", (await page.getByTestId("kernel-task").count()) === 2);
   check("parallel mode and agents render", (await page.getByTestId("kernel-parallel-mode").textContent())?.includes("켜짐") === true);
   check("the parallel agent and merge queue render", (await page.getByTestId("kernel-agent").count()) === 2 && (await page.getByTestId("kernel-merge-item").count()) === 1);
+  check("the merge queue names its step in words", (await page.getByTestId("kernel-merge-item").textContent())?.includes("PR 대기") === true);
   check("the panel asks the kernel to read the planning queue", gateway.receivedMethods.includes("akra/kernel/command"));
 
   await page.getByTestId("kernel-thread").waitFor({ timeout: 10_000 });
@@ -446,10 +447,7 @@ try {
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {
-  // 창을 닫으면 앱이 끝난다. app.close() 는 쓰지 않는다 (P2 기록 참고).
-  const exited = once(app.process(), "exit", { signal: AbortSignal.timeout(10_000) });
-  for (const window of app.windows()) await window.close();
-  await exited;
+  if (!(await closeApp(app))) failures.push("the app exits after closing its windows");
   await gateway.close();
 }
 process.exit(failures.length === 0 ? 0 : 1);

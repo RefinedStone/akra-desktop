@@ -39,11 +39,6 @@ export function CommitPlanButtons({ picks, commit, running, selectedStash, actio
         <button type="button" disabled={running} onClick={() => choose({ kind: "stash_save" }, null)}>작업 트리 stash 계획</button>
         {selectedStash && <button type="button" disabled={running}
           onClick={() => choose({ kind: "stash_apply", source: commit }, null)}>선택한 stash 적용 계획</button>}
-        {reset && (
-          <button type="button" disabled={running} onClick={() => choose(reset.operation, reset.branch)} data-testid="git-action-reset">
-            여기로 reset ({reset.branch})
-          </button>
-        )}
         {actions.checkoutBranches.map(({ operation, branch }) => (
           <button key={branch} type="button" disabled={running} onClick={() => choose(operation, null)} data-testid="git-action-checkout-branch">
             체크아웃: {branch}
@@ -69,6 +64,11 @@ export function CommitPlanButtons({ picks, commit, running, selectedStash, actio
               </option>
             ))}
           </select>
+        )}
+        {reset && (
+          <button type="button" className="destructive" disabled={running} onClick={() => choose(reset.operation, reset.branch)} data-testid="git-action-reset">
+            여기로 reset ({reset.branch})
+          </button>
         )}
       </div>
   );

@@ -130,6 +130,8 @@ export interface ParallelControlView {
   uncertain: boolean;
 }
 
+/** 더 알릴 것이 없는 성공이다. 다른 화면으로 가면 숨긴다. */
+export const ISSUE_DONE_NOTICE = "요청을 처리했습니다.";
 const EMPTY_PARALLEL_CONTROL: ParallelControlView = { pending: null, notice: null, error: null, uncertain: false };
 
 export interface KernelView {
@@ -1567,7 +1569,7 @@ export class KernelConnection {
           : receipt?.delivery === "sent" ? "실행 중인 작업자에게 추가 지시를 전달했습니다."
             : response.result?.type === "issue_decision_resolved" && response.result.outcome === "superseded"
               ? "판정 기준이 바뀌어 이전 결정에 답하지 않았습니다. 현재 결정을 확인해 주세요."
-              : "요청을 처리했습니다.");
+              : ISSUE_DONE_NOTICE);
       if (unknownIntervention || pauseNotice?.known === false) this.rememberUncertainIssueOutcome(notice);
       await this.refreshIssues();
       if (!this.issueCurrent(token, this.issueCommandRequest)) return "unavailable";
