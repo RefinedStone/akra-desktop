@@ -51,6 +51,9 @@ try {
   damaged = false;
   await retry.click();
   await retry.and(page.locator(":disabled")).waitFor();
+  // 응답을 기다리는 동안에도 이름은 있고, 분기는 할 수 없다.
+  assert.equal(await title.count(), 1);
+  assert.equal(await page.getByTestId("thread-fork").count(), 0);
   slow.resolve();
   await page.getByText("돌아온 답", { exact: true }).waitFor();
   assert.equal(await problem.count(), 0);
