@@ -468,7 +468,10 @@ function GoalDetails({ goal, head, tail, account, accountItem, error, newGoal, o
         {automation.confirmation}
       </div>
     </header>
-    {editing ? <div className="goal-scroll"><PlanEditor key={revision} goal={goal} send={send} close={() => setEditing(false)} /></div> : <>
+    {editing ? <>
+      <div className="goal-scroll"><PlanEditor key={revision} goal={goal} send={send} close={() => setEditing(false)} /></div>
+      {error && <footer className="goal-next">{error}</footer>}
+    </> : <>
       <div className="goal-scroll">
         {goal.planBeforeEdit && <PlanChanges before={goal.planBeforeEdit} after={goal.tasks} reason={goal.planChangeReason} />}
         {capacityHolds && <GoalHost key={goal.capacity?.token + "/" + goal.capacity?.revision} goal={goal} send={send} />}
@@ -733,7 +736,7 @@ function GoalView({ session, backendId, openThread, newGoal, threadId, empty }: 
     <button type="button" onClick={() => void openLogin()}>ChatGPT 로그인 열기</button>
     <button type="button" onClick={() => void readReadiness()}>인증 상태 재확인</button>
   </div>;
-  const problems = <>
+  const problems = (offline || error) && <>
     {offline && <p role="alert">상태 갱신 실패 · {offline}{checkedAt > 0 && " · 마지막 확인 " + new Date(checkedAt).toLocaleString()}</p>}
     {error && <p role="alert">{error}</p>}
   </>;

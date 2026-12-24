@@ -16,6 +16,7 @@ const host = "chatgpt-poc";
 const userData = mkdtempSync(join(tmpdir(), "akra-e2e-goals-"));
 const writes = [];
 let listUnavailable = false;
+let editRefused = false;
 const waitingLists = [];
 function holdGoalList() {
   const requested = Promise.withResolvers();
@@ -111,6 +112,7 @@ const gatewayOptions = {
       requested.resolve(captured);
       return { result: captured, replyAfter: release.promise };
     }
+    if (params.action === "edit" && editRefused) return { error: { code: -32000, message: "모의 저장 거절" } };
     if (params.action !== "list") writes.push(params);
     if (params.action === "answer") delete goals[0].decisionQuestion;
     if (params.action === "capacity") {
@@ -644,6 +646,11 @@ try {
   assert.equal(await restored.locator(".goal-fields").count(), 1);
   await restored.getByLabel("T16 · 작업명").fill("검수");
   await restored.getByLabel("계획 변경 이유").fill("검수 범위 구체화");
+  editRefused = true;
+  await restored.getByRole("button", { name: "수정 저장" }).click();
+  await restored.getByRole("alert").filter({ hasText: "모의 저장 거절" }).waitFor();
+  assert.equal(await restored.getByLabel("T16 · 작업명").inputValue(), "검수", "a refused edit keeps what the person wrote");
+  editRefused = false;
   await restored.getByRole("button", { name: "수정 저장" }).click();
   await restored.getByTestId("goal-plan-changes").waitFor();
   const edited = writes.at(-1).tasks;
