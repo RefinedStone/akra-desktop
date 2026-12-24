@@ -436,7 +436,8 @@ export interface PullRequestDraft {
 }
 
 /** push 와 PR 만들기의 결과이다. `url` 은 만든 PR 의 주소이다. `cancelled` 는 사용자가 확인 창에서 취소했다는 뜻이다. */
-export type GitPublishResult = { ok: true; url: string | null } | { ok: false; message: string; cancelled?: boolean };
+/** `unconfirmed` 는 요청을 보냈지만 결과를 모르는 것이다. 실패가 아니다. */
+export type GitPublishResult = { ok: true; url: string | null } | { ok: false; message: string; cancelled?: boolean; unconfirmed?: boolean };
 
 export interface GitCommitDiff {
   /** git diff 형식이다. */

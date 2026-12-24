@@ -134,7 +134,9 @@ export async function executePullRequest(plan: PullRequestPlan, run: GhRunner = 
     const url = output.split(/\s+/).find((word) => word.startsWith("https://github.com/")) ?? null;
     return { ok: true, url };
   } catch (error) {
-    if (error instanceof GhTimeoutError) return refuse("결과 미확인: 응답이 늦어 PR 이 만들어졌는지 모릅니다. GitHub 에서 확인한 뒤에 다시 시도하십시오.");
+    if (error instanceof GhTimeoutError) {
+      return { ok: false, unconfirmed: true, message: "응답이 늦어 PR 이 만들어졌는지 모릅니다. GitHub 에서 확인한 뒤에 다시 시도하십시오." };
+    }
     return refuse(error instanceof Error ? error.message : String(error));
   } finally {
     // 방금 만든 PR 이 바로 보이게 한다. 실패해도 PR 이 있을 수 있다.
