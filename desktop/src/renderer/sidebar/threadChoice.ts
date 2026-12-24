@@ -15,6 +15,7 @@ export function useThreadChoice() {
   const [chosen, setChosen] = useState(NONE);
   const anchor = useRef<string | null>(null);
   const clear = useCallback(() => setChosen(NONE), []);
+  const drop = (ids: readonly string[]) => setChosen((now) => new Set([...now].filter((id) => !ids.includes(id))));
   const choose = useCallback((id: string) => { anchor.current = id; setChosen(new Set([id])); }, []);
   const onClickCapture = (event: MouseEvent<HTMLElement>) => {
     const id = threadIdAt(event.target);
@@ -46,5 +47,5 @@ export function useThreadChoice() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [choosing, clear]);
-  return { chosen, choose, clear, listProps: { onClickCapture, onContextMenuCapture } };
+  return { chosen, choose, clear, drop, listProps: { onClickCapture, onContextMenuCapture } };
 }
