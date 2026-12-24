@@ -510,14 +510,12 @@ fn the_worker_environment_turns_background_work_off_and_drops_openai_keys() {
 }
 
 fn planning_launcher(fixture: Fixture) -> (TestDirectory, ClaudePlanningThreadLauncher) {
-    let skill = fixture.root.0.join("SKILL.md");
-    std::fs::write(&skill, "planning skill").unwrap();
     let mut launcher = ClaudePlanningThreadLauncher::new(
         full_access(),
         PlanningWorkerContract {
             service_name: "akra-planning-worker",
             developer_instructions: "planning only",
-            skill_path: skill.display().to_string(),
+            skill: "planning skill",
         },
     );
     launcher.worker.executable = fixture.adapter.executable;

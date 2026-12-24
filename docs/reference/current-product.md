@@ -818,7 +818,8 @@ Claude Code 2.1.259 or later; the npm `claude.cmd` shim on Windows is not suppor
   SIGTERM, so Claude ends its own shell commands, and kills the process tree after 5 seconds.
 - `AKRA_PLANNING_WORKER_ENGINE=claude` also runs the hidden planning workers with this CLI. The default is `codex`;
   an unknown value gives a warning and uses `codex`. The contract and the parent identity are the same as on Codex. The
-  skill text comes before the prompt, the session is not saved, and a superseded request stops the process. The model
+  skill text is in the program: Claude gets it before the prompt, and Codex gets it as a file that Akra writes to
+  `$AKRA_HOME/planning-skills`. The session is not saved, and a superseded request stops the process. The model
   is the default of the `claude` user.
 - Not available: steering a running Claude worker, and the prompt log. Desktop cannot open a Claude worker thread.
 - Tests use a fake `claude`. No run with the real CLI and an account has been recorded.
