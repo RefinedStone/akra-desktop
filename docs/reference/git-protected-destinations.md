@@ -2,7 +2,7 @@
 
 Ordinary push remains fast-forward only. A lease rewrite is a separate operator action. These rules are local to Akra; they never change a GitHub protection setting.
 
-Open the branch publisher’s **보호 브랜치 및 lease push**, or use:
+In the Desktop **변경** panel, open **강제 push 와 보호 브랜치** below the push button. Opening it reads the list (`ls-remote` on the push URL). Each branch shows whether Akra protects it automatically, the operator added it, or the operator switched the protection off. The force push stays off until the operator reviews the list. Or use:
 
 - `akra git protect list [--remote NAME]`
 - `akra git protect review [--remote NAME]`
