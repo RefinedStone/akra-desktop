@@ -54,7 +54,7 @@ import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
 import { ConversationStoreContext, desktopSessionStore, openThreadCwd, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
-import { accountServiceHost, closeChat, closeDot, dotDraftKey, fitSideColumns, handOffToNewThread, isDotDockVisible, migrateThreadDraft, MOD_KEY, openPanel, openSettings, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleTerminal, useUiStore, visit } from "./session/uiStore";
+import { accountServiceHost, closeChat, closeDot, dotDraftKey, fitSideColumns, handOffToNewThread, isDotDockVisible, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openSettings, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
 import { folderName } from "./sidebar/threadStatus";
 import { TerminalDock } from "./terminal/TerminalDock";
@@ -929,7 +929,7 @@ export function App() {
     () =>
       useDesktopStore.subscribe((state, previous) => {
         for (const event of issueDecisionAttentionEvents(previous, state)) {
-          notifyIssueDecision(() => { setIssueAttentionTarget({ ...event }); openPanel("issues"); }, `akra:issue-decision:${event.kernel}:${event.decisionId}`,
+          notifyIssueDecision(() => openingPanel("issues", () => { setIssueAttentionTarget({ ...event }); openPanel("issues"); }), `akra:issue-decision:${event.kernel}:${event.decisionId}`,
             event.arbiter ? (event.arbiter.outcome === "applied" ? "arbiter_applied" : "arbiter_waiting") : event.reminderId !== undefined,
             () => isCurrentIssueDecisionAttention(useDesktopStore.getState(), event));
         }
@@ -1027,8 +1027,7 @@ export function App() {
     notifyOs("Akra", text, () => {
       const moving = !!workspace && shownWorkspace.current !== workspace;
       if (moving) showHome(workspace);
-      focusBlogArticle(article.id, !moving);
-      openPanel("akra.tech-blog");
+      openingPanel("akra.tech-blog", () => { focusBlogArticle(article.id, !moving); openPanel("akra.tech-blog"); });
     }, `akra:blog:${article.id}`);
   }, []));
   useEffect(() => {
@@ -1045,8 +1044,8 @@ export function App() {
       if (ui.view !== "thread" || !state.openThreadId || !localExtensions.enabledIds.includes("akra.storage-analysis")) {
         toast("같은 로컬 대화에서 저장 공간 확장을 켠 뒤 근거를 열어 주세요."); return;
       }
-      queueStorageEvidence(reference, state.openThreadId, ui.navigationRevision);
-      openPanel("akra.storage-analysis");
+      const { openThreadId } = state;
+      openingPanel("akra.storage-analysis", () => { queueStorageEvidence(reference, openThreadId, ui.navigationRevision); openPanel("akra.storage-analysis"); });
     };
     window.addEventListener(STORAGE_EVIDENCE_EVENT, show);
     return () => window.removeEventListener(STORAGE_EVIDENCE_EVENT, show);
@@ -1300,10 +1299,13 @@ export function App() {
                   const target = item.subject.issue ? { workspace: kernel.workspace, kernel: kernel.kernel, decisionId: item.subject.id, issue: item.subject.issue }
                     : kernel.issueAttention.find(entry => entry.decisionId === item.subject.id);
                   if (!target) { toast(`결정 ${item.subject.id}의 이슈 위치를 확인하지 못했습니다.`); return; }
-                  setIssueAttentionTarget(target); openPanel("issues"); return;
+                  openingPanel("issues", () => { setIssueAttentionTarget(target); openPanel("issues"); }); return;
                 }
-                case "pull_request": setAttentionPr({workspace:kernel.workspace, number:item.subject.id}); openPanel("kernel"); return;
-                case "repository": setAttentionPr(null); openPanel("kernel"); return;
+                case "pull_request": {
+                  const pr = {workspace: kernel.workspace, number: item.subject.id};
+                  openingPanel("kernel", () => { setAttentionPr(pr); openPanel("kernel"); }); return;
+                }
+                case "repository": openingPanel("kernel", () => { setAttentionPr(null); openPanel("kernel"); }); return;
               }
             }} />}
             {view === "thread" && (
