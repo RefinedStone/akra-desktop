@@ -110,6 +110,19 @@ try {
     const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
     writeFileSync(process.env.SHOT, Buffer.from(png, "base64"));
   }
+  // 숨은 창에서는 오른쪽 단추가 메뉴 이벤트를 만들지 않으므로 이벤트를 직접 보낸다. 사용자의 클립보드를 쓰지 않게 복사는 가짜이다.
+  const copied = await app.evaluate(({ BrowserWindow, Menu }) => {
+    const { webContents } = BrowserWindow.getAllWindows()[0];
+    const build = Menu.buildFromTemplate, calls = [];
+    let template = [];
+    Menu.buildFromTemplate = (items) => { template = items; return { popup() {} }; };
+    webContents.copyImageAt = (x, y) => { calls.push(x, y); };
+    webContents.emit("context-menu", {}, { x: 7, y: 9, hasImageContents: true, isEditable: false, selectionText: "", linkURL: "", misspelledWord: "", dictionarySuggestions: [], editFlags: {} });
+    Menu.buildFromTemplate = build;
+    template[0]?.click();
+    return [...template.map(({ label }) => label), ...calls];
+  });
+  check("the menu of an image copies it", copied.join() === "이미지 복사,7,9", copied.join());
   await image.click();
   const view = page.getByTestId("picture-view");
   check("a sent image is drawn small and opens large on a click", small === 160 && (await view.locator("img").evaluate((element) => element.decode().then(() => element.getBoundingClientRect().height))) > 300, String(small));
