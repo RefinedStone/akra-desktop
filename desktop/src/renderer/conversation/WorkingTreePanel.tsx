@@ -15,7 +15,7 @@ import { useDesktopStore } from "../session/desktopStore";
 import { showsLocalConversation, useLocalStore } from "../session/localConversation";
 import { openTerminal, toast, useUiStore } from "../session/uiStore";
 import { type ActionLock, BranchCommits, type BranchState } from "./BranchCommits";
-import { canCommitHere, CommitForm } from "./CommitForm";
+import { canCommitHere, CommitForm, useCommitRunning } from "./CommitForm";
 import { DiffCounts } from "./DiffView";
 import { setDiffStyle, useDiffStyle } from "./diffStyle";
 import { GitHubHandoff } from "./GitHubHandoff";
@@ -320,7 +320,8 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const { cwd, own, panel } = tree;
   const [reviewView, setReviewView] = useState<ReviewView>({ source: "head_worktree", wrap: false });
   const [collapses, setCollapses] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const [acting, setBusy] = useState(false);
+  const busy = useCommitRunning(cwd) || acting;
   const section = useRef<HTMLElement>(null);
   const view = useUiStore(state => state.view);
   const navigationRevision = useUiStore(state => state.navigationRevision);
@@ -401,7 +402,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
         <WorkingTreeFiles key={tree.generation} files={files} cwd={cwd} git={git} lock={{ busy, setBusy }} review={tree.review}
           view={reviewView} collapses={collapses} onSource={(source) => setReviewView((view) => ({ ...view, source }))} onChanged={() => tree.refresh(false)} />
       )}
-      <CommitForm key={cwd} cwd={cwd} status={result?.ok ? result : null} git={git} lock={{ busy, setBusy }} onChanged={() => tree.refresh(false)} />
+      <CommitForm key={cwd} cwd={cwd} status={result?.ok ? result : null} git={git} busy={busy} onChanged={() => tree.refresh(false)} />
       <BranchCommits cwd={cwd} state={tree.branch} git={git} lock={{ busy, setBusy }} onChanged={() => tree.refresh()} onOpenUrl={onOpenUrl} />
       {children}
     </section>

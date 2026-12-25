@@ -5,7 +5,6 @@ import { create } from "zustand";
 import type { AkraBridge, GitStatusResult } from "../../shared/bridge";
 import { isConflictStatus, stageState } from "../../shared/gitChange";
 import { toast } from "../session/uiStore";
-import type { ActionLock } from "./BranchCommits";
 
 type Loaded = Extract<GitStatusResult, { ok: true }>;
 
@@ -14,15 +13,17 @@ const EMPTY: Draft = { message: "", error: null, running: false };
 /** 폴더마다 쓰던 메시지와 하던 일이다. hook 이 도는 동안 패널을 닫았다 열어도 남는다. 앱을 끄면 사라진다. */
 const useDrafts = create<Readonly<Record<string, Draft>>>(() => ({}));
 const change = (cwd: string, next: Partial<Draft>) => useDrafts.setState((all) => ({ [cwd]: { ...EMPTY, ...all[cwd], ...next } }));
+/** 커밋하는 동안 스테이지를 바꾸면 hook 뒤에 다른 내용이 들어간다. 그래서 패널의 동작도 함께 막는다. */
+export const useCommitRunning = (cwd: string | null): boolean => useDrafts((all) => cwd !== null && all[cwd]?.running === true);
 
 /** 충돌이 남았거나 브랜치가 없으면 터미널에서 먼저 정리해야 한다. */
 export function canCommitHere({ branch, files }: Loaded): boolean {
   return branch !== null && !files.some((file) => isConflictStatus(file.status));
 }
 
-export function CommitForm({ cwd, status, git, lock, onChanged }: {
+export function CommitForm({ cwd, status, git, busy, onChanged }: {
   cwd: string; /** 목록을 다시 읽는 동안에는 null 이다. */ status: Loaded | null;
-  git: Pick<AkraBridge, "gitStageAll" | "gitCommit">; lock: ActionLock; onChanged(): void;
+  git: Pick<AkraBridge, "gitStageAll" | "gitCommit">; busy: boolean; onChanged(): void;
 }) {
   const { message, error, running } = useDrafts((all) => all[cwd]) ?? EMPTY;
   // 다시 읽는 동안에도 칸을 그대로 둔다. 턴이 끝날 때마다 쓰던 자리를 잃으면 안 된다.
@@ -33,7 +34,6 @@ export function CommitForm({ cwd, status, git, lock, onChanged }: {
   const staged = shown.files.filter((file) => stageState(file).staged).length;
   const open = shown.files.filter((file) => stageState(file).unstaged && !file.directory).length;
   const run = async <T extends { ok: true }>(action: Promise<T | { ok: false; message: string }>, done: (result: T) => void) => {
-    lock.setBusy(true);
     change(cwd, { running: true, error: null });
     try {
       const result = await action;
@@ -43,11 +43,10 @@ export function CommitForm({ cwd, status, git, lock, onChanged }: {
       change(cwd, { error: failure instanceof Error ? failure.message : String(failure) });
     } finally {
       change(cwd, { running: false });
-      lock.setBusy(false);
       onChanged();
     }
   };
-  const ready = !lock.busy && !running && status !== null;
+  const ready = !busy && status !== null;
   const committable = ready && staged > 0 && message.trim().length > 0;
   const commit = () => committable && void run(git.gitCommit(cwd, message, shown.stagedId ?? ""), ({ shortSha }) => {
     change(cwd, { message: "" });
@@ -55,7 +54,7 @@ export function CommitForm({ cwd, status, git, lock, onChanged }: {
   });
   return (
     <form className="work-form commit-form" data-testid="commit-form" onSubmit={(event) => { event.preventDefault(); commit(); }}>
-      <textarea aria-label="커밋 메시지" placeholder="커밋 메시지" title="Ctrl+Enter (⌘Enter) 로 커밋" rows={2} value={message} readOnly={lock.busy || running} data-delivery-action="commit"
+      <textarea aria-label="커밋 메시지" placeholder="커밋 메시지" title="Ctrl+Enter (⌘Enter) 로 커밋" rows={2} value={message} readOnly={busy} data-delivery-action="commit"
         onChange={(event) => change(cwd, { message: event.target.value })}
         onKeyDown={(event) => { if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing) return;
           event.preventDefault(); commit(); }} />
