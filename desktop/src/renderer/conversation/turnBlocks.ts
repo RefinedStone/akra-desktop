@@ -210,6 +210,9 @@ function chatgptApprovalNotes(item: ThreadItem): { approvals?: string[] } {
   return approvals.length > 0 ? { approvals } : {};
 }
 
+/** Claude Code 의 도구 중 읽기, 검색, 하위 작업이다. 나머지는 도구로 센다. */
+const CLAUDE_TOOL_KIND = new Map<string, StepKind>([["Read", "read"], ["Grep", "search"], ["Glob", "search"], ["WebSearch", "web"], ["WebFetch", "web"], ["Agent", "agent"]]);
+
 /** 명령이 파일 읽기나 검색 하나이면 그 종류로, 아니면 명령으로 본다. */
 export function stepKind(item: StepItem): StepKind {
   if (item.type === "mcpToolCall" && isUnverifiedChatgptTool(item)) return chatgptRequestKind(item);
@@ -218,6 +221,7 @@ export function stepKind(item: StepItem): StepKind {
   if (item.type === "imageView") return "image";
   if (item.type === "sleep") return "wait";
   if (item.type === "subAgentActivity") return "agent";
+  if (item.type === "dynamicToolCall" && !item.namespace) return CLAUDE_TOOL_KIND.get(item.tool) ?? "tool";
   if (item.type !== "commandExecution") return "tool";
   const [action, ...rest] = item.commandActions ?? [];
   if (action && rest.length === 0 && (action.type === "read" || action.type === "search")) return action.type;
@@ -256,17 +260,32 @@ function toolLabel(item: Extract<StepItem, { type: "mcpToolCall" }>): string {
   return codeCall(item)?.title ?? (app?.appName ? `${app.appName} · ${app.actionName ?? item.tool}` : `${item.server}.${item.tool}`);
 }
 
+/** 이름은 경로의 끝에 있다. 긴 절대 경로는 이름이 잘린다. 같은 이름이 많아서 폴더 하나를 붙인다. */
+const shortPath = (path: string) => path.split(/[\\/]/).slice(-2).join("/");
+
+/** Claude 의 도구는 이름만으로 무엇을 했는지 알 수 없다. 인자에서 대상을 찾아 보인다. */
+function dynamicToolLabel(item: Extract<StepItem, { type: "dynamicToolCall" }>): string {
+  if (item.namespace) return `${item.namespace}.${item.tool}`;
+  const input = (item.arguments ?? {}) as Record<string, unknown>;
+  const [subject, path] = [["pattern", "query", "url", "description", "summary", "skill"], ["file_path", "path"]]
+    .map((names) => names.map((name) => input[name]).find((value): value is string => typeof value === "string" && value !== ""));
+  const target = [subject, path && shortPath(path)].filter(Boolean).join(" · ");
+  return stepKind(item) === "tool" || !target ? [item.tool, target].filter(Boolean).join(" · ") : target;
+}
+
 export function stepLabel(item: StepItem): string {
   if (item.type === "sleep") return formatDuration(item.durationMs);
   if (item.type === "subAgentActivity") return `${fileName(item.agentPath)} · ${AGENT_ACTIVITY[item.kind] ?? item.kind}`;
   if (item.type === "functionCallOutput") return [item.namespace, item.name].filter(Boolean).join(".");
   if (item.type === "webSearch") return webSearchLabel(item);
   if (item.type === "imageView") return fileName(item.path);
-  // 이름은 경로의 끝에 있다. 긴 절대 경로는 이름이 잘린다. 같은 이름이 많아서 폴더 하나를 붙인다.
-  if (item.type === "fileChange") return item.changes.map((change) => change.path.split(/[\\/]/).slice(-2).join("/")).join(", ");
+  if (item.type === "fileChange") return item.changes.map((change) => shortPath(change.path)).join(", ");
   if (item.type === "mcpToolCall") return toolLabel(item);
-  if (item.type === "dynamicToolCall") return [item.namespace, item.tool].filter(Boolean).join(".");
+  if (item.type === "dynamicToolCall") return dynamicToolLabel(item);
   if (item.type === "collabAgentToolCall") return item.tool;
+  // Claude 가 명령에 붙인 설명이다. 명령은 펼치면 보인다.
+  const { akraTitle } = item as { akraTitle?: unknown };
+  if (typeof akraTitle === "string" && akraTitle.trim()) return akraTitle;
   const action = item.commandActions?.[0];
   const kind = stepKind(item);
   if (kind === "read" && action?.type === "read") return action.name;

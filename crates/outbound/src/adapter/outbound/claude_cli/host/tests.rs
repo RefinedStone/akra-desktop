@@ -588,6 +588,31 @@ fn a_denied_or_unanswered_tool_never_looks_successful() {
     assert!(reader.read(&nested).is_empty());
 }
 
+#[test]
+fn a_command_keeps_its_description_and_a_read_picture_is_a_viewed_image() {
+    let mut reader = ItemReader::new("/w".to_string());
+    let mut started = |id: &str, name: &str, input: Value| {
+        let block = json!({ "type": "tool_use", "id": id, "name": name, "input": input });
+        let line = json!({ "type": "assistant", "message": { "content": [block] } });
+        match reader.read(&line).as_slice() {
+            [items::ItemEvent::Started(item)] => item.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let input = json!({ "command": "ls", "description": "List files" });
+    assert_eq!(started("c", "Bash", input)["akraTitle"], "List files");
+    let picture = started("p", "Read", json!({ "file_path": "/w/shot.PNG" }));
+    assert_eq!(
+        (&picture["type"], &picture["path"]),
+        (&json!("imageView"), &json!("/w/shot.PNG"))
+    );
+    let text = started("t", "Read", json!({ "file_path": "/w/png" }));
+    assert_eq!(text["type"], "dynamicToolCall");
+    // 권한 요청에 설명이 없어도 열린 명령을 찾는다.
+    let asked = json!({ "command": "ls" });
+    assert_eq!(reader.open_tool("Bash", &asked), Some("c"));
+}
+
 const SESSION: &str = "0b7f2d1c-0000-4000-8000-000000000001";
 
 fn record_line(id: &str, parent: Option<&str>, entrypoint: &str, rest: Value) -> Value {
