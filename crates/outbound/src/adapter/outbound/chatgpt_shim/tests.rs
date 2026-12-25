@@ -1985,11 +1985,116 @@ async fn tunnel_observation_binds_once_and_annotates_matching_requests_as_adviso
     let _ = std::fs::remove_dir_all(&directory);
 }
 
+/// A goal turn that a Gateway left in progress.
+fn store_goal_turn(directory: &std::path::Path, account: &str, stop: bool, sent: bool) {
+    use super::store::{ChatgptShimStore, StoreRecord, ThreadRecord, TurnRecord};
+    use sha2::{Digest, Sha256};
+
+    let mut store = ChatgptShimStore::open(directory).unwrap();
+    store
+        .append(StoreRecord::Thread(ThreadRecord {
+            initial_model: None,
+            account_binding: None,
+            task_scope: None,
+            client_request: None,
+            goal_account_hash: Some(format!("{:x}", Sha256::digest(account.as_bytes()))),
+            id: "thread".into(),
+            created_at: 1,
+            updated_at: 1,
+            cwd: "/".into(),
+            preview: String::new(),
+            conversation_url: Some(CHAT_URL.into()),
+            tool_host_recorded: true,
+            tool_host: None,
+        }))
+        .unwrap();
+    store
+        .append(StoreRecord::Turn(TurnRecord {
+            client_request: None,
+            web_host_id: None,
+            approval_clicks: Vec::new(),
+            id: "goal-prior".into(),
+            thread_id: "thread".into(),
+            status: "inProgress".into(),
+            started_at: chrono::Utc::now().timestamp(),
+            completed_at: None,
+            duration_ms: None,
+            error: None,
+            stop_requested: stop,
+            send_started: sent,
+            send_observed: false,
+            send_started_at_ms: None,
+            driver_input: None,
+            goal_input_hash: None,
+        }))
+        .unwrap();
+}
+
+/// Runs the stored goal turn and gives its result.
+async fn run_goal_turn(shim: &Shim) -> crate::domain::goal::Outcome {
+    let state = shim.upstream.state.clone();
+    let turn = state.lock().unwrap().unfinished_turns().pop().unwrap();
+    super::turn::run(state.clone(), shim.upstream.links.clone(), turn).await;
+    state
+        .lock()
+        .unwrap()
+        .sample("thread", "goal-prior", 0)
+        .state
+}
+
+#[tokio::test]
+async fn an_account_check_without_an_answer_neither_drops_a_goal_answer_nor_its_stop() {
+    use crate::domain::delegation::AccountMatch::{Match, Unknown};
+    use crate::domain::goal::Outcome;
+
+    let root = temp_directory("goal-slow-account");
+    let complete = Outcome::Complete {
+        answer: RECORD_ANSWER.into(),
+        exact: true,
+    };
+    // The first check of a restarted turn comes before the page is observed.
+    for (case, checks, result_failures, stop, expected, stops) in [
+        ("before", vec![Unknown], 0, false, complete.clone(), 0),
+        (
+            "answer",
+            vec![Match, Unknown],
+            0,
+            false,
+            complete.clone(),
+            0,
+        ),
+        ("result", vec![], 4, false, complete, 0),
+        ("no result", vec![], 5, false, Outcome::Failed, 0),
+        // The page is asked to stop, because a restart cannot prove the age of a card.
+        ("card", vec![Match, Unknown], 0, false, Outcome::Failed, 1),
+        ("stop", vec![Unknown], 0, true, Outcome::Stopped, 1),
+        (
+            "no stop",
+            vec![Unknown; 5],
+            0,
+            true,
+            Outcome::StopUnknown,
+            0,
+        ),
+    ] {
+        let directory = root.join(case);
+        store_goal_turn(&directory, "account-1", stop, true);
+        let shim = open_shim(&directory);
+        shim.driver.account_checks.lock().unwrap().extend(checks);
+        *shim.driver.result_failures.lock().unwrap() = result_failures;
+        if case == "card" {
+            *shim.driver.card.lock().unwrap() =
+                Some(json!({"id": "card", "app": "Akra Tunnel", "tool": "task_submit"}));
+        }
+        assert_eq!(run_goal_turn(&shim).await, expected, "{case}");
+        assert_eq!(shim.driver.stops.lock().unwrap().len(), stops, "{case}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[tokio::test]
 async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
-    use super::store::{ChatgptShimStore, StoreRecord, ThreadRecord, TurnRecord};
     use crate::domain::goal::{GoalConflict, Outcome};
-    use sha2::{Digest, Sha256};
 
     let root = temp_directory("plan40-restart-binding");
     for (case, stop, sent, expected) in [
@@ -2011,50 +2116,12 @@ async fn plan40_restart_does_not_apply_a_new_account_to_the_prior_attempt() {
         ),
     ] {
         let directory = root.join(case);
-        let mut store = ChatgptShimStore::open(&directory).unwrap();
         let original = if matches!(case, "missing" | "same-account-unsent" | "other-room") {
             "account-1"
         } else {
             "other-account"
         };
-        store
-            .append(StoreRecord::Thread(ThreadRecord {
-                initial_model: None,
-                account_binding: None,
-                task_scope: None,
-                client_request: None,
-                goal_account_hash: Some(format!("{:x}", Sha256::digest(original.as_bytes()))),
-                id: "thread".into(),
-                created_at: 1,
-                updated_at: 1,
-                cwd: "/".into(),
-                preview: String::new(),
-                conversation_url: Some(CHAT_URL.into()),
-                tool_host_recorded: true,
-                tool_host: None,
-            }))
-            .unwrap();
-        store
-            .append(StoreRecord::Turn(TurnRecord {
-                client_request: None,
-                web_host_id: None,
-                approval_clicks: Vec::new(),
-                id: "goal-prior".into(),
-                thread_id: "thread".into(),
-                status: "inProgress".into(),
-                started_at: chrono::Utc::now().timestamp(),
-                completed_at: None,
-                duration_ms: None,
-                error: None,
-                stop_requested: stop,
-                send_started: sent,
-                send_observed: false,
-                send_started_at_ms: None,
-                driver_input: None,
-                goal_input_hash: None,
-            }))
-            .unwrap();
-        drop(store);
+        store_goal_turn(&directory, original, stop, sent);
         let shim = open_shim(&directory);
         match case {
             "missing" => shim.driver.script([

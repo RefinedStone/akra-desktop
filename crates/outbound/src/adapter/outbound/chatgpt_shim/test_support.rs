@@ -42,6 +42,10 @@ pub struct FakeDriver {
     pub submit_fails: Mutex<bool>,
     pub observe_fails: Mutex<bool>,
     pub stop_fails: Mutex<bool>,
+    /// The answers of the next account checks, before `status`.
+    pub account_checks: Mutex<VecDeque<AccountMatch>>,
+    /// The number of next result reads that fail.
+    pub result_failures: Mutex<u32>,
     /// `(request id, instruction, session)` of every send.
     submits: Mutex<Vec<(String, String, Value)>>,
     pub model_choices: Mutex<Vec<(Option<String>, Option<u32>)>>,
@@ -77,6 +81,8 @@ impl FakeDriver {
             submit_fails: Mutex::new(false),
             observe_fails: Mutex::new(false),
             stop_fails: Mutex::new(false),
+            account_checks: Mutex::default(),
+            result_failures: Mutex::default(),
             submits: Mutex::default(),
             model_choices: Mutex::default(),
             images: Mutex::default(),
@@ -124,8 +130,12 @@ impl ChatPageDriverPort for FakeDriver {
     {
         Box::pin(async move {
             *self.identity_queries.lock().unwrap() += 1;
+            let mut backend = self.status.lock().unwrap().clone();
+            if let Some(check) = self.account_checks.lock().unwrap().pop_front() {
+                backend.account_match = check;
+            }
             crate::application::port::outbound::chat_page_driver_port::ChatPageStatus {
-                backend: self.status.lock().unwrap().clone(),
+                backend,
                 retry_at: None,
             }
         })
@@ -185,6 +195,11 @@ impl ChatPageDriverPort for FakeDriver {
 
     fn read_result<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<ChatPageResult>> {
         Box::pin(async move {
+            let mut failures = self.result_failures.lock().unwrap();
+            if *failures > 0 {
+                *failures -= 1;
+                bail!("driver timeout");
+            }
             Ok(ChatPageResult {
                 text: DOM_ANSWER.to_string(),
                 marker: Some(MARKER.to_string()),
