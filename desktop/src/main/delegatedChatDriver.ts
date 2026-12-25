@@ -69,7 +69,9 @@ const ACCOUNT_MISMATCH = { ...ACCOUNT_UNKNOWN, reason: "chat_account_mismatch" }
 const NOT_SENT = { ...ACCOUNT_UNKNOWN, reason: "chat_preflight_unconfirmed" } as const;
 /** The core asks again before every input of a bound send. One proven match covers the inputs of this time. */
 const SEND_PROOF_MS = 2_000;
-/** After these the turn no longer owns the page. Every other receipt changed nothing. */
+/** A turn that kept the page after its stop frees it when it shows no running for this time. */
+const QUIET_MS = 10_000;
+/** After these the one stop of the turn is used. Every other receipt changed nothing. */
 const STOP_CONSUMED = new Set<ChatBoundStopReceipt["state"]>(["stopped", "approval_cancelled", "unconfirmed", "replayed"]);
 
 type AccountMatch = "unknown" | "match" | "mismatch";
@@ -138,8 +140,8 @@ export class DelegatedChatDriver {
   private approving: { id: string; cardId: string; abort: AbortController; expiresAtMs?: number } | undefined;
   /** The account that `stopBound` named for a turn. The scope fixes it, so requests for one turn agree. */
   private readonly stopping = new Map<string, string>();
-  /** A turn that kept the page because its stop was refused. The Gateway no longer observes it. */
-  private unstopped: string | undefined;
+  /** A turn that kept the page because its stop did not confirm an end. The Gateway no longer observes it. */
+  private unstopped: { id: string; quietSince?: number } | undefined;
   private active: { id: string; observation: ChatObservation | null } | undefined;
   private starting: Promise<void> | undefined;
   private submitting: { id: string; submission: Submission } | undefined;
@@ -166,6 +168,8 @@ export class DelegatedChatDriver {
     tunnelStatus?(): Promise<{ install: TunnelInstall; connection: TunnelConnection }>;
     /** The core's real wait before a second look at a finished answer. Tests shorten it; production keeps the core default. */
     settleMs?: number;
+    /** Tests shorten `QUIET_MS`. */
+    quietMs?: number;
   }) {}
 
   dispatch(
@@ -244,12 +248,16 @@ export class DelegatedChatDriver {
         return this.view(this.active?.id === id ? this.active.observation : null);
       }
       if (this.starting && this.active?.id === id) return PENDING;
-      if (this.queued.has(id) && this.active && this.active.id !== this.unstopped) return PENDING;
+      if (this.queued.has(id) && this.active && this.active.id !== this.unstopped?.id) return PENDING;
       if (this.starting) throw new Error("chat_send_in_progress");
-      if (this.active && this.active.id === this.unstopped && this.queued.has(id)) {
+      if (this.active && this.active.id === this.unstopped?.id && this.queued.has(id)) {
         // Nobody else looks at this turn. The next send starts after it ends, never in the middle of its answer.
-        const value = await service.observe(this.active.id);
-        if (value) this.settle(this.active.id, value);
+        const kept = this.unstopped;
+        const value = await service.observe(kept.id);
+        if (value) this.settle(kept.id, value);
+        // An open card or an answer without an end mark must not hold the page for ever.
+        if (value?.phase === "running" || value?.recovery === "in_progress") kept.quietSince = undefined;
+        else if (Date.now() - (kept.quietSince ??= Date.now()) >= (this.options.quietMs ?? QUIET_MS)) this.active = undefined;
       }
       if (!this.active && this.queued.has(id)) {
         const [nextId, prompt] = this.queued.entries().next().value!;
@@ -284,6 +292,8 @@ export class DelegatedChatDriver {
     const service = this.service ?? await this.run(() => this.core());
     this.assertOpen();
     if (!service) throw new Error(this.unavailable);
+    // The core checks this too, but it does not know a waiting send.
+    if (Date.now() >= stopExpiresAtMs) return { state: "expired" };
     const waiting = this.queued.get(id);
     if (waiting) {
       if (JSON.stringify(waiting.boundStopScope) !== JSON.stringify(scope)) return { state: "denied" };
@@ -294,11 +304,11 @@ export class DelegatedChatDriver {
     if (this.denied.has(id)) return { state: "stopped" };
     this.stopping.set(id, expectedAccountId);
     const receipt = await service.stopBound({ requestId: id, scope, expiresAtMs: stopExpiresAtMs });
-    if (STOP_CONSUMED.has(receipt.state)) {
-      this.decide(JSON.stringify([id]));
-      if (this.active?.id === id) this.active = undefined;
-    } else if (this.active?.id === id) {
-      this.unstopped = id;
+    if (STOP_CONSUMED.has(receipt.state)) this.decide(JSON.stringify([id]));
+    if (this.active?.id === id) {
+      // Only a seen end frees the page. The next send must not start while this turn can still run.
+      if (receipt.state === "stopped") this.active = undefined;
+      else if (this.unstopped?.id !== id) this.unstopped = { id };
     }
     return receipt;
   }
@@ -502,7 +512,7 @@ export class DelegatedChatDriver {
     // A rate limit ends the foreground job like a failure, so the next job can start after the cooldown.
     const definitive = ["complete", "stopped", "failed", "limited"].includes(value.phase);
     // A stop during the send is refused, and the Gateway does not ask again. The page is free when the send ends.
-    const stopRequested = this.decided.has(JSON.stringify([id]));
+    const stopRequested = this.decided.has(JSON.stringify([id])) && this.unstopped?.id !== id;
     const cannotProceed = value.recovery === "exhausted" || value.delivery === "not_sent" || stopRequested;
     this.active = definitive || cannotProceed ? undefined : { id, observation: value };
   }

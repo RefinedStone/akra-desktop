@@ -21,14 +21,17 @@ const scopeOf = (id: string, extra: object = {}) => ({
 
 function fixture() {
   const state = {
-    page: "running" as "running" | "approval" | "complete", probe: undefined as string | undefined, account, hasPage: true,
-    takeover: new AbortController(), click: async (_permit: ChatBoundStopPermit): Promise<unknown> => ({ clicked: true }),
+    page: "running" as "running" | "approval" | "complete" | "unknown", probe: undefined as string | undefined, account, hasPage: true,
+    takeover: new AbortController(), click: async (_permit: ChatBoundStopPermit): Promise<unknown> => {
+      state.page = "complete";
+      return { clicked: true };
+    },
   };
   const insertText = vi.fn();
   const clicks: Array<{ accountId?: string; marker: string; expectedUrl: string }> = [];
   const prompts: AbortSignal[] = [];
   const driver = (home: string) => new DelegatedChatDriver({
-    home, settleMs: 5, manual: () => false, closePage: () => {},
+    home, settleMs: 5, quietMs: 50, manual: () => false, closePage: () => {},
     pageStatus: async expected => ({ readiness: "ready", accountMatch: expected === state.account ? "match" : "mismatch" }),
     boundStop: { hostId, hasPage: () => state.hasPage, signal: () => state.takeover.signal },
     confirmApproval: (_request, _choice, signal) => new Promise(resolve => {
@@ -100,6 +103,7 @@ test("only the exact scope stops the turn, one time, and nothing falls back to t
     expect(await stop(driver, "job")).toEqual({ state: "replayed" });
     expect(clicks).toHaveLength(1);
     // The page is free for the next send.
+    state.page = "running";
     await send(driver, "next");
     await observed(driver, "next", { phase: "working" });
   } finally {
@@ -107,16 +111,52 @@ test("only the exact scope stops the turn, one time, and nothing falls back to t
   }
 });
 
-test("a lost answer is not a stop, and a repeat does not click again", async () => {
-  const { state, clicks, driver: create } = fixture();
+test.each([
+  ["a lost answer", async (): Promise<unknown> => { throw new Error("fixture page is gone"); }],
+  ["an accepted click", async (): Promise<unknown> => ({ clicked: true })],
+])("%s is not a stop: no second click, and the next send waits for the end", async (_name, click) => {
+  const { state, clicks, insertText, driver: create } = fixture();
+  const driver = create(home);
+  try {
+    await send(driver, "job");
+    await observed(driver, "job", { phase: "working" });
+    state.click = click;
+    expect(await stop(driver, "job", {}, 1_500)).toEqual({ state: "unconfirmed" });
+    expect(await stop(driver, "job")).toEqual({ state: "replayed" });
+    expect(clicks).toHaveLength(1);
+    expect(await driver.dispatch("observe", "job")).toMatchObject({ phase: "working" });
+    await send(driver, "next");
+    await new Promise(resolve => setTimeout(resolve, 80));
+    for (let look = 0; look < 3; look++) {
+      expect(await driver.dispatch("observe", "next")).toEqual({ delivery: "sending", phase: "unknown" });
+    }
+    expect(insertText).toHaveBeenCalledTimes(1);
+    state.page = "complete";
+    await vi.waitFor(async () => {
+      await driver.dispatch("observe", "next");
+      expect(insertText).toHaveBeenCalledTimes(2);
+    }, { timeout: 4_000 });
+  } finally {
+    await driver.close();
+  }
+});
+
+test("a turn that shows no running after its stop does not hold the page for ever", async () => {
+  const { state, insertText, driver: create } = fixture();
   const driver = create(home);
   try {
     await send(driver, "job");
     await observed(driver, "job", { phase: "working" });
     state.click = async () => { throw new Error("fixture page is gone"); };
     expect(await stop(driver, "job")).toEqual({ state: "unconfirmed" });
-    expect(await stop(driver, "job")).toEqual({ state: "replayed" });
-    expect(clicks).toHaveLength(1);
+    state.page = "unknown";
+    await send(driver, "next");
+    expect(await driver.dispatch("observe", "next")).toEqual({ delivery: "sending", phase: "unknown" });
+    expect(insertText).toHaveBeenCalledTimes(1);
+    await vi.waitFor(async () => {
+      await driver.dispatch("observe", "next");
+      expect(insertText).toHaveBeenCalledTimes(2);
+    }, { timeout: 4_000 });
   } finally {
     await driver.close();
   }
@@ -193,6 +233,7 @@ test("a waiting send is dropped by its own scope only", async () => {
     await observed(driver, "job", { phase: "working" });
     await send(driver, "next");
     expect(await stop(driver, "next", { threadId: "thread-B" })).toEqual({ state: "denied" });
+    expect(await stop(driver, "next", {}, -1)).toEqual({ state: "expired" });
     expect(await stop(driver, "next")).toEqual({ state: "stopped" });
     expect(insertText).toHaveBeenCalledTimes(1);
   } finally {
