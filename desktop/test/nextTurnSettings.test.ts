@@ -41,6 +41,9 @@ describe("next turn model settings", () => {
     expect(after(-1, -1)).toEqual({ effort: "low" });
     settings.setModel("t", "model-b");
     expect(after(1)).toEqual({ model: "model-b", effort: "high" });
+    settings.observeSnapshot("gone", "model-a", "retired-effort");
+    settings.stepEffort("gone", 1);
+    expect(settings.prepare("gone").params).toEqual({ effort: "low" });
     settings.dispose();
   });
 
