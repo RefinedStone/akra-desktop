@@ -1,6 +1,5 @@
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -9,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const NON_TIMEOUT_TEST_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 use super::{GithubReviewPollerAdapter, PullRequestProvenance};
+use crate::test_utils::write_executable_script;
 
 /*
 이 adapter는 GitHub REST API, configured git push remote, local GitHub credential 위치를 읽는 outbound boundary다.
@@ -741,17 +741,6 @@ fn run_git(repo_root: &Path, args: &[&str]) {
         args.join(" "),
         String::from_utf8_lossy(&output.stderr)
     );
-}
-
-fn write_executable_script(root: &Path, name: &str, body: &str) -> PathBuf {
-    let script_path = root.join(name);
-    fs::write(&script_path, body).expect("script fixture should be written");
-    let mut permissions = fs::metadata(&script_path)
-        .expect("script metadata should be readable")
-        .permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&script_path, permissions).expect("script fixture should be executable");
-    script_path
 }
 
 fn fake_adapter(curl_path: &Path) -> GithubReviewPollerAdapter {

@@ -314,11 +314,11 @@ mod tests {
         build_curl_config, escape_curl_config_value,
     };
     #[cfg(unix)]
+    use crate::test_utils::write_executable_script;
+    #[cfg(unix)]
     use std::fs;
     #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
-    #[cfg(unix)]
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     #[cfg(unix)]
     use std::time::Duration;
     #[cfg(unix)]
@@ -631,18 +631,5 @@ printf '{{"ok":true,"result":{{}}}}'
             .expect("clock should be after unix epoch")
             .as_nanos();
         std::env::temp_dir().join(format!("{prefix}-{unique_suffix}"))
-    }
-
-    #[cfg(unix)]
-    fn write_executable_script(root: &Path, name: &str, body: &str) -> PathBuf {
-        let script_path = root.join(name);
-        fs::write(&script_path, body).expect("script fixture should be written");
-        let mut permissions = fs::metadata(&script_path)
-            .expect("script metadata should be readable")
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&script_path, permissions)
-            .expect("script fixture should be executable");
-        script_path
     }
 }

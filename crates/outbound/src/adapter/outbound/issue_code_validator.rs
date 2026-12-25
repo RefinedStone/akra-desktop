@@ -315,8 +315,6 @@ mod macos {
 
     #[cfg(test)]
     mod tests {
-        use std::os::unix::fs::PermissionsExt;
-
         use super::*;
 
         #[test]
@@ -329,9 +327,8 @@ mod macos {
                 "#!/bin/sh\n[ -z \"$HOME\" ] || exit 3\nif cat '{}' 2>/dev/null; then exit 4; fi\ngrep -q '\"title\"' || exit 5\necho 'title is too short'\nexit 1\n",
                 outside.display()
             );
-            let command = directory.join("validator.sh");
-            fs::write(&command, &script).expect("validator script");
-            fs::set_permissions(&command, fs::Permissions::from_mode(0o700)).expect("mode");
+            let command =
+                crate::test_utils::write_executable_script(&directory, "validator.sh", &script);
             let request = |sha256: String, timeout: Duration| IssueCodeValidatorRunRequest {
                 command: command.display().to_string(),
                 sha256,

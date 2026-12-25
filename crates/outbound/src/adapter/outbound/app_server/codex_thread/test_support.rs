@@ -7,14 +7,11 @@ pub struct Fixture(pub(super) IsolatedDirectory);
 #[cfg(unix)]
 impl Fixture {
     pub fn new(scenario: &str) -> Self {
-        use std::os::unix::fs::PermissionsExt;
         let directory = IsolatedDirectory::create().unwrap();
-        let path = directory.root.join("codex-fixture");
         // This fixture is executed by its shebang, including from a Windows checkout in WSL.
         let fixture = include_str!("fixture.py")
             .replace("\r\n", "\n")
             .replace("D2_SCENARIO", scenario);
-        fs::write(&path, fixture).unwrap();
         let config = match scenario {
             "user_mcp" => Some("[mcp_servers.user_server]\ncommand = 'x'\n"),
             "user_mcp_bad_name" => Some("[mcp_servers.'user.server']\ncommand = 'x'\n"),
@@ -23,7 +20,7 @@ impl Fixture {
         if let Some(config) = config {
             fs::write(directory.root.join("config.toml"), config).unwrap();
         }
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_utils::write_executable_script(&directory.root, "codex-fixture", &fixture);
         Self(directory)
     }
     pub fn backend(&self) -> CodexThreadBackend {

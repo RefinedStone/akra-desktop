@@ -9,7 +9,7 @@ use serde_json::Value;
 #[cfg(unix)]
 use std::fs;
 #[cfg(unix)]
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 #[cfg(unix)]
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -41,14 +41,10 @@ impl FakeCodex {
 
     pub fn install_with_scenario(name: &str, scenario: &str) -> Self {
         let temp_dir = unique_temp_dir(name);
-        let codex_path = temp_dir.join("codex");
         let log_path = temp_dir.join("requests.jsonl");
         let marker_path = temp_dir.join("scenario-marker");
-        fs::write(&codex_path, fake_codex_script()).expect("fake codex script should write");
-        make_executable(&codex_path);
-        // Some overlay filesystems briefly report ETXTBSY when a freshly
-        // written executable is spawned from another test thread.
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        let codex_path =
+            crate::test_utils::write_executable_script(&temp_dir, "codex", fake_codex_script());
 
         Self {
             temp_dir,
@@ -121,17 +117,6 @@ pub fn unique_temp_dir(name: &str) -> PathBuf {
     ));
     fs::create_dir_all(&path).expect("temp dir should be created");
     path
-}
-
-#[cfg(unix)]
-pub fn make_executable(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-
-    let mut permissions = fs::metadata(path)
-        .expect("fake codex metadata should exist")
-        .permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(path, permissions).expect("fake codex should be executable");
 }
 
 pub fn fake_codex_script() -> &'static str {

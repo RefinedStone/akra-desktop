@@ -61,7 +61,8 @@ fn quota_probe_reads_once_without_preparing_a_thread() {
         ("quota_reply_lost", IssueAccountQuota::Unknown),
     ] {
         let fixture = Fixture::new(scenario);
-        assert_eq!(fixture.backend().read_account_quota(), quota, "{scenario}");
+        let read = fixture.backend().read_account_quota();
+        assert_eq!(read, quota, "{scenario}: {}", fixture.calls());
         assert_eq!(
             fixture.calls().lines().collect::<Vec<_>>(),
             [

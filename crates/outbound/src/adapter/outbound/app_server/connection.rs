@@ -5429,20 +5429,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_app_server_child_finds_the_akra_cli_beside_this_process() {
-        use std::os::unix::fs::PermissionsExt;
-
         let folder = unique_log_path().with_extension("child");
         let bin = folder.join("akra bin");
         std::fs::create_dir_all(&bin).unwrap();
-        let script = |path: &Path, body: &str| {
-            std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        };
-        script(&bin.join("akra"), "echo akra");
-        let fake = folder.join("fake-codex");
-        script(
-            &fake,
-            r#"command -v akra
+        crate::test_utils::write_executable_script(&bin, "akra", "#!/bin/sh\necho akra\n");
+        let fake = crate::test_utils::write_executable_script(
+            &folder,
+            "fake-codex",
+            r#"#!/bin/sh
+command -v akra
 for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; done"#,
         );
         let home = folder.join("akra home");
