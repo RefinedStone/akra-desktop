@@ -725,6 +725,32 @@ async fn a_terminal_conversation_is_listed_read_and_continued() {
 }
 
 #[tokio::test]
+async fn a_failed_turn_that_the_terminal_continued_is_not_failed_in_the_list() {
+    let host = Host::new("exit 1");
+    let mut lines = vec![user_line("u1", None, "cli", "from the terminal")];
+    host.write_record(SESSION, &lines);
+    let thread_id = format!("claude-{SESSION}");
+    let mut client = host.connect().await;
+    start_turn(&mut client, &thread_id, "from Desktop").await;
+    until_turn_ends(&mut client).await;
+    host.write_record(SESSION, &lines);
+    let list = request(&mut client, "thread/list", json!({})).await;
+    assert_eq!(list["result"]["data"][0]["status"]["type"], "systemError");
+
+    let mut next = user_line("u2", Some("u1"), "cli", "back in the terminal");
+    let later = chrono::Utc::now() + chrono::Duration::hours(1);
+    next["timestamp"] = json!(later.to_rfc3339());
+    lines.push(next);
+    host.write_record(SESSION, &lines);
+    let list = request(&mut client, "thread/list", json!({})).await;
+    assert_eq!(list["result"]["data"].as_array().unwrap().len(), 1);
+    assert_eq!(list["result"]["data"][0]["status"]["type"], "idle");
+    let read = json!({ "threadId": thread_id });
+    let read = request(&mut client, "thread/read", read).await;
+    assert_eq!(read["result"]["thread"]["status"]["type"], "idle");
+}
+
+#[tokio::test]
 async fn a_conversation_with_a_long_first_prompt_is_listed_and_read() {
     let host = Host::new(&format!("{INIT}\n{SUCCESS}"));
     let long = "x".repeat(2 << 20);

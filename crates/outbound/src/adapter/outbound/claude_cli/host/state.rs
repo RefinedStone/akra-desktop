@@ -252,13 +252,35 @@ impl HostState {
             .into_iter()
             .map(|record| (record.thread.record.session_id.clone(), record))
             .collect();
+        // 실패한 마지막 턴 뒤에 사용자가 터미널에서 이어 갔을 수 있다. 그 대화만 기록과 합쳐서 본다.
+        let failed: Vec<String> = self
+            .store
+            .threads()
+            .iter()
+            .filter(|thread| {
+                let last = thread.turns.last().map(|turn| &turn.record);
+                let record = records.get(&thread.record.session_id);
+                last.zip(record).is_some_and(|(turn, record)| {
+                    turn.status == TurnStatus::Failed
+                        && record.thread.record.updated_at
+                            >= turn.completed_at_ms.unwrap_or_default() / 1000
+                })
+            })
+            .map(|thread| thread.record.id.clone())
+            .collect();
+        let mut merged: HashMap<String, StoredThread> = failed
+            .into_iter()
+            .filter_map(|id| Some((id.clone(), without_items(&self.view(&id).ok()?))))
+            .collect();
         // shortcut: 커서 없이 전부 준다. 대화가 수천 개가 되면 limit 과 cursor 를 쓴다.
         let mut threads: Vec<StoredThread> = self
             .store
             .threads()
             .iter()
             .map(|thread| {
-                let mut listed = without_items(thread);
+                let mut listed = merged
+                    .remove(&thread.record.id)
+                    .unwrap_or_else(|| without_items(thread));
                 if let Some(record) = records.remove(&thread.record.session_id) {
                     describe(&mut listed, &record.thread);
                 }
