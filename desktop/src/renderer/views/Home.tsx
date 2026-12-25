@@ -3,7 +3,7 @@ import { Composer, type ComposerActions } from "../conversation/Composer";
 import type { ImageAttachment } from "../conversation/imageAttachments";
 import { Icon } from "../design/icons";
 import { Picker } from "../design/Picker";
-import { fetchFirstGraphPage, type GitGraphPage, type GitRef } from "../git/gitGraph";
+import { fetchFirstGraphPage, type GitGraphPage, type GitRef, shortSha } from "../git/gitGraph";
 import { useDesktopStore } from "../session/desktopStore";
 import { isWorkspaceBaseCommit, UnconfirmedWorkspaceThread } from "../session/isolatedWorkspace";
 import { useUiStore } from "../session/uiStore";
@@ -28,6 +28,13 @@ type WorkspaceStart = {
   error?: string; retryable?: boolean; retry?: () => void;
 };
 const refKey = (ref: GitRef) => `${ref.kind}:${ref.name}`;
+/** 브랜치가 수백 개인 저장소에서도 대개 고르는 것이 먼저 보인다. */
+const USUAL_BASE = /^(?:[^/]+\/)?(?:main|master|dev|develop|trunk)$/;
+const BASE_GROUPS: readonly (readonly [string, (ref: GitRef) => boolean])[] = [
+  ["자주 쓰는 기준", (ref) => USUAL_BASE.test(ref.name)],
+  ["로컬 브랜치", (ref) => ref.kind === "local_branch" && !USUAL_BASE.test(ref.name)],
+  ["원격 브랜치", (ref) => ref.kind === "remote_branch" && !USUAL_BASE.test(ref.name)],
+];
 
 const never = () => () => undefined;
 
@@ -73,6 +80,7 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
   const names = (base?.graph?.refs ?? []).filter(ref => (ref.kind === "local_branch" || ref.kind === "remote_branch") && isWorkspaceBaseCommit(ref.target));
   const chosen = baseChoice?.cwd === isolated ? baseChoice : null;
   const branch = chosen?.key ? names.find(ref => refKey(ref) === chosen.key) : undefined;
+  const headBranch = names.find(ref => ref.head)?.name;
   const baseCommit = base?.graph?.repository ? (chosen?.key ? branch?.target : base.graph.head) : null;
   const folders = useDesktopStore((state) => state.folders);
   const recent = useResumeThreads().slice(0, RECENT_COUNT);
@@ -107,7 +115,7 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
       const ui = useUiStore.getState();
       return !cancelled && ui.view === "home" && ui.navigationRevision === navigationRevision && ui.homeCwd === isolated;
     };
-    const attempt: WorkspaceStart = { revision: navigationRevision, cwd: isolated, branch: branch?.name ?? "HEAD", text, imageCount: images.length,
+    const attempt: WorkspaceStart = { revision: navigationRevision, cwd: isolated, branch: branch?.name ?? headBranch ?? "HEAD", text, imageCount: images.length,
       cancel() { cancelled = true; setStarting(null); } };
     const run = async (retry = false) => {
       if (!isCurrent()) return false;
@@ -166,9 +174,11 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
               const ref = names.find(candidate => refKey(candidate) === event.currentTarget.value);
               setBaseChoice(ref ? {cwd: isolated, key: refKey(ref), name: ref.name} : null);
             }}>
-            <option value="">현재 HEAD</option>
+            <option value="">{headBranch ? `현재 브랜치 · ${headBranch}` : base?.graph?.head ? `현재 커밋 · ${shortSha(base.graph.head)}` : "현재 HEAD"}</option>
             {chosen && !branch && <option value={chosen.key} disabled>{chosen.name} (찾을 수 없음)</option>}
-            {names.map(ref => <option key={refKey(ref)} value={refKey(ref)}>{ref.name}</option>)}
+            {BASE_GROUPS.map(([label, belongs]) => [label, names.filter(belongs)] as const).filter(([, refs]) => refs.length > 0).map(([label, refs]) => <optgroup key={label} label={label}>
+              {refs.map(ref => <option key={refKey(ref)} value={refKey(ref)}>{ref.name}</option>)}
+            </optgroup>)}
           </select></label>}
         </div>
         {isolated && !base && connection?.phase === "connected" && <p role="status">기준 브랜치를 읽는 중…</p>}

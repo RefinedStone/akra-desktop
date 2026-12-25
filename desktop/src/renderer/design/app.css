@@ -2837,6 +2837,12 @@ a {
   white-space: nowrap;
 }
 
+/* 고르는 칸은 가장 긴 브랜치 이름만큼 넓어진다. */
+.home-pickers select {
+  max-width: 240px;
+  text-overflow: ellipsis;
+}
+
 /* 메뉴는 단추가 아니라 줄의 폭을 쓴다. 폴더가 많으면 그 안에서 스크롤한다. */
 .home-pickers > .picker {
   position: static;
