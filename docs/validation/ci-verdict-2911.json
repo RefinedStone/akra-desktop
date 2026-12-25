@@ -1,0 +1,689 @@
+{
+ "issue": 2911,
+ "host": "Windows 11 x64, 8 Cargo jobs, incremental, default features, Rust 1.95.0",
+ "dateKst": "2026-12-25",
+ "before": {
+  "sha": "caf1da09aa561d1510b3271cc663b8e5bf3a0690",
+  "targetBytes": 5986194094,
+  "rows": [
+   {
+    "case": "cold-root-lib",
+    "repeat": 1,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 194.68,
+    "cargoBuildSeconds": 194.0,
+    "compiled": [
+     "akra-ade"
+    ],
+    "tests": []
+   },
+   {
+    "case": "unchanged-root-lib",
+    "repeat": 1,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 2.15,
+    "cargoBuildSeconds": 2.1,
+    "compiled": [],
+    "tests": []
+   },
+   {
+    "case": "unchanged-root-lib",
+    "repeat": 2,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 0.43,
+    "cargoBuildSeconds": 0.39,
+    "compiled": [],
+    "tests": []
+   },
+   {
+    "case": "unchanged-root-lib",
+    "repeat": 3,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 0.42,
+    "cargoBuildSeconds": 0.38,
+    "compiled": [],
+    "tests": []
+   },
+   {
+    "case": "issue-rule/own-tests",
+    "repeat": 1,
+    "command": "cargo test --locked --offline --lib -- issue_validation::",
+    "exit": 0,
+    "wallSeconds": 50.29,
+    "cargoBuildSeconds": 49.63,
+    "compiled": [
+     "akra-ade"
+    ],
+    "tests": [
+     [
+      "ok",
+      "12"
+     ]
+    ]
+   },
+   {
+    "case": "issue-rule/own-tests",
+    "repeat": 2,
+    "command": "cargo test --locked --offline --lib -- issue_validation::",
+    "exit": 0,
+    "wallSeconds": 38.59,
+    "cargoBuildSeconds": 37.9,
+    "compiled": [
+     "akra-ade"
+    ],
+    "tests": [
+     [
+      "ok",
+      "12"
+     ]
+    ]
+   },
+   {
+    "case": "issue-rule/own-tests",
+    "repeat": 3,
+    "command": "cargo test --locked --offline --lib -- issue_validation::",
+    "exit": 0,
+    "wallSeconds": 47.59,
+    "cargoBuildSeconds": 46.83,
+    "compiled": [
+     "akra-ade"
+    ],
+    "tests": [
+     [
+      "ok",
+      "12"
+     ]
+    ]
+   },
+   {
+    "case": "issue-rule/reset",
+    "repeat": 0,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 41.06,
+    "cargoBuildSeconds": 41.01,
+    "compiled": [
+     "akra-ade"
+    ],
+    "tests": []
+   },
+   {
+    "case": "git-adapter/own-tests",
+    "repeat": 1,
+    "command": "cargo test --locked --offline --lib -- task_verification::",
+    "exit": 0,
+    "wallSeconds": 188.08,
+    "cargoBuildSeconds": 39.99,
+    "compiled": [
+     "akra-ade"
+    ],
+    "tests": [
+     [
+      "ok",
+      "52"
+     ]
+    ]
+   },
+   {
+    "case": "git-adapter/own-tests",
+    "repeat": 2,
+    "command": "cargo test --locked --offline --lib -- task_verification::",
+    "exit": 0,
+    "wallSeconds": 186.28,
+    "cargoBuildSeconds": 46.38,
+    "compiled": [
+     "akra-ade"
+    ],
+    "tests": [
+     [
+      "ok",
+      "52"
+     ]
+    ]
+   },
+   {
+    "case": "git-adapter/own-tests",
+    "repeat": 3,
+    "command": "cargo test --locked --offline --lib -- task_verification::",
+    "exit": 0,
+    "wallSeconds": 248.63,
+    "cargoBuildSeconds": 71.0,
+    "compiled": [
+     "akra-ade"
+    ],
+    "tests": [
+     [
+      "ok",
+      "52"
+     ]
+    ]
+   },
+   {
+    "case": "git-adapter/reset",
+    "repeat": 0,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 87.16,
+    "cargoBuildSeconds": 87.0,
+    "compiled": [
+     "akra-ade"
+    ],
+    "tests": []
+   },
+   {
+    "case": "shared-domain/own-tests",
+    "repeat": 1,
+    "command": "cargo test --locked --offline --lib -- domain::parallel_mode::",
+    "exit": 0,
+    "wallSeconds": 59.38,
+    "cargoBuildSeconds": 58.48,
+    "compiled": [
+     "akra-ade"
+    ],
+    "tests": [
+     [
+      "ok",
+      "77"
+     ]
+    ]
+   },
+   {
+    "case": "shared-domain/own-tests",
+    "repeat": 2,
+    "command": "cargo test --locked --offline --lib -- domain::parallel_mode::",
+    "exit": 0,
+    "wallSeconds": 64.2,
+    "cargoBuildSeconds": 63.0,
+    "compiled": [
+     "akra-ade"
+    ],
+    "tests": [
+     [
+      "ok",
+      "77"
+     ]
+    ]
+   },
+   {
+    "case": "shared-domain/own-tests",
+    "repeat": 3,
+    "command": "cargo test --locked --offline --lib -- domain::parallel_mode::",
+    "exit": 0,
+    "wallSeconds": 54.13,
+    "cargoBuildSeconds": 53.35,
+    "compiled": [
+     "akra-ade"
+    ],
+    "tests": [
+     [
+      "ok",
+      "77"
+     ]
+    ]
+   },
+   {
+    "case": "shared-domain/reset",
+    "repeat": 0,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 45.37,
+    "cargoBuildSeconds": 45.31,
+    "compiled": [
+     "akra-ade"
+    ],
+    "tests": []
+   }
+  ]
+ },
+ "after": {
+  "sha": "c647b11f723be0b3b542c9535c5a6c9775645898",
+  "targetBytes": 9802216741,
+  "rows": [
+   {
+    "case": "cold-root-lib",
+    "repeat": 1,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 163.31,
+    "cargoBuildSeconds": 163.0,
+    "compiled": [
+     "akra-verification",
+     "akra-issue-core",
+     "akra-native",
+     "akra-domain",
+     "akra-verification-native",
+     "akra-platform",
+     "akra-ports",
+     "akra-services",
+     "akra-outbound",
+     "akra-ade"
+    ],
+    "tests": []
+   },
+   {
+    "case": "unchanged-root-lib",
+    "repeat": 1,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 0.42,
+    "cargoBuildSeconds": 0.38,
+    "compiled": [],
+    "tests": []
+   },
+   {
+    "case": "unchanged-root-lib",
+    "repeat": 2,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 0.4,
+    "cargoBuildSeconds": 0.36,
+    "compiled": [],
+    "tests": []
+   },
+   {
+    "case": "unchanged-root-lib",
+    "repeat": 3,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 0.42,
+    "cargoBuildSeconds": 0.38,
+    "compiled": [],
+    "tests": []
+   },
+   {
+    "case": "issue-rule/prepare-crate",
+    "repeat": 0,
+    "command": "cargo test --locked --offline --lib -p akra-issue-core --no-run",
+    "exit": 0,
+    "wallSeconds": 9.91,
+    "cargoBuildSeconds": 9.88,
+    "compiled": [
+     "akra-issue-core"
+    ],
+    "tests": []
+   },
+   {
+    "case": "issue-rule/own-tests",
+    "repeat": 1,
+    "command": "cargo test --locked --offline --lib -p akra-issue-core -- issue_validation::",
+    "exit": 0,
+    "wallSeconds": 1.16,
+    "cargoBuildSeconds": 0.93,
+    "compiled": [
+     "akra-issue-core"
+    ],
+    "tests": [
+     [
+      "ok",
+      "7"
+     ]
+    ]
+   },
+   {
+    "case": "issue-rule/root-lib-after",
+    "repeat": 1,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 29.12,
+    "cargoBuildSeconds": 29.08,
+    "compiled": [
+     "akra-issue-core",
+     "akra-domain",
+     "akra-platform",
+     "akra-ports",
+     "akra-services",
+     "akra-outbound",
+     "akra-ade"
+    ],
+    "tests": []
+   },
+   {
+    "case": "issue-rule/own-tests",
+    "repeat": 2,
+    "command": "cargo test --locked --offline --lib -p akra-issue-core -- issue_validation::",
+    "exit": 0,
+    "wallSeconds": 1.28,
+    "cargoBuildSeconds": 1.04,
+    "compiled": [
+     "akra-issue-core"
+    ],
+    "tests": [
+     [
+      "ok",
+      "7"
+     ]
+    ]
+   },
+   {
+    "case": "issue-rule/root-lib-after",
+    "repeat": 2,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 29.87,
+    "cargoBuildSeconds": 29.83,
+    "compiled": [
+     "akra-issue-core",
+     "akra-domain",
+     "akra-platform",
+     "akra-ports",
+     "akra-outbound",
+     "akra-services",
+     "akra-ade"
+    ],
+    "tests": []
+   },
+   {
+    "case": "issue-rule/own-tests",
+    "repeat": 3,
+    "command": "cargo test --locked --offline --lib -p akra-issue-core -- issue_validation::",
+    "exit": 0,
+    "wallSeconds": 1.31,
+    "cargoBuildSeconds": 1.03,
+    "compiled": [
+     "akra-issue-core"
+    ],
+    "tests": [
+     [
+      "ok",
+      "7"
+     ]
+    ]
+   },
+   {
+    "case": "issue-rule/root-lib-after",
+    "repeat": 3,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 28.75,
+    "cargoBuildSeconds": 28.7,
+    "compiled": [
+     "akra-issue-core",
+     "akra-domain",
+     "akra-platform",
+     "akra-ports",
+     "akra-outbound",
+     "akra-services",
+     "akra-ade"
+    ],
+    "tests": []
+   },
+   {
+    "case": "issue-rule/reset",
+    "repeat": 0,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 28.35,
+    "cargoBuildSeconds": 28.3,
+    "compiled": [
+     "akra-issue-core",
+     "akra-domain",
+     "akra-platform",
+     "akra-ports",
+     "akra-outbound",
+     "akra-services",
+     "akra-ade"
+    ],
+    "tests": []
+   },
+   {
+    "case": "git-adapter/prepare-crate",
+    "repeat": 0,
+    "command": "cargo test --locked --offline --lib -p akra-outbound --no-run",
+    "exit": 0,
+    "wallSeconds": 82.79,
+    "cargoBuildSeconds": 82.0,
+    "compiled": [
+     "akra-verification",
+     "akra-issue-core",
+     "akra-domain",
+     "akra-native",
+     "akra-verification-native",
+     "akra-platform",
+     "akra-ports",
+     "akra-outbound"
+    ],
+    "tests": []
+   },
+   {
+    "case": "git-adapter/own-tests",
+    "repeat": 1,
+    "command": "cargo test --locked --offline --lib -p akra-outbound -- task_verification::",
+    "exit": 0,
+    "wallSeconds": 18.21,
+    "cargoBuildSeconds": 11.53,
+    "compiled": [
+     "akra-outbound"
+    ],
+    "tests": [
+     [
+      "ok",
+      "5"
+     ]
+    ]
+   },
+   {
+    "case": "git-adapter/root-lib-after",
+    "repeat": 1,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 24.96,
+    "cargoBuildSeconds": 24.91,
+    "compiled": [
+     "akra-outbound",
+     "akra-ade"
+    ],
+    "tests": []
+   },
+   {
+    "case": "git-adapter/own-tests",
+    "repeat": 2,
+    "command": "cargo test --locked --offline --lib -p akra-outbound -- task_verification::",
+    "exit": 0,
+    "wallSeconds": 21.26,
+    "cargoBuildSeconds": 14.52,
+    "compiled": [
+     "akra-outbound"
+    ],
+    "tests": [
+     [
+      "ok",
+      "5"
+     ]
+    ]
+   },
+   {
+    "case": "git-adapter/root-lib-after",
+    "repeat": 2,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 22.9,
+    "cargoBuildSeconds": 22.84,
+    "compiled": [
+     "akra-outbound",
+     "akra-ade"
+    ],
+    "tests": []
+   },
+   {
+    "case": "git-adapter/own-tests",
+    "repeat": 3,
+    "command": "cargo test --locked --offline --lib -p akra-outbound -- task_verification::",
+    "exit": 0,
+    "wallSeconds": 19.31,
+    "cargoBuildSeconds": 12.83,
+    "compiled": [
+     "akra-outbound"
+    ],
+    "tests": [
+     [
+      "ok",
+      "5"
+     ]
+    ]
+   },
+   {
+    "case": "git-adapter/root-lib-after",
+    "repeat": 3,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 24.46,
+    "cargoBuildSeconds": 24.41,
+    "compiled": [
+     "akra-outbound",
+     "akra-ade"
+    ],
+    "tests": []
+   },
+   {
+    "case": "git-adapter/reset",
+    "repeat": 0,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 23.27,
+    "cargoBuildSeconds": 23.21,
+    "compiled": [
+     "akra-outbound",
+     "akra-ade"
+    ],
+    "tests": []
+   },
+   {
+    "case": "shared-domain/prepare-crate",
+    "repeat": 0,
+    "command": "cargo test --locked --offline --lib -p akra-domain --no-run",
+    "exit": 0,
+    "wallSeconds": 23.71,
+    "cargoBuildSeconds": 23.67,
+    "compiled": [
+     "akra-issue-core",
+     "akra-verification",
+     "akra-domain"
+    ],
+    "tests": []
+   },
+   {
+    "case": "shared-domain/own-tests",
+    "repeat": 1,
+    "command": "cargo test --locked --offline --lib -p akra-domain -- domain::parallel_mode::",
+    "exit": 0,
+    "wallSeconds": 8.72,
+    "cargoBuildSeconds": 8.16,
+    "compiled": [
+     "akra-domain"
+    ],
+    "tests": [
+     [
+      "ok",
+      "77"
+     ]
+    ]
+   },
+   {
+    "case": "shared-domain/root-lib-after",
+    "repeat": 1,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 51.93,
+    "cargoBuildSeconds": 51.86,
+    "compiled": [
+     "akra-domain",
+     "akra-platform",
+     "akra-ports",
+     "akra-outbound",
+     "akra-services",
+     "akra-ade"
+    ],
+    "tests": []
+   },
+   {
+    "case": "shared-domain/own-tests",
+    "repeat": 2,
+    "command": "cargo test --locked --offline --lib -p akra-domain -- domain::parallel_mode::",
+    "exit": 0,
+    "wallSeconds": 10.74,
+    "cargoBuildSeconds": 10.09,
+    "compiled": [
+     "akra-domain"
+    ],
+    "tests": [
+     [
+      "ok",
+      "77"
+     ]
+    ]
+   },
+   {
+    "case": "shared-domain/root-lib-after",
+    "repeat": 2,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 48.59,
+    "cargoBuildSeconds": 48.52,
+    "compiled": [
+     "akra-domain",
+     "akra-platform",
+     "akra-ports",
+     "akra-services",
+     "akra-outbound",
+     "akra-ade"
+    ],
+    "tests": []
+   },
+   {
+    "case": "shared-domain/own-tests",
+    "repeat": 3,
+    "command": "cargo test --locked --offline --lib -p akra-domain -- domain::parallel_mode::",
+    "exit": 0,
+    "wallSeconds": 7.14,
+    "cargoBuildSeconds": 6.42,
+    "compiled": [
+     "akra-domain"
+    ],
+    "tests": [
+     [
+      "ok",
+      "77"
+     ]
+    ]
+   },
+   {
+    "case": "shared-domain/root-lib-after",
+    "repeat": 3,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 28.72,
+    "cargoBuildSeconds": 28.67,
+    "compiled": [
+     "akra-domain",
+     "akra-platform",
+     "akra-ports",
+     "akra-outbound",
+     "akra-services",
+     "akra-ade"
+    ],
+    "tests": []
+   },
+   {
+    "case": "shared-domain/reset",
+    "repeat": 0,
+    "command": "cargo test --locked --offline --lib --no-run",
+    "exit": 0,
+    "wallSeconds": 41.37,
+    "cargoBuildSeconds": 41.3,
+    "compiled": [
+     "akra-domain",
+     "akra-platform",
+     "akra-ports",
+     "akra-outbound",
+     "akra-services",
+     "akra-ade"
+    ],
+    "tests": []
+   }
+  ]
+ }
+}
