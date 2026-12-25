@@ -432,19 +432,9 @@ is correlated to the exact turn, workspace, thread, and review; composition perf
 idempotent Review Center write off the TUI thread. Late failures are shown only while that
 conversation identity is still current, so an older write cannot add an error to a new conversation.
 
-GitHub review setup and polling are core-correlated. The TUI bootstrap parses the environment and
-process configuration into `Pending` and hands the resulting `GithubReviewPollingSettings` to
-composition; it performs no Git, credential, process, or network discovery and never starts the
-setup. The runtime host (`NativeClientRuntime`) dispatches `SetupGithubReviewPolling` after the
-startup checks succeed, once per workspace: the planning workspace the client last reported, or the
-startup workspace when no client reports one. Core owns the monotonic
-setup generation, exact workspace correlation, identical-request coalescing, target admission,
-successful poll cursor, and stale/duplicate completion rules. A newer workspace setup invalidates
-the prior service, target, cursor, and in-flight poll, including A→B→A races. Composition performs
-branch discovery and service construction off the TUI thread and retains one service only for the
-exact accepted setup correlation; a poll cannot use another generation's service. Core schedules
-polls from the host `CoreInput::Tick`; the TUI owns `Pending` / `Discovering` / `Active` /
-`Disabled` / `SetupError` presentation only.
+A defensive pull request review starts one time, when the user registers a pull request from its
+creation offer. The offer service claims the review in its journal before the start, and composition
+runs `PrReviewService` on a worker, so the kernel thread reads no credential, Git state, or network.
 
 An accepted post-turn completion updates the core planning-runtime projection in the same
 correlated dispatch. Core normalizes the evaluator's pause, budget, stop-rule, and continuation

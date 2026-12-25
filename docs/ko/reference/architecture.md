@@ -292,19 +292,9 @@ turn, workspace, thread, review와 correlation되며, composition이 기존 idem
 TUI thread 밖에서 실행합니다. 지연된 실패는 해당 conversation identity가 여전히 현재일 때만
 표시되므로 이전 write의 오류가 새 conversation에 추가되지 않습니다.
 
-GitHub review setup과 polling도 core-correlated 작업입니다. TUI bootstrap은 환경 값과 process
-설정을 `Pending`으로 파싱하고, 그 결과인 `GithubReviewPollingSettings`를 composition에 넘깁니다.
-TUI는 Git, credential, process, network discovery를 실행하지 않고 setup도 시작하지 않습니다.
-Runtime host(`NativeClientRuntime`)가 startup check 성공 뒤 workspace마다 한 번
-`SetupGithubReviewPolling`을 보냅니다. Workspace는 client가 마지막으로 알린 planning workspace이고,
-알린 값이 없으면 startup workspace입니다. Core는 단조 증가 setup generation, 정확한
-workspace correlation, 동일 요청 coalescing, target 승인, 성공한 poll cursor, stale/duplicate
-completion 규칙을 소유합니다. 새 workspace setup은 A→B→A race를 포함해 이전 service, target,
-cursor, 진행 중 poll을 모두 무효화합니다. Composition은 TUI thread 밖에서 branch discovery와
-service 구성을 실행하고 정확히 승인된 setup correlation 하나의 service만 보관하므로 다른
-generation의 service로 poll할 수 없습니다. Poll 시각은 Core가 host `CoreInput::Tick`으로
-정합니다. TUI에는 `Pending` / `Discovering` / `Active` / `Disabled` / `SetupError` 표현만
-남습니다.
+PR 방어 리뷰는 사용자가 생성 제안에서 pull request를 등록할 때 한 번 시작합니다. 제안 service가 시작 전에
+journal에 리뷰를 적고, composition이 `PrReviewService`를 worker에서 실행합니다. 그래서 kernel thread는
+credential, Git, network를 읽지 않습니다.
 
 Session rename도 core-correlated single-flight 작업입니다. TUI는 Core가 exact correlation과 함께
 accepted admission을 반환한 뒤에만 pending 상태로 진입합니다. Active rename, catalog load,
