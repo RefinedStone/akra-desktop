@@ -60,6 +60,9 @@ impl Goal {
         self.index -= 1;
         self.report = self.checkpoints.pop();
         let task = &self.tasks[self.index];
+        if let Some(step) = self.verified_steps.iter().find(|v| v.task_id == task.id) {
+            self.changes = step.changes.clone();
+        }
         self.verified_steps.retain(|v| v.task_id != task.id);
         self.verified_checkpoint_at = None;
         self.hold_unfinished_goal(now);
@@ -184,6 +187,7 @@ impl Goal {
                 checkpoint: self.report.take().unwrap_or_default(),
                 resumes: std::mem::take(&mut self.resumes),
                 repairs: std::mem::take(&mut self.repairs),
+                changes: self.changes.take(),
             });
             self.verification = None;
             self.change(Phase::Queued, "현재 단계 보류 · 독립 단계 먼저 진행", now);

@@ -1,0 +1,239 @@
+//! `changes-only:` (#3706): the kernel compares the files itself and never trusts the report.
+use super::*;
+use std::collections::BTreeMap;
+
+/// A workspace whose tree ID is its whole content.
+#[derive(Clone, Default)]
+struct Files(
+    Arc<Mutex<BTreeMap<String, String>>>,
+    Arc<Mutex<Option<Evidence>>>,
+);
+
+impl Files {
+    fn write(&self, path: &str, text: &str) {
+        self.0.lock().unwrap().insert(path.into(), text.into());
+    }
+    fn remove(&self, path: &str) {
+        self.0.lock().unwrap().remove(path);
+    }
+    fn refuse(&self, reason: Option<Evidence>) {
+        *self.1.lock().unwrap() = reason;
+    }
+    fn host(&self, j: &Journal) -> GoalService {
+        GoalService::new(Box::new(j.clone()), Box::new(self.clone()))
+    }
+}
+
+impl GoalVerifierPort for Files {
+    fn verify(
+        &self,
+        room: &Room,
+        task: &Task,
+        attempt: VerifyGoalAttempt<'_>,
+        report: &str,
+    ) -> VerificationEvidence {
+        if !task.limits_changes() {
+            return Verifier.verify(room, task, attempt, report);
+        }
+        let mut facts = test_evidence(attempt.changes.clone());
+        facts.criteria.push(CriterionVerification {
+            index: 0,
+            source: CriterionSource::WorkspaceFile,
+            status: (&attempt.changes).into(),
+        });
+        facts
+    }
+    fn workspace_tree(&self, _: &Room) -> Result<String, Evidence> {
+        match self.1.lock().unwrap().clone() {
+            Some(reason) => Err(reason),
+            None => Ok(json!(*self.0.lock().unwrap()).to_string()),
+        }
+    }
+    fn changed_paths(&self, _: &Room, from: &str, to: &str) -> Result<Vec<String>, Evidence> {
+        let read = |tree: &str| -> BTreeMap<String, String> { serde_json::from_str(tree).unwrap() };
+        let (from, to) = (read(from), read(to));
+        let paths: std::collections::BTreeSet<_> = from.keys().chain(to.keys()).collect();
+        Ok(paths
+            .into_iter()
+            .filter(|path| from.get(*path) != to.get(*path))
+            .cloned()
+            .collect())
+    }
+}
+
+/// An automatic, verified goal whose step `T1` may change only `src`. Its first request was sent.
+fn start(files: &Files, tasks: &serde_json::Value) -> (Journal, Driver) {
+    let (j, mut d) = (Journal::default(), Driver::default());
+    let host = files.host(&j);
+    let plan = json!({"action":"plan","threadId":"t","requestId":"one","goal":"test","auto":true,"verified":true});
+    host.control(&mut d, &plan, 1).unwrap();
+    host.tick(&mut d, 2).unwrap();
+    d.answer = Some(tasks.to_string());
+    host.tick(&mut d, 3).unwrap();
+    host.tick(&mut d, 4).unwrap();
+    (j, d)
+}
+
+fn limited_tasks() -> serde_json::Value {
+    let mut tasks = proposed_tasks();
+    tasks[0]["acceptanceCriteria"] = json!(["changes-only:src/, docs/goals.md"]);
+    tasks
+}
+
+#[test]
+fn a_change_outside_the_allowed_paths_is_repaired_and_earlier_work_is_not_counted() {
+    let files = Files::default();
+    files.write("notes.txt", "the user's own draft");
+    let (j, mut d) = start(&files, &limited_tasks());
+    let host = files.host(&j);
+    assert!(d.sends[0].1.contains("changes-only:경로"));
+    assert!(d.sends[1].1.contains(r#""startTree""#));
+    assert_eq!(j.load().unwrap().required_schema(), GOAL_BOOK_SCHEMA);
+
+    files.write("src/a.rs", "new");
+    files.write("srcs/b.rs", "outside");
+    report(&mut d, "T1", "done", "ready");
+    host.tick(&mut d, 5).unwrap();
+    let g = item(&j);
+    assert_eq!((g.phase, g.index, g.repairs), (Phase::Queued, 0, 1));
+    let event = g.events.iter().find(|e| e.message.contains("srcs/b.rs"));
+    let event = &event.expect("the outside path is recorded").message;
+    assert!(event.contains("1개 · srcs/b.rs ·"));
+
+    host.tick(&mut d, 6).unwrap();
+    assert!(d.sends[2].1.contains("srcs/b.rs"), "{}", d.sends[2].1);
+    files.remove("srcs/b.rs");
+    report(&mut d, "T1", "done", "ready");
+    host.tick(&mut d, 7).unwrap();
+    let g = item(&j);
+    assert_eq!(g.index, 1, "{}", g.reason);
+    let spans = &g.verified_steps[0].changes.as_ref().unwrap().spans;
+    assert_eq!(spans.len(), 1);
+    assert!(spans[0].from.contains("notes.txt") && !spans[0].from.contains("src/a.rs"));
+}
+
+#[test]
+fn a_done_report_without_a_changed_file_does_not_complete_the_step() {
+    let files = Files::default();
+    let (j, mut d) = start(&files, &limited_tasks());
+    report(&mut d, "T1", "done", "ready");
+    files.host(&j).tick(&mut d, 5).unwrap();
+    let g = item(&j);
+    assert_eq!((g.phase, g.index, g.repairs), (Phase::Queued, 0, 1));
+}
+
+#[test]
+fn a_step_that_waited_is_not_blamed_for_the_step_that_ran_in_between() {
+    let files = Files::default();
+    let mut tasks = limited_tasks();
+    tasks[1]["dependsOn"] = json!([]);
+    tasks[1]["acceptanceCriteria"] = json!(["changes-only:docs"]);
+    let (j, mut d) = start(&files, &tasks);
+    let host = files.host(&j);
+    files.write("src/a.rs", "half");
+    files.write("stray.txt", "from T1");
+    let question = r#"{"question":"Which target?","blockScope":"task"}"#;
+    report(&mut d, "T1", "blocked", question);
+    host.tick(&mut d, 5).unwrap();
+    host.tick(&mut d, 6).unwrap();
+    assert_eq!(item(&j).tasks[0].id, "T2", "{}", item(&j).reason);
+    files.write("docs/b.md", "from T2");
+    report(&mut d, "T2", "done", "ready");
+    host.tick(&mut d, 7).unwrap();
+    let g = item(&j);
+    assert_eq!((g.index, g.phase), (1, Phase::Blocked), "{}", g.reason);
+
+    let revision = g.revision;
+    let reply = json!({"action":"answer","id":"one","revision":revision,"confirmed":true,"answer":"this one"});
+    host.control(&mut d, &reply, 8).unwrap();
+    host.tick(&mut d, 9).unwrap();
+    report(&mut d, "T1", "done", "ready");
+    host.tick(&mut d, 10).unwrap();
+    let g = item(&j);
+    let event = &g
+        .events
+        .iter()
+        .rfind(|e| e.message.contains("허용 경로 밖"));
+    let event = &event.expect("T1 left a stray file").message;
+    assert!(event.contains("stray.txt") && !event.contains("docs/b.md"));
+    host.tick(&mut d, 11).unwrap();
+    files.remove("stray.txt");
+    report(&mut d, "T1", "done", "ready");
+    host.tick(&mut d, 12).unwrap();
+    assert_eq!(item(&j).index, 2, "{}", item(&j).reason);
+}
+
+#[test]
+fn a_step_is_not_sent_before_its_start_is_saved() {
+    let files = Files::default();
+    let (j, mut d) = (Journal::default(), Driver::default());
+    let host = files.host(&j);
+    proposed(&j, &mut d, &limited_tasks().to_string());
+    action(&host, &mut d, &j, "approve");
+    files.refuse(Some(Evidence::Pending));
+    host.tick(&mut d, 12).unwrap();
+    assert_eq!((item(&j).phase, d.sends.len()), (Phase::Queued, 1));
+    files.refuse(Some(Evidence::NeedsReview));
+    host.tick(&mut d, 13).unwrap();
+    assert_eq!((item(&j).phase, d.sends.len()), (Phase::Paused, 1));
+    files.refuse(None);
+    action(&host, &mut d, &j, "resume");
+    host.tick(&mut d, 14).unwrap();
+    assert_eq!((item(&j).phase, d.sends.len()), (Phase::Running, 2));
+}
+
+#[test]
+fn a_person_cannot_confirm_a_step_after_its_files_changed_again() {
+    let files = Files::default();
+    let mut tasks = limited_tasks();
+    tasks[0]["acceptanceCriteria"] = json!(["changes-only:src", "looks right"]);
+    let (j, mut d) = start(&files, &tasks);
+    let host = files.host(&j);
+    files.write("src/a.rs", "new");
+    report(&mut d, "T1", "done", "ready");
+    let mut book = j.load().unwrap();
+    let g = &mut book.goals[0];
+    g.last = g.active.take();
+    g.host_evidence = HostEvidence::Settled;
+    g.execution = None;
+    g.change(Phase::Verify, "검증 결과와 완료 기준을 직접 확인하세요", 5);
+    j.save(&mut book).unwrap();
+    let confirm = |d: &mut Driver| {
+        let revision = item(&j).revision;
+        let p = json!({"action":"confirm","id":"one","revision":revision,"confirmed":true});
+        host.control(d, &p, 6)
+    };
+    files.write("other.rs", "later");
+    assert!(confirm(&mut d).is_err());
+    files.remove("other.rs");
+    confirm(&mut d).unwrap();
+    assert_eq!(item(&j).index, 1);
+}
+
+#[test]
+fn a_plan_with_a_path_that_leaves_the_repository_is_refused() {
+    for (criteria, valid) in [
+        (json!(["changes-only:src/goals/,docs/a b.md"]), true),
+        (json!(["changes-only:.github/workflows"]), true),
+        (json!(["changes-only:"]), false),
+        (json!(["changes-only:src,,docs"]), false),
+        (json!(["changes-only:../other"]), false),
+        (json!(["changes-only:/etc"]), false),
+        (json!(["changes-only:C:/work"]), false),
+        (json!(["changes-only:src/.GIT/hooks"]), false),
+        (json!(["changes-only:src", "changes-only:docs"]), false),
+    ] {
+        let mut tasks = proposed_tasks();
+        tasks[0]["acceptanceCriteria"] = criteria.clone();
+        let (j, mut d) = (Journal::default(), Driver::default());
+        proposed(&j, &mut d, &tasks.to_string());
+        let host = service(&j);
+        let revision = item(&j).revision;
+        let approve = json!({"action":"approve","id":"one","revision":revision});
+        assert_eq!(
+            host.control(&mut d, &approve, 6).is_ok(),
+            valid,
+            "{criteria}"
+        );
+    }
+}

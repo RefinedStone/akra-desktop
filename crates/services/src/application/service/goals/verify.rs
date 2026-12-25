@@ -325,6 +325,7 @@ impl GoalService {
             || g.verification
                 .as_ref()
                 .is_some_and(|record| record.attempt == g.sequence);
+        let changes = super::changes::check(self.verifier.as_ref(), task, g.changes.as_ref(), room);
         let facts = self.verifier.verify(
             room,
             task,
@@ -338,6 +339,7 @@ impl GoalService {
                     .and_then(|record| record.source.as_ref()),
                 now,
                 accept_user_review: g.accepts_user_review(),
+                changes: changes.clone(),
             },
             g.report.as_deref().unwrap_or_default(),
         );
@@ -372,6 +374,9 @@ impl GoalService {
             g.pending_evidence = false;
             g.change(Phase::Blocked, "PR 연결 필요 · 자동 보완 중단", now);
             return;
+        }
+        if let (Evidence::Fail(_), Evidence::Fail(reason)) = (&evidence, &changes) {
+            g.record_event(EventKind::Verification, reason, now);
         }
         let result = match &evidence {
             Evidence::Pass if !incomplete => VerificationResult::Passed,

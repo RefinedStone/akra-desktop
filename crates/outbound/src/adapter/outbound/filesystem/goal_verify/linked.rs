@@ -42,27 +42,31 @@ const MAX_CACHED_REQUESTS: usize = 16;
 
 /// 브랜치가 없거나 Git 상태 때문에 거절된 작업 폴더는 다시 읽어도 같다.
 /// 끝없이 다시 확인하지 않고 사용자에게 넘긴다.
-fn workspace_source(workspace: &str) -> Result<TaskEvidenceTree, Evidence> {
+pub(super) fn workspace_source(workspace: &str) -> Result<TaskEvidenceTree, Evidence> {
     let Ok(Some(current)) = GitRepositoryStateAdapter.repository_state(workspace) else {
         return Err(Evidence::Pending);
     };
     let Some(branch) = current.branch.as_deref() else {
         return Err(Evidence::NeedsReview);
     };
-    match snapshot_parallel_worker_tree(ParallelWorkerTreeRequest {
+    let snapshot = evidence(snapshot_parallel_worker_tree(ParallelWorkerTreeRequest {
         workspace_directory: workspace,
         expected_branch_name: branch,
         expected_base_commit_sha: &current.head,
         expected_head_commit_sha: &current.head,
-    }) {
-        Ok(snapshot) => Ok(TaskEvidenceTree {
-            head_commit_sha: snapshot.head_commit_sha,
-            tree_sha: snapshot.tree_sha,
-            worktree_clean: snapshot.worktree_clean,
-        }),
-        Err(WorktreeError::Refused(_)) => Err(Evidence::NeedsReview),
-        Err(WorktreeError::Failed(_)) => Err(Evidence::Pending),
-    }
+    }))?;
+    Ok(TaskEvidenceTree {
+        head_commit_sha: snapshot.head_commit_sha,
+        tree_sha: snapshot.tree_sha,
+        worktree_clean: snapshot.worktree_clean,
+    })
+}
+
+pub(super) fn evidence<T>(result: Result<T, WorktreeError>) -> Result<T, Evidence> {
+    result.map_err(|error| match error {
+        WorktreeError::Refused(_) => Evidence::NeedsReview,
+        WorktreeError::Failed(_) => Evidence::Pending,
+    })
 }
 
 pub(super) fn matches_source(expected: &TaskEvidenceTree, current: &TaskEvidenceTree) -> bool {

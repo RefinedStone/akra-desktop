@@ -1,12 +1,13 @@
 //! Only explicitly approved, workspace-relative predicates. Never run a model-supplied command.
+use crate::adapter::outbound::git::parallel_worker_commit::changed_tree_paths;
 use crate::application::port::outbound::github_pr_validation_port::{
     GithubPrValidationError, GithubPrValidationObservationRequest, GithubPrValidationSnapshot,
 };
 use crate::application::port::outbound::goal_port::{GoalVerifierPort, VerifyGoalAttempt};
 use crate::application::port::task_evidence_projection::TaskEvidencePlanningSnapshot;
 use crate::domain::goal::{
-    CriterionSource, CriterionVerification, Evidence, GoalVerificationSource, Room, Task,
-    VerificationEvidence,
+    CHANGES_ONLY, CriterionSource, CriterionVerification, Evidence, GoalVerificationSource, Room,
+    Task, VerificationEvidence,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -87,6 +88,8 @@ impl GoalVerifierPort for WorkspaceVerifier {
                         CriterionSource::WorkspaceFile,
                         root.map_or(Evidence::NeedsReview, |root| check(root, criterion)),
                     )
+                } else if criterion.starts_with(CHANGES_ONLY) {
+                    (CriterionSource::WorkspaceFile, attempt.changes.clone())
                 } else if let Some((task_id, criterion_id)) = criterion
                     .strip_prefix("host-check:")
                     .and_then(|arg| arg.split_once(':'))
@@ -201,6 +204,16 @@ impl GoalVerifierPort for WorkspaceVerifier {
         local_root(room).is_some()
             && linked::current_source(&room.cwd, source.github_repository.is_some()).as_ref()
                 == Ok(source)
+    }
+
+    fn workspace_tree(&self, room: &Room) -> Result<String, Evidence> {
+        local_root(room).ok_or(Evidence::NeedsReview)?;
+        Ok(linked::workspace_source(&room.cwd)?.tree_sha)
+    }
+
+    fn changed_paths(&self, room: &Room, from: &str, to: &str) -> Result<Vec<String>, Evidence> {
+        local_root(room).ok_or(Evidence::NeedsReview)?;
+        linked::evidence(changed_tree_paths(&room.cwd, from, to))
     }
 
     fn artifact_digest(&self, room: &Room, task: &Task) -> Option<String> {
@@ -381,6 +394,79 @@ fn a_worktree_that_git_state_blocks_asks_the_user_instead_of_waiting() {
 }
 
 #[test]
+fn changed_paths_cover_every_way_a_step_can_change_a_file() {
+    let repository = crate::test_utils::platform_safe_temp_dir()
+        .join(format!("goal-changes-{:x}", rand::random::<u128>()));
+    fs::create_dir_all(repository.join("src")).unwrap();
+    let git = |args: &[&str]| {
+        let output = crate::test_utils::git_command()
+            .arg("-C")
+            .arg(&repository)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    };
+    let write = |path: &str, text: &str| fs::write(repository.join(path), text).unwrap();
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "user.email", "test@example.invalid"]);
+    write(".gitignore", "ignored\n");
+    for path in ["src/kept", "src/deleted", "src/renamed", "draft"] {
+        write(path, path);
+    }
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "base"]);
+    write("draft", "the user's own work");
+    write("untracked draft", "the user's own work");
+
+    let verifier = WorkspaceVerifier::new(|_, _| unreachable!(), |_, _| unreachable!());
+    let mut room = Room {
+        target: None,
+        thread_id: "task-test".into(),
+        host: "local".into(),
+        cwd: repository.to_string_lossy().into_owned(),
+        remote: false,
+        last: None,
+        busy: false,
+        backend: "fake".into(),
+    };
+    let start = verifier.workspace_tree(&room).unwrap();
+    assert_eq!(verifier.changed_paths(&room, &start, &start), Ok(vec![]));
+
+    write("src/committed", "new");
+    git(&["add", "src/committed"]);
+    git(&["commit", "-q", "-m", "step"]);
+    write("src/new 한글", "new");
+    write("ignored", "not compared");
+    fs::remove_file(repository.join("src/deleted")).unwrap();
+    fs::rename(
+        repository.join("src/renamed"),
+        repository.join("src/target"),
+    )
+    .unwrap();
+    let end = verifier.workspace_tree(&room).unwrap();
+    assert_eq!(
+        verifier.changed_paths(&room, &start, &end).unwrap(),
+        [
+            "src/committed",
+            "src/deleted",
+            "src/new 한글",
+            "src/renamed",
+            "src/target"
+        ]
+    );
+    let missing = "0123456789".repeat(4);
+    assert_eq!(
+        verifier.changed_paths(&room, &missing, &end),
+        Err(Evidence::NeedsReview)
+    );
+    room.remote = true;
+    assert_eq!(verifier.workspace_tree(&room), Err(Evidence::NeedsReview));
+    let _ = fs::remove_dir_all(&repository);
+}
+
+#[test]
 fn plan40_evidence_is_scoped_and_does_not_run_commands() {
     let p = std::env::temp_dir().join(format!("goal-test-{:x}", rand::random::<u128>()));
     fs::create_dir(&p).unwrap();
@@ -464,6 +550,7 @@ fn plan40_workspace_verification_reports_only_failed_criteria_for_repair() {
         expected_source: None,
         now: 2,
         accept_user_review: false,
+        changes: Evidence::NeedsReview,
     };
     assert_eq!(
         verifier
@@ -489,5 +576,21 @@ fn plan40_workspace_verification_reports_only_failed_criteria_for_repair() {
             .result,
         Evidence::Pass
     );
+    // The kernel compared the files. Full automation does not turn its answer into a pass.
+    task.acceptance_criteria = vec!["file:artifact".into(), "changes-only:src".into()];
+    for changes in [Evidence::NeedsReview, Evidence::Fail("outside".into())] {
+        let facts = verifier.verify(
+            &room,
+            &task,
+            VerifyGoalAttempt {
+                accept_user_review: true,
+                changes: changes.clone(),
+                ..attempt()
+            },
+            "all checks passed",
+        );
+        assert_eq!(facts.result, changes);
+        assert_eq!(facts.criteria[1].source, CriterionSource::WorkspaceFile);
+    }
     fs::remove_dir_all(root).unwrap();
 }

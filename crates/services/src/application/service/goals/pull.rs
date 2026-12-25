@@ -211,6 +211,12 @@ pub(super) fn reconcile(
             expected_source: None,
             now,
             accept_user_review: false,
+            changes: super::changes::check(
+                service.verifier.as_ref(),
+                task,
+                g.changes.as_ref(),
+                &room,
+            ),
         },
         "",
     );

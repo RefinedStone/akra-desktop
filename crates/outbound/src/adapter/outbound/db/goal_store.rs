@@ -231,8 +231,15 @@ fn a_rollback_never_rewrites_a_newer_goal_journal() {
     book.goals.push(goal);
     db.save(&mut book).unwrap();
     let stored = db.load().unwrap();
-    assert_eq!(stored.schema, GOAL_BOOK_SCHEMA);
+    assert_eq!(stored.schema, 2);
     assert!(stored.goals[0].verified);
+    // A binary that does not know `changes-only:` could pass it without a check.
+    book.goals[0].tasks = vec![crate::domain::goal::Task {
+        acceptance_criteria: vec!["changes-only:src".into()],
+        ..Default::default()
+    }];
+    db.save(&mut book).unwrap();
+    assert_eq!(db.load().unwrap().schema, GOAL_BOOK_SCHEMA);
 
     // A newer binary wrote a field this binary does not know.
     let newer = format!(

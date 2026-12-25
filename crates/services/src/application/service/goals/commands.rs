@@ -304,6 +304,16 @@ pub(super) fn apply(
                 "검증이 끝나거나 미충족 조건을 보완한 뒤 확인하세요."
             );
             let room = executor.room(&g.thread_id)?;
+            ensure!(
+                !g.tasks[g.index].limits_changes()
+                    || super::changes::check(
+                        service.verifier.as_ref(),
+                        &g.tasks[g.index],
+                        g.changes.as_ref(),
+                        &room,
+                    ) == Evidence::Pass,
+                "검증 뒤에 파일이 바뀌었습니다. 상태를 다시 확인하세요."
+            );
             super::handoff::finish_step(service.verifier.as_ref(), g, &room, now);
         }
         "rework" if g.phase == Verify && g.active.is_none() => {
