@@ -101,6 +101,31 @@ describe("next turn model settings", () => {
     settings.dispose();
   });
 
+  it("gives a refused choice back to the new-thread screen, asks for a wider permission again, and keeps a newer choice", async () => {
+    const settings = new NextTurnSettingsController(vi.fn().mockResolvedValue(page()), async () => ({ config: { approval_policy: "on-request", sandbox_mode: "workspace-write" } }));
+    settings.connectionChanged(true);
+    await settings.refresh();
+    await settings.loadDefaults("/w");
+    settings.setModel(NEW_THREAD, "model-a");
+    settings.setPolicy(NEW_THREAD, "sandbox", "readOnly");
+    const narrow = settings.snapshot(NEW_THREAD);
+    settings.adopt("t", narrow);
+    settings.giveBack(narrow);
+    expect(settings.prepare(NEW_THREAD).params).toEqual({ model: "model-a", effort: "low", sandboxPolicy: { type: "readOnly", networkAccess: false } });
+
+    settings.setPolicy(NEW_THREAD, "sandbox", "dangerFullAccess");
+    settings.confirmWiderPolicy(NEW_THREAD);
+    const wide = settings.snapshot(NEW_THREAD);
+    settings.adopt("t", wide);
+    settings.giveBack(wide);
+    expect(settings.needsPolicyConsent(NEW_THREAD)).toBe(true);
+    settings.reset(NEW_THREAD);
+    settings.setPolicy(NEW_THREAD, "sandbox", "readOnly");
+    settings.giveBack(wide);
+    expect(settings.snapshot(NEW_THREAD).policyDraft.sandbox).toBe("readOnly");
+    settings.dispose();
+  });
+
   it("does not replace a newer list with a late response", async () => {
     const old = deferred<unknown>(); const recent = deferred<unknown>();
     const list = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(recent.promise);
