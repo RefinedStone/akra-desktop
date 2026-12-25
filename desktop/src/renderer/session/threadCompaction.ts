@@ -169,7 +169,10 @@ export class ThreadCompactionController {
     }
   }
 
-  /** 자동 재요청 없이 공식 read로만 확인한다. 기존 마지막 턴 이후의 compact 턴을 증거로 쓴다. */
+  /**
+   * 자동 재요청 없이 공식 read로만 확인한다. 기존 마지막 턴 이후의 compact 턴을 증거로 쓴다.
+   * 턴은 요약으로, 항목은 그 턴의 것만 읽는다: 그림이 많은 대화의 턴을 모두 읽으면 메시지가 한도를 넘어 접속이 끊긴다.
+   */
   async refresh(threadId: string): Promise<void> {
     const operation = this.operations.get(threadId);
     if (!operation || this.snapshot(threadId).checking) return;
@@ -178,7 +181,7 @@ export class ThreadCompactionController {
     this.states.set(threadId, { ...this.snapshot(threadId), checking: true }); this.emit();
     try {
       const response = await this.withDeadline(this.runtime.request<unknown>("thread/turns/list", {
-        threadId, limit: 20, sortDirection: "desc", itemsView: "full",
+        threadId, limit: 20, sortDirection: "desc", itemsView: "summary",
       }));
       if (!this.current(operation, requestEpoch)) return;
       if (!object(response) || !Array.isArray(response.data)) { this.unknown(operation, "대화 기록에서 압축 결과를 확인하지 못했습니다."); return; }
@@ -186,12 +189,19 @@ export class ThreadCompactionController {
       let candidate = operation.turnId ? turns.find(turn => turn.id === operation.turnId) : undefined;
       if (!candidate && !operation.turnId) {
         const baseline = turns.findIndex(turn => turn.id === operation.baselineTurnId);
-        const after = baseline < 0 ? [] : turns.slice(baseline + 1).filter(turn => this.hasCompaction(turn));
+        const after: Record<string, unknown>[] = [];
+        for (const turn of baseline < 0 ? [] : turns.slice(baseline + 1)) if (await this.readCompaction(threadId, turn)) after.push(turn);
+        if (!this.current(operation, requestEpoch)) return;
         // 명확한 기준 턴과 새 압축 턴 하나가 있을 때만 결과를 회복한다.
-        if (after.length === 1) candidate = after[0];
+        if (after.length === 1) { candidate = after[0]; operation.compactionCompleted = true; }
       }
       if (!candidate || !text(candidate.id)) { this.unknown(operation, "요청한 압축의 턴을 특정하지 못했습니다. 중복 요청하지 않고 결과 불명으로 유지합니다."); return; }
       operation.turnId = text(candidate.id);
+      if (candidate.status === "completed" && !operation.compactionCompleted) {
+        const compacted = await this.readCompaction(threadId, candidate);
+        if (!this.current(operation, requestEpoch)) return;
+        operation.compactionCompleted = compacted;
+      }
       if (candidate.status === "completed" || candidate.status === "failed" || candidate.status === "interrupted") {
         operation.reconciling = true;
         const confirmed = await this.withDeadline(this.runtime.reload(threadId, operation.turnId!, candidate.status));
@@ -208,6 +218,15 @@ export class ThreadCompactionController {
         this.states.set(threadId, { ...this.snapshot(threadId), checking: false }); this.emit();
       }
     }
+  }
+
+  /** 턴의 마지막 항목들에 압축이 있는지 읽는다. 직접 청한 압축의 턴은 항목이 몇 개뿐이다. */
+  private async readCompaction(threadId: string, turn: Record<string, unknown>): Promise<boolean> {
+    const response = await this.withDeadline(this.runtime.request<unknown>("thread/items/list", {
+      threadId, turnId: turn.id, limit: 10, sortDirection: "desc",
+    }));
+    return object(response) && Array.isArray(response.data)
+      && this.hasCompaction({ items: response.data.map(entry => object(entry) ? entry.item : null) });
   }
 
   private hasCompaction(turn: Record<string, unknown>): boolean {

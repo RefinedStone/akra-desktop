@@ -42,8 +42,9 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     }
     if (method === "thread/turns/list" && params.limit === 20) {
       recoveryRead = true;
-      return { result: { data: [recoveryTurn, baseline], nextCursor: null, backwardsCursor: null } };
+      return { result: { data: [{ ...recoveryTurn, items: [] }, baseline], nextCursor: null, backwardsCursor: null } };
     }
+    if (method === "thread/items/list") return { result: { data: params.turnId === recoveryTurn.id ? recoveryTurn.items.map((item) => ({ turnId: recoveryTurn.id, item })) : [], nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume" && recoveryRead) return { result: { ...resumed, thread: { ...resumed.thread, status: { type: "idle" }, turns: [baseline, recoveryTurn] } } };
     return undefined;
   },
@@ -96,7 +97,7 @@ try {
   await page.locator('[data-testid="compact-status"][data-phase="completed"]').waitFor();
   assert.equal(requests.filter(request => request.method === "thread/compact/start").length, 1, "read recovery must not retry compaction");
   assert.deepEqual(requests.find(request => request.method === "thread/turns/list" && request.params.limit === 20)?.params,
-    { threadId, limit: 20, sortDirection: "desc", itemsView: "full" });
+    { threadId, limit: 20, sortDirection: "desc", itemsView: "summary" });
   mode = "success";
   await startCompaction();
   await page.locator(`[data-turn-id="${successTurn.id}"][data-status="completed"]`).waitFor();

@@ -4,7 +4,7 @@ import { COMPACTION_RESPONSE_TIMEOUT_MS, COMPACTION_COMPLETION_TIMEOUT_MS, Threa
 
 const controllers: ThreadCompactionController[] = [];
 afterEach(() => { for (const controller of controllers.splice(0)) controller.dispose(); vi.useRealTimers(); });
-const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
+const flush = async () => { for (let step = 0; step < 8; step += 1) await Promise.resolve(); };
 const compactItem = { type: "contextCompaction", id: "compact-item-1" };
 const turn = (id: string, status: string, items: unknown[] = []) => ({ id, status, items });
 
@@ -116,8 +116,12 @@ describe("engine manual compaction contract", () => {
     f.notify("item/completed", { item: compactItem });
     expect(f.controller.snapshot("thread-a").phase).toBe("unknown");
     const checking = f.controller.refresh("thread-a");
-    expect(f.calls[1]).toMatchObject({ method: "thread/turns/list", params: { threadId: "thread-a", limit: 20, sortDirection: "desc", itemsView: "full" } });
-    f.calls[1]!.resolve({ data: [turn("compact-turn", "completed", [compactItem]), turn("old-turn", "completed")] });
+    expect(f.calls[1]).toMatchObject({ method: "thread/turns/list", params: { threadId: "thread-a", limit: 20, sortDirection: "desc", itemsView: "summary" } });
+    // 요약에는 압축 항목이 없다. 그 턴의 항목을 따로 읽는다.
+    f.calls[1]!.resolve({ data: [turn("compact-turn", "completed"), turn("old-turn", "completed")] });
+    await flush();
+    expect(f.calls[2]).toMatchObject({ method: "thread/items/list", params: { threadId: "thread-a", turnId: "compact-turn" } });
+    f.calls[2]!.resolve({ data: [{ turnId: "compact-turn", item: compactItem }], nextCursor: null });
     await checking;
     expect(f.controller.snapshot("thread-a").phase).toBe("completed");
     expect(f.calls.filter(call => call.method === "thread/compact/start")).toHaveLength(1);
@@ -147,11 +151,25 @@ describe("engine manual compaction contract", () => {
     const reload = vi.fn(async () => false);
     const f = fixture(reload); f.controller.start("thread-a");
     const checking = f.controller.refresh("thread-a");
-    f.calls[1]!.resolve({ data: [turn("compact-turn", "completed", [compactItem]), turn("old-turn", "completed")] });
+    f.calls[1]!.resolve({ data: [turn("compact-turn", "completed"), turn("old-turn", "completed")] });
+    await flush();
+    f.calls[2]!.resolve({ data: [{ turnId: "compact-turn", item: compactItem }], nextCursor: null });
     await checking;
     expect(reload).toHaveBeenCalledWith("thread-a", "compact-turn", "completed");
     expect(f.controller.snapshot("thread-a").phase).toBe("unknown");
     expect(f.controller.isBlocking("thread-a")).toBe(true);
+  });
+
+  it("does not call a finished turn a compaction when its items have none", async () => {
+    const f = fixture(); f.controller.start("thread-a");
+    f.notify("turn/started", { turn: turn("compact-turn", "inProgress") });
+    f.controller.connectionChanged(false); f.controller.connectionChanged(true);
+    const checking = f.controller.refresh("thread-a");
+    f.calls[1]!.resolve({ data: [turn("compact-turn", "completed"), turn("old-turn", "completed")] });
+    await flush();
+    f.calls[2]!.resolve({ data: [{ turnId: "compact-turn", item: { type: "agentMessage", id: "a", text: "" } }], nextCursor: null });
+    await checking;
+    expect(f.controller.snapshot("thread-a").phase).toBe("unknown");
   });
 
   it("does not steer the completed compact turn while its transcript frame is still in progress", () => {
