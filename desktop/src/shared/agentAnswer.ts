@@ -5,6 +5,8 @@
 //   {"akra_answer":{"ask_id":"<id>","values":{"<칸 이름>":<값>}}}
 //   {"akra_answer":{"view_id":"<id>","values":{...}}}
 
+import { parseQuestionReply } from "./questionReply";
+
 export type AgentAnswerTarget = { readonly kind: "ask" | "view"; readonly id: string };
 export interface AgentAnswer extends AgentAnswerTarget {
   readonly values: Readonly<Record<string, unknown>>;
@@ -38,6 +40,9 @@ export function parseAgentAnswer(text: string): AgentAnswer | null {
 
 /** 화면에 보일 답의 글이다. 답이 아닌 글은 그대로 준다. 기록과 모델이 받는 글은 바뀌지 않는다. */
 export function shownUserText(text: string): string {
+  const replies = parseQuestionReply(text);
+  // 질문의 전체 글은 위의 질문에 있다. 여기서는 첫 줄을 꾸밈 없이 쓴다.
+  if (replies) return replies.map(({ question, answer }) => `${answer}\n질문: ${question.trim().split("\n")[0]!.replace(/\*\*|`/g, "")}`).join("\n\n");
   const answer = parseAgentAnswer(text);
   if (!answer) return text;
   const shown = (value: unknown) => value === true ? "예" : value === false ? "아니요" : typeof value === "string" ? value : JSON.stringify(value);

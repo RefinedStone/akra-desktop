@@ -184,6 +184,64 @@
   max-height: 320px;
 }
 
+/* 모델이 일을 계속하면서 물은 질문이다. 승인 카드의 색을 쓰지 않는다. */
+.questions {
+  display: grid;
+  gap: var(--space-2);
+  max-height: calc(45vh / var(--area-zoom, 1));
+  overflow-y: auto;
+}
+
+.question-card {
+  padding: var(--space-2-half) var(--space-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-m);
+  background: var(--bg-elevated);
+  animation: appear var(--motion) ease-out;
+}
+
+.question-card header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--accent);
+}
+
+.question-card header strong {
+  flex: 1;
+  color: var(--text);
+}
+
+.question-card form,
+.question-field {
+  display: grid;
+  gap: var(--space-1-half);
+}
+
+.question-card form,
+.question-field + .question-field {
+  margin-top: var(--space-2);
+}
+
+.question-field .markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.question-field .approval-option {
+  flex-wrap: nowrap;
+}
+
+.question-field textarea {
+  flex: 1;
+  field-sizing: content;
+  max-height: 160px;
+  resize: none;
+}
+
+.question-card form > .button {
+  justify-self: start;
+}
+
 /* 승인 밖의 서버 요청 양식 (#2836): 사용자 입력, MCP elicitation, 추가 권한. */
 .approval-form,
 .approval-question {

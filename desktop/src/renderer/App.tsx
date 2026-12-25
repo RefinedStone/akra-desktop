@@ -29,6 +29,7 @@ import { createDesktopAgentHandler, desktopAgentScope } from "./agentUi/desktopA
 import { answerUiCall, useAgentUi } from "./agentUi/agentUiHost";
 import { useSettings } from "./session/settingsStore";
 import { ApprovalPrompt } from "./conversation/ApprovalPrompt";
+import { AsyncQuestionCards } from "./conversation/AsyncQuestionCards";
 import { ThreadNotices } from "./conversation/ThreadNotices";
 import { AreaBoundary } from "./views/AreaBoundary";
 import { appendDraftQuote, appendQuote, appendTerminalOutput, appendText } from "./conversation/quote";
@@ -1404,6 +1405,7 @@ export function App() {
                   <AgentUiBar bridge={window.akra.agentUi} threadId={openThreadId} onOpenThread={openThread}
                     onReconnect={() => { void session.current?.reopenThread(); }} />
                   <ThreadNotices threadId={openThreadId} />
+                  <AsyncQuestionCards onAnswer={(text) => session.current?.sendMessage(text, [], () => undefined)} />
                   <ApprovalPrompt onAnswer={(requestId, decision) => session.current?.answerApproval(requestId, decision)}
                     onRespond={(requestId, result) => session.current?.answerServerRequest(requestId, result)} />
                 </>} />
