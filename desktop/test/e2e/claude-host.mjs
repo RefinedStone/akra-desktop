@@ -299,6 +299,26 @@ try {
   await page.getByText("Changed a.txt").waitFor({ timeout: 10_000 });
   await entry.getByRole("img", { name: "읽지 않음" }).waitFor({ state: "detached", timeout: 10_000 });
   check("a click on the notice opens the conversation and reads it", true);
+
+  // 사이드바는 처음에 몇 개만 보인다. 이름으로 찾아 열고, 새 스레드 화면에서 이어서 한다.
+  const palette = page.getByTestId("palette"), search = palette.getByRole("textbox");
+  await page.keyboard.press("ControlOrMeta+k");
+  await search.waitFor({ timeout: 10_000 });
+  check("the palette does not offer the conversation on the screen", (await palette.locator("li").filter({ hasText: "Terminal 0" }).count()) === 0);
+  await search.fill("claude terminal 6");
+  const foundEntry = palette.locator("li button").filter({ hasText: "Terminal 6" });
+  await foundEntry.waitFor({ timeout: 10_000 });
+  check("the palette finds a conversation of Claude and says so", (await foundEntry.locator(".palette-hint").innerText()) === "other-app · Claude");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector('[data-testid="gateway-info"]')?.textContent.includes("Terminal 6"), null, { timeout: 10_000 });
+  check("Enter opens it", true);
+  await page.keyboard.press("ControlOrMeta+n");
+  const resume = page.getByTestId("resume-threads").locator("li").filter({ hasText: "· Claude" }).first();
+  await resume.waitFor({ timeout: 10_000 });
+  const resumed = (await resume.locator(".recent-title").innerText()).split("\n")[0].trim();
+  await resume.getByRole("button").click();
+  await page.waitForFunction((title) => document.querySelector('[data-testid="gateway-info"]')?.textContent.includes(title), resumed, { timeout: 10_000 });
+  check("the new-thread screen offers to go on with Claude", true);
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {
