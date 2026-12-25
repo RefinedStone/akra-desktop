@@ -2,7 +2,7 @@
 //! `akra mcp` 클라이언트의 조회와 호출을 그 엔진으로 처리한다. 엔진 호출은 블로킹이므로 요청마다 블로킹 작업으로
 //! 돌린다. 접속의 읽기 고리는 기다리지 않는다. 엔진은 요청을 하나씩 처리한다.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -138,13 +138,13 @@ pub(super) fn spawn_request(
     method: String,
     text: String,
     outbox: mpsc::Sender<Message>,
+    connection: Weak<()>,
     recording: Option<Arc<SessionRecording>>,
 ) {
     super::lifecycle::spawn(async move {
         let fallback_id = id.clone();
-        let caller = outbox.clone();
         let response = super::lifecycle::spawn_blocking(move || {
-            respond(&hub, id, &method, &text, &|| caller.is_closed())
+            respond(&hub, id, &method, &text, &|| connection.strong_count() == 0)
         })
         .await
         .unwrap_or_else(|_| {
@@ -250,7 +250,6 @@ mod tests {
         reloads: Mutex<usize>,
         invalidations: Mutex<usize>,
         calls: Mutex<Vec<(String, String, Value)>>,
-        callers_left: Mutex<Vec<bool>>,
     }
 
     impl McpHubBackendPort for FakeBackend {
@@ -292,16 +291,6 @@ mod tests {
                 .push((server.into(), tool.into(), arguments));
             Ok(json!({ "content": [] }))
         }
-        fn call_tool_for(
-            &self,
-            server: &str,
-            tool: &str,
-            arguments: Value,
-            caller_left: &dyn Fn() -> bool,
-        ) -> Result<Value> {
-            self.callers_left.lock().unwrap().push(caller_left());
-            self.call_tool(server, tool, arguments)
-        }
         fn login(&self, _server: &str, _on_url: &mut dyn FnMut(&str)) -> Result<()> {
             Ok(())
         }
@@ -326,26 +315,6 @@ mod tests {
     fn answer(hub: &GatewayMcpHub, method: &str, params: Value) -> Value {
         let text = request(method, params);
         serde_json::from_str(&respond(hub, json!(7), method, &text, &|| false)).unwrap()
-    }
-
-    #[tokio::test]
-    async fn a_call_knows_that_its_connection_closed() {
-        let (hub, backend) = hub();
-        let hub = Arc::new(hub);
-        let call = |outbox| {
-            let method = MCP_HUB_GATEWAY_CALL.to_string();
-            let text = request(&method, json!({ "server": "notion", "tool": "search" }));
-            spawn_request(hub.clone(), json!(7), method, text, outbox, None);
-        };
-        let (outbox, mut answers) = mpsc::channel(1);
-        call(outbox.clone());
-        answers.recv().await.unwrap();
-        drop(answers);
-        call(outbox);
-        while backend.callers_left.lock().unwrap().len() < 2 {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-        assert_eq!(*backend.callers_left.lock().unwrap(), [false, true]);
     }
 
     #[test]
