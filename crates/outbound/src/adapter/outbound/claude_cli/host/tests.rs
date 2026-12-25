@@ -32,6 +32,14 @@ impl Host {
         self.upstream = open(&self.fixture, false);
     }
 
+    /// Gateway 가 턴을 끝내지 못하고 죽은 것과 같다: 저장소를 지금 그대로 남기고 닫는다.
+    fn crash(&self) {
+        let store = self.fixture.root.0.join("host/store.jsonl");
+        let bytes = std::fs::read(&store).unwrap();
+        self.upstream.shutdown();
+        std::fs::write(store, bytes).unwrap();
+    }
+
     async fn connect(&self) -> Client {
         let stream = self.upstream.open_session().unwrap();
         tokio_tungstenite::client_async("ws://localhost/rpc", stream)
@@ -516,16 +524,12 @@ async fn a_turn_that_a_dead_gateway_left_open_is_failed_after_the_restart() {
     let mut client = host.connect().await;
     let thread_id = host.start_thread(&mut client).await;
     start_turn(&mut client, &thread_id, "wait").await;
-    // 파일만 옮겨 연다. 옛 host 는 아직 돌고 있으므로 저장소를 함께 쓰지 않는다.
-    let old = host.fixture.root.0.join("host");
-    let copied = host.fixture.root.0.join("copied");
-    std::fs::create_dir(&copied).unwrap();
-    std::fs::copy(old.join("store.jsonl"), copied.join("store.jsonl")).unwrap();
-    host.upstream.shutdown();
+    host.crash();
     // 끊긴 마지막 줄은 버리고 다음 기록은 살린다.
-    let mut bytes = std::fs::read(copied.join("store.jsonl")).unwrap();
+    let store = host.fixture.root.0.join("host/store.jsonl");
+    let mut bytes = std::fs::read(&store).unwrap();
     bytes.extend(b"{\"record\":\"tu");
-    std::fs::write(old.join("store.jsonl"), bytes).unwrap();
+    std::fs::write(store, bytes).unwrap();
 
     for _ in 0..2 {
         host.reopen();
@@ -748,6 +752,29 @@ async fn a_failed_turn_that_the_terminal_continued_is_not_failed_in_the_list() {
     let read = json!({ "threadId": thread_id });
     let read = request(&mut client, "thread/read", read).await;
     assert_eq!(read["result"]["thread"]["status"]["type"], "idle");
+}
+
+#[tokio::test]
+async fn a_cut_turn_that_the_terminal_continued_before_the_restart_is_not_failed_in_the_list() {
+    let mut host = Host::new(&format!("{INIT}\nexec sleep 30"));
+    let mut lines = vec![user_line("u1", None, "cli", "from the terminal")];
+    host.write_record(SESSION, &lines);
+    let thread_id = format!("claude-{SESSION}");
+    let mut client = host.connect().await;
+    start_turn(&mut client, &thread_id, "from Desktop").await;
+    host.crash();
+
+    let mut next = user_line("u2", Some("u1"), "cli", "while the Gateway was down");
+    next["timestamp"] = json!(chrono::Utc::now().to_rfc3339());
+    lines.push(next);
+    host.write_record(SESSION, &lines);
+    // 파일의 시각은 초 단위로 비교한다. 다시 시작한 때가 기록보다 뒤여야 한다.
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    host.reopen();
+    let mut client = host.connect().await;
+    let list = request(&mut client, "thread/list", json!({})).await;
+    assert_eq!(list["result"]["data"].as_array().unwrap().len(), 1);
+    assert_eq!(list["result"]["data"][0]["status"]["type"], "idle");
 }
 
 #[tokio::test]

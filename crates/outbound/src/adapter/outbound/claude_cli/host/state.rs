@@ -260,17 +260,26 @@ impl HostState {
             .filter(|thread| {
                 let last = thread.turns.last().map(|turn| &turn.record);
                 let record = records.get(&thread.record.session_id);
+                // 끝난 시각은 쓰지 않는다: 끊긴 턴의 끝은 Gateway 가 다시 시작한 때이다.
                 last.zip(record).is_some_and(|(turn, record)| {
                     turn.status == TurnStatus::Failed
-                        && record.thread.record.updated_at
-                            >= turn.completed_at_ms.unwrap_or_default() / 1000
+                        && record.thread.record.updated_at >= turn.started_at_ms / 1000
                 })
             })
             .map(|thread| thread.record.id.clone())
             .collect();
         let mut merged: HashMap<String, StoredThread> = failed
             .into_iter()
-            .filter_map(|id| Some((id.clone(), without_items(&self.view(&id).ok()?))))
+            .filter_map(|id| {
+                let stored = self.store.thread(&id)?;
+                let record = self.records.outline(&stored.record.session_id)?;
+                let bare = StoredThread {
+                    record: stored.record.clone(),
+                    name: None,
+                    turns: stored.turns.iter().map(bare_turn).collect(),
+                };
+                Some((id, without_items(&merge(bare, &record))))
+            })
             .collect();
         // shortcut: 커서 없이 전부 준다. 대화가 수천 개가 되면 limit 과 cursor 를 쓴다.
         let mut threads: Vec<StoredThread> = self
@@ -627,19 +636,11 @@ impl HostState {
                 .map(|record| record.thread.clone())
                 .ok_or_else(|| invalid(format!("unknown thread `{id}`")));
         };
-        let mut thread = stored.clone();
-        if let Some(record) = self.records.read(&thread.record.session_id) {
-            describe(&mut thread, &record.thread);
-            let own = take_own_turns(&mut thread.turns, &record.automated_turns);
-            let others = record
-                .thread
-                .turns
-                .iter()
-                .filter(|turn| !own.contains(turn.record.id.as_str()));
-            thread.turns.extend(others.cloned());
-            thread.turns.sort_by_key(|turn| turn.record.started_at_ms);
-        }
-        Ok(thread)
+        let thread = stored.clone();
+        Ok(match self.records.read(&thread.record.session_id) {
+            Some(record) => merge(thread, &record),
+            None => thread,
+        })
     }
 
     fn stored_thread(&self, id: &str) -> RequestResult<&StoredThread> {
@@ -726,15 +727,32 @@ fn thread_id(params: &Value) -> RequestResult<&str> {
 
 /// 목록의 상태는 마지막 턴에서 나온다. 글은 필요 없다.
 fn without_items(thread: &StoredThread) -> StoredThread {
-    let last = thread.turns.last().map(|turn| StoredTurn {
-        record: turn.record.clone(),
-        items: Vec::new(),
-    });
     StoredThread {
         record: thread.record.clone(),
         name: None,
-        turns: last.into_iter().collect(),
+        turns: thread.turns.last().map(bare_turn).into_iter().collect(),
     }
+}
+
+fn bare_turn(turn: &StoredTurn) -> StoredTurn {
+    StoredTurn {
+        record: turn.record.clone(),
+        items: Vec::new(),
+    }
+}
+
+/// 이 host 의 턴과, 터미널에서 이어 간 턴을 시간 순서로 합친다.
+fn merge(mut thread: StoredThread, record: &RecordThread) -> StoredThread {
+    describe(&mut thread, &record.thread);
+    let own = take_own_turns(&mut thread.turns, &record.automated_turns);
+    let others = record
+        .thread
+        .turns
+        .iter()
+        .filter(|turn| !own.contains(turn.record.id.as_str()));
+    thread.turns.extend(others.cloned());
+    thread.turns.sort_by_key(|turn| turn.record.started_at_ms);
+    thread
 }
 
 /// 이 host 의 턴은 기록에도 있다. 그 id 를 돌려주고, 사용자가 터미널에서 되돌린 턴은 `stored` 에서 뺀다.

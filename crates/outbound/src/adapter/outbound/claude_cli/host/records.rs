@@ -50,6 +50,8 @@ pub(super) struct ClaudeRecords {
     summaries: HashMap<PathBuf, (Stamp, Option<RecordThread>)>,
     /// 화면은 한 대화를 여러 쪽으로 나눠 읽는다. 그때마다 파일을 다시 풀지 않는다.
     last_read: Option<(PathBuf, Stamp, Arc<RecordThread>)>,
+    /// 목록이 보는 턴이다. 글은 없고, 파일마다 따로 기억한다.
+    outlines: HashMap<PathBuf, (Stamp, Arc<RecordThread>)>,
 }
 
 impl ClaudeRecords {
@@ -59,6 +61,7 @@ impl ClaudeRecords {
             config_dir,
             summaries: HashMap::new(),
             last_read: None,
+            outlines: HashMap::new(),
         }
     }
 
@@ -101,6 +104,36 @@ impl ClaudeRecords {
 
     /// 대화 하나를 턴까지 읽는다.
     pub(super) fn read(&mut self, session_id: &str) -> Option<Arc<RecordThread>> {
+        let (path, stamp) = self.locate(session_id)?;
+        if let Some((known_path, known_stamp, record)) = &self.last_read
+            && *known_path == path
+            && *known_stamp == stamp
+        {
+            return Some(record.clone());
+        }
+        let record = Arc::new(read_record(&path, stamp)?);
+        self.last_read = Some((path, stamp, record.clone()));
+        Some(record)
+    }
+
+    /// `read` 와 같지만 턴에 글이 없다. 바뀌지 않은 파일은 다시 읽지 않는다.
+    pub(super) fn outline(&mut self, session_id: &str) -> Option<Arc<RecordThread>> {
+        let (path, stamp) = self.locate(session_id)?;
+        if let Some((known, outline)) = self.outlines.get(&path)
+            && *known == stamp
+        {
+            return Some(outline.clone());
+        }
+        let mut record = read_record(&path, stamp)?;
+        for turn in &mut record.thread.turns {
+            turn.items = Vec::new();
+        }
+        let outline = Arc::new(record);
+        self.outlines.insert(path, (stamp, outline.clone()));
+        Some(outline)
+    }
+
+    fn locate(&self, session_id: &str) -> Option<(PathBuf, Stamp)> {
         // 클라이언트가 준 값이 파일 이름이 된다.
         if session_id.is_empty()
             || !session_id
@@ -113,19 +146,7 @@ impl ClaudeRecords {
             .map(|directory| directory.join(format!("{session_id}.jsonl")))
             .find(|path| path.is_file())?;
         let stamp = stamp(&path)?;
-        if let Some((known_path, known_stamp, record)) = &self.last_read
-            && *known_path == path
-            && *known_stamp == stamp
-        {
-            return Some(record.clone());
-        }
-        let mut record = read_summary(&path, stamp)?;
-        let bytes = std::fs::read(&path).ok()?;
-        (record.thread.turns, record.automated_turns) =
-            read_turns(&bytes, &record.thread.record.cwd, &record.thread.record.id);
-        let record = Arc::new(record);
-        self.last_read = Some((path, stamp, record.clone()));
-        Some(record)
+        Some((path, stamp))
     }
 
     /// 이 세션을 연 다른 Claude Code 의 pid 이다. 두 프로세스가 한 세션에 쓰면 기록이 갈라진다.
@@ -187,6 +208,14 @@ fn read_head(file: &mut File) -> Option<(Vec<Value>, Prompt)> {
         }
     }
     None
+}
+
+fn read_record(path: &Path, stamp: Stamp) -> Option<RecordThread> {
+    let mut record = read_summary(path, stamp)?;
+    let bytes = std::fs::read(path).ok()?;
+    (record.thread.turns, record.automated_turns) =
+        read_turns(&bytes, &record.thread.record.cwd, &record.thread.record.id);
+    Some(record)
 }
 
 fn read_summary(path: &Path, (modified, length): Stamp) -> Option<RecordThread> {
@@ -483,6 +512,33 @@ mod tests {
             .iter()
             .map(|turn| turn.items[0]["content"][0]["text"].as_str().unwrap())
             .collect()
+    }
+
+    #[test]
+    fn an_unchanged_file_is_outlined_once() {
+        let root = std::env::temp_dir().join(format!("akra-outline-{}", std::process::id()));
+        let directory = root.join("projects/-w");
+        std::fs::create_dir_all(&directory).unwrap();
+        let write = |id: &str, prompts: &[&str]| {
+            let lines = prompts.iter().enumerate().map(|(index, text)| {
+                let mut line = user(&format!("u{index}"), None, json!(text));
+                line["cwd"] = json!("/w");
+                format!("{line}\n")
+            });
+            let text: String = lines.collect();
+            std::fs::write(directory.join(format!("{id}.jsonl")), text).unwrap();
+        };
+        write("one", &["first"]);
+        write("two", &["second"]);
+        let mut records = ClaudeRecords::new(root.clone());
+        let one = records.outline("one").unwrap();
+        assert!(one.thread.turns.iter().all(|turn| turn.items.is_empty()));
+        // 실패한 대화가 여럿이어도 목록은 바뀐 파일만 다시 읽는다.
+        records.outline("two").unwrap();
+        assert!(Arc::ptr_eq(&one, &records.outline("one").unwrap()));
+        write("one", &["first", "one more"]);
+        assert!(!Arc::ptr_eq(&one, &records.outline("one").unwrap()));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
