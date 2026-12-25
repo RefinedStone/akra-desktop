@@ -884,7 +884,8 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
 - Claude cannot take more text while it works. The send button and Enter then add the text to the list for the next turn
   above the input, as with Codex. Each entry can be changed, moved, and deleted. The first entry goes as a new turn when
   the turn completes; a failed or stopped turn pauses the list. The list is only in the memory of the window, and
-  closing the window asks first.
+  closing the window asks first. If you turn Claude off, text that was not sent goes back to the draft. An image stays
+  in the draft, because Claude conversations take only text.
 - The sidebar marks a Claude conversation like a Codex one: working, waiting for an approval, failed, not read. An OS
   notification tells of an approval, a failure, and the end of a turn; a click opens the conversation. A working
   Claude turn also keeps the computer awake when that setting is on.
