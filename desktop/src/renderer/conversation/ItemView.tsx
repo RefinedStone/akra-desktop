@@ -11,7 +11,8 @@ function statusOf(item: ThreadItem): string | null {
 
 function noteOf(item: ThreadItem): string | null {
   switch (item.type) {
-    case "contextCompaction": return "문맥을 압축했습니다.";
+    // 압축을 시작할 때 오고 상태가 없다. 끝났다고 쓰지 않는다.
+    case "contextCompaction": return "문맥 압축";
     case "enteredReviewMode": return "리뷰를 시작했습니다.";
     case "exitedReviewMode": return "리뷰를 마쳤습니다.";
     case "hookPrompt": return "훅이 모델에게 글을 보냈습니다.";
