@@ -405,8 +405,13 @@ fn an_automatic_goal_asks_once_for_a_new_plan_and_then_a_person_reviews() {
         assert_eq!((item(&j).phase, item(&j).approved), (Phase::Queued, false));
         s.tick(&mut d, 4).unwrap();
         assert_eq!(d.sends.len(), 2);
-        assert!(!d.sends[0].1.contains("직전 계획"));
-        assert!(d.sends[1].1.contains("선행 작업은 앞에 있는"));
+        let reason = item(&j).plan_refusal.unwrap();
+        assert!(!d.sends[0].1.contains("직전 계획은 승인할 수 없었다"));
+        assert!(
+            d.sends[1]
+                .1
+                .contains(&format!("직전 계획은 승인할 수 없었다. 이유: {reason}"))
+        );
         d.answer = Some(second);
         s.tick(&mut d, 5).unwrap();
         assert_eq!(item(&j).phase, phase);
