@@ -1,4 +1,5 @@
 use super::*;
+use crate::application::port::outbound::planning_work_order_repository_port::PlanningWorkControl;
 
 struct LfNormalizationDriftFixture {
     slot_path: PathBuf,
@@ -2768,6 +2769,101 @@ fn reconcile_archives_a_running_slot_when_its_owner_and_children_are_gone() {
         crate::domain::parallel_mode::stable_short_hash(&lease.session_key())
     ));
     assert_eq!(current_branch(&archive), lease.branch_name);
+    assert_eq!(
+        fs::read_to_string(archive.join("unfinished.txt")).expect("archive should keep the change"),
+        "unfinished work"
+    );
+}
+
+// 답을 기다리는 작업을 취소하면 답이 올 수 없다. 작업은 보관하고 slot 은 돌려준다.
+#[test]
+fn reconcile_archives_a_slot_that_waits_for_an_answer_to_cancelled_work() {
+    let repo = TempGitRepo::new("waiting-work-cancelled");
+    let service = test_parallel_mode_service();
+    let adapter = SqlitePlanningAuthorityAdapter::new();
+    let mut lease = running_lease_with_unfinished_work(&repo, &service);
+    // 보내지 못한 답은 시작 시각이 없는 새 세대를 남긴다.
+    lease.running_started_at = None;
+    write_slot_lease(
+        &adapter,
+        &test_parallel_runtime(),
+        &repo.workspace_dir(),
+        &repo.pool_root(),
+        &lease,
+    )
+    .expect("waiting lease should be persisted");
+    let load = || {
+        SqlitePlanningAuthorityAdapter::load_runtime_projections(&repo.workspace_dir())
+            .expect("runtime projection should load")
+    };
+    let mut detail = load()
+        .session_details
+        .into_iter()
+        .find(|detail| detail.session_key == lease.session_key())
+        .expect("the running session should be recorded");
+    detail.state_label = "awaiting_user".to_string();
+    detail.completion_state_label = "awaiting_user".to_string();
+    PlanningAuthorityPort::upsert_runtime_session_detail(&adapter, &repo.workspace_dir(), &detail)
+        .expect("waiting session should be recorded");
+    adapter
+        .work_order_cleanup_allowed_for_task(&repo.workspace_dir(), "task-1")
+        .expect("work order tables should exist");
+    let connection = rusqlite::Connection::open(
+        adapter
+            .resolve_authority_location(&repo.workspace_dir())
+            .expect("authority location should resolve")
+            .authority_store_path,
+    )
+    .expect("authority store should open");
+    connection
+        .execute_batch(
+            "INSERT INTO planning_work_orders(work_order_id,origin,permits_json)
+             VALUES('order-1','fixture','[]');
+             INSERT INTO planning_work_order_tasks(task_id,work_order_id,ordinal)
+             VALUES('task-1','order-1',0);",
+        )
+        .expect("work order should be recorded");
+    let reconcile = || {
+        reconcile_pool_board(
+            &SqlitePlanningAuthorityAdapter::new(),
+            &test_parallel_runtime(),
+            &repo.workspace_dir(),
+        )
+    };
+
+    reconcile();
+    assert!(load().slot_leases.contains_key(&lease.slot_id));
+
+    let control = PlanningWorkControl {
+        cancelled: true,
+        ..PlanningWorkControl::default()
+    };
+    connection
+        .execute(
+            "INSERT INTO planning_work_order_controls(work_order_id,control_json)
+             VALUES('order-1',?1)",
+            [serde_json::to_string(&control).expect("control should serialize")],
+        )
+        .expect("work order should be cancelled");
+    let released = reconcile();
+
+    assert_eq!(released.idle_slots, DEFAULT_POOL_SIZE);
+    let projection = load();
+    assert!(!projection.slot_leases.contains_key(&lease.slot_id));
+    let detail = projection
+        .session_details
+        .iter()
+        .find(|detail| detail.session_key == lease.session_key())
+        .expect("the cancelled session should stay in the history");
+    assert_eq!(
+        detail.authority_refresh_outcome,
+        ParallelModeAgentSessionDetailSnapshot::WORK_CANCELLED_WHILE_WAITING
+    );
+    let archive = repo.pool_root().join(format!(
+        ".interrupted-{}-{}",
+        lease.slot_id,
+        crate::domain::parallel_mode::stable_short_hash(&lease.session_key())
+    ));
     assert_eq!(
         fs::read_to_string(archive.join("unfinished.txt")).expect("archive should keep the change"),
         "unfinished work"
