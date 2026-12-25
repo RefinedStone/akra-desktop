@@ -689,15 +689,23 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
   const reveals = useRef(0);
   /** 찾은 자리로 옮기는 중이다. 이때의 스크롤은 사람이 위로 올린 것이 아니므로 이전 턴을 읽지 않는다. */
   const revealing = useRef(false);
+  const measureBottom = () => {
+    const element = scrollRef.current;
+    if (!element) return;
+    followBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < BOTTOM_THRESHOLD_PX;
+    setAtBottom(followBottom.current);
+  };
   /** 턴으로 옮긴 뒤 그 안의 자리로 더 옮긴다. 턴의 높이를 재는 동안에는 자리가 바뀌므로, 두 프레임이 같을 때까지 기다린다. */
   const reveal = (rectOf: () => DOMRect | undefined, distance: (rect: DOMRect, view: DOMRect) => number) => {
     const turn = ++reveals.current;
     let last = Number.NaN;
     let frames = REVEAL_FRAMES;
     revealing.current = true;
-    // 마지막으로 옮긴 자리의 스크롤 이벤트는 다음 프레임에 온다.
+    // 마지막으로 옮긴 자리의 스크롤 이벤트는 다음 프레임에 온다. 이미 그 자리에 있었으면 이벤트가 없으므로 여기서 잰다.
     const finish = () => requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (turn === reveals.current) revealing.current = false;
+      if (turn !== reveals.current) return;
+      revealing.current = false;
+      measureBottom();
     }));
     const step = () => {
       const root = scrollRef.current;
@@ -881,8 +889,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
   const onScroll = () => {
     const element = scrollRef.current;
     if (element) {
-      followBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < BOTTOM_THRESHOLD_PX;
-      setAtBottom(followBottom.current);
+      measureBottom();
       // 위로 올려 읽은 턴의 처음에 가까워지면 이전 턴을 읽는다. 읽기에 실패하면 단추로만 다시 읽는다.
       const upward = element.scrollTop < lastScrollTop.current;
       lastScrollTop.current = element.scrollTop;
