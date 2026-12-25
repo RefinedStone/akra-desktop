@@ -301,13 +301,14 @@ const Block = memo(function Block({ block, turnStatus }: { block: TurnBlock; tur
     case "asked":
       return (
         <section className="agent-ask settled" role="group" aria-label="Claude 가 물음" data-testid="claude-asked">
-          <header className="agent-ask-head">Claude 가 물음</header>
+          <header className="agent-ask-head">Claude 가 물음 {stepStatus(block.item, turnStatus) === "failed" && <span className="badge badge-bad">실패</span>}</header>
           {block.questions.map(({ question, answer }) => (
             <div key={question}>
               <p className="agent-ask-message">{question}</p>
-              {answer === null ? <p className="muted agent-ask-message">답이 없습니다.</p> : <p className="agent-ask-message"><span className="muted">답</span> <strong>{answer}</strong></p>}
+              {answer === null ? !block.unread && <p className="muted agent-ask-message">답이 없습니다.</p> : <p className="agent-ask-message"><span className="muted">답</span> <strong>{answer}</strong></p>}
             </div>
           ))}
+          {block.unread && <p className="muted agent-ask-message">{block.unread}</p>}
         </section>
       );
     case "view":
