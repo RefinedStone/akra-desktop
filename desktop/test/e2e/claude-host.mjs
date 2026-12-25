@@ -49,6 +49,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     return graph.gitGraph(params);
   },
   appServer(method, params) {
+    if (method === "fuzzyFileSearch") return { result: { files: [{ root: params.roots[0], path: `found-in/${params.roots[0].split(/[\\/]/).at(-1)}.ts`, match_type: "file", file_name: "a.ts", score: 1, indices: null }] } };
     // 첫 목록은 녹화가 답한다. 다시 읽기에만 터미널 대화를 준다.
     if (method === "thread/list" && terminalThreads) return { result: { data: terminalThreads, nextCursor: null } };
     const known = terminalThreads?.find(({ id }) => id === params.threadId);
@@ -363,6 +364,26 @@ try {
   await resume.getByRole("button").click();
   await page.waitForFunction((title) => document.querySelector('[data-testid="gateway-info"]')?.textContent.includes(title), resumed, { timeout: 10_000 });
   check("the new-thread screen offers to go on with Claude", true);
+
+  // Claude 의 파일도 이 PC 에 있다. `@` 와 끌어 놓은 파일은 그 폴더의 경로가 된다.
+  await entry.click();
+  await page.getByTestId("gateway-info").getByText("Terminal 0", { exact: true }).waitFor({ timeout: 10_000 });
+  await input.click();
+  await page.keyboard.type("see @a");
+  await page.getByTestId("mention-list").waitFor({ timeout: 10_000 });
+  await page.keyboard.press("Enter");
+  check("@ finds a file in the folder of Claude", (await input.inputValue()) === "see found-in/other-app.ts ");
+  await input.fill("");
+  await page.evaluate(() => { const picker = document.createElement("input"); picker.type = "file"; picker.id = "dropped-file"; document.body.append(picker); });
+  await page.locator("#dropped-file").setInputFiles(join(repository, "a.txt"));
+  await input.evaluate((node) => {
+    const data = new DataTransfer();
+    data.items.add(document.querySelector("#dropped-file").files[0]);
+    node.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+  });
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value !== "", null, { timeout: 10_000 });
+  check(`a dropped file is a path in the folder of Claude (${await input.inputValue()})`, (await input.inputValue()).trim() === "a.txt");
+  await input.fill("");
 
   // 일하는 Claude 에는 글을 더할 수 없다. 보내기는 예약이고, 턴이 끝나면 새 턴으로 간다.
   await entry.click();

@@ -60,7 +60,7 @@ import { CHATGPT_POC_HOST, CLAUDE_HOST, DesktopSession, type ForkThreadOutcome, 
 import type { PromptSource } from "./session/nextPrompt";
 import { reconcileRemoteSessions } from "./session/remoteSessions";
 import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
-import { showsLocalConversation, useLocalStore, useShownFolder } from "./session/localConversation";
+import { localThreadCwd, showsLocalConversation, useLocalStore, useShownFolder } from "./session/localConversation";
 import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openThreadCwd, openThreadTitle, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
@@ -190,7 +190,8 @@ function WritableRemoteBanner({ host }: { host: string }) {
 }
 
 /** 쓰기를 허용한 원격 호스트의 입력창이다. 스레드마다 새로 만든다. steer 는 보내지 않는다 (plan 37 §5.3). */
-function RemoteComposer({ host, session, openThread, newGoal, reuseInput }: {
+function RemoteComposer({ host, session, openThread, newGoal, reuseInput, searchFiles }: {
+  searchFiles: ComposerActions["searchFiles"];
   newGoal(draft: string): void; reuseInput(text: string, images: readonly string[]): boolean;
   host: string; session(): DesktopSession | undefined; openThread(host: string, id: string): void;
 }) {
@@ -218,6 +219,7 @@ function RemoteComposer({ host, session, openThread, newGoal, reuseInput }: {
       queueMessage: (text, attachment, images) => live().queueMessage(text, attachment, images),
       resumeQueuedMessages: () => live().resumeQueuedMessages(),
       reuseInput,
+      ...(searchFiles && { searchFiles }),
     }),
     // ChatGPT 의 모델과 추론 수준(slider)을 다음 턴부터 고른다. 승인·sandbox 정책은 ChatGPT 에 없다.
     ...(host === CHATGPT_POC_HOST && {
@@ -1367,7 +1369,7 @@ export function App() {
     runCommand: (id) => commandHandlers(undefined, openThread)[id]?.(),
     // `@` 파일 언급은 열린 대화의 폴더, 새 스레드 화면이면 고른 폴더에서 찾는다 (#2837).
     searchFiles: async (query) => {
-      const cwd = view === "home" ? useUiStore.getState().homeCwd : openCwd;
+      const cwd = view === "home" ? useUiStore.getState().homeCwd : localThreadCwd();
       return cwd && session.current ? session.current.searchFiles(cwd, query) : [];
     },
     modelSettings: session.current?.nextTurnSettings,
@@ -1511,7 +1513,7 @@ export function App() {
                     onQuote={remoteHost === CLAUDE_HOST ? quoteIntoDraft : undefined} onDraft={remoteHost === CLAUDE_HOST ? reuseForClaude : undefined}
                     answerFiles={remoteHost === CLAUDE_HOST ? ANSWER_FILES : undefined} />
                 </AreaBoundary>
-                {remoteWritable && <RemoteComposer newGoal={newGoal} reuseInput={reuseForClaude} openThread={openRemoteThread} host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} />}
+                {remoteWritable && <RemoteComposer newGoal={newGoal} searchFiles={composerActions.searchFiles} reuseInput={reuseForClaude} openThread={openRemoteThread} host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} />}
               </ConversationStoreContext.Provider>
             )}
             </Slot>
