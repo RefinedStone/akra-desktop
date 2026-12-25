@@ -53,10 +53,10 @@ type FakeDebugger = { detach: ReturnType<typeof vi.fn>; failDetach: boolean };
 const debuggerOf = (window: InstanceType<typeof DelegatedChatWindow>) =>
   (window.getContents() as unknown as { debugger: FakeDebugger }).debugger;
 
-test("closing the view leaves no debugger attached and tells the current listener", () => {
+test("closing the view leaves no debugger attached and tells the current listener", async () => {
   const window = new DelegatedChatWindow();
   const cdp = createDelegatedChatPage(window).cdp!;
-  cdp.attach("1.3");
+  await cdp.attach("1.3");
   const detached = vi.fn();
   cdp.on("detach", detached);
   expect(cdp.isAttached()).toBe(true);
@@ -70,7 +70,7 @@ test("closing the view leaves no debugger attached and tells the current listene
 test("a manual handoff detaches the debugger before the person takes the view", async () => {
   const window = new DelegatedChatWindow();
   const cdp = createDelegatedChatPage(window).cdp!;
-  cdp.attach("1.3");
+  await cdp.attach("1.3");
   const detached = vi.fn();
   cdp.on("detach", detached);
   window.enableAutomationEmulation(window.getContents(), { viewSize: { width: 1000, height: 780 }, screenSize: { width: 1000, height: 780 }, viewPosition: { x: 0, y: 0 }, screenPosition: "desktop", deviceScaleFactor: 0, scale: 1 });
@@ -85,7 +85,7 @@ test("a manual handoff detaches the debugger before the person takes the view", 
 test("a failed detach still revokes automation and destroys the view, then reports the failure", async () => {
   const handoff = new DelegatedChatWindow();
   const page = createDelegatedChatPage(handoff);
-  page.cdp!.attach("1.3");
+  await page.cdp!.attach("1.3");
   debuggerOf(handoff).failDetach = true;
   await expect(handoff.openForManualUse()).rejects.toThrow("detach failed");
   expect(handoff.isManual).toBe(true);
@@ -93,7 +93,7 @@ test("a failed detach still revokes automation and destroys the view, then repor
 
   const closing = new DelegatedChatWindow();
   const contents = closing.getContents();
-  createDelegatedChatPage(closing).cdp!.attach("1.3");
+  await createDelegatedChatPage(closing).cdp!.attach("1.3");
   debuggerOf(closing).failDetach = true;
   expect(() => closing.close()).toThrow("detach failed");
   expect(contents.isDestroyed()).toBe(true);
