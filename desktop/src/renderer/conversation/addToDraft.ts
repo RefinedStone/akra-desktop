@@ -6,10 +6,16 @@ import { setDraft, useUiStore } from "../session/uiStore";
 import { remoteComposerKey } from "./composerAction";
 import { threadDraftKey } from "./threadDraftKey";
 
-/** 입력창으로 간다. 좁은 창에서는 변경 패널이 대화를 덮는다. 그때는 나란히 놓아서 붙인 글이 보이게 한다. */
-export function focusComposer(): void {
-  if (useUiStore.getState().panel === "review") useUiStore.setState({ reviewLayout: "split" });
-  requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]')?.focus());
+/**
+ * 입력창으로 간다. 좁은 창에서는 변경 패널이 대화를 덮는다. 그때는 나란히 놓아서 붙인 글이 보이게 한다. 대화를 보려고 숨긴 패널은
+ * 다시 열지 않는다. `isCurrent` 는 다음 프레임에도 같은 대화를 보는지 답한다.
+ */
+export function focusComposer(isCurrent: () => boolean = () => true): void {
+  const { panel, reviewLayout } = useUiStore.getState();
+  if (panel === "review" && reviewLayout === "auto") useUiStore.setState({ reviewLayout: "split" });
+  requestAnimationFrame(() => {
+    if (isCurrent()) document.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]')?.focus();
+  });
 }
 
 /** 붙인 뒤에 입력창으로 간다. 열린 대화가 없으면 아무것도 하지 않는다. */

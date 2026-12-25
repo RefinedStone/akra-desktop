@@ -2022,7 +2022,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   branch's GitHub PR with its CI state through `gh` (`desktop/src/main/gitBranch.ts`). It can push the branch
   to the remote branch of the same name (never a force push) and create a PR with `gh`; the main process asks
   before both and shows the target (`desktop/src/main/gitPublish.ts`).
-  "실패 기록 넘기기" lists the failed and cancelled GitHub Actions jobs, the first one on top, because a last job that only collects the results
+  "실패 기록 넘기기" lists the failed and cancelled GitHub Actions jobs in the order in which they were made, because a last job that only collects the results
   ("CI Gate") holds no cause. A chosen job adds the end of its failed step to the draft, at most 6,000 characters. It leaves out the
   steps after the failure, and it puts a failed Node test that is far from the end first. In a narrow window the changes panel covers the
   conversation; adding text to the draft puts the two side by side.

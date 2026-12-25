@@ -22,7 +22,7 @@ describe("GitHub delivery handoff", () => {
     expect(run).toHaveBeenNthCalledWith(2, ["api", "repos/acme/widgets/commits/" + head + "/check-runs?per_page=100"]);
   });
 
-  it("lists the job that failed first above the gate that only collects results", async () => {
+  it("lists the job that was made first above the gate that only collects results", async () => {
     const at = (id: number, name: string, conclusion = "failure") => ({ ...job, id, name, conclusion });
     const run = vi.fn()
       .mockResolvedValueOnce(JSON.stringify({ headRefOid: head }))
