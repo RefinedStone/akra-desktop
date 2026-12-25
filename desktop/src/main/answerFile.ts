@@ -1,5 +1,5 @@
-// 답의 링크로 연 파일과 답의 그림이다. 주소는 모델이 적은 것이므로 아무것도 실행하지 않는다: 글은 편집기에서 열고,
-// 폴더와 나머지는 파일 관리자에서 보이기만 한다 (macOS 의 앱은 폴더이다).
+// 답의 링크로 연 파일과 답의 그림이다. 주소는 모델이 적은 것이므로 아무것도 실행하지 않는다: 글은 편집기에서, HTML 은
+// 브라우저에서 열고, 폴더와 나머지는 파일 관리자에서 보이기만 한다 (macOS 의 앱은 폴더이다).
 import { readFile, readlink, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
@@ -8,6 +8,9 @@ import { requireDirectory } from "./gitStatus";
 
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
 const NOT_FOR_EDITOR = /\.(pdf|docx?|xlsx?|pptx?|zip|7z|gz|tar|exe|msi|dll|lnk)$/i;
+const PAGE_NAME = /\.html?$/i;
+/** 사람이 눌러 실행하라고 준 파일이다. 줄을 가리키면 고칠 글이다. */
+const SCRIPT_NAME = /\.(cmd|bat)$/i;
 const IMAGE_LIMIT_BYTES = 20_000_000;
 const DOCUMENT_NAME = /\.(md|markdown)$/i;
 const DOCUMENT_LIMIT_BYTES = 2_000_000;
@@ -18,7 +21,7 @@ export interface AnswerFileTarget {
   target: string;
   /** 보통 파일의 크기이다. 폴더와 장치는 null 이다. */
   size: number | null;
-  editor: boolean;
+  opens: "editor" | "browser" | "file-manager";
   line: number | undefined;
 }
 
@@ -51,12 +54,10 @@ export async function resolveAnswerFile(folder: unknown, path: unknown, line: un
   if (await leadsToNetwork(work && target.startsWith(work + sep) ? work : parse(target).root, target)) throw refused;
   const info = await stat(target).catch(() => null);
   if (!info) throw new Error("이 PC 에 없는 파일입니다.");
-  return {
-    target,
-    size: info.isFile() ? info.size : null,
-    editor: info.isFile() && !IMAGE_NAME.test(target) && !isMedia(target) && !NOT_FOR_EDITOR.test(target),
-    line: typeof line === "number" && Number.isSafeInteger(line) && line > 0 ? line : undefined,
-  };
+  const at = typeof line === "number" && Number.isSafeInteger(line) && line > 0 ? line : undefined;
+  const text = info.isFile() && !IMAGE_NAME.test(target) && !isMedia(target) && !NOT_FOR_EDITOR.test(target);
+  const opens = !text || (!at && SCRIPT_NAME.test(target)) ? "file-manager" : !at && PAGE_NAME.test(target) ? "browser" : "editor";
+  return { target, size: info.isFile() ? info.size : null, opens, line: at };
 }
 
 /** 그림의 형식이다. 이름이 아니라 첫 바이트를 본다. */

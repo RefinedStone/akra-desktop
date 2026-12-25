@@ -18,7 +18,7 @@ await mkdir(folder);
 // 320x180, 4초, 소리 없는 H.264 영상이다 (ffmpeg 의 단색 화면).
 const MP4 = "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";
 await writeFile(join(folder, "결과 영상.mp4"), Buffer.from(MP4, "base64"));
-await writeFile(join(folder, "broken.mp4"), "not a video");
+for (const name of ["broken.mp4", "report.html", "run.cmd"]) await writeFile(join(folder, name), "not a video");
 // 60초의 조용한 소리이다. 재생기가 전부 읽지 않아도 끝으로 갈 수 있어야 한다.
 const samples = 8_000 * 60;
 const wav = Buffer.alloc(44 + samples, 128);
@@ -28,7 +28,7 @@ await writeFile(join(folder, "voice.wav"), wav);
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const turns = [{ id: "first", status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [
   { type: "userMessage", id: "u", clientId: null, content: [{ type: "text", text: "영상을 만드세요", text_elements: [] }] },
-  { type: "agentMessage", id: "a", text: `[영상](<${folder}/결과 영상.mp4>) [소리](voice.wav) [그림](shot.png) [망가진 영상](broken.mp4) [없는 영상](none.mp4) [문서 폴더](./)`, phase: "final_answer", questions: null },
+  { type: "agentMessage", id: "a", text: `[영상](<${folder}/결과 영상.mp4>) [소리](voice.wav) [그림](shot.png) [망가진 영상](broken.mp4) [없는 영상](none.mp4) [페이지](report.html) [실행](run.cmd)`, phase: "final_answer", questions: null },
 ] }];
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method) {
@@ -96,6 +96,12 @@ try {
   await page.getByText("이 PC 에 없는 파일입니다.").waitFor();
   assert.equal(await view.count(), 0);
   console.log("PASS a picture link opens large, and a file that cannot play says so");
+
+  await link("페이지").click();
+  await link("실행").click();
+  await page.waitForTimeout(200);
+  assert.deepEqual(await opened(), [`file:///${encodeURI(folder.replace(/^\//, ""))}/report.html`, "show run.cmd"]);
+  console.log("PASS a page opens in the browser, and a script is only shown");
 
   // 주소를 모르면 읽지 못한다. 화면도 다른 파일을 읽지 못한다.
   const guess = (src) => page.evaluate((address) => new Promise((done) => {
