@@ -163,6 +163,26 @@ describe("branch summary in a real repository", () => {
     expect(summary).toMatchObject({ ok: true, branch: "from-develop", remoteBranch: null, base: "origin/develop" });
     if (!summary.ok) return;
     expect(summary.commits.map((item) => [item.subject, item.pushed])).toEqual([["feat: local only", false]]);
+
+    // push 하면 upstream 은 자기 원격 브랜치가 된다. 기준은 그대로이다.
+    git("update-ref", "refs/remotes/origin/from-develop", "HEAD");
+    git("branch", "-q", "--set-upstream-to=origin/from-develop");
+    expect(await readBranchSummary(root, true, noPullRequest)).toMatchObject({ ok: true, remoteBranch: "origin/from-develop", base: "origin/develop" });
+  });
+
+  it("uses the usual base of the recent PRs when the branch does not know where it came from", async () => {
+    git("remote", "set-url", "origin", "https://github.com/sample/usual.git");
+    git("checkout", "-q", "-b", "from-commit", git("rev-parse", "HEAD").trim());
+    let recentReads = 0;
+    const run: GhRunner = async (args) => {
+      if (!args.includes("baseRefName")) return "[]";
+      recentReads += 1;
+      return JSON.stringify(["main", "develop", "develop"].map((baseRefName) => ({ baseRefName })));
+    };
+    expect(await readBranchSummary(root, true, run)).toMatchObject({ ok: true, base: "origin/develop" });
+    await readBranchSummary(root, true, run);
+    expect(recentReads).toBe(1);
+    git("remote", "set-url", "origin", "https://github.com/sample/widgets.git");
   });
 
   it("does not guess the push state without a branch or after the PR is merged", async () => {

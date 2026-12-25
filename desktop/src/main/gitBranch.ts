@@ -94,10 +94,25 @@ async function readPullRequest(repository: string, branch: string, fresh: boolea
   return pullRequest;
 }
 
+const usualBases = new Map<string, string>();
+
+/** 저장소의 최근 PR 이 가장 많이 쓴 대상 브랜치이다. 저장소의 습관이므로 앱이 켜져 있는 동안 한 번만 묻는다. 모르면 null 이다. */
+async function readUsualBase(repository: string, run: GhRunner): Promise<string | null> {
+  const known = usualBases.get(repository);
+  if (known) return known;
+  const recent = JSON.parse(await run(["pr", "list", "--repo", repository, "--state", "all", "--limit", "10", "--json", "baseRefName"])) as Array<{ baseRefName: string }>;
+  const counts = new Map<string, number>();
+  for (const { baseRefName } of recent) counts.set(baseRefName, (counts.get(baseRefName) ?? 0) + 1);
+  const usual = [...counts].sort((left, right) => right[1] - left[1])[0]?.[0];
+  if (usual) usualBases.set(repository, usual);
+  return usual ?? null;
+}
+
 /**
  * 브랜치의 커밋과 PR 을 읽는다. 기준 브랜치는 처음 찾은 것이다:
- * PR 의 대상 브랜치, 이 브랜치를 만든 원격 브랜치(upstream 이 다른 브랜치일 때), `origin/HEAD`, `origin/main`, `origin/master`.
- * shortcut: push 는 했고 PR 은 없는 브랜치는 `origin/HEAD` 와 비교한다. 다른 브랜치에서 갈라졌으면 커밋이 많이 나온다.
+ * PR 의 대상 브랜치, 이 브랜치를 만든 원격 브랜치(upstream 이나 reflog 의 첫 줄), 이 저장소의 PR 이 많이 쓰는 대상,
+ * `origin/HEAD`, `origin/main`, `origin/master`.
+ * shortcut: 만든 곳을 모르고 gh 도 없으면 `origin/HEAD` 와 비교한다. 다른 브랜치에서 갈라졌으면 커밋이 많이 나온다.
  * 화면이 기준을 보여 준다. 필요하면 폴더별 기준 브랜치 설정을 더한다.
  */
 export async function readBranchSummary(cwdInput: unknown, fresh: unknown = false, run: GhRunner = runGh, localOnly = false): Promise<GitBranchSummary> {
@@ -134,12 +149,19 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
           (error: unknown) => ({ pullRequest: null, error: error instanceof Error ? error.message : String(error) }),
         )
       : Promise.resolve({ pullRequest: null, error: null });
-  const createdFrom = upstream?.startsWith("origin/") && upstream !== `origin/${branch}` ? upstream : null;
+  // push 하면 upstream 은 자기 원격 브랜치가 된다. 만든 곳은 reflog 에 남는다.
+  const reflog = branch ? await runGit(cwd, ["reflog", "show", "--format=%gs", `refs/heads/${branch}`, "--"], LOG_OUTPUT_LIMIT, options) : null;
+  const created = reflog?.code === 0 && !reflog.truncated
+    ? /^branch: Created from (?:refs\/remotes\/)?(origin\/.+)$/.exec(reflog.stdout.trimEnd().split(/\r?\n/).at(-1)!)?.[1] : null;
+  const createdFrom = [upstream, created].find((name) => name?.startsWith("origin/") && name !== `origin/${branch}`) ?? null;
   const fallbacks = [await git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"), "origin/main", "origin/master"];
   const { pullRequest, error: pullRequestError } = await pullRequestRead;
 
+  const usual = !localOnly && repository && branch && !pullRequest && !pullRequestError && !createdFrom
+    ? await readUsualBase(repository, run).catch(() => null) : null;
+
   let base: string | null = null;
-  for (const candidate of [pullRequest?.baseBranch ? `origin/${pullRequest.baseBranch}` : null, createdFrom, ...fallbacks]) {
+  for (const candidate of [pullRequest?.baseBranch ? `origin/${pullRequest.baseBranch}` : null, createdFrom, usual && `origin/${usual}`, ...fallbacks]) {
     base = await existing(candidate);
     if (base) break;
   }
