@@ -94,18 +94,18 @@ async function readPullRequest(repository: string, branch: string, fresh: boolea
   return pullRequest;
 }
 
-const usualBases = new Map<string, string>();
+const usualBases = new Map<string, string | null>();
 
 /** 저장소의 최근 PR 이 가장 많이 쓴 대상 브랜치이다. 저장소의 습관이므로 앱이 켜져 있는 동안 한 번만 묻는다. 모르면 null 이다. */
 async function readUsualBase(repository: string, run: GhRunner): Promise<string | null> {
   const known = usualBases.get(repository);
-  if (known) return known;
+  if (known !== undefined) return known;
   const recent = JSON.parse(await run(["pr", "list", "--repo", repository, "--state", "all", "--limit", "10", "--json", "baseRefName"])) as Array<{ baseRefName: string }>;
   const counts = new Map<string, number>();
   for (const { baseRefName } of recent) counts.set(baseRefName, (counts.get(baseRefName) ?? 0) + 1);
-  const usual = [...counts].sort((left, right) => right[1] - left[1])[0]?.[0];
-  if (usual) usualBases.set(repository, usual);
-  return usual ?? null;
+  const usual = [...counts].sort((left, right) => right[1] - left[1])[0]?.[0] ?? null;
+  usualBases.set(repository, usual);
+  return usual;
 }
 
 /**
@@ -153,7 +153,11 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
   const reflog = branch ? await runGit(cwd, ["reflog", "show", "--format=%gs", `refs/heads/${branch}`, "--"], LOG_OUTPUT_LIMIT, options) : null;
   const created = reflog?.code === 0 && !reflog.truncated
     ? /^branch: Created from (?:refs\/remotes\/)?(origin\/.+)$/.exec(reflog.stdout.trimEnd().split(/\r?\n/).at(-1)!)?.[1] : null;
-  const createdFrom = [upstream, created].find((name) => name?.startsWith("origin/") && name !== `origin/${branch}`) ?? null;
+  let createdFrom: string | null = null;
+  for (const name of [upstream, created]) {
+    // 만든 브랜치가 지워졌으면 모르는 것과 같다.
+    if (name?.startsWith("origin/") && name !== `origin/${branch}`) createdFrom ??= await existing(name);
+  }
   const fallbacks = [await git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"), "origin/main", "origin/master"];
   const { pullRequest, error: pullRequestError } = await pullRequestRead;
 
@@ -161,7 +165,9 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
     ? await readUsualBase(repository, run).catch(() => null) : null;
 
   let base: string | null = null;
-  for (const candidate of [pullRequest?.baseBranch ? `origin/${pullRequest.baseBranch}` : null, createdFrom, usual && `origin/${usual}`, ...fallbacks]) {
+  for (const candidate of [pullRequest?.baseBranch ? `origin/${pullRequest.baseBranch}` : null, createdFrom,
+    // `dev` 를 `main` 으로 올리는 PR 처럼, 자기 자신은 대상이 아니다.
+    usual && usual !== branch ? `origin/${usual}` : null, ...fallbacks]) {
     base = await existing(candidate);
     if (base) break;
   }

@@ -182,6 +182,25 @@ describe("branch summary in a real repository", () => {
     expect(await readBranchSummary(root, true, run)).toMatchObject({ ok: true, base: "origin/develop" });
     await readBranchSummary(root, true, run);
     expect(recentReads).toBe(1);
+
+    // 만든 원격 브랜치가 지워졌으면 최근 PR 의 대상을 쓴다.
+    git("update-ref", "refs/remotes/origin/gone", "HEAD");
+    git("checkout", "-q", "-b", "from-gone", "--no-track", "origin/gone");
+    expect(await readBranchSummary(root, true, run)).toMatchObject({ ok: true, base: "origin/gone" });
+    git("update-ref", "-d", "refs/remotes/origin/gone");
+    expect(await readBranchSummary(root, true, run)).toMatchObject({ ok: true, base: "origin/develop" });
+
+    // 많이 쓰는 대상 자신에서 만드는 PR 은 기본 브랜치로 간다.
+    git("checkout", "-q", "-b", "develop", git("rev-parse", "HEAD").trim());
+    expect(await readBranchSummary(root, true, run)).toMatchObject({ ok: true, branch: "develop", base: "origin/main" });
+
+    // PR 이 없는 저장소에도 다시 묻지 않는다.
+    git("remote", "set-url", "origin", "https://github.com/sample/empty.git");
+    let emptyReads = 0;
+    const none: GhRunner = async (args) => { if (args.includes("baseRefName")) emptyReads += 1; return "[]"; };
+    await readBranchSummary(root, true, none);
+    await readBranchSummary(root, true, none);
+    expect(emptyReads).toBe(1);
     git("remote", "set-url", "origin", "https://github.com/sample/widgets.git");
   });
 
