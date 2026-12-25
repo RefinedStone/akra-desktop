@@ -134,8 +134,7 @@ fn approved_creation(
             || approved.approval.repository != record.repository
             || approved.approval.intent_id != record.intent_id
             || record.observed_hash.as_ref() != Some(&approved.approval.shared_copy_hash)
-            || IssueFieldHash::of_fields(&approved.shared_copy.title, &approved.shared_copy.body)
-                != approved.approval.shared_copy_hash
+            || !record.approved_text_is_intact()
             || confirmed.is_some()
         {
             bail!("the issue creation has no unambiguous confirmed shared copy for hand-off");
@@ -385,6 +384,62 @@ mod tests {
             approved_publication(&[publication("I_2", 1, Confirmed)], &old.issue).unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn an_old_issue_whose_text_left_the_journal_still_gives_its_approved_hash() {
+        use crate::domain::issue_creation::{
+            IssueCreatedLocation, IssueCreationApproval, IssueCreationApprovedCopy,
+            IssueRepositoryReference,
+        };
+        use crate::domain::issue_work::IssueLocator;
+        let issue = publication("I_1", 1, IssuePublishIntentState::Confirmed).issue;
+        let repository = IssueRepositoryReference {
+            provider: issue.provider,
+            server_id: issue.server_id.clone(),
+            repository_id: issue.repository_id.clone(),
+            project_scope: issue.project_scope.clone(),
+        };
+        let hash = IssueFieldHash::of_fields("Title", "Body");
+        let mut record = IssueCreationIntentRecord {
+            intent_id: "intent-1".into(),
+            repository: repository.clone(),
+            state: IssueCreationIntentState::Confirmed,
+            approved: Some(IssueCreationApprovedCopy {
+                approval: IssueCreationApproval {
+                    repository,
+                    intent_id: "intent-1".into(),
+                    shared_copy_hash: hash.clone(),
+                    policy_version: "policy-1".into(),
+                    template_version: None,
+                },
+                shared_copy: IssueSharedCopy {
+                    title: String::new(),
+                    body: String::new(),
+                },
+            }),
+            pending_vault_fields: Vec::new(),
+            created: Some(IssueCreatedLocation {
+                issue: issue.clone(),
+                locator: IssueLocator {
+                    owner: "o".into(),
+                    repository: "r".into(),
+                    number: 1,
+                },
+                url: "https://github.com/o/r/issues/1".into(),
+            }),
+            observed_hash: Some(hash.clone()),
+            write_response_mismatch: false,
+            restore_link_finalized: true,
+            shared_copy_only: true,
+            predecessor_intent_id: None,
+        };
+        assert_eq!(
+            approved_creation(std::slice::from_ref(&record), &issue).unwrap(),
+            Some(hash)
+        );
+        record.restore_link_finalized = false;
+        assert!(approved_creation(&[record], &issue).is_err());
     }
 
     #[test]

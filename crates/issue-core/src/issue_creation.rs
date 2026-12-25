@@ -92,6 +92,16 @@ impl IssueCreationIntentRecord {
         format!("create:{}", self.intent_id)
     }
 
+    /// The approved text matches its hash. A full journal drops the text of an old finished issue
+    /// and keeps the hash.
+    pub fn approved_text_is_intact(&self) -> bool {
+        self.approved.as_ref().is_some_and(|approved| {
+            let copy = &approved.shared_copy;
+            IssueFieldHash::of_fields(&copy.title, &copy.body) == approved.approval.shared_copy_hash
+                || (self.restore_link_finalized && copy.title.is_empty() && copy.body.is_empty())
+        })
+    }
+
     /// Starting again after an uncertain attempt needs the user's acknowledgement that both
     /// issues may exist. A later record that names this one is that acknowledgement.
     pub fn acknowledged_in(&self, records: &[Self]) -> bool {

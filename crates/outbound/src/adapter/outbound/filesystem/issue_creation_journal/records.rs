@@ -7,10 +7,13 @@ use anyhow::{Context, Result, anyhow, bail};
 use crate::domain::issue_creation::{
     IssueCreationIntentRecord, IssueCreationIntentState, IssueRepositoryReference,
 };
-use crate::domain::issue_work::{ISSUE_FIELD_HASH_VERSION, IssueFieldHash, IssueProvider};
+use crate::domain::issue_work::{
+    ISSUE_FIELD_HASH_VERSION, IssueFieldHash, IssueProvider, IssueSharedCopy,
+};
 
 pub(super) const MAX_JOURNAL_BYTES: usize = 8 * 1024 * 1024;
-const MAX_RECORDS: usize = 4096;
+/// The byte limit comes first: a record without its text has about 900 bytes.
+const MAX_RECORDS: usize = 16 * 1024;
 
 pub(super) fn decode_records(bytes: &[u8]) -> Result<Vec<IssueCreationIntentRecord>> {
     if bytes.len() > MAX_JOURNAL_BYTES {
@@ -68,17 +71,55 @@ pub(super) fn upsert(
     Ok(())
 }
 
-pub(super) fn encode_records(records: &[IssueCreationIntentRecord]) -> Result<Vec<u8>> {
+pub(super) fn encode_records(records: &mut [IssueCreationIntentRecord]) -> Result<Vec<u8>> {
+    let body = encode(records)?;
+    if body.len() <= MAX_JOURNAL_BYTES {
+        return Ok(body);
+    }
+    drop_old_texts(records);
+    let body = encode(records)?;
+    if body.len() > MAX_JOURNAL_BYTES {
+        bail!("the issue creation journal is full")
+    }
+    Ok(body)
+}
+
+fn encode(records: &[IssueCreationIntentRecord]) -> Result<Vec<u8>> {
     let mut body = Vec::new();
     for record in records {
         serde_json::to_writer(&mut body, record)
             .context("the issue creation journal could not be encoded")?;
         body.push(b'\n');
-        if body.len() > MAX_JOURNAL_BYTES {
-            bail!("the issue creation journal is full")
-        }
     }
     Ok(body)
+}
+
+/// Make room for new issues. Each identity, approved hash and predecessor stays: the hand-off and
+/// the issue collector need them. An attempt with an unknown result keeps its text.
+fn drop_old_texts(records: &mut [IssueCreationIntentRecord]) {
+    let mut repositories = HashSet::new();
+    for record in records.iter_mut().rev() {
+        // A window shows the newest attempt of its repository.
+        if repositories.insert(record.repository.clone()) {
+            continue;
+        }
+        match record.state {
+            // It never left this computer.
+            IssueCreationIntentState::Abandoned => {
+                record.approved = None;
+                record.pending_vault_fields.clear();
+            }
+            IssueCreationIntentState::Confirmed if record.restore_link_finalized => {
+                if let Some(approved) = &mut record.approved {
+                    approved.shared_copy = IssueSharedCopy {
+                        title: String::new(),
+                        body: String::new(),
+                    };
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn valid_id(value: &str) -> bool {
@@ -131,11 +172,7 @@ fn validate_record(record: &IssueCreationIntentRecord) -> Result<()> {
             if approved.approval.intent_id != record.intent_id
                 || approved.approval.repository != record.repository
                 || !valid_hash(&approved.approval.shared_copy_hash)
-                || approved.approval.shared_copy_hash
-                    != IssueFieldHash::of_fields(
-                        &approved.shared_copy.title,
-                        &approved.shared_copy.body,
-                    )
+                || !record.approved_text_is_intact()
             {
                 bail!("the issue creation journal contains an inconsistent approved copy")
             }
@@ -200,4 +237,116 @@ fn validate_record(record: &IssueCreationIntentRecord) -> Result<()> {
         bail!("the issue creation journal contains an unconfirmed restore link")
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::issue_creation::{
+        IssueCreatedLocation, IssueCreationApproval, IssueCreationApprovedCopy,
+    };
+    use crate::domain::issue_work::{IssueLocator, IssueProjectScope, IssueReference};
+
+    fn record(number: u64, state: IssueCreationIntentState) -> IssueCreationIntentRecord {
+        let repository = IssueRepositoryReference {
+            provider: IssueProvider::GitHub,
+            server_id: "github.com".into(),
+            repository_id: "R_1".into(),
+            project_scope: IssueProjectScope {
+                workspace_dir: std::env::temp_dir().to_str().unwrap().into(),
+            },
+        };
+        let copy = IssueSharedCopy {
+            title: format!("Issue {number}"),
+            body: "x".repeat(100_000),
+        };
+        let hash = IssueFieldHash::of_fields(&copy.title, &copy.body);
+        let intent_id = format!("intent-{number}");
+        let confirmed = state == IssueCreationIntentState::Confirmed;
+        IssueCreationIntentRecord {
+            created: confirmed.then(|| IssueCreatedLocation {
+                issue: IssueReference {
+                    provider: repository.provider,
+                    server_id: repository.server_id.clone(),
+                    repository_id: repository.repository_id.clone(),
+                    issue_id: format!("I_{number}"),
+                    project_scope: repository.project_scope.clone(),
+                },
+                locator: IssueLocator {
+                    owner: "o".into(),
+                    repository: "r".into(),
+                    number,
+                },
+                url: format!("https://github.com/o/r/issues/{number}"),
+            }),
+            observed_hash: confirmed.then(|| hash.clone()),
+            restore_link_finalized: confirmed,
+            approved: Some(IssueCreationApprovedCopy {
+                approval: IssueCreationApproval {
+                    repository: repository.clone(),
+                    intent_id: intent_id.clone(),
+                    shared_copy_hash: hash,
+                    policy_version: "policy-1".into(),
+                    template_version: None,
+                },
+                shared_copy: copy,
+            }),
+            predecessor_intent_id: (number > 1).then(|| format!("intent-{}", number - 1)),
+            intent_id,
+            repository,
+            state,
+            pending_vault_fields: Vec::new(),
+            write_response_mismatch: false,
+            shared_copy_only: true,
+        }
+    }
+
+    #[test]
+    fn a_full_journal_makes_room_and_keeps_what_later_reads_need() {
+        use IssueCreationIntentState::*;
+        let mut records = vec![record(1, NeedsConfirmation), record(2, Abandoned)];
+        records.extend((3..=200).map(|number| record(number, Confirmed)));
+        let before = records.clone();
+
+        let body = encode_records(&mut records).unwrap();
+        assert!(body.len() <= MAX_JOURNAL_BYTES);
+        let kept = decode_records(&body).unwrap();
+        assert_eq!(kept.len(), before.len());
+        assert_eq!(kept[0], before[0], "an unknown result keeps its text");
+        assert_eq!(kept[1].approved, None);
+        assert_eq!(
+            kept[1].predecessor_intent_id,
+            before[1].predecessor_intent_id
+        );
+        assert_eq!(kept[199], before[199], "a window can show the newest text");
+        for (old, new) in before[2..199].iter().zip(&kept[2..199]) {
+            assert_eq!(new.created, old.created);
+            let (old, new) = (old.approved.as_ref(), new.approved.as_ref().unwrap());
+            assert_eq!(new.approval, old.unwrap().approval);
+            assert_eq!(new.shared_copy.body, "");
+        }
+    }
+
+    #[test]
+    fn texts_stay_below_the_limit_and_only_a_finished_issue_may_lose_its_text() {
+        let mut records = vec![
+            record(1, IssueCreationIntentState::Confirmed),
+            record(2, IssueCreationIntentState::Confirmed),
+        ];
+        let before = records.clone();
+        encode_records(&mut records).unwrap();
+        assert_eq!(records, before);
+
+        records[0].approved.as_mut().unwrap().shared_copy = IssueSharedCopy {
+            title: String::new(),
+            body: String::new(),
+        };
+        assert!(validate_record(&records[0]).is_ok());
+        records[0].restore_link_finalized = false;
+        assert!(validate_record(&records[0]).is_err());
+
+        let unknown = IssueCreationIntentState::NeedsConfirmation;
+        let mut full: Vec<_> = (1..=100).map(|number| record(number, unknown)).collect();
+        assert!(encode_records(&mut full).is_err());
+    }
 }
