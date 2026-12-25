@@ -397,3 +397,71 @@ fn a_stop_after_the_checks_are_used_up_starts_nothing() {
 
 mod policy_contract;
 mod replay;
+
+/// A new process reads the stored text, not the value in memory.
+fn restart(journal: &Journal) -> GoalService {
+    let mut book = journal.0.lock().unwrap();
+    for goal in &mut book.goals {
+        *goal = serde_json::from_str(&serde_json::to_string(goal).unwrap()).unwrap();
+    }
+    drop(book);
+    service(journal)
+}
+
+#[test]
+fn a_refused_plan_is_asked_for_once_when_the_process_stops_around_the_record() {
+    let mut cycle = proposed_tasks();
+    cycle[0]["dependsOn"] = json!(["T3"]);
+    let mut outside = proposed_tasks();
+    outside[0]["acceptanceCriteria"] = json!(["changes-only:../other"]);
+    for refused in [
+        cycle.to_string(),
+        outside.to_string(),
+        "계획입니다".to_owned(),
+    ] {
+        for cut in [Cut::BeforeCommit, Cut::AfterCommit] {
+            let j = Journal::default();
+            let mut d = Driver::default();
+            let plan =
+                json!({"action":"plan","threadId":"t","requestId":"one","goal":"test","auto":true});
+            service(&j).control(&mut d, &plan, 1).unwrap();
+            service(&j).tick(&mut d, 2).unwrap();
+            d.answer = Some(refused.clone());
+            cut_tick(&j, &mut d, 3, cut);
+            assert_eq!(d.sends.len(), 1);
+            assert_eq!(
+                item(&j).plan_refusal.is_some(),
+                matches!(cut, Cut::AfterCommit)
+            );
+            for now in 4..6 {
+                if d.sends.len() == 1 {
+                    restart(&j).tick(&mut d, now).unwrap();
+                }
+            }
+            assert_eq!(d.sends.len(), 2);
+            let reason = item(&j).plan_refusal.unwrap();
+            assert!(d.sends[1].1.contains(&format!("이유: {reason}")));
+            d.answer = Some(refused.clone());
+            for now in 6..9 {
+                restart(&j).tick(&mut d, now).unwrap();
+            }
+            assert_eq!((item(&j).phase, d.sends.len()), (Phase::Review, 2));
+        }
+    }
+}
+
+#[test]
+fn a_person_reviews_the_first_refused_plan_of_a_manual_goal() {
+    let mut cycle = proposed_tasks();
+    cycle[0]["dependsOn"] = json!(["T3"]);
+    let j = Journal::default();
+    let mut d = Driver::default();
+    let plan = json!({"action":"plan","threadId":"t","requestId":"one","goal":"test"});
+    service(&j).control(&mut d, &plan, 1).unwrap();
+    for now in 2..6 {
+        restart(&j).tick(&mut d, now).unwrap();
+        d.answer = Some(cycle.to_string());
+    }
+    assert_eq!((item(&j).phase, d.sends.len()), (Phase::Review, 1));
+    assert_eq!(item(&j).plan_refusal, None);
+}
