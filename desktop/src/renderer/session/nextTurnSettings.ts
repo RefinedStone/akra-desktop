@@ -32,6 +32,8 @@ const NO_POLICY_DRAFT: PolicyDraft = { approvalPolicy: null, sandbox: null, wide
 
 /** 아직 없는 스레드이다. 새 스레드 화면이 첫 메시지의 설정을 여기에 둔다. */
 export const NEW_THREAD = "new-thread";
+/** Claude host 의 목록에서 "터미널 설정"의 id 이다. 고르면 대화에 고정한 모델과 수준을 지운다. */
+export const TERMINAL_SETTINGS = "terminal";
 
 interface ModelChoice {
   isDefault: boolean;
@@ -340,8 +342,11 @@ export class NextTurnSettingsController {
     const reason = this.validationReason(threadId);
     if (reason) throw new Error(reason);
     const state = this.snapshot(threadId);
+    // 목록의 기본 수준은 사람이 고른 것이 아니다. 목록을 읽은 뒤 터미널에서 바뀌었을 수도 있어서 보내지 않는다.
+    const follows = state.draft.model === TERMINAL_SETTINGS
+      && state.draft.effort === this.catalog.models.find((entry) => entry.model === TERMINAL_SETTINGS)?.defaultEffort;
     return { threadId, epoch: this.epoch, draftRevision: state.draftRevision, currentRevision: state.currentRevision,
-      params: { ...(state.draft.model !== null ? { model: state.draft.model } : {}), ...(state.draft.effort !== null ? { effort: state.draft.effort } : {}),
+      params: { ...(state.draft.model !== null ? { model: state.draft.model } : {}), ...(state.draft.effort !== null && !follows ? { effort: state.draft.effort } : {}),
         ...(state.policyDraft.approvalPolicy !== null ? { approvalPolicy: state.policyDraft.approvalPolicy } : {}),
         ...(state.policyDraft.sandbox !== null ? { sandboxPolicy: SANDBOX_PARAMS[state.policyDraft.sandbox] } : {}) } };
   }

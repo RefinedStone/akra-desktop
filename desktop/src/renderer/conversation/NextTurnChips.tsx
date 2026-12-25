@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { Icon } from "../design/icons";
 import { PopButton } from "../design/PopButton";
 import { EFFORT_KEYS } from "../session/uiStore";
-import { APPROVAL_CHOICES, matchingSandboxChoice, NEW_THREAD, SANDBOX_CHOICES, type NextTurnSettingsController, type ThreadPolicy } from "../session/nextTurnSettings";
+import { APPROVAL_CHOICES, matchingSandboxChoice, NEW_THREAD, SANDBOX_CHOICES, TERMINAL_SETTINGS, type NextTurnSettingsController, type ThreadPolicy } from "../session/nextTurnSettings";
 
 const APPROVAL_LABELS: Record<string, string> = { untrusted: "신뢰하지 않은 명령 승인", "on-request": "요청 시 승인", never: "승인 요청 없음" };
 const SANDBOX_LABELS: Record<string, string> = { readOnly: "읽기 전용", workspaceWrite: "작업 폴더 쓰기", dangerFullAccess: "전체 접근", externalSandbox: "외부 sandbox" };
@@ -85,9 +85,9 @@ export function NextTurnChips({ controller, threadId, disabled, policy }: NextTu
     try { action(); } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
   // 지금 값을 고르면 바꾸지 않은 것이다. 대기 중인 값을 지운다.
-  // "터미널 설정"(Claude host 의 첫 줄)은 예외이다. 이미 따르고 있어도, 고정한 추론 수준을 지우려고 고를 수 있다.
+  // "터미널 설정"은 예외이다. 이미 따르고 있어도, 고정한 추론 수준을 지우려고 고를 수 있다.
   const pickModel = (value: string) => run(() => {
-    if (value !== currentModel || value === "terminal") controller.setModel(threadId, value);
+    if (value !== currentModel || value === TERMINAL_SETTINGS) controller.setModel(threadId, value);
     else if (draft.model !== null) controller.setModel(threadId, null);
   });
   const pickEffort = (value: string) => run(() => controller.setEffort(threadId, draft.model === null && value === currentEffort ? null : value));

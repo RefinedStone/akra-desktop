@@ -364,7 +364,7 @@ async fn a_turn_uses_the_model_of_the_terminal_or_the_one_chosen_in_the_conversa
             ["", "xhigh"],
         ),
         (
-            turn(Some("terminal"), Some("xhigh")),
+            turn(Some("terminal"), None),
             ("terminal", "xhigh"),
             ["", ""],
         ),
