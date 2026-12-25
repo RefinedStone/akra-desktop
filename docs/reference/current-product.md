@@ -2015,6 +2015,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   branch's GitHub PR with its CI state through `gh` (`desktop/src/main/gitBranch.ts`). It can push the branch
   to the remote branch of the same name (never a force push) and create a PR with `gh`; the main process asks
   before both and shows the target (`desktop/src/main/gitPublish.ts`).
+  "실패 기록 넘기기" adds the end of the failed step of a GitHub Actions job to the draft, at most 6,000 characters. It leaves out the
+  steps after the failure, and it puts a failed Node test that is far from the end first.
   "PR 리뷰 댓글 넘기기" lists what is still to be answered: the open review threads with their replies, then what people
   wrote in reviews and in the PR conversation, newest first. It leaves out resolved threads and tells their number, and it
   leaves out bot status posts. One button adds a chosen text to the draft (`desktop/src/main/githubHandoff.ts`).
