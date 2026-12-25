@@ -20,7 +20,7 @@ const turn = (id, answer) => ({ id, status: "completed", error: null, startedAt:
 const wideTable = `|${Array.from({ length: 14 }, (_, i) => ` 열이름${i} |`).join("")}\n|${" --- |".repeat(14)}\n|${Array.from({ length: 13 }, (_, i) => ` value_number_${i} |`).join("")} 바늘 |`;
 const turns = [
   turn("첫째", `바늘 하나\n\n${paragraphs(30)}\n\n바늘 둘\n\n${paragraphs(30)}\n\n바늘 셋`),
-  turn("둘째", `${wideTable}\n\n${paragraphs(20)}\n\n\`\`\`\n${"x".repeat(400)} 바늘\n\`\`\``),
+  turn("둘째", `${wideTable}\n\n${paragraphs(20)}\n\n\`\`\`\n${"x".repeat(200)} ${"긴글".repeat(15)} ${"x".repeat(200)} 바늘\n\`\`\``),
   turn("셋째", `바늘 끝\n\n${paragraphs(30)}`),
 ];
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
@@ -74,6 +74,15 @@ try {
   await find.press("Enter");
   assert.match(await seen("턴 2/3 · 2/2"), /바늘$/);
   console.log("PASS a place at the side of a wide table and of a long line of code comes into view");
+
+  // 상자의 절반보다 긴 글도 잘리지 않는다.
+  await find.fill("긴글".repeat(15));
+  await seen("턴 1/1");
+  await find.fill("바늘");
+  assert.equal(await seen("턴 1/3 · 1/3"), "바늘 하나");
+  for (let step = 0; step < 4; step += 1) await find.press("Enter");
+  await seen("턴 2/3 · 2/2");
+  console.log("PASS a long found text is not cut");
 
   await find.press("Enter");
   assert.equal(await seen("턴 3/3"), "바늘 끝");

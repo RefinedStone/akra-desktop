@@ -462,7 +462,8 @@ function showSideways(range: Range, root: HTMLElement): void {
   for (let box = range.startContainer.parentElement; box && box !== root; box = box.parentElement) {
     if (box.scrollWidth <= box.clientWidth || getComputedStyle(box).overflowX !== "auto") continue;
     const found = range.getBoundingClientRect(), view = box.getBoundingClientRect();
-    if (found.left < view.left || found.right > view.right) box.scrollLeft += (found.left - view.left - view.width / 2) / box.currentCSSZoom;
+    // 가운데에 둔다. 상자보다 넓은 글은 왼쪽 끝을 맞춘다.
+    if (found.left < view.left || found.right > view.right) box.scrollLeft += (found.left - view.left - Math.max(0, (view.width - found.width) / 2)) / box.currentCSSZoom;
   }
 }
 
