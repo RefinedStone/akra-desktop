@@ -321,7 +321,12 @@ impl ParallelAgentWorkerPort for FailingResumeWorker {
     }
 }
 
-fn claim_answer(waiting: &WaitingWorker) -> PlanningWorkerContinuationClaim {
+/// Answers the question that waits on `lease`.
+fn claim_answer(
+    waiting: &WaitingWorker,
+    lease: &ParallelModeSlotLeaseSnapshot,
+    answer: &str,
+) -> PlanningWorkerContinuationClaim {
     let workspace = waiting.workspace.path();
     let task = waiting
         .authority
@@ -358,33 +363,32 @@ fn claim_answer(waiting: &WaitingWorker) -> PlanningWorkerContinuationClaim {
     let store = rusqlite::Connection::open(location.authority_store_path).unwrap();
     store
         .execute(
-            "INSERT INTO planning_work_orders(work_order_id,origin,permits_json)
+            "INSERT OR IGNORE INTO planning_work_orders(work_order_id,origin,permits_json)
              VALUES('order-a','fixture',?1)",
             [serde_json::to_string(&[permit]).unwrap()],
         )
         .unwrap();
     store
         .execute(
-            "INSERT INTO planning_work_order_tasks(task_id,work_order_id,ordinal)
+            "INSERT OR IGNORE INTO planning_work_order_tasks(task_id,work_order_id,ordinal)
              VALUES('task-a','order-a',0)",
             [],
         )
         .unwrap();
     store
         .execute(
-            "INSERT INTO planning_work_order_permit_basis(work_order_id,basis_json)
+            "INSERT OR IGNORE INTO planning_work_order_permit_basis(work_order_id,basis_json)
              VALUES('order-a',?1)",
             [serde_json::to_string(&basis).unwrap()],
         )
         .unwrap();
-    let lease = &waiting.lease;
     let request = PlanningWorkerContinuationRequest {
         authorization_epoch: 0,
-        command_id: "answer-a".into(),
+        command_id: answer.into(),
         work_order_id: "order-a".into(),
         message: "Approved answer text".into(),
         question: PlanningWorkerQuestionIdentity {
-            question_id: "question-a".into(),
+            question_id: format!("question-of-{answer}"),
             task_id: "task-a".into(),
             session_key: lease.session_key(),
             thread_id: "thread-scripted".into(),
@@ -400,9 +404,11 @@ fn claim_answer(waiting: &WaitingWorker) -> PlanningWorkerContinuationClaim {
         .enqueue_worker_continuation(workspace, &request)
         .unwrap();
     assert_eq!(receipt.delivery, PlanningWorkerContinuationDelivery::Queued);
+    // Each claim needs a new generation.
+    let generation = answer[answer.len() - 1..].repeat(64);
     let outcome = waiting
         .authority
-        .claim_worker_continuation(workspace, "answer-a", &"c".repeat(64), None)
+        .claim_worker_continuation(workspace, answer, &generation, None)
         .unwrap();
     let PlanningWorkerContinuationClaimOutcome::Claimed(claim) = outcome else {
         panic!("the answer should be claimed: {outcome:?}");
@@ -412,9 +418,11 @@ fn claim_answer(waiting: &WaitingWorker) -> PlanningWorkerContinuationClaim {
 
 fn resume_with(
     waiting: &WaitingWorker,
+    lease: &ParallelModeSlotLeaseSnapshot,
+    answer: &str,
     worker: FailingResumeWorker,
 ) -> ParallelDispatchWorkerRunResult {
-    let claim = claim_answer(waiting);
+    let claim = claim_answer(waiting, lease, answer);
     let mut request = worker_request_with_secret_bodies();
     request.planning_workspace_directory = waiting.workspace.path().into();
     request.worktree_directory = claim.lease.worktree_path.clone();
@@ -428,10 +436,10 @@ fn resume_with(
     )
 }
 
-fn delivery(waiting: &WaitingWorker) -> PlanningWorkerContinuationDelivery {
+fn delivery(waiting: &WaitingWorker, answer: &str) -> PlanningWorkerContinuationDelivery {
     waiting
         .authority
-        .worker_continuation_receipt(waiting.workspace.path(), "order-a", "answer-a")
+        .worker_continuation_receipt(waiting.workspace.path(), "order-a", answer)
         .unwrap()
         .unwrap()
         .delivery
@@ -442,12 +450,14 @@ fn an_answer_whose_worker_did_not_start_is_asked_again() {
     let waiting = waiting_worker("parallel-answer-not-started");
     let outcome = resume_with(
         &waiting,
+        &waiting.lease,
+        "answer-a",
         FailingResumeWorker {
             asks_for_the_turn: false,
         },
     );
     assert_eq!(
-        delivery(&waiting),
+        delivery(&waiting, "answer-a"),
         PlanningWorkerContinuationDelivery::RejectedBeforeStart {
             reason: PlanningWorkerContinuationRejection::NotStarted
         },
@@ -465,6 +475,23 @@ fn an_answer_whose_worker_did_not_start_is_asked_again() {
         .find(|detail| detail.session_key == lease.session_key())
         .unwrap();
     assert_eq!(detail.completion_state_label, "awaiting_user");
+    assert!(!lease.same_generation_as(&waiting.lease));
+
+    // The new question takes a new answer, and that answer reaches the turn request.
+    let outcome = resume_with(
+        &waiting,
+        lease,
+        "answer-b",
+        FailingResumeWorker {
+            asks_for_the_turn: true,
+        },
+    );
+    assert_eq!(
+        delivery(&waiting, "answer-b"),
+        PlanningWorkerContinuationDelivery::Unknown,
+        "{:?}",
+        outcome.notices
+    );
 }
 
 #[test]
@@ -472,12 +499,14 @@ fn an_answer_that_may_have_started_a_turn_stays_unknown() {
     let waiting = waiting_worker("parallel-answer-maybe-started");
     let outcome = resume_with(
         &waiting,
+        &waiting.lease,
+        "answer-a",
         FailingResumeWorker {
             asks_for_the_turn: true,
         },
     );
     assert_eq!(
-        delivery(&waiting),
+        delivery(&waiting, "answer-a"),
         PlanningWorkerContinuationDelivery::Unknown,
         "{:?}",
         outcome.notices
