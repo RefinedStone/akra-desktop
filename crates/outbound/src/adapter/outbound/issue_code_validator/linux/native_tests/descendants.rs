@@ -22,6 +22,8 @@ fn process_stat(pid: u32) -> io::Result<Option<Identity>> {
     let stat = match fs::read_to_string(format!("/proc/{pid}/stat")) {
         Ok(stat) => stat,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        // The process exited after its stat record was opened.
+        Err(error) if error.raw_os_error() == Some(libc::ESRCH) => return Ok(None),
         Err(error) => return Err(error),
     };
     let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid process identity");

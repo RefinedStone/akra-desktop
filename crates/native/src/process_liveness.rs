@@ -76,6 +76,8 @@ mod platform {
             let stat = match std::fs::read_to_string(&path) {
                 Ok(stat) => stat,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                // The process exited after its stat record was opened.
+                Err(error) if error.raw_os_error() == Some(libc::ESRCH) => return Ok(None),
                 Err(error) => {
                     return Err(error).with_context(|| format!("failed to read {path}"));
                 }
