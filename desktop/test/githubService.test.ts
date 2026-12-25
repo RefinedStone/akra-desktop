@@ -52,6 +52,7 @@ const talk = {
   reviews: { nodes: [
     { author: { __typename: "User", login: "kim" }, body: "<!-- marker -->\n### Review\nKeep the order.", createdAt: "2026-11-05T12:00:00Z" },
     { author: { __typename: "User", login: "kim" }, body: "", createdAt: "2026-11-05T12:00:00Z" },
+    { author: { __typename: "User", login: "octo" }, body: "my draft", createdAt: null },
     { author: { __typename: "User", login: "kim" }, body: "answered by the commit", createdAt: "2026-11-05T09:00:00Z" },
   ] },
   comments: { nodes: [
@@ -84,6 +85,8 @@ describe("GitHub summary", () => {
     await readGitHubSummary(async (args) => (calls.push(args), summaryJson));
     expect(calls).toHaveLength(1);
     expect(calls[0]!.slice(0, 3)).toEqual(["api", "graphql", "-f"]);
+    // 초안은 커밋 앞에 만들고 뒤에 제출할 수 있다.
+    expect(calls[0]![3]).toMatch(/reviews\(last: 10\) \{[^}]*\} nodes \{ author \{[^}]*\} body createdAt: submittedAt \}/);
   });
 });
 
@@ -108,6 +111,10 @@ describe("hand-off prompt", () => {
     expect(prompt.split("\n")[0]).toBe("다음 PR 의 해결되지 않은 리뷰 코멘트를 확인하고 반영해 주세요.");
     expect(prompt).toMatch(/\n마지막 커밋 뒤에 온 리뷰와 댓글:\nlee: Rename it\.\n\nkim: ### Review\nKeep the order\.$/);
     expect(prompt).not.toContain("없습니다");
+    const more = (first: string) => reviewPrompt(JSON.stringify({ data: { repository: { pullRequest: { url: "https://github.com/acme/app/pull/7", title: "t", ...talk,
+      comments: { pageInfo: { hasPreviousPage: true }, nodes: [{ author: { __typename: "Bot" }, body: "status", createdAt: first }] } } } } }));
+    expect(more("2026-11-05T11:00:00Z")).toContain("댓글 10개만 읽었습니다");
+    expect(more("2026-11-05T09:00:00Z")).not.toContain("댓글 10개만 읽었습니다");
   });
 
   it("asks to fix failed CI checks, with or without review comments", () => {

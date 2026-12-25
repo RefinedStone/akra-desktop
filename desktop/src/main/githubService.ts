@@ -80,7 +80,9 @@ function collectGh(args: string[], stdin?: string, tailBytes = 0, timeoutMs = GH
   });
 }
 
-const COMMENT_FIELDS = "nodes { author { __typename login } body createdAt }";
+const COMMENT_FIELDS = "pageInfo { hasPreviousPage } nodes { author { __typename login } body createdAt }";
+/** 리뷰의 `createdAt` 은 초안을 만든 때이다. 남이 볼 수 있게 된 때를 쓴다. 제출하지 않은 리뷰는 null 이다. */
+const REVIEW_FIELDS = COMMENT_FIELDS.replace("createdAt", "createdAt: submittedAt");
 
 const SUMMARY_QUERY = `query {
   viewer {
@@ -91,7 +93,7 @@ const SUMMARY_QUERY = `query {
         repository { nameWithOwner }
         commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
         reviewThreads(first: 100) { nodes { isResolved } }
-        reviews(last: 10) { ${COMMENT_FIELDS} }
+        reviews(last: 10) { ${REVIEW_FIELDS} }
         comments(last: 10) { ${COMMENT_FIELDS} }
       }
     }
@@ -107,7 +109,7 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       url title
-      reviews(last: 10) { ${COMMENT_FIELDS} }
+      reviews(last: 10) { ${REVIEW_FIELDS} }
       comments(last: 10) { ${COMMENT_FIELDS} }
       commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state contexts(first: 100) {
         totalCount
@@ -126,7 +128,7 @@ export interface RawComment {
   readonly author?: { readonly __typename?: string; readonly login?: string } | null;
   readonly body?: string;
   readonly url?: string;
-  readonly createdAt?: string;
+  readonly createdAt?: string | null;
 }
 
 /** 봇이 글의 앞과 뒤에 숨긴 주석을 뗀다. 가운데의 주석은 리뷰가 인용한 코드일 수 있으므로 그대로 둔다. */
@@ -145,13 +147,15 @@ export function isForReader(raw: RawComment): boolean {
 
 interface RawConversation {
   commits?: { nodes?: Array<{ commit?: { committedDate?: string } }> };
-  reviews?: { nodes?: RawComment[] };
-  comments?: { nodes?: RawComment[] };
+  reviews?: { pageInfo?: { hasPreviousPage?: boolean }; nodes?: RawComment[] };
+  comments?: { pageInfo?: { hasPreviousPage?: boolean }; nodes?: RawComment[] };
 }
+
+const lastCommitAt = (pull: RawConversation): string => pull.commits?.nodes?.[0]?.commit?.committedDate ?? "";
 
 /** 마지막 커밋 뒤에 사람이 쓴 리뷰와 댓글이다. 그 앞의 글은 커밋이 이미 답했을 수 있다. */
 function newComments(pull: RawConversation): RawComment[] {
-  const since = pull.commits?.nodes?.[0]?.commit?.committedDate ?? "";
+  const since = lastCommitAt(pull);
   return [...(pull.reviews?.nodes ?? []), ...(pull.comments?.nodes ?? [])]
     .filter((comment) => (comment.createdAt ?? "") > since && isForReader(comment))
     .sort((left, right) => left.createdAt!.localeCompare(right.createdAt!));
@@ -283,6 +287,9 @@ export function reviewPrompt(json: string): string {
   }
   if (written.length) lines.push("마지막 커밋 뒤에 온 리뷰와 댓글:");
   for (const comment of written) lines.push(`${comment.author?.login ?? "?"}: ${clip(withoutMarkers(comment.body!), REVIEW_CHARS)}`, "");
+  if ([pull.reviews, pull.comments].some((page) => page?.pageInfo?.hasPreviousPage && (page.nodes?.[0]?.createdAt ?? "") > lastCommitAt(pull))) {
+    lines.push("(최근 리뷰 10개와 댓글 10개만 읽었습니다. 나머지는 PR 에서 확인하세요.)");
+  }
   return clip(lines.join("\n").trim(), MAX_PROMPT_CHARS);
 }
 
