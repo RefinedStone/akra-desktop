@@ -174,7 +174,6 @@ test("portable native selectors cover host verification through the actual Windo
     "subprocess::controlled::tests::",
     "adapter::outbound::git::task_verification::tests::",
     "adapter::outbound::git::workspace::tests::",
-    "adapter::outbound::storage_analysis::volume_tests::storage_analysis_scan_of_a_drive_path_skips_its_own_index",
     "parallel_mode::tests::pool::lease::task_verification::",
   ]) {
     assert.ok(windows.includes(`'${filter}'`), `Windows Bash omits ${filter}`);
@@ -198,7 +197,9 @@ test("Windows trusted-temp contracts run once without selecting Windows-only tes
   assert.ok(macosSelectors.length > 0, "the macOS contract list must be parsed before checking exclusions");
   const tempFilter = "adapter::outbound::github::automation::tests::windows_temp::";
   const identityFilter = "private_fs::shared_directory_tests::";
-  for (const testPath of [tempFilter, identityFilter]) {
+  const driveScanTest = "adapter::outbound::storage_analysis::volume_tests::" +
+    "storage_analysis_scan_of_a_drive_path_skips_its_own_index";
+  for (const testPath of [tempFilter, identityFilter, driveScanTest]) {
     for (const [platform, filters] of windowsSelectors) {
       assert.ok(filters.includes(testPath), `${platform} omits ${testPath}`);
       assert.equal(filters.filter((filter) => testPath.includes(filter)).length, 1,
@@ -206,6 +207,13 @@ test("Windows trusted-temp contracts run once without selecting Windows-only tes
     }
     assert.equal(macosSelectors.filter((filter) => testPath.includes(filter)).length, 0,
       `macOS must not select the Windows-only contract ${testPath}`);
+  }
+  // A selector without a match stops the macOS job, and pull requests to dev do not run that job.
+  for (const name of macosSelectors.map((filter) => filter.split("::").at(-1)).filter(Boolean)) {
+    const { status, stdout } = spawnSync("git", ["grep", "-h", "-w", "-B3", `fn ${name}`, "--", "*.rs"],
+      { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8" });
+    assert.ok([0, 1].includes(status), "git grep must run");
+    assert.doesNotMatch(stdout, /#\[cfg\(windows\)\]/, `macOS selects the Windows-only test ${name}`);
   }
 
   const cleanHost = powershellStep.match(/if \(\$IncludeCleanHostContracts\) \{\s*\$testFilters \+= @\(([\s\S]*?)\n        \)/)?.[0] || "";
