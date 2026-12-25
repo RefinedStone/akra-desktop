@@ -203,7 +203,10 @@ fn execution_detail_exhaustion_preserves_later_terminal_diagnosis_in_visible_sum
             current_terminal_id: Some(rework.record_id.clone()),
             ..Default::default()
         };
-        record.progress = record.progress.reconcile(&exhausted, 0, 0, 2).unwrap();
+        record.progress = record
+            .progress
+            .reconcile_with_budget(&exhausted, 0, 0, Some(2))
+            .unwrap();
         assert!(record.progress.attempts_exhausted);
 
         let later_terminal = IssueExecutionTerminalRecord {
@@ -218,7 +221,10 @@ fn execution_detail_exhaustion_preserves_later_terminal_diagnosis_in_visible_sum
             current_terminal_id: Some(later_terminal.record_id.clone()),
             ..Default::default()
         };
-        record.progress = record.progress.reconcile(&observed, 0, 0, 2).unwrap();
+        record.progress = record
+            .progress
+            .reconcile_with_budget(&observed, 0, 0, Some(2))
+            .unwrap();
         record.validate().unwrap();
         assert!(record.progress.attempts_exhausted);
         let detail = ready(IssueExecutionDetail::from_record(

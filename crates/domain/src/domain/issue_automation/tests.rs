@@ -259,14 +259,7 @@ fn persisted_transition_table_rejects_every_unlisted_edge() {
             "failed",
             State::Failed,
             None,
-            &[
-                "failed",
-                "await_failed",
-                "discovered",
-                "running",
-                "done",
-                "cancelled",
-            ],
+            &["failed", "await_failed", "running", "done", "cancelled"],
         ),
         ("cancelled", State::Cancelled, None, &["cancelled"]),
         (
@@ -297,7 +290,7 @@ fn persisted_transition_table_rejects_every_unlisted_edge() {
             "await_failed",
             State::AwaitingDecision,
             Some(Resume::Failed),
-            &["await_failed", "failed", "discovered", "cancelled"],
+            &["await_failed", "failed", "cancelled"],
         ),
     ];
     for &(name, state, resume, allowed) in phases {
@@ -400,27 +393,6 @@ fn active_and_queued_work_cannot_be_reset_by_reassessment() {
 }
 
 #[test]
-fn retrying_failure_requires_the_explicit_failure_command() {
-    for (state, resume) in [
-        (IssueAutomationState::Failed, None),
-        (
-            IssueAutomationState::AwaitingDecision,
-            Some(IssueDecisionResumePhase::Failed),
-        ),
-    ] {
-        let mut issue = persisted(state, resume);
-        issue.set_flag(IssueAutomationFlag::Stale, true);
-        assert!(issue.transition(IssueTransition::RetryFailed).unwrap());
-        assert_eq!(issue.state(), IssueAutomationState::Discovered);
-        assert_eq!(issue.decision_resume(), None);
-        assert!(issue.flags().stale);
-        assert_eq!(issue.revision(), 7);
-    }
-    let mut running = persisted(IssueAutomationState::Running, None);
-    assert!(running.transition(IssueTransition::RetryFailed).is_err());
-}
-
-#[test]
 fn execution_and_review_report_facts_without_clearing_flags_or_issuing_revisions() {
     let mut issue = persisted(IssueAutomationState::Ready, None);
     issue.set_flag(IssueAutomationFlag::Held, true);
@@ -488,7 +460,6 @@ fn exhausted_attempts_and_cancelled_work_do_not_restart_automatically() {
     let cancelled = issue.clone();
     for transition in [
         IssueTransition::Reassess,
-        IssueTransition::RetryFailed,
         IssueTransition::Queue,
         IssueTransition::Start,
         IssueTransition::OpenReview,

@@ -32,12 +32,13 @@ fn repeated_terminal_receipts_do_not_spend_another_execution_attempt() {
         IssueExecutionTerminalClass::ReworkNeeded,
     );
     let first = IssueExecutionProgress::default()
-        .reconcile(&observed, 1, 0, 3)
+        .reconcile_with_budget(&observed, 1, 0, Some(3))
         .unwrap();
-    let repeated = first.reconcile(&observed, 0, 0, 3).unwrap();
+    let repeated = first
+        .reconcile_with_budget(&observed, 0, 0, Some(3))
+        .unwrap();
     assert_eq!(first, repeated);
     assert_eq!(repeated.attempts.execution, 1);
-    assert!(repeated.allows_additional_execution(3));
 }
 
 #[test]
@@ -60,23 +61,23 @@ fn post_merge_contract_block_never_requests_reimplementation() {
         },
         ..Default::default()
     };
-    let next = current.reconcile(&observed, 0, 0, 1).unwrap();
+    let next = current
+        .reconcile_with_budget(&observed, 0, 0, Some(1))
+        .unwrap();
     assert_eq!(next.state, IssueExecutionState::Done);
     assert_eq!(next.attempts, current.attempts);
-    assert!(!next.allows_additional_execution(100));
     let later = next
-        .reconcile(
+        .reconcile_with_budget(
             &terminal(
                 IssueExecutionPhase::Terminal,
                 IssueExecutionTerminalClass::ReworkNeeded,
             ),
             0,
             0,
-            100,
+            Some(100),
         )
         .unwrap();
     assert_eq!(later.state, IssueExecutionState::Done);
-    assert!(!later.allows_additional_execution(100));
 }
 
 #[test]
@@ -94,13 +95,17 @@ fn verification_recovery_has_a_separate_counter_and_does_not_exhaust_execution_b
             ..Default::default()
         };
         let next = current
-            .reconcile(&terminal(IssueExecutionPhase::Terminal, class), 0, 1, 1)
+            .reconcile_with_budget(
+                &terminal(IssueExecutionPhase::Terminal, class),
+                0,
+                1,
+                Some(1),
+            )
             .unwrap();
         assert_eq!(next.attempts.execution, 1);
         assert_eq!(next.attempts.verification, 1);
         assert_eq!(next.attempts.publication, 4);
         assert!(!next.attempts_exhausted);
-        assert!(!next.allows_additional_execution(10));
     }
 }
 
@@ -114,23 +119,22 @@ fn execution_exhaustion_is_sticky_until_explicit_recovery() {
         ..Default::default()
     };
     let failed = current
-        .reconcile(
+        .reconcile_with_budget(
             &terminal(
                 IssueExecutionPhase::Terminal,
                 IssueExecutionTerminalClass::ReworkNeeded,
             ),
             1,
             0,
-            3,
+            Some(3),
         )
         .unwrap();
     assert_eq!(failed.state, IssueExecutionState::Failed);
     assert!(failed.attempts_exhausted);
     let queued = failed
-        .reconcile(&observation(IssueExecutionPhase::Queued), 0, 0, 10)
+        .reconcile_with_budget(&observation(IssueExecutionPhase::Queued), 0, 0, Some(10))
         .unwrap();
     assert_eq!(queued.state, IssueExecutionState::Failed);
-    assert!(!queued.allows_additional_execution(10));
 }
 
 #[test]
@@ -147,7 +151,9 @@ fn historical_rework_does_not_fail_the_current_running_attempt() {
         },
         ..Default::default()
     };
-    let next = current.reconcile(&observed, 1, 0, 3).unwrap();
+    let next = current
+        .reconcile_with_budget(&observed, 1, 0, Some(3))
+        .unwrap();
     assert_eq!(next.state, IssueExecutionState::Running);
     assert_eq!(next.attempts.execution, 3);
     assert!(!next.attempts_exhausted);
@@ -168,10 +174,14 @@ fn integration_requires_evidence_and_cannot_change_identity() {
         pull_request_url: None,
     });
     let first = IssueExecutionProgress::default()
-        .reconcile(&observed, 1, 0, 3)
+        .reconcile_with_budget(&observed, 1, 0, Some(3))
         .unwrap();
     observed.integration.as_mut().unwrap().integration_sha = "c".repeat(40);
-    assert!(first.reconcile(&observed, 0, 0, 3).is_err());
+    assert!(
+        first
+            .reconcile_with_budget(&observed, 0, 0, Some(3))
+            .is_err()
+    );
 }
 
 #[test]
@@ -212,7 +222,7 @@ fn a_queued_supplement_does_not_reset_the_work_to_its_initial_queue() {
         ..Default::default()
     };
     let next = current
-        .reconcile(&observation(IssueExecutionPhase::Queued), 0, 0, 3)
+        .reconcile_with_budget(&observation(IssueExecutionPhase::Queued), 0, 0, Some(3))
         .unwrap();
     assert_eq!(next.state, IssueExecutionState::Running);
     assert_eq!(next.attempts.execution, 1);
@@ -245,22 +255,31 @@ fn review_link_updates_are_observed_without_spending_another_attempt() {
     let mut observed = observation(IssueExecutionPhase::InReview);
     observed.review_pull_request_url = Some("https://github.com/actual/review/pull/42".into());
     let first = IssueExecutionProgress::default()
-        .reconcile(&observed, 1, 0, 3)
+        .reconcile_with_budget(&observed, 1, 0, Some(3))
         .unwrap();
     assert_eq!(
         first.review_pull_request_url,
         observed.review_pull_request_url
     );
-    assert_eq!(first.reconcile(&observed, 0, 0, 3).unwrap(), first);
+    assert_eq!(
+        first
+            .reconcile_with_budget(&observed, 0, 0, Some(3))
+            .unwrap(),
+        first
+    );
     observed.review_pull_request_url = Some("https://github.com/actual/review/pull/43".into());
-    let successor = first.reconcile(&observed, 0, 0, 3).unwrap();
+    let successor = first
+        .reconcile_with_budget(&observed, 0, 0, Some(3))
+        .unwrap();
     assert_eq!(successor.attempts, first.attempts);
     assert_eq!(
         successor.review_pull_request_url,
         observed.review_pull_request_url
     );
     observed.review_pull_request_url = None;
-    let unavailable = successor.reconcile(&observed, 0, 0, 3).unwrap();
+    let unavailable = successor
+        .reconcile_with_budget(&observed, 0, 0, Some(3))
+        .unwrap();
     assert_eq!(
         unavailable.review_pull_request_url, None,
         "an unobserved current link is not filled from a previous PR"

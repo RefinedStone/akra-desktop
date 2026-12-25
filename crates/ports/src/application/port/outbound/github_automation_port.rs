@@ -239,15 +239,6 @@ impl GithubAutomationPullRequest {
         self.head_commit_sha = Some(head_commit_sha.into());
         self
     }
-
-    pub fn with_approved_review_commit_sha(
-        mut self,
-        approved_review_commit_sha: impl Into<String>,
-    ) -> Self {
-        self.approved_review_commit_shas
-            .push(approved_review_commit_sha.into());
-        self
-    }
 }
 
 // `GithubAutomationPort`는 parallel distributor가 GitHub write-side delivery를 수행하기 위해
