@@ -75,9 +75,9 @@ export function NextTurnChips({ controller, threadId, disabled, policy }: NextTu
   const currentSandbox = matchingSandboxChoice(currentPolicy.sandbox);
   const currentApproval = typeof currentPolicy.approvalPolicy === "string" ? currentPolicy.approvalPolicy : null;
   const model = draft.model ?? currentModel;
-  // 새 모델을 고르면 지금의 추론 수준을 이어 쓰지 않는다.
-  const effort = draft.effort ?? (draft.model === null ? currentEffort : null);
   const choice = catalog.models.find((entry) => entry.model === model);
+  // 새 모델을 고르면 지금의 추론 수준을 이어 쓰지 않는다.
+  const effort = draft.effort ?? (draft.model === null ? currentEffort : choice?.defaultEffort ?? null);
   const policyChanged = policyDraft.approvalPolicy !== null || policyDraft.sandbox !== null;
   const changed = draft.model !== null || draft.effort !== null || policyChanged;
   const run = (action: () => void) => {

@@ -152,7 +152,8 @@ try {
   await chip("model").click();
   // 고정한 수준만 지울 수 있게, 이미 따르고 있어도 다시 고를 수 있다.
   await page.getByTestId("next-turn-model-pop").locator('[data-value="terminal"]').click();
-  check("the settings of the terminal can be chosen again", (await chip("model").getAttribute("class")).includes("chip-pending"));
+  check("the settings of the terminal can be chosen again, with the effort of the terminal", (await chip("model").getAttribute("class")).includes("chip-pending")
+    && (await chip("effort").innerText()).includes("xhigh"));
   if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT.replace(".png", "-models.png"), animations: "disabled" });
   await page.getByTestId("next-turn-model-pop").locator('[data-value="sonnet"]').click();
   await page.keyboard.press("Escape");

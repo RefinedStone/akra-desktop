@@ -27,13 +27,16 @@ describe("next turn model settings", () => {
     settings.dispose();
   });
 
-  it("follows the terminal without the effort of the list, which can be old, and sends one that a person chose", async () => {
-    const settings = new NextTurnSettingsController(vi.fn().mockResolvedValue(page([model(TERMINAL_SETTINGS, ["xhigh", "low"]), model("opus", ["high", "low"])])));
+  it("follows the terminal without an effort, also after the list changes, and sends the one that a person chose", async () => {
+    const list = vi.fn().mockResolvedValueOnce(page([model(TERMINAL_SETTINGS, ["xhigh", "low"]), model("opus", ["high", "low"])]))
+      .mockResolvedValueOnce(page([model(TERMINAL_SETTINGS, ["low", "xhigh"]), model("opus", ["high", "low"])]));
+    const settings = new NextTurnSettingsController(list);
     settings.connectionChanged(true);
     settings.observeSnapshot("t", "opus", "low");
     await settings.refresh();
     settings.setModel("t", TERMINAL_SETTINGS);
-    expect(settings.snapshot("t").draft).toEqual({ model: TERMINAL_SETTINGS, effort: "xhigh" });
+    expect(settings.prepare("t").params).toEqual({ model: TERMINAL_SETTINGS });
+    await settings.refresh();
     expect(settings.prepare("t").params).toEqual({ model: TERMINAL_SETTINGS });
     settings.setEffort("t", "low");
     expect(settings.prepare("t").params).toEqual({ model: TERMINAL_SETTINGS, effort: "low" });
