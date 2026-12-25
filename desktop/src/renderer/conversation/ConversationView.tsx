@@ -177,8 +177,8 @@ function MessageCopy({ text }: { text: string }) {
   );
 }
 
-/** 전에 보낸 글과 이미지(data URL)를 초안에 다시 넣는다. */
-type DraftAgain = (text: string, images?: readonly string[]) => void;
+/** 전에 보낸 글과 이미지(data URL)를 초안에 다시 넣는다. 이미지의 자리가 없어 아무것도 넣지 않았으면 false 이다. */
+type DraftAgain = (text: string, images?: readonly string[]) => boolean;
 
 /** 턴을 시작한 질문을 고쳐 새 갈래에서 다시 묻는다. 나눌 수 있는 앞의 턴이 있을 때만 있다. */
 const EditQuestionContext = createContext<{ messageId: string; edit(): void } | null>(null);
@@ -377,7 +377,7 @@ function WaitingSteers({ turn, onDraft }: { turn: TurnView; onDraft?: DraftAgain
         {running && index === steers.length - 1 && <p>보냈습니다. 모델이 다음 단계에서 읽습니다.</p>}
         {!running && onDraft && (input || images.length > 0) && (
           <button type="button" className="button" title="입력창에 글과 이미지를 넣습니다. 보내지는 않습니다. 파일은 다시 붙이세요."
-            onClick={() => { onDraft(input, images); remove(item.id); }}>입력 다시 쓰기</button>
+            onClick={() => { if (onDraft(input, images)) remove(item.id); }}>입력 다시 쓰기</button>
         )}
       </div>
     );
