@@ -8,22 +8,24 @@ import { isMedia } from "../shared/answerMedia";
 import { resolveAnswerFile } from "./answerFile";
 
 export const MEDIA_SCHEME = "akra-media";
-const targets = new Map<string, string>();
+/** 다시 확인할 때 처음과 같은 범위를 쓴다: 네트워크(WSL 등)에 있는 작업 폴더의 상대 경로는 되고, 절대 경로는 안 된다. */
+const known = new Map<string, { folder: unknown; path: string }>();
 
 export async function answerMediaUrl(folder: unknown, path: unknown): Promise<string> {
   if (typeof path !== "string" || !isMedia(path)) throw new Error("영상이나 소리가 아닙니다.");
-  const { target, size } = await resolveAnswerFile(folder, path, null);
+  const { size } = await resolveAnswerFile(folder, path, null);
   if (size === null) throw new Error("영상이나 소리 파일이 아닙니다.");
-  const id = [...targets].find(([, known]) => known === target)?.[0] ?? randomUUID();
-  targets.set(id, target);
+  const id = [...known].find(([, file]) => file.folder === folder && file.path === path)?.[0] ?? randomUUID();
+  known.set(id, { folder, path });
   return `${MEDIA_SCHEME}://${id}/`;
 }
 
 /** 재생기는 필요한 부분만 묻는다 (`Range`). 자리를 옮기려면 206 이 있어야 한다. 파일은 그 사이에 바뀔 수 있으므로 매번 확인한다. */
 export async function serveAnswerMedia(request: Request): Promise<Response> {
-  const target = targets.get(new URL(request.url).hostname);
-  const size = target === undefined ? null : await resolveAnswerFile("", target, null).then((file) => file.size, () => null);
-  if (target === undefined || size === null) return new Response(null, { status: 404 });
+  const asked = known.get(new URL(request.url).hostname);
+  const file = asked && await resolveAnswerFile(asked.folder, asked.path, null).catch(() => undefined);
+  if (!file || file.size === null) return new Response(null, { status: 404 });
+  const { target, size } = file;
   const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.get("range") ?? "");
   const start = Number(range?.[1] ?? 0);
   const end = Math.min(range?.[2] ? Number(range[2]) : size - 1, size - 1);
