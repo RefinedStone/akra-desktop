@@ -63,7 +63,7 @@ jobs:
 
       # The source is checked out at the workspace root: the Actions extractor reads paths from the
       # workspace, not from source-root. The trusted harness goes into an ignored subdirectory after it.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: source_checkout
         with:
           persist-credentials: false
@@ -119,7 +119,7 @@ jobs:
             echo 'Rust analysis skipped. The verified dev PR merge changes only Desktop TypeScript/CSS, Desktop tests, Markdown documentation, or allowlisted CI files.' >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: harness_checkout
         if: steps.rust_scope.outputs.skip != 'true'
         with:
