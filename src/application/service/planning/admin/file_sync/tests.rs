@@ -675,17 +675,6 @@ impl PlanningWorkspacePort for PortBackedResultOutputWorkspacePort {
         Ok(Some("# Supplemental Prompt\n\nExisting.".to_string()))
     }
 
-    fn load_optional_planning_candidate_file(
-        &self,
-        _workspace_dir: &str,
-        relative_path: &str,
-    ) -> Result<Option<String>> {
-        if relative_path == RESULT_OUTPUT_FILE_PATH {
-            return Ok(self.current_candidate_result_output());
-        }
-        Ok(Some("# Supplemental Prompt\n\nExisting.".to_string()))
-    }
-
     fn replace_planning_workspace_file(
         &self,
         _workspace_dir: &str,
@@ -716,18 +705,6 @@ impl PlanningWorkspacePort for PortBackedResultOutputWorkspacePort {
     ) -> Result<()> {
         Err(anyhow::anyhow!(
             "remove_planning_workspace_entry should not be called"
-        ))
-    }
-
-    fn archive_rejected_planning_file(
-        &self,
-        _workspace_dir: &str,
-        _archive_name: &str,
-        _active_path: &str,
-        _body: &str,
-    ) -> Result<String> {
-        Err(anyhow::anyhow!(
-            "archive_rejected_planning_file should not be called"
         ))
     }
 }
@@ -813,17 +790,6 @@ impl PlanningWorkspacePort for MissingResultOutputWorkspacePort {
         Ok(Some("# Supplemental Prompt\n\nExisting.".to_string()))
     }
 
-    fn load_optional_planning_candidate_file(
-        &self,
-        _workspace_dir: &str,
-        relative_path: &str,
-    ) -> Result<Option<String>> {
-        if relative_path == RESULT_OUTPUT_FILE_PATH {
-            return Ok(None);
-        }
-        Ok(Some("# Supplemental Prompt\n\nExisting.".to_string()))
-    }
-
     fn replace_planning_workspace_file(
         &self,
         _workspace_dir: &str,
@@ -840,18 +806,6 @@ impl PlanningWorkspacePort for MissingResultOutputWorkspacePort {
     ) -> Result<()> {
         Err(anyhow::anyhow!(
             "remove_planning_workspace_entry should not be called"
-        ))
-    }
-
-    fn archive_rejected_planning_file(
-        &self,
-        _workspace_dir: &str,
-        _archive_name: &str,
-        _active_path: &str,
-        _body: &str,
-    ) -> Result<String> {
-        Err(anyhow::anyhow!(
-            "archive_rejected_planning_file should not be called"
         ))
     }
 }

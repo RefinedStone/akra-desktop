@@ -233,15 +233,6 @@ impl PlanningWorkspaceUseCases {
         self.init_service
             .save_draft_editor_files(workspace_dir, draft_name, files)
     }
-    pub fn promote_draft_editor_files(
-        &self,
-        workspace_dir: &str,
-        draft_name: &str,
-        files: &[PlanningDraftEditorFile],
-    ) -> anyhow::Result<PlanningDraftPromoteResult> {
-        self.init_service
-            .promote_draft_editor_files(workspace_dir, draft_name, files)
-    }
     pub fn promote_draft_editor_files_at_revision(
         &self,
         workspace_dir: &str,
@@ -1736,35 +1727,6 @@ mod tests {
             Ok(())
         }
 
-        fn compare_and_swap_planning_workspace_files(
-            &self,
-            _workspace_dir: &str,
-            observed: &PlanningWorkspaceLoadRecord,
-            replacement: &PlanningWorkspaceLoadRecord,
-        ) -> Result<bool> {
-            let mut current = self
-                .record
-                .lock()
-                .expect("workspace record should not be poisoned");
-            if let Some(concurrent) = self
-                .before_cas_record
-                .lock()
-                .expect("workspace CAS mutation should not be poisoned")
-                .take()
-            {
-                *current = concurrent;
-            }
-            if *current != *observed {
-                return Ok(false);
-            }
-            *current = replacement.clone();
-            self.commits
-                .lock()
-                .expect("workspace commit log should not be poisoned")
-                .push(replacement.clone());
-            Ok(true)
-        }
-
         fn compare_and_swap_planning_workspace_files_at_revision(
             &self,
             workspace_dir: &str,
@@ -1779,7 +1741,27 @@ mod tests {
             if current != expected_planning_revision {
                 return Ok(false);
             }
-            self.compare_and_swap_planning_workspace_files(workspace_dir, observed, replacement)
+            let mut record = self
+                .record
+                .lock()
+                .expect("workspace record should not be poisoned");
+            if let Some(concurrent) = self
+                .before_cas_record
+                .lock()
+                .expect("workspace CAS mutation should not be poisoned")
+                .take()
+            {
+                *record = concurrent;
+            }
+            if *record != *observed {
+                return Ok(false);
+            }
+            *record = replacement.clone();
+            self.commits
+                .lock()
+                .expect("workspace commit log should not be poisoned")
+                .push(replacement.clone());
+            Ok(true)
         }
 
         fn load_optional_planning_file(
@@ -1793,16 +1775,6 @@ mod tests {
                 .expect("optional file store should not be poisoned")
                 .get(relative_path)
                 .cloned())
-        }
-
-        fn load_optional_planning_candidate_file(
-            &self,
-            _workspace_dir: &str,
-            _relative_path: &str,
-        ) -> Result<Option<String>> {
-            Err(anyhow!(
-                "load_optional_planning_candidate_file should not be called by use-case tests"
-            ))
         }
 
         fn replace_planning_workspace_file(
@@ -1833,18 +1805,6 @@ mod tests {
                 .expect("optional file store should not be poisoned")
                 .remove(relative_path);
             Ok(())
-        }
-
-        fn archive_rejected_planning_file(
-            &self,
-            _workspace_dir: &str,
-            _archive_name: &str,
-            _active_path: &str,
-            _body: &str,
-        ) -> Result<String> {
-            Err(anyhow!(
-                "archive_rejected_planning_file should not be called by use-case tests"
-            ))
         }
     }
 

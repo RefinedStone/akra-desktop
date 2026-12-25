@@ -233,11 +233,7 @@ fn workspace_use_cases_delegate_init_editor_directions_and_reset_paths() {
     assert_eq!(save.draft_name, manual_session.draft_name);
     let manual_promote = planning
         .workspace
-        .promote_draft_editor_files(
-            workspace.path_str(),
-            &manual_session.draft_name,
-            &manual_session.editable_files,
-        )
+        .promote_staged_draft(workspace.path_str(), &manual_session.draft_name)
         .expect("manual editor promotion should return validation outcome");
     assert_eq!(manual_promote.promoted_file_count, 0);
 

@@ -202,15 +202,6 @@ pub trait PlanningWorkspacePort: Send + Sync {
      * this with a storage-atomic compare-and-swap. Adapters that do not expose
      * that primitive fail closed and leave the current operator content intact.
      */
-    fn compare_and_swap_planning_workspace_files(
-        &self,
-        workspace_dir: &str,
-        observed: &PlanningWorkspaceLoadRecord,
-        replacement: &PlanningWorkspaceLoadRecord,
-    ) -> Result<bool> {
-        let _ = (workspace_dir, observed, replacement);
-        Ok(false)
-    }
 
     // Revision (including authority absence) and body must match at the write
     // boundary. Adapters without that atomic contract must preserve current data.
@@ -239,15 +230,6 @@ pub trait PlanningWorkspacePort: Send + Sync {
         relative_path: &str,
     ) -> Result<Option<String>>;
 
-    // candidate 영역에서 단일 planning 파일을 선택적으로 읽는다.
-    fn load_optional_planning_candidate_file(
-        &self,
-        // candidate 파일을 찾을 workspace 기준이다.
-        workspace_dir: &str,
-        // candidate 영역 안에서의 상대 경로이다.
-        relative_path: &str,
-    ) -> Result<Option<String>>;
-
     // active workspace의 한 파일을 쓰거나 삭제한다.
     fn replace_planning_workspace_file(
         &self,
@@ -267,19 +249,6 @@ pub trait PlanningWorkspacePort: Send + Sync {
         // 제거할 상대 경로이다. 파일과 디렉터리 모두 포트 계약에 포함된다.
         relative_path: &str,
     ) -> Result<()>;
-
-    // 거절된 planning 파일을 archive 영역에 보존한다.
-    fn archive_rejected_planning_file(
-        &self,
-        // archive 위치를 계산할 workspace 기준이다.
-        workspace_dir: &str,
-        // 거절 묶음의 이름이다. 여러 rejected 파일을 한 archive 아래 모을 때 쓰인다.
-        archive_name: &str,
-        // 원래 active workspace에서의 파일 경로이다. archive 파일명 계산의 기준이 된다.
-        active_path: &str,
-        // archive에 저장할 거절 당시의 본문이다.
-        body: &str,
-    ) -> Result<String>;
 }
 
 /*
@@ -359,14 +328,6 @@ pub trait RepoScopedPlanningWorkspacePort: Send + Sync {
         // 저장할 planning workspace 파일 스냅샷이다.
         record: &PlanningWorkspaceLoadRecord,
     ) -> Result<()>;
-
-    // SQLite-backed implementations compare and replace in one transaction.
-    fn compare_and_swap_active_workspace_files(
-        &self,
-        workspace_dir: &str,
-        observed: &PlanningWorkspaceLoadRecord,
-        replacement: &PlanningWorkspaceLoadRecord,
-    ) -> Result<bool>;
 
     fn compare_and_swap_active_workspace_files_at_revision(
         &self,

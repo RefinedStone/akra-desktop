@@ -206,13 +206,17 @@ fn invalid_manual_editor_promotion_returns_zero_without_active_write() {
         body: String::new(),
     };
 
-    let promote_result = fixture
+    fixture
         .service
-        .promote_draft_editor_files(
+        .save_draft_editor_files(
             fixture.workspace.path_str(),
             &session.draft_name,
             &[invalid_file],
         )
+        .expect("edited draft should save");
+    let promote_result = fixture
+        .service
+        .promote_staged_draft(fixture.workspace.path_str(), &session.draft_name)
         .expect("invalid draft promotion should return validation result");
 
     assert_eq!(promote_result.promoted_file_count, 0);
@@ -241,13 +245,17 @@ fn valid_manual_editor_promotion_writes_result_output_and_detail_authority() {
         body: edited_body.to_string(),
     };
 
-    let promote_result = fixture
+    fixture
         .service
-        .promote_draft_editor_files(
+        .save_draft_editor_files(
             fixture.workspace.path_str(),
             &session.draft_name,
             &[edited_file],
         )
+        .expect("edited draft should save");
+    let promote_result = fixture
+        .service
+        .promote_staged_draft(fixture.workspace.path_str(), &session.draft_name)
         .expect("valid draft promotion should commit active state");
 
     assert_eq!(promote_result.promoted_file_count, 1);
@@ -570,13 +578,17 @@ fn git_workspace_editor_promotion_preserves_task_acceptance_without_source_revis
         body: edited_body.to_string(),
     };
 
-    let promoted = fixture
+    fixture
         .service
-        .promote_draft_editor_files(
+        .save_draft_editor_files(
             fixture.workspace.path_str(),
             &session.draft_name,
             &[edited_file],
         )
+        .expect("edited draft should save");
+    let promoted = fixture
+        .service
+        .promote_staged_draft(fixture.workspace.path_str(), &session.draft_name)
         .expect("editor promotion without a source revision should succeed");
 
     assert!(promoted.validation_report.is_valid());

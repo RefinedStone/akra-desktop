@@ -4216,7 +4216,7 @@ fn planning_workspace_ast_guard_rejects_all_callable_forms_and_ignored_busy_resu
         "load_manual_editor_session",
         "promote_staged_draft",
         "save_draft_editor_files",
-        "promote_draft_editor_files",
+        "promote_draft_editor_files_at_revision",
     ] {
         let text_only = format!(
             r#"

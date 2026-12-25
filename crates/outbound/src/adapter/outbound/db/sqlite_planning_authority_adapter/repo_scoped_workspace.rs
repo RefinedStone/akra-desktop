@@ -111,15 +111,6 @@ impl RepoScopedPlanningWorkspacePort for SqlitePlanningAuthorityAdapter {
         Self::commit_active_workspace_files(workspace_dir, record)
     }
 
-    fn compare_and_swap_active_workspace_files(
-        &self,
-        workspace_dir: &str,
-        observed: &PlanningWorkspaceLoadRecord,
-        replacement: &PlanningWorkspaceLoadRecord,
-    ) -> Result<bool> {
-        Self::compare_and_swap_active_workspace_files(workspace_dir, observed, replacement)
-    }
-
     fn compare_and_swap_active_workspace_files_at_revision(
         &self,
         workspace_dir: &str,

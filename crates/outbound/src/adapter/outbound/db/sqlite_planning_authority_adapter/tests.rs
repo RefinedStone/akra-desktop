@@ -9602,7 +9602,7 @@ fn execution_snapshot_preserves_absence_and_restore_rechecks_revision_in_transac
 }
 
 #[test]
-fn sqlite_revision_bound_restore_rejects_missing_revision_without_body_only_fallback() {
+fn sqlite_revision_bound_restore_rejects_missing_revision() {
     let workspace = temp_workspace("execution-restore-missing-revision");
     let empty = PlanningWorkspaceLoadRecord::default();
     let accepted = PlanningWorkspaceLoadRecord {
@@ -9627,13 +9627,6 @@ fn sqlite_revision_bound_restore_rejects_missing_revision_without_body_only_fall
     assert_eq!(
         SqlitePlanningAuthorityAdapter::load_active_workspace_files(&workspace).unwrap(),
         accepted
-    );
-    assert!(
-        SqlitePlanningAuthorityAdapter::compare_and_swap_active_workspace_files(
-            &workspace, &accepted, &empty,
-        )
-        .unwrap(),
-        "the explicitly requested body-only primitive remains available"
     );
 }
 

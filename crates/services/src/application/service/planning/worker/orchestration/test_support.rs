@@ -224,35 +224,6 @@ impl PlanningWorkspacePort for RecordingPlanningWorkspacePort {
         Ok(())
     }
 
-    fn compare_and_swap_planning_workspace_files(
-        &self,
-        _workspace_dir: &str,
-        observed: &PlanningWorkspaceLoadRecord,
-        replacement: &PlanningWorkspaceLoadRecord,
-    ) -> Result<bool> {
-        let mut current = self
-            .record
-            .lock()
-            .expect("workspace record should not be poisoned");
-        if let Some(concurrent) = self
-            .before_cas_record
-            .lock()
-            .expect("workspace CAS mutation should not be poisoned")
-            .take()
-        {
-            *current = concurrent;
-        }
-        if *current != *observed {
-            return Ok(false);
-        }
-        *current = replacement.clone();
-        self.commits
-            .lock()
-            .expect("recorded workspace commits should not be poisoned")
-            .push(replacement.clone());
-        Ok(true)
-    }
-
     fn compare_and_swap_planning_workspace_files_at_revision(
         &self,
         workspace_dir: &str,
@@ -267,7 +238,27 @@ impl PlanningWorkspacePort for RecordingPlanningWorkspacePort {
         if current != expected_planning_revision {
             return Ok(false);
         }
-        self.compare_and_swap_planning_workspace_files(workspace_dir, observed, replacement)
+        let mut record = self
+            .record
+            .lock()
+            .expect("workspace record should not be poisoned");
+        if let Some(concurrent) = self
+            .before_cas_record
+            .lock()
+            .expect("workspace CAS mutation should not be poisoned")
+            .take()
+        {
+            *record = concurrent;
+        }
+        if *record != *observed {
+            return Ok(false);
+        }
+        *record = replacement.clone();
+        self.commits
+            .lock()
+            .expect("recorded workspace commits should not be poisoned")
+            .push(replacement.clone());
+        Ok(true)
     }
 
     fn load_optional_planning_file(
@@ -281,16 +272,6 @@ impl PlanningWorkspacePort for RecordingPlanningWorkspacePort {
             .expect("optional planning file map should not be poisoned")
             .get(relative_path)
             .cloned())
-    }
-
-    fn load_optional_planning_candidate_file(
-        &self,
-        _workspace_dir: &str,
-        _relative_path: &str,
-    ) -> Result<Option<String>> {
-        Err(anyhow!(
-            "load_optional_planning_candidate_file should not be used by orchestration tests"
-        ))
     }
 
     fn replace_planning_workspace_file(
@@ -311,18 +292,6 @@ impl PlanningWorkspacePort for RecordingPlanningWorkspacePort {
     ) -> Result<()> {
         Err(anyhow!(
             "remove_planning_workspace_entry should not be used by orchestration tests"
-        ))
-    }
-
-    fn archive_rejected_planning_file(
-        &self,
-        _workspace_dir: &str,
-        _archive_name: &str,
-        _active_path: &str,
-        _body: &str,
-    ) -> Result<String> {
-        Err(anyhow!(
-            "archive_rejected_planning_file should not be used by orchestration tests"
         ))
     }
 }
