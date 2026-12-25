@@ -31,7 +31,7 @@ export type TurnBlock =
   /** 모델이 폼으로 물은 도구 호출이다 (plan 36 §5.7). 작업 묶음에 넣지 않고 카드로 그린다. */
   | { type: "ask"; id: string; item: Extract<ThreadItem, { type: "mcpToolCall" }> }
   /** Claude Code 가 터미널에서 물은 것과 사람이 고른 답이다. 여기서는 답할 수 없다. */
-  | { type: "asked"; id: string; item: ClaudeToolItem; questions: readonly AskedQuestion[] }
+  | { type: "asked"; id: string; item: ClaudeToolItem; questions: readonly AskedQuestion[]; /** 답을 하나도 읽지 못한 결과 글이다: 거절, 오류, 모르는 모양. */ unread: string }
   /** 모델이 그린 올바른 view 이다 (`ui_present`). 틀린 view 는 보통의 단계 줄로 남는다. */
   | { type: "view"; id: string; item: Extract<ThreadItem, { type: "mcpToolCall" }> }
   /** 이어서 만든 그림이다. 한 줄에 나란히 그린다. */
@@ -146,33 +146,32 @@ export function shownAgentText(text: string): string {
 }
 
 /** Claude 의 `AskUserQuestion` 이다. 결과는 `"물음"="답", "물음"="답". …` 인 글 하나이다. 답에도 따옴표가 있을 수 있어서 아는 물음으로 나눈다. */
-function askedQuestions(item: ThreadItem): AskedQuestion[] | null {
+function askedQuestions(item: ThreadItem): { questions: AskedQuestion[]; unread: string } | null {
   if (item.type !== "dynamicToolCall" || item.namespace || item.tool !== "AskUserQuestion") return null;
   const asked = (item.arguments as { questions?: unknown } | null)?.questions;
   const questions = (Array.isArray(asked) ? asked : []).flatMap((each) => typeof each?.question === "string" ? [each.question as string] : []);
   const result = textParts(item.contentItems ?? []) ?? "";
   const starts = questions.map((question) => result.indexOf(`"${question}"="`));
-  // 답했는데 읽지 못했다. 답이 없다고 하지 않고, 결과 글이 있는 보통의 단계로 둔다.
-  const unreadable = item.success !== false && result !== "" && starts.every((start) => start < 0);
-  return questions.length === 0 || unreadable ? null : questions.map((question, index) => {
+  if (questions.length === 0) return null;
+  return { unread: starts.every((start) => start < 0) ? result : "", questions: questions.map((question, index) => {
     const start = starts[index]!;
     const next = starts[index + 1] ?? -1;
     const end = next < 0 ? result.lastIndexOf('". ') : next - 3;
     return { question, answer: start < 0 ? null : result.slice(start + question.length + 4, end < start ? undefined : end) };
-  });
+  }) };
 }
 
 export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
   const blocks: TurnBlock[] = [];
   for (const item of items) {
     const last = blocks.at(-1);
-    const questions = askedQuestions(item);
+    const asked = askedQuestions(item);
     if (!isUnverifiedChatgptTool(item) && viewFromItem(item)) {
       blocks.push({ type: "view", id: item.id, item: item as Extract<ThreadItem, { type: "mcpToolCall" }> });
     } else if (!isUnverifiedChatgptTool(item) && isAskItem(item)) {
       blocks.push({ type: "ask", id: item.id, item });
-    } else if (questions) {
-      blocks.push({ type: "asked", id: item.id, item: item as ClaudeToolItem, questions });
+    } else if (asked) {
+      blocks.push({ type: "asked", id: item.id, item: item as ClaudeToolItem, ...asked });
     } else if (isStep(item)) {
       if (last?.type === "activity") {
         last.steps.push(item);
