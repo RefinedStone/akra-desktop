@@ -142,11 +142,14 @@ pub(super) fn spawn_request(
 ) {
     super::lifecycle::spawn(async move {
         let fallback_id = id.clone();
-        let response = super::lifecycle::spawn_blocking(move || respond(&hub, id, &method, &text))
-            .await
-            .unwrap_or_else(|_| {
-                error_response(fallback_id, MCP_HUB_ERROR, "the MCP hub request stopped")
-            });
+        let caller = outbox.clone();
+        let response = super::lifecycle::spawn_blocking(move || {
+            respond(&hub, id, &method, &text, &|| caller.is_closed())
+        })
+        .await
+        .unwrap_or_else(|_| {
+            error_response(fallback_id, MCP_HUB_ERROR, "the MCP hub request stopped")
+        });
         if let Some(recording) = &recording {
             recording.record(RecordDirection::Gateway, &response);
         }
@@ -154,7 +157,13 @@ pub(super) fn spawn_request(
     });
 }
 
-fn respond(hub: &GatewayMcpHub, id: Value, method: &str, text: &str) -> String {
+fn respond(
+    hub: &GatewayMcpHub,
+    id: Value,
+    method: &str,
+    text: &str,
+    caller_left: &dyn Fn() -> bool,
+) -> String {
     let params = match serde_json::from_str::<RequestEnvelope>(text)
         .ok()
         .and_then(|envelope| serde_json::from_value::<HubParams>(envelope.params).ok())
@@ -191,7 +200,8 @@ fn respond(hub: &GatewayMcpHub, id: Value, method: &str, text: &str) -> String {
                 );
             };
             let arguments = params.arguments.unwrap_or_else(|| json!({}));
-            hub.backend.call_tool(&server, &tool, arguments)
+            hub.backend
+                .call_tool_for(&server, &tool, arguments, caller_left)
         }
         MCP_HUB_GATEWAY_WRITE_APPROVAL_ANSWER => {
             let (Some(request), Some(approve), Some(approvals)) =
@@ -240,6 +250,7 @@ mod tests {
         reloads: Mutex<usize>,
         invalidations: Mutex<usize>,
         calls: Mutex<Vec<(String, String, Value)>>,
+        callers_left: Mutex<Vec<bool>>,
     }
 
     impl McpHubBackendPort for FakeBackend {
@@ -281,6 +292,16 @@ mod tests {
                 .push((server.into(), tool.into(), arguments));
             Ok(json!({ "content": [] }))
         }
+        fn call_tool_for(
+            &self,
+            server: &str,
+            tool: &str,
+            arguments: Value,
+            caller_left: &dyn Fn() -> bool,
+        ) -> Result<Value> {
+            self.callers_left.lock().unwrap().push(caller_left());
+            self.call_tool(server, tool, arguments)
+        }
         fn login(&self, _server: &str, _on_url: &mut dyn FnMut(&str)) -> Result<()> {
             Ok(())
         }
@@ -303,7 +324,28 @@ mod tests {
     }
 
     fn answer(hub: &GatewayMcpHub, method: &str, params: Value) -> Value {
-        serde_json::from_str(&respond(hub, json!(7), method, &request(method, params))).unwrap()
+        let text = request(method, params);
+        serde_json::from_str(&respond(hub, json!(7), method, &text, &|| false)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_call_knows_that_its_connection_closed() {
+        let (hub, backend) = hub();
+        let hub = Arc::new(hub);
+        let call = |outbox| {
+            let method = MCP_HUB_GATEWAY_CALL.to_string();
+            let text = request(&method, json!({ "server": "notion", "tool": "search" }));
+            spawn_request(hub.clone(), json!(7), method, text, outbox, None);
+        };
+        let (outbox, mut answers) = mpsc::channel(1);
+        call(outbox.clone());
+        answers.recv().await.unwrap();
+        drop(answers);
+        call(outbox);
+        while backend.callers_left.lock().unwrap().len() < 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert_eq!(*backend.callers_left.lock().unwrap(), [false, true]);
     }
 
     #[test]

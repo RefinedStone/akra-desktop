@@ -44,6 +44,17 @@ pub trait McpHubBackendPort: Send + Sync {
     /// `server` 만 연결해서 도구를 한 번 부른다. 결과는 MCP `tools/call` 결과 그대로이다.
     fn call_tool(&self, server: &str, tool: &str, arguments: Value) -> Result<Value>;
 
+    /// `call_tool` for a remote caller. A write tool that waits for approval does not run after the caller left.
+    fn call_tool_for(
+        &self,
+        server: &str,
+        tool: &str,
+        arguments: Value,
+        _caller_left: &dyn Fn() -> bool,
+    ) -> Result<Value> {
+        self.call_tool(server, tool, arguments)
+    }
+
     /// OAuth 로그인을 시작한다. 인증 주소를 알려 준 뒤 사용자가 끝낼 때까지 기다린다.
     fn login(&self, server: &str, on_authorization_url: &mut dyn FnMut(&str)) -> Result<()>;
 

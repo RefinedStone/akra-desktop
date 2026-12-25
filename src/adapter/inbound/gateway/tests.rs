@@ -1368,11 +1368,14 @@ async fn only_a_connection_that_declares_itself_receives_mcp_write_approvals() {
     let ask =
         |broker: Arc<crate::application::service::mcp_write_approval::McpWriteApprovalBroker>| {
             tokio::task::spawn_blocking(move || {
-                broker.request_approval(&McpWriteApprovalRequest {
-                    server: "notion".into(),
-                    tool: "update".into(),
-                    arguments: json!({}),
-                })
+                broker.request_approval(
+                    &McpWriteApprovalRequest {
+                        server: "notion".into(),
+                        tool: "update".into(),
+                        arguments: json!({}),
+                    },
+                    &|| false,
+                )
             })
         };
 

@@ -6,7 +6,7 @@
  */
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::application::port::inbound::mcp_write_approval_inbox_port::{
     McpWriteApprovalEvent, McpWriteApprovalInboxPort, McpWriteApprovalSubscription,
@@ -17,6 +17,9 @@ use crate::application::port::outbound::mcp_write_approval_port::{
 
 /// Desktop 의 답을 기다리는 시간이다. `akra mcp` 의 Gateway 요청 제한(300초)보다 짧다.
 pub const MCP_WRITE_APPROVAL_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How often a waiting request looks whether its caller is still there.
+const CALLER_CHECK: Duration = Duration::from_millis(250);
 
 type Listener = Arc<dyn Fn(&McpWriteApprovalEvent) + Send + Sync>;
 
@@ -57,7 +60,11 @@ impl McpWriteApprovalBroker {
 }
 
 impl McpWriteApprovalPort for McpWriteApprovalBroker {
-    fn request_approval(&self, request: &McpWriteApprovalRequest) -> McpWriteApproval {
+    fn request_approval(
+        &self,
+        request: &McpWriteApprovalRequest,
+        caller_left: &dyn Fn() -> bool,
+    ) -> McpWriteApproval {
         let (sender, receiver) = mpsc::channel();
         let id = format!("mcp-write-{:032x}", rand::random::<u128>());
         let requested = McpWriteApprovalEvent::Requested {
@@ -81,10 +88,19 @@ impl McpWriteApprovalPort for McpWriteApprovalBroker {
             inner.listeners.values().cloned().collect()
         };
         Self::notify(&listeners, &requested);
-        let outcome = match receiver.recv_timeout(self.timeout) {
-            Ok(true) => McpWriteApproval::Approved,
-            Ok(false) => McpWriteApproval::Declined,
-            Err(_) => McpWriteApproval::TimedOut,
+        let deadline = Instant::now() + self.timeout;
+        let outcome = loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let answer = receiver.recv_timeout(left.min(CALLER_CHECK));
+            if caller_left() {
+                break McpWriteApproval::CallerLeft;
+            }
+            match answer {
+                Ok(true) => break McpWriteApproval::Approved,
+                Ok(false) => break McpWriteApproval::Declined,
+                Err(_) if left <= CALLER_CHECK => break McpWriteApproval::TimedOut,
+                Err(_) => {}
+            }
         };
         let listeners: Vec<Listener> = {
             let mut inner = self.lock();
@@ -180,7 +196,7 @@ mod tests {
     fn no_subscriber_means_no_approver() {
         let broker = Arc::new(McpWriteApprovalBroker::new(Duration::from_secs(5)));
         assert_eq!(
-            broker.request_approval(&request()),
+            broker.request_approval(&request(), &|| false),
             McpWriteApproval::NoApprover
         );
     }
@@ -190,7 +206,7 @@ mod tests {
         let broker = Arc::new(McpWriteApprovalBroker::new(Duration::from_secs(5)));
         let (_approve, events) = answering(&broker, true);
         assert_eq!(
-            broker.request_approval(&request()),
+            broker.request_approval(&request(), &|| false),
             McpWriteApproval::Approved
         );
         let events = events.lock().unwrap().clone();
@@ -212,7 +228,7 @@ mod tests {
         let (_decline, _) = answering(&broker, false);
         drop(_approve);
         assert_eq!(
-            broker.request_approval(&request()),
+            broker.request_approval(&request(), &|| false),
             McpWriteApproval::Declined
         );
     }
@@ -226,7 +242,7 @@ mod tests {
         }));
         let call = {
             let broker = broker.clone();
-            std::thread::spawn(move || broker.request_approval(&request()))
+            std::thread::spawn(move || broker.request_approval(&request(), &|| false))
         };
         let waiting = first_window.recv().unwrap();
         drop(closed_window);
@@ -235,6 +251,34 @@ mod tests {
 
         assert_eq!(call.join().unwrap(), McpWriteApproval::Approved);
         assert_eq!(events.lock().unwrap()[0], waiting);
+    }
+
+    #[test]
+    fn a_caller_that_left_withdraws_its_request() {
+        let broker = Arc::new(McpWriteApprovalBroker::new(Duration::from_secs(30)));
+        let (shown, window) = mpsc::channel();
+        let _silent = broker.subscribe(Box::new(move |event| {
+            let _ = shown.send(event.clone());
+        }));
+        assert_eq!(
+            broker.request_approval(&request(), &|| true),
+            McpWriteApproval::CallerLeft
+        );
+        let McpWriteApprovalEvent::Requested { id, .. } = window.recv().unwrap() else {
+            panic!("the card comes first");
+        };
+        assert_eq!(
+            window.recv().unwrap(),
+            McpWriteApprovalEvent::Resolved { id: id.clone() }
+        );
+        assert!(!broker.answer(&id, true), "the card is gone");
+
+        // An approval that meets a caller that already left does not run the tool.
+        let (_approve, _) = answering(&broker, true);
+        assert_eq!(
+            broker.request_approval(&request(), &|| true),
+            McpWriteApproval::CallerLeft
+        );
     }
 
     #[test]
@@ -248,7 +292,7 @@ mod tests {
             }
         }));
         assert_eq!(
-            broker.request_approval(&request()),
+            broker.request_approval(&request(), &|| false),
             McpWriteApproval::TimedOut
         );
         let id = ids.lock().unwrap()[0].clone();
