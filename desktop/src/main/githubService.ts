@@ -158,9 +158,9 @@ export async function readGitHubSummary(run: GhRunner = runGh): Promise<GitHubSu
   return parseSummary(await run(["api", "graphql", "-f", `query=${SUMMARY_QUERY}`]));
 }
 
-/** `https://github.com/<owner>/<name>/pull/<number>` 만 받는다. */
+/** `https://github.com/<owner>/<name>/pull/<number>` 만 받는다. 회사 관리 계정의 이름에는 `_` 가 있다. */
 export function parsePullRequestUrl(url: unknown): { owner: string; name: string; number: number } | null {
-  const match = typeof url === "string" ? /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)\/pull\/(\d+)$/.exec(url) : null;
+  const match = typeof url === "string" ? /^https:\/\/github\.com\/([A-Za-z0-9_-]+)\/([A-Za-z0-9._-]+)\/pull\/(\d+)$/.exec(url) : null;
   return match ? { owner: match[1]!, name: match[2]!, number: Number(match[3]) } : null;
 }
 
@@ -258,7 +258,7 @@ export function parseProjectRef(input: unknown): { owner: string; number: number
   if (typeof input !== "string") return null;
   const text = input.trim();
   const match =
-    /^([A-Za-z0-9-]+)\/(\d+)$/.exec(text) ?? /^https:\/\/github\.com\/(?:users|orgs)\/([A-Za-z0-9-]+)\/projects\/(\d+)(?:[/?#].*)?$/.exec(text);
+    /^([A-Za-z0-9_-]+)\/(\d+)$/.exec(text) ?? /^https:\/\/github\.com\/(?:users|orgs)\/([A-Za-z0-9_-]+)\/projects\/(\d+)(?:[/?#].*)?$/.exec(text);
   const number = match ? Number(match[2]) : 0;
   return match && number > 0 ? { owner: match[1]!, number } : null;
 }
