@@ -1183,11 +1183,13 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   the next message. Its tables and pictures are drawn, its links start from its own folder, and the app reads it again
   when a turn starts or ends. "편집기에서 열기" opens it in VS Code. The limit is 2 MB.
   Another file link, or a link to a line, opens the file in VS Code at its line, or shows it in the file manager when VS Code is not
-  installed. Folders, programs, images, and office files are only shown in the file manager. A network path is refused, and a
+  installed. A link to a png, jpg, gif, or webp image, a video, or a sound opens it in the app at the size of the window;
+  the player can start from any place. A file that cannot play says so, and "파일 관리자에서 보기" shows it there.
+  Folders, programs, and office files are only shown in the file manager. A network path is refused, and a
   missing file gives the reason. A conversation whose files are on another computer shows the name without a link.
   A png, jpg, gif, or webp image of this computer in an answer is drawn up to 320 px high. A click shows it at the size
-  of the window with a button for the file manager; a sent image opens the same way. A video, an image over 20 MB, and an
-  image that cannot be read are file links. The app does not load web images; they are web links.
+  of the window with a button for the file manager; a sent image opens the same way. A video is a link that opens the
+  player. An image over 20 MB and an image that cannot be read are links to the file manager. The app does not load web images; they are web links.
   An image that the model generated is drawn from the record of the conversation, so it shows without its file and in a
   remote conversation. An image that the model looked at is one step of the activity, "그림 N개 봄", and opens there.
   A tool call shows the title that the model wrote for its code (`cua_repl.js`, `node_repl.js`), or the name of its app and action, and else

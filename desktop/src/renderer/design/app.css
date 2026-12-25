@@ -935,11 +935,15 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   background: rgb(0 0 0 / 60%);
 }
 
-.picture-view > img {
+.picture-view > img,
+.picture-view > video {
   display: block;
   margin: 0 auto;
   max-width: 94vw;
   max-height: calc(94vh - 72px);
+}
+
+.picture-view > img {
   cursor: zoom-out;
 }
 

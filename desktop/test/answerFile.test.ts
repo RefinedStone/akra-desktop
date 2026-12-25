@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
+import { answerMediaUrl, serveAnswerMedia } from "../src/main/answerMedia";
 import { leadsToNetwork, readAnswerDocument, readAnswerImage, resolveAnswerFile } from "../src/main/answerFile";
 
 let folder: string;
@@ -27,6 +28,24 @@ it("reads only markdown documents of a readable size", async () => {
   await mkdir(join(folder, "folder.md"));
   expect(await readAnswerDocument(folder, "보고서.md")).toBe("# 결과");
   for (const path of ["big.md", "folder.md", "src/app.ts", "none.md", "//server/share/a.md"]) await expect(readAnswerDocument(folder, path), path).rejects.toThrow();
+});
+
+it("serves the asked part of a checked video, and nothing else", async () => {
+  await writeFile(join(folder, "a.webm"), "0123456789");
+  expect((await resolveAnswerFile(folder, "a.webm", null)).editor).toBe(false);
+  const url = await answerMediaUrl(folder, "a.webm");
+  expect(await answerMediaUrl(folder, "a.webm")).toBe(url);
+  const ask = (range?: string, address = url) => serveAnswerMedia(new Request(address, range ? { headers: { range } } : {}));
+  const part = await ask("bytes=2-4");
+  expect([part.status, part.headers.get("content-range"), await part.text()]).toEqual([206, "bytes 2-4/10", "234"]);
+  expect(await (await ask("bytes=7-")).text()).toBe("789");
+  const whole = await ask();
+  expect([whole.status, await whole.text()]).toEqual([200, "0123456789"]);
+  expect((await ask("bytes=10-")).status).toBe(416);
+  expect((await ask(undefined, "akra-media://unknown/")).status).toBe(404);
+  await rm(join(folder, "a.webm"));
+  expect((await ask()).status).toBe(404);
+  for (const path of ["src/app.ts", "none.mp4", "//server/share/a.mp4"]) await expect(answerMediaUrl(folder, path), path).rejects.toThrow();
 });
 
 it("reads an image by its content, not by its name", async () => {

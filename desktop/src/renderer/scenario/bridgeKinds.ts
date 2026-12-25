@@ -62,6 +62,7 @@ export const BRIDGE_KINDS = {
   openAnswerFile: "call",
   readAnswerImage: "call",
   readAnswerDocument: "call",
+  answerMediaUrl: "call",
   openIssueAutomationPolicyFile: "call",
   confirmIssueDecision: "call",
   confirmIssueAutomationMode: "call",

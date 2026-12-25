@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, type MenuItemConstructorOptions, net, powerMonitor, powerSaveBlocker, safeStorage, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents, utilityProcess, webContents } from "electron";
+import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, type MenuItemConstructorOptions, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents, utilityProcess, webContents } from "electron";
 
 import { command } from "../shared/commands";
 import { type BrowserBounds, IPC_CHANNELS, isDotId, isRemoteHostId, type TerminalOpenRequest } from "../shared/bridge";
@@ -54,6 +54,7 @@ import { readBranchSummary, readCommitDiff, readGitHubRepository } from "./gitBr
 import { executePullRequest, executePush, planPullRequest, planPush } from "./gitPublish";
 import { executeGitHunkPlan, planGitHunkAction, readGitHunks } from "./gitHunks";
 import { readAnswerDocument, readAnswerImage, resolveAnswerFile } from "./answerFile";
+import { answerMediaUrl, MEDIA_SCHEME, serveAnswerMedia } from "./answerMedia";
 import { editorUrl, executeGitFilePlan, planGitFileAction, readGitFileDiff, readGitStatus, resolveGitFile } from "./gitStatus";
 import { readGitDiffContext } from "./gitDiffContext";
 import { readGitHubSummary, readProject, readReviewPrompt } from "./githubService";
@@ -876,6 +877,10 @@ ipcMain.handle(IPC_CHANNELS.openAnswerFile, async (_event, folder: unknown, path
 });
 ipcMain.handle(IPC_CHANNELS.readAnswerImage, (_event, folder: unknown, path: unknown) => readAnswerImage(folder, path));
 ipcMain.handle(IPC_CHANNELS.readAnswerDocument, (_event, folder: unknown, path: unknown) => readAnswerDocument(folder, path));
+ipcMain.handle(IPC_CHANNELS.answerMediaUrl, (_event, folder: unknown, path: unknown) => answerMediaUrl(folder, path));
+// 앱 창의 세션에만 있다. 브라우저 패널의 페이지는 다른 세션을 쓴다.
+protocol.registerSchemesAsPrivileged([{ scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, stream: true } }]);
+void app.whenReady().then(() => protocol.handle(MEDIA_SCHEME, serveAnswerMedia));
 
 async function openInEditor(target: string, line?: number): Promise<void> {
   // 처리기가 없으면 OS 가 앱 선택 창을 띄우고 `openExternal` 은 성공으로 끝난다. 그래서 먼저 등록 여부를 본다.

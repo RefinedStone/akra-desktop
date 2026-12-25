@@ -3,10 +3,11 @@
 import { readFile, readlink, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
+import { isMedia } from "../shared/answerMedia";
 import { requireDirectory } from "./gitStatus";
 
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
-const NOT_FOR_EDITOR = /\.(pdf|docx?|xlsx?|pptx?|zip|7z|gz|tar|exe|msi|dll|lnk|mp[34]|mov|wav)$/i;
+const NOT_FOR_EDITOR = /\.(pdf|docx?|xlsx?|pptx?|zip|7z|gz|tar|exe|msi|dll|lnk)$/i;
 const IMAGE_LIMIT_BYTES = 20_000_000;
 const DOCUMENT_NAME = /\.(md|markdown)$/i;
 const DOCUMENT_LIMIT_BYTES = 2_000_000;
@@ -53,7 +54,7 @@ export async function resolveAnswerFile(folder: unknown, path: unknown, line: un
   return {
     target,
     size: info.isFile() ? info.size : null,
-    editor: info.isFile() && !IMAGE_NAME.test(target) && !NOT_FOR_EDITOR.test(target),
+    editor: info.isFile() && !IMAGE_NAME.test(target) && !isMedia(target) && !NOT_FOR_EDITOR.test(target),
     line: typeof line === "number" && Number.isSafeInteger(line) && line > 0 ? line : undefined,
   };
 }
