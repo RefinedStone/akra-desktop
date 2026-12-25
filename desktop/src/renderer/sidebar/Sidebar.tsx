@@ -25,6 +25,10 @@ import { archiveBlocked, branchLabel, folderName, inOrder, type ProjectSection, 
 
 export type { ThreadActions } from "./ThreadMenu";
 
+function openThreadFolder(folder: string): void {
+  void window.akra.openFolder(folder).then((opened) => { if (!opened) toast("폴더를 열지 못했습니다."); });
+}
+
 function failure(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
@@ -109,19 +113,19 @@ function ThreadRow({ thread, folder, showFolder, secondLine, usual, renaming, on
   return (
     <li className="thread-row">
       {menu && actions && (
-        <ThreadMenu thread={thread} candidate={actions.candidate(thread.id)} folder={folder} running={turnActive} many={many} onChoose={onChoose} position={menu} onClose={closeMenu}
+        <ThreadMenu thread={thread} folder={folder} position={menu} onClose={closeMenu}
           pinned={pinned} onTogglePin={onTogglePin && (() => onTogglePin(thread.id))}
           onMarkUnread={() => useDesktopStore.getState().markThreadUnread(thread.id)}
-          canSuggestTitle={actions.canSuggestTitle(thread.id)}
-          onRename={() => setRenaming(true)}
-          onSuggestTitle={() => {
-            toast("AI 제목 후보를 만드는 중입니다.");
-            actions.suggestTitle(thread.id).then(
-              (suggested) => suggested ? setRenaming(suggested) : toast("제목 후보를 만들지 못했습니다."),
-              (cause: unknown) => toast(`제목 후보를 만들지 못했습니다: ${failure(cause)}`));
-          }}
-          onArchive={onArchive}
-          onOpenFolder={() => actions.openFolder(folder).then((opened) => { if (!opened) toast("폴더를 열지 못했습니다."); })} />
+          codex={{ candidate: actions.candidate(thread.id), running: turnActive, many, onChoose, onArchive,
+            canSuggestTitle: actions.canSuggestTitle(thread.id),
+            onRename: () => setRenaming(true),
+            onSuggestTitle: () => {
+              toast("AI 제목 후보를 만드는 중입니다.");
+              actions.suggestTitle(thread.id).then(
+                (suggested) => suggested ? setRenaming(suggested) : toast("제목 후보를 만들지 못했습니다."),
+                (cause: unknown) => toast(`제목 후보를 만들지 못했습니다: ${failure(cause)}`));
+            } }}
+          onOpenFolder={() => openThreadFolder(folder)} />
       )}
       <button ref={entry} type="button" className={["thread", selected && "selected", chosen && "chosen"].filter(Boolean).join(" ")} aria-pressed={chosen || undefined} data-thread-id={thread.id} title={[thread.title, folder, thread.branch && `브랜치 ${thread.branch}`].filter(Boolean).join("\n")} onClick={() => onOpenThread(thread.id)} data-testid="thread-entry"
         onContextMenu={actions ? (event) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY }); } : undefined}>
@@ -265,15 +269,23 @@ function dotRowNote(dot: DotRow, mark: ThreadMark): string {
   return mark === "running" ? "답하는 중…" : "";
 }
 
-function RemoteThreadRow({ thread, mark = "idle", selected, onOpen, testId, title, folder }: { thread: WorkspaceThread; mark?: ThreadMark; selected: boolean; onOpen(): void; testId: string; title: string; folder?: string | undefined }) {
+function RemoteThreadRow({ thread, mark = "idle", selected, onOpen, testId, title, folder, menu }: { thread: WorkspaceThread; mark?: ThreadMark; selected: boolean; onOpen(): void; testId: string; title: string; folder?: string | undefined;
+  /** 파일이 이 PC 에 있는 대화의 메뉴이다. 없으면 오른쪽 클릭에 아무 일도 하지 않는다. */
+  menu?: { folder: string; pinned: boolean; onTogglePin(): void; onMarkUnread(): void } | undefined }) {
+  const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
+  const closeMenu = useCallback(() => setPosition(null), []);
+  const entry = useRef<HTMLButtonElement>(null);
+  useReturnFocus(position !== null, entry);
   return (
     <li className="thread-row">
-      <button type="button" className={selected ? "thread selected" : "thread"} onClick={onOpen} title={title} data-testid={testId}>
+      {menu && position && <ThreadMenu thread={thread} position={position} onClose={closeMenu} {...menu} onOpenFolder={() => openThreadFolder(menu.folder)} />}
+      <button ref={entry} type="button" className={selected ? "thread selected" : "thread"} onClick={onOpen} title={title} data-testid={testId}
+        onContextMenu={menu ? (event) => { event.preventDefault(); setPosition({ x: event.clientX, y: event.clientY }); } : undefined}>
         <StatusMark mark={mark} />
         <span className="thread-text">
           <span className="thread-title">{thread.title}</span>
           {thread.execution && <span className="thread-sub" data-testid="remote-thread-execution">{executionText(thread.execution)}</span>}
-          {folder && <span className="thread-sub">{folder}</span>}
+          {folder && <span className="thread-sub">{menu?.pinned && <span className="badge badge-fork" data-testid="remote-pinned">고정</span>}{folder}</span>}
         </span>
         <span className="thread-age">{relativeAge(thread.updatedAt, Date.now())}</span>
       </button>
@@ -480,9 +492,14 @@ function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts, onR
   const toolHosts = useToolHostChoice(host, phase === "connected" && !!onStartThread, onLoadToolHosts);
   const cloudThreads = useMemo(() => threads.filter((thread) => thread.agentThread !== true), [threads]);
   const groups = useMemo(() => executionGroups(cloudThreads), [cloudThreads]);
+  const pins = useThreadPins(claude ? host : null, useMemo(() => cloudThreads.map((thread) => ({ thread })), [cloudThreads]));
+  const pinned = groups.ungrouped.filter((thread) => pins.pinned.has(thread.id));
+  const others = groups.ungrouped.filter((thread) => !pins.pinned.has(thread.id));
   const row = (thread: WorkspaceThread & { cwd: string }) => (
     <RemoteThreadRow key={thread.id} thread={thread} mark={threadMark(thread, marks)} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-thread-entry" folder={claude ? folderName(thread.cwd) : undefined}
-      title={claude ? thread.cwd : onStartThread ? `원격 호스트 ${host} 의 대화 (제한된 쓰기)` : "사용자가 만든 클라우드 대화 (읽기 전용)"} />
+      menu={claude && phase === "connected" ? { folder: thread.cwd, pinned: pins.pinned.has(thread.id), onMarkUnread: () => useStore.getState().markThreadUnread(thread.id),
+        onTogglePin: () => { if (!pins.toggle(thread.id)) toast("대화의 고정 상태를 저장하지 못했습니다."); } } : undefined}
+      title={claude ? `${thread.title}\n${thread.cwd}` : onStartThread ? `원격 호스트 ${host} 의 대화 (제한된 쓰기)` : "사용자가 만든 클라우드 대화 (읽기 전용)"} />
   );
   const access = onStartThread ? "제한된 쓰기" : "읽기 전용";
   return (
@@ -530,10 +547,10 @@ function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts, onR
       {open && !problem && phase === "connected" && cloudThreads.length === 0 && <p className="empty-row">대화가 없습니다.</p>}
       {open && (
         <ul>
-          {(all ? groups.ungrouped : groups.ungrouped.slice(0, REMOTE_THREADS_SHOWN)).map(row)}
+          {[...pinned, ...(all ? others : others.slice(0, REMOTE_THREADS_SHOWN))].map(row)}
         </ul>
       )}
-      {open && groups.ungrouped.length > REMOTE_THREADS_SHOWN && (
+      {open && others.length > REMOTE_THREADS_SHOWN && (
         <button type="button" className="empty-row subtle-button" onClick={() => setAll(!all)} data-testid="remote-show-all">
           {all ? "접기" : `모두 보기 (${groups.ungrouped.length})`}
         </button>

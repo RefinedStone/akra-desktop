@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 
-import type { AttentionThread } from "./threadAttention";
-
 const PREFIX = "akra:sidebar:thread-pin:";
 
-export function useThreadPins(endpoint: string | null, rows: readonly AttentionThread[]) {
+export function useThreadPins(endpoint: string | null, rows: readonly { thread: { id: string } }[]) {
   const [revision, update] = useState(0);
   const prefix = endpoint ? PREFIX + JSON.stringify(endpoint) + ":" : null;
   useEffect(() => {

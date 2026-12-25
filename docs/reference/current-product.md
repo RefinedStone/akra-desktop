@@ -841,6 +841,9 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
 - One process runs one turn, as for the workers. The first turn makes the session and each later turn resumes it.
   Answers stream. Shell commands, file edits, and other tools show as steps of the turn. An open step also shows what
   Claude told a sub-agent, a message, a monitor, or a skill.
+- A right click on a conversation in the sidebar can pin it to the top of the section, mark it as unread, open its folder,
+  and copy the folder path or the id that `claude --resume` takes. The Claude host has no request to rename or
+  archive a conversation, so those two are not there. Pins stay on this computer.
 - What Claude asked in the terminal (`AskUserQuestion`) and the chosen answers are a card outside the folded work. The
   card takes no answer.
 - File edits in the folder run without a question. Shell commands run without a question in the Claude sandbox, which
