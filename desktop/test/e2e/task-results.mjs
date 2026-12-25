@@ -117,7 +117,7 @@ try {
   assert(facts.includes("완료"));
   assert(facts.includes("통과 0개 · 실패 1개 / 전체 기준 1개"), "worker pass cannot become host pass");
   assert(facts.includes("통과 보고 1개"));
-  assert(facts.includes("1개에 머지 SHA가 기록됨"));
+  assert(facts.includes("1개에 병합 SHA가 기록됨"));
   assert(facts.includes("외부 이슈 종료확인되지 않음"));
   assert.equal(await page.getByTestId("task-result-pr").filter({ hasText: "PR #43" }).count(), 0);
   await page.getByRole("button", { name: "PR #42 열기", exact: true }).click();
@@ -133,7 +133,7 @@ try {
   await page.getByTestId("task-result-pr").filter({ hasText: "PR #44" }).waitFor();
   assert.equal(await page.getByTestId("task-result-pr").count(), 2);
   assert((await page.getByTestId("task-result-pr").filter({ hasText: "PR #41" }).innerText()).includes("이 작업이 보완하는 PR"));
-  assert((await page.getByTestId("task-result-facts").textContent()).includes("0개에 머지 SHA가 기록됨"), "a parent's merge is not this supplemental task's own PR merge");
+  assert((await page.getByTestId("task-result-facts").textContent()).includes("0개에 병합 SHA가 기록됨"), "a parent's merge is not this supplemental task's own PR merge");
 
   // A failed read of another task keeps the edited task's ID, fields and revision.
   const title = page.locator("#task-editor-task-title");

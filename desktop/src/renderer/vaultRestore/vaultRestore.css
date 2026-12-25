@@ -43,7 +43,57 @@ body {
 
 .vault-restore .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+.vault-restore button,
+.vault-restore select,
+.vault-restore input[type="password"],
+.vault-restore ::file-selector-button {
+  align-self: flex-start;
+  min-height: 28px;
+  padding: var(--space-half) var(--space-2-half);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-s);
+}
+
+.vault-restore button:hover:enabled,
+.vault-restore ::file-selector-button:hover {
+  background: var(--bg-hover);
+}
+
+.vault-restore button:disabled {
+  opacity: 0.55;
+}
+
+/* 백업 칸이다. 복원 단추와 다른 일이므로 선으로 나눈다. */
+.vault-restore section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-block: var(--space-3);
+  border-block: 1px solid var(--line);
+}
+
+.vault-restore section > label {
+  display: grid;
+  grid-template-columns: 6em minmax(0, 24em);
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.vault-restore section > p:empty {
+  display: none;
+}
+
+.vault-restore section > p[role="status"] {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 
 .vault-restore fieldset {

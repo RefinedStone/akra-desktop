@@ -16,6 +16,8 @@ const root = document.getElementById("root");
 if (!root) {
   throw new Error("root element is missing");
 }
+// 이 창의 저장 공간은 따로여서 앱에서 고른 테마를 모른다. OS 의 테마를 쓴다.
+document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 // 이 HTML 은 전용 preload 만 읽는다. 일반 화면의 AkraBridge 를 이 창에 적용하지 않는다.
 import { archivePreview } from "./backupPreview";
 
