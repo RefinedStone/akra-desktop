@@ -24,8 +24,10 @@ type Props = { newGoal(draft: string): void; session?: DesktopSession; backendId
 type Send = (input: GoalCommand) => Promise<boolean>;
 /** 자동 실행을 켜기 전에 확인을 받는다. 메뉴는 누르면 닫히므로 확인 창은 메뉴 밖에 그린다. */
 function useAutomation({ title, goal, change }: {
-  title: string; goal?: Goal; change(enabled: boolean): void;
+  title: string; goal?: Goal; change(enabled: boolean, verified: boolean): void;
 }) {
+  const [chosen, setChosen] = useState(false);
+  const verified = goal ? !!goal.verified : chosen;
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const description = useId();
@@ -40,7 +42,7 @@ function useAutomation({ title, goal, change }: {
     toast("목표가 바뀌었습니다. 내용을 확인하고 자동 실행을 다시 켜세요.");
   }, [goal?.id, goal?.revision]);
   const toggle = () => {
-    if (goal?.auto) { change(false); return; }
+    if (goal?.auto) { change(false, verified); return; }
     dialog.current?.showModal();
     cancel.current?.focus();
   };
@@ -51,19 +53,22 @@ function useAutomation({ title, goal, change }: {
         <strong>{title.trim()}</strong>
         <p>{device}</p>
         <ul>
-          <li>계획을 자동 승인하고 직접 확인 항목을 통과 처리합니다.</li>
+          <li>{verified ? "계획을 자동 승인합니다. 직접 확인할 기준은 통과 처리하지 않고 기다립니다." : "계획을 자동 승인하고 직접 확인 항목을 통과 처리합니다."}</li>
           <li>관리 모드는 웹 도구 승인을 따로 받습니다. 기존 연결은 대기 중인 요청도 한 번씩 허용합니다.</li>
-          <li>위임한 범위에서 방법과 독립 단계의 순서를 조정하고 주요 결정만 기록합니다.</li>
+          <li>{verified ? "승인한 순서대로 합니다. 막힌 단계가 있으면 독립 단계를 먼저 하고 주요 결정만 기록합니다."
+            : "위임한 범위에서 방법과 독립 단계의 순서를 조정하고 주요 결정만 기록합니다."}</li>
           <li>단계마다 보완과 이어가기를 각각 최대 3회 시도합니다. 답변이 필요한 경우 자동 반복을 멈춥니다.</li>
         </ul>
         <p>계정이나 대화가 다르면 멈춥니다. GitHub 이슈 발행은 별도로 확인합니다.</p>
       </div>
+      {!goal && <label className="goal-verified"><input type="checkbox" checked={chosen}
+        onChange={event => setChosen(event.currentTarget.checked)} />직접 확인할 기준은 제가 확인합니다</label>}
       <div className="goal-actions">
         <button type="button" ref={cancel} onClick={() => dialog.current?.close()}>취소</button>
         <button type="button" className="primary" onClick={() => {
           if (!dialog.current?.open) return;
           dialog.current.close();
-          change(true);
+          change(true, verified);
         }}>{label}</button>
       </div>
     </dialog>
@@ -329,7 +334,7 @@ function openSource(goal: Goal) {
 function GoalState({ goal }: { goal: Goal }) {
   return <>
     <span className="goal-state" data-waiting={attentionKey(goal) !== null}>{goal.phase === "blocked" && goal.decisionQuestion ? "결정 필요" : goalStatus(goal)}</span>
-    {goal.auto && !["done", "cancelled"].includes(goal.phase) && <span className="goal-state" title="자동 실행이 켜져 있습니다">자동</span>}
+    {goal.auto && !["done", "cancelled"].includes(goal.phase) && <span className="goal-state" title={goal.verified ? "자동 실행이 켜져 있습니다. 직접 확인할 기준은 기다립니다" : "자동 실행이 켜져 있습니다"}>자동</span>}
   </>;
 }
 
@@ -562,7 +567,7 @@ export function GoalEditor({ session, draftKey, threadId, backendId, mode, newGo
   const occupied = hasActive(goals);
   const unavailable = occupied || busy || !!offline || !goals || tooLong || !draft.trim();
   useEffect(() => { input.current?.focus(); }, []);
-  async function plan(auto: boolean) {
+  async function plan(auto: boolean, verified = false) {
     const live = useGoalFeed.getState();
     if (unavailable || live.busy || live.goals !== goals) return;
     const revision = useUiStore.getState().draftTextRevisions[draftKey];
@@ -574,16 +579,21 @@ export function GoalEditor({ session, draftKey, threadId, backendId, mode, newGo
       // 확인하는 동안 목록을 다시 읽으면 배열은 늘 새것이다. 이 대화에 새 목표가 생겼는지만 본다.
       if (hasActive(useGoalFeed.getState().goals)) return setError("그사이에 이 대화에 진행 중인 목표가 생겼습니다. 목표 패널을 확인하세요.");
       if (useUiStore.getState().draftTextRevisions[draftKey] !== revision) return setError("그사이에 목표 초안이 바뀌었습니다. 내용을 확인하고 다시 요청하세요.");
-      const result = await changeGoal(session, { action: "plan", backendId, threadId, goal: draft.trim(), requestId, auto });
+      const result = await changeGoal(session, { action: "plan", backendId, threadId, goal: draft.trim(), requestId, auto, ...(verified && { verified }) });
       const accepted = result.find(item => item.id === requestId && item.threadId === threadId);
       if (!accepted) throw new Error("목표 접수를 확인하지 못했습니다. 초안을 유지합니다.");
+      // 이 선택을 모르는 이전 Gateway 는 직접 확인할 기준을 통과 처리한다. 그래서 자동 실행을 끈다.
+      if (verified && !accepted.verified) {
+        await changeGoal(session, { action: "auto", id: accepted.id, revision: accepted.revision, enabled: false });
+        toast("이 Gateway는 직접 확인할 기준을 남기지 못합니다. 자동 실행을 껐습니다.");
+      }
       if (useUiStore.getState().draftTextRevisions[draftKey] === revision) setDraft(draftKey, "");
       if (input.current && useGoalFeed.getState().editing === threadId) revealGoal(accepted);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
   }
-  const automation = useAutomation({ title: draft, change: auto => void plan(auto) });
+  const automation = useAutomation({ title: draft, change: (auto, verified) => void plan(auto, verified) });
   return <form className="goal-panel goal-draft" onSubmit={event => {
     event.preventDefault();
     void plan(false);

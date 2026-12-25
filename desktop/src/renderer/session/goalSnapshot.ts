@@ -74,7 +74,7 @@ const goal = fields({
   events: array(fields({ at: integer, message: text, kind: optional(named(eventLabels)) })),
   planBeforeEdit: nullable(array(task)), planChangeReason: nullable(text), canEditPlan: optional(flag),
   hasActive: optional(flag), processUnconfirmed: optional(flag), pendingEvidence: optional(flag),
-  approved: optional(flag), auto: optional(flag), autoHandoff: optional(flag),
+  approved: optional(flag), auto: optional(flag), verified: optional(flag), autoHandoff: optional(flag),
   handoffUsed: optional(flag), openingRoom: optional(flag),
   hostEvidence: optional(oneOf("legacy", "unknown", "active", "settled")),
   toolDenial: nullable(named(toolDenialLabels)), toolReceipt: optional(fields({
