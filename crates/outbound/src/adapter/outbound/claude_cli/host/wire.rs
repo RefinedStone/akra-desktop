@@ -4,11 +4,10 @@ use serde_json::{Value, json};
 use super::PendingTurn;
 use super::approvals::ToolRequest;
 use super::input::UserInput;
+use super::settings::TurnSettings;
 use super::store::{StoredThread, StoredTurn, TurnStatus};
 
 const MODEL_PROVIDER: &str = "anthropic";
-/// 첫 `init` 전에는 모델을 모른다. 사용자의 `claude` 기본 모델로 실행한다.
-const DEFAULT_MODEL: &str = "claude";
 /// sandbox 안의 명령은 묻지 않고 실행한다. 그래서 묻는 명령은 밖에서 실행할 수 있다.
 const UNSANDBOXED: &str =
     "허용하면 sandbox 밖에서 실행할 수 있습니다. 이 PC 의 파일과 네트워크에 접근합니다.";
@@ -37,7 +36,8 @@ pub(super) fn thread(thread: &StoredThread, include_turns: bool) -> Value {
         "preview": record.preview,
         "ephemeral": false,
         "modelProvider": MODEL_PROVIDER,
-        "model": record.model,
+        // 목록에는 없다. 대화를 열거나 시작할 때 `thread_session` 이 채운다.
+        "model": null,
         "createdAt": record.created_at,
         "updatedAt": record.updated_at,
         "status": thread_status(thread),
@@ -71,16 +71,48 @@ pub(super) fn turn(turn: &StoredTurn) -> Value {
 }
 
 /// `thread/start` 와 `thread/resume` 의 응답이다. 정책은 `super::conversation_policy` 와 같아야 한다.
-pub(super) fn thread_session(stored: &StoredThread, include_turns: bool) -> Value {
+pub(super) fn thread_session(
+    stored: &StoredThread,
+    include_turns: bool,
+    settings: &TurnSettings,
+) -> Value {
+    let mut thread = thread(stored, include_turns);
+    thread["model"] = json!(settings.model_id());
+    thread["reasoningEffort"] = json!(settings.effort);
     json!({
-        "thread": thread(stored, include_turns),
-        "model": stored.record.model.as_deref().unwrap_or(DEFAULT_MODEL),
+        "thread": thread,
+        "model": settings.model_id(),
+        "reasoningEffort": settings.effort,
         "modelProvider": MODEL_PROVIDER,
         "cwd": stored.record.cwd,
         "approvalPolicy": "on-request",
         "approvalsReviewer": "user",
         "sandbox": { "type": "workspaceWrite", "writableRoots": [], "networkAccess": false },
     })
+}
+
+/// 턴이 쓰는 값이다. 터미널에서 설정을 바꾸었을 수 있으므로 턴마다 알린다.
+pub(super) fn settings_updated(thread_id: &str, cwd: &str, settings: &TurnSettings) -> Value {
+    let model = settings.model_id();
+    notification(
+        "thread/settings/updated",
+        json!({
+            "threadId": thread_id,
+            "threadSettings": {
+                "model": model,
+                "modelProvider": MODEL_PROVIDER,
+                "effort": settings.effort,
+                "cwd": cwd,
+                "approvalPolicy": "on-request",
+                "approvalsReviewer": "user",
+                "sandboxPolicy": { "type": "workspaceWrite", "writableRoots": [], "networkAccess": false },
+                "collaborationMode": {
+                    "mode": "default",
+                    "settings": { "model": model, "reasoning_effort": settings.effort },
+                },
+            },
+        }),
+    )
 }
 
 pub(super) fn user_message(id: &str, input: &UserInput) -> Value {

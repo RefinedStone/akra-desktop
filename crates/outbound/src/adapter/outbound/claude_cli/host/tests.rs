@@ -223,6 +223,7 @@ async fn a_conversation_streams_items_resumes_its_session_and_survives_a_restart
     assert_eq!(
         methods,
         [
+            "thread/settings/updated",
             "thread/status/changed",
             "turn/started",
             "item/started",
@@ -257,6 +258,7 @@ async fn a_conversation_streams_items_resumes_its_session_and_survives_a_restart
     assert_eq!(host.fixture.logged("stdin"), "say hello");
     assert!(args.contains("--include-partial-messages"));
     assert!(args.contains("--restricted"));
+    assert!(!args.contains("--model") && !args.contains("--effort"));
 
     host.reopen();
     let mut client = host.connect().await;
@@ -270,7 +272,7 @@ async fn a_conversation_streams_items_resumes_its_session_and_survives_a_restart
     )
     .await;
     assert_schema("ThreadResumeResponse", &resumed["result"]);
-    assert_eq!(resumed["result"]["model"], "claude-test");
+    assert_eq!(resumed["result"]["model"], "default");
     assert_eq!(&resumed["result"]["thread"]["turns"][0], turn);
 
     start_turn(&mut client, &thread_id, "again").await;
@@ -293,6 +295,98 @@ async fn a_conversation_streams_items_resumes_its_session_and_survives_a_restart
     let last = request(&mut client, "thread/turns/list", page).await;
     assert_eq!(&last["result"]["data"][0], turn);
     assert_eq!(last["result"]["nextCursor"], Value::Null);
+}
+
+/// 이 host 의 턴은 사용자의 설정 파일을 읽지 않는다. 그래도 터미널에서 저장한 모델과 수준으로 실행한다.
+#[tokio::test]
+async fn a_turn_uses_the_model_of_the_terminal_or_the_one_chosen_in_the_conversation() {
+    let mut host = Host::new(&format!("{INIT}\n{SUCCESS}"));
+    let config = host.fixture.root.0.join("claude-config");
+    std::fs::create_dir_all(&config).unwrap();
+    let save = |settings: Value| {
+        std::fs::write(config.join("settings.json"), settings.to_string()).unwrap()
+    };
+    save(json!({ "model": "claude-opus-5-6", "modelSettings": {
+        "claude-opus-5-6": { "effortLevel": "xhigh" }, "claude-opus-5-5": { "effortLevel": "high" },
+        "claude-fable-5-2": { "effortLevel": "a value of a later version" },
+    } }));
+
+    let mut client = host.connect().await;
+    let list = request(&mut client, "model/list", json!({})).await;
+    assert_schema("ModelListResponse", &list["result"]);
+    let models: Vec<_> = list["result"]["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| {
+            (
+                model["model"].as_str().unwrap(),
+                model["defaultReasoningEffort"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        models,
+        [
+            ("claude-opus-5-6", "xhigh"),
+            ("opus", "xhigh"),
+            ("sonnet", "medium"),
+            ("haiku", "medium"),
+            ("fable", "medium")
+        ]
+    );
+
+    let thread_id = host.start_thread(&mut client).await;
+    let resume = json!({ "threadId": thread_id });
+    let turn = |model: Option<&str>, effort: Option<&str>| {
+        let mut params = text_turn(&thread_id, "hello");
+        params["model"] = json!(model);
+        params["effort"] = json!(effort);
+        params
+    };
+    // 고른 것, 그리고 그 턴이 쓴 것이다. 고른 것은 다음 턴에도 이어지고, 터미널의 값을 고르면 다시 터미널을 따른다.
+    for (chosen, used) in [
+        (turn(None, None), ("claude-opus-5-6", "xhigh")),
+        (turn(Some("sonnet"), Some("low")), ("sonnet", "low")),
+        (turn(None, None), ("sonnet", "low")),
+        (
+            turn(Some("claude-opus-5-6"), Some("xhigh")),
+            ("claude-opus-5-6", "xhigh"),
+        ),
+    ] {
+        host.reopen();
+        let mut client = host.connect().await;
+        request(&mut client, "turn/start", chosen).await;
+        let notifications = until_turn_ends(&mut client).await;
+        let settings = &notifications[0]["params"]["threadSettings"];
+        assert_eq!(
+            (settings["model"].as_str(), settings["effort"].as_str()),
+            (Some(used.0), Some(used.1))
+        );
+        let args = host.fixture.logged("args");
+        assert_eq!(
+            (
+                argument(&args, "--model").as_str(),
+                argument(&args, "--effort").as_str()
+            ),
+            used
+        );
+        let resumed = request(&mut client, "thread/resume", resume.clone()).await;
+        assert_eq!(
+            (
+                resumed["result"]["model"].as_str(),
+                resumed["result"]["reasoningEffort"].as_str()
+            ),
+            (Some(used.0), Some(used.1))
+        );
+    }
+
+    save(json!({ "model": "haiku" }));
+    let mut client = host.connect().await;
+    let resumed = request(&mut client, "thread/resume", resume).await;
+    assert_schema("ThreadResumeResponse", &resumed["result"]);
+    assert_eq!(resumed["result"]["model"], "haiku");
+    assert_eq!(resumed["result"]["reasoningEffort"], Value::Null);
 }
 
 #[tokio::test]
@@ -485,7 +579,7 @@ async fn an_interrupt_stops_claude_and_the_next_turn_can_run() {
     let mut client = host.connect().await;
     let thread_id = host.start_thread(&mut client).await;
     let turn_id = start_turn(&mut client, &thread_id, "wait").await;
-    for _ in 0..4 {
+    for _ in 0..5 {
         notification(&mut client).await;
     }
     let second = request(&mut client, "turn/start", text_turn(&thread_id, "more")).await;
@@ -560,7 +654,9 @@ async fn requests_that_the_host_cannot_honor_are_refused() {
     let image =
         |url: &str| json!({ "threadId": thread_id, "input": [{ "type": "image", "url": url }] });
     let mut model = text_turn(&thread_id, "hello");
-    model["model"] = json!("opus");
+    model["model"] = json!("--resume");
+    let mut effort = text_turn(&thread_id, "hello");
+    effort["effort"] = json!("extreme");
     for (method, params, code) in [
         ("thread/start", json!({}), -32602),
         ("thread/start", json!({ "cwd": "relative" }), -32602),
@@ -573,6 +669,7 @@ async fn requests_that_the_host_cannot_honor_are_refused() {
         ),
         ("turn/start", text_turn(&thread_id, " "), -32602),
         ("turn/start", model, -32602),
+        ("turn/start", effort, -32602),
         ("turn/start", text_turn("unknown", "hello"), -32602),
         ("turn/steer", text_turn(&thread_id, "hello"), -32601),
     ] {

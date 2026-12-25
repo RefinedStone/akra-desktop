@@ -591,7 +591,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     }
   };
 
-  const poc = !!remoteDraftKey && actions.policySettings === false;
+  const poc = !!remoteDraftKey && !!actions.openGoal;
   const threadId = home ? undefined : transcript?.threadId;
   const settingsFor = home ? NEW_THREAD : threadId;
   const nextTurn = settingsFor && actions.modelSettings ? { controller: actions.modelSettings, threadId: settingsFor, disabled: !connected || writerElsewhere } : null;
@@ -774,7 +774,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
                   propose={actions.proposeTurnContext} send={send} /> : null,
               }} />
             </div>}
-            {nextTurn && <div data-agent-deny style={{ display: "contents" }}><NextTurnChips key={nextTurn.threadId} {...nextTurn} policy={!poc} /></div>}
+            {nextTurn && <div data-agent-deny style={{ display: "contents" }}><NextTurnChips key={nextTurn.threadId} {...nextTurn} policy={actions.policySettings !== false} /></div>}
             {mode && <div data-agent-deny style={{ display: "contents" }}>{mode}</div>}
             {!home && canFocusApproval && <button type="button" className="subtle-button" data-agent-deny
               onClick={() => input.current?.closest(".composer-area")?.querySelector<HTMLElement>("[data-approval-decisions]")?.focus()}>

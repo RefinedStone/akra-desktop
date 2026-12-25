@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::input::{Image, UNREAD_IMAGE, UserInput};
 use super::items::{ItemEvent, ItemReader};
+use super::settings::UserDefaults;
 use super::store::{StoredThread, StoredTurn, ThreadRecord, TurnRecord, TurnStatus};
 use super::wire;
 use crate::domain::parallel_agent_profile::claude_thread_id;
@@ -63,6 +64,10 @@ impl ClaudeRecords {
             last_read: None,
             outlines: HashMap::new(),
         }
+    }
+
+    pub(super) fn user_defaults(&self) -> UserDefaults {
+        UserDefaults::read(&self.config_dir)
     }
 
     /// 최근에 바뀐 대화부터이다. 자동 실행은 세지 않지만 돌려준다: 이 host 의 대화도 그 안에 있다.
@@ -249,7 +254,8 @@ fn read_summary(path: &Path, (modified, length): Stamp) -> Option<RecordThread> 
                 // `--resume` 은 세션을 시작한 폴더에서만 그 세션을 찾는다.
                 cwd: first("cwd")?.to_string(),
                 preview: prompt.input.preview(),
-                model: None,
+                chosen_model: None,
+                chosen_effort: None,
             },
             name: title("custom-title", "customTitle").or_else(|| title("ai-title", "aiTitle")),
             turns: Vec::new(),

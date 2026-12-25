@@ -259,9 +259,9 @@ function RemoteComposer({ host, session, openThread, newGoal, reuseInput, search
       reuseInput,
       ...(searchFiles && { searchFiles }),
     }),
-    // ChatGPT 의 모델과 추론 수준(slider)을 다음 턴부터 고른다. 승인·sandbox 정책은 ChatGPT 에 없다.
+    // 다음 턴의 모델과 추론 수준을 고른다. 두 host 모두 승인·sandbox 정책은 바꾸지 못한다.
+    ...((host === CLAUDE_HOST || host === CHATGPT_POC_HOST) && { modelSettings: session()?.nextTurnSettings, policySettings: false }),
     ...(host === CHATGPT_POC_HOST && {
-      modelSettings: session()?.nextTurnSettings, policySettings: false,
       openGoal(goal: Goal) {
         revealGoal(goal, threadId ?? undefined);
         if (goal.threadId !== threadId) openThread(host, goal.threadId);

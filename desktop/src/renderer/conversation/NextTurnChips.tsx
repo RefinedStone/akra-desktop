@@ -58,7 +58,7 @@ function Options({ label, options, selected, current, mark, disabled, onPick }: 
 
 interface NextTurnProps { controller: NextTurnSettingsController; threadId: string; disabled: boolean }
 
-/** ChatGPT 대화에는 승인과 sandbox 정책이 없다. 그때 `policy` 는 거짓이다. */
+/** ChatGPT 와 Claude 대화는 승인과 sandbox 정책을 고르지 못한다. 그때 `policy` 는 거짓이다. */
 export function NextTurnChips({ controller, threadId, disabled, policy }: NextTurnProps & { policy: boolean }) {
   const catalog = useSyncExternalStore(controller.subscribe, controller.catalogSnapshot);
   const state = useSyncExternalStore(controller.subscribe, () => controller.snapshot(threadId));

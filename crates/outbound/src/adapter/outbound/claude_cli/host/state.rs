@@ -206,8 +206,7 @@ impl HostState {
     ) -> RequestResult {
         match method {
             "initialize" => Ok(wire::initialize(&self.home).into()),
-            // 모델은 사용자의 `claude` 기본값이다. 고를 목록이 없다.
-            "model/list" => Ok(json!({ "data": [], "nextCursor": null }).into()),
+            "model/list" => Ok(self.records.user_defaults().model_list().into()),
             "thread/list" => Ok(self.list_threads(params).into()),
             "thread/read" => {
                 let include_turns = params["includeTurns"] == Value::Bool(true);
@@ -224,7 +223,8 @@ impl HostState {
             "thread/resume" => {
                 let thread = self.view(thread_id(params)?)?;
                 let include_turns = params["excludeTurns"] != Value::Bool(true);
-                let session = wire::thread_session(&thread, include_turns);
+                let settings = self.records.user_defaults().resolve(&thread.record);
+                let session = wire::thread_session(&thread, include_turns, &settings);
                 let id = thread.record.id;
                 let waiting = self.approvals.iter().filter(|known| known.thread_id == id);
                 let requests = waiting.map(|known| known.message.clone()).collect();
@@ -348,7 +348,7 @@ impl HostState {
         let session_id = new_uuid();
         let id = claude_thread_id(&session_id);
         let now = now_millis() / 1000;
-        self.store.append(StoreRecord::Thread(ThreadRecord {
+        let mut record = ThreadRecord {
             id: id.clone(),
             session_id,
             session_started: false,
@@ -356,16 +356,19 @@ impl HostState {
             updated_at: now,
             cwd: cwd.to_string(),
             preview: String::new(),
-            model: None,
-        }))?;
+            chosen_model: None,
+            chosen_effort: None,
+        };
+        let defaults = self.records.user_defaults();
+        defaults.choose(&mut record, params).map_err(invalid)?;
+        let settings = defaults.resolve(&record);
+        self.store.append(StoreRecord::Thread(record))?;
         self.subscribe(connection, id.clone());
         let thread = self.stored_thread(&id)?;
-        let started = wire::notification(
-            "thread/started",
-            json!({ "thread": wire::thread(thread, false) }),
-        );
+        let session = wire::thread_session(thread, false, &settings);
+        let started = wire::notification("thread/started", json!({ "thread": session["thread"] }));
         Ok(Reply {
-            result: wire::thread_session(thread, false),
+            result: session,
             requests: Vec::new(),
             notifications: vec![(id, started)],
             turn: None,
@@ -404,6 +407,9 @@ impl HostState {
                 "이 대화는 다른 Claude Code (pid {pid}) 에 열려 있습니다. 그쪽을 끝낸 다음 보내세요."
             )));
         }
+        let defaults = self.records.user_defaults();
+        defaults.choose(&mut thread, params).map_err(invalid)?;
+        let settings = defaults.resolve(&thread);
         // 시작하다 멈춘 실행이 그 id 를 이미 썼을 수 있다. `claude` 는 쓴 id 를 새 세션으로 받지 않는다.
         if !thread.session_started {
             thread.session_id = new_uuid();
@@ -443,6 +449,7 @@ impl HostState {
             json!({ "threadId": thread.id, "turn": turn_value }),
         );
         let notifications = [
+            wire::settings_updated(&thread.id, &thread.cwd, &settings),
             self.status_changed(&thread.id),
             started,
             item_notification("item/started", &turn, &user_message),
@@ -462,6 +469,7 @@ impl HostState {
                 session_started: thread.session_started,
                 cwd: thread.cwd,
                 prompt,
+                settings,
                 stop,
             }),
         })
@@ -482,13 +490,12 @@ impl HostState {
     }
 
     /// 이 세션은 이제 `--resume` 으로 잇는다.
-    pub(super) fn session_started(&mut self, thread_id: &str, model: Option<String>) {
+    pub(super) fn session_started(&mut self, thread_id: &str) {
         let Some(thread) = self.store.thread(thread_id) else {
             return;
         };
         let mut record = thread.record.clone();
         record.session_started = true;
-        record.model = model.or(record.model);
         self.append_or_remember(|| StoreRecord::Thread(record.clone()));
     }
 
@@ -797,16 +804,9 @@ fn error_response(id: &Value, error: &RequestError) -> String {
     .to_string()
 }
 
-/// 이 host 는 모델과 권한을 바꾸지 못한다. 바뀐 것처럼 보이지 않게 거절한다.
+/// 이 host 는 권한을 바꾸지 못한다. 바뀐 것처럼 보이지 않게 거절한다.
 fn refuse_settings(params: &Value) -> RequestResult<()> {
-    const FIXED: [&str; 6] = [
-        "model",
-        "effort",
-        "approvalPolicy",
-        "sandbox",
-        "sandboxPolicy",
-        "permissions",
-    ];
+    const FIXED: [&str; 4] = ["approvalPolicy", "sandbox", "sandboxPolicy", "permissions"];
     match FIXED.into_iter().find(|name| !params[name].is_null()) {
         Some(name) => Err(invalid(format!(
             "the Claude host does not support `{name}`"

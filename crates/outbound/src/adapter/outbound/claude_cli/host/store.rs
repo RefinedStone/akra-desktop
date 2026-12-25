@@ -20,7 +20,9 @@ pub(super) struct ThreadRecord {
     pub updated_at: i64,
     pub cwd: String,
     pub preview: String,
-    pub model: Option<String>,
+    /// 이 대화에서 고른 값이다. 없으면 사용자의 터미널 설정을 따른다.
+    pub chosen_model: Option<String>,
+    pub chosen_effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
