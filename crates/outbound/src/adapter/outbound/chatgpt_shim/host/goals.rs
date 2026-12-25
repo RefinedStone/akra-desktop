@@ -533,6 +533,9 @@ impl ChatgptShimState {
                     None => Outcome::Missing,
                 }
             }
+            "interrupted" if turn.record.stop_requested && !turn.record.send_started => {
+                Outcome::NotSent
+            }
             "interrupted" if turn.record.stop_requested => Outcome::StopUnknown,
             "failed"
                 if turn.record.error.as_deref().is_some_and(|e| {
@@ -900,6 +903,35 @@ fn plan40_retry_anchors_to_last_sent_turn_not_the_failed_unsent_attempt() {
         host.started.pop().unwrap().previous_goal_turn.as_deref(),
         Some("goal-retry")
     );
+    drop(host);
+    std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn a_stop_before_the_send_is_not_an_unknown_stop() {
+    let path = std::env::temp_dir().join(new_id("goal-early-stop"));
+    let mut host = ChatgptShimState::open(&path).unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let conn = host.connect(tx);
+    let thread = host
+        .start_thread(conn, &json!({}), &mut vec![])
+        .ok()
+        .unwrap();
+    let id = thread["thread"]["id"].as_str().unwrap();
+    for (key, sent, expected) in [
+        ("goal-early", false, Outcome::NotSent),
+        ("goal-late", true, Outcome::StopUnknown),
+    ] {
+        host.submit(id, key, "step", false).unwrap();
+        let pending = host.started.pop().unwrap();
+        if sent {
+            host.mark_send(id, key, true, None).unwrap();
+        }
+        host.stop(id, key).unwrap();
+        let ended = "stopped before sending. Nothing was sent.";
+        host.end_turn(&pending, "interrupted", Some(ended.into()));
+        assert_eq!(host.sample(id, key, 0).state, expected);
+    }
     drop(host);
     std::fs::remove_dir_all(path).unwrap();
 }

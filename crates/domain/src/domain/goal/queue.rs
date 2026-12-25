@@ -350,7 +350,8 @@ impl Goal {
                 .coordination
                 .as_ref()
                 .is_some_and(|c| c.state == CoordinationState::Sent)
-            || self.process_unconfirmed
+            // An older Akra left the flag on a goal that a person cancelled.
+            || (self.process_unconfirmed && self.phase != Phase::Cancelled)
             || self.handoff_pending()
             || self.opening_room
     }
