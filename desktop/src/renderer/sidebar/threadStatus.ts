@@ -20,8 +20,8 @@ export function archiveBlocked(threadId: string, source: Pick<ThreadMarkSource, 
   return source.activeThreadIds.includes(threadId);
 }
 
-/** 격리 공간의 폴더 이름은 해시이다. 저장소의 이름은 그 위의 `projects/<이름>-<해시>` 에 있다 (docs/reference/conversation-workspace.md). */
-const ISOLATED_SPACE = /^(.*[\\/]projects[\\/]([^\\/]+)-(?:[0-9a-f]{32}|[0-9a-f]{12}))[\\/]runtime[\\/]conversation-workspaces[\\/][0-9a-f]{64}[\\/]?$/;
+/** 격리 공간의 폴더 이름은 해시이다. 저장소의 이름은 그 위의 `projects/<이름>-<해시>` 에 있다 (docs/reference/conversation-workspace.md). 같은 경로에 저장소를 다시 만들었으면 해시가 둘이다. */
+const ISOLATED_SPACE = /^(.*[\\/]projects[\\/]([^\\/]+?)-(?:[0-9a-f]{32}|[0-9a-f]{12})(?:-[0-9a-f]{32})?)[\\/]runtime[\\/]conversation-workspaces[\\/][0-9a-f]{64}[\\/]?$/;
 
 export function isIsolatedSpace(cwd: string): boolean {
   return ISOLATED_SPACE.test(cwd);
@@ -36,8 +36,8 @@ export function branchLabel(branch: string): string {
   return /^akra-conversation\/[0-9a-f]{64}$/.test(branch) ? "격리 공간" : branch;
 }
 
-/** Gateway 가 저장소 폴더의 이름으로 만드는 이름표이다 (`workspace_paths.rs` 의 `sanitize_repository_label`). */
-const repositoryLabel = (name: string) => name.replace(/\.git$/, "").replace(/[^A-Za-z0-9._]+/g, "-").replace(/^-/, "").slice(0, 48).replace(/-$/, "").toLowerCase();
+/** Gateway 가 저장소 폴더의 이름으로 만드는 이름표이다 (`workspace_paths.rs` 의 `repository_namespace_base`). 한글처럼 쓸 글자가 없으면 `repository` 이다. */
+const repositoryLabel = (name: string) => name.replace(/\.git$/, "").replace(/[^A-Za-z0-9._]+/g, "-").replace(/^-/, "").slice(0, 48).replace(/-$/, "").toLowerCase() || "repository";
 
 export interface ProjectSection {
   id: string;
