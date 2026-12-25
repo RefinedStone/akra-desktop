@@ -1,9 +1,9 @@
 // 왼쪽 가장자리의 손잡이로 폭을 바꾸는 오른쪽 칸의 폭이다. 오른쪽 패널과 dot 옆 칸이 쓴다. 바꾼 폭은 앱을 다시 열어도 남는다.
-import { type HTMLAttributes, useState } from "react";
+import { type ComponentProps, useCallback, useState } from "react";
 
 const KEY_STEP_PX = 24;
 
-export function useResizableWidth(name: string, initial: number, min: number, max: number): [number, HTMLAttributes<HTMLDivElement>] {
+export function useResizableWidth(name: string, initial: number, min: number, max: number): [number, ComponentProps<"div">] {
   const key = `akra:column-width:${name}`;
   const clamp = (value: number) => Math.min(max, Math.max(min, Math.round(value)));
   const [width, setWidth] = useState(() => {
@@ -15,9 +15,18 @@ export function useResizableWidth(name: string, initial: number, min: number, ma
   };
   /** 좁은 창에서는 칸이 정한 폭보다 좁게 보인다. 보이는 폭에서 시작해야 손잡이가 바로 따라온다. */
   const shown = (handle: HTMLElement) => handle.parentElement?.offsetWidth ?? width;
+  const [shownWidth, setShownWidth] = useState(width);
+  const watch = useCallback((handle: HTMLDivElement | null) => {
+    const column = handle?.parentElement;
+    if (!column) return;
+    const observer = new ResizeObserver(() => setShownWidth(column.offsetWidth));
+    observer.observe(column);
+    return () => observer.disconnect();
+  }, []);
   return [width, {
+    ref: watch,
     role: "separator", tabIndex: 0, title: "끌거나 ←/→ 로 폭을 바꿉니다. 두 번 누르면 처음 폭입니다.",
-    "aria-label": "칸의 폭", "aria-orientation": "vertical", "aria-valuenow": width, "aria-valuemin": min, "aria-valuemax": max,
+    "aria-label": "칸의 폭", "aria-orientation": "vertical", "aria-valuenow": shownWidth, "aria-valuemin": min, "aria-valuemax": max,
     onDoubleClick: () => keep(initial),
     onKeyDown: (event) => {
       const step = event.key === "ArrowLeft" ? KEY_STEP_PX : event.key === "ArrowRight" ? -KEY_STEP_PX : 0;
