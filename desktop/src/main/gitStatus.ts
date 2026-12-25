@@ -265,7 +265,7 @@ async function readStagedId(cwd: string, options?: GitReadOptions): Promise<stri
   const parts = await Promise.all([
     runGit(cwd, ["symbolic-ref", "-q", "HEAD"], 4096, options),
     runGit(cwd, ["rev-parse", "--verify", "-q", "HEAD"], 256, options),
-    runGit(cwd, ["diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-relative", "--no-ext-diff"], STATUS_OUTPUT_LIMIT, options),
+    runGit(cwd, ["diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-relative", "--ignore-submodules=none", "--no-ext-diff"], STATUS_OUTPUT_LIMIT, options),
   ]);
   const staged = parts[2];
   return staged.code === 0 && !staged.truncated ? createHash("sha256").update(JSON.stringify(parts.map((part) => part.stdout))).digest("hex") : undefined;
@@ -468,7 +468,8 @@ export async function planGitFileAction(cwdInput: unknown, action: unknown, path
     return plan([["add", "-A", "--", file.pathspec]]);
   }
   if (await anyContentFilter(file.root, [file.relativePath, ...(original ? [original.relativePath] : [])])) return refuse(FILTER_MESSAGE);
-  if (action === "stage") return plan([["add", "-A", "--", file.pathspec]]);
+  // 추적하는 파일을 지우고 같은 이름의 폴더를 만들었으면 `-A` 는 그 폴더의 파일까지 올린다.
+  if (action === "stage") return plan([["add", change.untracked ? "-A" : "-u", "--", file.pathspec]]);
   // 이전 경로에 새 파일이 생겼으면 되살릴 때 그 파일을 덮어쓴다.
   if (change.status.includes("R") && original && (await pathFingerprint(original.target))) {
     return refuse(`이전 경로(${change.originalPath})에 다른 파일이 있습니다. 그 파일을 옮긴 뒤에 다시 하십시오.`);
