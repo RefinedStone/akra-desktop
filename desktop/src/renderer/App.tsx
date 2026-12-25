@@ -21,7 +21,7 @@ import { STORAGE_EVIDENCE_EVENT, isStorageReference, queueStorageEvidence, clear
 import type { AkraReference } from "../shared/akraReference";
 import { submitAgentAnswer } from "./conversation/agentAnswerSubmission";
 import { AKRA_REFERENCE_EVENT } from "./conversation/akraReferenceLink";
-import { type AnswerFiles, isDocument } from "./conversation/answerFile";
+import { type AnswerFile, type AnswerFiles, isDocument } from "./conversation/answerFile";
 import { openAkraReference } from "./session/akraReferences";
 import { BrowserPanel } from "./browser/BrowserPanel";
 import { AgentUiBar } from "./agentUi/AgentUiBar";
@@ -104,13 +104,15 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+let lastOpenedFile: AnswerFile | null = null;
 const ANSWER_FILES: AnswerFiles = {
   /** 없는 파일은 이유와 경로를 알린다. */
   open: (folder, file) => {
     const from = useUiStore.getState().navigationRevision;
+    lastOpenedFile = file;
     const opened = isDocument(file) ? window.akra.readAnswerDocument(folder, file.path).then(() => {
-      // 읽는 동안 다른 대화로 옮겼으면 열지 않는다.
-      if (useUiStore.getState().navigationRevision !== from) return;
+      // 읽는 동안 다른 대화로 옮겼거나 다른 파일을 눌렀으면 열지 않는다.
+      if (useUiStore.getState().navigationRevision !== from || lastOpenedFile !== file) return;
       openPanel("docs");
       useUiStore.setState({ answerDocument: { folder, path: file.path } });
     }) : window.akra.openAnswerFile(folder, file.path, file.line);
@@ -1553,7 +1555,11 @@ export function App() {
                 visit({ view: "thread", threadId });
               }} />}
               {panel === "work" && <WorkTab reviewJobs={delegation} request={gatewayRequest} onHandOff={handOff} onLinearHandOff={handOffLinear} />}
-              {panel === "docs" && answerDocument && <AnswerDocument key={JSON.stringify(answerDocument)} {...answerDocument} files={ANSWER_FILES} revision={turnInProgress} onClose={() => useUiStore.setState({ answerDocument: null })} />}
+              {panel === "docs" && answerDocument && (
+                <ConversationStoreContext.Provider value={view === "remote" && remoteHost ? remoteHostStore(remoteHost) : useDesktopStore}>
+                  <AnswerDocument key={JSON.stringify(answerDocument)} {...answerDocument} files={ANSWER_FILES} onClose={() => useUiStore.setState({ answerDocument: null })} />
+                </ConversationStoreContext.Provider>
+              )}
               {panel === "docs" && !answerDocument && <DocumentsPanel state={documents} onRefresh={() => setDocumentsRefresh((count) => count + 1)} onOpenChanged={markDocumentRead} />}
             </RightPanel>
           )}

@@ -2,11 +2,14 @@
 import { useEffect, useState } from "react";
 
 import { Icon } from "../design/icons";
+import { useConversationStore } from "../session/desktopStore";
 import { type AnswerFiles, AnswerFilesContext, documentText, fullPath } from "./answerFile";
 import { Markdown } from "./Markdown";
+import { isTurnInProgress } from "./transcript";
 
-/** `revision` 이 바뀌면 다시 읽는다: 모델이 문서를 고쳤을 수 있다. 읽는 동안 앞의 글과 스크롤 자리는 그대로이다. */
-export function AnswerDocument({ folder, path, files, revision, onClose }: { folder: string; path: string; files: AnswerFiles; revision: unknown; onClose(): void }) {
+/** 턴이 시작하거나 끝나면 글과 그림을 다시 읽는다: 모델이 고쳤을 수 있다. 읽는 동안 앞의 글과 스크롤 자리는 그대로이다. */
+export function AnswerDocument({ folder, path, files, onClose }: { folder: string; path: string; files: AnswerFiles; onClose(): void }) {
+  const revision = useConversationStore((state) => isTurnInProgress(state.transcript));
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -28,7 +31,7 @@ export function AnswerDocument({ folder, path, files, revision, onClose }: { fol
       </header>
       {error && <p className="error" role="alert">{error}</p>}
       {/* 문서 안의 링크와 그림은 문서의 폴더에서 시작한다. */}
-      <AnswerFilesContext.Provider value={{ folder: place, files }}>
+      <AnswerFilesContext.Provider value={{ folder: place, files, revision }}>
         <div className="answer-document-text" tabIndex={0}>{text !== null && <Markdown text={text} internalLinks={false} />}</div>
       </AnswerFilesContext.Provider>
     </aside>

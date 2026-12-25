@@ -1,6 +1,6 @@
 // 화면 시험 (plan 17 R7 C3): Claude host 에 새 대화를 만들고 한 턴을 보낸다. 실제 claude 와 모델 턴은 쓰지 않는다.
 // 가짜 Gateway 의 host `claude` 가 대신한다. 다른 원격 host 와 달리 이 PC 의 작업 폴더를 보낸다.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -107,9 +107,12 @@ try {
   await card.waitFor({ state: "detached", timeout: 10_000 });
   for (let tries = 0; gateway.serverRequestReplies.length === 0 && tries < 50; tries += 1) await new Promise((resolve) => setTimeout(resolve, 100));
   check("the answer goes to the Claude host once", JSON.stringify(gateway.serverRequestReplies) === JSON.stringify([{ host: HOST, requestId: "claude-approval-1", result: { decision: "accept" } }]));
+  const report = join(userData, "report.md").replaceAll("\\", "/");
+  writeFileSync(report, "first result");
   const items = [
     userMessage,
     { type: "agentMessage", id: "a1", text: "Hello from Claude" },
+    { type: "agentMessage", id: "a2", text: `[report](<${report}>)` },
     { type: "commandExecution", id: "c1", command: "ls -a", cwd: thread.cwd, commandActions: [], status: "completed", aggregatedOutput: "a.txt" },
     { type: "fileChange", id: "f1", status: "completed", changes: [{ path: "a.txt", kind: { type: "update", move_path: null }, diff: "-one\n+two\n" }] },
     { type: "dynamicToolCall", id: "d1", tool: "Grep", arguments: { pattern: "x" }, status: "completed", success: true, contentItems: [{ type: "inputText", text: "a.txt" }] },
@@ -133,6 +136,16 @@ try {
   await input.fill("");
   check("there is no model choice that the host would refuse", (await page.getByTestId("next-turn-settings").count()) === 0);
   if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT, animations: "disabled" });
+
+  await page.getByTestId("answer-file").click();
+  const doc = page.getByTestId("answer-document");
+  await doc.getByText("first result").waitFor({ timeout: 10_000 });
+  gateway.sendAppServerNotification("turn/started", { threadId: thread.id, turn: { id: "turn-2", status: "inProgress", error: null, items: [] } }, HOST);
+  await page.getByTestId("composer-interrupt").waitFor({ timeout: 10_000 });
+  writeFileSync(report, "second result");
+  gateway.sendAppServerNotification("turn/completed", { threadId: thread.id, turn: { id: "turn-2", status: "completed", error: null, items: [] } }, HOST);
+  await doc.getByText("second result").waitFor({ timeout: 10_000 });
+  check("a document is read again when the turn of Claude ends", true);
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {

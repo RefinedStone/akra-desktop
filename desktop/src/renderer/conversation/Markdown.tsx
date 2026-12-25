@@ -82,7 +82,7 @@ function MarkdownImage({ src, alt }: { src?: string | undefined; alt?: string | 
   if (!local) return <span title={path ?? src}>{name}</span>;
   const link = <Link href={src ?? ""}>{name}</Link>;
   if (!path || !/\.(png|jpe?g|gif|webp)$/i.test(path)) return link;
-  return <AnswerImage folder={local.folder} files={local.files} path={path} alt={name}>{link}</AnswerImage>;
+  return <AnswerImage folder={local.folder} files={local.files} revision={local.revision} path={path} alt={name}>{link}</AnswerImage>;
 }
 
 const COMPONENTS: Components = {
@@ -100,6 +100,11 @@ const NO_IMAGE_COMPONENTS: Components = { ...COMPONENTS, img: ({ alt }) => <>{al
 const TEXT_ONLY_INTERNAL = ({ href, children }: { href?: string; children?: ReactNode }) =>
   href?.startsWith("akra:") || isStorageReference(href) ? <>{children}</> : <Link href={href}>{children}</Link>;
 const NO_IMAGE_NO_INTERNAL_COMPONENTS: Components = { ...NO_IMAGE_COMPONENTS, a: ({ href, children }) => TEXT_ONLY_INTERNAL({ href, children }) };
+const NO_INTERNAL_COMPONENTS: Components = {
+  ...COMPONENTS,
+  a: ({ href, children }) => TEXT_ONLY_INTERNAL({ href, children }),
+  img: ({ src, alt }) => src?.startsWith("akra:") || isStorageReference(src) ? <>{alt}</> : <MarkdownImage src={src} alt={alt} />,
+};
 
 const REMARK_PLUGINS = [remarkGfm];
 
@@ -108,8 +113,7 @@ const REMARK_PLUGINS = [remarkGfm];
  * shortcut: 스트리밍 중에는 메시지 전체를 다시 파싱한다. 아주 긴 응답에서 느려지면 완료된 블록을 나눠 캐시한다.
  */
 export const Markdown = memo(function Markdown({ text, images = true, internalLinks = true }: { text: string; images?: boolean; internalLinks?: boolean }) {
-  // 내부 링크를 끄는 곳은 저장한 view 뿐이고, view 는 이미지도 끈다.
-  const components = images ? COMPONENTS : internalLinks ? NO_IMAGE_COMPONENTS : NO_IMAGE_NO_INTERNAL_COMPONENTS;
+  const components = images ? (internalLinks ? COMPONENTS : NO_INTERNAL_COMPONENTS) : internalLinks ? NO_IMAGE_COMPONENTS : NO_IMAGE_NO_INTERNAL_COMPONENTS;
   return (
     <div className="markdown">
       <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components} urlTransform={(url, key) => url.startsWith("akra:") || isStorageReference(url) || ((key === "href" || key === "src") && answerFile(url)) ? url : defaultUrlTransform(url)}>

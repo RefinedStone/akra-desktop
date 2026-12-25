@@ -28,9 +28,11 @@ async function loadImage(key: string, read: () => Promise<string>): Promise<Load
   return next;
 }
 
-export function AnswerImage({ folder, files, path, alt, children }: {
+export function AnswerImage({ folder, files, revision, path, alt, children }: {
   folder: string;
   files: AnswerFiles;
+  /** 바뀌면 다시 읽는다. */
+  revision?: unknown;
   path: string;
   alt: string;
   /** 그림을 읽지 못했을 때 보일 것이다. */
@@ -46,7 +48,7 @@ export function AnswerImage({ folder, files, path, alt, children }: {
       () => { if (current) setImage("failed"); },
     );
     return () => { current = false; };
-  }, [key, folder, files, path]);
+  }, [key, folder, files, revision, path]);
   if (image === "failed") return <>{children}</>;
   if (!image) return <span className="picture-loading muted">{alt}</span>;
   return <Picture url={image.url} alt={alt} size={image} path={path} onReveal={() => files.open(folder, { path, line: null })} testId="answer-image" />;
