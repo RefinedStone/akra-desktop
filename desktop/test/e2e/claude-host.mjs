@@ -420,6 +420,12 @@ try {
   await attached.waitFor({ timeout: 10_000 });
   await input.press("Enter");
   await queued.getByText("keep me").waitFor({ timeout: 10_000 });
+  for (let count = 1; count <= 4; count += 1) {
+    await pastePicture();
+    await attached.nth(count - 1).waitFor({ timeout: 10_000 });
+  }
+  await input.press("Enter");
+  await queued.getByText("이미지 4개").waitFor({ timeout: 10_000 });
   await page.getByTestId("settings-open").click();
   await allow.uncheck();
   await section.waitFor({ state: "detached", timeout: 10_000 });
@@ -427,7 +433,9 @@ try {
   await page.getByTestId("settings").getByTitle("닫기").click();
   await entry.click();
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "keep me", null, { timeout: 10_000 });
-  check("turning Claude off gives the waiting text and picture back to the draft", (await attached.count()) === 1 && sentTurns() === sentBefore + 2 && (await queued.count()) === 0);
+  await input.press("Enter");
+  await page.locator(".composer-area .error").getByText("1개를 빼세요").waitFor({ timeout: 10_000 });
+  check("turning Claude off gives the waiting text and picture back to the draft", (await attached.count()) === 5 && sentTurns() === sentBefore + 2 && (await queued.count()) === 0);
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {

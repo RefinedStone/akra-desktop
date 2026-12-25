@@ -16,8 +16,11 @@ it("gives back only the text that was not sent", async () => {
   await vi.waitFor(() => expect(queue.snapshot(thread).items[0]?.state).toBe("unknown"));
   queue.enqueue(thread, "first", null, undefined, ["data:image/png;base64,aGk="]);
   queue.enqueue("other", "second", "turn");
-  queue.setEditing("other", queue.snapshot("other").items[0]!.id, "second, changed");
-  expect(queue.takeQueued()).toEqual([{ threadId: thread, text: "first", images: ["data:image/png;base64,aGk="] }, { threadId: "other", text: "second, changed", images: [] }]);
+  queue.enqueue("other", "third", "turn", undefined, ["data:image/png;base64,aGk="]);
+  queue.enqueue("other", "fourth", "turn");
+  for (const [index, text] of ["second, changed", "", ""].entries()) queue.setEditing("other", queue.snapshot("other").items[index]!.id, text);
+  expect(queue.takeQueued()).toEqual([{ threadId: thread, text: "first", images: ["data:image/png;base64,aGk="] }, { threadId: "other", text: "second, changed", images: [] },
+    { threadId: "other", text: "", images: ["data:image/png;base64,aGk="] }, { threadId: "other", text: "fourth", images: [] }]);
   expect(queue.takeQueued()).toEqual([]);
   expect(queue.reservationCount()).toBe(0);
   expect(queue.snapshot(thread).items.map((item) => item.text)).toEqual(["in doubt"]);

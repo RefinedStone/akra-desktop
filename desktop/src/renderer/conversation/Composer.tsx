@@ -27,7 +27,7 @@ import { isSendKey, recallCursor } from "./composerKeys";
 import { useCompositionCommit } from "./useCompositionCommit";
 import { slashCommandQuery, matchingSlashCommands } from "./slashCommands";
 import { type ActiveMention, activeMention, applyMention, insertPaths, sameMention } from "./fileMention";
-import { attachImages, changeImages, IMAGE_TYPES, type ImageAttachment, useImageDrafts, withoutSent } from "./imageAttachments";
+import { attachImages, changeImages, IMAGE_TYPES, type ImageAttachment, MAX_IMAGES, useImageDrafts, withoutSent } from "./imageAttachments";
 import { isSentComposerDraft, runComposerAction, useComposerRequests } from "./composerAction";
 import { holdDraft } from "./holdDraft";
 import { PlanList } from "./ConversationView";
@@ -317,14 +317,16 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     };
   }, [editingGoal]);
 
-  /** 읽는 중인 이미지가 있으면 보내지 않는다. 보내면 그 이미지가 빠지고 다음 초안에 붙는다. */
-  const refuseWhileReading = (): boolean => {
+  /** 읽는 중인 이미지가 있으면 보내지 않는다. 보내면 그 이미지가 빠지고 다음 초안에 붙는다.
+   * 예약에서 돌아온 이미지는 한도를 넘을 수 있다. 버리지 않고, 사람이 뺄 때까지 보내지 않는다. */
+  const refuseImages = (): boolean => {
     const reading = (useImageDrafts.getState().reading[legacyKey] ?? 0) > 0;
     if (reading) setError("이미지를 읽는 중입니다. 잠시 후 다시 시도하세요.");
-    return reading;
+    else if (attachments.length > MAX_IMAGES) setError(`이미지는 ${MAX_IMAGES}개까지 보낼 수 있습니다. ${attachments.length - MAX_IMAGES}개를 빼세요.`);
+    return reading || attachments.length > MAX_IMAGES;
   };
   const send = (approval?: TurnContextApproval) => {
-    if (refuseWhileReading()) return;
+    if (refuseImages()) return;
     const text = draft;
     const textRevision = useUiStore.getState().draftTextRevisions[draftKey] ?? 0;
     const sent = attachments;
@@ -603,7 +605,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     : attachments.length > 0 && files?.some(item => item.included) ? "이미지와 파일을 함께 붙인 글은 예약할 수 없습니다. 지금 보내거나 하나를 빼세요."
       : sentViewing ? "보던 위치를 붙인 글은 예약할 수 없습니다. 지금 보내거나 위치를 빼세요." : null;
   const reserve = () => {
-    if (refuseWhileReading()) return;
+    if (refuseImages()) return;
     const queue = actions.queueMessage;
     const included = files?.some(item => item.included);
     // 예약은 칩의 위치를 싣지 않는다. 켜 둔 칩이 조용히 빠지지 않게 예약을 막는다.
