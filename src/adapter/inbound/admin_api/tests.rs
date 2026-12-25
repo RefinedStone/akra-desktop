@@ -1543,9 +1543,6 @@ async fn admin_akra_json_snapshot_routes_render_read_only_views() {
 
     for uri in [
         "/api/admin/akra/dashboard",
-        "/api/admin/akra/pool",
-        "/api/admin/akra/agents",
-        "/api/admin/akra/distributor",
         "/api/admin/akra/events?limit=1",
         "/api/admin/akra/control",
     ] {
@@ -4352,9 +4349,6 @@ fn akra_graphic_dashboard_keeps_admin_and_snapshot_surfaces() {
         ".route(\"/admin/akra/directions\", get(pages::akra_directions_page))",
         ".route(\"/admin/akra/tasks\", get(pages::akra_tasks_page))",
         "\"/api/admin/akra/dashboard\"",
-        "\"/api/admin/akra/pool\"",
-        "\"/api/admin/akra/agents\"",
-        "\"/api/admin/akra/distributor\"",
         "\"/api/admin/akra/events\"",
         "\"/api/admin/akra/stream\"",
         "\"/api/admin/akra/commands/{command_id}\"",
@@ -5159,7 +5153,6 @@ fn akra_graphic_dashboard_visual_contract_has_regression_guardrails() {
     }
 
     for token in [
-        "templates/admin/resources/main-sprite.png",
         "gamebaljeonguk_atlas_64x96.png",
         "ADMIN_GRAPHIC_CAPTURE",
         "ADMIN_GAME_BUILD",

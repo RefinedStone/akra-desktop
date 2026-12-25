@@ -50,7 +50,7 @@ test("Jira source, collection, policy, and credential fences require native vali
 });
 
 test("admin-only changes run Node surfaces without unrelated Rust jobs", () => {
-  const plan = classifyChangedPaths(["assets/admin/game/src/main.ts", "templates/admin/resources/main-sprite.png"]);
+  const plan = classifyChangedPaths(["assets/admin/game/src/main.ts", "templates/admin/resources/picture.png"]);
   assert.equal(plan.scope, "admin");
   assert.equal(plan.node, true);
   assert.equal(plan.rust, false);
@@ -71,7 +71,7 @@ test("compiled Askama admin templates require Rust checks and Node surfaces", ()
     assert.equal(plan.docs_only, false, template);
   }
   // Static images under the same directory are not embedded Askama syntax.
-  const image = classifyChangedPaths(["templates/admin/resources/main-sprite.png"]);
+  const image = classifyChangedPaths(["templates/admin/resources/picture.png"]);
   assert.equal(image.rust, false);
   assert.equal(image.node, true);
 });
