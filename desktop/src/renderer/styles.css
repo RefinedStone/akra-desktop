@@ -147,6 +147,11 @@
   text-overflow: ellipsis;
 }
 
+/* 다시 연결하는 때는 줄이지 않고 줄을 바꾼다. */
+.connection-retry {
+  white-space: normal;
+}
+
 .approvals {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

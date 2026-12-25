@@ -37,7 +37,7 @@ try {
   // 가장 큰 글자와 가장 작은 창에서도 답하는 단추가 모두 창 안에 있다.
   await page.evaluate(() => window.akra.settings.set({ fonts: { ui: 24, reading: 24 } }));
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(800, 600));
-  await page.waitForFunction(() => innerWidth <= 800 && getComputedStyle(document.querySelector("[data-testid=approval-accept]")).fontSize !== "13px");
+  await page.waitForFunction(() => innerWidth <= 800 && getComputedStyle(document.querySelector("[data-testid=approval-accept]")).fontSize === "23px");
   const answers = await page.getByTestId("approval").locator(".approval-buttons").evaluate((row) => {
     const area = row.closest(".approvals");
     return { extra: area.scrollWidth - area.clientWidth, over: [...row.children].map((button) => Math.round(button.getBoundingClientRect().right - area.getBoundingClientRect().right)) };

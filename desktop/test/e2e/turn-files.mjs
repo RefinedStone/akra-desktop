@@ -133,6 +133,13 @@ try {
   const nav = await page.locator(".nav-item").evaluateAll((all) => all.map((row) => [row.scrollHeight - row.clientHeight, row.getBoundingClientRect().height]));
   assert.ok(nav.length >= 3 && nav.every(([over]) => over <= 0), JSON.stringify(nav));
   console.log("PASS the largest text keeps the title, the buttons, and the sidebar rows apart");
+
+  await gateway.close();
+  const retry = page.locator(".connection-retry");
+  await retry.waitFor();
+  const [text, next] = [await retry.boundingBox(), await page.locator(".sidebar-footer .icon-button").first().boundingBox()];
+  assert.ok(text.x + text.width <= next.x + 1, `the time of the next connection stays off the buttons: ${JSON.stringify([text, next])}`);
+  console.log("PASS the largest text keeps the reconnect time readable");
 } finally {
   await app?.close();
   await gateway.close();
