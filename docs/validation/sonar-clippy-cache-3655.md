@@ -180,10 +180,13 @@ scope. The fallback median is 37 s lower. Revisions and runners differ, so this
 is an observation, not a controlled estimate. The advisory scan job did not get
 shorter: its median was 372.5 s after a miss and 387 s after a fallback.
 
-- **KEEP** the restore-only consumer and the existing prerelease warmer. A miss
-  costs about one minute of advisory runner time and never blocks `Dev Gate`.
-- **No new writer.** A dev lint snapshot would save that minute only between a
-  manifest change and the next promotion. The repository cache already exceeds
-  its 10 GiB budget (#3116), so the snapshot would evict native targets.
+- **KEEP** the restore-only consumer and the existing prerelease warmer. The
+  closest observed medians differ by 37 s of advisory runner time. A miss never
+  blocks `Dev Gate`.
+- **No new writer.** A dev lint snapshot could help only between a manifest
+  change and the next promotion. The caches hold 12.3 GB, above the 10 GiB local
+  admission budget of this repository (#3116). That budget is not a GitHub quota.
+  Another snapshot adds storage pressure and raises the eviction risk for native
+  targets. No eviction was observed here.
 - The failure and cancellation evidence above still applies. Nothing in the
   workflow, the gates or the lint scope changes.
