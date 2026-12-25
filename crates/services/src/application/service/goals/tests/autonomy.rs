@@ -90,6 +90,98 @@ fn scoped_hold_runs_only_an_independent_task_then_restores_the_question() {
     assert!(g.decisions.is_empty());
 }
 
+/// A goal in the mode of #3706 with full automation, at the first step of its approved plan.
+fn start_verified(j: &Journal, d: &mut Driver, tasks: &serde_json::Value) {
+    let host = service(j);
+    let plan = json!({"action":"plan","threadId":"t","requestId":"one","goal":"test","auto":true,"verified":true});
+    host.control(d, &plan, 1).unwrap();
+    let mut changed = plan.clone();
+    changed["verified"] = json!(false);
+    assert!(
+        host.control(d, &changed, 2).is_err(),
+        "the mode is fixed at creation"
+    );
+    host.tick(d, 3).unwrap();
+    assert!(d.sends[0].1.contains("사용자를 기다린다"));
+    d.answer = Some(tasks.to_string());
+    host.tick(d, 4).unwrap();
+    host.tick(d, 5).unwrap();
+    assert_eq!(item(j).phase, Phase::Running);
+}
+
+#[test]
+fn a_verified_goal_never_passes_a_criterion_that_only_a_person_can_check() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    start_verified(&j, &mut d, &proposed_tasks());
+    report(&mut d, "T1", "done", "manual");
+    for now in 6..9 {
+        service(&j).tick(&mut d, now).unwrap();
+    }
+    let g = item(&j);
+    assert_eq!((g.phase, g.index), (Phase::Verify, 0), "{}", g.reason);
+    assert_eq!(d.sends.len(), 2);
+    // Automation off and on again does not stand in for the person either.
+    for (enabled, now) in [(false, 9), (true, 10)] {
+        let revision = item(&j).revision;
+        let toggle = json!({"action":"auto","id":"one","revision":revision,"enabled":enabled});
+        service(&j).control(&mut d, &toggle, now).unwrap();
+    }
+    assert_eq!(item(&j).index, 0);
+    let revision = item(&j).revision;
+    let confirm = json!({"action":"confirm","id":"one","revision":revision,"confirmed":true});
+    service(&j).control(&mut d, &confirm, 11).unwrap();
+    assert_eq!((item(&j).phase, item(&j).index), (Phase::Queued, 1));
+}
+
+#[test]
+fn a_verified_goal_keeps_the_approved_order_and_ignores_a_proposed_next_step() {
+    let mut tasks = proposed_tasks();
+    tasks[1]["dependsOn"] = json!([]);
+    tasks[2]["dependsOn"] = json!([]);
+    for (status, blocked_next) in [("done", "T2"), ("blocked", "T2")] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        start_verified(&j, &mut d, &tasks);
+        let prompt = &d.sends.last().unwrap().1;
+        assert!(prompt.contains(r#""lastStep":false"#));
+        for absent in ["upcoming", "nextTaskId", "회귀 시험"] {
+            assert!(!prompt.contains(absent), "{absent}");
+        }
+        report(
+            &mut d,
+            "T1",
+            status,
+            r#"{"question":"Which target?","blockScope":"task","nextTaskId":"T3"}"#,
+        );
+        service(&j).tick(&mut d, 6).unwrap();
+        if status == "done" {
+            let revision = item(&j).revision;
+            let confirm =
+                json!({"action":"confirm","id":"one","revision":revision,"confirmed":true});
+            service(&j).control(&mut d, &confirm, 7).unwrap();
+        }
+        let g = item(&j);
+        assert_eq!(g.phase, Phase::Queued, "{}", g.reason);
+        assert_eq!(g.tasks[g.index].id, blocked_next);
+        assert_eq!(g.deferred.is_some(), status == "blocked");
+    }
+}
+
+#[test]
+fn an_older_automatic_goal_keeps_its_mode() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    start(&j, &mut d, false);
+    let stored = serde_json::to_value(item(&j)).unwrap();
+    assert!(stored.get("verified").is_none());
+    assert_eq!(j.load().unwrap().required_schema(), 1);
+    assert!(d.sends.last().unwrap().1.contains("upcoming"));
+    report(&mut d, "T1", "done", "manual");
+    service(&j).tick(&mut d, 12).unwrap();
+    assert_eq!(item(&j).index, 1);
+}
+
 #[test]
 fn exhausted_legacy_goal_accepts_a_decision_without_losing_verified_steps() {
     let j = Journal::default();
@@ -123,8 +215,8 @@ fn existing_result_decision_reaches_later_steps_without_authorizing_new_actions(
     let mut d = Driver::default();
     start(&j, &mut d, false);
     let policy = "기존 결과와 신규 작업";
-    assert!(plan::prompt("test", true).contains(policy));
-    assert!(!plan::prompt("test", false).contains(policy));
+    assert!(plan::prompt("test", true, false).contains(policy));
+    assert!(!plan::prompt("test", false, false).contains(policy));
     let proof = r#"{"confirmed":"dev contains sha","decision":"Keep historical merge","decisionReason":"verified tree and checks"}"#;
     report(&mut d, "T1", "done", proof);
     service(&j).tick(&mut d, 12).unwrap();

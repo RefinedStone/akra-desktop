@@ -153,6 +153,7 @@ fn control(p: Value) -> Result<Request> {
                 "backendId",
                 "auto",
                 "coordinate",
+                "verified",
                 "project",
             ],
         )?;
@@ -164,7 +165,7 @@ fn control(p: Value) -> Result<Request> {
             p.get("backendId").is_none_or(|id| id == "chatgpt-poc"),
             "expected chatgpt-poc"
         );
-        for flag in ["auto", "coordinate"] {
+        for flag in ["auto", "coordinate", "verified"] {
             ensure!(
                 p.get(flag).is_none_or(Value::is_boolean),
                 "expected boolean {flag}"

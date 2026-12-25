@@ -137,6 +137,8 @@ struct GoalFields {
     awaiting_decision: bool,
     approved: bool,
     auto: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    verified: bool,
     previous_rooms: Vec<String>,
     #[serde(
         serialize_with = "nested::optional",

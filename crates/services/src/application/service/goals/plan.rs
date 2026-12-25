@@ -2,14 +2,19 @@ use super::*;
 use serde::Deserialize;
 use std::collections::HashSet;
 
-pub(super) fn prompt(goal: &str, auto: bool) -> String {
+pub(super) fn prompt(goal: &str, auto: bool, verified: bool) -> String {
+    let person = if verified {
+        "사람만 확인할 수 있는 기준은 자동으로 통과하지 않으며 그 단계에서 사용자를 기다린다. 파일로 확인할 수 있는 결과는 file: 또는 contains: 기준으로 쓴다. "
+    } else {
+        ""
+    };
     let policy = if auto {
         "목표에 명시된 작업과 전달 방식은 이미 위임됐다. 승인 재확인만을 위한 단계를 만들지 않는다. 기존 결과와 신규 작업의 완료 조건을 구분한다. 기존 결과는 현재 대상에서 실질 요건과 필수 검증을 확인한다. 과거에도 적용하라는 명시가 없는 절차와 방식은 신규 작업에만 요구한다. 예를 들어 기존 머지는 반영 근거로 확인하고 새 PR에 지정한 머지 방식을 적용한다. 실패 시 대안을 포함한다. 반복 대상은 단계 수 한도 안에서 대상별 또는 묶음별로 완료 조건을 명시하고 이미 끝난 단계로 돌아가는 계획을 만들지 않는다. 실제 선행 관계만 dependsOn에 넣고 독립 작업은 분리한다. 단계 외부의 권한은 추정하지 않는다."
     } else {
         ""
     };
     format!(
-        r#"기획만 수행한다. 명령, 도구 실행, 파일 변경, 외부 게시는 금지한다. 아래 목표를 승인 전에 검토할 순차 작업으로 나눈다. 최대 32단계다. 각 작업에 고유 ID와 작업 범위, 산출물, 검증 가능한 완료 기준을 쓴다. 선행 작업은 앞에 있는 ID만 참조한다. 승인 범위나 실행 권한을 확대하지 않는다. 완료 기준은 로컬 파일 존재라면 file:상대경로, 내용은 contains:상대경로:문자열을 쓴다. 다른 기준은 사용자가 확인할 수 있게 명시한다. {policy} 마지막 답은 JSON 배열로만 작성한다.
+        r#"기획만 수행한다. 명령, 도구 실행, 파일 변경, 외부 게시는 금지한다. 아래 목표를 승인 전에 검토할 순차 작업으로 나눈다. 최대 32단계다. 각 작업에 고유 ID와 작업 범위, 산출물, 검증 가능한 완료 기준을 쓴다. 선행 작업은 앞에 있는 ID만 참조한다. 승인 범위나 실행 권한을 확대하지 않는다. 완료 기준은 로컬 파일 존재라면 file:상대경로, 내용은 contains:상대경로:문자열을 쓴다. 다른 기준은 사용자가 확인할 수 있게 명시한다. {person}{policy} 마지막 답은 JSON 배열로만 작성한다.
 [{{"id":"T1","title":"작업명","dependsOn":[],"scope":"작업할 범위","deliverables":["확인할 산출물"],"acceptanceCriteria":["완료 조건"]}}]
 목표 데이터 {}"#,
         json!(goal)
@@ -36,10 +41,12 @@ pub(super) fn create(
     );
     let project = project_link(book, id, p)?;
     let options = (p["auto"] == true, p["coordinate"] == true);
+    let verified = p["verified"] == true;
     if let Some(old) = book.goals.iter().find(|g| g.id == id) {
         ensure!(
             old.goal == goal
                 && old.project == project
+                && old.verified == verified
                 && old
                     .initial_options
                     .is_none_or(|original| original == options)
@@ -62,6 +69,7 @@ pub(super) fn create(
     goal.backend_id = Some(backend.id.into());
     goal.initial_options = Some(options);
     (goal.auto, goal.coordinate) = options;
+    goal.verified = verified;
     goal.project = project;
     book.goals.push(goal);
     Ok(true)

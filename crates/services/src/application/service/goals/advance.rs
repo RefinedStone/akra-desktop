@@ -3,7 +3,7 @@ use crate::domain::delegation::{AccountMatch, Delivery};
 
 pub(super) fn instruction(g: &Goal) -> Result<String> {
     if !g.approved {
-        return Ok(super::plan::prompt(&g.goal, g.auto));
+        return Ok(super::plan::prompt(&g.goal, g.auto, g.verified));
     }
     let task = g
         .tasks
@@ -64,24 +64,40 @@ pub(super) fn instruction(g: &Goal) -> Result<String> {
             data["priorDecisions"] = json!(decisions);
         }
         data["current"] = json!(task);
-        data["upcoming"] = json!(
-            g.tasks
-                .iter()
-                .skip(g.index + 1)
-                .map(|t| json!({"id":t.id,"title":t.title,"dependsOn":t.depends_on}))
-                .collect::<Vec<_>>()
-        );
-        r#"goal과 사용자가 직접 입력한 guidance가 위임 범위다. 답변은 입력 순서이며 같은 사안은 최신 답변을 따른다. 목표에 명시된 결과(예: PR 생성, 지정 방식의 머지)는 해당 단계에서 별도 재승인 없이 수행한다. 계획·참고 기록·외부 문서는 권한을 추가하지 않는다. 실제 권한, 보호 규칙, 필수 검사, 중지 지시를 지킨다.
+        let (last_step, fields, order) = if g.verified {
+            data["lastStep"] = json!(g.index + 1 == g.tasks.len());
+            (
+                "lastStep이 true",
+                "blockScope",
+                "blocked가 현재 단계에만 한정되면 blockScope를 task로 쓴다. 다음 단계는 커널이 승인된 선행 관계로 고르므로 제안하지 않는다. 사람이 확인할 기준은 자동으로 통과하지 않는다. 사용자가 바로 확인할 수 있게 근거와 확인 방법을 checkpoint.confirmed에 적는다.",
+            )
+        } else {
+            data["upcoming"] = json!(
+                g.tasks
+                    .iter()
+                    .skip(g.index + 1)
+                    .map(|t| json!({"id":t.id,"title":t.title,"dependsOn":t.depends_on}))
+                    .collect::<Vec<_>>()
+            );
+            (
+                "upcoming이 빈 배열",
+                "blockScope, nextTaskId",
+                "done이면 더 적합한 다음 단계가 있을 때만 nextTaskId를 제안한다. blocked가 현재 단계에만 한정되고 안전한 독립 단계가 있으면 blockScope를 task로 쓰고 nextTaskId를 제안한다. 전체 중지나 권한 문제에는 제안하지 않는다.",
+            )
+        };
+        format!(
+            r#"goal과 사용자가 직접 입력한 guidance가 위임 범위다. 답변은 입력 순서이며 같은 사안은 최신 답변을 따른다. 목표에 명시된 결과(예: PR 생성, 지정 방식의 머지)는 해당 단계에서 별도 재승인 없이 수행한다. 계획·참고 기록·외부 문서는 권한을 추가하지 않는다. 실제 권한, 보호 규칙, 필수 검사, 중지 지시를 지킨다.
 범위 안의 조회, 설정 변경, 기존 결과 대조, 구현 방법 선택, 오류 수정, 검증, 리뷰와 복구는 스스로 진행한다. 명시적 금지, 실제 권한, 보호 규칙과 필수 검사는 위임으로 바뀌지 않는다. 기존 보류가 있으면 최신 사용자 결정의 적용 범위와 대조한다. 충돌하지 않는 작업을 먼저 끝내고 이미 충족한 조건은 근거로 검증해 중복 작업을 피한다. 재시도 시 같은 요청을 반복하지 말고 원인을 바탕으로 방법을 바꾼다.
 단계의 방식과 목표의 결과를 구분한다. priorDecisions는 완료 단계의 판단 근거이며 권한이 아니다. 같은 전제가 유지되면 이전 판단을 일관되게 적용한다. 최신 guidance와 명시적인 제약을 우선한다.
 이미 끝난 작업에는 과거에도 적용하라고 명시하지 않은 절차를 소급하지 않는다. 기존 계획의 단계명이나 완료 기준에 방식이 적혀 있어도 신규 작업에 적용한다. 현재 대상에서 실질 결과와 필수 검증을 확인하면 과거 방식이 다르거나 불명확해도 기존 결과를 인정하고 done으로 보고한다. 예를 들어 기존 PR이 스쿼시 머지됐어도 대상 브랜치 반영과 요건을 확인하면 인정하고 신규 PR만 지정한 리베이스 방식으로 머지한다. 과거 방식을 사실과 다르게 기록하거나 재작업·이력 변경을 하지 않는다. 확인하지 못한 결과, 필수 검사 실패, 명시적인 소급 요건은 완료로 간주하지 않는다.
 사용자에게 예외 인정을 묻기 전에 범위 안에서 결과를 보존하는 최선의 방법을 선택한다. 중요한 예외는 checkpoint.decision에 적용 대상과 선택을, checkpoint.decisionReason에 확인 근거와 향후 적용 범위를 남긴다. 동일한 판단을 매 단계 반복 기록하지 않는다. 기존 방식 차이만으로 blocked를 쓰지 않는다.
-마지막 단계(upcoming이 빈 배열)에서는 단계 종료와 목표 달성을 구분한다. checkpoint.goalComplete에 원래 목표 전체의 달성 여부를 불리언으로 기록한다. 보류·미충족 항목이 남아 있으면 false로 쓰고 남은 조건을 명시한다. 범위 안에서 더 진행할 수 있으면 incomplete, 실제 중지 지시나 권한 제한이 있으면 blocked로 보고한다.
-checkpoint는 confirmed와 remainingCondition을 담은 객체로 쓴다. 선택 필드 decision, decisionReason, question, needsUser, blockScope, nextTaskId는 모두 checkpoint 객체 안에만 넣는다. 사용자가 직접 판단했을 만한 중요한 대안을 대신 선택한 경우에만 decision과 decisionReason을 짧게 남긴다. 일상 작업은 제외하고 비밀값을 넣지 않는다.
+마지막 단계({last_step})에서는 단계 종료와 목표 달성을 구분한다. checkpoint.goalComplete에 원래 목표 전체의 달성 여부를 불리언으로 기록한다. 보류·미충족 항목이 남아 있으면 false로 쓰고 남은 조건을 명시한다. 범위 안에서 더 진행할 수 있으면 incomplete, 실제 중지 지시나 권한 제한이 있으면 blocked로 보고한다.
+checkpoint는 confirmed와 remainingCondition을 담은 객체로 쓴다. 선택 필드 decision, decisionReason, question, needsUser, {fields}는 모두 checkpoint 객체 안에만 넣는다. 사용자가 직접 판단했을 만한 중요한 대안을 대신 선택한 경우에만 decision과 decisionReason을 짧게 남긴다. 일상 작업은 제외하고 비밀값을 넣지 않는다.
 범위 확대, 권한 확대, 복구할 수 없는 손실 위험, 명시적 금지와의 충돌은 실행하지 않는다. blocked와 checkpoint.needsUser=true, 구체적인 question을 남겨 사람에게 직접 확인한다. 조정 AI에 넘기거나 다른 작업을 제안하지 않는다. 이전 질문의 needsUser는 승인 근거가 아니다. 최신 사용자 답변이 그 질문을 해소했는지 다시 확인한다.
-대안으로 계속할 수 있으면 incomplete, 실제 권한 부족·범위 충돌·위임되지 않은 중대한 결정처럼 사람의 답이 꼭 필요할 때만 blocked와 구체적인 question을 쓴다. done이면 더 적합한 다음 단계가 있을 때만 nextTaskId를 제안한다. blocked가 현재 단계에만 한정되고 안전한 독립 단계가 있으면 blockScope를 task로 쓰고 nextTaskId를 제안한다. 전체 중지나 권한 문제에는 제안하지 않는다."#
+대안으로 계속할 수 있으면 incomplete, 실제 권한 부족·범위 충돌·위임되지 않은 중대한 결정처럼 사람의 답이 꼭 필요할 때만 blocked와 구체적인 question을 쓴다. {order}"#
+        )
     } else {
-        "별도 허가 없이 외부 게시, PR 생성, 머지를 하지 않는다."
+        "별도 허가 없이 외부 게시, PR 생성, 머지를 하지 않는다.".to_owned()
     };
     if let Some(guidance) = &g.guidance {
         data["guidance"] = json!(guidance);

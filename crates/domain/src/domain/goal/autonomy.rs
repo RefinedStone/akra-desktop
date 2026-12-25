@@ -126,17 +126,28 @@ impl Goal {
         }
     }
 
+    fn ready(&self, position: usize) -> bool {
+        self.tasks[position]
+            .depends_on
+            .iter()
+            .all(|dep| self.tasks[..self.index].iter().any(|done| &done.id == dep))
+    }
+
+    /// The step to run while the current one waits. A verified goal follows the approved order only.
+    fn independent_step(&self) -> Option<String> {
+        if !self.verified {
+            return self.checkpoint_field("nextTaskId");
+        }
+        (self.index + 1..self.tasks.len())
+            .find(|position| self.ready(*position))
+            .map(|position| self.tasks[position].id.clone())
+    }
+
     pub(crate) fn prioritize_ready(&mut self, id: &str, now: i64) -> bool {
         let Some(position) = self.tasks.iter().position(|task| task.id == id) else {
             return false;
         };
-        if position <= self.index
-            || self.index != self.checkpoints.len()
-            || !self.tasks[position]
-                .depends_on
-                .iter()
-                .all(|dep| self.tasks[..self.index].iter().any(|done| &done.id == dep))
-        {
+        if position <= self.index || self.index != self.checkpoints.len() || !self.ready(position) {
             return false;
         }
         // Moving one ready task earlier preserves every other relative order.
@@ -166,7 +177,7 @@ impl Goal {
             && !self.pending_evidence
             && self.pull.is_none()
             && self.checkpoint_field("blockScope").as_deref() == Some("task")
-            && let Some(next) = self.checkpoint_field("nextTaskId")
+            && let Some(next) = self.independent_step()
             && self.prioritize_ready(&next, now)
         {
             self.deferred = Some(DeferredStep {

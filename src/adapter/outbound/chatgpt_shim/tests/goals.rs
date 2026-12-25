@@ -764,13 +764,15 @@ async fn owner_alone_can_tick_an_admitted_goal_but_a_different_matching_account_
             .await
             .unwrap();
         assert_eq!(replay["goals"][0]["revision"], revision);
-        let mut changed = plan.clone();
-        changed["coordinate"] = json!(true);
-        assert!(
-            over_socket(&mut cli, Request::Control(changed))
-                .await
-                .is_err()
-        );
+        for flag in ["coordinate", "verified"] {
+            let mut changed = plan.clone();
+            changed[flag] = json!(true);
+            assert!(
+                over_socket(&mut cli, Request::Control(changed))
+                    .await
+                    .is_err()
+            );
+        }
         assert!(shim.driver.submits().is_empty());
         drop(cli);
         drop(shim);

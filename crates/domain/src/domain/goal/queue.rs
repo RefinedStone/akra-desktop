@@ -82,6 +82,15 @@ impl Book {
         self.goals.iter().filter(|goal| goal.holds_slot()).count() <= 1
     }
 
+    /// Only a goal in the new mode needs the newer format. Other journals stay readable after a rollback.
+    pub fn required_schema(&self) -> u32 {
+        if self.goals.iter().any(|goal| goal.verified) {
+            GOAL_BOOK_SCHEMA
+        } else {
+            1
+        }
+    }
+
     pub fn remember_control(&mut self, receipt: ControlReceipt) {
         self.controls.push(receipt);
         let excess = self.controls.len().saturating_sub(CONTROL_RECEIPTS);
@@ -89,7 +98,8 @@ impl Book {
     }
 }
 
-pub const GOAL_BOOK_SCHEMA: u32 = 1;
+/// 2 adds `Goal::verified` (#3706). A binary without it would pass the person-checked criteria.
+pub const GOAL_BOOK_SCHEMA: u32 = 2;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Event {
@@ -271,6 +281,10 @@ pub struct Goal {
     /// Full automation: plan approval, user-review criteria, follow-ups and tool cards need no person.
     #[serde(default)]
     pub auto: bool,
+    /// Verified completion (#3706), chosen only at creation: automation never stands in for a person's
+    /// check, and the kernel, not the answer, picks the next step.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub verified: bool,
     pub previous_rooms: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff: Option<RoomHandoff>,
@@ -312,6 +326,11 @@ impl Goal {
     /// Automatic resumes, and automatic repairs, allowed for the current step.
     pub fn followup_limit(&self) -> u8 {
         if self.auto { AUTO_FOLLOWUPS } else { 1 }
+    }
+
+    /// Full automation passes the criteria that only a person can check.
+    pub fn accepts_user_review(&self) -> bool {
+        self.auto && !self.verified
     }
 
     /// Journals before #3735 stored `i64::MAX` for a used-up budget. That goal is due now.
@@ -419,6 +438,7 @@ impl Goal {
             verified_steps: vec![],
             approved: false,
             auto: false,
+            verified: false,
             previous_rooms: vec![],
             handoff: None,
         }
@@ -594,6 +614,7 @@ impl Goal {
             return;
         }
         if self.auto
+            && !self.verified
             && let Some(id) = next
         {
             self.prioritize_ready(&id, now);
