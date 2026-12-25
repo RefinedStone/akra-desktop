@@ -35,6 +35,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 
+const PICTURE = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 let app;
 try {
   app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
@@ -92,6 +93,10 @@ try {
   assert.equal(await messages("계속").count(), 3);
   console.log("PASS a recorded message is shown once");
 
+  const attach = (count) => page.getByTestId("image-picker").setInputFiles(Array.from({ length: count }, (_, index) => ({ name: `${index}.png`, mimeType: "image/png", buffer: PICTURE })));
+  const attached = page.getByTestId("attachment-remove");
+  await attach(1);
+  await attached.waitFor();
   await send("문서도 고쳐 줘");
   await waiting.waitFor();
   assert.equal(await waiting.locator("button.button").count(), 0);
@@ -99,8 +104,17 @@ try {
   await waiting.getByText("모델이 읽기 전에 턴이 끝났습니다.").waitFor();
   await shot("unread");
   await composer.fill("먼저 쓴 글");
+  // 이미지가 들어갈 자리가 없으면 아무것도 옮기지 않는다. 원본은 다시 쓸 때까지 남는다.
+  await attach(4);
+  await attached.nth(3).waitFor();
+  await waiting.getByRole("button", { name: "입력 다시 쓰기" }).click();
+  await page.getByText("입력창의 이미지를 뺀 뒤 다시 누르세요.", { exact: false }).waitFor();
+  assert.equal(await composer.inputValue(), "먼저 쓴 글");
+  assert.equal(await waiting.count(), 1);
+  await attached.first().click();
   await waiting.getByRole("button", { name: "입력 다시 쓰기" }).click();
   assert.equal(await composer.inputValue(), "먼저 쓴 글\n\n문서도 고쳐 줘");
+  assert.equal(await attached.count(), 4, "the image of the message comes back too");
   await waiting.waitFor({ state: "detached" });
   console.log("PASS a message the model never read goes back to the draft");
   assert.equal(steers.length, 3);

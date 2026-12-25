@@ -40,7 +40,7 @@ import { pullRequestBadgeClass } from "./conversation/BranchCommits";
 import { deliveryProgress } from "./conversation/deliveryProgress";
 import { Composer, type ComposerActions } from "./conversation/Composer";
 import { ConversationView, type ForkFrom } from "./conversation/ConversationView";
-import { changeImages, hasImages, type ImageAttachment, reattachImages } from "./conversation/imageAttachments";
+import { changeImages, hasImages, type ImageAttachment, MAX_IMAGES, reattachImages } from "./conversation/imageAttachments";
 import { isTurnInProgress } from "./conversation/transcript";
 import { useWorkingTree, type WorkingTree, workingTreeCounts, WorkingTreePanel } from "./conversation/WorkingTreePanel";
 import { Icon } from "./design/icons";
@@ -213,9 +213,11 @@ function RemoteComposer({ host, session, openThread, newGoal }: {
 const FORK_HINT = "대화 맥락만 새 대화로 복제합니다. Git 작업 파일과 브랜치는 나뉘지 않고 같은 작업 폴더를 씁니다. 원본 대화는 바뀌지 않습니다.";
 const FORK_RETRY_WARNING = "지난 분기 결과를 확인하지 못했습니다. 사이드바에서 '분기' 표시가 있는 대화를 먼저 확인하세요. 그래도 다시 분기합니까? 같은 대화가 하나 더 생길 수 있습니다.";
 
-function reuseImages(threadId: string, urls: readonly string[] = []): void {
-  const left = reattachImages(threadId, urls);
-  if (left > 0) toast(`이미지 ${left}개는 자리가 없어 붙이지 않았습니다.`);
+function reuseImages(threadId: string, urls: readonly string[] = []): boolean {
+  const attached = reattachImages(threadId, urls);
+  if (!attached) toast(`이미지는 ${MAX_IMAGES}개까지 붙일 수 있습니다. 입력창의 이미지를 뺀 뒤 다시 누르세요.`);
+  else if (urls.length > MAX_IMAGES) toast(`이미지는 앞의 ${MAX_IMAGES}개만 붙였습니다.`);
+  return attached;
 }
 
 function forkOutcomeText(outcome: ForkThreadOutcome, from?: ForkFrom): string {
@@ -931,8 +933,9 @@ export function App() {
   const quoteIntoDraft = useCallback((text: string) => addToDraft(appendQuote, text), [addToDraft]);
   const reuseInDraft = useCallback((text: string, images?: readonly string[]) => {
     const threadId = useDesktopStore.getState().openThreadId;
+    if (!threadId || !reuseImages(threadId, images)) return false;
     addToDraft(appendText, text);
-    if (threadId) reuseImages(threadId, images);
+    return true;
   }, [addToDraft]);
   const quoteTerminal = useCallback((text: string) => addToDraft(appendTerminalOutput, text), [addToDraft]);
 

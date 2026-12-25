@@ -17,9 +17,17 @@ describe("image attachments (#2838)", () => {
     expect(withoutSent([image("b")], sent)).toEqual([]);
   });
 
-  it("puts sent images back up to the limit and says how many it left out", () => {
+  it("puts sent images back up to the limit, and none when the draft has no room for them", () => {
+    const urls = () => useImageDrafts.getState().images["t"]?.map(({ url }) => url);
     changeImages("t", () => [{ id: "a", name: "a.png", url: "data:a" }]);
-    expect(reattachImages("t", ["data:1", "data:2", "data:3", "data:4", "data:5"])).toBe(2);
-    expect(useImageDrafts.getState().images["t"]?.map(({ url }) => url)).toEqual(["data:a", "data:1", "data:2", "data:3"]);
+    expect(reattachImages("t", ["data:1", "data:2", "data:3", "data:4", "data:5"])).toBe(false);
+    expect(urls()).toEqual(["data:a"]);
+    expect(reattachImages("t", ["data:1"])).toBe(true);
+    useImageDrafts.setState({ reading: { t: 2 } });
+    expect(reattachImages("t", ["data:2"])).toBe(false);
+    expect(reattachImages("t", [])).toBe(true);
+    expect(urls()).toEqual(["data:a", "data:1"]);
+    expect(reattachImages("empty", ["data:1", "data:2", "data:3", "data:4", "data:5"])).toBe(true);
+    expect(useImageDrafts.getState().images["empty"]).toHaveLength(4);
   });
 });
