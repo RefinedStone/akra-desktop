@@ -610,7 +610,7 @@ impl ParallelModeUnsettledDispatchCleanup {
         ParallelModeGlobalRuntimeNoticeProjection {
             cleanup_correlation: correlation.clone(),
             notice: format!(
-                "parallel mode: dispatch cleanup remains unsettled / workspace: {} / epoch: {} / operation: {} / command: {} / {} / retry this exact cleanup correlation",
+                "parallel mode: dispatch cleanup remains unsettled / workspace: {} / epoch: {} / operation: {} / command: {} / {} / Akra retries this cleanup",
                 correlation.workspace_directory,
                 correlation.epoch_id,
                 correlation.operation_id,

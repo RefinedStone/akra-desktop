@@ -1387,11 +1387,7 @@ fn stale_enqueue_cleanup_failure_enters_global_notice_without_replacing_workspac
             .contains("dispatch command cancellation failed: sqlite cleanup busy")
     );
     assert!(notice.notice.contains("cleanup remains unsettled"));
-    assert!(
-        notice
-            .notice
-            .contains("retry this exact cleanup correlation")
-    );
+    assert!(notice.notice.contains("Akra retries this cleanup"));
     let original_cleanup = notice.cleanup_correlation.clone();
     assert_eq!(
         mutation_count.load(Ordering::SeqCst),

@@ -858,6 +858,16 @@ impl NativeClientRuntime {
         self.effects_awaiting_write.drain(..).collect()
     }
 
+    /// The oldest command cleanup of a closed automation epoch that still fails.
+    pub(crate) fn unsettled_parallel_cleanup(&self) -> Option<String> {
+        self.parallel_control_plane
+            .presentation_projection()
+            .global_runtime_notices
+            .into_iter()
+            .next()
+            .map(|cleanup| cleanup.notice)
+    }
+
     fn start_post_turn_evaluation(
         &mut self,
         planning_workspace_directory: &str,
