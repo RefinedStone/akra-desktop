@@ -59,6 +59,15 @@ pub struct ChangeSpan {
     pub to: Option<String>,
 }
 
+/// A failed check of a step that reported itself complete, with the files as they were (#3707).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepFailure {
+    pub task_id: String,
+    pub reason: String,
+    pub tree: String,
+}
+
 impl StepChanges {
     pub fn is_open(&self) -> bool {
         self.spans.last().is_some_and(|span| span.to.is_none())

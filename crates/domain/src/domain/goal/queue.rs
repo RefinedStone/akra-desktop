@@ -256,6 +256,8 @@ pub struct Goal {
     /// What the current step changed, kept while one of its criteria limits the changed files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<super::StepChanges>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<super::StepFailure>,
     pub tool_at: Option<i64>,
     pub response_at: Option<i64>,
     pub calls: u64,
@@ -428,6 +430,7 @@ impl Goal {
             artifact_baseline: None,
             artifact_change: None,
             changes: None,
+            failure: None,
             tool_at: None,
             response_at: None,
             calls: 0,
