@@ -271,7 +271,10 @@ fn prompt(line: &Value) -> Option<Prompt> {
             .join("\n\n"),
         _ => return None,
     };
-    if let Some(name) = tag(&text, "command-name") {
+    // Claude 가 명령으로 쓴 기록은 이 태그로 시작한다. 사용자의 글도 태그를 인용할 수 있다.
+    if text.trim_start().starts_with("<command-")
+        && let Some(name) = tag(&text, "command-name")
+    {
         let arguments = tag(&text, "command-args").unwrap_or_default();
         return Some(Prompt {
             text: format!("{name} {arguments}").trim_end().to_string(),
@@ -560,6 +563,7 @@ mod tests {
     #[test]
     fn only_what_a_person_sent_starts_a_turn() {
         let command = "<command-name>/review</command-name>\n<command-args>12</command-args>";
+        let quoted = "Why does the log show `<command-name>/model</command-name>`?";
         let mut notice = user("n1", Some("a1"), json!("<task-notification>"));
         notice["origin"] = json!({ "kind": "task-notification" });
         let mut meta = user("m1", Some("n1"), json!("caveat"));
@@ -584,7 +588,9 @@ mod tests {
                 Some("u3"),
                 json!([{ "type": "image" }, { "type": "text", "text": "look" }]),
             ),
+            user("u5", Some("u4"), json!(quoted)),
         ];
-        assert_eq!(prompts(&turns(&lines)), ["/review 12", "[이미지]\n\nlook"]);
+        let expected = ["/review 12", "[이미지]\n\nlook", quoted];
+        assert_eq!(prompts(&turns(&lines)), expected);
     }
 }
