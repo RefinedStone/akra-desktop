@@ -74,7 +74,7 @@ export async function fastForward(cwdInput: unknown, targetInput: unknown): Prom
     return refuse("그 사이에 브랜치가 바뀌었습니다. 새로 읽은 목록을 확인하고 다시 하십시오.");
   }
   // 파일을 쓰므로 LFS 같은 사용자의 설정을 그대로 쓴다. 저절로 stash 하면 충돌이 남을 수 있다.
-  const output = await runGit(cwd, ["merge", "--ff-only", "--no-autostash", "--quiet", tip], 1 << 16, {
+  const output = await runGit(cwd, ["merge", "--ff-only", "--no-squash", "--no-autostash", "--quiet", tip], 1 << 16, {
     userSettings: true, timeoutMs: PUSH_TIMEOUT_MS, env: { ...NO_PROMPT_ENV, ...ENGLISH },
   });
   if (output.code === 0 && !output.timedOut) return { ok: true };

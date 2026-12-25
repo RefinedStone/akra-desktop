@@ -139,7 +139,10 @@ describe("push and create a PR", () => {
     write(mine, "shared.txt", "mine");
     expect(await receive()).toEqual({ ok: false, message: "커밋하지 않은 변경과 겹쳐서 받지 않았습니다: shared.txt" });
     rmSync(join(mine, "shared.txt"));
+    // 이 설정이면 git 은 브랜치를 그대로 두고 파일만 바꾼 채 성공했다고 답한다.
+    gitIn(mine, "config", "branch.feat/x.mergeOptions", "--squash");
     expect(await receive()).toEqual({ ok: true });
+    gitIn(mine, "config", "--unset", "branch.feat/x.mergeOptions");
     expect(await ahead()).toBeUndefined();
 
     // 가져온 적이 없는 커밋 때문에 push 가 거절되면, 가져와서 무엇이 앞섰는지 보인다.
