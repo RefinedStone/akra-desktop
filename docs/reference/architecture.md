@@ -284,9 +284,9 @@ Only `CoreRuntime` drives mutable client-runtime state. Adapters must not constr
 return a completion, but they do not own or mutate runtime state.
 
 `CoreController` is the exhaustive root router, not a bag of per-feature leases. Its private state
-is fixed to six typed slices: `AppState`, startup, session, conversation/turn, planning, and
-GitHub review. Each feature reducer owns its generation counters, active
-correlations, cancellation flags, and exact-completion checks behind methods; the root only
+is fixed to four typed slices: `AppState`, session, conversation/turn, and planning. Each feature
+reducer owns its generation counters, active correlations, cancellation flags, and
+exact-completion checks behind methods; the root only
 coordinates cross-feature ordering and projects accepted results into `AppState`. Rust-aware
 architecture tests reject additional raw controller fields, visible reducer authority fields,
 forbidden reducer dependencies, and silent wildcard handling of conversation stream authority.
@@ -302,12 +302,12 @@ application control-plane; the TUI reads its typed owned presentation projection
 or reinjecting a second notice ledger.
 
 The adapter's bounded `BackgroundMessage` lane is presentation-only in production and carries only
-operator alerts. Startup, session, conversation, turn, planning, and parallel semantic results
+operator alerts. Session, conversation, turn, planning, and parallel semantic results
 cannot be added to that lane without failing the Rust-aware architecture guard. The same guard
 compares every `NativeClientEvent` variant with one unguarded exhaustive dispatch arm, so adding a
 new event cannot silently create an unrouted or wildcard-routed state path.
 
-Startup, session loading, conversation selection, turn submission, stream reduction, completion,
+Session loading, conversation selection, turn submission, stream reduction, completion,
 and post-turn evaluation use this flow. Parallel mutation remains application-owned but enters the
 same client-runtime facade; only composition retains `ParallelModeControlPlaneHandle`. Core may copy
 the projection but must not own a second parallel runtime.
@@ -354,15 +354,8 @@ The kernel, CLI planning, Admin, and Telegram compositions run prompt-log privac
 synchronously while they are built. Capture enabled selects retention purge, while capture disabled
 selects full clear. A failure writes a warning without the error text and does not stop the start.
 
-The startup outbound contract supplies the current directory, pinned Codex executable, optional
-trust warning, and Git workspace projection; `StartupService` combines those normalized values
-without importing process, filesystem, environment, or Git execution helpers. The startup command
-captures a monotonic generation and the exact requested workspace; the existing Core startup worker
-runs the startup checks for that same workspace. A startup provider panic becomes one redacted
-failure completion with the same correlation. Sensitive Core worker scopes share one permanent
-delegating panic hook: marked worker panics emit only a fixed redacted observation, while ordinary
-panics continue through the prior hook. Core accepts only the active generation/workspace pair, so
-stale A→B→A results and duplicate completions cannot settle a newer request.
+Sensitive Core worker scopes share one permanent delegating panic hook: marked worker panics emit
+only a fixed redacted observation, while ordinary panics continue through the prior hook.
 
 Turn submission admission is core-owned and single-flight. The TUI stages prompt intent without
 clearing the editor or appending transcript history, then commits that local projection only after
@@ -482,12 +475,11 @@ inferred from a successful client-state transition alone.
 
 `NativeTuiApp` is a private host aggregate with exactly four typed slices: shell-local presentation,
 conversation projection/composer state, planning presentation, and runtime capabilities. It has no
-flat semantic fields and exposes no `Deref`, `AsRef`, or mutable aggregate escape. Startup and
-conversation snapshots have already passed Core correlation checks when the TUI receives them, so
-the adapter projects them directly instead of retaining duplicate startup/conversation pending
-gates.
+flat semantic fields and exposes no `Deref`, `AsRef`, or mutable aggregate escape. Conversation
+snapshots have already passed Core correlation checks when the TUI receives them, so the adapter
+projects them directly instead of retaining a duplicate conversation pending gate.
 
-Shell-local startup, session catalog, selection, overlay, and exit-confirmation fields have one
+Shell-local session catalog, selection, overlay, and exit-confirmation fields have one
 writer: `reduce_shell_chrome`. Core snapshots and domain-derived browser selections enter as typed
 projection events; controllers cannot assign those fields directly. The shell reducer module is
 crate-private, and a Rust AST guard rejects field assignments, mutable borrows, whole-state
@@ -667,9 +659,8 @@ Remote or review drift fails before the corresponding mutation.
 
 Host-owned Git operations:
 
-- pin absolute native executable paths, require trust for Git helpers, retain Codex trust failures
-  as startup warnings unless strict opt-in is enabled, and clear inherited Git execution/routing
-  controls
+- pin absolute native executable paths, require trust for Git helpers, allow Codex trust failures
+  unless strict opt-in is enabled, and clear inherited Git execution/routing controls
 - disable hooks, fsmonitor, signing, replacement objects, lazy fetch, prompts, and external diff
 - audit effective repository/worktree configuration by key name before mutation
 - reject executable filters/drivers, unsafe worktree redirection, alternate refs, external tools,

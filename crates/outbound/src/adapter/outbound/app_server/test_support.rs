@@ -249,27 +249,12 @@ for line in sys.stdin:
                 "platformOs": "linux-x64",
             },
         })
-    elif method == "account/read":
-        if scenario == "fail_account_always":
-            send_error(request_id, "forced account/read failure")
-            continue
-        if should_fail_once("fail_account_once"):
-            send_error(request_id, "forced one-time account/read failure")
-            continue
-        send({
-            "id": request_id,
-            "result": {
-                "account": {
-                    "type": "chatgpt",
-                    "email": "operator@example.com",
-                    "planType": "plus",
-                },
-                "requiresOpenAIAuth": False,
-            },
-        })
     elif method == "thread/list":
         if scenario == "fail_thread_list_always":
             send_error(request_id, "forced thread/list failure")
+            continue
+        if should_fail_once("fail_thread_list_once"):
+            send_error(request_id, "forced one-time thread/list failure")
             continue
         send({
             "id": request_id,

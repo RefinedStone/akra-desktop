@@ -44,7 +44,6 @@ mod planning_worker_skill;
 pub(crate) mod protocol;
 mod proxy_transport;
 pub(crate) mod runtime;
-mod startup_environment;
 mod steering;
 pub mod thread_transcript;
 
@@ -73,8 +72,8 @@ use self::planning_worker_skill::queue_mutation_skill_input;
 use self::protocol::{
     ApprovalPolicyValue, ApprovalsReviewerValue, ReasoningEffortValue, SandboxModeValue,
     ThreadListParams, ThreadResumeParams, ThreadSetNameParams, ThreadStartParams, TurnInputItem,
-    TurnStartParams, initialize_detail, runtime_configuration_request, sort_and_dedup_warnings,
-    thread_title, to_conversation_snapshot, to_runtime_envelope, to_session_summary,
+    TurnStartParams, runtime_configuration_request, sort_and_dedup_warnings, thread_title,
+    to_conversation_snapshot, to_runtime_envelope, to_session_summary,
 };
 use self::runtime::{
     RequestFailureOutcome, RequestRuntimeMode, SharedAppServerRuntime, SharedRuntimeOutput,
@@ -101,9 +100,6 @@ use crate::application::port::outbound::parallel_agent_worker_port::{
     ParallelAgentWorkerPort, ParallelAgentWorkerResumeRequest, ParallelAgentWorkerStreamRequest,
 };
 use crate::application::port::outbound::session_catalog_port::SessionCatalogPort;
-use crate::application::port::outbound::startup_probe_port::{
-    AppServerStartupContext, StartupProbePort,
-};
 use crate::application::port::planning_task_tool_contract::{
     PLANNING_TOOL_PARENT_THREAD_ID_ENV, PLANNING_TOOL_PARENT_TURN_ID_ENV,
 };
@@ -121,7 +117,6 @@ use crate::domain::planning::PostTurnContinuationPermit;
 use crate::domain::recent_sessions::{
     RecentSessions, SessionCatalog, SessionCatalogRequest, SessionCatalogTier, SessionRenameRequest,
 };
-use crate::domain::terminal_bridge_attachment::TerminalBridgeAttachmentProfile;
 use crate::domain::turn_terminal::{
     ConversationTurnApplicationDelivery, ConversationTurnError, ConversationTurnErrorInfo,
     ConversationTurnItemsView, ConversationTurnTerminalOutcome, ConversationTurnTerminalReceipt,
@@ -1491,11 +1486,11 @@ impl CodexAppServerAdapter {
         mut operation: F,
     ) -> Result<SharedRuntimeOutput<T>>
     where
-        F: FnMut(&mut AppServerConnection, &str) -> Result<T>,
+        F: FnMut(&mut AppServerConnection) -> Result<T>,
     {
         /*
          * Short requests prefer the shared app-server process. If a turn stream is holding the mutex, they use an
-         * isolated fallback connection so startup/session/snapshot UI does not block behind token streaming.
+         * isolated fallback connection so session/snapshot UI does not block behind token streaming.
          * First failure is retried according to runtime.rs policy; final failure gets request-kind-specific context.
          */
         for attempt in 0..2 {
@@ -1546,31 +1541,24 @@ impl CodexAppServerAdapter {
         operation: &mut F,
     ) -> Result<SharedRuntimeOutput<T>>
     where
-        F: FnMut(&mut AppServerConnection, &str) -> Result<T>,
+        F: FnMut(&mut AppServerConnection) -> Result<T>,
     {
         /*
          * The locked runtime is the only path allowed to reuse the shared child. It
-         * returns value, attachment profile, retry notices, and connection warnings as
-         * one batch so callers never combine a response from one process with
-         * diagnostics from another.
+         * returns value, retry notices, and connection warnings as one batch so callers
+         * never combine a response from one process with diagnostics from another.
          */
         runtime.ensure_connected(self)?;
-        let initialize_detail = runtime.initialize_detail()?.to_string();
-        let attachment_profile = runtime.attachment_profile()?;
         let (value, connection_warnings) = {
             let connection = runtime.connection_mut()?;
-            let value = operation(connection, &initialize_detail)?;
+            let value = operation(connection)?;
             let warnings = connection.take_warnings();
             (value, warnings)
         };
         let mut warnings = runtime.take_notices();
         warnings.extend(connection_warnings);
         sort_and_dedup_warnings(&mut warnings);
-        Ok(SharedRuntimeOutput {
-            value,
-            warnings,
-            attachment_profile,
-        })
+        Ok(SharedRuntimeOutput { value, warnings })
     }
 
     fn with_isolated_runtime<T, F>(
@@ -1579,7 +1567,7 @@ impl CodexAppServerAdapter {
         operation: &mut F,
     ) -> Result<SharedRuntimeOutput<T>>
     where
-        F: FnMut(&mut AppServerConnection, &str) -> Result<T>,
+        F: FnMut(&mut AppServerConnection) -> Result<T>,
     {
         /*
          * Isolated runtime is a pressure-release path for short reads while the shared
@@ -1587,23 +1575,14 @@ impl CodexAppServerAdapter {
          * state, because the lock holder may still be reducing the authoritative turn.
          */
         let mut connection = self.open_unattended_connection()?;
-        let initialize_response = connection.initialize()?;
-        let initialize_detail = bounded_stream_text(
-            initialize_detail(&initialize_response),
-            MAX_STREAM_METADATA_BYTES,
-        );
-        let attachment_profile = TerminalBridgeAttachmentProfile::codex_app_server_launch();
-        let value = operation(&mut connection, &initialize_detail)?;
+        connection.initialize()?;
+        let value = operation(&mut connection)?;
         let mut warnings = connection.take_warnings();
         if let Some(notice) = notice {
             warnings.push(notice);
         }
         sort_and_dedup_warnings(&mut warnings);
-        Ok(SharedRuntimeOutput {
-            value,
-            warnings,
-            attachment_profile,
-        })
+        Ok(SharedRuntimeOutput { value, warnings })
     }
 
     #[tracing::instrument(level = "trace", skip(self, operation))]
@@ -2073,45 +2052,6 @@ impl CodexAppServerAdapter {
             tracing::warn!(%workspace_dir, %error, "failed to record app-server prompt interaction");
         }
     }
-
-    fn active_policy_summary(&self) -> String {
-        format!(
-            "app-server policy: {}, {}",
-            self.execution_policy.summary(),
-            self.connection_config.environment_policy_summary()
-        )
-    }
-
-    fn elevated_policy_warnings(&self) -> Vec<String> {
-        let mut warnings = Vec::new();
-        // Full access is Akra's explicit product default and is always visible in the startup
-        // policy summary. Treat only a non-default execution profile as a degraded warning so a
-        // healthy default launch does not permanently render `DEGRADED` chrome.
-        let mut elevated_risks = if self.execution_policy == AppServerExecutionPolicy::default() {
-            Vec::new()
-        } else {
-            self.execution_policy
-                .elevated_risk_labels()
-                .into_iter()
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        };
-        if self.connection_config.uses_full_process_environment() {
-            elevated_risks.push("process-env=all inherits parent secrets".to_string());
-        }
-        if self.connection_config.uses_api_key_auth() {
-            elevated_risks.push(
-                "api-key-auth forwards OPENAI_API_KEY/CODEX_API_KEY to app-server".to_string(),
-            );
-        }
-        if !elevated_risks.is_empty() {
-            warnings.push(format!(
-                "elevated-risk app-server policy: {}",
-                elevated_risks.join(", ")
-            ));
-        }
-        warnings
-    }
 }
 
 impl crate::application::port::outbound::issue_account_quota_port::IssueAccountQuotaPort
@@ -2132,47 +2072,6 @@ impl crate::application::port::outbound::issue_account_quota_port::IssueAccountQ
     }
 }
 
-impl StartupProbePort for CodexAppServerAdapter {
-    fn load_local_startup_prerequisites(
-        &self,
-        workspace_directory: &str,
-    ) -> Result<crate::application::port::outbound::startup_probe_port::LocalStartupPrerequisites>
-    {
-        startup_environment::load_local_startup_prerequisites(workspace_directory)
-    }
-
-    fn load_startup_context(&self) -> Result<AppServerStartupContext> {
-        /*
-         * Startup context is the first consumer of the shared runtime batch. It combines
-         * initialize detail, account/auth interpretation, transport warnings, and
-         * attachment profile so startup UI can show whether the process is usable and
-         * what it attached to.
-         */
-        let output = self.with_shared_runtime(
-            SharedRuntimeRequestKind::StartupChecks,
-            |connection, initialize_detail| {
-                Ok((initialize_detail.to_string(), connection.read_account()?))
-            },
-        )?;
-        let (initialize_detail, account_response) = output.value;
-        let initialize_detail = format!("{initialize_detail} / {}", self.active_policy_summary());
-
-        let mut warnings = output.warnings;
-        warnings.extend(self.elevated_policy_warnings());
-        sort_and_dedup_warnings(&mut warnings);
-        Ok(AppServerStartupContext {
-            attachment_profile: output.attachment_profile,
-            initialize_detail,
-            account_detail: bounded_stream_text(
-                account_response.to_summary_text(),
-                MAX_STREAM_METADATA_BYTES,
-            ),
-            account_ok: account_response.is_authenticated(),
-            warnings,
-        })
-    }
-}
-
 impl SessionCatalogPort for CodexAppServerAdapter {
     fn load_session_catalog(&self, request: SessionCatalogRequest) -> Result<SessionCatalog> {
         /*
@@ -2188,7 +2087,7 @@ impl SessionCatalogPort for CodexAppServerAdapter {
             .current_workspace_directory
             .filter(|_| self.connection_config.uses_shared_gateway() && catalog_limit > 0);
         let output =
-            self.with_shared_runtime(SharedRuntimeRequestKind::RecentSessions, |connection, _| {
+            self.with_shared_runtime(SharedRuntimeRequestKind::RecentSessions, |connection| {
                 let listed = connection.list_threads(ThreadListParams {
                     limit: Some(catalog_limit),
                     ..ThreadListParams::default()
@@ -2253,7 +2152,7 @@ impl SessionCatalogPort for CodexAppServerAdapter {
             anyhow::bail!("session rename requires a non-empty name");
         }
 
-        self.with_shared_runtime(SharedRuntimeRequestKind::SessionRename, |connection, _| {
+        self.with_shared_runtime(SharedRuntimeRequestKind::SessionRename, |connection| {
             connection.set_thread_name(ThreadSetNameParams {
                 thread_id: thread_id.to_string(),
                 name: name.to_string(),
@@ -2289,7 +2188,7 @@ impl InteractiveTurnRuntimePort for CodexAppServerAdapter {
          */
         let output = self.with_shared_runtime(
             SharedRuntimeRequestKind::ConversationSnapshot,
-            |connection, _| connection.read_thread(thread_id, true),
+            |connection| connection.read_thread(thread_id, true),
         )?;
         Ok(to_conversation_snapshot(
             output.value.thread,
@@ -2804,8 +2703,6 @@ mod tests {
     };
     #[cfg(unix)]
     use crate::application::port::outbound::session_catalog_port::SessionCatalogPort;
-    #[cfg(unix)]
-    use crate::application::port::outbound::startup_probe_port::StartupProbePort;
     use crate::application::port::planning_task_tool_contract::{
         PLANNING_TOOL_PARENT_THREAD_ID_ENV, PLANNING_TOOL_PARENT_TURN_ID_ENV,
     };
@@ -2963,23 +2860,9 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn startup_catalog_and_snapshot_ports_reuse_shared_app_server_runtime() {
+    fn catalog_and_snapshot_ports_reuse_shared_app_server_runtime() {
         let fake_codex = FakeCodex::install("shared-runtime");
         let adapter = test_adapter_with_fake(&fake_codex);
-
-        let startup = adapter
-            .load_startup_context()
-            .expect("startup context should come from fake app-server");
-        assert_eq!(
-            startup.initialize_detail,
-            "linux-x64 / unix / codex-app-server/fake / app-server policy: approval=never, reviewer=none, sandbox=danger-full-access, process-env=scrubbed, api-key-auth=disabled, shell-env=core"
-        );
-        assert_eq!(
-            startup.account_detail,
-            "chatgpt / operator@example.com / plus"
-        );
-        assert!(startup.account_ok);
-        assert!(startup.warnings.is_empty());
 
         let catalog = adapter
             .load_session_catalog(SessionCatalogRequest::for_workspace(5, "/repo"))
@@ -2995,6 +2878,7 @@ mod tests {
         assert_eq!(recent_sessions.items[0].id, "listed-thread");
         assert_eq!(recent_sessions.items[0].git_branch.as_deref(), Some("main"));
         assert_eq!(recent_sessions.next_cursor.as_deref(), Some("cursor-next"));
+        assert!(recent_sessions.warnings.is_empty());
 
         let snapshot = adapter
             .load_conversation_snapshot("resume-thread")
@@ -3006,13 +2890,7 @@ mod tests {
         let methods = fake_codex.logged_methods();
         assert_eq!(
             methods,
-            [
-                "initialize",
-                "initialized",
-                "account/read",
-                "thread/list",
-                "thread/read"
-            ]
+            ["initialize", "initialized", "thread/list", "thread/read"]
         );
     }
 
@@ -3042,34 +2920,42 @@ mod tests {
     #[test]
     fn shared_runtime_retries_after_first_failure_and_returns_retry_notice() {
         let fake_codex =
-            FakeCodex::install_with_scenario("shared-runtime-retry", "fail_account_once");
+            FakeCodex::install_with_scenario("shared-runtime-retry", "fail_thread_list_once");
         let adapter = test_adapter_with_fake(&fake_codex);
 
-        let startup = adapter
-            .load_startup_context()
-            .expect("startup should retry with a fresh shared runtime");
+        let catalog = adapter
+            .load_session_catalog(SessionCatalogRequest::for_workspace(5, "/repo"))
+            .expect("session catalog should retry with a fresh shared runtime");
 
-        assert!(startup.account_ok);
-        assert!(startup.warnings.iter().any(|warning| {
-            warning.contains("shared runtime reset after startup checks request failure")
-                && warning.contains("forced one-time account/read failure")
+        let SessionCatalog::Ready {
+            recent_sessions, ..
+        } = catalog
+        else {
+            panic!("fake app-server should produce a ready provider catalog");
+        };
+        assert_eq!(recent_sessions.items[0].id, "listed-thread");
+        assert!(recent_sessions.warnings.iter().any(|warning| {
+            warning.contains("shared runtime reset after recent sessions request failure")
+                && warning.contains("forced one-time thread/list failure")
         }));
     }
 
     #[cfg(unix)]
     #[test]
     fn shared_runtime_final_failure_keeps_request_kind_context() {
-        let fake_codex =
-            FakeCodex::install_with_scenario("shared-runtime-final-failure", "fail_account_always");
+        let fake_codex = FakeCodex::install_with_scenario(
+            "shared-runtime-final-failure",
+            "fail_thread_list_always",
+        );
         let adapter = test_adapter_with_fake(&fake_codex);
 
         let error = adapter
-            .load_startup_context()
-            .expect_err("startup should fail after shared retry is exhausted");
+            .load_session_catalog(SessionCatalogRequest::for_workspace(5, "/repo"))
+            .expect_err("session catalog should fail after shared retry is exhausted");
 
         let message = format!("{error:#}");
-        assert!(message.contains("startup checks request still failed after resetting"));
-        assert!(message.contains("forced account/read failure"));
+        assert!(message.contains("recent sessions request still failed after resetting"));
+        assert!(message.contains("forced thread/list failure"));
     }
 
     #[cfg(unix)]
@@ -4284,10 +4170,16 @@ mod tests {
                 .is_some_and(|message| message.contains("forced turn/start failure"))
         );
 
-        let startup = adapter
-            .load_startup_context()
-            .expect("startup should reconnect after stream failure reset");
-        assert!(startup.warnings.iter().any(|warning| {
+        let catalog = adapter
+            .load_session_catalog(SessionCatalogRequest::for_workspace(5, "/repo"))
+            .expect("session catalog should reconnect after stream failure reset");
+        let SessionCatalog::Ready {
+            recent_sessions, ..
+        } = catalog
+        else {
+            panic!("fake app-server should produce a ready provider catalog");
+        };
+        assert!(recent_sessions.warnings.iter().any(|warning| {
             warning.contains("shared runtime reset after turn stream failure")
                 && warning.contains("forced turn/start failure")
         }));
@@ -4330,54 +4222,6 @@ mod tests {
         adapter
             .request_stop_all_sessions()
             .expect("stop request should update interrupt generation without IO");
-    }
-
-    #[test]
-    fn startup_policy_summary_is_informational_and_only_elevated_risks_warn() {
-        let adapter = test_adapter();
-        assert_eq!(
-            adapter.active_policy_summary(),
-            "app-server policy: approval=never, reviewer=none, sandbox=danger-full-access, process-env=scrubbed, api-key-auth=disabled, shell-env=core"
-        );
-        assert!(adapter.elevated_policy_warnings().is_empty());
-
-        let elevated = CodexAppServerAdapter::with_configs(
-            "test-client",
-            "test-version",
-            AppServerConnectionConfig::default().with_test_elevated_environment(),
-            AppServerExecutionPolicy {
-                approval_policy: ApprovalPolicyValue::Never,
-                approvals_reviewer: Some(ApprovalsReviewerValue::GuardianSubagent),
-                sandbox_mode: SandboxModeValue::DangerFullAccess,
-            },
-        )
-        .elevated_policy_warnings();
-
-        assert_eq!(elevated.len(), 1);
-        assert!(elevated[0].starts_with("elevated-risk app-server policy:"));
-        for risk in [
-            "approval=never",
-            "sandbox=danger-full-access",
-            "automatic reviewer may auto-approve",
-            "process-env=all inherits parent secrets",
-        ] {
-            assert!(elevated[0].contains(risk));
-        }
-
-        let api_key_adapter = CodexAppServerAdapter::with_configs(
-            "test-client",
-            "test-version",
-            AppServerConnectionConfig::default().with_test_api_key_auth(),
-            AppServerExecutionPolicy::default(),
-        );
-        assert!(
-            api_key_adapter
-                .active_policy_summary()
-                .contains("api-key-auth=enabled")
-        );
-        let api_key_warnings = api_key_adapter.elevated_policy_warnings();
-        assert_eq!(api_key_warnings.len(), 1);
-        assert!(api_key_warnings[0].contains("OPENAI_API_KEY/CODEX_API_KEY"));
     }
 
     #[test]

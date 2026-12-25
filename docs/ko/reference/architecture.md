@@ -181,7 +181,7 @@ Mutable client-runtime state는 `CoreRuntime`만 구동합니다. Adapter는 `Co
 completion을 반환할 수 있지만 runtime state의 소유자도 writer도 아닙니다.
 
 `CoreController`는 feature lease를 직접 쌓아두는 구조가 아니라 exhaustive root router입니다.
-Private state는 `AppState`, startup, session, conversation/turn, planning, GitHub review의 6개 typed
+Private state는 `AppState`, session, conversation/turn, planning의 4개 typed
 slice로 고정됩니다. Generation, active correlation, cancellation flag,
 exact-completion 검증은 각 feature reducer가 private하게 소유하고, root는 cross-feature 순서와
 승인된 결과의 `AppState` projection만 조정합니다. Rust-aware guard는 controller raw field,
@@ -195,12 +195,12 @@ reduction을 반환하고 snapshot store를 import할 수 없습니다. AST guar
 이는 ClientEvent 흐름에 하나의 직렬화된 reducer 진입점을 둡니다. 내부
 `AppCommand` / `CoreInput` 이름과 동기 UI 입력을 유지하는 것은 별도의 semantic writer를 만들지
 않습니다. Adapter의 bounded `BackgroundMessage` lane은 production에서 presentation 전용이며
-operator alert만 전달합니다. Startup, session, conversation, turn, planning, parallel semantic
+operator alert만 전달합니다. Session, conversation, turn, planning, parallel semantic
 결과를 이 lane에 추가하면 Rust-aware architecture guard가 실패합니다. 같은 guard는 모든
 `NativeClientEvent` variant를 guard 없는 exhaustive dispatch arm 하나와 대조하므로 새 event가
 routing되지 않거나 wildcard 경로로 조용히 빠질 수 없습니다.
 
-시작, session load, conversation 선택, turn 제출, stream reduction, 완료, post-turn 평가가 이 흐름을
+Session load, conversation 선택, turn 제출, stream reduction, 완료, post-turn 평가가 이 흐름을
 사용합니다. Parallel mutation은 application 소유이지만 같은 client-runtime facade로 진입하며
 `ParallelModeControlPlaneHandle`은 composition만 보관합니다. Core는 projection을 복사할 수 있지만
 두 번째 parallel runtime을 소유하면 안 됩니다.
@@ -237,15 +237,8 @@ application/planning handle을 보관하거나 planning workspace/runtime use ca
 동기로 실행합니다. Capture가 켜져 있으면 retention purge, 꺼져 있으면 전체 clear를 선택합니다.
 실패하면 오류 원문 없이 경고만 남기고 시작을 계속합니다.
 
-Startup outbound 계약은 현재 directory, 고정된 Codex executable, 선택적 trust warning, Git workspace
-projection을 제공하며, `StartupService`는 process/filesystem/environment/Git 실행 helper를 import하지
-않고 정규화된 값만 조합합니다. Startup command는 단조 증가 generation과 요청된 정확한 workspace를
-캡처하고, 기존 Core startup worker가 같은 workspace에서 startup check를 실행합니다.
-Startup provider panic은 같은 correlation을 가진 redacted failure completion 하나로 돌아옵니다.
 민감한 Core worker 범위는 process 전체에 한 번 설치되는 delegating panic hook을 공유합니다.
 표시된 worker panic은 고정된 redacted 관측만 남기고, 일반 panic은 기존 hook으로 계속 전달합니다.
-Core는 활성 generation/workspace 쌍만 받아들이므로 stale A→B→A 결과와 duplicate completion이 최신
-요청을 완료할 수 없습니다.
 
 Turn submission admission은 core가 소유하는 single-flight 권한입니다. TUI는 prompt intent 단계에서
 editor를 지우거나 transcript history를 추가하지 않고, core가 accepted admission을 반환한 뒤에만
@@ -326,10 +319,10 @@ delivery state는 host terminal이 실제로 수락한 결과이므로 client st
 `NativeTuiApp`은 shell-local presentation, conversation projection/composer, planning
 presentation, runtime capability의 정확히 네 private typed slice만 가진 host aggregate입니다.
 Flat semantic field가 없고 `Deref`, `AsRef`, mutable aggregate escape를 제공하지 않습니다. TUI가
-받는 startup/conversation snapshot은 이미 Core correlation 검증을 통과했으므로 adapter는 이를
-직접 projection하며 startup/conversation pending gate를 중복 보관하지 않습니다.
+받는 conversation snapshot은 이미 Core correlation 검증을 통과했으므로 adapter는 이를
+직접 projection하며 conversation pending gate를 중복 보관하지 않습니다.
 
-Shell-local startup, session catalog, selection, overlay, exit-confirmation field의 writer는
+Shell-local session catalog, selection, overlay, exit-confirmation field의 writer는
 `reduce_shell_chrome` 하나뿐입니다. Core snapshot과 domain에서 계산한 browser selection은 typed
 projection event로 들어오며 controller가 field를 직접 대입할 수 없습니다. Shell reducer module은
 crate-private이고, Rust AST guard는 dispatch seam 밖의 field assignment, mutable borrow,
@@ -476,7 +469,7 @@ drift는 해당 mutation 전에 차단합니다.
 Host 소유 Git 작업은 다음을 지킵니다.
 
 - native executable의 absolute path를 고정하고 Git helper에는 trust를 요구하며, strict opt-in이
-  없으면 Codex trust 실패를 startup warning으로 남긴 뒤 상속된 Git 실행/route 제어를 제거합니다.
+  없으면 Codex trust 실패를 허용하며, 상속된 Git 실행/route 제어를 제거합니다.
 - hook, fsmonitor, signing, replacement object, lazy fetch, prompt, external diff를 끕니다.
 - mutation 전에 effective repository/worktree config key 이름을 검사합니다.
 - 실행 가능한 filter/driver, unsafe worktree redirect, alternate ref, external tool, 특수 경로,

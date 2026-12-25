@@ -78,8 +78,6 @@ pub mod pr_validation_query;
 pub mod pr_validation_rollout_evidence_query;
 // session_service는 저장된 세션 목록과 상세 조회를 application 경계로 노출한다.
 pub mod session_service;
-// startup_service는 TUI 시작 전 환경 점검과 진단 정보를 모은다.
-pub mod startup_service;
 // turn_prompt_assembly_service는 현재 상태와 사용자 입력을 app-server turn prompt로 조립한다.
 pub mod turn_prompt_assembly_service;
 // git graph service 는 커밋 그래프의 한 쪽을 읽고 레인을 배치한다 (plan 27).

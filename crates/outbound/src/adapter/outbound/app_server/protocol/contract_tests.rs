@@ -5,14 +5,13 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::{
-    AccountReadResponse, ActiveTurnNotificationState, AppServerNotification,
-    ITEM_PROJECTION_MANIFEST, InitializeResponse, ItemProjectionManifestRow,
-    MAX_RETAINED_ITEM_EFFECT_IDENTITIES, SUBAGENT_ACTIVITY_OUTCOME_KINDS, ThreadListResponse,
-    ThreadReadResponse, TurnNotificationHandling, UNKNOWN_ITEM_PROJECTION_DECISION,
-    handle_turn_notification, initialize_detail, to_conversation_snapshot, to_session_summary,
+    ActiveTurnNotificationState, AppServerNotification, ITEM_PROJECTION_MANIFEST,
+    InitializeResponse, ItemProjectionManifestRow, MAX_RETAINED_ITEM_EFFECT_IDENTITIES,
+    SUBAGENT_ACTIVITY_OUTCOME_KINDS, ThreadListResponse, ThreadReadResponse,
+    TurnNotificationHandling, UNKNOWN_ITEM_PROJECTION_DECISION, handle_turn_notification,
+    to_conversation_snapshot, to_session_summary,
 };
 use crate::application::port::conversation_stream::ConversationStreamEvent;
-use crate::application::port::outbound::startup_probe_port::AppServerStartupContext;
 use crate::domain::conversation::{
     ConversationApprovalReview, ConversationApprovalReviewStatus, ConversationMessageKind,
     ConversationToolActivity, ConversationToolActivityKind,
@@ -25,7 +24,6 @@ use crate::domain::conversation_item_lifecycle::{
     MAX_RETAINED_CONVERSATION_ITEM_LIFECYCLE_RECORDS,
 };
 use crate::domain::planning::RESULT_OUTPUT_FILE_PATH;
-use crate::domain::terminal_bridge_attachment::TerminalBridgeAttachmentProfile;
 use crate::domain::turn_terminal::{ConversationTurnItemsView, ConversationTurnTerminalOutcome};
 
 const HANDLED_NOTIFICATION_METHODS: &[&str] = &[
@@ -109,31 +107,12 @@ const IGNORED_NOTIFICATION_METHODS: &[&str] = &[
 ];
 
 #[test]
-fn startup_catalog_and_snapshot_payloads_reduce_to_adapter_contracts() {
+fn initialize_catalog_and_snapshot_payloads_reduce_to_adapter_contracts() {
     let initialize_response =
         fixture::<InitializeResponse>("fixtures/startup_initialize_response.json");
-    let account_response = fixture::<AccountReadResponse>("fixtures/account_read_response.json");
-    let startup_context = AppServerStartupContext {
-        attachment_profile: TerminalBridgeAttachmentProfile::codex_app_server_launch(),
-        initialize_detail: initialize_detail(&initialize_response),
-        account_detail: account_response.to_summary_text(),
-        account_ok: account_response.is_authenticated(),
-        warnings: vec!["config warning from fixture".to_string()],
-    };
-
-    assert_eq!(
-        startup_context.initialize_detail,
-        "linux-x64 / unix / codex-app-server/2.0"
-    );
-    assert_eq!(
-        startup_context.account_detail,
-        "chatgpt / operator@example.com / plus"
-    );
-    assert!(startup_context.account_ok);
-    assert_eq!(
-        startup_context.attachment_profile,
-        TerminalBridgeAttachmentProfile::codex_app_server_launch()
-    );
+    assert_eq!(initialize_response.user_agent, "codex-app-server/2.0");
+    assert_eq!(initialize_response.platform_family, "unix");
+    assert_eq!(initialize_response.platform_os, "linux-x64");
 
     let list_response = fixture::<ThreadListResponse>("fixtures/thread_list_response.json");
     assert_eq!(
@@ -1888,9 +1867,6 @@ fn notifications_fixture(path: &str) -> Vec<AppServerNotification> {
 
 fn fixture_body(path: &str) -> &'static str {
     match path {
-        "fixtures/account_read_response.json" => {
-            include_str!("fixtures/account_read_response.json")
-        }
         "fixtures/drift_recovery_notifications.json" => {
             include_str!("fixtures/drift_recovery_notifications.json")
         }

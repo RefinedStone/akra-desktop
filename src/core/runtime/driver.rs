@@ -194,11 +194,12 @@ mod tests {
     use crate::core::app::{
         AppEvent, ApprovalDecisionAdmission, ApprovalDecisionCorrelation, CoreEffectCompletion,
         CorePromptOrigin, ManualPromptPreparationAdmission, ManualPromptPreparationIntent,
-        PlanningRuntimeRefreshCorrelation, PlanningRuntimeRefreshSnapshot, SessionRenameAdmission,
-        SessionRenameCorrelation, StartupAttachmentSnapshot, StartupCheckCorrelation,
-        StartupDiagnosticSnapshot, StartupReadySnapshot, StartupSnapshot, StopRequestAdmission,
-        StopRequestAttempt, StopRequestCorrelation, TurnSteerAdmission, TurnSteerCorrelation,
-        TurnStreamEvent, TurnSubmissionAdmission, TurnSubmissionCorrelation, TurnSubmissionRequest,
+        PlanningRuntimeRefreshCorrelation, PlanningRuntimeRefreshSnapshot,
+        SessionCatalogLoadCorrelation, SessionCatalogLoadIntent, SessionCatalogReadySnapshot,
+        SessionCatalogSnapshot, SessionRenameAdmission, SessionRenameCorrelation,
+        StopRequestAdmission, StopRequestAttempt, StopRequestCorrelation, TurnSteerAdmission,
+        TurnSteerCorrelation, TurnStreamEvent, TurnSubmissionAdmission, TurnSubmissionCorrelation,
+        TurnSubmissionRequest,
     };
     use crate::core::runtime::input_mailbox::{CORE_INPUT_CHANNEL_CAPACITY, core_input_channel};
     use crate::domain::conversation::{
@@ -390,25 +391,30 @@ mod tests {
         let effects = RecordingEffectExecutor::default();
         let mut runtime = CoreRuntime::new(effects.clone(), rx);
 
-        let outcome = runtime.dispatch_command(AppCommand::RunStartupChecks {
-            workspace_directory: "/tmp/workspace".to_string(),
-        });
+        let outcome = runtime.dispatch_command(AppCommand::LoadSessionCatalog(
+            SessionCatalogLoadIntent::refresh(10, "/tmp/workspace"),
+        ));
 
-        assert_eq!(outcome.snapshot.startup, StartupSnapshot::Loading);
+        assert_eq!(
+            outcome.snapshot.session_catalog,
+            SessionCatalogSnapshot::Loading
+        );
         assert_eq!(
             outcome.events,
-            vec![AppEvent::StartupChanged {
-                correlation: StartupCheckCorrelation::new(1, "/tmp/workspace"),
-                snapshot: StartupSnapshot::Loading,
-            }]
+            vec![AppEvent::SessionCatalogChanged(
+                SessionCatalogSnapshot::Loading
+            )]
         );
         assert_eq!(
             effects.recorded_effects(),
-            vec![CoreEffect::RunStartupChecks {
-                correlation: StartupCheckCorrelation::new(1, "/tmp/workspace"),
+            vec![CoreEffect::LoadSessionCatalog {
+                correlation: SessionCatalogLoadCorrelation::new(1, 10, "/tmp/workspace"),
             }]
         );
-        assert_eq!(runtime.snapshot().startup, StartupSnapshot::Loading);
+        assert_eq!(
+            runtime.snapshot().session_catalog,
+            SessionCatalogSnapshot::Loading
+        );
     }
 
     #[test]
@@ -1061,41 +1067,22 @@ mod tests {
         let (tx, rx) = core_input_channel();
         let effects = RecordingEffectExecutor::default();
         let mut runtime = CoreRuntime::new(effects.clone(), rx);
-        runtime.dispatch_command(AppCommand::RunStartupChecks {
-            workspace_directory: "/tmp/workspace".to_string(),
-        });
-        let ready = StartupReadySnapshot {
-            cwd: "/tmp/workspace".to_string(),
-            workspace_path: "/tmp/workspace".to_string(),
-            can_continue: true,
-            codex_binary: StartupDiagnosticSnapshot {
-                ok: true,
-                detail: "/usr/bin/codex".to_string(),
-            },
-            workspace: StartupDiagnosticSnapshot {
-                ok: true,
-                detail: "git repo: /tmp/workspace".to_string(),
-            },
-            app_server_initialize: StartupDiagnosticSnapshot {
-                ok: true,
-                detail: "initialized".to_string(),
-            },
-            account: StartupDiagnosticSnapshot {
-                ok: true,
-                detail: "authenticated".to_string(),
-            },
-            attachment: StartupAttachmentSnapshot {
-                mode_label: "provider-launched".to_string(),
-                recovery_anchor_label: "provider-thread-id".to_string(),
-            },
-            warnings: Vec::new(),
-            schema_snapshot: "embedded schema".to_string(),
-        };
+        runtime.dispatch_command(AppCommand::LoadSessionCatalog(
+            SessionCatalogLoadIntent::refresh(10, "/tmp/workspace"),
+        ));
+        let ready = SessionCatalogReadySnapshot::from_catalog(
+            crate::domain::recent_sessions::RecentSessions {
+                items: Vec::new(),
+                warnings: Vec::new(),
+                next_cursor: None,
+            }
+            .into(),
+        );
 
         tx.send(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: StartupCheckCorrelation::new(1, "/tmp/workspace"),
-                result: Ok(Box::new(ready.clone())),
+            CoreEffectCompletion::SessionCatalogLoaded {
+                correlation: SessionCatalogLoadCorrelation::new(1, 10, "/tmp/workspace"),
+                result: Ok(ready.clone()),
             },
         ))
         .unwrap();
@@ -1103,39 +1090,21 @@ mod tests {
         let outcomes = runtime.drain_pending_inputs(8);
 
         assert_eq!(outcomes.len(), 1);
-        // 시작 점검 Ready 뒤에 core 가 세션 목록 첫 페이지 로드를 이어서 시작한다 (plan 18 K1-3).
         assert_eq!(
-            outcomes[0].events.first(),
-            Some(&AppEvent::StartupChanged {
-                correlation: StartupCheckCorrelation::new(1, "/tmp/workspace"),
-                snapshot: StartupSnapshot::Ready(Box::new(ready.clone())),
-            })
-        );
-        assert!(
-            outcomes[0]
-                .events
-                .iter()
-                .any(|event| matches!(event, AppEvent::SessionCatalogChanged(_))),
-            "{:?}",
-            outcomes[0].events
+            outcomes[0].events,
+            vec![AppEvent::SessionCatalogChanged(
+                SessionCatalogSnapshot::Ready(ready.clone())
+            )]
         );
         assert_eq!(
-            runtime.snapshot().startup,
-            StartupSnapshot::Ready(Box::new(ready))
+            runtime.snapshot().session_catalog,
+            SessionCatalogSnapshot::Ready(ready)
         );
-        let recorded = effects.recorded_effects();
         assert_eq!(
-            recorded.first(),
-            Some(&CoreEffect::RunStartupChecks {
-                correlation: StartupCheckCorrelation::new(1, "/tmp/workspace"),
-            })
-        );
-        assert!(
-            matches!(
-                recorded.as_slice(),
-                [_, CoreEffect::LoadSessionCatalog { .. }]
-            ),
-            "{recorded:?}"
+            effects.recorded_effects(),
+            vec![CoreEffect::LoadSessionCatalog {
+                correlation: SessionCatalogLoadCorrelation::new(1, 10, "/tmp/workspace"),
+            }]
         );
     }
 

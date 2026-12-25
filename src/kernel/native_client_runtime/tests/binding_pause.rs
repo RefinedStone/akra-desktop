@@ -126,7 +126,6 @@ fn the_runtime_keeps_a_known_open_binding_until_it_is_dropped_without_an_issue_o
     );
     let port = Arc::new(RecordingTurnRuntimePort::default());
     let application = NativeTuiApplicationComposition::from_services(
-        StartupService::new(port.clone()),
         SessionService::new(port.clone()),
         ConversationService::new(port.clone()),
         parallel,
@@ -195,7 +194,6 @@ fn tui_application_for_verification_test() -> NativeTuiApplicationComposition {
     );
     let port = Arc::new(RecordingTurnRuntimePort::default());
     NativeTuiApplicationComposition::from_services(
-        StartupService::new(port.clone()),
         SessionService::new(port.clone()),
         ConversationService::new(port),
         parallel,

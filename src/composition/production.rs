@@ -112,7 +112,6 @@ use crate::application::service::pr_validation_query::PrValidationQueryService;
 use crate::application::service::pr_validation_rollout_evidence_query::PrValidationRolloutEvidenceQueryService;
 use crate::application::service::review_center::ReviewCenterReadService;
 use crate::application::service::session_service::SessionService;
-use crate::application::service::startup_service::StartupService;
 use crate::application::service::stored_command::StoredCommandService;
 use crate::application::service::task_verification::TaskVerificationHandle;
 use crate::application::service::work_context::WorkContextService;
@@ -1386,7 +1385,6 @@ pub(crate) fn build_headless_kernel_runtime(
 // These are the services shared by headless Gateway and the legacy TUI test
 // fixture. Building this graph must never construct a terminal or clipboard adapter.
 struct NativeApplicationAssembly {
-    startup: StartupService,
     session: SessionService,
     conversation: ConversationService,
     parallel: ParallelModeControlPlaneComposition,
@@ -1404,12 +1402,8 @@ impl NativeApplicationAssembly {
             dyn crate::application::port::outbound::issue_work_steering_port::IssueWorkSteeringPort,
         >,
     ) {
-        let runtime = NativeClientRuntime::from_services(
-            self.startup,
-            self.session,
-            self.conversation,
-            self.parallel,
-        );
+        let runtime =
+            NativeClientRuntime::from_services(self.session, self.conversation, self.parallel);
         (runtime, self.issue_work_steering)
     }
 }
@@ -1433,7 +1427,6 @@ fn build_native_application_for_workspace(
             ports.app_server_adapter.clone(),
         ),
     );
-    let startup_service = StartupService::new(ports.app_server_adapter.clone());
     let session_service = SessionService::new(ports.app_server_adapter.clone());
     let review_center_read_service = ReviewCenterReadService::new(
         workspace_dir.clone(),
@@ -1466,7 +1459,6 @@ fn build_native_application_for_workspace(
         parallel_mode_service,
     );
     NativeApplicationAssembly {
-        startup: startup_service,
         session: session_service,
         conversation: conversation_service,
         parallel: parallel_mode_control_plane,

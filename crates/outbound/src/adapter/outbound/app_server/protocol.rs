@@ -50,21 +50,6 @@ pub(super) const SHARED_RUNTIME_NOTICE_PREFIX: &str = "shared runtime ";
 pub(super) const ACTIVE_STREAM_ISOLATION_NOTICE_FRAGMENT: &str =
     "app-server connection while a turn stream was active";
 
-pub(super) fn initialize_detail(initialize_response: &InitializeResponse) -> String {
-    /*
-     * The initialize response is reduced to a compact environment label because the
-     * TUI shows it in startup diagnostics and terminal attachment events. Keeping the
-     * full response out of higher layers prevents UI copy from depending on upstream
-     * initialize fields that are not part of Akra's user-facing contract.
-     */
-    format!(
-        "{} / {} / {}",
-        initialize_response.platform_os,
-        initialize_response.platform_family,
-        initialize_response.user_agent,
-    )
-}
-
 pub(super) fn to_session_summary(thread_record: ThreadRecord) -> SessionSummary {
     /*
      * thread/list response는 app-server의 ThreadRecord 그대로지만 TUI session catalog는 domain SessionSummary를
@@ -245,63 +230,14 @@ pub(super) fn is_runtime_notice(warning: &str) -> bool {
         || warning.contains(ACTIVE_STREAM_ISOLATION_NOTICE_FRAGMENT)
 }
 
-// initialize/account responses는 startup check path에서 app-server readiness와 auth summary를 만든다.
+// 제품은 값을 읽지 않는다. 이 필드가 없는 응답이면 연결을 거절한다.
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct InitializeResponse {
     pub(super) user_agent: String,
     pub(super) platform_family: String,
     pub(super) platform_os: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct AccountReadResponse {
-    account: Option<AccountRecord>,
-    requires_openai_auth: Option<bool>,
-}
-
-impl AccountReadResponse {
-    pub(super) fn is_authenticated(&self) -> bool {
-        /*
-         * Authentication is not equivalent to "has an account object". API-key setups
-         * can be valid without ChatGPT account metadata, so the app-server-provided
-         * requiresOpenAIAuth flag is the gate that keeps startup checks from rejecting
-         * supported headless configurations.
-         */
-        self.account.is_some() || !self.requires_openai_auth.unwrap_or(false)
-    }
-
-    pub(super) fn to_summary_text(&self) -> String {
-        /*
-         * Startup copy needs a readable account summary, not the full account schema.
-         * This keeps provider-specific fields localized while still surfacing enough
-         * detail for operators to recognize ChatGPT, API key, and unauthenticated
-         * states.
-         */
-        match &self.account {
-            Some(account) if account.account_type == "chatgpt" => format!(
-                "chatgpt / {} / {}",
-                account.email.as_deref().unwrap_or("unknown-email"),
-                account.plan_type.as_deref().unwrap_or("unknown-plan"),
-            ),
-            Some(account) if account.account_type == "apiKey" => "api key account".to_string(),
-            Some(account) => format!("account type: {}", account.account_type),
-            None if self.requires_openai_auth.unwrap_or(false) => {
-                "not logged in (OpenAI auth required)".to_string()
-            }
-            None => "no account configured".to_string(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AccountRecord {
-    #[serde(rename = "type")]
-    account_type: String,
-    email: Option<String>,
-    plan_type: Option<String>,
 }
 
 /*

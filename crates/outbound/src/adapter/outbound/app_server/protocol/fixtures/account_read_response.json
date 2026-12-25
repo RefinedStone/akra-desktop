@@ -1,8 +1,0 @@
-{
-  "account": {
-    "type": "chatgpt",
-    "email": "operator@example.com",
-    "planType": "plus"
-  },
-  "requiresOpenAIAuth": false
-}

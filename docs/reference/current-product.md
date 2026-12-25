@@ -251,12 +251,11 @@ The default app-server execution profile is `approval=never`, `reviewer=none`, a
 `sandbox=danger-full-access`. Main conversations, resumed threads, hidden planning workers, and
 parallel workers use that same profile at both thread and turn boundaries. The project is still
 marked untrusted in app-server configuration so repository-local configuration cannot silently
-replace Akra's process contract. Diagnostics always show the active profile, but the intentional
-default is informational rather than a permanent degraded warning.
+replace Akra's process contract.
 
 Codex discovery still pins an absolute launcher, native interpreter, and canonical package script
-before spawn. Ownership, ACL, or repository-boundary trust failures are non-blocking by default and
-remain visible as startup warnings; launcher shape, native format, absolute-path, and package-target
+before spawn. Ownership, ACL, or repository-boundary trust failures do not block the start by
+default, and Akra does not show them. Launcher shape, native format, absolute-path, and package-target
 validation still apply. A principal with mutation rights can still replace a permissively accepted
 path before spawn. Set `AKRA_REQUIRE_TRUSTED_CODEX_EXECUTABLE=1` to restore the strict fail-closed
 trust boundary and block that exposure. An absent value or exact `0` keeps the permissive default,

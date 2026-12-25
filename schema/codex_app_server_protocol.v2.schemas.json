@@ -21849,7 +21849,7 @@
       "type": "string"
     }
   },
-  "description": "Checked-in Codex app-server protocol snapshot pinned by akra-ade for startup diagnostics and adapter contract verification.",
+  "description": "Checked-in Codex app-server protocol snapshot pinned by akra-ade for adapter contract verification.",
   "title": "CodexAppServerProtocolV2",
   "type": "object",
   "version": "v2",

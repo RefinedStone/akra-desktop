@@ -11,9 +11,8 @@ use super::{
     PlanningRuntimeRefreshSnapshot, PlanningWorkspaceOperationAdmission,
     PlanningWorkspaceOperationCorrelation, PlanningWorkspaceResetSnapshot,
     PostTurnEvaluationCorrelation, PostTurnRouteResolution, SessionCatalogLoadCorrelation,
-    SessionRenameAdmission, SessionRenameCorrelation, StartupCheckCorrelation,
+    SessionRenameAdmission, SessionRenameCorrelation,
 };
-use super::{StartupReadySnapshot, StartupSnapshot};
 use super::{StopRequestAdmission, StopRequestAttempt, StopRequestCorrelation};
 use super::{TurnSteerAdmission, TurnSteerCorrelation};
 use super::{
@@ -62,10 +61,6 @@ pub enum CoreInput {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoreEffectCompletion {
-    StartupChecksLoaded {
-        correlation: StartupCheckCorrelation,
-        result: Result<Box<StartupReadySnapshot>, String>,
-    },
     SessionCatalogLoaded {
         correlation: SessionCatalogLoadCorrelation,
         result: Result<SessionCatalogReadySnapshot, String>,
@@ -114,14 +109,10 @@ pub enum CoreEffectCompletion {
 pub enum AppEvent {
     /*
      * SnapshotChanged is the neutral output event for the skeleton. Concrete
-     * slices can add narrower events such as StartupChanged while preserving the
+     * slices can add narrower events such as SessionCatalogChanged while preserving the
      * same core-to-inbound adapter direction.
      */
     SnapshotChanged(Arc<AppSnapshot>),
-    StartupChanged {
-        correlation: StartupCheckCorrelation,
-        snapshot: StartupSnapshot,
-    },
     SessionCatalogChanged(SessionCatalogSnapshot),
     SessionRenameAdmissionResolved(SessionRenameAdmission),
     SessionRenameCompleted {

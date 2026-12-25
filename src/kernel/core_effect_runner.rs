@@ -19,20 +19,18 @@ use crate::application::service::post_turn_evaluation::{
     POST_TURN_EVALUATION_TIMEOUT, PostTurnEvaluationService, post_turn_evaluation_failure_execution,
 };
 use crate::application::service::session_service::SessionService;
-use crate::application::service::startup_service::StartupService;
 use crate::core::app::{
     ApprovalDecisionCorrelation, ApprovalReviewPersistenceCorrelation, ConversationLoadCorrelation,
     ConversationReadySnapshot, ConversationThreadReviewSnapshot, PlanningRuntimeRefreshCorrelation,
     PlanningRuntimeRefreshSnapshot, PlanningWorkspaceOperationCorrelation,
     PlanningWorkspaceResetSnapshot, PlanningWorkspaceResetTarget, SessionCatalogLoadCorrelation,
-    SessionCatalogReadySnapshot, SessionRenameCorrelation, StartupCheckCorrelation,
-    StopRequestAttempt, StopRequestCorrelation,
+    SessionCatalogReadySnapshot, SessionRenameCorrelation, StopRequestAttempt,
+    StopRequestCorrelation,
 };
-use crate::core::app::{CoreEffect, CoreEffectCompletion, CoreInput, StartupReadySnapshot};
+use crate::core::app::{CoreEffect, CoreEffectCompletion, CoreInput};
 use crate::core::runtime::CoreEffectExecutor;
 use crate::core::runtime::CoreInputSender;
 use crate::domain::recent_sessions::{SessionCatalog, SessionCatalogRequest};
-use crate::domain::startup_diagnostics::StartupDiagnostics;
 use crate::kernel::core_effect_worker::{
     spawn_effect_completion_worker, spawn_effect_completion_worker_with_recovery,
 };
@@ -41,7 +39,6 @@ use crate::panic_observation::catch_redacted_worker_unwind;
 
 #[derive(Clone)]
 pub struct CoreEffectRunner {
-    startup_service: StartupService,
     session_service: SessionService,
     conversation_service: ConversationService,
     planning_workspace: PlanningWorkspaceUseCases,
@@ -120,9 +117,7 @@ impl EffectExecutionRegistry {
 }
 
 impl CoreEffectRunner {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
-        startup_service: StartupService,
         session_service: SessionService,
         conversation_service: ConversationService,
         planning_feature: PlanningServices,
@@ -135,7 +130,6 @@ impl CoreEffectRunner {
         let manual_prompt_preparation_service =
             ManualPromptPreparationService::new(planning_feature);
         Self {
-            startup_service,
             session_service,
             conversation_service,
             planning_workspace,
@@ -149,26 +143,8 @@ impl CoreEffectRunner {
         }
     }
 
-    fn spawn_startup_checks(&self, correlation: StartupCheckCorrelation) {
-        let startup_service = self.startup_service.clone();
-        let input_sender = self.input_sender.clone();
-        let panic_completion = startup_checks_completion(
-            correlation.clone(),
-            Err(anyhow::anyhow!("startup checks worker panicked")),
-        );
-        spawn_effect_completion_worker(input_sender, panic_completion, move || {
-            guarded_startup_checks_completion(correlation, |workspace_directory| {
-                startup_service.run_checks(workspace_directory)
-            })
-        });
-    }
-
     pub fn run_effect(&self, effect: CoreEffect) -> Option<CoreInput> {
         match effect {
-            CoreEffect::RunStartupChecks { correlation } => {
-                self.spawn_startup_checks(correlation);
-                None
-            }
             CoreEffect::LoadSessionCatalog { correlation } => {
                 self.spawn_session_catalog_load(correlation);
                 None
@@ -628,19 +604,6 @@ impl CoreEffectExecutor for CoreEffectRunner {
     }
 }
 
-fn startup_checks_completion(
-    correlation: StartupCheckCorrelation,
-    result: Result<StartupDiagnostics>,
-) -> CoreEffectCompletion {
-    CoreEffectCompletion::StartupChecksLoaded {
-        correlation,
-        result: result
-            .map(StartupReadySnapshot::from_diagnostics)
-            .map(Box::new)
-            .map_err(|error| format!("{error:#}")),
-    }
-}
-
 fn application_planning_reset_target(
     target: PlanningWorkspaceResetTarget,
 ) -> ApplicationPlanningResetTarget {
@@ -669,16 +632,6 @@ fn planning_workspace_reset_snapshot(
         rewritten_paths: result.rewritten_paths,
         removed_paths: result.removed_paths,
     }
-}
-
-fn guarded_startup_checks_completion(
-    correlation: StartupCheckCorrelation,
-    run_checks: impl FnOnce(&str) -> Result<StartupDiagnostics>,
-) -> CoreEffectCompletion {
-    let workspace_directory = correlation.workspace_directory.clone();
-    let result = catch_redacted_worker_unwind(|| run_checks(&workspace_directory))
-        .unwrap_or_else(|_| Err(anyhow::anyhow!("startup checks panicked")));
-    startup_checks_completion(correlation, result)
 }
 
 fn session_catalog_completion(
@@ -813,9 +766,6 @@ mod tests {
     use super::*;
     use crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter;
     use crate::adapter::outbound::github::GithubAutomationAdapter;
-    use crate::application::port::outbound::app_server_prompt_log_port::{
-        AppServerPromptLogMaintenanceMode, AppServerPromptLogMaintenancePort,
-    };
     use crate::application::port::outbound::interactive_turn_runtime_port::InteractiveTurnRuntimePort;
     use crate::application::port::outbound::planning_authority_port::NoopPlanningAuthorityPort;
     use crate::application::port::outbound::planning_task_repository_port::NoopPlanningTaskRepositoryPort;
@@ -825,9 +775,6 @@ mod tests {
         PlanningWorkspaceLoadRecord, PlanningWorkspacePort,
     };
     use crate::application::port::outbound::session_catalog_port::SessionCatalogPort;
-    use crate::application::port::outbound::startup_probe_port::{
-        AppServerStartupContext, StartupProbePort,
-    };
     use crate::application::service::parallel_mode::{
         ParallelModeService, turn::ParallelModeTurnService,
     };
@@ -836,8 +783,8 @@ mod tests {
         ManualPromptPreparationAdmission, ManualPromptPreparationIntent,
         PlanningWorkspaceOperationAdmission, PlanningWorkspaceOperationCorrelation,
         PlanningWorkspaceResetIntent, PlanningWorkspaceResetTarget, SessionCatalogLoadIntent,
-        SessionCatalogSnapshot, StartupSnapshot, StopRequestAdmission, TurnStreamEvent,
-        TurnSubmissionAdmission, TurnSubmissionCorrelation, TurnSubmissionRequest,
+        SessionCatalogSnapshot, StopRequestAdmission, TurnStreamEvent, TurnSubmissionAdmission,
+        TurnSubmissionCorrelation, TurnSubmissionRequest,
     };
     use crate::core::runtime::{CoreRuntime, core_input_channel};
     use crate::domain::conversation::{
@@ -850,7 +797,6 @@ mod tests {
     use crate::domain::recent_sessions::{
         RecentSessions, SessionCatalogRequest, SessionCatalogTier, SessionRenameRequest,
     };
-    use crate::domain::terminal_bridge_attachment::TerminalBridgeAttachmentProfile;
     use std::process::Command;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
@@ -859,12 +805,12 @@ mod tests {
 
     const NONBLOCKING_DISPATCH_TIMEOUT: Duration = Duration::from_secs(1);
     const WORKER_COMPLETION_TIMEOUT: Duration = Duration::from_secs(5);
-    const SENSITIVE_MAINTENANCE_PANIC_PAYLOAD: &str = "raw maintenance provider prompt payload";
-    const SENSITIVE_STARTUP_PANIC_PAYLOAD: &str = "raw startup provider prompt payload";
-    const STARTUP_PANIC_CHILD_ENV: &str = "AKRA_STARTUP_PANIC_OBSERVATION_CHILD";
-    const STARTUP_PANIC_TEST_NAME: &str = "kernel::core_effect_runner::tests::startup_provider_panic_stderr_is_redacted_in_isolated_process";
+    const SENSITIVE_SESSION_CATALOG_PANIC_PAYLOAD: &str = "SENSITIVE-SESSION-CATALOG-PANIC";
+    const WORKER_PANIC_CHILD_ENV: &str = "AKRA_WORKER_PANIC_OBSERVATION_CHILD";
+    const WORKER_PANIC_TEST_NAME: &str =
+        "kernel::core_effect_runner::tests::worker_panic_stderr_is_redacted_in_isolated_process";
     const NORMAL_PANIC_PAYLOAD: &str = "ordinary panic remains observable";
-    const STARTUP_COMPLETION_MARKER: &str = "AKRA_STARTUP_COMPLETION_ONCE";
+    const WORKER_COMPLETION_MARKER: &str = "AKRA_WORKER_COMPLETION_ONCE";
 
     struct OneShotGate {
         armed: AtomicBool,
@@ -1032,38 +978,6 @@ mod tests {
         }
     }
 
-    struct PanickingStartupProbePort;
-
-    impl StartupProbePort for PanickingStartupProbePort {
-        fn load_startup_context(&self) -> Result<AppServerStartupContext> {
-            panic!("{SENSITIVE_STARTUP_PANIC_PAYLOAD}");
-        }
-    }
-
-    struct PanickingPromptLogMaintenancePort;
-
-    impl AppServerPromptLogMaintenancePort for PanickingPromptLogMaintenancePort {
-        fn maintain_app_server_prompt_logs(
-            &self,
-            _workspace_dir: &str,
-            _mode: AppServerPromptLogMaintenanceMode,
-        ) -> Result<()> {
-            panic!("{SENSITIVE_MAINTENANCE_PANIC_PAYLOAD}");
-        }
-    }
-
-    impl StartupProbePort for GatedRuntimePort {
-        fn load_startup_context(&self) -> Result<AppServerStartupContext> {
-            Ok(AppServerStartupContext {
-                attachment_profile: TerminalBridgeAttachmentProfile::codex_app_server(),
-                initialize_detail: "ready".to_string(),
-                account_detail: "ready".to_string(),
-                account_ok: true,
-                warnings: Vec::new(),
-            })
-        }
-    }
-
     impl SessionCatalogPort for GatedRuntimePort {
         fn load_session_catalog(&self, request: SessionCatalogRequest) -> Result<SessionCatalog> {
             self.session_catalog_requests
@@ -1074,7 +988,7 @@ mod tests {
                 .panic_session_catalog_once
                 .swap(false, Ordering::SeqCst)
             {
-                panic!("SENSITIVE-SESSION-CATALOG-PANIC");
+                panic!("{SENSITIVE_SESSION_CATALOG_PANIC_PAYLOAD}");
             }
             Ok(RecentSessions {
                 items: Vec::new(),
@@ -1141,20 +1055,6 @@ mod tests {
         runtime_port: Arc<GatedRuntimePort>,
         input_sender: CoreInputSender,
     ) -> CoreEffectRunner {
-        test_effect_runner_with_startup_service(
-            StartupService::new(runtime_port.clone()),
-            planning_workspace,
-            runtime_port,
-            input_sender,
-        )
-    }
-
-    fn test_effect_runner_with_startup_service(
-        startup_service: StartupService,
-        planning_workspace: Arc<dyn PlanningWorkspacePort>,
-        runtime_port: Arc<GatedRuntimePort>,
-        input_sender: CoreInputSender,
-    ) -> CoreEffectRunner {
         let planning = PlanningServices::from_ports(
             planning_workspace,
             Arc::new(NoopPlanningAuthorityPort::default()),
@@ -1167,7 +1067,6 @@ mod tests {
             Arc::new(GitParallelModeRuntimeAdapter::new()),
         ));
         CoreEffectRunner::new(
-            startup_service,
             SessionService::new(runtime_port.clone()),
             ConversationService::new(runtime_port),
             planning.clone(),
@@ -1272,10 +1171,6 @@ mod tests {
             runtime_projection: Box::new(RuntimeProjection::invalid("test completion")),
             reason: "test completion".to_string(),
         }
-    }
-
-    fn startup_correlation() -> StartupCheckCorrelation {
-        StartupCheckCorrelation::new(7, "/tmp/workspace")
     }
 
     fn session_catalog_correlation() -> SessionCatalogLoadCorrelation {
@@ -2035,84 +1930,10 @@ mod tests {
     }
 
     #[test]
-    fn startup_success_maps_to_core_completion() {
-        let diagnostics = StartupDiagnostics {
-            cwd: "/tmp/workspace".to_string(),
-            codex_binary_ok: true,
-            codex_binary_detail: "/usr/bin/codex".to_string(),
-            workspace_ok: true,
-            workspace_path: "/tmp/workspace".to_string(),
-            workspace_detail: "git repo: /tmp/workspace".to_string(),
-            attachment_profile: TerminalBridgeAttachmentProfile::default(),
-            initialize_ok: true,
-            initialize_detail: "initialized".to_string(),
-            account_ok: true,
-            account_detail: "authenticated".to_string(),
-            warnings: Vec::new(),
-            schema_snapshot: "embedded schema".to_string(),
-        };
-
-        assert_eq!(
-            startup_checks_completion(startup_correlation(), Ok(diagnostics)),
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: startup_correlation(),
-                result: Ok(Box::new(StartupReadySnapshot {
-                    cwd: "/tmp/workspace".to_string(),
-                    workspace_path: "/tmp/workspace".to_string(),
-                    can_continue: true,
-                    codex_binary: crate::core::app::StartupDiagnosticSnapshot {
-                        ok: true,
-                        detail: "/usr/bin/codex".to_string(),
-                    },
-                    workspace: crate::core::app::StartupDiagnosticSnapshot {
-                        ok: true,
-                        detail: "git repo: /tmp/workspace".to_string(),
-                    },
-                    app_server_initialize: crate::core::app::StartupDiagnosticSnapshot {
-                        ok: true,
-                        detail: "initialized".to_string(),
-                    },
-                    account: crate::core::app::StartupDiagnosticSnapshot {
-                        ok: true,
-                        detail: "authenticated".to_string(),
-                    },
-                    attachment: crate::core::app::StartupAttachmentSnapshot {
-                        mode_label: "provider-launched".to_string(),
-                        recovery_anchor_label: "provider-thread-id".to_string(),
-                    },
-                    warnings: Vec::new(),
-                    schema_snapshot: "embedded schema".to_string(),
-                })),
-            }
-        );
-    }
-
-    #[test]
-    fn startup_provider_panic_maps_to_one_exact_redacted_completion() {
-        let correlation = StartupCheckCorrelation::new(9, "/tmp/workspace-a");
-        let mut observed_workspace = String::new();
-
-        let completion =
-            guarded_startup_checks_completion(correlation.clone(), |workspace_directory| {
-                observed_workspace = workspace_directory.to_string();
-                std::panic::panic_any(());
-            });
-
-        assert_eq!(observed_workspace, "/tmp/workspace-a");
-        assert_eq!(
-            completion,
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation,
-                result: Err("startup checks panicked".to_string()),
-            }
-        );
-    }
-
-    #[test]
-    fn startup_provider_panic_stderr_is_redacted_in_isolated_process() {
-        match std::env::var(STARTUP_PANIC_CHILD_ENV).as_deref() {
-            Ok(mode @ ("maintenance" | "startup")) => {
-                run_panicking_startup_worker_child(mode);
+    fn worker_panic_stderr_is_redacted_in_isolated_process() {
+        match std::env::var(WORKER_PANIC_CHILD_ENV).as_deref() {
+            Ok("worker") => {
+                run_panicking_session_catalog_worker_child();
                 return;
             }
             Ok("normal") => {
@@ -2123,42 +1944,32 @@ mod tests {
         }
 
         let executable = std::env::current_exe().expect("test executable should resolve");
-        for mode in ["maintenance", "startup"] {
-            let redacted_output = Command::new(&executable)
-                .args(["--exact", STARTUP_PANIC_TEST_NAME, "--nocapture"])
-                .env(STARTUP_PANIC_CHILD_ENV, mode)
-                .output()
-                .expect("redacted startup panic child should run");
-            assert!(
-                redacted_output.status.success(),
-                "redacted startup panic child should complete successfully"
-            );
-            let redacted_stdout =
-                String::from_utf8(redacted_output.stdout).expect("child stdout should be UTF-8");
-            let redacted_stderr =
-                String::from_utf8(redacted_output.stderr).expect("child stderr should be UTF-8");
-            assert_eq!(
-                redacted_stdout.matches(STARTUP_COMPLETION_MARKER).count(),
-                1
-            );
-            for sensitive_payload in [
-                SENSITIVE_MAINTENANCE_PANIC_PAYLOAD,
-                SENSITIVE_STARTUP_PANIC_PAYLOAD,
-            ] {
-                assert!(!redacted_stdout.contains(sensitive_payload));
-                assert!(!redacted_stderr.contains(sensitive_payload));
-            }
-            assert_eq!(
-                redacted_stderr
-                    .matches(crate::panic_observation::REDACTED_WORKER_PANIC_MESSAGE)
-                    .count(),
-                1
-            );
-        }
+        let redacted_output = Command::new(&executable)
+            .args(["--exact", WORKER_PANIC_TEST_NAME, "--nocapture"])
+            .env(WORKER_PANIC_CHILD_ENV, "worker")
+            .output()
+            .expect("redacted worker panic child should run");
+        assert!(
+            redacted_output.status.success(),
+            "redacted worker panic child should complete successfully"
+        );
+        let redacted_stdout =
+            String::from_utf8(redacted_output.stdout).expect("child stdout should be UTF-8");
+        let redacted_stderr =
+            String::from_utf8(redacted_output.stderr).expect("child stderr should be UTF-8");
+        assert_eq!(redacted_stdout.matches(WORKER_COMPLETION_MARKER).count(), 1);
+        assert!(!redacted_stdout.contains(SENSITIVE_SESSION_CATALOG_PANIC_PAYLOAD));
+        assert!(!redacted_stderr.contains(SENSITIVE_SESSION_CATALOG_PANIC_PAYLOAD));
+        assert_eq!(
+            redacted_stderr
+                .matches(crate::panic_observation::REDACTED_WORKER_PANIC_MESSAGE)
+                .count(),
+            1
+        );
 
         let normal_output = Command::new(executable)
-            .args(["--exact", STARTUP_PANIC_TEST_NAME, "--nocapture"])
-            .env(STARTUP_PANIC_CHILD_ENV, "normal")
+            .args(["--exact", WORKER_PANIC_TEST_NAME, "--nocapture"])
+            .env(WORKER_PANIC_CHILD_ENV, "normal")
             .output()
             .expect("ordinary panic child should run");
         assert!(
@@ -2171,109 +1982,30 @@ mod tests {
         assert!(!normal_stderr.contains(crate::panic_observation::REDACTED_WORKER_PANIC_MESSAGE));
     }
 
-    fn run_panicking_startup_worker_child(mode: &str) {
-        let workspace_directory = "/tmp/workspace-redacted";
-        let runtime_port = Arc::new(GatedRuntimePort::default());
-        let startup_service = match mode {
-            "maintenance" => StartupService::new(runtime_port.clone()).with_prompt_log_maintenance(
-                Arc::new(PanickingPromptLogMaintenancePort),
-                AppServerPromptLogMaintenanceMode::ClearAll,
-            ),
-            "startup" => StartupService::new(Arc::new(PanickingStartupProbePort)),
-            _ => unreachable!("isolated child mode should be validated by the parent test"),
-        }
-        .with_test_local_startup_prerequisites(workspace_directory);
-        let (unused_gate, _unused_entered, _unused_release) = one_shot_gate();
-        let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
-            load_gate: unused_gate,
-            stage_call_count: Arc::new(AtomicUsize::new(0)),
-            promote_call_count: Arc::new(AtomicUsize::new(0)),
-            panic_load_once: AtomicBool::new(false),
-        });
-        let (input_sender, input_receiver) = core_input_channel();
-        let runner = test_effect_runner_with_startup_service(
-            startup_service,
-            planning_workspace,
-            runtime_port,
-            input_sender,
-        );
-        let mut runtime = CoreRuntime::new(runner, input_receiver);
-
-        let admission = runtime.dispatch_command(AppCommand::RunStartupChecks {
-            workspace_directory: workspace_directory.to_string(),
-        });
-        assert!(matches!(
-            admission.events.as_slice(),
-            [AppEvent::StartupChanged {
-                snapshot: StartupSnapshot::Loading,
-                ..
-            }]
+    fn run_panicking_session_catalog_worker_child() {
+        let mut runtime =
+            test_core_runtime(Arc::new(GatedRuntimePort::panicking_session_catalog_once()));
+        runtime.dispatch_command(AppCommand::LoadSessionCatalog(
+            SessionCatalogLoadIntent::refresh(10, "/tmp/workspace-redacted"),
         ));
 
-        let deadline = Instant::now() + WORKER_COMPLETION_TIMEOUT;
-        let completion = loop {
-            if let Some(outcome) = runtime.poll_pending_input() {
-                break outcome;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "startup worker completion should return before the deadline"
-            );
-            thread::sleep(Duration::from_millis(5));
-        };
-        match mode {
-            // Ready 뒤에는 core 가 세션 목록 로드를 이어서 시작한다 (plan 18 K1-3).
-            "maintenance" => assert!(matches!(
-                completion.events.as_slice(),
-                [AppEvent::StartupChanged {
-                    snapshot: StartupSnapshot::Ready(ready),
-                    ..
-                }, ..] if ready.warnings == [
-                    "app-server prompt-log privacy maintenance panicked; startup continued"
-                ]
-            )),
-            "startup" => assert!(matches!(
-                completion.events.as_slice(),
-                [AppEvent::StartupChanged {
-                    snapshot: StartupSnapshot::Failed { message },
-                    ..
-                }] if message == "startup checks panicked"
-            )),
-            _ => unreachable!("isolated child mode should be validated by the parent test"),
-        }
+        let completion = poll_next(&mut runtime);
+        assert!(matches!(
+            completion.events.as_slice(),
+            [AppEvent::SessionCatalogChanged(
+                SessionCatalogSnapshot::Failed { message }
+            )] if message == "session catalog worker panicked"
+        ));
 
         let quiet_deadline = Instant::now() + Duration::from_millis(100);
-        let mut received_completion_inputs = 1;
         while Instant::now() < quiet_deadline {
-            // 세션 목록 로드 완료는 세지 않는다. 시작 점검 완료만 정확히 한 번이어야 한다.
-            if runtime.poll_pending_input().is_some_and(|outcome| {
-                outcome
-                    .events
-                    .iter()
-                    .any(|event| matches!(event, AppEvent::StartupChanged { .. }))
-            }) {
-                received_completion_inputs += 1;
-            }
+            assert!(
+                runtime.poll_pending_input().is_none(),
+                "a panicking worker should complete exactly once"
+            );
             thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(received_completion_inputs, 1);
-        println!("{STARTUP_COMPLETION_MARKER}");
-    }
-
-    #[test]
-    fn startup_error_maps_to_core_completion() {
-        let error = anyhow::anyhow!("unsafe executable ancestor")
-            .context("failed to pin trusted Codex executable");
-        assert_eq!(
-            startup_checks_completion(startup_correlation(), Err(error)),
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: startup_correlation(),
-                result: Err(
-                    "failed to pin trusted Codex executable: unsafe executable ancestor"
-                        .to_string()
-                ),
-            }
-        );
+        println!("{WORKER_COMPLETION_MARKER}");
     }
 
     #[test]

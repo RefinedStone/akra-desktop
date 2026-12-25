@@ -117,8 +117,6 @@ pub mod pr_validation_rollout_evidence_port;
 pub mod pr_validation_rollout_evidence_store_port;
 // session catalog port는 app-server 세션 목록과 상세 조회를 service에서 사용할 계약으로 둔다.
 pub mod session_catalog_port;
-// startup probe port는 실행 전 환경 점검을 외부 명령이나 파일 접근에서 분리한다.
-pub mod startup_probe_port;
 // telegram bot port는 Telegram HTTP 호출을 bot runner의 테스트 가능한 경계로 만든다.
 pub mod telegram_bot_port;
 // Telegram global runner lease는 bot id별 update stream을 머신 전체에서 한 workspace에 묶는다.

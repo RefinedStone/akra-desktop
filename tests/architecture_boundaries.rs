@@ -116,7 +116,6 @@ const CORE_APP_APPLICATION_CONTRACT_FORBIDDEN_PATTERNS: &[&str] = &[
 const CORE_RUNTIME_RAW_APPLICATION_SERVICE_FORBIDDEN_PATTERNS: &[&str] = &[
     "use crate::application::service::",
     "crate::application::service::",
-    "StartupService",
     "SessionService",
     "ConversationService",
     "PlanningServices",
@@ -126,7 +125,6 @@ const CORE_RUNTIME_RAW_APPLICATION_SERVICE_FORBIDDEN_PATTERNS: &[&str] = &[
     "PostTurnEvaluationService",
     "ParallelTurnStreamLaunchRequest",
     "PlanningTurnExecutionSnapshotCaptureRequest",
-    ".run_checks(",
     ".load_session_catalog(",
     ".load_snapshot(",
     ".prepare_stream_launch(",
@@ -393,36 +391,6 @@ fn application_layer_has_no_concrete_adapter_dependencies() {
             forbidden_patterns: &["crate::adapter::"],
         });
     }
-}
-
-#[test]
-fn startup_service_expresses_local_environment_effects_through_its_outbound_port() {
-    assert_no_forbidden_references_in_paths(
-        "startup service must express filesystem, process, and environment effects through its outbound port",
-        &["crates/services/src/application/service/startup_service.rs"],
-        &[
-            "crate::git_execution_guard",
-            "crate::git_subprocess",
-            "crate::private_fs",
-            "crate::process_liveness",
-            "crate::subprocess",
-            "crate::trusted_executable",
-            "std::fs",
-            "std::process",
-            "std::env",
-            "Command::new",
-            "File::",
-            "OpenOptions",
-        ],
-    );
-
-    let port =
-        fs::read_to_string("crates/ports/src/application/port/outbound/startup_probe_port.rs")
-            .expect("startup probe port should load");
-    let adapter = fs::read_to_string("crates/outbound/src/adapter/outbound/app_server/mod.rs")
-        .expect("app-server adapter should load");
-    assert!(port.contains("fn load_local_startup_prerequisites("));
-    assert!(adapter.contains("fn load_local_startup_prerequisites("));
 }
 
 #[test]
@@ -1491,7 +1459,7 @@ fn app_state_authority_analyzer_rejects_visibility_and_writer_escapes() {
          mod escaped_writer {\n\
              use super::state::AppState;\n\
              fn mutate(state: &mut AppState) {\n\
-                 state.mark_startup_loading();\n\
+                 state.mark_session_catalog_loading();\n\
              }\n\
          }",
         1,
@@ -1511,7 +1479,7 @@ fn app_state_authority_analyzer_rejects_visibility_and_writer_escapes() {
                  mod escaped_writer {\n\
                      use super::state::AppState;\n\
                      fn mutate(state: &mut AppState) {\n\
-                         state.mark_startup_loading();\n\
+                         state.mark_session_catalog_loading();\n\
                      }\n\
                  }\n\
              };\n\
@@ -1559,7 +1527,7 @@ fn app_state_authority_analyzer_rejects_visibility_and_writer_escapes() {
                  mod escaped_writer {{\n\
                      use super::state::AppState;\n\
                      fn mutate(state: &mut AppState) {{\n\
-                         state.mark_startup_loading();\n\
+                         state.mark_session_catalog_loading();\n\
                      }}\n\
                  }}\n\
                  true\n\
@@ -1623,7 +1591,7 @@ fn app_state_authority_analyzer_rejects_visibility_and_writer_escapes() {
          mod escaped_writer {{\n\
              use super::AppState;\n\
              fn mutate(state: &mut AppState) {{\n\
-                 state.mark_startup_loading();\n\
+                 state.mark_session_catalog_loading();\n\
              }}\n\
          }}\n"
     );
@@ -2252,7 +2220,6 @@ fn core_app_layer_has_no_effect_execution_dependencies() {
             "CoreRuntime",
             "CoreEffectRunner",
             "CoreEffectExecutor",
-            "StartupService",
             "SessionService",
             "ConversationService",
             "PlanningServices",
@@ -2276,7 +2243,6 @@ fn future_core_runtime_does_not_hold_raw_application_services() {
         root: "src/core/runtime",
         fix: "hold the effect facade trait instead of the service; src/composition implements the facade with the services",
         forbidden_patterns: &[
-            "startup_service: StartupService",
             "session_service: SessionService",
             "conversation_service: ConversationService",
             "planning_runtime: PlanningRuntimeUseCases",
@@ -2314,7 +2280,6 @@ fn core_runtime_driver_stays_service_agnostic() {
             "crate::adapter::",
             "crate::composition::",
             "CoreEffectRunner",
-            "StartupService",
             "SessionService",
             "ConversationService",
             "PlanningServices",
@@ -2496,29 +2461,33 @@ fn core_effect_totality_analyzer_rejects_dispatch_and_sink_bypasses() {
         "enum variants must exactly match",
     );
     reject_runner(
-        runner_source.replacen("CoreEffect::RunStartupChecks { correlation } =>", "_ =>", 1),
+        runner_source.replacen(
+            "CoreEffect::LoadSessionCatalog { correlation } =>",
+            "_ =>",
+            1,
+        ),
         "one exact CoreEffect variant",
     );
     reject_runner(
         runner_source.replacen(
-            "CoreEffect::RunStartupChecks { correlation } =>",
-            "CoreEffect::RunStartupChecks { correlation } if true =>",
+            "CoreEffect::LoadSessionCatalog { correlation } =>",
+            "CoreEffect::LoadSessionCatalog { correlation } if true =>",
             1,
         ),
         "must not use a match guard",
     );
     reject_runner(
         runner_source.replacen(
-            "self.spawn_startup_checks(correlation);",
-            "if true { self.spawn_startup_checks(correlation); }",
+            "self.spawn_session_catalog_load(correlation);",
+            "if true { self.spawn_session_catalog_load(correlation); }",
             1,
         ),
         "one unconditional top-level launcher",
     );
     reject_runner(
         runner_source.replacen(
-            "self.spawn_startup_checks(correlation);",
-            "self.startup_service.run_checks(\".\");\n                self.spawn_startup_checks(correlation);",
+            "self.spawn_session_catalog_load(correlation);",
+            "self.session_service.load_session_catalog(correlation);\n                self.spawn_session_catalog_load(correlation);",
             1,
         ),
         "exact audited dispatch shape",
@@ -3001,10 +2970,9 @@ fn parallel_post_turn_continuation_reuses_the_accepted_runtime_projection() {
 }
 
 #[test]
-fn prompt_log_maintenance_runs_only_inside_the_startup_worker() {
+fn cli_entrypoints_do_not_run_prompt_log_maintenance() {
     const FORBIDDEN_SYNCHRONOUS_MAINTENANCE_CALLS: &[&str] = &[
         "maintain_prompt_logs_best_effort",
-        "maintain_app_server_prompt_logs",
         "clear_app_server_prompt_interaction_records",
         "purge_expired_app_server_prompt_interaction_records",
     ];
@@ -3018,39 +2986,6 @@ fn prompt_log_maintenance_runs_only_inside_the_startup_worker() {
             "CLI entrypoints must not perform direct prompt-log storage maintenance: {forbidden}"
         );
     }
-
-    let runner = fs::read_to_string("src/kernel/core_effect_runner.rs")
-        .expect("core effect runner source should load");
-    let startup_worker_calls =
-        named_function_call_expression_names(&runner, "spawn_startup_checks");
-    assert!(
-        startup_worker_calls
-            .iter()
-            .any(|call| call == "spawn_effect_completion_worker")
-            && startup_worker_calls
-                .iter()
-                .any(|call| call == "guarded_startup_checks_completion"),
-        "prompt-log maintenance and startup checks must be admitted through the background startup worker"
-    );
-
-    let startup_service =
-        fs::read_to_string("crates/services/src/application/service/startup_service.rs")
-            .expect("startup service source should load");
-    let startup_checks_calls = named_function_call_expression_names(&startup_service, "run_checks");
-    assert!(
-        startup_checks_calls
-            .iter()
-            .any(|call| call == "run_checks_with_local_prerequisites"),
-        "production startup checks must use the orchestration path covered by the maintenance/probe order test"
-    );
-    let guarded_startup_calls =
-        named_function_call_expression_names(&runner, "guarded_startup_checks_completion");
-    assert!(
-        guarded_startup_calls
-            .iter()
-            .any(|call| call == "catch_redacted_worker_unwind"),
-        "startup provider execution must use the shared redacted worker panic boundary"
-    );
 }
 
 #[test]
@@ -3981,7 +3916,7 @@ fn core_conversation_turn_feature_reducer_owns_one_correlated_lifecycle_slice() 
 }
 
 #[test]
-fn core_controller_owns_exactly_six_private_typed_feature_slices() {
+fn core_controller_owns_exactly_four_private_typed_feature_slices() {
     let controller_source = fs::read_to_string("src/core/app/controller.rs")
         .expect("core controller source should load");
     let app_module_source =
@@ -4009,17 +3944,17 @@ fn core_feature_reducer_analyzer_rejects_raw_writers_without_test_fixture_noise(
         verify_core_feature_reducer_contract(&raw_controller, &app_module_source, &reducer_sources)
             .expect_err("a raw root generation writer must be rejected");
     assert!(
-        error.contains("exactly the six typed private slices"),
+        error.contains("exactly the four typed private slices"),
         "unexpected controller analyzer error: {error}"
     );
 
     let mut public_field_sources = reducer_sources.clone();
-    let startup = public_field_sources
-        .get_mut("startup_reducer")
-        .expect("startup reducer fixture should exist");
-    let field_name = first_named_struct_field_name(startup, "StartupFeatureReducer")
-        .expect("startup reducer should retain an authority field");
-    *startup = startup.replacen(
+    let session = public_field_sources
+        .get_mut("session_reducer")
+        .expect("session reducer fixture should exist");
+    let field_name = first_named_struct_field_name(session, "SessionFeatureReducer")
+        .expect("session reducer should retain an authority field");
+    *session = session.replacen(
         &format!("    {field_name}:"),
         &format!("    pub(super) {field_name}:"),
         1,
@@ -4325,7 +4260,6 @@ fn core_dispatch_snapshots_share_one_copy_on_write_authority() {
         "AppState mutations must copy on write so retained dispatch snapshots stay immutable"
     );
     for duplicate_authority in [
-        "startup: StartupState",
         "session_catalog: SessionCatalogState",
         "conversation: ConversationState",
         "cached_snapshot",
@@ -5703,7 +5637,7 @@ fn production_pattern_scan_ignores_comments_and_rust_literals() {
     let source = r####"
 const NORMAL: &str = "Command::new and crate::adapter::outbound::Fake";
 const RAW: &str = r#"std::process and crate::core::Fake"#;
-// StartupService and crate::application::Fake
+// SessionService and crate::application::Fake
 /* nested /* PlanningServices */ crossterm */
 
 fn production() {
@@ -5748,7 +5682,7 @@ fn test_only() {
     assert!(!production.contains("crate::adapter"));
     assert!(!production.contains("std::process::Command"));
     assert!(!production.contains("AssociatedTestMarker"));
-    assert!(!production.contains("StartupService"));
+    assert!(!production.contains("SessionService"));
     assert!(!production.contains("PlanningServices"));
 
     let line_of = |fragment| {
@@ -5766,7 +5700,7 @@ fn test_only() {
         &[
             "crate::adapter::outbound",
             "Command::new",
-            "StartupService",
+            "SessionService",
             "AssociatedTestMarker",
         ],
         &mut violations,
@@ -6012,44 +5946,6 @@ fn production_call_expression_names(source: &str) -> Vec<String> {
         .unwrap_or_else(|error| panic!("architecture source must parse as Rust: {error}"));
     let mut visitor = CallExpressionVisitor::default();
     visitor.visit_file(&syntax);
-    normalized_call_names(visitor.names)
-}
-
-fn named_function_call_expression_names(source: &str, function_name: &str) -> Vec<String> {
-    let syntax = syn::parse_file(source)
-        .unwrap_or_else(|error| panic!("architecture source must parse as Rust: {error}"));
-    let mut visitor = CallExpressionVisitor::default();
-    let mut match_count = 0;
-
-    for item in &syntax.items {
-        match item {
-            syn::Item::Fn(function)
-                if function.sig.ident == function_name && !item_is_test_only(item) =>
-            {
-                match_count += 1;
-                visitor.visit_block(&function.block);
-            }
-            syn::Item::Impl(item_impl) if !item_is_test_only(item) => {
-                for impl_item in &item_impl.items {
-                    let syn::ImplItem::Fn(function) = impl_item else {
-                        continue;
-                    };
-                    if function.sig.ident == function_name
-                        && !impl_item_attributes(impl_item).is_some_and(attributes_are_test_only)
-                    {
-                        match_count += 1;
-                        visitor.visit_block(&function.block);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    assert_eq!(
-        match_count, 1,
-        "architecture source should define one production function named {function_name}"
-    );
     normalized_call_names(visitor.names)
 }
 
@@ -7866,18 +7762,12 @@ fn collect_named_macro_token_lines(
 
 const CORE_CONTROLLER_SLICE_CONTRACTS: &[(&str, &str)] = &[
     ("state", "AppState"),
-    ("startup", "StartupFeatureReducer"),
     ("session_feature", "SessionFeatureReducer"),
     ("conversation_turn", "ConversationTurnFeatureReducer"),
     ("planning", "PlanningFeatureReducer"),
 ];
 
 const CORE_FEATURE_REDUCER_CONTRACTS: &[(&str, &str, &str)] = &[
-    (
-        "startup_reducer",
-        "src/core/app/startup_reducer.rs",
-        "StartupFeatureReducer",
-    ),
     (
         "session_reducer",
         "src/core/app/session_reducer.rs",
@@ -7962,7 +7852,7 @@ fn verify_core_feature_reducer_contract(
         .collect::<Vec<_>>();
     if actual_fields != expected_fields {
         return Err(format!(
-            "CoreController must own exactly the six typed private slices; expected={expected_fields:?}, actual={actual_fields:?}"
+            "CoreController must own exactly the four typed private slices; expected={expected_fields:?}, actual={actual_fields:?}"
         ));
     }
 
@@ -8888,11 +8778,6 @@ impl<'ast> Visit<'ast> for ParallelLauncherOuterVisitor {
 }
 
 const CORE_EFFECT_LAUNCH_CONTRACTS: &[(&str, &str, &str)] = &[
-    (
-        "RunStartupChecks",
-        "spawn_startup_checks",
-        "spawn_effect_completion_worker",
-    ),
     (
         "LoadSessionCatalog",
         "spawn_session_catalog_load",

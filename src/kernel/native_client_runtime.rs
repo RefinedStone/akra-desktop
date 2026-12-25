@@ -36,7 +36,6 @@ use crate::application::service::parallel_mode::turn::ParallelModeTurnService;
 use crate::application::service::planning::PlanningServices;
 use crate::application::service::post_turn_evaluation::PostTurnEvaluationService;
 use crate::application::service::session_service::SessionService;
-use crate::application::service::startup_service::StartupService;
 #[cfg(test)]
 use crate::application::service::task_evidence::TaskEvidenceService;
 #[cfg(test)]
@@ -427,7 +426,6 @@ fn client_presentation_events(
 #[cfg(test)]
 impl NativeTuiApplicationComposition {
     pub(in crate::kernel) fn from_services(
-        startup_service: StartupService,
         session_service: SessionService,
         conversation_service: ConversationService,
         parallel_control_plane: ParallelModeControlPlaneComposition,
@@ -435,7 +433,6 @@ impl NativeTuiApplicationComposition {
         let planning_feature = parallel_control_plane.planning().clone();
         let parallel_mode_turn_service = parallel_control_plane.parallel_mode_turn_service();
         let core_runtime = NativeCoreRuntime::new(
-            startup_service,
             session_service,
             conversation_service,
             planning_feature,
@@ -510,7 +507,6 @@ impl NativeClientRuntime {
     /// Headless client ingress owns core and parallel-control construction.
     /// No TUI wrapper, clipboard probe or terminal adapter is initialized.
     pub(crate) fn from_services(
-        startup_service: StartupService,
         session_service: SessionService,
         conversation_service: ConversationService,
         parallel_control_plane: ParallelModeControlPlaneComposition,
@@ -518,7 +514,6 @@ impl NativeClientRuntime {
         let planning_feature = parallel_control_plane.planning().clone();
         let parallel_mode_turn_service = parallel_control_plane.parallel_mode_turn_service();
         let core = NativeCoreRuntime::new(
-            startup_service,
             session_service,
             conversation_service,
             planning_feature,
@@ -530,7 +525,6 @@ impl NativeClientRuntime {
 
 impl NativeCoreRuntime {
     fn new(
-        startup_service: StartupService,
         session_service: SessionService,
         conversation_service: ConversationService,
         planning_feature: PlanningServices,
@@ -542,7 +536,6 @@ impl NativeCoreRuntime {
             parallel_mode_turn_service.clone(),
         );
         let effect_runner = CoreEffectRunner::new(
-            startup_service,
             session_service,
             conversation_service,
             planning_feature,
@@ -624,7 +617,6 @@ impl NativeClientRuntime {
 
     #[cfg(test)]
     pub(crate) fn new_for_test(
-        startup_service: StartupService,
         session_service: SessionService,
         conversation_service: ConversationService,
         planning_feature: PlanningServices,
@@ -633,7 +625,6 @@ impl NativeClientRuntime {
     ) -> Self {
         Self::from_parts(
             NativeCoreRuntime::new(
-                startup_service,
                 session_service,
                 conversation_service,
                 planning_feature,
@@ -2648,18 +2639,6 @@ pub(crate) mod tests {
     #[derive(Debug)]
     struct UnusedNativeRuntimePort;
 
-    impl crate::application::port::outbound::startup_probe_port::StartupProbePort
-        for UnusedNativeRuntimePort
-    {
-        fn load_startup_context(
-            &self,
-        ) -> anyhow::Result<
-            crate::application::port::outbound::startup_probe_port::AppServerStartupContext,
-        > {
-            unreachable!("routing test does not run startup effects")
-        }
-    }
-
     impl crate::application::port::outbound::session_catalog_port::SessionCatalogPort
         for UnusedNativeRuntimePort
     {
@@ -2740,18 +2719,6 @@ pub(crate) mod tests {
             while *closed {
                 closed = self.0.1.wait(closed).expect("turn gate should lock");
             }
-        }
-    }
-
-    impl crate::application::port::outbound::startup_probe_port::StartupProbePort
-        for RecordingTurnRuntimePort
-    {
-        fn load_startup_context(
-            &self,
-        ) -> anyhow::Result<
-            crate::application::port::outbound::startup_probe_port::AppServerStartupContext,
-        > {
-            unreachable!("headless test does not run startup effects")
         }
     }
 
@@ -3824,7 +3791,6 @@ pub(crate) mod tests {
         });
         let turns = port.turns.clone();
         let runtime = NativeClientRuntime::new_for_test(
-            StartupService::new(port.clone()),
             SessionService::new(port.clone()),
             ConversationService::new(port),
             planning,
@@ -3850,7 +3816,6 @@ pub(crate) mod tests {
         let port = Arc::new(RecordingTurnRuntimePort::default());
         let turns = port.turns.clone();
         let mut runtime = NativeClientRuntime::new_for_test(
-            StartupService::new(port.clone()),
             SessionService::new(port.clone()),
             ConversationService::new(port),
             planning,
@@ -4023,7 +3988,6 @@ pub(crate) mod tests {
         let parallel_turns = parallel.parallel_mode_turn_service();
         let port = Arc::new(UnusedNativeRuntimePort);
         NativeClientRuntime::new_for_test(
-            StartupService::new(port.clone()),
             SessionService::new(port.clone()),
             ConversationService::new(port),
             planning,

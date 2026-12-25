@@ -25,8 +25,6 @@ pub mod request;
 pub mod session;
 mod session_reducer;
 pub mod snapshot;
-pub mod startup;
-mod startup_reducer;
 pub mod turn_interrupt;
 pub mod turn_steer;
 pub mod turn_stream;
@@ -67,14 +65,9 @@ pub use request::{
     ConversationLoadCorrelation, PlanningRuntimeRefreshCorrelation, PostTurnEvaluationCorrelation,
     SESSION_CATALOG_PAGE_SIZE, SessionCatalogLoadCorrelation, SessionCatalogLoadIntent,
     SessionCatalogLoadMode, SessionRenameAdmission, SessionRenameCorrelation,
-    StartupCheckCorrelation,
 };
 pub use session::{SessionCatalogReadySnapshot, SessionCatalogSnapshot, SessionCatalogState};
 pub use snapshot::AppSnapshot;
-pub use startup::{
-    StartupAttachmentSnapshot, StartupDiagnosticSnapshot, StartupReadySnapshot, StartupSnapshot,
-    StartupState,
-};
 pub use turn_interrupt::{StopRequestAdmission, StopRequestAttempt, StopRequestCorrelation};
 pub use turn_steer::{TurnSteerAdmission, TurnSteerCorrelation};
 pub(in crate::core) use turn_stream::TurnStreamState;

@@ -1,6 +1,6 @@
 use super::super::{
     AppSnapshot, ConversationReadySnapshot, ConversationRuntimeSnapshot, ConversationSnapshot,
-    SessionCatalogReadySnapshot, SessionCatalogSnapshot, StartupReadySnapshot, StartupSnapshot,
+    SessionCatalogReadySnapshot, SessionCatalogSnapshot,
 };
 use crate::domain::parallel_mode::{ParallelModeReadinessSnapshot, ParallelModeSupervisorSnapshot};
 use crate::domain::planning::RuntimeProjection;
@@ -28,24 +28,6 @@ impl AppState {
 
     pub(super) fn shared_snapshot(&self) -> Arc<AppSnapshot> {
         Arc::clone(&self.current)
-    }
-
-    pub(super) fn mark_startup_loading(&mut self) {
-        let current = Arc::make_mut(&mut self.current);
-        current.startup = StartupSnapshot::Loading;
-        current.revision += 1;
-    }
-
-    pub(super) fn apply_startup_result(
-        &mut self,
-        result: Result<Box<StartupReadySnapshot>, String>,
-    ) {
-        let current = Arc::make_mut(&mut self.current);
-        current.startup = match result {
-            Ok(ready) => StartupSnapshot::Ready(ready),
-            Err(message) => StartupSnapshot::Failed { message },
-        };
-        current.revision += 1;
     }
 
     pub(super) fn mark_session_catalog_loading(&mut self) {
@@ -230,7 +212,7 @@ mod tests {
     use super::*;
     use crate::core::app::{
         AppEvent, ConversationSnapshot, CoreDispatchOutcome, PlanningParallelProjection,
-        SessionCatalogSnapshot, StartupSnapshot,
+        SessionCatalogSnapshot,
     };
 
     #[test]
@@ -256,13 +238,13 @@ mod tests {
 
         assert!(Arc::ptr_eq(&initial, &state.shared_snapshot()));
 
-        state.mark_startup_loading();
+        state.mark_session_catalog_loading();
         let loading = state.shared_snapshot();
 
         assert!(!Arc::ptr_eq(&initial, &loading));
         assert_eq!(initial.as_ref(), &AppSnapshot::initial());
         assert_eq!(loading.revision, 1);
-        assert_eq!(loading.startup, StartupSnapshot::Loading);
+        assert_eq!(loading.session_catalog, SessionCatalogSnapshot::Loading);
     }
 
     #[test]
@@ -286,25 +268,6 @@ mod tests {
     }
 
     #[test]
-    fn startup_loading_advances_revision() {
-        let mut state = AppState::new();
-
-        state.mark_startup_loading();
-
-        assert_eq!(
-            state.snapshot(),
-            AppSnapshot {
-                revision: 1,
-                startup: StartupSnapshot::Loading,
-                session_catalog: SessionCatalogSnapshot::Idle,
-                conversation: ConversationSnapshot::Idle,
-                conversation_runtime: ConversationRuntimeSnapshot::initial(),
-                planning_parallel: PlanningParallelProjection::initial(),
-            }
-        );
-    }
-
-    #[test]
     fn session_loading_advances_revision() {
         let mut state = AppState::new();
 
@@ -314,7 +277,6 @@ mod tests {
             state.snapshot(),
             AppSnapshot {
                 revision: 1,
-                startup: StartupSnapshot::Idle,
                 session_catalog: SessionCatalogSnapshot::Loading,
                 conversation: ConversationSnapshot::Idle,
                 conversation_runtime: ConversationRuntimeSnapshot::initial(),
@@ -333,7 +295,6 @@ mod tests {
             state.snapshot(),
             AppSnapshot {
                 revision: 1,
-                startup: StartupSnapshot::Idle,
                 session_catalog: SessionCatalogSnapshot::Idle,
                 conversation: ConversationSnapshot::Loading,
                 conversation_runtime: ConversationRuntimeSnapshot::initial(),
@@ -369,17 +330,13 @@ mod tests {
     fn failed_results_advance_revision_and_project_messages() {
         let mut state = AppState::new();
 
-        state.apply_startup_result(Err("startup failed".to_string()));
         state.apply_session_catalog_result(Err("catalog failed".to_string()));
         state.apply_conversation_result(Err("conversation failed".to_string()));
 
         assert_eq!(
             state.snapshot(),
             AppSnapshot {
-                revision: 3,
-                startup: StartupSnapshot::Failed {
-                    message: "startup failed".to_string(),
-                },
+                revision: 2,
                 session_catalog: SessionCatalogSnapshot::Failed {
                     message: "catalog failed".to_string(),
                 },
