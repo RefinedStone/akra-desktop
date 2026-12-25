@@ -3,6 +3,7 @@
 //! 스키마로 검사한다.
 
 mod approval;
+mod bound_stop;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -994,6 +995,7 @@ async fn a_restart_observes_the_same_request_id_and_never_sends_again() {
         .append(StoreRecord::Turn(TurnRecord {
             client_request: None,
             web_host_id: None,
+            stop_host_id: None,
             approval_clicks: Vec::new(),
             id: "turn".to_string(),
             thread_id: "thread".to_string(),
@@ -2012,6 +2014,7 @@ fn store_goal_turn(directory: &std::path::Path, account: &str, stop: bool, sent:
         .append(StoreRecord::Turn(TurnRecord {
             client_request: None,
             web_host_id: None,
+            stop_host_id: None,
             approval_clicks: Vec::new(),
             id: "goal-prior".into(),
             thread_id: "thread".into(),

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -160,6 +161,67 @@ test("the dedicated local socket registers, handles only chat callbacks, and unr
     const unregister = once(ws, "message");
     connection.close();
     expect(JSON.parse((await unregister)[0].toString())).toMatchObject({ method: "akra/delegationDriver/unregister", params: {} });
+  } finally {
+    connection.close();
+    gateway.clients.forEach((ws) => ws.terminate());
+    gateway.close();
+    server.close();
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
+test("a Web Host with an identity takes a scope that names it, this job and the same account", async () => {
+  const temp = await mkdtemp(join(tmpdir(), "akra-bound-gateway-"));
+  const endpoint = process.platform === "win32" ? "\\\\.\\pipe\\akra-bound-test-" + process.pid : join(temp, "gateway.sock");
+  const server = createServer();
+  const gateway = new WebSocketServer({ server });
+  server.listen(endpoint);
+  await once(server, "listening");
+  const dispatch = vi.fn().mockResolvedValue({ state: "stopped" });
+  const registrations: unknown[] = [];
+  const replies = new Map<string, unknown>();
+  const established = new Promise<WebSocket>(resolve => gateway.once("connection", ws => ws.on("message", data => {
+    const message = JSON.parse(data.toString());
+    if (message.method === undefined) { replies.set(message.id, message); return; }
+    if (!message.method.endsWith("/register")) return;
+    registrations.push(message.params);
+    // The first answer is the one of a Gateway that does not know the identity field.
+    ws.send(JSON.stringify(registrations.length === 1
+      ? { jsonrpc: "2.0", id: message.id, error: { code: -32602, message: "unsupported Web Host registration role or protocol version" } }
+      : { jsonrpc: "2.0", id: message.id, result: { protocolVersion: 1, generation: "fixture" } }));
+    resolve(ws);
+  })));
+  const connection = connectDelegatedChat({ endpoint, localControl: true, stopHostId: "fixture-host" }, dispatch);
+  try {
+    const ws = await established;
+    await vi.waitFor(() => expect(connection.isRegistered()).toBe(true));
+    expect(registrations).toMatchObject([{ boundStopHostId: "fixture-host" }, { nativeWebApproval: true }]);
+    expect(registrations[1]).not.toHaveProperty("boundStopHostId");
+    const call = async (id: string, method: string, params: object) => {
+      ws.send(JSON.stringify({ jsonrpc: "2.0", id, method: "akra/delegationDriver/" + method, params }));
+      return vi.waitFor(() => { expect(replies.has(id)).toBe(true); return replies.get(id); });
+    };
+    const expectedAccountId = "fixture-account";
+    const scope = { version: 1, webHostId: "fixture-host", threadId: "thread-A", turnId: "attempt-A",
+      accountFingerprint: createHash("sha256").update(expectedAccountId).digest("hex") };
+    const submit = { jobId: "attempt-A", instruction: "Fixture", expectedAccountId, requireAccountMatch: true, boundStopScope: scope };
+    const stop = { jobId: "attempt-A", expectedAccountId, scope, expiresAtMs: Date.now() + 5_000 };
+    const wrongScopes = [{ webHostId: "other" }, { turnId: "attempt-B" }, { threadId: "a b" }, { version: 2 },
+      { accountFingerprint: "a".repeat(64) }].map(change => ({ ...scope, ...change }));
+    for (const [index, wrong] of wrongScopes.entries()) {
+      expect(await call("submit-" + index, "submit", { ...submit, boundStopScope: wrong })).toHaveProperty("error");
+      expect(await call("stop-" + index, "stopBound", { ...stop, scope: wrong })).toHaveProperty("error");
+    }
+    expect(await call("unmatched", "submit", { ...submit, requireAccountMatch: undefined })).toHaveProperty("error");
+    expect(await call("no-expiry", "stopBound", { ...stop, expiresAtMs: undefined })).toHaveProperty("error");
+    expect(await call("observe", "observe", { jobId: "attempt-A", boundStopScope: scope })).toHaveProperty("error");
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(await call("submit", "submit", submit)).toHaveProperty("result");
+    expect(dispatch).toHaveBeenLastCalledWith("submit", "attempt-A", "Fixture",
+      { expectedAccountId, requireAccountMatch: true, boundStopScope: scope }, expect.any(Function));
+    expect(await call("stop", "stopBound", stop)).toMatchObject({ result: { state: "stopped" } });
+    expect(dispatch).toHaveBeenLastCalledWith("stopBound", "attempt-A", undefined,
+      { expectedAccountId, boundStopScope: scope, stopExpiresAtMs: stop.expiresAtMs }, expect.any(Function));
   } finally {
     connection.close();
     gateway.clients.forEach((ws) => ws.terminate());

@@ -1,7 +1,9 @@
+import type { ChatBoundStopScope } from "akra-tunnel-core/chat";
+
 import type { DelegatedChatSession } from "../shared/delegatedChat";
 import type { ChatImage } from "./chatImages";
 
-export type ChatMethod = "status" | "submit" | "observe" | "readResult" | "stop" | "resolveApproval";
+export type ChatMethod = "status" | "submit" | "observe" | "readResult" | "stop" | "stopBound" | "resolveApproval";
 /** One choice for one observed ChatGPT tool approval card. "Always allow" is never offered. */
 export interface ChatApprovalChoice {
   cardId: string;
@@ -27,6 +29,10 @@ export interface ChatDispatchOptions {
   attachments?: ChatImage[];
   approval?: ChatApprovalChoice;
   nativeApproval?: ChatNativeApproval;
+  /** On a send: only `stopBound` with this scope can stop the turn. On `stopBound`: the turn to stop (#3787). */
+  boundStopScope?: ChatBoundStopScope;
+  /** When a `stopBound` request ends, in epoch milliseconds. */
+  stopExpiresAtMs?: number;
 }
 export type ChatReport =
   | { type: "checkpoint"; message: string }
