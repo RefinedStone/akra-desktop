@@ -38,9 +38,6 @@ use crate::application::port::outbound::review_center_repository_port::{
     ReviewCenterHistoryEntry, ReviewCenterInboxItem, ReviewCenterRepositoryPort,
     ReviewCenterThreadProjection,
 };
-use crate::application::port::outbound::telegram_update_ledger_port::{
-    TelegramRunnerLeaseClaimDecision, TelegramUpdateLedgerPort,
-};
 use crate::domain::conversation::{ConversationReasoningEffort, ConversationTurnOptions};
 use crate::domain::parallel_mode::{
     IntegrationMethod, ParallelModeAgentSessionDetailSnapshot, ParallelModeAutomationTrigger,
@@ -694,12 +691,6 @@ fn assert_repository_authority_isolated(workspace_a: &str, workspace_b: &str) {
             prompt_interaction_record(workspace_a, "repository-a-prompt"),
         )
         .expect("repository A prompt should persist");
-    assert_eq!(
-        adapter
-            .try_acquire_runner_lease(workspace_a, "bot-id:repository-isolation", "runner-a", 300)
-            .expect("repository A Telegram lease should acquire"),
-        TelegramRunnerLeaseClaimDecision::Acquired
-    );
 
     assert!(
         adapter
@@ -720,13 +711,6 @@ fn assert_repository_authority_isolated(workspace_a: &str, workspace_b: &str) {
             .records
             .is_empty(),
         "prompt data must not cross repository identities"
-    );
-    assert_eq!(
-        adapter
-            .try_acquire_runner_lease(workspace_b, "bot-id:repository-isolation", "runner-b", 300)
-            .expect("repository B Telegram lease should be independent"),
-        TelegramRunnerLeaseClaimDecision::Acquired,
-        "Telegram data must not cross repository identities"
     );
 }
 
@@ -1892,20 +1876,14 @@ fn authority_schema_migration_rolls_back_additive_ddl_when_version_update_fails(
 #[test]
 fn authority_connection_busy_timeout_waits_for_a_short_write_lock() {
     let workspace_dir = temp_workspace("busy-timeout-short-lock");
-    let adapter = SqlitePlanningAuthorityAdapter::new();
-    let stream_key = "bot-id:810001";
-    let initial_owner = "runner-initial";
-    assert_eq!(
-        adapter
-            .try_acquire_runner_lease(&workspace_dir, stream_key, initial_owner, 300)
-            .expect("initial Telegram lease should create the authority schema"),
-        TelegramRunnerLeaseClaimDecision::Acquired
-    );
-    assert!(
-        adapter
-            .release_runner_lease(&workspace_dir, stream_key, initial_owner)
-            .expect("initial Telegram lease should release")
-    );
+    let record = PlanningWorkspaceLoadRecord {
+        result_output_markdown: Some("after the short lock".to_string()),
+    };
+    SqlitePlanningAuthorityAdapter::commit_active_workspace_files(
+        &workspace_dir,
+        &PlanningWorkspaceLoadRecord::default(),
+    )
+    .expect("initial write should create the authority schema");
 
     let lock_connection = authority_connection(&workspace_dir);
     lock_connection
@@ -1918,11 +1896,9 @@ fn authority_connection_busy_timeout_waits_for_a_short_write_lock() {
             .send(())
             .expect("busy-timeout worker start should publish");
         let started_at = std::time::Instant::now();
-        let result = SqlitePlanningAuthorityAdapter::new().try_acquire_runner_lease(
+        let result = SqlitePlanningAuthorityAdapter::commit_active_workspace_files(
             &worker_workspace,
-            stream_key,
-            "runner-after-short-lock",
-            300,
+            &record,
         );
         (result, started_at.elapsed())
     });
@@ -1935,10 +1911,7 @@ fn authority_connection_busy_timeout_waits_for_a_short_write_lock() {
         .expect("fixture write lock should release");
 
     let (result, elapsed) = worker.join().expect("busy-timeout worker should join");
-    assert_eq!(
-        result.expect("adapter write should wait for the short lock"),
-        TelegramRunnerLeaseClaimDecision::Acquired
-    );
+    result.expect("adapter write should wait for the short lock");
     assert!(
         elapsed >= std::time::Duration::from_millis(150),
         "adapter write returned before the fixture lock was released: {elapsed:?}"
@@ -1948,29 +1921,18 @@ fn authority_connection_busy_timeout_waits_for_a_short_write_lock() {
 #[test]
 fn authority_connection_busy_timeout_preserves_context_when_the_lock_outlives_it() {
     let workspace_dir = temp_workspace("busy-timeout-expired-lock");
-    let adapter = SqlitePlanningAuthorityAdapter::new();
-    let stream_key = "bot-id:810002";
-    let initial_owner = "runner-initial";
-    assert_eq!(
-        adapter
-            .try_acquire_runner_lease(&workspace_dir, stream_key, initial_owner, 300)
-            .expect("initial Telegram lease should create the authority schema"),
-        TelegramRunnerLeaseClaimDecision::Acquired
-    );
-    assert!(
-        adapter
-            .release_runner_lease(&workspace_dir, stream_key, initial_owner)
-            .expect("initial Telegram lease should release")
-    );
+    let record = PlanningWorkspaceLoadRecord::default();
+    SqlitePlanningAuthorityAdapter::commit_active_workspace_files(&workspace_dir, &record)
+        .expect("initial write should create the authority schema");
 
     let lock_connection = authority_connection(&workspace_dir);
     lock_connection
         .execute_batch("BEGIN IMMEDIATE")
         .expect("fixture write lock should acquire");
     let started_at = std::time::Instant::now();
-    let error = adapter
-        .try_acquire_runner_lease(&workspace_dir, stream_key, "runner-timeout", 300)
-        .expect_err("a write lock beyond the configured timeout should fail");
+    let error =
+        SqlitePlanningAuthorityAdapter::commit_active_workspace_files(&workspace_dir, &record)
+            .expect_err("a write lock beyond the configured timeout should fail");
     let elapsed = started_at.elapsed();
     lock_connection
         .execute_batch("ROLLBACK")
@@ -1978,7 +1940,7 @@ fn authority_connection_busy_timeout_preserves_context_when_the_lock_outlives_it
 
     let message = format!("{error:#}");
     assert!(
-        message.contains("failed to open Telegram runner lease transaction")
+        message.contains("failed to open authority-store active commit transaction")
             || message.contains("failed to initialize authority-store schema")
             || message.contains("failed to open authority-store schema migration transaction"),
         "adapter context should be retained: {message}"

@@ -2260,36 +2260,75 @@ mod tests {
     }
 
     #[test]
+    fn global_cursor_is_monotonic_and_only_the_live_owner_moves_it() {
+        let fixture = Fixture::new("cursor-owner");
+        let (stream_key, workspace) = ("bot-id:777007", fixture.first_workspace.as_str());
+        let ledger = fixture.adapter();
+        ledger
+            .try_acquire_global_runner_lease(
+                workspace,
+                stream_key,
+                "live-owner",
+                std::process::id(),
+                300,
+                TelegramWorkspaceBindingPolicy::Preserve,
+            )
+            .expect("live owner should acquire");
+        let advance = |owner: &str, offset: i64| {
+            ledger.advance_cursor(workspace, stream_key, owner, Some(offset))
+        };
+
+        assert_eq!(advance("live-owner", 100).unwrap(), Some(100));
+        assert_eq!(advance("live-owner", 10).unwrap(), Some(100));
+        assert!(advance("other-owner", 101).is_err());
+        assert_eq!(
+            ledger
+                .try_acquire_runner_lease(workspace, stream_key, "other-owner", 300)
+                .unwrap(),
+            TelegramRunnerLeaseClaimDecision::ActiveRunner
+        );
+        assert!(
+            !ledger
+                .release_runner_lease(workspace, stream_key, "other-owner")
+                .unwrap()
+        );
+        ledger
+            .renew_runner_lease(workspace, stream_key, "live-owner", 300)
+            .expect("live owner should keep its lease");
+        assert!(
+            ledger
+                .release_runner_lease(workspace, stream_key, "live-owner")
+                .unwrap()
+        );
+        assert!(advance("live-owner", 101).is_err());
+    }
+
+    #[test]
     fn repo_local_ledger_migrates_once_into_the_global_bot_stream() {
         let fixture = Fixture::new("legacy-ledger-migration");
         let stream_key = "bot-id:777006";
-        let legacy = SqlitePlanningAuthorityAdapter::new();
-        assert_eq!(
-            legacy
-                .try_acquire_runner_lease(
-                    &fixture.first_workspace,
-                    stream_key,
-                    "legacy-owner",
-                    300,
-                )
-                .expect("legacy workspace lease should acquire"),
-            TelegramRunnerLeaseClaimDecision::Acquired
-        );
-        assert_eq!(
-            legacy
-                .claim_update(&fixture.first_workspace, stream_key, "legacy-owner", 91,)
-                .expect("legacy update should claim"),
-            TelegramUpdateClaimDecision::Execute
-        );
-        assert_eq!(
-            legacy
-                .complete_update(&fixture.first_workspace, stream_key, "legacy-owner", 91,)
-                .expect("legacy update should complete"),
-            Some(92)
-        );
+        // An older Akra wrote these rows in the repository store.
+        let legacy = SqlitePlanningAuthorityAdapter::resolve_authority_location_from_workspace(
+            &fixture.first_workspace,
+        )
+        .and_then(|location| super::super::open_authority_connection(&location))
+        .expect("legacy workspace store should open");
         legacy
-            .release_runner_lease(&fixture.first_workspace, stream_key, "legacy-owner")
-            .expect("legacy workspace lease should release");
+            .execute(
+                "INSERT INTO telegram_update_streams (stream_key, next_offset, updated_at)
+                 VALUES (?1, 92, '2026-01-01T00:00:00Z')",
+                [stream_key],
+            )
+            .expect("legacy cursor should insert");
+        legacy
+            .execute(
+                "INSERT INTO telegram_update_inbox
+                 (stream_key, update_id, update_state, received_at, completed_at)
+                 VALUES (?1, 91, 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [stream_key],
+            )
+            .expect("legacy update should insert");
+        drop(legacy);
 
         let global = fixture.adapter();
         assert_eq!(
