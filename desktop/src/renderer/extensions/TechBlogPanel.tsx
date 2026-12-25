@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Markdown } from "../conversation/Markdown";
 import { onBlogFocus, setViewingBlogArticle, takeBlogFocus } from "./blogFocus";
 import { copyText } from "../conversation/copyText";
+import { formDraft, setFormDraft, useFormDraft, useUiStore } from "../session/uiStore";
 import { relativeAge } from "../sidebar/threadStatus";
 import type { ExtensionCall } from "./repositoryExtensions";
 import { type Article, type Finding, JOBS, jobArticle, type Receipt, STAGES, stateLabel, type State, type Summary, type Targets, taskMarks, taskStages } from "./techBlogStages";
@@ -129,11 +130,19 @@ function Home({ call, epoch, onOpen }: { call: ExtensionCall; epoch: number; onO
   </div>;
 }
 
+/** 저장하지 않은 글과 고치기 시작한 판이다. 초안 저장소에 두어서 패널을 닫거나 연결이 끊겨도 남는다. */
+type Edit = { text: string; from: Pick<Article, "draft" | "edition" | "revision"> };
+const editKey = (id: string) => `blog:${id}`;
+
 function ArticleView({ id, call, epoch, workspace, onBack }: { id: string; call: ExtensionCall; epoch: number; workspace: string | null; onBack(): void }) {
   const [article, setArticle] = useState<Article | null>(null);
   const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const edit = useFormDraft<Edit>(editKey(id));
+  const [editing, setEditing] = useState(edit !== null);
+  // 저장의 답을 잃었거나 다른 창이 같은 글을 저장했다. 더는 저장하지 않은 글이 아니다.
+  const saved = !!edit && edit.text === article?.draft;
+  useEffect(() => { if (saved) { setFormDraft(editKey(id), null); setEditing(false); } }, [saved, id]);
   const receive = useCallback((value: Article) => {
     setArticle(current => !current || current.revision <= value.revision ? value : current);
   }, []);
@@ -170,7 +179,7 @@ function ArticleView({ id, call, epoch, workspace, onBack }: { id: string; call:
   const errorLine = error && <p role="alert">{error}</p>;
   return <>
     {/* 상태와 따로 둔다: 다른 창이 작업을 시작해도 쓰던 글이 있는 편집기를 닫지 않는다. */}
-    {editing && <Editor article={article} working={working} act={act} onDone={() => setEditing(false)}>{errorLine}</Editor>}
+    {editing && <Editor article={article} edit={edit} working={working} act={act} onDone={() => setEditing(false)}>{errorLine}</Editor>}
     {article.state === "running" || article.state === "stopped"
       ? !editing && <Progress article={article} back={back} working={working} act={act}>{errorLine}</Progress>
       : <Result article={article} back={back} working={working} act={act} workspace={workspace} hidden={editing} onEdit={() => setEditing(true)}>{errorLine}</Result>}
@@ -328,9 +337,10 @@ async function pngBase64(file: File): Promise<string> {
   return btoa(chunks.join(""));
 }
 
-function Editor({ article, working, act, onDone, children }: Omit<ViewProps, "back"> & { onDone(): void }) {
-  /** 저장하지 않은 글과 고치기 시작한 판이다. 고친 것이 없으면 `null` 이고 최신 글을 보인다. */
-  const [edit, setEdit] = useState<{ text: string; from: Article } | null>(null);
+/** `edit` 은 고친 것이 없으면 `null` 이고, 그때는 최신 글을 보인다. */
+function Editor({ article, edit, working, act, onDone, children }: Omit<ViewProps, "back"> & { edit: Edit | null; onDone(): void }) {
+  const key = editKey(article.id);
+  const memoryOnly = useUiStore(state => state.memoryOnly[key]);
   const [caption, setCaption] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [notice, setNotice] = useState("");
@@ -338,9 +348,20 @@ function Editor({ article, working, act, onDone, children }: Omit<ViewProps, "ba
   const running = article.state === "running";
   const changed = article.draft !== from.draft;
   useEffect(() => { if (!edit && running) onDone(); }, [edit, running, onDone]);
-  const leave = async () => { if (!edit || await askConfirm("저장하지 않은 글이 있습니다. 버립니까?", "버리기")) onDone(); };
+  const leave = async () => {
+    if (edit) {
+      if (!await askConfirm("저장하지 않은 글이 있습니다. 버립니까?", "버리기")) return;
+      setFormDraft(key, null);
+    }
+    onDone();
+  };
   // 원고가 바뀌었으면 고치기 시작한 판으로 보낸다: 서버가 거절하므로 다른 창의 글을 덮어쓰지 않는다.
-  const save = () => void act("save", { draft: edit?.text, revision: (changed ? from : article).revision }).then(ok => { if (ok) onDone(); });
+  const save = () => void act("save", { draft: edit?.text, revision: (changed ? from : article).revision }).then(ok => {
+    if (!ok) return;
+    // 저장하는 동안 패널을 다시 열어 더 쓴 글은 지우지 않는다.
+    if (formDraft<Edit>(key)?.text === edit?.text) setFormDraft(key, null);
+    onDone();
+  });
   const attach = async () => {
     if (!file || file.size > 2 * 1024 * 1024) { setNotice("2 MiB 이하 PNG 를 고르세요."); return; }
     setNotice("");
@@ -355,7 +376,8 @@ function Editor({ article, working, act, onDone, children }: Omit<ViewProps, "ba
       <span className="muted">판 {from.edition} 을 고치는 중</span>
     </div>
     <label>원고<textarea className="blog-draft" aria-label="원고" readOnly={working} value={edit?.text ?? article.draft}
-      onChange={e => setEdit(e.target.value === from.draft ? null : { text: e.target.value, from })} /></label>
+      onChange={e => setFormDraft(key, e.target.value === from.draft ? null
+        : { text: e.target.value, from: { draft: from.draft, edition: from.edition, revision: from.revision } })} /></label>
     <div className="blog-row">
       <button type="button" className="button primary" disabled={working || !edit} onClick={save}>저장</button>
       <button type="button" className="button" onClick={leave}>취소</button>
@@ -363,6 +385,7 @@ function Editor({ article, working, act, onDone, children }: Omit<ViewProps, "ba
     </div>
     {changed ? <p role="status">다른 창에서 글이 바뀌었습니다. 쓰던 글은 그대로 두었지만 저장할 수 없습니다. 복사한 뒤 "← 결과로"를 눌러 새 글에서 다시 고치세요.</p>
       : running && <p role="status">이 글을 다시 쓰거나 검수하는 중입니다. 끝난 뒤에 저장하세요.</p>}
+    {edit && memoryOnly && <p role="alert">저장 공간이나 글자 수 제한으로 이 창에서만 보관합니다.</p>}
     {children}
     <details><summary>그림 ({article.figures.length})</summary>
       <ul>{article.figures.map(f => <li key={f.id}><code>{`![${f.alt}](${f.path})`}</code></li>)}</ul>

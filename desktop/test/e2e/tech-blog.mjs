@@ -234,6 +234,44 @@ try {
   await panel.getByRole("button",{name:"취소"}).click();
   await page.getByTestId("confirm").getByRole("button",{name:"버리기"}).click();
   assert.equal(await panel.locator(".blog-preview h1").textContent(), "다른 창의 글");
+  // 저장하지 않은 글은 패널을 닫거나 연결이 끊겨도 남는다. 버린 글은 남지 않는다.
+  const reopen = async () => {
+    await panel.getByRole("button",{name:/리뷰를 글로 옮기기/}).click();
+    await panel.locator('[data-testid="blog-editor"], [data-testid="blog-result"]').waitFor();
+  };
+  await panel.getByRole("button",{name:"직접 고치기"}).click();
+  assert.equal(await editor.inputValue(), "# 다른 창의 글", "a discarded text does not return");
+  await editor.fill("# 패널을 닫아도 남는 글");
+  await clickTool(page, "tech-blog-toggle");
+  await panel.waitFor({state:"detached"});
+  await clickTool(page, "tech-blog-toggle");
+  await reopen();
+  assert.equal(await editor.inputValue(), "# 패널을 닫아도 남는 글");
+  const attaches = () => requests.filter(request => request.method === "akra/kernel/attach").length;
+  const attachesBefore = attaches();
+  gateway.disconnectClients();
+  await until(() => attaches() > attachesBefore, "the kernel attach after the reconnect");
+  await reopen();
+  assert.equal(await editor.inputValue(), "# 패널을 닫아도 남는 글");
+  // 닫은 사이에 다른 창이 글을 바꿨다. 쓰던 글을 보이고, 저장은 그 창의 글을 덮어쓰지 않는다.
+  await clickTool(page, "tech-blog-toggle");
+  await panel.waitFor({state:"detached"});
+  changeElsewhere({draft:"# 닫은 사이에 바뀐 글"});
+  await clickTool(page, "tech-blog-toggle");
+  await reopen();
+  assert.equal(await editor.inputValue(), "# 패널을 닫아도 남는 글");
+  await panel.getByText("다른 창에서 글이 바뀌었습니다.", {exact: false}).waitFor();
+  await panel.getByRole("button",{name:"저장"}).click();
+  await panel.getByText("최신 글을 확인하세요.", {exact: false}).waitFor();
+  assert.equal(article.draft, "# 닫은 사이에 바뀐 글");
+  await panel.getByRole("button",{name:"취소"}).click();
+  await page.getByTestId("confirm").getByRole("button",{name:"버리기"}).click();
+  await panel.getByRole("button",{name:"직접 고치기"}).click();
+  await editor.fill("# 저장한 글");
+  await panel.getByRole("button",{name:"저장"}).click();
+  // 저장한 글은 초안으로 남지 않는다: 아래에서 다시 열면 결과가 보인다.
+  await panel.getByTestId("blog-result").waitFor();
+  assert.equal(await panel.locator(".blog-preview h1").textContent(), "저장한 글");
   await panel.getByRole("button",{name:"← 글 목록"}).click();
   await clickTool(page, "tech-blog-toggle");
   await clickTool(page, "tech-blog-toggle");
