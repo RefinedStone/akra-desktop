@@ -20,10 +20,10 @@ await mkdir(join(other, "src"), { recursive: true });
 await mkdir(folder);
 await writeFile(join(other, "src/total.ts"), "");
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
-const update = (path) => ({ path, kind: { type: "update", move_path: null }, diff: "@@ -1,2 +1,2 @@\n line\n-old\n+new\n" });
+const update = (path, text = "new") => ({ path, kind: { type: "update", move_path: null }, diff: `@@ -1,2 +1,2 @@\n line\n-old\n+${text}\n` });
 const turn = (id, ...edits) => ({ id, status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [
   { type: "userMessage", id: `${id}-u`, clientId: null, content: [{ type: "text", text: `${id} 를 고쳐 주세요`, text_elements: [] }] },
-  ...edits.map((paths, index) => ({ type: "fileChange", id: `${id}-${index}`, status: "completed", changes: paths.map(update) })),
+  ...edits.map((paths, index) => ({ type: "fileChange", id: `${id}-${index}`, status: "completed", changes: paths.map((path) => update(path, `edit-${index + 1}`)) })),
   { type: "agentMessage", id: `${id}-a`, text: `${id} 를 고쳤습니다.`, phase: "final_answer", questions: null },
 ] });
 const many = Array.from({ length: 6 }, (_, index) => `${folder}/src/file-${index}.ts`);
@@ -66,6 +66,9 @@ try {
   const first = card("안").getByTestId("diff-file").first();
   await first.locator("summary").first().click();
   await first.getByText("3번째 변경").waitFor();
+  for (const index of [1, 2, 3]) await first.getByText(`edit-${index}`).first().waitFor();
+  const places = await Promise.all([1, 2, 3].map(async (index) => (await first.getByText(`edit-${index}`).first().boundingBox()).y));
+  assert.deepEqual(places, places.toSorted((a, b) => a - b), "the edits are in their order");
   assert.equal(await first.getByTestId("turn-source").count(), 0, "the source tool stays folded");
   console.log("PASS a file has one row with all of its edits, and a long list is folded");
 
@@ -77,6 +80,23 @@ try {
   assert.match((await app.evaluate(() => globalThis.opened)).join(), /^vscode:.*\/fix-total\/src\/total\.ts$/);
   assert.equal(await card("밖").getByTestId("diff-file").first().getAttribute("open"), null, "the button does not open the row");
   console.log("PASS files of another folder are listed under it and open in the editor");
+
+  // 일하는 동안 파일이 늘어도, 펼쳐서 읽는 줄은 접히지 않는다.
+  const send = (method, params) => gateway.sendAppServerNotification(method, { threadId: listed.id, ...params });
+  const edited = (id, ...paths) => send("item/completed", { turnId: "일", item: { type: "fileChange", id, status: "completed", changes: paths.map((path) => update(path)) } });
+  send("turn/started", { turn: { ...turn("일"), status: "inProgress", completedAt: null, durationMs: null, items: [] } });
+  edited("live-1", ...many);
+  const sixth = card("일").getByTestId("diff-file").filter({ hasText: "file-5.ts" });
+  await sixth.locator("summary").first().click();
+  await sixth.getByTestId("turn-source-toggle").waitFor();
+  edited("live-2", `${folder}/src/file-6.ts`, `${folder}/src/file-7.ts`);
+  await card("일").locator("header").getByText("파일 8개 변경").waitFor();
+  assert.deepEqual((await rows("일")).map((row) => row.split(" | ")[0]), [0, 1, 2, 3, 4, 5].map((index) => `file-${index}.ts`));
+  assert.equal(await sixth.getByTestId("turn-source-toggle").count(), 1);
+  await card("일").getByTestId("turn-changes-fold").filter({ hasText: "나머지 2개 파일 보기" }).click();
+  await card("일").getByTestId("turn-changes-fold").filter({ hasText: "접기" }).click();
+  assert.equal((await rows("일")).length, 5, "folding by hand folds every row");
+  console.log("PASS an open row stays while the turn changes more files");
 
   // 좁은 창에서도 한 파일은 한 줄이다.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 700));

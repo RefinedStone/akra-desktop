@@ -32,8 +32,7 @@ function TurnSource({ source, scope }: { source: TurnDiffFileSource; scope: Turn
   );
 }
 
-function TurnFileRow({ file, scope, remote }: { file: TurnFile; scope: TurnDiffScope | null; remote: boolean }) {
-  const [open, setOpen] = useState(false);
+function TurnFileRow({ file, scope, remote, open, onOpen }: { file: TurnFile; scope: TurnDiffScope | null; remote: boolean; open: boolean; onOpen(open: boolean): void }) {
   const local = useContext(AnswerFilesContext);
   const changes = file.edits.map((edit) => edit.file);
   const kind = changes.at(-1)!.kind === "delete" ? "delete" : changes.some((change) => change.kind === "add") ? "add" : "update";
@@ -41,7 +40,7 @@ function TurnFileRow({ file, scope, remote }: { file: TurnFile; scope: TurnDiffS
   const counts = totalCounts(changes);
   const reference = remote ? null : reviewReference(file);
   return (
-    <details className="diff-file" data-testid="diff-file" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <details className="diff-file" data-testid="diff-file" open={open} onToggle={(event) => onOpen(event.currentTarget.open)}>
       <summary title={from ? `${from} → ${file.path}` : file.path}>
         <span className={`diff-kind diff-kind-${kind}`}>{from ? "이동" : KIND_LABEL[kind]}</span>
         <code>{file.name}</code>
@@ -74,15 +73,23 @@ export function TurnChanges({ turn }: { readonly turn: TurnView }) {
   const remote = useConversationStore(state => isRemoteExecution(state.transcript?.execution));
   const cwd = useConversationStore(state => state.transcript?.cwd ?? null);
   const [all, setAll] = useState(false);
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const sources = useMemo(() => turnDiffSources(turn.diff, turn.items), [turn.diff, turn.items]);
   const { files, outside } = useMemo(() => turnFiles(sources, cwd), [sources, cwd]);
   const scope = useMemo(() => remote || threadId === null || cwd === null ? null
     : { hostId, threadId, cwd, turnId: turn.id }, [remote, hostId, threadId, cwd, turn.id]);
   if (files.length === 0) return null;
   const counts = totalCounts(sources.map(source => source.file));
-  // 하나만 남기고 접지 않는다.
+  // 하나만 남기고 접지 않는다. 일하는 동안 파일이 늘어도 펼쳐서 읽는 줄은 남는다.
   const folds = files.length > SHOWN_FILES + 1;
-  const shown = folds && !all ? files.slice(0, SHOWN_FILES) : files;
+  const shown = folds && !all ? files.filter((file, index) => index < SHOWN_FILES || opened.has(file.path)) : files;
+  const hidden = files.length - shown.length;
+  const setOpen = (path: string, open: boolean) => setOpened((before) => {
+    if (before.has(path) === open) return before;
+    const next = new Set(before);
+    if (open) next.add(path); else next.delete(path);
+    return next;
+  });
   const firstOutside = shown.find((file) => file.workspacePath === null);
   return <div className="changes-card" data-testid="turn-changes">
     <header>
@@ -95,11 +102,11 @@ export function TurnChanges({ turn }: { readonly turn: TurnView }) {
       {shown.map((file) => (
         <Fragment key={file.path}>
           {file === firstOutside && outside && <p className="diff-root muted" data-testid="turn-changes-outside">작업 폴더 밖 · {outside}</p>}
-          <TurnFileRow file={file} scope={scope} remote={remote} />
+          <TurnFileRow file={file} scope={scope} remote={remote} open={opened.has(file.path)} onOpen={(open) => setOpen(file.path, open)} />
         </Fragment>
       ))}
-      {folds && <button type="button" className="ghost diff-fold" aria-expanded={all} onClick={() => setAll(!all)} data-testid="turn-changes-fold">
-        {all ? "접기" : `나머지 ${files.length - SHOWN_FILES}개 파일 보기`}
+      {folds && <button type="button" className="ghost diff-fold" aria-expanded={hidden === 0} onClick={() => { setAll(hidden > 0); if (hidden === 0) setOpened(new Set()); }} data-testid="turn-changes-fold">
+        {hidden === 0 ? "접기" : `나머지 ${hidden}개 파일 보기`}
       </button>}
     </div>
   </div>;
