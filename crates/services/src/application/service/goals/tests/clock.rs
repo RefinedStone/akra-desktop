@@ -187,19 +187,33 @@ fn a_look_before_the_next_probe_does_not_use_the_budget() {
 }
 
 #[test]
-fn a_used_up_budget_waits_for_a_person_even_when_the_answer_ends() {
+fn a_used_up_budget_still_collects_the_end_of_the_same_request() {
     let journal = Journal::default();
     let mut driver = Driver::default();
     ready(&journal, &mut driver);
     let host = service(&journal);
     host.tick(&mut driver, 12).unwrap();
     let mut book = journal.load().unwrap();
+    book.goals[0].reconnects = RECONNECT_LIMIT;
+    // A journal before #3735 stored this value and never looked again.
     book.goals[0].probe_after = Some(i64::MAX);
     journal.save(&mut book).unwrap();
-    report(&mut driver, "T1", "done", "ready");
+    driver.host_evidence = HostEvidence::Unknown;
+    driver.lost = true;
     let wait = host.advance(&mut driver, 13).unwrap().wait.unwrap();
     assert_eq!(wait, Duration::from_secs(30));
-    assert!(item(&journal).active.is_some());
+    let held = item(&journal);
+    assert_eq!(held.probe_after, Some(600_013));
+    host.advance(&mut driver, 14).unwrap();
+    assert_eq!(item(&journal), held, "an early look keeps only an end");
+
+    driver.lost = false;
+    driver.host_evidence = HostEvidence::Settled;
+    report(&mut driver, "T1", "done", "ready");
+    host.tick(&mut driver, 15).unwrap();
+    let goal = item(&journal);
+    assert_eq!((goal.index, goal.probes, goal.reconnects), (1, 0, 0));
+    assert_eq!(driver.sends.len(), 2, "the ended request is not sent again");
 }
 
 #[test]

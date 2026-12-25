@@ -304,10 +304,25 @@ pub struct ExecutionIntent {
 /// Automatic follow-ups per step in full automation. A manual goal keeps one of each.
 pub const AUTO_FOLLOWUPS: u8 = 3;
 
+/// Regular checks of an unknown execution per step.
+pub const PROBE_LIMIT: u16 = 256;
+pub const RECONNECT_LIMIT: u8 = 12;
+
 impl Goal {
     /// Automatic resumes, and automatic repairs, allowed for the current step.
     pub fn followup_limit(&self) -> u8 {
         if self.auto { AUTO_FOLLOWUPS } else { 1 }
+    }
+
+    /// Journals before #3735 stored `i64::MAX` for a used-up budget. That goal is due now.
+    pub fn next_probe_at(&self) -> Option<i64> {
+        self.probe_after.filter(|at| *at != i64::MAX)
+    }
+
+    /// The regular checks of this step are used up. Reads go on, only less often (#3735).
+    pub fn probes_spent(&self) -> bool {
+        self.probes >= PROBE_LIMIT
+            || (self.host_evidence != HostEvidence::Active && self.reconnects >= RECONNECT_LIMIT)
     }
 
     pub fn holds_slot(&self) -> bool {

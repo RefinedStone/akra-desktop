@@ -271,8 +271,8 @@ impl GoalService {
         if let Some(items) = view["goals"].as_array_mut() {
             for (goal, item) in book.goals.iter().rev().zip(items) {
                 item["capacity"] = wire::capacity(executor.capacity(&goal.thread_id, now));
-                item["remaining"] = json!({"probes":256u16.saturating_sub(goal.probes),
-                    "reconnects":12u8.saturating_sub(goal.reconnects),
+                item["remaining"] = json!({"probes":PROBE_LIMIT.saturating_sub(goal.probes),
+                    "reconnects":RECONNECT_LIMIT.saturating_sub(goal.reconnects),
                     "resumes":goal.followup_limit().saturating_sub(goal.resumes),
                     "repairs":goal.followup_limit().saturating_sub(goal.repairs)});
                 if goal.host_evidence != HostEvidence::Legacy
@@ -460,8 +460,8 @@ impl GoalService {
             return Ok(());
         }
         if let Some(g) = book.goals.iter_mut().find(|g| g.active.is_some()) {
-            let early = !g.stop_requested && g.probe_after.is_some_and(|at| now < at);
-            if g.phase == Phase::Paused || early && g.probe_after == Some(i64::MAX) {
+            let early = !g.stop_requested && g.next_probe_at().is_some_and(|at| now < at);
+            if g.phase == Phase::Paused {
                 return Ok(());
             }
             // Full automation sends a step again once when the page refused its model before
@@ -536,7 +536,7 @@ impl GoalService {
             g.phase == Phase::Queued
                 && g.process_unconfirmed
                 && g.active.is_none()
-                && g.probe_after.is_none_or(|at| at <= now)
+                && g.next_probe_at().is_none_or(|at| at <= now)
         }) {
             reconciliation::recheck_queue(executor, g, now);
             return self.save(&mut book);

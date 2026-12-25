@@ -715,8 +715,19 @@ fn managed_recovery_exhaustion_never_replays_a_lost_turn() {
     }
     let held = item(&journal);
     assert_eq!(held.reconnects, 12);
-    assert_eq!(held.recovery.unwrap().next_action, RecoveryAction::Confirm);
+    let status = held.recovery.unwrap();
+    assert_eq!(status.next_action, RecoveryAction::Confirm);
+    let slow = held.probe_after.expect("the slow check");
+    assert_eq!(status.next_check_at, Some(slow));
+    assert_eq!(slow, 12 * 61_000 + 600_000);
     assert_eq!(held.phase, Phase::Uncertain);
+
+    for index in 0..300 {
+        let now = slow + index * 600_000;
+        service(&journal).tick(&mut driver, now).unwrap();
+        assert_eq!(item(&journal).probe_after, Some(now + 600_000));
+    }
+    assert_eq!(item(&journal).phase, Phase::Uncertain);
     assert_eq!(driver.sends.len(), 2);
 }
 #[test]

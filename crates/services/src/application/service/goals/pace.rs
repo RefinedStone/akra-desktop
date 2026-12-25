@@ -66,8 +66,8 @@ fn next_check_at(g: &Goal, may_send: bool, now: i64) -> Option<i64> {
     if g.active.is_some() {
         return match g.phase {
             Phase::Paused => None,
-            // The budget is used up: only a person checks this request again.
-            _ if g.probe_after == Some(i64::MAX) && !g.stop_requested => None,
+            // The budget is used up: the slow check waits for its time.
+            _ if g.probes_spent() && !g.stop_requested => g.next_probe_at().or(observe),
             _ => observe,
         };
     }
@@ -79,7 +79,7 @@ fn next_check_at(g: &Goal, may_send: bool, now: i64) -> Option<i64> {
             .as_ref()
             .and_then(|record| record.next_check_at),
         Phase::Verify if confirms_step(g) || rechecks_processes(g) => observe,
-        Phase::Queued if g.process_unconfirmed => g.probe_after.or(observe),
+        Phase::Queued if g.process_unconfirmed => g.next_probe_at().or(observe),
         Phase::Queued if may_send => observe,
         _ => None,
     }
