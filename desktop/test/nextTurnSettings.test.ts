@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MODEL_LIST_TIMEOUT_MS, NEW_THREAD, NextTurnSettingsController, matchingSandboxChoice } from "../src/renderer/session/nextTurnSettings";
+import { MODEL_LIST_TIMEOUT_MS, NEW_THREAD, NextTurnSettingsController, TERMINAL_SETTINGS, matchingSandboxChoice } from "../src/renderer/session/nextTurnSettings";
 
 const model = (name = "model-a", efforts = ["low", "high"]) => ({
   model: name, displayName: name.toUpperCase(), hidden: false,
@@ -24,6 +24,21 @@ describe("next turn model settings", () => {
     settings.setModel("t", "model-b");
     expect(settings.prepare("t").params).toEqual({ model: "model-b", effort: "future-effort" });
     expect(() => settings.setEffort("t", "invented")).toThrow("지원하는");
+    settings.dispose();
+  });
+
+  it("follows the terminal without the effort of the list, which can be old, and sends one that a person chose", async () => {
+    const settings = new NextTurnSettingsController(vi.fn().mockResolvedValue(page([model(TERMINAL_SETTINGS, ["xhigh", "low"]), model("opus", ["high", "low"])])));
+    settings.connectionChanged(true);
+    settings.observeSnapshot("t", "opus", "low");
+    await settings.refresh();
+    settings.setModel("t", TERMINAL_SETTINGS);
+    expect(settings.snapshot("t").draft).toEqual({ model: TERMINAL_SETTINGS, effort: "xhigh" });
+    expect(settings.prepare("t").params).toEqual({ model: TERMINAL_SETTINGS });
+    settings.setEffort("t", "low");
+    expect(settings.prepare("t").params).toEqual({ model: TERMINAL_SETTINGS, effort: "low" });
+    settings.setModel("t", "opus");
+    expect(settings.prepare("t").params).toEqual({ model: "opus", effort: "high" });
     settings.dispose();
   });
 

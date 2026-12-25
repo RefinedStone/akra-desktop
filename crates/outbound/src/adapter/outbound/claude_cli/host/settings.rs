@@ -102,28 +102,23 @@ impl TerminalSettings {
         }
     }
 
-    /// 요청이 고른 값을 대화에 고정한다.
-    pub(super) fn choose(&self, thread: &mut ThreadRecord, params: &Value) -> Result<(), String> {
+    /// 요청이 고른 값을 대화에 고정한다. 모델을 고르면 전에 고정한 수준은 없어진다.
+    pub(super) fn choose(thread: &mut ThreadRecord, params: &Value) -> Result<(), String> {
         let refused = |name: &str, value: &str| {
             format!("the Claude host does not support the {name} `{value}`")
         };
-        let model = params["model"].as_str();
-        let effort = params["effort"].as_str();
-        if let Some(model) = model {
+        if let Some(model) = params["model"].as_str() {
             if model != TERMINAL && !MODELS.iter().any(|(id, _)| *id == model) {
                 return Err(refused("model", model));
             }
             thread.chosen_model = Some(model.to_string()).filter(|model| model != TERMINAL);
             thread.chosen_effort = None;
         }
-        if let Some(effort) = effort {
+        if let Some(effort) = params["effort"].as_str() {
             if !EFFORTS.contains(&effort) {
                 return Err(refused("effort", effort));
             }
-            // 화면은 모델을 고르면 목록이 준 그 모델의 기본 수준을 함께 보낸다. 사람이 고른 수준이 아니다.
-            if model != Some(TERMINAL) || effort != self.listed_effort() {
-                thread.chosen_effort = Some(effort.to_string());
-            }
+            thread.chosen_effort = Some(effort.to_string());
         }
         Ok(())
     }
