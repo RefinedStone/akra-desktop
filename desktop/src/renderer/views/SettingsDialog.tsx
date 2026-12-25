@@ -5,6 +5,7 @@ import type { AuxiliaryKindUsage, AuxiliaryUsageSnapshot, TokenObservation } fro
 
 import { type AppSettings, DEFAULT_SETTINGS, type FontArea, type KeepAwakeMode, MAX_FONT_PX, MIN_FONT_PX, type NotificationMode } from "../../shared/settings";
 import { Icon, type IconName } from "../design/icons";
+import { keepTabInside } from "../design/Overlay";
 import type { RepositoryExtensions } from "../extensions/repositoryExtensions";
 import { extensionPanels, panelForExtension } from "../extensions/registry";
 import { CLAUDE_HOST } from "../session/desktopSession";
@@ -481,17 +482,7 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
   return (
     <dialog ref={dialog} className="settings-modal" aria-label="설정" aria-modal="true"
       onCancel={event => { event.preventDefault(); close(); }}
-      onKeyDown={event => {
-        if (event.key !== "Tab" || event.defaultPrevented) return;
-        const items = [...event.currentTarget.querySelectorAll<HTMLElement>(
-          "button, input, select, textarea, a[href], summary, [tabindex]",
-        )].filter(item => !item.matches(":disabled") && item.tabIndex >= 0 && item.getClientRects().length);
-        const first = items[0], last = items.at(-1);
-        if (first && last && document.activeElement === (event.shiftKey ? first : last)) {
-          event.preventDefault();
-          (event.shiftKey ? last : first).focus();
-        }
-      }}>
+      onKeyDown={keepTabInside}>
       <div className="dialog settings" data-testid="settings">
         <header style={{ "--bar-scale": barScale } as React.CSSProperties}>
           <strong>설정</strong>
