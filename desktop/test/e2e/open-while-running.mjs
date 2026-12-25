@@ -105,6 +105,12 @@ try {
   await output.getByText("new line 2").waitFor();
   await frames(3);
   assert.equal((await place(output)).top, 40, "the output stays where the person reads");
+  await output.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await frames(3);
+  gateway.sendAppServerNotification("item/completed", { threadId: listed.id, turnId: "turn-1", completedAtMs: 2, item: { ...command, status: "completed", exitCode: 0, aggregatedOutput: `${command.aggregatedOutput}\nlast line` } });
+  await output.getByText("last line").waitFor();
+  await frames(3);
+  assert.ok((await place(output)).left <= 2, "the last lines are on the screen when the command ends");
   console.log("PASS the output of a running command follows its end");
 
   for (const [name, side] of [["broken", "left"], ["good", "top"]]) {

@@ -198,8 +198,8 @@ describe("turnBlocks", () => {
   });
 
   it("keeps the stored output and error for the open card (#2378)", () => {
-    expect(stepDetail(command("c", { aggregatedOutput: "1 failed", exitCode: 1 }))).toEqual({ output: "$ npm test\n1 failed", error: "종료 코드 1" });
-    expect(stepDetail(command("c", { exitCode: 0 }))).toEqual({ output: "$ npm test", error: null });
+    expect(stepDetail(command("c", { aggregatedOutput: "1 failed", exitCode: 1 }))).toEqual({ command: "npm test", output: "1 failed", error: "종료 코드 1" });
+    expect(stepDetail(command("c", { exitCode: 0 }))).toEqual({ command: "npm test", output: null, error: null });
     const mcp = item({ type: "mcpToolCall", id: "m", server: "notion", tool: "search", status: "failed", result: null, error: { message: "timeout" } }) as StepItem;
     expect(stepDetail(mcp)).toEqual({ output: null, error: "timeout" });
     expect(stepDetail(item({ type: "fileChange", id: "f", changes: [], status: "completed" }) as StepItem)).toEqual({ output: null, error: null });
