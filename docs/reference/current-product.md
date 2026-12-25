@@ -1602,6 +1602,11 @@ The Gateway records the external documents that a thread mentions, without a mod
   than 20 lines or 2,000 characters shows its first 12 lines until the user clicks "모두 보기". A search in the conversation unfolds it.
   Enter and Shift + Enter go through every place in a turn and then to the next turn; the count shows both ("턴 1/3 · 2/4"). A place
   at the side of a wide table or of a long line of code comes into view.
+  Questions from the model (`request_user_input_async`): the model asks and works on, so later steps push its question away. Desktop
+  keeps each question without an answer above the composer, with its suggested answers and a field for a written one. The first
+  suggestion is chosen; "답 보내기" sends the same text as the Codex CLI, as a steer while the turn runs. "나중에" folds the card. The card
+  leaves when the answer is sent or a new turn starts. An answer from any Codex client shows as the answer and its question
+  (`desktop/src/shared/questionReply.ts`).
   The search covers the turns that Desktop has read. When older turns are not read yet, it says so, and Enter or
   "이전 턴에서 찾기" reads them page by page until the text is found.
   Desktop also reads the next older page when the user scrolls up near the first turn that it has read, and keeps the text
