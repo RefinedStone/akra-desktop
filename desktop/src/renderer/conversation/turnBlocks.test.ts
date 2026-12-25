@@ -63,12 +63,13 @@ describe("steps of a Claude conversation", () => {
   });
 
   it("shows what Claude asked and the answers of the person outside the work", () => {
-    const ask = (questions: string[], result?: string) => ({ type: "dynamicToolCall", id: "q", namespace: null, tool: "AskUserQuestion", status: "completed",
+    const ask = (questions: string[], result?: string, success = true) => ({ type: "dynamicToolCall", id: "q", namespace: null, tool: "AskUserQuestion", status: "completed", success,
       arguments: { questions: questions.map((question) => ({ question, header: "h", options: [] })) }, contentItems: result === undefined ? null : [{ type: "inputText", text: result }] }) as unknown as ThreadItem;
     const answers = (item: ThreadItem) => groupWork(turnBlocks([run("r1"), item, run("r2")])).map((block) => block.type === "asked" ? block.questions : block.type);
     expect(answers(ask(["Which?", "When?"], 'Your questions have been answered: "Which?"="the "old" one, "A"", "When?"="Now. Go". You can now continue.')))
       .toEqual(["work", [{ question: "Which?", answer: 'the "old" one, "A"' }, { question: "When?", answer: "Now. Go" }], "work"]);
-    expect(answers(ask(["Which?"], "The user doesn't want to proceed."))).toEqual(["work", [{ question: "Which?", answer: null }], "work"]);
+    expect(answers(ask(["Which?"], "The user doesn't want to proceed.", false))).toEqual(["work", [{ question: "Which?", answer: null }], "work"]);
+    expect(answers(ask(["Which?"], "Answers of a later version: A"))).toEqual(["work"]);
     expect(answers(ask(["Which?"]))).toEqual(["work", [{ question: "Which?", answer: null }], "work"]);
     expect(answers(ask([], "text"))).toEqual(["work"]);
   });
