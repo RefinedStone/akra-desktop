@@ -265,11 +265,11 @@ function dotRowNote(dot: DotRow, mark: ThreadMark): string {
   return mark === "running" ? "답하는 중…" : "";
 }
 
-function RemoteThreadRow({ thread, selected, onOpen, testId, title, folder }: { thread: WorkspaceThread; selected: boolean; onOpen(): void; testId: string; title: string; folder?: string | undefined }) {
+function RemoteThreadRow({ thread, mark = "idle", selected, onOpen, testId, title, folder }: { thread: WorkspaceThread; mark?: ThreadMark; selected: boolean; onOpen(): void; testId: string; title: string; folder?: string | undefined }) {
   return (
     <li className="thread-row">
       <button type="button" className={selected ? "thread selected" : "thread"} onClick={onOpen} title={title} data-testid={testId}>
-        <StatusMark mark="idle" />
+        <StatusMark mark={mark} />
         <span className="thread-text">
           <span className="thread-title">{thread.title}</span>
           {thread.execution && <span className="thread-sub" data-testid="remote-thread-execution">{executionText(thread.execution)}</span>}
@@ -469,7 +469,8 @@ function useToolHostChoice(host: string, connected: boolean, load?: LoadToolHost
 const REMOTE_THREADS_SHOWN = 5;
 
 function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts, onReload }: { host: string; onOpenThread(host: string, threadId: string): void; onStartThread?: StartRemoteThread; onLoadToolHosts?: LoadToolHosts; onReload(host: string): Promise<void> }) {
-  const { phase, problem, threads, openThreadId, showing } = useRemoteHost(host);
+  const { useStore, phase, problem, threads, openThreadId, showing } = useRemoteHost(host);
+  const marks = useThreadMarks(useStore);
   const [open, setOpen] = useState(true);
   const [starting, setStarting] = useState(false);
   const [all, setAll] = useState(false);
@@ -480,7 +481,7 @@ function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts, onR
   const cloudThreads = useMemo(() => threads.filter((thread) => thread.agentThread !== true), [threads]);
   const groups = useMemo(() => executionGroups(cloudThreads), [cloudThreads]);
   const row = (thread: WorkspaceThread & { cwd: string }) => (
-    <RemoteThreadRow key={thread.id} thread={thread} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-thread-entry" folder={claude ? folderName(thread.cwd) : undefined}
+    <RemoteThreadRow key={thread.id} thread={thread} mark={threadMark(thread, marks)} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-thread-entry" folder={claude ? folderName(thread.cwd) : undefined}
       title={claude ? thread.cwd : onStartThread ? `원격 호스트 ${host} 의 대화 (제한된 쓰기)` : "사용자가 만든 클라우드 대화 (읽기 전용)"} />
   );
   const access = onStartThread ? "제한된 쓰기" : "읽기 전용";

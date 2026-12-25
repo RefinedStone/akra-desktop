@@ -61,7 +61,7 @@ import type { PromptSource } from "./session/nextPrompt";
 import { reconcileRemoteSessions } from "./session/remoteSessions";
 import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
 import { showsLocalConversation, useLocalStore, useShownFolder } from "./session/localConversation";
-import { ConversationStoreContext, desktopSessionStore, openThreadCwd, openThreadTitle, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
+import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openThreadCwd, openThreadTitle, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
 import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, handOffToNewThread, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
@@ -536,7 +536,9 @@ export function App() {
   // 실행 중인 턴이 있는지 main 에 알린다. main 이 "일할 때만 잠자기 방지"에 쓴다 (plan 26 W5).
   // 접속이 끊기면 턴의 상태를 알 수 없다. 그때는 일하는 중으로 치지 않는다: 잠자기 방지가 켜진 채로 남지 않는다.
   const activeThreads = useDesktopStore((state) => state.connection?.phase === "connected" ? state.activeThreadIds : null);
-  useEffect(() => window.akra.settings.reportWorking(Boolean(activeThreads?.length), activeThreads), [activeThreads]);
+  const claudeThreads = remoteHostStore(CLAUDE_HOST)((state) => state.connection?.phase === "connected" ? state.activeThreadIds : null);
+  useEffect(() => window.akra.settings.reportWorking(Boolean(activeThreads?.length || claudeThreads?.length), activeThreads && [...activeThreads, ...claudeThreads ?? []]),
+    [activeThreads, claudeThreads]);
   useAttentionSignals();
   useEffect(keepFolder, []);
   // 프로젝트(열린 스레드의 폴더)가 바뀌면 이 창이 연 로컬 복원본을 다시 잠근다 (#2427).
@@ -1006,25 +1008,33 @@ export function App() {
             event.arbiter ? (event.arbiter.outcome === "applied" ? "arbiter_applied" : "arbiter_waiting") : event.reminderId !== undefined,
             () => isCurrentIssueDecisionAttention(useDesktopStore.getState(), event));
         }
-        for (const event of attentionEvents(previous, state)) {
-          const title = state.folders.flatMap((folder) => folder.threads).find((thread) => thread.id === event.threadId)?.title ?? "Akra";
-          notifyOs(title, ATTENTION_TEXT[event.kind], () => {
-            openThread(event.threadId);
-            // 창이 뒤에 있는 동안 끝난 턴은 읽지 않음이 아니다. 알림을 누른 사람은 그 답을 보러 왔다.
-            if (event.kind === "finished") useDesktopStore.setState({ showAnswer: true });
-          }, `akra:${event.kind}:${event.threadId}`);
-        }
       }),
-    [openThread],
+    [],
   );
+  useEffect(() => {
+    const notifyThreads = (store: DesktopStore, open: (threadId: string) => void) => store.subscribe((state, previous) => {
+      for (const event of attentionEvents(previous, state)) {
+        const title = state.folders.flatMap((folder) => folder.threads).find((thread) => thread.id === event.threadId)?.title ?? "Akra";
+        notifyOs(title, ATTENTION_TEXT[event.kind], () => {
+          open(event.threadId);
+          // 창이 뒤에 있는 동안 끝난 턴은 읽지 않음이 아니다. 알림을 누른 사람은 그 답을 보러 왔다.
+          if (event.kind === "finished") store.setState({ showAnswer: true });
+        }, `akra:${event.kind}:${event.threadId}`);
+      }
+    });
+    const stops = [notifyThreads(useDesktopStore, openThread), notifyThreads(remoteHostStore(CLAUDE_HOST), (threadId) => openRemoteThread(CLAUDE_HOST, threadId))];
+    return () => stops.forEach((stop) => stop());
+  }, [openThread, openRemoteThread]);
 
   // 대화가 화면에 있는지 저장소에 알린다. 다른 보기에 있는 동안 끝난 턴은 읽지 않음이 된다. 대화로 돌아오면 지운다.
   useEffect(() => {
-    const threadVisible = view === "thread" && !panelMaximized;
-    useDesktopStore.setState({ threadVisible });
-    const { openThreadId, readThread } = useDesktopStore.getState();
-    if (threadVisible && openThreadId) readThread(openThreadId);
-  }, [view, panelMaximized]);
+    for (const [store, shown] of [[useDesktopStore, view === "thread"], [remoteHostStore(CLAUDE_HOST), view === "remote" && remoteHost === CLAUDE_HOST]] as const) {
+      const threadVisible = shown && !panelMaximized;
+      store.setState({ threadVisible });
+      const { openThreadId, readThread } = store.getState();
+      if (threadVisible && openThreadId) readThread(openThreadId);
+    }
+  }, [view, remoteHost, panelMaximized]);
 
   /** 업무 패널이 만든 글을 새 스레드 화면의 입력창에 채운다. 폴더는 열린 스레드의 것을 먼저 고른다. 보내기는 사용자가 한다. */
   const openIssueConversation = async () => {

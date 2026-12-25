@@ -190,14 +190,14 @@ let appSettings = loadAppSettings(appSettingsPath);
 let agentUiSettingsRevision = 0;
 
 /** 실행 중인 턴이 있다고 알린 창(webContents id)이다. */
-const workingWindows = new Map<number, ReadonlySet<string>>();
+const workingWindows = new Map<number, ReadonlySet<string> | null>();
 const queuedByWindow = new Map<number, number>();
 /** 저장하지 않은 이슈 글이 있다고 알린 창(webContents id)이다. 글은 받지 않는다. */
 const unsavedWindows = new Set<number>();
 const exitGuard = new DesktopExitGuard(owner => ({
   reservations: queuedByWindow.get(owner) ?? 0,
   unsaved: unsavedWindows.has(owner),
-  browser: browserAgents.exitThreads(owner, workingWindows.get(owner)),
+  browser: browserAgents.exitThreads(owner, workingWindows.get(owner) ?? undefined),
   ui: agentUi.pendingThreads(owner, thread => browserAgents.lastUiOwner(owner, thread)),
   cli: desktopAgentPairing.hasPendingWork(owner),
   terminals: terminals.openCountOf(owner),
@@ -875,6 +875,8 @@ ipcMain.handle(IPC_CHANNELS.answerMediaUrl, (_event, folder: unknown, path: unkn
 // 앱 창의 세션에만 있다. 브라우저 패널의 페이지는 다른 세션을 쓴다.
 protocol.registerSchemesAsPrivileged([{ scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, stream: true } }]);
 void app.whenReady().then(() => protocol.handle(MEDIA_SCHEME, serveAnswerMedia));
+// 숨긴 창은 시험이다. 사용자의 화면에 진짜 알림을 띄우지 않는다. 다른 권한은 기본값(허용)과 같다.
+if (HIDDEN_WINDOWS) void app.whenReady().then(() => session.defaultSession.setPermissionCheckHandler((_contents, permission) => permission !== "notifications"));
 
 async function openInEditor(target: string, line?: number): Promise<void> {
   // 처리기가 없으면 OS 가 앱 선택 창을 띄우고 `openExternal` 은 성공으로 끝난다. 그래서 먼저 등록 여부를 본다.
@@ -1207,7 +1209,8 @@ ipcMain.on(IPC_CHANNELS.reportWorking, (event, working: unknown, threads: unknow
   browserAgents.reportActivity(event.sender.id, active ?? workingWindows.get(event.sender.id) ?? null);
   if (working === true) {
     if (!workingWindows.has(event.sender.id)) vaultRestores.lockAll("agent_working");
-    workingWindows.set(event.sender.id, active ?? new Set());
+    // null 이면 Codex 의 목록을 모르고 Claude 만 일한다. 그때는 마지막으로 안 상태를 쓴다.
+    workingWindows.set(event.sender.id, active);
   } else {
     workingWindows.delete(event.sender.id);
   }
