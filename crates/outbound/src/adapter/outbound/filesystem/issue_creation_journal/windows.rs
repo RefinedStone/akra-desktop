@@ -114,7 +114,7 @@ impl IssueCreationJournalTransaction for Transaction {
         let mut records = read_records(&tx)?;
         verify_workspace(&records, &self.workspace)?;
         upsert(&mut records, &self.workspace, record)?;
-        let body = encode_records(&records)?;
+        let body = encode_records(&mut records)?;
         if tx.execute(
             "UPDATE issue_creation_journal SET payload = ?1 WHERE id = 1",
             params![body],

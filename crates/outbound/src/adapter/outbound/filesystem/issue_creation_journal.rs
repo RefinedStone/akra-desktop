@@ -231,7 +231,7 @@ mod unix {
         fn save(&mut self, record: &IssueCreationIntentRecord) -> Result<()> {
             let mut records = self.read_records()?;
             upsert(&mut records, &self.workspace, record)?;
-            let body = encode_records(&records)?;
+            let body = encode_records(&mut records)?;
             self.verify_identity()?;
             // This transaction owns the cross-process lease. Preserve secure_fs's anchored
             // anti-alias and durability guarantees without taking a second mutation lock.

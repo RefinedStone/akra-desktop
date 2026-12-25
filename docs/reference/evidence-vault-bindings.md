@@ -142,5 +142,13 @@ newlines. If the record set still exceeds this limit after safe compaction, the 
 and the previous records are preserved. This limit applies to serialized records; it does not cap
 the physical allocation of the SQLite database file.
 
+## Creation journal retention
+
+The journal of new issues has the same limit of 8 MiB. When a save does not fit, Akra drops the
+approved text of old issues that are confirmed and have a final restore link, and of attempts that
+never left the computer. It keeps their issue identity, approved hash, and order. The newest attempt
+of each repository and each attempt with an unknown result keep their text. If the records still do
+not fit, the save is rejected and the previous records stay.
+
 For scoped ciphertext retention and explicit issue deletion, see
 [local Vault maintenance](evidence-vault-maintenance.md).
