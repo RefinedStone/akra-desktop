@@ -78,8 +78,9 @@ try {
 
   heldTitle = Promise.withResolvers();
   await (await menuItem()).click();
-  // 기다리는 동안 다른 대화를 열면 이 대화는 짧은 목록에서 빠진다. 후보가 오면 그 줄이 돌아온다.
+  // 기다리는 동안 다른 대화를 열면 이 대화는 포인터가 떠날 때 짧은 목록에서 빠진다. 후보가 오면 그 줄이 돌아온다.
   await page.getByTestId("thread-entry").filter({ hasText: "새 대화 5" }).click();
+  await page.mouse.move(900, 400);
   await entry.waitFor({ state: "detached", timeout: 10_000 });
   const input = page.getByTestId("thread-rename-input");
   heldTitle.resolve();
