@@ -15,6 +15,7 @@ import { useDesktopStore } from "../session/desktopStore";
 import { showsLocalConversation, useLocalStore } from "../session/localConversation";
 import { openTerminal, toast, useUiStore } from "../session/uiStore";
 import { type ActionLock, BranchCommits, type BranchState } from "./BranchCommits";
+import { canCommitHere, CommitForm } from "./CommitForm";
 import { DiffCounts } from "./DiffView";
 import { setDiffStyle, useDiffStyle } from "./diffStyle";
 import { GitHubHandoff } from "./GitHubHandoff";
@@ -338,7 +339,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const progress = deliveryProgress(tree);
   const next = progress?.next;
   const unreviewed = files?.find(file => !file.directory && !tree.review.reviewed.has(file.path));
-  const focusPublish = (kind: "push" | "pr") => section.current?.querySelector<HTMLElement>(`[data-delivery-action="${kind}"]`)?.focus();
+  const focusPublish = (kind: "commit" | "push" | "pr") => section.current?.querySelector<HTMLElement>(`[data-delivery-action="${kind}"]`)?.focus();
   const prUrl = progress?.pr?.url;
   const headOid = progress?.pr?.headOid;
   const canHandOff = view === "thread" && threadId && prUrl && headOid && progress?.pr?.state === "OPEN";
@@ -347,7 +348,9 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
     nextAction = <button type="button" className="button"
       onClick={() => openAkraReference({ kind: "review", path: unreviewed.path }, "user", useUiStore.getState().reviewFolder)}>안 본 파일 열기</button>;
   } else if (next?.id === "commit") {
-    nextAction = <button type="button" className="button" onClick={() => openTerminal(cwd)}>커밋할 터미널 열기</button>;
+    nextAction = result?.ok && canCommitHere(result)
+      ? <button type="button" className="button" disabled={busy} onClick={() => focusPublish("commit")}>커밋 메시지로 이동</button>
+      : <button type="button" className="button" onClick={() => openTerminal(cwd)}>커밋할 터미널 열기</button>;
   } else if (next?.id === "push" && progress?.pushAvailable) {
     nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("push")}>push 버튼으로 이동</button>;
   } else if (next?.id === "pr" && progress?.prAvailable) {
@@ -398,6 +401,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
         <WorkingTreeFiles key={tree.generation} files={files} cwd={cwd} git={git} lock={{ busy, setBusy }} review={tree.review}
           view={reviewView} collapses={collapses} onSource={(source) => setReviewView((view) => ({ ...view, source }))} onChanged={() => tree.refresh(false)} />
       )}
+      <CommitForm key={cwd} cwd={cwd} status={result?.ok ? result : null} git={git} lock={{ busy, setBusy }} onChanged={() => tree.refresh(false)} />
       <BranchCommits cwd={cwd} state={tree.branch} git={git} lock={{ busy, setBusy }} onChanged={() => tree.refresh()} onOpenUrl={onOpenUrl} />
       {children}
     </section>

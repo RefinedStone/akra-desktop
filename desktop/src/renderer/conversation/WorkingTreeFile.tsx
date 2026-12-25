@@ -11,7 +11,7 @@ import { DiffBody, DiffCounts, selectablePatch } from "./DiffView";
 import { HunkChanges } from "./HunkChanges";
 import { SnapshotDiffView } from "./SnapshotDiffView";
 
-export type GitAccess = Pick<AkraBridge, "gitStatus" | "gitRoots" | "gitFileDiff" | "gitDiffContext" | "gitFileAction" | "gitOpenFile" | "gitBranchSummary" | "gitCommitDiff" | "gitPush" | "gitCreatePullRequest" | "gitOperator" | "gitHunks" | "gitHunkAction">;
+export type GitAccess = Pick<AkraBridge, "gitStatus" | "gitRoots" | "gitFileDiff" | "gitDiffContext" | "gitFileAction" | "gitOpenFile" | "gitBranchSummary" | "gitCommitDiff" | "gitStageAll" | "gitCommit" | "gitPush" | "gitCreatePullRequest" | "gitOperator" | "gitHunks" | "gitHunkAction">;
 
 type FileState = { phase: "loading" } | { phase: "loaded"; diff: DiffFile | null; note: string | null; snapshot?: GitDiffSnapshot; source?: GitDiffSource } | { phase: "failed"; message: string };
 

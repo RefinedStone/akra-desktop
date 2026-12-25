@@ -51,6 +51,7 @@ import { chatLeaseHome, observeDelegation } from "./hostLeaseState";
 import { CHAT_CONVERSATION } from "../shared/delegatedChat";
 import { isDotsCloudEnabled, setDotsCloudEnabled } from "./dotsSettings";
 import { readBranchSummary, readCommitDiff, readGitHubRepository } from "./gitBranch";
+import { commitStaged, stageAll } from "./gitCommit";
 import { executePullRequest, executePush, planPullRequest, planPush } from "./gitPublish";
 import { executeGitHunkPlan, planGitHunkAction, readGitHunks } from "./gitHunks";
 import { readAnswerDocument, readAnswerImage, resolveAnswerFile } from "./answerFile";
@@ -841,6 +842,8 @@ ipcMain.handle(IPC_CHANNELS.gitOperator, (event, cwd:unknown, action:unknown, br
   if (!window || !mainWindows.has(window) || !frame || frame !== event.sender.mainFrame || !isAppUrl(frame.url,event.sender)) throw new Error("앱 기본 창에서 요청하십시오.");
   return gitOperator(event,gatewayContext(),{cwd,action,branch});
 });
+ipcMain.handle(IPC_CHANNELS.gitStageAll, (_event, cwd: unknown, stage: unknown) => stageAll(cwd, stage));
+ipcMain.handle(IPC_CHANNELS.gitCommit, (_event, cwd: unknown, message: unknown, staged: unknown) => commitStaged(cwd, message, staged));
 ipcMain.handle(IPC_CHANNELS.gitPush, async (event, cwd: unknown) => {
   const planned = await planPush(cwd);
   if (!planned.ok) return planned;
