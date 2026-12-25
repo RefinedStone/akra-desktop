@@ -848,6 +848,21 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   white-space: pre-wrap;
 }
 
+/* 보냈지만 모델이 아직 읽지 않은 추가 지시이다. 점선은 기록에 아직 없다는 뜻이다. */
+.steer-waiting {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: end;
+  color: var(--text-2);
+  font-size: var(--text-s);
+}
+
+.steer-waiting > .user-message {
+  outline: 1px dashed var(--line-strong);
+  background: transparent;
+  color: var(--text);
+}
+
 .user-message .chip {
   margin-bottom: var(--space-1-half);
   background: var(--bg-elevated);

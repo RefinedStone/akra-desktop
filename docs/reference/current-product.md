@@ -1578,6 +1578,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   server below it (`desktop/src/renderer/conversation/turnEnding.ts`; an error of an unclear kind shows only the server text).
   The last turn also offers "이어서 하기" and "입력 다시 쓰기". Both put text in the draft and send nothing. While app-server
   retries a lost request (`error` with `willRetry`), the running turn shows "서버에 다시 연결하는 중".
+  A message sent to a running turn: app-server records it when the model reads it. Until then the conversation shows it with a
+  dashed line (`clientUserMessageId` finds the recorded one, `desktop/src/renderer/conversation/steers.ts`). If the turn ends
+  first, "입력 다시 쓰기" puts it back in the draft. This window keeps it in memory only.
   First run: the new-thread screen shows the list "시작하기 전에" with the state of the Gateway, Codex, the Codex login and the
   work folder. The list appears only when the Gateway or Codex does not answer, when Codex has no login, or when there is
   neither a thread nor a chosen folder. Desktop reads the login with `account/read` (`refreshToken: false`). "로그인" sends the

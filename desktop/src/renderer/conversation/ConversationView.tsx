@@ -4,6 +4,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { createContext, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { useShallow } from "zustand/react/shallow";
 
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
@@ -28,6 +29,7 @@ import { findTurns, matchRanges } from "./find";
 import { ItemView } from "./ItemView";
 import { Slot } from "../slots";
 import { Markdown } from "./Markdown";
+import { waitingSteers } from "./steers";
 import type { TurnView } from "./transcript";
 import { CONTINUE_PROMPT, turnInput, turnProblem } from "./turnEnding";
 import { activitySummary, advisoryResult, answerText, foldsWork, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, writtenText } from "./turnBlocks";
@@ -341,6 +343,27 @@ function TurnEnding({ turn, onDraft }: { turn: TurnView; onDraft?: ((text: strin
   );
 }
 
+/** 이 턴에 보냈지만 기록에 아직 없는 추가 지시이다. 턴이 끝나도 없으면 모델이 읽지 않은 것이다. */
+function WaitingSteers({ turn, onDraft }: { turn: TurnView; onDraft?: ((text: string) => void) | undefined }) {
+  const steers = useConversationStore(useShallow((state) => waitingSteers(state.steers, state.transcript).filter(({ turnId }) => turnId === turn.id)));
+  const remove = useConversationStore((state) => state.removeSteer);
+  const running = turn.status === "inProgress";
+  return steers.map(({ item }, index) => {
+    const input = turnInput({ items: [item] });
+    return (
+      <div key={item.id} className="steer-waiting" data-testid="steer-waiting">
+        {turnBlocks([item]).map((block) => <Block key={block.id} block={block} turnStatus={turn.status} />)}
+        {!running && <p>모델이 읽기 전에 턴이 끝났습니다.</p>}
+        {running && index === steers.length - 1 && <p>보냈습니다. 모델이 다음 단계에서 읽습니다.</p>}
+        {!running && onDraft && input && (
+          <button type="button" className="button" title="입력창에 글을 넣습니다. 보내지는 않습니다. 이미지와 파일은 다시 붙이세요."
+            onClick={() => { onDraft(input); remove(item.id); }}>입력 다시 쓰기</button>
+        )}
+      </div>
+    );
+  });
+}
+
 const Turn = memo(function Turn({ turn, onDraft }: { turn: TurnView; onDraft?: ((text: string) => void) | undefined }) {
   const blocks = useMemo(() => groupWork(turnBlocks(turn.items)), [turn.items]);
   const fold = foldsWork(turn);
@@ -362,6 +385,7 @@ const Turn = memo(function Turn({ turn, onDraft }: { turn: TurnView; onDraft?: (
         </div>
       )}
       <TurnChanges turn={turn} />
+      <WaitingSteers turn={turn} onDraft={onDraft} />
       {turn.status === "inProgress" && <Working turn={turn} />}
       {(turn.status === "interrupted" || turn.status === "failed") && <TurnEnding turn={turn} onDraft={onDraft} />}
       {turn.status === "completed" && (
@@ -499,6 +523,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
   const closeMenu = useCallback(() => setMenu(null), []);
   const transcript = useConversationStore((state) => state.transcript);
   const transcriptError = useConversationStore((state) => state.transcriptError);
+  const steers = useConversationStore((state) => state.steers);
   const scrollRef = useRef<HTMLElement>(null);
   const conversationStore = useContext(ConversationStoreContext);
   const taskEpoch = useRef(0);
@@ -606,7 +631,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
     if (followBottom.current && turns.length > 0) {
       virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
     }
-  }, [transcript, turns, virtualizer]);
+  }, [transcript, turns, steers, virtualizer]);
 
   // 대화 안 찾기이다 (plan 26 R1). 기록에서 찾은 턴으로 스크롤하고, 화면에 그린 턴 안의 글에 표시한다.
   const findOpen = useUiStore((state) => state.findOpen);

@@ -223,6 +223,7 @@ function sessionStore() {
         (approval) => String(approval.requestId) !== String(requestId),
       );
     },
+    addSteer: () => undefined,
     clearApprovals: () => {
       snapshot.pendingApprovals = [];
     },
