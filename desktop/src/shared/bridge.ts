@@ -363,7 +363,7 @@ export interface GitChangedFile {
 }
 
 export type GitStatusResult =
-  | { ok: true; branch: string | null; files: GitChangedFile[]; truncated: boolean }
+  | { ok: true; branch: string | null; files: GitChangedFile[]; truncated: boolean; /** 브랜치, HEAD, 스테이지한 내용의 지문이다. */ stagedId?: string }
   | { ok: false; message: string };
 
 /** 파일 하나에 하는 git 동작이다. `discard` 는 변경을 버린다 (되돌릴 수 없다). */
@@ -537,8 +537,8 @@ export interface AkraBridge {
   gitFileAction(cwd: string, action: GitFileAction, path: string): Promise<GitActionResult>;
   /** 바뀐 파일을 모두 스테이지한다. `stage` 가 false 이면 모두 취소한다. 작업 파일은 바꾸지 않는다. */
   gitStageAll(cwd: string, stage: boolean): Promise<GitStageAllResult>;
-  /** 스테이지한 변경을 커밋한다. `staged` 는 화면이 보여 준 경로이다. 지금과 다르면 main 이 거절한다. */
-  gitCommit(cwd: string, message: string, staged: readonly string[]): Promise<GitCommitResult>;
+  /** 스테이지한 변경을 커밋한다. `stagedId` 는 화면이 보여 준 목록의 것이다. 지금과 다르면 main 이 거절한다. */
+  gitCommit(cwd: string, message: string, stagedId: string): Promise<GitCommitResult>;
   gitHunks(cwd: string, path: string): Promise<GitHunkDiff>;
   gitHunkAction(cwd: string, action: GitHunkAction, path: string, hunkId: string): Promise<GitActionResult>;
   /** 파일을 편집기(VS Code)로 연다. 편집기가 없으면 파일이 있는 폴더를 연다. */

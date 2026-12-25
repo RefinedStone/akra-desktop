@@ -128,7 +128,7 @@ const bridge: AkraBridge = {
   },
   gitOperator(cwd, action, branch) { return invoke(IPC_CHANNELS.gitOperator, cwd, action, branch); },
   gitStageAll(cwd, stage) { return invoke(IPC_CHANNELS.gitStageAll, cwd, stage); },
-  gitCommit(cwd, message, staged) { return invoke(IPC_CHANNELS.gitCommit, cwd, message, staged); },
+  gitCommit(cwd, message, stagedId) { return invoke(IPC_CHANNELS.gitCommit, cwd, message, stagedId); },
   gitPush(cwd: string): Promise<GitPublishResult> {
     return invoke(IPC_CHANNELS.gitPush, cwd) as Promise<GitPublishResult>;
   },

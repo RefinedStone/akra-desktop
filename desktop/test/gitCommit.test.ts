@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { commitStaged, stageAll } from "../src/main/gitCommit";
 import { FILTER_MESSAGE, readGitStatus } from "../src/main/gitStatus";
@@ -13,6 +13,7 @@ describe("stage all and commit", () => {
   let root = "";
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const write = (path: string, text: string) => writeFileSync(join(root, path), text);
+  const shown = async () => { const status = await readGitStatus(root); return status.ok ? status.stagedId : undefined; };
   const staged = () => git("diff", "--cached", "--name-only", "--no-renames").trim().split("\n").filter(Boolean);
 
   beforeEach(() => {
@@ -24,7 +25,10 @@ describe("stage all and commit", () => {
     git("add", ".");
     git("commit", "-q", "-m", "first");
   });
-  afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  });
 
   it("stages every listed change from a subfolder, leaves out a very large new folder, and takes it back", async () => {
     write("a.txt", "two\n");
@@ -49,14 +53,21 @@ describe("stage all and commit", () => {
     write("later.txt", "later\n");
     git("add", "a.txt");
     const message = "feat: 두 번째\n\n#12 를 고친다\n- 항목";
-    expect(await commitStaged(root, message, [])).toMatchObject({ ok: false, message: expect.stringContaining("화면과 다릅니다") });
-    const done = await commitStaged(root, `${message}\n\n`, ["a.txt"]);
+    const before = await shown();
+    // 같은 경로에 다른 내용을 스테이지했거나 브랜치를 바꿨으면 화면이 보여 준 것이 아니다.
+    write("a.txt", "three\n");
+    git("add", "a.txt");
+    expect(await commitStaged(root, message, before)).toMatchObject({ ok: false, message: expect.stringContaining("화면과 다릅니다") });
+    const again = await shown();
+    git("checkout", "-q", "-b", "elsewhere");
+    expect(await commitStaged(root, message, again)).toMatchObject({ ok: false, message: expect.stringContaining("화면과 다릅니다") });
+    const done = await commitStaged(root, `${message}\n\n`, await shown());
     expect(done).toEqual({ ok: true, shortSha: git("rev-parse", "--short", "HEAD").trim() });
     expect(git("log", "-1", "--format=%B").trim()).toBe(message);
     expect(git("show", "--format=", "--name-only", "HEAD").trim()).toBe("a.txt");
     const status = await readGitStatus(root);
     expect(status.ok && status.files.map((file) => file.path)).toEqual(["later.txt"]);
-    expect(await commitStaged(root, "nothing", [])).toMatchObject({ ok: false, message: "스테이지한 변경이 없습니다." });
+    expect(await commitStaged(root, "nothing", await shown())).toMatchObject({ ok: false, message: "스테이지한 변경이 없습니다." });
   });
 
   it("runs the hook of the repository and returns what it said", async () => {
@@ -64,20 +75,34 @@ describe("stage all and commit", () => {
     chmodSync(join(root, ".git/hooks/pre-commit"), 0o755);
     write("a.txt", "two\n");
     git("add", "a.txt");
-    expect(await commitStaged(root, "blocked", ["a.txt"])).toEqual({ ok: false, message: "lint: a.txt:1 is wrong" });
+    expect(await commitStaged(root, "blocked", await shown())).toEqual({ ok: false, message: "lint: a.txt:1 is wrong" });
     expect(git("rev-list", "--count", "HEAD").trim()).toBe("1");
     expect(staged()).toEqual(["a.txt"]);
   });
 
-  it("refuses an empty message, a detached head, a conflict, and a file with a content filter", async () => {
+  it("lets a hook stage a file through the filters of the user", async () => {
+    // 이 PC 의 진짜 LFS 를 쓰지 않는다.
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", join(root, ".git/none"));
+    git("config", "filter.lfs.clean", "sed s/original/pointer/");
+    write(".gitattributes", "*.bin filter=lfs\n");
+    write(".git/hooks/pre-commit", "#!/bin/sh\ngit add big.bin\n");
+    chmodSync(join(root, ".git/hooks/pre-commit"), 0o755);
+    write("big.bin", "original\n");
     write("a.txt", "two\n");
     git("add", "a.txt");
-    expect((await commitStaged(root, " \n", ["a.txt"])).ok).toBe(false);
+    expect(await commitStaged(root, "with a hook", await shown())).toMatchObject({ ok: true });
+    expect(git("show", "HEAD:big.bin")).toBe("pointer\n");
+  });
+
+  it("refuses an empty message, a detached head, a conflict, and staging a file with a content filter", async () => {
+    write("a.txt", "two\n");
+    git("add", "a.txt");
+    expect((await commitStaged(root, " \n", await shown())).ok).toBe(false);
     git("checkout", "-q", "--detach");
-    expect(await commitStaged(root, "x", ["a.txt"])).toMatchObject({ ok: false, message: expect.stringContaining("브랜치가 없습니다") });
+    expect(await commitStaged(root, "x", await shown())).toMatchObject({ ok: false, message: expect.stringContaining("브랜치가 없습니다") });
     git("checkout", "-q", "main");
     write(".gitattributes", "*.txt filter=lfs\n");
-    expect(await commitStaged(root, "x", ["a.txt"])).toEqual({ ok: false, message: FILTER_MESSAGE });
     write("a.txt", "three\n");
     expect(await stageAll(root, true)).toEqual({ ok: false, message: FILTER_MESSAGE });
     rmSync(join(root, ".gitattributes"));
@@ -87,7 +112,7 @@ describe("stage all and commit", () => {
     write("a.txt", "theirs\n");
     git("commit", "-q", "-a", "-m", "theirs");
     expect(() => git("merge", "main")).toThrow();
-    for (const refused of [await stageAll(root, true), await stageAll(root, false), await commitStaged(root, "x", ["a.txt"])]) {
+    for (const refused of [await stageAll(root, true), await stageAll(root, false), await commitStaged(root, "x", await shown())]) {
       expect(refused).toMatchObject({ ok: false, message: expect.stringContaining("충돌") });
     }
   });

@@ -200,8 +200,17 @@ try {
   // hook 이 거절하면 그 말을 보이고 메시지를 남긴다.
   const hook = join(shop, ".git/hooks/pre-commit");
   await mkdir(dirname(hook), { recursive: true });
-  await writeFile(hook, "#!/bin/sh\necho 'lint: cart.ts:1 is wrong'\nexit 1\n", { mode: 0o755 });
+  await writeFile(hook, "#!/bin/sh\nwhile [ ! -f .git/go ]; do sleep 0.1; done\necho 'lint: cart.ts:1 is wrong'\nexit 1\n", { mode: 0o755 });
   await message.press("Control+Enter");
+  await commit("실행하는 중…").waitFor();
+  // hook 이 도는 동안 패널을 닫았다 열어도 두 번 커밋하지 않고, 메시지가 남는다.
+  await page.getByTestId("review-toggle").click();
+  await form.waitFor({ state: "detached" });
+  await page.getByTestId("review-toggle").click();
+  await commit("실행하는 중…").waitFor();
+  assert.equal(await commit("실행하는 중…").isDisabled(), true);
+  assert.equal(await message.getAttribute("readonly"), "");
+  await writeFile(join(shop, ".git/go"), "");
   await form.getByRole("alert").getByText("lint: cart.ts:1 is wrong", { exact: true }).waitFor();
   assert.equal(await message.inputValue(), "feat: 장바구니 화면");
   if (process.env.COMMIT_SHOT) {
