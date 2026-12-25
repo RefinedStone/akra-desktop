@@ -216,9 +216,10 @@ const cases = [
       await composer.fill("실행 전에 계획만 먼저 설명해 주세요");
       await composer.press("Control+Enter");
       await settle();
-      check("the composer does not authorize a pending command", await page.getByTestId("approval-permissions").count() === 2
-        && await composer.inputValue() === "실행 전에 계획만 먼저 설명해 주세요");
-      await composer.fill("");
+      const queued = page.getByTestId("queued-inputs");
+      check("the composer reserves the text and does not authorize a pending command", await page.getByTestId("approval-permissions").count() === 2
+        && await composer.inputValue() === "" && (await queued.innerText()).includes("실행 전에 계획만 먼저 설명해 주세요"));
+      await queued.getByRole("button", { name: "삭제" }).click();
       await composer.press("Control+Backspace");
       await composer.press("Control+Enter");
       await settle();

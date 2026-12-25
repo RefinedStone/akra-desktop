@@ -268,6 +268,8 @@ describe("when the panel offers push and a new PR", () => {
     expect(canCreatePullRequest(summary({}))).toBe(true);
     expect(canCreatePullRequest(summary({ pullRequest: pull("OPEN") }))).toBe(false);
     expect(canCreatePullRequest(summary({ pullRequest: pull("MERGED") }))).toBe(true);
+    expect(canCreatePullRequest(summary({ headOid: "same", pullRequest: { ...pull("MERGED"), headOid: "same" } }))).toBe(false);
+    expect(canCreatePullRequest(summary({ headOid: "new", pullRequest: { ...pull("MERGED"), headOid: "old" } }))).toBe(true);
     expect(canCreatePullRequest(summary({ pullRequest: pull("CLOSED") }))).toBe(true);
     expect(canCreatePullRequest(summary({ commits: [commit("new", false)] }))).toBe(false);
     expect(canCreatePullRequest(summary({ commits: [] }))).toBe(false);

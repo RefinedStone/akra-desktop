@@ -55,7 +55,7 @@ export function MergedThreadOffer({ identity, number, archive }: {
     catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
     finally { setBusy(false); }
   };
-  return <section className="footer-banner" data-testid="merged-thread-offer" aria-label="병합된 스레드 정리">
+  return <section className="offer" data-testid="merged-thread-offer" aria-label="병합된 스레드 정리">
     <strong>PR #{number}이 병합됐습니다. 완료로 정리할까요?</strong>
     <p>스레드를 보관합니다. 파일과 작업 공간은 보존합니다.</p>
     {error && <p role="alert">{error}</p>}

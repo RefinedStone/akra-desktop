@@ -130,7 +130,7 @@ try {
   const merged = page.getByTestId("merged-thread-offer");
   assert.equal(await merged.count(),0,"a merged PR at another head must not prompt");
   const delivery = page.getByTestId("delivery-progress");
-  await delivery.getByRole("button", { name: "푸시 버튼으로 이동", exact: true }).click();
+  await delivery.getByRole("button", { name: "push 버튼으로 이동", exact: true }).click();
   assert.equal(await page.getByTestId("branch-push").evaluate(button => document.activeElement === button), true);
   assert.equal(await page.getByTestId("branch-pr-new").count(), 0);
   const protectedPush = page.getByTestId("protected-push");
@@ -158,7 +158,7 @@ try {
   console.log("PASS opening the section lists the protected branches, a refusal says what to do, and reopening reads the list again");
   await page.getByTestId("branch-push").click();
   await page.getByText("push 실패: fixture push denied", { exact: true }).waitFor();
-  await delivery.getByRole("button", { name: "푸시 버튼으로 이동", exact: true }).waitFor();
+  await delivery.getByRole("button", { name: "push 버튼으로 이동", exact: true }).waitFor();
   await page.getByTestId("branch-push").click();
   await page.getByTestId("branch-pr-new").waitFor();
   await delivery.getByRole("button", { name: "PR 만들기 버튼으로 이동", exact: true }).click();
@@ -261,6 +261,8 @@ try {
   await app.evaluate(() => globalThis.handoffFixture.markMerged());
   await refreshReview(page);
   await merged.waitFor();
+  await delivery.getByText("병합까지 끝났습니다.").waitFor();
+  assert.equal(await page.getByTestId("branch-pr-new").count(), 0, "a merged branch without new commits offers no new PR");
   await merged.getByRole("button",{name:"나중에",exact:true}).click();
   await merged.waitFor({state:"detached"});
   await refreshReview(page);

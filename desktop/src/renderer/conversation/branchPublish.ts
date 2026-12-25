@@ -9,8 +9,11 @@ export function canPush(summary: LoadedSummary): boolean {
     ? summary.commits.some((commit) => commit.pushed === false) : summary.hasUnpushedCommits === true);
 }
 
-/** PR 을 만들 수 있다: GitHub 저장소이고, 브랜치를 모두 push 했고, 커밋이 있고, 열린 PR 이 없다. */
+/** PR 을 만들 수 있다: GitHub 저장소이고, 브랜치를 모두 push 했고, 병합하지 않은 커밋이 있고, 열린 PR 이 없다. */
 export function canCreatePullRequest(summary: LoadedSummary): boolean {
+  const { pullRequest, headOid } = summary;
+  // squash 로 병합하면 브랜치의 커밋이 기준 브랜치에 없는 것으로 남는다. 병합한 PR 의 끝이 지금 끝이면 새로 만들 것이 없다.
+  if (pullRequest?.state === "MERGED" && headOid && pullRequest.headOid === headOid) return false;
   return (
     summary.repository !== null &&
     summary.branch !== null &&
@@ -18,7 +21,7 @@ export function canCreatePullRequest(summary: LoadedSummary): boolean {
     summary.base !== null &&
     summary.commits.length > 0 &&
     !canPush(summary) &&
-    summary.pullRequest?.state !== "OPEN"
+    pullRequest?.state !== "OPEN"
   );
 }
 

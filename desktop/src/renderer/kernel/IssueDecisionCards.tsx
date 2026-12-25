@@ -81,7 +81,7 @@ function DecisionCard({ request, busy, stale = false, asOfUnixMs, state = reques
         </p>}
         {reason && <p className="issues-inline-notice muted" data-testid="issue-decision-reason">{reason}</p>}
         <fieldset disabled={busy || !open} className="issues-decision-options">
-          <legend className="sr-only">답변 선택</legend>
+          <legend className="visually-hidden">답변 선택</legend>
           {request.options.map((choice) => (
             <label key={choice.id} className="issues-decision-option" data-recommended={request.recommended === choice.id}>
               <input type="radio" name={"issue-decision-" + request.id} value={choice.id} checked={option === choice.id} onChange={() => setOption(choice.id)} />

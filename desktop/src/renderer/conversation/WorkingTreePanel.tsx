@@ -341,7 +341,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   } else if (next?.id === "commit" && !terminalOpen) {
     nextAction = <button type="button" className="button" onClick={toggleTerminal}>커밋할 터미널 열기</button>;
   } else if (next?.id === "push" && progress?.pushAvailable) {
-    nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("push")}>푸시 버튼으로 이동</button>;
+    nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("push")}>push 버튼으로 이동</button>;
   } else if (next?.id === "pr" && progress?.prAvailable) {
     nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("pr")}>PR 만들기 버튼으로 이동</button>;
   } else if ((next?.id === "merge" || (next?.state === "blocked" && !canHandOff)) && prUrl) {

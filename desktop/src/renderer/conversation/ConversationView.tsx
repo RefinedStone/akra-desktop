@@ -859,7 +859,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
     return <OpenError reason={transcriptError} onReopen={onReopen} />;
   }
   if (!transcript) {
-    return <p className="muted empty">불러오는 중…</p>;
+    return <div className="empty"><p className="muted column">불러오는 중…</p></div>;
   }
 
   const goToQuestion = (turnId: string) => {
