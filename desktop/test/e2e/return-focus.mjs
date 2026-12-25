@@ -89,6 +89,38 @@ try {
   await focused(row("둘"), "cancelling the new name");
   console.log("PASS the thread menu and the name field give the focus back to the row");
 
+  // Esc 는 맨 위에 뜬 것만 닫는다. 뒤에 열린 찾기 막대는 다음 Esc 가 닫는다.
+  await composer.focus();
+  await page.keyboard.press("ControlOrMeta+f");
+  await focused(page.getByTestId("find-input"), "opening find under a menu");
+  const findStays = async (closed, what) => {
+    await page.keyboard.press("Escape");
+    await closed.waitFor({ state: "detached" });
+    assert.equal(await page.getByTestId("find-bar").count(), 1, `${what}: Escape closed the find bar too`);
+  };
+  await row("둘").click({ button: "right" });
+  await page.getByTestId("thread-menu").waitFor();
+  await findStays(page.getByTestId("thread-menu"), "the thread menu");
+  await row("둘").click({ button: "right" });
+  await page.getByTestId("thread-menu-rename").click();
+  await focused(page.getByTestId("thread-rename-input"), "renaming under find");
+  await findStays(page.getByTestId("thread-rename-input"), "the name field");
+  await row("둘").click({ button: "right" });
+  await page.getByTestId("thread-menu-choose").click();
+  await page.getByTestId("chosen-threads").waitFor();
+  await findStays(page.getByTestId("chosen-threads"), "the chosen threads");
+  await page.getByTestId("conversation").click({ button: "right" });
+  await page.locator(".conversation-menu, [role=menu]").first().waitFor();
+  await findStays(page.locator("[role=menu]"), "the menu of the conversation");
+  await page.keyboard.press("ControlOrMeta+k");
+  await focused(palette, "opening the palette over find");
+  await findStays(palette, "the palette");
+  await page.getByTestId("find-input").focus();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("find-bar").waitFor({ state: "detached" });
+  await composer.focus();
+  console.log("PASS Escape closes only the thing on top");
+
   const review = page.locator(".top-bar").getByTestId("review-toggle");
   await review.focus();
   await page.keyboard.press("Enter");

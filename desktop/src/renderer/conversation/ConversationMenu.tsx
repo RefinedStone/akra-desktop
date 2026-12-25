@@ -58,14 +58,17 @@ export function ConversationMenu({ target, onQuote, onFind, onFork, onDraftTask,
     const previous = document.activeElement;
     menu.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
     const close = (event: Event) => {
-      if (event instanceof KeyboardEvent ? event.key === "Escape" : !menu.current?.contains(event.target as Node)) onClose();
+      if (event instanceof KeyboardEvent ? event.key !== "Escape" : menu.current?.contains(event.target as Node)) return;
+      // 이 Esc 는 메뉴만 닫는다. 뒤에 열린 찾기 막대는 다음 Esc 가 닫는다.
+      if (event instanceof KeyboardEvent) event.stopPropagation();
+      onClose();
     };
     window.addEventListener("pointerdown", close, true);
-    window.addEventListener("keydown", close);
+    window.addEventListener("keydown", close, true);
     window.addEventListener("blur", onClose);
     return () => {
       window.removeEventListener("pointerdown", close, true);
-      window.removeEventListener("keydown", close);
+      window.removeEventListener("keydown", close, true);
       window.removeEventListener("blur", onClose);
       if (previous instanceof HTMLElement && previous.isConnected && document.activeElement === document.body) previous.focus({ preventScroll: true });
     };

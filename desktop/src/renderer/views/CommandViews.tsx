@@ -307,7 +307,7 @@ export function useShortcuts(onNavigate: (delta: -1 | 1) => void, onOpenThread?:
     const onKey = (event: KeyboardEvent) => {
       if (document.querySelector("dialog:modal")) return;
       if (event.key === "Escape") {
-        useUiStore.setState({ overlay: null, findOpen: false });
+        useUiStore.setState(({ overlay }) => (overlay === null ? { findOpen: false } : { overlay: null }));
         return;
       }
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;

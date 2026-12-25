@@ -48,14 +48,17 @@ export function ThreadMenu({ thread, candidate, folder, running, many, onChoose,
   useEffect(() => {
     menu.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
     const close = (event: Event) => {
-      if (event instanceof KeyboardEvent ? event.key === "Escape" : !menu.current?.contains(event.target as Node)) onClose();
+      if (event instanceof KeyboardEvent ? event.key !== "Escape" : menu.current?.contains(event.target as Node)) return;
+      // 이 Esc 는 메뉴만 닫는다. 뒤에 열린 찾기 막대는 다음 Esc 가 닫는다.
+      if (event instanceof KeyboardEvent) event.stopPropagation();
+      onClose();
     };
     window.addEventListener("pointerdown", close, true);
-    window.addEventListener("keydown", close);
+    window.addEventListener("keydown", close, true);
     window.addEventListener("blur", onClose);
     return () => {
       window.removeEventListener("pointerdown", close, true);
-      window.removeEventListener("keydown", close);
+      window.removeEventListener("keydown", close, true);
       window.removeEventListener("blur", onClose);
     };
   }, [onClose]);
@@ -113,7 +116,9 @@ export function ThreadRenameInput({ title, candidate, suggested, onSubmit, onCan
         onChange={(event) => setValue(event.target.value)} onBlur={onCancel}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault();
-          if (event.key === "Escape") onCancel();
+          if (event.key !== "Escape") return;
+          event.stopPropagation();
+          onCancel();
         }} onFocus={(event) => event.target.select()} />
     </form>
   );
