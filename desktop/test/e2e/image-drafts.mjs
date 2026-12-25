@@ -188,6 +188,7 @@ try {
   for (let attempt = 0; attempt < 200 && starts.length === 0; attempt += 1) await page.waitForTimeout(50);
   assert.deepEqual(starts.map(({ threadId, input }) => [threadId, input.map((item) => item.type === "image" ? item.url.slice(0, 22) : item.text)]),
     [["new-3", ["새로 시작", "data:image/png;base64,"]]]);
+  assert.deepEqual(starts[0].sandboxPolicy, { type: "readOnly", networkAccess: false }, "the text is sent with the permission that was chosen for it");
   await page.getByTestId("new-thread").first().click();
   await page.getByTestId("home").waitFor();
   assert.deepEqual([await composer.inputValue(), await names()], ["", []]);

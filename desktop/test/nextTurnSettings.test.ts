@@ -101,7 +101,7 @@ describe("next turn model settings", () => {
     settings.dispose();
   });
 
-  it("gives a refused choice back to the new-thread screen, asks for a wider permission again, and keeps a newer choice", async () => {
+  it("gives a refused choice back to the new-thread screen and asks for a wider permission again", async () => {
     const settings = new NextTurnSettingsController(vi.fn().mockResolvedValue(page()), async () => ({ config: { approval_policy: "on-request", sandbox_mode: "workspace-write" } }));
     settings.connectionChanged(true);
     await settings.refresh();
@@ -109,20 +109,41 @@ describe("next turn model settings", () => {
     settings.setModel(NEW_THREAD, "model-a");
     settings.setPolicy(NEW_THREAD, "sandbox", "readOnly");
     const narrow = settings.snapshot(NEW_THREAD);
-    settings.adopt("t", narrow);
-    settings.giveBack(narrow);
+    const emptied = settings.adopt("t", narrow);
+    // 답을 기다리는 동안 폴더를 바꿔도 글과 함께 남은 선택이다.
+    await settings.loadDefaults("/other");
+    settings.giveBack(narrow, emptied);
     expect(settings.prepare(NEW_THREAD).params).toEqual({ model: "model-a", effort: "low", sandboxPolicy: { type: "readOnly", networkAccess: false } });
 
     settings.setPolicy(NEW_THREAD, "sandbox", "dangerFullAccess");
     settings.confirmWiderPolicy(NEW_THREAD);
     const wide = settings.snapshot(NEW_THREAD);
-    settings.adopt("t", wide);
-    settings.giveBack(wide);
+    settings.giveBack(wide, settings.adopt("t", wide));
     expect(settings.needsPolicyConsent(NEW_THREAD)).toBe(true);
-    settings.reset(NEW_THREAD);
+    settings.dispose();
+  });
+
+  it("keeps what the user chose after the first message was sent, also when that is the default", async () => {
+    const settings = new NextTurnSettingsController(vi.fn().mockResolvedValue(page()), async () => ({ config: { approval_policy: "on-request", sandbox_mode: "workspace-write" } }));
+    settings.connectionChanged(true);
+    await settings.refresh();
+    await settings.loadDefaults("/w");
+    const send = () => {
+      settings.setModel(NEW_THREAD, "model-a");
+      settings.setPolicy(NEW_THREAD, "sandbox", "dangerFullAccess");
+      const chosen = settings.snapshot(NEW_THREAD);
+      return { chosen, emptied: settings.adopt("t", chosen) };
+    };
+    const first = send();
     settings.setPolicy(NEW_THREAD, "sandbox", "readOnly");
-    settings.giveBack(wide);
-    expect(settings.snapshot(NEW_THREAD).policyDraft.sandbox).toBe("readOnly");
+    settings.giveBack(first.chosen, first.emptied);
+    expect(settings.prepare(NEW_THREAD).params).toEqual({ model: "model-a", effort: "low", sandboxPolicy: { type: "readOnly", networkAccess: false } });
+
+    const second = send();
+    settings.setPolicy(NEW_THREAD, "sandbox", "readOnly");
+    settings.reset(NEW_THREAD);
+    settings.giveBack(second.chosen, second.emptied);
+    expect(settings.prepare(NEW_THREAD).params).toEqual({});
     settings.dispose();
   });
 
