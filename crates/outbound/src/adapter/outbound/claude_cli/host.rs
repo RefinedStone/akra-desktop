@@ -3,6 +3,7 @@
 //!
 //! 명령은 작업 폴더만 쓰는 sandbox 에서 묻지 않고 실행한다. 그 밖의 권한은 `approvals` 가 사용자에게 묻는다.
 mod approvals;
+mod input;
 mod items;
 mod records;
 mod state;
@@ -24,6 +25,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 pub(super) use self::approvals::ApprovalInbox;
 pub use self::approvals::{PERMISSION_COMMAND, ask_permission};
+use self::input::UserInput;
 use self::items::ItemReader;
 use self::records::ClaudeRecords;
 use self::state::{HostState, MAX_MESSAGE_BYTES};
@@ -68,7 +70,7 @@ struct PendingTurn {
     session_id: String,
     session_started: bool,
     cwd: String,
-    prompt: String,
+    prompt: UserInput,
     stop: Arc<AtomicBool>,
 }
 
@@ -233,7 +235,7 @@ impl ClaudeHost {
             &Turn {
                 cwd: &turn.cwd,
                 evidence_root: None,
-                prompt: &turn.prompt,
+                prompt: &turn.prompt.text,
                 service_name: "akra-desktop",
                 session: if turn.session_started {
                     Session::Resumed {
@@ -252,12 +254,19 @@ impl ClaudeHost {
             &turn.session_id,
         )?;
         command.arg("--include-partial-messages");
+        // 글 입력은 그림을 싣지 못한다.
+        let stdin = if turn.prompt.images.is_empty() {
+            turn.prompt.text.clone()
+        } else {
+            command.args(["--input-format", "stream-json"]);
+            turn.prompt.stream_json()
+        };
         if self.prompt_suggestions {
             // 값을 받을 수 있는 옵션이다. 뒤의 인자를 값으로 읽지 않게 마지막에 둔다.
             command.arg("--prompt-suggestions");
         }
         let stop = || turn.stop.load(Ordering::Relaxed);
-        let mut process = ClaudeProcess::spawn(command, &turn.prompt)?;
+        let mut process = ClaudeProcess::spawn(command, &stdin)?;
         let identity = TurnIdentity {
             session_id: turn.session_id.clone(),
             thread_id: turn.thread_id.clone(),

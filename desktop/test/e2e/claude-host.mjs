@@ -377,19 +377,18 @@ try {
   const queued = page.getByTestId("queued-inputs");
   await queued.getByText("after this turn").waitFor({ timeout: 10_000 });
   check(`Enter keeps the text for the next turn of Claude (${sendLabel})`, sendLabel === "끝나면 보내기" && sentTurns() === sentBefore && (await input.inputValue()) === "");
-  await input.fill("with a picture");
-  await input.evaluate((node, base64) => {
+  const pastePicture = () => input.evaluate((node, base64) => {
     const data = new DataTransfer();
     data.items.add(new File([Uint8Array.from(atob(base64), (letter) => letter.charCodeAt(0))], "a.png", { type: "image/png" }));
     node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
   }, "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
-  const picture = page.getByTestId("attachment-remove");
-  await picture.waitFor({ timeout: 10_000 });
+  const attached = page.getByTestId("attachment-remove");
+  await input.fill("with a picture");
+  await pastePicture();
+  await attached.waitFor({ timeout: 10_000 });
   await input.press("Enter");
-  await page.locator(".composer-area .error").getByText("글만 보낼 수 있습니다").waitFor({ timeout: 10_000 });
-  check("a picture that Claude cannot take stays in the draft", (await input.inputValue()) === "with a picture" && await picture.isVisible() && (await queued.locator("li").count()) === 1);
-  await picture.click();
-  await input.fill("");
+  await queued.getByText("이미지 1개").waitFor({ timeout: 10_000 });
+  check("a picture waits with its text", (await input.inputValue()) === "" && (await attached.count()) === 0 && (await queued.locator("li").count()) === 2);
   if (process.env.AKRA_QA_SCREENSHOT_DIR) {
     await input.fill("one more");
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
@@ -405,13 +404,20 @@ try {
     dialog.showMessageBoxSync = show;
     return detail;
   });
-  check(`closing the window tells of the waiting text (${closeNotice})`, Boolean(closeNotice?.includes("예약 입력 1건")));
+  check(`closing the window tells of the waiting text (${closeNotice})`, Boolean(closeNotice?.includes("예약 입력 2건")));
   gateway.sendAppServerNotification("turn/completed", { ...busy, turn: { ...busy.turn, status: "completed" } }, HOST);
-  await queued.waitFor({ state: "detached", timeout: 10_000 });
+  await queued.getByText("after this turn").waitFor({ state: "detached", timeout: 10_000 });
   check("the text goes to Claude once when the turn ends", sentTurns() === sentBefore + 1 && turnInputs.at(-1)[0].text === "after this turn");
+  const next = { ...busy, turn: { ...busy.turn, id: `turn-${turnInputs.length}`, status: "completed" } };
+  gateway.sendAppServerNotification("turn/completed", next, HOST);
+  await queued.waitFor({ state: "detached", timeout: 10_000 });
+  const [words, image] = turnInputs.at(-1);
+  check("the picture goes to Claude with its text", sentTurns() === sentBefore + 2 && words.text === "with a picture" && image.url.startsWith("data:image/png;base64,"));
   // Claude 를 꺼도 쓴 글은 남는다. 다시 켜도 보내지 않는다.
   await page.getByTestId("composer-interrupt").waitFor({ timeout: 10_000 });
   await input.fill("keep me");
+  await pastePicture();
+  await attached.waitFor({ timeout: 10_000 });
   await input.press("Enter");
   await queued.getByText("keep me").waitFor({ timeout: 10_000 });
   await page.getByTestId("settings-open").click();
@@ -421,7 +427,7 @@ try {
   await page.getByTestId("settings").getByTitle("닫기").click();
   await entry.click();
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "keep me", null, { timeout: 10_000 });
-  check("turning Claude off gives the waiting text back to the draft", sentTurns() === sentBefore + 1 && (await queued.count()) === 0);
+  check("turning Claude off gives the waiting text and picture back to the draft", (await attached.count()) === 1 && sentTurns() === sentBefore + 2 && (await queued.count()) === 0);
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {

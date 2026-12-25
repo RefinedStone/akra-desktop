@@ -191,7 +191,7 @@ function WritableRemoteBanner({ host }: { host: string }) {
 
 /** 쓰기를 허용한 원격 호스트의 입력창이다. 스레드마다 새로 만든다. steer 는 보내지 않는다 (plan 37 §5.3). */
 function RemoteComposer({ host, session, openThread, newGoal, reuseInput }: {
-  newGoal(draft: string): void; reuseInput(text: string): boolean;
+  newGoal(draft: string): void; reuseInput(text: string, images: readonly string[]): boolean;
   host: string; session(): DesktopSession | undefined; openThread(host: string, id: string): void;
 }) {
   const threadId = useConversationStore((state) => state.openThreadId);
@@ -215,11 +215,7 @@ function RemoteComposer({ host, session, openThread, newGoal, reuseInput }: {
       nextPrompt: session()?.nextPrompt,
       canPredict: (source: PromptSource) => session()?.canPredict(source.threadId, source.turnId, source) === true,
       queue: session()?.nextTurnQueue,
-      queueMessage: (text, _attachment, images) => {
-        // host 는 그림을 거절한다. 예약하면 그림이 초안에서 사라지므로 먼저 막는다.
-        if (images?.length) throw new Error("Claude 대화에는 글만 보낼 수 있습니다. 이미지를 빼세요.");
-        live().queueMessage(text);
-      },
+      queueMessage: (text, attachment, images) => live().queueMessage(text, attachment, images),
       resumeQueuedMessages: () => live().resumeQueuedMessages(),
       reuseInput,
     }),
@@ -255,8 +251,8 @@ function RemoteComposer({ host, session, openThread, newGoal, reuseInput }: {
 const FORK_HINT = "대화 맥락만 새 대화로 복제합니다. Git 작업 파일과 브랜치는 나뉘지 않고 같은 작업 폴더를 씁니다. 원본 대화는 바뀌지 않습니다.";
 const FORK_RETRY_WARNING = "지난 분기 결과를 확인하지 못했습니다. 사이드바에서 '분기' 표시가 있는 대화를 먼저 확인하세요. 그래도 다시 분기합니까? 같은 대화가 하나 더 생길 수 있습니다.";
 
-function reuseImages(threadId: string, urls: readonly string[] = []): boolean {
-  const attached = reattachImages(threadId, urls);
+function reuseImages(key: string, urls: readonly string[] = []): boolean {
+  const attached = reattachImages(key, urls);
   if (!attached) toast(`이미지는 ${MAX_IMAGES}개까지 붙일 수 있습니다. 입력창의 이미지를 뺀 뒤 다시 누르세요.`);
   else if (urls.length > MAX_IMAGES) toast(`이미지는 앞의 ${MAX_IMAGES}개만 붙였습니다.`);
   return attached;
@@ -592,9 +588,11 @@ export function App() {
     const returnQueued = (host: string, session: DesktopSession) => {
       const queued = session.nextTurnQueue.takeQueued();
       const endpoint = remoteHostStore(host).getState().connection?.endpoint ?? "";
-      for (const { threadId, text } of queued) {
+      for (const { threadId, text, images } of queued) {
         const key = remoteComposerKey(endpoint, host, threadId);
-        setDraft(key, appendText(useUiStore.getState().drafts[key] ?? "", text));
+        if (text) setDraft(key, appendText(useUiStore.getState().drafts[key] ?? "", text));
+        // 한도를 넘어도 버리지 않는다. 사람이 빼고 보낸다.
+        changeImages(key, (current) => [...current, ...images.map((url) => ({ id: crypto.randomUUID(), name: "예약한 이미지", url }))]);
       }
       if (queued.length > 0) toast(`보내지 않은 예약 ${queued.length}건을 그 대화의 입력창에 돌려놓았습니다.`);
     };
@@ -1016,8 +1014,12 @@ export function App() {
     return true;
   }, []);
   const quoteTerminal = useCallback((text: string) => addToDraft(appendTerminalOutput, text), []);
-  /** Claude 대화는 이미지를 받지 않는다. 글만 다시 쓴다. */
-  const reuseForClaude = useCallback((text: string) => { addToDraft(appendText, text); return true; }, []);
+  const reuseForClaude = useCallback((text: string, images?: readonly string[]) => {
+    const { openThreadId: threadId, connection } = remoteHostStore(CLAUDE_HOST).getState();
+    if (!threadId || !reuseImages(remoteComposerKey(connection?.endpoint ?? "", CLAUDE_HOST, threadId), images)) return false;
+    addToDraft(appendText, text);
+    return true;
+  }, []);
 
   // 이동 기록에서 뒤나 앞으로 간다 (plan 26 N1). 기록의 자리만 옮기고, 그 항목의 스레드를 연다.
   const navigate = useCallback(

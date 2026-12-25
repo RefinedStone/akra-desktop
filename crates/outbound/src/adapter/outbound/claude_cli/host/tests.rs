@@ -296,6 +296,47 @@ async fn a_conversation_streams_items_resumes_its_session_and_survives_a_restart
 }
 
 #[tokio::test]
+async fn a_picture_goes_to_claude_and_stays_in_the_conversation() {
+    let mut host = Host::new(&format!("{INIT}\n{SUCCESS}"));
+    let mut client = host.connect().await;
+    let thread_id = host.start_thread(&mut client).await;
+    let picture = json!({ "type": "image", "url": "data:image/png;base64,aGk=" });
+    let mut params = text_turn(&thread_id, "look");
+    params["input"]
+        .as_array_mut()
+        .unwrap()
+        .push(picture.clone());
+    assert_schema("TurnStartParams", &params);
+    request(&mut client, "turn/start", params).await;
+    let notifications = until_turn_ends(&mut client).await;
+    let shown = ended_turn(&notifications)["items"][0]["content"].clone();
+    assert_eq!((&shown[0]["text"], &shown[1]), (&json!("look"), &picture));
+
+    let args = host.fixture.logged("args");
+    assert_eq!(argument(&args, "--input-format"), "stream-json");
+    let sent: Value = serde_json::from_str(&host.fixture.logged("stdin")).unwrap();
+    let block = json!({ "type": "image", "source": {
+        "type": "base64", "media_type": "image/png", "data": "aGk=",
+    }});
+    let content = json!([{ "type": "text", "text": "look" }, block]);
+    assert_eq!(sent["message"]["content"], content);
+
+    host.reopen();
+    let mut client = host.connect().await;
+    let resume = json!({ "threadId": thread_id });
+    let resumed = request(&mut client, "thread/resume", resume).await;
+    assert_schema("ThreadResumeResponse", &resumed["result"]);
+    let turn = &resumed["result"]["thread"]["turns"][0];
+    assert_eq!(turn["items"][0]["content"], shown);
+
+    let only = json!({ "threadId": thread_id, "input": [picture] });
+    request(&mut client, "turn/start", only).await;
+    until_turn_ends(&mut client).await;
+    let sent: Value = serde_json::from_str(&host.fixture.logged("stdin")).unwrap();
+    assert_eq!(sent["message"]["content"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn a_screen_that_opens_during_the_answer_reads_the_text_so_far() {
     let body = [
         INIT.to_string(),
@@ -501,13 +542,21 @@ async fn requests_that_the_host_cannot_honor_are_refused() {
     let host = Host::new("exit 1");
     let mut client = host.connect().await;
     let thread_id = host.start_thread(&mut client).await;
-    let image = json!({ "threadId": thread_id, "input": [{ "type": "image", "url": "data:," }] });
+    let image =
+        |url: &str| json!({ "threadId": thread_id, "input": [{ "type": "image", "url": url }] });
     let mut model = text_turn(&thread_id, "hello");
     model["model"] = json!("opus");
     for (method, params, code) in [
         ("thread/start", json!({}), -32602),
         ("thread/start", json!({ "cwd": "relative" }), -32602),
-        ("turn/start", image, -32602),
+        ("turn/start", image("data:,"), -32602),
+        ("turn/start", image("https://example.com/a.png"), -32602),
+        (
+            "turn/start",
+            image("data:image/svg+xml;base64,aGk="),
+            -32602,
+        ),
+        ("turn/start", text_turn(&thread_id, " "), -32602),
         ("turn/start", model, -32602),
         ("turn/start", text_turn("unknown", "hello"), -32602),
         ("turn/steer", text_turn(&thread_id, "hello"), -32601),
