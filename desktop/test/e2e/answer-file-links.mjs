@@ -1,5 +1,5 @@
 // 화면 시험: 답의 파일 링크는 그 파일을 편집기에서 그 줄로 연다. 폴더와 프로그램은 파일 관리자에서 보이기만 하고, 없는 파일은
-// 이유를 알린다. 이 PC 의 그림은 답 안에 그리고, 누르면 크게 본다. 턴을 보내지 않는다 (가짜 Gateway). 편집기와 파일 관리자는 열지 않고 부른 것만 적는다.
+// 이유를 알린다. 답이 참고한 기억도 그 줄로 연다. 이 PC 의 그림은 답 안에 그리고, 누르면 크게 본다. 턴을 보내지 않는다 (가짜 Gateway). 편집기와 파일 관리자는 열지 않고 부른 것만 적는다.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -24,9 +24,14 @@ const picture = join(folder, "결과.png");
 const made = ["m1", "m2"].map((id) => ({ type: "imageGeneration", id, status: "completed", revisedPrompt: null, failure: null, generationId: null, result: "", savedPath: picture }));
 const turn = { id: "files", status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [
   { type: "userMessage", id: "u", content: [{ type: "text", text: "고쳐 줘", text_elements: [] }] }, { type: "imageView", id: "v", path: picture }, ...made, { type: "agentMessage", id: "a", text, phase: null },
-  { type: "agentMessage", id: "b", text: `만든 그림입니다.\n\n![결과](<${picture}>)\n\n![없는 그림](none.png) ![영상](setup.exe)`, phase: null }] };
+  { type: "agentMessage", id: "b", text: `만든 그림입니다.\n\n![결과](<${picture}>)\n\n![없는 그림](none.png) ![영상](setup.exe)`, phase: null,
+    memoryCitation: { threadIds: [], entries: [{ path: "MEMORY.md", lineStart: 12, lineEnd: 14, note: "uses pnpm" }, { path: "rollout_summaries/gone.md", lineStart: 3, lineEnd: 3, note: "" }] } }] };
+const codexHome = join(userData, "codex");
+await mkdir(join(codexHome, "memories"), { recursive: true });
+await writeFile(join(codexHome, "memories/MEMORY.md"), "");
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method) {
+    if (method === "initialize") return { result: { userAgent: "codex_cli_rs/0.171.0", codexHome, platformFamily: "windows", platformOs: "windows" } };
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, cwd: folder, turns: [] }, cwd: folder } };
     if (method === "thread/turns/list") return { result: { data: [turn], nextCursor: null, backwardsCursor: null } };
   },
@@ -124,6 +129,24 @@ try {
   await page.getByText("이 PC 에 없는 파일입니다.").waitFor();
   assert.deepEqual(await app.evaluate(() => globalThis.opened), []);
   console.log("PASS a missing file gives the reason");
+
+  const memories = page.getByTestId("answer-memory");
+  assert.equal(await memories.count(), 0);
+  await page.getByTestId("answer-memory-toggle").filter({ hasText: "참고한 기억 2" }).click();
+  assert.deepEqual(await memories.locator("li").evaluateAll((rows) => rows.map((row) => [...row.children].map((part) => part.textContent))), [["uses pnpm", "MEMORY.md 12–14줄"], ["gone.md 3줄"]]);
+  if (process.env.AKRA_QA_SCREENSHOT_DIR) {
+    await memories.scrollIntoViewIfNeeded();
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    const shot = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    await writeFile(join(process.env.AKRA_QA_SCREENSHOT_DIR, "answer-memory.png"), Buffer.from(shot, "base64"));
+  }
+  await memories.getByRole("link", { name: "MEMORY.md" }).click();
+  for (let i = 0; i < 50 && await app.evaluate(() => globalThis.opened.length) === 0; i += 1) await page.waitForTimeout(50);
+  assert.match((await app.evaluate(() => globalThis.opened.splice(0))).join(), /^vscode:.*\/codex\/memories\/MEMORY\.md:12$/);
+  await page.getByTestId("answer-memory-toggle").click();
+  await memories.waitFor({ state: "detached" });
+  console.log("PASS the cited memory opens at its line");
+
   // 사용자의 클립보드를 바꾸지 않는다.
   await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { globalThis.copied = text; }; });
   await link("절대").click({ button: "right" });

@@ -12,6 +12,7 @@ import { DOTS_CLOUD_HOST, type AkraBridge, type RemoteHostBridge } from "../../s
 import { AGENT_MCP_SERVER, TOOL_BUNDLES, type BrowserAgentBridge, type BrowserRegistration, type ToolBundle, type UiRegistrationClaim } from "../../shared/browserAgent";
 import type { ListMcpServerStatusResponse } from "../../shared/protocol/generated/v2/ListMcpServerStatusResponse";
 import type { ListMcpServerStatusParams } from "../../shared/protocol/generated/v2/ListMcpServerStatusParams";
+import type { InitializeResponse } from "../../shared/protocol/generated/InitializeResponse";
 import type { FuzzyFileSearchResponse } from "../../shared/protocol/generated/FuzzyFileSearchResponse";
 import { initializeParams, NATIVE_PREDICTION } from "./sessionHandshake";
 import type { SkillsListParams } from "../../shared/protocol/generated/v2/SkillsListParams";
@@ -1392,7 +1393,7 @@ export class DesktopSession {
     // 커널 붙음은 접속마다 따로이다. 대기 중 요청을 정리한 뒤 다시 붙는다.
     this.kernel.connectionChanged(true);
     try {
-      await this.client.request("initialize", initializeParams(this.clientVersion));
+      const { codexHome } = await this.client.request<InitializeResponse>("initialize", initializeParams(this.clientVersion));
       this.store.clearBlock();
       this.client.notify("initialized");
       // 승인 카드를 띄우는 이 창만 MCP hub 쓰기 승인을 받겠다고 밝힌다 (#2830). 이전 Gateway 는 모르는 method 로 답한다.
@@ -1418,6 +1419,7 @@ export class DesktopSession {
       });
       this.store.setSession({
         gateway,
+        codexHome: codexHome ?? null,
         versionCheck: checkCodexVersion(GENERATED_CODEX_VERSION, gateway.codexVersion),
         folders: groupThreadsByCwd(this.withLifecycleChanges(threads, titleReadRevision)),
       });

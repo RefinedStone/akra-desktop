@@ -16,6 +16,7 @@ import { useSettings } from "../session/settingsStore";
 import { openPanel, useUiStore } from "../session/uiStore";
 import { AgentAnswerContext, AgentAskCard } from "./AgentAskCard";
 import { type AnswerFiles, AnswerFilesContext } from "./answerFile";
+import { AnswerMemory } from "./AnswerMemory";
 import { AnswerImage } from "./AnswerImage";
 import { GeneratedImage } from "./GeneratedImage";
 import { isRemoteExecution } from "../session/akraExecution";
@@ -430,6 +431,7 @@ const Turn = memo(function Turn({ turn, onDraft, onEditQuestion }: { turn: TurnV
           <button type="button" className="ghost" onClick={() => copyAnswer(turn)}>
             복사
           </button>
+          <AnswerMemory items={turn.items} />
         </footer>
       )}
     </article>
