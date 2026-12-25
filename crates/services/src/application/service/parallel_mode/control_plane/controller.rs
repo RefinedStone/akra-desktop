@@ -546,6 +546,12 @@ where
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn record_failed_cleanup_for_test(&mut self, workspace_directory: &str, epoch_id: u64) {
+        self.runtime
+            .record_failed_cleanup_for_test(workspace_directory, epoch_id);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_epoch_for_test(&mut self, workspace_directory: impl Into<String>, epoch_id: u64) {
         let workspace_directory = workspace_directory.into();
         self.runtime

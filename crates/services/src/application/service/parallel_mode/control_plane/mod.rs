@@ -715,6 +715,19 @@ impl ParallelModeControlPlaneRuntime {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn record_failed_cleanup_for_test(&mut self, workspace_directory: &str, epoch_id: u64) {
+        self.record_unsettled_dispatch_cleanup(
+            ParallelModeDispatchCleanupCorrelation {
+                operation_id: epoch_id,
+                workspace_directory: workspace_directory.to_string(),
+                epoch_id,
+                command_identity: CANCEL_DISPATCH_COMMAND_IDENTITY.to_string(),
+            },
+            "database busy".to_string(),
+        );
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_epoch_for_test(&mut self, workspace_directory: impl Into<String>, epoch_id: u64) {
         self.store.workspace_directory = Some(workspace_directory.into());
         self.store.mode_enabled = true;

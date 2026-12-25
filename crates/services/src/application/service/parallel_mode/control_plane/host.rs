@@ -225,6 +225,12 @@ where
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn record_failed_cleanup_for_test(&self, workspace_directory: &str, epoch_id: u64) {
+        self.service()
+            .record_failed_cleanup_for_test(workspace_directory, epoch_id);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn force_epoch_for_test(&self, workspace_directory: impl Into<String>, epoch_id: u64) {
         self.service()
             .force_epoch_for_test(workspace_directory, epoch_id);

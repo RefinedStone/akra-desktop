@@ -868,6 +868,12 @@ impl NativeClientRuntime {
             .map(|cleanup| cleanup.notice)
     }
 
+    #[cfg(test)]
+    pub(in crate::kernel) fn record_failed_parallel_cleanup_for_test(&self, epoch_id: u64) {
+        self.parallel_control_plane
+            .record_failed_cleanup_for_test("/repo", epoch_id);
+    }
+
     fn start_post_turn_evaluation(
         &mut self,
         planning_workspace_directory: &str,

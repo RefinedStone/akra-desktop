@@ -2230,25 +2230,29 @@ mod tests {
 
     #[test]
     fn a_failed_cleanup_of_old_parallel_work_reaches_clients() {
-        let mut view = ParallelHostView::default();
-        view.show_cleanup(Some("cleanup of epoch 1 failed: database busy".into()));
-        assert_eq!(
-            view.status.as_deref(),
-            Some("cleanup of epoch 1 failed: database busy")
+        let notices_changed = || {
+            NativeClientDispatchOutcome::Parallel(NativeParallelDispatchOutcome::from_events(vec![
+                ParallelModeControlPlanePresentationEvent::GlobalRuntimeNoticesChanged,
+            ]))
+        };
+        let status = |receiver: &Receiver<KernelHostEvent>| match receiver.try_recv() {
+            Ok(KernelHostEvent::Parallel(view)) => view.status.unwrap(),
+            other => panic!("the clients should get the parallel state: {other:?}"),
+        };
+
+        let (mut host, receiver) = host_loop_with_client();
+        host.runtime.record_failed_parallel_cleanup_for_test(1);
+        host.runtime.record_failed_parallel_cleanup_for_test(2);
+        host.publish(notices_changed());
+        let oldest = status(&receiver);
+        assert!(
+            oldest.contains("epoch: 1") && oldest.contains("database busy"),
+            "{oldest}"
         );
 
         let (mut host, receiver) = host_loop_with_client();
-        host.parallel = view;
-        host.publish(NativeClientDispatchOutcome::Parallel(
-            NativeParallelDispatchOutcome::from_events(vec![
-                ParallelModeControlPlanePresentationEvent::GlobalRuntimeNoticesChanged,
-            ]),
-        ));
-        assert!(matches!(
-            receiver.try_recv(),
-            Ok(KernelHostEvent::Parallel(view))
-                if view.status.as_deref() == Some("parallel mode: dispatch cleanup settled")
-        ));
+        host.publish(notices_changed());
+        assert_eq!(status(&receiver), "parallel mode: dispatch cleanup settled");
     }
 
     fn supervisor_snapshot_for_test() -> Box<ParallelModeSupervisorSnapshot> {
