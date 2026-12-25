@@ -620,7 +620,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
     <nav className="sidebar" style={zoomStyle(zoom)} data-zoom-scope="sidebar" data-testid="folders">
       <div className="sidebar-drag" style={dragScale === 1 ? undefined : ({ "--drag-scale": dragScale } as React.CSSProperties)} />
       <div className="sidebar-nav">
-        <button type="button" className={view === "home" ? "nav-item selected" : "nav-item"} onClick={openNewThread} data-testid="new-folder-thread">
+        <button type="button" className={view === "home" ? "nav-item selected" : "nav-item"} onClick={() => openNewThread()} data-testid="new-folder-thread">
           <Icon name="pencil" />
           <span>새 스레드</span>
           <kbd>{MOD_KEY}N</kbd>

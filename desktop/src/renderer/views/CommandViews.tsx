@@ -54,7 +54,7 @@ export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThre
       else onOpenThread?.(next.threadId);
     },
     palette: () => useUiStore.setState((state) => ({ overlay: state.overlay === "palette" ? null : "palette" })),
-    "new-thread": openNewThread,
+    "new-thread": () => openNewThread(),
     sidebar: () => useUiStore.setState((state) => ({ sidebarOpen: !state.sidebarOpen })),
     "right-panel": () => (useUiStore.getState().panel ? useUiStore.setState({ panel: null }) : openPanel("review")),
     terminal: toggleTerminal,

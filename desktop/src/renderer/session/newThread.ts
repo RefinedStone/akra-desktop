@@ -1,15 +1,20 @@
-// "새 스레드" 가 고르는 폴더이다. 대화를 보다가 누르면 그 대화의 폴더, 앱을 다시 열면 마지막으로 시작한 폴더이다.
+// "새 스레드" 가 고르는 폴더이다. 대화를 보다가 누르면 그 대화의 폴더, 앱을 다시 열면 마지막에 고른 폴더이다.
 import { hasImages } from "../conversation/imageAttachments";
 import { isIsolatedSpace, projectSections } from "../sidebar/threadStatus";
 import { openThreadCwd, useDesktopStore } from "./desktopStore";
 import { HOME_DRAFT, showHome, useUiStore } from "./uiStore";
 
-const LAST_FOLDER_KEY = "akra:new-thread:folder";
+const FOLDER_KEY = "akra:new-thread:folder";
 
-/** 지운 폴더(병합한 워크트리 등)는 고르지 않는다: Codex 는 없는 폴더에도 스레드를 만든다. */
-async function chooseIfExists(cwd: string | null): Promise<void> {
-  const { homeCwd } = useUiStore.getState();
-  if (cwd && cwd !== homeCwd && await window.akra.folderExists(cwd) && useUiStore.getState().homeCwd === homeCwd) useUiStore.setState({ homeCwd: cwd });
+/** 지운 폴더(병합한 워크트리 등)는 고르지 않는다: Codex 는 없는 폴더에도 스레드를 만든다. 확인하는 동안 사정이 바뀌었으면 그대로 둔다. */
+async function chooseIfExists(cwd: string | null, wanted: () => boolean): Promise<void> {
+  if (cwd && await window.akra.folderExists(cwd) && wanted()) useUiStore.setState({ homeCwd: cwd });
+}
+
+/** 고른 폴더가 있고 그 폴더에서 할 일을 쓰고 있는지이다. */
+function writing(): boolean {
+  const { homeCwd, drafts } = useUiStore.getState();
+  return homeCwd !== null && (!!drafts[HOME_DRAFT]?.trim() || hasImages(HOME_DRAFT));
 }
 
 /** 열린 대화의 폴더이다. 다른 대화의 격리 공간에서는 시작하지 않으므로 그 저장소의 폴더를 쓴다. */
@@ -20,19 +25,26 @@ export function openThreadFolder(): string | null {
   return projectSections(state.folders).find(({ members }) => members.includes(cwd))?.startCwd ?? null;
 }
 
-/** 새 스레드 화면을 연다. 쓰던 글이 있으면 그 글에 고른 폴더를 바꾸지 않는다. */
-export function openNewThread(): void {
-  const { view, homeCwd, drafts } = useUiStore.getState();
-  const writing = homeCwd !== null && (!!drafts[HOME_DRAFT]?.trim() || hasImages(HOME_DRAFT));
+/**
+ * 새 스레드 화면을 연다. 쓰던 글이 있으면 그 글에 고른 폴더를 바꾸지 않는다.
+ * 대화를 보관하고 부르는 곳은 보관하기 전의 `folder` 를 준다: 보관하면 격리 공간의 저장소를 찾을 수 없다.
+ */
+export function openNewThread(folder: string | null = openThreadFolder()): void {
+  const { view, homeCwd } = useUiStore.getState();
   showHome();
-  if (view === "thread" && !writing) void chooseIfExists(openThreadFolder());
+  if (view !== "thread" || writing()) return;
+  const { navigationRevision } = useUiStore.getState();
+  void chooseIfExists(folder, () => {
+    const now = useUiStore.getState();
+    return now.navigationRevision === navigationRevision && now.homeCwd === homeCwd && !writing();
+  });
 }
 
-/** 스레드를 시작한 폴더를 기억한다. 저장하지 못하면 다음에 다시 고른다. */
-export function rememberFolder(cwd: string): void {
-  try { localStorage.setItem(LAST_FOLDER_KEY, cwd); } catch { /* 이 실행에서만 쓴다. */ }
-}
-
-export function restoreFolder(): void {
-  try { void chooseIfExists(localStorage.getItem(LAST_FOLDER_KEY)); } catch { /* 저장 공간을 읽지 못하면 사용자가 고른다. */ }
+/** 고른 폴더를 기억하고, 앱을 다시 열면 고른다. 보내지 않은 글도 저장되므로 글과 폴더가 함께 돌아온다. */
+export function keepFolder(): () => void {
+  try { void chooseIfExists(localStorage.getItem(FOLDER_KEY), () => useUiStore.getState().homeCwd === null); } catch { /* 읽지 못하면 사용자가 고른다. */ }
+  return useUiStore.subscribe(({ homeCwd }, before) => {
+    if (!homeCwd || homeCwd === before.homeCwd) return;
+    try { localStorage.setItem(FOLDER_KEY, homeCwd); } catch { /* 저장하지 못하면 다음에 다시 고른다. */ }
+  });
 }
