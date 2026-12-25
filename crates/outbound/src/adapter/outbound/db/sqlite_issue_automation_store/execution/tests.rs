@@ -319,7 +319,6 @@ fn trusted_integration_is_recorded_once_and_later_contract_recovery_stays_done()
     );
     assert_eq!(later.progress.state, IssueExecutionState::Done);
     assert_eq!(later.progress.attempts.execution, 1);
-    assert!(!later.progress.allows_additional_execution(100));
     let events = adapter.pending_issue_work_events(fixture.cwd()).unwrap();
     assert_eq!(
         events
@@ -577,7 +576,6 @@ fn integration_after_exhaustion_completes_failed_work_once_and_preserves_cancell
         assert_eq!(integrated.progress.state, IssueExecutionState::Done);
         assert_eq!(integrated.progress.attempts, failed.progress.attempts);
         assert!(!integrated.progress.attempts_exhausted);
-        assert!(!integrated.progress.allows_additional_execution(100));
         let tracked = adapter
             .get_issue(fixture.cwd(), &work.order.issue)
             .unwrap()
@@ -660,7 +658,6 @@ fn observe_again_successors_keep_done_and_emit_no_duplicate_integration_event() 
         assert_eq!(record.progress.attempts.execution, 1);
         assert_eq!(record.progress.attempts.verification, round);
         assert_eq!(record.progress.integration, observed.integration);
-        assert!(!record.progress.allows_additional_execution(100));
 
         // A fresh successor clears only the current terminal; historical receipt IDs remain.
         observed.current_terminal_id = None;

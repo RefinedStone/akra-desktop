@@ -162,11 +162,6 @@ impl ConversationTurnOptions {
             reasoning_effort: None,
         }
     }
-
-    pub fn is_default(&self) -> bool {
-        self.model.as_deref() == Some(Self::DEFAULT_MODEL)
-            && self.reasoning_effort == Some(Self::DEFAULT_REASONING_EFFORT)
-    }
 }
 
 impl Default for ConversationTurnOptions {
@@ -441,7 +436,6 @@ mod tests {
             options.reasoning_effort,
             Some(ConversationReasoningEffort::Medium)
         );
-        assert!(options.is_default());
     }
 
     #[test]
@@ -450,27 +444,6 @@ mod tests {
 
         assert_eq!(options.model, None);
         assert_eq!(options.reasoning_effort, None);
-        assert!(!options.is_default());
-    }
-
-    #[test]
-    fn turn_options_default_detection_requires_exact_policy_values() {
-        let wrong_model = ConversationTurnOptions {
-            model: Some("GPT-5.5".to_string()),
-            reasoning_effort: Some(ConversationReasoningEffort::High),
-        };
-        let wrong_effort = ConversationTurnOptions {
-            model: Some(ConversationTurnOptions::DEFAULT_MODEL.to_string()),
-            reasoning_effort: Some(ConversationReasoningEffort::High),
-        };
-        let missing_model = ConversationTurnOptions {
-            model: None,
-            reasoning_effort: Some(ConversationReasoningEffort::High),
-        };
-
-        assert!(!wrong_model.is_default());
-        assert!(!wrong_effort.is_default());
-        assert!(!missing_model.is_default());
     }
 
     #[test]

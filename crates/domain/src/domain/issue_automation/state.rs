@@ -86,8 +86,6 @@ pub enum IssueTransition {
     Reassess,
     AwaitDecision,
     ResumeDecision,
-    /// 사람의 재시도 결정이 확인된 뒤 쓴다. 일반 재판정과 달리 Failed에서 나올 수 있다.
-    RetryFailed,
     Queue,
     Start,
     OpenReview,
@@ -163,16 +161,6 @@ pub(super) fn next_state(
             let origin = resume.ok_or(IssueAutomationError::InvalidDecisionResume)?;
             plain(origin.state())
         }
-        Transition::RetryFailed => {
-            if state == State::Failed
-                || (state == State::AwaitingDecision
-                    && resume == Some(IssueDecisionResumePhase::Failed))
-            {
-                plain(State::Discovered)
-            } else {
-                Err(refused())
-            }
-        }
         Transition::Queue if matches!(state, State::Ready | State::Queued) => plain(State::Queued),
         Transition::Start if matches!(state, State::Queued | State::Running) => {
             plain(State::Running)
@@ -218,7 +206,6 @@ pub(super) fn validate_state_replacement(
         IssueTransition::Reassess,
         IssueTransition::AwaitDecision,
         IssueTransition::ResumeDecision,
-        IssueTransition::RetryFailed,
         IssueTransition::Queue,
         IssueTransition::Start,
         IssueTransition::OpenReview,

@@ -234,22 +234,6 @@ impl IssueExecutionProgress {
                 .is_some_and(|terminal| terminal.classification.requires_human_recovery())
     }
 
-    /// The store supplies only newly inserted receipt counts from the same transaction.
-    pub fn reconcile(
-        &self,
-        observation: &IssueWorkExecutionObservation,
-        new_execution_receipts: u32,
-        new_verification_receipts: u32,
-        max_attempts: u32,
-    ) -> Result<Self, &'static str> {
-        self.reconcile_with_budget(
-            observation,
-            new_execution_receipts,
-            new_verification_receipts,
-            Some(max_attempts),
-        )
-    }
-
     /// 정책 조회 실패도 이미 관측한 사실을 버리지 않는다. None은 새 소진 판정을 하지 않는다.
     /// 실행 허가는 별도의 경계에서 차단하며 이 메서드는 허가를 만들지 않는다.
     pub fn reconcile_with_budget(
@@ -322,15 +306,6 @@ impl IssueExecutionProgress {
             }
         };
         Ok(next)
-    }
-
-    pub fn allows_additional_execution(&self, max_attempts: u32) -> bool {
-        self.integration.is_none()
-            && !self.attempts_exhausted
-            && self.attempts.execution < max_attempts
-            && self.terminal.as_ref().is_none_or(|terminal| {
-                terminal.classification == IssueExecutionTerminalClass::ReworkNeeded
-            })
     }
 }
 
