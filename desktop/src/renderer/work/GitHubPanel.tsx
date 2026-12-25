@@ -1,5 +1,5 @@
 // GitHub 업무 패널이다 (R4). 내 PR(CI, 해결 안 된 리뷰)과 나에게 온 리뷰 요청을 보여 준다. 열 때와 "새로 고침" 때만 읽는다.
-// "스레드로 넘기기" 는 실패한 CI 검사와 해결되지 않은 리뷰 코멘트로 새 스레드를 만들고 입력창만 채운다. 보내기는 사용자가 한다.
+// "스레드로 넘기기" 는 실패한 CI 검사, 해결되지 않은 리뷰 코멘트, 마지막 커밋 뒤의 글로 새 스레드를 만들고 입력창만 채운다. 보내기는 사용자가 한다.
 import { useEffect, useState } from "react";
 
 import type { GitHubBridge, GitHubPullRequest, GitHubSummary } from "../../shared/bridge";
@@ -20,7 +20,7 @@ function PullRequestRow({
 }) {
   const { busy, error, run } = useAction();
   const handOff = () => run(async () => onHandOff?.(pull));
-  const needsWork = (pull.unresolvedThreads ?? 0) > 0 || pull.checks === "FAILURE" || pull.checks === "ERROR";
+  const needsWork = (pull.unresolvedThreads ?? 0) + pull.newComments > 0 || pull.checks === "FAILURE" || pull.checks === "ERROR";
   return (
     <li className="work-item" data-testid="github-pull">
       <button type="button" className="work-link" onClick={() => github.openExternal(pull.url)} title={pull.url}>
@@ -36,6 +36,11 @@ function PullRequestRow({
         {pull.unresolvedThreads !== null && pull.unresolvedThreads > 0 && (
           <span className="work-badge" data-testid="github-unresolved">
             리뷰 {pull.unresolvedThreads}건
+          </span>
+        )}
+        {pull.newComments > 0 && (
+          <span className="work-badge" title="마지막 커밋 뒤에 사람이 쓴 리뷰와 댓글입니다" data-testid="github-new-comments">
+            새 댓글 {pull.newComments}건
           </span>
         )}
         {onHandOff && needsWork && (

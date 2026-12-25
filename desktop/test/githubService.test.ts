@@ -46,7 +46,27 @@ const summaryJson = JSON.stringify({
   },
 });
 
+/** 마지막 커밋은 10시이다. 그 뒤에 사람이 쓴 글은 리뷰 한 편과 댓글 한 개이다. */
+const talk = {
+  commits: { nodes: [{ commit: { committedDate: "2026-11-05T10:00:00Z" } }] },
+  reviews: { nodes: [
+    { author: { __typename: "User", login: "kim" }, body: "<!-- marker -->\n### Review\nKeep the order.", createdAt: "2026-11-05T12:00:00Z" },
+    { author: { __typename: "User", login: "kim" }, body: "", createdAt: "2026-11-05T12:00:00Z" },
+    { author: { __typename: "User", login: "kim" }, body: "answered by the commit", createdAt: "2026-11-05T09:00:00Z" },
+  ] },
+  comments: { nodes: [
+    { author: { __typename: "Bot", login: "ci" }, body: "status", createdAt: "2026-11-05T12:00:00Z" },
+    { author: { __typename: "User", login: "octo" }, body: "@codex review", createdAt: "2026-11-05T12:00:00Z" },
+    { author: { __typename: "User", login: "lee" }, body: "Rename it.", createdAt: "2026-11-05T11:00:00Z" },
+  ] },
+};
+
 describe("GitHub summary", () => {
+  it("counts the comments that people wrote after the last commit", () => {
+    const pull = { number: 7, url: "https://github.com/acme/app/pull/7", reviewThreads: { nodes: [] }, ...talk };
+    expect(parseSummary(JSON.stringify({ data: { viewer: { pullRequests: { nodes: [pull] } } } })).myPullRequests[0]!.newComments).toBe(2);
+  });
+
   it("reads my pull requests with checks and unresolved review threads", () => {
     const summary = parseSummary(summaryJson);
     expect(summary.login).toBe("octo");
@@ -81,6 +101,13 @@ describe("hand-off prompt", () => {
     expect(prompt).toContain("PR: https://github.com/acme/app/pull/7 (Fix login)");
     expect(prompt).toContain("1. src/a.ts:12\nkim: Handle null here.\nocto: ok");
     expect(prompt).not.toContain("resolved");
+  });
+
+  it("adds the comments that people wrote after the last commit, oldest first", () => {
+    const prompt = reviewPrompt(JSON.stringify({ data: { repository: { pullRequest: { url: "https://github.com/acme/app/pull/7", title: "t", ...talk } } } }));
+    expect(prompt.split("\n")[0]).toBe("다음 PR 의 해결되지 않은 리뷰 코멘트를 확인하고 반영해 주세요.");
+    expect(prompt).toMatch(/\n마지막 커밋 뒤에 온 리뷰와 댓글:\nlee: Rename it\.\n\nkim: ### Review\nKeep the order\.$/);
+    expect(prompt).not.toContain("없습니다");
   });
 
   it("asks to fix failed CI checks, with or without review comments", () => {

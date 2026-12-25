@@ -181,6 +181,8 @@ export interface GitHubPullRequest {
   reviewDecision: string | null;
   /** 해결되지 않은 리뷰 스레드 수이다. 내 PR 목록에서만 채운다. */
   unresolvedThreads: number | null;
+  /** 마지막 커밋 뒤에 사람이 쓴 리뷰와 댓글의 수이다. 봇의 상태 글은 뺀다. */
+  newComments: number;
 }
 
 export interface GitHubSummary {
