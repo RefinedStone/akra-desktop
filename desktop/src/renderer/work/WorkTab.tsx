@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { openThreadCwd, useDesktopStore } from "../session/desktopStore";
 import { handOffToNewThread, useUiStore } from "../session/uiStore";
 import type { GatewayRequest } from "./notionHub";
@@ -91,12 +91,19 @@ export function WorkTab({ reviewJobs, request, onHandOff, onLinearHandOff }: {
   // 고치는 중인 이슈이다 (#2426). 그 글은 이 패널에만 있고 대화 입력창으로 가지 않는다.
   const [editing, setEditing] = useState<IssueDraftTarget | null>(null);
   const [creating, setCreating] = useState<IssueCreationTarget | null>(null);
-  const createIssue = async (repository: string) => {
+  const lastPress = useRef(0);
+  /** 대상을 읽은 뒤 편집기를 연다. 마지막에 누른 것만 연다: 늦게 온 앞의 답이 열린 편집기의 글을 바꾸지 않는다. */
+  const openLatest = async <T,>(read: () => Promise<T>, open: (target: T) => void) => {
+    const press = ++lastPress.current;
+    const target = await read();
+    if (press === lastPress.current) open(target);
+  };
+  const createIssue = (repository: string) => openLatest(async () => {
     const cwd = await folderForRepository(repository);
     const target = cwd ? issueCreationTarget(cwd, repository) : null;
     if (!target) throw new Error("이 저장소의 작업 폴더가 없습니다. 그 저장소의 폴더를 사이드바에 추가하세요.");
-    setCreating(target);
-  };
+    return target;
+  }, setCreating);
   if (creating) return <Slot name="issue-create"><IssueCreationPanel request={request} target={creating} onClose={() => setCreating(null)} openExternal={(url) => window.akra.github.openExternal(url)} /></Slot>;
   if (editing) return <IssueDraftPanel reviewJobs={reviewJobs} request={request} target={editing} onClose={() => setEditing(null)} />;
   return (
@@ -121,15 +128,18 @@ export function WorkTab({ reviewJobs, request, onHandOff, onLinearHandOff }: {
             if (url && repository && number !== null) await handOffToRepository(repository, (cwd) => readIssueHandoffPrompt(request, url, repository, number, cwd));
           }}
           onEdit={async (item) => {
-            if (!item.repository || item.number === null) return;
-            const cwd = await folderForRepository(item.repository);
-            const target = cwd ? issueDraftTarget(cwd, item.repository, item.number) : null;
-            if (!target) throw new Error("이 저장소의 작업 폴더가 없습니다. 그 저장소의 폴더를 사이드바에 추가하세요.");
-            setEditing(target);
+            const { repository, number } = item;
+            if (!repository || number === null) return;
+            await openLatest(async () => {
+              const cwd = await folderForRepository(repository);
+              const target = cwd ? issueDraftTarget(cwd, repository, number) : null;
+              if (!target) throw new Error("이 저장소의 작업 폴더가 없습니다. 그 저장소의 폴더를 사이드바에 추가하세요.");
+              return target;
+            }, setEditing);
           }}
         />
       )}
-      {source === "Jira" && <JiraPanel jira={providers.jira} onEdit={workFolder ? async issue => { const jira=await providers.jira.draftTarget(issue.key); setEditing({cwd:workFolder,jira,displayKey:issue.key}); } : undefined} onHandOff={async (issue) => onHandOff(await providers.jira.issuePrompt(issue.key))} />}
+      {source === "Jira" && <JiraPanel jira={providers.jira} onEdit={workFolder ? issue => openLatest(async () => ({ cwd: workFolder, jira: await providers.jira.draftTarget(issue.key), displayKey: issue.key }), setEditing) : undefined} onHandOff={async (issue) => onHandOff(await providers.jira.issuePrompt(issue.key))} />}
       {source === "Notion" && <NotionPanel request={request} notion={window.akra.notion} onHandOff={onHandOff} />}
       {source === "Linear" && <LinearPanel linear={providers.linear} onHandOff={async (issue) => onLinearHandOff(await providers.linear.issuePrompt(issue.id))} />}
     </div>
