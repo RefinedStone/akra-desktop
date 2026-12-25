@@ -10,6 +10,7 @@ import type { TerminalBridge } from "../../shared/bridge";
 import { copyText } from "../conversation/copyText";
 import { useSettings } from "../session/settingsStore";
 import { useUiStore } from "../session/uiStore";
+import { shellPath } from "./shellPath";
 
 export interface TerminalViewProps {
   bridge: TerminalBridge;
@@ -87,6 +88,23 @@ export function TerminalView({ bridge, cwd, visible, onOpened, onExited, onSelec
     const selection = [terminal.onSelectionChange(syncSelection), terminal.onWriteParsed(syncSelection)];
     const syncAfterMouse = () => window.setTimeout(syncSelection);
     document.addEventListener("mouseup", syncAfterMouse);
+    // 끌어 놓은 파일은 경로만 넣는다. 실행은 사용자가 한다.
+    const dragOver = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    };
+    const drop = (event: DragEvent) => {
+      const files = [...(event.dataTransfer?.files ?? [])];
+      if (files.length === 0) return;
+      event.preventDefault();
+      void Promise.all(files.map((file) => window.akra.filePath(file))).then((paths) => {
+        const written = paths.flatMap((path) => shellPath(path, WINDOWS) ?? []);
+        if (disposed || written.length === 0) return;
+        terminal.paste(`${written.join(" ")} `);
+        terminal.focus();
+      });
+    };
+    container.addEventListener("dragover", dragOver);
+    container.addEventListener("drop", drop);
     try {
       const webgl = new WebglAddon();
       webgl.onContextLoss(() => webgl.dispose());
@@ -152,6 +170,8 @@ export function TerminalView({ bridge, cwd, visible, onOpened, onExited, onSelec
       input.dispose();
       for (const listener of selection) listener.dispose();
       document.removeEventListener("mouseup", syncAfterMouse);
+      container.removeEventListener("dragover", dragOver);
+      container.removeEventListener("drop", drop);
       resize.dispose();
       if (idRef.current !== null) bridge.close(idRef.current);
       idRef.current = null;

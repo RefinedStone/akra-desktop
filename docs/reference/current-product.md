@@ -1153,6 +1153,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   Images attach by paste, drop, or a button, up to 4 of 10 MB each. They wait in the draft of their thread, in the
   memory of the window: moving to another thread keeps them, closing the app does not. The new-thread screen takes
   them too, and a refused first message moves the text and the images to the draft of the new thread.
+  Another file or folder that is dropped or pasted puts its path in the text at the caret: a path inside the working
+  folder starts at that folder. Nothing is read or sent. A remote conversation takes images only, because the path
+  belongs to this computer. A file dropped on the terminal writes its quoted path and runs nothing.
 - Desktop thread notices: one line above the composer says which MCP servers of the thread did not start, and
   shows the `warning` and `model/rerouted` notifications of Codex. The next turn removes the note about a changed model. A click shows the reason that Codex gave. A
   closed notice with the same reason stays closed in every thread and after a restart

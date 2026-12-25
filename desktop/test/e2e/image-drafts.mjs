@@ -1,6 +1,6 @@
 // 화면 시험: 붙인 이미지는 글의 초안처럼 스레드마다 남고, 새 스레드의 첫 메시지에도 붙는다. 실제 codex 와 턴은 쓰지 않는다 (가짜 Gateway).
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -14,7 +14,11 @@ import * as fake from "../fake-gateway/fakeGateway.ts";
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-image-drafts-"));
 const recorded = JSON.parse(JSON.parse((await readFile(fake.THREAD_START_RECORDING, "utf8")).split(/\r?\n/)[1]).text).result.thread;
-const thread = (id) => ({ ...recorded, id, sessionId: id, name: `스레드 ${id}`, turns: [] });
+const work = join(await realpath(userData), "work");
+await mkdir(work);
+await writeFile(join(work, "my notes.txt"), "notes");
+await writeFile(join(userData, "outside.log"), "log");
+const thread = (id) => ({ ...recorded, id, sessionId: id, name: `스레드 ${id}`, cwd: work, turns: [] });
 const starts = [];
 let created = 0;
 let refuseTurn = false;
@@ -26,7 +30,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method === "thread/turns/list") return { result: { data: [], nextCursor: null, backwardsCursor: null } };
     if (method === "thread/start") {
       created += 1;
-      return { result: { thread: thread(`new-${created}`), model: "m", modelProvider: "openai", serviceTier: null, disabledPluginIds: [], cwd: recorded.cwd, instructionSources: [], approvalPolicy: "untrusted", approvalsReviewer: "user", sandbox: { type: "readOnly", networkAccess: false }, reasoningEffort: "low" } };
+      return { result: { thread: thread(`new-${created}`), model: "m", modelProvider: "openai", serviceTier: null, disabledPluginIds: [], cwd: work, instructionSources: [], approvalPolicy: "untrusted", approvalsReviewer: "user", sandbox: { type: "readOnly", networkAccess: false }, reasoningEffort: "low" } };
     }
     if (method === "turn/start") {
       if (refuseTurn) return { ...(holdTurn && { replyAfter: holdTurn }), error: { code: -32000, message: holdTurn ? "늦은 거절" : "모의 거절" } };
@@ -84,6 +88,35 @@ try {
   await shows(["b.png"]);
   assert.deepEqual(starts, []);
   console.log("PASS images wait in the draft of their thread");
+
+  // 이미지가 아닌 파일은 경로를 글에 넣는다. 작업 폴더 안의 파일은 그 폴더에서 시작하는 경로이다.
+  const outside = join(await realpath(userData), "outside.log");
+  await page.evaluate(() => document.body.append(Object.assign(document.createElement("input"), { type: "file", id: "real-file", multiple: true, hidden: true })));
+  await page.locator("#real-file").setInputFiles([join(work, "my notes.txt"), outside]);
+  const drag = (type) => page.evaluate((name) => {
+    const dataTransfer = new DataTransfer();
+    for (const file of document.getElementById("real-file").files) dataTransfer.items.add(file);
+    dataTransfer.items.add(new File(["x"], "memory only.txt", { type: "text/plain" }));
+    document.querySelector(".conversation, .main-view").dispatchEvent(new DragEvent(name, { dataTransfer, bubbles: true, cancelable: true }));
+  }, type);
+  await composer.fill("읽고 요약해 주세요");
+  await composer.evaluate((input) => input.setSelectionRange(0, 0));
+  await drag("dragover");
+  await page.getByTestId("composer-drop").waitFor();
+  if (process.env.SHOT) for (let each = 0; each < 3; each += 1) {
+    await page.waitForTimeout(150);
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    writeFileSync(`${process.env.SHOT}-drop.png`, Buffer.from(png, "base64"));
+  }
+  await drag("drop");
+  await page.getByTestId("composer-drop").waitFor({ state: "detached" });
+  const path = /\s/.test(outside) ? `"${outside}"` : outside;
+  await page.waitForFunction((expected) => document.querySelector('[data-testid="composer-input"]').value === expected, `"my notes.txt" ${path} 읽고 요약해 주세요`);
+  await page.getByText("이미지 파일만 첨부할 수 있습니다: memory only.txt").waitFor();
+  await page.keyboard.type("를 ");
+  assert.equal(await composer.inputValue(), `"my notes.txt" ${path} 를 읽고 요약해 주세요`, "typing goes on after the paths");
+  assert.deepEqual(await names(), ["b.png"]);
+  console.log("PASS dropped files put their paths in the draft");
 
   await page.getByTestId("new-thread").first().click();
   await page.getByTestId("home").waitFor();

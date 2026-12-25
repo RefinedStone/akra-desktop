@@ -1,7 +1,7 @@
 // 화면 시험: 터미널에서 고른 출력을 복사하고, 붙여넣고, 대화에 넣는다. 셸을 띄우지 않는다 (main 의 터미널 IPC 를 시험용으로 바꾼다).
 // 사용자의 클립보드도 읽거나 쓰지 않는다.
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -100,6 +100,20 @@ try {
     assert.deepEqual(await writes(), ["pasted text"], "a paste event reaches the shell");
   }
   console.log("PASS terminal copy and paste keys");
+
+  // 진짜 파일을 고른 입력 칸의 File 만 경로를 안다.
+  const dropped = join(userData, "it's a log.txt");
+  await writeFile(dropped, "log");
+  await page.evaluate(() => document.body.append(Object.assign(document.createElement("input"), { type: "file", id: "real-file", hidden: true })));
+  await page.locator("#real-file").setInputFiles(dropped);
+  await terminal.evaluate((element) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(document.getElementById("real-file").files[0]);
+    element.querySelector(".xterm-screen").dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
+  });
+  await page.waitForTimeout(200);
+  assert.deepEqual(await writes(), [`'${dropped.replaceAll("'", windows ? "''" : "'\\''")}' `], "a dropped file writes its path and runs nothing");
+  console.log("PASS a file dropped on the terminal writes its path");
 
   const quote = page.getByTestId("terminal-quote");
   await select("error[E0308]:");

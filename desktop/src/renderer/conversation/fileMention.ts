@@ -20,9 +20,26 @@ export function sameMention(a: ActiveMention | null, b: ActiveMention | null): b
   return a === b || (a !== null && b !== null && a.start === b.start && a.query === b.query);
 }
 
+/** 끌어 놓은 파일의 경로를 커서 자리에 넣는다. 작업 폴더 안의 파일은 `@` 언급처럼 그 폴더에서 시작하는 경로로 쓴다. */
+export function insertPaths(text: string, caret: number, paths: readonly string[], cwd: string | null): { text: string; caret: number } {
+  const before = text.slice(0, caret);
+  const inserted = `${/\S$/.test(before) ? " " : ""}${paths.map((path) => quoted(relativeTo(cwd, path))).join(" ")} `;
+  return { text: before + inserted + text.slice(caret), caret: caret + inserted.length };
+}
+
+/** Windows 경로는 구분자와 대소문자가 달라도 같은 폴더이다. */
+function relativeTo(cwd: string | null, path: string): string {
+  const same = /^[a-z]:/i.test(path) ? (value: string) => value.replaceAll("/", "\\").toLowerCase() : (value: string) => value;
+  const folder = cwd?.replace(/[\\/]+$/, "");
+  return folder && path.length > folder.length + 1 && /[\\/]/.test(path[folder.length]!) && same(path.slice(0, folder.length)) === same(folder)
+    ? path.slice(folder.length + 1) : path;
+}
+
+const quoted = (path: string) => /\s/.test(path) ? `"${path}"` : path;
+
 /** `@글` 을 고른 경로로 바꾼다. 경로에 공백이 있으면 따옴표로 감싼다. 뒤에 공백을 하나 둔다. */
 export function applyMention(text: string, mention: ActiveMention, caret: number, path: string): { text: string; caret: number } {
-  const inserted = `${/\s/.test(path) ? JSON.stringify(path) : path} `;
+  const inserted = `${quoted(path)} `;
   const next = text.slice(0, mention.start) + inserted + text.slice(caret);
   return { text: next, caret: mention.start + inserted.length };
 }
