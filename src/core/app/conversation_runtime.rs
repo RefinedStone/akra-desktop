@@ -90,7 +90,6 @@ pub struct AutoFollowAuthoritySnapshot {
     pub completed_auto_turns: usize,
     pub phase: AutoFollowPhase,
     pub continuation_paused: bool,
-    pub parallel_rearmed_after_stop: bool,
     pub stop_keyword_enabled: bool,
     pub stop_keyword: String,
     pub stop_on_no_file_changes: bool,
@@ -120,10 +119,6 @@ impl AutoFollowAuthoritySnapshot {
         !self.continuation_paused && self.completed_auto_turns < self.max_auto_turns
     }
 
-    pub const fn parallel_post_turn_continuation_allowed(&self) -> bool {
-        !self.continuation_paused || self.parallel_rearmed_after_stop
-    }
-
     pub const fn has_live_activity(&self) -> bool {
         self.phase.is_live()
     }
@@ -147,7 +142,6 @@ impl Default for AutoFollowAuthoritySnapshot {
             completed_auto_turns: 0,
             phase: AutoFollowPhase::Idle,
             continuation_paused: false,
-            parallel_rearmed_after_stop: false,
             stop_keyword_enabled: true,
             stop_keyword: DEFAULT_AUTO_FOLLOW_STOP_KEYWORD.to_string(),
             stop_on_no_file_changes: false,
@@ -567,16 +561,6 @@ impl ConversationRuntimeAuthority {
     pub(super) fn pause_post_turn_continuation(&mut self) {
         self.cancel_queued_auto_follow_submission();
         self.snapshot.auto_follow.continuation_paused = true;
-        self.snapshot.auto_follow.parallel_rearmed_after_stop = false;
-    }
-
-    pub(super) fn set_parallel_post_turn_rearm(&mut self, rearmed: bool) {
-        let preserves_single_session_continuation =
-            !rearmed && self.snapshot.auto_follow.can_queue_next();
-        if !preserves_single_session_continuation {
-            self.cancel_queued_auto_follow_submission();
-        }
-        self.snapshot.auto_follow.parallel_rearmed_after_stop = rearmed;
     }
 
     pub(super) fn cancel_queued_auto_follow_submission(&mut self) {
@@ -970,30 +954,6 @@ mod tests {
             Some(PostTurnRouteResolution::NoContinuation),
             "Core must downgrade a stale AutoSubmit decision after the budget is exhausted"
         );
-    }
-
-    #[test]
-    fn operator_pause_remains_sticky_while_parallel_rearm_is_scoped() {
-        let mut authority = ConversationRuntimeAuthority::new();
-        authority.set_auto_follow_max_turns(3);
-        authority.pause_post_turn_continuation();
-        assert!(authority.snapshot().auto_follow.continuation_paused);
-        assert!(
-            !authority
-                .snapshot()
-                .auto_follow
-                .parallel_post_turn_continuation_allowed()
-        );
-
-        authority.set_parallel_post_turn_rearm(true);
-        let snapshot = authority.snapshot();
-        assert!(snapshot.auto_follow.continuation_paused);
-        assert!(
-            snapshot
-                .auto_follow
-                .parallel_post_turn_continuation_allowed()
-        );
-        assert!(!snapshot.auto_follow.can_queue_next());
     }
 
     #[test]

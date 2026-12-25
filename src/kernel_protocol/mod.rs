@@ -2948,7 +2948,6 @@ impl PromptSubmissionState {
             ),
             ThreadPromptOutcome::PreparationFailed(failure) => {
                 let (reason, detail) = match failure {
-                    ThreadPromptPreparationFailure::Cancelled => (ReasonCode::Cancelled, None),
                     ThreadPromptPreparationFailure::TextMismatch => {
                         (ReasonCode::TextMismatch, None)
                     }

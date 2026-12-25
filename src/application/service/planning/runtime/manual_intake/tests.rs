@@ -17,7 +17,7 @@ use crate::domain::planning::{
 use anyhow::anyhow;
 use serde_json::json;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::MakeWriter;
@@ -267,63 +267,6 @@ fn manual_prompt_intake_retries_a_transient_prepare_read_failure() {
             .filter(|task| task.id == committed_task_id)
             .count(),
         1
-    );
-}
-
-#[test]
-fn cancelled_manual_intake_never_commits_the_prepared_task() {
-    let workspace_dir = create_temp_git_repo("manual-intake-cancel-before-commit");
-    let workspace = Arc::new(FilesystemPlanningWorkspaceAdapter::new());
-    let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
-    let bootstrap_planning = PlanningServices::from_ports(
-        workspace.clone(),
-        authority.clone(),
-        authority.clone(),
-        Arc::new(NoopPlanningWorkerPort),
-    );
-    bootstrap_planning_workspace(&bootstrap_planning, &workspace_dir);
-    let current = Arc::new(AtomicBool::new(true));
-    let cancelling_repository = Arc::new(CancellingBeforeCommitTaskRepositoryPort {
-        inner: authority.clone(),
-        current: current.clone(),
-        commit_count: AtomicUsize::new(0),
-    });
-    let planning = PlanningServices::from_ports(
-        workspace,
-        authority.clone(),
-        cancelling_repository.clone(),
-        Arc::new(NoopPlanningWorkerPort),
-    );
-    let prompt = "Do not commit this cancelled task";
-
-    let outcome = planning.runtime.prepare_manual_prompt_intake_guarded(
-        ManualPromptIntakeRequest {
-            workspace_directory: workspace_dir.clone(),
-            raw_prompt: prompt.to_string(),
-            legacy_source_turn_id: None,
-            parent_thread_id: None,
-            parent_turn_id: None,
-        },
-        &|| current.load(Ordering::SeqCst),
-    );
-
-    assert_eq!(
-        outcome,
-        ManualPromptIntakeOutcome::Rejected {
-            reason: "manual prompt preparation was cancelled".to_string(),
-        }
-    );
-    assert_eq!(cancelling_repository.commit_count.load(Ordering::SeqCst), 0);
-    let snapshot = authority
-        .load_task_authority_snapshot(&workspace_dir)
-        .expect("task authority should load")
-        .expect("task authority should exist");
-    assert!(
-        snapshot
-            .task_authority
-            .tasks
-            .iter()
-            .all(|task| task.title != prompt)
     );
 }
 
@@ -609,57 +552,6 @@ struct InterceptingTaskRepositoryPort {
     inner: Arc<SqlitePlanningAuthorityAdapter>,
     interception: TaskCommitInterception,
     intercepted: AtomicBool,
-}
-
-struct CancellingBeforeCommitTaskRepositoryPort {
-    inner: Arc<SqlitePlanningAuthorityAdapter>,
-    current: Arc<AtomicBool>,
-    commit_count: AtomicUsize,
-}
-
-impl PlanningTaskRepositoryPort for CancellingBeforeCommitTaskRepositoryPort {
-    fn load_direction_authority_snapshot(
-        &self,
-        workspace_dir: &str,
-    ) -> anyhow::Result<Option<PlanningDirectionAuthoritySnapshot>> {
-        self.inner.load_direction_authority_snapshot(workspace_dir)
-    }
-
-    fn commit_direction_authority_snapshot(
-        &self,
-        workspace_dir: &str,
-        commit: PlanningDirectionAuthorityCommit<'_>,
-    ) -> anyhow::Result<PlanningTaskAuthorityCommitResult> {
-        self.inner
-            .commit_direction_authority_snapshot(workspace_dir, commit)
-    }
-
-    fn clear_direction_authority_snapshot(&self, workspace_dir: &str) -> anyhow::Result<()> {
-        self.inner.clear_direction_authority_snapshot(workspace_dir)
-    }
-
-    fn load_task_authority_snapshot(
-        &self,
-        workspace_dir: &str,
-    ) -> anyhow::Result<Option<PlanningTaskAuthoritySnapshot>> {
-        let snapshot = self.inner.load_task_authority_snapshot(workspace_dir);
-        self.current.store(false, Ordering::SeqCst);
-        snapshot
-    }
-
-    fn commit_task_authority_snapshot(
-        &self,
-        workspace_dir: &str,
-        commit: PlanningTaskAuthorityCommit<'_>,
-    ) -> anyhow::Result<PlanningTaskAuthorityCommitResult> {
-        self.commit_count.fetch_add(1, Ordering::SeqCst);
-        self.inner
-            .commit_task_authority_snapshot(workspace_dir, commit)
-    }
-
-    fn clear_task_authority_snapshot(&self, workspace_dir: &str) -> anyhow::Result<()> {
-        self.inner.clear_task_authority_snapshot(workspace_dir)
-    }
 }
 
 impl InterceptingTaskRepositoryPort {

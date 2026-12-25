@@ -71,12 +71,9 @@ pub enum AppCommand {
     },
     ResetPlanningWorkspace(PlanningWorkspaceResetIntent),
     PrepareManualPrompt(Box<ManualPromptPreparationIntent>),
-    CancelManualPromptPreparation,
     SubmitTurn(Box<TurnSubmissionRequest>),
     // thread 를 지정한 프롬프트이다 (plan 18 K3-3b). core 가 준비와 제출을 이어서 한다.
     SubmitThreadPrompt(Box<ThreadPromptSubmission>),
-    // 호스트 전용 호환 명령이다. 저장소 커널은 이 명령을 보내지 않고, 입력을 받은 뒤 제어부의 값을 읽는다.
-    SetParallelModeEnabled(bool),
     RequestStopAllSessions,
     SteerTurn(ConversationTurnSteerRequest),
     SubmitApprovalDecision {
@@ -87,9 +84,6 @@ pub enum AppCommand {
         value: usize,
     },
     PausePostTurnContinuation,
-    SetParallelPostTurnRearm {
-        rearmed: bool,
-    },
     ResolvePostTurnContinuation {
         correlation: PostTurnEvaluationCorrelation,
         resolution: PostTurnRouteResolution,
@@ -100,8 +94,6 @@ pub enum AppCommand {
         parallel_mode_enabled: bool,
         parallel_automation_epoch_id: Option<u64>,
     },
-    // 클라이언트가 고른 턴 옵션(모델, 추론 수준)이다. 상태 값이다. core 는 자동 후속 턴에 이 값을 쓴다.
-    SetConversationTurnOptions(crate::domain::conversation::ConversationTurnOptions),
     // 호스트 전용이다 (plan 18 K1-5). 평가 경로가 AutoSubmit 이면 호스트가 자동 후속 턴을 core 로 제출한다.
     SubmitAutoFollowTurn(Box<AutoFollowTurnSubmission>),
     // 호스트 전용이다 (plan 19 Q2-3). 원격 준비가 큐에 남긴 프롬프트 하나를 커널이 쉴 때 다시 낸다.

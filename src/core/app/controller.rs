@@ -5,7 +5,7 @@ use super::conversation_turn_reducer::{
     ConversationLoadAdmission, ConversationTurnFeatureReducer, LoadedConversationStreamIdentity,
     StopEffectIntent,
 };
-use super::planning_reducer::{ManualPromptCompletionDisposition, PlanningFeatureReducer};
+use super::planning_reducer::PlanningFeatureReducer;
 use super::session_reducer::{SessionCatalogLoadReduction, SessionFeatureReducer};
 use super::{
     AppCommand, AppEvent, AppSnapshot, ApprovalDecisionAdmission, ConversationLoadCorrelation,
@@ -348,20 +348,6 @@ impl CoreController {
             CoreInput::Command(AppCommand::SubmitThreadPrompt(submission)) => {
                 self.begin_thread_prompt(*submission, false)
             }
-            CoreInput::Command(AppCommand::SetParallelModeEnabled(enabled)) => {
-                self.observe_parallel_mode(enabled);
-                self.unchanged_outcome()
-            }
-            CoreInput::Command(AppCommand::CancelManualPromptPreparation) => {
-                let Some(correlation) = self.planning.cancel_manual_prompt_preparation() else {
-                    return self.unchanged_outcome();
-                };
-                CoreDispatchOutcome {
-                    events: Vec::new(),
-                    effects: vec![CoreEffect::CancelManualPromptPreparation { correlation }],
-                    snapshot: self.shared_snapshot(),
-                }
-            }
             CoreInput::Command(AppCommand::SubmitTurn(request)) => {
                 let admission = self.conversation_turn.admit_turn_submission(&request);
                 let effects = match &admission {
@@ -447,10 +433,6 @@ impl CoreController {
                 self.conversation_turn.pause_post_turn_continuation();
                 self.unchanged_outcome()
             }
-            CoreInput::Command(AppCommand::SetParallelPostTurnRearm { rearmed }) => {
-                self.conversation_turn.set_parallel_post_turn_rearm(rearmed);
-                self.unchanged_outcome()
-            }
             CoreInput::Command(AppCommand::ResolvePostTurnContinuation {
                 correlation,
                 resolution,
@@ -492,10 +474,6 @@ impl CoreController {
                 self.restore_queued_thread_prompts(prompts)
             }
             CoreInput::Tick => self.unchanged_outcome(),
-            CoreInput::Command(AppCommand::SetConversationTurnOptions(turn_options)) => {
-                self.conversation_turn.set_turn_options(turn_options);
-                self.unchanged_outcome()
-            }
             CoreInput::Command(AppCommand::SubmitAutoFollowTurn(submission)) => {
                 self.submit_auto_follow_turn(*submission)
             }
@@ -781,27 +759,19 @@ impl CoreController {
             }
             CoreInput::EffectCompleted(CoreEffectCompletion::ManualPromptPrepared(result)) => {
                 let addressed = self.planning.addressed_thread_prompt(result.correlation());
-                let Some(disposition) = self
+                if !self
                     .planning
                     .complete_manual_prompt_preparation(result.correlation())
-                else {
-                    return CoreDispatchOutcome {
-                        events: Vec::new(),
-                        effects: Vec::new(),
-                        snapshot: self.shared_snapshot(),
-                    };
-                };
-                if let Some(addressed) = addressed {
-                    return self.submit_prepared_thread_prompt(addressed, *result, disposition);
+                {
+                    return self.unchanged_outcome();
                 }
-                let snapshot = self.shared_snapshot();
+                if let Some(addressed) = addressed {
+                    return self.submit_prepared_thread_prompt(addressed, *result);
+                }
                 CoreDispatchOutcome {
-                    events: (disposition == ManualPromptCompletionDisposition::Publish)
-                        .then_some(AppEvent::ManualPromptPrepared(result))
-                        .into_iter()
-                        .collect(),
+                    events: vec![AppEvent::ManualPromptPrepared(result)],
                     effects: Vec::new(),
-                    snapshot,
+                    snapshot: self.shared_snapshot(),
                 }
             }
             CoreInput::EffectCompleted(CoreEffectCompletion::PostTurnEvaluationCompleted {
@@ -1294,11 +1264,10 @@ impl CoreController {
         &mut self,
         addressed: super::planning_reducer::AddressedThreadPrompt,
         result: crate::domain::planning::ManualPromptOutcome,
-        disposition: ManualPromptCompletionDisposition,
     ) -> CoreDispatchOutcome {
         let super::planning_reducer::AddressedThreadPrompt { thread_id, op_id } = addressed;
         let workspace_directory = result.correlation().workspace_directory.clone();
-        let (outcome, effects, record) = match prepared_thread_prompt_handoff(result, disposition) {
+        let (outcome, effects, record) = match prepared_thread_prompt_handoff(result) {
             Ok((handoff, task_id)) => self.submit_thread_prompt_handoff(
                 super::planning_reducer::QueuedThreadPrompt {
                     thread_id: thread_id.clone(),
@@ -1869,7 +1838,6 @@ fn post_turn_route(resolution: super::PostTurnRouteResolution) -> kernel_event::
 
 fn prepared_thread_prompt_handoff(
     result: crate::domain::planning::ManualPromptOutcome,
-    disposition: ManualPromptCompletionDisposition,
 ) -> Result<
     (
         crate::domain::planning::ManualPromptMainSessionHandoff,
@@ -1880,9 +1848,6 @@ fn prepared_thread_prompt_handoff(
     use super::{ManualPromptHandoff, ThreadPromptPreparationFailure as Failure};
     use crate::domain::planning::ManualPromptOutcome;
 
-    if disposition == ManualPromptCompletionDisposition::SuppressCancelled {
-        return Err(Failure::Cancelled);
-    }
     match result {
         ManualPromptOutcome::PromptReady {
             transcript_text,
@@ -3546,7 +3511,6 @@ mod tests {
                     correlation: actual,
                 }),
             ] if runtime.auto_follow.continuation_paused
-                && !runtime.auto_follow.parallel_rearmed_after_stop
                 && *actual == correlation
         ));
         assert_eq!(
@@ -3619,10 +3583,6 @@ mod tests {
         controller.handle_input(CoreInput::Command(AppCommand::SetAutoFollowMaxTurns {
             value: 3,
         }));
-        controller.handle_input(CoreInput::Command(AppCommand::PausePostTurnContinuation));
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelPostTurnRearm {
-            rearmed: true,
-        }));
 
         let outcome =
             controller.handle_input(CoreInput::Command(AppCommand::RequestStopAllSessions));
@@ -3634,18 +3594,10 @@ mod tests {
                 .auto_follow
                 .continuation_paused
         );
-        assert!(
-            !outcome
-                .snapshot
-                .conversation_runtime
-                .auto_follow
-                .parallel_rearmed_after_stop
-        );
         assert!(outcome.events.iter().any(|event| matches!(
             event,
             AppEvent::ConversationRuntimeAuthorityChanged(runtime)
                 if runtime.auto_follow.continuation_paused
-                    && !runtime.auto_follow.parallel_rearmed_after_stop
         )));
         assert!(outcome.events.iter().any(|event| matches!(
             event,
@@ -5025,97 +4977,6 @@ mod tests {
     }
 
     #[test]
-    fn cancelling_manual_prompt_preparation_keeps_the_physical_lease_until_settlement() {
-        let mut controller = CoreController::new();
-        let first_correlation = manual_prompt_correlation(1, "/tmp/workspace");
-        let _ = controller.handle_input(CoreInput::Command(AppCommand::PrepareManualPrompt(
-            Box::new(manual_prompt_intent(
-                "/tmp/workspace",
-                "old workspace prompt",
-            )),
-        )));
-
-        let cancelled = controller.handle_input(CoreInput::Command(
-            AppCommand::CancelManualPromptPreparation,
-        ));
-        assert!(cancelled.events.is_empty());
-        assert_eq!(
-            cancelled.effects,
-            vec![CoreEffect::CancelManualPromptPreparation {
-                correlation: first_correlation.clone(),
-            }]
-        );
-        assert!(controller.planning.manual_prompt_preparation_is_active());
-        assert!(controller.planning.manual_prompt_preparation_is_cancelled());
-
-        let second_correlation = manual_prompt_correlation(2, "/tmp/other-workspace");
-        let blocked_second = controller.handle_input(CoreInput::Command(
-            AppCommand::PrepareManualPrompt(Box::new(manual_prompt_intent(
-                "/tmp/other-workspace",
-                "new workspace prompt",
-            ))),
-        ));
-        assert_eq!(
-            blocked_second.events,
-            vec![AppEvent::ManualPromptPreparationAdmissionResolved(
-                ManualPromptPreparationAdmission::RejectedActive {
-                    active_correlation: first_correlation.clone(),
-                },
-            )]
-        );
-        assert!(blocked_second.effects.is_empty());
-
-        let late = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::ManualPromptPrepared(Box::new(ManualPromptOutcome::Rejected {
-                correlation: first_correlation,
-                transcript_text: "old workspace prompt".to_string(),
-                runtime_projection: Box::new(PlanningRuntimeProjection::invalid("stale")),
-                reason: "late completion".to_string(),
-            })),
-        ));
-        assert!(late.events.is_empty());
-        assert!(!controller.planning.manual_prompt_preparation_is_active());
-
-        let second = controller.handle_input(CoreInput::Command(AppCommand::PrepareManualPrompt(
-            Box::new(manual_prompt_intent(
-                "/tmp/other-workspace",
-                "new workspace prompt",
-            )),
-        )));
-        assert!(matches!(
-            second.effects.as_slice(),
-            [CoreEffect::PrepareManualPrompt(request)]
-                if request.correlation == second_correlation
-        ));
-
-        let current = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::ManualPromptPrepared(Box::new(ManualPromptOutcome::Rejected {
-                correlation: second_correlation,
-                transcript_text: "new workspace prompt".to_string(),
-                runtime_projection: Box::new(PlanningRuntimeProjection::invalid("blocked")),
-                reason: "current completion".to_string(),
-            })),
-        ));
-        assert!(matches!(
-            current.events.as_slice(),
-            [AppEvent::ManualPromptPrepared(_)]
-        ));
-        assert!(!controller.planning.manual_prompt_preparation_is_active());
-
-        let back_to_first = controller.handle_input(CoreInput::Command(
-            AppCommand::PrepareManualPrompt(Box::new(manual_prompt_intent(
-                "/tmp/workspace",
-                "new prompt in the first workspace",
-            ))),
-        ));
-        assert!(matches!(
-            back_to_first.effects.as_slice(),
-            [CoreEffect::PrepareManualPrompt(request)]
-                if request.correlation == manual_prompt_correlation(3, "/tmp/workspace")
-        ));
-    }
-
-    #[test]
     fn session_catalog_full_identity_filters_stale_duplicate_and_aba_completions() {
         let mut controller = CoreController::new();
         let ready = SessionCatalogReadySnapshot {
@@ -5670,9 +5531,7 @@ mod tests {
         // plan 18 Q5-3: a queued thread prompt waits for room, not for the whole kernel to rest.
         let mut controller =
             CoreController::with_turn_concurrency(super::super::TurnConcurrencyPolicy::new(2));
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelModeEnabled(
-            false,
-        )));
+        controller.observe_parallel_mode(false);
         apply_completed_turn(&mut controller, "thread-1", "turn-1");
         controller.handle_input(CoreInput::Command(AppCommand::EvaluateCompletedTurn {
             parallel_mode_enabled: false,
@@ -5704,9 +5563,7 @@ mod tests {
 
         let mut controller =
             CoreController::with_turn_concurrency(super::super::TurnConcurrencyPolicy::new(2));
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelModeEnabled(
-            false,
-        )));
+        controller.observe_parallel_mode(false);
         apply_completed_turn(&mut controller, "thread-1", "turn-1");
         controller.handle_input(CoreInput::Command(AppCommand::EvaluateCompletedTurn {
             parallel_mode_enabled: false,
@@ -6347,10 +6204,6 @@ mod tests {
         controller.handle_input(CoreInput::Command(AppCommand::SetAutoFollowMaxTurns {
             value: 3,
         }));
-        controller.handle_input(CoreInput::Command(AppCommand::PausePostTurnContinuation));
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelPostTurnRearm {
-            rearmed: true,
-        }));
         let mut request = post_turn_request(
             RuntimeProjection::invalid("refresh required"),
             vec!["src/main.rs".to_string()],
@@ -6415,18 +6268,6 @@ mod tests {
             paused.events.as_slice(),
             [AppEvent::ConversationRuntimeAuthorityChanged(snapshot)]
                 if snapshot.auto_follow.continuation_paused
-                    && !snapshot.auto_follow.parallel_rearmed_after_stop
-        ));
-
-        let rearmed =
-            controller.handle_input(CoreInput::Command(AppCommand::SetParallelPostTurnRearm {
-                rearmed: true,
-            }));
-        assert!(matches!(
-            rearmed.events.as_slice(),
-            [AppEvent::ConversationRuntimeAuthorityChanged(snapshot)]
-                if snapshot.auto_follow.continuation_paused
-                    && snapshot.auto_follow.parallel_rearmed_after_stop
         ));
     }
 
@@ -6438,10 +6279,6 @@ mod tests {
                 AppCommand::SetAutoFollowMaxTurns { value: 3 },
             ),
             ("continuation pause", AppCommand::PausePostTurnContinuation),
-            (
-                "parallel rearm",
-                AppCommand::SetParallelPostTurnRearm { rearmed: true },
-            ),
         ] {
             let mut controller = CoreController::new();
             apply_completed_turn(&mut controller, "thread-1", "turn-1");
@@ -6533,90 +6370,6 @@ mod tests {
     }
 
     #[test]
-    fn parallel_disable_preserves_in_flight_explicit_single_session_continuation() {
-        let mut controller = CoreController::new();
-        controller.handle_input(CoreInput::Command(AppCommand::SetAutoFollowMaxTurns {
-            value: 1,
-        }));
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelPostTurnRearm {
-            rearmed: true,
-        }));
-        apply_completed_turn(&mut controller, "thread-1", "turn-1");
-        let started = start_post_turn_evaluation(&mut controller, "turn-1");
-        let correlation = post_turn_effect_correlation(&started);
-        let permit = post_turn_effect_permit(&started);
-
-        let disabled =
-            controller.handle_input(CoreInput::Command(AppCommand::SetParallelPostTurnRearm {
-                rearmed: false,
-            }));
-
-        assert!(
-            permit.is_current(),
-            "parallel disable must preserve a worker backed by an explicit single-session budget"
-        );
-        assert_eq!(
-            controller.active_post_turn_evaluation_correlation(),
-            Some(&correlation)
-        );
-        assert!(matches!(
-            &disabled.snapshot.conversation_runtime.post_turn,
-            PostTurnAuthoritySnapshot::Evaluating {
-                correlation: active,
-                ..
-            } if active == &correlation
-        ));
-        assert!(
-            !disabled
-                .snapshot
-                .conversation_runtime
-                .auto_follow
-                .parallel_rearmed_after_stop
-        );
-
-        let completed = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::PostTurnEvaluationCompleted {
-                correlation: correlation.clone(),
-                execution: Box::new(sample_post_turn_execution()),
-            },
-        ));
-        assert!(completed.events.iter().any(|event| matches!(
-            event,
-            AppEvent::PostTurnContinuationRoutingRequested {
-                correlation: routed,
-                ..
-            } if routed == &correlation
-        )));
-
-        let resolved = controller.handle_input(CoreInput::Command(
-            AppCommand::ResolvePostTurnContinuation {
-                correlation,
-                resolution: PostTurnRouteResolution::AutoSubmit,
-            },
-        ));
-        assert!(matches!(
-            resolved.snapshot.conversation_runtime.auto_follow.phase,
-            AutoFollowPhase::Queued { .. }
-        ));
-
-        let disabled_again =
-            controller.handle_input(CoreInput::Command(AppCommand::SetParallelPostTurnRearm {
-                rearmed: false,
-            }));
-        assert!(
-            matches!(
-                disabled_again
-                    .snapshot
-                    .conversation_runtime
-                    .auto_follow
-                    .phase,
-                AutoFollowPhase::Queued { .. }
-            ),
-            "an idempotent parallel disable must not cancel the accepted single-session queue lease"
-        );
-    }
-
-    #[test]
     fn stop_settles_post_turn_before_waiting_for_stop_completion() {
         let mut controller = CoreController::new();
         apply_completed_turn(&mut controller, "thread-1", "turn-1");
@@ -6689,9 +6442,11 @@ mod tests {
         let mut controller = CoreController::new();
         controller.conversation_turn.set_auto_follow_max_turns(3);
 
-        let outcome = controller.handle_input(CoreInput::Command(
-            AppCommand::CancelManualPromptPreparation,
-        ));
+        let outcome =
+            controller.handle_input(CoreInput::Command(AppCommand::EvaluateCompletedTurn {
+                parallel_mode_enabled: false,
+                parallel_automation_epoch_id: None,
+            }));
 
         assert!(matches!(
             outcome.events.as_slice(),
@@ -6852,14 +6607,14 @@ mod tests {
             value: 1,
         }));
         apply_completed_turn(&mut controller, "thread-1", "turn-1");
-        // 클라이언트가 바꾼 모델은 상태 값으로 core 에 들어온다 (plan 18 K1-5).
+        // 불러온 대화의 모델은 상태 값으로 core 에 있다 (plan 18 K1-5).
         let turn_options = crate::domain::conversation::ConversationTurnOptions {
             model: Some("model-chosen-in-the-client".to_string()),
             ..Default::default()
         };
-        controller.handle_input(CoreInput::Command(AppCommand::SetConversationTurnOptions(
-            turn_options.clone(),
-        )));
+        controller
+            .conversation_turn
+            .set_turn_options(turn_options.clone());
         let started = start_post_turn_evaluation(&mut controller, "turn-1");
         let source = post_turn_effect_correlation(&started);
         controller.handle_input(CoreInput::EffectCompleted(
@@ -7764,10 +7519,7 @@ mod tests {
     /// 호스트가 병렬 모드 값을 알린 core 이다. thread 지정 프롬프트는 이 값을 알아야 받는다.
     fn hosted_controller(parallel_mode_enabled: bool) -> CoreController {
         let mut controller = CoreController::new();
-        let reported = controller.handle_input(CoreInput::Command(
-            AppCommand::SetParallelModeEnabled(parallel_mode_enabled),
-        ));
-        assert!(reported.events.is_empty() && reported.effects.is_empty());
+        controller.observe_parallel_mode(parallel_mode_enabled);
         controller
     }
 
@@ -8070,9 +7822,7 @@ mod tests {
         // plan 19 P4, plan 18 Q5-1: only the policy value differs from the test above.
         let mut controller =
             CoreController::with_turn_concurrency(super::super::TurnConcurrencyPolicy::new(2));
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelModeEnabled(
-            false,
-        )));
+        controller.observe_parallel_mode(false);
         load_test_session_catalog(&mut controller);
         start_test_turn(&mut controller, "thread-1", "turn-1");
 
@@ -8127,43 +7877,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tui_conversation_switch_does_not_cancel_a_remote_thread_prompt() {
-        // plan 18 K3-3b: the TUI cancels on every conversation switch; only its own preparation stops.
-        let mut controller = hosted_controller(false);
-        load_test_session_catalog(&mut controller);
-        controller.handle_input(thread_prompt("thread-beta", "fix the test"));
-
-        let switched = controller.handle_input(CoreInput::Command(
-            AppCommand::CancelManualPromptPreparation,
-        ));
-        assert!(
-            switched.effects.is_empty(),
-            "the remote preparation keeps running"
-        );
-        let submitted =
-            controller.handle_input(prepared_thread_prompt(1, "fix the test", "planned prompt"));
-        assert!(matches!(
-            submitted.effects.as_slice(),
-            [CoreEffect::SubmitTurn { request, .. }]
-                if request.thread_id.as_deref() == Some("thread-beta")
-        ));
-
-        controller.handle_input(CoreInput::Command(AppCommand::PrepareManualPrompt(
-            Box::new(manual_prompt_intent("/tmp/workspace", "tui prompt")),
-        )));
-        let cancelled = controller.handle_input(CoreInput::Command(
-            AppCommand::CancelManualPromptPreparation,
-        ));
-        assert_eq!(
-            cancelled.effects,
-            vec![CoreEffect::CancelManualPromptPreparation {
-                correlation: manual_prompt_correlation(2, "/tmp/workspace"),
-            }],
-            "the TUI still cancels its own preparation"
-        );
-    }
-
-    #[test]
     fn a_thread_prompt_is_refused_while_parallel_mode_is_on() {
         // plan 18 K3-3b: parallel intake lives in the TUI, so core does not start a main-session turn.
         let mut controller = hosted_controller(true);
@@ -8192,7 +7905,7 @@ mod tests {
         let mut controller = hosted_controller(false);
         load_test_session_catalog(&mut controller);
         controller.handle_input(thread_prompt("thread-beta", "fix the test"));
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelModeEnabled(true)));
+        controller.observe_parallel_mode(true);
 
         let prepared =
             controller.handle_input(prepared_thread_prompt(1, "fix the test", "planned prompt"));
@@ -8499,7 +8212,7 @@ mod tests {
 
         // Parallel mode starts while the next prompt is prepared. The slots take the task and no turn starts.
         controller.handle_input(operation_prompt("thread-beta", "fix the test", 8));
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelModeEnabled(true)));
+        controller.observe_parallel_mode(true);
         controller.handle_input(prepared_thread_prompt(2, "fix the test", "planned prompt"));
         let (records, state) = operation_records(&mut controller, 8);
         assert_eq!(
@@ -9231,7 +8944,7 @@ mod tests {
     fn a_queued_thread_prompt_goes_to_the_parallel_slots_when_parallel_mode_starts() {
         let mut controller = hosted_controller(false);
         queue_thread_prompt_behind_a_running_turn(&mut controller);
-        controller.handle_input(CoreInput::Command(AppCommand::SetParallelModeEnabled(true)));
+        controller.observe_parallel_mode(true);
         assert_eq!(
             controller.next_post_turn_host_step(),
             Some(super::super::PostTurnHostStep::ResubmitQueuedThreadPrompt),

@@ -634,10 +634,9 @@ impl ThreadSession {
          */
         request.context.previous_handoff_task = runtime.planning_handoff.clone();
         let auto_follow = runtime.auto_follow;
-        let parallel_continuation_enabled = request.context.parallel_mode_enabled
-            && auto_follow.parallel_post_turn_continuation_allowed();
-        request.context.planning_settlement_paused =
-            auto_follow.continuation_paused && !parallel_continuation_enabled;
+        let parallel_continuation_enabled =
+            request.context.parallel_mode_enabled && !auto_follow.continuation_paused;
+        request.context.planning_settlement_paused = auto_follow.continuation_paused;
         request.context.continuation_paused = (!auto_follow.is_enabled()
             || auto_follow.continuation_paused)
             && !parallel_continuation_enabled;
@@ -691,28 +690,6 @@ impl ThreadSession {
         }
         self.conversation_runtime
             .await_post_turn_route(correlation.clone(), Box::new(execution.clone()))
-    }
-
-    fn set_parallel_post_turn_rearm(&mut self, rearmed: bool) {
-        /*
-         * Turning parallel routing off must not revoke an independently
-         * authorized single-session continuation. In that case the exact
-         * worker may finish and NativeClientRuntime will resolve its route to
-         * AutoSubmit after the parallel control-plane declines it. Every other
-         * parallel policy change still settles the in-flight correlation before
-         * changing authority, so a late worker cannot regain a route.
-         */
-        let preserves_single_session_continuation = !rearmed
-            && self
-                .conversation_runtime
-                .snapshot()
-                .auto_follow
-                .can_queue_next();
-        if !preserves_single_session_continuation {
-            self.settle_post_turn_continuation_for_policy_change();
-        }
-        self.conversation_runtime
-            .set_parallel_post_turn_rearm(rearmed);
     }
 
     fn prune_post_turn_evaluation_for_lifecycle(&mut self) {
@@ -1991,11 +1968,6 @@ impl ConversationTurnFeatureReducer {
             max_auto_turns: self.runtime_snapshot().auto_follow.max_auto_turns,
             continuation_paused: true,
         });
-    }
-
-    pub(super) fn set_parallel_post_turn_rearm(&mut self, rearmed: bool) {
-        self.sessions
-            .for_each(|session| session.set_parallel_post_turn_rearm(rearmed));
     }
 
     #[cfg(test)]

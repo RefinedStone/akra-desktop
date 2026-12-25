@@ -246,8 +246,6 @@ spec_names! {
             "A stop request is still settling. The planning task stays queued and the kernel submits the prompt once when it is idle. The result arrives as a `prompt_submission` event with the same `task_id`. Do not send the prompt again.";
         Unavailable => "unavailable",
             "The thread cannot take a prompt now. The planning task stays queued and the kernel submits the prompt once when it is idle. The result arrives as a `prompt_submission` event with the same `task_id`. Do not send the prompt again.";
-        Cancelled => "cancelled",
-            "The prompt preparation was cancelled. No planning task was made.";
         TextMismatch => "text_mismatch",
             "The prepared prompt does not match the sent text. No planning task was made.";
         BootstrapReviewRequired => "bootstrap_review_required",
@@ -926,7 +924,6 @@ mod tests {
                 "turn_started_during_preparation",
                 "stop_pending",
                 "unavailable",
-                "cancelled",
                 "text_mismatch",
                 "bootstrap_review_required",
                 "planning_refused",

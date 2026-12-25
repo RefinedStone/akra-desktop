@@ -104,7 +104,7 @@ pub fn reason_next(reason: ReasonCode) -> Vec<NextStep> {
         ReasonCode::TurnStartedDuringPreparation
         | ReasonCode::StopPending
         | ReasonCode::Unavailable => vec![Step::wait_for(KernelEventKind::PromptSubmission)],
-        ReasonCode::Cancelled | ReasonCode::TextMismatch => vec![Step::Stop],
+        ReasonCode::TextMismatch => vec![Step::Stop],
         ReasonCode::BootstrapReviewRequired | ReasonCode::PlanningRefused => vec![Step::AskUser],
         ReasonCode::TaskFinished | ReasonCode::RejectedAgain => vec![Step::Stop],
         // 바뀐 내용을 다시 읽는다. 같은 변경을 다시 보내도 되는지는 그 내용을 본 사람이 정한다.

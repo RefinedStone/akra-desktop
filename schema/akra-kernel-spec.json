@@ -6543,15 +6543,6 @@
       ]
     },
     {
-      "name": "cancelled",
-      "summary": "The prompt preparation was cancelled. No planning task was made.",
-      "next": [
-        {
-          "step": "stop"
-        }
-      ]
-    },
-    {
       "name": "text_mismatch",
       "summary": "The prepared prompt does not match the sent text. No planning task was made.",
       "next": [
@@ -17854,7 +17845,6 @@
         "turn_started_during_preparation",
         "stop_pending",
         "unavailable",
-        "cancelled",
         "text_mismatch",
         "bootstrap_review_required",
         "planning_refused",
