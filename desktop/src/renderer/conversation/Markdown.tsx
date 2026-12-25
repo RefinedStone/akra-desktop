@@ -111,11 +111,11 @@ const REMARK_PLUGINS = [remarkGfm];
  * 같은 텍스트면 다시 그리지 않는다. 완료된 메시지는 한 번만 파싱되고, 스트리밍 중인 메시지만 다시 파싱된다.
  * shortcut: 스트리밍 중에는 메시지 전체를 다시 파싱한다. 아주 긴 응답에서 느려지면 완료된 블록을 나눠 캐시한다.
  */
-export const Markdown = memo(function Markdown({ text, images = true, internalLinks = true }: { text: string; images?: boolean; internalLinks?: boolean }) {
+export const Markdown = memo(function Markdown({ text, images = true, internalLinks = true, skipHtml = false }: { text: string; images?: boolean; internalLinks?: boolean; /** 태그를 글로 보이지 않는다. 코드 안의 태그는 남는다. */ skipHtml?: boolean }) {
   const components = images ? (internalLinks ? COMPONENTS : NO_INTERNAL_COMPONENTS) : internalLinks ? NO_IMAGE_COMPONENTS : NO_IMAGE_NO_INTERNAL_COMPONENTS;
   return (
     <div className="markdown">
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components} urlTransform={(url, key) => url.startsWith("akra:") || isStorageReference(url) || ((key === "href" || key === "src") && answerFile(url)) ? url : defaultUrlTransform(url)}>
+      <ReactMarkdown skipHtml={skipHtml} remarkPlugins={REMARK_PLUGINS} components={components} urlTransform={(url, key) => url.startsWith("akra:") || isStorageReference(url) || ((key === "href" || key === "src") && answerFile(url)) ? url : defaultUrlTransform(url)}>
         {text}
       </ReactMarkdown>
     </div>

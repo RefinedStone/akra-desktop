@@ -52,7 +52,7 @@ describe("GitHub delivery handoff", () => {
     const talk = (id: number, body: string, type = "User") => ({ url: pr + "#issuecomment-" + id, author: { __typename: type, login: "dana" }, body, createdAt: `2026-01-0${id}T00:00:00Z` });
     const run = vi.fn().mockResolvedValue(JSON.stringify({ data: { repository: { pullRequest: {
       headRefOid: head, reviews: { nodes: [summary, { ...summary, url: pr + "#pullrequestreview-24", body: "  " }] },
-      comments: { nodes: [talk(2, "<!-- marker -->\n### Deep review"), talk(3, "@codex review"), talk(4, "Quality Gate passed", "Bot")] },
+      comments: { nodes: [talk(2, "<!-- a -->\n<!-- b -->\n### Deep review\n```html\n<!-- keep --><sub>x</sub>\n```\n<!-- end -->"), talk(5, "@dana fix the retry"), talk(3, "@codex review"), talk(4, "Quality Gate passed", "Bot")] },
       reviewThreads: { nodes: [{ path: "src/app.ts", line: 8, isResolved: false, comments: {
         pageInfo: { hasNextPage: true }, nodes: [inline, { ...inline, url: "https://github.com/other/widgets/pull/42#discussion_r15" },
           { url: pr + "#discussion_r13", author: { __typename: "Bot", login: "bot" }, body: "<sub>P2</sub> still open" }],
@@ -62,8 +62,9 @@ describe("GitHub delivery handoff", () => {
     expect(result.truncated).toBe(true);
     expect(result.resolved).toBe(1);
     expect(result.items).toEqual([
-      { url: inline.url, author: "", location: "src/app.ts:8", text: "x".repeat(6_000) + "…(생략)\n\n답글 · bot\nP2 still open" },
-      { url: pr + "#issuecomment-2", author: "dana", location: null, text: "### Deep review" },
+      { url: inline.url, author: "", location: "src/app.ts:8", text: "x".repeat(6_000) + "…(생략)\n\n답글 · bot\n<sub>P2</sub> still open" },
+      { url: pr + "#issuecomment-5", author: "dana", location: null, text: "@dana fix the retry" },
+      { url: pr + "#issuecomment-2", author: "dana", location: null, text: "### Deep review\n```html\n<!-- keep --><sub>x</sub>\n```" },
       { url: summary.url, author: "octo", location: null, text: "Review summary" },
     ]);
   });
