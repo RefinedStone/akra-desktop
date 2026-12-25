@@ -146,7 +146,8 @@ fn with_stop_result(error: anyhow::Error, stopped: Option<String>) -> anyhow::Er
     error.context(message)
 }
 
-fn same_cli_thread_workspace(actual: &str, expected: &str) -> bool {
+/// Codex can give the same folder in another form. On Windows it answers `\\?\C:\repo` with `C:\repo`.
+fn same_workspace(actual: &str, expected: &str) -> bool {
     actual == expected
         || (Path::new(actual).is_absolute()
             && fs::canonicalize(actual).is_ok_and(|actual| {
@@ -291,6 +292,7 @@ fn protected_planning_thread_workspace(
     Ok(workspace)
 }
 
+/// Gives the requested form, because callers compare it with their own lease or workspace.
 fn exact_applied_workspace_cwd(
     envelope: &ConversationRuntimeEnvelope,
     requested_cwd: &str,
@@ -299,12 +301,12 @@ fn exact_applied_workspace_cwd(
     let applied_cwd = envelope
         .applied_cwd()
         .ok_or_else(|| anyhow!("{response_method} applied envelope omitted required cwd"))?;
-    if applied_cwd != requested_cwd {
+    if !same_workspace(applied_cwd, requested_cwd) {
         return Err(anyhow!(
             "{response_method} applied cwd did not match the protected requested workspace"
         ));
     }
-    Ok(applied_cwd.to_string())
+    Ok(requested_cwd.to_string())
 }
 
 fn insert_untrusted_project_key(projects: &mut Map<String, Value>, key: String) {
@@ -793,7 +795,7 @@ impl CodexAppServerAdapter {
         let items = result
             .data
             .into_iter()
-            .filter(|thread| thread.cwd == workspace.cwd)
+            .filter(|thread| same_workspace(&thread.cwd, &workspace.cwd))
             .take(MAX_SESSION_CATALOG_ITEMS)
             .map(to_session_summary)
             .collect();
@@ -831,9 +833,7 @@ impl CodexAppServerAdapter {
         let mut items: Vec<_> = stored
             .data
             .into_iter()
-            .filter(|thread| {
-                same_cli_thread_workspace(&thread.cwd, &workspace.cwd) && !thread.ephemeral
-            })
+            .filter(|thread| same_workspace(&thread.cwd, &workspace.cwd) && !thread.ephemeral)
             .map(to_session_summary)
             .collect();
         let mut warnings = Vec::new();
@@ -847,7 +847,7 @@ impl CodexAppServerAdapter {
                         // The provider can unload a thread after returning its ID.
                         if let Ok(response) = connection.read_thread(&id, false)
                             && response.thread.id == id
-                            && same_cli_thread_workspace(&response.thread.cwd, &workspace.cwd)
+                            && same_workspace(&response.thread.cwd, &workspace.cwd)
                             && !response.thread.ephemeral
                             && response.thread.thread_source.as_deref() == Some(CLI_THREAD_SOURCE)
                         {
@@ -883,7 +883,7 @@ impl CodexAppServerAdapter {
         let thread = connection.read_thread(thread_id, false)?.thread;
         anyhow::ensure!(
             thread.id == thread_id
-                && same_cli_thread_workspace(&thread.cwd, &workspace.cwd)
+                && same_workspace(&thread.cwd, &workspace.cwd)
                 && !thread.ephemeral,
             "the Gateway did not return the requested conversation in this workspace"
         );
@@ -951,10 +951,7 @@ impl CodexAppServerAdapter {
                 .context(GatewayThreadCreationUnknown)?;
         }
         let thread = response.thread;
-        let matching_workspace = match thread_source {
-            Some(_) => same_cli_thread_workspace(&thread.cwd, &workspace.cwd),
-            None => thread.cwd == workspace.cwd,
-        };
+        let matching_workspace = same_workspace(&thread.cwd, &workspace.cwd);
         if thread.id.is_empty() || !matching_workspace || thread.ephemeral {
             return Err(
                 anyhow!("the Gateway returned a thread outside the requested workspace")
@@ -970,7 +967,7 @@ impl CodexAppServerAdapter {
                 .context(GatewayThreadCreationUnknown)?
                 .thread;
             if stored.id != thread.id
-                || !same_cli_thread_workspace(&stored.cwd, &workspace.cwd)
+                || !same_workspace(&stored.cwd, &workspace.cwd)
                 || stored.ephemeral
                 || !stored.turns.is_empty()
                 || settings.is_some_and(|s| {
@@ -2104,7 +2101,7 @@ impl SessionCatalogPort for CodexAppServerAdapter {
                             && response.thread.id == id
                             && !response.thread.ephemeral
                             && response.thread.thread_source.as_deref() == Some(CLI_THREAD_SOURCE)
-                            && same_cli_thread_workspace(&response.thread.cwd, workspace)
+                            && same_workspace(&response.thread.cwd, workspace)
                         {
                             loaded_cli.push(to_session_summary(response.thread));
                         }
@@ -4685,6 +4682,25 @@ mod tests {
         assert!(error.to_string().contains("did not match"));
         assert!(!error.to_string().contains(requested));
         assert!(!error.to_string().contains(observed));
+    }
+
+    #[test]
+    fn another_form_of_the_requested_workspace_is_the_same_workspace() {
+        let directory = crate::test_utils::platform_safe_temp_dir()
+            .join(format!("akra-applied-cwd-{:032x}", rand::random::<u128>()));
+        std::fs::create_dir(&directory).unwrap();
+        let requested = std::fs::canonicalize(&directory).unwrap();
+        let requested = requested.to_str().unwrap();
+        let mut envelope = ConversationRuntimeEnvelope::unobserved();
+        envelope.applied.cwd = ConversationRuntimeObservedValue::Observed(format!(
+            "{}{}.",
+            requested.trim_start_matches(r"\\?\"),
+            std::path::MAIN_SEPARATOR
+        ));
+
+        let applied = super::exact_applied_workspace_cwd(&envelope, requested, "thread/start");
+        assert_eq!(applied.unwrap(), requested);
+        std::fs::remove_dir(directory).unwrap();
     }
 
     #[cfg(windows)]

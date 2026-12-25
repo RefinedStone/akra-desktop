@@ -19,7 +19,7 @@ const WORKER_THREAD_SOURCES: &[&str] = &[
 ];
 
 fn exact_thread(thread: &protocol::ThreadRecord, thread_id: &str, cwd: &str) -> Result<()> {
-    if thread.id != thread_id || thread.cwd != cwd {
+    if thread.id != thread_id || !same_workspace(&thread.cwd, cwd) {
         anyhow::bail!("isolated continuation thread identity or cwd changed");
     }
     Ok(())
@@ -84,7 +84,8 @@ pub(super) fn resume(
         let requested_cwd = workspace.cwd.clone();
         let read = connection.read_thread(request.thread_id, false)?;
         exact_thread(&read.thread, request.thread_id, &requested_cwd)?;
-        if is_archived(connection, request.thread_id, &requested_cwd)? {
+        // The list filter compares the text, so give it the form that Codex stored.
+        if is_archived(connection, request.thread_id, &read.thread.cwd)? {
             let restored = connection.unarchive_thread(request.thread_id)?;
             exact_thread(&restored.thread, request.thread_id, &requested_cwd)?;
         }
