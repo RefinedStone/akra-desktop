@@ -14,7 +14,7 @@ import * as fake from "../fake-gateway/fakeGateway.ts";
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-async-questions-"));
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
-const listing = ["asking", "answered"].map((id, index) => ({ ...listed, id, name: id, updatedAt: 100 - index }));
+const listing = ["asking", "answered", "finished"].map((id, index) => ({ ...listed, id, name: id, updatedAt: 100 - index }));
 const user = (id, text, clientId = null) => ({ type: "userMessage", id, clientId, content: [{ type: "text", text, text_elements: [] }] });
 /** app-server 는 질문의 글을 제목과 선택지의 목록으로 만든다. */
 const ask = (id, ...questions) => ({ type: "agentMessage", id, phase: "final_answer", delivery: "async", moderation: null, memoryCitation: null, questions,
@@ -27,17 +27,22 @@ const turns = {
   asking: [turn("run", "inProgress", [user("u1", "주문 화면을 고치세요"), command("c1")])],
   answered: [turn("old", "completed", [user("u2", "주문 화면을 고치세요"), ask("old-ask", color), user("u3", reply("old-ask", color.title, "초록색")), { type: "agentMessage", id: "a3", text: "초록색으로 바꿨습니다.", phase: "final_answer", questions: null }])],
 };
-/** 창이 보낸 추가 지시이다. */
-const steers = [];
-let refuse = false;
+turns.finished = [turn("done", "completed", [user("u4", "주문 화면을 고치세요"), ask("late-ask", color)])];
+/** 창이 보낸 추가 지시와 새 턴이다. */
+const steers = [], starts = [];
+/** 거절의 답을 늦게 준다: 그사이에 대화를 옮길 수 있다. */
+let refusal = null;
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : listing, nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listing.find(({ id }) => id === params.threadId), turns: [] } } };
     if (method === "thread/turns/list") return { result: { data: turns[params.threadId], nextCursor: null, backwardsCursor: null } };
-    if (method === "turn/start") throw new Error("a running turn takes a steer");
+    if (method === "turn/start") {
+      starts.push(params);
+      return { result: { turn: turn("second", "inProgress", []) } };
+    }
     if (method !== "turn/steer") return undefined;
-    if (refuse) return { error: { code: -32600, message: "보낼 수 없습니다" } };
+    if (refusal) return { error: { code: -32600, message: "보낼 수 없습니다" }, replyAfter: refusal };
     steers.push(params);
     return { result: { turnId: params.expectedTurnId } };
   },
@@ -92,11 +97,17 @@ try {
   await card.waitFor();
   assert.equal(await card.getByRole("radio", { name: "초록색" }).isChecked(), true);
 
-  // 보내지 못하면 카드와 고른 답이 남는다.
-  refuse = true;
+  // 보내는 중에 다른 대화에 다녀와도 늦게 온 거절이 카드에 보이고, 고른 답이 남아 다시 보낼 수 있다.
+  let refuse;
+  refusal = new Promise((resolve) => { refuse = resolve; });
   await card.getByTestId("async-question-send").click();
-  await card.getByRole("alert").waitFor();
-  refuse = false;
+  await open("answered");
+  await old.waitFor();
+  await open("asking");
+  await card.getByText("보내는 중…").waitFor();
+  refuse();
+  await card.getByRole("alert").filter({ hasText: "보낼 수 없습니다" }).waitFor();
+  refusal = null;
   await card.getByTestId("async-question-send").click();
   await card.waitFor({ state: "detached" });
   assert.equal(steers.length, 1);
@@ -132,6 +143,14 @@ try {
   gateway.sendAppServerNotification("turn/started", { threadId: "asking", turn: turn("next", "inProgress", []) });
   await card.waitFor({ state: "detached" });
   console.log("PASS a question waits after its turn and leaves when a new turn starts");
+
+  await open("finished");
+  await card.waitFor();
+  await card.getByTestId("async-question-send").click();
+  await card.waitFor({ state: "detached" });
+  assert.deepEqual(starts.map(({ threadId, input }) => [threadId, input[0].text]), [["finished", reply("late-ask", color.title, color.options[0])]]);
+  assert.equal(steers.length, 2);
+  console.log("PASS an answer after the end of the turn starts a new turn");
 } finally {
   await app?.close();
   await gateway.close();

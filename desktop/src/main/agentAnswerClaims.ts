@@ -12,7 +12,7 @@ export class AgentAnswerClaims {
 
   claim(owner: number, threadId: string, target: unknown): string | null {
     const answer = target as Partial<AgentAnswerTarget> | null;
-    if (!answer || (answer.kind !== "ask" && answer.kind !== "view") || !isAgentAnswerId(answer.id)) {
+    if (!answer || (answer.kind !== "ask" && answer.kind !== "view" && answer.kind !== "question") || !isAgentAnswerId(answer.id)) {
       throw new Error("잘못된 답변 식별자입니다.");
     }
     const key = JSON.stringify([threadId, answer.kind, answer.id]);
