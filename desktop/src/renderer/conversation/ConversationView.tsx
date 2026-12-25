@@ -61,13 +61,15 @@ function ViewedImage({ path }: { path: string }) {
   return local && <div className="step-image"><AnswerImage folder={local.folder} files={local.files} path={path} alt={path.split(/[\\/]/).at(-1) ?? path}>{null}</AnswerImage></div>;
 }
 
-/** 명령의 출력이다. 실패했거나 진행 중이면 끝을 보인다: 오류와 새 줄은 대개 끝에 있다. 사람이 위로 올리면 따라가지 않는다. */
+/** 명령의 출력이다. 실패했거나 진행 중이면 끝을 보인다: 오류와 새 줄은 대개 끝에 있다.
+ * 진행 중에 펼쳤으면 성공으로 끝나도 마지막 줄까지 따라간다. 사람이 위로 올리면 따라가지 않는다. */
 function CommandOutput({ text, atEnd }: { text: string; atEnd: boolean }) {
   const box = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
+  const [openedAtEnd] = useState(atEnd);
   useLayoutEffect(() => {
-    if (atEnd && follow.current && box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [text, atEnd]);
+    if ((atEnd || openedAtEnd) && follow.current && box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [text, atEnd, openedAtEnd]);
   return <pre ref={box} className="step-output" onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => {
     follow.current = scrollHeight - scrollTop - clientHeight < 8;
   }}>{text}</pre>;
