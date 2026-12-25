@@ -437,6 +437,12 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   opacity: 1;
 }
 
+.project-name > span:not(.badge) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .project-name {
   display: flex;
   flex: 1;
@@ -2913,8 +2919,16 @@ p.fleet-unknown,
   gap: var(--space-1-half);
 }
 
+.workspace-recovery {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+
 .recovery-entry {
   display: grid;
+  justify-self: stretch;
+  justify-items: start;
   gap: var(--space-1-half);
   padding: var(--space-2-half) var(--space-3);
   border: 1px solid var(--line);

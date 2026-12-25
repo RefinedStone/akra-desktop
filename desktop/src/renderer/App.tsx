@@ -60,7 +60,7 @@ import { type NavEntry, stepNav } from "./session/navHistory";
 import { accountServiceHost, closeChat, closeDot, dotDraftKey, fitSideColumns, handOffToNewThread, isDotDockVisible, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openSettings, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
-import { folderName } from "./sidebar/threadStatus";
+import { branchLabel, folderName } from "./sidebar/threadStatus";
 import { TerminalDock } from "./terminal/TerminalDock";
 import { ChatDock } from "./views/ChatDock";
 import { DotDock } from "./views/DotDock";
@@ -305,9 +305,9 @@ function TopBar({ goalVisible, tree, documentCount, changedDocumentCount, onNavi
           <Icon name="chevronRight" size={12} />
           <strong>{title}</strong>
           {counts?.branch && (
-            <span className="chip" title="작업 폴더의 현재 브랜치">
+            <span className="chip" title={`작업 폴더의 현재 브랜치: ${counts.branch}`}>
               <Icon name="branch" size={12} />
-              {counts.branch}
+              {branchLabel(counts.branch)}
             </span>
           )}
           {pullRequest && (

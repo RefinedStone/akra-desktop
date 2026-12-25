@@ -11,7 +11,7 @@ import { useUiStore } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
 import { useThreadMarks } from "../sidebar/threadMarks";
 import { attentionThreads, resumeOrder } from "../sidebar/threadAttention";
-import { folderName, relativeAge } from "../sidebar/threadStatus";
+import { folderName, isIsolatedSpace, relativeAge } from "../sidebar/threadStatus";
 import { Slot } from "../slots";
 import type { GatewayRequest } from "../work/notionHub";
 import { StartChecks } from "./StartChecks";
@@ -64,7 +64,7 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
   const marks = useThreadMarks();
   const items = useFleetItems();
   const recent = useMemo(() => resumeOrder(attentionThreads(folders, marks, items)).slice(0, RECENT_COUNT), [folders, marks, items]);
-  const options = [...new Set([...(homeCwd ? [homeCwd] : []), ...folders.map((folder) => folder.cwd)]), CHOOSE_FOLDER];
+  const options = [...new Set([...(homeCwd ? [homeCwd] : []), ...folders.map((folder) => folder.cwd).filter((cwd) => !isIsolatedSpace(cwd))]), CHOOSE_FOLDER];
   const choose = (value: string) => {
     if (value !== CHOOSE_FOLDER) {
       useUiStore.setState({ homeCwd: value });
@@ -174,7 +174,7 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
             </li>
           ))}
         </ul>
-        {homeCwd && <WorkspaceRecovery key={`recovery:${homeCwd}`} cwd={homeCwd} request={request} />}
+        {homeCwd && <WorkspaceRecovery key={`recovery:${homeCwd}`} cwd={homeCwd} request={request} onOpenThread={onOpenThread} />}
       </div>
     </div>
   );

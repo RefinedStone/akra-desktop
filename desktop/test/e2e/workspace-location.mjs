@@ -19,10 +19,16 @@ const threads = ["one", "two"].map(suffix => ({
   id: `workspace-${suffix}`, name: `Workspace ${suffix}`, cwd: `/fixture/repo/worktrees/${suffix}`,
   gitInfo: { branch: `akra-conversation/${suffix}`, sha: null, originUrl: null },
 }));
+// 진짜 격리 공간의 경로와 브랜치이다. 이름이 모두 해시이다.
+const hash = "b".repeat(64);
+const isolated = { ...template, id: "workspace-isolated", name: "Workspace isolated", cwd: `/home/u/.akra/projects/my-app-${"0a".repeat(16)}/runtime/conversation-workspaces/${hash}`,
+  gitInfo: { branch: `akra-conversation/${hash}`, sha: null, originUrl: null } };
+const main = { ...template, id: "workspace-main", name: "Workspace main", cwd: "/fixture/my-app", gitInfo: null };
+const listed = [...threads, isolated, main];
 const gateway = await startFakeGateway(endpoint, [BASIC_RECORDING], {
   appServer(method, params) {
-    if (method === "thread/list") return { result: { data: threads, nextCursor: null } };
-    if (method === "thread/resume") return { result: { thread: threads.find(thread => thread.id === params.threadId) } };
+    if (method === "thread/list") return { result: { data: listed, nextCursor: null } };
+    if (method === "thread/resume") return { result: { thread: listed.find(thread => thread.id === params.threadId) } };
     if (method === "thread/turns/list") return { result: { data: [], nextCursor: null } };
     if (method.startsWith("turn/")) return { error: { code: -32601, message: "No model turns in this fixture" } };
     return undefined;
@@ -41,6 +47,20 @@ try {
     await row.getByText(thread.gitInfo.branch, { exact: true }).waitFor({ timeout: 30_000 });
     assert.equal(await row.count(), 1);
   }
+  const project = page.locator('.project-header[title="/fixture/my-app"]').locator("..");
+  await project.getByTestId("thread-entry").nth(1).waitFor();
+  const row = project.getByTestId("thread-entry").filter({ hasText: isolated.name });
+  await row.getByText("격리 공간", { exact: true }).waitFor();
+  assert.equal(await page.getByText(hash, { exact: false }).count(), 0, "no hash on the screen");
+  await row.click();
+  assert.equal(await page.locator(".top-title > .muted").innerText(), "my-app");
+  await page.getByTestId("new-folder-thread").click();
+  const picker = page.getByTestId("home").locator(".home-pickers .picker").first();
+  await picker.locator(":scope > button").click();
+  await picker.getByRole("option", { name: main.cwd }).waitFor();
+  assert.equal(await picker.getByRole("option").filter({ hasText: "conversation-workspaces" }).count(), 0, "a new thread does not start in the space of another one");
+  await page.keyboard.press("Escape");
+  console.log("PASS the thread of an isolated space is under its repository");
   assert(!gateway.receivedMethods.some(method => method.startsWith("turn/")));
   console.log("PASS Electron sidebar displays both exact worktree paths and branches without sending model turns");
 } finally {
