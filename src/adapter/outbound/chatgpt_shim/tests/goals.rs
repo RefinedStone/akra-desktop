@@ -731,7 +731,8 @@ async fn two_clients_share_one_approval_one_answer_and_the_same_failure() {
         (&after["id"], &after["index"]),
         (&json!("shared"), &json!(0))
     );
-    assert!(after["remaining"]["repairs"].as_u64() < failed["remaining"]["repairs"].as_u64());
+    let repairs = |goal: &Value| goal["remaining"]["repairs"].as_u64().expect("a count");
+    assert_eq!(repairs(after) + 1, repairs(failed));
 }
 
 /// Both clients get the same refusal, and nothing is sent.
