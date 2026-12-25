@@ -68,6 +68,24 @@ pub(super) fn begin(
     Ok(())
 }
 
+/// True when a repair ended with the same failure and the same files. One more would not differ.
+/// A workspace that cannot be read has no such proof; the repair limit still holds there.
+pub(super) fn repeats_failure(
+    verifier: &dyn GoalVerifierPort,
+    g: &mut Goal,
+    room: &Room,
+    reason: &str,
+) -> bool {
+    let failure = verifier.workspace_tree(room).ok().map(|tree| StepFailure {
+        task_id: g.tasks[g.index].id.clone(),
+        reason: reason.chars().take(2048).collect(),
+        tree,
+    });
+    let repeated = g.repairs > 0 && failure.is_some() && g.failure == failure;
+    g.failure = failure;
+    repeated
+}
+
 /// `NeedsReview` without a limit: the caller has no such criterion to fill in.
 pub(super) fn check(
     verifier: &dyn GoalVerifierPort,

@@ -278,6 +278,49 @@ fn a_path_that_two_steps_changed_belongs_to_the_later_one() {
     assert!(matches!(check("docs"), Evidence::Fail(reason) if reason.contains(&resumed)));
 }
 
+#[test]
+fn a_repair_that_changes_nothing_is_not_repeated() {
+    let files = Files::default();
+    let (j, mut d) = start(&files, &limited_tasks());
+    let host = files.host(&j);
+    let mut now = 5;
+    let mut attempt = |d: &mut Driver| {
+        report(d, "T1", "done", "ready");
+        host.tick(d, now).unwrap();
+        host.tick(d, now + 1).unwrap();
+        now += 2;
+    };
+    attempt(&mut d);
+    assert_eq!((item(&j).phase, item(&j).repairs), (Phase::Running, 1));
+    // The worker tried something else: other files and another failure.
+    files.write("srcs/b.rs", "outside");
+    attempt(&mut d);
+    assert_eq!((item(&j).phase, item(&j).repairs), (Phase::Running, 2));
+    attempt(&mut d);
+    let held = item(&j);
+    assert_eq!((held.phase, held.repairs), (Phase::Verify, 2));
+    assert!(held.reason.contains("같은 실패"));
+    assert_eq!(d.sends.len(), 4);
+}
+
+#[test]
+fn a_failure_without_a_readable_workspace_keeps_the_repair_limit() {
+    let files = Files::default();
+    let (j, mut d) = start(&files, &limited_tasks());
+    let host = files.host(&j);
+    let failed =
+        |g: &mut Goal| super::super::changes::repeats_failure(&files, g, &room(), "same failure");
+    report(&mut d, "T1", "done", "ready");
+    host.tick(&mut d, 5).unwrap();
+    let mut g = item(&j);
+    files.refuse(Some(Evidence::Pending));
+    assert!(!failed(&mut g) && !failed(&mut g));
+    files.refuse(None);
+    assert!(!failed(&mut g) && failed(&mut g));
+    g.repairs = 0;
+    assert!(!failed(&mut g), "a new answer allows a new repair");
+}
+
 fn room() -> Room {
     Driver::default().room("t").unwrap()
 }

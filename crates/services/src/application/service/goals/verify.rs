@@ -387,6 +387,12 @@ impl GoalService {
             _ => VerificationResult::Unavailable,
         };
         g.pending_evidence = evidence == Evidence::Pending;
+        let repeated = match &evidence {
+            Evidence::Fail(reason) if result == VerificationResult::Failed => {
+                super::changes::repeats_failure(self.verifier.as_ref(), g, room, reason)
+            }
+            _ => false,
+        };
         let artifact_changed = g.artifact_change == Some(ArtifactChange::Changed);
         // Only a confirmed end or a completed report under recheck can proceed
         // without a new page marker. Rechecking unfinished work is not enough.
@@ -453,7 +459,7 @@ impl GoalService {
                     EventKind::Followup,
                 );
             }
-            Some(GoalAction::RecordIntent(IntentKind::Repair)) => {
+            Some(GoalAction::RecordIntent(IntentKind::Repair)) if !repeated => {
                 if let Evidence::Fail(missing) = evidence {
                     g.report = Some(format!("미충족 기준만 보완하세요. {missing}"));
                     g.repairs += 1;
@@ -477,6 +483,12 @@ impl GoalService {
                 now,
             ),
             _ if incomplete => g.change(Phase::Blocked, "미완료 근거와 기존 실행 확인 필요", now),
+            _ if repeated => g.change_with_event(
+                Phase::Verify,
+                "보완 뒤에도 같은 실패 · 바뀐 파일 없음 · 원인을 확인하고 직접 보완 요청 필요",
+                now,
+                EventKind::Verification,
+            ),
             _ if result == VerificationResult::Failed => g.change_with_event(
                 Phase::Verify,
                 "미충족 기준 확인 · 직접 보완 요청 필요",
