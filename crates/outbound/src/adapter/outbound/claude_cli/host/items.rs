@@ -146,6 +146,15 @@ impl ItemReader {
         let id = block["tool_use_id"].as_str()?;
         let mut item = self.open_tools.remove(id)?;
         let failed = block["is_error"] == Value::Bool(true);
+        // 읽은 그림만 본 그림이 된다. 읽지 못했으면 도구 호출로 남아서 오류를 보인다.
+        if let Some(path) = item["arguments"]["file_path"]
+            .as_str()
+            .filter(|path| !failed && item["tool"] == "Read" && is_picture(path))
+        {
+            return Some(ItemEvent::Completed(json!({
+                "type": "imageView", "id": id, "path": path, "status": "completed",
+            })));
+        }
         let output = result_text(&block["content"]);
         let dynamic = item["type"] == "dynamicToolCall";
         item["status"] = json!(
@@ -182,9 +191,6 @@ fn tool_item(block: &Value, cwd: &str) -> Value {
         ("Bash" | "PowerShell", _) if field("command").is_some() => json!({
             "type": "commandExecution", "id": id, "command": field("command"), "cwd": cwd,
             "commandActions": [], "status": "inProgress", "akraTitle": field("description"),
-        }),
-        ("Read", Some(path)) if is_picture(path) => json!({
-            "type": "imageView", "id": id, "path": path, "status": "inProgress",
         }),
         ("Edit", Some(path)) => file_change(
             id,

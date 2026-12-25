@@ -601,16 +601,33 @@ fn a_command_keeps_its_description_and_a_read_picture_is_a_viewed_image() {
     };
     let input = json!({ "command": "ls", "description": "List files" });
     assert_eq!(started("c", "Bash", input)["akraTitle"], "List files");
-    let picture = started("p", "Read", json!({ "file_path": "/w/shot.PNG" }));
+    for (id, path) in [
+        ("p", "/w/shot.PNG"),
+        ("broken", "/w/gone.png"),
+        ("t", "/w/png"),
+    ] {
+        let item = started(id, "Read", json!({ "file_path": path }));
+        assert_eq!(item["type"], "dynamicToolCall");
+    }
+    // 권한 요청에 설명이 없어도 열린 명령을 찾는다.
+    let asked = json!({ "command": "ls" });
+    assert_eq!(reader.open_tool("Bash", &asked), Some("c"));
+    let mut completed = |id: &str, failed: bool| {
+        let result = tool_result(id, json!("a result"), failed);
+        match reader.read(&result).as_slice() {
+            [items::ItemEvent::Completed(item)] => item.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let picture = completed("p", false);
     assert_eq!(
         (&picture["type"], &picture["path"]),
         (&json!("imageView"), &json!("/w/shot.PNG"))
     );
-    let text = started("t", "Read", json!({ "file_path": "/w/png" }));
-    assert_eq!(text["type"], "dynamicToolCall");
-    // 권한 요청에 설명이 없어도 열린 명령을 찾는다.
-    let asked = json!({ "command": "ls" });
-    assert_eq!(reader.open_tool("Bash", &asked), Some("c"));
+    let broken = completed("broken", true);
+    assert_eq!(broken["status"], "failed");
+    assert_eq!(broken["contentItems"][0]["text"], "a result");
+    assert_eq!(completed("t", false)["type"], "dynamicToolCall");
 }
 
 const SESSION: &str = "0b7f2d1c-0000-4000-8000-000000000001";
