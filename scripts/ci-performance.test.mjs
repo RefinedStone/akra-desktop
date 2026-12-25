@@ -110,9 +110,18 @@ test("local commands run when the checkout is opened through a junction or a sym
     const run = (script, ...args) => spawnSync(process.execPath, [join(link, script), ...args],
       { encoding: "utf8", input: "", env: { ...process.env, AKRA_CI_MEASUREMENTS: place } });
     assert.equal(run("ci-performance.mjs", "run", "x", "--", process.execPath, "-e", "process.exit(7)").status, 7);
-    for (const script of ["configure-release-tags.mjs", "agent-plan-cargo-acceptance.mjs", "windows-vault-live.mjs",
-      "ci-quality-dependabot-report.mjs", "ci-impact-plan.mjs"]) {
-      assert.equal(run(script, "--not-an-option").status, 1, script);
+    // Each command must reach its own argument check. A load error also ends with 1.
+    for (const [script, refusal] of [
+      ["configure-release-tags.mjs", /"code":"USAGE"/],
+      ["agent-plan-cargo-acceptance.mjs", /^Acceptance failed before a complete receipt could be written\.$/m],
+      ["windows-vault-live.mjs", /사용법: node scripts\/windows-vault-live\.mjs/],
+      ["ci-quality-dependabot-report.mjs", /usage: ci-quality-dependabot-report\.mjs/],
+      ["ci-impact-plan.mjs", /usage: node scripts\/ci-impact-plan\.mjs/],
+    ]) {
+      const result = run(script, "--not-an-option");
+      assert.equal(result.error, undefined, script);
+      assert.equal(result.status, 1, script);
+      assert.match(result.stdout + result.stderr, refusal, script);
     }
   } finally { rmSync(place, { recursive: true, force: true }); }
 });
