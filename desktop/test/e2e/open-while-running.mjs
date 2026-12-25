@@ -13,12 +13,14 @@ import * as fake from "../fake-gateway/fakeGateway.ts";
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-open-while-running-"));
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
-const shell = "'C:\\Program Files\\WindowsApps\\Example.Runtime.v26-1218-836-0_26.1218.836.0_x64__abcdefghijklm\\native\\powershell\\pwsh.exe' -NoProfile -Command 'npm test'";
+const script = ["npm test", ...Array.from({ length: 40 }, (_, line) => `echo step-${line}`)].join("\n");
+const shell = "'C:\\Program Files\\WindowsApps\\Example.Runtime.v26-1218-836-0_26.1218.836.0_x64__abcdefghijklm\\native\\powershell\\pwsh.exe' -NoProfile -Command '" + script + "'";
 const command = { type: "commandExecution", id: "run", command: shell, cwd: "/work", processId: null, source: "agent", status: "inProgress",
-  commandActions: [{ type: "unknown", command: "npm test" }], aggregatedOutput: Array.from({ length: 200 }, (_, line) => `output ${line}`).join("\n"), exitCode: null, durationMs: null };
+  commandActions: [{ type: "unknown", command: script }], aggregatedOutput: Array.from({ length: 200 }, (_, line) => `output ${line}`).join("\n"), exitCode: null, durationMs: null };
+const ended = (id, status, exitCode) => ({ ...command, id, command: `echo ${id}`, commandActions: [], status, exitCode, aggregatedOutput: Array.from({ length: 200 }, (_, line) => `${id} ${line}`).join("\n") + "\n" });
 const turn = { id: "turn-1", status: "inProgress", error: null, startedAt: 1, completedAt: null, durationMs: null, items: [
   { type: "userMessage", id: "ask", content: [{ type: "text", text: "시험을 돌려 줘", text_elements: [] }] },
-  { type: "agentMessage", id: "say", phase: "commentary", text: Array.from({ length: 30 }, (_, line) => `앞의 글 ${line}`).join("\n\n") }, command] };
+  { type: "agentMessage", id: "say", phase: "commentary", text: Array.from({ length: 30 }, (_, line) => `앞의 글 ${line}`).join("\n\n") }, command, ended("broken", "failed", 1), ended("good", "completed", 0)] };
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method) {
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, status: { type: "active", activeFlags: [] }, turns: [] } } };
@@ -85,6 +87,33 @@ try {
   await full.locator("summary").click();
   assert.equal(await full.locator("pre").innerText(), shell);
   console.log("PASS an opened command shows the shell and its options on demand");
+
+  // 명령과 출력은 따로 있다. 긴 명령이 출력을 가리지 않는다.
+  const card = (text) => page.getByTestId("item-command").filter({ hasText: text });
+  const running = card("npm test"), output = running.locator(".step-output:not(.step-command)");
+  const place = (box) => box.evaluate((element) => ({ top: element.scrollTop, left: element.scrollHeight - element.scrollTop - element.clientHeight, height: element.clientHeight }));
+  const print = (text) => gateway.sendAppServerNotification("item/commandExecution/outputDelta", { threadId: listed.id, turnId: "turn-1", itemId: "run", delta: `\n${text}` });
+  assert.ok((await place(running.locator(".step-command").first())).height <= 110, "a long command keeps room for its output");
+  assert.ok((await place(output)).left <= 2, "the output of a running command shows its end");
+  print("new line 1");
+  await output.getByText("new line 1").waitFor();
+  await frames(3);
+  assert.ok((await place(output)).left <= 2, "the output follows new lines");
+  await output.evaluate((element) => { element.scrollTop = 40; });
+  await frames(3);
+  print("new line 2");
+  await output.getByText("new line 2").waitFor();
+  await frames(3);
+  assert.equal((await place(output)).top, 40, "the output stays where the person reads");
+  console.log("PASS the output of a running command follows its end");
+
+  for (const [name, side] of [["broken", "left"], ["good", "top"]]) {
+    await card(`echo ${name}`).getByRole("button").first().click();
+    const box = card(`echo ${name}`).locator(".step-output:not(.step-command)");
+    await box.waitFor();
+    assert.ok((await place(box))[side] <= 2, `${name}: ${JSON.stringify(await place(box))}`);
+  }
+  console.log("PASS a failed command opens at the end of its output, and a good one at the start");
 } finally {
   await app?.close();
   await gateway.close();

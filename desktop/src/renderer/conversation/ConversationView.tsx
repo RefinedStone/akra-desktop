@@ -61,6 +61,18 @@ function ViewedImage({ path }: { path: string }) {
   return local && <div className="step-image"><AnswerImage folder={local.folder} files={local.files} path={path} alt={path.split(/[\\/]/).at(-1) ?? path}>{null}</AnswerImage></div>;
 }
 
+/** 명령의 출력이다. 실패했거나 진행 중이면 끝을 보인다: 오류와 새 줄은 대개 끝에 있다. 사람이 위로 올리면 따라가지 않는다. */
+function CommandOutput({ text, atEnd }: { text: string; atEnd: boolean }) {
+  const box = useRef<HTMLPreElement>(null);
+  const follow = useRef(true);
+  useLayoutEffect(() => {
+    if (atEnd && follow.current && box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [text, atEnd]);
+  return <pre ref={box} className="step-output" onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => {
+    follow.current = scrollHeight - scrollTop - clientHeight < 8;
+  }}>{text}</pre>;
+}
+
 /** 보존된 실행 출력과 오류를 보여 준다. */
 const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step: StepItem; turnStatus: TurnStatus; defaultOpen: boolean }) {
   const status = stepStatus(step, turnStatus);
@@ -74,7 +86,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step:
   const code = codeCall(step)?.code;
   const pictures = stepPictures(step);
   const hasRequestArguments = step.type === "mcpToolCall" && step.arguments != null && !code && (unverified || JSON.stringify(step.arguments) !== "{}");
-  const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.output || detail.error || code || hasRequestArguments || pictures.length > 0);
+  const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.command || detail.output || detail.error || code || hasRequestArguments || pictures.length > 0);
   const expanded = hasDetail && open;
   const requestArgumentsVisible = revealedRequest === step;
   const advisory = advisoryResult(step);
@@ -103,8 +115,10 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step:
       {expanded && step.type === "imageView" && <ViewedImage path={step.path} />}
       {expanded && code && <pre className="step-output" data-testid="step-code">{code}</pre>}
       {expanded && pictures.length > 0 && <div className="step-image">{pictures.map((url, index) => <Picture key={index} url={url} alt="도구가 돌려준 그림" testId="step-picture" />)}</div>}
-      {expanded && detail.output && <pre className="step-output">{detail.output}</pre>}
-      {expanded && detail.fullCommand && <FullCommand text={detail.fullCommand} className="step-output" />}
+      {expanded && detail.command && <pre className="step-output step-command"><span className="prompt">$</span> {detail.command}</pre>}
+      {expanded && detail.output && (detail.command ? <CommandOutput text={detail.output} atEnd={status === "failed" || status === "running"} />
+        : <pre className="step-output">{detail.output}</pre>)}
+      {expanded && detail.fullCommand && <FullCommand text={detail.fullCommand} className="step-output step-command" />}
       {expanded && hasRequestArguments && (
         <>
           <button type="button" className="ghost step-arguments-toggle" aria-expanded={requestArgumentsVisible}

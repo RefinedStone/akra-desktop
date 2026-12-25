@@ -11,13 +11,13 @@ const command = (script: string, commandActions: unknown = [{ type: "unknown", c
 describe("command text", () => {
   it("shows the command and not the path of the shell", () => {
     expect(stepSummary(command("git status --short"))).toBe("git status --short");
-    expect(stepDetail(command("git status --short"))).toEqual({ output: "$ git status --short\ndone", error: null, fullCommand: `${SHELL}'git status --short'` });
+    expect(stepDetail(command("git status --short"))).toEqual({ command: "git status --short", output: "done", error: null, fullCommand: `${SHELL}'git status --short'` });
   });
 
   it("keeps the whole command when the actions can be only a part of it", () => {
     const actions = [{ type: "read", command: "cat a", name: "a", path: "a" }, { type: "unknown", command: "wc" }];
-    expect(stepDetail(command("cat a | wc", actions)).output).toContain(SHELL);
-    expect(stepDetail(command("cat a", actions.slice(0, 1))).output).toContain(SHELL);
+    expect(stepDetail(command("cat a | wc", actions)).command).toContain(SHELL);
+    expect(stepDetail(command("cat a", actions.slice(0, 1))).command).toContain(SHELL);
     expect(stepDetail(command("cat a | wc", actions))).not.toHaveProperty("fullCommand");
   });
 
