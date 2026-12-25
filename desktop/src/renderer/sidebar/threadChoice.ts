@@ -47,8 +47,9 @@ export function useThreadChoice() {
         clear();
       }
     };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    // 메뉴(window 의 capture)보다 뒤에, 찾기 막대(window)보다 먼저 받는다.
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
   }, [choosing, clear]);
   return { chosen, choose, clear, drop, listProps: { onClickCapture, onContextMenuCapture } };
 }

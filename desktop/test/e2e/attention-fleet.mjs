@@ -77,6 +77,10 @@ try {
   const active = {type:"active", activeFlags:[]};
   for (const threadId of [completedThread.id,runningThread.id]) gateway.sendAppServerNotification("thread/status/changed",{threadId,status:active});
   gateway.sendAppServerNotification("thread/status/changed",{threadId:completedThread.id,status:{type:"idle"}});
+  // 포인터가 목록 위에 있는 동안은 줄이 다른 묶음으로 옮겨 가지 않는다.
+  await page.locator('[data-attention-group="rest"]').getByTestId("thread-reason").filter({hasText:"읽지 않음"}).waitFor();
+  assert.equal(await page.locator('[data-attention-group="read"], [data-attention-group="working"]').count(), 0);
+  await page.mouse.move(900, 400);
   await page.locator('[data-attention-group="read"]').getByTestId("thread-reason").filter({hasText:"읽지 않음"}).waitFor();
   await page.locator('[data-attention-group="working"]').getByText(runningThread.name,{exact:true}).waitFor();
   await page.locator('[data-attention-group="rest"]').getByText(failedThread.name,{exact:true}).waitFor();

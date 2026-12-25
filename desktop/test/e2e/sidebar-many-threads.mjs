@@ -92,7 +92,17 @@ try {
   await below.click();
   await folder("shop").locator(".thread.selected").waitFor();
   assert.deepEqual(await below.boundingBox(), still, "the row that was clicked does not move");
+  // 포인터가 있는 동안 새로 보인 줄도 같다.
+  const asked = folder("billing").getByTestId("thread-entry").filter({ hasText: "작업 37번" });
+  gateway.sendServerRequest("local", { id: "approval-0", method: "item/commandExecution/requestApproval",
+    params: { threadId: "thread-37", turnId: "turn", itemId: "command", startedAtMs: Date.now(), command: "npm test", cwd: "/work/billing", reason: null } });
+  await asked.locator(".status-mark-approval").waitFor();
+  const pushed = await below.boundingBox();
+  gateway.sendAppServerNotification("serverRequest/resolved", { threadId: "thread-37", requestId: "approval-0" });
+  await asked.locator(".status-mark-approval").waitFor({ state: "detached" });
+  assert.deepEqual(await below.boundingBox(), pushed, "a row that came while the pointer is there stays too");
   await page.mouse.move(900, 400);
+  await asked.waitFor({ state: "detached" });
   await folder("billing").getByTestId("thread-entry").filter({ hasText: "작업 39번" }).waitFor({ state: "detached" });
   console.log("PASS a row that goes away waits until the pointer leaves the list");
 

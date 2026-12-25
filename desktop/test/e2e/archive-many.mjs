@@ -110,6 +110,22 @@ try {
   assert.equal(await page.getByTestId("thread-entry").count(), 10);
   console.log("PASS one undo brings all of them back");
 
+  // 고른 것이 모두 진행 중이면 메뉴에 누를 것이 없다. 그래도 Esc 는 메뉴부터 닫는다.
+  gateway.sendAppServerNotification("thread/status/changed", { threadId: "t2", status: { type: "active", activeFlags: [] } });
+  await row(2).locator(".status-mark-running").waitFor();
+  await row(2).click({ modifiers: ["ControlOrMeta"] });
+  await row(3).click({ modifiers: ["ControlOrMeta"] });
+  await row(3).click({ button: "right" });
+  assert.equal(await page.getByTestId("thread-menu").locator("button:enabled").count(), 0);
+  await page.keyboard.press("Escape");
+  await page.getByTestId("thread-menu").waitFor({ state: "detached" });
+  assert.deepEqual(await chosen(), ["t2", "t3"], "Escape closes the menu before it drops the chosen threads");
+  await page.keyboard.press("Escape");
+  await bar.waitFor({ state: "detached" });
+  gateway.sendAppServerNotification("thread/status/changed", { threadId: "t2", status: { type: "idle" } });
+  await row(2).locator(".status-mark-running").waitFor({ state: "detached" });
+  console.log("PASS Escape closes a menu with nothing to press before the choice");
+
   // 그냥 누르면 전처럼 연다. 그 줄에서 Shift 로 이어서 고른다.
   refused = null;
   await row(7).click();

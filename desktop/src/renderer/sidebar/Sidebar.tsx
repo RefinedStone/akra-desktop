@@ -175,14 +175,25 @@ function AccountLimitsLine() {
   );
 }
 
+interface RecentRows {
+  hold: boolean;
+  isRenaming(threadId: string): boolean;
+}
+
 /** 처음에 보이는 스레드의 수이다. 목록이 길면 아래의 폴더와 보관한 스레드가 화면 밖으로 밀린다. */
 const THREADS_SHOWN = 5;
 
-/** 최근 스레드만 보인다. 열린 스레드와, 할 일이 있거나 안 읽었거나 일하거나 이름을 바꾸는 스레드는 오래되어도 보인다. */
-function RecentThreads({ rows, keeps, render }: { rows: readonly AttentionThread[]; keeps(threadId: string): boolean; render(row: AttentionThread): ReactNode }) {
+/**
+ * 최근 스레드만 보인다. 열린 스레드와, 할 일이 있거나 안 읽었거나 일하거나 이름을 바꾸는 스레드는 오래되어도 보인다.
+ * `hold` 인 동안은 한 번 보인 줄을 빼지 않는다: 빼면 아래의 줄이 포인터 밑으로 올라온다.
+ */
+function RecentThreads({ rows, hold, isRenaming, render }: RecentRows & { rows: readonly AttentionThread[]; render(row: AttentionThread): ReactNode }) {
   const openThreadId = useDesktopStore((state) => state.openThreadId);
   const [all, setAll] = useState(false);
-  const recent = rows.filter((row, index) => index < THREADS_SHOWN || row.group !== "rest" || row.thread.id === openThreadId || keeps(row.thread.id));
+  const shown = useRef<ReadonlySet<string>>(new Set());
+  const recent = rows.filter((row, index) => index < THREADS_SHOWN || row.group !== "rest" || row.thread.id === openThreadId || isRenaming(row.thread.id)
+    || (hold && shown.current.has(row.thread.id)));
+  useEffect(() => { shown.current = new Set(recent.map((row) => row.thread.id)); });
   return (
     <>
       <ul>{(all ? rows : recent).map(render)}</ul>
@@ -211,11 +222,11 @@ function useFolded(cwd: string): [boolean, () => void] {
   }];
 }
 
-function FolderSection({ section, rows, connected, keeps, render }: {
+function FolderSection({ section, rows, connected, recentRows, render }: {
   section: ProjectSection;
   rows: readonly AttentionThread[];
   connected: boolean;
-  keeps(threadId: string): boolean;
+  recentRows: RecentRows;
   render(row: AttentionThread): ReactNode;
 }) {
   const [folded, toggleFolded] = useFolded(section.id);
@@ -234,7 +245,7 @@ function FolderSection({ section, rows, connected, keeps, render }: {
           <Icon name="plus" size={14} />
         </button>}
       </header>
-      {open && <RecentThreads rows={rows} keeps={keeps} render={render} />}
+      {open && <RecentThreads rows={rows} {...recentRows} render={render} />}
     </section>
   );
 }
@@ -581,7 +592,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const items = useFleetItems();
   const recent = useMemo(() => attentionThreads(listed, marks, items), [listed, marks, items]);
   // 누르려는 순간에 줄이 바뀌지 않도록, 포인터가 목록 위에 있으면 순서를 지킨다 (현황판과 같다).
-  const [frozen, setFrozen] = useState<{ folders: string[]; threads: string[]; tall: Set<string>; open: string | null; groups: Map<string, AttentionThread["group"]> } | null>(null);
+  const [frozen, setFrozen] = useState<{ folders: string[]; threads: string[]; tall: Set<string>; groups: Map<string, AttentionThread["group"]> } | null>(null);
   const folders = useMemo(() => (frozen ? [...listed].sort(inOrder(frozen.folders, folder => folder.cwd)) : listed), [frozen, listed]);
   const sections = useMemo(() => projectSections(folders), [folders]);
   const rows = useMemo(() => (frozen ? [...recent].sort(inOrder(frozen.threads, row => row.thread.id)) : recent), [frozen, recent]);
@@ -617,8 +628,12 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   // 줄이 아니라 여기에 둔다: AI 제목 후보를 기다리는 동안 그 줄이 짧은 목록에서 빠질 수 있다.
   const [renames, setRenames] = useState<Readonly<Record<string, boolean | string>>>({});
   const setRenaming = useCallback((id: string, value: boolean | string) => setRenames((current) => ({ ...current, [id]: value })), []);
-  /** 짧은 목록에 남길 줄이다. 포인터가 목록 위에 있는 동안은 보이던 줄도 남긴다: 빠지면 아래의 줄이 포인터 밑으로 올라온다. */
-  const keeps = (id: string) => Boolean(renames[id]) || (frozen !== null && (frozen.open === id || (frozen.groups.get(id) ?? "rest") !== "rest"));
+  const freeze = () => setFrozen({ folders: listed.map(folder => folder.cwd), threads: recent.map(row => row.thread.id),
+    tall: new Set(recent.filter(row => needsSecondLine(row, usual.get(row.thread.cwd))).map(row => row.thread.id)),
+    groups: new Map(recent.map(row => [row.thread.id, row.group])) });
+  // 다르게 묶으면 줄이 모두 새로 놓인다. 포인터가 들어온 때가 아니라 지금의 상태로 묶는다.
+  const groupBy = (next: typeof grouping) => { setGrouping(next); if (frozen) freeze(); };
+  const recentRows: RecentRows = { hold: frozen !== null, isRenaming: (id) => Boolean(renames[id]) };
   const usual = useMemo(() => new Map(listed.map((folder) => [folder.cwd, usualBranch(folder.threads)])), [listed]);
   const renderThread = (row: AttentionThread, showFolder = true) =>
     <ThreadRow key={row.thread.id} thread={row.thread} folder={row.thread.cwd} showFolder={showFolder}
@@ -653,10 +668,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
           <kbd>{MOD_KEY}K</kbd>
         </button>
       </div>
-      <div className="sidebar-scroll" ref={list} {...(threadActions && phase === "connected" ? listProps : {})} onMouseLeave={() => setFrozen(null)}
-        onMouseEnter={() => setFrozen({ folders: listed.map(folder => folder.cwd), threads: recent.map(row => row.thread.id),
-          tall: new Set(recent.filter(row => needsSecondLine(row, usual.get(row.thread.cwd))).map(row => row.thread.id)),
-          open: useDesktopStore.getState().openThreadId, groups: new Map(recent.map(row => [row.thread.id, row.group])) })}>
+      <div className="sidebar-scroll" ref={list} {...(threadActions && phase === "connected" ? listProps : {})} onMouseLeave={() => setFrozen(null)} onMouseEnter={freeze}>
         {/* 원격 구역은 맨 위에 둔다. 로컬 스레드가 많으면 아래에 둔 구역은 스크롤해야 보여서 없는 것처럼 보인다. */}
         {accountHost && <DotsSection key={`dots:${accountHost}`} host={accountHost} onOpenThread={onOpenRemoteThread} />}
         {accountHost && <ChatsSection key={`chats:${accountHost}`} host={accountHost} onReload={onReloadChats} />}
@@ -665,22 +677,22 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
         {folders.length === 0 && <p className="empty-row">아직 스레드가 없습니다. 새 스레드에서 작업 폴더를 고르세요.</p>}
         {folders.length > 0 && <div className="segmented sidebar-group" role="group" aria-label="목록 묶기">
           <button type="button" className={grouping === "project" ? "selected" : undefined}
-            aria-pressed={grouping === "project"} onClick={() => setGrouping("project")}>프로젝트</button>
+            aria-pressed={grouping === "project"} onClick={() => groupBy("project")}>프로젝트</button>
           <button type="button" className={grouping === "status" ? "selected" : undefined}
-            aria-pressed={grouping === "status"} onClick={() => setGrouping("status")}>상태</button>
+            aria-pressed={grouping === "status"} onClick={() => groupBy("status")}>상태</button>
         </div>}
         {pinnedRows.length > 0 && <section className="project" data-testid="pinned-threads">
           <header className="project-header"><span className="section-label">고정</span></header>
           <ul>{pinnedRows.map((row) => renderThread(row))}</ul>
         </section>}
         {grouping === "project" ? sections.map(section => (
-          <FolderSection key={section.id} section={section} connected={phase === "connected"} keeps={keeps} render={(row) => renderThread(row, false)}
+          <FolderSection key={section.id} section={section} connected={phase === "connected"} recentRows={recentRows} render={(row) => renderThread(row, false)}
             rows={rows.filter(row => section.members.includes(row.thread.cwd) && !pinned.has(row.thread.id))} />
         )) : ATTENTION_GROUPS.map(group => {
           const members = rows.filter(row => (frozen?.groups.get(row.thread.id) ?? row.group) === group.id && !pinned.has(row.thread.id));
           return members.length > 0 && <section key={group.id} className="project" data-attention-group={group.id}>
             <header className="project-header"><span className="section-label">{group.title}</span></header>
-            <RecentThreads rows={members} keeps={keeps} render={(row) => renderThread(row)} />
+            <RecentThreads rows={members} {...recentRows} render={(row) => renderThread(row)} />
           </section>;
         })}
         {phase === "connected" && threadActions && <ArchivedThreads actions={threadActions} listed={rows.length} onOpenThread={onOpenThread} />}

@@ -112,8 +112,12 @@ try {
   await page.getByTestId("conversation").click({ button: "right" });
   await page.locator(".conversation-menu, [role=menu]").first().waitFor();
   await findStays(page.locator("[role=menu]"), "the menu of the conversation");
+  // 위에 명령 창이 뜨면 메뉴는 닫힌다. 그래서 다음 Esc 는 명령 창의 것이다.
+  await row("둘").click({ button: "right" });
+  await page.getByTestId("thread-menu").waitFor();
   await page.keyboard.press("ControlOrMeta+k");
-  await focused(palette, "opening the palette over find");
+  await focused(palette, "opening the palette over a menu and find");
+  await page.getByTestId("thread-menu").waitFor({ state: "detached" });
   await findStays(palette, "the palette");
   await page.getByTestId("find-input").focus();
   await page.keyboard.press("Escape");
