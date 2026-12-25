@@ -25,6 +25,7 @@ const turns = [
   turn("t3", [user("u3", "셋째 질문"), answer("a3", "셋째 답")], "inProgress"),
 ];
 const forks = [];
+let holdFork = null;
 const modelCalls = [];
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
@@ -39,7 +40,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method === "thread/fork") {
       const id = `child-${forks.length + 1}`;
       forks.push({ id, lastTurnId: params.lastTurnId });
-      return { result: { thread: thread(id, SOURCE), model: "m", modelProvider: "openai", serviceTier: null, disabledPluginIds: [], cwd: recorded.cwd, instructionSources: [], approvalPolicy: "untrusted", approvalsReviewer: "user", sandbox: { type: "readOnly", networkAccess: false }, reasoningEffort: "low" } };
+      return { ...(holdFork && { replyAfter: holdFork }), result: { thread: thread(id, SOURCE), model: "m", modelProvider: "openai", serviceTier: null, disabledPluginIds: [], cwd: recorded.cwd, instructionSources: [], approvalPolicy: "untrusted", approvalsReviewer: "user", sandbox: { type: "readOnly", networkAccess: false }, reasoningEffort: "low" } };
     }
     if (method === "thread/unsubscribe") return { result: { status: "unsubscribed" } };
   },
@@ -112,6 +113,23 @@ try {
   await forked(4, "t2", 2);
   assert.equal(await composer.inputValue(), "셋째 질문");
   console.log("PASS a running turn forks at the turn before it");
+
+  // 응답이 오기 전에 사이드바에서 새 갈래를 열고 글을 쓴다. 늦은 응답은 그 글을 덮지 않는다.
+  await openSource();
+  let release;
+  holdFork = new Promise((resolve) => { release = resolve; });
+  await menuAt("둘째 질문");
+  await page.getByRole("menuitem", { name: "고쳐서 갈래" }).click();
+  while (forks.length < 5) await new Promise((resolve) => setTimeout(resolve, 20));
+  gateway.sendAppServerNotification("thread/started", { thread: thread("child-5", SOURCE) });
+  await page.getByTestId("threads-show-all").click(); // 폴더마다 5개만 먼저 보인다.
+  await page.getByTestId("thread-entry").filter({ hasText: "갈래 child-5" }).click();
+  await page.waitForFunction(() => document.querySelectorAll("[data-testid=turn]").length === 1);
+  await composer.fill("먼저 쓴 글");
+  release();
+  await page.getByText("새 대화로 분기했습니다. 다른 화면으로 이동해서 사이드바에만 넣었습니다.").waitFor();
+  assert.equal(await composer.inputValue(), "먼저 쓴 글");
+  console.log("PASS a late answer keeps what the person wrote in the fork");
   assert.deepEqual(modelCalls, [], "nothing is sent to the model");
 } finally {
   await app?.close();

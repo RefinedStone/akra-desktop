@@ -900,11 +900,13 @@ export function App() {
     const outcome = await current.forkThread(sourceThreadId, (threadId) => {
       const ui = useUiStore.getState();
       if (ui.view !== "thread" || ui.navigationRevision !== revision) return false;
-      if (from?.draft) setDraft(threadDraftKey(threadId), from.draft);
       visit({ view: "thread", threadId });
       return true;
-    }, approvedSnapshot, from?.lastTurnId);
-    if (outcome.kind === "created" && from?.draft) setDraft(threadDraftKey(outcome.threadId), from.draft);
+    }, approvedSnapshot, from?.lastTurnId, (threadId) => {
+      // 응답보다 먼저 목록에서 연 갈래에 사용자가 쓴 글은 덮지 않는다.
+      const key = threadDraftKey(threadId);
+      if (from?.draft && useUiStore.getState().drafts[key] === undefined) setDraft(key, from.draft);
+    });
     toast(forkOutcomeText(outcome, from));
   }, []);
   const forkFrom = useCallback((from?: ForkFrom) => void forkOpenThread(from).catch((error: unknown) => toast(errorText(error))), [forkOpenThread]);

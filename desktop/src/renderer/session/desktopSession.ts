@@ -317,7 +317,7 @@ export class DesktopSession {
   /** 이 접속에서 생기거나 보관을 푼 스레드이다. 그 전에 읽기 시작한 목록에는 없을 수 있다. */
   private addedThreads = new Map<string, Thread>();
   /** 원본 id → 진행 중인 분기이다. 같은 원본의 두 번째 요청은 같은 결과를 기다린다. */
-  private readonly forksInFlight = new Map<string, Promise<ForkThreadOutcome>>();
+  private readonly forksInFlight = new Map<string, { outcome: Promise<ForkThreadOutcome>; onCreated: Array<(threadId: string) => void> }>();
   /** 요청 전 기록하여 renderer 재시작 뒤에도 결과 불명 경고를 유지한다. */
   private readonly forkOutcomes: ForkOutcomeJournal;
   /** 사용자의 답을 기다리는 승인 요청의 응답 함수이다. 키는 요청 id 이다. */
@@ -990,17 +990,23 @@ export class DesktopSession {
    * 경계는 고른 턴이나, 지금 읽은 가장 새 끝난 턴(completed, interrupted, failed)이고 `lastTurnId` 로 고정한다. 그 뒤에 다른 앱이
    * 시작한 턴은 새 대화에 들어가지 않는다. 응답이 왔을 때 원본이 아직 열려 있으면 `claimSelection` 을 부른다. 그것이
    * 화면을 새 대화로 옮기고 true 를 돌려주면 새 대화를 연다. 아니면 목록에만 넣고 fork 가 건 구독을 끝낸다.
+   * `onCreated` 는 새 대화를 확인하면 열기 전에 부른다. 시간 초과 뒤에 늦게 온 성공과, 합쳐진 요청에서도 부른다.
    */
-  forkThread(sourceThreadId: string, claimSelection: (threadId: string) => boolean, approvedSnapshot = EMPTY_FORK_SNAPSHOT, chosenTurnId?: string): Promise<ForkThreadOutcome> {
+  forkThread(sourceThreadId: string, claimSelection: (threadId: string) => boolean, approvedSnapshot = EMPTY_FORK_SNAPSHOT, chosenTurnId?: string, onCreated?: (threadId: string) => void): Promise<ForkThreadOutcome> {
     const key = JSON.stringify([sourceThreadId, chosenTurnId]);
     const inFlight = this.forksInFlight.get(key);
-    if (inFlight) return inFlight;
-    const fork = this.runFork(sourceThreadId, claimSelection, approvedSnapshot, chosenTurnId).finally(() => this.forksInFlight.delete(key));
-    this.forksInFlight.set(key, fork);
-    return fork;
+    if (inFlight) {
+      if (onCreated) inFlight.onCreated.push(onCreated);
+      return inFlight.outcome;
+    }
+    const listeners = onCreated ? [onCreated] : [];
+    const outcome = this.runFork(sourceThreadId, claimSelection, approvedSnapshot, (threadId) => listeners.forEach((listener) => listener(threadId)), chosenTurnId)
+      .finally(() => this.forksInFlight.delete(key));
+    this.forksInFlight.set(key, { outcome, onCreated: listeners });
+    return outcome;
   }
 
-  private async runFork(sourceThreadId: string, claimSelection: (threadId: string) => boolean, approvedSnapshot: string, chosenTurnId?: string): Promise<ForkThreadOutcome> {
+  private async runFork(sourceThreadId: string, claimSelection: (threadId: string) => boolean, approvedSnapshot: string, onCreated: (threadId: string) => void, chosenTurnId?: string): Promise<ForkThreadOutcome> {
     if (this.readOnly) return { kind: "refused", reason: "원격 호스트의 대화는 분기하지 않습니다." };
     if (!this.connected) return { kind: "refused", reason: "Gateway 에 연결되어 있지 않습니다." };
     const connectionEpoch = this.forkConnectionEpoch;
@@ -1067,7 +1073,10 @@ export class DesktopSession {
         const forked = forkedThreadOf(late, sourceThreadId, sourceCwd);
         if (forked) {
           this.forkOutcomes.resolve(sourceThreadId, attemptId);
-          if (this.listFork(forked)) this.releaseUnopenedFork(forked.id);
+          if (this.listFork(forked)) {
+            onCreated(forked.id);
+            this.releaseUnopenedFork(forked.id);
+          }
         }
       }, error => {
         if (isDefiniteRejection(error)) this.forkOutcomes.resolve(sourceThreadId, attemptId);
@@ -1079,6 +1088,7 @@ export class DesktopSession {
     if (!forked) return this.forkOutcomeLost();
     this.forkOutcomes.resolve(sourceThreadId, attemptId);
     if (!this.listFork(forked)) return { kind: "created", threadId: forked.id };
+    onCreated(forked.id);
     if (this.store.getOpenThreadId() === sourceThreadId && claimSelection(forked.id)) {
       this.leaveOpenThread(forked.id);
       this.batcher.clear();
