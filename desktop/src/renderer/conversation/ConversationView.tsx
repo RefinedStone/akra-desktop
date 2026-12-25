@@ -16,6 +16,8 @@ import { useSettings } from "../session/settingsStore";
 import { openPanel, useUiStore } from "../session/uiStore";
 import { AgentAnswerContext, AgentAskCard } from "./AgentAskCard";
 import { type AnswerFiles, AnswerFilesContext } from "./answerFile";
+import { AnswerImage } from "./AnswerImage";
+import { GeneratedImage } from "./GeneratedImage";
 import { isRemoteExecution } from "../session/akraExecution";
 import { answeredAgentIds, answeredAskIds } from "./agentAsk";
 import { AgentViewCard } from "./AgentViewCard";
@@ -46,10 +48,16 @@ const QUESTION_MARGIN_PX = 16;
 /** 이 높이에 걸친 턴의 질문을 보인다. 질문 위의 틈보다 크고 턴 사이의 빈 칸(28px)보다 작아야 한다. */
 const TOP_LINE_PX = 24;
 
-const STEP_ICON: Record<StepKind, IconName> = { read: "file", search: "search", edit: "pencil", command: "terminal", tool: "bolt", web: "globe" };
-const STEP_VERB: Record<StepKind, string> = { read: "읽음", search: "검색", edit: "수정", command: "실행", tool: "도구", web: "웹 검색" };
+const STEP_ICON: Record<StepKind, IconName> = { read: "file", search: "search", edit: "pencil", command: "terminal", tool: "bolt", web: "globe", image: "eye" };
+const STEP_VERB: Record<StepKind, string> = { read: "읽음", search: "검색", edit: "수정", command: "실행", tool: "도구", web: "웹 검색", image: "그림" };
 
 const REQUEST_VERB: Partial<Record<StepKind, string>> = { command: "명령", edit: "파일 변경", tool: "도구" };
+
+/** 모델이 본 그림이다. 읽지 못하면 아래의 경로만 남는다. */
+function ViewedImage({ path }: { path: string }) {
+  const local = useContext(AnswerFilesContext);
+  return local && <div className="step-image"><AnswerImage folder={local.folder} files={local.files} path={path} alt={path.split(/[\\/]/).at(-1) ?? path}>{null}</AnswerImage></div>;
+}
 
 /** 보존된 실행 출력과 오류를 보여 준다. */
 const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step: StepItem; turnStatus: TurnStatus; defaultOpen: boolean }) {
@@ -75,8 +83,8 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step:
         <span className="step-verb">{unverified ? REQUEST_VERB[kind] ?? STEP_VERB[kind] : STEP_VERB[kind]}</span>
         <code>{stepSummary(step)}</code>
         {status === "running" && <span className="spinner" />}
-        {/* 웹 검색 아이템에는 상태가 없다. 성공 표시를 하지 않는다. */}
-        {status === "ok" && step.type !== "webSearch" && <span className="badge badge-ok">성공</span>}
+        {/* 웹 검색과 본 그림의 아이템에는 상태가 없다. 성공 표시를 하지 않는다. */}
+        {status === "ok" && step.type !== "webSearch" && step.type !== "imageView" && <span className="badge badge-ok">성공</span>}
         {status === "failed" && <span className="badge badge-bad">{"status" in step && step.status === "declined" ? "거부" : "실패"}</span>}
         {status === "interrupted" && <span className="badge badge-warn">중단</span>}
         {status === "unknown" && !advisory && <span className="badge badge-warn">{unverified ? "실행 미확인" : "확인 못 함"}</span>}
@@ -86,6 +94,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step:
         {hasDetail && <Icon name={expanded ? "chevronDown" : "chevronRight"} size={12} />}
       </button>
       {expanded && detail.error && <p className="step-error">{detail.error}</p>}
+      {expanded && step.type === "imageView" && <ViewedImage path={step.path} />}
       {expanded && detail.output && <pre className="step-output">{detail.output}</pre>}
       {expanded && hasRequestArguments && (
         <>
@@ -162,6 +171,9 @@ function sameBlock(previous: { block: TurnBlock; turnStatus: TurnStatus }, next:
   const b = next.block;
   if (a.type === "activity") {
     return b.type === "activity" && previous.turnStatus === next.turnStatus && a.steps.length === b.steps.length && a.steps.every((step, index) => step === b.steps[index]);
+  }
+  if (a.type === "pictures") {
+    return b.type === "pictures" && previous.turnStatus === next.turnStatus && a.items.length === b.items.length && a.items.every((item, index) => item === b.items[index]);
   }
   if (a.type === "other" || a.type === "ask" || a.type === "view") {
     return b.type === a.type && a.item === (b as typeof a).item;
@@ -262,6 +274,8 @@ const Block = memo(function Block({ block, turnStatus }: { block: TurnBlock; tur
       return <AgentAskCard item={block.item} />;
     case "view":
       return <AgentViewCard item={block.item} />;
+    case "pictures":
+      return <div className="turn-pictures" data-testid="item-pictures">{block.items.map((item) => <GeneratedImage key={item.id} item={item} turnStatus={turnStatus} />)}</div>;
     case "other":
       return <ItemView item={block.item} />;
   }
@@ -723,14 +737,27 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
   /** 찾은 턴 안의 첫 표시가 화면 밖이면 가운데로 옮긴다. 문단은 화면보다 길 수 있으므로 문단이 아니라 글자를 본다. */
   const revealMatch = () => reveal(() => firstMatch.current?.getBoundingClientRect(),
     (rect, view) => (rect.top < view.top || rect.bottom > view.bottom ? rect.top - view.top - view.height / 2 : 0));
+  /** 답의 시작을 보이려고 연 뒤에 아직 맨 아래에 있다. 늦게 온 그림이 답을 키우면 다시 맞춘다. */
+  const answerFirst = useRef(false);
   /** 마지막 답의 시작을 보인다. 답이 화면에 모두 들어오면 맨 아래에 그대로 있는다. */
   const revealAnswer = () => {
+    answerFirst.current = true;
     followBottom.current = true;
     setAtBottom(true);
     virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
     reveal(() => [...scrollRef.current?.querySelectorAll(`.turn-row[data-index="${turns.length - 1}"] > .turn > [data-testid="item-agent"]`) ?? []].at(-1)?.getBoundingClientRect(),
       (rect, view) => Math.min(0, rect.top - view.top - ANSWER_MARGIN_PX));
   };
+
+  // 답의 그림은 글보다 늦게 온다. 맨 아래를 보고 있었으면 커진 만큼 따라간다. 접힌 것을 편 때는 `followBottom` 이 꺼져 있다.
+  const totalSize = virtualizer.getTotalSize();
+  useLayoutEffect(() => {
+    const last = turns.at(-1);
+    if (last?.status !== "completed" || !followBottom.current) answerFirst.current = false;
+    if (!last || !followBottom.current) return;
+    if (answerFirst.current) revealAnswer();
+    else virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
+  }, [totalSize]);
 
   const goToMatch = (position: number) => {
     if (matches.length === 0) return;
@@ -1000,7 +1027,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
           <FollowBottomContext.Provider value={followBottom}>
           <AgentAnswerContext.Provider value={answerChannel}>
           <AnswerFilesContext.Provider value={localFiles}>
-          <div className="turn-list" style={{ height: virtualizer.getTotalSize() }}>
+          <div className="turn-list" style={{ height: totalSize }}>
             {virtualizer.getVirtualItems().map((row) => {
               const turn = turns[row.index];
               return turn ? (

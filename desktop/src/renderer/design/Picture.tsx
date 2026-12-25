@@ -10,9 +10,9 @@ export function Picture({ url, alt, size, path, onReveal, testId }: {
   url: string;
   alt: string;
   /** 알면 그리기 전에 자리를 잡는다. 스크롤하는 동안 아래 글이 밀리지 않는다. */
-  size?: PictureSize;
-  path?: string;
-  onReveal?(): void;
+  size?: PictureSize | undefined;
+  path?: string | undefined;
+  onReveal?: (() => void) | undefined;
   testId: string;
 }) {
   const [open, setOpen] = useState(false);

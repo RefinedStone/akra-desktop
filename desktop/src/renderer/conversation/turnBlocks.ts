@@ -7,9 +7,10 @@ import { viewFromItem } from "./agentView";
 import { parseFileMessage } from "./fileAttachment";
 import { viewingLabel } from "./viewingLabel";
 
-const STEP_TYPES = ["commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "webSearch"] as const;
+const STEP_TYPES = ["commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "webSearch", "imageView"] as const;
 export type StepItem = Extract<ThreadItem, { type: (typeof STEP_TYPES)[number] }>;
-export type StepKind = "read" | "search" | "edit" | "command" | "tool" | "web";
+export type GeneratedImageItem = Extract<ThreadItem, { type: "imageGeneration" }>;
+export type StepKind = "read" | "search" | "edit" | "command" | "tool" | "web" | "image";
 /** `unknown` 은 끝을 받지 못한 실행이다. 완료로 보지 않는다 (#2378). */
 export type StepStatus = "running" | "ok" | "failed" | "interrupted" | "unknown";
 
@@ -26,6 +27,8 @@ export type TurnBlock =
   | { type: "ask"; id: string; item: Extract<ThreadItem, { type: "mcpToolCall" }> }
   /** 모델이 그린 올바른 view 이다 (`ui_present`). 틀린 view 는 보통의 단계 줄로 남는다. */
   | { type: "view"; id: string; item: Extract<ThreadItem, { type: "mcpToolCall" }> }
+  /** 이어서 만든 그림이다. 한 줄에 나란히 그린다. */
+  | { type: "pictures"; id: string; items: GeneratedImageItem[] }
   /** 따로 모양을 정하지 않은 아이템이다. `ItemView` 가 그린다. */
   | { type: "other"; id: string; item: ThreadItem };
 
@@ -146,6 +149,9 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
     } else if (item.type === "reasoning") {
       // 요약이 없는 생각 아이템은 보여 줄 것이 없다.
       if (item.summary.length > 0) blocks.push({ type: "reasoning", id: item.id, text: item.summary.join("\n") });
+    } else if (item.type === "imageGeneration") {
+      if (last?.type === "pictures") last.items.push(item);
+      else blocks.push({ type: "pictures", id: item.id, items: [item] });
     } else {
       blocks.push({ type: "other", id: item.id, item });
     }
@@ -197,6 +203,7 @@ export function stepKind(item: StepItem): StepKind {
   if (item.type === "mcpToolCall" && isUnverifiedChatgptTool(item)) return chatgptRequestKind(item);
   if (item.type === "fileChange") return "edit";
   if (item.type === "webSearch") return "web";
+  if (item.type === "imageView") return "image";
   if (item.type !== "commandExecution") return "tool";
   const [action, ...rest] = item.commandActions ?? [];
   if (action && rest.length === 0 && (action.type === "read" || action.type === "search")) return action.type;
@@ -214,6 +221,7 @@ function webSearchLabel(item: Extract<StepItem, { type: "webSearch" }>): string 
 
 export function stepLabel(item: StepItem): string {
   if (item.type === "webSearch") return webSearchLabel(item);
+  if (item.type === "imageView") return fileName(item.path);
   if (item.type === "fileChange") return item.changes.map((change) => change.path).join(", ");
   if (item.type === "mcpToolCall") return `${item.server}.${item.tool}`;
   if (item.type === "dynamicToolCall") return [item.namespace, item.tool].filter(Boolean).join(".");
@@ -239,8 +247,8 @@ export function stepSummary(item: StepItem): string {
 export function stepStatus(item: StepItem, turnStatus: TurnStatus): StepStatus {
   // A completed, failed or interrupted turn is not proof of this request's execution.
   if (isUnverifiedChatgptTool(item)) return "unknown";
-  // 웹 검색 아이템에는 상태가 없다.
-  if (item.type === "webSearch") return "ok";
+  // 웹 검색과 본 그림의 아이템에는 상태가 없다.
+  if (item.type === "webSearch" || item.type === "imageView") return "ok";
   if (item.status === "completed") return item.type === "dynamicToolCall" && item.success === false ? "failed" : "ok";
   if (item.status === "interrupted") return "interrupted";
   if (item.status !== "inProgress") return "failed";
@@ -256,6 +264,7 @@ function textParts(parts: readonly unknown[]): string | null {
 /** 펼친 카드에 쓰는 보존된 출력과 오류이다 (#2378). 없으면 null 이다. */
 export function stepDetail(item: StepItem): { output: string | null; error: string | null } {
   if (item.type === "webSearch") return { output: webSearchLabel(item), error: null };
+  if (item.type === "imageView") return { output: item.path, error: null };
   if (item.type === "commandExecution") {
     const output = [`$ ${item.command}`, item.aggregatedOutput].filter(Boolean).join("\n");
     return { output, error: item.exitCode ? `종료 코드 ${item.exitCode}` : null };
@@ -289,6 +298,7 @@ export function activitySummary(steps: readonly StepItem[]): string {
     count("command") > 0 ? `명령 ${count("command")}개 실행` : null,
     count("tool") > 0 ? `도구 ${count("tool")}회` : null,
     count("web") > 0 ? `웹 검색 ${count("web")}회` : null,
+    count("image") > 0 ? `그림 ${count("image")}개 봄` : null,
     requests("command") > 0 ? `명령 요청 ${requests("command")}개` : null,
     requests("edit") > 0 ? `파일 변경 요청 ${requests("edit")}회` : null,
     requests("tool") > 0 ? `도구 요청 ${requests("tool")}회` : null,

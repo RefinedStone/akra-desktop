@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
-import { answerText, foldsWork, groupWork, turnBlocks } from "./turnBlocks";
+import { activitySummary, answerText, foldsWork, groupWork, stepSummary, type TurnBlock, turnBlocks } from "./turnBlocks";
 
 const say = (id: string, phase: string | null) => ({ type: "agentMessage", id, text: id, phase }) as unknown as ThreadItem;
 const run = (id: string) => ({ type: "commandExecution", id, command: "ls", status: "completed", commandActions: [] }) as unknown as ThreadItem;
@@ -20,6 +20,17 @@ describe("groupWork", () => {
   it("keeps what the person sent and what the model did not mark as commentary", () => {
     expect(shown([user("ask"), say("c1", "commentary"), run("r1"), user("steer"), run("r2"), say("c2", "commentary"), say("unmarked", null), other("imageGeneration"), run("r3"), say("answer", "final_answer")]))
       .toEqual(["ask", ["agent", "activity"], "steer", ["activity", "agent"], "unmarked", "imageGeneration", ["activity"], "answer"]);
+  });
+
+  it("keeps the images that the model looked at in one activity, and the images that it made side by side", () => {
+    const look = (id: string) => ({ type: "imageView", id, path: `C:\\shots\\${id}.png` }) as unknown as ThreadItem;
+    const make = (id: string) => ({ type: "imageGeneration", id, status: "completed", result: "", failure: null }) as unknown as ThreadItem;
+    const blocks = turnBlocks([run("r1"), look("a"), look("b"), run("r2"), make("m1"), { type: "reasoning", id: "t", summary: [] } as unknown as ThreadItem, make("m2")]);
+    expect(blocks.map((block) => block.type)).toEqual(["activity", "pictures"]);
+    const [activity, pictures] = blocks as [Extract<TurnBlock, { type: "activity" }>, Extract<TurnBlock, { type: "pictures" }>];
+    expect(activitySummary(activity.steps)).toBe("명령 2개 실행 · 그림 2개 봄");
+    expect(stepSummary(activity.steps[1]!)).toBe("a.png");
+    expect(pictures.items).toHaveLength(2);
   });
 });
 

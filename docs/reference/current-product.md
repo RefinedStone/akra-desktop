@@ -1176,6 +1176,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   A png, jpg, gif, or webp image of this computer in an answer is drawn up to 320 px high. A click shows it at the size
   of the window with a button for the file manager; a sent image opens the same way. A video, an image over 20 MB, and an
   image that cannot be read are file links. The app does not load web images; they are web links.
+  An image that the model generated is drawn from the record of the conversation, so it shows without its file and in a
+  remote conversation. An image that the model looked at is one step of the activity, "그림 N개 봄", and opens there.
+  When an image arrives later than the text and the end of the conversation is on the screen, the end stays there.
   A prompt that is longer than its field shows its lines and characters, and "크게 보기" enlarges the field to 60% of
   the window height. An empty prompt is small again.
   Another file or folder, an SVG for example, that is dropped or pasted puts its path in the text at the caret: a path inside the working
