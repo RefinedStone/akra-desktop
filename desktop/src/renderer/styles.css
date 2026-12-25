@@ -577,6 +577,40 @@
   font-size: var(--text-m);
 }
 
+.answer-document {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+}
+
+.answer-document > header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1-half) var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.answer-document > header strong {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.answer-document > .error {
+  padding: var(--space-2) var(--space-3);
+}
+
+.answer-document-text {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-4) var(--space-5);
+  user-select: text;
+}
+
 .work-header {
   display: flex;
   align-items: center;

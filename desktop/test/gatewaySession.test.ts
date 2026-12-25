@@ -100,6 +100,7 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
     gitOpenFile: async () => undefined,
     openAnswerFile: async () => undefined,
     readAnswerImage: async () => "",
+    readAnswerDocument: async () => "",
     openIssueAutomationPolicyFile: async () => undefined,
     confirmIssueDecision: async () => ({ cancelled: true }),
     confirmIssueAutomationMode: async () => ({ cancelled: true }),

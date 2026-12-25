@@ -10,8 +10,19 @@ export interface AnswerFile {
 /** 답이 가리키는 이 PC 의 파일로 하는 일이다. `folder` 는 대화의 작업 폴더이다. */
 export interface AnswerFiles {
   open(folder: string, file: AnswerFile): void;
+  /** 문서도 편집기에서 연다. */
+  edit(folder: string, path: string): void;
   readImage(folder: string, path: string): Promise<string>;
+  readDocument(folder: string, path: string): Promise<string>;
 }
+
+/** 사람이 읽을 문서이다. 줄을 가리키는 링크는 고칠 곳이므로 편집기에서 연다. */
+export const isDocument = ({ path, line }: AnswerFile): boolean => line === null && /\.(?:md|markdown)$/i.test(path);
+
+/** 문서 맨 앞의 속성(front matter)은 마크다운이 아니므로 코드로 보인다. 그대로 그리면 마지막 속성이 큰 제목이 된다. */
+export const documentText = (text: string): string => text.replace(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?=\r?\n|$)/, "```yaml\n$1\n```");
+
+export const fullPath = (folder: string, path: string): string => /^(?:[A-Za-z]:)?[\\/]/.test(path) ? path : `${folder}/${path}`;
 
 /** 파일이 이 PC 에 없는 곳(원격 대화, dot, 이슈 본문)에서는 null 이다. */
 export const AnswerFilesContext = createContext<{ folder: string; files: AnswerFiles } | null>(null);

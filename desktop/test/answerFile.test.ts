@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { leadsToNetwork, readAnswerImage, resolveAnswerFile } from "../src/main/answerFile";
+import { leadsToNetwork, readAnswerDocument, readAnswerImage, resolveAnswerFile } from "../src/main/answerFile";
 
 let folder: string;
 beforeAll(async () => {
@@ -19,6 +19,14 @@ it("opens text in the editor and only shows folders and programs", async () => {
   expect(await resolveAnswerFile("", target, -1)).toMatchObject({ target, editor: true, line: undefined });
   expect((await resolveAnswerFile(folder, "src", null)).editor).toBe(false);
   expect((await resolveAnswerFile(folder, "setup.exe", null)).editor).toBe(false);
+});
+
+it("reads only markdown documents of a readable size", async () => {
+  await writeFile(join(folder, "보고서.md"), "# 결과");
+  await writeFile(join(folder, "big.md"), Buffer.alloc(2_000_001, 32));
+  await mkdir(join(folder, "folder.md"));
+  expect(await readAnswerDocument(folder, "보고서.md")).toBe("# 결과");
+  for (const path of ["big.md", "folder.md", "src/app.ts", "none.md", "//server/share/a.md"]) await expect(readAnswerDocument(folder, path), path).rejects.toThrow();
 });
 
 it("reads an image by its content, not by its name", async () => {

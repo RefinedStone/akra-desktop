@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { AnswerFilesContext } from "./answerFile";
 import { Markdown } from "./Markdown";
 
-const LOCAL = { folder: "C:/work", files: { open: () => undefined, readImage: async () => "" } };
+const LOCAL = { folder: "C:/work", files: { open: () => undefined, edit: () => undefined, readDocument: async () => "", readImage: async () => "" } };
 const render = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }));
 
 describe("Markdown", () => {

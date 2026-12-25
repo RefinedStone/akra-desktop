@@ -8,6 +8,8 @@ import { requireDirectory } from "./gitStatus";
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
 const NOT_FOR_EDITOR = /\.(pdf|docx?|xlsx?|pptx?|zip|7z|gz|tar|exe|msi|dll|lnk|mp[34]|mov|wav)$/i;
 const IMAGE_LIMIT_BYTES = 20_000_000;
+const DOCUMENT_NAME = /\.(md|markdown)$/i;
+const DOCUMENT_LIMIT_BYTES = 2_000_000;
 const NETWORK_PATH = /^[\\/]{2}(?!\?[\\/][A-Za-z]:)/;
 const LINK_LIMIT = 20;
 
@@ -62,6 +64,14 @@ function imageType(bytes: Buffer): string | null {
   if (bytes.subarray(0, 3).toString("hex") === "ffd8ff") return "image/jpeg";
   if (bytes.subarray(0, 4).toString("latin1") === "GIF8") return "image/gif";
   return bytes.subarray(0, 4).toString("latin1") === "RIFF" && bytes.subarray(8, 12).toString("latin1") === "WEBP" ? "image/webp" : null;
+}
+
+/** 답이 가리키는 마크다운 문서의 글이다. */
+export async function readAnswerDocument(folder: unknown, path: unknown): Promise<string> {
+  if (typeof path !== "string" || !DOCUMENT_NAME.test(path)) throw new Error("마크다운 문서가 아닙니다.");
+  const { target, size } = await resolveAnswerFile(folder, path, null);
+  if (size === null || size > DOCUMENT_LIMIT_BYTES) throw new Error("문서 파일이 아니거나 너무 큽니다.");
+  return readFile(target, "utf8");
 }
 
 /** 답의 그림을 `data:` 주소로 준다. 화면은 이 PC 의 파일을 직접 읽지 못한다 (CSP). */
