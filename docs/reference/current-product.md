@@ -1187,6 +1187,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   image that cannot be read are file links. The app does not load web images; they are web links.
   An image that the model generated is drawn from the record of the conversation, so it shows without its file and in a
   remote conversation. An image that the model looked at is one step of the activity, "그림 N개 봄", and opens there.
+  A tool call shows the title that the model wrote for its code (`cua_repl.js`, `node_repl.js`), or the name of its app and action, and else
+  `server.tool`. An opened call has the code or "요청 인자 보기", the pictures, and the text of the result.
   A wait, a sub-agent event, and a function output are also steps, so they do not split the activity. A compaction, a
   review, a hook prompt, and the end of a browser task (`::browser-complete`) are one line of words, not an internal name.
   When an image arrives later than the text and the end of the conversation is on the screen, the end stays there.
