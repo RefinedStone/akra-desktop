@@ -15,9 +15,15 @@ it("lists the files of finished answers, the latest first, each once with its la
     turn("2", ["[고친 보고서](/c:/Work/a/report.md) [다른 보고서](C:\\work\\b\\report.md) [**`b.zip`**](b.zip) [폴더](C:/work/out/)"]),
   ];
   expect(shown(turns)).toEqual(["고친 보고서|a/report.md", "다른 보고서|b/report.md", "b.zip|work/b.zip", "폴더|work/out", "그림|shots/one.png"]);
-  expect(shown([turn("1", ["[가](report.md)"]), turn("2", ["[나](./report.md)"]), turn("3", ["[다](out/../report.md)"])])).toEqual(["다|work/report.md"]);
   // Linux 의 파일 이름은 대소문자를 구별한다.
   expect(shown([turn("1", ["[가](/home/A.md) [나](/home/a.md)"])], "/home")).toHaveLength(2);
+});
+
+it("knows a file by any spelling of its path, and keeps files that differ", () => {
+  const places = (...paths: string[]) => threadFiles(paths.map((path, at) => turn(String(at), [`[가](${path})`])), "/work/app").map(({ place }) => place);
+  expect(places("a.md", "./a.md", "out/../a.md", "out//../a.md", ".//a.md", "/work/app/a.md", "/work//app/./a.md", "../app/a.md")).toEqual(["app/a.md"]);
+  expect(places("a.md", "../a.md", "out/a.md", "out//b/../c.md", "out/c.md", "/a.md", "/../../b.md"))
+    .toEqual(["/b.md", "/a.md", "out/c.md", "out/a.md", "work/a.md", "app/a.md"]);
 });
 
 it("reads a link like the answer on the screen", () => {
