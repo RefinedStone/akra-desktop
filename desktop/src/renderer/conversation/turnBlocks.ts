@@ -303,13 +303,14 @@ function textParts(parts: readonly unknown[]): string | null {
 }
 
 /** 펼친 카드에 쓰는 보존된 출력과 오류이다 (#2378). 없으면 null 이다. */
-export function stepDetail(item: StepItem): { output: string | null; error: string | null } {
+export function stepDetail(item: StepItem): { output: string | null; error: string | null; fullCommand?: string } {
   if (item.type === "webSearch") return { output: webSearchLabel(item), error: null };
   if (item.type === "imageView") return { output: item.path, error: null };
   if (item.type === "functionCallOutput") return { output: typeof item.output === "string" ? item.output : textParts(item.output), error: null };
   if (item.type === "commandExecution") {
-    const output = [`$ ${commandScript(item.command, item.commandActions)}`, item.aggregatedOutput].filter(Boolean).join("\n");
-    return { output, error: item.exitCode ? `종료 코드 ${item.exitCode}` : null };
+    const script = commandScript(item.command, item.commandActions);
+    const output = [`$ ${script}`, item.aggregatedOutput].filter(Boolean).join("\n");
+    return { output, error: item.exitCode ? `종료 코드 ${item.exitCode}` : null, ...(script !== item.command && { fullCommand: item.command }) };
   }
   if (item.type === "mcpToolCall") {
     // Keep recorded arguments out of the output. The request card reveals them separately.

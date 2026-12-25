@@ -13,8 +13,9 @@ import * as fake from "../fake-gateway/fakeGateway.ts";
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-open-while-running-"));
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
-const command = { type: "commandExecution", id: "run", command: "npm test", cwd: "/work", processId: null, source: "agent", status: "inProgress",
-  commandActions: [], aggregatedOutput: Array.from({ length: 200 }, (_, line) => `output ${line}`).join("\n"), exitCode: null, durationMs: null };
+const shell = "'C:\\Program Files\\WindowsApps\\Example.Runtime.v26-1218-836-0_26.1218.836.0_x64__abcdefghijklm\\native\\powershell\\pwsh.exe' -NoProfile -Command 'npm test'";
+const command = { type: "commandExecution", id: "run", command: shell, cwd: "/work", processId: null, source: "agent", status: "inProgress",
+  commandActions: [{ type: "unknown", command: "npm test" }], aggregatedOutput: Array.from({ length: 200 }, (_, line) => `output ${line}`).join("\n"), exitCode: null, durationMs: null };
 const turn = { id: "turn-1", status: "inProgress", error: null, startedAt: 1, completedAt: null, durationMs: null, items: [
   { type: "userMessage", id: "ask", content: [{ type: "text", text: "시험을 돌려 줘", text_elements: [] }] },
   { type: "agentMessage", id: "say", phase: "commentary", text: Array.from({ length: 30 }, (_, line) => `앞의 글 ${line}`).join("\n\n") }, command] };
@@ -78,6 +79,12 @@ try {
   const left = await page.getByTestId("conversation").evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight);
   assert.ok(left <= 10, `at the bottom the conversation follows the new text again: ${left}px left`);
   console.log("PASS the bottom follows new text again");
+
+  assert.equal(await line.locator("code").innerText(), "npm test");
+  const full = page.getByTestId("item-command").getByTestId("full-command");
+  await full.locator("summary").click();
+  assert.equal(await full.locator("pre").innerText(), shell);
+  console.log("PASS an opened command shows the shell and its options on demand");
 } finally {
   await app?.close();
   await gateway.close();

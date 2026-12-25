@@ -18,6 +18,7 @@ import { AgentAnswerContext, AgentAskCard } from "./AgentAskCard";
 import { type AnswerFiles, AnswerFilesContext } from "./answerFile";
 import { AnswerMemory } from "./AnswerMemory";
 import { AnswerImage } from "./AnswerImage";
+import { FullCommand } from "./ApprovalPrompt";
 import { GeneratedImage } from "./GeneratedImage";
 import { isRemoteExecution } from "../session/akraExecution";
 import { answeredAgentIds, answeredAskIds } from "./agentAsk";
@@ -103,6 +104,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step:
       {expanded && code && <pre className="step-output" data-testid="step-code">{code}</pre>}
       {expanded && pictures.length > 0 && <div className="step-image">{pictures.map((url, index) => <Picture key={index} url={url} alt="도구가 돌려준 그림" testId="step-picture" />)}</div>}
       {expanded && detail.output && <pre className="step-output">{detail.output}</pre>}
+      {expanded && detail.fullCommand && <FullCommand text={detail.fullCommand} className="step-output" />}
       {expanded && hasRequestArguments && (
         <>
           <button type="button" className="ghost step-arguments-toggle" aria-expanded={requestArgumentsVisible}

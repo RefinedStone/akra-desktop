@@ -52,10 +52,15 @@ function ApprovalChanges({ threadId, turnId, itemId }: { threadId: string; turnI
   );
 }
 
+/** 짧게 보인 명령의 원문이다. 셸의 경로와 옵션이 있다. */
+export function FullCommand({ text, className }: { text: string; className: string }) {
+  return <details className="full-command" data-testid="full-command"><summary>셸까지 전체 명령</summary><pre className={className}>{text}</pre></details>;
+}
+
 export function ApprovalDetails({ approval }: { approval: PendingApproval }) {
   return <>
     {approval.command && <pre className="approval-command"><span className="prompt">$</span> {approval.command}</pre>}
-    {approval.fullCommand && <details className="approval-full" data-testid="approval-full"><summary>셸까지 전체 명령</summary><pre className="approval-command">{approval.fullCommand}</pre></details>}
+    {approval.fullCommand && <FullCommand text={approval.fullCommand} className="approval-command" />}
     {approval.reason && <p>{approval.reason}</p>}
     {(approval.network || approval.grantRoot) && <ul className="approval-permissions" data-testid="approval-scope">
       {approval.network && <li>네트워크 접속: <code>{approval.network.host}</code> ({approval.network.protocol})</li>}
