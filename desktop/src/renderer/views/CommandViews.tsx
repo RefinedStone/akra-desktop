@@ -4,7 +4,6 @@ import type { ThreadSearchResult } from "../../shared/protocol/generated/v2/Thre
 import { matchRanges } from "../conversation/find";
 import { Icon, type IconName } from "../design/icons";
 import { Overlay } from "../design/Overlay";
-import { useReturnFocus } from "../design/useReturnFocus";
 import type { Panel } from "../extensions/panelDefinitions";
 import { openCommitActions } from "../git/openCommitActions";
 import { nextAttentionPlace, type AttentionPlace } from "../kernel/attentionNavigation";
@@ -198,22 +197,13 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion 
   const entries = [...named, ...found];
   const cursor = Math.max(0, entries.findIndex(({ id }) => id === chosen));
   const close = () => useUiStore.setState({ overlay: null });
-  const giveBackFocus = useReturnFocus(true);
-  const dialog = useRef<HTMLDialogElement>(null);
-  // 줄을 고르거나 단축키를 눌러 다른 것이 이어서 열려도, 그것이 명령 창 앞의 자리를 기억하게 그리기 전에 돌려준다.
-  // 창이 열려 있는 동안 그 자리는 막혀 있으므로 창을 먼저 닫는다.
-  useEffect(() => useUiStore.subscribe(({ overlay }) => {
-    if (overlay === "palette") return;
-    dialog.current?.close();
-    giveBackFocus();
-  }), [giveBackFocus]);
   const run = (entry: PaletteEntry | undefined) => {
     if (!entry) return;
     close();
     entry.run();
   };
   return (
-    <Overlay close={close} dialog={dialog}>
+    <Overlay close={close}>
       <div className="palette" role="dialog" aria-modal="true" aria-label="검색과 명령" onClick={(event) => event.stopPropagation()} data-testid="palette">
         <div className="palette-input">
           <Icon name="search" />
@@ -283,7 +273,6 @@ const SHORTCUTS: ReadonlyArray<readonly [string, string]> = [
 
 export function ShortcutsDialog() {
   const close = () => useUiStore.setState({ overlay: null });
-  useReturnFocus(true);
   return (
     <Overlay close={close}>
       <div className="dialog" role="dialog" aria-modal="true" aria-label="단축키" onClick={(event) => event.stopPropagation()}>
