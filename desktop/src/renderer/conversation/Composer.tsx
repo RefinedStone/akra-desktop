@@ -35,7 +35,7 @@ import { loadPrompts, rememberPrompt } from "./promptHistory";
 import { contextPercent, isTurnInProgress } from "./transcript";
 import type { NextTurnQueue, QueuedAttachment } from "../session/nextTurnQueue";
 import { QueuedInputs } from "./QueuedInputs";
-import type { NextTurnSettingsController } from "../session/nextTurnSettings";
+import { NEW_THREAD, type NextTurnSettingsController } from "../session/nextTurnSettings";
 import type { ThreadCompactionController } from "../session/threadCompaction";
 import { AddImageButton, ComposerAddMenu } from "./ComposerAddMenu";
 import { FileRangeForm } from "./FileRangeForm";
@@ -565,7 +565,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
 
   const poc = !!remoteDraftKey && actions.policySettings === false;
   const threadId = home ? undefined : transcript?.threadId;
-  const nextTurn = threadId && !poc && actions.modelSettings ? { controller: actions.modelSettings, threadId, disabled: !connected || writerElsewhere } : null;
+  const settingsFor = home ? NEW_THREAD : threadId;
+  const nextTurn = settingsFor && !poc && actions.modelSettings ? { controller: actions.modelSettings, threadId: settingsFor, disabled: !connected || writerElsewhere } : null;
   const compaction = threadId && actions.compaction ? { controller: actions.compaction, threadId } : null;
   // 목표를 고치는 동안에는 입력창이 없다. 변경 패널의 피드백을 계속 받도록 그 위에 보인다.
   const fileCards = target && actions.manifestRequest && <FileAttachments key={draftKey} target={target} request={actions.manifestRequest} disabled={readOnly} viewing={sentViewing} />;

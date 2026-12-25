@@ -4,6 +4,7 @@ import { useAttentionSignals } from "./kernel/useAttentionSignals";
 // 화면 틀이다 (R10): 사이드바, 위 막대, 본문(새 스레드 · 현황판 · 대화와 입력창), 터미널, 오른쪽 패널.
 // 모양은 UX 블루프린트(`blueprint/`)를 따른다. 대화 상태는 `DesktopSession` 과 `desktopStore` 가 가진다.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { NEW_THREAD, type ThreadModelSettings } from "./session/nextTurnSettings";
 
 import { extensionEvent, useRepositoryExtensions, useLocalUserExtensions, type ChangeSubscription, type ExtensionCall } from "./extensions/repositoryExtensions";
 import { useBlogActivity } from "./extensions/blogActivity";
@@ -1244,7 +1245,8 @@ export function App() {
     );
   };
 
-  const finishNewThread = async (current: DesktopSession, threadId: string, text: string, images: readonly ImageAttachment[]) => {
+  const finishNewThread = async (current: DesktopSession, threadId: string, text: string, images: readonly ImageAttachment[], settings: ThreadModelSettings) => {
+    current.nextTurnSettings.adopt(threadId, settings);
     // 답을 기다리는 동안 사용자가 옮겼으면 세션이 새 스레드를 열지 않았다. 그때는 보내기만 한다.
     if (useDesktopStore.getState().openThreadId === threadId) visit({ view: "thread", threadId });
     try {
@@ -1290,7 +1292,8 @@ export function App() {
       if (!cwd || !current) return false;
       const revision = useUiStore.getState().navigationRevision;
       const stayed = () => useUiStore.getState().navigationRevision === revision;
-      return finishNewThread(current, await current.startThread(cwd, undefined, undefined, stayed), text, images);
+      const settings = current.nextTurnSettings.snapshot(NEW_THREAD);
+      return finishNewThread(current, await current.startThread(cwd, undefined, undefined, stayed), text, images, settings);
     },
   };
 
@@ -1312,8 +1315,9 @@ export function App() {
                 const active = session.current;
                 if (!active) throw new Error("Gateway 연결을 확인하세요.");
                 const inScope = () => session.current === active && isCurrent();
+                const settings = active.nextTurnSettings.snapshot(NEW_THREAD);
                 const threadId = await active.startIsolatedThread(cwd, baseCommit, inScope);
-                return inScope() && finishNewThread(active, threadId, text, images);
+                return inScope() && finishNewThread(active, threadId, text, images, settings);
               }} />}
             {view === "fleet" && <Fleet onOpenGoal={goal => {
               revealGoal(goal);
