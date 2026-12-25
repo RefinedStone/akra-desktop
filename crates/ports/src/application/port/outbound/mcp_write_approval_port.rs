@@ -15,6 +15,8 @@ pub enum McpWriteApproval {
     TimedOut,
     /// 물어볼 사람이 없다 (Desktop 이 Gateway 에 붙어 있지 않다).
     NoApprover,
+    /// 답이 오기 전에 부른 쪽이 접속을 끊었다. 결과를 받을 쪽이 없다.
+    CallerLeft,
 }
 
 /*
@@ -22,5 +24,9 @@ pub enum McpWriteApproval {
  * 답이 오기 전에는 돌아오지 않는다. 승인이 아닌 모든 결과에서 도구를 실행하지 않는다.
  */
 pub trait McpWriteApprovalPort: Send + Sync {
-    fn request_approval(&self, request: &McpWriteApprovalRequest) -> McpWriteApproval;
+    fn request_approval(
+        &self,
+        request: &McpWriteApprovalRequest,
+        caller_left: &dyn Fn() -> bool,
+    ) -> McpWriteApproval;
 }

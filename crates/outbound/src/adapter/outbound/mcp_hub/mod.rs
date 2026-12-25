@@ -105,7 +105,13 @@ impl CodexMcpHubBackend {
 
     /// 쓰기 정책(`write-policy.toml`)을 보고, 쓰기 도구이면 승인을 받는다. 정책을 읽지 못하면 어떤 도구도 실행하지
     /// 않는다: 어느 도구가 쓰기인지 모르기 때문이다.
-    fn authorize_call(&self, server: &str, tool: &str, arguments: &Value) -> Result<()> {
+    fn authorize_call(
+        &self,
+        server: &str,
+        tool: &str,
+        arguments: &Value,
+        caller_left: &dyn Fn() -> bool,
+    ) -> Result<()> {
         let path = self.home.join(MCP_WRITE_POLICY_FILE);
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => Some(text),
@@ -138,7 +144,7 @@ impl CodexMcpHubBackend {
             tool: tool.to_string(),
             arguments: arguments.clone(),
         };
-        match approver.request_approval(&request) {
+        match approver.request_approval(&request, caller_left) {
             McpWriteApproval::Approved => Ok(()),
             McpWriteApproval::Declined => {
                 bail!("MCP tool `{server}/{tool}` was declined in Akra Desktop")
@@ -149,6 +155,11 @@ impl CodexMcpHubBackend {
             McpWriteApproval::NoApprover => bail!(
                 "MCP tool `{server}/{tool}` writes; open Akra Desktop on this Gateway to approve it"
             ),
+            McpWriteApproval::CallerLeft => {
+                bail!(
+                    "the caller of MCP tool `{server}/{tool}` left before an answer; it did not run"
+                )
+            }
         }
     }
 
@@ -395,7 +406,17 @@ impl McpHubBackendPort for CodexMcpHubBackend {
     }
 
     fn call_tool(&self, server: &str, tool: &str, arguments: Value) -> Result<Value> {
-        self.authorize_call(server, tool, &arguments)?;
+        self.call_tool_for(server, tool, arguments, &|| false)
+    }
+
+    fn call_tool_for(
+        &self,
+        server: &str,
+        tool: &str,
+        arguments: Value,
+        caller_left: &dyn Fn() -> bool,
+    ) -> Result<Value> {
+        self.authorize_call(server, tool, &arguments, caller_left)?;
         self.with_engine(|session, threads| {
             let thread_id = self.thread_for_server(session, threads, server)?;
             session.request(
@@ -757,7 +778,11 @@ lines.on('line', line => {
     struct FixedApprover(McpWriteApproval, std::sync::atomic::AtomicUsize);
 
     impl McpWriteApprovalPort for FixedApprover {
-        fn request_approval(&self, request: &McpWriteApprovalRequest) -> McpWriteApproval {
+        fn request_approval(
+            &self,
+            request: &McpWriteApprovalRequest,
+            _caller_left: &dyn Fn() -> bool,
+        ) -> McpWriteApproval {
             assert_eq!(
                 (request.server.as_str(), request.tool.as_str()),
                 ("notion", "update")
@@ -776,7 +801,7 @@ lines.on('line', line => {
         let arguments = json!({"page": "p1"});
         // No policy file: every tool is a read, as before.
         backend
-            .authorize_call("notion", "update", &arguments)
+            .authorize_call("notion", "update", &arguments, &|| false)
             .unwrap();
 
         std::fs::write(
@@ -787,7 +812,7 @@ write = [\"update\"]
         )
         .unwrap();
         backend
-            .authorize_call("notion", "search", &arguments)
+            .authorize_call("notion", "search", &arguments, &|| false)
             .unwrap();
         let error = backend
             .call_tool("notion", "update", arguments.clone())
@@ -802,20 +827,21 @@ write = [\"update\"]
             (McpWriteApproval::Declined, false),
             (McpWriteApproval::TimedOut, false),
             (McpWriteApproval::NoApprover, false),
+            (McpWriteApproval::CallerLeft, false),
         ] {
             let approver = Arc::new(FixedApprover(answer, Default::default()));
             let backend =
                 CodexMcpHubBackend::with_home(home.clone()).with_write_approver(approver.clone());
             assert_eq!(
                 backend
-                    .authorize_call("notion", "update", &arguments)
+                    .authorize_call("notion", "update", &arguments, &|| false)
                     .is_ok(),
                 allowed,
                 "{answer:?}"
             );
             assert_eq!(approver.1.load(std::sync::atomic::Ordering::SeqCst), 1);
             backend
-                .authorize_call("notion", "search", &arguments)
+                .authorize_call("notion", "search", &arguments, &|| false)
                 .unwrap();
             assert_eq!(
                 approver.1.load(std::sync::atomic::Ordering::SeqCst),
