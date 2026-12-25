@@ -378,7 +378,7 @@ try {
   await failedCard.waitFor({ timeout: 10_000 });
   check("the failed card starts folded", (await failedCard.locator(".step-output").count()) === 0);
   await failedCard.locator(".step-line").click();
-  check("the open failed card shows the stored log", ((await failedCard.locator(".step-output").innerText()) ?? "").startsWith("$ "));
+  check("the open failed card shows the stored log", ((await failedCard.locator(".step-output").first().innerText()) ?? "").startsWith("$ "));
   console.log("--- failed tool card text ---");
   console.log(await failedCard.innerText());
 

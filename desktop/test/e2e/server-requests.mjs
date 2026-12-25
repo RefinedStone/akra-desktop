@@ -62,7 +62,7 @@ const cases = [
       await page.mouse.move(700, 300); // 포인터가 목록 위에 있으면 이유의 줄이 생기지 않는다.
       await page.getByTestId("thread-reason").filter({ hasText: "승인 필요 · git push origin main" }).waitFor({ timeout: 10_000 });
       check("the sidebar names the command that waits", true);
-      const full = card.getByTestId("approval-full");
+      const full = card.getByTestId("full-command");
       await full.locator("summary").click();
       check("the whole command is one click away", (await full.locator("pre").innerText()) === `${shell}'git push origin main'`);
       await card.getByTestId("approval-accept").click();
