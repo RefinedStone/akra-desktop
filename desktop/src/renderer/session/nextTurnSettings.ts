@@ -304,6 +304,17 @@ export class NextTurnSettingsController {
     this.set(threadId, { ...state, draft: { ...state.draft, effort }, draftRevision: state.draftRevision + 1 });
   }
 
+  /** 추론 수준을 한 단계 낮추거나 높인다. 끝에서는 그대로 둔다. 지금 값으로 돌아오면 바꾸지 않은 것이다. */
+  stepEffort(threadId: string, step: 1 | -1): void {
+    const { draft, current } = this.snapshot(threadId);
+    const choice = this.catalog.phase === "ready" ? this.catalog.models.find((entry) => entry.model === (draft.model ?? current?.model)) : undefined;
+    if (!choice) return;
+    const kept = draft.model === null ? current?.effort ?? null : null;
+    const now = draft.effort ?? kept ?? choice.defaultEffort;
+    const next = choice.efforts[choice.efforts.findIndex((entry) => entry.value === now) + step];
+    if (next) this.setEffort(threadId, next.value === kept ? null : next.value);
+  }
+
   reset(threadId: string): void {
     const state = this.snapshot(threadId);
     this.set(threadId, { ...state, draft: { model: null, effort: null }, policyDraft: NO_POLICY_DRAFT, draftRevision: state.draftRevision + 1 });

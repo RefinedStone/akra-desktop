@@ -510,6 +510,12 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (ime.isCommitKey(event)) return;
+    // 글자가 아니라 글쇠 자리로 찾는다: macOS 의 ⌥ 는 다른 글자를 만들고, 한글 입력 상태의 글자도 다르다.
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.code === "Comma" || event.code === "Period")) {
+      event.preventDefault();
+      if (nextTurn && !nextTurn.disabled) nextTurn.controller.stepEffort(nextTurn.threadId, event.code === "Comma" ? -1 : 1);
+      return;
+    }
     const plain = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
       && !event.nativeEvent.isComposing && event.keyCode !== 229;
     if (visibleSlash && plain) {

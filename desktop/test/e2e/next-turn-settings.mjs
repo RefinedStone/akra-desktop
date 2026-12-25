@@ -31,7 +31,7 @@ const requests = [];
 const catalogRequests = [];
 let unavailable = false;
 const model = (id, name, efforts, hidden = false) => ({ model: id, displayName: name, hidden,
-  defaultReasoningEffort: efforts[0], supportedReasoningEfforts: efforts.map(reasoningEffort => ({ reasoningEffort, description: `${reasoningEffort} 검증 수준` })) });
+  defaultReasoningEffort: efforts[0], supportedReasoningEfforts: efforts.map(reasoningEffort => ({ reasoningEffort, description: reasoningEffort === "high" ? "Greater reasoning depth for complex problems" : `${reasoningEffort} 검증 수준` })) });
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [
   recording, fake.APPROVAL_THREAD_LIST_RECORDING, fake.APPROVAL_TURN_RECORDING,
 ], {
@@ -71,6 +71,7 @@ try {
   await closePop(page, "next-turn-model");
   const efforts = await openPop(page, "next-turn-effort");
   assert.deepEqual(await efforts.locator("[data-value]").evaluateAll(rows => rows.map(row => [row.dataset.value, row.getAttribute("aria-pressed")])), [["medium", "true"], ["high", "false"]]);
+  assert.match(await option(efforts, "high").innerText(), /복잡한 문제를 더 깊이 생각합니다/);
   await option(efforts, "high").click();
   assert.equal(catalogRequests[0]?.includeHidden, false);
   assert.equal(catalogRequests[1]?.cursor, "models-page-2");
@@ -78,6 +79,15 @@ try {
   assert.equal(await pending(), 2, "both choices are marked as not applied yet");
   assert.match(await settings.textContent(), /이후 턴에도 이어집니다/);
   if (process.env.AKRA_QA_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.AKRA_QA_SCREENSHOT_DIR, "next-turn-settings.png"), animations: "disabled" });
+
+  // 입력창에서 Alt+, 와 Alt+. 로 한 단계씩 바꾼다. 글은 그대로이다.
+  await closePop(page, "next-turn-effort");
+  await page.getByTestId("composer-input").fill("쓰던 글");
+  await page.getByTestId("composer-input").press("Alt+Comma");
+  await effort.filter({ hasText: "medium" }).waitFor();
+  await page.getByTestId("composer-input").press("Alt+Period");
+  await effort.filter({ hasText: "high" }).waitFor();
+  assert.equal(await page.getByTestId("composer-input").inputValue(), "쓰던 글");
 
   await page.getByTestId("composer-input").fill("진행 중인 턴에 추가 설명");
   await page.getByTestId("composer-send").click();

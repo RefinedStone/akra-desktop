@@ -3,10 +3,21 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { Icon } from "../design/icons";
 import { PopButton } from "../design/PopButton";
+import { EFFORT_KEYS } from "../session/uiStore";
 import { APPROVAL_CHOICES, matchingSandboxChoice, NEW_THREAD, SANDBOX_CHOICES, type NextTurnSettingsController, type ThreadPolicy } from "../session/nextTurnSettings";
 
 const APPROVAL_LABELS: Record<string, string> = { untrusted: "신뢰하지 않은 명령 승인", "on-request": "요청 시 승인", never: "승인 요청 없음" };
 const SANDBOX_LABELS: Record<string, string> = { readOnly: "읽기 전용", workspaceWrite: "작업 폴더 쓰기", dangerFullAccess: "전체 접근", externalSandbox: "외부 sandbox" };
+/** Codex 의 모델 목록이 주는 설명이다. 모르는 글은 받은 대로 보인다. */
+const EFFORT_HINTS: Record<string, string> = {
+  "Fast responses with lighter reasoning": "가볍게 생각하고 빨리 답합니다",
+  "Balances speed and reasoning depth for everyday tasks": "보통 일에 맞습니다",
+  "Greater reasoning depth for complex problems": "복잡한 문제를 더 깊이 생각합니다",
+  "Extra high reasoning depth for complex problems": "복잡한 문제를 매우 깊이 생각합니다",
+  "Maximum reasoning depth for the hardest problems": "가장 어려운 문제에 씁니다",
+  "Maximum reasoning with automatic task delegation": "가장 깊이 생각하고 일을 나누어 맡깁니다",
+  "Keep working on long-running tasks": "오래 걸리는 일을 이어서 합니다",
+};
 const CURRENT_SOURCE = { snapshot: "대화 열기 응답", notification: "설정 변경 알림" };
 
 function approvalText(value: ThreadPolicy["approvalPolicy"]): string {
@@ -108,11 +119,11 @@ export function NextTurnChips({ controller, threadId, disabled, policy }: NextTu
           {notes}
         </>}
       </PopButton>
-      <PopButton testId="next-turn-effort" title={`${turn} 추론 수준: ${effortName}`} className={chip(draft.effort !== null)} label={<><Icon name="sparkle" size={12} />{effortName}{chevron}</>}>
+      <PopButton testId="next-turn-effort" title={`${turn} 추론 수준: ${effortName} (입력창에서 ${EFFORT_KEYS})`} className={chip(draft.effort !== null)} label={<><Icon name="sparkle" size={12} />{effortName}{chevron}</>}>
         {() => <>
           <h4>추론 수준</h4>
           {catalog.phase === "ready" && !choice?.efforts.length && <p>{model === null ? "모델을 먼저 고르세요." : "이 모델에는 고를 추론 수준이 없습니다."}</p>}
-          <Options mark={mark} label={`${turn} 추론 수준`} options={(choice?.efforts ?? []).map(({ value, description }) => ({ value, label: value, hint: description === value ? "" : description }))} selected={effort} current={currentEffort} disabled={unavailable} onPick={pickEffort} />
+          <Options mark={mark} label={`${turn} 추론 수준`} options={(choice?.efforts ?? []).map(({ value, description }) => ({ value, label: value, hint: description === value ? "" : EFFORT_HINTS[description] ?? description }))} selected={effort} current={currentEffort} disabled={unavailable} onPick={pickEffort} />
           {notes}
         </>}
       </PopButton>

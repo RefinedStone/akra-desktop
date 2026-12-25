@@ -22,6 +22,8 @@ export type Overlay = "palette" | "shortcuts" | "settings" | "diagnostics";
 
 /** 단축키 표시에 쓰는 보조 키 이름이다. macOS 는 ⌘, 나머지는 Ctrl 이다. */
 export const MOD_KEY = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl+";
+/** 입력창에서 추론 수준을 한 단계 낮추고 높이는 키이다. Codex CLI 와 같다. */
+export const EFFORT_KEYS = navigator.userAgent.includes("Mac") ? "⌥, · ⌥." : "Alt+, · Alt+.";
 
 export interface Toast {
   id: number;
