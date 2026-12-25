@@ -62,6 +62,8 @@ Gateway가 조회 요청을 거절하면 RPC 오류 코드와 CLI 공통 안내�
 
 - `edit`: `tasks`와 필요하면 `reason`을 보낸다. 단계별 `id`, `title`, `scope`,
   `deliverables`, `acceptanceCriteria`, `dependsOn`은 ADE와 같은 규칙을 따른다.
+  완료 기준에 `changes-only:src,docs/a.md`를 쓰면 호스트가 그 단계에서 바뀐 파일을 직접 비교한다
+  ([규칙](../plan/40-goal-orchestration.md#완료-기준과-검증-근거)).
   `approve`는 계획 실행을 허용한다. `auto`와 `autoHandoff`는 `enabled`로 켜고 끈다.
 - `pause`는 이후 작업을 보류한다. `resume`은 다시 진행한다. `stop`은 현재 작업의 중단을 요청하고
   `cancel`은 남은 목표를 취소한다. 둘 다 외부 프로세스 종료를 보장하지 않는다.

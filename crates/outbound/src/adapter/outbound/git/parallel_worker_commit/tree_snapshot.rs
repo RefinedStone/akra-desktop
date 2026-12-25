@@ -36,6 +36,41 @@ pub(crate) fn read_commit_tree(
     Ok(tree)
 }
 
+/// Every path that differs between two trees. A rename gives the old and the new path.
+pub(crate) fn changed_tree_paths(
+    workspace_directory: &str,
+    from: &str,
+    to: &str,
+) -> Result<Vec<String>, WorktreeError> {
+    let workspace = Path::new(workspace_directory);
+    crate::git_execution_guard::ensure_host_git_execution_config_safe(workspace)
+        .map_err(config_guard_error)?;
+    ensure_exact_worktree_root(workspace)?;
+    for tree in [from, to] {
+        ensure_valid_object_id(tree, "evidence tree")?;
+        // Git may prune a tree that no commit holds. A later read cannot bring it back.
+        let name = format!("{tree}^{{tree}}");
+        if checked_git_output(workspace, ["cat-file", "-e", name.as_str()], None).is_err() {
+            return Err(Refused("an evidence tree is not in the repository".into()));
+        }
+    }
+    let output = checked_git_output(
+        workspace,
+        [
+            "diff-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            "--no-renames",
+            from,
+            to,
+            "--",
+        ],
+        None,
+    )?;
+    parse_nul_paths(&output.stdout)
+}
+
 pub(crate) fn snapshot_parallel_worker_tree(
     request: ParallelWorkerTreeRequest<'_>,
 ) -> Result<ParallelWorkerTreeSnapshot, WorktreeError> {

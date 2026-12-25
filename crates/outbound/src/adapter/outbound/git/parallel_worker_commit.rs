@@ -11,7 +11,7 @@ use crate::{git_subprocess, subprocess};
 mod tree_snapshot;
 use WorktreeError::Refused;
 pub(super) use tree_snapshot::read_commit_tree;
-pub(crate) use tree_snapshot::snapshot_parallel_worker_tree;
+pub(crate) use tree_snapshot::{changed_tree_paths, snapshot_parallel_worker_tree};
 
 /// 거절은 다시 읽어도 같다. 실패는 읽는 중의 변경, 파일, Git 오류이므로 다시 읽을 수 있다.
 #[derive(Debug)]

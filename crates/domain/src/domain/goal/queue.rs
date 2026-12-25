@@ -52,6 +52,8 @@ pub struct DeferredStep {
     pub checkpoint: String,
     pub resumes: u8,
     pub repairs: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<super::StepChanges>,
 }
 
 #[derive(Default, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -82,10 +84,13 @@ impl Book {
         self.goals.iter().filter(|goal| goal.holds_slot()).count() <= 1
     }
 
-    /// Only a goal in the new mode needs the newer format. Other journals stay readable after a rollback.
+    /// Only a goal that uses a newer rule needs its format. Other journals stay readable after a rollback.
     pub fn required_schema(&self) -> u32 {
-        if self.goals.iter().any(|goal| goal.verified) {
+        let limits_changes = |goal: &Goal| goal.tasks.iter().any(Task::limits_changes);
+        if self.goals.iter().any(limits_changes) {
             GOAL_BOOK_SCHEMA
+        } else if self.goals.iter().any(|goal| goal.verified) {
+            2
         } else {
             1
         }
@@ -99,7 +104,8 @@ impl Book {
 }
 
 /// 2 adds `Goal::verified` (#3706). A binary without it would pass the person-checked criteria.
-pub const GOAL_BOOK_SCHEMA: u32 = 2;
+/// 3 adds the `changes-only:` criterion. A binary without it would ask a person, or pass it in full automation.
+pub const GOAL_BOOK_SCHEMA: u32 = 3;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Event {
@@ -149,6 +155,8 @@ pub struct VerifiedStepEvidence {
     pub plan_version: u64,
     pub source: Option<super::GoalVerificationSource>,
     pub artifact_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<super::StepChanges>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -245,6 +253,9 @@ pub struct Goal {
     pub artifact_baseline: Option<String>,
     #[serde(default)]
     pub artifact_change: Option<ArtifactChange>,
+    /// What the current step changed, kept while one of its criteria limits the changed files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<super::StepChanges>,
     pub tool_at: Option<i64>,
     pub response_at: Option<i64>,
     pub calls: u64,
@@ -415,6 +426,7 @@ impl Goal {
             verified_checkpoint_at: None,
             artifact_baseline: None,
             artifact_change: None,
+            changes: None,
             tool_at: None,
             response_at: None,
             calls: 0,
@@ -564,6 +576,7 @@ impl Goal {
         }
         self.awaiting_decision = false;
         self.verified_checkpoint_at = Some(now);
+        let changes = self.changes.take();
         if let Some(record) = self.verification.as_ref()
             && self
                 .tasks
@@ -575,6 +588,7 @@ impl Goal {
                 plan_version: record.plan_version,
                 source: record.source.clone(),
                 artifact_digest: record.artifact_digest.clone(),
+                changes,
             });
         }
         if let Some(handoff) = &mut self.handoff
@@ -606,6 +620,7 @@ impl Goal {
             self.report = Some(saved.checkpoint);
             self.repairs = saved.repairs;
             self.resumes = saved.resumes;
+            self.changes = saved.changes;
             self.change(
                 Phase::Blocked,
                 "독립 단계 완료 · 보류한 단계의 결정 필요",

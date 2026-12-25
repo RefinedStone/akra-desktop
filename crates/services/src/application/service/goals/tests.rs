@@ -1,6 +1,7 @@
 //! End-to-end orchestration with an injected clock, no external account and no real turns.
 mod acceptance;
 mod autonomy;
+mod changes;
 mod clock;
 mod projection;
 

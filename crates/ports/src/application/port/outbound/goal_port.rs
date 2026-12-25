@@ -1,6 +1,6 @@
 //! The host supplies a scoped execution capability, never a generic shell.
 use crate::domain::goal::{
-    ExecutionIntent, GoalReadiness, GoalVerificationSource, Room, Sample, Task,
+    Evidence, ExecutionIntent, GoalReadiness, GoalVerificationSource, Room, Sample, Task,
     VerificationEvidence,
 };
 use anyhow::Result;
@@ -157,6 +157,8 @@ pub struct VerifyGoalAttempt<'a> {
     pub now: i64,
     /// Full automation passes criteria that only a person can check.
     pub accept_user_review: bool,
+    /// The kernel's answer to a `changes-only:` criterion.
+    pub changes: Evidence,
 }
 
 pub trait GoalPullReaderPort: Send + Sync {
@@ -178,6 +180,15 @@ pub trait GoalVerifierPort: Send + Sync {
     ) -> VerificationEvidence;
     fn same_verification_source(&self, _room: &Room, _source: &GoalVerificationSource) -> bool {
         false
+    }
+    /// The Git tree of every file in the workspace now, with uncommitted and untracked files.
+    /// `Pending` can be read later. `NeedsReview` needs a person.
+    fn workspace_tree(&self, _room: &Room) -> Result<String, Evidence> {
+        Err(Evidence::NeedsReview)
+    }
+    /// Added, changed and deleted paths between two trees. A rename gives both paths.
+    fn changed_paths(&self, _room: &Room, _from: &str, _to: &str) -> Result<Vec<String>, Evidence> {
+        Err(Evidence::NeedsReview)
     }
     /// Optional snapshot of only the task's approved local artifact paths.
     fn artifact_digest(&self, _room: &Room, _task: &Task) -> Option<String> {
