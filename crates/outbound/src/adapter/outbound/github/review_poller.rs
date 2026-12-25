@@ -27,15 +27,12 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::thread;
 use std::time::Duration;
 const GITHUB_API_BASE_URL: &str = "https://api.github.com";
 const GITHUB_API_VERSION: &str = "2022-11-28";
 const MAX_GITHUB_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const CURL_CONNECT_TIMEOUT_SECONDS: &str = "10";
 const CURL_MAX_TIME_SECONDS: &str = "30";
-const CURL_SPAWN_ATTEMPTS: usize = 3;
-const CURL_SPAWN_RETRY_DELAY: Duration = Duration::from_millis(10);
 const LEGACY_CREDENTIAL_SCAN_ENV: &str = "AKRA_GITHUB_LEGACY_CREDENTIAL_SCAN";
 const VALIDATION_HTTP_STATUS_MARKER: &str = "\nAKRA_VALIDATION_HTTP_STATUS:";
 
@@ -515,53 +512,39 @@ impl GithubReviewPollerAdapter {
     ) -> io::Result<Output> {
         let config = build_curl_stdin_config(api_version, authorization, user_agent);
         let command_label = format!("{} {url}", self.curl_path);
-        for attempt in 1..=CURL_SPAWN_ATTEMPTS {
-            let mut command = Command::new(&self.curl_path);
-            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-            crate::trusted_executable::configure_credential_command_environment(
-                &mut command,
-                &cwd,
-                false,
-            )
-            .map_err(io::Error::other)?;
-            command
-                .arg("-q")
-                .args([
-                    // curl forwards custom headers across redirects. Never let a 3xx move the
-                    // bearer token to another HTTPS host; repository moves must be reconciled
-                    // through the frozen GitHub remote identity instead.
-                    "-sSf",
-                    "--proto",
-                    "=https",
-                    "--connect-timeout",
-                    CURL_CONNECT_TIMEOUT_SECONDS,
-                    "--max-time",
-                    CURL_MAX_TIME_SECONDS,
-                    "--max-filesize",
-                    &MAX_GITHUB_RESPONSE_BYTES.to_string(),
-                    "--config",
-                    "-",
-                ])
-                .arg(url);
-            let output = match subprocess::command_output_with_input_and_timeout(
-                &mut command,
-                &command_label,
-                config.as_bytes(),
-                request_timeout,
-            ) {
-                Ok(output) => output,
-                Err(error)
-                    if attempt < CURL_SPAWN_ATTEMPTS && is_transient_curl_spawn_error(&error) =>
-                {
-                    thread::sleep(CURL_SPAWN_RETRY_DELAY);
-                    continue;
-                }
-                Err(error) => return Err(error),
-            };
-            return Ok(output);
-        }
-
-        unreachable!("curl spawn retry loop should return from every attempt")
+        let mut command = Command::new(&self.curl_path);
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        crate::trusted_executable::configure_credential_command_environment(
+            &mut command,
+            &cwd,
+            false,
+        )
+        .map_err(io::Error::other)?;
+        command
+            .arg("-q")
+            .args([
+                // curl forwards custom headers across redirects. Never let a 3xx move the
+                // bearer token to another HTTPS host; repository moves must be reconciled
+                // through the frozen GitHub remote identity instead.
+                "-sSf",
+                "--proto",
+                "=https",
+                "--connect-timeout",
+                CURL_CONNECT_TIMEOUT_SECONDS,
+                "--max-time",
+                CURL_MAX_TIME_SECONDS,
+                "--max-filesize",
+                &MAX_GITHUB_RESPONSE_BYTES.to_string(),
+                "--config",
+                "-",
+            ])
+            .arg(url);
+        subprocess::command_output_with_input_and_timeout(
+            &mut command,
+            &command_label,
+            config.as_bytes(),
+            request_timeout,
+        )
     }
 
     fn run_validation_curl_process(
@@ -575,64 +558,51 @@ impl GithubReviewPollerAdapter {
     ) -> io::Result<Output> {
         let config = build_curl_stdin_config(api_version, authorization, user_agent);
         let command_label = format!("{} {url}", self.curl_path);
-        for attempt in 1..=CURL_SPAWN_ATTEMPTS {
-            let mut command = Command::new(&self.curl_path);
-            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-            crate::trusted_executable::configure_credential_command_environment(
-                &mut command,
-                &cwd,
-                false,
-            )
-            .map_err(io::Error::other)?;
+        let mut command = Command::new(&self.curl_path);
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        crate::trusted_executable::configure_credential_command_environment(
+            &mut command,
+            &cwd,
+            false,
+        )
+        .map_err(io::Error::other)?;
+        command
+            .arg("-q")
+            .args([
+                "-sS",
+                "--proto",
+                "=https",
+                "--connect-timeout",
+                CURL_CONNECT_TIMEOUT_SECONDS,
+                "--max-time",
+                CURL_MAX_TIME_SECONDS,
+                "--max-filesize",
+                &MAX_GITHUB_RESPONSE_BYTES.to_string(),
+                "--dump-header",
+                "-",
+                "--write-out",
+                &format!("{VALIDATION_HTTP_STATUS_MARKER}%{{http_code}}"),
+                "--config",
+                "-",
+            ])
+            .arg(url);
+        if let Some(request_body) = request_body {
             command
-                .arg("-q")
                 .args([
-                    "-sS",
-                    "--proto",
-                    "=https",
-                    "--connect-timeout",
-                    CURL_CONNECT_TIMEOUT_SECONDS,
-                    "--max-time",
-                    CURL_MAX_TIME_SECONDS,
-                    "--max-filesize",
-                    &MAX_GITHUB_RESPONSE_BYTES.to_string(),
-                    "--dump-header",
-                    "-",
-                    "--write-out",
-                    &format!("{VALIDATION_HTTP_STATUS_MARKER}%{{http_code}}"),
-                    "--config",
-                    "-",
+                    "--request",
+                    "POST",
+                    "--header",
+                    "Content-Type: application/json",
                 ])
-                .arg(url);
-            if let Some(request_body) = request_body {
-                command
-                    .args([
-                        "--request",
-                        "POST",
-                        "--header",
-                        "Content-Type: application/json",
-                    ])
-                    .arg("--data-binary")
-                    .arg(request_body);
-            }
-            let output = match subprocess::command_output_with_input_and_timeout(
-                &mut command,
-                &command_label,
-                config.as_bytes(),
-                request_timeout,
-            ) {
-                Ok(output) => output,
-                Err(error)
-                    if attempt < CURL_SPAWN_ATTEMPTS && is_transient_curl_spawn_error(&error) =>
-                {
-                    thread::sleep(CURL_SPAWN_RETRY_DELAY);
-                    continue;
-                }
-                Err(error) => return Err(error),
-            };
-            return Ok(output);
+                .arg("--data-binary")
+                .arg(request_body);
         }
-        unreachable!("validation curl spawn retry loop should return from every attempt")
+        subprocess::command_output_with_input_and_timeout(
+            &mut command,
+            &command_label,
+            config.as_bytes(),
+            request_timeout,
+        )
     }
 
     fn parse_json<T>(body: &str, endpoint: &str) -> Result<T>
@@ -1057,10 +1027,6 @@ fn curl_config_string_literal(value: &str) -> String {
     }
     escaped.push('"');
     escaped
-}
-
-fn is_transient_curl_spawn_error(error: &io::Error) -> bool {
-    matches!(error.raw_os_error(), Some(26))
 }
 
 #[test]
