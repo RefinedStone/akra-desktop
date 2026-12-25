@@ -22,6 +22,8 @@ export function deliveryProgress(tree: WorkingTree) {
   const reviewed = tree.review.reviewed.size;
   const pushed = !!summary?.remoteBranch && summary.hasUnpushedCommits === false;
   const checks = sameHead ? pr?.checks : null;
+  // 고친 커밋이 이 PC 에 있으면 push 가 다음이다. 충돌한 PR 의 검사는 시작하지 않으므로 CI 보다 먼저 본다.
+  const conflict = sameHead && !dirty && pr?.state === "OPEN" && pr.conflict === true;
   const done: Record<DeliveryStepId, boolean> = {
     review: !truncated && reviewed === count,
     commit: !dirty,
@@ -32,12 +34,12 @@ export function deliveryProgress(tree: WorkingTree) {
   };
   const ids = Object.keys(LABELS) as DeliveryStepId[];
   const failed = !merged && checks === "FAILURE";
-  const nextId = failed ? "checks" : ids.find(id => !done[id]);
+  const nextId = conflict ? "merge" : failed ? "checks" : ids.find(id => !done[id]);
   const steps = ids.map((id): Step => ({
     id,
     label: id === "review" && count > 0 ? `검토 ${reviewed}/${count}${truncated ? "+" : ""}` :
-      id === "pr" && pr ? `PR #${pr.number}` : id === "checks" && failed ? "CI 실패" : LABELS[id],
-    state: done[id] ? "done" : id !== nextId ? "todo" : failed ? "blocked" : "active",
+      id === "pr" && pr ? `PR #${pr.number}` : id === "checks" && failed ? "CI 실패" : id === "merge" && conflict ? "충돌" : LABELS[id],
+    state: done[id] ? "done" : id !== nextId ? "todo" : conflict || failed ? "blocked" : "active",
   }));
   return {
     steps, next: steps.find(step => step.id === nextId), pr, pushAvailable: pushAvailable && !summary?.remoteAhead,

@@ -89,7 +89,7 @@ const SUMMARY_QUERY = `query {
     login
     pullRequests(first: 30, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
       nodes {
-        number title url isDraft updatedAt reviewDecision
+        number title url isDraft updatedAt reviewDecision mergeable
         repository { nameWithOwner }
         commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
         reviewThreads(first: 100) { nodes { isResolved } }
@@ -108,7 +108,7 @@ const SUMMARY_QUERY = `query {
 const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      url title
+      url title mergeable baseRefName
       reviews(last: 10) { ${REVIEW_FIELDS} }
       comments(last: 10) { ${COMMENT_FIELDS} }
       commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state contexts(first: 100) {
@@ -168,6 +168,7 @@ interface RawPullRequest extends RawConversation {
   isDraft?: boolean;
   updatedAt?: string;
   reviewDecision?: string | null;
+  mergeable?: string;
   repository?: { nameWithOwner?: string };
   author?: { login?: string } | null;
   commits?: { nodes?: Array<{ commit?: { committedDate?: string; statusCheckRollup?: { state?: string } | null } }> };
@@ -189,6 +190,7 @@ function pullRequest(raw: RawPullRequest): GitHubPullRequest | null {
     reviewDecision: raw.reviewDecision ?? null,
     unresolvedThreads: threads ? threads.filter((thread) => thread.isResolved === false).length : null,
     newComments: newComments(raw).length,
+    conflict: raw.mergeable === "CONFLICTING",
   };
 }
 
@@ -236,6 +238,8 @@ export function reviewPrompt(json: string): string {
         pullRequest?: RawConversation & {
           url?: string;
           title?: string;
+          mergeable?: string;
+          baseRefName?: string;
           commits?: { nodes?: Array<{ commit?: { statusCheckRollup?: { state?: string; contexts?: { totalCount?: number; nodes?: RawCheckContext[] } } | null } }> };
           reviewThreads?: {
             totalCount?: number;
@@ -260,7 +264,9 @@ export function reviewPrompt(json: string): string {
   const failed = checks.filter((check) => FAILED_CONTEXTS.has(check.conclusion ?? check.state ?? ""));
   // 실패한 검사가 읽은 쪽에 없을 수 있다. 그래도 CI 전체의 상태는 실패이다.
   const ciFailed = failed.length > 0 || rollup?.state === "FAILURE" || rollup?.state === "ERROR";
-  const asks = [...(ciFailed ? ["실패한 CI 검사의 원인을 찾아 고쳐 주세요."] : []), ...(open.length || written.length || !ciFailed ? ["해결되지 않은 리뷰 코멘트를 확인하고 반영해 주세요."] : [])];
+  // 충돌한 PR 은 검사를 시작하지 않는다. 그래서 먼저 고친다.
+  const conflict = pull.mergeable === "CONFLICTING";
+  const asks = [...(conflict ? [`대상 브랜치 ${pull.baseRefName ?? ""} 와의 충돌을 고쳐 주세요. origin 에서 새로 가져와 합치세요.`] : []), ...(ciFailed ? ["실패한 CI 검사의 원인을 찾아 고쳐 주세요."] : []), ...(open.length || written.length || !(ciFailed || conflict) ? ["해결되지 않은 리뷰 코멘트를 확인하고 반영해 주세요."] : [])];
   const lines = [`다음 PR 의 ${asks.join(" ")}`, `PR: ${pull.url} (${pull.title ?? ""})`, ""];
   if (ciFailed) {
     lines.push("실패한 CI 검사:", ...(failed.length ? [] : ["(읽은 검사 중에는 없습니다. PR 에서 확인하세요.)"]), ...failed.map((check) => `- ${clip(check.name ?? check.context ?? "?", MAX_CHECK_NAME_CHARS)} ${check.detailsUrl ?? check.targetUrl ?? ""}`.trim()));

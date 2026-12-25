@@ -48,6 +48,7 @@ try {
     let created = false;
     let pushAttempts = 0;
     let checks = null;
+    let conflict = false;
     let prNumber = 12;
     let prState = "OPEN";
     let head = "a".repeat(40);
@@ -63,6 +64,7 @@ try {
       ready() { return !!finishRead; },
       finish() { finishRead(); finishRead = undefined; },
       replacePr() { prNumber = 13; head = "c".repeat(40); },
+      setConflict(value) { conflict = value; },
       markMerged() { prState = "MERGED"; checks = "SUCCESS"; },
     };
     for (const channel of ["akra:git-operator", "akra:git-status", "akra:git-branch-summary", "akra:git-push", "akra:git-create-pull-request",
@@ -101,7 +103,7 @@ try {
       headOid: head, hasUnpushedCommits: !pushed,
       repository: "sample/widgets", base: "origin/main", truncated: true, pullRequestError: null,
       commits: [{ sha: "abc1234", shortSha: "abc1234", subject: "Add example", author: "Tester", committedAt: 0, pushed }],
-      pullRequest: created ? { number: prNumber, title: "Add example", url: prUrl(), state: prState, isDraft: prState === "OPEN", baseBranch: "main", headOid: head, checks }
+      pullRequest: created ? { number: prNumber, title: "Add example", url: prUrl(), state: prState, isDraft: prState === "OPEN", baseBranch: "main", headOid: head, checks, conflict }
         : { number: 8, title: "Previous PR", url: "https://github.com/sample/widgets/pull/8", state: "MERGED", isDraft: false, baseBranch: "main", headOid: "b".repeat(40), checks: "SUCCESS" },
     }));
     const policy = { reviewed: false, rules: [], disabled_automatic: [] };
@@ -278,6 +280,18 @@ try {
   await currentThread.click();
   await currentThread.getByRole("img",{name:"읽지 않음",exact:true}).waitFor({state:"detached"});
   if (!(await page.getByTestId("working-tree").isVisible())) await page.getByTestId("review-toggle").click();
+  // 충돌한 PR 은 검사를 시작하지 않는다. 실패한 검사보다 충돌이 먼저이다.
+  await app.evaluate(() => globalThis.handoffFixture.setConflict(true));
+  await refreshReview(page);
+  await page.getByTestId("branch-pr").getByText("충돌", { exact: true }).waitFor();
+  await delivery.locator('[aria-current="step"]').getByText("충돌", { exact: true }).waitFor();
+  assert.match(await page.getByTestId("top-pr").getAttribute("class"), /badge-bad/);
+  assert.equal(await openChecks.count(), 0, "the log of an old check does not explain a conflict");
+  const kept = await input.inputValue();
+  await delivery.getByRole("button", { name: "충돌 고치기를 초안에 넣기" }).click();
+  assert.match((await input.inputValue()).slice(kept.trimEnd().length), /feat\/example 브랜치가 PR #\d+ 의 대상 브랜치 main 와 충돌합니다\./);
+  await input.fill(kept);
+  console.log("PASS a PR in conflict names the conflict before the checks and offers to fix it");
   await app.evaluate(() => globalThis.handoffFixture.markMerged());
   await refreshReview(page);
   await merged.waitFor();

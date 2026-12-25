@@ -188,6 +188,8 @@ export interface GitHubPullRequest {
   unresolvedThreads: number | null;
   /** 마지막 커밋 뒤에 사람이 쓴 리뷰와 댓글의 수이다. 봇의 상태 글은 뺀다. */
   newComments: number;
+  /** 대상 브랜치와 충돌한다. GitHub 는 충돌한 PR 의 검사를 시작하지 않는다. */
+  conflict: boolean;
 }
 
 export interface GitHubSummary {
@@ -426,6 +428,8 @@ export interface GitPullRequest {
   headOid?: string;
   /** 검사가 없으면 null 이다. */
   checks: GitChecksState | null;
+  /** 대상 브랜치와 충돌한다. GitHub 는 충돌한 PR 의 검사를 시작하지 않는다. */
+  conflict?: boolean;
 }
 
 /**
