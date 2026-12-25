@@ -52,6 +52,7 @@ use crate::domain::turn_terminal::{
 const INIT_TIMEOUT: Duration = Duration::from_secs(60);
 /// 프로젝트 설정을 읽지 않으므로 저장소의 지시 파일도 자동으로 들어오지 않는다.
 const REPOSITORY_GUIDE_INSTRUCTION: &str = "Before you change files, read AGENTS.md and CLAUDE.md in the working directory when they exist, and follow them.";
+const NO_SANDBOX: &str = "이 컴퓨터의 Claude Code 가 sandbox 를 켤 수 없어서 턴을 시작하지 않았습니다. Akra 는 sandbox 없이 명령을 실행하지 않습니다.";
 
 pub struct ClaudeCliWorkerAdapter {
     /// 시험만 정한다. 없으면 실행할 때 PATH 에서 찾는다. `claude` 가 없어도 Codex 작업자는 돌아야 한다.
@@ -321,6 +322,9 @@ impl ClaudeCliWorkerAdapter {
                                 }
                                 process::ensure_same_directory(cwd, &observed_cwd)?;
                                 return Ok(model);
+                            }
+                            ClaudeEvent::Result(_) if stream::sandbox_unavailable(&line) => {
+                                bail!(NO_SANDBOX);
                             }
                             ClaudeEvent::Result(ClaudeResult { outcome, .. }) => {
                                 bail!(

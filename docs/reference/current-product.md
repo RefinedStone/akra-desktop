@@ -836,11 +836,16 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   `1`/`true` or the file `$AKRA_HOME/claude-host/enabled` exists. The user then turns on "Claude Code 대화 허용" in the
   Desktop settings. The sidebar shows the section "Claude Code".
 - A new conversation runs in the folder of the screen that is open; Desktop asks for a folder when there is none. The
-  folder does not change later. The banner shows it.
+  folder does not change later. The line above the conversation shows it, and its permission button tells what Claude
+  may do without a question.
 - One process runs one turn, as for the workers. The first turn makes the session and each later turn resumes it.
   Answers stream. Shell commands, file edits, and other tools show as steps of the turn.
 - File edits in the folder run without a question. Shell commands run without a question in the Claude sandbox, which
-  can write only in the folder and has no network. Where Claude has no sandbox (native Windows), a turn fails.
+  can write only in the folder and has no network. Where Claude cannot turn on its sandbox (native Windows, checked with
+  2.1.358), a turn does not start and the conversation says so.
+- "터미널에서 이어 가기" opens a new terminal in the app, in the folder of the conversation, and runs `claude --resume` there.
+  A conversation without an answer has no session yet, so the button runs `claude`. The terminal follows the settings of
+  Claude Code, not the limits above. The button waits for the end of a running turn.
 - When Claude wants to run a command outside the sandbox or change a protected file, the conversation shows the same
   approval card as for Codex, in every window that has it open. "이 세션 동안 허용" holds for the same command in the
   same folder, or for the same file, in that conversation until the Gateway stops.

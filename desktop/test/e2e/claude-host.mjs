@@ -23,6 +23,8 @@ const recordedStart = messages.find((message) => message.id === recordedRequest.
 
 let thread = null;
 let terminalThreads = null;
+/** 대화를 연 뒤에 바뀐 세션이다. 첫 턴이 세션을 만든다. */
+let session = "";
 const graphFolders = [];
 /** 저장소 커널에 붙은 폴더, 스킬을 읽은 폴더, 새 이슈의 폴더이다. */
 const asked = { "akra/kernel/attach": [], "skills/list": [], "akra/issue/create/open": [] };
@@ -60,6 +62,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
         { type: "agentMessage", id: "a0", text: "Changed a.txt" },
       ] },
     ] } } };
+    if (known && method === "thread/read") return { result: { thread: { ...known, sessionId: session } } };
     if (method === "thread/start") {
       starts.push(params);
       thread = { ...recordedStart.thread, id: "claude-e2e", cwd: params.cwd, updatedAt: 2_000_000_001, turns: [] };
@@ -122,8 +125,15 @@ try {
   await source.waitFor({ timeout: 10_000 });
   check("a new conversation sends the work folder of the open conversation", starts.length === 1 && starts[0].cwd?.endsWith("example-app")
     && !gateway.receivedMethods.includes("thread/start"));
-  check("the banner names the folder and the sandbox",
-    (await source.innerText()).includes(starts[0].cwd) && (await source.innerText()).includes("sandbox"));
+  const banner = page.getByTestId("remote-banner");
+  const bannerText = await banner.innerText();
+  check("the banner names the folder and the sandbox in one line",
+    bannerText.includes(starts[0].cwd) && bannerText.includes(process.platform === "win32" ? "sandbox 필요" : "작업 폴더 쓰기") && (await banner.boundingBox()).height < 50);
+  check("a conversation without an answer has no session to go on with", bannerText.includes("터미널에서 시작"));
+  await page.getByTestId("claude-policy").click();
+  check("the permission button tells the whole rule", (await page.getByTestId("claude-policy-pop").innerText()).includes("sandbox 밖에서 실행하기 전에는 묻습니다"));
+  if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT.replace(".png", "-policy.png"), animations: "disabled" });
+  await page.keyboard.press("Escape");
 
   await page.getByTestId("composer-input").fill("hello Claude");
   await page.getByTestId("composer-send").click();
@@ -216,6 +226,8 @@ try {
     ipcMain.removeHandler("akra:terminal-open");
     ipcMain.handle("akra:terminal-open", (_event, { cwd }) => { globalThis.terminals.push(cwd); return { ok: true, id: globalThis.terminals.length, cwd, shell: "fixture" }; });
     for (const channel of ["akra:terminal-write", "akra:terminal-resize", "akra:terminal-close"]) ipcMain.removeAllListeners(channel);
+    globalThis.typed = [];
+    ipcMain.on("akra:terminal-write", (_event, id, text) => globalThis.typed.push(`${id} ${text}`));
   });
   await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).click();
   await page.getByText("Changed a.txt").waitFor({ timeout: 10_000 });
@@ -284,6 +296,24 @@ try {
   await page.getByTestId("terminal-toggle").click();
   await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).click();
   await page.getByText("Changed a.txt").waitFor({ timeout: 10_000 });
+
+  // 대화는 앱 안의 새 터미널에서 이어진다. 두 곳이 한 세션에 함께 쓰지 않게, 일하는 동안에는 열지 않는다.
+  const terminal = page.getByTestId("claude-terminal");
+  gateway.sendAppServerNotification("turn/started", working, HOST);
+  await page.getByTitle("지금 턴이 끝난 뒤에 이어 갈 수 있습니다").waitFor({ timeout: 10_000 });
+  check("a working conversation does not go on in a terminal", await terminal.isDisabled());
+  gateway.sendAppServerNotification("turn/completed", { ...working, turn: { ...working.turn, status: "completed" } }, HOST);
+  session = "x; calc";
+  await page.locator('[data-testid="claude-terminal"]:enabled').click();
+  await page.getByText("이 대화의 Claude 세션을 찾지 못했습니다.").waitFor({ timeout: 10_000 });
+  session = "0f4b7a52-1111-4222-8333-944455556666";
+  await terminal.click();
+  for (let tries = 0; (await app.evaluate(() => globalThis.typed.length)) === 0 && tries < 50; tries += 1) await page.waitForTimeout(100);
+  check("a conversation goes on in a new terminal of its folder", JSON.stringify(await app.evaluate(() => [globalThis.typed, globalThis.terminals]))
+    === JSON.stringify([[`3 claude --resume ${session}\r`], [repository, repository, repository]]));
+  check("beside an open panel the notice is still one line and its button holds its words", (await banner.boundingBox()).height < 50
+    && await terminal.evaluate((node) => node.scrollWidth <= node.clientWidth));
+  await page.getByTestId("terminal-toggle").click();
 
   await clickTool(page, "review-toggle");
   await tree.locator('[data-git-path="a.txt"]').waitFor({ timeout: 10_000 });
