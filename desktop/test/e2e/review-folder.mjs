@@ -1,0 +1,109 @@
+// 화면 시험: 대화가 작업 폴더가 아닌 작업 트리를 바꾸면, 변경 카드와 변경 패널에서 그 작업 트리를 볼 수 있다. 진짜 git 저장소를 임시
+// 폴더에 만든다. 가짜 Gateway 가 모든 요청에 답하고, 진짜 모델을 부르지 않는다.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const userData = await mkdtemp(join(await realpath(tmpdir()), "akra-review-folder-"));
+const slashed = (path) => path.replaceAll("\\", "/");
+const shop = join(userData, "shop"), fix = join(userData, "fix-total");
+const gitEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_MASTER: "1" };
+const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=Tester", "-c", "user.email=fixture@localhost.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args], { cwd, windowsHide: true, env: gitEnv, stdio: "pipe" });
+await mkdir(join(shop, "src"), { recursive: true });
+await writeFile(join(shop, "src/total.ts"), "old\n");
+await writeFile(join(shop, "README.md"), "old\n");
+git(shop, "init", "-q", "-b", "main");
+git(shop, "add", ".");
+git(shop, "commit", "-qm", "first");
+git(shop, "worktree", "add", "-q", "-b", "fix-total", fix);
+await writeFile(join(shop, "README.md"), "new\n");
+await writeFile(join(fix, "src/total.ts"), "new\nmore\n");
+const threads = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+const listed = (id, name) => ({ ...threads, id, name, cwd: shop, turns: [] });
+const update = (path) => ({ path: slashed(path), kind: { type: "update", move_path: null }, diff: "@@ -1 +1 @@\n-old\n+new\n" });
+const turn = (id, ...paths) => ({ id, status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [
+  { type: "userMessage", id: `${id}-u`, clientId: null, content: [{ type: "text", text: "고쳐 주세요", text_elements: [] }] },
+  { type: "fileChange", id: `${id}-f`, status: "completed", changes: paths.map(update) },
+  { type: "agentMessage", id: `${id}-a`, text: "고쳤습니다.", phase: "final_answer", questions: null },
+] });
+const turns = { both: [turn("both-1", join(shop, "README.md"), join(fix, "src/total.ts"), join(userData, "note.txt"))], own: [turn("own-1", join(shop, "README.md"))] };
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method, params) {
+    if (method === "thread/list") return { result: { data: params.archived ? [] : [listed("both", "두 폴더"), listed("own", "한 폴더")], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: listed(params.threadId, params.threadId), cwd: shop } };
+    if (method === "thread/turns/list") return { result: { data: turns[params.threadId], nextCursor: null, backwardsCursor: null } };
+    return undefined;
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(userData, "data") };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(15_000);
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await page.getByTestId("thread-entry").filter({ hasText: "두 폴더" }).click();
+  const panel = page.getByTestId("working-tree");
+  const file = (path) => panel.locator(`[data-git-path="${path}"]`);
+  const branch = (name) => panel.getByTestId("review-location").getByText(name, { exact: true }).waitFor();
+  const folders = () => panel.getByTestId("review-folder").evaluateAll((all) => all.map((one) => `${one.textContent}${one.getAttribute("aria-pressed") === "true" ? "*" : ""}`));
+
+  const card = page.getByTestId("turn-changes");
+  assert.equal(await card.getByTestId("turn-changes-outside").textContent(), `작업 폴더 밖 · ${slashed(userData)}`);
+  await card.getByTestId("turn-changes-outside-review").click();
+  await branch("fix-total");
+  await file("src/total.ts").waitFor();
+  assert.equal(await file("README.md").count(), 0);
+  assert.deepEqual(await folders(), ["shop", "fix-total*"]);
+  assert.match(await page.getByTestId("review-toggle").innerText(), /fix-total\s*\+2 −1/);
+  console.log("PASS the change card opens the worktree that the conversation changed");
+
+  // 이 폴더의 파일을 연다. 대화의 폴더로 돌아가지 않는다.
+  await panel.getByRole("button", { name: "안 본 파일 열기" }).click();
+  await file("src/total.ts").locator("details[open]").waitFor();
+  await file("src/total.ts").getByText("more").first().waitFor();
+  await file("src/total.ts").getByTestId("git-file-reviewed").click();
+  await panel.getByText("검토 1/1", { exact: true }).waitFor();
+  assert.equal(await panel.getByRole("button", { name: "커밋할 터미널 열기" }).count(), 0, "the terminal opens in the work folder");
+  if (process.env.AKRA_QA_SCREENSHOT_DIR) {
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    const shot = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    await writeFile(join(process.env.AKRA_QA_SCREENSHOT_DIR, "review-folder.png"), Buffer.from(shot, "base64"));
+  }
+  console.log("PASS a file of that worktree is opened and marked there");
+
+  // 답의 파일은 대화의 작업 폴더에서 열린다.
+  await card.getByRole("button", { name: "변경 패널에서 README.md 열기" }).click();
+  await branch("main");
+  await file("README.md").locator("details[open]").waitFor();
+  await panel.getByText("검토 0/1", { exact: true }).waitFor();
+  assert.deepEqual(await folders(), ["shop*", "fix-total"]);
+  await panel.getByTestId("review-folder").filter({ hasText: "fix-total" }).click();
+  await branch("fix-total");
+  await panel.getByText("검토 1/1", { exact: true }).waitFor();
+  await card.getByRole("button", { name: "변경 검토" }).first().click();
+  await branch("main");
+  console.log("PASS each folder keeps its own place and marks");
+
+  await panel.getByTestId("review-folder").filter({ hasText: "fix-total" }).click();
+  await branch("fix-total");
+  await page.getByTestId("thread-entry").filter({ hasText: "한 폴더" }).click();
+  await branch("main");
+  assert.equal(await panel.getByTestId("review-folders").count(), 0);
+  console.log("PASS another conversation shows its own folder, with no folder row");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(userData, { recursive: true, force: true, maxRetries: 5 });
+}

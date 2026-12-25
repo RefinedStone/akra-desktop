@@ -30,6 +30,8 @@ export interface Toast {
   text: string;
 }
 
+export interface ReviewFolder { readonly threadId: string; readonly folder: string }
+
 export interface UiState {
   theme: Theme;
   themeRevision: number;
@@ -41,6 +43,8 @@ export interface UiState {
   /** 문서 패널에 연, 답이 가리키는 문서이다. 보기나 대화를 옮기면 닫는다. */
   answerDocument: { folder: string; path: string } | null;
   reviewMode: "normal" | "local";
+  /** 변경 패널이 보이는, 대화가 바꾼 다른 저장소이다. 그 대화에서만 쓴다. 없으면 대화의 작업 폴더이다. */
+  reviewFolder: ReviewFolder | null;
   /** 현재 패널이 작업 본문 영역을 채운다. 패널을 바꾸거나 닫으면 복원한다. */
   panelMaximized: boolean;
   reviewLayout: "auto" | "split" | "conversation";
@@ -215,6 +219,7 @@ export const useUiStore = create<UiState>((_set, _get, store) => { askBeforeLeav
   sidebarKept: false,
   panel: null,
   answerDocument: null,
+  reviewFolder: null,
   reviewMode: "normal",
   reviewLayout: "auto",
   panelMaximized: false,
@@ -419,6 +424,11 @@ export function openSettings(settingsGroup: SettingsGroupId | null = null): void
 export function openPanel(panel: PanelId, reviewMode: UiState["reviewMode"] = "normal"): void {
   if (!isPanelId(panel)) { set({ panel: null, panelMaximized: false }); return; }
   set((state) => ({ panel, reviewMode, reviewLayout: "auto", panelMaximized: false, overlay: null, dotDock: isNarrowWindow() ? null : state.dotDock, chatDock: isNarrowWindow() ? null : state.chatDock }));
+}
+
+/** 변경 패널에 볼 폴더를 고르고 연다. */
+export function openReview(reviewFolder: ReviewFolder | null = null): void {
+  openingPanel("review", () => { set({ reviewFolder }); openPanel("review"); });
 }
 
 export function togglePanel(panel: PanelId): void {

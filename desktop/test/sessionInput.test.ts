@@ -54,6 +54,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     filePath: async () => "",
     openFolder: async () => false,
     gitStatus: async () => ({ ok: false, message: "not used" }),
+    gitRoots: async () => [],
     gitFileDiff: async () => ({ kind: "binary" }),
     gitDiffContext: async () => ({ status: "unavailable", reason: "snapshot_expired" }),
     gitFileAction: async () => ({ ok: true as const }),
