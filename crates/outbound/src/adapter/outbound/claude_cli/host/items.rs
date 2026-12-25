@@ -70,7 +70,12 @@ impl ItemReader {
     pub(super) fn open_tool(&self, tool: &str, input: &Value) -> Option<&str> {
         let same = |id: &str, item: &Value| {
             let block = json!({ "id": id, "name": tool, "input": input });
-            tool_item(&block, &self.cwd) == *item
+            let mut asked = tool_item(&block, &self.cwd);
+            // 설명은 화면의 글일 뿐이다. 권한 요청의 입력에 설명이 없어도 같은 명령이다.
+            if item["type"] == "commandExecution" && asked["type"] == item["type"] {
+                asked["akraTitle"] = item["akraTitle"].clone();
+            }
+            asked == *item
         };
         let (id, _) = self.open_tools.iter().find(|(id, item)| same(id, item))?;
         Some(id)
@@ -173,9 +178,13 @@ fn tool_item(block: &Value, cwd: &str) -> Value {
         block["name"].as_str().unwrap_or_default(),
         field("file_path").or(field("notebook_path")),
     ) {
+        // `akraTitle` 은 Claude 가 명령에 붙인 짧은 설명이다. Codex 의 아이템에는 없다.
         ("Bash" | "PowerShell", _) if field("command").is_some() => json!({
             "type": "commandExecution", "id": id, "command": field("command"), "cwd": cwd,
-            "commandActions": [], "status": "inProgress",
+            "commandActions": [], "status": "inProgress", "akraTitle": field("description"),
+        }),
+        ("Read", Some(path)) if is_picture(path) => json!({
+            "type": "imageView", "id": id, "path": path, "status": "inProgress",
         }),
         ("Edit", Some(path)) => file_change(
             id,
@@ -203,6 +212,14 @@ fn tool_item(block: &Value, cwd: &str) -> Value {
             "type": "dynamicToolCall", "id": id, "tool": tool, "arguments": input, "status": "inProgress",
         }),
     }
+}
+
+/// 화면이 파일에서 그릴 수 있는 그림이다. 도구의 결과에 있는 그림은 옮기지 않는다.
+fn is_picture(path: &str) -> bool {
+    let extension = path.rsplit('.').next().unwrap_or_default();
+    ["png", "jpg", "jpeg", "gif", "webp"]
+        .iter()
+        .any(|known| extension.eq_ignore_ascii_case(known))
 }
 
 fn file_change(id: &Value, path: &str, kind: Value, diff: String) -> Value {

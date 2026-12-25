@@ -886,6 +886,10 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   Claude turn also keeps the computer awake when that setting is on.
 - The command palette and the "이어서 하기" list of the new-thread screen show Claude conversations with the Codex ones. The
   folder name then ends with "· Claude". The palette finds them by title, folder, and the word "claude", not by their text.
+- The steps of a turn say what Claude did. A command shows the short description that Claude gave it; open the row to
+  read the command. A read, a search, and a sub-task show the file, the pattern, or the description, not only the tool
+  name. An image file that Claude read is a viewed image, and the opened row shows it from the disk. An approval card
+  always shows the command.
 - Not available: model choice, images, steering, forks, the Akra review of the PR, and the cleanup offer after a merge.
 - Tests use a fake `claude`, as above.
 

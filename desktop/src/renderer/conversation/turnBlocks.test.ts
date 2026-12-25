@@ -50,6 +50,18 @@ describe("groupWork", () => {
   });
 });
 
+describe("steps of a Claude conversation", () => {
+  it("says what each tool did, not only the name of the tool", () => {
+    const tool = (name: string, input: unknown) => ({ type: "dynamicToolCall", id: name, tool: name, arguments: input, status: "completed", success: true }) as unknown as ThreadItem;
+    const steps = turnBlocks([
+      { ...run("c"), akraTitle: "Run the unit tests" } as unknown as ThreadItem, tool("Read", { file_path: "C:\\work\\src\\main.rs", limit: 20 }), tool("Grep", { pattern: "fn main", path: "/work/src", output_mode: "content" }),
+      tool("Agent", { description: "Find callers", prompt: "long text" }), tool("Skill", { skill: "review" }), tool("TaskStop", { task_id: "t1" }),
+    ]).flatMap((block) => (block.type === "activity" ? block.steps : []));
+    expect(steps.map(stepSummary)).toEqual(["Run the unit tests", "src/main.rs", "fn main · work/src", "Find callers", "Skill · review", "TaskStop"]);
+    expect(activitySummary(steps)).toBe("파일 1개 읽음 · 검색 1회 · 명령 1개 실행 · 도구 2회 · 하위 작업 1회");
+  });
+});
+
 describe("foldsWork", () => {
   it("does not hide work when no answer is marked or the turn did not complete", () => {
     const marked = [user("ask"), run("r1"), say("answer", "final_answer")];

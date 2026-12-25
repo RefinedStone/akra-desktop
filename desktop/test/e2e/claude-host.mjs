@@ -148,13 +148,16 @@ try {
   check("the answer goes to the Claude host once", JSON.stringify(gateway.serverRequestReplies) === JSON.stringify([{ host: HOST, requestId: "claude-approval-1", result: { decision: "accept" } }]));
   const report = join(userData, "report.md").replaceAll("\\", "/");
   writeFileSync(report, "first result");
+  const shot = join(userData, "shot.png").replaceAll("\\", "/");
+  writeFileSync(shot, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
   const items = [
     userMessage,
     { type: "agentMessage", id: "a1", text: "Hello from Claude" },
     { type: "agentMessage", id: "a2", text: `[report](<${report}>)` },
-    { type: "commandExecution", id: "c1", command: "ls -a", cwd: thread.cwd, commandActions: [], status: "completed", aggregatedOutput: "a.txt" },
+    { type: "commandExecution", id: "c1", command: "ls -a", cwd: thread.cwd, commandActions: [], status: "completed", aggregatedOutput: "a.txt", akraTitle: "List the files" },
+    { type: "imageView", id: "i1", path: shot, status: "completed" },
     { type: "fileChange", id: "f1", status: "completed", changes: [{ path: "a.txt", kind: { type: "update", move_path: null }, diff: "-one\n+two\n" }] },
-    { type: "dynamicToolCall", id: "d1", tool: "Grep", arguments: { pattern: "x" }, status: "completed", success: true, contentItems: [{ type: "inputText", text: "a.txt" }] },
+    { type: "dynamicToolCall", id: "d1", tool: "Grep", arguments: { pattern: "needle", path: "/work/src" }, status: "completed", success: true, contentItems: [{ type: "inputText", text: "a.txt" }] },
   ];
   gateway.sendAppServerNotification("turn/completed", { threadId: thread.id, turn: { id: "turn-1", status: "completed", error: null, items } }, HOST);
   const turn = page.locator('[data-turn-id="turn-1"][data-status="completed"]');
@@ -162,7 +165,20 @@ try {
   check("the prompt went to the Claude host once", turnInputs.length === 1 && turnInputs[0][0].text === "hello Claude" && !gateway.receivedMethods.includes("turn/start"));
   const shown = await turn.innerText();
   check("the turn shows the command, the file change, and the other tool as steps",
-    ["명령 1개 실행", "파일 변경 1회", "도구 1회", "파일 1개 변경", "a.txt"].every((text) => shown.includes(text)));
+    ["명령 1개 실행", "파일 변경 1회", "검색 1회", "그림 1개 봄", "파일 1개 변경", "a.txt"].every((text) => shown.includes(text)));
+  const activity = turn.getByTestId("item-activity").first();
+  const command = activity.getByTestId("item-command").first();
+  if (await command.count() === 0) await activity.getByRole("button").first().click();
+  const commandLine = await command.innerText();
+  await command.getByRole("button").first().click();
+  check(`the row says what the command does, and the opened row shows the command (${commandLine.replaceAll("\n", " ")})`,
+    commandLine.includes("List the files") && !commandLine.includes("ls -a") && (await command.innerText()).includes("ls -a"));
+  const searchLine = await activity.getByTestId("item-tool").filter({ hasText: "검색" }).innerText();
+  check(`a tool row says what it looked for (${searchLine.replaceAll("\n", " ")})`, searchLine.includes("needle · work/src"));
+  const viewed = activity.getByTestId("item-tool").filter({ hasText: "shot.png" });
+  await viewed.getByRole("button").first().click();
+  check("the picture that Claude read is on the screen",
+    await page.waitForFunction(() => document.querySelector(".step-image img")?.naturalWidth === 1, null, { timeout: 10_000 }).then(() => true, () => false));
   check("the first prompt names the conversation", await section.getByTestId("remote-thread-entry").filter({ hasText: "hello Claude" }).count() === 1);
   const input = page.getByTestId("composer-input");
   gateway.sendAppServerNotification("akra/claude/promptSuggestion", { ...at, suggestion: "run the tests" }, HOST);
