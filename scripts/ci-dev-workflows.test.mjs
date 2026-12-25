@@ -28,6 +28,19 @@ test('the Node surface gate and CI Scope run every script test', () => {
   assert.match(desktop.scripts.posttest, /"scripts\/\*\.test\.mjs"/);
 });
 
+test('jobs that run the script tests install the pinned Rust toolchain first', () => {
+  const installed = 'uses: dtolnay/rust-toolchain@';
+  for (const [lane, tests] of [
+    [job(full, 'scope'), 'run: node --test scripts/*.test.mjs'],
+    [job(full, 'node_surfaces'), 'bash scripts/check_node_surfaces.sh'],
+    [job(pr, 'node'), '--lane node'],
+    [job(after, 'node'), '--lane node'],
+  ]) {
+    assert.ok(lane.includes(installed) && lane.includes(tests), tests);
+    assert.ok(lane.indexOf(installed) < lane.indexOf(tests), tests);
+  }
+});
+
 test('small dev PR runs cancel only the same PR and always create the required gate', () => {
   assert.match(events(pr), /pull_request:/);
   assert.match(events(pr), /\n    - dev\n/);

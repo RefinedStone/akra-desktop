@@ -271,6 +271,11 @@ jobs:
       shell: bash
       run: |-
         node policy/scripts/ci-dev-control.mjs head-check --sha "$SOURCE_SHA"
+    # The parallel test files run cargo. rustup must not install the pinned toolchain inside them.
+    - uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff
+      with:
+        toolchain: 1.95.0
+        components: rustfmt,clippy
     - name: Install required search tool
       shell: bash
       run: |-
