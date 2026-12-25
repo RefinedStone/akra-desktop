@@ -262,5 +262,98 @@ fn goal_delayed_exit_after_page_completion_recovers_without_replaying() {
     assert_eq!(d.sends.len(), 2);
 }
 
+/// A length limit, two used resumes and a lost conversation at once (#3735).
+#[test]
+fn exhausted_chat_recovery_keeps_the_running_execution_and_collects_its_end() {
+    for failed in [false, true] {
+        let journal = Journal::default();
+        let mut driver = Driver::default();
+        ready(&journal, &mut driver);
+        service(&journal).tick(&mut driver, 12).unwrap();
+        let request = item(&journal).active;
+        let mut book = journal.load().unwrap();
+        (book.goals[0].resumes, book.goals[0].handoff_used) = (2, true);
+        journal.save(&mut book).unwrap();
+        driver.length_limit = true;
+        driver.host_evidence = HostEvidence::Active;
+        let mut activity = Activity {
+            account_match: AccountMatch::Match,
+            room_match: Some(false),
+            delivery: Some(Delivery::Observed),
+            ..Activity::default()
+        };
+        let mut look = |driver: &mut Driver, now: i64, room: Option<bool>| {
+            (activity.observed_at, activity.marker_observed_at) = (now, Some(now));
+            activity.room_match = room;
+            driver.observed = Some(activity.clone());
+            // Each look is a new service, as after a restart.
+            service(&journal).tick(driver, now).unwrap();
+            // A second window reads the same goal without another check.
+            let before = item(&journal);
+            let read = service(&journal)
+                .control(driver, &json!({"action":"list"}), now)
+                .unwrap();
+            assert_eq!(read["goals"][0]["revision"], before.revision);
+            assert_eq!(item(&journal), before);
+            before
+        };
+        for now in [13, 60_000, 120_000] {
+            let goal = look(&mut driver, now, Some(false));
+            assert_eq!(goal.recovery.unwrap().state, RecoveryState::TargetMismatch);
+            assert_eq!(goal.host_evidence, HostEvidence::Active);
+            assert!(goal.process_unconfirmed);
+            assert_eq!(goal.active, request);
+        }
+        // The process ended, but the page still shows another conversation.
+        driver.host_evidence = HostEvidence::Settled;
+        let goal = look(&mut driver, 180_000, Some(false));
+        assert_eq!(goal.host_evidence, HostEvidence::Settled);
+        assert_eq!((goal.active, goal.index), (request.clone(), 0));
+
+        // The original conversation is back. Only its own report settles the step.
+        let (status, checkpoint) = if failed {
+            ("blocked", "partial")
+        } else {
+            ("done", "ready")
+        };
+        report(&mut driver, "T1", status, checkpoint);
+        let goal = look(&mut driver, 240_000, Some(true));
+        assert_eq!(goal.last, request);
+        assert_eq!(goal.index, usize::from(!failed));
+        assert_eq!(goal.phase == Phase::Blocked, failed);
+        assert_eq!(driver.sends.len(), 2, "nothing is sent again");
+    }
+}
+
+/// A stop during the slow checks starts no other work (#3735).
+#[test]
+fn a_stop_after_the_checks_are_used_up_starts_nothing() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    service(&journal).tick(&mut driver, 12).unwrap();
+    driver.host_evidence = HostEvidence::Unknown;
+    driver.observed = Some(Activity {
+        phase: Some(PagePhase::Disconnected),
+        ..Activity::default()
+    });
+    for index in 1..=20 {
+        let now = index * 61_000;
+        driver.observed.as_mut().unwrap().observed_at = now;
+        service(&journal).tick(&mut driver, now).unwrap();
+    }
+    assert!(item(&journal).probes_spent());
+    action(&service(&journal), &mut driver, &journal, "stop");
+    for now in [1_300_000, 1_900_000, 2_500_000] {
+        service(&journal).tick(&mut driver, now).unwrap();
+        assert!(matches!(
+            item(&journal).phase,
+            Phase::Stopping | Phase::Uncertain | Phase::Stopped
+        ));
+    }
+    assert_eq!(item(&journal).index, 0);
+    assert_eq!(driver.sends.len(), 2);
+}
+
 mod policy_contract;
 mod replay;
