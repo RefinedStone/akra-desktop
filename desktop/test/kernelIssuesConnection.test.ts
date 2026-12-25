@@ -1350,6 +1350,16 @@ describe("issue decisions and interventions", () => {
     expect(h.view().issues.commandPending).toBeNull();
   });
 
+  it("sends no note when the optional note of a decision is blank", async () => {
+    const confirmation = vi.fn<NonNullable<IssueConfirmationBridge["confirmIssueDecision"]>>(async () => ({ cancelled: true as const }));
+    const h = harness({ confirmations: { confirmIssueDecision: confirmation } });
+    await h.openIssues();
+    await selectInteraction(h);
+    await h.connection.answerIssueDecision("decision-1", "approve", " \n");
+    expect(confirmation).toHaveBeenCalledTimes(1);
+    expect(confirmation.mock.calls[0]?.[0].note).toBeUndefined();
+  });
+
   it("allows only one native decision submission while a click is pending", async () => {
     const native = deferredValue<IssueConfirmationResponse>();
     const confirmation = vi.fn<NonNullable<IssueConfirmationBridge["confirmIssueDecision"]>>(() => native.promise);
