@@ -10,16 +10,21 @@ let folder: string;
 beforeAll(async () => {
   folder = await mkdtemp(join(tmpdir(), "akra-answer-file-"));
   await mkdir(join(folder, "src"));
-  for (const name of ["src/app.ts", "setup.exe"]) await writeFile(join(folder, name), "");
+  for (const name of ["src/app.ts", "setup.exe", "run.cmd", "report.html"]) await writeFile(join(folder, name), "");
 });
 afterAll(() => rm(folder, { recursive: true, force: true }));
 
 it("opens text in the editor and only shows folders and programs", async () => {
   const target = join(folder, "src", "app.ts");
-  expect(await resolveAnswerFile(folder, "src/app.ts", 12)).toEqual({ target, size: 0, editor: true, line: 12 });
-  expect(await resolveAnswerFile("", target, -1)).toMatchObject({ target, editor: true, line: undefined });
-  expect((await resolveAnswerFile(folder, "src", null)).editor).toBe(false);
-  expect((await resolveAnswerFile(folder, "setup.exe", null)).editor).toBe(false);
+  expect(await resolveAnswerFile(folder, "src/app.ts", 12)).toEqual({ target, size: 0, opens: "editor", line: 12 });
+  expect(await resolveAnswerFile("", target, -1)).toMatchObject({ target, opens: "editor", line: undefined });
+  const opens = async (path: string, line: number | null = null) => (await resolveAnswerFile(folder, path, line)).opens;
+  expect(await opens("src")).toBe("file-manager");
+  expect(await opens("setup.exe", 3)).toBe("file-manager");
+  expect([await opens("run.cmd"), await opens("run.cmd", 3)]).toEqual(["file-manager", "editor"]);
+  expect([await opens("report.html"), await opens("report.html", 3)]).toEqual(["browser", "editor"]);
+  await mkdir(join(folder, "folder.html"));
+  expect(await opens("folder.html")).toBe("file-manager");
 });
 
 it("reads only markdown documents of a readable size", async () => {
@@ -32,7 +37,7 @@ it("reads only markdown documents of a readable size", async () => {
 
 it("serves the asked part of a checked video, and nothing else", async () => {
   await writeFile(join(folder, "a.webm"), "0123456789");
-  expect((await resolveAnswerFile(folder, "a.webm", null)).editor).toBe(false);
+  expect((await resolveAnswerFile(folder, "a.webm", null)).opens).toBe("file-manager");
   const url = await answerMediaUrl(folder, "a.webm");
   expect(await answerMediaUrl(folder, "a.webm")).toBe(url);
   const ask = (range?: string, address = url) => serveAnswerMedia(new Request(address, range ? { headers: { range } } : {}));

@@ -872,7 +872,8 @@ ipcMain.handle(IPC_CHANNELS.gitOpenFile, async (_event, cwd: unknown, path: unkn
 });
 ipcMain.handle(IPC_CHANNELS.openAnswerFile, async (_event, folder: unknown, path: unknown, line: unknown) => {
   const file = await resolveAnswerFile(folder, path, line);
-  if (file.editor) await openInEditor(file.target, file.line);
+  if (file.opens === "editor") await openInEditor(file.target, file.line);
+  else if (file.opens === "browser") await shell.openExternal(pathToFileURL(file.target).href);
   else shell.showItemInFolder(file.target);
 });
 ipcMain.handle(IPC_CHANNELS.readAnswerImage, (_event, folder: unknown, path: unknown) => readAnswerImage(folder, path));
