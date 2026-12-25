@@ -20,6 +20,8 @@ const turn = (id, answer) => ({ id, status: "completed", error: null, startedAt:
 const wideTable = `|${Array.from({ length: 14 }, (_, i) => ` 열이름${i} |`).join("")}\n|${" --- |".repeat(14)}\n|${Array.from({ length: 13 }, (_, i) => ` value_number_${i} |`).join("")} 바늘 |`;
 const turns = [
   turn("첫째", `바늘 하나\n\n${paragraphs(30)}\n\n바늘 둘\n\n${paragraphs(30)}\n\n바늘 셋`),
+  // 멀리 올리면 둘째 턴이 화면에서 빠지게 하는 턴들이다.
+  ...Array.from({ length: 8 }, (_, index) => turn(`사이${index}`, paragraphs(20))),
   turn("둘째", `${wideTable}\n\n${paragraphs(20)}\n\n\`\`\`\n${"x".repeat(200)} ${"긴글".repeat(15)} ${"x".repeat(200)} 바늘\n\`\`\``),
   turn("셋째", `바늘 끝\n\n${paragraphs(30)}`),
 ];
@@ -80,7 +82,14 @@ try {
   await seen("턴 1/1");
   await find.fill("바늘");
   assert.equal(await seen("턴 1/3 · 1/3"), "바늘 하나");
-  for (let step = 0; step < 4; step += 1) await find.press("Enter");
+  await find.press("Enter");
+  await find.press("Enter");
+  assert.equal(await seen("턴 1/3 · 3/3"), "바늘 셋");
+  // 멀리 있는 턴을 그리기 전에 또 눌러도 그 턴을 건너뛰지 않는다.
+  await find.press("Enter");
+  await find.press("Enter");
+  await seen("턴 2/3 · [12]/2");
+  if (await page.getByTestId("find-count").innerText() === "턴 2/3 · 1/2") await find.press("Enter");
   await seen("턴 2/3 · 2/2");
   console.log("PASS a long found text is not cut");
 
@@ -96,9 +105,19 @@ try {
   assert.equal(await seen("턴 2/3 · 1/2"), "바늘");
   // 손으로 멀리 올려 그 턴이 화면에서 사라져도 다음 자리로 돌아온다.
   await page.getByTestId("conversation").evaluate((element) => { element.scrollTop = 0; });
+  await page.locator('[data-turn-id="둘째"]').waitFor({ state: "detached" });
   await page.getByRole("button", { name: "다음", exact: true }).click();
   assert.match(await seen("턴 2/3 · 2/2"), /바늘$/);
   console.log("PASS Shift+Enter goes back, and the ends join");
+
+  // 거꾸로 가서 마지막 자리를 고른 뒤에 답이 자라도 보던 자리에 남는다.
+  await find.press("Enter");
+  await seen("턴 3/3");
+  await find.press("Shift+Enter");
+  await seen("턴 2/3 · 2/2");
+  gateway.sendAppServerNotification("item/agentMessage/delta", { threadId: "find", turnId: "둘째", itemId: "둘째-a", delta: "\n\n바늘" });
+  assert.match(await seen("턴 2/3 · 2/3"), /바늘$/);
+  console.log("PASS a growing answer does not move the chosen place");
 } finally {
   await app?.close();
   await gateway.close();
