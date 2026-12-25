@@ -976,11 +976,13 @@ ipcMain.on(IPC_CHANNELS.browserCommand, (event, command: unknown) => {
 ipcMain.handle(IPC_CHANNELS.browserLoadSettings, () => loadSettings(browserSettingsPath()));
 ipcMain.handle(IPC_CHANNELS.browserSaveSettings, (_event, settings: unknown) => saveSettings(browserSettingsPath(), settings));
 ipcMain.handle(IPC_CHANNELS.browserRemoveProfile, async (_event, profileId: unknown) => {
-  const next = withoutProfile(await loadSettings(browserSettingsPath()), profileId);
+  const next = async () => withoutProfile(await loadSettings(browserSettingsPath()), profileId);
+  await next(); // 지울 수 없는 프로필이면 페이지를 닫기 전에 거절한다.
   await browsers.removeProfile(profileId as string, async () => {
     // 같은 이름으로 다시 만든 프로필은 같은 저장소를 쓴다. 전의 로그인이 돌아오지 않게 지운다. 실패하면 프로필이 목록에 남아 다시 지울 수 있다.
     await session.fromPartition(profilePartition(profileId as string)).clearData();
-    await saveSettings(browserSettingsPath(), next);
+    // 지우는 동안 다른 창이 저장한 것을 덮지 않게 다시 읽는다.
+    await saveSettings(browserSettingsPath(), await next());
   });
 });
 

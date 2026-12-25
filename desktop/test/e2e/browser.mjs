@@ -300,14 +300,31 @@ try {
   await page.getByTestId("browser-profile-remove-confirm").click();
   await page.getByTestId("browser-message").filter({ hasText: "지우지 못했습니다" }).waitFor({ timeout: 10_000 });
   check("a profile that could not be cleared stays in the list", (await page.getByTestId("browser-menu-profile").count()) === 2);
-  await app.evaluate(({ session }) => { delete session.fromPartition("persist:akra-browser-qa").clearData; });
+  // 이번에는 지우는 동안 다른 창이 즐겨찾기를 저장한다.
+  await app.evaluate(({ session }) => {
+    const target = session.fromPartition("persist:akra-browser-qa");
+    delete target.clearData;
+    const clear = target.clearData.bind(target);
+    target.clearData = async () => {
+      await globalThis.saveDuringClear;
+      await clear();
+      delete target.clearData;
+    };
+    globalThis.saveDuringClear = new Promise((done) => { globalThis.savedDuringClear = done; });
+  });
   await other.getByTestId("browser-start").waitFor({ timeout: 10_000 });
   await other.getByTestId("browser-address").fill(`${origin}/keep`);
   await other.getByTestId("browser-address").press("Enter");
   await other.waitForFunction(() => document.querySelector('[data-testid="browser-slot"]')?.getAttribute("title") === "keep", null, { timeout: 15_000 });
   await page.getByTestId("browser-profile-remove").nth(1).click();
   await page.getByTestId("browser-profile-remove-confirm").click();
+  await page.evaluate(async (url) => {
+    const saved = await window.akra.browser.loadSettings();
+    await window.akra.browser.saveSettings({ ...saved, presets: [{ name: "During", url, profileId: "default" }] });
+  }, `http://${origin}/echo`);
+  await app.evaluate(() => globalThis.savedDuringClear());
   await otherProfile("default");
+  check("a favorite that was saved during the removal stays", (await page.evaluate(() => window.akra.browser.loadSettings())).presets.map(({ name }) => name).join() === "During");
   await page.keyboard.press("Escape");
   await other.close();
   await addQa();
