@@ -1,7 +1,7 @@
 import { canCreatePullRequest, canPush } from "./branchPublish";
 import type { WorkingTree } from "./WorkingTreePanel";
 
-const LABELS = { review: "검토", commit: "커밋", push: "푸시", pr: "PR", checks: "CI", merge: "병합" } as const;
+const LABELS = { review: "검토", commit: "커밋", push: "push", pr: "PR", checks: "CI", merge: "병합" } as const;
 type DeliveryStepId = keyof typeof LABELS;
 type Step = { readonly id: DeliveryStepId; readonly label: string; readonly state: "done" | "active" | "blocked" | "todo" };
 

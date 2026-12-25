@@ -210,6 +210,10 @@
   font-size: var(--text-s);
 }
 
+.approval-form .approval-field > input:not([type="checkbox"]) {
+  flex: 1 1 100%;
+}
+
 .approval-permissions {
   margin: var(--space-1-half) 0 0;
   padding-left: 18px;

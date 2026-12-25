@@ -227,7 +227,7 @@ export function DotJobsPanel({ onQuote }: { onQuote?(text: string): void }) {
   const name = useDotJobs((state) => state.status?.name ?? "dot");
   const jobs = useDotJobs((state) => state.jobs);
   const more = useDotJobs((state) => state.more);
-  if (!actions) return <p className="muted panel-empty">대화를 열고 저장소 커널에 연결하면 그 대화의 dot 일이 보입니다.</p>;
+  if (!actions) return <p className="muted empty">대화를 열고 저장소 커널에 연결하면 그 대화의 dot 일이 보입니다.</p>;
   return (
     <div className="dot-jobs" data-testid="dot-jobs-panel">
       <p className="muted">{name} · 한 번에 일 하나. 뒤 일은 줄에서 기다립니다.</p>
