@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use crate::application::port::web_conversation_protocol::{
     INTERRUPT, READ, REQUEST_APPROVAL, STATUS, SUBMIT,
 };
+use crate::domain::kernel_spec::KernelCallError;
 
 pub(super) const USAGE: &str = "\
 Usage: akra web status\n\
@@ -157,6 +158,8 @@ fn watch<W: Write>(
                     _ => bail!("unknown web turn state"),
                 }
             }
+            // The Gateway answered. Only a lost connection is worth another try.
+            Err(error) if error.is::<KernelCallError>() => return Err(error),
             Err(_) if !lost_connection => {
                 emit(
                     stdout,
@@ -294,6 +297,24 @@ mod tests {
             params,
             json!({"threadId":"T","turnId":"U","approvalId":"A","choice":"deny"})
         );
+    }
+
+    #[test]
+    fn web_watch_returns_a_refusal_at_once() {
+        let mut output = Vec::new();
+        let refusal = KernelCallError {
+            code: -32001,
+            message: "web conversations are disabled".into(),
+        };
+        let error = watch(
+            &["T".into(), "U".into(), "2".into()],
+            |_, _, _| Err(refusal.clone().into()),
+            &mut output,
+            emit,
+        )
+        .unwrap_err();
+        assert_eq!(error.downcast_ref::<KernelCallError>(), Some(&refusal));
+        assert!(output.is_empty());
     }
 
     #[test]
