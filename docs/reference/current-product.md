@@ -877,8 +877,9 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
 - The change panel, the commit graph, a new terminal, and the title in the top bar use the folder of the Claude
   conversation on the screen. On the new-thread screen the graph and a new terminal use the chosen folder. A running turn
   of Codex or Claude in the same worktree blocks the Git operations of the graph.
-- Not available: model choice, images, steering, forks, line feedback from the change panel, the Akra review of the PR,
-  and the cleanup offer after a merge. The Akra and issue panels stay with the last Codex conversation.
+- Selected text of an answer, selected terminal output, selected lines of the change panel ("초안에 넣기"), and the
+  prompt of a stopped turn go into the draft. Nothing is sent.
+- Not available: model choice, images, steering, forks, the Akra review of the PR, and the cleanup offer after a merge. The Akra and issue panels stay with the last Codex conversation.
 - Tests use a fake `claude`, as above.
 
 ## Gateway Daemon

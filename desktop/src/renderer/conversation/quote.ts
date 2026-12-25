@@ -19,13 +19,16 @@ export function appendText(draft: string, text: string): string {
   return kept ? `${kept}\n\n${text}` : text;
 }
 
-/** 터미널에서 고른 출력을 코드 블록으로 붙인다. 출력 안의 백틱보다 긴 울타리를 쓴다. */
-export function appendTerminalOutput(draft: string, text: string): string {
+/** 고른 글을 제목이 있는 코드 블록으로 붙인다. 글 안의 백틱보다 긴 울타리를 쓴다. 글이 없으면 제목만 붙인다. */
+export function appendCode(title: string, language: string, draft: string, text: string): string {
   const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length));
   const fence = "`".repeat(longest + 1);
   const kept = draft.replace(/\s+$/, "");
-  return `${kept && `${kept}\n\n`}터미널 출력:\n${fence}\n${text.replace(/\s+$/, "")}\n${fence}\n\n`;
+  return `${kept && `${kept}\n\n`}${title}\n${text && `${fence}${language}\n${text.replace(/\s+$/, "")}\n${fence}\n`}\n`;
 }
+
+/** 터미널에서 고른 출력을 붙인다. */
+export const appendTerminalOutput = (draft: string, text: string): string => appendCode("터미널 출력:", "", draft, text);
 
 export function appendDraftQuote(draft: string, text: string): string {
   const separator = !draft || draft.endsWith("\n\n") ? "" : draft.endsWith("\n") ? "\n" : "\n\n";
