@@ -50,14 +50,15 @@ export function useProviderConnection(bridge: ProviderConnectionBridge) {
     try {
       const current = await action();
       if (!alive.current || sequence !== actionSequence.current) return false;
-      loadSequence.current++;
+      const read = ++loadSequence.current;
+      const newest = () => alive.current && sequence === actionSequence.current && read === loadSequence.current;
       setState(current); setLoadError(null);
       // The action is done. A failed read after it is a read error, and the next good read clears it.
       try {
         const available = await bridge.legacyStatus();
-        if (alive.current && sequence === actionSequence.current) setLegacy(available);
+        if (newest()) setLegacy(available);
       } catch (cause) {
-        if (alive.current && sequence === actionSequence.current) setLoadError(message(cause));
+        if (newest()) setLoadError(message(cause));
       }
       return alive.current && sequence === actionSequence.current;
     } catch (cause) {
