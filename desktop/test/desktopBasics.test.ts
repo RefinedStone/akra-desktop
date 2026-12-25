@@ -178,8 +178,8 @@ describe("find in conversation", () => {
   });
 
   it("finds the words on the screen across bold text, code, links, and line breaks, but not across blocks", () => {
-    const answer = turn([{ type: "agentMessage", id: "a", text: "**Read** `status()` in [the panel](a.ts)\nand stop.\n\nNext *item*" }]);
-    expect(["read status() in the panel and stop.", "NEXT ITEM", "stop. next", "](a.ts)", "**"].map((query) => findTurns([answer], query).length)).toEqual([1, 1, 0, 0, 0]);
+    const answer = turn([{ type: "agentMessage", id: "a", text: "**Read** `status()` in [the panel](a.ts)\nand stop.\n\nNext *item*\n\nSee ![the chart](https://example.com/x.png) and ![](C:/out/shot.png)" }]);
+    expect(["read status() in the panel and stop.", "NEXT ITEM", "see the chart and shot.png", "stop. next", "](a.ts)", "**"].map((query) => findTurns([answer], query).length)).toEqual([1, 1, 1, 0, 0, 0]);
   });
 
   it("finds a card answer by the words on the screen, not by its JSON", () => {
