@@ -1,13 +1,15 @@
 // 답의 링크로 연 파일과 답의 그림이다. 주소는 모델이 적은 것이므로 아무것도 실행하지 않는다: 글은 편집기에서 열고,
 // 폴더와 나머지는 파일 관리자에서 보이기만 한다 (macOS 의 앱은 폴더이다).
-import { readFile, stat } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
+import { readFile, readlink, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
 import { requireDirectory } from "./gitStatus";
 
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
 const NOT_FOR_EDITOR = /\.(pdf|docx?|xlsx?|pptx?|zip|7z|gz|tar|exe|msi|dll|lnk|mp[34]|mov|wav)$/i;
 const IMAGE_LIMIT_BYTES = 20_000_000;
+const NETWORK_PATH = /^[\\/]{2}(?!\?[\\/][A-Za-z]:)/;
+const LINK_LIMIT = 20;
 
 export interface AnswerFileTarget {
   target: string;
@@ -17,12 +19,33 @@ export interface AnswerFileTarget {
   line: number | undefined;
 }
 
+/**
+ * `from` 아래의 심볼릭 링크가 네트워크 경로를 가리키는지 본다. 저장소에 든 링크일 수 있다. 링크를 따라가면 이미 접속한 뒤이므로
+ * 한 칸씩 링크의 글만 읽는다.
+ */
+export async function leadsToNetwork(from: string, target: string, read: (path: string) => Promise<string> = readlink, links = 0): Promise<boolean> {
+  const parts = relative(from, target).split(sep).filter(Boolean);
+  let current = from;
+  for (const [index, part] of parts.entries()) {
+    current = join(current, part);
+    const link = await read(current).catch(() => null);
+    if (link === null) continue;
+    if (NETWORK_PATH.test(link) || links >= LINK_LIMIT) return true;
+    const next = resolve(dirname(current), link, ...parts.slice(index + 1));
+    return leadsToNetwork(parse(next).root, next, read, links + 1);
+  }
+  return false;
+}
+
 export async function resolveAnswerFile(folder: unknown, path: unknown, line: unknown): Promise<AnswerFileTarget> {
   if (typeof path !== "string" || path === "" || path.includes("\0")) throw new Error("파일 경로가 아닙니다.");
   // 네트워크 경로는 있는지 묻기만 해도 그 서버에 이 PC 의 로그인 정보가 간다.
-  if (/^[\\/]{2}/.test(path)) throw new Error("네트워크 폴더의 파일은 열지 않습니다.");
+  const refused = new Error("네트워크 폴더의 파일은 열지 않습니다.");
+  if (/^[\\/]{2}/.test(path)) throw refused;
   // 작업 폴더는 사용자가 연 곳이라 네트워크(WSL 등)여도 된다. 상대 경로는 그 서버를 벗어나지 못한다.
   const target = isAbsolute(path) ? resolve(path) : resolve(await requireDirectory(folder), path);
+  const work = typeof folder === "string" && isAbsolute(folder) ? resolve(folder) : null;
+  if (await leadsToNetwork(work && target.startsWith(work + sep) ? work : parse(target).root, target)) throw refused;
   const info = await stat(target).catch(() => null);
   if (!info) throw new Error("이 PC 에 없는 파일입니다.");
   return {
