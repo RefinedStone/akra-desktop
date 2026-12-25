@@ -47,9 +47,9 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     return { result: { turnId: params.expectedTurnId } };
   },
 });
-const notify = (item) => {
+const notify = (item, turnId = "run") => {
   turns.asking[0].items.push(item);
-  gateway.sendAppServerNotification("item/completed", { threadId: "asking", turnId: "run", item });
+  gateway.sendAppServerNotification("item/completed", { threadId: "asking", turnId, item });
 };
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
 delete env.ELECTRON_RUN_AS_NODE;
@@ -151,6 +151,37 @@ try {
   assert.deepEqual(starts.map(({ threadId, input }) => [threadId, input[0].text]), [["finished", reply("late-ask", color.title, color.options[0])]]);
   assert.equal(steers.length, 2);
   console.log("PASS an answer after the end of the turn starts a new turn");
+
+  // 다른 대화를 보는 동안 온 질문은 알림과 목록의 표시로 안다. 표시는 대화를 열어도 답할 때까지 남는다.
+  await page.evaluate(() => {
+    window.notices = [];
+    window.Notification = class { static permission = "granted"; constructor(title, { body }) { this.text = [title, body]; window.notices.push(this); } close() {} };
+  });
+  const asked = page.getByTestId("thread-entry").filter({ hasText: "asking" }).getByRole("img", { name: "AI 가 물음" });
+  assert.equal(await asked.count(), 0);
+  turns.asking = [turn("next", "inProgress", [user("u5", "이어서 하세요")])];
+  notify(ask("ask-4", color), "next");
+  await asked.waitFor();
+  await page.waitForFunction(() => window.notices.length > 0);
+  assert.deepEqual(await page.evaluate(() => window.notices.map(({ text }) => text)), [["asking", "모델이 물었습니다."]]);
+  assert.equal(await card.count(), 0, "the question belongs to the other conversation");
+  await picture("question-elsewhere");
+  await page.evaluate(() => window.notices[0].onclick());
+  await card.waitFor();
+  assert.equal(await asked.count(), 1, "the mark stays until there is an answer");
+  await card.getByTestId("async-question-send").click();
+  await card.waitFor({ state: "detached" });
+  notify(user("u6", steers[2].input[0].text, steers[2].clientUserMessageId), "next");
+  await asked.waitFor({ state: "detached" });
+  // 다른 앱에서 새 턴을 시작하면 상태만 알 수 있다.
+  gateway.sendAppServerNotification("thread/status/changed", { threadId: "answered", status: { type: "active", activeFlags: [] } });
+  gateway.sendAppServerNotification("item/completed", { threadId: "answered", turnId: "x", item: ask("ask-5", color) });
+  const elsewhere = page.getByTestId("thread-entry").filter({ hasText: "answered" }).getByRole("img", { name: "AI 가 물음" });
+  await elsewhere.waitFor();
+  gateway.sendAppServerNotification("thread/status/changed", { threadId: "answered", status: { type: "idle" } });
+  gateway.sendAppServerNotification("thread/status/changed", { threadId: "answered", status: { type: "active", activeFlags: [] } });
+  await elsewhere.waitFor({ state: "detached" });
+  console.log("PASS a question in another conversation gives a notice and a mark until it is answered");
 } finally {
   await app?.close();
   await gateway.close();

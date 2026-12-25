@@ -32,6 +32,7 @@ import type { UserInput } from "../../shared/protocol/generated/v2/UserInput";
 import { GENERATED_CODEX_VERSION } from "../../shared/protocol/version";
 import { answersWithDecision, type ApprovalDecision, approvalKey, type PendingApproval, permissionsResponse, toPendingApproval } from "../conversation/approvals";
 import { failedTurnDetails, type AttentionFailure } from "../conversation/attentionFailure";
+import { notedQuestions } from "../conversation/asyncQuestions";
 import { FrameBatcher, type FrameScheduler } from "../conversation/frameBatcher";
 import {
   applyNotifications,
@@ -1926,6 +1927,7 @@ export class DesktopSession {
       return;
     }
     if (applyThreadNotice(threadId, method, params)) return;
+    this.store.updateQuestions(threadId, (waiting) => notedQuestions(waiting, method, params));
     if (method === "turn/started" && threadId
       && this.titleSources.get(threadId)?.turnId !== (params as { turn?: { id?: unknown } }).turn?.id) {
       // A newer turn, from any client, makes the saved source no longer the latest completed turn.
@@ -1970,6 +1972,8 @@ export class DesktopSession {
       const status = (params as { status: ThreadStatus }).status.type;
       const active = status === "active";
       this.statusChangesWhileListing?.set(threadId, active);
+      // 구독하지 않은 스레드는 `turn/started` 가 오지 않는다. 다른 앱에서 새 턴을 시작했으면 지나간 질문이다.
+      if (active && !this.store.getActiveThreadIds().includes(threadId)) this.store.updateQuestions(threadId, () => []);
       // 실패를 먼저 적는다: "진행 중"이 끝나는 순간에 화면과 알림이 실패인지 안다.
       this.store.setThreadFailed(threadId, status === "systemError");
       this.store.setThreadActive(threadId, active);

@@ -80,6 +80,9 @@ describe("threadMark", () => {
   it("marks a thread where the model asked while no window showed it (plan 36 §5.7)", () => {
     const source = { activeThreadIds: ["t1"], unreadThreadIds: [], pendingApprovals: [], askThreadIds: ["t1"] } as never;
     expect(threadMark(thread, source)).toBe("question");
+    const asked = (ids: string[]) => ({ activeThreadIds: ["t1"], unreadThreadIds: [], pendingApprovals: [], questionIds: { t1: ids } }) as never;
+    expect(threadMark(thread, asked(["ask-1"]))).toBe("question");
+    expect(threadMark(thread, asked([]))).toBe("running");
     expect(threadMark(thread, { activeThreadIds: [], unreadThreadIds: [], pendingApprovals: [] } as never)).toBe("idle");
   });
 });

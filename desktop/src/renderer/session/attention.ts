@@ -3,14 +3,14 @@
 import type { DesktopState } from "./desktopStore";
 import type { IssueDecisionAttention } from "../kernel/kernelConnection";
 
-export type AttentionKind = "finished" | "failed" | "approval";
+export type AttentionKind = "finished" | "failed" | "approval" | "question";
 
 export interface AttentionEvent {
   kind: AttentionKind;
   threadId: string;
 }
 
-type AttentionSource = Pick<DesktopState, "connection" | "activeThreadIds" | "activeRefills" | "pendingApprovals" | "folders">;
+type AttentionSource = Pick<DesktopState, "connection" | "activeThreadIds" | "activeRefills" | "pendingApprovals" | "questionIds" | "folders">;
 
 function isFailed(state: AttentionSource, threadId: string): boolean {
   return state.folders.some((folder) => folder.threads.some((thread) => thread.id === threadId && thread.failed));
@@ -28,6 +28,9 @@ export function attentionEvents(previous: AttentionSource, next: AttentionSource
       events.push({ kind: "approval", threadId: approval.threadId });
     }
   }
+  for (const [threadId, waiting] of Object.entries(next.questionIds)) {
+    if (waiting.some((id) => !previous.questionIds[threadId]?.includes(id))) events.push({ kind: "question", threadId });
+  }
   if (previous.activeRefills !== next.activeRefills) return events;
   for (const threadId of previous.activeThreadIds) {
     if (!next.activeThreadIds.includes(threadId)) {
@@ -41,6 +44,7 @@ export const ATTENTION_TEXT: Record<AttentionKind, string> = {
   finished: "턴이 끝났습니다.",
   failed: "턴이 실패했습니다.",
   approval: "승인을 기다립니다.",
+  question: "모델이 물었습니다.",
 };
 
 /** 새 요청·재알림·현재 조회로 확인한 중재 결과만 알린다. */

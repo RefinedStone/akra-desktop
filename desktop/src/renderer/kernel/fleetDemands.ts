@@ -3,7 +3,7 @@ import type { AttentionCause, AttentionItem } from "../../shared/kernel-protocol
 import { answersWithDecision, type PendingApproval } from "../conversation/approvals";
 import type { WorkspaceFolder } from "../session/desktopStore";
 import { attentionKey, type Goal } from "../session/goalControl";
-import { allThreads, threadMark, type ListedThread, type ThreadMarkSource } from "../sidebar/threadStatus";
+import { allThreads, asksPerson, threadMark, type ListedThread, type ThreadMarkSource } from "../sidebar/threadStatus";
 
 /** 답이 없으면 일이 멈춰 있는 것이 먼저이고, 급하지 않은 제안이 마지막이다. */
 export const FLEET_GROUPS = [
@@ -63,7 +63,7 @@ export function fleetDemands({ folders, marks, goals, repositories }: FleetSourc
     }
   }
   for (const thread of threads.values()) {
-    const asks = marks.askThreadIds?.includes(thread.id)
+    const asks = asksPerson(thread.id, marks)
       || marks.pendingApprovals.some((approval) => approval.threadId === thread.id && !answersWithDecision(approval.kind));
     if (asks) demands.push({ kind: "question", key: `question ${thread.id}`, group: "stopped", workspace: thread.cwd, thread });
     else if (!covered.has(thread.id) && threadMark(thread, marks) === "failed") demands.push({ kind: "failure", key: `failure ${thread.id}`, group: "check", workspace: thread.cwd, thread });
