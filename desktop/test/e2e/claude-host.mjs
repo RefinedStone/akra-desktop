@@ -43,6 +43,8 @@ git("commit", "-qm", "first");
 writeFileSync(join(repository, "a.txt"), "two\n");
 const starts = [];
 const turnInputs = [];
+/** 턴마다 고른 모델과 추론 수준이다. 고르지 않은 값은 보내지 않는다. */
+const turnSettings = [];
 const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING, fake.THREAD_START_RECORDING], {
   hosts: [HOST],
@@ -65,13 +67,18 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       ] },
     ] } } };
     if (known && method === "thread/read") return { result: { thread: { ...known, sessionId: session, akraOpenPid: openPid, status: { type: readStatus, activeFlags: [] } } } };
+    if (method === "model/list") return { result: { data: [["claude-opus-5-6", "claude-opus-5-6"], ["sonnet", "Sonnet"]].map(([model, displayName], index) => ({
+      id: model, model, displayName, description: "", hidden: false, isDefault: index === 0, defaultReasoningEffort: index ? "medium" : "xhigh",
+      supportedReasoningEfforts: ["medium", "xhigh"].map((effort) => ({ reasoningEffort: effort, description: effort })),
+    })), nextCursor: null } };
     if (method === "thread/start") {
       starts.push(params);
       thread = { ...recordedStart.thread, id: "claude-e2e", cwd: params.cwd, updatedAt: 2_000_000_001, turns: [] };
-      return { result: { ...recordedStart, cwd: params.cwd, model: "claude", thread } };
+      return { result: { ...recordedStart, cwd: params.cwd, model: "claude-opus-5-6", reasoningEffort: "xhigh", thread } };
     }
     if (method === "turn/start" && (known || params.threadId === thread?.id)) {
       turnInputs.push(params.input);
+      turnSettings.push([params.model, params.effort].join());
       return { result: { turn: { id: `turn-${turnInputs.length}`, status: "inProgress", error: null, items: [] } } };
     }
     return undefined;
@@ -137,8 +144,23 @@ try {
   if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT.replace(".png", "-policy.png"), animations: "disabled" });
   await page.keyboard.press("Escape");
 
+  // 터미널에 저장한 모델과 수준이 보인다. 고른 값은 다음 턴에 한 번 보내고, host 가 이어서 쓴다. 권한은 고를 수 없다.
+  const chip = (name) => page.getByTestId(`next-turn-${name}`);
+  await chip("effort").filter({ hasText: "xhigh" }).waitFor({ timeout: 10_000 });
+  check("the model and the effort of the terminal are beside the input, and no permission to choose",
+    (await chip("model").innerText()).includes("claude-opus-5-6") && (await chip("policy").count()) === 0);
+  await chip("model").click();
+  await page.getByTestId("next-turn-model-pop").locator('[data-value="sonnet"]').click();
+  await page.keyboard.press("Escape");
+  check("another model starts with its own effort", (await chip("model").innerText()).includes("Sonnet") && (await chip("effort").innerText()).includes("medium"));
+  if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT.replace(".png", "-model.png"), animations: "disabled" });
+
   await page.getByTestId("composer-input").fill("hello Claude");
   await page.getByTestId("composer-send").click();
+  await page.getByText("모델 미확인").first().waitFor({ timeout: 10_000 });
+  gateway.sendAppServerNotification("thread/settings/updated", { threadId: thread.id, threadSettings: { model: "sonnet", effort: "medium" } }, HOST);
+  await chip("model").filter({ hasText: "Sonnet" }).waitFor({ timeout: 10_000 });
+  check("the choice goes with the turn and stays", turnSettings.join(" ") === "sonnet,medium");
   gateway.sendAppServerNotification("turn/started", { threadId: thread.id, turn: { id: "turn-1", status: "inProgress", error: null, items: [] } }, HOST);
   await page.getByTestId("composer-interrupt").waitFor({ timeout: 10_000 });
   // Claude host 가 보내는 모양이다 (crates/outbound/src/adapter/outbound/claude_cli/host/items.rs).
@@ -176,6 +198,7 @@ try {
   gateway.sendAppServerNotification("turn/completed", { threadId: thread.id, turn: { id: "turn-1", status: "completed", error: null, items } }, HOST);
   const turn = page.locator('[data-turn-id="turn-1"][data-status="completed"]');
   await turn.getByText("Hello from Claude", { exact: true }).waitFor({ timeout: 10_000 });
+  check("the input of Claude does not look like the one of ChatGPT", (await page.locator(".composer-area[data-poc]").count()) === 0);
   check("the prompt went to the Claude host once", turnInputs.length === 1 && turnInputs[0][0].text === "hello Claude" && !gateway.receivedMethods.includes("turn/start"));
   const shown = await turn.innerText();
   check("the turn shows the command, the file change, and the other tool as steps",
@@ -206,7 +229,6 @@ try {
   check("Tab puts the suggestion of Claude in the draft and sends nothing", (await input.inputValue()) === "run the tests" && sentTurns() === 1
     && ![...gateway.receivedMethods, ...gateway.remoteReceivedMethods].some((method) => method.startsWith("akra/auxiliary/")));
   await input.fill("");
-  check("there is no model choice that the host would refuse", (await page.getByTestId("next-turn-settings").count()) === 0);
   if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT, animations: "disabled" });
 
   await page.getByTestId("answer-file").click();
@@ -481,6 +503,7 @@ try {
   gateway.sendAppServerNotification("turn/completed", { ...busy, turn: { ...busy.turn, status: "completed" } }, HOST);
   await queued.getByText("after this turn").waitFor({ state: "detached", timeout: 10_000 });
   check("the text goes to Claude once when the turn ends", sentTurns() === sentBefore + 1 && turnInputs.at(-1)[0].text === "after this turn");
+  check("a later turn does not send the choice again", turnSettings.at(-1) === ",");
   const next = { ...busy, turn: { ...busy.turn, id: `turn-${turnInputs.length}`, status: "completed" } };
   gateway.sendAppServerNotification("turn/completed", next, HOST);
   await queued.waitFor({ state: "detached", timeout: 10_000 });

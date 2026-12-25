@@ -856,9 +856,10 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   `claude-permission-request`. The request and the answer are files in `$AKRA_HOME/claude-host/approvals/`. Claude and
   its sandboxed commands cannot write in `claude-host`. A command that the user let out of the sandbox has the full
   access of the user.
-- The host answers `initialize`, `model/list` (empty), `thread/list`, `thread/read`, `thread/turns/list`,
+- The host answers `initialize`, `model/list`, `thread/list`, `thread/read`, `thread/turns/list`,
   `thread/items/list`, `thread/start`, `thread/resume`, `thread/unsubscribe`, `turn/start`, `turn/interrupt`, and
-  `thread/stop`. Other requests get `-32601`. It refuses a model, an effort, or a policy, and input that is not text.
+  `thread/stop`. Other requests get `-32601`. It refuses an unknown model or effort, any policy, and input
+  that is not text or an image.
 - The host keeps the text of its own turns in `$AKRA_HOME/claude-host/store.jsonl`. Tool output is cut at 65,536
   characters there. When Claude has deleted its session, the next turn fails and that text stays readable.
 - Conversations from a terminal or another Claude client are in the same list: the 100 that changed last, with the
@@ -894,6 +895,10 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   to the draft.
 - PNG, JPEG, WebP, and GIF images go to Claude with the text (paste, drop, or the image button; at most 4). Images that a
   person sent from a terminal are also on the screen. The host keeps the images of its own turns in its store.
+- The model and the effort of the next turn are beside the input, as with Codex. Without a choice, a turn uses the values
+  that the user saved in the terminal with `/model` and `/effort` (`model` and `modelSettings` in the `settings.json` of
+  Claude Code). A choice holds for that conversation only. If you choose the saved values again, the conversation follows
+  the terminal again. The host gives the values to each turn, because its limits keep Claude from reading the user settings.
 - `@` finds a file in the folder of the Claude conversation, and a dropped file becomes its path in the text, as with
   Codex. The local Codex app-server does the search.
 - The sidebar marks a Claude conversation like a Codex one: working, waiting for an approval, failed, not read. An OS
@@ -905,7 +910,7 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   read the command. A read, a search, and a sub-task show the file, the pattern, or the description, not only the tool
   name. An image file that Claude read is a viewed image, and the opened row shows it from the disk. A read that failed
   keeps its error. An approval card always shows the command.
-- Not available: model choice, steering, forks, the Akra review of the PR, and the cleanup offer after a merge.
+- Not available: steering, forks, the Akra review of the PR, and the cleanup offer after a merge.
 - Tests use a fake `claude`, as above.
 
 ## Gateway Daemon

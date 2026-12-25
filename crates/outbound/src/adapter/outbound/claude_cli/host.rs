@@ -6,6 +6,7 @@ mod approvals;
 mod input;
 mod items;
 mod records;
+mod settings;
 mod state;
 mod store;
 #[cfg(all(test, unix))]
@@ -28,6 +29,7 @@ pub use self::approvals::{PERMISSION_COMMAND, ask_permission};
 use self::input::UserInput;
 use self::items::ItemReader;
 use self::records::ClaudeRecords;
+use self::settings::TurnSettings;
 use self::state::{HostState, MAX_MESSAGE_BYTES};
 use self::store::TurnStatus;
 use super::process::{ClaudeProcess, ProcessOutput};
@@ -71,6 +73,7 @@ struct PendingTurn {
     session_started: bool,
     cwd: String,
     prompt: UserInput,
+    settings: TurnSettings,
     stop: Arc<AtomicBool>,
 }
 
@@ -254,6 +257,7 @@ impl ClaudeHost {
             &turn.session_id,
         )?;
         command.arg("--include-partial-messages");
+        command.args(turn.settings.arguments());
         // 글 입력은 그림을 싣지 못한다.
         let stdin = if turn.prompt.images.is_empty() {
             turn.prompt.text.clone()
@@ -272,8 +276,7 @@ impl ClaudeHost {
             thread_id: turn.thread_id.clone(),
             turn_id: turn.turn_id.clone(),
         };
-        let model = self
-            .worker
+        self.worker
             .wait_for_init(&mut process, &turn.cwd, &identity, &stop)?;
         let mut last_result = None;
         let mut session_started = turn.session_started;
@@ -332,7 +335,7 @@ impl ClaudeHost {
             let mut state = self.state();
             if !session_started {
                 session_started = true;
-                state.session_started(&turn.thread_id, model.clone());
+                state.session_started(&turn.thread_id);
             }
             state.apply_items(turn, events);
         }
