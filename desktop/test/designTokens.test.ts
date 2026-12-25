@@ -72,6 +72,8 @@ describe("design tokens", () => {
       for (const [text, tint] of [["--ok", "--add-bg"], ["--warn", "--warn-bg"], ["--bad", "--bad-bg"]] as const) {
         check(text, name, background);
         check(text, `${name} + ${tint}`, over(value(tint), background));
+        // 고른 줄 위의 배지이다.
+        check(text, `${name} + --bg-active + ${tint}`, over(value(tint), over(value("--bg-active"), background)));
       }
     }
     expect(low).toEqual([]);
