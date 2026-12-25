@@ -17,13 +17,19 @@ struct Host {
 impl Host {
     fn new(body: &str) -> Self {
         let fixture = Fixture::new(body);
-        let upstream = open(&fixture);
+        let upstream = open(&fixture, false);
+        Self { fixture, upstream }
+    }
+
+    fn with_suggestions(body: &str) -> Self {
+        let fixture = Fixture::new(body);
+        let upstream = open(&fixture, true);
         Self { fixture, upstream }
     }
 
     /// Gateway 를 다시 시작한 것과 같다.
     fn reopen(&mut self) {
-        self.upstream = open(&self.fixture);
+        self.upstream = open(&self.fixture, false);
     }
 
     async fn connect(&self) -> Client {
@@ -57,12 +63,13 @@ impl Host {
     }
 }
 
-fn open(fixture: &Fixture) -> ClaudeGatewayUpstream {
+fn open(fixture: &Fixture, prompt_suggestions: bool) -> ClaudeGatewayUpstream {
     let mut worker =
         ClaudeCliWorkerAdapter::new(conversation_policy(), WorkerStopSignal::default());
     worker.executable = fixture.adapter.executable.clone();
     let root = &fixture.root.0;
-    ClaudeGatewayUpstream::with_worker(&root.join("host"), root.join("claude-config"), worker)
+    let config = root.join("claude-config");
+    ClaudeGatewayUpstream::with_worker(&root.join("host"), config, worker, prompt_suggestions)
         .unwrap()
 }
 
@@ -327,6 +334,70 @@ async fn a_reconnected_screen_learns_that_a_turn_it_does_not_show_has_ended() {
     assert_eq!(ended["method"], "thread/status/changed");
     assert_eq!(ended["params"]["threadId"], thread_id.as_str());
     assert_eq!(ended["params"]["status"]["type"], "idle");
+}
+
+const SUGGESTION: &str = r#"printf '{"type":"prompt_suggestion","suggestion":"run the tests","uuid":"u","session_id":"%s"}\n' "$session""#;
+
+fn answer() -> String {
+    assistant(json!({ "type": "text", "text": "Hello" }))
+}
+
+#[tokio::test]
+async fn a_suggestion_follows_the_end_of_its_completed_turn() {
+    // 문서는 `result` 와의 순서를 정하지 않는다.
+    for tail in [
+        [SUCCESS, SUGGESTION].join("\n"),
+        [SUGGESTION, SUCCESS].join("\n"),
+    ] {
+        let host = Host::with_suggestions(&[INIT, &answer(), &tail].join("\n"));
+        let mut client = host.connect().await;
+        let thread_id = host.start_thread(&mut client).await;
+        let turn_id = start_turn(&mut client, &thread_id, "hello").await;
+        let notifications = until_turn_ends(&mut client).await;
+        assert_eq!(ended_turn(&notifications)["status"], "completed");
+        assert_eq!(
+            next_message(&mut client).await,
+            json!({
+                "jsonrpc": "2.0", "method": "akra/claude/promptSuggestion",
+                "params": { "threadId": thread_id, "turnId": turn_id, "suggestion": "run the tests" },
+            })
+        );
+        let args = host.fixture.logged("args");
+        assert!(args.lines().any(|line| line == "--prompt-suggestions"));
+    }
+}
+
+#[tokio::test]
+async fn no_suggestion_is_asked_for_or_shown_without_an_opt_in_or_a_completed_turn() {
+    let off = Host::new(&[INIT, &answer(), SUCCESS].join("\n"));
+    let failed = Host::with_suggestions(&[INIT, &answer(), SUGGESTION, "exit 1"].join("\n"));
+    for (host, asked, status) in [(off, false, "completed"), (failed, true, "failed")] {
+        let mut client = host.connect().await;
+        let thread_id = host.start_thread(&mut client).await;
+        start_turn(&mut client, &thread_id, "hello").await;
+        let notifications = until_turn_ends(&mut client).await;
+        assert_eq!(ended_turn(&notifications)["status"], status);
+        let args = host.fixture.logged("args");
+        assert_eq!(
+            args.lines().any(|line| line == "--prompt-suggestions"),
+            asked
+        );
+        // 응답이 바로 다음에 오므로 그 앞에 제안이 없다.
+        request(&mut client, "thread/list", json!({})).await;
+    }
+}
+
+#[tokio::test]
+async fn a_suggestion_that_never_comes_does_not_hold_or_fail_the_finished_answer() {
+    let host = Host::with_suggestions(&[INIT, &answer(), SUCCESS, "exec sleep 30"].join("\n"));
+    let mut client = host.connect().await;
+    let thread_id = host.start_thread(&mut client).await;
+    let started = Instant::now();
+    start_turn(&mut client, &thread_id, "hello").await;
+    let notifications = until_turn_ends(&mut client).await;
+    assert_eq!(ended_turn(&notifications)["status"], "completed");
+    assert!(started.elapsed() < Duration::from_secs(15));
+    assert!(!host.upstream.has_pending_work());
 }
 
 #[tokio::test]

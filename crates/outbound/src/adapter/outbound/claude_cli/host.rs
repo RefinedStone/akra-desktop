@@ -43,6 +43,8 @@ use crate::domain::turn_terminal::ConversationTurnTerminalOutcome;
 const DUPLEX_BUFFER_BYTES: usize = 1 << 20;
 /// 실행 중인 `claude` 가 자기 명령을 정리할 시간(5초)보다 길다.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(8);
+/// 답이 끝난 뒤 다음 입력 제안을 기다리는 시간이다. 그동안 턴은 진행 중으로 보인다.
+const SUGGESTION_TIMEOUT: Duration = Duration::from_secs(5);
 const CONVERSATION_INSTRUCTION: &str = "The user talks to you in Akra Desktop. Shell commands run in a sandbox that can write only in the working directory and has no network. When a command needs more access, run it outside the sandbox: the user sees an approval request and can deny it. Do not work around a denied request.";
 
 pub struct ClaudeGatewayUpstream {
@@ -54,6 +56,8 @@ pub struct ClaudeGatewayUpstream {
 struct ClaudeHost {
     directory: PathBuf,
     worker: ClaudeCliWorkerAdapter,
+    /// 켜면 Claude 가 턴마다 요청을 한 번 더 할 수 있다. 그래서 기본은 꺼짐이다.
+    prompt_suggestions: bool,
     state: Mutex<HostState>,
 }
 
@@ -70,11 +74,16 @@ struct PendingTurn {
 
 impl ClaudeGatewayUpstream {
     /// `directory` 는 이 host 전용 폴더이다. 없으면 만든다. `claude_config_dir` 은 Claude Code 의 설정 폴더이다.
-    pub fn open(directory: &Path, claude_config_dir: PathBuf) -> Result<Self> {
+    pub fn open(
+        directory: &Path,
+        claude_config_dir: PathBuf,
+        prompt_suggestions: bool,
+    ) -> Result<Self> {
         Self::with_worker(
             directory,
             claude_config_dir,
             ClaudeCliWorkerAdapter::new(conversation_policy(), WorkerStopSignal::default()),
+            prompt_suggestions,
         )
     }
 
@@ -82,11 +91,13 @@ impl ClaudeGatewayUpstream {
         directory: &Path,
         claude_config_dir: PathBuf,
         worker: ClaudeCliWorkerAdapter,
+        prompt_suggestions: bool,
     ) -> Result<Self> {
         Ok(Self {
             host: Arc::new(ClaudeHost {
                 directory: directory.to_path_buf(),
                 worker,
+                prompt_suggestions,
                 state: Mutex::new(HostState::open(
                     directory,
                     ClaudeRecords::new(claude_config_dir),
@@ -194,7 +205,8 @@ impl ClaudeHost {
 
     fn run_turn(&self, turn: &PendingTurn) {
         let mut items = ItemReader::new(turn.cwd.clone());
-        let (status, error) = match self.stream_turn(turn, &mut items) {
+        let mut suggestion = None;
+        let (status, error) = match self.stream_turn(turn, &mut items, &mut suggestion) {
             Ok(ConversationTurnTerminalOutcome::Completed) => (TurnStatus::Completed, None),
             Ok(ConversationTurnTerminalOutcome::Interrupted) => (TurnStatus::Interrupted, None),
             Ok(outcome) => (TurnStatus::Failed, Some(outcome.status_error_summary())),
@@ -205,12 +217,16 @@ impl ClaudeHost {
         let mut state = self.state();
         state.apply_items(turn, items.finish());
         state.end_turn(turn, status, error);
+        if let Some(suggestion) = suggestion.filter(|_| status == TurnStatus::Completed) {
+            state.suggest_prompt(turn, &suggestion);
+        }
     }
 
     fn stream_turn(
         &self,
         turn: &PendingTurn,
         items: &mut ItemReader,
+        suggestion: &mut Option<String>,
     ) -> Result<ConversationTurnTerminalOutcome> {
         let approvals = ApprovalInbox::open(&self.directory, &turn.turn_id)?;
         let mut command = self.worker.command(
@@ -236,6 +252,10 @@ impl ClaudeHost {
             &turn.session_id,
         )?;
         command.arg("--include-partial-messages");
+        if self.prompt_suggestions {
+            // 값을 받을 수 있는 옵션이다. 뒤의 인자를 값으로 읽지 않게 마지막에 둔다.
+            command.arg("--prompt-suggestions");
+        }
         let stop = || turn.stop.load(Ordering::Relaxed);
         let mut process = ClaudeProcess::spawn(command, &turn.prompt)?;
         let identity = TurnIdentity {
@@ -248,7 +268,13 @@ impl ClaudeHost {
             .wait_for_init(&mut process, &turn.cwd, &identity, &stop)?;
         let mut last_result = None;
         let mut session_started = turn.session_started;
+        // 답이 끝나 제안만 남았을 때 있다. 그 뒤의 중단과 시간 초과는 끝난 답을 바꾸지 않는다.
+        let mut suggestion_deadline: Option<Instant> = None;
         loop {
+            if suggestion_deadline.is_some_and(|deadline| stop() || Instant::now() >= deadline) {
+                process.stop();
+                return Ok(ConversationTurnTerminalOutcome::Completed);
+            }
             if stop() {
                 process.stop();
                 return Ok(ConversationTurnTerminalOutcome::Interrupted);
@@ -271,14 +297,25 @@ impl ClaudeHost {
                 continue;
             };
             for event in stream::parse_value(&value) {
-                if let ClaudeEvent::Result(result) = event {
-                    last_result = Some(result);
+                match event {
+                    ClaudeEvent::Result(result) => {
+                        let answered = result.outcome == ConversationTurnTerminalOutcome::Completed
+                            && result.session_id == turn.session_id;
+                        suggestion_deadline = (self.prompt_suggestions && answered)
+                            .then(|| Instant::now() + SUGGESTION_TIMEOUT);
+                        last_result = Some(result);
+                    }
+                    ClaudeEvent::PromptSuggestion(text) => *suggestion = Some(text),
+                    _ => {}
                 }
             }
             let events = items.read(&value);
             if events.is_empty() {
                 continue;
             }
+            // 답이 이어진다. 앞의 결과와 제안은 이 턴의 끝이 아니다.
+            suggestion_deadline = None;
+            *suggestion = None;
             let mut state = self.state();
             if !session_started {
                 session_started = true;

@@ -573,6 +573,17 @@ impl HostState {
         self.broadcast(&turn.thread_id, &self.status_changed(&turn.thread_id));
     }
 
+    /// 지금 열린 화면에만 보낸다. 저장하지 않으므로 다시 연 대화에는 나오지 않는다.
+    pub(super) fn suggest_prompt(&self, turn: &PendingTurn, suggestion: &str) {
+        let suggested = wire::notification(
+            "akra/claude/promptSuggestion",
+            json!({
+                "threadId": turn.thread_id, "turnId": turn.turn_id, "suggestion": suggestion,
+            }),
+        );
+        self.broadcast(&turn.thread_id, &suggested);
+    }
+
     fn store_end(&mut self, turn: TurnRecord) {
         self.append_or_remember(|| StoreRecord::Turn(turn.clone()));
     }

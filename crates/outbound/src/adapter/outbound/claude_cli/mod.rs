@@ -433,7 +433,7 @@ fn stream_turn(
             }
             match event {
                 ClaudeEvent::Result(result) => last_result = Some(result),
-                ClaudeEvent::Init { .. } => {}
+                ClaudeEvent::Init { .. } | ClaudeEvent::PromptSuggestion(_) => {}
                 ClaudeEvent::Text {
                     message_id,
                     item_id,

@@ -31,6 +31,8 @@ pub(super) enum ClaudeEvent {
         tool_name: String,
     },
     Result(ClaudeResult),
+    /// `--prompt-suggestions` 를 준 턴에만 온다. Claude 가 만들지 않는 턴도 있다.
+    PromptSuggestion(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -62,6 +64,10 @@ pub(super) fn parse_value(value: &Value) -> Vec<ClaudeEvent> {
             session_id: owned(value, "session_id"),
             outcome: result_outcome(value),
         })],
+        Some("prompt_suggestion") => text(value, "suggestion")
+            .map(|suggestion| ClaudeEvent::PromptSuggestion(suggestion.to_string()))
+            .into_iter()
+            .collect(),
         _ => Vec::new(),
     }
 }
