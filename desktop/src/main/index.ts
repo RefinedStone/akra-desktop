@@ -12,7 +12,7 @@ import { pathToFileURL } from "node:url";
 import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, type MenuItemConstructorOptions, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents, utilityProcess, webContents } from "electron";
 
 import { command } from "../shared/commands";
-import { type BrowserBounds, IPC_CHANNELS, isDotId, isRemoteHostId, type TerminalOpenRequest } from "../shared/bridge";
+import { type BrowserBounds, type BrowserSettingsChanged, IPC_CHANNELS, isDotId, isRemoteHostId, type TerminalOpenRequest } from "../shared/bridge";
 import { isNotionPageUrl } from "../shared/notionLinks";
 import { mergeSettings, shouldKeepAwake, validateSettings } from "../shared/settings";
 import { isVaultRestoreTarget, vaultRestoreProfileHold } from "../shared/vaultRestore";
@@ -978,12 +978,17 @@ ipcMain.handle(IPC_CHANNELS.browserSaveSettings, (_event, settings: unknown) => 
 ipcMain.handle(IPC_CHANNELS.browserRemoveProfile, async (_event, profileId: unknown) => {
   const next = async () => withoutProfile(await loadSettings(browserSettingsPath()), profileId);
   await next(); // 지울 수 없는 프로필이면 페이지를 닫기 전에 거절한다.
-  await browsers.removeProfile(profileId as string, async () => {
+  try {
+    await browsers.closeProfile(profileId as string);
     // 같은 이름으로 다시 만든 프로필은 같은 저장소를 쓴다. 전의 로그인이 돌아오지 않게 지운다. 실패하면 프로필이 목록에 남아 다시 지울 수 있다.
     await session.fromPartition(profilePartition(profileId as string)).clearData();
     // 지우는 동안 다른 창이 저장한 것을 덮지 않게 다시 읽는다.
     await saveSettings(browserSettingsPath(), await next());
-  });
+  } finally {
+    // 메뉴가 열린 창에는 보기가 없을 수 있으므로 모든 창에 알린다. 실패해도 화면이 보기를 다시 열게 한다.
+    const changed: BrowserSettingsChanged = { settingsChanged: true };
+    for (const window of mainWindows) if (!window.isDestroyed()) window.webContents.send(IPC_CHANNELS.browserState, changed);
+  }
 });
 
 function browserAgentOwner(event: IpcMainInvokeEvent): number {
