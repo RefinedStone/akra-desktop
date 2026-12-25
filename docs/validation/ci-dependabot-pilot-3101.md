@@ -86,3 +86,29 @@ node scripts/ci-quality-dependabot-report.mjs RefinedStone/akra-desktop 2026-12-
 리뷰 부담과 보안 알림 해소까지 판정한 것은 아니다. 정상 승격 후 새 설정을 확인한 시점부터
 14일을 따로 측정한다. [기존 PR은 개설 뒤 30일까지 rebase될 수 있으므로](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#rebase-strategy)
 승격 전후 개설 집단과 수동 수정 이력을 나눠 본다. 설정과 보안 알림 상태는 바꾸지 않았다.
+
+## 12월 25일: 첫 2주 관측 종료, 설정 적용 뒤 관측 진행 중
+
+첫 관측 기간(2026-12-07 ~ 2026-12-20 KST)이 끝났다. `rebase-strategy: disabled`는 #3873으로
+2026-12-20 11:24:32 UTC에 `prerelease`에 들어갔다. 14일 관측은 2027-01-03 11:24:32 UTC에 끝난다.
+
+| 구간 | 신규 PR | 병합 | attempt | runner 초 | 미계측 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 첫 2주 | 25 | 18 | 33 | 8,507 | 0 |
+| 설정 적용 뒤, 2026-12-25 06:00 UTC까지 | 8 | 0 | 9 | 2,108 | 0 |
+
+- 첫 2주의 신규 PR은 주당 12.5개다. 제안 예산인 주당 3개를 넘었다.
+- 같은 기간의 `Dev PR Checks` 실행 745건 가운데 Dependabot의 attempt는 33건이다. 실행 수의 비율이며
+  runner 시간의 비율이 아니다.
+- 설정 적용 뒤에는 PR 8개에 attempt가 9개다. 기간이 끝나지 않아 절감 효과를 판정하지 않는다.
+- 보안 알림의 해소 경로는 확인했다. 알림 1~5번(rustls, cookie)은 2026-12-09 승격에서, 6~9번(vite)은
+  2026-12-20 승격에서 `fixed`로 바뀌었다.
+- 열린 알림 25개는 모두 `desktop/packaging/package-lock.json`의 `tar`, `minimatch`, `semver`다. 이 폴더는
+  Dependabot 버전 갱신 대상이 아니다.
+
+**중간 판정: ADJUST 후보.** 관측이 끝나면 아래 명령을 다시 실행한다. 그때도 주당 3개를 넘으면 주기를
+월간으로 바꾸거나 `open-pull-requests-limit`을 1로 줄인다.
+
+```sh
+node scripts/ci-quality-dependabot-report.mjs RefinedStone/akra-desktop 2026-12-20T11:24:32Z 2027-01-03T11:24:32Z
+```

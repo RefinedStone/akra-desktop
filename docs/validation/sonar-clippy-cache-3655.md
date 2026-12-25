@@ -151,3 +151,39 @@ through the jobs API as above; the summary isn't speedup or report
 provenance evidence. The KEEP restore-only decision still stands. Do not
 mark controlled like-for-like runtime acceptance complete based on these
 miss-only runs.
+
+## Final verdict, 2026-12-25 UTC: KEEP restore-only
+
+Ordinary pushes supplied the hit/miss comparison. No run was started for it.
+The restore summary of 104 successful dev push runs between 2026-12-17 13:39
+and 2026-12-25 05:57 UTC reports 62 fallbacks and 42 misses. None reports an
+exact hit.
+
+| Sample | Runs | Clippy job, median | Range |
+| --- | ---: | ---: | ---: |
+| All misses | 42 | 172 s | 118-234 s |
+| All fallbacks | 62 | 123 s | 84-242 s |
+| Misses from 12-24 06:28 to 12:02 UTC | 15 | 151 s | 118-180 s |
+| Fallbacks from 12-24 12:20 to 21:08 UTC | 19 | 114 s | 95-140 s |
+
+**Cause of the misses: the manifest hash in the key.** On 12-24 at 06:24 UTC
+`f1c3ffa01` changed the Cargo manifests on dev. Every later dev push missed
+([first miss](https://github.com/RefinedStone/akra-desktop/actions/runs/51526844770)).
+Promotion #3960 reached `prerelease` at 12:02:07 UTC. Its warmer saved the
+matching lint key, 150,372,968 bytes, at 12:05:34 UTC. The next push
+[restored that prefix](https://github.com/RefinedStone/akra-desktop/actions/runs/51583764813),
+and so did every sampled push after it. Ref visibility, flags, toolchain and
+eviction do not explain this sequence.
+
+The last two rows are the closest comparison: the same day, workflow and lint
+scope. The fallback median is 37 s lower. Revisions and runners differ, so this
+is an observation, not a controlled estimate. The advisory scan job did not get
+shorter: its median was 372.5 s after a miss and 387 s after a fallback.
+
+- **KEEP** the restore-only consumer and the existing prerelease warmer. A miss
+  costs about one minute of advisory runner time and never blocks `Dev Gate`.
+- **No new writer.** A dev lint snapshot would save that minute only between a
+  manifest change and the next promotion. The repository cache already exceeds
+  its 10 GiB budget (#3116), so the snapshot would evict native targets.
+- The failure and cancellation evidence above still applies. Nothing in the
+  workflow, the gates or the lint scope changes.
