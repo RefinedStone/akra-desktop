@@ -78,6 +78,7 @@ export const BRIDGE_KINDS = {
   gitPush: "call",
   gitFetch: "call",
   gitFetchedAt: "call",
+  gitFastForward: "call",
   gitOperator: "call",
   gitCreatePullRequest: "call",
   remote: { open: "notify", close: "notify", send: "notify", onMessage: "subscribe", onConnectionState: "subscribe" },
