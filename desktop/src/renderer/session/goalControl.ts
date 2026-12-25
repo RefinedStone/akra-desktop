@@ -135,6 +135,17 @@ export function toolPolicyLabel(goal: Goal) {
   return "기존 연결 · 모델과 커넥터의 도구 노출 여부 미확인";
 }
 
+/** 기준의 원문은 바꾸지 않는다. 화면에서만 뜻으로 적는다. */
+export function criterionLabel(criterion: string) {
+  const paths = /^changes-only:(.+)$/s.exec(criterion)?.[1];
+  return paths ? "이 경로만 변경 · " + paths.split(",").map(path => path.trim()).join(", ") : criterion;
+}
+
+export function budgetLabel({ remaining }: Goal) {
+  if (remaining?.requests === undefined || remaining.until === undefined) return null;
+  return `승인한 예산 · 새 요청 ${remaining.requests}회 남음 · ${new Date(remaining.until).toLocaleString()}까지`;
+}
+
 interface GoalKey { id: string; revision: number }
 export interface HostCapacity {
   token?: string; revision?: number; stopped?: boolean; override?: boolean; meter?: boolean;
@@ -150,7 +161,11 @@ export interface Goal extends GoalKey {
   pull?: GoalPull;
   pullHistory?: GoalPull[];
   capacity?: HostCapacity;
-  remaining?: { probes: number; reconnects: number; resumes: number; repairs: number };
+  remaining?: {
+    probes: number; reconnects: number; resumes: number; repairs: number;
+    /** The total that the approval fixed. Only a goal that waits for its evidence has one. */
+    requests?: number; until?: number;
+  };
   probeAfter?: number | null;
   threadId: string;
   goal: string;

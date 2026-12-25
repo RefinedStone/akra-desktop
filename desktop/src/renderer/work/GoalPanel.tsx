@@ -7,7 +7,7 @@ import type { DesktopSession } from "../session/desktopSession";
 import { executionText } from "../session/akraExecution";
 import { useConversationStore } from "../session/desktopStore";
 import {
-  artifactChangeLabels, attentionKey, canConfirmVerification, criterionSourceLabels, criterionStatusLabels,
+  artifactChangeLabels, attentionKey, budgetLabel, canConfirmVerification, criterionLabel, criterionSourceLabels, criterionStatusLabels,
   canDispatchGoal, goalReadinessLabels, type GoalReadiness, eventLabels, goalPhaseLabel, goalStatus, progress, recoveryLabels, toolReceiptLabel, toolPolicyLabel,
   type Goal, type GoalAction, type GoalCommand, type GoalTask,
 } from "../session/goalControl";
@@ -58,6 +58,7 @@ function useAutomation({ title, goal, change }: {
           <li>{verified ? "승인한 순서대로 합니다. 막힌 단계가 있으면 독립 단계를 먼저 하고 주요 결정만 기록합니다."
             : "위임한 범위에서 방법과 독립 단계의 순서를 조정하고 주요 결정만 기록합니다."}</li>
           <li>단계마다 보완과 이어가기를 각각 최대 3회 시도합니다. 답변이 필요한 경우 자동 반복을 멈춥니다.</li>
+          {verified && <li>전체 요청은 단계 수의 3배까지, 승인 뒤 24시간 동안만 보냅니다. 다 쓰면 멈추고 재개를 기다립니다.</li>}
         </ul>
         <p>계정이나 대화가 다르면 멈춥니다. GitHub 이슈 발행은 별도로 확인합니다.</p>
       </div>
@@ -229,7 +230,7 @@ function Criteria({ goal }: { goal: Goal }) {
         ? "GitHub PR" : criterionSourceLabels[source];
       return <li key={index} data-status={mine ? "mine" : status}>
         <Icon name={status === "passed" ? "check" : mine ? "eye" : status === "pending" ? "clock" : "alert"} size={14} />
-        <span>{name}</span>
+        <span>{name && criterionLabel(name)}</span>
         <small>{mine ? "직접 확인하세요" : `${from} · ${criterionStatusLabels[status]}`}</small>
         {url && <button type="button" onClick={() => void window.akra.github.openExternal(url)}>CI 검증 열기</button>}
       </li>;
@@ -361,7 +362,7 @@ function GoalSteps({ goal }: { goal: Goal }) {
           {task.scope && <p>작업 범위 · {task.scope}</p>}
           {!!task.deliverables?.length && <><b>산출물</b><ul>{task.deliverables.map((value, j) => <li key={j}>{value}</li>)}</ul></>}
           {task.acceptanceCriteria.length > 0 && <b>완료 기준</b>}
-          <ul>{task.acceptanceCriteria.map((criterion, j) => <li key={j}>{criterion}</li>)}</ul>
+          <ul>{task.acceptanceCriteria.map((criterion, j) => <li key={j}>{criterionLabel(criterion)}</li>)}</ul>
           {goal.checkpoints?.[i] && <pre>{goal.checkpoints[i]}</pre>}
         </details>
       </li>;
@@ -402,6 +403,7 @@ function RunInfo({ goal, now, openThread }: { goal: Goal; now: number; openThrea
     {goal.artifactChange && <span>{artifactChangeLabels[goal.artifactChange]}</span>}
     <span>자동 재개 {Math.max(goal.resumes, goal.continuations?.length ?? 0)}회</span>
     {goal.remaining && <span>남은 횟수 · 조회 {goal.remaining.probes} · 재연결 {goal.remaining.reconnects} · 이어가기 {goal.remaining.resumes} · 보완 {goal.remaining.repairs}</span>}
+    {!finished && budgetLabel(goal) && <span data-testid="goal-budget">{budgetLabel(goal)}</span>}
     {nextCheckAt && <span data-testid="goal-recovery-check">다음 확인 {nextCheckAt <= now ? "지금" : new Date(nextCheckAt).toLocaleTimeString()}</span>}
     {pageObservedAt && <span>페이지 마지막 관측 {age(pageObservedAt, now)} 전</span>}
     {goal.hostEvidence && goal.hostEvidence !== "legacy" && <span>호스트 실행 · {{ active: "진행 중", settled: "종료 확인", unknown: "종료 증거 없음" }[goal.hostEvidence]}</span>}
