@@ -25,7 +25,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : threads, nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume" || method === "thread/read") {
-      opened.push(params.threadId);
+      if (method === "thread/resume") opened.push(params.threadId);
       return { result: { thread: { ...threads.find(({ id }) => id === params.threadId), turns: [] } } };
     }
     if (method === "thread/turns/list") return { result: { data: [], nextCursor: null, backwardsCursor: null } };
@@ -149,7 +149,7 @@ try {
   await row(7).waitFor();
   await page.getByTestId("thread-reopen").click();
   await page.locator('[data-testid="composer-input"]:enabled').waitFor();
-  assert.deepEqual(opened.filter((id) => id === "t7").length >= 3, true);
+  assert.deepEqual(opened, ["t7", "t7", "t7"]);
   console.log("PASS an archived and restored thread is opened again from the start");
 
   // 보관하는 동안 다음 것을 고르면, 끝난 보관이 새로 고른 것을 지우지 않는다.
