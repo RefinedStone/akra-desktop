@@ -1277,6 +1277,7 @@ export function App() {
       session.current.queueMessage(text, attachment, images);
     },
     resumeQueuedMessages: () => session.current?.resumeQueuedMessages(),
+    reuseInput: reuseInDraft,
     proposeTurnContext: async scope => {
       if (!session.current) throw new Error("열린 로컬 대화를 확인하세요.");
       return session.current.proposeTurnContext(scope);

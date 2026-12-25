@@ -2,7 +2,8 @@ import { useState, useSyncExternalStore } from "react";
 import { Icon } from "../design/icons";
 import type { NextTurnQueue } from "../session/nextTurnQueue";
 
-export function QueuedInputs({ queue, threadId, scope, resume }: { queue: NextTurnQueue; threadId: string; scope: string; resume: () => void }) {
+export function QueuedInputs({ queue, threadId, scope, resume, rewrite }: { queue: NextTurnQueue; threadId: string; scope: string; resume: () => void;
+  rewrite?: ((text: string, images: readonly string[]) => boolean) | undefined }) {
   const state = useSyncExternalStore(queue.subscribe, () => queue.snapshot(threadId));
   const [error, setError] = useState<string | null>(null);
   const visible = state.items.filter(item => !item.attachment || item.attachment.scope === scope);
@@ -32,6 +33,8 @@ export function QueuedInputs({ queue, threadId, scope, resume }: { queue: NextTu
           <button type="button" className="icon-button" title="위로" aria-label={`${index + 1}번 예약 위로`} disabled={item.state !== "queued" || index === 0} onClick={() => queue.move(threadId, item.id, -1)}>↑</button>
           <button type="button" className="icon-button" title="아래로" aria-label={`${index + 1}번 예약 아래로`} disabled={item.state !== "queued" || index === visible.length - 1} onClick={() => queue.move(threadId, item.id, 1)}>↓</button>
         </>}
+        {item.state === "unknown" && !item.attachment && rewrite && <button type="button" className="button" title="대화 기록에 없으면 입력창에 다시 넣고 목록에서 지웁니다. 보내지는 않습니다."
+          onClick={() => { if (rewrite(item.text, item.images)) queue.remove(threadId, item.id); }}>입력 다시 쓰기</button>}
         {item.state === "unknown"
           ? <button type="button" className="button" onClick={() => queue.remove(threadId, item.id)}>기록 확인 후 목록에서 지우기</button>
           : <button type="button" className="icon-button" title={item.attachment ? "예약 취소 (초안 유지)" : "삭제"} aria-label={item.attachment ? "예약 취소 (초안 유지)" : "삭제"} disabled={item.state === "sending"} onClick={() => queue.remove(threadId, item.id)}><Icon name="close" size={14} /></button>}

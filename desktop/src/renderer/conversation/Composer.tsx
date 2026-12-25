@@ -64,6 +64,8 @@ export interface ComposerActions {
   queue?: NextTurnQueue;
   queueMessage?(text: string, attachment?: QueuedAttachment, images?: readonly string[]): void;
   resumeQueuedMessages?(): void;
+  /** 예약한 글과 이미지를 열린 대화의 초안 뒤에 다시 넣는다. 이미지의 자리가 없어 넣지 않았으면 false 이다. */
+  reuseInput?(text: string, images: readonly string[]): boolean;
   /** `images` 는 첨부한 이미지의 data URL 이다 (#2838). */
   sendMessage(text: string, images?: readonly string[], beforeSend?: (id: number) => void, approval?: TurnContextApproval): Promise<string | void>;
   proposeTurnContext?(scope: TurnContextScope): Promise<TurnContextProposal>;
@@ -603,7 +605,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     <div className="composer-area" data-poc={poc || undefined} {...surface}>
       <div className="column">
         {above}
-        {!home && transcript && actions.queue && actions.resumeQueuedMessages && <QueuedInputs key={draftKey} queue={actions.queue} threadId={transcript.threadId} scope={draftKey} resume={actions.resumeQueuedMessages} />}
+        {!home && transcript && actions.queue && actions.resumeQueuedMessages && <QueuedInputs key={draftKey} queue={actions.queue} threadId={transcript.threadId} scope={draftKey} resume={actions.resumeQueuedMessages} rewrite={actions.reuseInput} />}
         {livePlan && livePlan.length > 0 && <PlanStrip steps={livePlan} />}
         {!connected && <p className="muted">연결이 끊겨 지금은 보낼 수 없습니다. 글은 이어서 쓸 수 있습니다.</p>}
         {!editor && blocker && actions.openGoal && (draft.trim() || attachments.length > 0 || rejected) ? <div className="composer-blocked" data-testid="blocked-send">
@@ -743,7 +745,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
               승인으로 이동
             </button>}
             {canReserve &&
-              <button type="button" className="subtle-button" title={reserveProblem ?? `예약의 끝에 넣고, 진행 중인 턴이 끝나면 새 턴으로 보냅니다 (${MOD_KEY}⏎)`} disabled={disabled || !!reserveProblem || (!draft.trim() && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">
+              <button type="button" className="subtle-button" title={reserveProblem ?? `예약의 끝에 넣고, 진행 중인 턴이 끝나면 새 턴으로 보냅니다 (${MOD_KEY}⏎)`} disabled={disabled || !!reserveProblem || (!draft.trim() && !attachments.length && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">
                 {inProgress ? "끝나면 보내기" : "예약 끝에 추가"}
               </button>}
             <div className="bar-end">
