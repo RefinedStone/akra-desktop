@@ -838,7 +838,7 @@ export class KernelConnection {
     const detail = !issues.detailStale && issues.detail?.status === "ready" ? issues.detail : null;
     const decision = detail?.open_decisions?.find((request) => request.id === decisionId && request.state === "open");
     if (!detail || !sameIssue(issues.selectedIssue, detail.item.issue) || !decision || !decision.options.some((choice) => choice.id === option)) return Promise.resolve();
-    await this.runIssueCommand({ type: "answer_issue_decision", decision_id: decisionId, option, ...(note ? { note } : {}), ...(criteria ? { criteria } : {}) }, "decision");
+    await this.runIssueCommand({ type: "answer_issue_decision", decision_id: decisionId, option, ...(note.trim() ? { note } : {}), ...(criteria ? { criteria } : {}) }, "decision");
   }
 
   interveneIssue(action: IssueInterventionName, message?: string, confirm = false): Promise<IssueCommandOutcome> {
