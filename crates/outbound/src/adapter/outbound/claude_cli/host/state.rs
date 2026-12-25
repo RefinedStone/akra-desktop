@@ -211,7 +211,11 @@ impl HostState {
             "thread/list" => Ok(self.list_threads(params).into()),
             "thread/read" => {
                 let include_turns = params["includeTurns"] == Value::Bool(true);
-                let thread = wire::thread(&self.view(thread_id(params)?)?, include_turns);
+                let stored = self.view(thread_id(params)?)?;
+                let mut thread = wire::thread(&stored, include_turns);
+                // Desktop 이 이 세션을 터미널에서 이어도 되는지 본다. 턴을 거절하는 것과 같은 검사이다.
+                thread["akraOpenPid"] =
+                    json!(self.records.open_elsewhere(&stored.record.session_id));
                 Ok(json!({ "thread": thread }).into())
             }
             "thread/turns/list" => self.list_turns(params).map(Reply::from),
