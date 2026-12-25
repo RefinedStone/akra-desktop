@@ -1575,6 +1575,21 @@ describe("forking a conversation (#2625)", () => {
     expect(h.sent.filter((message) => message.method === "thread/read")).toHaveLength(1);
   });
 
+  it("forks at a chosen turn without reading the turns, and tells every caller of a joined fork which thread it made", async () => {
+    const h = await openLocked();
+    const order: string[] = [];
+    const first = h.session.forkThread("locked", (id) => { order.push(`open ${id}`); return false; }, undefined, "t1");
+    const second = h.session.forkThread("locked", () => true, undefined, "t1", (id) => order.push(`created ${id}`));
+    const readsBefore = h.sent.filter((message) => message.method === "thread/turns/list").length;
+    h.replyTo("thread/read", { thread: thread("locked") });
+    await flush();
+    expect(h.sent.filter((message) => message.method === "thread/turns/list")).toHaveLength(readsBefore);
+    expect(h.sent.filter((message) => message.method === "thread/fork").map((message) => message.params)).toEqual([expect.objectContaining({ lastTurnId: "t1" })]);
+    h.replyTo("thread/fork", { thread: thread("child", { forkedFromId: "locked" }) });
+    await Promise.all([first, second]);
+    expect(order).toEqual(["created child", "open child"]);
+  });
+
   it("keeps the screen and only lists the fork when the user moved away, and ends the subscription the fork made", async () => {
     const h = await openLocked();
     const forking = h.session.forkThread("locked", () => false);
@@ -1622,7 +1637,8 @@ describe("forking a conversation (#2625)", () => {
     try {
       const settle = () => vi.advanceTimersByTimeAsync(0);
       const claim = vi.fn(() => true);
-      const forking = h.session.forkThread("locked", claim);
+      const created = vi.fn();
+      const forking = h.session.forkThread("locked", claim, undefined, undefined, created);
       await answerBoundary(h, [turn("t1")], settle);
       const lostRequest = lastId(h.sent, "thread/fork");
       const transcriptBefore = h.state.transcript;
@@ -1637,6 +1653,7 @@ describe("forking a conversation (#2625)", () => {
       // A late success after the timeout only adds the fork to the sidebar and ends its subscription.
       h.receive({ jsonrpc: "2.0", id: lostRequest, result: { thread: thread("child", { forkedFromId: "locked" }) } });
       await settle();
+      expect(created.mock.calls).toEqual([["child"]]);
       expect(claim).not.toHaveBeenCalled();
       expect(h.state.openThreadId).toBe("locked");
       expect(h.state.transcript).toBe(transcriptBefore);
