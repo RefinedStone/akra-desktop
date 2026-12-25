@@ -1567,7 +1567,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   stays folded after a restart, and then shows how many of its threads wait for the user (`desktop/src/renderer/sidebar/Sidebar.tsx`).
   Archiving many threads: Ctrl (⌘) + click adds a thread to the choice or removes it, Shift + click takes the visible rows between, and
   "여러 개 고르기" in the menu of a thread starts a choice. A line below the list shows how many are chosen and archives them; threads
-  with a running turn stay. Archiving the open thread goes to the new-thread screen. The same place shows what was archived, and one "되돌리기" brings all of it back
+  with a running turn stay. Archiving the open thread goes to the new-thread screen. Another window that shows it closes its
+  text and its composer and says why. The same place shows what was archived, and one "되돌리기" brings all of it back
   (`desktop/src/renderer/sidebar/threadChoice.ts`).
   Archived threads: the sidebar ends with the closed section "보관한 스레드". Desktop reads it only when the user opens it
   (`thread/list` with `archived: true`, 30 threads for each page, "더 보기" for the next page). "되돌리기" sends the
