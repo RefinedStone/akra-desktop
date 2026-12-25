@@ -134,6 +134,18 @@ try {
   assert.equal(await tall(), small, "the next long prompt starts small");
   await input.fill("");
   console.log("PASS a long prompt can be enlarged, and an empty prompt is small again");
+
+  // 글을 고치지 않아도 폭이 줄면 줄이 늘어난다.
+  await input.fill(Array.from({ length: 6 }, (_, index) => `${index} ${"좁아지면 두 줄이 되는 글 ".repeat(4)}`).join("\n"));
+  assert.equal(await expand.count(), 0);
+  const window = await app.browserWindow(page);
+  const size = await window.evaluate((target) => target.getContentSize());
+  await window.evaluate((target, height) => target.setContentSize(800, height), size[1]);
+  await expand.waitFor();
+  await window.evaluate((target, before) => target.setContentSize(...before), size);
+  await expand.waitFor({ state: "detached" });
+  await input.fill("");
+  console.log("PASS a narrower window measures the prompt again");
 } finally {
   await app?.close();
   await gateway.close();

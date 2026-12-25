@@ -1,7 +1,7 @@
 // 입력창 (P3 §6.2). 위에는 승인 요청과 계획 진행을 붙인다 (R10). Enter 는 보내기, Shift+Enter 는 줄바꿈이다.
 // 턴이 진행 중이면 보내기는 steer 가 되고 중단 버튼이 보인다. 연결이 끊기면 입력을 막는다 (§6.5).
 // `home` 이면 새 스레드 화면의 입력창이다. 보내면 새 스레드를 만들고 첫 메시지를 보낸다.
-import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 
 import type { CommandId, CommandSpec } from "../../shared/commands";
@@ -197,14 +197,24 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   // 내용에 맞춰 입력창 높이를 늘린다. 다 보이지 않는 긴 글(붙여넣은 로그, 이슈에서 넘긴 글)은 크게 펼칠 수 있다.
   const [overflowing, setOverflowing] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  useLayoutEffect(() => {
+  const fit = useCallback(() => {
     const element = input.current;
     if (!element) return;
     element.style.height = "auto";
     element.style.height = `${expanded ? element.scrollHeight : Math.min(element.scrollHeight, MAX_INPUT_HEIGHT_PX)}px`;
     setOverflowing(element.scrollHeight > element.clientHeight + 1);
+  }, [expanded]);
+  useLayoutEffect(() => {
+    fit();
     if (!draft) setExpanded(false);
-  }, [draft, editingGoal, expanded]);
+  }, [draft, editingGoal, fit]);
+  // 창이나 패널의 폭이 바뀌면 줄이 다시 나뉜다. 다음 그림에서 재서 관찰이 되풀이되지 않게 한다.
+  useEffect(() => {
+    if (!input.current) return;
+    const observer = new ResizeObserver(() => requestAnimationFrame(fit));
+    observer.observe(input.current);
+    return () => observer.disconnect();
+  }, [editingGoal, fit]);
 
   const run = async (action: () => Promise<void>) => {
     setError(null);
