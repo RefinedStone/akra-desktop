@@ -92,9 +92,12 @@ try {
   await keepsTab(page.getByTestId("palette"), "the palette");
   await page.keyboard.press("ControlOrMeta+k");
   await focused(composer, "closing the palette with its shortcut");
+  const diagnostics = page.getByTestId("diagnostics-open");
   for (const [opener, box] of [[page.getByTitle("단축키", { exact: true }), page.getByRole("dialog", { name: "단축키" })],
-    [page.getByTestId("diagnostics-open"), page.getByTestId("diagnostics-dialog")]]) {
+    [diagnostics, page.getByTestId("diagnostics-dialog")]]) {
     await opener.click();
+    // 진단은 미리보기를 읽은 뒤에 단추가 더 생긴다.
+    if (opener === diagnostics) await page.getByTestId("diagnostics-save").waitFor();
     await keepsTab(box, await box.getAttribute("aria-label"));
     await page.keyboard.press("Escape");
     await box.waitFor({ state: "detached" });
@@ -105,6 +108,17 @@ try {
     assert.ok(size.bottom <= size.window && size.scrolled >= size.hidden - 1, `a dialog must not run out of the window: ${JSON.stringify(size)}`);
     await page.mouse.click(5, 400);
     await box.waitFor({ state: "detached" });
+    // 창 위에서 찾기를 열어도, 이미 열린 찾기 막대로 다시 가도 입력란에 포커스가 온다. 닫으면 창을 연 자리로 온다.
+    for (const again of [false, true]) {
+      await opener.focus();
+      await page.keyboard.press("Enter");
+      await box.waitFor();
+      await page.keyboard.press("ControlOrMeta+f");
+      await focused(page.getByTestId("find-input"), `find over a dialog, ${again ? "already open" : "closed before"}`);
+      await box.waitFor({ state: "detached" });
+    }
+    await page.keyboard.press("Escape");
+    await focused(opener, "closing find that opened over a dialog");
   }
   await composer.focus();
   console.log("PASS Tab stays inside the palette, the shortcuts, and the diagnostics");

@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import type { DiagnosticPreview } from "../../shared/diagnostics";
 import { Icon } from "../design/icons";
 import { Overlay } from "../design/Overlay";
-import { useReturnFocus } from "../design/useReturnFocus";
 import { codexVersionNote } from "../session/codexVersion";
 import { useDesktopStore } from "../session/desktopStore";
 import { useUiStore } from "../session/uiStore";
@@ -18,7 +17,6 @@ export function DiagnosticsDialog() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  useReturnFocus(true);
   const versionNote = codexVersionNote(useDesktopStore(state => state.versionCheck));
   useEffect(() => {
     let active = true;
