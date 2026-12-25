@@ -272,7 +272,7 @@ async fn a_conversation_streams_items_resumes_its_session_and_survives_a_restart
     )
     .await;
     assert_schema("ThreadResumeResponse", &resumed["result"]);
-    assert_eq!(resumed["result"]["model"], "default");
+    assert_eq!(resumed["result"]["model"], "terminal");
     assert_eq!(&resumed["result"]["thread"]["turns"][0], turn);
 
     start_turn(&mut client, &thread_id, "again").await;
@@ -309,7 +309,7 @@ async fn a_turn_uses_the_model_of_the_terminal_or_the_one_chosen_in_the_conversa
     save(json!({ "model": "claude-opus-5-6", "modelSettings": {
         "claude-opus-5-6": { "effortLevel": "xhigh" }, "claude-opus-5-5": { "effortLevel": "high" },
         "claude-fable-5-2": { "effortLevel": "a value of a later version" },
-    } }));
+    }, "permissions": { "allow": ["Bash"] } }));
 
     let mut client = host.connect().await;
     let list = request(&mut client, "model/list", json!({})).await;
@@ -328,7 +328,7 @@ async fn a_turn_uses_the_model_of_the_terminal_or_the_one_chosen_in_the_conversa
     assert_eq!(
         models,
         [
-            ("claude-opus-5-6", "xhigh"),
+            ("terminal", "xhigh"),
             ("opus", "xhigh"),
             ("sonnet", "medium"),
             ("haiku", "medium"),
@@ -344,14 +344,29 @@ async fn a_turn_uses_the_model_of_the_terminal_or_the_one_chosen_in_the_conversa
         params["effort"] = json!(effort);
         params
     };
-    // 고른 것, 그리고 그 턴이 쓴 것이다. 고른 것은 다음 턴에도 이어지고, 터미널의 값을 고르면 다시 터미널을 따른다.
-    for (chosen, used) in [
-        (turn(None, None), ("claude-opus-5-6", "xhigh")),
-        (turn(Some("sonnet"), Some("low")), ("sonnet", "low")),
-        (turn(None, None), ("sonnet", "low")),
+    // 고른 것, 화면에 보일 것, 그 턴의 인자이다. 고른 것은 다음 턴에도 이어진다. 터미널 줄을 고르면 고정한 것이 없다.
+    for (chosen, shown, fixed) in [
+        (turn(None, None), ("terminal", "xhigh"), ["", ""]),
         (
-            turn(Some("claude-opus-5-6"), Some("xhigh")),
-            ("claude-opus-5-6", "xhigh"),
+            turn(Some("sonnet"), Some("low")),
+            ("sonnet", "low"),
+            ["sonnet", "low"],
+        ),
+        (turn(None, None), ("sonnet", "low"), ["sonnet", "low"]),
+        (
+            turn(Some("terminal"), Some("low")),
+            ("terminal", "low"),
+            ["", "low"],
+        ),
+        (
+            turn(None, Some("xhigh")),
+            ("terminal", "xhigh"),
+            ["", "xhigh"],
+        ),
+        (
+            turn(Some("terminal"), Some("xhigh")),
+            ("terminal", "xhigh"),
+            ["", ""],
         ),
     ] {
         host.reopen();
@@ -361,32 +376,51 @@ async fn a_turn_uses_the_model_of_the_terminal_or_the_one_chosen_in_the_conversa
         let settings = &notifications[0]["params"]["threadSettings"];
         assert_eq!(
             (settings["model"].as_str(), settings["effort"].as_str()),
-            (Some(used.0), Some(used.1))
+            (Some(shown.0), Some(shown.1))
         );
         let args = host.fixture.logged("args");
+        let flag = |name: &str| match args.lines().any(|line| line == name) {
+            true => argument(&args, name),
+            false => String::new(),
+        };
+        assert_eq!([flag("--model"), flag("--effort")], fixed);
+        // Claude 는 저장한 값에서 모델마다 수준을 고른다. 그 밖의 사용자 설정은 넘기지 않는다.
+        let given: Value = serde_json::from_str(&argument(&args, "--settings")).unwrap();
+        assert_eq!(given["model"], "claude-opus-5-6");
         assert_eq!(
-            (
-                argument(&args, "--model").as_str(),
-                argument(&args, "--effort").as_str()
-            ),
-            used
+            given["modelSettings"],
+            json!({ "claude-opus-5-6": { "effortLevel": "xhigh" }, "claude-opus-5-5": { "effortLevel": "high" } })
         );
+        assert_eq!(given["sandbox"]["failIfUnavailable"], true);
+        assert_eq!(given["permissions"]["allow"], Value::Null);
         let resumed = request(&mut client, "thread/resume", resume.clone()).await;
         assert_eq!(
             (
                 resumed["result"]["model"].as_str(),
                 resumed["result"]["reasoningEffort"].as_str()
             ),
-            (Some(used.0), Some(used.1))
+            (Some(shown.0), Some(shown.1))
         );
     }
 
-    save(json!({ "model": "haiku" }));
-    let mut client = host.connect().await;
-    let resumed = request(&mut client, "thread/resume", resume).await;
-    assert_schema("ThreadResumeResponse", &resumed["result"]);
-    assert_eq!(resumed["result"]["model"], "haiku");
-    assert_eq!(resumed["result"]["reasoningEffort"], Value::Null);
+    // 고정한 것이 없으면 터미널에서 바꾼 값을 바로 따른다. 모델을 저장하지 않았으면 수준을 안다고 하지 않는다.
+    let efforts = json!({ "claude-opus-5-6": { "effortLevel": "low" } });
+    for (saved, effort) in [
+        (
+            json!({ "model": "opus", "modelSettings": efforts }),
+            json!("low"),
+        ),
+        (json!({ "modelSettings": efforts }), Value::Null),
+    ] {
+        save(saved);
+        let mut client = host.connect().await;
+        let resumed = request(&mut client, "thread/resume", resume.clone()).await;
+        assert_schema("ThreadResumeResponse", &resumed["result"]);
+        assert_eq!(resumed["result"]["model"], "terminal");
+        assert_eq!(resumed["result"]["reasoningEffort"], effort);
+        let list = request(&mut client, "model/list", json!({})).await;
+        assert_eq!(list["result"]["data"][0]["defaultReasoningEffort"], "low");
+    }
 }
 
 #[tokio::test]

@@ -77,11 +77,11 @@ pub(super) fn thread_session(
     settings: &TurnSettings,
 ) -> Value {
     let mut thread = thread(stored, include_turns);
-    thread["model"] = json!(settings.model_id());
+    thread["model"] = json!(settings.model);
     thread["reasoningEffort"] = json!(settings.effort);
     json!({
         "thread": thread,
-        "model": settings.model_id(),
+        "model": settings.model,
         "reasoningEffort": settings.effort,
         "modelProvider": MODEL_PROVIDER,
         "cwd": stored.record.cwd,
@@ -93,7 +93,7 @@ pub(super) fn thread_session(
 
 /// 턴이 쓰는 값이다. 터미널에서 설정을 바꾸었을 수 있으므로 턴마다 알린다.
 pub(super) fn settings_updated(thread_id: &str, cwd: &str, settings: &TurnSettings) -> Value {
-    let model = settings.model_id();
+    let model = &settings.model;
     notification(
         "thread/settings/updated",
         json!({

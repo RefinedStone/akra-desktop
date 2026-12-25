@@ -85,8 +85,9 @@ export function NextTurnChips({ controller, threadId, disabled, policy }: NextTu
     try { action(); } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
   // 지금 값을 고르면 바꾸지 않은 것이다. 대기 중인 값을 지운다.
+  // "터미널 설정"(Claude host 의 첫 줄)은 예외이다. 이미 따르고 있어도, 고정한 추론 수준을 지우려고 고를 수 있다.
   const pickModel = (value: string) => run(() => {
-    if (value !== currentModel) controller.setModel(threadId, value);
+    if (value !== currentModel || value === "terminal") controller.setModel(threadId, value);
     else if (draft.model !== null) controller.setModel(threadId, null);
   });
   const pickEffort = (value: string) => run(() => controller.setEffort(threadId, draft.model === null && value === currentEffort ? null : value));

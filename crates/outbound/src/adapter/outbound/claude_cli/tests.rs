@@ -394,6 +394,7 @@ fn a_narrower_codex_policy_also_narrows_the_claude_worker() {
         environment: Vec::new(),
         continuation_permit: None,
         approvals: None,
+        user_settings: None,
     };
     let args = |adapter: &ClaudeCliWorkerAdapter| adapter.permission_args(&turn).unwrap().join(" ");
 
@@ -485,6 +486,7 @@ fn the_worker_environment_turns_background_work_off_and_drops_openai_keys() {
         environment: Vec::new(),
         continuation_permit: None,
         approvals: None,
+        user_settings: None,
     };
     let command = fixture.adapter.command(&request, "id").unwrap();
     let value = |name: &str| {

@@ -67,14 +67,14 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       ] },
     ] } } };
     if (known && method === "thread/read") return { result: { thread: { ...known, sessionId: session, akraOpenPid: openPid, status: { type: readStatus, activeFlags: [] } } } };
-    if (method === "model/list") return { result: { data: [["claude-opus-5-6", "claude-opus-5-6"], ["sonnet", "Sonnet"]].map(([model, displayName], index) => ({
+    if (method === "model/list") return { result: { data: [["terminal", "claude-opus-5-6 · 터미널 설정"], ["sonnet", "Sonnet"]].map(([model, displayName], index) => ({
       id: model, model, displayName, description: "", hidden: false, isDefault: index === 0, defaultReasoningEffort: index ? "medium" : "xhigh",
       supportedReasoningEfforts: ["medium", "xhigh"].map((effort) => ({ reasoningEffort: effort, description: effort })),
     })), nextCursor: null } };
     if (method === "thread/start") {
       starts.push(params);
       thread = { ...recordedStart.thread, id: "claude-e2e", cwd: params.cwd, updatedAt: 2_000_000_001, turns: [] };
-      return { result: { ...recordedStart, cwd: params.cwd, model: "claude-opus-5-6", reasoningEffort: "xhigh", thread } };
+      return { result: { ...recordedStart, cwd: params.cwd, model: "terminal", reasoningEffort: "xhigh", thread } };
     }
     if (method === "turn/start" && (known || params.threadId === thread?.id)) {
       turnInputs.push(params.input);
@@ -150,6 +150,10 @@ try {
   check("the model and the effort of the terminal are beside the input, and no permission to choose",
     (await chip("model").innerText()).includes("claude-opus-5-6") && (await chip("policy").count()) === 0);
   await chip("model").click();
+  // 고정한 수준만 지울 수 있게, 이미 따르고 있어도 다시 고를 수 있다.
+  await page.getByTestId("next-turn-model-pop").locator('[data-value="terminal"]').click();
+  check("the settings of the terminal can be chosen again", (await chip("model").getAttribute("class")).includes("chip-pending"));
+  if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT.replace(".png", "-models.png"), animations: "disabled" });
   await page.getByTestId("next-turn-model-pop").locator('[data-value="sonnet"]').click();
   await page.keyboard.press("Escape");
   check("another model starts with its own effort", (await chip("model").innerText()).includes("Sonnet") && (await chip("effort").innerText()).includes("medium"));

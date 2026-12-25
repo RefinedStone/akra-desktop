@@ -253,11 +253,12 @@ impl ClaudeHost {
                 environment: Vec::new(),
                 continuation_permit: None,
                 approvals: Some(&approvals),
+                user_settings: Some(&turn.settings.terminal),
             },
             &turn.session_id,
         )?;
         command.arg("--include-partial-messages");
-        command.args(turn.settings.arguments());
+        command.args(&turn.settings.arguments);
         // 글 입력은 그림을 싣지 못한다.
         let stdin = if turn.prompt.images.is_empty() {
             turn.prompt.text.clone()
