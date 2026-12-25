@@ -3,6 +3,7 @@ import { type ReactNode, type RefObject, useEffect, useRef, useState } from "rea
 
 import { Icon } from "../design/icons";
 import { PopButton } from "../design/PopButton";
+import { IMAGE_TYPES } from "./imageAttachments";
 
 export interface AddMenuItems {
   /** 이미지를 고른 뒤에 부른다. */
@@ -30,7 +31,7 @@ function AddMenuBody({ items, close, chooseImages }: { items: AddMenuItems; clos
 }
 
 function ImagePicker({ picker, choose }: { picker: RefObject<HTMLInputElement | null>; choose: AddMenuItems["images"] }) {
-  return <input ref={picker} type="file" accept="image/*" multiple hidden data-testid="image-picker" onChange={(event) => {
+  return <input ref={picker} type="file" accept={IMAGE_TYPES.join(",")} multiple hidden data-testid="image-picker" onChange={(event) => {
     choose([...(event.target.files ?? [])]);
     event.target.value = "";
   }} />;

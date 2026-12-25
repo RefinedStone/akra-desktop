@@ -18,9 +18,12 @@ export interface AttachmentFile {
   size: number;
 }
 
+/** 모델이 읽는 이미지 형식이다. SVG 같은 다른 형식은 이미지로 보내면 턴이 실패하므로 여느 파일처럼 다룬다. */
+export const IMAGE_TYPES: readonly string[] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
 /** 첨부할 수 없는 이유이다. 첨부할 수 있으면 null 이다. */
 export function refuseAttachment(file: AttachmentFile, attachedCount: number): string | null {
-  if (!file.type.startsWith("image/")) return `이미지 파일만 첨부할 수 있습니다: ${file.name}`;
+  if (!IMAGE_TYPES.includes(file.type)) return `PNG, JPEG, WebP, GIF 이미지만 첨부할 수 있습니다: ${file.name}`;
   if (file.size > MAX_IMAGE_BYTES) return `이미지는 ${MAX_IMAGE_BYTES / 1024 / 1024}MB 까지 첨부할 수 있습니다: ${file.name}`;
   if (attachedCount >= MAX_IMAGES) return `이미지는 ${MAX_IMAGES}개까지 첨부할 수 있습니다.`;
   return null;

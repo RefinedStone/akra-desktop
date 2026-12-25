@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 
 import * as fake from "../fake-gateway/fakeGateway.ts";
+import { pickOption } from "./fixtures/composerBar.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-image-drafts-"));
@@ -28,6 +29,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method === "thread/list") return { result: { data: [thread("a"), thread("b")], nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: thread(params.threadId) } };
     if (method === "thread/turns/list") return { result: { data: [], nextCursor: null, backwardsCursor: null } };
+    if (method === "config/read") return { result: { origins: {}, layers: null, config: { model: null, model_reasoning_effort: null, approval_policy: "on-request", sandbox_mode: "workspace-write" } } };
     if (method === "thread/start") {
       created += 1;
       return { result: { thread: thread(`new-${created}`), model: "m", modelProvider: "openai", serviceTier: null, disabledPluginIds: [], cwd: work, instructionSources: [], approvalPolicy: "untrusted", approvalsReviewer: "user", sandbox: { type: "readOnly", networkAccess: false }, reasoningEffort: "low" } };
@@ -112,11 +114,23 @@ try {
   await page.getByTestId("composer-drop").waitFor({ state: "detached" });
   const path = /\s/.test(outside) ? `"${outside}"` : outside;
   await page.waitForFunction((expected) => document.querySelector('[data-testid="composer-input"]').value === expected, `"my notes.txt" ${path} 읽고 요약해 주세요`);
-  await page.getByText("이미지 파일만 첨부할 수 있습니다: memory only.txt").waitFor();
+  await page.getByText("PNG, JPEG, WebP, GIF 이미지만 첨부할 수 있습니다: memory only.txt").waitFor();
   await page.keyboard.type("를 ");
   assert.equal(await composer.inputValue(), `"my notes.txt" ${path} 를 읽고 요약해 주세요`, "typing goes on after the paths");
   assert.deepEqual(await names(), ["b.png"]);
   console.log("PASS dropped files put their paths in the draft");
+
+  // 앞에 뜬 창에 놓은 파일은 뒤에 있는 대화의 초안을 바꾸지 않는다.
+  await page.getByTestId("settings-open").click();
+  const prevented = await page.getByTestId("settings").evaluate((settings) => {
+    const dataTransfer = new DataTransfer();
+    for (const file of document.getElementById("real-file").files) dataTransfer.items.add(file);
+    return !settings.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
+  });
+  assert.equal(prevented, false, "the composer does not take a file that was dropped on a dialog");
+  await page.getByTestId("settings").getByTitle("닫기").click();
+  assert.equal(await composer.inputValue(), `"my notes.txt" ${path} 를 읽고 요약해 주세요`);
+  console.log("PASS a file dropped on a dialog does not change the draft behind it");
 
   await page.getByTestId("new-thread").first().click();
   await page.getByTestId("home").waitFor();
@@ -146,6 +160,8 @@ try {
   refuseTurn = true;
   await give("paste", "waits.png");
   await shows(["waits.png"]);
+  // 권한 창의 첫 줄이 상단 막대 밑으로 들어가면 여기서 누르지 못한다.
+  await pickOption(page, "next-turn-policy", "readOnly");
   await composer.fill("기다리는 글");
   await page.getByTestId("composer-send").click();
   await page.getByTestId("home").waitFor({ state: "detached" });
@@ -158,6 +174,9 @@ try {
   await page.getByTestId("new-thread").first().click();
   await page.getByTestId("home").waitFor();
   assert.deepEqual([await composer.inputValue(), await names()], ["기다리는 글", ["waits.png"]]);
+  // 글과 함께 고른 권한도 남는다. 기본 권한으로 돌아가면 다시 보낸 글이 고른 것보다 넓은 권한으로 돈다.
+  const permission = page.getByTestId("next-turn-policy");
+  await permission.filter({ hasText: "읽기 전용" }).waitFor();
   await page.getByTestId("attachment-remove").click();
   refuseTurn = false;
   console.log("PASS images added while a refusal is on its way are not mixed");
