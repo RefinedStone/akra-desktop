@@ -52,29 +52,55 @@ describe("push and create a PR", () => {
     if (summary.ok) expect(summary.commits.map((item) => item.pushed)).toEqual([true]);
   });
 
-  it("fetches the new commits of origin and says when that last succeeded", async () => {
+  it("fetches only the remote branches of origin and says when that last succeeded", async () => {
     const source = join(base, "fetch.git"), other = join(base, "fetch-other"), mine = join(base, "fetch-mine"), space = join(base, "fetch-space");
+    const tips = (cwd: string, ...names: string[]) => gitIn(cwd, "rev-parse", ...names).trim().split("\n");
+    const publish = (message: string) => {
+      gitIn(other, "commit", "-q", "--allow-empty", "-m", message);
+      gitIn(other, "push", "-q", "origin", "HEAD:refs/heads/main");
+      return tips(other, "HEAD")[0];
+    };
     gitIn(base, "init", "-q", "--bare", "-b", "main", source);
     git("push", "-q", source, "HEAD:refs/heads/main");
     gitIn(base, "clone", "-q", source, other);
     gitIn(base, "clone", "-q", source, mine);
-    const now = Date.now() / 1000;
-    expect(Math.abs(((await readFetchedAt(mine)) ?? 0) - now), "a new clone is as fresh as the clone").toBeLessThan(60);
-    gitIn(other, "commit", "-q", "--allow-empty", "-m", "later");
-    gitIn(other, "push", "-q", "origin", "HEAD:refs/heads/main");
-    const before = gitIn(mine, "rev-parse", "HEAD", "origin/main").trim().split("\n");
+    expect(await readFetchedAt(mine)).toBe("unknown");
+    // 사용자의 설정이 태그를 지우거나 가져오게 해도 태그는 그대로이다.
+    for (const setting of [["fetch.prune", "true"], ["fetch.pruneTags", "true"], ["remote.origin.tagOpt", "--tags"]]) gitIn(mine, "config", ...setting);
+    gitIn(mine, "tag", "mine");
+    const later = publish("later");
+    gitIn(other, "tag", "theirs");
+    gitIn(other, "push", "-q", "origin", "theirs");
+    const before = tips(mine, "HEAD")[0];
     expect(await fetchOrigin(mine)).toEqual({ ok: true });
-    expect(gitIn(mine, "rev-parse", "HEAD", "origin/main").trim().split("\n")).toEqual([before[0], gitIn(other, "rev-parse", "HEAD").trim()]);
+    expect(tips(mine, "HEAD", "origin/main")).toEqual([before, later]);
+    expect(gitIn(mine, "tag").trim()).toBe("mine");
 
-    // 격리 공간에서 가져온 것도 같은 저장소의 원격 브랜치를 바꾼다.
+    // 격리 공간에서 가져온 것도 같은 저장소의 원격 브랜치를 바꾼다. 다른 원격을 가져온 것은 세지 않는다.
     gitIn(mine, "worktree", "add", "-q", "-b", "space", space);
     expect(await fetchOrigin(space)).toEqual({ ok: true });
-    utimesSync(join(mine, ".git", "FETCH_HEAD"), 1_000, 1_000);
-    utimesSync(join(mine, ".git", "worktrees", "fetch-space", "FETCH_HEAD"), 5_000, 5_000);
+    const record = join(mine, ".git", "FETCH_HEAD"), spaceRecord = join(mine, ".git", "worktrees", "fetch-space", "FETCH_HEAD");
+    utimesSync(record, 1_000, 1_000);
+    utimesSync(spaceRecord, 5_000, 5_000);
     expect(await readFetchedAt(mine)).toBe(5_000);
+    gitIn(mine, "remote", "add", "upstream", remote);
+    gitIn(mine, "fetch", "-q", "upstream");
+    expect(await readFetchedAt(mine), "a fetch of another remote does not refresh origin").toBe(5_000);
+
+    // 실패한 fetch 는 기록을 비운다. 더 오래된 기록을 마지막이라고 말하지 않는다.
     gitIn(mine, "remote", "set-url", "origin", join(base, "gone.git"));
     expect(await fetchOrigin(space)).toMatchObject({ ok: false, message: expect.stringContaining("gone.git") });
-    expect(await readFetchedAt(space), "a failed fetch does not count").toBe(1_000);
+    gitIn(mine, "remote", "set-url", "origin", source);
+    expect(await readFetchedAt(mine)).toBe("unknown");
+
+    // 로컬 브랜치에 바로 쓰는 설정으로는 가져오지 않는다.
+    publish("latest");
+    gitIn(mine, "config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*");
+    expect(await fetchOrigin(mine)).toMatchObject({ ok: false, message: expect.stringContaining("fetch 설정") });
+    expect(tips(mine, "HEAD", "origin/main")).toEqual([before, later]);
+    gitIn(mine, "remote", "set-url", "origin", "https://user:secret@example.invalid/team/app.git/");
+    writeFileSync(record, `${later}\t\tbranch 'main' of https://example.invalid/team/app\n`);
+    expect(typeof (await readFetchedAt(mine)), "git writes the address without the login").toBe("number");
     gitIn(mine, "remote", "remove", "origin");
     expect(await readFetchedAt(mine)).toBeNull();
   });

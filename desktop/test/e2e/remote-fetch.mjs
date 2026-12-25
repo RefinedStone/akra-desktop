@@ -62,21 +62,41 @@ try {
   const line = page.getByTestId("remote-fetch");
   assert.equal(await line.count(), 0, "a conversation in the folder itself has no base branch");
   await page.getByLabel("작업 위치").selectOption("isolated");
-  await line.filter({ hasText: "원격 브랜치는 8일 전에 가져온 상태입니다." }).waitFor();
+  await line.filter({ hasText: "origin 의 브랜치는 8일 전에 가져온 상태입니다." }).waitFor();
 
   // 원격에 닿지 못하면 이유를 말하고, 가져온 때는 바뀌지 않는다.
   git(repository, "remote", "set-url", "origin", join(base, "gone.git"));
   await line.getByRole("button", { name: "지금 가져오기" }).click();
   await line.getByRole("alert").filter({ hasText: "가져오지 못했습니다." }).filter({ hasText: "gone.git" }).waitFor();
+  assert.match(await line.innerText(), /8일 전에/);
+  // 실패하면 git 이 기록을 비운다. 화면을 다시 열면 모른다고 말한다.
+  await page.getByLabel("작업 위치").selectOption("existing");
+  await page.getByLabel("작업 위치").selectOption("isolated");
+  await line.filter({ hasText: "origin 을 언제 가져왔는지 모릅니다." }).waitFor();
   git(repository, "remote", "set-url", "origin", origin);
 
   await page.getByLabel("기준 브랜치").selectOption({ label: "origin/main" });
+  // 가져오는 중에 보내면 가져오기 전의 커밋에서 시작한다. 그래서 끝날 때까지 받지 않는다. 다른 화면에 갔다가 와도 같다.
+  await app.evaluate(({ ipcMain }) => {
+    const channel = "akra:git-fetch", real = ipcMain._invokeHandlers.get(channel);
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (...args) => { await new Promise((release) => { globalThis.releaseFetch = release; }); return real(...args); });
+  });
   await line.getByRole("button", { name: "지금 가져오기" }).click();
-  await line.filter({ hasText: "원격 브랜치는 방금 가져온 상태입니다." }).waitFor();
+  await line.getByRole("button", { name: "가져오는 중…" }).waitFor();
+  await page.getByLabel("작업 위치").selectOption("existing");
+  await page.getByLabel("작업 위치").selectOption("isolated");
+  await page.waitForFunction(() => !document.querySelector('select[aria-label="기준 브랜치"]').disabled);
+  await page.getByTestId("composer-input").fill("새 커밋에서 시작한다");
+  await page.getByTestId("composer-send").click();
+  await page.getByText("원격의 새 커밋을 가져오는 중입니다. 끝난 뒤에 보내세요.").waitFor();
+  assert.equal(await page.getByTestId("composer-input").inputValue(), "새 커밋에서 시작한다");
+  assert.deepEqual(prepared, []);
+  await app.evaluate(() => globalThis.releaseFetch());
+  await line.filter({ hasText: "origin 의 브랜치는 방금 가져온 상태입니다." }).waitFor();
   assert.equal(await line.getByRole("alert").count(), 0);
   await page.waitForFunction(() => !document.querySelector('select[aria-label="기준 브랜치"]').disabled);
   assert.equal(await page.getByLabel("기준 브랜치").locator("option:checked").innerText(), "origin/main", "the chosen base stays");
-  await page.getByTestId("composer-input").fill("새 커밋에서 시작한다");
   await page.getByTestId("composer-send").click();
   await page.getByText("여기까지만 시험한다").waitFor();
   assert.deepEqual(prepared, [second], "the isolated space starts from the commit that was just fetched");
