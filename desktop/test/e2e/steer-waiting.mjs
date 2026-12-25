@@ -72,8 +72,9 @@ try {
   await waiting.getByText("보냈습니다. 모델이 다음 단계에서 읽습니다.").waitFor();
   assert.equal(await composer.inputValue(), "");
   assert.equal(await messages("계속").count(), 2, "the message that started the turn, and the one on its way");
-  await send("시험도 함께 고쳐 줘");
+  await send("계속");
   await waiting.nth(1).waitFor();
+  assert.ok(steers[0].clientUserMessageId && steers[0].clientUserMessageId !== steers[1].clientUserMessageId, "each message has its own id");
   await shot("sent");
 
   // 다른 스레드를 보고 돌아와도 있다.
@@ -85,10 +86,10 @@ try {
 
   notify("item/completed", { turnId: "running", item: user("u2", "계속", steers[0].clientUserMessageId), completedAtMs: 1 });
   await page.waitForFunction(() => document.querySelectorAll("[data-testid=steer-waiting]").length === 1);
-  assert.equal(await messages("계속").count(), 2, "the recorded message replaces the one on its way");
-  notify("item/completed", { turnId: "running", item: user("u3", "시험도 함께 고쳐 줘"), completedAtMs: 1 });
+  assert.equal(await messages("계속").count(), 3, "one record replaces one message, not the same text sent again");
+  notify("item/completed", { turnId: "running", item: user("u3", "계속", steers[1].clientUserMessageId), completedAtMs: 1 });
   await waiting.waitFor({ state: "detached" });
-  assert.equal(await messages("시험도 함께 고쳐 줘").count(), 1, "an app-server that gives no client id is matched by the text");
+  assert.equal(await messages("계속").count(), 3);
   console.log("PASS a recorded message is shown once");
 
   await send("문서도 고쳐 줘");
