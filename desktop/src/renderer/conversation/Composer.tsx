@@ -27,7 +27,7 @@ import { isSendKey, recallCursor } from "./composerKeys";
 import { useCompositionCommit } from "./useCompositionCommit";
 import { slashCommandQuery, matchingSlashCommands } from "./slashCommands";
 import { type ActiveMention, activeMention, applyMention, insertPaths, sameMention } from "./fileMention";
-import { attachImages, changeImages, type ImageAttachment, useImageDrafts, withoutSent } from "./imageAttachments";
+import { attachImages, changeImages, IMAGE_TYPES, type ImageAttachment, useImageDrafts, withoutSent } from "./imageAttachments";
 import { isSentComposerDraft, runComposerAction, useComposerRequests } from "./composerAction";
 import { holdDraft } from "./holdDraft";
 import { PlanList } from "./ConversationView";
@@ -255,7 +255,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   };
   /** 이미지는 붙이고, 다른 파일과 폴더는 경로를 글에 넣는다. */
   const takeFiles = async (files: readonly File[]) => {
-    const found = await Promise.all(files.map(async (file) => ({ file, path: file.type.startsWith("image/") ? "" : await window.akra.filePath(file) })));
+    const found = await Promise.all(files.map(async (file) => ({ file, path: IMAGE_TYPES.includes(file.type) ? "" : await window.akra.filePath(file) })));
     const paths = found.flatMap(({ path }) => path ? [path] : []);
     attachImages(legacyKey, found.flatMap(({ file, path }) => path ? [] : [file]), setError);
     if (paths.length === 0) return;
@@ -269,10 +269,10 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   const attachRef = useRef(attachFiles);
   attachRef.current = attachFiles;
   const [dropping, setDropping] = useState(false);
-  // 대화 창 어디에 놓아도 이 입력창에 붙는다. 터미널과 오른쪽 패널은 제외한다.
+  // 대화 창 어디에 놓아도 이 입력창에 붙는다. 터미널, 오른쪽 패널, 앞에 뜬 창, 옆 칸의 다른 대화는 제외한다.
   useEffect(() => {
     const accepts = (event: DragEvent) => event.dataTransfer?.types.includes("Files")
-      && !(event.target instanceof Element && event.target.closest(".terminal-body, .right-panel"));
+      && !(event.target instanceof Element && event.target.closest(".terminal-body, .right-panel, .dot-dock, .overlay, dialog"));
     const over = (event: DragEvent) => {
       const accepted = !!accepts(event);
       setDropping(accepted);
@@ -710,7 +710,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
             aria-activedescendant={visibleSlash ? `slash-command-${visibleSlash.commands[visibleSlash.cursor]!.id}` : undefined}
             onPaste={(event) => {
               // 글도 함께 있으면 (표 프로그램의 복사 등) 글과 이미지만 받는다.
-              const files = [...event.clipboardData.files].filter((file) => file.type.startsWith("image/") || !event.clipboardData.types.includes("text/plain"));
+              const files = [...event.clipboardData.files].filter((file) => IMAGE_TYPES.includes(file.type) || !event.clipboardData.types.includes("text/plain"));
               if (files.length === 0) return;
               event.preventDefault();
               attachFiles(files);

@@ -1150,7 +1150,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   a file line range, images, or related documents; attached ranges show as cards above the text. The bar shows
   the model, reasoning effort, and permission of the next turn, and the context ring, which opens manual
   compaction. A compaction status and a choice that blocks sending stay visible while the popups are closed.
-  Images attach by paste, drop, or a button, up to 4 of 10 MB each. They wait in the draft of their thread, in the
+  PNG, JPEG, WebP, and GIF images attach by paste, drop, or a button, up to 4 of 10 MB each. They wait in the draft of their thread, in the
   memory of the window: moving to another thread keeps them, closing the app does not. The new-thread screen takes
   them too, and a refused first message moves the text and the images to the draft of the new thread.
   "새 스레드" chooses the folder of the open thread, or the repository of its isolated space. After a restart the
@@ -1160,7 +1160,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   the chosen folder (`config/read`), and "기본 모델" or "기본 권한" when Codex decides the value later. The choice goes
   into the first message of that thread only: the next new thread starts from the defaults again. A permission that is
   wider than the default asks before the thread is made, and asks again after a change of folder.
-  Another file or folder that is dropped or pasted puts its path in the text at the caret: a path inside the working
+  Another file or folder, an SVG for example, that is dropped or pasted puts its path in the text at the caret: a path inside the working
   folder starts at that folder. Nothing is read or sent. A remote conversation takes images only, because the path
   belongs to this computer. A file dropped on the terminal writes its quoted path and runs nothing.
 - Desktop thread notices: one line above the composer says which MCP servers of the thread did not start, and
