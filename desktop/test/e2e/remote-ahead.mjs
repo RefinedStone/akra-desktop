@@ -1,0 +1,99 @@
+// 화면 시험: 원격 브랜치에만 있는 커밋을 변경 패널이 말하고, 받거나 초안에 부탁한다. git 은 진짜이고 원격은 이 PC 의 임시 저장소이다. 모델은 부르지 않는다.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import { APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
+import { closeApp } from "./fixtures/closeApp.mjs";
+import { isolatedGitEnvironment } from "./fixtures/isolatedGit.ts";
+import { refreshReview } from "./fixtures/reviewMenu.mjs";
+
+const desktopDir = resolve(fileURLToPath(new URL("../../", import.meta.url)));
+const base = await mkdtemp(join(tmpdir(), "akra-remote-ahead-"));
+const gitEnv = { ...isolatedGitEnvironment(), GIT_MASTER: "1" };
+const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=Tester", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args],
+  { cwd, encoding: "utf8", windowsHide: true, env: gitEnv }).trim();
+const save = async (cwd, path, text, ...more) => {
+  await writeFile(join(cwd, path), `${text}\n`);
+  git(cwd, "add", ".");
+  git(cwd, "commit", "-q", "-m", text, ...more);
+};
+const origin = join(base, "origin.git"), other = join(base, "other"), repository = join(base, "app");
+await mkdir(other);
+git(base, "init", "-q", "--bare", origin);
+git(other, "init", "-q", "-b", "feat/x");
+git(other, "remote", "add", "origin", origin);
+await save(other, "shared.txt", "first");
+git(other, "push", "-q", "-u", "origin", "feat/x");
+git(base, "clone", "-q", "-b", "feat/x", origin, repository);
+await save(other, "shared.txt", "second");
+await save(other, "shared.txt", "third");
+git(other, "push", "-q");
+git(repository, "fetch", "-q");
+
+const recordings = [];
+for (const [index, source] of [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING].entries()) {
+  const recording = join(base, `gateway-${index}.jsonl`);
+  await writeFile(recording, (await readFile(source, "utf8")).replaceAll("/work/example-app", repository.replaceAll("\\", "/")));
+  recordings.push(recording);
+}
+const gateway = await startFakeGateway(uniqueTestEndpoint(), recordings);
+const env = { ...isolatedGitEnvironment(), AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(base, "user-data") };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  // push 의 확인 창이다. 원격은 이 PC 의 임시 저장소이다.
+  await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false }); });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(15_000);
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByTestId("review-toggle").click();
+  const line = page.getByTestId("remote-ahead"), push = page.getByTestId("branch-push");
+
+  await line.filter({ hasText: "origin/feat/x 에 이 브랜치에 없는 커밋이 2개 있습니다." }).waitFor();
+  assert.equal(await push.count(), 0, "there is nothing to push");
+  await line.getByRole("button", { name: "받기" }).click();
+  await line.waitFor({ state: "detached" });
+  assert.equal(git(repository, "rev-parse", "HEAD"), git(other, "rev-parse", "HEAD"));
+  assert.equal((await readFile(join(repository, "shared.txt"), "utf8")).trim(), "third");
+  console.log("PASS commits that only the remote branch has are received with one click");
+
+  // 다른 곳에서 올린 커밋을 아직 모른다. push 가 거절되면 그 커밋을 가져와서 다음에 할 일을 보인다.
+  await save(other, "theirs.txt", "theirs");
+  git(other, "push", "-q");
+  await save(repository, "mine.txt", "mine");
+  await refreshReview(page);
+  await push.waitFor();
+  assert.equal(await line.count(), 0);
+  await push.click();
+  await page.getByText("push 실패: origin 의 feat/x 에 이 브랜치에 없는 커밋이 있어서 올리지 않았습니다.").waitFor();
+  await line.filter({ hasText: "커밋이 1개 있습니다. 합친 뒤에 push 할 수 있습니다." }).waitFor();
+  assert.equal(await push.isDisabled(), true);
+  assert.equal(await page.getByRole("button", { name: "push 버튼으로 이동" }).count(), 0, "the next step does not lead to a button that cannot be used");
+  await line.getByRole("button", { name: "합치기를 초안에 넣기" }).click();
+  const draft = await page.getByTestId("composer-input").inputValue();
+  assert.match(draft, /app 의 feat\/x 브랜치에 origin\/feat\/x 의 새 커밋 1개를 합쳐 주세요\./);
+  await page.waitForFunction(() => document.activeElement?.dataset.testid === "composer-input");
+  console.log("PASS a refused push shows the commits of the remote and offers to merge them");
+
+  git(repository, "pull", "-q", "--rebase");
+  git(repository, "push", "-q");
+  await save(repository, "mine.txt", "again", "--amend");
+  await refreshReview(page);
+  await line.filter({ hasText: "커밋을 다시 써서 origin/feat/x 와 갈라졌습니다." }).waitFor();
+  assert.equal(await line.getByRole("button").count(), 0, "merging would bring the replaced commit back");
+  console.log("PASS a rewritten branch is told apart from new commits of the remote");
+} finally {
+  if (app) await closeApp(app);
+  await gateway.close();
+  await rm(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}

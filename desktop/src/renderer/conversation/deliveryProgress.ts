@@ -40,7 +40,7 @@ export function deliveryProgress(tree: WorkingTree) {
     state: done[id] ? "done" : id !== nextId ? "todo" : failed ? "blocked" : "active",
   }));
   return {
-    steps, next: steps.find(step => step.id === nextId), pr, pushAvailable,
+    steps, next: steps.find(step => step.id === nextId), pr, pushAvailable: pushAvailable && !summary?.remoteAhead,
     prAvailable: Boolean(summary && canCreatePullRequest(summary)),
   };
 }

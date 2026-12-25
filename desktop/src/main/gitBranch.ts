@@ -1,6 +1,6 @@
 // 스레드 cwd 의 브랜치가 기준 브랜치 뒤에 더한 커밋과 그 브랜치의 PR 을 읽는다 (R10). 모두 읽기 명령이다.
 // 에이전트가 커밋까지 하면 작업 트리 목록은 비어 보인다. 그때 무엇을 커밋했고 push 와 PR 이 어디까지 됐는지 보여 준다.
-import type { GitBranchSummary, GitChecksState, GitCommit, GitCommitDiff, GitPullRequest } from "../shared/bridge";
+import type { GitBranchSummary, GitChecksState, GitCommit, GitCommitDiff, GitPullRequest, RemoteAhead } from "../shared/bridge";
 import { failureMessage, LOCAL_GIT_READ, requireDirectory, runGit } from "./gitStatus";
 import { type GhRunner, runGh } from "./githubService";
 
@@ -108,6 +108,20 @@ async function readUsualBase(repository: string, run: GhRunner): Promise<string 
   return usual;
 }
 
+/** 이보다 오래된 브랜치 기록은 보지 않는다. 명령행의 길이에도 한도가 있다. */
+const REFLOG_LIMIT = 200;
+
+/** 원격 브랜치에만 있는 커밋을 센다. 이 브랜치의 기록에 있던 커밋은 사용자가 다시 쓴 것이다. 합치면 버린 커밋이 돌아온다. */
+async function readRemoteAhead(branch: string, head: string, git: (...args: string[]) => Promise<string | null>): Promise<RemoteAhead | null> {
+  const remote = `refs/remotes/origin/${branch}`;
+  const count = async (...known: string[]) => Number(await git("rev-list", "--count", remote, "--not", ...known));
+  const missing = await count(head);
+  if (!missing) return null;
+  const reflog = await git("reflog", "show", "-n", String(REFLOG_LIMIT), "--format=%H", `refs/heads/${branch}`, "--");
+  const fresh = await count(head, ...new Set((reflog ?? "").split(/\r?\n/).filter(Boolean)));
+  return fresh ? { kind: "new", count: fresh } : { kind: "rewritten", count: missing };
+}
+
 /**
  * 브랜치의 커밋과 PR 을 읽는다. 기준 브랜치는 처음 찾은 것이다:
  * PR 의 대상 브랜치, 이 브랜치를 만든 원격 브랜치(upstream 이나 reflog 의 첫 줄), 이 저장소의 PR 이 많이 쓰는 대상,
@@ -120,7 +134,7 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
   const options = localOnly ? LOCAL_GIT_READ : undefined;
   /** 성공하면 출력을, 실패하면 null 을 준다. */
   const git = async (...args: string[]): Promise<string | null> => {
-    const output = await runGit(cwd, args, 4096, options);
+    const output = await runGit(cwd, args, 1 << 14, options);
     return output.code === 0 ? output.stdout.trim() : null;
   };
   /** 커밋을 가리키는 ref 이면 그 이름을, 아니면 null 을 준다. */
@@ -161,6 +175,9 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
   const fallbacks = [await git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"), "origin/main", "origin/master"];
   const { pullRequest, error: pullRequestError } = await pullRequestRead;
 
+  const unfetched = pullRequest?.state === "OPEN" && pullRequest.headOid !== undefined && !(await existing(pullRequest.headOid));
+  const remoteAhead: RemoteAhead | null = unfetched ? { kind: "unfetched" } : branch && remoteBranch && headOid ? await readRemoteAhead(branch, headOid, git) : null;
+
   const usual = !localOnly && repository && branch && !pullRequest && !pullRequestError && !createdFrom
     ? await readUsualBase(repository, run).catch(() => null) : null;
 
@@ -176,7 +193,7 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
     ? new Set(unpushedResult.stdout.split(/\r?\n/).filter(Boolean)) : null;
   const remoteHasUnpushed = unpushed === null ? null : unpushed.size > 0;
   const shared = { ok: true as const, branch, remoteBranch: remoteBranch ? `origin/${branch}` : null,
-    ...(headOid ? { headOid } : {}), repository, pullRequest, pullRequestError };
+    ...(headOid ? { headOid } : {}), ...(remoteAhead ? { remoteAhead } : {}), repository, pullRequest, pullRequestError };
   if (!base || !headOid) {
     return { ...shared, base, hasUnpushedCommits: remoteHasUnpushed, commits: [], truncated: false };
   }

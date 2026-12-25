@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { readBranchSummary } from "../src/main/gitBranch";
 import * as gitStatus from "../src/main/gitStatus";
-import { executePullRequest, executePush, fetchOrigin, planPullRequest, planPush, readFetchedAt } from "../src/main/gitPublish";
+import { executePullRequest, executePush, fastForward, fetchOrigin, planPullRequest, planPush, readFetchedAt } from "../src/main/gitPublish";
 import { type GhRunner, GhTimeoutError } from "../src/main/githubService";
 import { canCreatePullRequest, canPush, initialPullRequestDraft, type LoadedSummary } from "../src/renderer/conversation/branchPublish";
 
@@ -103,6 +103,60 @@ describe("push and create a PR", () => {
     expect(typeof (await readFetchedAt(mine)), "git writes the address without the login").toBe("number");
     gitIn(mine, "remote", "remove", "origin");
     expect(await readFetchedAt(mine)).toBeNull();
+  });
+
+  it("says which commits only the remote branch has, and receives them when nothing is in the way", async () => {
+    const source = join(base, "ahead.git"), other = join(base, "ahead-other"), mine = join(base, "ahead-mine");
+    const write = (cwd: string, path: string, text: string) => writeFileSync(join(cwd, path), `${text}\n`);
+    const save = (cwd: string, path: string, text: string, ...more: string[]) => {
+      write(cwd, path, text);
+      gitIn(cwd, "add", ".");
+      gitIn(cwd, "commit", "-q", "-m", text, ...more);
+    };
+    const ahead = async (pulls = "[]") => {
+      const summary = await readBranchSummary(mine, true, async () => pulls);
+      return summary.ok ? summary.remoteAhead : summary;
+    };
+    gitIn(base, "init", "-q", "--bare", "-b", "main", source);
+    git("push", "-q", source, "HEAD:refs/heads/feat/x");
+    gitIn(base, "clone", "-q", "-b", "feat/x", source, other);
+    gitIn(base, "clone", "-q", "-b", "feat/x", source, mine);
+    expect(await ahead()).toBeUndefined();
+
+    // 원격이 앞서기만 했다.
+    save(other, "shared.txt", "one");
+    save(other, "shared.txt", "two");
+    gitIn(other, "push", "-q");
+    await fetchOrigin(mine);
+    expect(await ahead()).toEqual({ kind: "new", count: 2 });
+    write(mine, "shared.txt", "mine");
+    expect(await fastForward(mine)).toEqual({ ok: false, message: "커밋하지 않은 변경과 겹쳐서 받지 않았습니다: shared.txt" });
+    rmSync(join(mine, "shared.txt"));
+    expect(await fastForward(mine)).toEqual({ ok: true });
+    expect(await ahead()).toBeUndefined();
+
+    // 가져온 적이 없는 커밋 때문에 push 가 거절되면, 가져와서 무엇이 앞섰는지 보인다.
+    save(other, "theirs.txt", "theirs");
+    gitIn(other, "push", "-q");
+    save(mine, "mine.txt", "mine");
+    const planned = await planPush(mine);
+    if (!planned.ok) throw new Error(planned.message);
+    expect(await executePush(planned.plan)).toEqual({ ok: false, message: "origin 의 feat/x 에 이 브랜치에 없는 커밋이 있어서 올리지 않았습니다." });
+    expect(await ahead()).toEqual({ kind: "new", count: 1 });
+    expect(await fastForward(mine)).toMatchObject({ ok: false });
+
+    // 합쳐서 올린 뒤에 커밋을 다시 쓰면 원격에는 버린 커밋만 남는다.
+    gitIn(mine, "rebase", "-q", "origin/feat/x");
+    gitIn(mine, "push", "-q");
+    save(mine, "mine.txt", "again", "--amend");
+    expect(await ahead()).toEqual({ kind: "rewritten", count: 1 });
+
+    // GitHub 의 PR 만 새 커밋을 안다.
+    gitIn(mine, "remote", "set-url", "origin", "https://github.com/sample/widgets.git");
+    const pull = (state: string, headRefOid: string) => JSON.stringify([{ number: 1, url: "https://github.com/sample/widgets/pull/1", state, headRefOid }]);
+    expect(await ahead(pull("OPEN", "f".repeat(40)))).toEqual({ kind: "unfetched" });
+    expect(await ahead(pull("MERGED", "f".repeat(40)))).toEqual({ kind: "rewritten", count: 1 });
+    expect(await ahead(pull("OPEN", gitIn(mine, "rev-parse", "HEAD").trim()))).toEqual({ kind: "rewritten", count: 1 });
   });
 
   it("requires fresh consent if the advertised push destination moved to another ancestor", async () => {

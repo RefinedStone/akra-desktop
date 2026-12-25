@@ -2,24 +2,54 @@
 // 커밋의 변경은 펼칠 때 하나씩 읽는다.
 import { useMemo, useState } from "react";
 
-import type { AkraBridge, GitBranchSummary, GitChecksState, GitCommit, GitPublishResult, GitPullRequest } from "../../shared/bridge";
+import type { AkraBridge, GitActionResult, GitBranchSummary, GitChecksState, GitCommit, GitPublishResult, GitPullRequest } from "../../shared/bridge";
 import { Icon } from "../design/icons";
 import { ProtectedPush } from "../git/ProtectedPush";
 import { toast } from "../session/uiStore";
 import { relativeAge } from "../sidebar/threadStatus";
+import { addToDraft } from "./addToDraft";
 import { canCreatePullRequest, canPush, initialPullRequestDraft, type LoadedSummary } from "./branchPublish";
 import { parseGitDiff } from "./diff";
 import { DiffFileList } from "./DiffView";
+import { appendText } from "./quote";
 
 export type BranchState = { phase: "idle" } | { phase: "loading" } | { phase: "loaded"; summary: GitBranchSummary } | { phase: "failed"; message: string };
 
 type CommitReader = Pick<AkraBridge, "gitCommitDiff">;
-type Publisher = Pick<AkraBridge, "gitPush" | "gitCreatePullRequest" | "gitOperator">;
+type Publisher = Pick<AkraBridge, "gitPush" | "gitFetch" | "gitFastForward" | "gitCreatePullRequest" | "gitOperator">;
 
 /** 동작 하나가 끝날 때까지 패널의 모든 동작 버튼을 막는다. */
 export interface ActionLock {
   busy: boolean;
   setBusy(busy: boolean): void;
+}
+
+/** 원격 브랜치에 이 브랜치에 없는 커밋이 있을 때, 그 수와 다음에 할 일이다. */
+function RemoteAheadLine({ cwd, summary, git, lock, onChanged }: { cwd: string; summary: LoadedSummary; git: Publisher; lock: ActionLock; onChanged(): void }) {
+  const { branch, remoteBranch, remoteAhead: ahead } = summary;
+  if (!ahead) return null;
+  const run = (label: string, action: Promise<GitActionResult>) => {
+    lock.setBusy(true);
+    action
+      .then((result) => { if (!result.ok) toast(`${label} 실패: ${result.message}`); }, (error: unknown) => toast(`${label} 실패: ${error instanceof Error ? error.message : String(error)}`))
+      .finally(() => { lock.setBusy(false); onChanged(); });
+  };
+  const behindOnly = summary.hasUnpushedCommits === false;
+  return (
+    <div className="remote-ahead" role="status" data-testid="remote-ahead" data-kind={ahead.kind}>
+      {ahead.kind === "unfetched" ? <>
+        <span>PR 에 이 PC 에 없는 커밋이 있습니다.</span>
+        <button type="button" className="button" disabled={lock.busy} onClick={() => run("가져오기", git.gitFetch(cwd))}>가져오기</button>
+      </> : behindOnly ? <>
+        <span>{remoteBranch} 에 이 브랜치에 없는 커밋이 {ahead.count}개 있습니다.</span>
+        <button type="button" className="button" disabled={lock.busy} onClick={() => run("받기", git.gitFastForward(cwd))}>받기</button>
+      </> : ahead.kind === "rewritten" ? <span>커밋을 다시 써서 {remoteBranch} 와 갈라졌습니다. 보통 push 는 거절됩니다. 아래의 강제 push 를 쓰십시오.</span>
+      : <>
+        <span>{remoteBranch} 에 이 브랜치에 없는 커밋이 {ahead.count}개 있습니다. 합친 뒤에 push 할 수 있습니다.</span>
+        <button type="button" className="button" onClick={() => addToDraft(appendText, `${cwd} 의 ${branch} 브랜치에 ${remoteBranch} 의 새 커밋 ${ahead.count}개를 합쳐 주세요. 충돌이 나면 고치기 전에 알려 주세요. push 는 하지 마세요.`)}>합치기를 초안에 넣기</button>
+      </>}
+    </div>
+  );
 }
 
 /** push 버튼과 PR 만들기 양식이다. 둘 다 main 이 확인 창을 띄운 뒤에 실행한다. */
@@ -38,6 +68,8 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
             onChanged();
           } else if (!result.cancelled) {
             toast(`${label} 실패: ${result.message}`);
+            // 거절된 까닭이 저장소에 있을 수 있다: 원격이 앞섰거나 브랜치가 바뀌었다.
+            onChanged();
           }
         },
         (error: unknown) => toast(`${label} 실패: ${error instanceof Error ? error.message : String(error)}`),
@@ -51,7 +83,7 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
     <div className="publish">
       <div className="publish-buttons">
         {pushable && (
-          <button type="button" className="button primary" disabled={lock.busy} onClick={() => run("push", git.gitPush(cwd), () => toast("push 했습니다"))} data-testid="branch-push" data-delivery-action="push">
+          <button type="button" className="button primary" disabled={lock.busy || summary.remoteAhead !== undefined} onClick={() => run("push", git.gitPush(cwd), () => toast("push 했습니다"))} data-testid="branch-push" data-delivery-action="push">
             push
           </button>
         )}
@@ -218,6 +250,7 @@ export function BranchCommits({
           {summary.pullRequestError ? `PR 을 읽지 못했습니다. ${summary.pullRequestError}` : summary.repository ? "이 브랜치의 PR 이 없습니다." : "GitHub 저장소가 아니어서 PR 을 찾지 않습니다."}
         </div>
       )}
+      <RemoteAheadLine cwd={cwd} summary={summary} git={git} lock={lock} onChanged={onChanged} />
       <PublishActions cwd={cwd} summary={summary} git={git} lock={lock} onChanged={onChanged} onOpenUrl={onOpenUrl} />
       {summary.commits.length > 0 && (
         <div className="working-tree-files diff-file-list">

@@ -13,6 +13,8 @@ const PUSH_TIMEOUT_MS = 120_000;
 const FETCH_TIMEOUT_MS = 600_000;
 /** git 이 암호를 물으려고 터미널이나 창을 띄우지 않게 한다. 자격 증명이 없으면 바로 실패한다. */
 const NO_PROMPT_ENV = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
+/** 거절한 이유를 읽으려면 git 의 글이 번역되지 않아야 한다. */
+const ENGLISH = { LANGUAGE: "en" };
 const TITLE_LIMIT = 256;
 const BODY_LIMIT = 60_000;
 /** git 브랜치 이름으로 쓸 수 있는 글자만 받는다. `-` 로 시작하면 옵션으로 읽힐 수 있다. */
@@ -60,6 +62,21 @@ export async function fetchOrigin(cwdInput: unknown): Promise<GitActionResult> {
   }
   const output = await runGit(cwd, ["fetch", "--quiet", "--no-tags", "--no-prune-tags", "--no-auto-maintenance", "--no-recurse-submodules", "origin"], 4096, { timeoutMs: FETCH_TIMEOUT_MS, env: NO_PROMPT_ENV });
   return output.code === 0 && !output.timedOut ? { ok: true } : refuse(failureMessage(output, "git fetch 가 실패했습니다."));
+}
+
+/** 이미 가져온 원격 브랜치의 새 커밋을 받는다. 병합 커밋을 만들지 않는다. 갈라졌거나 커밋하지 않은 변경과 겹치면 git 이 거절한다. */
+export async function fastForward(cwdInput: unknown): Promise<GitActionResult> {
+  const cwd = await requireDirectory(cwdInput);
+  const branch = await gitLine(cwd, "symbolic-ref", "-q", "--short", "HEAD");
+  if (!branch) return refuse("브랜치가 없습니다.");
+  // 파일을 쓰므로 LFS 같은 사용자의 설정을 그대로 쓴다. 저절로 stash 하면 충돌이 남을 수 있다.
+  const output = await runGit(cwd, ["merge", "--ff-only", "--no-autostash", "--quiet", `refs/remotes/origin/${branch}`], 1 << 16, {
+    userSettings: true, timeoutMs: PUSH_TIMEOUT_MS, env: { ...NO_PROMPT_ENV, ...ENGLISH },
+  });
+  if (output.code === 0 && !output.timedOut) return { ok: true };
+  if (!output.stderr.includes("would be overwritten by merge")) return refuse(failureMessage(output, "git merge 가 실패했습니다."));
+  const files = output.stderr.split(/\r?\n/).filter((line) => line.startsWith("\t")).map((line) => line.trim());
+  return refuse(`커밋하지 않은 변경과 겹쳐서 받지 않았습니다: ${files.join(", ")}`);
 }
 
 /** `FETCH_HEAD` 가 적는 주소이다. git 은 사용자 이름과 암호, 끝의 `/` 와 `.git` 을 뺀다. */
@@ -114,7 +131,7 @@ export async function executePush(plan: PushPlan): Promise<GitPublishResult> {
   const ref = `refs/heads/${plan.branch}`;
   const expected = plan.observedRemoteCommit;
   const args = ["push", "--no-follow-tags"];
-  const env = { ...NO_PROMPT_ENV, GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: devNull };
+  const env = { ...NO_PROMPT_ENV, ...ENGLISH, GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: devNull };
   if (expected === null) {
     // No reviewed tip: keep plain Git fast-forward/creation semantics. Never grant a lease here.
     args.push("--set-upstream", "origin", `${ref}:${ref}`);
@@ -125,6 +142,11 @@ export async function executePush(plan: PushPlan): Promise<GitPublishResult> {
     args.push(`--force-with-lease=${ref}:${expected}`, "origin", `${plan.commit}:${ref}`);
   }
   const output = await runGit(plan.cwd, args, 1 << 16, { timeoutMs: PUSH_TIMEOUT_MS, env });
+  if (/\[rejected\].*\((?:stale info|fetch first|non-fast-forward)\)/.test(output.stderr)) {
+    // 무엇이 앞서 있는지 알아야 다음 일을 할 수 있다. 사용자가 방금 이 원격에 쓰기로 했으므로 바로 가져온다.
+    const fetched = await fetchOrigin(plan.cwd);
+    return refuse(`origin 의 ${plan.branch} 에 이 브랜치에 없는 커밋이 있어서 올리지 않았습니다.${fetched.ok ? "" : ` 그 커밋을 가져오지도 못했습니다. ${fetched.message}`}`);
+  }
   if (output.code !== 0 || output.timedOut) return refuse(failureMessage(output, "git push 가 실패했습니다."));
   if (expected !== null) {
     // Git's --set-upstream needs a named source branch; the leased push must use the reviewed OID.
