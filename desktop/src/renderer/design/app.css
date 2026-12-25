@@ -1567,8 +1567,32 @@ a {
   font-size: var(--text-s);
 }
 
+.turn-memory-toggle {
+  color: inherit;
+  font-size: inherit;
+}
+
+.turn-memory-toggle:hover {
+  color: var(--text);
+}
+
+.turn-memory {
+  flex-basis: 100%;
+  display: grid;
+  gap: var(--space-1);
+  list-style: none;
+}
+
+.turn-memory li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  overflow-wrap: anywhere;
+}
+
 .turn-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
   color: var(--text-3);

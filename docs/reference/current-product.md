@@ -1179,6 +1179,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   wider than the default asks before the thread is made, and asks again after a change of folder.
   A table that is wider than the conversation scrolls in its own box. Korean cells break between words, and a long path
   breaks anywhere, so neither moves the conversation sideways.
+  "참고한 기억 N" under an answer lists the notes of `$CODEX_HOME/memories` that Codex cited for it, with the file and the
+  lines. A click opens the file at the line. Codex rewrites `MEMORY.md`, so the lines of an old answer can have moved.
   A link to a markdown document in an answer opens the document in the "문서" panel, so a person can read it and write
   the next message. Its tables and pictures are drawn, its links start from its own folder, and the app reads it again
   when a turn starts or ends. "편집기에서 열기" opens it in VS Code. The limit is 2 MB.

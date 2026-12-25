@@ -211,6 +211,8 @@ export interface DesktopState {
   /** 연결을 막고 있는 것이다. 다시 붙어 보는 동안에도 남고, Codex 가 답하면 없어진다. */
   blockedBy: ConnectionState["cause"] | null;
   gateway: GatewayInfo | null;
+  /** app-server 의 `CODEX_HOME` 이다. */
+  codexHome: string | null;
   versionCheck: CodexVersionCheck | null;
   folders: WorkspaceFolder[];
   sessionError: string | null;
@@ -242,7 +244,7 @@ export interface DesktopState {
   steers: Steer[];
   setConnection(connection: ConnectionState): void;
   clearBlock(): void;
-  setSession(session: Pick<DesktopState, "gateway" | "versionCheck" | "folders">): void;
+  setSession(session: Pick<DesktopState, "gateway" | "codexHome" | "versionCheck" | "folders">): void;
   setSessionError(message: string | null): void;
   setThreadActive(threadId: string, active: boolean): void;
   /** `thread/status/changed` 의 `systemError` 여부를 사이드바의 스레드에 반영한다. */
@@ -315,6 +317,7 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
   connection: null,
   blockedBy: null,
   gateway: null,
+  codexHome: null,
   versionCheck: null,
   folders: [],
   sessionError: null,
