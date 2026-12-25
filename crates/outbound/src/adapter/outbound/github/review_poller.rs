@@ -1,10 +1,9 @@
 /*
-GitHub review poller outbound adapter다.
+GitHub PR 읽기 outbound adapter다.
 
-application service는 "현재 branch의 PR을 찾고, 해당 PR의 review 활동을 시간순 domain snapshot으로
-받는다"는 port 계약만 안다. 이 파일은 그 계약을 local git repository identity, local GitHub credential,
-GitHub REST endpoint, curl 실행, 응답 DTO mapping으로 풀어낸다. GitHub API JSON 구조는 private response
-타입에 가두고, 바깥에는 `GithubPullRequestActivitySnapshot`만 노출한다.
+PR 방어 리뷰(revision, diff, 댓글 하나), PR 생성 제안의 증거, PR 검증이 쓴다. local git repository identity,
+local GitHub credential, GitHub REST endpoint, curl 실행, 응답 DTO mapping을 여기서 풀어낸다. GitHub API JSON
+구조는 private response 타입에 가둔다.
 */
 use crate::application::port::outbound::github_automation_port::{
     AKRA_GITHUB_PUSH_REMOTE_CONFIG_KEY, AKRA_GITHUB_PUSH_REMOTE_ENV_VAR,
@@ -13,19 +12,14 @@ use crate::application::port::outbound::github_automation_port::{
 use crate::application::port::outbound::github_pr_validation_port::{
     GithubPrValidationError, GithubPrValidationErrorClass, GithubValidationProviderMetadata,
 };
-use crate::application::port::outbound::github_review_poller_port::GithubReviewPollerPort;
 use crate::application::port::outbound::pr_review_port::{
     MAX_DIFF_BYTES, PrReviewGithubPort, ReviewRevision,
 };
-use crate::domain::github_review::{
-    GithubPullRequestActivityEvent, GithubPullRequestActivityKind,
-    GithubPullRequestActivitySnapshot, GithubPullRequestTarget,
-};
+use crate::domain::github_review::GithubPullRequestTarget;
 use crate::git_subprocess;
 use crate::subprocess;
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
-use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 #[cfg(all(test, unix))]
@@ -34,15 +28,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 const GITHUB_API_BASE_URL: &str = "https://api.github.com";
 const GITHUB_API_VERSION: &str = "2022-11-28";
-const PER_PAGE: usize = 100;
-const MAX_PAGINATED_PAGES: usize = 20;
-const MAX_PAGINATED_ITEMS: usize = PER_PAGE * MAX_PAGINATED_PAGES;
 const MAX_GITHUB_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
-const MAX_PAGINATED_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
-const ACTIVITY_LOAD_TIMEOUT: Duration = Duration::from_secs(90);
 const CURL_CONNECT_TIMEOUT_SECONDS: &str = "10";
 const CURL_MAX_TIME_SECONDS: &str = "30";
 const CURL_SPAWN_ATTEMPTS: usize = 3;
@@ -69,30 +58,6 @@ fn unresolved_gh_executable_path() -> PathBuf {
 fn unresolved_gh_executable_path() -> PathBuf {
     PathBuf::from(r"C:\__akra_unresolved_gh_executable__.exe")
 }
-// GitHub `head=owner:branch` 같은 query value는 branch slash, colon, and shell-sensitive 문자를 포함할 수 있다.
-// endpoint path는 직접 조립하지만 query value는 이 set으로 percent-encode해 GitHub search 조건이 깨지지 않게 한다.
-const GITHUB_QUERY_ENCODE_SET: &AsciiSet = &CONTROLS
-    .add(b' ')
-    .add(b'"')
-    .add(b'#')
-    .add(b'%')
-    .add(b'&')
-    .add(b'+')
-    .add(b'/')
-    .add(b':')
-    .add(b'<')
-    .add(b'=')
-    .add(b'>')
-    .add(b'?')
-    .add(b'@')
-    .add(b'[')
-    .add(b'\\')
-    .add(b']')
-    .add(b'^')
-    .add(b'`')
-    .add(b'{')
-    .add(b'|')
-    .add(b'}');
 pub struct GithubReviewPollerAdapter {
     // 테스트와 production이 같은 request builder를 쓰되, 테스트는 curl path/base URL을 바꿀 수 있게 값으로 둔다.
     curl_path: String,
@@ -103,33 +68,6 @@ pub struct GithubReviewPollerAdapter {
     token: String,
     write_login: Option<String>,
     subprocess_timeout: Duration,
-}
-
-#[derive(Clone, Copy)]
-struct GithubActivityLoadBudget {
-    deadline: Instant,
-}
-
-impl GithubActivityLoadBudget {
-    fn new() -> Self {
-        Self {
-            deadline: Instant::now()
-                .checked_add(ACTIVITY_LOAD_TIMEOUT)
-                .unwrap_or_else(Instant::now),
-        }
-    }
-
-    fn remaining(self, operation: &str) -> Result<Duration> {
-        self.deadline
-            .checked_duration_since(Instant::now())
-            .filter(|remaining| !remaining.is_zero())
-            .ok_or_else(|| {
-                anyhow!(
-                    "GitHub review activity load exceeded its {:?} aggregate deadline before {operation}",
-                    ACTIVITY_LOAD_TIMEOUT
-                )
-            })
-    }
 }
 
 impl GithubReviewPollerAdapter {
@@ -205,41 +143,6 @@ impl GithubReviewPollerAdapter {
     checkout에서 읽는다. detached HEAD, 빈 branch, base branch 자체는 review 대상 PR을 특정할 수
     없으므로 `None`으로 접어 service가 polling을 건너뛰게 한다.
     */
-    pub fn find_open_pull_request_for_current_branch(
-        &self,
-        repo_root: &Path,
-        base_branch: &str,
-    ) -> Result<Option<GithubPullRequestTarget>> {
-        let repository = Self::resolve_repository_full_name(repo_root)?;
-        let head_branch = Self::resolve_current_branch_name(repo_root)?;
-        if head_branch == "HEAD" || head_branch.trim().is_empty() || head_branch == base_branch {
-            return Ok(None);
-        }
-
-        self.find_open_pull_request_for_branch(&repository, &head_branch, base_branch)
-    }
-    fn find_open_pull_request_for_branch(
-        &self,
-        repository: &str,
-        head_branch: &str,
-        base_branch: &str,
-    ) -> Result<Option<GithubPullRequestTarget>> {
-        // GitHub pull request list API의 `head` filter는 `owner:branch` 형식이라 repo owner가 필요하다.
-        // fork가 아닌 현재 repository branch만 찾는 정책이므로 repository full name의 owner를 그대로 사용한다.
-        let owner = repository
-            .split_once('/')
-            .map(|(owner, _)| owner)
-            .ok_or_else(|| anyhow!("failed to parse repository owner from {repository}"))?;
-        let head = Self::encode_query_value(&format!("{owner}:{head_branch}"));
-        let base = Self::encode_query_value(base_branch);
-        let endpoint =
-            format!("/repos/{repository}/pulls?state=open&head={head}&base={base}&per_page=1");
-        let matches: Vec<PullRequestLocatorResponse> = self.fetch_object(&endpoint)?;
-        Ok(matches
-            .into_iter()
-            .next()
-            .map(|pull_request| GithubPullRequestTarget::new(repository, pull_request.number)))
-    }
     fn resolve_repository_full_name(repo_root: &Path) -> Result<String> {
         /*
         repository identity는 delivery와 같은 push remote의 push URL에서 얻는다.
@@ -338,14 +241,6 @@ impl GithubReviewPollerAdapter {
             return Ok(None);
         }
         bail!("failed to read repository configuration `{key}`")
-    }
-    fn resolve_current_branch_name(repo_root: &Path) -> Result<String> {
-        /*
-        current branch는 사용자의 review lane이다.
-        detached HEAD는 `HEAD`를 반환하며, discovery entrypoint는 이를 non-pollable로 접는다.
-        stable `owner:branch` head filter를 만들 수 없으면 어떤 PR activity를 가져와야 하는지 특정할 수 없다.
-        */
-        Self::run_git_command(repo_root, &["rev-parse", "--abbrev-ref", "HEAD"])
     }
     fn run_git_command(repo_root: &Path, args: &[&str]) -> Result<String> {
         Self::run_git_command_with_program(
@@ -481,63 +376,6 @@ impl GithubReviewPollerAdapter {
         Ok((!token.is_empty()).then_some(token))
     }
 
-    fn encode_query_value(value: &str) -> String {
-        /*
-        GitHub의 head/base filter는 path가 아니라 query string에 들어간다.
-        branch 이름에는 slash나 reserved character가 들어갈 수 있으므로 여기서만 percent-encode한다.
-        endpoint path 자체는 이미 별도로 조립되므로 double-encoding하지 않는 것이 중요하다.
-        */
-        utf8_percent_encode(value, GITHUB_QUERY_ENCODE_SET).to_string()
-    }
-    fn fetch_pull_request_details(
-        &self,
-        target: &GithubPullRequestTarget,
-        budget: GithubActivityLoadBudget,
-    ) -> Result<PullRequestResponse> {
-        self.fetch_object_with_budget(
-            &format!("/repos/{}/pulls/{}", target.repository, target.number),
-            Some(budget),
-        )
-    }
-    fn fetch_pull_request_reviews(
-        &self,
-        target: &GithubPullRequestTarget,
-        budget: GithubActivityLoadBudget,
-    ) -> Result<Vec<PullRequestReviewResponse>> {
-        self.fetch_paginated_array_with_budget(
-            &format!(
-                "/repos/{}/pulls/{}/reviews",
-                target.repository, target.number
-            ),
-            Some(budget),
-        )
-    }
-    fn fetch_review_comments(
-        &self,
-        target: &GithubPullRequestTarget,
-        budget: GithubActivityLoadBudget,
-    ) -> Result<Vec<PullRequestReviewCommentResponse>> {
-        self.fetch_paginated_array_with_budget(
-            &format!(
-                "/repos/{}/pulls/{}/comments",
-                target.repository, target.number
-            ),
-            Some(budget),
-        )
-    }
-    fn fetch_issue_comments(
-        &self,
-        target: &GithubPullRequestTarget,
-        budget: GithubActivityLoadBudget,
-    ) -> Result<Vec<IssueCommentResponse>> {
-        self.fetch_paginated_array_with_budget(
-            &format!(
-                "/repos/{}/issues/{}/comments",
-                target.repository, target.number
-            ),
-            Some(budget),
-        )
-    }
     fn fetch_object<T>(&self, endpoint: &str) -> Result<T>
     where
         T: DeserializeOwned,
@@ -547,86 +385,8 @@ impl GithubReviewPollerAdapter {
         curl failure, HTTP status failure, serde shape error가 paginated array endpoint와 같은 endpoint context를 갖게 하려는
         의도다. 호출자가 object인지 array인지에 따라 진단 품질이 달라지면 polling failure를 해석하기 어렵다.
         */
-        self.fetch_object_with_budget(endpoint, None)
-    }
-
-    fn fetch_object_with_budget<T>(
-        &self,
-        endpoint: &str,
-        budget: Option<GithubActivityLoadBudget>,
-    ) -> Result<T>
-    where
-        T: DeserializeOwned,
-    {
-        let body = self.fetch_json_with_budget(endpoint, budget)?;
+        let body = self.fetch_json(endpoint)?;
         Self::parse_json(&body, endpoint)
-    }
-    #[cfg(all(test, unix))]
-    fn fetch_paginated_array<T>(&self, endpoint: &str) -> Result<Vec<T>>
-    where
-        T: DeserializeOwned,
-    {
-        /*
-        GitHub REST pagination은 한 page가 `PER_PAGE`보다 적은 item을 반환하면 끝난 것으로 본다.
-
-        Link header parsing에 의존하지 않고 curl output parsing을 JSON body로 제한하기 위한 선택이다.
-        tradeoff는 page마다 request를 하나씩 더 보내는 것이지만, PR review activity volume에서는 충분히 작고
-        fixture JSON으로 테스트하기도 단순하다.
-        */
-        self.fetch_paginated_array_with_budget(endpoint, None)
-    }
-
-    fn fetch_paginated_array_with_budget<T>(
-        &self,
-        endpoint: &str,
-        budget: Option<GithubActivityLoadBudget>,
-    ) -> Result<Vec<T>>
-    where
-        T: DeserializeOwned,
-    {
-        let mut items = Vec::new();
-        let mut aggregate_bytes = 0_usize;
-        for page in 1..=MAX_PAGINATED_PAGES {
-            let page_endpoint = format!("{endpoint}?per_page={PER_PAGE}&page={page}");
-            let body = self.fetch_json_with_budget(&page_endpoint, budget)?;
-            aggregate_bytes = aggregate_bytes
-                .checked_add(body.len())
-                .filter(|total| *total <= MAX_PAGINATED_RESPONSE_BYTES)
-                .ok_or_else(|| {
-                    anyhow!(
-                        "GitHub pagination response exceeded the aggregate {} byte limit for {endpoint}",
-                        MAX_PAGINATED_RESPONSE_BYTES
-                    )
-                })?;
-            let page_items: Vec<T> = Self::parse_json(&body, &page_endpoint)?;
-            let count = page_items.len();
-            if count > PER_PAGE {
-                bail!(
-                    "GitHub pagination returned {count} items for a {PER_PAGE}-item page at {page_endpoint}"
-                );
-            }
-            let item_count = items
-                .len()
-                .checked_add(count)
-                .filter(|total| *total <= MAX_PAGINATED_ITEMS)
-                .ok_or_else(|| {
-                    anyhow!(
-                        "GitHub pagination exceeded the {MAX_PAGINATED_ITEMS}-item limit for {endpoint}"
-                    )
-                })?;
-            items.reserve(item_count - items.len());
-            items.extend(page_items);
-            if count < PER_PAGE {
-                return Ok(items);
-            }
-        }
-        bail!(
-            "GitHub pagination remained full after {MAX_PAGINATED_PAGES} pages for {endpoint}; refusing an incomplete activity snapshot"
-        )
-    }
-    #[cfg(all(test, unix))]
-    fn fetch_json(&self, endpoint: &str) -> Result<String> {
-        self.fetch_json_with_budget(endpoint, None)
     }
 
     pub(super) fn fetch_validation_response(
@@ -708,11 +468,7 @@ impl GithubReviewPollerAdapter {
         parse_validation_http_response(&output.stdout, Utc::now())
     }
 
-    fn fetch_json_with_budget(
-        &self,
-        endpoint: &str,
-        budget: Option<GithubActivityLoadBudget>,
-    ) -> Result<String> {
+    fn fetch_json(&self, endpoint: &str) -> Result<String> {
         /*
         persistent HTTP client 대신 curl을 사용해 adapter dependency를 가볍게 유지하고 repository shell automation과 실행 방식을 맞춘다.
         timeout flag는 TUI contract의 일부다.
@@ -726,19 +482,13 @@ impl GithubReviewPollerAdapter {
         let authorization = format!("Authorization: Bearer {}", self.token);
         let user_agent = format!("User-Agent: {}", self.user_agent);
         let api_version = format!("X-GitHub-Api-Version: {}", GITHUB_API_VERSION);
-        let request_timeout = match budget {
-            Some(budget) => self
-                .subprocess_timeout
-                .min(budget.remaining(&format!("requesting {endpoint}"))?),
-            None => self.subprocess_timeout,
-        };
         let output = self
             .run_curl_process(
                 &url,
                 &api_version,
                 &authorization,
                 &user_agent,
-                request_timeout,
+                self.subprocess_timeout,
             )
             .with_context(|| format!("failed to run {} for {url}", self.curl_path))?;
         if !output.status.success() {
@@ -896,96 +646,6 @@ impl GithubReviewPollerAdapter {
         */
         serde_json::from_str(body)
             .with_context(|| format!("failed to parse GitHub response for {endpoint}"))
-    }
-    fn to_snapshot(
-        target: &GithubPullRequestTarget,
-        pull_request: PullRequestResponse,
-        reviews: Vec<PullRequestReviewResponse>,
-        review_comments: Vec<PullRequestReviewCommentResponse>,
-        issue_comments: Vec<IssueCommentResponse>,
-    ) -> GithubPullRequestActivitySnapshot {
-        /*
-        GitHub는 PR activity를 review submission, inline review comment, issue comment endpoint로 나눠 제공한다.
-        domain service는 이전 snapshot과 비교할 하나의 activity stream을 원하므로, adapter가 endpoint-specific DTO를 먼저
-        domain event shape로 합친다. sort는 모든 event kind가 같은 domain shape가 된 뒤에만 수행해 timestamp 기준 ordering을
-        endpoint 종류와 분리한다.
-        */
-        let mut events = reviews
-            .into_iter()
-            .filter_map(Self::to_review_event)
-            .collect::<Vec<_>>();
-        events.extend(
-            review_comments
-                .into_iter()
-                .map(Self::to_review_comment_event)
-                .collect::<Vec<_>>(),
-        );
-        events.extend(
-            issue_comments
-                .into_iter()
-                .map(Self::to_issue_comment_event)
-                .collect::<Vec<_>>(),
-        );
-        let mut snapshot = GithubPullRequestActivitySnapshot {
-            target: target.clone(),
-            title: pull_request.title,
-            url: pull_request.html_url,
-            head_branch: pull_request.head.ref_name,
-            base_branch: pull_request.base.ref_name,
-            events,
-        };
-        snapshot.sort_events();
-        snapshot
-    }
-    fn to_review_event(
-        review: PullRequestReviewResponse,
-    ) -> Option<GithubPullRequestActivityEvent> {
-        /*
-        pending review는 submitted timestamp가 없고 아직 public review activity가 아니다.
-        이를 건너뛰면 PR timeline 자체가 operator에게 보여주지 않는 draft review state를 poller가 새 활동처럼 알리는 일을 막는다.
-        submitted_at이 있는 review만 domain event가 된다.
-        */
-        let submitted_at = review.submitted_at?;
-
-        Some(GithubPullRequestActivityEvent {
-            id: review.id,
-            kind: GithubPullRequestActivityKind::Review,
-            submitted_at,
-            author_login: review
-                .user
-                .map(|user| user.login)
-                .unwrap_or_else(|| "github".to_string()),
-            body: review.body.unwrap_or_default(),
-            state: Some(review.state),
-            url: review.html_url,
-            path: None,
-        })
-    }
-    fn to_review_comment_event(
-        comment: PullRequestReviewCommentResponse,
-    ) -> GithubPullRequestActivityEvent {
-        GithubPullRequestActivityEvent {
-            id: comment.id,
-            kind: GithubPullRequestActivityKind::ReviewComment,
-            submitted_at: comment.updated_at,
-            author_login: comment.user.login,
-            body: comment.body,
-            state: None,
-            url: comment.html_url,
-            path: Some(comment.path),
-        }
-    }
-    fn to_issue_comment_event(comment: IssueCommentResponse) -> GithubPullRequestActivityEvent {
-        GithubPullRequestActivityEvent {
-            id: comment.id,
-            kind: GithubPullRequestActivityKind::IssueComment,
-            submitted_at: comment.updated_at,
-            author_login: comment.user.login,
-            body: comment.body,
-            state: None,
-            url: comment.html_url,
-            path: None,
-        }
     }
 }
 
@@ -1401,84 +1061,6 @@ fn curl_config_string_literal(value: &str) -> String {
 
 fn is_transient_curl_spawn_error(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(26))
-}
-
-impl GithubReviewPollerPort for GithubReviewPollerAdapter {
-    fn load_pull_request_activity(
-        &self,
-        target: &GithubPullRequestTarget,
-    ) -> Result<GithubPullRequestActivitySnapshot> {
-        /*
-        activity load는 의도적으로 full refresh다.
-        이전 snapshot과의 diffing은 application service가 맡고, adapter는 각 poll을 stateless하게 유지한다.
-        매번 GitHub에서 PR header와 세 activity endpoint를 다시 읽어 authoritative PR timeline snapshot을 재구성한다.
-        */
-        let budget = GithubActivityLoadBudget::new();
-        let pull_request = self.fetch_pull_request_details(target, budget)?;
-        let reviews = self.fetch_pull_request_reviews(target, budget)?;
-        let review_comments = self.fetch_review_comments(target, budget)?;
-        let issue_comments = self.fetch_issue_comments(target, budget)?;
-        Ok(Self::to_snapshot(
-            target,
-            pull_request,
-            reviews,
-            review_comments,
-            issue_comments,
-        ))
-    }
-}
-
-/*
-private GitHub REST response DTO들이다.
-
-이 struct들은 domain snapshot을 만들기 위해 필요한 field만 모델링한다.
-private로 유지하면 GitHub JSON field name, nullable detail, endpoint별 payload 차이가 application-layer contract로 새지 않는다.
-*/
-#[derive(Debug, Clone, Deserialize)]
-struct PullRequestResponse {
-    title: String,
-    html_url: String,
-    head: PullRequestBranchRef,
-    base: PullRequestBranchRef,
-}
-#[derive(Debug, Clone, Deserialize)]
-struct PullRequestLocatorResponse {
-    number: u64,
-}
-#[derive(Debug, Clone, Deserialize)]
-struct PullRequestBranchRef {
-    #[serde(rename = "ref")]
-    ref_name: String,
-}
-#[derive(Debug, Clone, Deserialize)]
-struct PullRequestReviewResponse {
-    id: u64,
-    body: Option<String>,
-    state: String,
-    submitted_at: Option<String>,
-    html_url: String,
-    user: Option<GitHubUser>,
-}
-#[derive(Debug, Clone, Deserialize)]
-struct PullRequestReviewCommentResponse {
-    id: u64,
-    body: String,
-    updated_at: String,
-    html_url: String,
-    path: String,
-    user: GitHubUser,
-}
-#[derive(Debug, Clone, Deserialize)]
-struct IssueCommentResponse {
-    id: u64,
-    body: String,
-    updated_at: String,
-    html_url: String,
-    user: GitHubUser,
-}
-#[derive(Debug, Clone, Deserialize)]
-struct GitHubUser {
-    login: String,
 }
 
 #[test]

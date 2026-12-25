@@ -77,7 +77,6 @@ use crate::application::port::outbound::dots_port::DotsPort;
 use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamPort;
 use crate::application::port::outbound::github_automation_port::GithubAutomationPort;
 use crate::application::port::outbound::github_pr_validation_port::GithubPrValidationPort;
-use crate::application::port::outbound::github_review_poller_port::GithubReviewPollerPort;
 use crate::application::port::outbound::issue_automation_restart_registry_port::IssueAutomationRestartEntry;
 use crate::application::port::outbound::kernel_event_log_port::KernelEventLogPort;
 use crate::application::port::outbound::parallel_agent_profile_repository_port::ParallelAgentProfileRepositoryPort;
@@ -97,14 +96,12 @@ use crate::application::service::admin_debug_harness::AdminDebugHarnessService;
 use crate::application::service::app_server_prompt_log_query::AppServerPromptLogQueryService;
 use crate::application::service::conversation_service::ConversationService;
 use crate::application::service::git_graph::GitGraphService;
-use crate::application::service::github_review_poller_service::GithubReviewPollerService;
 use crate::application::service::mcp_hub::McpHubService;
 use crate::application::service::parallel_agent_profile::ParallelAgentProfileService;
 use crate::application::service::parallel_mode::admin::ParallelModeAdminService;
 use crate::application::service::parallel_mode::{
     ParallelModeService, PrValidationSchedulerConfig, PrValidationSchedulerRuntime,
     PrValidationSchedulerService, control_plane::ParallelModeControlPlaneComposition,
-    parallel_mode_integration_branch_for_repo,
 };
 use crate::application::service::planning::{
     PlanningAdminFacadeService, PlanningControlFacadeService, PlanningControlService,
@@ -119,7 +116,6 @@ use crate::application::service::startup_service::StartupService;
 use crate::application::service::stored_command::StoredCommandService;
 use crate::application::service::task_verification::TaskVerificationHandle;
 use crate::application::service::work_context::WorkContextService;
-use crate::core::app::{GithubReviewPollingSetupMode, GithubReviewPollingSetupRequest};
 use crate::domain::github_review::GithubPullRequestTarget;
 use crate::kernel::native_client_runtime::NativeClientRuntime;
 
@@ -1413,7 +1409,6 @@ impl NativeApplicationAssembly {
             self.session,
             self.conversation,
             self.parallel,
-            load_github_review_polling_setup,
         );
         (runtime, self.issue_work_steering)
     }
@@ -1496,46 +1491,6 @@ fn maintain_prompt_logs_best_effort(workspace_dir: &str, capture_enabled: bool) 
     }
 }
 
-fn load_github_review_polling_setup(
-    request: &GithubReviewPollingSetupRequest,
-) -> Result<Option<(GithubPullRequestTarget, GithubReviewPollerService)>> {
-    let workspace = Path::new(&request.workspace_directory);
-    match &request.mode {
-        GithubReviewPollingSetupMode::Explicit { target } => {
-            let service = build_github_review_poller_service(workspace)?;
-            Ok(Some((target.clone(), service)))
-        }
-        GithubReviewPollingSetupMode::Discover => {
-            let integration_branch = parallel_mode_integration_branch_for_repo(
-                &GitParallelModeRuntimeAdapter::new(),
-                &request.workspace_directory,
-            )
-            .map_err(anyhow::Error::msg)?;
-            discover_github_review_poller_service_for_current_branch(workspace, &integration_branch)
-        }
-    }
-}
-
-fn build_github_review_poller_service(repo_root: &Path) -> Result<GithubReviewPollerService> {
-    let adapter = GithubReviewPollerAdapter::from_local_github_credentials(repo_root)?;
-    Ok(compose_pr_review_poller(repo_root, adapter))
-}
-
-fn discover_github_review_poller_service_for_current_branch(
-    repo_root: &Path,
-    base_branch: &str,
-) -> Result<Option<(GithubPullRequestTarget, GithubReviewPollerService)>> {
-    let adapter = match GithubReviewPollerAdapter::from_local_github_credentials(repo_root) {
-        Ok(adapter) => adapter,
-        Err(_) => return Ok(None),
-    };
-    let Some(target) = adapter.find_open_pull_request_for_current_branch(repo_root, base_branch)?
-    else {
-        return Ok(None);
-    };
-    Ok(Some((target, compose_pr_review_poller(repo_root, adapter))))
-}
-
 pub(crate) fn pr_review_settings(repo_root: &Path) -> Result<PrReviewSettings> {
     use crate::adapter::outbound::db::sqlite_pr_review_journal::ReviewJournal;
     let repository = GithubReviewPollerAdapter::review_repository(repo_root)?;
@@ -1597,19 +1552,6 @@ pub(crate) fn query_pr_review(
             }
         }
     })
-}
-
-fn compose_pr_review_poller(
-    repo_root: &Path,
-    adapter: GithubReviewPollerAdapter,
-) -> GithubReviewPollerService {
-    let adapter = Arc::new(adapter);
-    let port: Arc<dyn GithubReviewPollerPort> = adapter.clone();
-    let service = GithubReviewPollerService::new(port);
-    match compose_pr_review(repo_root, adapter) {
-        Some(review) => service.with_pr_review(review),
-        None => service,
-    }
 }
 
 fn compose_pr_review(

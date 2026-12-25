@@ -1,12 +1,10 @@
 use super::*;
 use crate::adapter::outbound::db::sqlite_pr_review_journal::ReviewJournal;
-use crate::application::port::outbound::github_review_poller_port::GithubReviewPollerPort;
 use crate::application::port::outbound::pr_review_port::{
     CommentReservation, DefensivePrReviewBackend, PrReviewGithubPort, PrReviewJournalPort,
     ReviewInput, ReviewOutput, ReviewProgress, ReviewRevision,
 };
-use crate::application::service::github_review_poller_service::GithubReviewPollerService;
-use crate::domain::github_review::{GithubPullRequestActivitySnapshot, GithubPullRequestTarget};
+use crate::domain::github_review::GithubPullRequestTarget;
 use crate::domain::pr_review::{ReviewMode, ReviewRecord, StoredPrReview};
 use anyhow::{Result, ensure};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -25,22 +23,6 @@ struct SyntheticGithub {
     fail_diffs: AtomicUsize,
     /// The number of the revision read that fails. Zero fails none.
     failed_read: AtomicUsize,
-}
-
-impl GithubReviewPollerPort for SyntheticGithub {
-    fn load_pull_request_activity(
-        &self,
-        target: &GithubPullRequestTarget,
-    ) -> Result<GithubPullRequestActivitySnapshot> {
-        Ok(GithubPullRequestActivitySnapshot {
-            target: target.clone(),
-            title: "Synthetic PR".into(),
-            url: String::new(),
-            head_branch: "feature".into(),
-            base_branch: "main".into(),
-            events: vec![],
-        })
-    }
 }
 
 impl PrReviewGithubPort for SyntheticGithub {
@@ -230,11 +212,10 @@ fn a_finished_review_survives_a_failed_read_of_the_revision() {
 fn on_creates_then_updates_one_comment() {
     let f = Fixture::new(false);
     f.journal().set_mode("acme/widget", ReviewMode::On).unwrap();
-    let poller = GithubReviewPollerService::new(f.github.clone()).with_pr_review(f.service(true));
-    let first = poller.poll(&f.target, None).unwrap();
-    poller.poll(&f.target, Some(&first.next_state)).unwrap();
+    f.service(true).poll(&f.target).unwrap();
+    f.service(true).poll(&f.target).unwrap();
     *f.github.head.lock().unwrap() = NEXT;
-    poller.poll(&f.target, Some(&first.next_state)).unwrap();
+    f.service(true).poll(&f.target).unwrap();
     assert_eq!(*f.github.writes.lock().unwrap(), vec![None, Some(10)]);
 }
 

@@ -73,8 +73,6 @@ pub mod issue_template_source_port;
 pub mod github_automation_port;
 // GitHub PR validation port는 review/CI/merge 관찰 snapshot의 read-only 계약을 정의한다.
 pub mod github_pr_validation_port;
-// GitHub review poller port는 review thread 조회와 상태 수집 계약을 정의한다.
-pub mod github_review_poller_port;
 pub mod pr_creation_offer_port;
 pub mod pr_review_port;
 // review center repository port는 approval/review inbox와 history truth를 읽고 쓰는 저장소 경계다.

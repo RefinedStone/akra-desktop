@@ -5,7 +5,6 @@ use super::conversation_turn_reducer::{
     ConversationLoadAdmission, ConversationTurnFeatureReducer, LoadedConversationStreamIdentity,
     StopEffectIntent,
 };
-use super::github_review_reducer::{GithubReviewFeatureReducer, GithubReviewPollingSetupAdmission};
 use super::planning_reducer::{ManualPromptCompletionDisposition, PlanningFeatureReducer};
 use super::session_reducer::{SessionCatalogLoadReduction, SessionFeatureReducer};
 use super::startup_reducer::StartupFeatureReducer;
@@ -39,7 +38,6 @@ pub(in crate::core) struct CoreController {
     session_feature: SessionFeatureReducer,
     conversation_turn: ConversationTurnFeatureReducer,
     planning: PlanningFeatureReducer,
-    github_review: GithubReviewFeatureReducer,
 }
 
 impl CoreController {
@@ -57,7 +55,6 @@ impl CoreController {
             session_feature: SessionFeatureReducer::new(),
             conversation_turn,
             planning: PlanningFeatureReducer::new(),
-            github_review: GithubReviewFeatureReducer::new(),
         }
     }
 
@@ -67,14 +64,6 @@ impl CoreController {
 
     fn shared_snapshot(&self) -> Arc<AppSnapshot> {
         self.state.shared_snapshot()
-    }
-
-    /// core 의 다음 시계 일(`Tick` 이 할 일)의 마감 시각이다 (plan 19 Q3-4). 지금은 GitHub 리뷰 폴링뿐이다.
-    pub(in crate::core) fn next_deadline(
-        &self,
-        now: std::time::Instant,
-    ) -> Option<std::time::Instant> {
-        self.github_review.next_deadline(now)
     }
 
     /// 호스트가 다음에 할 턴 뒤 일이다 (plan 19 Q2-2, Q2-3). 스냅샷을 복사하지 않는다.
@@ -112,16 +101,6 @@ impl CoreController {
                 }
                 None => false,
             }
-    }
-
-    /// 시작 점검이 성공해 계속할 수 있으면 그 작업 공간이다 (plan 18 K2-6). 전체 스냅샷을 복사하지 않는다.
-    pub(in crate::core) fn startup_ready_workspace(&self) -> Option<String> {
-        match &self.state.shared_snapshot().startup {
-            super::StartupSnapshot::Ready(ready) if ready.can_continue => {
-                Some(ready.workspace_path.clone())
-            }
-            _ => None,
-        }
     }
 
     /// core 에 끝나지 않은 일이 있다 (plan 18 K3-5). 어느 thread 의 턴·승인·자동 후속·평가, 또는 planning 작업이다.
@@ -525,39 +504,7 @@ impl CoreController {
             CoreInput::Command(AppCommand::RestoreQueuedThreadPrompts(prompts)) => {
                 self.restore_queued_thread_prompts(prompts)
             }
-            CoreInput::Command(AppCommand::SetupGithubReviewPolling(request)) => {
-                let GithubReviewPollingSetupAdmission::Started { correlation } =
-                    self.github_review.begin_setup(request.clone())
-                else {
-                    return self.unchanged_outcome();
-                };
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::GithubReviewPollingSetupStarted {
-                        correlation: correlation.clone(),
-                    }],
-                    effects: vec![CoreEffect::SetupGithubReviewPolling {
-                        correlation,
-                        request,
-                    }],
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::Tick { now } => {
-                let Some(admission) = self.github_review.tick(now) else {
-                    return self.unchanged_outcome();
-                };
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::GithubReviewPollStarted {
-                        correlation: admission.correlation.clone(),
-                    }],
-                    effects: vec![CoreEffect::PollGithubReview {
-                        setup_correlation: admission.setup_correlation,
-                        correlation: admission.correlation,
-                        previous_state: admission.previous_state,
-                    }],
-                    snapshot: self.shared_snapshot(),
-                }
-            }
+            CoreInput::Tick => self.unchanged_outcome(),
             CoreInput::Command(AppCommand::SetConversationTurnOptions(turn_options)) => {
                 self.conversation_turn.set_turn_options(turn_options);
                 self.unchanged_outcome()
@@ -870,40 +817,6 @@ impl CoreController {
                 CoreDispatchOutcome {
                     events,
                     effects,
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::EffectCompleted(
-                CoreEffectCompletion::GithubReviewPollingSetupCompleted {
-                    correlation,
-                    result,
-                },
-            ) => {
-                let Some(result) = self.github_review.complete_setup(&correlation, result) else {
-                    return self.unchanged_outcome();
-                };
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::GithubReviewPollingSetupCompleted {
-                        correlation,
-                        result,
-                    }],
-                    effects: Vec::new(),
-                    snapshot: self.shared_snapshot(),
-                }
-            }
-            CoreInput::EffectCompleted(CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation,
-                result,
-            }) => {
-                let Some(result) = self.github_review.complete_poll(&correlation, result) else {
-                    return self.unchanged_outcome();
-                };
-                CoreDispatchOutcome {
-                    events: vec![AppEvent::GithubReviewPollCompleted {
-                        correlation,
-                        result,
-                    }],
-                    effects: Vec::new(),
                     snapshot: self.shared_snapshot(),
                 }
             }
@@ -2070,12 +1983,9 @@ mod tests {
     use crate::core::app::{
         ApprovalAuthorityPhase, ApprovalReviewPersistenceCorrelation, AutoFollowPhase,
         ConversationReadySnapshot, ConversationSnapshot, CorePromptOrigin,
-        GithubReviewPollCorrelation, GithubReviewPollingSetupCorrelation,
-        GithubReviewPollingSetupMode, GithubReviewPollingSetupRequest,
-        GithubReviewPollingSetupResult, ManualPromptPreparationAdmission,
-        ManualPromptPreparationIntent, PlanningDoctorSnapshot, PlanningRuntimeRefreshCorrelation,
-        PlanningRuntimeRefreshSnapshot, PlanningWorkspaceResetIntent,
-        PlanningWorkspaceResetSnapshot, PlanningWorkspaceResetTarget,
+        ManualPromptPreparationAdmission, ManualPromptPreparationIntent, PlanningDoctorSnapshot,
+        PlanningRuntimeRefreshCorrelation, PlanningRuntimeRefreshSnapshot,
+        PlanningWorkspaceResetIntent, PlanningWorkspaceResetSnapshot, PlanningWorkspaceResetTarget,
         SessionCatalogLoadCorrelation, SessionCatalogReadySnapshot, SessionCatalogSnapshot,
         TurnSubmissionRequest,
     };
@@ -2095,10 +2005,6 @@ mod tests {
         ConversationItemKind, ConversationItemLifecycleConsistency,
         ConversationItemLifecycleObservation, ConversationItemLifecyclePhase,
         ConversationItemLifecycleSource, ConversationItemOutcome,
-    };
-    use crate::domain::github_review::{
-        GithubPullRequestActivitySnapshot, GithubPullRequestPollResult, GithubPullRequestPollState,
-        GithubPullRequestTarget,
     };
     use crate::domain::parallel_mode::{ParallelModeReadinessSnapshot, ParallelModeReadinessState};
     use crate::domain::planning::{
@@ -5140,359 +5046,6 @@ mod tests {
             request_identity: approval_identity("approval-1"),
             decision: ConversationApprovalDecision::Accept,
         }));
-    }
-
-    #[test]
-    fn github_review_setup_coalesces_and_completes_before_first_poll() {
-        let mut controller = CoreController::new();
-        let target = GithubPullRequestTarget::new("acme/widgets", 42);
-        let request = github_review_setup_request("/workspace-a", target.clone());
-        let correlation = GithubReviewPollingSetupCorrelation::new(1, "/workspace-a");
-
-        let setup = controller.handle_input(CoreInput::Command(
-            AppCommand::SetupGithubReviewPolling(request.clone()),
-        ));
-        assert_eq!(
-            setup.events,
-            vec![AppEvent::GithubReviewPollingSetupStarted {
-                correlation: correlation.clone(),
-            }]
-        );
-        assert_eq!(
-            setup.effects,
-            vec![CoreEffect::SetupGithubReviewPolling {
-                correlation: correlation.clone(),
-                request: request.clone(),
-            }]
-        );
-        let duplicate = controller.handle_input(CoreInput::Command(
-            AppCommand::SetupGithubReviewPolling(request),
-        ));
-        assert!(duplicate.events.is_empty());
-        assert!(duplicate.effects.is_empty());
-
-        let early_poll = controller.handle_input(github_review_tick());
-        assert!(early_poll.events.is_empty());
-        assert!(early_poll.effects.is_empty());
-
-        let completion = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollingSetupCompleted {
-                correlation: correlation.clone(),
-                result: Ok(GithubReviewPollingSetupResult::Active {
-                    target: target.clone(),
-                }),
-            },
-        ));
-        assert!(matches!(
-            completion.events.as_slice(),
-            [AppEvent::GithubReviewPollingSetupCompleted {
-                correlation: completed,
-                result: Ok(GithubReviewPollingSetupResult::Active { target: completed_target }),
-            }] if completed == &correlation && completed_target == &target
-        ));
-
-        let started = controller.handle_input(github_review_tick());
-        let poll_correlation = GithubReviewPollCorrelation::new(1, target);
-        assert_eq!(
-            started.events,
-            vec![AppEvent::GithubReviewPollStarted {
-                correlation: poll_correlation.clone(),
-            }]
-        );
-        assert_eq!(
-            started.effects,
-            vec![CoreEffect::PollGithubReview {
-                setup_correlation: correlation,
-                correlation: poll_correlation,
-                previous_state: None,
-            }]
-        );
-
-        let duplicate = controller.handle_input(github_review_tick());
-        assert!(duplicate.events.is_empty());
-        assert!(duplicate.effects.is_empty());
-    }
-
-    #[test]
-    fn github_review_setup_aba_rejects_stale_and_duplicate_completions() {
-        let mut controller = CoreController::new();
-        let target_a = GithubPullRequestTarget::new("acme/widgets", 42);
-        let target_b = GithubPullRequestTarget::new("acme/widgets", 43);
-        let a1 = start_github_review_setup(&mut controller, "/workspace-a", target_a.clone());
-        let b2 = start_github_review_setup(&mut controller, "/workspace-b", target_b.clone());
-        let a3 = start_github_review_setup(&mut controller, "/workspace-a", target_a.clone());
-        assert_eq!(a1.generation, 1);
-        assert_eq!(b2.generation, 2);
-        assert_eq!(a3.generation, 3);
-
-        for (correlation, target) in [(a1, target_a.clone()), (b2, target_b)] {
-            let stale = controller.handle_input(CoreInput::EffectCompleted(
-                CoreEffectCompletion::GithubReviewPollingSetupCompleted {
-                    correlation,
-                    result: Ok(GithubReviewPollingSetupResult::Active { target }),
-                },
-            ));
-            assert!(stale.events.is_empty());
-            assert!(stale.effects.is_empty());
-        }
-        complete_github_review_setup(&mut controller, a3.clone(), target_a.clone());
-        let duplicate = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollingSetupCompleted {
-                correlation: a3.clone(),
-                result: Ok(GithubReviewPollingSetupResult::Disabled),
-            },
-        ));
-        assert!(duplicate.events.is_empty());
-
-        let poll = controller.handle_input(github_review_tick());
-        assert!(matches!(
-            poll.effects.as_slice(),
-            [CoreEffect::PollGithubReview {
-                setup_correlation,
-                correlation: GithubReviewPollCorrelation { target, .. },
-                previous_state: None,
-            }] if setup_correlation == &a3 && target == &target_a
-        ));
-    }
-
-    #[test]
-    fn github_review_setup_wrong_or_invalid_results_fail_closed() {
-        for (actual, expected_message) in [
-            (
-                GithubPullRequestTarget::new("other/repository", 7),
-                "GitHub review polling setup returned a different target",
-            ),
-            (
-                GithubPullRequestTarget::new("invalid", 0),
-                "GitHub review polling setup returned an invalid target",
-            ),
-        ] {
-            let mut controller = CoreController::new();
-            let expected = GithubPullRequestTarget::new("acme/widgets", 42);
-            let correlation = start_github_review_setup(&mut controller, "/workspace", expected);
-            let completed = controller.handle_input(CoreInput::EffectCompleted(
-                CoreEffectCompletion::GithubReviewPollingSetupCompleted {
-                    correlation,
-                    result: Ok(GithubReviewPollingSetupResult::Active { target: actual }),
-                },
-            ));
-            assert!(matches!(
-                completed.events.as_slice(),
-                [AppEvent::GithubReviewPollingSetupCompleted {
-                    result: Err(message),
-                    ..
-                }] if message == expected_message
-            ));
-            let poll = controller.handle_input(github_review_tick());
-            assert!(poll.events.is_empty());
-            assert!(poll.effects.is_empty());
-        }
-    }
-
-    #[test]
-    fn github_review_poll_success_advances_cursor_and_failure_preserves_it() {
-        let mut controller = CoreController::new();
-        let target = GithubPullRequestTarget::new("acme/widgets", 42);
-        let setup_correlation =
-            activate_github_review_setup(&mut controller, "/workspace", target.clone());
-        controller.handle_input(github_review_tick());
-        let first_correlation = GithubReviewPollCorrelation::new(1, target.clone());
-        let first_result = github_review_poll_result(&target, "2026-07-19T10:00:00Z");
-
-        let completed = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation: first_correlation.clone(),
-                result: Ok(first_result.clone()),
-            },
-        ));
-        assert_eq!(
-            completed.events,
-            vec![AppEvent::GithubReviewPollCompleted {
-                correlation: first_correlation.clone(),
-                result: Ok(first_result.clone()),
-            }]
-        );
-        let duplicate = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation: first_correlation.clone(),
-                result: Ok(first_result.clone()),
-            },
-        ));
-        assert!(duplicate.events.is_empty());
-        assert!(duplicate.effects.is_empty());
-
-        let second_correlation = GithubReviewPollCorrelation::new(2, target.clone());
-        let second = controller.handle_input(github_review_tick());
-        assert_eq!(
-            second.effects,
-            vec![CoreEffect::PollGithubReview {
-                setup_correlation: setup_correlation.clone(),
-                correlation: second_correlation.clone(),
-                previous_state: Some(first_result.next_state.clone()),
-            }]
-        );
-        let failed = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation: second_correlation,
-                result: Err("GitHub unavailable".to_string()),
-            },
-        ));
-        assert!(matches!(
-            failed.events.as_slice(),
-            [AppEvent::GithubReviewPollCompleted {
-                result: Err(message),
-                ..
-            }] if message == "GitHub unavailable"
-        ));
-
-        let third = controller.handle_input(github_review_tick());
-        assert_eq!(
-            third.effects,
-            vec![CoreEffect::PollGithubReview {
-                setup_correlation,
-                correlation: GithubReviewPollCorrelation::new(3, target),
-                previous_state: Some(first_result.next_state.clone()),
-            }]
-        );
-
-        let stale = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation: first_correlation,
-                result: Ok(first_result),
-            },
-        ));
-        assert!(stale.events.is_empty());
-        assert!(stale.effects.is_empty());
-    }
-
-    #[test]
-    fn github_review_poll_rejects_a_wrong_provider_target_without_losing_cursor() {
-        let mut controller = CoreController::new();
-        let target = GithubPullRequestTarget::new("acme/widgets", 42);
-        let setup_correlation =
-            activate_github_review_setup(&mut controller, "/workspace", target.clone());
-        controller.handle_input(github_review_tick());
-        let previous = github_review_poll_result(&target, "2026-07-19T10:00:00Z");
-        controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation: GithubReviewPollCorrelation::new(1, target.clone()),
-                result: Ok(previous.clone()),
-            },
-        ));
-        controller.handle_input(github_review_tick());
-
-        let wrong_target = GithubPullRequestTarget::new("other/repository", 7);
-        let rejected = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation: GithubReviewPollCorrelation::new(2, target.clone()),
-                result: Ok(github_review_poll_result(
-                    &wrong_target,
-                    "2026-07-19T10:01:00Z",
-                )),
-            },
-        ));
-        assert!(matches!(
-            rejected.events.as_slice(),
-            [AppEvent::GithubReviewPollCompleted {
-                result: Err(message),
-                ..
-            }] if message == "GitHub review poll provider returned a different target"
-        ));
-
-        let retried = controller.handle_input(github_review_tick());
-        assert_eq!(
-            retried.effects,
-            vec![CoreEffect::PollGithubReview {
-                setup_correlation,
-                correlation: GithubReviewPollCorrelation::new(3, target),
-                previous_state: Some(previous.next_state),
-            }]
-        );
-    }
-
-    #[test]
-    fn newer_github_review_setup_invalidates_prior_cursor_target_and_poll() {
-        let mut controller = CoreController::new();
-        let target = GithubPullRequestTarget::new("acme/widgets", 42);
-        activate_github_review_setup(&mut controller, "/workspace-a", target.clone());
-        controller.handle_input(github_review_tick());
-        let first = GithubReviewPollCorrelation::new(1, target.clone());
-        controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation: first,
-                result: Ok(github_review_poll_result(&target, "2026-07-19T10:00:00Z")),
-            },
-        ));
-        controller.handle_input(github_review_tick());
-        let superseded_poll = GithubReviewPollCorrelation::new(2, target.clone());
-
-        let setup_b = start_github_review_setup(&mut controller, "/workspace-b", target.clone());
-        let poll_before_setup = controller.handle_input(github_review_tick());
-        assert!(poll_before_setup.effects.is_empty());
-        let late_poll = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation: superseded_poll,
-                result: Ok(github_review_poll_result(&target, "2026-07-19T10:01:00Z")),
-            },
-        ));
-        assert!(late_poll.events.is_empty());
-
-        complete_github_review_setup(&mut controller, setup_b.clone(), target.clone());
-        let restarted = controller.handle_input(github_review_tick());
-        let current_poll = GithubReviewPollCorrelation::new(3, target.clone());
-        assert_eq!(
-            restarted.effects,
-            vec![CoreEffect::PollGithubReview {
-                setup_correlation: setup_b,
-                correlation: current_poll.clone(),
-                previous_state: None,
-            }]
-        );
-
-        let setup_c = start_github_review_setup(&mut controller, "/workspace-c", target.clone());
-        controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollingSetupCompleted {
-                correlation: setup_c,
-                result: Ok(GithubReviewPollingSetupResult::Disabled),
-            },
-        ));
-        let late_current = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollCompleted {
-                correlation: current_poll,
-                result: Ok(github_review_poll_result(&target, "2026-07-19T10:02:00Z")),
-            },
-        ));
-        assert!(late_current.events.is_empty());
-        let disabled_poll = controller.handle_input(github_review_tick());
-        assert!(disabled_poll.effects.is_empty());
-    }
-
-    #[test]
-    #[should_panic(expected = "GitHub review polling setup generation exhausted")]
-    fn github_review_setup_generation_panics_before_it_can_wrap() {
-        let mut controller = CoreController::new();
-        controller.github_review.exhaust_setup_generation();
-
-        controller.handle_input(CoreInput::Command(AppCommand::SetupGithubReviewPolling(
-            github_review_setup_request(
-                "/workspace",
-                GithubPullRequestTarget::new("acme/widgets", 42),
-            ),
-        )));
-    }
-
-    #[test]
-    #[should_panic(expected = "GitHub review poll generation exhausted")]
-    fn github_review_poll_generation_panics_before_it_can_wrap() {
-        let mut controller = CoreController::new();
-        activate_github_review_setup(
-            &mut controller,
-            "/workspace",
-            GithubPullRequestTarget::new("acme/widgets", 42),
-        );
-        controller.github_review.exhaust_poll_generation();
-
-        controller.handle_input(github_review_tick());
     }
 
     #[test]
@@ -10569,103 +10122,6 @@ mod tests {
             item_lifecycle: Default::default(),
         }
         .into()
-    }
-
-    fn github_review_poll_result(
-        target: &GithubPullRequestTarget,
-        latest_submitted_at: &str,
-    ) -> Box<GithubPullRequestPollResult> {
-        Box::new(GithubPullRequestPollResult {
-            snapshot: GithubPullRequestActivitySnapshot {
-                target: target.clone(),
-                title: "Review poll".to_string(),
-                url: "https://github.com/acme/widgets/pull/42".to_string(),
-                head_branch: "feature".to_string(),
-                base_branch: "prerelease".to_string(),
-                events: Vec::new(),
-            },
-            changes: Vec::new(),
-            next_state: GithubPullRequestPollState {
-                latest_submitted_at: Some(latest_submitted_at.to_string()),
-                seen_events_at_latest_timestamp: Vec::new(),
-            },
-        })
-    }
-
-    fn github_review_setup_request(
-        workspace_directory: &str,
-        target: GithubPullRequestTarget,
-    ) -> GithubReviewPollingSetupRequest {
-        GithubReviewPollingSetupRequest::new(
-            workspace_directory,
-            GithubReviewPollingSetupMode::Explicit { target },
-            std::time::Duration::from_secs(60),
-        )
-    }
-
-    // 매번 한 시간씩 앞선 시각으로 tick 한다 (plan 18 K1-1). 폴링 간격(60초)보다 길어서, 폴링할 때가 되었으면
-    // 이 tick 에서 바로 폴링한다. 예전 `AppCommand::PollGithubReview` 를 부르던 테스트의 뜻을 그대로 둔다.
-    fn github_review_tick() -> CoreInput {
-        thread_local! {
-            static TICKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-            static BASE: std::time::Instant = std::time::Instant::now();
-        }
-        let step = TICKS.with(|ticks| {
-            let step = ticks.get() + 1;
-            ticks.set(step);
-            step
-        });
-        let base = BASE.with(|base| *base);
-        CoreInput::Tick {
-            now: base + std::time::Duration::from_secs(3600) * step,
-        }
-    }
-
-    fn start_github_review_setup(
-        controller: &mut CoreController,
-        workspace_directory: &str,
-        target: GithubPullRequestTarget,
-    ) -> GithubReviewPollingSetupCorrelation {
-        let outcome =
-            controller.handle_input(CoreInput::Command(AppCommand::SetupGithubReviewPolling(
-                github_review_setup_request(workspace_directory, target),
-            )));
-        let [CoreEffect::SetupGithubReviewPolling { correlation, .. }] = outcome.effects.as_slice()
-        else {
-            panic!("setup should emit one typed effect");
-        };
-        correlation.clone()
-    }
-
-    fn complete_github_review_setup(
-        controller: &mut CoreController,
-        correlation: GithubReviewPollingSetupCorrelation,
-        target: GithubPullRequestTarget,
-    ) {
-        let outcome = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::GithubReviewPollingSetupCompleted {
-                correlation,
-                result: Ok(GithubReviewPollingSetupResult::Active { target }),
-            },
-        ));
-        assert!(matches!(
-            outcome.events.as_slice(),
-            [AppEvent::GithubReviewPollingSetupCompleted {
-                result: Ok(GithubReviewPollingSetupResult::Active { .. }),
-                ..
-            }]
-        ));
-    }
-
-    fn activate_github_review_setup(
-        controller: &mut CoreController,
-        workspace_directory: &str,
-        target: GithubPullRequestTarget,
-    ) -> GithubReviewPollingSetupCorrelation {
-        let correlation =
-            start_github_review_setup(controller, workspace_directory, target.clone());
-        complete_github_review_setup(controller, correlation.clone(), target);
-        correlation
     }
 
     fn sample_session_summary(thread_id: &str, name: &str) -> SessionSummary {
