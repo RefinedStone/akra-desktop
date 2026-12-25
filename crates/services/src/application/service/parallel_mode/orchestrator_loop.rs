@@ -476,9 +476,6 @@ pub fn dispatch_parallel_queue_pool(
             break;
         }
         let selected_profile = agent_profiles.select_available_profile(&used_agent_ids);
-        if let Some(profile) = selected_profile.as_ref() {
-            used_agent_ids.insert(profile.agent_id.clone());
-        }
         let runtime = &context.planning.runtime;
         let handoff = match selected_profile.as_ref() {
             Some(profile) => runtime.build_sub_session_task_handoff_with_agent_profile(
@@ -519,6 +516,10 @@ pub fn dispatch_parallel_queue_pool(
         };
         match service.acquire_slot_lease(workspace_directory, lease_request) {
             Ok(lease) => {
+                // A task that got no slot leaves its profile to the next task.
+                if let Some(profile) = selected_profile.as_ref() {
+                    used_agent_ids.insert(profile.agent_id.clone());
+                }
                 if !context
                     .turn_service
                     .automation_epoch_is_active(workspace_directory, epoch_id)
