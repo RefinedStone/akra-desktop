@@ -1512,7 +1512,9 @@ mod tests {
         });
         assert!(store.update(&first, &mut running, None, false).unwrap());
         let second = submit("codex-2");
-        let codex = FakeDot::answering(Delivery::Accepted, Phase::Working, None);
+        let mut codex = FakeDot::answering(Delivery::Accepted, Phase::Working, None);
+        // 준비되지 않은 backend 라서 자리가 나도 보내지 않는다. 이 시험은 확인 횟수만 센다.
+        Arc::get_mut(&mut codex).unwrap().health = Some("codex_unavailable");
         let service = Service::new(Delegations {
             codex: codex.clone(),
             ..Delegations::default()
@@ -1525,6 +1527,19 @@ mod tests {
             store.find(&second.id).unwrap().unwrap().state,
             State::Queued
         );
+
+        // 자리가 나면 다음 주기에 확인한다.
+        let holding = store.find(&first.id).unwrap().unwrap();
+        let mut finished = holding.clone();
+        finished.state = State::Succeeded;
+        finished.attempts[0].phase = Phase::Complete;
+        assert!(
+            store
+                .update(&holding, &mut finished, Some("result"), false)
+                .unwrap()
+        );
+        service.reconcile(&store).await.unwrap();
+        assert_eq!(codex.checked.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
