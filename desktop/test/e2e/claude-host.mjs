@@ -286,9 +286,14 @@ try {
   check("a waiting approval of Claude is announced", (await notices(1)).at(-1) === "Terminal 0: 승인을 기다립니다.");
   gateway.sendAppServerNotification("serverRequest/resolved", { threadId: background, requestId: "claude-approval-2" }, HOST);
   await mark("진행 중");
+  setStatus("systemError");
+  await mark("실패");
+  check("a failed turn of Claude is announced", (await notices(2)).at(-1) === "Terminal 0: 턴이 실패했습니다.");
+  setStatus("active");
+  await mark("진행 중");
   setStatus("idle");
   await mark("읽지 않음");
-  check("the end of a turn of Claude is announced", (await notices(2)).at(-1) === "Terminal 0: 턴이 끝났습니다.");
+  check("the end of a turn of Claude is announced", (await notices(3)).at(-1) === "Terminal 0: 턴이 끝났습니다.");
   check("the app knows that nothing works", (await app.evaluate(() => globalThis.working.at(-1)))?.[0] === false);
   await page.evaluate(() => window.notices.at(-1).onclick());
   await page.getByText("Changed a.txt").waitFor({ timeout: 10_000 });
