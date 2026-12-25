@@ -141,8 +141,15 @@
   border-radius: var(--radius-s);
 }
 
+/* 글자가 커서 자리가 모자라면 Codex 의 버전이 먼저 준다. 전체는 풍선 도움말에 있다. */
+.codex-version {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .approvals {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   /* CSS zoom 은 vh 에도 곱한다. 본문 배율로 나누어 창 높이의 55% 로 둔다. */
   max-height: calc(55vh / var(--area-zoom, 1));
