@@ -468,7 +468,7 @@ export async function executeGitFilePlan(plan: GitFilePlan): Promise<GitActionRe
 }
 
 /** 파일을 VS Code 로 여는 주소이다. 드라이브 문자(`C:`)는 그대로 두고 나머지 구간만 인코딩한다. */
-export function editorUrl(target: string): string {
+export function editorUrl(target: string, line?: number): string {
   const parts = target.split(/[\\/]/);
-  return `vscode://file/${parts.map((part, index) => (index === 0 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part))).join("/")}`;
+  return `vscode://file/${parts.map((part, index) => (index === 0 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part))).join("/")}${line ? `:${line}` : ""}`;
 }

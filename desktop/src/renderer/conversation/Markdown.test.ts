@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { OpenAnswerFileContext } from "./answerFile";
 import { Markdown } from "./Markdown";
 
 const render = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }));
@@ -19,6 +20,13 @@ describe("Markdown", () => {
     expect(html).toContain('href="https://example.com"');
     expect(html).toContain('target="_blank"');
     expect(html).toContain('rel="noreferrer"');
+  });
+
+  it("renders a file link as a link only where the file can be opened", () => {
+    const link = createElement(Markdown, { text: "[app.ts](/C:/work/app.ts:12) [run](javascript:alert(1)) [mail](mailto:a@example.com)" });
+    expect(renderToStaticMarkup(link)).toBe('<div class="markdown"><p><span title="C:/work/app.ts:12" data-file="C:/work/app.ts">app.ts</span> run mail</p></div>');
+    const local = renderToStaticMarkup(createElement(OpenAnswerFileContext.Provider, { value: () => undefined }, link));
+    expect(local).toContain('<a href="#" title="C:/work/app.ts:12" data-file="C:/work/app.ts"');
   });
 
   it("does not render raw HTML from the model", () => {

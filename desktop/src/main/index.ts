@@ -53,6 +53,7 @@ import { isDotsCloudEnabled, setDotsCloudEnabled } from "./dotsSettings";
 import { readBranchSummary, readCommitDiff, readGitHubRepository } from "./gitBranch";
 import { executePullRequest, executePush, planPullRequest, planPush } from "./gitPublish";
 import { executeGitHunkPlan, planGitHunkAction, readGitHunks } from "./gitHunks";
+import { resolveAnswerFile } from "./answerFile";
 import { editorUrl, executeGitFilePlan, planGitFileAction, readGitFileDiff, readGitStatus, resolveGitFile } from "./gitStatus";
 import { readGitDiffContext } from "./gitDiffContext";
 import { readGitHubSummary, readProject, readReviewPrompt } from "./githubService";
@@ -864,14 +865,22 @@ ipcMain.handle(IPC_CHANNELS.gitCreatePullRequest, async (event, cwd: unknown, dr
 // shortcut: 편집기는 VS Code 주소(`vscode://file/…`)로만 연다. 다른 편집기는 앱 안 편집(P-12)이나 설정이 생기면 더한다.
 ipcMain.handle(IPC_CHANNELS.storageReveal, (_event, request: unknown) => revealStoragePath(request, path => shell.showItemInFolder(path)));
 ipcMain.handle(IPC_CHANNELS.gitOpenFile, async (_event, cwd: unknown, path: unknown) => {
-  const target = await resolveGitFile(cwd, path);
+  await openInEditor(await resolveGitFile(cwd, path));
+});
+ipcMain.handle(IPC_CHANNELS.openAnswerFile, async (_event, folder: unknown, path: unknown, line: unknown) => {
+  const file = await resolveAnswerFile(folder, path, line);
+  if (file.editor) await openInEditor(file.target, file.line);
+  else shell.showItemInFolder(file.target);
+});
+
+async function openInEditor(target: string, line?: number): Promise<void> {
   // 처리기가 없으면 OS 가 앱 선택 창을 띄우고 `openExternal` 은 성공으로 끝난다. 그래서 먼저 등록 여부를 본다.
   if (!app.getApplicationNameForProtocol("vscode://")) {
     shell.showItemInFolder(target);
     return;
   }
-  await shell.openExternal(editorUrl(target)).catch(() => shell.showItemInFolder(target));
-});
+  await shell.openExternal(editorUrl(target, line)).catch(() => shell.showItemInFolder(target));
+}
 
 
 /** 앱 소유 창의 요청과 native 확인만 중계한다. main과 renderer는 프로토콜/증거를 받지 않는다. */

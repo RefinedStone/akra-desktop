@@ -23,6 +23,8 @@ export interface ConversationMenuTarget {
   code: string | null;
   /** 누른 자리의 링크 주소이다. 운영체제 메뉴의 링크 복사를 대신한다. */
   link: string | null;
+  /** 누른 자리의 파일 링크가 가리키는 경로이다. */
+  file?: string | null;
 }
 
 /** 메뉴를 열 자리의 정보를 모은다. 대화 밖이면 null 이다. */
@@ -40,7 +42,8 @@ export function conversationMenuTarget(event: { clientX: number; clientY: number
     questionEdit: message?.querySelector<HTMLButtonElement>(".message-edit") ?? null,
     turnId: target.closest<HTMLElement>('[data-turn-id]:not([data-status="inProgress"])')?.dataset.turnId ?? null,
     code: target.closest("pre")?.textContent ?? null,
-    link: target.closest<HTMLAnchorElement>("a[href]")?.href || null,
+    link: target.closest<HTMLAnchorElement>("a[href]:not([data-file])")?.href || null,
+    file: target.closest<HTMLElement>("[data-file]")?.dataset.file ?? null,
   };
 }
 
@@ -68,7 +71,7 @@ export function ConversationMenu({ target, onQuote, onFind, onFork, onDraftTask,
       <button type="button" role="menuitem" data-testid={testId} onClick={() => { onClose(); action(); }}>{label}</button>
     </li>
   );
-  const { selection, messageCopy, questionEdit, turnId = null, code, link } = target;
+  const { selection, messageCopy, questionEdit, turnId = null, code, link, file } = target;
   return (
     <ul ref={menu} className="conversation-menu" role="menu" onKeyDown={(event) => {
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
@@ -84,6 +87,7 @@ export function ConversationMenu({ target, onQuote, onFind, onFork, onDraftTask,
       {selection && onQuote && item("선택한 글 인용", "conversation-menu-quote", () => onQuote(selection))}
       {selection && item("선택한 글 복사", "conversation-menu-copy-selection", () => copyText(selection, "선택한 글을 복사했습니다"))}
       {link && item("링크 주소 복사", "conversation-menu-copy-link", () => copyText(link, "링크 주소를 복사했습니다"))}
+      {file && item("파일 경로 복사", "conversation-menu-copy-file", () => copyText(file, "파일 경로를 복사했습니다"))}
       {messageCopy && item("메시지 복사", "conversation-menu-copy-message", () => messageCopy.click())}
       {code !== null && item("코드 복사", "conversation-menu-copy-code", () => copyText(code, "코드를 복사했습니다"))}
       {item("대화 안 찾기", "conversation-menu-find", onFind)}

@@ -213,6 +213,7 @@ describe("git file actions", () => {
   it("builds the editor address without encoding the drive letter", () => {
     expect(editorUrl("C:\\work\\my app\\한글.ts")).toBe("vscode://file/C:/work/my%20app/%ED%95%9C%EA%B8%80.ts");
     expect(editorUrl("/home/me/a#b.ts")).toBe("vscode://file//home/me/a%23b.ts");
+    expect(editorUrl("C:\\work\\a.ts", 12)).toBe("vscode://file/C:/work/a.ts:12");
   });
 
   it("stages, unstages and discards one file and leaves the other files alone", async () => {

@@ -102,6 +102,9 @@ const bridge: AkraBridge = {
   gitOpenFile(cwd: string, path: string): Promise<void> {
     return invoke(IPC_CHANNELS.gitOpenFile, cwd, path) as Promise<void>;
   },
+  openAnswerFile(folder: string, path: string, line: number | null): Promise<void> {
+    return invoke(IPC_CHANNELS.openAnswerFile, folder, path, line) as Promise<void>;
+  },
   openIssueAutomationPolicyFile(request: IssueAutomationPolicyFileRequest): Promise<void> {
     return invoke(IPC_CHANNELS.issueAutomationPolicyOpenFile, request) as Promise<void>;
   },
