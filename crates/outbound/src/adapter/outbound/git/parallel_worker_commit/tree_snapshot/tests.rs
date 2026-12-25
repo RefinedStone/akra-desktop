@@ -177,6 +177,52 @@ fn dirty_snapshot_matches_the_actual_host_commit_including_staged_ignored_files(
 }
 
 #[test]
+fn a_staged_change_that_the_worktree_reverted_is_no_change() {
+    for name in ["new file", "edit", "removal"] {
+        let fixture = Fixture::new();
+        let root = &fixture.root;
+        let head = git(root, &["rev-parse", "HEAD^{tree}"]);
+        match name {
+            "new file" => {
+                fs::write(root.join("new.txt"), "new\n").unwrap();
+                git(root, &["add", "new.txt"]);
+                fs::remove_file(root.join("new.txt")).unwrap();
+            }
+            "edit" => {
+                fs::write(root.join("README.md"), "edited\n").unwrap();
+                git(root, &["add", "README.md"]);
+                fs::write(root.join("README.md"), "base\n").unwrap();
+            }
+            _ => {
+                git(root, &["rm", "-q", "README.md"]);
+                fs::write(root.join("README.md"), "base\n").unwrap();
+            }
+        }
+        let index = fs::read(fixture.index_path()).unwrap();
+        assert_eq!(fixture.snapshot().unwrap().tree_sha, head, "{name}");
+        assert_eq!(fs::read(fixture.index_path()).unwrap(), index, "{name}");
+
+        // The host commit of a worker keeps its other changes.
+        fs::write(root.join("removed.txt"), "kept change\n").unwrap();
+        let tree = fixture.snapshot().unwrap().tree_sha;
+        let commit = fixture.host_commit();
+        let changed = git(root, &["diff", "--name-only", "HEAD^", &commit]);
+        assert_eq!(changed, "removed.txt", "{name}");
+        let committed = git(root, &["rev-parse", &format!("{commit}^{{tree}}")]);
+        assert_eq!(tree, committed, "{name}");
+    }
+}
+
+#[test]
+fn a_file_that_appears_during_the_observation_is_refused() {
+    let fixture = Fixture::new();
+    let result = snapshot_with_hook(fixture.request(), || {
+        fs::write(fixture.root.join("late.txt"), "late\n").unwrap();
+    });
+    assert!(result.is_err());
+}
+
+#[test]
 fn changing_bytes_between_staging_passes_rejects_the_snapshot_and_preserves_index() {
     let fixture = Fixture::new();
     let path = fixture.root.join("README.md");
