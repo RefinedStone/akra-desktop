@@ -895,6 +895,20 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   gap: var(--space-1-half);
 }
 
+/* 긴 파일 이름이 대화를 옆으로 늘이지 않는다. 전체 경로는 풍선 도움말에 있다. */
+.sent-attachment {
+  max-width: 100%;
+}
+
+.sent-attachment > .chip {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  line-height: 24px;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+
 /* 줄에 단 의견은 그 파일의 이름 옆에 한 줄을 다 쓴다. */
 .sent-attachment.noted {
   flex-basis: 100%;
