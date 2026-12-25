@@ -44,7 +44,7 @@ export function GitHubHandoff({ github, prUrl, headOid, threadId, cwd, navigatio
     setExcerpt("idle");
     setState(null);
     toast("입력 초안에 추가했습니다.");
-    focusComposer();
+    focusComposer(() => current(id));
   };
 
   const open = async (kind: Kind) => {
