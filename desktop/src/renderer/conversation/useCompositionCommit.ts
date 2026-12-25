@@ -22,7 +22,8 @@ export function useCompositionCommit() {
     props: {
       onCompositionStart: () => { composing.current = true; },
       onCompositionEnd: () => { composing.current = false; },
-      onKeyUp: (event: KeyboardEvent) => { if (commitKey.current === event.code) commitKey.current = null; },
+      // macOS 는 ⌘ 를 누른 채 뗀 글쇠의 keyup 을 보내지 않는다. 그때는 ⌘ 를 뗄 때 끝난다.
+      onKeyUp: (event: KeyboardEvent) => { if (commitKey.current === event.code || event.key === "Meta") commitKey.current = null; },
       onBlur: () => { commitKey.current = null; },
     },
   };
