@@ -94,7 +94,7 @@ pub(super) fn inspect(
     Ok(Some(GitConversationWorktree { head, branch }))
 }
 
-fn git_path(path: &Path) -> Result<String> {
+pub(super) fn git_path(path: &Path) -> Result<String> {
     let value = path.to_str().context("workspace path is not Unicode")?;
     #[cfg(windows)]
     {

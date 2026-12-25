@@ -135,6 +135,9 @@ pub trait GitWorkspacePort: Send + Sync {
 
     fn read_condition(&self, repository_dir: &str) -> Result<GitWorkspaceCondition>;
 
+    /// 링크와 Windows 의 8.3 짧은 이름을 푼 폴더이다. git 이 내는 작업 트리의 경로와 비교한다. 읽지 못하면 `None` 이다.
+    fn real_folder(&self, folder: &str) -> Option<String>;
+
     /// `commit` (전체 sha)이 가리키는 커밋의 전체 sha 이다. 태그 객체는 그 커밋으로 푼다. 없으면 `None` 이다.
     fn resolve_commit(&self, repository_dir: &str, commit: &str) -> Result<Option<String>>;
 

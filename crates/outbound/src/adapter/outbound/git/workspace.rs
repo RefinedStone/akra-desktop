@@ -55,6 +55,10 @@ const ATTRIBUTE_FILES_PATHSPEC: &str = ":(glob)**/.gitattributes";
 pub struct GitWorkspaceAdapter;
 
 impl GitWorkspacePort for GitWorkspaceAdapter {
+    fn real_folder(&self, folder: &str) -> Option<String> {
+        conversation_worktree::git_path(&std::fs::canonicalize(folder).ok()?).ok()
+    }
+
     fn stash_snapshot(
         &self,
         cwd: &str,

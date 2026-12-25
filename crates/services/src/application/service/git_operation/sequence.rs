@@ -50,13 +50,10 @@ impl GitOperationService {
         if condition.refusal.is_some() {
             return Ok(refused("repository configuration prevents recovery"));
         }
-        let Some(target) = git_worktree_containing(&refs.worktrees, cwd) else {
+        let Some(target) = self.worktree_of(&refs, cwd) else {
             return Ok(refused("cannot identify the worktree"));
         };
-        if self.turns.running_folders().iter().any(|dir| {
-            git_worktree_containing(&refs.worktrees, dir)
-                .is_some_and(|w| same_git_worktree_path(&w.path, &target.path))
-        }) {
+        if self.worktree_turn_is_running(&refs, target) {
             return Ok(refused("a turn is running in this worktree"));
         }
         let backup_name = r
