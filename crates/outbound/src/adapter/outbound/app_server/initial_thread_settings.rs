@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::connection::AppServerConnection;
 use super::protocol::{ThreadRecord, ThreadStartResponse};
-use super::same_cli_thread_workspace;
+use super::same_workspace;
 
 #[derive(Debug)]
 pub struct InitialThreadSettings {
@@ -89,7 +89,7 @@ impl InitialThreadSettings {
         ensure!(
             get("model") == Some(self.model.as_str())
                 && get("reasoningEffort") == Some(self.effort.as_str())
-                && get("cwd").is_some_and(|p| same_cli_thread_workspace(p, cwd))
+                && get("cwd").is_some_and(|p| same_workspace(p, cwd))
                 && !response.thread.model_provider.trim().is_empty()
                 && get("modelProvider") == Some(response.thread.model_provider.as_str())
                 && self.matches_thread(&response.thread),
