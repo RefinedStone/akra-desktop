@@ -471,6 +471,20 @@ describe("git file actions", () => {
     expect((await runGitFileAction(root, "stage", "docs/a.txt")).ok).toBe(false);
   });
 
+  it("keeps another repository in a new folder as one row that can be staged but not discarded", async () => {
+    const { root, git, write, statuses } = repository();
+    mkdirSync(join(root, "new", "nested"), { recursive: true });
+    write("new/a.txt", "a\n");
+    git("-C", "new/nested", "init", "-q");
+    git("-C", "new/nested", "commit", "-q", "--allow-empty", "-m", "inside");
+    const status = await readGitStatus(root);
+    expect(status.ok && status.files.map((file) => [file.path, file.directory])).toEqual([["new/a.txt", false], ["new/nested/", true]]);
+    expect((await runGitFileAction(root, "discard", "new/nested/")).ok).toBe(false);
+    expect(existsSync(join(root, "new", "nested", ".git"))).toBe(true);
+    expect(await runGitFileAction(root, "stage", "new/nested/")).toEqual({ ok: true });
+    expect(await statuses()).toEqual({ "new/a.txt": "??", "new/nested": "A " });
+  });
+
   it("never reads content behind an untracked symlink outside the repository", async () => {
     const { root, write } = repository();
     const outside = mkdtempSync(join(tmpdir(), "akra-untracked-secret-"));
