@@ -41,25 +41,36 @@ const repositoryLabel = (name: string) => name.replace(/\.git$/, "").replace(/[^
 
 export interface ProjectSection {
   id: string;
-  /** 제목과 "새 스레드" 가 쓰는 폴더이다. */
+  /** 제목이 쓰는 폴더이다. */
   cwd: string;
+  /** "새 스레드" 가 쓰는 폴더이다. 저장소의 폴더를 모르고 격리 공간이 여럿이면 고를 수 없어 null 이다. */
+  startCwd: string | null;
   /** 이 묶음에 든 작업 폴더이다. */
   members: readonly string[];
 }
 
-/** 사이드바의 프로젝트 묶음이다. 격리 공간의 대화는 그 저장소의 폴더에 넣는다. 차례는 `folders` 를 따른다. */
+/** 사이드바의 프로젝트 묶음이다. 격리 공간의 대화는 이름과 원격 주소가 모두 같은 저장소의 폴더에 넣는다. 차례는 `folders` 를 따른다. */
 export function projectSections(folders: readonly WorkspaceFolder[]): ProjectSection[] {
-  const cwds = folders.map(({ cwd }) => cwd);
-  const home = (cwd: string): string => {
+  const origins = ({ threads }: WorkspaceFolder) => threads.flatMap(({ origin }) => origin ?? []);
+  const home = (folder: WorkspaceFolder): string => {
+    const { cwd } = folder;
     const [, project, name] = ISOLATED_SPACE.exec(cwd) ?? [];
     if (!project || !name) return cwd;
-    // shortcut: 경로에는 저장소의 이름만 있다. 이름이 같은 폴더가 둘이면 고르지 않고 따로 묶는다. Gateway 가 목록에 저장소 경로를 주면 그것을 쓴다.
-    const same = cwds.filter((other) => !isIsolatedSpace(other) && repositoryLabel(folderName(other)) === name.toLowerCase());
-    return same.length === 1 ? same[0]! : project;
+    // shortcut: 원격 주소가 없거나 같은 저장소의 폴더가 둘이면 고르지 않고 따로 묶는다. Gateway 가 목록에 저장소 경로를 주면 그것을 쓴다.
+    const known = origins(folder);
+    const same = folders.filter((other) => !isIsolatedSpace(other.cwd) && repositoryLabel(folderName(other.cwd)) === name.toLowerCase()
+      && origins(other).some((origin) => known.includes(origin)));
+    return same.length === 1 ? same[0]!.cwd : project;
   };
   const sections = new Map<string, string[]>();
-  for (const cwd of cwds) sections.set(home(cwd), [...(sections.get(home(cwd)) ?? []), cwd]);
-  return [...sections].map(([id, members]) => ({ id, members, cwd: members.includes(id) ? id : members[0]! }));
+  for (const folder of folders) {
+    const id = home(folder);
+    sections.set(id, [...(sections.get(id) ?? []), folder.cwd]);
+  }
+  return [...sections].map(([id, members]) => {
+    const cwd = members.includes(id) ? id : members[0]!;
+    return { id, members, cwd, startCwd: cwd === id || members.length === 1 ? cwd : null };
+  });
 }
 
 export interface ListedThread extends WorkspaceThread {

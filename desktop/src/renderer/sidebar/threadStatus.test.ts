@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { WorkspaceFolder, WorkspaceThread } from "../session/desktopStore";
+import { useDesktopStore, type WorkspaceFolder, type WorkspaceThread } from "../session/desktopStore";
 import { archiveBlocked, branchLabel, folderName, nextChoice, projectSections, threadMark, usualBranch } from "./threadStatus";
 
 const thread = { id: "t1", title: "작업" } as WorkspaceThread;
@@ -19,7 +19,9 @@ describe("archiveBlocked", () => {
 
 describe("isolated spaces", () => {
   const space = (project: string, digit: string) => `C:\\Users\\u\\.akra\\projects\\${project}\\runtime\\conversation-workspaces\\${digit.repeat(64)}`;
-  const sections = (...cwds: string[]) => projectSections(cwds.map((cwd) => ({ cwd, threads: [] }) as WorkspaceFolder)).map(({ cwd, members }) => [cwd, members.length]);
+  const from = (cwd: string, origin?: string) => ({ cwd, threads: [{ id: cwd, ...(origin && { origin }) }] }) as WorkspaceFolder;
+  const grouped = (...folders: WorkspaceFolder[]) => projectSections(folders).map(({ cwd, members }) => [cwd, members.length]);
+  const sections = (...cwds: string[]) => grouped(...cwds.map((cwd) => from(cwd, "git@host:my/app.git")));
   const app = `my-app-${"0a".repeat(16)}`;
 
   it("shows the repository, not the hash", () => {
@@ -35,6 +37,24 @@ describe("isolated spaces", () => {
   it("puts its threads under the folder of the repository", () => {
     expect(sections(space(app, "b"), "C:\\w\\My App", "C:\\w\\other", space(app, "c"))).toEqual([["C:\\w\\My App", 3], ["C:\\w\\other", 1]]);
     expect(sections("/w/프로젝트", space("repository-0123456789ab", "b"))).toEqual([["/w/프로젝트", 2]]);
+  });
+
+  it("does not trust the name alone: a repository with another or no remote is a group of its own", () => {
+    expect(grouped(from("/b/my-app", "git@host:b/my-app.git"), from(space(app, "b"), "git@host:a/my-app.git"))).toEqual([["/b/my-app", 1], [space(app, "b"), 1]]);
+    expect(grouped(from("/b/my-app"), from(space(app, "b")))).toEqual([["/b/my-app", 1], [space(app, "b"), 1]]);
+  });
+
+  it("puts a thread that this window just made under its source, before the list tells its remote", () => {
+    useDesktopStore.setState({ folders: [from("/w/my-app", "o")] });
+    useDesktopStore.getState().addThreadToFolder(space(app, "b"), { id: "new", title: "", updatedAt: 1, branch: null, failed: false }, "/w/my-app");
+    expect(grouped(...useDesktopStore.getState().folders)).toEqual([["/w/my-app", 2]]);
+  });
+
+  it("starts a new thread only in a folder that is certain", () => {
+    const starts = (...cwds: string[]) => projectSections(cwds.map((cwd) => from(cwd, "o"))).map(({ startCwd }) => startCwd);
+    expect(starts("/w/my-app", space(app, "b"), space(app, "c"))).toEqual(["/w/my-app"]);
+    expect(starts(space(app, "b"))).toEqual([space(app, "b")]);
+    expect(starts(space(app, "b"), space(app, "c"))).toEqual([null]);
   });
 
   it("keeps one group of its own when no folder or two folders have the name", () => {

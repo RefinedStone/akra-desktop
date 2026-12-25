@@ -22,8 +22,8 @@ const threads = ["one", "two"].map(suffix => ({
 // 진짜 격리 공간의 경로와 브랜치이다. 이름이 모두 해시이다.
 const hash = "b".repeat(64);
 const isolated = { ...template, id: "workspace-isolated", name: "Workspace isolated", cwd: `/home/u/.akra/projects/my-app-${"0a".repeat(16)}/runtime/conversation-workspaces/${hash}`,
-  gitInfo: { branch: `akra-conversation/${hash}`, sha: null, originUrl: null } };
-const main = { ...template, id: "workspace-main", name: "Workspace main", cwd: "/fixture/my-app", gitInfo: null };
+  gitInfo: { branch: `akra-conversation/${hash}`, sha: null, originUrl: "https://host.test/my-app.git" } };
+const main = { ...template, id: "workspace-main", name: "Workspace main", cwd: "/fixture/my-app", gitInfo: { branch: null, sha: null, originUrl: "https://host.test/my-app.git" } };
 const listed = [...threads, isolated, main];
 const gateway = await startFakeGateway(endpoint, [BASIC_RECORDING], {
   appServer(method, params) {

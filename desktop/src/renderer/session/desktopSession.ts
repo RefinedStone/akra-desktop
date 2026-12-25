@@ -128,6 +128,7 @@ function workspaceThread(thread: Thread, title: string): WorkspaceThread {
     title,
     updatedAt: thread.updatedAt,
     branch: thread.gitInfo?.branch ?? null,
+    ...(thread.gitInfo?.originUrl ? { origin: thread.gitInfo.originUrl } : {}),
     failed: thread.status?.type === "systemError",
     ...(thread.forkedFromId ? { forkedFromId: thread.forkedFromId } : {}),
     ...(isAgentThreadSource(thread.threadSource) ? { agentThread: true } : {}),
@@ -859,7 +860,7 @@ export class DesktopSession {
     const generation = this.conversationGeneration;
     return this.isolatedWorkspace.start(cwd, async (workspace, markStartRequested) => {
       const isActive = () => isCurrent() && generation === this.conversationGeneration;
-      return this.startThread(workspace.workspaceDir, { workspace, isActive, markStartRequested });
+      return this.startThread(workspace.workspaceDir, { source: cwd, workspace, isActive, markStartRequested });
     }, baseCommit);
   }
 
@@ -867,7 +868,7 @@ export class DesktopSession {
   /** `toolHost` 는 ChatGPT PoC host 의 tool host id 이다. null 은 도구 없음, undefined 는 보내지 않는다 (기본값, plan 38 §5.2). */
   /** 답이 왔을 때 `stayed` 가 거짓이면 사용자가 옮긴 것이다. 목록에만 넣고 열린 대화를 바꾸지 않는다. */
   async startThread(cwd: string | null, isolated?: {
-    workspace: PreparedWorkspace; isActive(): boolean; markStartRequested(): void;
+    source: string; workspace: PreparedWorkspace; isActive(): boolean; markStartRequested(): void;
   }, toolHost?: string | null, stayed: () => boolean = () => true): Promise<string> {
     this.assertWritable("thread/start");
     const checkScope = () => {
@@ -902,7 +903,7 @@ export class DesktopSession {
     this.store.addThreadToFolder(response.thread.cwd, {
       ...workspaceThread(response.thread, transcript.title),
       branch: isolated?.workspace.branch ?? response.thread.gitInfo?.branch ?? null,
-    });
+    }, isolated?.source);
     if (!response.thread.ephemeral && !response.thread.parentThreadId && !isAgentThreadSource(response.thread.threadSource)
         && !this.renamedThreads.has(response.thread.id)) {
       this.provisionalTitles.register(response.thread.id, response.thread.name, response.thread.preview);
