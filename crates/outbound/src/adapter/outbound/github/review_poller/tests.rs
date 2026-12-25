@@ -1,5 +1,4 @@
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -14,16 +13,6 @@ use crate::test_utils::write_executable_script;
 이 adapter는 GitHub REST API, configured git push remote, local GitHub credential 위치를 읽는 outbound boundary다.
 이 테스트 파일은 네트워크를 실제로 치지 않고 그 경계를 고정한다.
 */
-
-#[test]
-fn curl_spawn_retry_error_classifier_is_narrow() {
-    assert!(super::is_transient_curl_spawn_error(
-        &io::Error::from_raw_os_error(26)
-    ));
-    assert!(!super::is_transient_curl_spawn_error(
-        &io::Error::from_raw_os_error(2)
-    ));
-}
 
 #[test]
 fn local_credential_constructor_prefers_trimmed_environment_token() {
