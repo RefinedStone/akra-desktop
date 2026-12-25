@@ -458,7 +458,7 @@ export async function planGitFileAction(cwdInput: unknown, action: unknown, path
     const specs = [...(original ? [original.pathspec] : []), file.pathspec];
     // 첫 커밋 전에는 HEAD 가 없어서 `restore --staged` 가 실패한다.
     const head = await runGit(file.root, ["rev-parse", "--verify", "-q", "HEAD"], 4096);
-    return plan([head.code === 0 ? ["restore", "--staged", "--", ...specs] : ["rm", "--cached", "-q", "--", ...specs]]);
+    return plan([head.code === 0 ? ["restore", "--staged", "--", ...specs] : ["rm", "--cached", "-f", "-q", "--", ...specs]]);
   }
   if (change.directory) {
     if (action === "discard") return refuse("폴더는 한 번에 버리지 않습니다. 안의 파일을 터미널에서 지우십시오.");
