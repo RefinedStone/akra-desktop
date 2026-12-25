@@ -152,7 +152,9 @@ function askedQuestions(item: ThreadItem): AskedQuestion[] | null {
   const questions = (Array.isArray(asked) ? asked : []).flatMap((each) => typeof each?.question === "string" ? [each.question as string] : []);
   const result = textParts(item.contentItems ?? []) ?? "";
   const starts = questions.map((question) => result.indexOf(`"${question}"="`));
-  return questions.length === 0 ? null : questions.map((question, index) => {
+  // 답했는데 읽지 못했다. 답이 없다고 하지 않고, 결과 글이 있는 보통의 단계로 둔다.
+  const unreadable = item.success !== false && result !== "" && starts.every((start) => start < 0);
+  return questions.length === 0 || unreadable ? null : questions.map((question, index) => {
     const start = starts[index]!;
     const next = starts[index + 1] ?? -1;
     const end = next < 0 ? result.lastIndexOf('". ') : next - 3;
