@@ -1,6 +1,6 @@
 // 화면 시험: "새 스레드" 가 보던 대화의 폴더를 고르고, 앱을 다시 열면 마지막에 고른 폴더를 고른다. 모델은 부르지 않는다 (가짜 Gateway).
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -65,6 +65,32 @@ try {
   await newThreadAfter("in-beta");
   await picked(app2);
   console.log("PASS a new thread starts in the folder of the open thread");
+
+  // 가장 작은 창이다. 긴 경로가 화면을 옆으로 밀지 않고, 이름은 늘 보인다.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(800, 600));
+  await page.waitForFunction(() => window.innerWidth <= 800);
+  const row = page.getByTestId("home").locator(".home-pickers > .picker");
+  const sideways = () => page.getByTestId("home").evaluate((home) => home.scrollWidth - home.clientWidth);
+  assert.equal(await sideways(), 0);
+  const chip = row.locator(":scope > button");
+  await chip.click();
+  await row.getByRole("option").first().waitFor();
+  assert.equal(await sideways(), 0, "the menu stays inside the screen");
+  for (const name of ["alpha", "beta"]) {
+    const label = row.getByRole("option").getByText(name, { exact: true });
+    assert.ok(await label.evaluate((element) => element.scrollWidth <= element.clientWidth + 1), "the name is not cut");
+  }
+  if (process.env.AKRA_QA_SCREENSHOT_DIR) {
+    await page.evaluate(async () => { for (let i = 0; i < 3; i += 1) await new Promise(requestAnimationFrame); });
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    await writeFile(join(process.env.AKRA_QA_SCREENSHOT_DIR, "folder-picker.png"), Buffer.from(png, "base64"));
+  }
+  await row.getByRole("option").first().focus();
+  await page.keyboard.press("Escape");
+  await row.getByRole("option").first().waitFor({ state: "detached" });
+  assert.equal(await chip.evaluate((element) => element === document.activeElement), true, "Escape gives the focus back");
+  await picked(app2);
+  console.log("PASS a long path keeps the screen in place, and Escape closes the folder list");
 
   await newThreadAfter("in-gone");
   await page.waitForTimeout(300);

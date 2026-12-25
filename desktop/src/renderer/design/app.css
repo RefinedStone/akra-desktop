@@ -2085,6 +2085,7 @@ a {
 
 .menu-check {
   display: inline-flex;
+  flex: none;
   width: 12px;
   color: var(--accent);
 }
@@ -2722,6 +2723,7 @@ a {
 
 .home-inner {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   max-width: 720px;
   margin: 8vh auto 0;
@@ -2763,14 +2765,40 @@ a {
 .start-checks > p { margin-top: var(--space-3); color: var(--text-3); font-size: var(--text-s); }
 
 .home-pickers {
+  position: relative;
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: var(--space-1-half);
+}
+
+.home-pickers > label {
+  white-space: nowrap;
+}
+
+/* 메뉴는 단추가 아니라 줄의 폭을 쓴다. 폴더가 많으면 그 안에서 스크롤한다. */
+.home-pickers > .picker {
+  position: static;
+  min-width: 0;
+}
+
+.home-pickers > .picker > .chip-button {
+  max-width: 100%;
+}
+
+.picker-path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  text-overflow: ellipsis;
 }
 
 .home-pickers .menu {
   top: calc(100% + 6px);
   bottom: auto;
+  max-width: 100%;
+  max-height: 50vh;
+  overflow-y: auto;
 }
 
 .home .composer-area {
