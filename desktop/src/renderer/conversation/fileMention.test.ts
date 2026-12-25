@@ -20,7 +20,9 @@ describe("file mention (#2837)", () => {
     expect(insertPaths("고쳐 주세요", 2, ["/w/app/src/a.ts", "/w/app 2/b.ts", "/etc/hosts"], "/w/app/")).toEqual({
       text: '고쳐 src/a.ts "/w/app 2/b.ts" /etc/hosts  주세요', caret: 39 });
     expect(insertPaths("", 0, ["C:\\Dev\\app\\my file.ts"], "c:/dev/app").text).toBe('"my file.ts" ');
-    expect(insertPaths("", 0, ["/W/app/a.ts", "/w/app"], "/w/app").text).toBe("/W/app/a.ts /w/app ");
+    expect(insertPaths("", 0, ["\\\\server\\share\\a.ts"], "\\\\server\\share").text).toBe("a.ts ");
+    expect(insertPaths("", 0, ["/W/app/a.ts", "/w/app", "/w/app\\other"], "/w/app").text).toBe("/W/app/a.ts /w/app /w/app\\other ");
+    expect(insertPaths("", 0, ['/w/a "b"\n.ts'], null).text).toBe('"/w/a \\"b\\"\\n.ts" ');
   });
 
   it("tells when the caret left the open mention", () => {

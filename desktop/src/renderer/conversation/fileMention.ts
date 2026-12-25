@@ -27,15 +27,15 @@ export function insertPaths(text: string, caret: number, paths: readonly string[
   return { text: before + inserted + text.slice(caret), caret: caret + inserted.length };
 }
 
-/** Windows 경로는 구분자와 대소문자가 달라도 같은 폴더이다. */
+/** Windows 경로는 구분자와 대소문자가 달라도 같은 폴더이다. 다른 곳에서 `\` 는 이름의 글자이다. */
 function relativeTo(cwd: string | null, path: string): string {
-  const same = /^[a-z]:/i.test(path) ? (value: string) => value.replaceAll("/", "\\").toLowerCase() : (value: string) => value;
-  const folder = cwd?.replace(/[\\/]+$/, "");
-  return folder && path.length > folder.length + 1 && /[\\/]/.test(path[folder.length]!) && same(path.slice(0, folder.length)) === same(folder)
-    ? path.slice(folder.length + 1) : path;
+  const same = /^([a-z]:|\\\\)/i.test(path) ? (value: string) => value.replaceAll("\\", "/").toLowerCase() : (value: string) => value;
+  const folder = cwd && `${same(cwd).replace(/\/+$/, "")}/`;
+  return folder && same(path).length === path.length && path.length > folder.length && same(path).startsWith(folder) ? path.slice(folder.length) : path;
 }
 
-const quoted = (path: string) => /\s/.test(path) ? `"${path}"` : path;
+/** 이름에 따옴표나 줄바꿈이 있으면 끝을 알 수 있게 JSON 문자열로 쓴다. */
+const quoted = (path: string) => /["\p{Cc}]/u.test(path) ? JSON.stringify(path) : /\s/.test(path) ? `"${path}"` : path;
 
 /** `@글` 을 고른 경로로 바꾼다. 경로에 공백이 있으면 따옴표로 감싼다. 뒤에 공백을 하나 둔다. */
 export function applyMention(text: string, mention: ActiveMention, caret: number, path: string): { text: string; caret: number } {
