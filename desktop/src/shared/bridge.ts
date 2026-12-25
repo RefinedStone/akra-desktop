@@ -351,7 +351,9 @@ export interface GitChangedFile {
   status: string;
   untracked: boolean;
   directory: boolean;
-  /** HEAD 대비 줄 수이다. 새 파일, 바이너리, 첫 커밋 전에는 null 이다. */
+  /** 이 파일이 든 새 폴더이다. git 이 폴더 한 줄로 알린 것을 파일로 나눈 때에만 있다. */
+  newFolder?: string;
+  /** HEAD 대비 줄 수이다. 바이너리, 1 MB 를 넘는 새 파일, 첫 커밋 전에는 null 이다. */
   added: number | null;
   removed: number | null;
 }

@@ -41,10 +41,10 @@ function FileMenu({ cwd, file, git, lock, onChanged, onParts, diff }: {
   const { staged, unstaged } = stageState(file);
   // 충돌 상태의 파일은 여기서 스테이지하거나 버리지 않는다. main 도 거절한다.
   const conflict = isConflictStatus(file.status);
-  const run = (action: GitFileAction) => {
+  const run = (action: GitFileAction, path = file.path) => {
     setBusy(true);
     git
-      .gitFileAction(cwd, action, file.path)
+      .gitFileAction(cwd, action, path)
       .then(
         (result) => {
           if (result.ok) onChanged();
@@ -64,6 +64,9 @@ function FileMenu({ cwd, file, git, lock, onChanged, onParts, diff }: {
       return <>
         {!file.directory && <MenuItem icon="pencil" testId="git-open" onClick={pick(openFile)}>편집기로 열기</MenuItem>}
         {!conflict && unstaged && action("stage")}
+        {file.newFolder && !file.directory && <MenuItem icon="folder" disabled={busy} testId="git-stage-folder" onClick={pick(() => run("stage", file.newFolder))}>
+          새 폴더 모두 스테이지<span className="menu-hint">{file.newFolder}</span>
+        </MenuItem>}
         {!conflict && staged && action("unstage")}
         {onParts && <MenuItem icon="stack" testId="git-parts" onClick={pick(onParts)}>일부만 스테이지</MenuItem>}
         {diff && <MenuItem on={diff.tools} icon="search" testId="git-diff-tools" onClick={pick(diff.onTools)}>찾기와 줄 범위</MenuItem>}
@@ -173,7 +176,7 @@ export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChang
     return (
       <details className="diff-file" data-testid="git-file" open={open} onToggle={(event) => onOpenChange(event.currentTarget.open)}>
         {summary}
-        <div className="muted diff-hint">새 폴더입니다. 안의 파일은 펼치지 않습니다.</div>
+        <div className="muted diff-hint">새 폴더입니다. 다른 git 저장소이거나 안의 파일이 200개를 넘어서 한 줄로 보입니다.</div>
       </details>
     );
   }

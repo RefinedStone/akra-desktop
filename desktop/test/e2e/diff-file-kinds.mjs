@@ -63,6 +63,8 @@ for (let rest = (await git("diff", "HEAD", "--numstat", "-z")).split("\0"); rest
   if (added !== "-") numstat.set(target, `+${added} -${removed}`);
 }
 assert.equal(numstat.get("moved-new.txt"), "+1 -1");
+// git 은 추적하지 않는 파일을 세지 않는다. 앱은 센다.
+numstat.set("new.txt", "+2 -0").set("empty.txt", "+0 -0");
 const indexBefore = await git("diff", "--cached");
 
 const recordings = [];

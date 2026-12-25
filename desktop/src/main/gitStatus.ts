@@ -9,6 +9,7 @@ import { delimiter, isAbsolute, normalize, relative, resolve, sep } from "node:p
 
 import type { GitActionResult, GitChangedFile, GitFileAction, GitStatusResult } from "../shared/bridge";
 import { isConflictStatus, stageState } from "../shared/gitChange";
+import { readUntrackedFile } from "./gitFileContent";
 export { readGitFileDiff } from "./gitFileDiff";
 
 const GIT_TIMEOUT_MS = 15_000;
@@ -222,6 +223,39 @@ export async function localWorktreeRead(cwd: string): Promise<GitReadOptions> {
   return { ...LOCAL_GIT_READ, configuration };
 }
 
+/** git 은 새 폴더를 한 줄로 알린다. 안의 파일도 하나씩 검토하도록 파일로 나눈다. 파일이 아주 많은 폴더는 한 줄로 둔다. */
+async function expandNewFolders(root: string, files: GitChangedFile[], options?: GitReadOptions): Promise<GitChangedFile[]> {
+  if (!files.some((file) => file.directory)) return files;
+  const output = await runGit(root, ["ls-files", "-o", "--exclude-standard", "-z"], STATUS_OUTPUT_LIMIT, options);
+  if (output.code !== 0 || output.truncated) return files;
+  const paths = output.stdout.split("\0").filter(Boolean);
+  return files.flatMap((file) => {
+    const inside = file.directory ? paths.filter((path) => path.startsWith(file.path)) : [];
+    if (inside.length === 0 || inside.length > FOLDER_FILE_LIMIT) return [file];
+    // 다른 git 저장소는 그 안에서도 `/` 로 끝나는 한 줄이다.
+    return inside.map((path) => ({ ...file, path, directory: path.endsWith("/"), newFolder: file.path }));
+  });
+}
+
+/**
+ * git diff 는 추적하지 않는 파일을 세지 않는다. 그 줄 수를 파일에서 센다.
+ * shortcut: 새 파일이 한도보다 많으면 세지 않는다. 필요하면 화면에 보이는 파일만 센다.
+ */
+async function countNewFiles(root: string, files: GitChangedFile[]): Promise<GitChangedFile[]> {
+  const added = new Map<GitChangedFile, number>();
+  const fresh = files.filter((file) => file.untracked && !file.directory);
+  if (fresh.length > FOLDER_FILE_LIMIT) return files;
+  for (let start = 0; start < fresh.length; start += NEW_FILE_BATCH) {
+    await Promise.all(fresh.slice(start, start + NEW_FILE_BATCH).map(async (file) => {
+      const content = await readUntrackedFile(root, resolve(root, file.path)).catch(() => null);
+      if (content?.kind !== "content" || content.truncated) return;
+      const lines = content.text.split("\n");
+      added.set(file, lines.at(-1) === "" ? lines.length - 1 : lines.length);
+    }));
+  }
+  return files.map((file) => (added.has(file) ? { ...file, added: added.get(file)!, removed: 0 } : file));
+}
+
 export async function readGitStatus(cwdInput: unknown, localOnly = false): Promise<GitStatusResult> {
   const cwd = await requireDirectory(cwdInput);
   const options = localOnly ? await localWorktreeRead(cwd) : undefined;
@@ -235,7 +269,12 @@ export async function readGitStatus(cwdInput: unknown, localOnly = false): Promi
   const numstat = await runGit(cwd, ["diff", "HEAD", "--numstat", "-z", "--no-ext-diff", "--no-textconv", ...submodules], STATUS_OUTPUT_LIMIT, options);
   const counts = numstat.code === 0 ? parseNumstat(numstat.stdout) : new Map();
   const files = parsed.files.map((file) => ({ ...file, ...(counts.get(file.path) ?? {}) }));
-  return { ok: true, branch: parsed.branch, files, truncated: status.truncated };
+  const result = { ok: true, branch: parsed.branch, truncated: status.truncated } as const;
+  if (!files.some((file) => file.untracked)) return { ...result, files };
+  const top = await runGit(cwd, ["rev-parse", "--show-toplevel"], 4096, options);
+  if (top.code !== 0) return { ...result, files };
+  const root = resolve(top.stdout.trim());
+  return { ...result, files: await countNewFiles(root, await expandNewFolders(root, files, options)) };
 }
 
 
@@ -275,8 +314,10 @@ export async function resolveGitFile(cwdInput: unknown, path: unknown): Promise<
 
 const GIT_FILE_ACTIONS: readonly GitFileAction[] = ["stage", "unstage", "discard"];
 export const FILTER_MESSAGE = "필터(LFS 등)가 있는 파일입니다. 터미널에서 git 으로 처리하십시오.";
-/** 폴더를 스테이지할 때 필터를 확인하는 파일 수의 한도이다. */
+/** 새 폴더를 파일로 나누거나 한 번에 스테이지하는 파일 수의 한도이다. */
 const FOLDER_FILE_LIMIT = 200;
+/** 한 번에 읽는 새 파일의 수이다. 파일 하나에 메모리를 1 MB 까지 쓴다. */
+const NEW_FILE_BATCH = 16;
 const ATTRIBUTE_BATCH = 50;
 
 /** 확인을 마친 git 동작이다. `planGitFileAction` 만 만든다. */
@@ -327,7 +368,12 @@ export async function currentChange(file: RepositoryFile, options?: GitReadOptio
   if (status.code !== 0 || status.truncated || status.timedOut) {
     throw new Error(failureMessage(status, "git status 가 실패했거나 목록이 잘렸습니다."));
   }
-  return parsePorcelainStatus(status.stdout).files.find((change) => change.path.replace(/\/$/, "") === file.relativePath) ?? null;
+  const { files } = parsePorcelainStatus(status.stdout);
+  const change = files.find((entry) => entry.path.replace(/\/$/, "") === file.relativePath);
+  if (change) return change;
+  // 새 폴더 안의 파일은 목록에 폴더로만 있다.
+  const folder = files.find((entry) => entry.directory && file.relativePath.startsWith(entry.path));
+  return folder && (await untrackedFilesIn(file, options))?.includes(file.relativePath) ? { ...folder, path: file.relativePath, directory: false } : null;
 }
 
 /**
@@ -350,8 +396,8 @@ export async function anyContentFilter(root: string, relativePaths: readonly str
 }
 
 /** 새 폴더 안의 추적하지 않는 파일이다. 한도보다 많으면 null 이다. */
-async function untrackedFilesIn(file: RepositoryFile): Promise<string[] | null> {
-  const output = await runGit(file.root, ["ls-files", "-o", "--exclude-standard", "-z", "--", file.pathspec], STATUS_OUTPUT_LIMIT);
+async function untrackedFilesIn(file: RepositoryFile, options?: GitReadOptions): Promise<string[] | null> {
+  const output = await runGit(file.root, ["ls-files", "-o", "--exclude-standard", "-z", "--", file.pathspec], STATUS_OUTPUT_LIMIT, options);
   if (output.code !== 0) {
     throw new Error(failureMessage(output, "git ls-files 가 실패했습니다."));
   }
