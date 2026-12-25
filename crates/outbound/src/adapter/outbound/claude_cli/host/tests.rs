@@ -369,9 +369,19 @@ async fn a_suggestion_follows_the_end_of_its_completed_turn() {
 
 #[tokio::test]
 async fn no_suggestion_is_asked_for_or_shown_without_an_opt_in_or_a_completed_turn() {
-    let off = Host::new(&[INIT, &answer(), SUCCESS].join("\n"));
+    let off = Host::new(&[INIT, &answer(), SUGGESTION, SUCCESS].join("\n"));
     let failed = Host::with_suggestions(&[INIT, &answer(), SUGGESTION, "exit 1"].join("\n"));
-    for (host, asked, status) in [(off, false, "completed"), (failed, true, "failed")] {
+    let foreign = SUGGESTION.replace("$session", "another-session");
+    let foreign = Host::with_suggestions(&[INIT, &answer(), &foreign, SUCCESS].join("\n"));
+    // 제안 뒤에 답이 이어지면 그 제안은 낡았다.
+    let resumed = [INIT, &answer(), SUCCESS, SUGGESTION, &answer(), SUCCESS].join("\n");
+    let resumed = Host::with_suggestions(&resumed);
+    for (host, asked, status) in [
+        (off, false, "completed"),
+        (failed, true, "failed"),
+        (foreign, true, "completed"),
+        (resumed, true, "completed"),
+    ] {
         let mut client = host.connect().await;
         let thread_id = host.start_thread(&mut client).await;
         start_turn(&mut client, &thread_id, "hello").await;
@@ -398,6 +408,26 @@ async fn a_suggestion_that_never_comes_does_not_hold_or_fail_the_finished_answer
     assert_eq!(ended_turn(&notifications)["status"], "completed");
     assert!(started.elapsed() < Duration::from_secs(15));
     assert!(!host.upstream.has_pending_work());
+}
+
+#[tokio::test]
+async fn an_interrupt_while_only_the_suggestion_is_missing_keeps_the_finished_answer() {
+    let host = Host::with_suggestions(&[INIT, &answer(), SUCCESS, "exec sleep 30"].join("\n"));
+    let mut client = host.connect().await;
+    let thread_id = host.start_thread(&mut client).await;
+    let turn_id = start_turn(&mut client, &thread_id, "hello").await;
+    // 사용자 메시지와 답이다.
+    for _ in 0..2 {
+        while notification(&mut client).await["method"] != "item/completed" {}
+    }
+    // `result` 는 답 바로 뒤에 온다. 그것을 읽을 시간을 준다.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let started = Instant::now();
+    let interrupt = json!({ "threadId": thread_id, "turnId": turn_id });
+    request(&mut client, "turn/interrupt", interrupt).await;
+    let notifications = until_turn_ends(&mut client).await;
+    assert_eq!(ended_turn(&notifications)["status"], "completed");
+    assert!(started.elapsed() < Duration::from_secs(3));
 }
 
 #[tokio::test]
