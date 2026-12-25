@@ -162,7 +162,8 @@ export class NextTurnQueue {
     return [...this.states].flatMap(([threadId, state]) => {
       const queued = state.items.filter((item) => item.state === "queued" && !item.attachment);
       if (queued.length > 0) this.set(threadId, { ...state, items: state.items.filter((item) => !queued.includes(item)) });
-      return queued.map((item) => ({ threadId, text: item.editing || item.text, images: item.images }));
+      // 이미지가 있으면 글이 없어도 된다. 그때 비운 글은 사람이 지운 것이다.
+      return queued.map(({ editing, text, images }) => ({ threadId, text: images.length > 0 ? editing ?? text : editing || text, images }));
     });
   }
 
