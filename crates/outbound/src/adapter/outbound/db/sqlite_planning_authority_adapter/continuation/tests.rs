@@ -334,6 +334,66 @@ fn continuation_seals_unknown_with_new_generation_and_never_reclaims_it() {
 }
 
 #[test]
+fn an_answer_that_never_started_lets_the_user_answer_again() {
+    let mut fixture = Fixture::new();
+    fixture.enqueue();
+    let claim = fixture.claimed();
+    let reject = |fixture: &mut Fixture, claim: &PlanningWorkerContinuationClaim| {
+        let tx = fixture.connection.transaction().unwrap();
+        let result = reject_unstarted_in_transaction(&tx, claim);
+        tx.commit().unwrap();
+        result
+    };
+    let mut foreign = claim.clone();
+    foreign.lease = foreign.lease.with_lease_generation("d".repeat(64));
+    assert!(reject(&mut fixture, &foreign).is_err());
+    assert_eq!(
+        fixture.receipt().delivery,
+        PlanningWorkerContinuationDelivery::Unknown
+    );
+
+    let rejected = PlanningWorkerContinuationDelivery::RejectedBeforeStart {
+        reason: PlanningWorkerContinuationRejection::NotStarted,
+    };
+    for _ in 0..2 {
+        assert_eq!(reject(&mut fixture, &claim).unwrap().delivery, rejected);
+    }
+    // The slot keeps the new generation, and the task still waits.
+    assert_eq!(
+        load_lease(&fixture.connection, "slot-1").unwrap().as_ref(),
+        Some(&claim.lease)
+    );
+    assert_eq!(fixture.task().status, TaskStatus::AwaitingUser);
+    assert!(fixture.ack(&claim, "thread-a", "late-turn").is_err());
+
+    // The same authorization can answer the new form of the question.
+    let first = fixture.request.clone();
+    fixture.request.command_id = "answer-b".into();
+    fixture.request.question.question_id = "question-b".into();
+    fixture.request.question.session_key = claim.lease.session_key();
+    fixture.request.question.lease_generation = "c".repeat(64);
+    assert_eq!(
+        fixture.enqueue().delivery,
+        PlanningWorkerContinuationDelivery::Queued
+    );
+    let tx = fixture.connection.transaction().unwrap();
+    let again = claim_in_transaction(&tx, "answer-b", &"e".repeat(64), None).unwrap();
+    tx.commit().unwrap();
+    let PlanningWorkerContinuationClaimOutcome::Claimed(again) = again else {
+        panic!("the second answer should reach the worker");
+    };
+    assert_eq!(again.previous_lease, claim.lease);
+    fixture.ack(&again, "thread-a", "turn-b").unwrap();
+    assert_eq!(fixture.task().status, TaskStatus::InProgress);
+    assert!(
+        reject(&mut fixture, &again).is_err(),
+        "a started turn stays accepted"
+    );
+    fixture.request = first;
+    assert_eq!(fixture.receipt().delivery, rejected);
+}
+
+#[test]
 fn continuation_ack_is_exact_immutable_and_keeps_the_same_execution_attempt() {
     let mut fixture = Fixture::new();
     fixture.enqueue();

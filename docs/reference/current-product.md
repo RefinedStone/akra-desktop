@@ -397,7 +397,9 @@ An `awaiting_user` task opens one decision for the exact pending question. Its w
 remain available for continuation. Replying requires a verified human confirmation and nonblank
 shared answer text. The persisted continuation claim checks the question's task, session, thread,
 worktree, lease generation, and current authorization before sending to that same thread. It never
-falls back to a new thread. An uncertain send remains `unknown` and is not automatically resent.
+falls back to a new thread. An uncertain send remains `unknown` and is not automatically resent. When
+the worker stops before it asks for the turn, the answer was certainly not sent: it becomes
+`not_started`, and the same question opens a new decision for the kept worktree and session.
 Opening “my conversation” selects the confirmed current thread or a shared-copy draft; takeover
 and sending a turn remain explicit actions. An ambiguous conversation identity remains unavailable.
 

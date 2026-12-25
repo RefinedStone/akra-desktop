@@ -31,6 +31,7 @@ use crate::panic_observation::catch_redacted_worker_unwind;
 use chrono::Utc;
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread;
 
@@ -703,7 +704,7 @@ pub struct ParallelDispatchWorkerRequest {
     pub handoff_task: PlanningTaskHandoff,
     // launch 시점 lease identity와 frozen delivery target을 completion 전에 다시 검증한다.
     pub expected_lease: ParallelModeSlotLeaseSnapshot,
-    continuation: Option<Box<crate::application::port::outbound::planning_authority_port::PlanningWorkerContinuationClaim>>,
+    pub continuation: Option<Box<crate::application::port::outbound::planning_authority_port::PlanningWorkerContinuationClaim>>,
 }
 
 // 스트림 이벤트는 순서대로 오지만, 최종 판단에는 "시작 전 실패", "실패 이벤트",
@@ -914,7 +915,12 @@ pub fn run_parallel_dispatch_worker(
         Err(error) => {
             let mut notices = vec![error];
             // 답변을 이어 가는 lease 에는 worker 의 작업이 있다. 시작하지 않은 lease 만 돌려준다.
-            if request.continuation.is_none() {
+            if let Some(claim) = request.continuation.as_deref() {
+                notices.push(turn_service.reject_unstarted_worker_continuation(
+                    &request.planning_workspace_directory,
+                    claim,
+                ));
+            } else {
                 notices.extend(
                     turn_service
                         .release_unstarted_work_order_after_control(&request.expected_lease),
@@ -931,10 +937,13 @@ pub fn run_parallel_dispatch_worker(
         &request.planning_workspace_directory,
         request.automation_epoch_id,
     ) {
-        if request.continuation.is_some() {
+        if let Some(claim) = request.continuation.as_deref() {
             return ParallelDispatchWorkerRunResult::launch_failed(vec![
-                "답변 전달 전에 자동 실행이 중단됐습니다. 전달 불명 기록과 작업 공간을 보존합니다."
-                    .into(),
+                "답변 전달 전에 자동 실행이 중단됐습니다.".into(),
+                turn_service.reject_unstarted_worker_continuation(
+                    &request.planning_workspace_directory,
+                    claim,
+                ),
             ]);
         }
         let mut notices = vec![format!(
@@ -952,7 +961,13 @@ pub fn run_parallel_dispatch_worker(
         if let Err(notice) = turn_service
             .validate_worker_continuation_start(&request.planning_workspace_directory, claim)
         {
-            return ParallelDispatchWorkerRunResult::launch_failed(vec![notice]);
+            return ParallelDispatchWorkerRunResult::launch_failed(vec![
+                notice,
+                turn_service.reject_unstarted_worker_continuation(
+                    &request.planning_workspace_directory,
+                    claim,
+                ),
+            ]);
         }
     } else {
         request.prompt = match turn_service.work_order_launch_prompt(
@@ -992,6 +1007,8 @@ pub fn run_parallel_dispatch_worker(
     });
     let stream_worker_port = worker_port.clone();
     let launch_turn_service = turn_service.clone();
+    let turn_may_have_started = Arc::new(AtomicBool::new(false));
+    let acquired = turn_may_have_started.clone();
     let service_thread = thread::spawn(move || {
         /*
          * ParallelAgentWorkerPort owns app-server execution. This outer worker keeps
@@ -1005,6 +1022,7 @@ pub fn run_parallel_dispatch_worker(
                 epoch: service_request.automation_epoch_id,
                 lease: service_request.expected_lease.clone(),
                 continuation: service_request.continuation.clone(),
+                acquired,
             };
             if let Some(claim) = service_request.continuation.as_deref() {
                 stream_worker_port.run_isolated_resumed_thread_stream(
@@ -1188,10 +1206,15 @@ pub fn run_parallel_dispatch_worker(
         ));
     }
 
-    if request.continuation.is_some() && !stream_state.continuation_acknowledged {
-        notices.push(
-            "답변 전달 ACK를 확정하지 못했습니다. 같은 답변을 자동 재전송하지 않습니다.".into(),
-        );
+    if let Some(claim) = request.continuation.as_deref()
+        && !stream_state.continuation_acknowledged
+    {
+        notices.push(if turn_may_have_started.load(Ordering::Acquire) {
+            "답변 전달 ACK를 확정하지 못했습니다. 같은 답변을 자동 재전송하지 않습니다.".into()
+        } else {
+            turn_service
+                .reject_unstarted_worker_continuation(&request.planning_workspace_directory, claim)
+        });
         return ParallelDispatchWorkerRunResult::stream_failed(notices);
     }
     if !stream_state.saw_failed_event {
