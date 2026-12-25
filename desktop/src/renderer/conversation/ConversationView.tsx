@@ -790,6 +790,8 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
   };
   /** 같은 턴 안의 다음 표시로 간다. 그 턴에 더 없으면 다음 턴으로 간다. */
   const goToHit = (step: 1 | -1) => {
+    // 옮긴 턴을 아직 그리지 않아서 자리의 수를 모른다. 빨리 누른 키가 그 턴을 건너뛰지 않게 한다.
+    if (hits === 0 && revealing.current) return;
     const next = hitAt + step;
     if (next < 0 || next >= hits || currentTurn === undefined) { goToMatch(matchAt + step, step < 0 ? -1 : 0); return; }
     setHit(next);
@@ -846,7 +848,11 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
     }
     const found = current.at(Math.min(hit, current.length - 1));
     foundRange.current = found ?? null;
-    if (current.length > 0) setHits(current.length);
+    if (current.length > 0) {
+      setHits(current.length);
+      // 마지막 자리를 한 번만 정한다. 답이 자라서 자리가 늘어도 보던 자리에 남는다.
+      if (hit < 0) setHit(current.length - 1);
+    }
     CSS.highlights.set(FIND_ALL, new Highlight(...others, ...current.filter((range) => range !== found)));
     CSS.highlights.set(FIND_CURRENT, found ? new Highlight(found) : new Highlight());
   });
