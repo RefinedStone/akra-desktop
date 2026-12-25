@@ -18,6 +18,16 @@ describe("requests from the Codex app", () => {
     expect(requestFiles(BROWSER)).toEqual([]);
   });
 
+  it("cuts only a complete context", () => {
+    const tricky = BROWSER.replace("- The user", "## My request:\n- The user");
+    expect(requestText(tricky)).toBe("단추를 옮기세요");
+    const unclosed = tricky.replace("</in-app-browser-context>", "");
+    expect(requestText(unclosed)).toBe(unclosed);
+    expect(requestText(BROWSER.split("## My request")[0]! + FILES.trim())).toBe(requestText(FILES));
+    expect(requestText(FILES.replaceAll("\n", "\r\n"))).toBe(requestText(FILES).replaceAll("\n", "\r\n"));
+    expect(requestFiles(FILES.replaceAll("\n", "\r\n"))).toEqual(requestFiles(FILES));
+  });
+
   it("leaves other texts alone", () => {
     for (const text of ["## My request:\n그대로", "# Files mentioned by the user:\n뒤에 제목이 없다", "설명: <heartbeat> 는 무엇입니까?"]) {
       expect(requestText(text)).toBe(text);
