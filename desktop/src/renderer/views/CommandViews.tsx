@@ -12,7 +12,7 @@ import { type ConversationSearch, openConversationSearch } from "../session/conv
 import { groupThreadsByCwd } from "../session/desktopSession";
 import { useDesktopStore } from "../session/desktopStore";
 import { openNewThread } from "../session/newThread";
-import { MOD_KEY, openPanel, openSettings, showView, togglePanel, toggleDotsCloud, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
+import { MOD_KEY, openPanel, openSettings, showView, togglePanel, toggleDotsCloud, toggleSidebar, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
 import { attentionThreads, resumeOrder } from "../sidebar/threadAttention";
 import { CHOOSE_KEYS } from "../sidebar/threadChoice";
@@ -55,7 +55,7 @@ export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThre
     },
     palette: () => useUiStore.setState((state) => ({ overlay: state.overlay === "palette" ? null : "palette" })),
     "new-thread": () => openNewThread(),
-    sidebar: () => useUiStore.setState((state) => ({ sidebarOpen: !state.sidebarOpen })),
+    sidebar: toggleSidebar,
     "right-panel": () => (useUiStore.getState().panel ? useUiStore.setState({ panel: null }) : openPanel("review")),
     terminal: toggleTerminal,
     // 대화가 화면에 있을 때만 찾기 막대를 연다. 이미 열려 있으면 입력란으로 포커스를 옮긴다.

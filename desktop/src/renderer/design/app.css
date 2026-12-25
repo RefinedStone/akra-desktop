@@ -138,7 +138,7 @@ kbd {
  * class 가 없는 조작 칸의 기본 모양이다. 화면마다 다시 정하지 않는다. 글자가 길면 줄을 바꾼다.
  * 앞의 목록은 단추가 줄이나 탭인 곳이다. 그곳의 단추는 자기 규칙을 쓴다. `agent-armed` 는 모델이 누르기를 준비한 표시이다.
  */
-button:where(:not([class]), [class="agent-armed"]):where(:not(:is(.menu, .thread-menu, .conversation-menu, .mention-list, .blog-menu,
+button:where(:not([class]), [class="agent-armed"]):where(:not(:is(.menu, .thread-menu, .conversation-menu, .mention-list,
   .blog-articles, .segmented, .goal-mode, .issues-tabs, .panel-tab-items, .row-actions, .review-files, .recent, .palette, .terminal-tab,
   .storage-panel) *)) {
   display: inline-flex;
@@ -2164,7 +2164,8 @@ a {
   display: flex;
   flex: none;
   flex-direction: column;
-  max-width: 62%;
+  /* 대화가 440px 을 먼저 받는다. 그만한 자리가 없으면 반씩 나눈다. */
+  max-width: min(62%, max(50%, 100% - 440px));
   border-left: 1px solid var(--line);
   background: var(--bg);
 }
@@ -2179,7 +2180,8 @@ a {
   cursor: col-resize;
 }
 
-.resize-handle:hover {
+.resize-handle:hover,
+.resize-handle:focus-visible {
   background: var(--accent-bg);
 }
 

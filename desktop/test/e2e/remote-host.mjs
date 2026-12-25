@@ -287,6 +287,7 @@ try {
   // 좁은 창에서 칸 하나를 열어도 그 칸이 창 밖으로 나가지 않는다.
   await mainWindow.evaluate((window) => window.setSize(800, 800));
   await page.waitForFunction(() => window.innerWidth <= 800, null, { timeout: 5_000 });
+  await page.getByTestId("sidebar-toggle").click();
   await page.getByTestId("remote-dot-entry").first().click();
   await page.getByTestId("dot-dock").waitFor({ timeout: 5_000 });
   const narrowDock = await page.getByTestId("dot-dock").boundingBox();

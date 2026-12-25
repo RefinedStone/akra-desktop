@@ -213,7 +213,7 @@ try {
   releaseSave();
   await panel.getByText("검수 안 함").waitFor();
   await panel.getByLabel("더 보기").click();
-  await panel.getByRole("button",{name:/검수하기/}).click();
+  await page.getByTestId("blog-menu-list").getByRole("button",{name:/검수하기/}).click();
   await panel.getByText("검수 통과").waitFor();
   // 고치는 동안 다른 창이 글을 바꾼다. 쓴 글은 남고, 저장은 고치기 시작한 판으로 가서 그 창의 글을 덮어쓰지 않는다.
   await panel.getByRole("button",{name:"직접 고치기"}).click();

@@ -1,5 +1,6 @@
 // 자동 기술 블로그 패널이다 (plan 31). 화면은 홈(대상 고르기), 진행, 결과 3개다. 상태와 단계는 커널의 값을 그린다.
 import { askConfirm } from "../design/askConfirm";
+import { MenuItem, PopMenu } from "../design/PopMenu";
 import { useCallback, useEffect, useState } from "react";
 
 import { Markdown } from "../conversation/Markdown";
@@ -271,13 +272,10 @@ function Result({ article, back, working, act, workspace, hidden, onEdit, childr
       <button type="button" className="button" disabled={!article.draft} onClick={() => copyText(article.draft, "Markdown 을 복사했습니다")}>Markdown 복사</button>
       {canRewrite && <button type="button" className="button" aria-expanded={asking} onClick={() => setAsking(v => !v)}>다시 쓰기…</button>}
       <button type="button" className="button" disabled={working} onClick={onEdit}>직접 고치기</button>
-      <details className="blog-more">
-        <summary className="button" aria-label="더 보기">⋯</summary>
-        <div className="blog-menu">
-          {canRewrite && article.state === "edited" && <button type="button" disabled={working} onClick={() => void act("review")}>검수하기 · 모델 호출 1회</button>}
-          <button type="button" disabled={working} onClick={async () => { if (await askConfirm("이 글을 지웁니까? 되돌릴 수 없습니다.", "삭제")) void act("delete"); }}>삭제</button>
-        </div>
-      </details>
+      <PopMenu name="더 보기" icon="more" testId="blog-menu">{(close) => <>
+        {canRewrite && article.state === "edited" && <MenuItem disabled={working} onClick={() => { close(); void act("review"); }}>검수하기 · 모델 호출 1회</MenuItem>}
+        <MenuItem disabled={working} onClick={async () => { close(); if (await askConfirm("이 글을 지웁니까? 되돌릴 수 없습니다.", "삭제")) void act("delete"); }}>삭제</MenuItem>
+      </>}</PopMenu>
     </div>
     {article.exported && <div className="blog-row" data-testid="blog-exported">
       <span className="muted">{stale ? "내보낸 파일보다 새 판입니다." : <><code>{article.exported.path}</code> 에 썼습니다.</>}</span>

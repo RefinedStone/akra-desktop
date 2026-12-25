@@ -33,6 +33,8 @@ export interface UiState {
   themeRevision: number;
   view: View;
   sidebarOpen: boolean;
+  /** 좁은 창에서 오른쪽 칸을 연 채로 사용자가 사이드바를 다시 열었다. 칸을 닫으면 지운다. */
+  sidebarKept: boolean;
   panel: PanelId | null;
   reviewMode: "normal" | "local";
   /** 현재 패널이 작업 본문 영역을 채운다. 패널을 바꾸거나 닫으면 복원한다. */
@@ -206,6 +208,7 @@ export const useUiStore = create<UiState>((_set, _get, store) => { askBeforeLeav
   themeRevision: 0,
   view: "home",
   sidebarOpen: true,
+  sidebarKept: false,
   panel: null,
   reviewMode: "normal",
   reviewLayout: "auto",
@@ -370,6 +373,25 @@ export function isNarrowWindow(): boolean {
 
 /** 옆 칸(dot, ChatGPT 대화)이 열려 있다. */
 export const isDockOpen = (state: Pick<UiState, "dotDock" | "chatDock">): boolean => state.dotDock !== null || state.chatDock !== null;
+
+/** 이 폭까지는 사이드바, 대화, 오른쪽 칸을 함께 두면 대화를 읽을 자리가 없다. */
+export const COMPACT_MAX_WIDTH = 1152;
+
+/** 좁은 창에서 오른쪽 칸이 자리를 쓴다. 대화로 돌아가려고 숨긴 변경 패널은 자리를 쓰지 않는다. */
+export const isCrowded = (state: UiState, compact: boolean): boolean => compact && (isDockOpen(state)
+  || (state.panel !== null && !(state.panel === "review" && state.view === "thread" && state.reviewLayout === "conversation")));
+
+/** 사이드바는 오른쪽 칸에 자리를 내준다. 칸을 닫거나 창을 넓히면 돌아온다. */
+export const isSidebarShown = (state: UiState, compact: boolean): boolean =>
+  state.sidebarOpen && (state.sidebarKept || !isCrowded(state, compact));
+
+export function toggleSidebar(): void {
+  set((state) => {
+    const compact = window.innerWidth <= COMPACT_MAX_WIDTH;
+    const open = !isSidebarShown(state, compact);
+    return { sidebarOpen: open, sidebarKept: open && isCrowded(state, compact) };
+  });
+}
 
 /**
  * 창이 좁아졌다. 오른쪽 패널과 dot 옆 칸이 둘 다 열려 있으면 옆 칸을 닫는다. 옆 칸은 다시 열기 쉽고, 쓰던 글과
