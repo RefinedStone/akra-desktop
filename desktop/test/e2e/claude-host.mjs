@@ -64,9 +64,9 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       thread = { ...recordedStart.thread, id: "claude-e2e", cwd: params.cwd, updatedAt: 2_000_000_001, turns: [] };
       return { result: { ...recordedStart, cwd: params.cwd, model: "claude", thread } };
     }
-    if (method === "turn/start" && params.threadId === thread?.id) {
+    if (method === "turn/start" && (known || params.threadId === thread?.id)) {
       turnInputs.push(params.input);
-      return { result: { turn: { id: "turn-1", status: "inProgress", error: null, items: [] } } };
+      return { result: { turn: { id: `turn-${turnInputs.length}`, status: "inProgress", error: null, items: [] } } };
     }
     return undefined;
   },
@@ -363,6 +363,39 @@ try {
   await resume.getByRole("button").click();
   await page.waitForFunction((title) => document.querySelector('[data-testid="gateway-info"]')?.textContent.includes(title), resumed, { timeout: 10_000 });
   check("the new-thread screen offers to go on with Claude", true);
+
+  // 일하는 Claude 에는 글을 더할 수 없다. 보내기는 예약이고, 턴이 끝나면 새 턴으로 간다.
+  await entry.click();
+  await page.getByTestId("gateway-info").getByText("Terminal 0", { exact: true }).waitFor({ timeout: 10_000 });
+  const busy = { threadId: background, turn: { id: "turn-30", status: "inProgress", error: null, items: [] } };
+  gateway.sendAppServerNotification("turn/started", busy, HOST);
+  await page.getByTestId("composer-interrupt").waitFor({ timeout: 10_000 });
+  const sentBefore = sentTurns();
+  await input.fill("after this turn");
+  const sendLabel = (await page.getByTestId("composer-send").innerText()).trim();
+  await input.press("Enter");
+  const queued = page.getByTestId("queued-inputs");
+  await queued.getByText("after this turn").waitFor({ timeout: 10_000 });
+  check(`Enter keeps the text for the next turn of Claude (${sendLabel})`, sendLabel === "끝나면 보내기" && sentTurns() === sentBefore && (await input.inputValue()) === "");
+  if (process.env.AKRA_QA_SCREENSHOT_DIR) {
+    await input.fill("one more");
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    writeFileSync(join(process.env.AKRA_QA_SCREENSHOT_DIR, "claude-queue.png"), Buffer.from(png, "base64"));
+    await input.fill("");
+  }
+  const closeNotice = await app.evaluate(({ BrowserWindow, dialog }) => {
+    let detail;
+    const show = dialog.showMessageBoxSync;
+    dialog.showMessageBoxSync = (...args) => { detail = args.at(-1).detail; return args.at(-1).cancelId; };
+    BrowserWindow.getAllWindows()[0].close();
+    dialog.showMessageBoxSync = show;
+    return detail;
+  });
+  check(`closing the window tells of the waiting text (${closeNotice})`, Boolean(closeNotice?.includes("예약 입력 1건")));
+  gateway.sendAppServerNotification("turn/completed", { ...busy, turn: { ...busy.turn, status: "completed" } }, HOST);
+  await queued.waitFor({ state: "detached", timeout: 10_000 });
+  check("the text goes to Claude once when the turn ends", sentTurns() === sentBefore + 1 && turnInputs.at(-1)[0].text === "after this turn");
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {
