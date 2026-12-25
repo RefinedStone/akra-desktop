@@ -1188,8 +1188,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   button in the top bar names the folder. "커밋할 터미널 열기" opens a terminal in that folder; it shows an open one
   again only when nobody typed in it. The kernel, line comments, the verification step, and the offer to archive after
   a merge stay with the work folder of the conversation.
-  A table that is wider than the conversation scrolls in its own box. Korean cells break between words, and a long path
-  breaks anywhere, so neither moves the conversation sideways.
+  A table that is wider than the conversation scrolls in its own box, and a long path breaks anywhere, so neither moves
+  the conversation sideways. Korean text breaks between words in the whole app; only a word longer than its line is cut.
   "참고한 기억 N" under an answer lists the notes of `$CODEX_HOME/memories` that Codex cited for it, with the file and the
   lines. A click opens the file at the line. Codex rewrites `MEMORY.md`, so the lines of an old answer can have moved.
   A link to a markdown document in an answer opens the document in the "문서" panel, so a person can read it and write
