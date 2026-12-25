@@ -50,6 +50,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
       readyCalls += 1;
     },
     chooseFolder: async () => null,
+    folderExists: async () => false,
     filePath: async () => "",
     openFolder: async () => false,
     gitStatus: async () => ({ ok: false, message: "not used" }),

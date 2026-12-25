@@ -11,7 +11,8 @@ import { currentFleet, useFleetItems } from "../kernel/fleetFeed";
 import { type ConversationSearch, openConversationSearch } from "../session/conversationSearch";
 import { groupThreadsByCwd } from "../session/desktopSession";
 import { useDesktopStore } from "../session/desktopStore";
-import { MOD_KEY, openPanel, openSettings, showHome, showView, togglePanel, toggleDotsCloud, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
+import { openNewThread } from "../session/newThread";
+import { MOD_KEY, openPanel, openSettings, showView, togglePanel, toggleDotsCloud, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
 import { attentionThreads, resumeOrder } from "../sidebar/threadAttention";
 import { CHOOSE_KEYS } from "../sidebar/threadChoice";
@@ -53,7 +54,7 @@ export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThre
       else onOpenThread?.(next.threadId);
     },
     palette: () => useUiStore.setState((state) => ({ overlay: state.overlay === "palette" ? null : "palette" })),
-    "new-thread": () => showHome(),
+    "new-thread": openNewThread,
     sidebar: () => useUiStore.setState((state) => ({ sidebarOpen: !state.sidebarOpen })),
     "right-panel": () => (useUiStore.getState().panel ? useUiStore.setState({ panel: null }) : openPanel("review")),
     terminal: toggleTerminal,

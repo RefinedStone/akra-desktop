@@ -4,7 +4,7 @@ import { reportAttention } from "./attentionBadge";
 import { openEvidencePreview } from "./evidencePreview";
 // Electron main: Gateway 문자열 중계와 native UI를 소유한다. 확인 프로토콜은 별도 utility process에서 처리한다.
 import { randomUUID } from "node:crypto";
-import { lstat } from "node:fs/promises";
+import { lstat, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1259,6 +1259,9 @@ ipcMain.handle(IPC_CHANNELS.chooseFolder, async (event) => {
   const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
   return result.canceled ? null : (result.filePaths[0] ?? null);
 });
+
+ipcMain.handle(IPC_CHANNELS.folderExists, async (_event, path: unknown) =>
+  typeof path === "string" && isAbsolute(path) && (await stat(path).catch(() => null))?.isDirectory() === true);
 
 // 스레드의 작업 폴더를 파일 관리자로 연다 (#2841). 절대 경로이고 있는 폴더일 때만 연다. 파일은 열지 않는다 (실행 방지).
 ipcMain.handle(IPC_CHANNELS.openFolder, async (_event, path: unknown) => {
