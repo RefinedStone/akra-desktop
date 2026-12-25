@@ -25,6 +25,10 @@ git(shop, "init", "-q", "-b", "main");
 git(shop, "add", ".");
 git(shop, "commit", "-qm", "first");
 git(shop, "worktree", "add", "-q", "-b", "fix-total", fix);
+// push 한 브랜치이다. git 은 이때 이름 뒤에 upstream 을 붙인다.
+git(shop, "remote", "add", "origin", shop);
+git(shop, "update-ref", "refs/remotes/origin/fix-total", "HEAD");
+git(shop, "branch", "-q", "--set-upstream-to=origin/fix-total", "fix-total");
 await writeFile(join(shop, "README.md"), "new\n");
 await writeFile(join(shop, "src/total.ts"), "shop\n");
 await writeFile(join(fix, "src/total.ts"), "new\nmore\n");
@@ -73,6 +77,7 @@ try {
   await branch("fix-total");
   await file("src/total.ts").waitFor();
   assert.equal(await file("README.md").count(), 0);
+  assert.equal(await panel.locator(".review-branch").innerText(), "fix-total", "the upstream is not a part of the name");
   assert.deepEqual(await folders(), ["shop", "fix-total*"]);
   assert.match(await page.getByTestId("review-toggle").innerText(), /fix-total\s*\+2 −1/);
   console.log("PASS the change card opens the worktree that the conversation changed");

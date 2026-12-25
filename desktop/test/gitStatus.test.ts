@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { discardCommands, editorUrl, executeGitFilePlan, NO_HELPER_PROGRAMS, parseNumstat, parsePorcelainStatus, planGitFileAction, readGitFileDiff, readGitStatus, resolveGitFile, resolveInside, runGit } from "../src/main/gitStatus";
+import { readBranchSummary } from "../src/main/gitBranch";
 import { isConflictStatus, stageState } from "../src/shared/gitChange";
 import { parseGitDiff } from "../src/renderer/conversation/diff";
 
@@ -18,7 +19,7 @@ describe("git status parsing", () => {
   it("reads the branch, renames, untracked folders and plain changes", () => {
     const output = ["## main...origin/main [ahead 1]", " M src/a.ts", "R  new name.ts", "old name.ts", "?? build/", "?? 한글.txt", ""].join("\0");
     const { branch, files } = parsePorcelainStatus(output);
-    expect(branch).toBe("main...origin/main [ahead 1]");
+    expect(branch).toBe("main");
     expect(files.map((file) => [file.status, file.path, file.originalPath, file.untracked, file.directory])).toEqual([
       [" M", "src/a.ts", null, false, false],
       ["R ", "new name.ts", "old name.ts", false, false],
@@ -78,6 +79,24 @@ describe("git file actions", () => {
     expect(output.code).toBe(0);
     expect(output.stdout).toMatch(/^git version /);
     expect(await readGitStatus(root, true)).toMatchObject({ ok: true });
+  });
+
+  it("names the branch as the branch summary does, with and without an upstream or a commit", async () => {
+    const { root, git } = repository();
+    const names = async () => {
+      const [status, summary] = [await readGitStatus(root), await readBranchSummary(root, false, undefined, true)];
+      return [status.ok && status.branch, summary.ok && summary.branch];
+    };
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("remote", "add", "origin", "https://example.invalid/a.git");
+    git("branch", "--set-upstream-to=origin/main");
+    git("commit", "-q", "--allow-empty", "-m", "ahead");
+    expect(git("status", "--porcelain=v1", "--branch").trim()).toBe("## main...origin/main [ahead 1]");
+    expect(await names()).toEqual(["main", "main"]);
+    git("checkout", "-q", "--detach");
+    expect(await names()).toEqual([null, null]);
+    git("checkout", "-q", "--orphan", "feat/new.one");
+    expect(await names()).toEqual(["feat/new.one", "feat/new.one"]);
   });
 
   it("reads local review status without updating the index or running worktree filters", async () => {

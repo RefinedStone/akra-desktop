@@ -123,6 +123,11 @@ export async function runGit(cwd: string, args: string[], limit: number, options
   });
 }
 
+/** `## ` 줄의 브랜치 이름이다. upstream 과 앞뒤 커밋 수는 뺀다. 첫 커밋 전에도 이름이 있고, 분리된 HEAD 는 이름이 없다. */
+function statusBranch(header: string): string | null {
+  return header === "HEAD (no branch)" ? null : header.replace(/^No commits yet on /, "").split("...")[0]!;
+}
+
 /** `git status --porcelain=v1 -z --branch` 출력을 읽는다. 이름 바꾸기는 새 경로와 이전 경로가 함께 온다. */
 export function parsePorcelainStatus(output: string): { branch: string | null; files: GitChangedFile[] } {
   const entries = output.split("\0");
@@ -131,7 +136,7 @@ export function parsePorcelainStatus(output: string): { branch: string | null; f
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index]!;
     if (entry.startsWith("## ")) {
-      branch = entry.slice(3);
+      branch = statusBranch(entry.slice(3));
       continue;
     }
     if (entry.length < 4) continue;
