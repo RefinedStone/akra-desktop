@@ -1225,8 +1225,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   new-thread screen chooses the last chosen folder, so an unsent prompt comes back with its folder. A deleted folder is not chosen, and a written prompt keeps
   its folder (`desktop/src/renderer/session/newThread.ts`). An isolated space starts from the current branch, which the form names, or from a
   chosen branch: `main`, `master`, `dev`, `develop`, and `trunk` come first, then the local and the remote branches.
-  The form says when the remote branches were last fetched, and "지금 가져오기" runs `git fetch origin`
-  (`desktop/src/renderer/git/RemoteFetch.tsx`). It moves no local branch, and Desktop never fetches by itself.
+  The form says when `origin` was last fetched, and "지금 가져오기" runs `git fetch origin`
+  (`desktop/src/renderer/git/RemoteFetch.tsx`). It changes only `refs/remotes/origin/`, no local branch or tag, and it refuses a
+  repository whose fetch setting writes elsewhere. A first message waits until the fetch ends. Desktop never fetches by itself.
   A conversation of the ChatGPT host has the same model and thinking-level buttons and an image button. It has no
   permission button: ChatGPT has no approval or sandbox policy.
   In the composer, Alt + , and Alt + . (⌥ on macOS) lower and raise the reasoning effort one level, as in the Codex CLI.

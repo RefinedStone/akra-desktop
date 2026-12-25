@@ -1,6 +1,6 @@
 // 브랜치를 push 하고 PR 을 만든다 (R10). 둘 다 저장소 밖에 쓰는 동작이다. 여기서는 확인(`plan…`)과 실행(`execute…`)을
 // 나눈다. 부르는 쪽(main 의 IPC 처리기)이 그 사이에 사용자에게 확인한다. 강제 push 는 하지 않는다.
-import { readdir, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { devNull } from "node:os";
 import { join, resolve } from "node:path";
 import type { GitActionResult, GitPublishResult, PullRequestDraft } from "../shared/bridge";
@@ -50,26 +50,42 @@ async function gitLine(cwd: string, ...args: string[]): Promise<string | null> {
   return output.code === 0 ? output.stdout.trim() : null;
 }
 
-/** `origin` 의 새 커밋을 가져온다. 원격 추적 브랜치만 바뀐다. 끝난 뒤의 저장소 정리는 다음 git 명령에 맡긴다. */
+/** `origin` 의 새 커밋을 가져온다. `origin` 의 원격 추적 브랜치만 바꾼다. 끝난 뒤의 저장소 정리는 다음 git 명령에 맡긴다. */
 export async function fetchOrigin(cwdInput: unknown): Promise<GitActionResult> {
   const cwd = await requireDirectory(cwdInput);
-  const output = await runGit(cwd, ["fetch", "--quiet", "--no-auto-maintenance", "--no-recurse-submodules", "origin"], 4096, { timeoutMs: FETCH_TIMEOUT_MS, env: NO_PROMPT_ENV });
+  const refspecs = ((await gitLine(cwd, "config", "--get-all", "remote.origin.fetch")) ?? "").split(/\r?\n/);
+  // `^` 로 시작하는 것은 가져오지 않을 브랜치이다. 거울 저장소처럼 로컬 브랜치에 바로 쓰는 설정은 거절한다.
+  if (!refspecs.every((refspec) => refspec.startsWith("^") || /^\+?[^:]+:refs\/remotes\/origin\//.test(refspec))) {
+    return refuse("이 저장소의 fetch 설정은 origin 의 원격 브랜치가 아닌 곳에 씁니다. 터미널에서 가져오십시오.");
+  }
+  const output = await runGit(cwd, ["fetch", "--quiet", "--no-tags", "--no-prune-tags", "--no-auto-maintenance", "--no-recurse-submodules", "origin"], 4096, { timeoutMs: FETCH_TIMEOUT_MS, env: NO_PROMPT_ENV });
   return output.code === 0 && !output.timedOut ? { ok: true } : refuse(failureMessage(output, "git fetch 가 실패했습니다."));
 }
 
+/** `FETCH_HEAD` 가 적는 주소이다. git 은 사용자 이름과 암호, 끝의 `/` 와 `.git` 을 뺀다. */
+const recordedUrl = (url: string) => url.replace(/\/+$/, "").replace(/\.git$/, "").replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^/\\@]*@/i, "$1");
+
 /**
- * 마지막으로 가져온 때이다 (Unix 초). `origin` 이 없으면 null 이다. 작업 트리마다 기록이 따로 있고, 실패한 fetch 는 기록을 비운다.
- * 기록이 없으면 clone 한 뒤에 가져온 적이 없는 것이다. 그때는 저장소를 만든 때이다.
+ * `origin` 을 마지막으로 가져온 때이다 (Unix 초). `origin` 이 없으면 null 이다. 작업 트리마다 기록이 따로 있다. 실패한 fetch 는
+ * 기록을 비우므로, 빈 기록이 더 새것이면 지워진 때를 알 수 없다.
  */
-export async function readFetchedAt(cwdInput: unknown): Promise<number | null> {
+export async function readFetchedAt(cwdInput: unknown): Promise<number | "unknown" | null> {
   const cwd = await requireDirectory(cwdInput);
   const common = await gitLine(cwd, "rev-parse", "--git-common-dir");
-  if (!common || !(await gitLine(cwd, "remote", "get-url", "origin"))) return null;
+  const url = await gitLine(cwd, "remote", "get-url", "origin");
+  if (!common || !url) return null;
   const root = resolve(cwd, common);
   const worktrees = await readdir(join(root, "worktrees")).catch(() => []);
-  const records = await Promise.all([root, ...worktrees.map((name) => join(root, "worktrees", name))].map((folder) => stat(join(folder, "FETCH_HEAD")).catch(() => null)));
-  const times = records.flatMap((record) => (record && record.size > 0 ? [record.mtimeMs] : []));
-  return Math.floor((times.length > 0 ? Math.max(...times) : (await stat(root)).birthtimeMs) / 1000);
+  const records = await Promise.all([root, ...worktrees.map((name) => join(root, "worktrees", name))].map(async (folder) => {
+    const path = join(folder, "FETCH_HEAD");
+    return stat(path).then(({ mtimeMs }) => ({ path, mtimeMs }), () => null);
+  }));
+  for (const { path, mtimeMs } of records.filter((record) => record !== null).sort((left, right) => right.mtimeMs - left.mtimeMs)) {
+    const record = await readFile(path, "utf8").catch(() => "");
+    if (record === "") break;
+    if (record.split(/\r?\n/).some((line) => line.endsWith(` of ${recordedUrl(url)}`))) return Math.floor(mtimeMs / 1000);
+  }
+  return "unknown";
 }
 
 export async function planPush(cwdInput: unknown): Promise<Planned<PushPlan>> {

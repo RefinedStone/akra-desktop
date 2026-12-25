@@ -4,7 +4,7 @@ import type { ImageAttachment } from "../conversation/imageAttachments";
 import { Icon } from "../design/icons";
 import { Picker } from "../design/Picker";
 import { fetchFirstGraphPage, type GitGraphPage, type GitRef, shortSha } from "../git/gitGraph";
-import { RemoteFetch } from "../git/RemoteFetch";
+import { isFetching, RemoteFetch } from "../git/RemoteFetch";
 import { useDesktopStore } from "../session/desktopStore";
 import { isWorkspaceBaseCommit, UnconfirmedWorkspaceThread } from "../session/isolatedWorkspace";
 import { useUiStore } from "../session/uiStore";
@@ -109,6 +109,8 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
       choose(CHOOSE_FOLDER);
       return false;
     }
+    // 지금 시작하면 가져오기 전의 커밋에서 시작한다.
+    if (isFetching(isolated)) throw new Error("원격의 새 커밋을 가져오는 중입니다. 끝난 뒤에 보내세요.");
     if (!isWorkspaceBaseCommit(baseCommit)) throw new Error("격리 공간의 기준 브랜치를 먼저 확인하세요.");
     const key = chosen?.key;
     let commit: string | undefined;
@@ -185,7 +187,7 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
             </optgroup>)}
           </select></label>}
         </div>
-        {isolated && <RemoteFetch key={isolated} cwd={isolated} onFetched={() => setBaseRead(value => value + 1)} />}
+        {isolated && <RemoteFetch key={`fetch:${isolated}`} cwd={isolated} onFetched={() => setBaseRead(value => value + 1)} />}
         {isolated && !base && connection?.phase === "connected" && <p role="status">기준 브랜치를 읽는 중…</p>}
         {isolated && base && !base.graph?.head && <p role="status">
           {base.error ?? "기준으로 쓸 커밋이 없습니다."} <button type="button" className="button" onClick={() => setBaseRead(value => value + 1)}>새로 고침</button>
