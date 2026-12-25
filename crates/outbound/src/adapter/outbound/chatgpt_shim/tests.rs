@@ -2065,6 +2065,14 @@ async fn an_account_check_without_an_answer_neither_drops_a_goal_answer_nor_its_
         ),
         ("result", vec![], 4, false, complete, 0),
         ("no result", vec![], 5, false, Outcome::Failed, 0),
+        (
+            "past the deadline",
+            vec![Match, Unknown],
+            0,
+            false,
+            Outcome::Failed,
+            0,
+        ),
         // The page is asked to stop, because a restart cannot prove the age of a card.
         ("card", vec![Match, Unknown], 0, false, Outcome::Failed, 1),
         ("stop", vec![Unknown], 0, true, Outcome::Stopped, 1),
@@ -2079,7 +2087,11 @@ async fn an_account_check_without_an_answer_neither_drops_a_goal_answer_nor_its_
     ] {
         let directory = root.join(case);
         store_goal_turn(&directory, "account-1", stop, true);
-        let shim = open_shim(&directory);
+        let shim = open_shim_links(&directory, FakeDriver::new(), |links| {
+            if case == "past the deadline" {
+                links.goal_deadline = Duration::ZERO;
+            }
+        });
         shim.driver.account_checks.lock().unwrap().extend(checks);
         *shim.driver.result_failures.lock().unwrap() = result_failures;
         if case == "card" {
@@ -2090,6 +2102,79 @@ async fn an_account_check_without_an_answer_neither_drops_a_goal_answer_nor_its_
         assert_eq!(shim.driver.stops.lock().unwrap().len(), stops, "{case}");
     }
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_late_stop_ends_a_restarted_goal_turn_with_a_stored_answer() {
+    use super::store::{ChatgptShimStore, ItemRecord, StoreRecord};
+
+    let directory = temp_directory("goal-late-stop");
+    store_goal_turn(&directory, "account-1", false, true);
+    ChatgptShimStore::open(&directory)
+        .unwrap()
+        .append(StoreRecord::Item(ItemRecord {
+            thread_id: "thread".into(),
+            turn_id: "goal-prior".into(),
+            item: json!({"type": "agentMessage", "id": "answer", "text": "done"}),
+        }))
+        .unwrap();
+    let shim = open_shim(&directory);
+    shim.driver.status.lock().unwrap().account_match =
+        crate::domain::delegation::AccountMatch::Unknown;
+    let state = shim.upstream.state.clone();
+    let stop = async {
+        while *shim.driver.identity_queries.lock().unwrap() < 4 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        state.lock().unwrap().stop("thread", "goal-prior").unwrap();
+    };
+    let (outcome, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(run_goal_turn(&shim), stop)
+    })
+    .await
+    .unwrap();
+    assert_eq!(outcome, crate::domain::goal::Outcome::StopUnknown);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
+async fn an_open_goal_card_keeps_its_time_limit_while_the_account_is_unknown() {
+    let directory = temp_directory("goal-card-unknown");
+    let shim = open_shim_links(&directory, FakeDriver::new(), |links| {
+        links.approval_window = Duration::from_millis(300);
+    });
+    let mut client = connect(&shim.upstream).await;
+    let thread_id = start_thread(&mut client, 1).await;
+    *shim.driver.card.lock().unwrap() =
+        Some(json!({"id": "card", "app": "Akra Tunnel", "tool": "task_submit"}));
+    let state = shim.upstream.state.clone();
+    let turn = {
+        let mut state = state.lock().unwrap();
+        state
+            .submit(&thread_id, "goal-card", "step", false)
+            .unwrap();
+        state.take_started().pop().unwrap()
+    };
+    let lose_account = async {
+        while state.lock().unwrap().pending_approval(&thread_id).is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        shim.driver.status.lock().unwrap().account_match =
+            crate::domain::delegation::AccountMatch::Unknown;
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(
+            super::turn::run(state.clone(), shim.upstream.links.clone(), turn),
+            lose_account
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(shim.driver.stops.lock().unwrap().len(), 1);
+    assert!(shim.driver.approvals.lock().unwrap().is_empty());
+    let sample = state.lock().unwrap().sample(&thread_id, "goal-card", 0);
+    assert_eq!(sample.state, crate::domain::goal::Outcome::Failed);
+    let _ = std::fs::remove_dir_all(&directory);
 }
 
 #[tokio::test]
