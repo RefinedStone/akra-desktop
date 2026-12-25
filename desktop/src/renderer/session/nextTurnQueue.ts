@@ -1,5 +1,5 @@
 /** Window-memory reservations owned by one DesktopSession (one host). */
-import { JsonRpcError } from "../rpc/jsonRpcClient";
+import { isDefiniteRejection, JsonRpcError } from "../rpc/jsonRpcClient";
 import { GOAL_WORK_IN_PROGRESS } from "./goalControl";
 
 type QueuedInputState = "queued" | "sending" | "unknown";
@@ -219,7 +219,8 @@ export class NextTurnQueue {
     } catch (error) {
       if (!active.controller.signal.aborted) {
         const current = this.snapshot(threadId);
-        if (error instanceof JsonRpcError && error.code === GOAL_WORK_IN_PROGRESS) {
+        // 서버가 실행하지 않은 것이 분명하다. 이유를 보이고 예약을 그대로 둔다.
+        if ((error instanceof JsonRpcError && error.code === GOAL_WORK_IN_PROGRESS) || (!item.attachment && isDefiniteRejection(error))) {
           this.set(threadId, { ...current,
             items: current.items.map(value => value.id === item.id ? { ...value, state: "queued" } : value),
             paused: error.message,

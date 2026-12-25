@@ -46,6 +46,19 @@ it("keeps user reservations queued across a managed completion and a confirmed g
   expect(send).toHaveBeenCalledTimes(2);
 });
 
+it("keeps a refused reservation with the reason, and does not know the result of a server error", async () => {
+  const send = vi.fn()
+    .mockRejectedValueOnce(new JsonRpcError(-32602, "이 대화는 다른 Claude Code 에 열려 있습니다."))
+    .mockRejectedValueOnce(new JsonRpcError(-32603, "internal"));
+  const queue = new NextTurnQueue(send, () => true);
+  queue.enqueue(thread, "later", null);
+  await vi.waitFor(() => expect(queue.snapshot(thread).paused).toBe("이 대화는 다른 Claude Code 에 열려 있습니다."));
+  expect(queue.snapshot(thread).items[0]?.state).toBe("queued");
+  expect(send).toHaveBeenCalledOnce();
+  queue.resume(thread, null);
+  await vi.waitFor(() => expect(queue.snapshot(thread).items[0]?.state).toBe("unknown"));
+});
+
 it("sends the images of a reservation with its text, and needs text only without images", async () => {
   const send = vi.fn(async () => "next");
   const queue = new NextTurnQueue(send, () => true);

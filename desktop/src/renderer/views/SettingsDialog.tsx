@@ -1,6 +1,6 @@
 // 설정 화면이다 (plan 26 S1, plan 52). 앱 창을 모두 쓴다. 묶음이 한 번에 이어지고 왼쪽 목차가 지금 자리를 따라온다.
 // 값은 main 이 저장하고 모든 창에 적용한다. 찾는 칸은 항목의 이름, 설명, 묶음 이름에서 찾는다.
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isValidElement, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AuxiliaryKindUsage, AuxiliaryUsageSnapshot, TokenObservation } from "../session/auxiliaryUsage";
 
 import { type AppSettings, DEFAULT_SETTINGS, type FontArea, type KeepAwakeMode, MAX_FONT_PX, MIN_FONT_PX, type NotificationMode } from "../../shared/settings";
@@ -333,8 +333,10 @@ interface ChatSetup { label: string; connected: boolean; next(): void }
 /** `full` 이면 전체 설명을 펼쳐 둔다. */
 function SettingItem({ row, full }: { row: SettingRow; full: boolean }) {
   const [open, setOpen] = useState(false);
+  // 켜고 끄는 칸 하나이면 글을 눌러도 된다. 칸이 여럿이면 글이 어느 것인지 알 수 없다.
+  const Row = isValidElement(row.control) && row.control.type === "input" ? "label" : "div";
   return (
-    <div className="settings-row" data-testid={`settings-row-${row.id}`}>
+    <Row className="settings-row" data-testid={`settings-row-${row.id}`}>
       <div className="settings-text">
         <span>{row.label}</span>
         <span className="muted">
@@ -344,7 +346,7 @@ function SettingItem({ row, full }: { row: SettingRow; full: boolean }) {
         {row.detail && (full || open) && <span className="muted settings-detail">{row.detail}</span>}
       </div>
       {row.control}
-    </div>
+    </Row>
   );
 }
 
