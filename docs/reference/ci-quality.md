@@ -956,7 +956,7 @@ Windows x64 실제 설치 트리와 SBOM의 대조는 [#3103 측정 기록](../v
   - `assets/admin/game`: 비공개 build 도구이다. 필요하면 나중에 추가한다 (제안).
 - GitHub Actions 업데이트는 commit SHA 고정과 같은 줄의 tag 주석을 유지한다. 리뷰할 때 새 SHA 가 해당 release 의 commit 인지, 새 권한이 생겼는지 확인한다.
 - Dependabot security updates 는 켜지 않는다. 보안 PR 은 default branch(`prerelease`)를 대상으로 열리는데, 이것은 승격 정책과 맞지 않는다. 취약점 수정은 dev 의 일반 PR → main 확인 → 승격 경로로 한다. Dependabot alerts 는 켜져 있다.
-- 상위 패키지가 수정 버전을 아직 허용하지 않으면 npm `overrides` 로 취약한 범위만 올린다. `desktop/packaging` 은 `electron-builder` 26.18 이 쓰는 `tar` 7, `minimatch` 9와 10, `semver` 7.7 을 이렇게 올린다. `electron-builder` 가 수정 버전을 직접 요구하면 해당 항목을 지운다. 바꾸면 `npm run package:tunnel` 로 설치 파일을 만들어 확인한다. 이 경로는 PR CI 에 없다.
+- 상위 패키지가 수정 버전을 아직 허용하지 않으면 npm `overrides` 로 취약한 범위만 올린다. `desktop/packaging` 은 `electron-builder` 26.18 이 쓰는 `tar` 7, `minimatch` 9와 10, `semver` 7.7 을 이렇게 올린다. `electron-builder` 가 수정 버전을 직접 요구하면 해당 항목을 지운다. 바꾸면 `npm run package:tunnel` 로 설치 파일을 만들어 확인한다. 이 경로는 PR CI 에 없다. `node-gyp` 12.4 의 내려받기는 `tar` 8 에서 실패한다(스트림 추출). 지금은 `npmRebuild: false` 라서 쓰지 않는다. native 모듈을 다시 빌드하도록 바꾸면 이 항목을 먼저 해결한다.
 - bot PR 과 gate:
   - `Dev PR Checks` 는 secret 을 쓰지 않고 `contents: read` 이다. 그래서 Dependabot PR 에서도 그대로 실행되고, `Dev Gate` 는 필수 체크로 남는다.
   - Sonar PR 분석과 CodeQL 업로드는 Dependabot PR 에서 건너뛴다 (기존 동작).
