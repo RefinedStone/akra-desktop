@@ -22,7 +22,7 @@ await writeFile(join(other, "src/total.ts"), "");
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const update = (path, text = "new") => ({ path, kind: { type: "update", move_path: null }, diff: `@@ -1,2 +1,2 @@\n line\n-old\n+${text}\n` });
 const turn = (id, ...edits) => ({ id, status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [
-  { type: "userMessage", id: `${id}-u`, clientId: null, content: [{ type: "text", text: `${id} 를 고쳐 주세요`, text_elements: [] }] },
+  { type: "userMessage", id: `${id}-u`, clientId: null, content: [{ type: "mention", name: `${"긴이름".repeat(60)}.pdf`, path: "/files/a.pdf" }, { type: "text", text: `${id} 를 고쳐 주세요`, text_elements: [] }] },
   ...edits.map((paths, index) => ({ type: "fileChange", id: `${id}-${index}`, status: "completed", changes: paths.map((path) => update(path, `edit-${index + 1}`)) })),
   { type: "agentMessage", id: `${id}-a`, text: `${id} 를 고쳤습니다.`, phase: "final_answer", questions: null },
 ] });
@@ -105,7 +105,7 @@ try {
   assert.ok(heights.every((height) => height < 45), `one line for each file: ${heights}`);
   console.log("PASS a narrow window keeps one line for each file");
 
-  // 과정에서 펼친 변경도 이름과 폴더가 한 줄이다. 긴 절대 경로가 대화를 옆으로 늘이지 않는다.
+  // 과정에서 펼친 변경도 이름과 폴더가 한 줄이다. 긴 절대 경로와 보낸 파일의 긴 이름이 대화를 옆으로 늘이지 않는다.
   const outside = page.locator('[data-turn-id="밖"]');
   const step = outside.getByTestId("item-file-change");
   if (!(await step.isVisible())) await outside.getByRole("button", { expanded: false }).filter({ hasText: "파일 변경 1회" }).first().click();
