@@ -10,6 +10,8 @@ const GH_TIMEOUT_MS = 20_000;
 const GH_WRITE_TIMEOUT_MS = 120_000;
 const OUTPUT_LIMIT = 8 << 20;
 const MAX_COMMENT_CHARS = 2_000;
+/** 리뷰 한 편의 한도이다. 스레드의 코멘트보다 길다. */
+export const REVIEW_CHARS = 6_000;
 const MAX_PROMPT_CHARS = 20_000;
 const MAX_CHECK_NAME_CHARS = 240;
 /** Project 항목을 한 번에 읽는 수이다 (GraphQL 의 상한). */
@@ -78,6 +80,8 @@ function collectGh(args: string[], stdin?: string, tailBytes = 0, timeoutMs = GH
   });
 }
 
+const COMMENT_FIELDS = "nodes { author { __typename login } body createdAt }";
+
 const SUMMARY_QUERY = `query {
   viewer {
     login
@@ -85,8 +89,10 @@ const SUMMARY_QUERY = `query {
       nodes {
         number title url isDraft updatedAt reviewDecision
         repository { nameWithOwner }
-        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+        commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
         reviewThreads(first: 100) { nodes { isResolved } }
+        reviews(last: 10) { ${COMMENT_FIELDS} }
+        comments(last: 10) { ${COMMENT_FIELDS} }
       }
     }
   }
@@ -101,7 +107,9 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       url title
-      commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) {
+      reviews(last: 10) { ${COMMENT_FIELDS} }
+      comments(last: 10) { ${COMMENT_FIELDS} }
+      commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state contexts(first: 100) {
         totalCount
         nodes { ... on CheckRun { name conclusion detailsUrl } ... on StatusContext { context state targetUrl } }
       } } } } }
@@ -113,7 +121,43 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   }
 }`;
 
-interface RawPullRequest {
+/** GitHub 의 리뷰나 댓글이다. */
+export interface RawComment {
+  readonly author?: { readonly __typename?: string; readonly login?: string } | null;
+  readonly body?: string;
+  readonly url?: string;
+  readonly createdAt?: string;
+}
+
+/** 봇이 글의 앞과 뒤에 숨긴 주석을 뗀다. 가운데의 주석은 리뷰가 인용한 코드일 수 있으므로 그대로 둔다. */
+export function withoutMarkers(body: string): string {
+  let text = body.trim();
+  while (text.startsWith("<!--") && text.includes("-->")) text = text.slice(text.indexOf("-->") + 3).trimStart();
+  while (text.endsWith("-->") && text.includes("<!--")) text = text.slice(0, text.lastIndexOf("<!--")).trimEnd();
+  return text;
+}
+
+/** 봇의 글은 상태 알림이고, 봇의 지적은 스레드에 있다. `@codex review` 는 리뷰를 부탁하는 말이다. */
+export function isForReader(raw: RawComment): boolean {
+  const text = withoutMarkers(raw.body ?? "");
+  return text !== "" && raw.author?.__typename !== "Bot" && !/^@[\w-]+ review$/i.test(text);
+}
+
+interface RawConversation {
+  commits?: { nodes?: Array<{ commit?: { committedDate?: string } }> };
+  reviews?: { nodes?: RawComment[] };
+  comments?: { nodes?: RawComment[] };
+}
+
+/** 마지막 커밋 뒤에 사람이 쓴 리뷰와 댓글이다. 그 앞의 글은 커밋이 이미 답했을 수 있다. */
+function newComments(pull: RawConversation): RawComment[] {
+  const since = pull.commits?.nodes?.[0]?.commit?.committedDate ?? "";
+  return [...(pull.reviews?.nodes ?? []), ...(pull.comments?.nodes ?? [])]
+    .filter((comment) => (comment.createdAt ?? "") > since && isForReader(comment))
+    .sort((left, right) => left.createdAt!.localeCompare(right.createdAt!));
+}
+
+interface RawPullRequest extends RawConversation {
   number?: number;
   title?: string;
   url?: string;
@@ -122,7 +166,7 @@ interface RawPullRequest {
   reviewDecision?: string | null;
   repository?: { nameWithOwner?: string };
   author?: { login?: string } | null;
-  commits?: { nodes?: Array<{ commit?: { statusCheckRollup?: { state?: string } | null } }> };
+  commits?: { nodes?: Array<{ commit?: { committedDate?: string; statusCheckRollup?: { state?: string } | null } }> };
   reviewThreads?: { nodes?: Array<{ isResolved?: boolean }> };
 }
 
@@ -140,6 +184,7 @@ function pullRequest(raw: RawPullRequest): GitHubPullRequest | null {
     checks: raw.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? null,
     reviewDecision: raw.reviewDecision ?? null,
     unresolvedThreads: threads ? threads.filter((thread) => thread.isResolved === false).length : null,
+    newComments: newComments(raw).length,
   };
 }
 
@@ -179,12 +224,12 @@ interface RawCheckContext {
 
 const FAILED_CONTEXTS = new Set(["FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "CANCELLED"]);
 
-/** 실패한 CI 검사와 해결되지 않은 리뷰 코멘트로 새 스레드의 첫 메시지를 만든다. 보내기는 사용자가 한다. */
+/** 실패한 CI 검사, 해결되지 않은 리뷰 코멘트, 마지막 커밋 뒤의 글로 새 스레드의 첫 메시지를 만든다. 보내기는 사용자가 한다. */
 export function reviewPrompt(json: string): string {
   const pull = (JSON.parse(json) as {
     data?: {
       repository?: {
-        pullRequest?: {
+        pullRequest?: RawConversation & {
           url?: string;
           title?: string;
           commits?: { nodes?: Array<{ commit?: { statusCheckRollup?: { state?: string; contexts?: { totalCount?: number; nodes?: RawCheckContext[] } } | null } }> };
@@ -204,20 +249,21 @@ export function reviewPrompt(json: string): string {
   if (!pull?.url) throw new Error("PR 을 찾을 수 없습니다.");
   const threads = pull.reviewThreads?.nodes ?? [];
   const open = threads.filter((thread) => thread.isResolved === false);
+  const written = newComments(pull);
   const rollup = pull.commits?.nodes?.[0]?.commit?.statusCheckRollup;
   const contexts = rollup?.contexts;
   const checks = contexts?.nodes ?? [];
   const failed = checks.filter((check) => FAILED_CONTEXTS.has(check.conclusion ?? check.state ?? ""));
   // 실패한 검사가 읽은 쪽에 없을 수 있다. 그래도 CI 전체의 상태는 실패이다.
   const ciFailed = failed.length > 0 || rollup?.state === "FAILURE" || rollup?.state === "ERROR";
-  const asks = [...(ciFailed ? ["실패한 CI 검사의 원인을 찾아 고쳐 주세요."] : []), ...(open.length || !ciFailed ? ["해결되지 않은 리뷰 코멘트를 확인하고 반영해 주세요."] : [])];
+  const asks = [...(ciFailed ? ["실패한 CI 검사의 원인을 찾아 고쳐 주세요."] : []), ...(open.length || written.length || !ciFailed ? ["해결되지 않은 리뷰 코멘트를 확인하고 반영해 주세요."] : [])];
   const lines = [`다음 PR 의 ${asks.join(" ")}`, `PR: ${pull.url} (${pull.title ?? ""})`, ""];
   if (ciFailed) {
     lines.push("실패한 CI 검사:", ...(failed.length ? [] : ["(읽은 검사 중에는 없습니다. PR 에서 확인하세요.)"]), ...failed.map((check) => `- ${clip(check.name ?? check.context ?? "?", MAX_CHECK_NAME_CHARS)} ${check.detailsUrl ?? check.targetUrl ?? ""}`.trim()));
     if ((contexts?.totalCount ?? checks.length) > checks.length) lines.push(`(검사 ${contexts?.totalCount}개 중 앞의 ${checks.length}개만 읽었습니다. 나머지는 PR 에서 확인하세요.)`);
     lines.push("");
   }
-  if (open.length === 0) lines.push("(해결되지 않은 리뷰 코멘트가 없습니다.)");
+  if (open.length + written.length === 0) lines.push("(해결되지 않은 리뷰 코멘트가 없습니다.)");
   open.forEach((thread, index) => {
     lines.push(`${index + 1}. ${thread.path ?? "(파일 없음)"}${thread.line ? `:${thread.line}` : ""}`);
     const comments = thread.comments?.nodes ?? [];
@@ -235,6 +281,8 @@ export function reviewPrompt(json: string): string {
   if (totalThreads > threads.length) {
     lines.push(`(리뷰 스레드 ${totalThreads}개 중 앞의 ${threads.length}개만 읽었습니다. 나머지는 PR 에서 확인하세요.)`);
   }
+  if (written.length) lines.push("마지막 커밋 뒤에 온 리뷰와 댓글:");
+  for (const comment of written) lines.push(`${comment.author?.login ?? "?"}: ${clip(withoutMarkers(comment.body!), REVIEW_CHARS)}`, "");
   return clip(lines.join("\n").trim(), MAX_PROMPT_CHARS);
 }
 

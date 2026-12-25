@@ -1,13 +1,12 @@
 import { stripVTControlCharacters } from "node:util";
 
 import type { GitHubCheckExcerpt, GitHubFailedCheck, GitHubHandoffPage, GitHubReviewComment } from "../shared/githubHandoff";
-import { type GhRunner, parsePullRequestUrl, runGh, runGhTail } from "./githubService";
+import { type GhRunner, isForReader, parsePullRequestUrl, type RawComment, REVIEW_CHARS, runGh, runGhTail, withoutMarkers } from "./githubService";
 
 const FAILED_CHECKS = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure"]);
 const CHECK_PAGE_SIZE = 100;
 const MAX_REVIEW_ITEMS = 50;
 const LOG_TAIL_CHARS = 6_000;
-const REVIEW_CHARS = 6_000;
 const REVIEWS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -54,13 +53,6 @@ interface RawCheck {
 interface ReviewConnection<T> {
   readonly pageInfo?: { readonly hasNextPage?: boolean; readonly hasPreviousPage?: boolean };
   readonly nodes?: readonly T[];
-}
-
-interface RawComment {
-  readonly author?: { readonly __typename?: string; readonly login?: string } | null;
-  readonly body?: string;
-  readonly url?: string;
-  readonly createdAt?: string;
 }
 
 interface RawReviewThread {
@@ -124,14 +116,6 @@ export async function readCheckExcerpt(prUrl: unknown, headOid: unknown, id: unk
   return { id: check.id, name: check.name, url: check.url, text };
 }
 
-/** 봇이 글의 앞과 뒤에 숨긴 주석을 뗀다. 가운데의 주석은 리뷰가 인용한 코드일 수 있으므로 그대로 둔다. */
-function withoutMarkers(body: string): string {
-  let text = body.trim();
-  while (text.startsWith("<!--") && text.includes("-->")) text = text.slice(text.indexOf("-->") + 3).trimStart();
-  while (text.endsWith("-->") && text.includes("<!--")) text = text.slice(0, text.lastIndexOf("<!--")).trimEnd();
-  return text;
-}
-
 function reviewComment(raw: RawComment, target: Target, location: string | null): GitHubReviewComment | null {
   if (typeof raw.url !== "string" || typeof raw.body !== "string") return null;
   const [prUrl, fragment, ...rest] = raw.url.split("#");
@@ -149,9 +133,6 @@ function reviewThread(thread: RawReviewThread, target: Target): GitHubReviewComm
   const [first, ...replies] = (thread.comments?.nodes ?? []).flatMap(comment => reviewComment(comment, target, location) ?? []);
   return first ? { ...first, text: [first.text, ...replies.map(reply => ["답글", reply.author].filter(Boolean).join(" · ") + "\n" + reply.text)].join("\n\n") } : null;
 }
-
-/** 봇의 글은 상태 알림이고, 봇의 지적은 스레드에 있다. `@codex review` 는 리뷰를 부탁하는 말이다. */
-const isForReader = (raw: RawComment): boolean => raw.author?.__typename !== "Bot" && !/^@[\w-]+ review$/i.test(raw.body?.trim() ?? "");
 
 /** 지금 고칠 의견이다: 해결하지 않은 스레드, 그다음에 사람이 쓴 리뷰와 PR 대화의 글을 새것부터. */
 export async function readReviewComments(prUrl: unknown, headOid: unknown, run: GhRunner = runGh): Promise<GitHubHandoffPage<GitHubReviewComment>> {

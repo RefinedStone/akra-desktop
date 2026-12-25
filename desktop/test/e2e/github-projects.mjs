@@ -34,9 +34,9 @@ const app = await electron.launch({ executablePath: electronPath, args: [desktop
 try {
   await app.evaluate(({ ipcMain }) => {
     for (const channel of ["akra:github-project", "akra:github-repository", "akra:github-summary", "akra:github-review-prompt"]) ipcMain.removeHandler(channel);
-    const pull = (number, repository, checks, unresolvedThreads) => ({ number, title: `PR ${number}`, url: `https://github.com/${repository}/pull/${number}`, repository, isDraft: false, updatedAt: "", author: null, checks, reviewDecision: null, unresolvedThreads });
+    const pull = (number, repository, checks, unresolvedThreads, newComments = 0) => ({ number, title: `PR ${number}`, url: `https://github.com/${repository}/pull/${number}`, repository, isDraft: false, updatedAt: "", author: null, checks, reviewDecision: null, unresolvedThreads, newComments });
     ipcMain.handle("akra:github-summary", () => ({ login: "fixture", reviewRequests: [], myPullRequests: [
-      pull(21, "sample/widgets", "FAILURE", 0), pull(22, "sample/lib", "SUCCESS", 2), pull(23, "sample/widgets", "SUCCESS", 0),
+      pull(21, "sample/widgets", "FAILURE", 0), pull(22, "sample/lib", "SUCCESS", 2), pull(23, "sample/widgets", "SUCCESS", 0), pull(24, "sample/widgets", "SUCCESS", 0, 1),
     ] }));
     ipcMain.handle("akra:github-review-prompt", (_event, url) => `Prompt for ${url}`);
     const issue = (number, repository, status) => ({ kind: "issue", title: `Issue ${number}`, url: `https://github.com/${repository}/issues/${number}`, repository, number, status });
@@ -70,8 +70,9 @@ try {
   await page.keyboard.press("Enter");
   const pulls = page.getByTestId("github-pull");
   await pulls.first().waitFor({ timeout: 10_000 });
-  check("a PR with failed CI or open reviews can be handed off, a clean PR cannot",
-    (await Promise.all([0, 1, 2].map((index) => pulls.nth(index).getByTestId("github-hand-off").count()))).join() === "1,1,0");
+  check("a PR with failed CI, open reviews, or a new comment can be handed off, a clean PR cannot",
+    (await Promise.all([0, 1, 2, 3].map((index) => pulls.nth(index).getByTestId("github-hand-off").count()))).join() === "1,1,0,1");
+  check("the new comment is told on its PR", (await page.getByTestId("github-new-comments").allInnerTexts()).join() === "새 댓글 1건");
   await page.getByTestId("projects-toggle").click();
   const panel = page.getByTestId("github-project-panel");
   await panel.getByTestId("github-project-form").waitFor({ timeout: 10_000 });

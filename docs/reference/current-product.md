@@ -1939,7 +1939,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   (`desktop/src/shared/settings.ts`, `desktop/src/main/appSettings.ts`,
   `desktop/src/renderer/views/SettingsDialog.tsx`).
   The "업무" side panel opens on the source used last. Its "GitHub" view hands off a PR with failed CI checks or
-  unresolved review threads: the composer of a new thread gets the failed check names and links and the comments,
+  unresolved review threads, and for the reviews and comments that people wrote after the last commit ("새 댓글"): the composer of a new thread gets the failed check names and links and the comments,
   and the folder whose `origin` is the PR's repository (`desktop/src/main/githubService.ts`).
   The "Notion" view of the "업무" side panel reads the `notion` server of the
   MCP hub through `akra/mcp/*`: recently viewed pages, search, open in the browser (https Notion hosts
