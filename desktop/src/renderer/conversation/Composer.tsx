@@ -519,7 +519,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
         setMention({ ...mention, cursor: (mention.cursor + step + mention.files.length) % mention.files.length });
         return;
       }
-      if (event.key === "Enter" || event.key === "Tab") {
+      // `Ctrl/⌘+Enter` 는 후보가 열려 있어도 예약이다.
+      if ((event.key === "Enter" && !event.ctrlKey && !event.metaKey) || event.key === "Tab") {
         event.preventDefault();
         chooseMention(mention.files[mention.cursor]!);
         return;

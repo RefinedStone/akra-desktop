@@ -101,7 +101,8 @@ try {
   if (await page.getByTestId("composer-queue").count() !== 0) throw new Error("an idle thread has one way to send");
   await page.getByTestId("composer-input").press("Control+Enter");
   for (let wait = 0; wait < 50 && requests.length < 2; wait += 1) await page.waitForTimeout(100);
-  if (requests[1]?.method !== "turn/start" || requests[1].params.input[0].text !== "할 일이 없을 때") throw new Error("Ctrl+Enter on an idle thread sends: " + JSON.stringify(requests));
+  await page.waitForTimeout(300);
+  if (requests.length !== 2 || requests[1].method !== "turn/start" || requests[1].params.input[0].text !== "할 일이 없을 때") throw new Error("Ctrl+Enter on an idle thread sends: " + JSON.stringify(requests));
   console.log("PASS reservation/edit/delete waits for completion and starts exactly one synthetic turn");
 } finally {
   await app.evaluate(({ dialog }) => {
