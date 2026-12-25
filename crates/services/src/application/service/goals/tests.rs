@@ -1493,6 +1493,72 @@ fn a_stop_before_the_send_ends_the_goal_as_stopped() {
 }
 
 #[test]
+fn a_goal_that_was_stopped_before_the_send_moves_to_a_new_room() {
+    for write_failed in [false, true] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        ready(&j, &mut d);
+        let s = service(&j);
+        s.tick(&mut d, 12).unwrap();
+        action(&s, &mut d, &j, "stop");
+        d.unsent = true;
+        s.tick(&mut d, 13).unwrap();
+        let stopped = item(&j);
+        assert_eq!(stopped.phase, Phase::Stopped);
+        d.observed = write_failed.then(|| Activity {
+            terminal_write_failed: true,
+            ..Activity::default()
+        });
+        let request = json!({"action":"handoff","id":"one","revision":stopped.revision,
+            "threadId":"fresh","confirmed":true});
+        assert_eq!(s.control(&mut d, &request, 14).is_err(), write_failed);
+        if write_failed {
+            assert_eq!(item(&j), stopped);
+            continue;
+        }
+        s.tick(&mut d, 15).unwrap();
+        s.tick(&mut d, 16).unwrap();
+        assert_eq!(d.handoff_calls, 1);
+        assert_eq!(d.sends.len(), 3);
+        assert_eq!(d.send_rooms.last().unwrap(), "fresh");
+        assert_eq!(item(&j).phase, Phase::Running);
+    }
+}
+
+#[test]
+fn a_pull_request_link_returns_the_budget_of_an_unsent_request_only() {
+    for unsent in [true, false] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        ready(&j, &mut d);
+        let mut book = j.load().unwrap();
+        let g = &mut book.goals[0];
+        g.tasks[0].acceptance_criteria.push("pr-merge:6".into());
+        let last_request = g.sequence + 9;
+        g.budget = Some(Budget {
+            last_request,
+            until: 100,
+        });
+        j.save(&mut book).unwrap();
+        let s = service(&j);
+        s.tick(&mut d, 12).unwrap();
+        d.unsent = unsent;
+        d.lost = !unsent;
+        s.tick(&mut d, 13).unwrap();
+        assert!(item(&j).active.is_some());
+        let link = json!({"action":"linkPr","id":"one","confirmed":true,"revision":item(&j).revision,
+            "link":{"repository":"o/r","base":"dev","number":6,"head":"a".repeat(40),"mergeIndex":1}});
+        s.control(&mut d, &link, 14).unwrap();
+        let g = item(&j);
+        assert!(g.active.is_none() && g.pull.is_some());
+        assert_eq!(
+            g.budget.unwrap().last_request,
+            last_request + u64::from(unsent)
+        );
+    }
+}
+
+#[test]
 fn a_stop_before_the_send_waits_for_a_host_that_still_runs() {
     let j = Journal::default();
     let mut d = Driver::default();

@@ -166,8 +166,7 @@ fn validate_termination(executor: &dyn GoalExecutorPort, g: &Goal, now: i64) -> 
     );
     let prior = executor.sample(&g.thread_id, key, now);
     let a = prior.activity;
-    let refused = prior.state == Outcome::NotSent
-        && executor.room_exhausted(&g.thread_id, key)
+    let unsent = prior.state == Outcome::NotSent
         && !a.terminal_write_failed
         && a.retry_at.is_none()
         && !a.identity_unconfirmed;
@@ -178,7 +177,7 @@ fn validate_termination(executor: &dyn GoalExecutorPort, g: &Goal, now: i64) -> 
         g.terminal_evidence_key.as_deref() == Some(key)
     };
     ensure!(
-        (refused
+        (unsent
             || matches!(
                 prior.state,
                 Outcome::Stopped | Outcome::Complete { exact: true, .. }
