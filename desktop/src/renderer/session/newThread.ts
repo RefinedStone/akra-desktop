@@ -1,7 +1,8 @@
 // "새 스레드" 가 고르는 폴더이다. 대화를 보다가 누르면 그 대화의 폴더, 앱을 다시 열면 마지막에 고른 폴더이다.
 import { hasImages } from "../conversation/imageAttachments";
 import { isIsolatedSpace, projectSections } from "../sidebar/threadStatus";
-import { openThreadCwd, useDesktopStore } from "./desktopStore";
+import { useDesktopStore } from "./desktopStore";
+import { localThreadCwd, showsLocalConversation } from "./localConversation";
 import { HOME_DRAFT, showHome, useUiStore } from "./uiStore";
 
 const FOLDER_KEY = "akra:new-thread:folder";
@@ -19,10 +20,9 @@ function writing(): boolean {
 
 /** 열린 대화의 폴더이다. 다른 대화의 격리 공간에서는 시작하지 않으므로 그 저장소의 폴더를 쓴다. */
 export function openThreadFolder(): string | null {
-  const state = useDesktopStore.getState();
-  const cwd = openThreadCwd(state);
+  const cwd = localThreadCwd();
   if (!cwd || !isIsolatedSpace(cwd)) return cwd;
-  return projectSections(state.folders).find(({ members }) => members.includes(cwd))?.startCwd ?? null;
+  return projectSections(useDesktopStore.getState().folders).find(({ members }) => members.includes(cwd))?.startCwd ?? null;
 }
 
 /**
@@ -30,9 +30,9 @@ export function openThreadFolder(): string | null {
  * 대화를 보관하고 부르는 곳은 보관하기 전의 `folder` 를 준다: 보관하면 격리 공간의 저장소를 찾을 수 없다.
  */
 export function openNewThread(folder: string | null = openThreadFolder()): void {
-  const { view, homeCwd } = useUiStore.getState();
+  const { homeCwd, ...shown } = useUiStore.getState();
   showHome();
-  if (view !== "thread" || writing()) return;
+  if (!showsLocalConversation(shown) || writing()) return;
   const { navigationRevision } = useUiStore.getState();
   void chooseIfExists(folder, () => {
     const now = useUiStore.getState();

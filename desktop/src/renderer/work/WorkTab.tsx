@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { openThreadCwd, useDesktopStore } from "../session/desktopStore";
+import { useDesktopStore } from "../session/desktopStore";
+import { localThreadCwd, useShownFolder } from "../session/localConversation";
 import { handOffToNewThread, useUiStore } from "../session/uiStore";
 import type { GatewayRequest } from "./notionHub";
 import type { DelegationActions } from "./DelegationPanel";
@@ -51,9 +52,8 @@ function savedSource(): WorkSource {
 
 /** 열린 스레드의 폴더부터 사이드바의 작업 폴더까지 `origin` 이 같은 것이다. 없으면 null 이다. */
 function folderForRepository(repository: string): Promise<string | null> {
-  const state = useDesktopStore.getState();
-  const openCwd = openThreadCwd(state);
-  const folders = [...(openCwd ? [openCwd] : []), ...state.folders.map((folder) => folder.cwd)];
+  const openCwd = localThreadCwd();
+  const folders = [...(openCwd ? [openCwd] : []), ...useDesktopStore.getState().folders.map((folder) => folder.cwd)];
   return findFolderForRepository(repository, folders, (folder) => window.akra.github.repository(folder));
 }
 
@@ -86,7 +86,7 @@ export function WorkTab({ reviewJobs, request, onHandOff, onLinearHandOff }: {
     setSource(name);
     try { window.localStorage.setItem(SOURCE_KEY, name); } catch { /* 저장하지 못하면 다음에는 GitHub 부터 보인다. */ }
   };
-  const workFolder = useDesktopStore(openThreadCwd);
+  const workFolder = useShownFolder();
   const currentRepository = useGitHubRepository(workFolder);
   // 고치는 중인 이슈이다 (#2426). 그 글은 이 패널에만 있고 대화 입력창으로 가지 않는다.
   const [editing, setEditing] = useState<IssueDraftTarget | null>(null);

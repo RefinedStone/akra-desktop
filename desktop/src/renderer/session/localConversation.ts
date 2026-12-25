@@ -9,10 +9,15 @@ export const hasLocalFiles = (sourceHost: string | null): boolean => sourceHost 
 export const showsClaude = ({ view, remoteHost }: Pick<UiState, "view" | "remoteHost">) => view === "remote" && remoteHost === CLAUDE_HOST;
 export const showsLocalConversation = (state: Pick<UiState, "view" | "remoteHost">): boolean => state.view === "thread" || showsClaude(state);
 
+const localStoreOf = (ui: Pick<UiState, "view" | "remoteHost">): DesktopStore => showsClaude(ui) ? remoteHostStore(CLAUDE_HOST) : useDesktopStore;
+
 /** 화면에 있는 이 PC 의 대화가 사는 저장소이다. 대화가 화면에 없으면 마지막 Codex 대화의 저장소이다. */
 export function useLocalStore(): DesktopStore {
-  return useUiStore(showsClaude) ? remoteHostStore(CLAUDE_HOST) : useDesktopStore;
+  return useUiStore(localStoreOf);
 }
+
+/** 화면에 있는 이 PC 의 대화의 폴더이다. 대화가 화면에 없으면 마지막 Codex 대화의 폴더이다. */
+export const localThreadCwd = (): string | null => openThreadCwd(localStoreOf(useUiStore.getState()).getState());
 
 /** 화면의 작업 폴더이다. 새 스레드 화면에서는 고른 폴더, 대화에서는 그 대화의 폴더이다. */
 export function useShownFolder(): string | null {

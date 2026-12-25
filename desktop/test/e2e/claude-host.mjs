@@ -24,6 +24,8 @@ const recordedStart = messages.find((message) => message.id === recordedRequest.
 let thread = null;
 let terminalThreads = null;
 const graphFolders = [];
+/** 저장소 커널에 붙은 폴더와 스킬을 읽은 폴더이다. */
+const asked = { "akra/kernel/attach": [], "skills/list": [] };
 const { handlers: graph } = graphFixture();
 const userData = realpathSync(mkdtempSync(join(tmpdir(), "akra-e2e-claude-")));
 // 터미널에서 만든 Claude 대화의 저장소이다. 파일 하나를 바꾸어 두었다.
@@ -40,6 +42,7 @@ const turnInputs = [];
 const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING, fake.THREAD_START_RECORDING], {
   hosts: [HOST],
+  onRequest(method, params, host) { if (host !== HOST) asked[method]?.push(JSON.stringify(params)); },
   ...graph,
   gitGraph(params) {
     graphFolders.push(params.cwd);
@@ -312,9 +315,20 @@ try {
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.querySelector('[data-testid="gateway-info"]')?.textContent.includes("Terminal 6"), null, { timeout: 10_000 });
   check("Enter opens it", true);
+  const askedLast = async (method) => {
+    const wanted = JSON.stringify(repository).slice(1, -1);
+    for (let tries = 0; !asked[method].at(-1)?.includes(wanted) && tries < 50; tries += 1) await page.waitForTimeout(100);
+    return asked[method].at(-1)?.includes(wanted) ? "" : `last: ${asked[method].at(-1)}`;
+  };
+  const kernelProblem = await askedLast("akra/kernel/attach");
+  check(`the Akra and issue panels use the repository of Claude ${kernelProblem}`, !kernelProblem);
+  await clickTool(page, "skills-toggle");
+  const skillProblem = await askedLast("skills/list");
+  check(`the skills panel uses the folder of Claude ${skillProblem}`, !skillProblem);
   await page.keyboard.press("ControlOrMeta+n");
   const resume = page.getByTestId("resume-threads").locator("li").filter({ hasText: "· Claude" }).first();
   await resume.waitFor({ timeout: 10_000 });
+  check("a new thread starts in the folder of the conversation that was on the screen", (await page.locator(".home-pickers .picker-name").first().innerText()) === "other-app");
   const resumed = (await resume.locator(".recent-title").innerText()).split("\n")[0].trim();
   await resume.getByRole("button").click();
   await page.waitForFunction((title) => document.querySelector('[data-testid="gateway-info"]')?.textContent.includes(title), resumed, { timeout: 10_000 });

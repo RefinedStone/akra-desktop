@@ -805,8 +805,7 @@ export function App() {
   const fleetWorkspaceRevision = useRef(0);
   const [attentionPr, setAttentionPr] = useState<{workspace: string; number: string} | null>(null);
   useEffect(() => { if (panel !== "kernel") setAttentionPr(null); }, [panel]);
-  const defaultWorkspace = view === "fleet" ? fleetWorkspace ?? openCwd ?? homeCwd
-    : view === "home" && homeCwd ? homeCwd : openCwd;
+  const defaultWorkspace = view === "fleet" ? fleetWorkspace ?? openCwd ?? homeCwd : shownFolder;
   const [taskEditor, setTaskEditor] = useState<{ workspace: string; source?: TaskDraftSource; initialTaskId?: string } | null>(null);
   // 작업 편집 창이 열려 있으면 그 저장소에 붙어 있는다. 알림이 다른 저장소를 열어도 쓰던 글과 저장할 곳이 남는다.
   const kernelWorkspace = taskEditor ? taskEditor.workspace : selectedExtension?.scope === "repository" || overlay === "settings" ? extensionWorkspace
@@ -853,7 +852,7 @@ export function App() {
     })();
     return () => { current = false; };
   }, [kernelWorkspace, kernelInterest, issueAttentionTarget]);
-  useEffect(() => { setIssueAttentionTarget(null); }, [openCwd]);
+  useEffect(() => { setIssueAttentionTarget(null); }, [openCwd, shownFolder]);
   useEffect(() => { if (panel !== "issues") setIssueAttentionTarget(null); }, [panel]);
 
   const loadThread = useCallback((threadId: string) => {
@@ -1064,8 +1063,7 @@ export function App() {
     handOffToNewThread(text);
   };
   const handOffLinear = async (text: string) => {
-    const currentView = useUiStore.getState().view;
-    const cwd = currentView === "thread" ? openThreadFolder() : null;
+    const cwd = showsLocalConversation(useUiStore.getState()) ? openThreadFolder() : null;
     const folder = cwd ?? await window.akra.chooseFolder();
     if (!folder) return;
     useUiStore.setState({ homeCwd: folder });
@@ -1530,7 +1528,7 @@ export function App() {
               {selectedRegistered && <ExtensionPanel key={`${selectedRegistered.id}:${selectedExtensions.kernel}:${endpoint}`} id={selectedRegistered.id}
                 call={registeredCall} epoch={selectedExtensions.epoch} scopeKey={`${endpoint}:${selectedExtensions.kernel}:${selectedExtension?.scope === "local_user" ? localExtensions.generation : "repository"}`}
                 workspace={extensionWorkspace} threadId={view === "thread" ? openThreadId : null} enabled={!selectedExtension || selectedExtensions.enabledIds.includes(selectedExtension.id)}
-                skills={{ cwd: openCwd ?? null, connected, skills: window.akra.skills, listCodexSkills, onSkillsChanged }} />}
+                skills={{ cwd: shownFolder, connected, skills: window.akra.skills, listCodexSkills, onSkillsChanged }} />}
               {panel === "graph" && (
                 <GitGraphPanel
                   request={gatewayRequest}
@@ -1579,7 +1577,7 @@ export function App() {
               )}
               {panel === "browser" && <BrowserPanel bridge={window.akra.browser} threadId={browserThreadId} onStartConversation={async () => {
                 const current = session.current;
-                const cwd = openCwd ?? useUiStore.getState().homeCwd ?? (await window.akra.chooseFolder());
+                const cwd = shownFolder ?? useUiStore.getState().homeCwd ?? (await window.akra.chooseFolder());
                 if (!cwd || !current) return;
                 const threadId = await current.startBrowserThread(cwd, window.akra.browser.agent);
                 visit({ view: "thread", threadId });
