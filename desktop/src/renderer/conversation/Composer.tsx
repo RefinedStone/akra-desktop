@@ -7,7 +7,7 @@ import { flushSync } from "react-dom";
 import type { CommandId, CommandSpec } from "../../shared/commands";
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
 import { Icon } from "../design/icons";
-import { useConversationStore, useDesktopStore } from "../session/desktopStore";
+import { openThreadCwd, useConversationStore, useDesktopStore } from "../session/desktopStore";
 import type { NextPromptController, PromptSnapshot, PromptSource } from "../session/nextPrompt";
 import { HOME_DRAFT, migrateThreadDraft, MOD_KEY, setDraft as setDraftFor, useUiStore } from "../session/uiStore";
 import { currentFileTarget, type ManifestRequest } from "./attachmentSource";
@@ -26,7 +26,7 @@ import { answersWithDecision } from "./approvals";
 import { isSendKey, recallCursor } from "./composerKeys";
 import { useCompositionCommit } from "./useCompositionCommit";
 import { slashCommandQuery, matchingSlashCommands } from "./slashCommands";
-import { type ActiveMention, activeMention, applyMention, sameMention } from "./fileMention";
+import { type ActiveMention, activeMention, applyMention, insertPaths, sameMention } from "./fileMention";
 import { attachImages, changeImages, type ImageAttachment, useImageDrafts, withoutSent } from "./imageAttachments";
 import { isSentComposerDraft, runComposerAction, useComposerRequests } from "./composerAction";
 import { holdDraft } from "./holdDraft";
@@ -247,32 +247,55 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
       setError("대화를 여는 중입니다. 잠시 후 다시 붙이세요.");
       return;
     }
-    attachImages(legacyKey, files, setError);
+    // 경로는 이 컴퓨터의 것이다. 원격 대화에는 넣지 않는다.
+    if (remoteDraftKey) attachImages(legacyKey, files, setError);
+    else void takeFiles(files);
+  };
+  /** 이미지는 붙이고, 다른 파일과 폴더는 경로를 글에 넣는다. */
+  const takeFiles = async (files: readonly File[]) => {
+    const found = await Promise.all(files.map(async (file) => ({ file, path: file.type.startsWith("image/") ? "" : await window.akra.filePath(file) })));
+    const paths = found.flatMap(({ path }) => path ? [path] : []);
+    attachImages(legacyKey, found.flatMap(({ file, path }) => path ? [] : [file]), setError);
+    if (paths.length === 0) return;
+    const written = useUiStore.getState().drafts[draftKey] ?? "";
+    const next = insertPaths(written, input.current?.selectionStart ?? written.length, paths,
+      home ? useUiStore.getState().homeCwd : openThreadCwd(useDesktopStore.getState()));
+    flushSync(() => setDraft(next.text));
+    input.current?.focus();
+    input.current?.setSelectionRange(next.caret, next.caret);
   };
   const attachRef = useRef(attachFiles);
   attachRef.current = attachFiles;
+  const [dropping, setDropping] = useState(false);
   // 대화 창 어디에 놓아도 이 입력창에 붙는다. 터미널과 오른쪽 패널은 제외한다.
   useEffect(() => {
     const accepts = (event: DragEvent) => event.dataTransfer?.types.includes("Files")
       && !(event.target instanceof Element && event.target.closest(".terminal-body, .right-panel"));
     const over = (event: DragEvent) => {
-      if (!accepts(event)) return;
+      const accepted = !!accepts(event);
+      setDropping(accepted);
+      if (!accepted) return;
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
     };
+    // 창 밖으로 나가면 들어갈 요소가 없다.
+    const leave = (event: DragEvent) => { if (!event.relatedTarget) setDropping(false); };
     const drop = (event: DragEvent) => {
+      setDropping(false);
       if (!accepts(event)) return;
       event.preventDefault();
       if (editingGoal) {
-        setError("이미지는 대화 입력창에서 첨부하세요.");
+        setError("파일은 대화 입력창에서 첨부하세요.");
         return;
       }
       attachRef.current([...(event.dataTransfer?.files ?? [])]);
     };
     window.addEventListener("dragover", over);
+    window.addEventListener("dragleave", leave);
     window.addEventListener("drop", drop);
     return () => {
       window.removeEventListener("dragover", over);
+      window.removeEventListener("dragleave", leave);
       window.removeEventListener("drop", drop);
     };
   }, [editingGoal]);
@@ -601,6 +624,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
         {editor && inProgress && !writerElsewhere && <button type="button" className="button" disabled={!connected || sending}
           onClick={() => void run(actions.interrupt)} data-testid="composer-interrupt">진행 중인 턴 중단</button>}
         {!editor && <div className="composer">
+          {dropping && <p className="composer-drop" data-testid="composer-drop">{remoteDraftKey ? "놓으면 이미지를 붙입니다" : "놓으면 이미지는 붙이고, 다른 파일은 경로를 글에 넣습니다"}</p>}
           {nextTurn && <div data-agent-deny style={{ display: "contents" }}><NextTurnNotice key={nextTurn.threadId} {...nextTurn} /></div>}
           {fileCards}
           {visibleSlash && (
@@ -681,10 +705,11 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
             aria-controls={visibleSlash ? "composer-slash-commands" : undefined}
             aria-activedescendant={visibleSlash ? `slash-command-${visibleSlash.commands[visibleSlash.cursor]!.id}` : undefined}
             onPaste={(event) => {
-              const images = [...event.clipboardData.files].filter((file) => file.type.startsWith("image/"));
-              if (images.length === 0) return;
+              // 글도 함께 있으면 (표 프로그램의 복사 등) 글과 이미지만 받는다.
+              const files = [...event.clipboardData.files].filter((file) => file.type.startsWith("image/") || !event.clipboardData.types.includes("text/plain"));
+              if (files.length === 0) return;
               event.preventDefault();
-              attachFiles(images);
+              attachFiles(files);
             }}
             placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : steerBlocked ? "턴이 끝난 뒤 보낼 수 있습니다" : inProgress ? "진행 중인 작업에 추가할 내용을 입력하세요" : promptText ?? (poc ? "ChatGPT에 메시지 보내기" : "무엇을 할까요?")}
             disabled={locked || (home && sending)}

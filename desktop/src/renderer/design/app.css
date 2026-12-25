@@ -1653,6 +1653,20 @@ a {
   color: var(--text-3);
 }
 
+.composer-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  border: 1px dashed var(--accent);
+  border-radius: inherit;
+  background: var(--bg-elevated);
+  color: var(--text-2);
+  pointer-events: none;
+}
+
 .composer-chips {
   padding: var(--space-2-half) var(--space-3) 0;
 }

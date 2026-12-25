@@ -49,6 +49,7 @@ export const BRIDGE_KINDS = {
   onConnectionState: "subscribe",
   ready: "notify",
   chooseFolder: "call",
+  filePath: "call",
   openFolder: "call",
   gitStatus: "call",
   gitFileDiff: "call",

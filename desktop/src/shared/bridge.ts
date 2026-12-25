@@ -496,6 +496,8 @@ export interface AkraBridge {
   ready(): void;
   /** 시스템 폴더 선택 대화상자를 연다. 고르지 않으면 null 이다. */
   chooseFolder(): Promise<string | null>;
+  /** 사용자가 끌어 놓거나 붙여넣은 파일의 경로이다. 디스크에 없는 파일이면 빈 글이다. */
+  filePath(file: File): Promise<string>;
   /** 있는 폴더를 운영체제의 파일 관리자로 연다. 열지 못하면 false 이다 (#2841). */
   openFolder(path: string): Promise<boolean>;
   /** 작업 폴더의 바뀐 파일 목록을 읽는다 (R1). */

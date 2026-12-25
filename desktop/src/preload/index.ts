@@ -1,5 +1,5 @@
 // renderer 에 노출하는 것은 AkraBridge 의 함수뿐이다. Node API 와 ipcRenderer 자체는 노출하지 않는다.
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from "electron";
 import type { DelegatedChatSettingsState } from "../shared/delegatedChatSettings";
 import type { GitHunkAction, GitHunkDiff } from "../shared/gitHunks";
 import type { BrowserAgentState } from "../shared/browserAgent";
@@ -73,6 +73,9 @@ const bridge: AkraBridge = {
   async chooseFolder(): Promise<string | null> {
     const folder: unknown = await invoke(IPC_CHANNELS.chooseFolder);
     return typeof folder === "string" ? folder : null;
+  },
+  async filePath(file: File): Promise<string> {
+    return webUtils.getPathForFile(file);
   },
   async openFolder(path: string): Promise<boolean> {
     return (await invoke(IPC_CHANNELS.openFolder, path)) === true;
