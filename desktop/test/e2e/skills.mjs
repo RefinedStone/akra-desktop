@@ -30,6 +30,8 @@ const pluginHelper = join(home, ".codex", "plugins", "market", "skills", "helper
 write(join(claudeCaveman, "SKILL.md"), SKILL_V1);
 write(join(claudeCaveman, "notes.md"), "notes v1\n");
 write(join(home, ".claude", "skills", "ultracave", "SKILL.md"), "local ultracave\n");
+write(join(home, ".claude", "skills", "cloned", "SKILL.md"), "---\nname: cloned\ndescription: Reviews a pull request.\n---\n");
+write(join(home, ".claude", "skills", "cloned", ".git", "HEAD"), "ref: refs/heads/main\n");
 write(join(codexCaveman, "SKILL.md"), SKILL_V1);
 write(join(pluginHelper, "SKILL.md"), "plugin helper\n");
 if (process.platform !== "win32") {
@@ -97,10 +99,29 @@ try {
   await page.getByTestId("skills-panel").waitFor({ timeout: 10_000 });
   const row = (id) => page.locator(`[data-testid="skill-row"][data-skill="${id}"]`);
   const status = (id) => row(id).getByTestId("skill-status").innerText();
+  const withoutSource = async (id) => (await row(id).getByTestId("skill-status").count()) === 0 && (await row(id).getByTestId("skill-link").innerText()) === "출처 연결";
   await row("claude:user:caveman").waitFor({ timeout: 10_000 });
 
   check("same-name installs of two runtimes are separate rows", (await row("claude:user:caveman").count()) === 1 && (await row("codex:user:caveman").count()) === 1);
-  check("copies without a source show 출처 미확인", (await status("claude:user:caveman")) === "출처 미확인" && (await status("codex:user:caveman")) === "출처 미확인" && (await status("claude:user:ultracave")) === "출처 미확인");
+  check("copies without a source offer only 출처 연결", (await withoutSource("claude:user:caveman")) && (await withoutSource("codex:user:caveman")) && (await withoutSource("claude:user:ultracave")));
+  check("a skill that is a git repository is read-only", (await status("claude:user:cloned")) === "읽기 전용" && (await row("claude:user:cloned").innerText()).includes("git 으로 업데이트") && (await row("claude:user:cloned").getByRole("button").count()) === 0);
+
+  const search = page.getByTestId("skills-search");
+  const names = () => page.getByTestId("skill-row").evaluateAll((rows) => rows.map((element) => element.dataset.skill));
+  const all = (await names()).length;
+  await row("claude:user:ultracave").getByTestId("skill-link").click();
+  await search.fill("PULL review");
+  check("the search finds a description and keeps an open form", (await names()).join() === "claude:user:cloned,claude:user:ultracave");
+  await row("claude:user:ultracave").getByTestId("skill-link").click();
+  check("a closed form follows the search", (await names()).join() === "claude:user:cloned");
+  await search.fill("no such skill");
+  check("the search says that nothing was found", (await page.getByTestId("skills-none").count()) === 1 && (await names()).length === 0);
+  await search.press("Escape");
+  check("Escape clears the search and keeps the panel", (await names()).length === all && (await search.inputValue()) === "");
+  const path = row("claude:user:cloned").locator(".skill-path");
+  check("the full path waits behind the description", !(await path.isVisible()));
+  await row("claude:user:cloned").locator("summary").click();
+  check("the opened description shows the full path", (await path.innerText()) === join(home, ".claude", "skills", "cloned"));
   check("a plugin install is read-only and has no buttons", (await status("codex:user:helper")) === "읽기 전용" && (await row("codex:user:helper").getByRole("button").count()) === 0);
   if (process.platform !== "win32") {
     check("a linked skill folder is read-only", (await status("claude:user:linked")) === "읽기 전용" && (await row("claude:user:linked").getByRole("button").count()) === 0);
@@ -121,7 +142,7 @@ try {
   await caveman.getByTestId("skill-link-submit").click();
   await caveman.getByTestId("skill-status").filter({ hasText: "최신 (브랜치 main)" }).waitFor({ timeout: 10_000 });
   check("linking a matching source records the installed commit", (await caveman.getByTestId("skill-source").innerText()).includes("sample/skills/skills/caveman · 브랜치 main · 설치 커밋 111111111111 (파일 묶음 일치)"));
-  check("the other caveman row stays without a source", (await status("codex:user:caveman")) === "출처 미확인");
+  check("the other caveman row stays without a source", await withoutSource("codex:user:caveman"));
 
   // 한 스킬의 확인이 도는 동안 다른 스킬에서 폼을 열고 쓴다. 두 행의 버튼과 폼은 서로 건드리지 않는다.
   const codexRow = row("codex:user:caveman");
@@ -167,7 +188,7 @@ try {
   await caveman.getByTestId("skill-status").filter({ hasText: "최신 (브랜치 main)" }).waitFor({ timeout: 10_000 });
   check("apply replaces the install with exactly the approved bundle", same(installed(claudeCaveman), { "SKILL.md": SKILL_V2, "scripts/run.sh": "#!/bin/sh\necho hi\n" }));
   check("main asked the user before it wrote", (await app.evaluate(() => globalThis.skillFixture.confirms)).join("|") === "이 스킬을 승인한 커밋의 파일로 바꿉니까?");
-  check("sibling skills did not follow", same(installed(join(home, ".claude", "skills", "ultracave")), { "SKILL.md": "local ultracave\n" }) && readdirSync(join(home, ".claude", "skills")).sort().join("|") === (process.platform === "win32" ? "caveman|ultracave" : "caveman|linked|ultracave"));
+  check("sibling skills did not follow", same(installed(join(home, ".claude", "skills", "ultracave")), { "SKILL.md": "local ultracave\n" }) && readdirSync(join(home, ".claude", "skills")).sort().join("|") === (process.platform === "win32" ? "caveman|cloned|ultracave" : "caveman|cloned|linked|ultracave"));
   check("the same-name Codex copy is untouched", same(installed(codexCaveman), { "SKILL.md": SKILL_V1 }));
   check("the list is read again with forceReload after the apply", skillsRequests.at(-1)?.forceReload === true);
 

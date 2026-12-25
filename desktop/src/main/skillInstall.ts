@@ -1,9 +1,10 @@
 // 설치된 스킬의 위치를 읽고 분류한다 (#2383). Akra 가 바꿀 수 있는 것은 아는 스킬 폴더 아래의 진짜 폴더뿐이다.
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type { SkillIdentity, SkillRuntime } from "../shared/skills";
+import { SKILL_LIMITS } from "./skillManifest";
 
 /** `<폴더>/<이 이름>/skills` 가 그 런타임의 스킬 폴더이다. 사용자 범위는 홈 폴더 아래, 프로젝트 범위는 작업 폴더 아래이다. */
 const ROOT_PARENTS: Record<string, SkillRuntime> = { ".claude": "claude", ".codex": "codex", ".agents": "codex" };
@@ -23,11 +24,11 @@ export function installRoot(runtime: SkillRuntime, installPath: string): string 
   return null;
 }
 
-export type InstallLocation = { management: "copy"; scope: "user" | "project" } | { management: "symlink" | "external" };
+export type InstallLocation = { management: "copy"; scope: "user" | "project" } | { management: "symlink" | "git" | "external" };
 
 /**
  * 설치 폴더가 Akra 가 바꿀 수 있는 복사본인지 본다. .claude/.codex/.agents 와 그 상위 경로까지 링크가 있으면 `symlink`
- * 이다: 링크를 고치거나 대체하지 않는다.
+ * 이다: 링크를 고치거나 대체하지 않는다. `.git` 이 있으면 `git` 이다: 폴더를 바꾸면 사용자의 커밋이 없어진다.
  */
 export function classifyInstall(runtime: SkillRuntime, installPath: string, home: string): InstallLocation {
   const root = installRoot(runtime, installPath);
@@ -42,11 +43,20 @@ export function classifyInstall(runtime: SkillRuntime, installPath: string, home
   const skillFile = lstatSync(join(installPath, "SKILL.md"), { throwIfNoEntry: false });
   if (!skillFile) return { management: "external" };
   if (!skillFile.isFile()) return { management: "symlink" };
+  if (lstatSync(join(installPath, ".git"), { throwIfNoEntry: false })) return { management: "git" };
   return { management: "copy", scope: dirname(dirname(root)) === resolve(home) ? "user" : "project" };
+}
+
+/** `SKILL.md` 의 머리에서 `description` 을 읽는다. shortcut: 한 줄, 따옴표, 접은 글(`>`, `|`)만 읽는다. 다른 YAML 이 나오면 파서를 쓴다. */
+export function skillDescription(text: string): string {
+  const head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
+  const value = /^description:[ \t]*(.*(?:\r?\n(?:[ \t]+.*|(?=\r?\n)))*)/m.exec(head)?.[1] ?? "";
+  return value.replace(/^[>|][-+\d]*[ \t]*(?=\r?\n)/, "").replace(/\s+/g, " ").trim().replace(/^(["'])(.*)\1$/, "$2");
 }
 
 export interface FoundSkill {
   name: string;
+  description: string;
   installPath: string;
   scope: "user" | "project";
 }
@@ -71,7 +81,8 @@ export function scanClaudeSkills(home: string, cwd: string | null): FoundSkill[]
       if (name.startsWith(".")) continue;
       const installPath = join(root, name);
       try {
-        if (statSync(join(installPath, "SKILL.md")).isFile()) found.push({ name, installPath, scope });
+        const file = join(installPath, "SKILL.md"), stat = statSync(file);
+        if (stat.isFile()) found.push({ name, description: stat.size > SKILL_LIMITS.fileBytes ? "" : skillDescription(readFileSync(file, "utf8")), installPath, scope });
       } catch {
         // 스킬 폴더가 아니다 (파일이거나 SKILL.md 가 없다).
       }

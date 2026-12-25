@@ -17,9 +17,9 @@ export interface SkillIdentity {
 
 /**
  * 설치를 누가 관리하는지이다. `copy` 만 Akra 가 바꿀 수 있다. 나머지는 읽기 전용이다:
- * `plugin`(마켓플레이스·플러그인), `system`·`admin`(번들·관리자), `symlink`(폴더가 링크이다), `external`(아는 스킬 폴더 밖).
+ * `plugin`(마켓플레이스·플러그인), `system`·`admin`(번들·관리자), `symlink`(폴더가 링크이다), `git`(`.git` 이 있다), `external`(아는 스킬 폴더 밖).
  */
-export type SkillManagement = "copy" | "plugin" | "system" | "admin" | "symlink" | "external";
+export type SkillManagement = "copy" | "plugin" | "system" | "admin" | "symlink" | "git" | "external";
 
 /** 추적 정책이다. `release` 는 prerelease 와 draft 를 뺀 최신 릴리스이다. `pinned` 는 올리지 않는다. */
 export type SkillTrackingPolicy = { kind: "release" } | { kind: "branch"; branch: string } | { kind: "pinned"; ref: string };
@@ -108,6 +108,8 @@ export interface SkillRow {
   /** 장부와 스냅샷의 키이다. */
   key: string;
   name: string;
+  /** `SKILL.md` 의 `description` 이다. 없으면 빈 글이다. */
+  description: string;
   management: SkillManagement;
   /** Codex 의 활성 설정이다. Claude Code 는 런타임 활성 여부를 추정하지 않으므로 null 이다. */
   enabled: boolean | null;
@@ -124,6 +126,7 @@ export interface SkillRow {
 /** renderer 가 `skills/list` 에서 읽어 넘기는 Codex 스킬이다. main 은 경로를 다시 검증한다. */
 export interface CodexSkillInput {
   name: string;
+  description: string;
   /** `SKILL.md` 의 절대 경로이다. */
   path: string;
   scope: "user" | "repo" | "system" | "admin";
