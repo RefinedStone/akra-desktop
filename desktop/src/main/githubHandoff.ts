@@ -90,7 +90,7 @@ function checkJob(raw: RawCheck, target: Target) {
       typeof raw.conclusion !== "string" || !FAILED_CHECKS.has(raw.conclusion) || typeof raw.details_url !== "string") return null;
   const match = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/([1-9]\d*)\/job\/([1-9]\d*)$/.exec(raw.details_url);
   if (!match || match[1]!.toLowerCase() !== target.repo.toLowerCase()) return null;
-  return { id: raw.id, name: cleanText(raw.name).slice(0, 240), url: raw.details_url, runId: match[2]!, jobId: match[3]! };
+  return { id: raw.id, name: cleanText(raw.name).slice(0, 240), url: raw.details_url, cancelled: raw.conclusion === "cancelled", runId: match[2]!, jobId: match[3]! };
 }
 
 export async function readFailedChecks(prUrl: unknown, headOid: unknown, run: GhRunner = runGh): Promise<GitHubHandoffPage<GitHubFailedCheck>> {
@@ -99,10 +99,10 @@ export async function readFailedChecks(prUrl: unknown, headOid: unknown, run: Gh
   const path = "repos/" + target.repo + "/commits/" + target.headOid + "/check-runs?per_page=" + CHECK_PAGE_SIZE;
   const data = JSON.parse(await run(["api", path])) as { total_count?: number; check_runs?: RawCheck[] };
   if (!Array.isArray(data.check_runs)) throw new Error("검사 목록을 읽지 못했습니다.");
-  const items = data.check_runs.flatMap(raw => {
-    const check = checkJob(raw, target);
-    return check ? [{ id: check.id, name: check.name, url: check.url }] : [];
-  });
+  const checks = data.check_runs.flatMap(raw => checkJob(raw, target) ?? []);
+  // GitHub 는 최근 것부터 준다. 그러면 다른 작업의 결과만 모으는 마지막 작업("CI Gate")이 맨 위에 온다. 그 기록에는 원인이 없다.
+  checks.sort((left, right) => left.id - right.id);
+  const items = checks.map(({ id, name, url, cancelled }) => ({ id, name, url, cancelled }));
   return { items, truncated: (data.total_count ?? 0) > data.check_runs.length };
 }
 

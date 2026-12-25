@@ -17,9 +17,18 @@ describe("GitHub delivery handoff", () => {
         { ...job, id: 890, details_url: "https://github.com/acme/other/actions/runs/123/job/890" },
       ] }));
     await expect(readFailedChecks(pr, head, run)).resolves.toEqual({
-      items: [{ id: 123, name: "Build", url: jobUrl }], truncated: true,
+      items: [{ id: 123, name: "Build", url: jobUrl, cancelled: false }], truncated: true,
     });
     expect(run).toHaveBeenNthCalledWith(2, ["api", "repos/acme/widgets/commits/" + head + "/check-runs?per_page=100"]);
+  });
+
+  it("lists the job that failed first above the gate that only collects results", async () => {
+    const at = (id: number, name: string, conclusion = "failure") => ({ ...job, id, name, conclusion });
+    const run = vi.fn()
+      .mockResolvedValueOnce(JSON.stringify({ headRefOid: head }))
+      .mockResolvedValueOnce(JSON.stringify({ total_count: 4, check_runs: [at(40, "CI Gate"), at(30, "Rust"), at(20, "macOS", "cancelled"), at(10, "Node")] }));
+    const { items } = await readFailedChecks(pr, head, run);
+    expect(items.map(({ name, cancelled }) => [name, cancelled])).toEqual([["Node", false], ["macOS", true], ["Rust", false], ["CI Gate", false]]);
   });
 
   it("reads the selected job's bounded plain-text tail", async () => {

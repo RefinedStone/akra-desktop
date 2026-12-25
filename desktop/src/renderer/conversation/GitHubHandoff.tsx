@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { GitHubFailedCheck, GitHubHandoffBridge, GitHubHandoffPage, GitHubReviewComment } from "../../shared/githubHandoff";
 import { useDesktopStore } from "../session/desktopStore";
 import { setDraft, toast, useUiStore } from "../session/uiStore";
+import { focusComposer } from "./addToDraft";
 import { Markdown } from "./Markdown";
 import { appendDraftQuote } from "./quote";
 import { threadDraftKey } from "./threadDraftKey";
@@ -43,9 +44,7 @@ export function GitHubHandoff({ github, prUrl, headOid, threadId, cwd, navigatio
     setExcerpt("idle");
     setState(null);
     toast("입력 초안에 추가했습니다.");
-    requestAnimationFrame(() => {
-      if (current(id)) document.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]')?.focus();
-    });
+    focusComposer();
   };
 
   const open = async (kind: Kind) => {
@@ -107,7 +106,7 @@ export function GitHubHandoff({ github, prUrl, headOid, threadId, cwd, navigatio
           {state.kind === "checks" && <ul>
             {state.page.items.map(check => <li key={check.id} className="work-item">
               <button type="button" className="work-link" disabled={excerpt === "loading"}
-                onClick={() => void insertCheck(check.id)}>{check.name}</button>
+                onClick={() => void insertCheck(check.id)}>{check.name}</button>{check.cancelled && <span className="muted"> 취소됨</span>}
             </li>)}
           </ul>}
           {state.kind === "reviews" && <ul>
