@@ -2,9 +2,11 @@
 // 턴은 쓰지 않는다. 패널을 열면 저장소 커널의 상세를 읽고, 닫으면 결정 알림용 구독만 유지한다.
 // 창은 숨긴 채로 돌리고 패널의 글을 출력한다 (숨긴 창 텍스트 캡처).
 import { clickTool } from "./fixtures/toolMenu.mjs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { closeApp } from "./fixtures/closeApp.mjs";
 import { writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -162,7 +164,8 @@ const requests = [];
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   kernel, onRequest: (method, params) => requests.push({ method, params: structuredClone(params) }),
 });
-const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1" };
+const userData = mkdtempSync(join(tmpdir(), "akra-kernel-panel-"));
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 
 const failures = [];
@@ -466,5 +469,6 @@ try {
 } finally {
   if (!(await closeApp(app))) failures.push("the app exits after closing its windows");
   await gateway.close();
+  rmSync(userData, { recursive: true, force: true, maxRetries: 5 });
 }
 process.exit(failures.length === 0 ? 0 : 1);

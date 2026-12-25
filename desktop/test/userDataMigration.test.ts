@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { loadAppSettings } from "../src/main/appSettings";
-import { CREDENTIAL_APP_NAME, keepCredentialIdentity, migrateUserData, prepareUserData } from "../src/main/userDataMigration";
+import { CREDENTIAL_APP_NAME, keepCredentialIdentity, migrateUserData, needsUserData, prepareUserData, testUserData } from "../src/main/userDataMigration";
 
 const roots: string[] = [];
 function appData(): string {
@@ -97,6 +97,15 @@ describe("prepareUserData", () => {
     expect(kept.getPath("userData")).toBe(legacy);
     expect(existsSync(join(root, "Akra ADE"))).toBe(false);
   });
+});
+
+it("keeps tests and the blueprint away from the data folder of the user", () => {
+  expect(needsUserData({ AKRA_DESKTOP_HIDDEN: "1" })).toBe(true);
+  expect(needsUserData({ AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: "/tmp/test" })).toBe(false);
+  expect(needsUserData({})).toBe(false);
+  expect(testUserData({ AKRA_DESKTOP_BLUEPRINT: "1" })).toBe(join(tmpdir(), "akra-desktop-blueprint"));
+  expect(testUserData({ AKRA_DESKTOP_BLUEPRINT: "1", AKRA_DESKTOP_USER_DATA: "/tmp/test" })).toBe("/tmp/test");
+  expect(testUserData({})).toBeUndefined();
 });
 
 describe("keepCredentialIdentity", () => {

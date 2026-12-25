@@ -14,7 +14,7 @@ import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, 
 import { command } from "../shared/commands";
 import { type BrowserBounds, type BrowserSettingsChanged, IPC_CHANNELS, isDotId, isRemoteHostId, type TerminalOpenRequest } from "../shared/bridge";
 import { isNotionPageUrl } from "../shared/notionLinks";
-import { mergeSettings, shouldKeepAwake, validateSettings } from "../shared/settings";
+import { mergeSettings, shouldKeepAwake } from "../shared/settings";
 import { isVaultRestoreTarget, vaultRestoreProfileHold } from "../shared/vaultRestore";
 import { vaultRestorePowerHold } from "./vaultRestorePower";
 import { BROWSER_PAGE_WHEEL_ZOOM, isZoomDirection, isZoomScope, stepZoomFactors, type ZoomDirection, type ZoomScope } from "../shared/zoom";
@@ -72,7 +72,7 @@ import { VaultRestoreWindows } from "./vaultRestoreWindow";
 import { inspectBackup } from "./vaultBackupPreview";
 import { exportBackup } from "./vaultBackupExport";
 import { createVaultRestoreSource } from "./vaultRestoreSource";
-import { DEFAULT_WINDOW_STATE, loadWindowState, saveWindowState, visibleBounds } from "./windowState";
+import { loadWindowState, saveWindowState, visibleBounds } from "./windowState";
 import { DiagnosticsService } from "./diagnosticsService";
 import { readDiagnosticLogs } from "./diagnosticLogs";
 
@@ -176,21 +176,17 @@ skills.recover();
  */
 const HIDDEN_WINDOWS = process.env.AKRA_DESKTOP_HIDDEN === "1";
 
-/**
- * 창의 자리와 확대 값이다 (plan 26 W1, U-3). 화면 시험이 사용자의 실제 값을 읽거나 바꾸지 않게 한다: 숨긴 창은
- * 시험용 userData 를 정했을 때만 파일을 쓴다.
- */
+/** 창의 자리와 확대 값이다 (plan 26 W1, U-3). 화면 시험은 자기 userData 를 쓴다 (`needsUserData`). */
 const windowStatePath = join(app.getPath("userData"), "window-state.json");
-const PERSIST_WINDOW_STATE = !HIDDEN_WINDOWS || Boolean(process.env.AKRA_DESKTOP_USER_DATA);
-const windowState = PERSIST_WINDOW_STATE ? loadWindowState(windowStatePath) : { ...DEFAULT_WINDOW_STATE };
+const windowState = loadWindowState(windowStatePath);
 
 function persistWindowState(): void {
-  if (PERSIST_WINDOW_STATE) saveWindowState(windowStatePath, windowState);
+  saveWindowState(windowStatePath, windowState);
 }
 
 /** 앱 설정이다 (plan 26 U2). 창 상태와 같은 규칙으로 저장한다. */
 const appSettingsPath = join(app.getPath("userData"), "app-settings.json");
-let appSettings = PERSIST_WINDOW_STATE ? loadAppSettings(appSettingsPath) : validateSettings(null);
+let appSettings = loadAppSettings(appSettingsPath);
 let agentUiSettingsRevision = 0;
 
 /** 실행 중인 턴이 있다고 알린 창(webContents id)이다. */
@@ -470,14 +466,9 @@ function delegatedChatAllowed(): boolean {
 }
 const delegatedChatSettingsPath = join(app.getPath("userData"), "delegated-chat-settings.json");
 const delegatedChatController = new DelegatedChatController({
-  preference: PERSIST_WINDOW_STATE
-    ? loadDelegatedChatPreference(delegatedChatSettingsPath, process.env.AKRA_DESKTOP_DELEGATED_CHAT === "1")
-    : { enabled: false },
+  preference: loadDelegatedChatPreference(delegatedChatSettingsPath, process.env.AKRA_DESKTOP_DELEGATED_CHAT === "1"),
   allowed: delegatedChatAllowed,
-  save: enabled => {
-    if (!PERSIST_WINDOW_STATE) throw new Error("settings_unavailable");
-    saveDelegatedChatPreference(delegatedChatSettingsPath, enabled);
-  },
+  save: enabled => saveDelegatedChatPreference(delegatedChatSettingsPath, enabled),
   start: () => {
     const intent = randomUUID();
     let stopped = false;
@@ -1182,7 +1173,7 @@ ipcMain.handle(IPC_CHANNELS.settingsSet, (_event, settings: unknown) => {
     agentUiSettingsRevision += 1;
     browserAgents.invalidateUiClaims();
   }
-  if (PERSIST_WINDOW_STATE) saveAppSettings(appSettingsPath, appSettings);
+  saveAppSettings(appSettingsPath, appSettings);
   for (const window of BrowserWindow.getAllWindows()) {
     window.webContents.send(IPC_CHANNELS.settingsChanged, appSettings);
   }
