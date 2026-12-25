@@ -32,8 +32,14 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
   const [activeKey, setActiveKey] = useState<number | null>(null);
   const nextKey = useRef(1);
   const tabRow = useRef<HTMLElement>(null);
-  // 탭이 두 줄을 넘으면 새 탭이나 고른 탭이 보이지 않을 수 있다.
-  useEffect(() => { if (open) tabRow.current?.querySelector(".selected")?.scrollIntoView({ block: "nearest" }); }, [open, activeKey]);
+  // 탭이 두 줄을 넘으면 고른 탭이 보이지 않을 수 있다. 막대의 폭이나 탭의 이름이 바뀌어도 줄이 바뀐다.
+  useEffect(() => {
+    const row = tabRow.current;
+    if (!open || !row) return;
+    const observer = new ResizeObserver(() => row.querySelector(".selected")?.scrollIntoView({ block: "nearest" })); // 처음 볼 때도 부른다.
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [open, activeKey, tabs]);
 
   const addTab = (cwd = threadCwd, command?: string) => {
     const key = nextKey.current++;
