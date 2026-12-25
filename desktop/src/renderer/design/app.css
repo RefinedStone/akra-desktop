@@ -1659,6 +1659,10 @@ a {
   resize: none;
 }
 
+.composer textarea.expanded {
+  max-height: calc(60vh / var(--area-zoom, 1));
+}
+
 .composer textarea::placeholder {
   color: var(--text-3);
 }
@@ -1692,6 +1696,11 @@ a {
   align-items: center;
   gap: var(--space-1);
   padding: var(--space-1-half) var(--space-2) var(--space-2);
+}
+
+/* 글로 시작하는 줄은 입력한 글과 왼쪽을 맞춘다. */
+.composer-bar > .muted:first-child {
+  padding-left: var(--space-2);
 }
 
 /* 보내기 쪽 단추는 한 묶음이다. 자리가 없으면 함께 다음 줄로 가고 오른쪽에 남는다. */
