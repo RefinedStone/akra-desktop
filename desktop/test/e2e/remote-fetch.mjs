@@ -1,0 +1,89 @@
+// 화면 시험: 격리 공간의 기준을 고르는 곳에서 원격의 새 커밋을 가져온다. git 은 진짜이고 원격은 이 PC 의 임시 저장소이다. 모델은 부르지 않는다.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, utimes } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import { BASIC_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
+
+const desktopDir = resolve(fileURLToPath(new URL("../../", import.meta.url)));
+const base = await mkdtemp(join(tmpdir(), "akra-remote-fetch-"));
+const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=Tester", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }).trim();
+const origin = join(base, "origin.git"), other = join(base, "other"), repository = join(base, "app");
+git(base, "init", "-q", "--bare", "-b", "main", origin);
+git(base, "clone", "-q", origin, other);
+git(other, "checkout", "-q", "-b", "main");
+git(other, "commit", "-q", "--allow-empty", "-m", "first");
+git(other, "push", "-q", "origin", "main");
+git(base, "clone", "-q", origin, repository);
+git(repository, "fetch", "-q", "origin");
+const days = Date.now() / 1000 - 8 * 86_400 - 60;
+await utimes(join(repository, ".git", "FETCH_HEAD"), days, days);
+git(other, "commit", "-q", "--allow-empty", "-m", "second");
+git(other, "push", "-q", "origin", "main");
+const second = git(other, "rev-parse", "HEAD");
+
+const template = (await readFile(new URL("../fake-gateway/fixtures/thread-start.jsonl", import.meta.url), "utf8"))
+  .trim().split(/\r?\n/).map((line) => JSON.parse(JSON.parse(line).text)).find((frame) => frame.result?.thread).result.thread;
+const prepared = [];
+const gateway = await startFakeGateway(uniqueTestEndpoint(), [BASIC_RECORDING], {
+  gitGraph: () => {
+    const [head, remote] = git(repository, "rev-parse", "HEAD", "origin/main").split(/\s+/);
+    return { repository: true, head, rows: [], refs: [{ name: "main", kind: "local_branch", target: head, head: true }, { name: "origin/main", kind: "remote_branch", target: remote }] };
+  },
+  appServer(method, params) {
+    if (method === "thread/list") return { result: { data: params.archived ? [] : [{ ...template, id: "listed", name: "listed", cwd: repository, turns: [] }], nextCursor: null } };
+    if (method === "akra/conversationWorkspace/get") return { result: null };
+    if (method === "akra/conversationWorkspace/prepare") {
+      prepared.push(params.baseCommit);
+      return { error: { code: -32000, message: "여기까지만 시험한다" } };
+    }
+    return undefined;
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(base, "user-data") };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(15_000);
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await page.getByTestId("thread-entry").first().waitFor();
+  const picker = page.getByTestId("home").locator(".home-pickers .picker").first();
+  await picker.locator(":scope > button").click();
+  await picker.getByRole("option").filter({ hasNotText: "폴더 고르기" }).first().click();
+  const line = page.getByTestId("remote-fetch");
+  assert.equal(await line.count(), 0, "a conversation in the folder itself has no base branch");
+  await page.getByLabel("작업 위치").selectOption("isolated");
+  await line.filter({ hasText: "원격 브랜치는 8일 전에 가져온 상태입니다." }).waitFor();
+
+  // 원격에 닿지 못하면 이유를 말하고, 가져온 때는 바뀌지 않는다.
+  git(repository, "remote", "set-url", "origin", join(base, "gone.git"));
+  await line.getByRole("button", { name: "지금 가져오기" }).click();
+  await line.getByRole("alert").filter({ hasText: "가져오지 못했습니다." }).filter({ hasText: "gone.git" }).waitFor();
+  git(repository, "remote", "set-url", "origin", origin);
+
+  await page.getByLabel("기준 브랜치").selectOption({ label: "origin/main" });
+  await line.getByRole("button", { name: "지금 가져오기" }).click();
+  await line.filter({ hasText: "원격 브랜치는 방금 가져온 상태입니다." }).waitFor();
+  assert.equal(await line.getByRole("alert").count(), 0);
+  await page.waitForFunction(() => !document.querySelector('select[aria-label="기준 브랜치"]').disabled);
+  assert.equal(await page.getByLabel("기준 브랜치").locator("option:checked").innerText(), "origin/main", "the chosen base stays");
+  await page.getByTestId("composer-input").fill("새 커밋에서 시작한다");
+  await page.getByTestId("composer-send").click();
+  await page.getByText("여기까지만 시험한다").waitFor();
+  assert.deepEqual(prepared, [second], "the isolated space starts from the commit that was just fetched");
+  assert.notEqual(git(repository, "rev-parse", "HEAD"), second, "the local branch does not move");
+  console.log("PASS an isolated space starts from the commit that was just fetched");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}

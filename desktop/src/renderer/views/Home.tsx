@@ -4,6 +4,7 @@ import type { ImageAttachment } from "../conversation/imageAttachments";
 import { Icon } from "../design/icons";
 import { Picker } from "../design/Picker";
 import { fetchFirstGraphPage, type GitGraphPage, type GitRef, shortSha } from "../git/gitGraph";
+import { RemoteFetch } from "../git/RemoteFetch";
 import { useDesktopStore } from "../session/desktopStore";
 import { isWorkspaceBaseCommit, UnconfirmedWorkspaceThread } from "../session/isolatedWorkspace";
 import { useUiStore } from "../session/uiStore";
@@ -184,6 +185,7 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
             </optgroup>)}
           </select></label>}
         </div>
+        {isolated && <RemoteFetch key={isolated} cwd={isolated} onFetched={() => setBaseRead(value => value + 1)} />}
         {isolated && !base && connection?.phase === "connected" && <p role="status">기준 브랜치를 읽는 중…</p>}
         {isolated && base && !base.graph?.head && <p role="status">
           {base.error ?? "기준으로 쓸 커밋이 없습니다."} <button type="button" className="button" onClick={() => setBaseRead(value => value + 1)}>새로 고침</button>

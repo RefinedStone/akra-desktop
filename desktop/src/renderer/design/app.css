@@ -2843,6 +2843,14 @@ a {
   text-overflow: ellipsis;
 }
 
+.remote-fetch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1-half);
+}
+
 /* 메뉴는 단추가 아니라 줄의 폭을 쓴다. 폴더가 많으면 그 안에서 스크롤한다. */
 .home-pickers > .picker {
   position: static;
