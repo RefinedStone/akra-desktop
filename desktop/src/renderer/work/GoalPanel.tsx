@@ -58,7 +58,7 @@ function useAutomation({ title, goal, change }: {
           <li>{verified ? "승인한 순서대로 합니다. 막힌 단계가 있으면 독립 단계를 먼저 하고 주요 결정만 기록합니다."
             : "위임한 범위에서 방법과 독립 단계의 순서를 조정하고 주요 결정만 기록합니다."}</li>
           <li>단계마다 보완과 이어가기를 각각 최대 3회 시도합니다. 답변이 필요한 경우 자동 반복을 멈춥니다.</li>
-          {verified && <li>전체 요청은 단계 수의 3배까지, 승인 뒤 24시간 동안만 보냅니다. 다 쓰면 멈추고 재개를 기다립니다.</li>}
+          {goal && budgetLabel(goal) && <li>{budgetLabel(goal)}</li>}
         </ul>
         <p>계정이나 대화가 다르면 멈춥니다. GitHub 이슈 발행은 별도로 확인합니다.</p>
       </div>

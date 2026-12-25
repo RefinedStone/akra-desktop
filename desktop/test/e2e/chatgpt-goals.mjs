@@ -664,7 +664,22 @@ try {
   await pickMove(restarted, "자동 실행 끄기");
   await automatic.waitFor({ state: "detached" });
   assert.deepEqual(writes.at(-1), { action: "auto", id: writes[0].requestId, revision: 14, enabled: false });
-  change({ phase: "done", revision: 15, index: tasks.length });
+  // 화면은 호스트가 보낸 예산만 보인다. 예산이 없는 목표에 한도를 약속하지 않는다.
+  await restored.getByRole("button", { name: "실행 정보" }).click();
+  const limits = { probes: 0, reconnects: 1, resumes: 1, repairs: 1 };
+  const budget = { requests: 4, until: Date.now() + 86_400_000 };
+  for (const [revision, extra] of [[15, budget], [16, {}]]) {
+    change({ revision, remaining: { ...limits, ...extra, probes: revision } });
+    await restored.getByText(`남은 횟수 · 조회 ${revision} `, { exact: false }).waitFor();
+    assert.equal(await restored.getByTestId("goal-budget").count(), revision === 15 ? 1 : 0);
+    await (await openMenu(restarted)).getByTestId("goal-auto-toggle").click();
+    await permission.waitFor();
+    assert.equal((await permission.innerText()).includes("승인한 예산 · 새 요청 4회 남음"), revision === 15);
+    await permission.getByRole("button", { name: "취소" }).click();
+  }
+  change({ phase: "done", revision: 17, index: tasks.length, remaining: { ...limits, ...budget, probes: 17 } });
+  await restored.getByText("남은 횟수 · 조회 17 ", { exact: false }).waitFor();
+  assert.equal(await restored.getByTestId("goal-budget").count(), 0);
   await restored.getByRole("button", { name: "초안 계속", exact: true }).waitFor();
   assert.equal(await (await openMenu(restarted)).getByTestId("goal-auto-toggle").count(), 0);
   await restarted.keyboard.press("Escape");
@@ -678,7 +693,6 @@ try {
     if (!keepsVerified) assert.match(await permission.innerText(), /직접 확인 항목을 통과 처리합니다/);
     await permission.getByRole("checkbox", { name: "직접 확인할 기준은 제가 확인합니다" }).check();
     assert.match(await permission.innerText(), /직접 확인할 기준은 통과 처리하지 않고 기다립니다/);
-    assert.match(await permission.innerText(), /단계 수의 3배까지, 승인 뒤 24시간/);
     const before = writes.length;
     await permission.getByRole("button", { name: "자동 승인하고 시작" }).click();
     if (keepsVerified) break;
