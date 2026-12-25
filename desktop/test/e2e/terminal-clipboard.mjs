@@ -55,7 +55,9 @@ try {
       await page.waitForTimeout(25);
       found = await writes();
     }
-    return found;
+    // 두 번째 입력이 늦게 오면 그것도 받는다.
+    await page.waitForTimeout(200);
+    return [...found, ...await writes()];
   };
   const terminal = page.locator('[data-testid="terminal-view"]:not([hidden])');
   const output = (id, text) => app.evaluate(({ BrowserWindow }, [to, data]) => BrowserWindow.getAllWindows()[0].webContents.send("akra:terminal-data", to, data), [id, text]);
