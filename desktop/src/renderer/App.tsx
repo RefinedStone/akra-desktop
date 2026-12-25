@@ -1259,7 +1259,10 @@ export function App() {
       toast(`첫 메시지를 보내지 못했습니다: ${errorText(error)}`);
       // 새 스레드가 지금 열려 있고 그사이 쓴 글이나 붙인 이미지가 없을 때만 그 초안에 돌려준다. 아니면 처음 화면의 초안을 남긴다.
       const key = threadDraftKey(threadId);
-      if (key === threadId || useUiStore.getState().drafts[key] || hasImages(threadId)) return false;
+      if (key === threadId || useUiStore.getState().drafts[key] || hasImages(threadId)) {
+        current.nextTurnSettings.giveBack(settings);
+        return false;
+      }
       setDraft(key, text);
       changeImages(threadId, () => images);
     }

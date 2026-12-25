@@ -237,6 +237,15 @@ export class NextTurnSettingsController {
       policyDraft: home.policyDraft === chosen.policyDraft ? NO_POLICY_DRAFT : home.policyDraft, draftRevision: home.draftRevision + 1 });
   }
 
+  /** 첫 메시지가 거절되어 새 스레드 화면에 남으면 그 선택도 되돌린다. 그사이 새로 고른 값은 덮지 않고, 넓은 권한은 다시 묻는다. */
+  giveBack(chosen: ThreadModelSettings): void {
+    const home = this.snapshot(NEW_THREAD);
+    const { draft, policyDraft } = home;
+    this.set(NEW_THREAD, { ...home, draft: draft.model === null && draft.effort === null ? chosen.draft : draft,
+      policyDraft: policyDraft.approvalPolicy === null && policyDraft.sandbox === null ? { ...chosen.policyDraft, widerConfirmed: false } : policyDraft,
+      draftRevision: home.draftRevision + 1 });
+  }
+
   observeNotification(threadId: string, model: unknown, effort: unknown, policy?: { approvalPolicy: unknown; sandbox: unknown }): void {
     this.observeCurrent(threadId, model, effort, "notification", undefined, policy);
   }
