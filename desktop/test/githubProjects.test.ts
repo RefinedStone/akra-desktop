@@ -47,6 +47,12 @@ describe("GitHub Project panel rules", () => {
     expect(asked).toEqual(["/broken", "/a", "/b"]);
     expect(await findFolderForRepository("other/repo", ["/a", "/a", "/c"], read)).toBeNull();
   });
+
+  it("skips the isolated space of another conversation, also when many of them come first", async () => {
+    const spaces = Array.from({ length: 25 }, (_, index) => `/home/u/.akra/projects/app-${"0a".repeat(16)}/runtime/conversation-workspaces/${String(index).padStart(64, "a")}`);
+    expect(await findFolderForRepository("sample/lib", [...spaces, "/work/lib"], async () => "sample/lib")).toBe("/work/lib");
+    expect(await findFolderForRepository("sample/lib", spaces, async () => "sample/lib")).toBeNull();
+  });
 });
 
 describe("issue hand-off prompt (#2428)", () => {
