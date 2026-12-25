@@ -285,6 +285,7 @@ impl GoalExecutorPort for Driver {
             self.sends.is_empty()
                 || (self.unsent && self.sends.len() == 1)
                 || text.starts_with("프로젝트 조정 역할")
+                || text.contains("직전 계획은 승인할 수 없었다")
         );
         assert!(!self.sends.iter().any(|s| s.0 == key));
         self.sends.push((key.into(), text.into()));
