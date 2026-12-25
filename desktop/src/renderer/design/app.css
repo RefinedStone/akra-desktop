@@ -354,6 +354,8 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  /* 확대한 작은 창에서 입력창 칸이 본문보다 높으면 보내기 단추까지 스크롤한다. 입력창 칸에 걸면 위로 뜨는 선택 창이 잘린다. */
+  overflow: hidden auto;
 }
 
 .column {
@@ -1646,6 +1648,8 @@ a {
   display: block;
   width: 100%;
   min-height: 44px;
+  /* 작은 창에서 긴 글이 대화를 다 가리지 않는다. */
+  max-height: calc(30vh / var(--area-zoom, 1));
   padding: var(--space-3) var(--space-4) var(--space-1);
   border: 0;
   outline: 0;

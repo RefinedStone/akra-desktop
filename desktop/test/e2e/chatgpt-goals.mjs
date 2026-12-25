@@ -231,6 +231,28 @@ try {
   await closePop(page, "next-turn-effort");
   assert.doesNotMatch(await effort.innerText(), /high/);
   assert.equal(await page.getByTestId("next-turn-policy").count(), 0);
+  {
+    // 확대한 작은 창에서 긴 글을 쓰고 이미지를 붙여도 보내기 단추까지 갈 수 있다.
+    const win = await app.browserWindow(page);
+    const size = await win.evaluate(w => { const before = w.getContentSize(); w.setContentSize(800, 600); return before; });
+    for (let i = 0; i < 3; i++) await page.evaluate(() => window.akra.zoom.step("remote", "in"));
+    await page.waitForFunction(() => innerHeight === 600 && document.querySelector(".main-view").style.zoom === "1.5");
+    const input = page.getByTestId("composer-input");
+    await input.fill(Array.from({ length: 40 }, (_, i) => `줄 ${i}`).join("\n"));
+    const image = { mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64") };
+    await page.getByTestId("image-picker").setInputFiles([1, 2, 3, 4].map(i => ({ ...image, name: `${i}.png` })));
+    await page.waitForFunction(() => document.querySelectorAll(".composer img").length === 4);
+    assert.ok(await page.getByTestId("composer-send").evaluate(send => send.getBoundingClientRect().bottom > innerHeight), "the composer is higher than the body");
+    await page.locator(".composer img").first().hover();
+    await page.mouse.wheel(0, 2_000);
+    await page.waitForFunction(() => document.querySelector("[data-testid=composer-send]").getBoundingClientRect().bottom <= innerHeight);
+    await input.fill("");
+    for (let i = 4; i > 0; i--) await page.locator(".composer").getByRole("button", { name: /빼기|제거|삭제/ }).first().click();
+    await page.waitForFunction(() => document.querySelectorAll(".composer img").length === 0);
+    await page.evaluate(() => window.akra.zoom.step("remote", "reset"));
+    await win.evaluate((w, before) => w.setContentSize(...before), size);
+    await win.dispose();
+  }
   await toggleGoals(page);
   await panel.getByTestId("goal-auth-readiness").getByText("ChatGPT 로그인 필요").waitFor();
   authState = "ready";
