@@ -72,7 +72,7 @@ fn next_check_at(g: &Goal, may_send: bool, now: i64) -> Option<i64> {
         };
     }
     match g.phase {
-        Phase::Blocked if coordinate::may_start(g) => observe,
+        Phase::Blocked if coordinate::may_start(g, now) => observe,
         Phase::Blocked => g.pull.as_ref().map(|pull| pull.next_check_at),
         Phase::Verify if g.pending_evidence => g
             .verification

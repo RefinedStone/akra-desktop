@@ -386,6 +386,41 @@ fn coordinated_block(j: &Journal, d: &mut Driver, question: &str) -> GoalService
 }
 
 #[test]
+fn a_coordinator_request_counts_in_the_budget_and_is_not_sent_without_one() {
+    for (last_request, until, asked) in [(9, 100, true), (1, 100, false), (9, 13, false)] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        let s = coordinated_block(&j, &mut d, "Which target branch?");
+        let mut book = j.load().unwrap();
+        let g = &mut book.goals[0];
+        g.sequence = 1;
+        g.budget = Some(Budget {
+            last_request,
+            until,
+        });
+        j.save(&mut book).unwrap();
+        let sends = d.sends.len();
+        s.tick(&mut d, 13).unwrap();
+        assert_eq!(d.sends.len(), sends + usize::from(asked));
+        let g = item(&j);
+        assert_eq!(
+            g.budget.unwrap().last_request,
+            last_request - u64::from(asked)
+        );
+        assert_eq!((g.phase, g.coordination.is_some()), (Phase::Blocked, asked));
+        if asked {
+            continue;
+        }
+        // The question waits for a person. The answer keeps the budget, so nothing is sent yet.
+        let answer = json!({"action":"answer","id":g.id,"revision":g.revision,"answer":"dev","confirmed":true});
+        s.control(&mut d, &answer, 14).unwrap();
+        s.tick(&mut d, 15).unwrap();
+        assert_eq!((item(&j).phase, d.sends.len()), (Phase::Paused, sends));
+        assert_eq!(item(&j).budget, g.budget);
+    }
+}
+
+#[test]
 fn a_coordinator_answer_is_requested_once_and_resumes_the_step_once() {
     let j = Journal::default();
     let mut d = Driver::default();

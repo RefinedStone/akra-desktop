@@ -87,8 +87,10 @@ impl Book {
     /// Only a goal that uses a newer rule needs its format. Other journals stay readable after a rollback.
     pub fn required_schema(&self) -> u32 {
         let limits_changes = |goal: &Goal| goal.tasks.iter().any(Task::limits_changes);
-        if self.goals.iter().any(limits_changes) {
+        if self.goals.iter().any(|goal| goal.budget.is_some()) {
             GOAL_BOOK_SCHEMA
+        } else if self.goals.iter().any(limits_changes) {
+            3
         } else if self.goals.iter().any(|goal| goal.verified) {
             2
         } else {
@@ -105,7 +107,9 @@ impl Book {
 
 /// 2 adds `Goal::verified` (#3706). A binary without it would pass the person-checked criteria.
 /// 3 adds the `changes-only:` criterion. A binary without it would ask a person, or pass it in full automation.
-pub const GOAL_BOOK_SCHEMA: u32 = 3;
+/// 4 adds `Goal::budget`. A binary without it would drop the limit and go on sending. `Goal::failure` needs no
+/// version: without it a goal sends at most the repairs that its step already allows.
+pub const GOAL_BOOK_SCHEMA: u32 = 4;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Event {
@@ -355,6 +359,19 @@ impl Goal {
     /// Automatic resumes, and automatic repairs, allowed for the current step.
     pub fn followup_limit(&self) -> u8 {
         if self.auto { AUTO_FOLLOWUPS } else { 1 }
+    }
+
+    /// The active request was never sent. No tool ran for it, and it uses no budget.
+    pub fn settle_unsent(&mut self) {
+        self.last = self.active.take();
+        self.execution = None;
+        self.process_unconfirmed = false;
+        if let Some(changes) = &mut self.changes {
+            changes.drop_unsent(self.sequence);
+        }
+        if let Some(budget) = &mut self.budget {
+            budget.last_request += 1;
+        }
     }
 
     pub fn renew_budget(&mut self, now: i64) {

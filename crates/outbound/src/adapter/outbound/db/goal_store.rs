@@ -239,7 +239,13 @@ fn a_rollback_never_rewrites_a_newer_goal_journal() {
         ..Default::default()
     }];
     db.save(&mut book).unwrap();
-    assert_eq!(db.load().unwrap().schema, GOAL_BOOK_SCHEMA);
+    assert_eq!(db.load().unwrap().schema, 3);
+    // A binary that does not know the budget would drop it and go on sending (#3707).
+    book.goals[0].renew_budget(1);
+    db.save(&mut book).unwrap();
+    let stored = db.load().unwrap();
+    assert_eq!(stored.schema, GOAL_BOOK_SCHEMA);
+    assert_eq!(stored.goals[0].budget, book.goals[0].budget);
 
     // A newer binary wrote a field this binary does not know.
     let newer = format!(

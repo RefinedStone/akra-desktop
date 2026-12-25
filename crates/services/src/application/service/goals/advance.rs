@@ -251,10 +251,8 @@ impl GoalService {
             && a.room_match != Some(false)
             && !a.terminal_write_failed
         {
-            g.last = g.active.take();
             // The driver durably refused before the click. No tool grant was delivered.
-            g.execution = None;
-            g.process_unconfirmed = false;
+            g.settle_unsent();
             g.opening_room = g.auto && g.auto_handoff && !g.handoff_used;
             if g.opening_room {
                 g.handoff_used = true;
@@ -283,13 +281,11 @@ impl GoalService {
                 Outcome::Live => executor.stop(&g.thread_id, &key)?,
                 Outcome::NotSent if g.host_evidence != HostEvidence::Active => {
                     // The stop came before the send. No tool grant was delivered.
-                    g.execution = None;
-                    g.process_unconfirmed = false;
+                    g.settle_unsent();
                     status.state = RecoveryState::Stopped;
                     status.next_action = RecoveryAction::None;
                     status.next_check_at = None;
                     g.recovery = Some(status);
-                    g.last = g.active.take();
                     g.change(Phase::Stopped, "전송 전에 중지 · 보낸 요청 없음", now);
                 }
                 state

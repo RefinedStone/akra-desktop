@@ -308,8 +308,10 @@ fn a_failure_without_a_readable_workspace_keeps_the_repair_limit() {
     let files = Files::default();
     let (j, mut d) = start(&files, &limited_tasks());
     let host = files.host(&j);
-    let failed =
-        |g: &mut Goal| super::super::changes::repeats_failure(&files, g, &room(), "same failure");
+    let failed_with = |g: &mut Goal, reason: &str| {
+        super::super::changes::repeats_failure(&files, g, &room(), reason)
+    };
+    let failed = |g: &mut Goal| failed_with(g, "same failure");
     report(&mut d, "T1", "done", "ready");
     host.tick(&mut d, 5).unwrap();
     let mut g = item(&j);
@@ -317,12 +319,19 @@ fn a_failure_without_a_readable_workspace_keeps_the_repair_limit() {
     assert!(!failed(&mut g) && !failed(&mut g));
     files.refuse(None);
     assert!(!failed(&mut g) && failed(&mut g));
+    files.write("src/a.rs", "another try");
+    assert!(!failed(&mut g) && failed(&mut g));
+    assert!(!failed_with(&mut g, "another failure"));
+    assert!(failed_with(&mut g, "another failure"));
     g.repairs = 0;
-    assert!(!failed(&mut g), "a new answer allows a new repair");
+    assert!(
+        !failed_with(&mut g, "another failure"),
+        "a new answer allows a new repair"
+    );
 }
 
 #[test]
-fn an_answer_does_not_renew_the_budget_of_a_verified_goal_and_a_person_who_resumes_does() {
+fn a_spent_budget_holds_new_requests_until_a_person_resumes() {
     let files = Files::default();
     let (j, mut d) = start(&files, &proposed_tasks());
     let host = files.host(&j);
@@ -347,6 +356,22 @@ fn an_answer_does_not_renew_the_budget_of_a_verified_goal_and_a_person_who_resum
     book.goals[0].budget.as_mut().unwrap().until = 20;
     j.save(&mut book).unwrap();
     host.tick(&mut d, 20).unwrap();
+    assert_eq!((item(&j).phase, d.sends.len()), (Phase::Paused, sent));
+}
+
+#[test]
+fn a_request_on_its_way_is_still_collected_after_the_budget_ends() {
+    let files = Files::default();
+    let (j, mut d) = start(&files, &proposed_tasks());
+    let host = files.host(&j);
+    let mut book = j.load().unwrap();
+    book.goals[0].budget.as_mut().unwrap().until = 5;
+    j.save(&mut book).unwrap();
+    let sent = d.sends.len();
+    report(&mut d, "T1", "done", "ready");
+    host.tick(&mut d, 5).unwrap();
+    assert_eq!((item(&j).phase, item(&j).index), (Phase::Queued, 1));
+    host.tick(&mut d, 6).unwrap();
     assert_eq!((item(&j).phase, d.sends.len()), (Phase::Paused, sent));
 }
 

@@ -119,8 +119,9 @@ pub(super) fn withdraw(executor: &mut dyn GoalExecutorPort, g: &mut Goal, now: i
 }
 
 /// The goal has a question that the coordinator can still answer. `pace` uses the same rule.
-pub(super) fn may_start(g: &Goal) -> bool {
+pub(super) fn may_start(g: &Goal, now: i64) -> bool {
     g.auto
+        && !g.budget_spent(now)
         && g.coordinate
         && g.coordinations < COORDINATION_LIMIT
         && current(g).is_none()
@@ -134,7 +135,7 @@ pub(super) fn start(
     g: &mut Goal,
     now: i64,
 ) -> Option<(Room, String)> {
-    if !may_start(g) {
+    if !may_start(g, now) {
         return None;
     }
     let question = commands::decision_question(g)?;
@@ -145,6 +146,10 @@ pub(super) fn start(
     }
     let key = format!("goal-coordination-{}-{}", g.id, g.revision);
     g.coordinations += 1;
+    // This request has no `sequence` of its own, so it takes one from the step requests.
+    if let Some(budget) = &mut g.budget {
+        budget.last_request -= 1;
+    }
     g.coordination = Some(Coordination {
         key: key.clone(),
         revision: g.revision,
