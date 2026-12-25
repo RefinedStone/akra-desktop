@@ -199,10 +199,11 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion 
   const cursor = Math.max(0, entries.findIndex(({ id }) => id === chosen));
   const close = () => useUiStore.setState({ overlay: null });
   const giveBackFocus = useReturnFocus(true);
+  // 줄을 고르거나 단축키를 눌러 다른 것이 이어서 열려도, 그것이 명령 창 앞의 자리를 기억하게 그리기 전에 돌려준다.
+  useEffect(() => useUiStore.subscribe(({ overlay }) => { if (overlay !== "palette") giveBackFocus(); }), [giveBackFocus]);
   const run = (entry: PaletteEntry | undefined) => {
     if (!entry) return;
     close();
-    giveBackFocus();
     entry.run();
   };
   return (
