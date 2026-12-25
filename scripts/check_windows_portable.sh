@@ -23,7 +23,7 @@ case "${1:-}" in
   --shard)
     case "${2:-}:$#" in
       full:2) ;;
-      remaining:2|verification:2) shard="$2"; shard_args=(--windows-portable-shard "${shard}") ;;
+      remaining:2|verification:2) shard="$2"; shard_args=(--portable-shard "${shard}") ;;
       *) printf 'Expected one Windows portable shard: full, remaining, or verification.\n' >&2; exit 2 ;;
     esac
     ;;

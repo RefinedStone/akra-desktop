@@ -231,7 +231,7 @@ test("Windows portable entrypoint retains the complete inventory including Vault
   assert.match(shell, /run_native_rust_contracts\.mjs/);
 });
 
-test("Windows portable shards preserve exact cases and run member doctests only once", async () => {
+for (const [target, platform] of [["x86_64-pc-windows-msvc", "win32"], ["aarch64-apple-darwin", "darwin"]]) test(target + " portable shards preserve exact cases and run member doctests only once", async () => {
   const evidence = "application::service::parallel_mode::tests::distributor::evidence_gate::";
   const postTurn = "application::service::post_turn_evaluation::tests::automatic_verification::";
   const remainder = "other::";
@@ -243,12 +243,12 @@ test("Windows portable shards preserve exact cases and run member doctests only 
   const memberCases = ["member::ordinary", "member::ignored"];
   const execute = async (shard) => {
     const observed = [];
-    const options = shard ? ["--windows-portable-shard", shard] : [];
+    const options = shard ? ["--portable-shard", shard] : [];
     await runNativeContracts([
-      "--include-members", "--all-features", "--target", "x86_64-pc-windows-msvc",
+      "--include-members", "--all-features", "--target", target,
       ...options, "--", evidence, postTurn, remainder,
     ], {
-      platform: "win32", write() {}, record() {},
+      platform, write() {}, record() {},
       metadata: { ...metadata, workspace_members: [packageId, member.id], packages: [...metadata.packages, member] },
       ownership: { ...ownership, packages: [...ownership.packages, { name: member.name, state: "active" }] },
       run(command, args) {
@@ -278,4 +278,21 @@ test("Windows portable shards preserve exact cases and run member doctests only 
   assert.deepEqual(verification, rootCases.slice(0, 3));
   assert.deepEqual(remaining, [rootCases[3], memberCases[0], "member doctest"]);
   assert.deepEqual([...verification, ...remaining].sort(), (await execute()).sort());
+});
+
+test("portable shards refuse another host and a target without shards", async () => {
+  const filters = ["application::service::parallel_mode::tests::distributor::evidence_gate::",
+    "application::service::post_turn_evaluation::tests::automatic_verification::"];
+  const args = (target) => ["--include-members", "--all-features", "--target", target, "--portable-shard", "remaining", "--", ...filters];
+  await assert.rejects(runNativeContracts(args("aarch64-apple-darwin"), { platform: "win32" }), /host of their target/);
+  assert.throws(() => parseContractArguments(args("x86_64-unknown-linux-gnu")), /portable target/);
+});
+
+test("the native workflow runs both shards of each portable target", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/native-pr-checks.yml", import.meta.url), "utf8");
+  const shards = [...workflow.matchAll(/- \{ runner: \S+, target: (\S+), label: \S+, shard: (\w+) \}/g)].map(([, target, shard]) => target + " " + shard);
+  assert.deepEqual(shards, ["x86_64-pc-windows-msvc remaining", "x86_64-pc-windows-msvc verification",
+    "aarch64-apple-darwin remaining", "aarch64-apple-darwin verification"]);
+  assert.match(workflow, /--portable-shard "\$AKRA_PORTABLE_SHARD"/);
+  assert.match(workflow, /AKRA_WINDOWS_PORTABLE_SHARD: \$\{\{ matrix\.shard \}\}/);
 });
