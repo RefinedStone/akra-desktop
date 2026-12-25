@@ -2786,11 +2786,17 @@ a {
   max-width: 100%;
 }
 
+.picker-name,
 .picker-path {
   min-width: 0;
   overflow: hidden;
-  color: var(--text-3);
   text-overflow: ellipsis;
+}
+
+/* 경로가 다 줄어든 뒤에 이름이 줄어든다. */
+.picker-path {
+  flex-shrink: 1000;
+  color: var(--text-3);
 }
 
 .home-pickers .menu {
