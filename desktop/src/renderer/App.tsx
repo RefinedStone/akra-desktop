@@ -1250,7 +1250,7 @@ export function App() {
   };
 
   const finishNewThread = async (current: DesktopSession, threadId: string, text: string, images: readonly ImageAttachment[], settings: ThreadModelSettings) => {
-    current.nextTurnSettings.adopt(threadId, settings);
+    const emptied = current.nextTurnSettings.adopt(threadId, settings);
     // 답을 기다리는 동안 사용자가 옮겼으면 세션이 새 스레드를 열지 않았다. 그때는 보내기만 한다.
     if (useDesktopStore.getState().openThreadId === threadId) visit({ view: "thread", threadId });
     try {
@@ -1260,7 +1260,7 @@ export function App() {
       // 새 스레드가 지금 열려 있고 그사이 쓴 글이나 붙인 이미지가 없을 때만 그 초안에 돌려준다. 아니면 처음 화면의 초안을 남긴다.
       const key = threadDraftKey(threadId);
       if (key === threadId || useUiStore.getState().drafts[key] || hasImages(threadId)) {
-        current.nextTurnSettings.giveBack(settings);
+        current.nextTurnSettings.giveBack(settings, emptied);
         return false;
       }
       setDraft(key, text);

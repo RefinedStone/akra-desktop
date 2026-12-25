@@ -55,6 +55,7 @@ export interface ThreadModelSettings {
   currentPolicy: ThreadPolicy;
   policyDraft: PolicyDraft;
 }
+type EmptiedChoice = Pick<ThreadModelSettings, "draft" | "policyDraft">;
 export interface PreparedTurnSettings {
   threadId: string;
   epoch: number;
@@ -202,7 +203,7 @@ export class NextTurnSettingsController {
       // 다른 폴더의 기본값과, 그 폴더에서 한 넓은 권한 확인은 이 폴더에 쓰지 않는다.
       const state = this.snapshot(NEW_THREAD);
       this.defaultsCwd = cwd;
-      this.set(NEW_THREAD, { ...state, current: null, currentPolicy: UNKNOWN_POLICY, policyDraft: { ...state.policyDraft, widerConfirmed: false }, draftRevision: state.draftRevision + 1 });
+      this.set(NEW_THREAD, { ...state, current: null, currentPolicy: UNKNOWN_POLICY, policyDraft: state.policyDraft.widerConfirmed ? { ...state.policyDraft, widerConfirmed: false } : state.policyDraft, draftRevision: state.draftRevision + 1 });
     }
     const response = await this.readConfig(cwd).catch(() => null);
     if (load === this.defaultsLoad && epoch === this.epoch) this.observeDefaults(response);
@@ -228,21 +229,25 @@ export class NextTurnSettingsController {
     if (choice) this.set(NEW_THREAD, { ...state, current: { model: choice.model, effort: current.effort ?? choice.defaultEffort } });
   }
 
-  /** 새 스레드 화면에서 고른 값을 방금 만든 스레드의 첫 턴에 쓴다. 쓴 값은 그 화면에서 지우고, 만드는 동안 새로 고른 값만 남긴다. */
-  adopt(threadId: string, chosen: ThreadModelSettings): void {
+  /**
+   * 새 스레드 화면에서 고른 값을 방금 만든 스레드의 첫 턴에 쓴다. 쓴 값은 그 화면에서 지우고, 만드는 동안 새로 고른 값만 남긴다.
+   * 비운 자리를 돌려준다: `giveBack` 이 사용자가 그 뒤에 고른 기본값과 구별한다.
+   */
+  adopt(threadId: string, chosen: ThreadModelSettings): EmptiedChoice {
     const state = this.snapshot(threadId);
     this.set(threadId, { ...state, draft: chosen.draft, policyDraft: chosen.policyDraft, draftRevision: state.draftRevision + 1 });
     const home = this.snapshot(NEW_THREAD);
-    this.set(NEW_THREAD, { ...home, draft: home.draft === chosen.draft ? { model: null, effort: null } : home.draft,
-      policyDraft: home.policyDraft === chosen.policyDraft ? NO_POLICY_DRAFT : home.policyDraft, draftRevision: home.draftRevision + 1 });
+    const emptied = { draft: { model: null, effort: null }, policyDraft: { ...NO_POLICY_DRAFT } };
+    this.set(NEW_THREAD, { ...home, draft: home.draft === chosen.draft ? emptied.draft : home.draft,
+      policyDraft: home.policyDraft === chosen.policyDraft ? emptied.policyDraft : home.policyDraft, draftRevision: home.draftRevision + 1 });
+    return emptied;
   }
 
-  /** 첫 메시지가 거절되어 새 스레드 화면에 남으면 그 선택도 되돌린다. 그사이 새로 고른 값은 덮지 않고, 넓은 권한은 다시 묻는다. */
-  giveBack(chosen: ThreadModelSettings): void {
+  /** 첫 메시지가 거절되어 새 스레드 화면에 남으면 그 선택도 되돌린다. 그사이 고른 값은 기본값이어도 덮지 않고, 넓은 권한은 다시 묻는다. */
+  giveBack(chosen: ThreadModelSettings, emptied: EmptiedChoice): void {
     const home = this.snapshot(NEW_THREAD);
-    const { draft, policyDraft } = home;
-    this.set(NEW_THREAD, { ...home, draft: draft.model === null && draft.effort === null ? chosen.draft : draft,
-      policyDraft: policyDraft.approvalPolicy === null && policyDraft.sandbox === null ? { ...chosen.policyDraft, widerConfirmed: false } : policyDraft,
+    this.set(NEW_THREAD, { ...home, draft: home.draft === emptied.draft ? chosen.draft : home.draft,
+      policyDraft: home.policyDraft === emptied.policyDraft ? { ...chosen.policyDraft, widerConfirmed: false } : home.policyDraft,
       draftRevision: home.draftRevision + 1 });
   }
 
