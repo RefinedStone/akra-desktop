@@ -2519,7 +2519,7 @@ fn manual_prompt_and_stop_provider_io_never_run_inline_in_core_effect_dispatch()
         .expect("core effect dispatch should have a bounded source body");
 
     assert!(
-        run_effect.contains("self.spawn_manual_prompt_preparation(*request, permit);")
+        run_effect.contains("self.spawn_manual_prompt_preparation(*request);")
             && run_effect
                 .contains("self.spawn_stop_request_attempt(correlation, attempt, permit);")
             && run_effect.contains(
@@ -2528,10 +2528,9 @@ fn manual_prompt_and_stop_provider_io_never_run_inline_in_core_effect_dispatch()
         "manual prompt preparation and stop requests must dispatch their background workers"
     );
     assert!(
-        run_effect.contains("CoreEffect::CancelManualPromptPreparation { correlation }")
-            && run_effect.contains("CoreEffect::InvalidateStopRequest { correlation }")
+        run_effect.contains("CoreEffect::InvalidateStopRequest { correlation }")
             && run_effect.contains(".invalidate(correlation.generation);"),
-        "manual cancellation and stop lifecycle invalidation must reach the worker permits"
+        "stop lifecycle invalidation must reach the worker permits"
     );
     assert!(
         !run_effect.contains(".prepare(")
@@ -2551,10 +2550,9 @@ fn manual_prompt_and_stop_provider_io_never_run_inline_in_core_effect_dispatch()
         .map(|(body, _)| body)
         .expect("stop request worker should have a bounded source body");
     assert!(
-        manual_worker.contains("spawn_effect_completion_worker_with_recovery(")
-            && manual_worker.contains("catch_redacted_worker_unwind(")
-            && manual_worker.contains("service.prepare_guarded(request, &|| permit.is_active())"),
-        "manual preparation must run behind its cancellation and panic boundary"
+        manual_worker.contains("spawn_effect_completion_worker(")
+            && manual_worker.contains("catch_redacted_worker_unwind(|| service.prepare(request))"),
+        "manual preparation must run behind its panic boundary"
     );
     assert!(
         stop_worker.contains("spawn_effect_completion_worker_with_recovery(")
@@ -4526,7 +4524,6 @@ fn inbound_adapters_do_not_drive_the_runtime_host_or_its_internal_decisions() {
             "ResolvePostTurnContinuation",
             "EvaluateCompletedTurn",
             "AppCommand::EvaluatePostTurn",
-            "SetParallelModeEnabled",
             "bind_parallel_mode_source",
             "observe_parallel_mode",
             "ResubmitQueuedThreadPrompt",
@@ -4547,16 +4544,11 @@ fn inbound_adapters_do_not_drive_the_runtime_host_or_its_internal_decisions() {
         "the guard must detect a tuple-variant command constructor"
     );
     let native_runtime = fs::read_to_string("src/kernel/native_client_runtime.rs").unwrap();
-    // #3797: the host binds the owner once. It must not send a cached mode as a
-    // second command before waiting, including a direct reference to the variant constructor.
+    // #3797: the host binds the owner once and Core reads it before each input.
     assert_eq!(
         production_callable_reference_lines(&native_runtime, "bind_parallel_mode_source").len(),
         1,
         "the runtime host must bind exactly one source for parallel mode"
-    );
-    assert!(
-        production_callable_reference_lines(&native_runtime, "SetParallelModeEnabled").is_empty(),
-        "the legacy host command must not replace a fresh read after a wake"
     );
     for host_input in [
         "CoreInput::Tick",
@@ -8804,7 +8796,7 @@ const CORE_EFFECT_LAUNCH_CONTRACTS: &[(&str, &str, &str)] = &[
     (
         "PrepareManualPrompt",
         "spawn_manual_prompt_preparation",
-        "spawn_effect_completion_worker_with_recovery",
+        "spawn_effect_completion_worker",
     ),
     (
         "SubmitApprovalDecision",
@@ -8843,10 +8835,8 @@ const CORE_EFFECT_LAUNCH_CONTRACTS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-const CORE_EFFECT_INVALIDATION_CONTRACTS: &[(&str, &str)] = &[
-    ("CancelManualPromptPreparation", "manual_prompt_workers"),
-    ("InvalidateStopRequest", "stop_request_workers"),
-];
+const CORE_EFFECT_INVALIDATION_CONTRACTS: &[(&str, &str)] =
+    &[("InvalidateStopRequest", "stop_request_workers")];
 
 fn verify_core_effect_totality_contract(
     effect_source: &str,
@@ -9311,15 +9301,6 @@ fn verify_core_effect_dispatch_shape(
     launcher: &str,
 ) -> Result<(), String> {
     let shape_is_exact = match (variant, body.stmts.as_slice()) {
-        ("PrepareManualPrompt", [register_statement, launch_statement, none_statement]) => {
-            statement_is_exact_worker_registration(
-                register_statement,
-                "manual_prompt_workers",
-                "request",
-                &["correlation", "generation"],
-            ) && statement_is_exact_launcher(launch_statement, launcher)
-                && statement_is_final_none(none_statement)
-        }
         (
             "RequestStopAllSessions" | "InterruptTurn",
             [register_statement, launch_statement, none_statement],

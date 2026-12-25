@@ -320,10 +320,7 @@ fn route_parallel_post_turn_when_allowed<T>(
     runtime: &ConversationRuntimeSnapshot,
     route: impl FnOnce() -> T,
 ) -> Option<T> {
-    runtime
-        .auto_follow
-        .parallel_post_turn_continuation_allowed()
-        .then(route)
+    (!runtime.auto_follow.continuation_paused).then(route)
 }
 
 const fn post_turn_route_resolution(
@@ -2163,7 +2160,7 @@ pub(crate) mod tests {
         snapshot
             .conversation_runtime
             .auto_follow
-            .parallel_rearmed_after_stop = true;
+            .continuation_paused = false;
         let allowed = route_parallel_post_turn_when_allowed(&snapshot.conversation_runtime, || {
             route_calls.set(route_calls.get() + 1);
         });

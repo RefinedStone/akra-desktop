@@ -1730,7 +1730,6 @@ fn every_reason_reaches_a_client() {
     ])
     .chain(
         [
-            ThreadPromptPreparationFailure::Cancelled,
             ThreadPromptPreparationFailure::TextMismatch,
             ThreadPromptPreparationFailure::BootstrapReviewRequired {
                 draft_name: "draft".to_string(),

@@ -46,7 +46,6 @@ pub struct CoreEffectRunner {
     parallel_mode_turn_service: ParallelModeTurnService,
     manual_prompt_preparation_service: ManualPromptPreparationService,
     post_turn_evaluation_service: PostTurnEvaluationService,
-    manual_prompt_workers: Arc<EffectExecutionRegistry>,
     stop_request_workers: Arc<EffectExecutionRegistry>,
     input_sender: CoreInputSender,
 }
@@ -137,7 +136,6 @@ impl CoreEffectRunner {
             parallel_mode_turn_service,
             manual_prompt_preparation_service,
             post_turn_evaluation_service,
-            manual_prompt_workers: Arc::new(EffectExecutionRegistry::default()),
             stop_request_workers: Arc::new(EffectExecutionRegistry::default()),
             input_sender,
         }
@@ -169,15 +167,7 @@ impl CoreEffectRunner {
                 None
             }
             CoreEffect::PrepareManualPrompt(request) => {
-                let permit = self
-                    .manual_prompt_workers
-                    .register(request.correlation.generation);
-                self.spawn_manual_prompt_preparation(*request, permit);
-                None
-            }
-            CoreEffect::CancelManualPromptPreparation { correlation } => {
-                self.manual_prompt_workers
-                    .invalidate(correlation.generation);
+                self.spawn_manual_prompt_preparation(*request);
                 None
             }
             CoreEffect::SubmitApprovalDecision { correlation } => {
@@ -347,16 +337,11 @@ impl CoreEffectRunner {
     fn spawn_manual_prompt_preparation(
         &self,
         request: crate::domain::planning::ManualPromptRequest,
-        permit: EffectExecutionPermit,
     ) {
         let service = self.manual_prompt_preparation_service.clone();
         let input_sender = self.input_sender.clone();
-        let workers = self.manual_prompt_workers.clone();
-        let generation = request.correlation.generation;
         let panic_correlation = request.correlation.clone();
         let panic_transcript = request.raw_prompt.trim().to_string();
-        let panic_workers = workers.clone();
-        let panic_permit = permit.clone();
         let panic_completion = CoreEffectCompletion::ManualPromptPrepared(Box::new(
             crate::domain::planning::ManualPromptOutcome::Rejected {
                 correlation: panic_correlation,
@@ -367,19 +352,11 @@ impl CoreEffectRunner {
                 reason: "manual prompt preparation worker panicked".to_string(),
             },
         ));
-        spawn_effect_completion_worker_with_recovery(
-            input_sender,
-            panic_completion,
-            move || {
-                panic_workers.finish(generation, &panic_permit);
-            },
-            move || {
-                let panic_correlation = request.correlation.clone();
-                let panic_transcript = request.raw_prompt.trim().to_string();
-                let result = catch_redacted_worker_unwind(|| {
-                    service.prepare_guarded(request, &|| permit.is_active())
-                })
-                .unwrap_or_else(|_| {
+        spawn_effect_completion_worker(input_sender, panic_completion, move || {
+            let panic_correlation = request.correlation.clone();
+            let panic_transcript = request.raw_prompt.trim().to_string();
+            let result =
+                catch_redacted_worker_unwind(|| service.prepare(request)).unwrap_or_else(|_| {
                     crate::domain::planning::ManualPromptOutcome::Rejected {
                         correlation: panic_correlation,
                         transcript_text: panic_transcript,
@@ -389,10 +366,8 @@ impl CoreEffectRunner {
                         reason: "manual prompt preparation worker panicked".to_string(),
                     }
                 });
-                workers.finish(generation, &permit);
-                CoreEffectCompletion::ManualPromptPrepared(Box::new(result))
-            },
-        );
+            CoreEffectCompletion::ManualPromptPrepared(Box::new(result))
+        });
     }
 
     fn spawn_stop_request_attempt(
@@ -848,8 +823,6 @@ mod tests {
 
     struct GatedPlanningWorkspacePort {
         load_gate: Arc<OneShotGate>,
-        stage_call_count: Arc<AtomicUsize>,
-        promote_call_count: Arc<AtomicUsize>,
         panic_load_once: AtomicBool,
     }
 
@@ -860,7 +833,6 @@ mod tests {
             _draft_name: &str,
             _files: &[PlanningDraftFileRecord],
         ) -> Result<PlanningDraftStageRecord> {
-            self.stage_call_count.fetch_add(1, Ordering::SeqCst);
             anyhow::bail!("synthetic stage should not complete")
         }
 
@@ -869,7 +841,6 @@ mod tests {
             _workspace_dir: &str,
             _draft_name: &str,
         ) -> Result<PlanningDraftLoadRecord> {
-            self.promote_call_count.fetch_add(1, Ordering::SeqCst);
             anyhow::bail!("synthetic promote should not complete")
         }
 
@@ -880,7 +851,6 @@ mod tests {
             active_path: &str,
             _body: &str,
         ) -> Result<String> {
-            self.stage_call_count.fetch_add(1, Ordering::SeqCst);
             Ok(format!("draft/{active_path}"))
         }
 
@@ -924,7 +894,6 @@ mod tests {
             _relative_path: &str,
             _body: Option<&str>,
         ) -> Result<()> {
-            self.promote_call_count.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
 
@@ -1083,8 +1052,6 @@ mod tests {
             .expect("unused planning gate should start open");
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: planning_gate,
-            stage_call_count: Arc::new(AtomicUsize::new(0)),
-            promote_call_count: Arc::new(AtomicUsize::new(0)),
             panic_load_once: AtomicBool::new(false),
         });
         let (input_sender, input_receiver) = core_input_channel();
@@ -1241,8 +1208,6 @@ mod tests {
         let (planning_gate, gate_entered, gate_release) = one_shot_gate();
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: planning_gate,
-            stage_call_count: Arc::new(AtomicUsize::new(0)),
-            promote_call_count: Arc::new(AtomicUsize::new(0)),
             panic_load_once: AtomicBool::new(false),
         });
         let runtime_port = Arc::new(GatedRuntimePort::default());
@@ -1323,8 +1288,6 @@ mod tests {
         let (planning_gate, gate_entered, _gate_release) = one_shot_gate();
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: planning_gate,
-            stage_call_count: Arc::new(AtomicUsize::new(0)),
-            promote_call_count: Arc::new(AtomicUsize::new(0)),
             panic_load_once: AtomicBool::new(false),
         });
         let runtime_port = Arc::new(GatedRuntimePort::default());
@@ -1361,8 +1324,6 @@ mod tests {
         let (planning_gate, gate_entered, gate_release) = one_shot_gate();
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: planning_gate,
-            stage_call_count: Arc::new(AtomicUsize::new(0)),
-            promote_call_count: Arc::new(AtomicUsize::new(0)),
             panic_load_once: AtomicBool::new(true),
         });
         let runtime_port = Arc::new(GatedRuntimePort::default());
@@ -1424,8 +1385,6 @@ mod tests {
         let (planning_gate, gate_entered, gate_release) = one_shot_gate();
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: planning_gate,
-            stage_call_count: Arc::new(AtomicUsize::new(0)),
-            promote_call_count: Arc::new(AtomicUsize::new(0)),
             panic_load_once: AtomicBool::new(false),
         });
         let runtime_port = Arc::new(GatedRuntimePort::default());
@@ -1504,119 +1463,12 @@ mod tests {
     }
 
     #[test]
-    fn cancelled_manual_preparation_keeps_its_lease_and_blocks_stale_bootstrap_side_effects() {
-        let workspace_a = "/tmp/gated-manual-a";
-        let workspace_b = "/tmp/gated-manual-b";
-        let (planning_gate, gate_entered, gate_release) = one_shot_gate();
-        let stage_call_count = Arc::new(AtomicUsize::new(0));
-        let promote_call_count = Arc::new(AtomicUsize::new(0));
-        let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
-            load_gate: planning_gate,
-            stage_call_count: stage_call_count.clone(),
-            promote_call_count: promote_call_count.clone(),
-            panic_load_once: AtomicBool::new(false),
-        });
-        let runtime_port = Arc::new(GatedRuntimePort::default());
-        let (input_sender, input_receiver) = core_input_channel();
-        let runner = test_effect_runner(planning_workspace, runtime_port, input_sender);
-        let mut runtime = CoreRuntime::new(runner, input_receiver);
-
-        let accepted = runtime.dispatch_command(AppCommand::PrepareManualPrompt(Box::new(
-            ManualPromptPreparationIntent {
-                workspace_directory: workspace_a.to_string(),
-                raw_prompt: "old A prompt".to_string(),
-                parent_thread_id: None,
-                parent_turn_id: None,
-            },
-        )));
-        assert!(matches!(
-            accepted.events.as_slice(),
-            [AppEvent::ManualPromptPreparationAdmissionResolved(
-                ManualPromptPreparationAdmission::Accepted { correlation }
-            )] if correlation == &manual_correlation(1, workspace_a)
-        ));
-        gate_entered
-            .recv_timeout(WORKER_COMPLETION_TIMEOUT)
-            .expect("manual preparation should block at the authority gate");
-
-        let cancelled = runtime.dispatch_command(AppCommand::CancelManualPromptPreparation);
-        assert_eq!(
-            cancelled.effects,
-            vec![CoreEffect::CancelManualPromptPreparation {
-                correlation: manual_correlation(1, workspace_a),
-            }]
-        );
-        let blocked_b = runtime.dispatch_command(AppCommand::PrepareManualPrompt(Box::new(
-            ManualPromptPreparationIntent {
-                workspace_directory: workspace_b.to_string(),
-                raw_prompt: "B prompt".to_string(),
-                parent_thread_id: None,
-                parent_turn_id: None,
-            },
-        )));
-        assert!(matches!(
-            blocked_b.events.as_slice(),
-            [AppEvent::ManualPromptPreparationAdmissionResolved(
-                ManualPromptPreparationAdmission::RejectedActive { active_correlation }
-            )] if active_correlation == &manual_correlation(1, workspace_a)
-        ));
-
-        gate_release
-            .send(())
-            .expect("cancelled provider gate should release");
-        let cancelled_completion = poll_next(&mut runtime);
-        assert!(cancelled_completion.events.is_empty());
-        assert!(cancelled_completion.effects.is_empty());
-        assert_eq!(stage_call_count.load(Ordering::SeqCst), 0);
-        assert_eq!(promote_call_count.load(Ordering::SeqCst), 0);
-
-        let accepted_b = runtime.dispatch_command(AppCommand::PrepareManualPrompt(Box::new(
-            ManualPromptPreparationIntent {
-                workspace_directory: workspace_b.to_string(),
-                raw_prompt: "B prompt".to_string(),
-                parent_thread_id: None,
-                parent_turn_id: None,
-            },
-        )));
-        assert!(matches!(
-            accepted_b.events.as_slice(),
-            [AppEvent::ManualPromptPreparationAdmissionResolved(
-                ManualPromptPreparationAdmission::Accepted { correlation }
-            )] if correlation == &manual_correlation(2, workspace_b)
-        ));
-        let _ = poll_until(&mut runtime, |outcome| {
-            matches!(
-                outcome.events.as_slice(),
-                [AppEvent::ManualPromptPrepared(result)]
-                    if result.correlation() == &manual_correlation(2, workspace_b)
-            )
-        });
-
-        let accepted_a_again = runtime.dispatch_command(AppCommand::PrepareManualPrompt(Box::new(
-            ManualPromptPreparationIntent {
-                workspace_directory: workspace_a.to_string(),
-                raw_prompt: "new A prompt".to_string(),
-                parent_thread_id: None,
-                parent_turn_id: None,
-            },
-        )));
-        assert!(matches!(
-            accepted_a_again.events.as_slice(),
-            [AppEvent::ManualPromptPreparationAdmissionResolved(
-                ManualPromptPreparationAdmission::Accepted { correlation }
-            )] if correlation == &manual_correlation(3, workspace_a)
-        ));
-    }
-
-    #[test]
     fn stop_dispatch_returns_before_provider_and_preserves_pre_turn_synchronization() {
         let (stop_gate, gate_entered, gate_release) = one_shot_gate();
         let runtime_port = Arc::new(GatedRuntimePort::with_stop_gate(stop_gate));
         let (unused_planning_gate, _unused_entered, _unused_release) = one_shot_gate();
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: unused_planning_gate,
-            stage_call_count: Arc::new(AtomicUsize::new(0)),
-            promote_call_count: Arc::new(AtomicUsize::new(0)),
             panic_load_once: AtomicBool::new(false),
         });
         let (input_sender, input_receiver) = core_input_channel();
@@ -1732,8 +1584,6 @@ mod tests {
         let (unused_planning_gate, _unused_entered, _unused_release) = one_shot_gate();
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: unused_planning_gate,
-            stage_call_count: Arc::new(AtomicUsize::new(0)),
-            promote_call_count: Arc::new(AtomicUsize::new(0)),
             panic_load_once: AtomicBool::new(false),
         });
         let (input_sender, input_receiver) = core_input_channel();
@@ -1849,8 +1699,6 @@ mod tests {
             .expect("manual fallback gate should start open");
         let planning_workspace = Arc::new(GatedPlanningWorkspacePort {
             load_gate: manual_gate,
-            stage_call_count: Arc::new(AtomicUsize::new(0)),
-            promote_call_count: Arc::new(AtomicUsize::new(0)),
             panic_load_once: AtomicBool::new(true),
         });
         let runtime_port = Arc::new(GatedRuntimePort::panicking_stop_once());

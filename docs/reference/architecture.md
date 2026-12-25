@@ -160,8 +160,7 @@ so a client can act on a thread it does not show; an undecided approval still ex
 does) and then submits the turn into that thread's session, in the background when the thread is
 not shown. Core refuses an unknown thread and a busy one before the preparation, because the
 preparation writes a planning task. It also refuses while parallel mode is on, or before the host
-has reported the parallel mode: the runtime host sends the host-only `SetParallelModeEnabled` to
-Core whenever the parallel control plane value changes, checked before each Core input. When the
+has reported the parallel mode: Core reads the parallel control plane value before each input. When the
 preparation ends, Core checks the mode again; if parallel mode started meanwhile, or another turn
 took the slot, Core starts no turn and reports the queued planning task id so a client does not
 resend the prompt. When another turn (or a pending stop) refused the submission, Core keeps the
@@ -432,7 +431,7 @@ runs `PrReviewService` on a worker, so the kernel thread reads no credential, Gi
 An accepted post-turn completion updates the core planning-runtime projection in the same
 correlated dispatch. Core normalizes the evaluator's pause, budget, stop-rule, and continuation
 permit inputs from the current conversation authority rather than trusting a TUI projection. Its
-route request is internal to `NativeClientRuntime`: composition checks the Core-owned stop/rearm
+route request is internal to `NativeClientRuntime`: composition checks the Core-owned stop
 gate, offers the exact prompt to the private parallel control-plane at most once, and re-enters Core
 with the same correlation and one typed `ParallelConsumed | AutoSubmit | NoContinuation`
 resolution. The host reads the auto-follow authority of the thread that awaits the route

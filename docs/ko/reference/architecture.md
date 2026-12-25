@@ -135,8 +135,7 @@ session만 보는 자리에 남아 이전처럼 취소됩니다. TUI는 turn 실
 `SubmitThreadPrompt`는 thread id로 prompt를 보냅니다. Core가 `PrepareManualPrompt`처럼 준비한 뒤 그
 thread의 session에 turn을 제출하며, 보지 않는 thread이면 background에서 실행합니다. 준비가 planning
 task를 쓰므로 Core는 모르는 thread와 일하는 중인 thread를 준비 전에 거절합니다. 병렬 모드가 켜져 있거나
-host가 병렬 모드 값을 아직 알리지 않았어도 거절합니다. Runtime host는 core 입력을 넣기 전마다 병렬
-제어부 값을 확인하고, 바뀌었으면 host 전용 `SetParallelModeEnabled`로 Core에 알립니다. 준비가 끝나면 Core는
+host가 병렬 모드 값을 아직 알리지 않았어도 거절합니다. Core는 입력마다 병렬 제어부 값을 먼저 읽습니다. 준비가 끝나면 Core는
 병렬 모드를 다시 봅니다. 그 사이 병렬 모드가 켜졌거나 다른 turn이 자리를 잡았으면 turn을 시작하지 않고,
 client가 prompt를 다시 보내지 않도록 큐에 남은 planning task id를 알립니다. 다른 turn이나 끝나지 않은 정지
 때문에 제출이 거절되면 Core는 준비된 prompt를 메모리에 둡니다. 모든 session이 쉬고 준비가 없으면 host의

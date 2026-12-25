@@ -1989,8 +1989,6 @@ impl Simulation {
         self.manual_turns_sent += 1;
         if !continues_viewed && self.viewed_thread.take().is_some() {
             self.record("client: open a new conversation".to_string());
-            // TUI 는 새 대화를 열 때 자기 프롬프트 준비를 먼저 취소한다. thread 지정 준비는 취소되면 안 된다.
-            self.send_command(AppCommand::CancelManualPromptPreparation);
             self.send_command(AppCommand::InvalidateConversationLoad);
         }
         let thread_id = self.viewed_thread.clone();
@@ -2209,11 +2207,6 @@ impl Simulation {
                     .push(PendingCompletion::PlanningReset { correlation, op });
                 Ok(())
             }
-            // 시뮬레이션의 준비는 모두 thread 지정 프롬프트의 것이다. 화면의 취소가 그 준비를 끊으면 안 된다
-            // (plan 18 K3-3b 의 회귀).
-            CoreEffect::CancelManualPromptPreparation { .. } => Err(self.violation(
-                "a client cancel reached the preparation of a thread prompt".to_string(),
-            )),
             other => Err(self.violation(format!(
                 "the simulation does not model this effect yet: {}",
                 variant_name(&format!("{other:?}"))

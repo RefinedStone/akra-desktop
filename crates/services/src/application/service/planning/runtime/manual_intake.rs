@@ -37,19 +37,9 @@ impl ManualPromptIntakeService {
         }
     }
 
-    #[tracing::instrument(level = "trace", skip(self, request))]
-    #[cfg(any(test, feature = "test-support"))]
     pub fn prepare_manual_turn(
         &self,
         request: ManualPromptIntakeRequest,
-    ) -> ManualPromptIntakeOutcome {
-        self.prepare_manual_turn_guarded(request, &|| true)
-    }
-
-    pub(crate) fn prepare_manual_turn_guarded(
-        &self,
-        request: ManualPromptIntakeRequest,
-        is_current: &dyn Fn() -> bool,
     ) -> ManualPromptIntakeOutcome {
         let transcript_text = request.raw_prompt.trim().to_string();
         if transcript_text.is_empty() {
@@ -65,7 +55,7 @@ impl ManualPromptIntakeService {
             })
         });
 
-        let outcome = self.commit_prompt_as_task(&request, &transcript_text, is_current);
+        let outcome = self.commit_prompt_as_task(&request, &transcript_text);
         match &outcome {
             ManualPromptIntakeOutcome::TaskCommitted {
                 committed_task_id,
@@ -96,11 +86,7 @@ impl ManualPromptIntakeService {
         &self,
         request: &ManualPromptIntakeRequest,
         transcript_text: &str,
-        is_current: &dyn Fn() -> bool,
     ) -> ManualPromptIntakeOutcome {
-        if !is_current() {
-            return cancelled_manual_intake();
-        }
         let intake_request = PlanningTaskIntakeRequest {
             workspace_directory: request.workspace_directory.clone(),
             raw_prompt: transcript_text.to_string(),
@@ -120,9 +106,6 @@ impl ManualPromptIntakeService {
                 };
             }
         };
-        if !is_current() {
-            return cancelled_manual_intake();
-        }
         let commit = match self.task_intake.commit_task_intake_with_task(&proposal) {
             Ok(commit) => commit,
             Err(error) => {
@@ -157,12 +140,6 @@ impl ManualPromptIntakeService {
             Ok(proposal) => Ok(proposal),
             Err(_) => self.task_intake.prepare_task_intake(request),
         }
-    }
-}
-
-fn cancelled_manual_intake() -> ManualPromptIntakeOutcome {
-    ManualPromptIntakeOutcome::Rejected {
-        reason: "manual prompt preparation was cancelled".to_string(),
     }
 }
 
