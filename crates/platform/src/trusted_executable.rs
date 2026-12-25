@@ -36,7 +36,6 @@ pub struct TrustedCommand {
     pub program: PathBuf,
     pub prefix_args: Vec<OsString>,
     pub source_executable: PathBuf,
-    pub trust_warning: Option<String>,
 }
 
 fn resolve_codex_executable_trust_policy(
@@ -132,15 +131,16 @@ fn resolve_codex_command_from_path_with_policy(
         return Err(trust_error);
     }
 
-    let mut command =
+    let command =
         resolve_codex_command_from_path_for_policy(path, cwd, policy).with_context(|| {
             format!(
                 "trusted Codex executable resolution failed ({trust_error:#}); permissive resolution also failed"
             )
     })?;
-    command.trust_warning = Some(format!(
-        "Codex executable trust checks failed and a mutation-capable principal may replace the pinned path before spawn; startup continued because {REQUIRE_TRUSTED_CODEX_EXECUTABLE_ENV_VAR}=1 is not set: {trust_error:#}"
-    ));
+    tracing::warn!(
+        error = format!("{trust_error:#}"),
+        "Codex failed the executable trust checks and another account may replace it before it starts; Akra continues because {REQUIRE_TRUSTED_CODEX_EXECUTABLE_ENV_VAR}=1 is not set"
+    );
     Ok(command)
 }
 
@@ -216,7 +216,6 @@ fn resolve_codex_command(
             program: source_executable.clone(),
             prefix_args: Vec::new(),
             source_executable,
-            trust_warning: None,
         }));
     }
     #[cfg(windows)]
@@ -250,7 +249,6 @@ fn resolve_codex_command(
             program: node,
             prefix_args: vec![windows_process_argument_path(&target)?],
             source_executable,
-            trust_warning: None,
         }))
     }
     #[cfg(unix)]
@@ -292,7 +290,6 @@ fn resolve_codex_command(
             program: node,
             prefix_args: vec![source_executable.as_os_str().to_os_string()],
             source_executable,
-            trust_warning: None,
         }))
     }
 }
@@ -632,7 +629,6 @@ mod tests {
                 program: file("node"),
                 prefix_args: vec![script.clone().into_os_string()],
                 source_executable: script,
-                trust_warning: None,
             }
         };
         let pin = std::sync::Mutex::new(None);
@@ -816,7 +812,7 @@ mod tests {
     }
 
     #[test]
-    fn permissive_codex_resolution_pins_repository_binary_and_reports_trust_warning() {
+    fn permissive_codex_resolution_pins_a_repository_binary() {
         let root = fixture_root("permissive-codex-resolution");
         let workspace = root.join("workspace");
         let bin = workspace.join("bin");
@@ -837,7 +833,6 @@ mod tests {
         );
         assert_eq!(command.source_executable, command.program);
         assert!(command.prefix_args.is_empty());
-        assert!(command.trust_warning.is_some());
         assert!(
             super::resolve_codex_command_from_path_with_policy(
                 bin.as_os_str(),

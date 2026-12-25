@@ -742,7 +742,6 @@ lines.on('line', line => {
             program: node.clone(),
             source_executable: node,
             prefix_args: vec![script.into_os_string()],
-            trust_warning: None,
         };
         let mut session = HubAppServerSession::open(&command, &home).unwrap();
         let mut urls = Vec::new();

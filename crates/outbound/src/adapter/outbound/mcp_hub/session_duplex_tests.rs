@@ -90,7 +90,6 @@ lines.on('line', line => {
         program: node.clone(),
         source_executable: node,
         prefix_args: vec![script.into_os_string(), mode.into()],
-        trust_warning: None,
     };
     let mut session = HubAppServerSession::open(&command, &home).unwrap();
     let payload_bytes = 2 * 1024 * 1024;

@@ -4832,7 +4832,6 @@ mod tests {
                     program: format!("node-{version}").into(),
                     prefix_args: vec![format!("codex-{version}.js").into()],
                     source_executable: PathBuf::new(),
-                    trust_warning: None,
                 }),
             }),
             ..AppServerConnectionConfig::default()
