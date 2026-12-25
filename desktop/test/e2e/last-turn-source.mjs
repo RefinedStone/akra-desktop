@@ -115,6 +115,7 @@ try {
             await page.getByTestId("review-toggle").click();
           }
           await changes.getByTestId("diff-file").locator("summary").first().click();
+          await changes.getByTestId("turn-source-toggle").locator("summary").first().click();
           const source = changes.getByTestId("turn-source");
           await source.getByRole("button", { name: "턴 원문 범위 읽기" }).waitFor();
           const id = await source.getByTestId("turn-source-id").textContent();

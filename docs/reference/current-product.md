@@ -1177,6 +1177,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   the chosen folder (`config/read`), and "기본 모델" or "기본 권한" when Codex decides the value later. The choice goes
   into the first message of that thread only: the next new thread starts from the defaults again. A permission that is
   wider than the default asks before the thread is made, and asks again after a change of folder.
+  The change card of a turn has one line for each file: the name, the folder, and the lines of all edits of that turn.
+  It shows 5 files and folds the others. Files outside the work folder come last, under the folder that they share, and
+  open like a file link; "변경 검토" is there only when a file is in the work folder.
   A table that is wider than the conversation scrolls in its own box. Korean cells break between words, and a long path
   breaks anywhere, so neither moves the conversation sideways.
   "참고한 기억 N" under an answer lists the notes of `$CODEX_HOME/memories` that Codex cited for it, with the file and the

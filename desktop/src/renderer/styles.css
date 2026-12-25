@@ -299,6 +299,56 @@
   margin-left: auto;
 }
 
+/* 한 파일에 한 줄이다. 좁으면 폴더가 줄고, 이름은 남는다. */
+.changes-card .diff-file-list {
+  gap: 0;
+}
+
+.changes-card .diff-file {
+  border: 0;
+}
+
+.changes-card .diff-file > summary {
+  flex-wrap: nowrap;
+  border-radius: var(--radius-s);
+}
+
+.changes-card .diff-file > summary:hover {
+  background: var(--bg-hover);
+}
+
+.changes-card .diff-file > summary > :not(code, .diff-folder) {
+  flex: none;
+}
+
+.changes-card .diff-file > summary > code {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-folder {
+  flex: 1 100 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-root {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-s);
+  overflow-wrap: anywhere;
+}
+
+.diff-fold {
+  justify-self: start;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-s);
+}
+
 /* ---- 파일 변경 ---- */
 
 .diff-file-list {
