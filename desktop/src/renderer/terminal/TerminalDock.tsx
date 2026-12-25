@@ -15,6 +15,8 @@ interface TerminalTab {
   cwd: string | null;
   title: string;
   exited: boolean;
+  /** 사람이 입력한 적이 있다. `cd` 를 했을 수 있어서 `cwd` 를 믿을 수 없다. */
+  used: boolean;
   /** 이 탭에서 지금 고른 출력을 읽는다. 고른 것이 없으면 없다. */
   selection: (() => string) | null;
 }
@@ -30,7 +32,7 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
 
   const addTab = (cwd = threadCwd) => {
     const key = nextKey.current++;
-    setTabs((current) => [...current, { key, cwd, title: cwd ? folderName(cwd) : "홈", exited: false, selection: null }]);
+    setTabs((current) => [...current, { key, cwd, title: cwd ? folderName(cwd) : "홈", exited: false, used: false, selection: null }]);
     setActiveKey(key);
   };
 
@@ -57,7 +59,7 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
     if (!open) return;
     if (request && request !== followed.current) {
       followed.current = request;
-      const there = tabs.find((tab) => tab.cwd === request.folder && !tab.exited);
+      const there = tabs.find((tab) => tab.cwd === request.folder && !tab.exited && !tab.used);
       if (there) setActiveKey(there.key); else addTab(request.folder);
     } else if (tabs.length === 0) addTab(); // 터미널을 열었는데 탭이 없으면 하나를 만든다.
   }, [open, request]); // 열거나 폴더를 요청할 때만 본다.
@@ -97,6 +99,7 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
             onOpened={({ cwd }) => updateTab(tab.key, { title: folderName(cwd) })}
             onExited={() => updateTab(tab.key, { exited: true })}
             onSelection={(read) => updateTab(tab.key, { selection: read })}
+            onUsed={() => updateTab(tab.key, { used: true })}
           />
         ))}
       </div>

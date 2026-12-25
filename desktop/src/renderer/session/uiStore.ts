@@ -445,7 +445,7 @@ export function togglePanel(panel: PanelId): void {
   }
 }
 
-/** 그 폴더의 터미널을 보인다. 전에 연 터미널은 다른 대화의 폴더일 수 있다. */
+/** 그 폴더의 터미널을 보인다. 전에 연 터미널은 다른 폴더에 있을 수 있다. */
 export function openTerminal(folder: string): void {
   set({ terminalOpen: true, terminalRequest: { folder }, overlay: null });
 }
