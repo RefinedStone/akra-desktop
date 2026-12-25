@@ -181,11 +181,14 @@ async fn drive(state: &Mutex<ChatgptShimState>, links: &TurnLinks, turn: &Pendin
     if turn.resumed && lock(state).proven_unsent_after_restart(&turn.thread_id, &turn.turn_id) {
         return Ending::Failed("전송 시작 기록 없음 · 미전송 확인".into());
     }
-    if turn.resumed && lock(state).stop_requested(&turn.turn_id) {
-        return stop_page(state, links, turn).await;
-    }
-    if turn.resumed && lock(state).has_answer(&turn.thread_id, &turn.turn_id) {
+    if turn.resumed {
         loop {
+            if lock(state).stop_requested(&turn.turn_id) {
+                return stop_page(state, links, turn).await;
+            }
+            if !lock(state).has_answer(&turn.thread_id, &turn.turn_id) {
+                break;
+            }
             match goal_account(state, links, turn, true).await {
                 AccountMatch::Match => return Ending::Completed,
                 AccountMatch::Unknown if wall_ms() < deadline(links, turn) => {}
@@ -568,6 +571,7 @@ async fn watch(
                 match answer(state, links, turn, url, &mut result_failures).await {
                     Ok(items) => return Ending::Answer(items),
                     Err(Some(ending)) => return ending,
+                    Err(None) if managed && wall_ms() >= deadline => return timeout_unknown(),
                     Err(None) => {
                         note_identity_unconfirmed(state, turn);
                         check_account_at = 0;
@@ -831,7 +835,7 @@ async fn answer(
                 result = read => result,
             };
             if let Err(ending) = same_account(state, links, turn, false).await {
-                // Each new try reads the record from ChatGPT again.
+                // Each new try reads the record from ChatGPT again, so the tries are limited here.
                 *failures += 1;
                 return Err(ending.or_else(|| {
                     (*failures >= PAGE_ATTEMPTS)
