@@ -491,16 +491,6 @@ mod tests {
                 .cloned())
         }
 
-        fn load_optional_planning_candidate_file(
-            &self,
-            _workspace_dir: &str,
-            _relative_path: &str,
-        ) -> Result<Option<String>> {
-            Err(anyhow!(
-                "load_optional_planning_candidate_file is outside runtime prompt loading"
-            ))
-        }
-
         fn replace_planning_workspace_file(
             &self,
             _workspace_dir: &str,
@@ -531,18 +521,6 @@ mod tests {
                 .expect("optional file store should not be poisoned")
                 .remove(relative_path);
             Ok(())
-        }
-
-        fn archive_rejected_planning_file(
-            &self,
-            _workspace_dir: &str,
-            _archive_name: &str,
-            _active_path: &str,
-            _body: &str,
-        ) -> Result<String> {
-            Err(anyhow!(
-                "archive_rejected_planning_file is outside runtime prompt loading"
-            ))
         }
     }
 
@@ -770,64 +748,6 @@ mod tests {
                 .as_deref()
                 .expect("prompt fragment should be present")
                 .contains("detail_doc_path=.akra/planning/directions/general-workstream.md")
-        );
-    }
-
-    #[test]
-    fn prompt_workspace_test_double_rejects_surfaces_unused_by_runtime_prompt_loading() {
-        let workspace_port = PromptTestWorkspacePort::with_result_output("# Result Output")
-            .with_optional_file("obsolete.md", "remove me");
-        let record = PlanningWorkspaceLoadRecord {
-            result_output_markdown: Some("updated".to_string()),
-        };
-
-        assert!(
-            workspace_port
-                .stage_planning_draft_files("workspace", "draft", &[])
-                .is_err()
-        );
-        assert!(
-            workspace_port
-                .load_planning_draft_files("workspace", "draft")
-                .is_err()
-        );
-        assert!(
-            workspace_port
-                .replace_planning_draft_file("workspace", "draft", "path", "body")
-                .is_err()
-        );
-        assert!(
-            workspace_port
-                .load_planning_workspace_candidate_files("workspace")
-                .is_err()
-        );
-        workspace_port
-            .commit_planning_workspace_files("workspace", &record)
-            .expect("test double should accept active workspace commits");
-        workspace_port
-            .replace_planning_workspace_file("workspace", "optional.md", Some("body"))
-            .expect("test double should accept optional file writes");
-        assert_eq!(
-            workspace_port
-                .load_optional_planning_file("workspace", "optional.md")
-                .expect("optional file should load"),
-            Some("body".to_string())
-        );
-        workspace_port
-            .replace_planning_workspace_file("workspace", "optional.md", None)
-            .expect("test double should accept optional file removals");
-        assert!(
-            workspace_port
-                .load_optional_planning_candidate_file("workspace", "optional.md")
-                .is_err()
-        );
-        workspace_port
-            .remove_planning_workspace_entry("workspace", "obsolete.md")
-            .expect("test double should accept workspace entry removal");
-        assert!(
-            workspace_port
-                .archive_rejected_planning_file("workspace", "archive", "path", "body")
-                .is_err()
         );
     }
 }

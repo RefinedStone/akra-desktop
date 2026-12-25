@@ -414,14 +414,6 @@ mod tests {
                 .cloned())
         }
 
-        fn load_optional_planning_candidate_file(
-            &self,
-            _workspace_dir: &str,
-            _relative_path: &str,
-        ) -> Result<Option<String>> {
-            Ok(None)
-        }
-
         fn replace_planning_workspace_file(
             &self,
             _workspace_dir: &str,
@@ -453,16 +445,6 @@ mod tests {
                 .expect("active file store should not be poisoned")
                 .remove(relative_path);
             Ok(())
-        }
-
-        fn archive_rejected_planning_file(
-            &self,
-            _workspace_dir: &str,
-            archive_name: &str,
-            active_path: &str,
-            _body: &str,
-        ) -> Result<String> {
-            Ok(format!("{archive_name}/{active_path}"))
         }
     }
 
@@ -498,58 +480,6 @@ mod tests {
             generation: 1,
             workspace_directory,
         }
-    }
-
-    #[test]
-    fn test_workspace_port_supports_remaining_trait_edges() {
-        let port = TestPlanningWorkspacePort::new(WorkspaceBehavior::Normal);
-        let workspace = unique_workspace("port-edges");
-
-        assert!(
-            port.replace_planning_draft_file(&workspace, "draft", "active.md", "body")
-                .is_err()
-        );
-        assert_eq!(
-            port.load_planning_workspace_candidate_files(&workspace)
-                .expect("candidate load should succeed"),
-            PlanningWorkspaceLoadRecord::default()
-        );
-        assert_eq!(
-            port.load_optional_planning_candidate_file(&workspace, "candidate.md")
-                .expect("candidate file load should succeed"),
-            None
-        );
-
-        port.replace_planning_workspace_file(&workspace, "scratch.md", Some("body"))
-            .expect("active write should succeed");
-        assert_eq!(
-            port.load_optional_planning_file(&workspace, "scratch.md")
-                .expect("active file should load")
-                .as_deref(),
-            Some("body")
-        );
-        port.replace_planning_workspace_file(&workspace, "scratch.md", None)
-            .expect("active delete should succeed");
-        assert_eq!(
-            port.load_optional_planning_file(&workspace, "scratch.md")
-                .expect("deleted active file lookup should succeed"),
-            None
-        );
-
-        port.replace_planning_workspace_file(&workspace, "remove.md", Some("body"))
-            .expect("active write should succeed");
-        port.remove_planning_workspace_entry(&workspace, "remove.md")
-            .expect("active removal should succeed");
-        assert_eq!(
-            port.load_optional_planning_file(&workspace, "remove.md")
-                .expect("removed active file lookup should succeed"),
-            None
-        );
-        assert_eq!(
-            port.archive_rejected_planning_file(&workspace, "archive", "result.md", "body")
-                .expect("archive path should render"),
-            "archive/result.md"
-        );
     }
 
     #[test]

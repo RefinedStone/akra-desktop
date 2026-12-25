@@ -1170,14 +1170,6 @@ mod tests {
             Ok(None)
         }
 
-        fn load_optional_planning_candidate_file(
-            &self,
-            _workspace_dir: &str,
-            _relative_path: &str,
-        ) -> Result<Option<String>> {
-            unreachable!("manual preparation should stop after the gated authority load error")
-        }
-
         fn replace_planning_workspace_file(
             &self,
             _workspace_dir: &str,
@@ -1193,16 +1185,6 @@ mod tests {
             _workspace_dir: &str,
             _relative_path: &str,
         ) -> Result<()> {
-            unreachable!("manual preparation should stop after the gated authority load error")
-        }
-
-        fn archive_rejected_planning_file(
-            &self,
-            _workspace_dir: &str,
-            _archive_name: &str,
-            _active_path: &str,
-            _body: &str,
-        ) -> Result<String> {
             unreachable!("manual preparation should stop after the gated authority load error")
         }
     }

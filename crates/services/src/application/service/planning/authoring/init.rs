@@ -240,17 +240,6 @@ impl PlanningInitService {
             )?,
         })
     }
-    pub fn promote_draft_editor_files(
-        &self,
-        workspace_dir: &str,
-        draft_name: &str,
-        files: &[PlanningDraftEditorFile],
-    ) -> Result<PlanningDraftPromoteResult> {
-        // editor promotion은 먼저 최신 editor body를 draft directory에 저장한 뒤 staged draft promotion과 같은 경로를
-        // 탄다. save와 promote가 서로 다른 validation source를 보지 않게 하는 흐름이다.
-        let loaded = self.replace_and_load_draft_editor_files(workspace_dir, draft_name, files)?;
-        self.promote_loaded_draft(workspace_dir, draft_name, loaded, None, None)
-    }
     pub fn promote_draft_editor_files_at_revision(
         &self,
         workspace_dir: &str,

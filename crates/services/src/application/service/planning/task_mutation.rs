@@ -140,7 +140,8 @@ impl PlanningTaskMutationService {
             task_reference_policy: PlanningTaskReferencePolicy::new(),
         }
     }
-    pub fn preview_create_task(
+    #[cfg(test)]
+    fn preview_create_task(
         &self,
         request: PlanningTaskCreatePreviewRequest,
     ) -> Result<PlanningTaskCreatePreview> {
@@ -193,12 +194,6 @@ impl PlanningTaskMutationService {
             observed_planning_revision: task_planning_revision,
             queue_head: queue_projection.next_task,
         })
-    }
-    pub fn commit_create_preview(
-        &self,
-        preview: &PlanningTaskCreatePreview,
-    ) -> Result<PlanningTaskMutationCommitResult> {
-        Ok(self.commit_create_preview_with_task(preview)?.mutation)
     }
 
     pub(crate) fn commit_create_preview_with_task(

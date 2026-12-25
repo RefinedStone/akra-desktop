@@ -13,9 +13,8 @@ use crate::application::port::outbound::planning_workspace_port::{
     PlanningWorkspaceLoadRecord, PlanningWorkspacePort, RepoScopedPlanningWorkspacePort,
 };
 use crate::domain::planning::{
-    ACTIVE_PLANNING_FILE_PATHS, PLANNING_DRAFTS_DIRECTORY, PLANNING_REJECTED_DIRECTORY,
-    PLANNING_ROOT_PREFIX, RESULT_OUTPUT_FILE_PATH, canonical_active_planning_file_path,
-    validate_planning_draft_name,
+    ACTIVE_PLANNING_FILE_PATHS, PLANNING_DRAFTS_DIRECTORY, PLANNING_ROOT_PREFIX,
+    RESULT_OUTPUT_FILE_PATH, canonical_active_planning_file_path, validate_planning_draft_name,
 };
 
 use super::secure_fs;
@@ -564,27 +563,6 @@ impl PlanningWorkspacePort for FilesystemPlanningWorkspaceAdapter {
         Self::commit_workspace_record_to_filesystem(Path::new(workspace_dir), record)
     }
 
-    fn compare_and_swap_planning_workspace_files(
-        &self,
-        workspace_dir: &str,
-        observed: &PlanningWorkspaceLoadRecord,
-        replacement: &PlanningWorkspaceLoadRecord,
-    ) -> Result<bool> {
-        if let Some(store) = self.repo_scoped_store(workspace_dir) {
-            return store.compare_and_swap_active_workspace_files(
-                workspace_dir,
-                observed,
-                replacement,
-            );
-        }
-        secure_fs::compare_and_swap_optional_file(
-            &self.active_workspace_root(workspace_dir),
-            Path::new(RESULT_OUTPUT_FILE_PATH),
-            observed.result_output_markdown.as_deref(),
-            replacement.result_output_markdown.as_deref(),
-        )
-    }
-
     fn compare_and_swap_planning_workspace_files_at_revision(
         &self,
         workspace_dir: &str,
@@ -634,34 +612,6 @@ impl PlanningWorkspacePort for FilesystemPlanningWorkspaceAdapter {
             return self.read_optional_workspace_file(workspace_dir, &relative_path);
         }
         self.read_optional_workspace_file(workspace_dir, &relative_path)
-    }
-
-    fn load_optional_planning_candidate_file(
-        &self,
-        workspace_dir: &str,
-        relative_path: &str,
-    ) -> Result<Option<String>> {
-        #[cfg(windows)]
-        {
-            let relative_path = normalize_workspace_relative_path(
-                relative_path,
-                &format!("invalid planning relative path: {relative_path}"),
-            )?;
-            if let Some(store) = self.repo_scoped_store(workspace_dir) {
-                return store.load_active_planning_file(workspace_dir, &relative_path);
-            }
-            bail!(
-                "planning candidate reads on Windows require the private workspace authority store"
-            );
-        }
-        #[cfg(not(windows))]
-        // candidate optional read는 repo-scoped authority를 보지 않고 현재 workspace copy의 내용을 그대로 답한다.
-        let relative_path = normalize_workspace_relative_path(
-            relative_path,
-            &format!("invalid planning relative path: {relative_path}"),
-        )?;
-        #[cfg(not(windows))]
-        Self::read_optional_candidate_workspace_file(workspace_dir, &relative_path)
     }
 
     fn replace_planning_workspace_file(
@@ -715,51 +665,6 @@ impl PlanningWorkspacePort for FilesystemPlanningWorkspaceAdapter {
             &self.active_workspace_root(workspace_dir),
             Path::new(&relative_path),
         )
-    }
-
-    fn archive_rejected_planning_file(
-        &self,
-        workspace_dir: &str,
-        archive_name: &str,
-        active_path: &str,
-        body: &str,
-    ) -> Result<String> {
-        /*
-         * rejected proposal은 named archive 아래에 복사해 operator가 나중에 복구하거나 실패 원인을 조사할 수 있게 한다.
-         * archive root는 active workspace root 기준이다. candidate slot이 사라져도 rejection record는 authority 쪽에 남아야 한다.
-         * active_path 전체를 보존하지 않고 file name만 쓰는 이유는 rejected archive가 proposal snapshot의 leaf file 모음이기 때문이다.
-         */
-        validate_planning_draft_name(archive_name).map_err(|error| {
-            anyhow::anyhow!("invalid planning archive name `{archive_name}`: {error}")
-        })?;
-        let active_path = normalize_workspace_relative_path(
-            active_path,
-            &format!("invalid planning archive source path: {active_path}"),
-        )?;
-        let file_name = Path::new(&active_path)
-            .file_name()
-            .with_context(|| format!("planning file has no file name: {active_path}"))?;
-        let archive_relative = normalize_workspace_relative_path(
-            &format!("{PLANNING_REJECTED_DIRECTORY}/{archive_name}"),
-            &format!("invalid planning archive name: {archive_name}"),
-        )?;
-        let archived_relative = Path::new(&archive_relative).join(file_name);
-        let archived_relative_string = archived_relative.to_string_lossy().replace('\\', "/");
-        if let Some(store) = self.repo_scoped_store(workspace_dir) {
-            store.replace_active_planning_file(
-                workspace_dir,
-                &archived_relative_string,
-                Some(body),
-            )?;
-            return Ok(archived_relative_string);
-        }
-        let archive_relative = Path::new(&archive_relative);
-        let root = self.active_workspace_root(workspace_dir);
-        let archive_directory = secure_fs::ensure_directory(&root, archive_relative)?;
-        secure_fs::write_file_atomic(&root, &archived_relative, body.as_bytes())?;
-        let archived_path = archive_directory.join(file_name);
-
-        Ok(archived_path.display().to_string())
     }
 }
 
@@ -871,30 +776,6 @@ mod tests {
                 worker_candidate
             );
         }
-        assert!(
-            adapter
-                .compare_and_swap_planning_workspace_files(
-                    workspace_dir,
-                    &worker_candidate,
-                    &snapshot,
-                )
-                .expect("explicit body-only CAS should remain available")
-        );
-        assert!(
-            !adapter
-                .compare_and_swap_planning_workspace_files(
-                    workspace_dir,
-                    &worker_candidate,
-                    &PlanningWorkspaceLoadRecord::default(),
-                )
-                .expect("stale candidate should miss")
-        );
-        assert_eq!(
-            adapter
-                .load_planning_workspace_files(workspace_dir)
-                .expect("restored workspace should load"),
-            snapshot
-        );
         let _ = std::fs::remove_dir_all(&workspace);
     }
 
@@ -1184,7 +1065,7 @@ mod tests {
     }
 
     #[test]
-    fn git_backed_supporting_documents_and_rejected_archives_stay_in_repo_db() {
+    fn git_backed_supporting_documents_stay_in_repo_db() {
         let unique_suffix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("system clock should be valid")
@@ -1203,25 +1084,6 @@ mod tests {
         let sqlite = Arc::new(SqlitePlanningAuthorityAdapter::new());
         let adapter = FilesystemPlanningWorkspaceAdapter::with_repo_scoped_store(sqlite.clone());
 
-        let archived = adapter
-            .archive_rejected_planning_file(
-                workspace_dir,
-                "rejected-1",
-                RESULT_OUTPUT_FILE_PATH,
-                "rejected body",
-            )
-            .expect("rejected file should archive in the repo DB");
-        let archived_relative = ".akra/planning/rejected/rejected-1/result-output.md";
-        assert_eq!(archived, archived_relative);
-        assert_eq!(
-            sqlite
-                .load_active_planning_file(workspace_dir, archived_relative)
-                .expect("archived DB document should load")
-                .as_deref(),
-            Some("rejected body")
-        );
-        assert!(!workspace.join(archived_relative).exists());
-
         sqlite
             .replace_active_planning_file(
                 workspace_dir,
@@ -1236,20 +1098,7 @@ mod tests {
                 .as_deref(),
             Some("supporting body")
         );
-
-        let invalid = adapter
-            .archive_rejected_planning_file(
-                workspace_dir,
-                "../escaped",
-                RESULT_OUTPUT_FILE_PATH,
-                "must not persist",
-            )
-            .expect_err("archive name must be a single normalized segment");
-        assert!(
-            invalid
-                .to_string()
-                .contains("invalid planning archive name")
-        );
+        assert!(!workspace.join(".akra/planning/supporting.md").exists());
         let _ = std::fs::remove_dir_all(&workspace);
     }
 
@@ -1282,10 +1131,16 @@ mod tests {
             .commit_planning_workspace_files(workspace_dir, &worker_candidate)
             .expect("worker candidate should commit to repo authority");
 
+        let revision = || {
+            SqlitePlanningAuthorityAdapter::load_active_execution_snapshot(workspace_dir)
+                .expect("repo authority revision should load")
+                .planning_revision
+        };
         assert!(
             adapter
-                .compare_and_swap_planning_workspace_files(
+                .compare_and_swap_planning_workspace_files_at_revision(
                     workspace_dir,
+                    revision(),
                     &worker_candidate,
                     &snapshot,
                 )
@@ -1293,8 +1148,9 @@ mod tests {
         );
         assert!(
             !adapter
-                .compare_and_swap_planning_workspace_files(
+                .compare_and_swap_planning_workspace_files_at_revision(
                     workspace_dir,
+                    revision(),
                     &worker_candidate,
                     &PlanningWorkspaceLoadRecord::default(),
                 )
@@ -1337,6 +1193,10 @@ mod tests {
         adapter
             .commit_planning_workspace_files(workspace_dir, &observed)
             .expect("worker candidate should commit to repo authority");
+        let revision =
+            SqlitePlanningAuthorityAdapter::load_active_execution_snapshot(workspace_dir)
+                .expect("repo authority revision should load")
+                .planning_revision;
         let barrier = Arc::new(Barrier::new(3));
         let mut workers = Vec::new();
         for body in ["operator one", "operator two"] {
@@ -1349,8 +1209,9 @@ mod tests {
             };
             workers.push(std::thread::spawn(move || {
                 barrier.wait();
-                adapter.compare_and_swap_planning_workspace_files(
+                adapter.compare_and_swap_planning_workspace_files_at_revision(
                     &workspace_dir,
+                    revision,
                     &observed,
                     &replacement,
                 )
@@ -1407,13 +1268,6 @@ mod tests {
                 .load_planning_workspace_candidate_files(workspace_dir)
                 .expect("Windows candidate view should use the private authority"),
             record
-        );
-        assert_eq!(
-            adapter
-                .load_optional_planning_candidate_file(workspace_dir, RESULT_OUTPUT_FILE_PATH)
-                .expect("Windows candidate file should load from private authority")
-                .as_deref(),
-            Some("# Windows authority\n")
         );
 
         adapter

@@ -416,7 +416,12 @@ fn public_preview_cannot_forge_worker_criteria_or_user_host_revision() {
             2 => preview.task.acceptance_revision = 99,
             _ => preview.task.acceptance[0].scenario = "different user criteria".into(),
         }
-        assert!(fixture.service.commit_create_preview(&preview).is_err());
+        assert!(
+            fixture
+                .service
+                .commit_create_preview_with_task(&preview)
+                .is_err()
+        );
         assert_eq!(fixture.snapshot(), before);
     }
 }
@@ -434,7 +439,10 @@ fn genuine_user_preview_keeps_the_agreed_acceptance() {
             input: create_input(Some(vec![criterion("a", "user-agreed")])),
         })
         .unwrap();
-    fixture.service.commit_create_preview(&preview).unwrap();
+    fixture
+        .service
+        .commit_create_preview_with_task(&preview)
+        .unwrap();
     let before = fixture.snapshot();
     assert_eq!(before.1.version, TASK_AUTHORITY_FORMAT_VERSION);
     assert_eq!(before.1.tasks[0].acceptance, preview.task.acceptance);
