@@ -477,6 +477,12 @@ jobs:
             assets/admin/game/package-lock.json
             desktop/package-lock.json
 
+      # As in `scope`: the parallel test files run cargo, and rustup must not install the pinned toolchain inside them.
+      - name: Install Rust metadata toolchain
+        uses: dtolnay/rust-toolchain@eac0f66a48bc4b70a10b9acd4c4e930f835d95ff # 1.95.0
+        with:
+          components: rustfmt, clippy
+
       - name: Check desktop E2E runner contracts
         run: node --test desktop/scripts/run-e2e.test.mjs
 
