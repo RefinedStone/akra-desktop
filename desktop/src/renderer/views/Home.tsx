@@ -22,7 +22,7 @@ const CHOOSE_FOLDER = "폴더 고르기…";
 const RECENT_COUNT = 5;
 /** 폴더의 이름이 먼저 보인다. 자리가 없으면 뒤의 경로만 줄인다. */
 const folderLabel = (option: string) => option === CHOOSE_FOLDER ? option
-  : <><span>{folderName(option)}</span><span className="picker-path">{option}</span></>;
+  : <><span className="picker-name">{folderName(option)}</span><span className="picker-path">{option}</span></>;
 
 type StartIsolated = (cwd: string, baseCommit: string, text: string, images: readonly ImageAttachment[], isCurrent: () => boolean) => Promise<boolean>;
 type WorkspaceStart = {

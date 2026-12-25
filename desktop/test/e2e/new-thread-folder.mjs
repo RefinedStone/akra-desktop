@@ -80,6 +80,15 @@ try {
     const label = row.getByRole("option").getByText(name, { exact: true });
     assert.ok(await label.evaluate((element) => element.scrollWidth <= element.clientWidth + 1), "the name is not cut");
   }
+  const wideName = await row.evaluate((picker) => {
+    const home = picker.closest('[data-testid="home"]'), names = [...picker.querySelectorAll(".picker-name")], before = names.map((name) => name.textContent);
+    for (const name of names) name.textContent = "long-folder-name-".repeat(12);
+    const result = { names: names.length, wide: home.scrollWidth - home.clientWidth };
+    names.forEach((name, index) => { name.textContent = before[index]; });
+    return result;
+  });
+  assert.ok(wideName.names > 2, "the button and the list show names");
+  assert.equal(wideName.wide, 0, "a long folder name stays inside the screen");
   if (process.env.AKRA_QA_SCREENSHOT_DIR) {
     await page.evaluate(async () => { for (let i = 0; i < 3; i += 1) await new Promise(requestAnimationFrame); });
     const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
