@@ -6,8 +6,9 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { finished } from 'node:stream/promises';
+import { isMain } from './is-main.mjs';
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STAGING = path.join(repository, 'scripts', 'windows-vault-live', 'stage.ps1');
@@ -413,7 +414,7 @@ async function cli(args) {
   return launch(manifest);
 }
 
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+if (isMain(import.meta.url)) {
   cli(process.argv.slice(2)).catch((error) => {
     console.error('실행 보류: ' + error.message);
     process.exitCode = 1;

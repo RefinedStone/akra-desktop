@@ -2,7 +2,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import { isMain } from "./is-main.mjs";
 
 const elapsed = (start, end) => {
   const milliseconds = Date.parse(end) - Date.parse(start);
@@ -237,6 +237,6 @@ export async function main(args) {
     throw new Error("usage: ci-performance.mjs <run|report|summarize|compare|lanes>");
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   await main(process.argv.slice(2));
 }

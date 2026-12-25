@@ -263,8 +263,10 @@ test("real Node subprocess execution reuses the existing performance JSONL forma
   try {
     const inheritedMeasurements = join(fixture.cwd, "artifacts/parent-ci-performance");
     fixture.environment.AKRA_CI_MEASUREMENTS = inheritedMeasurements;
-    copyFileSync(join(scriptRoot, "ci-performance.mjs"), join(fixture.cwd, "scripts/ci-performance.mjs"));
-    fixtureGit(fixture.cwd, ["add", "scripts/ci-performance.mjs"]);
+    for (const script of ["scripts/ci-performance.mjs", "scripts/is-main.mjs"]) {
+      copyFileSync(join(scriptRoot, "..", script), join(fixture.cwd, script));
+      fixtureGit(fixture.cwd, ["add", script]);
+    }
     fixtureGit(fixture.cwd, ["commit", "-qm", "fixture meter"]);
     writeFixtureFile(fixture.cwd, "docs/example.md", "A fixture document.\n");
     const input = request(fixture, { changes: [{ status: "A", path: "docs/example.md" }] });

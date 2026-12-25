@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -99,6 +100,21 @@ test("measurement preserves command failure and records it without executing she
     assert.equal(record.cargo.compilingUnits, 1);
     assert.ok(record.seconds >= 0);
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("local commands run when the checkout is opened through a junction or a symlink", () => {
+  const place = mkdtempSync(join(tmpdir(), "akra-linked-checkout-"));
+  try {
+    const link = join(place, "scripts");
+    symlinkSync(dirname(fileURLToPath(import.meta.url)), link, "junction");
+    const run = (script, ...args) => spawnSync(process.execPath, [join(link, script), ...args],
+      { encoding: "utf8", input: "", env: { ...process.env, AKRA_CI_MEASUREMENTS: place } });
+    assert.equal(run("ci-performance.mjs", "run", "x", "--", process.execPath, "-e", "process.exit(7)").status, 7);
+    for (const script of ["configure-release-tags.mjs", "agent-plan-cargo-acceptance.mjs", "windows-vault-live.mjs",
+      "ci-quality-dependabot-report.mjs", "ci-impact-plan.mjs"]) {
+      assert.equal(run(script, "--not-an-option").status, 1, script);
+    }
+  } finally { rmSync(place, { recursive: true, force: true }); }
 });
 
 test("incomplete and missing job durations cannot become complete performance samples", () => {
