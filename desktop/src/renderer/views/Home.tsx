@@ -86,6 +86,12 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
     void onChooseFolder().then((cwd) => cwd && useUiStore.setState({ homeCwd: cwd }));
   };
   const start: ComposerActions["startThread"] = async (text, images, acceptRetry) => {
+    // 권한은 폴더의 기본값과 비교해 확인한다. 폴더가 없으면 폴더부터 고르고, 그 폴더의 기본값을 본 뒤에 보낸다.
+    const policy = actions.modelSettings?.snapshot(NEW_THREAD).policyDraft;
+    if (!homeCwd && policy && (policy.approvalPolicy !== null || policy.sandbox !== null)) {
+      choose(CHOOSE_FOLDER);
+      return false;
+    }
     // 스레드를 만들기 전에 확인한다. 만든 뒤에 거절하면 빈 스레드가 남는다.
     const problem = actions.modelSettings?.validationReason(NEW_THREAD);
     if (problem) throw new Error(problem);

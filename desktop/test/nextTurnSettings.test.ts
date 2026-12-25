@@ -87,6 +87,20 @@ describe("next turn model settings", () => {
     settings.dispose();
   });
 
+  it("removes a used permission from the new-thread screen even when the model changed meanwhile", async () => {
+    const settings = new NextTurnSettingsController(vi.fn().mockResolvedValue(page()));
+    settings.connectionChanged(true);
+    await settings.refresh();
+    settings.setPolicy(NEW_THREAD, "sandbox", "dangerFullAccess");
+    settings.confirmWiderPolicy(NEW_THREAD);
+    const chosen = settings.snapshot(NEW_THREAD);
+    settings.setModel(NEW_THREAD, "model-a");
+    settings.adopt("t", chosen);
+    expect(settings.prepare("t").params).toEqual({ sandboxPolicy: { type: "dangerFullAccess" } });
+    expect(settings.prepare(NEW_THREAD).params).toEqual({ model: "model-a", effort: "low" });
+    settings.dispose();
+  });
+
   it("does not replace a newer list with a late response", async () => {
     const old = deferred<unknown>(); const recent = deferred<unknown>();
     const list = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(recent.promise);

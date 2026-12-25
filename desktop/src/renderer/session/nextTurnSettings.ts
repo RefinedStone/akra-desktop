@@ -228,11 +228,13 @@ export class NextTurnSettingsController {
     if (choice) this.set(NEW_THREAD, { ...state, current: { model: choice.model, effort: current.effort ?? choice.defaultEffort } });
   }
 
-  /** 새 스레드 화면에서 고른 값을 방금 만든 스레드의 첫 턴에 쓴다. 그 화면은 기본값으로 돌아간다. */
+  /** 새 스레드 화면에서 고른 값을 방금 만든 스레드의 첫 턴에 쓴다. 쓴 값은 그 화면에서 지우고, 만드는 동안 새로 고른 값만 남긴다. */
   adopt(threadId: string, chosen: ThreadModelSettings): void {
     const state = this.snapshot(threadId);
     this.set(threadId, { ...state, draft: chosen.draft, policyDraft: chosen.policyDraft, draftRevision: state.draftRevision + 1 });
-    if (this.snapshot(NEW_THREAD).draftRevision === chosen.draftRevision) this.reset(NEW_THREAD);
+    const home = this.snapshot(NEW_THREAD);
+    this.set(NEW_THREAD, { ...home, draft: home.draft === chosen.draft ? { model: null, effort: null } : home.draft,
+      policyDraft: home.policyDraft === chosen.policyDraft ? NO_POLICY_DRAFT : home.policyDraft, draftRevision: home.draftRevision + 1 });
   }
 
   observeNotification(threadId: string, model: unknown, effort: unknown, policy?: { approvalPolicy: unknown; sandbox: unknown }): void {

@@ -57,6 +57,21 @@ try {
     await picker.getByRole("option", { name: cwd, exact: true }).click();
   };
 
+  // 폴더를 고르지 않고 넓은 권한을 골랐다. 보내면 폴더부터 고르고, 그 폴더의 기본값으로 확인한다.
+  await app.evaluate(({ dialog }) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: ["/w/picked"] }); });
+  await option(await openPop(page, "next-turn-policy"), "dangerFullAccess").click();
+  await closePop(page, "next-turn-policy");
+  await page.getByRole("button", { name: "넓은 권한 적용 확인" }).click();
+  await page.getByTestId("composer-input").fill("폴더 없이 보낸 글");
+  await page.getByTestId("composer-send").click();
+  await page.locator(".home-pickers").getByText("/w/picked").waitFor();
+  await page.getByRole("button", { name: "넓은 권한 적용 확인" }).waitFor();
+  assert.equal(starts.length, 0, "a permission that was confirmed without a folder does not start a thread");
+  assert.equal(await page.getByTestId("composer-input").inputValue(), "폴더 없이 보낸 글");
+  await page.getByRole("button", { name: "기본값으로 되돌리기" }).click();
+  await page.getByTestId("composer-input").fill("");
+  console.log("PASS a permission is confirmed for the folder of the thread");
+
   await pickFolder("/w/other");
   await chip("model").filter({ hasText: "model-b" }).waitFor();
   await chip("effort").filter({ hasText: "high" }).waitFor();
