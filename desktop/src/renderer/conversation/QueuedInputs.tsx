@@ -14,7 +14,7 @@ export function QueuedInputs({ queue, threadId, scope, resume, rewrite }: { queu
     try { action(); } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
   return <section className="queued-inputs" aria-label="다음 턴 예약" data-testid="queued-inputs">
-    <div><strong>다음 턴 예약 {visible.length}</strong> <span className="muted">이 창을 닫으면 지워집니다. 파일을 붙인 초안은 남습니다.</span></div>
+    <div><strong>다음 턴 예약 {visible.length}</strong> <span className="muted">이 창을 닫으면 지워집니다.{visible.some(item => item.attachment) && " 파일을 붙인 초안은 남습니다."}</span></div>
     {(scopedNotice || (state.paused && visible.length > 0)) && <p role="status">{scopedNotice ?? state.paused}
       {state.paused && !!visible.length && <button type="button" className="button" onClick={() => run(resume)} disabled={state.items.some((item) => item.state !== "queued")}>예약 계속</button>}</p>}
     {error && <p className="error">{error}</p>}

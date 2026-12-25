@@ -170,7 +170,13 @@ try {
 
   // 알림과 잠자기 방지.
   await page.getByTestId("settings-notify-mode").locator('[data-value="always"]').click();
-  await page.getByTestId("settings-notify-sound").uncheck();
+  // 글을 눌러도 켜고 끈다. "자세히" 는 켜고 끄지 않는다.
+  await page.getByTestId("settings-row-notify-sound").getByText("알림 소리", { exact: true }).click();
+  check("the words of a switch turn it off", !(await page.getByTestId("settings-notify-sound").isChecked()));
+  const agentUi = await page.getByTestId("settings-agent-ui").isChecked();
+  await page.getByTestId("settings-row-agent-ui").locator(".settings-more").click();
+  check("the details of a switch do not turn it", (await page.getByTestId("settings-agent-ui").isChecked()) === agentUi
+    && (await page.getByTestId("settings-row-agent-ui").locator(".settings-detail").count()) === 1);
   await page.getByTestId("settings-keep-awake").locator('[data-value="working"]').click();
   check(
     "main saves the settings in the userData folder",

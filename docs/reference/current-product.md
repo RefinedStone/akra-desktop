@@ -1706,7 +1706,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   a click goes there, and "이전 질문 더 보기" reads older turns (`desktop/src/renderer/conversation/QuestionBar.tsx`).
   A code block has "줄 바꿈" next to "복사".
   While a turn runs, Enter adds the draft to it. "끝나면 보내기" or `Ctrl/⌘+Enter` puts the draft in "다음 턴 예약", which starts
-  a new turn when the current one ends. On an idle thread both keys send. A reservation keeps the images of the draft; one whose result is unknown can go back to the draft ("입력 다시 쓰기"). A draft with a viewing location, or with both images and files, cannot be reserved.
+  a new turn when the current one ends. On an idle thread both keys send. A reservation keeps the images of the draft; one whose result is unknown can go back to the draft ("입력 다시 쓰기"). When the server refuses one before it runs, the row stays and the list shows the reason; "예약 계속" sends it again. A draft with a viewing location, or with both images and files, cannot be reserved.
   Turns that end without an answer: a failed or stopped turn says why and what to do next in Korean, with the text of the
   server below it (`desktop/src/renderer/conversation/turnEnding.ts`; an error of an unclear kind shows only the server text).
   The last turn also offers "이어서 하기" and "입력 다시 쓰기". Both put text in the draft and send nothing; the second puts back the images too, up to the limit of 4. While app-server
