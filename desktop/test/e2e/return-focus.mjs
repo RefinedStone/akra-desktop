@@ -63,6 +63,7 @@ try {
   await focused(page.getByTestId("settings-search"), "opening the settings");
   await page.keyboard.press("Escape");
   await focused(composer, "closing the settings");
+  assert.equal(await composer.inputValue(), "", "the Enter that chose a command does not type a new line in the draft");
   console.log("PASS the palette, find, and settings give the focus back to the composer");
 
   await row("둘").click({ button: "right" });

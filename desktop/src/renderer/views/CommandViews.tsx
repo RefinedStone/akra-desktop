@@ -227,6 +227,8 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion 
                 event.preventDefault();
                 move(Math.max(cursor - 1, 0));
               } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                // 포커스를 먼저 돌려주므로, 막지 않으면 이 Enter 가 초안에 줄바꿈을 넣는다.
+                event.preventDefault();
                 run(entries[cursor]);
               }
             }}
