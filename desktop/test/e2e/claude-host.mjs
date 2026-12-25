@@ -409,6 +409,19 @@ try {
   gateway.sendAppServerNotification("turn/completed", { ...busy, turn: { ...busy.turn, status: "completed" } }, HOST);
   await queued.waitFor({ state: "detached", timeout: 10_000 });
   check("the text goes to Claude once when the turn ends", sentTurns() === sentBefore + 1 && turnInputs.at(-1)[0].text === "after this turn");
+  // Claude 를 꺼도 쓴 글은 남는다. 다시 켜도 보내지 않는다.
+  await page.getByTestId("composer-interrupt").waitFor({ timeout: 10_000 });
+  await input.fill("keep me");
+  await input.press("Enter");
+  await queued.getByText("keep me").waitFor({ timeout: 10_000 });
+  await page.getByTestId("settings-open").click();
+  await allow.uncheck();
+  await section.waitFor({ state: "detached", timeout: 10_000 });
+  await allow.check();
+  await page.getByTestId("settings").getByTitle("닫기").click();
+  await entry.click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "keep me", null, { timeout: 10_000 });
+  check("turning Claude off gives the waiting text back to the draft", sentTurns() === sentBefore + 1 && (await queued.count()) === 0);
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {

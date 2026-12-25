@@ -589,7 +589,17 @@ export function App() {
   const writeHostKey = useUiStore((state) => state.remoteWriteHosts.join(","));
   const sessionHostKey = shownRemoteHosts(remoteAgents, writeHostKey.split(","), remoteHosts).join(",");
   useEffect(() => {
+    const returnQueued = (host: string, session: DesktopSession) => {
+      const queued = session.nextTurnQueue.takeQueued();
+      const endpoint = remoteHostStore(host).getState().connection?.endpoint ?? "";
+      for (const { threadId, text } of queued) {
+        const key = remoteComposerKey(endpoint, host, threadId);
+        setDraft(key, appendText(useUiStore.getState().drafts[key] ?? "", text));
+      }
+      if (queued.length > 0) toast(`보내지 않은 예약 ${queued.length}건을 그 대화의 입력창에 돌려놓았습니다.`);
+    };
     const close = (host: string, session: DesktopSession) => {
+      returnQueued(host, session);
       const state = remoteHostStore(host).getState();
       if (state.openThreadId && session.isTurnSubmissionPending(state.openThreadId)) {
         toast("원격 호스트 " + host + "의 전송 결과가 미확정입니다. 다시 연결한 뒤 기록을 확인하세요.");
@@ -612,7 +622,10 @@ export function App() {
         created.start();
         return created;
       },
-      (session, writable) => session.updateLimitedWrites(writable), close);
+      (session, writable, host) => {
+        if (!writable) returnQueued(host, session);
+        session.updateLimitedWrites(writable);
+      }, close);
   }, [sessionHostKey, writeHostKey]);
   useEffect(() => {
     const sessions = remoteSessions.current;
@@ -636,7 +649,11 @@ export function App() {
     if (panel === "goal" && !goalVisible) useUiStore.setState({ panel: null, panelMaximized: false });
   }, [panel, goalVisible]);
   useEffect(() => {
-    if (view === "remote" && !remoteVisible) showView("home");
+    if (view !== "remote" || remoteVisible) return;
+    const { overlay } = useUiStore.getState();
+    showView("home");
+    // 설정에서 껐을 때이다. 설정 창은 그대로 둔다.
+    useUiStore.setState({ overlay });
   }, [view, remoteVisible]);
   // dot 과의 대화는 보기와 따로 옆 칸에 있다. 원격 구역을 끄거나 그 호스트가 목록에서 빠지면 옆 칸을 닫는다.
   const dotDock = useUiStore((state) => state.dotDock);

@@ -9,6 +9,21 @@ const preparation = () => ({
   wire: "frozen", beforeSend: vi.fn(), accepted: vi.fn(), rejected: vi.fn(),
 });
 
+it("gives back only the text that was not sent", async () => {
+  const send = vi.fn().mockRejectedValueOnce(new Error("connection lost"));
+  const queue = new NextTurnQueue(send, () => true);
+  queue.enqueue(thread, "in doubt", null);
+  await vi.waitFor(() => expect(queue.snapshot(thread).items[0]?.state).toBe("unknown"));
+  queue.enqueue(thread, "first", null);
+  queue.enqueue("other", "second", "turn");
+  queue.setEditing("other", queue.snapshot("other").items[0]!.id, "second, changed");
+  expect(queue.takeQueued()).toEqual([{ threadId: thread, text: "first" }, { threadId: "other", text: "second, changed" }]);
+  expect(queue.takeQueued()).toEqual([]);
+  expect(queue.reservationCount()).toBe(0);
+  expect(queue.snapshot(thread).items.map((item) => item.text)).toEqual(["in doubt"]);
+  expect(send).toHaveBeenCalledOnce();
+});
+
 it("keeps user reservations queued across a managed completion and a confirmed goal conflict", async () => {
   const send = vi.fn()
     .mockRejectedValueOnce(new JsonRpcError(GOAL_WORK_IN_PROGRESS, "목표 작업 검증 중"))
