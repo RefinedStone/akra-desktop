@@ -939,6 +939,7 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 }
 
 .message-copy,
+.message-tools,
 .code-tools {
   position: absolute;
   right: 0;
@@ -949,8 +950,19 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   user-select: none;
 }
 
-.message-copy {
+.message-copy,
+.message-tools {
   top: 100%;
+}
+
+.message-tools {
+  display: flex;
+  white-space: nowrap;
+}
+
+.message-tools > .message-copy {
+  position: static;
+  opacity: 1;
 }
 
 .code-tools {
@@ -964,7 +976,8 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   color: var(--accent);
 }
 
-.user-message:hover > .message-copy,
+.user-message:hover > .message-tools,
+.message-tools:focus-within,
 .agent-message:hover > .message-copy,
 .code-block:hover > .code-tools,
 .message-copy:focus-visible,
