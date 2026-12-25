@@ -1,0 +1,102 @@
+// 화면 시험: "새 스레드" 가 보던 대화의 폴더를 고르고, 앱을 다시 열면 마지막으로 시작한 폴더를 고른다. 모델은 부르지 않는다 (가짜 Gateway).
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import { BASIC_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
+
+const desktopDir = resolve(fileURLToPath(new URL("../../", import.meta.url)));
+const root = await mkdtemp(join(tmpdir(), "akra-new-thread-folder-"));
+const [app1, app2, gone] = ["alpha", "beta", "gone"].map((name) => join(root, name));
+await mkdir(app1);
+await mkdir(app2);
+const template = (await readFile(new URL("../fake-gateway/fixtures/thread-start.jsonl", import.meta.url), "utf8"))
+  .trim().split(/\r?\n/).map((line) => JSON.parse(JSON.parse(line).text)).find((frame) => frame.result?.thread).result.thread;
+const git = { branch: null, sha: null, originUrl: "https://host.test/alpha.git" };
+const thread = (id, cwd, gitInfo = null) => ({ ...template, id, name: id, cwd, gitInfo, turns: [] });
+const listed = [thread("in-alpha", app1, git), thread("in-beta", app2), thread("in-gone", gone),
+  thread("in-space", join(root, "projects", "alpha-0123456789ab", "runtime", "conversation-workspaces", "b".repeat(64)), git)];
+const starts = [];
+const gateway = await startFakeGateway(uniqueTestEndpoint(), [BASIC_RECORDING], {
+  appServer(method, params) {
+    if (method === "thread/list") return { result: { data: params.archived ? [] : listed, nextCursor: null } };
+    if (method === "thread/resume") return { result: { thread: listed.find(({ id }) => id === params.threadId) } };
+    if (method === "thread/turns/list") return { result: { data: [], nextCursor: null } };
+    if (method === "thread/start") {
+      starts.push(params.cwd);
+      return { result: { thread: thread("started", params.cwd) } };
+    }
+    if (method === "turn/start") return { result: { turn: { id: "turn-1", status: "inProgress", items: [], error: null } } };
+    return undefined;
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "user-data") };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+async function open() {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(15_000);
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await page.getByTestId("thread-entry").nth(3).waitFor();
+  const picker = page.getByTestId("home").locator(".home-pickers .picker").first();
+  return {
+    page, input: page.getByTestId("composer-input"),
+    picked: (text) => picker.locator(":scope > button").filter({ hasText: text }).waitFor(),
+    async newThreadAfter(id) {
+      await page.getByTestId("thread-entry").filter({ hasText: id }).click();
+      await page.getByTestId("gateway-info").getByText(id, { exact: true }).waitFor();
+      await page.getByTestId("new-folder-thread").click();
+    },
+  };
+}
+try {
+  let { page, input, picked, newThreadAfter } = await open();
+  await picked("폴더 고르기");
+  await newThreadAfter("in-alpha");
+  await picked(app1);
+  await newThreadAfter("in-beta");
+  await picked(app2);
+  console.log("PASS a new thread starts in the folder of the open thread");
+
+  await newThreadAfter("in-gone");
+  await page.waitForTimeout(300);
+  await picked(app2);
+  console.log("PASS a deleted folder is not chosen");
+
+  await newThreadAfter("in-space");
+  await picked(app1);
+  console.log("PASS an isolated space gives the folder of its repository");
+
+  await input.fill("알파에서 할 일");
+  await newThreadAfter("in-beta");
+  await page.waitForTimeout(300);
+  await picked(app1);
+  assert.equal(await input.inputValue(), "알파에서 할 일");
+  console.log("PASS a written prompt keeps its folder");
+
+  await page.getByTestId("composer-send").click();
+  await page.getByTestId("gateway-info").getByText("started", { exact: true }).waitFor();
+  assert.deepEqual(starts, [app1]);
+  await app.close();
+  ({ page, picked } = await open());
+  await picked(app1);
+  console.log("PASS the folder of the last start is chosen after a restart");
+
+  await app.close();
+  await rm(app1, { recursive: true });
+  ({ page, picked } = await open());
+  await page.waitForTimeout(300);
+  await picked("폴더 고르기");
+  console.log("PASS a folder that was deleted meanwhile is not chosen after a restart");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}

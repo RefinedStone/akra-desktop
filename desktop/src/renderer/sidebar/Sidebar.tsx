@@ -9,6 +9,7 @@ import { CLAUDE_HOST } from "../session/desktopSession";
 import { executionGroups, executionText, toolHostText, type ToolHostList } from "../session/akraExecution";
 import { remoteHostKey, remoteHostStore, useDesktopStore, type WorkspaceThread } from "../session/desktopStore";
 import { accountServiceHost, closeChat, closeDot, isDotDockVisible, MOD_KEY, openSettings, showChat, showDot, showHome, shownRemoteHosts, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
+import { openNewThread } from "../session/newThread";
 import { limitWindows, resetLabel, useAccountLimits, windowLabel } from "../session/accountLimits";
 import { DotAvatar } from "../views/DotChat";
 import { DiagnosticsDialog } from "../views/DiagnosticsDialog";
@@ -619,7 +620,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
     <nav className="sidebar" style={zoomStyle(zoom)} data-zoom-scope="sidebar" data-testid="folders">
       <div className="sidebar-drag" style={dragScale === 1 ? undefined : ({ "--drag-scale": dragScale } as React.CSSProperties)} />
       <div className="sidebar-nav">
-        <button type="button" className={view === "home" ? "nav-item selected" : "nav-item"} onClick={() => showHome()} data-testid="new-folder-thread">
+        <button type="button" className={view === "home" ? "nav-item selected" : "nav-item"} onClick={openNewThread} data-testid="new-folder-thread">
           <Icon name="pencil" />
           <span>새 스레드</span>
           <kbd>{MOD_KEY}N</kbd>
