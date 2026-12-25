@@ -8,8 +8,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { runStreamingCommand } from "./ci-process-progress.mjs";
+import { isMain } from "./is-main.mjs";
 import { exactTestExecutable, parseTestInventory } from "./ci-contract-targets.mjs";
 import {
   PRODUCTION_SOURCES, addDirtyCargoInputs, createRealCargoFixture, introduceFailingTest,
@@ -503,6 +504,6 @@ export async function main(args = process.argv.slice(2)) {
   }
   return result;
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   main().catch(() => { console.error("Acceptance failed before a complete receipt could be written."); process.exitCode = 1; });
 }

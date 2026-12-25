@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
-import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { summarizeWorkflow } from "./ci-performance.mjs";
+import { isMain } from "./is-main.mjs";
 
 const execute = promisify(execFile);
 const pullFields = "number,url,author,baseRefName,headRefName,createdAt,updatedAt,closedAt,mergedAt,state";
@@ -121,7 +121,7 @@ export async function collectDependabotReport(repo, start, end, { read = readGit
   };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   try {
     const report = await collectDependabotReport(...process.argv.slice(2, 5));
     console.log(JSON.stringify(report, null, 2));
