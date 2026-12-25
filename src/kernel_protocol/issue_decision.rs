@@ -10,9 +10,9 @@ use crate::domain::issue_automation::agent_question::{
 };
 use crate::domain::issue_automation::arbiter::IssueArbiterWaitReason;
 use crate::domain::issue_automation::decision::{
-    IssueDecisionFact, IssueDecisionKind, IssueDecisionState, IssueDecisionTimeout,
-    MAX_ISSUE_DECISION_ID_BYTES, MAX_ISSUE_DECISION_NOTE_BYTES, MAX_ISSUE_DECISION_OPTION_BYTES,
-    MAX_ISSUE_DECISION_OPTIONS, StoredIssueDecision,
+    IssueDecisionKind, IssueDecisionState, IssueDecisionTimeout, MAX_ISSUE_DECISION_ID_BYTES,
+    MAX_ISSUE_DECISION_NOTE_BYTES, MAX_ISSUE_DECISION_OPTION_BYTES, MAX_ISSUE_DECISION_OPTIONS,
+    StoredIssueDecision,
 };
 use crate::domain::issue_automation::delivery::{
     IssueDeliveryDiffVerdict, IssueDeliveryRiskReason,
@@ -125,8 +125,12 @@ pub struct IssueDecisionChangedState {
     pub reason: Option<ReasonCode>,
 }
 
+#[cfg(test)]
 impl IssueDecisionChangedState {
-    pub fn from_fact(fact: &IssueDecisionFact, revision: u64) -> Self {
+    pub(crate) fn from_fact(
+        fact: &crate::domain::issue_automation::decision::IssueDecisionFact,
+        revision: u64,
+    ) -> Self {
         Self {
             decision: fact.into(),
             revision,

@@ -110,6 +110,7 @@ pub struct TurnActivityObserver {
 }
 
 impl TurnActivityObserver {
+    #[cfg(any(test, feature = "test-support"))]
     pub fn thread_folder(&self, thread_id: &str, folder: &str) {
         self.thread_snapshot(thread_id, folder, None);
     }

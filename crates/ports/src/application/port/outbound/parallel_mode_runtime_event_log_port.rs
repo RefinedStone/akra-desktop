@@ -28,6 +28,7 @@ impl ParallelModeRuntimeEventLogRequest {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn for_projection(
         projection_kind: impl Into<String>,
         projection_key: impl Into<String>,
