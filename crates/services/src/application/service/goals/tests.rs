@@ -1121,12 +1121,21 @@ fn plan40_auto_handoff_requires_opt_in_and_deduplicates_room_creation() {
         let mut book = journal.load().unwrap();
         book.goals[0].auto = true;
         book.goals[0].auto_handoff = approved;
+        let budget = |last_request| {
+            Some(Budget {
+                last_request,
+                until: 99,
+            })
+        };
+        book.goals[0].budget = budget(9);
         journal.save(&mut book).unwrap();
         service(&journal).tick(&mut d, 12).unwrap();
         d.unsent = true;
         d.length_limit = true;
         service(&journal).tick(&mut d, 13).unwrap();
         let before = journal.load().unwrap();
+        // The refused request uses no budget. The new room keeps the rest and the end time.
+        assert_eq!(before.goals[0].budget, budget(10));
         assert_eq!(before.goals[0].opening_room, approved);
         service(&journal).tick(&mut d, 14).unwrap();
         if !approved {
@@ -1145,6 +1154,7 @@ fn plan40_auto_handoff_requires_opt_in_and_deduplicates_room_creation() {
         service(&journal).tick(&mut d, 18).unwrap();
         assert_eq!(d.send_rooms, ["t", "t", "fresh"]);
         assert!(item(&journal).handoff.unwrap().verified_at.is_none());
+        assert_eq!(item(&journal).budget, budget(10));
     }
 }
 
