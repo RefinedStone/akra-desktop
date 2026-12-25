@@ -1599,6 +1599,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   Sent messages: a user message draws its images (a click shows one at the size of the window) and names its files with their lines, notes and
   the viewed location. The JSON that carries files to the model is not shown, also not in the thread title. A message of more
   than 20 lines or 2,000 characters shows its first 12 lines until the user clicks "모두 보기". A search in the conversation unfolds it.
+  Enter and Shift + Enter go through every place in a turn and then to the next turn; the count shows both ("턴 1/3 · 2/4"). A place
+  at the side of a wide table or of a long line of code comes into view.
   The search covers the turns that Desktop has read. When older turns are not read yet, it says so, and Enter or
   "이전 턴에서 찾기" reads them page by page until the text is found.
   Desktop also reads the next older page when the user scrolls up near the first turn that it has read, and keeps the text
