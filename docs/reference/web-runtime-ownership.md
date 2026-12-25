@@ -217,6 +217,7 @@ node --experimental-strip-types desktop/test/e2e/desktop-exit.mjs
 node --experimental-strip-types desktop/test/e2e/chatgpt-goals.mjs
 cargo test --locked --lib ade_exit_keeps_the_owner_clock_and_restores_both_turns_without_resending
 node desktop/test/fixtures/independent-web-host.mjs
+node desktop/test/fixtures/web-host-kill-recovery.mjs
 npm --prefix desktop run test:delegated-chat-window
 cargo build --locked --bin akra --bin akra-gateway
 node desktop/test/fixtures/gateway-local-control.mjs target/debug/akra-gateway
