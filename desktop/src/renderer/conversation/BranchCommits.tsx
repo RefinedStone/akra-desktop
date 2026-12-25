@@ -144,9 +144,9 @@ const PR_STATE_LABEL: Record<GitPullRequest["state"], string> = { OPEN: "열림"
 const CHECKS_LABEL: Record<GitChecksState, string> = { SUCCESS: "CI 통과", FAILURE: "CI 실패", PENDING: "CI 진행 중" };
 const CHECKS_BADGE: Record<GitChecksState, string> = { SUCCESS: "badge-ok", FAILURE: "badge-bad", PENDING: "badge-warn" };
 
-/** 위 막대와 패널이 함께 쓰는 PR 표시이다. 실패한 CI 는 빨간색이다. */
+/** 위 막대와 패널이 함께 쓰는 PR 표시이다. 충돌과 실패한 CI 는 빨간색이다. */
 export function pullRequestBadgeClass(pullRequest: GitPullRequest): string {
-  return pullRequest.checks === "FAILURE" ? "badge badge-bad" : pullRequest.state === "OPEN" ? "badge badge-ok" : "badge";
+  return pullRequest.checks === "FAILURE" || (pullRequest.state === "OPEN" && pullRequest.conflict) ? "badge badge-bad" : pullRequest.state === "OPEN" ? "badge badge-ok" : "badge";
 }
 
 function PullRequestLine({ pullRequest, onOpenUrl }: { pullRequest: GitPullRequest; onOpenUrl(url: string): void }) {
@@ -156,6 +156,7 @@ function PullRequestLine({ pullRequest, onOpenUrl }: { pullRequest: GitPullReque
       <span className={pullRequestBadgeClass(pullRequest)}>PR #{pullRequest.number}</span>
       <span className="branch-pr-title">{pullRequest.title}</span>
       <span className="badge">{pullRequest.isDraft && pullRequest.state === "OPEN" ? "초안" : PR_STATE_LABEL[pullRequest.state]}</span>
+      {pullRequest.state === "OPEN" && pullRequest.conflict && <span className="badge badge-bad" title={`${pullRequest.baseBranch} 와 충돌합니다. 고칠 때까지 GitHub 가 검사를 시작하지 않습니다`}>충돌</span>}
       {pullRequest.checks && <span className={`badge ${CHECKS_BADGE[pullRequest.checks]}`}>{CHECKS_LABEL[pullRequest.checks]}</span>}
       <span className="bar-spacer" />
       <button type="button" className="button" onClick={() => onOpenUrl(pullRequest.url)}>

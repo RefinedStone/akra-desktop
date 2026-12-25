@@ -14,12 +14,14 @@ import { isRemoteExecution } from "../session/akraExecution";
 import { useDesktopStore } from "../session/desktopStore";
 import { showsLocalConversation, useLocalStore } from "../session/localConversation";
 import { openTerminal, toast, useUiStore } from "../session/uiStore";
+import { addToDraft } from "./addToDraft";
 import { type ActionLock, BranchCommits, type BranchState } from "./BranchCommits";
 import { canCommitHere, CommitForm, useCommitRunning } from "./CommitForm";
 import { DiffCounts } from "./DiffView";
 import { setDiffStyle, useDiffStyle } from "./diffStyle";
 import { GitHubHandoff } from "./GitHubHandoff";
 import { deliveryProgress } from "./deliveryProgress";
+import { appendText } from "./quote";
 import type { ThreadVerification } from "./threadVerification";
 import { ReviewFolders } from "./ReviewFolders";
 import { useUnreadOnly } from "./unreadOnly";
@@ -356,6 +358,10 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
     nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("push")}>push 버튼으로 이동</button>;
   } else if (next?.id === "pr" && progress?.prAvailable) {
     nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("pr")}>PR 만들기 버튼으로 이동</button>;
+  } else if (next?.id === "merge" && next.state === "blocked" && progress?.pr && result?.ok) {
+    const { number, baseBranch } = progress.pr, { branch } = result;
+    nextAction = <button type="button" className="button" onClick={() => addToDraft(appendText,
+      `${cwd} 의 ${branch} 브랜치가 PR #${number} 의 대상 브랜치 ${baseBranch} 와 충돌합니다. origin 에서 ${baseBranch} 를 새로 가져와 합치고 충돌을 고쳐 주세요. push 는 하지 마세요.`)}>충돌 고치기를 초안에 넣기</button>;
   } else if ((next?.id === "merge" || (next?.state === "blocked" && !canHandOff)) && prUrl) {
     nextAction = <button type="button" className="button" onClick={() => onOpenUrl(prUrl)}>GitHub에서 PR 열기</button>;
   }
@@ -390,7 +396,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
         </div>}
         {canHandOff && <GitHubHandoff key={JSON.stringify([threadId, cwd, navigationRevision, prUrl, headOid, tree.generation, next?.state === "blocked"])}
           github={window.akra.github} threadId={threadId} cwd={cwd} prUrl={prUrl} headOid={headOid}
-          navigationRevision={navigationRevision} showChecks={next?.state === "blocked"} />}
+          navigationRevision={navigationRevision} showChecks={next?.id === "checks" && next.state === "blocked"} />}
       </div>}
       {failure && (
         <div className="error diff-hint" data-testid="working-tree-error">

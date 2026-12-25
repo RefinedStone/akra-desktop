@@ -99,18 +99,18 @@ describe("branch summary in a real repository", () => {
     const run: GhRunner = async (args) => {
       calls.push(args);
       return JSON.stringify([
-        { number: 7, title: "Add x", url: "https://github.com/sample/widgets/pull/7", state: "OPEN", isDraft: true, baseRefName: "release", headRefOid: "a".repeat(40), statusCheckRollup: [{ status: "COMPLETED", conclusion: "FAILURE" }] },
+        { number: 7, title: "Add x", url: "https://github.com/sample/widgets/pull/7", state: "OPEN", isDraft: true, baseRefName: "release", headRefOid: "a".repeat(40), statusCheckRollup: [{ status: "COMPLETED", conclusion: "FAILURE" }], mergeable: "CONFLICTING" },
       ]);
     };
 
     const summary = await readBranchSummary(root, false, run);
-    expect(calls).toEqual([["pr", "list", "--repo", "sample/widgets", "--head=feat/x", "--state", "all", "--limit", "5", "--json", "number,title,url,state,isDraft,baseRefName,headRefOid,statusCheckRollup,isCrossRepository"]]);
+    expect(calls).toEqual([["pr", "list", "--repo", "sample/widgets", "--head=feat/x", "--state", "all", "--limit", "5", "--json", "number,title,url,state,isDraft,baseRefName,headRefOid,statusCheckRollup,isCrossRepository,mergeable"]]);
     expect(summary).toMatchObject({
       ok: true,
       repository: "sample/widgets",
       base: "origin/release",
       headOid: git("rev-parse", "HEAD").trim(),
-      pullRequest: { number: 7, title: "Add x", state: "OPEN", isDraft: true, baseBranch: "release", headOid: "a".repeat(40), checks: "FAILURE" },
+      pullRequest: { number: 7, title: "Add x", state: "OPEN", isDraft: true, baseBranch: "release", headOid: "a".repeat(40), checks: "FAILURE", conflict: true },
       pullRequestError: null,
     });
     if (!summary.ok) return;

@@ -14,7 +14,7 @@ const LOG_FIELDS = 5;
 const LOG_FORMAT = "--format=%H%x00%h%x00%ct%x00%an%x00%s";
 /** 같은 브랜치의 PR 을 다시 묻지 않는 시간이다. 파일을 스테이지할 때마다 gh 를 부르지 않게 한다. */
 const PULL_REQUEST_CACHE_MS = 60_000;
-const PULL_REQUEST_FIELDS = "number,title,url,state,isDraft,baseRefName,headRefOid,statusCheckRollup,isCrossRepository";
+const PULL_REQUEST_FIELDS = "number,title,url,state,isDraft,baseRefName,headRefOid,statusCheckRollup,isCrossRepository,mergeable";
 
 /** `origin` 주소에서 GitHub 의 `owner/name` 을 읽는다. GitHub 가 아니면 null 이다. */
 export function parseGitHubRemote(url: string): string | null {
@@ -69,6 +69,7 @@ export function parsePullRequest(output: string): GitPullRequest | null {
     baseBranch: String(raw.baseRefName ?? ""),
     ...(typeof raw.headRefOid === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(raw.headRefOid) ? { headOid: raw.headRefOid } : {}),
     checks: checksRollup(raw.statusCheckRollup),
+    ...(raw.mergeable === "CONFLICTING" ? { conflict: true } : {}),
   };
 }
 

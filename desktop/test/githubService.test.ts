@@ -134,6 +134,14 @@ describe("hand-off prompt", () => {
     expect(hidden).toContain("(읽은 검사 중에는 없습니다. PR 에서 확인하세요.)\n(검사 2개 중 앞의 1개만");
   });
 
+  it("asks to fix the conflict first, because GitHub starts no check for a PR in conflict", () => {
+    const node = { number: 7, url: "https://github.com/acme/app/pull/7", title: "t", mergeable: "CONFLICTING", baseRefName: "dev" };
+    const mine = (mergeable: string) => parseSummary(JSON.stringify({ data: { viewer: { pullRequests: { nodes: [{ ...node, mergeable }] } } } })).myPullRequests[0]!.conflict;
+    expect([mine("CONFLICTING"), mine("MERGEABLE"), mine("UNKNOWN")]).toEqual([true, false, false]);
+    const prompt = reviewPrompt(JSON.stringify({ data: { repository: { pullRequest: node } } }));
+    expect(prompt.split("\n")[0]).toBe("다음 PR 의 대상 브랜치 dev 와의 충돌을 고쳐 주세요. origin 에서 새로 가져와 합치세요.");
+  });
+
   it("says when a thread or the PR has more than one page", () => {
     const json = JSON.stringify({
       data: {
