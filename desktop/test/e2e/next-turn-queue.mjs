@@ -105,6 +105,12 @@ try {
   await page.getByTestId("composer-send").filter({ hasText: "지금 보내기" }).waitFor();
   await page.getByTestId("composer-input").fill("할 일이 없을 때");
   if (await page.getByTestId("composer-queue").count() !== 0) throw new Error("an idle thread has one way to send");
+  // macOS 는 ⌘ 를 누른 채 뗀 Enter 의 keyup 을 보내지 않는다. 한글 조합을 끝낸 ⌘+Enter 다음의 것은 보내야 한다.
+  await page.getByTestId("composer-input").evaluate((input) => {
+    const bubble = { bubbles: true, cancelable: true };
+    input.dispatchEvent(new KeyboardEvent("keydown", { ...bubble, key: "Process", code: "Enter", keyCode: 229, isComposing: true, metaKey: true }));
+    input.dispatchEvent(new KeyboardEvent("keyup", { ...bubble, key: "Meta", code: "MetaLeft" }));
+  });
   await page.getByTestId("composer-input").press("Control+Enter");
   for (let wait = 0; wait < 50 && requests.length < 2; wait += 1) await page.waitForTimeout(100);
   await page.waitForTimeout(300);
