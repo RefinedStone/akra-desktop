@@ -457,6 +457,15 @@ function findRanges(root: HTMLElement, needle: string): Range[] {
   return ranges;
 }
 
+/** 찾은 글이 넓은 표나 코드의 옆에 숨어 있으면 그 안을 스크롤해서 보인다. */
+function showSideways(range: Range, root: HTMLElement): void {
+  for (let box = range.startContainer.parentElement; box && box !== root; box = box.parentElement) {
+    if (box.scrollWidth <= box.clientWidth || getComputedStyle(box).overflowX !== "auto") continue;
+    const found = range.getBoundingClientRect(), view = box.getBoundingClientRect();
+    if (found.left < view.left || found.right > view.right) box.scrollLeft += (found.left - view.left - view.width / 2) / box.currentCSSZoom;
+  }
+}
+
 /**
  * 스레드별로 이 창이 기억하는 것이다 (#2843). 창의 메모리에만 있다.
  * - position: 보던 자리(그 턴 안의 위치). 맨 아래를 보고 있었으면 null 이고, 다시 열면 맨 아래로 간다.
@@ -696,8 +705,12 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   matchCount.current = matches.length;
   const matchAt = Math.max(0, matches.findIndex((index) => turns[index]?.id === foundTurnId));
   const currentTurn = matches[matchAt];
-  /** 지금 턴 안의 첫 표시이다. 턴을 아직 그리지 않았으면 null 이다. */
-  const firstMatch = useRef<Range | null>(null);
+  /** 지금 턴 안에 있는 표시의 수와, 그중 지금 자리이다. 자리가 -1 이면 마지막이다. 글에만 있고 화면에 없는 문법 글자는 세지 않는다. */
+  const [hits, setHits] = useState(0);
+  const [hit, setHit] = useState(0);
+  const hitAt = hit < 0 ? hits - 1 : Math.min(hit, hits - 1);
+  /** 지금 자리의 표시이다. 턴을 아직 그리지 않았으면 null 이다. */
+  const foundRange = useRef<Range | null>(null);
   const reveals = useRef(0);
   /** 찾은 자리로 옮기는 중이다. 이때의 스크롤은 사람이 위로 올린 것이 아니므로 이전 턴을 읽지 않는다. */
   const revealing = useRef(false);
@@ -739,8 +752,11 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     };
     requestAnimationFrame(step);
   };
-  /** 찾은 턴 안의 첫 표시가 화면 밖이면 가운데로 옮긴다. 문단은 화면보다 길 수 있으므로 문단이 아니라 글자를 본다. */
-  const revealMatch = () => reveal(() => firstMatch.current?.getBoundingClientRect(),
+  /** 지금 자리의 표시가 화면 밖이면 가운데로 옮긴다. 문단은 화면보다 길 수 있으므로 문단이 아니라 글자를 본다. */
+  const revealMatch = () => reveal(() => {
+    if (foundRange.current && scrollRef.current) showSideways(foundRange.current, scrollRef.current);
+    return foundRange.current?.getBoundingClientRect();
+  },
     (rect, view) => (rect.top < view.top || rect.bottom > view.bottom ? rect.top - view.top - view.height / 2 : 0));
   /** 마지막 답의 시작을 보인다. 답이 화면에 모두 들어오면 맨 아래에 그대로 있는다. */
   const revealAnswer = () => {
@@ -762,14 +778,25 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     else virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
   }, [totalSize]);
 
-  const goToMatch = (position: number) => {
+  const goToMatch = (position: number, startHit = 0) => {
     if (matches.length === 0) return;
     const next = (position + matches.length) % matches.length;
     const index = matches[next];
     if (index === undefined) return;
     setFoundTurnId(turns[index]?.id ?? null);
+    setHits(0);
+    setHit(startHit);
     followBottom.current = false;
     virtualizer.scrollToIndex(index, { align: "start" });
+    revealMatch();
+  };
+  /** 같은 턴 안의 다음 표시로 간다. 그 턴에 더 없으면 다음 턴으로 간다. */
+  const goToHit = (step: 1 | -1) => {
+    const next = hitAt + step;
+    if (next < 0 || next >= hits || currentTurn === undefined) { goToMatch(matchAt + step, step < 0 ? -1 : 0); return; }
+    setHit(next);
+    followBottom.current = false;
+    if (!foundRange.current) virtualizer.scrollToIndex(currentTurn, { align: "start" });
     revealMatch();
   };
   const goToMatchRef = useRef(goToMatch);
@@ -809,7 +836,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     if (typeof CSS === "undefined" || !("highlights" in CSS)) return;
     const needle = query.trim().toLowerCase();
     const root = scrollRef.current;
-    firstMatch.current = null;
+    foundRange.current = null;
     if (!findOpen || needle.length === 0 || !root) {
       CSS.highlights.delete(FIND_ALL);
       CSS.highlights.delete(FIND_CURRENT);
@@ -820,9 +847,11 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     for (const row of root.querySelectorAll<HTMLElement>(".turn-row")) {
       (Number(row.dataset.index) === currentTurn ? current : others).push(...findRanges(row, needle));
     }
-    CSS.highlights.set(FIND_ALL, new Highlight(...others));
-    CSS.highlights.set(FIND_CURRENT, new Highlight(...current));
-    firstMatch.current = current[0] ?? null;
+    const found = current.at(Math.min(hit, current.length - 1));
+    foundRange.current = found ?? null;
+    if (current.length > 0) setHits(current.length);
+    CSS.highlights.set(FIND_ALL, new Highlight(...others, ...current.filter((range) => range !== found)));
+    CSS.highlights.set(FIND_CURRENT, found ? new Highlight(found) : new Highlight());
   });
   useEffect(
     () => () => {
@@ -959,13 +988,13 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
               if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 if (matches.length === 0) void findInOlder();
-                else goToMatch(matchAt + (event.shiftKey ? -1 : 1));
+                else goToHit(event.shiftKey ? -1 : 1);
               }
             }}
             data-testid="find-input"
           />
-          <span className="find-count" data-testid="find-count">
-            {matches.length > 0 ? `턴 ${matchAt + 1}/${matches.length}` : unreadOlder ? `최근 ${turns.length}턴에 없음` : query.trim() ? "없음" : ""}
+          <span className="find-count" data-testid="find-count" title={matches.length > 0 && hits > 1 ? `이 턴에 ${hits}개가 있습니다` : undefined}>
+            {matches.length > 0 ? `턴 ${matchAt + 1}/${matches.length}${hits > 1 ? ` · ${hitAt + 1}/${hits}` : ""}` : unreadOlder ? `최근 ${turns.length}턴에 없음` : query.trim() ? "없음" : ""}
           </span>
           {unreadOlder && (
             <button type="button" className="ghost" title={olderError ?? "아직 읽지 않은 이전 턴을 읽으며 찾습니다"} disabled={findingOlder} data-testid="find-older"
@@ -977,10 +1006,10 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
               {findingOlder ? "이전 턴에서 찾는 중…" : olderError ? "읽지 못함 · 다시 시도" : "이전 턴에서 찾기"}
             </button>
           )}
-          <button type="button" className="ghost" title="이전 (⇧⏎)" onClick={() => goToMatch(matchAt - 1)} disabled={matches.length === 0}>
+          <button type="button" className="ghost" title="이전 (⇧⏎)" onClick={() => goToHit(-1)} disabled={matches.length === 0}>
             이전
           </button>
-          <button type="button" className="ghost" title="다음 (⏎)" onClick={() => goToMatch(matchAt + 1)} disabled={matches.length === 0}>
+          <button type="button" className="ghost" title="다음 (⏎)" onClick={() => goToHit(1)} disabled={matches.length === 0}>
             다음
           </button>
           <button type="button" className="icon-button" title="닫기 (esc)" onClick={() => useUiStore.setState({ findOpen: false })}>

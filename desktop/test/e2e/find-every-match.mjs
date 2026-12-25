@@ -1,0 +1,97 @@
+// 화면 시험: 대화에서 찾기는 한 턴 안의 모든 자리를 차례로 보인다. 넓은 표와 긴 코드 줄의 옆에 숨은 글도 보인다.
+// 가짜 Gateway 만 쓰고 턴을 보내지 않는다.
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const userData = await mkdtemp(join(tmpdir(), "akra-find-every-"));
+const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+const paragraphs = (count) => Array.from({ length: count }, (_, index) => `${index + 1}번째 문단입니다. 창보다 긴 답을 만들려고 넣은 글입니다.`).join("\n\n");
+const turn = (id, answer) => ({ id, status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [
+  { type: "userMessage", id: `${id}-u`, content: [{ type: "text", text: `${id} 부탁`, text_elements: [] }] }, { type: "agentMessage", id: `${id}-a`, text: answer, phase: "final_answer" }] });
+const wideTable = `|${Array.from({ length: 14 }, (_, i) => ` 열이름${i} |`).join("")}\n|${" --- |".repeat(14)}\n|${Array.from({ length: 13 }, (_, i) => ` value_number_${i} |`).join("")} 바늘 |`;
+const turns = [
+  turn("첫째", `바늘 하나\n\n${paragraphs(30)}\n\n바늘 둘\n\n${paragraphs(30)}\n\n바늘 셋`),
+  turn("둘째", `${wideTable}\n\n${paragraphs(20)}\n\n\`\`\`\n${"x".repeat(400)} 바늘\n\`\`\``),
+  turn("셋째", `바늘 끝\n\n${paragraphs(30)}`),
+];
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method, params) {
+    if (method === "thread/list") return { result: { data: params.archived ? [] : [{ ...listed, id: "find", name: "찾을 대화" }], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, id: "find", name: "찾을 대화", turns: [] } } };
+    if (method === "thread/turns/list") return { result: { data: [...turns].reverse(), nextCursor: null, backwardsCursor: null } };
+    return undefined;
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(15_000);
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await page.getByTestId("thread-entry").filter({ hasText: "찾을 대화" }).click();
+  await page.locator(".user-message").filter({ hasText: "셋째 부탁" }).waitFor();
+  const input = page.getByTestId("composer-input");
+  await input.press("ControlOrMeta+f");
+  const find = page.getByTestId("find-input");
+
+  /** 지금 자리가 하나이고, 대화와 그 안의 스크롤 상자에서 모두 보일 때까지 기다린다. 둘레의 글을 준다. */
+  const seen = async (count) => {
+    await page.getByTestId("find-count").filter({ hasText: new RegExp(`^${count}$`) }).waitFor();
+    return (await page.waitForFunction(() => {
+      const ranges = [...CSS.highlights.get("akra-find-current") ?? []];
+      if (ranges.length !== 1) return false;
+      const found = ranges[0].getBoundingClientRect();
+      for (let box = ranges[0].startContainer.parentElement; box; box = box.parentElement) {
+        if (!["auto", "scroll"].includes(getComputedStyle(box).overflowX)) continue;
+        const view = box.getBoundingClientRect();
+        if (found.left < view.left - 1 || found.right > view.right + 1 || found.top < view.top - 1 || found.bottom > view.bottom + 1) return false;
+      }
+      return ranges[0].startContainer.textContent.trim().slice(-5);
+    })).jsonValue();
+  };
+  await find.fill("바늘");
+  assert.equal(await seen("턴 1/3 · 1/3"), "바늘 하나");
+  await find.press("Enter");
+  assert.equal(await seen("턴 1/3 · 2/3"), "바늘 둘");
+  await find.press("Enter");
+  assert.equal(await seen("턴 1/3 · 3/3"), "바늘 셋");
+  console.log("PASS Enter goes to each place in one turn");
+
+  await find.press("Enter");
+  assert.equal(await seen("턴 2/3 · 1/2"), "바늘");
+  await find.press("Enter");
+  assert.match(await seen("턴 2/3 · 2/2"), /바늘$/);
+  console.log("PASS a place at the side of a wide table and of a long line of code comes into view");
+
+  await find.press("Enter");
+  assert.equal(await seen("턴 3/3"), "바늘 끝");
+  await find.press("Enter");
+  assert.equal(await seen("턴 1/3 · 1/3"), "바늘 하나");
+  await find.press("Shift+Enter");
+  assert.equal(await seen("턴 3/3"), "바늘 끝");
+  await find.press("Shift+Enter");
+  assert.match(await seen("턴 2/3 · 2/2"), /바늘$/);
+  await page.getByRole("button", { name: "이전", exact: true }).click();
+  assert.equal(await seen("턴 2/3 · 1/2"), "바늘");
+  // 손으로 멀리 올려 그 턴이 화면에서 사라져도 다음 자리로 돌아온다.
+  await page.getByTestId("conversation").evaluate((element) => { element.scrollTop = 0; });
+  await page.getByRole("button", { name: "다음", exact: true }).click();
+  assert.match(await seen("턴 2/3 · 2/2"), /바늘$/);
+  console.log("PASS Shift+Enter goes back, and the ends join");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(userData, { recursive: true, force: true, maxRetries: 5 });
+}
