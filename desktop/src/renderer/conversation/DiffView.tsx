@@ -107,19 +107,21 @@ export function DiffStyleToggle() {
   );
 }
 
-function DiffFileView({ file, defaultOpen }: { file: DiffFile; defaultOpen: boolean }) {
+function DiffFileView({ file, defaultOpen, oneLine }: { file: DiffFile; defaultOpen: boolean; oneLine: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
+  const nameAt = oneLine ? Math.max(file.path.lastIndexOf("/"), file.path.lastIndexOf("\\")) + 1 : 0;
   return (
     <details className="diff-file" data-testid="diff-file" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>
+      <summary title={file.movePath ? `${file.path} → ${file.movePath}` : file.path}>
         <span className={`diff-kind diff-kind-${file.kind}`}>{file.movePath ? "이동" : KIND_LABEL[file.kind]}</span>
-        <code>{file.path}</code>
+        <code>{file.path.slice(nameAt)}</code>
         {file.movePath && (
           <>
             {" → "}
             <code>{file.movePath}</code>
           </>
         )}
+        {oneLine && <span className="diff-folder muted">{file.path.slice(0, Math.max(nameAt - 1, 0))}</span>}
         <DiffCounts added={file.added} removed={file.removed} />
       </summary>
       {open && <DiffBody file={file} />}
@@ -127,11 +129,12 @@ function DiffFileView({ file, defaultOpen }: { file: DiffFile; defaultOpen: bool
   );
 }
 
-export function DiffFileList({ files, defaultOpen = false }: { files: readonly DiffFile[]; defaultOpen?: boolean }) {
+/** `oneLine` 은 이름과 폴더를 한 줄에 보인다. 폴더가 잘릴 수 있으므로, 경로를 보고 허락하는 곳에는 쓰지 않는다. */
+export function DiffFileList({ files, defaultOpen = false, oneLine = false }: { files: readonly DiffFile[]; defaultOpen?: boolean; oneLine?: boolean }) {
   return (
     <div className="diff-file-list">
       {files.map((file, index) => (
-        <DiffFileView key={`${index}:${file.path}`} file={file} defaultOpen={defaultOpen} />
+        <DiffFileView key={`${index}:${file.path}`} file={file} defaultOpen={defaultOpen} oneLine={oneLine} />
       ))}
     </div>
   );

@@ -104,6 +104,19 @@ try {
   const heights = await card("밖").locator("[data-testid=diff-file] > summary").evaluateAll((all) => all.map((row) => row.getBoundingClientRect().height));
   assert.ok(heights.every((height) => height < 45), `one line for each file: ${heights}`);
   console.log("PASS a narrow window keeps one line for each file");
+
+  // 과정에서 펼친 변경도 이름과 폴더가 한 줄이다. 긴 절대 경로가 대화를 옆으로 늘이지 않는다.
+  const outside = page.locator('[data-turn-id="밖"]');
+  const step = outside.getByTestId("item-file-change");
+  if (!(await step.isVisible())) await outside.getByRole("button", { expanded: false }).filter({ hasText: "파일 변경 1회" }).first().click();
+  if (!(await step.isVisible())) await outside.locator(".activity-summary").click();
+  await step.locator(".step-line").click();
+  const opened = await step.locator("[data-testid=diff-file] > summary").evaluateAll((all) => all.map((row) => ({ name: row.querySelector("code").textContent, title: row.title, height: row.getBoundingClientRect().height })));
+  assert.deepEqual(opened.map(({ name, title }) => [name, title]), [["total.ts", `${other}/src/total.ts`], ["total.md", `${other}/docs/total.md`]]);
+  assert.ok(opened.every(({ height }) => height < 45), JSON.stringify(opened));
+  const extra = await page.getByTestId("conversation").evaluate((element) => [element, ...element.querySelectorAll("*")].filter((each) => /auto|scroll/.test(getComputedStyle(each).overflowX) && each.contains(document.querySelector('[data-turn-id="밖"]'))).map((each) => each.scrollWidth - each.clientWidth));
+  assert.ok(extra.every((width) => width <= 0), `the conversation does not scroll sideways: ${extra}`);
+  console.log("PASS an opened change in the work keeps its path on one line");
 } finally {
   await app?.close();
   await gateway.close();
