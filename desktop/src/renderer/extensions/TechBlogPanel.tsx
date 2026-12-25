@@ -358,8 +358,9 @@ function Editor({ article, edit, working, act, onDone, children }: Omit<ViewProp
   // 원고가 바뀌었으면 고치기 시작한 판으로 보낸다: 서버가 거절하므로 다른 창의 글을 덮어쓰지 않는다.
   const save = () => void act("save", { draft: edit?.text, revision: (changed ? from : article).revision }).then(ok => {
     if (!ok) return;
-    // 저장하는 동안 패널을 다시 열어 더 쓴 글은 지우지 않는다.
-    if (formDraft<Edit>(key)?.text === edit?.text) setFormDraft(key, null);
+    // 저장하는 동안 패널을 다시 열어 더 쓴 글이나, 다른 판에서 새로 쓴 같은 글은 지우지 않는다.
+    const now = formDraft<Edit>(key);
+    if (now?.text === edit?.text && now?.from.revision === edit?.from.revision) setFormDraft(key, null);
     onDone();
   });
   const attach = async () => {
