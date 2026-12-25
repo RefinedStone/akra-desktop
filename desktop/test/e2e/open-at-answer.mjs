@@ -120,7 +120,7 @@ try {
   await page.getByText("watched-1 코드를 찾습니다.").waitFor();
   await frames(3);
   await page.evaluate(() => { window.notes.length = 0; });
-  finish("watched", long("보던 답", 60));
+  finish("watched", `${long("보던 답", 60)}\n\n${"창이 좁아지면 줄이 더 나뉘는 글입니다. ".repeat(40)}`);
   await page.getByText("보던 답의 끝 문장입니다.", { exact: true }).waitFor();
   await frames(4);
   assert.ok(await left() <= 2, "a conversation in view follows the bottom");
@@ -129,6 +129,17 @@ try {
   const noticed = await place("보던 답의 첫 문장입니다.");
   assert.ok(noticed.top >= 0 && noticed.top <= 60, `the notification shows the start of the answer: ${JSON.stringify(noticed)}`);
   console.log("PASS a click on the notification shows the start of the answer");
+
+  // 답의 시작을 본 뒤에 스스로 맨 아래로 갔다. 창의 폭이 바뀌어 글의 높이가 달라져도 답의 시작으로 되돌아가지 않는다.
+  await page.getByTitle("맨 아래로").click();
+  await frames(6);
+  assert.ok(await left() <= 2, "the button goes to the bottom");
+  const height = await conversation.evaluate((element) => element.scrollHeight);
+  await app.evaluate(({ BrowserWindow }) => { const [window] = BrowserWindow.getAllWindows(), [width, high] = window.getContentSize(); window.setContentSize(width - 200, high); });
+  await page.waitForFunction((before) => document.querySelector("[data-testid=conversation]").scrollHeight > before, height, { polling: 100 });
+  await frames(6);
+  assert.ok(await left() <= 2, `the bottom stays when the window gets narrow: ${await left()}`);
+  console.log("PASS the bottom that a person chose stays when the text gets taller");
 
   // 최소화한 창에는 프레임이 오지 않는다. 끝난 턴이 기록에 반영되기 전에 알림을 눌러도 같다.
   await open("hidden");
