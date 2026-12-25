@@ -1427,6 +1427,13 @@ impl PlanningAuthorityPort for SqlitePlanningAuthorityAdapter {
     ) -> Result<()> {
         continuation::validate_before_start(workspace, claim)
     }
+    fn reject_unstarted_worker_continuation(
+        &self,
+        workspace: &str,
+        claim: &PlanningWorkerContinuationClaim,
+    ) -> Result<PlanningWorkerContinuationReceipt> {
+        continuation::reject_unstarted(workspace, claim)
+    }
     fn acknowledge_worker_continuation(
         &self,
         workspace: &str,

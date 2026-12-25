@@ -604,6 +604,8 @@ pub enum PlanningWorkerContinuationRejection {
     InvalidLease,
     PermitUnavailable,
     ContinuationPending,
+    /// The worker failed before it asked for the turn.
+    NotStarted,
 }
 
 impl PlanningWorkerContinuationRejection {
@@ -614,6 +616,7 @@ impl PlanningWorkerContinuationRejection {
             Self::InvalidLease => "invalid_lease",
             Self::PermitUnavailable => "permit_unavailable",
             Self::ContinuationPending => "continuation_pending",
+            Self::NotStarted => "not_started",
         }
     }
 }
@@ -742,7 +745,17 @@ pub trait PlanningAuthorityPort: ParallelModeRuntimeEventLogPort + Send + Sync {
         anyhow::bail!("worker continuation claims are unavailable")
     }
 
-    /// Only a confirmed turn/start ACK can resolve Unknown; the identity must match the sealed lease.
+    /// The process that owns the claim proved that it never asked for the turn. The new generation
+    /// waits for an answer again.
+    fn reject_unstarted_worker_continuation(
+        &self,
+        _workspace_dir: &str,
+        _claim: &PlanningWorkerContinuationClaim,
+    ) -> Result<PlanningWorkerContinuationReceipt> {
+        anyhow::bail!("worker continuation receipts are unavailable")
+    }
+
+    /// Only a confirmed turn/start ACK can accept Unknown; the identity must match the sealed lease.
     fn acknowledge_worker_continuation(
         &self,
         _workspace_dir: &str,

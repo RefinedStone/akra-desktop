@@ -328,6 +328,25 @@ impl ParallelModeTurnService {
             .map_err(|_| "답변 전달의 실행 경계가 바뀌어 전송을 보류했습니다.".to_string())
     }
 
+    /// Call this only when no turn was asked for. Returns the notice for the user.
+    pub(crate) fn reject_unstarted_worker_continuation(
+        &self,
+        workspace: &str,
+        claim: &crate::application::port::outbound::planning_authority_port::PlanningWorkerContinuationClaim,
+    ) -> String {
+        match self
+            .parallel_mode_service
+            .planning_authority
+            .reject_unstarted_worker_continuation(workspace, claim)
+        {
+            Ok(_) => "답변을 보내지 않았습니다. 작업 공간을 보존하고 답변을 다시 기다립니다.",
+            Err(_) => {
+                "답변을 보내지 않은 것을 저장하지 못했습니다. 전달 불명 기록과 작업 공간을 보존합니다."
+            }
+        }
+        .into()
+    }
+
     pub(crate) fn acknowledge_worker_continuation(
         &self,
         workspace: &str,

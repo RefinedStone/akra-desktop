@@ -1,8 +1,19 @@
 use super::*;
-use crate::application::port::outbound::planning_authority_port::PlanningAuthorityPort;
+use crate::application::port::outbound::parallel_agent_worker_port::{
+    ParallelAgentWorkerResumeRequest, ParallelAgentWorkerStartAuthorization,
+};
+use crate::application::port::outbound::planning_authority_port::{
+    PlanningAuthorityPort, PlanningWorkerContinuationClaim, PlanningWorkerContinuationClaimOutcome,
+    PlanningWorkerContinuationDelivery, PlanningWorkerContinuationRejection,
+    PlanningWorkerContinuationRequest, PlanningWorkerQuestionIdentity,
+};
 use crate::application::port::outbound::planning_task_repository_port::{
     PlanningDirectionAuthorityCommit, PlanningTaskAuthorityCommit, PlanningTaskRepositoryPort,
 };
+use crate::application::port::outbound::planning_work_order_repository_port::{
+    PlanningWorkPermit, PlanningWorkPermitBasis, PlanningWorkPermitStage,
+};
+use crate::domain::parallel_mode::ParallelModeSlotLeaseSnapshot;
 use crate::domain::planning::{
     DirectionCatalogDocument, DirectionDefinition, DirectionState, OriginSessionKind,
     PriorityQueueService, QueueIdleConfig, QueueIdlePolicy, TaskActor, TaskAuthorityDocument,
@@ -51,9 +62,18 @@ impl ParallelAgentWorkerPort for AwaitingUserWorker {
     }
 }
 
-#[test]
-fn awaiting_user_terminal_preserves_thread_lease_and_blocks_official_completion_and_delivery() {
-    let workspace = TempGitWorkspace::new("parallel-awaiting-user-terminal");
+struct WaitingWorker {
+    workspace: TempGitWorkspace,
+    authority: Arc<SqlitePlanningAuthorityAdapter>,
+    parallel: ParallelModeService,
+    lease: ParallelModeSlotLeaseSnapshot,
+    outcome: ParallelDispatchWorkerRunResult,
+    archive_calls: Arc<AtomicUsize>,
+}
+
+/// Runs one worker turn that ends with a question to the user.
+fn waiting_worker(name: &str) -> WaitingWorker {
+    let workspace = TempGitWorkspace::new(name);
     let authority = Arc::new(SqlitePlanningAuthorityAdapter::new());
     let planning = test_planning_services(authority.clone());
     planning
@@ -180,6 +200,26 @@ fn awaiting_user_terminal_preserves_thread_lease_and_blocks_official_completion_
         ParallelModeTurnService::new(parallel.clone()),
         planning,
     );
+    WaitingWorker {
+        workspace,
+        authority,
+        parallel,
+        lease,
+        outcome,
+        archive_calls,
+    }
+}
+
+#[test]
+fn awaiting_user_terminal_preserves_thread_lease_and_blocks_official_completion_and_delivery() {
+    let WaitingWorker {
+        workspace,
+        authority,
+        parallel,
+        lease,
+        outcome,
+        archive_calls,
+    } = waiting_worker("parallel-awaiting-user-terminal");
     assert_eq!(
         outcome.worker_event_kind,
         ParallelModeControlPlaneWorkerEventKind::Completed,
@@ -250,5 +290,196 @@ fn awaiting_user_terminal_preserves_thread_lease_and_blocks_official_completion_
     assert_eq!(
         fs::read_to_string(Path::new(&lease.worktree_path).join("waiting-proof.txt")).unwrap(),
         "keep this user-visible work\n"
+    );
+}
+
+/// Fails to resume the thread, before or after the last check in front of the turn.
+struct FailingResumeWorker {
+    asks_for_the_turn: bool,
+}
+
+impl ParallelAgentWorkerPort for FailingResumeWorker {
+    fn run_isolated_new_thread_stream(
+        &self,
+        _request: ParallelAgentWorkerStreamRequest<'_>,
+        _sender: crate::application::port::conversation_stream::ConversationStreamSender,
+    ) -> Result<ConversationTurnTerminalReceipt> {
+        unreachable!("an answer resumes the existing thread")
+    }
+
+    fn run_isolated_resumed_thread_stream(
+        &self,
+        _request: ParallelAgentWorkerResumeRequest<'_>,
+        _sender: crate::application::port::conversation_stream::ConversationStreamSender,
+        start: &dyn ParallelAgentWorkerStartAuthorization,
+    ) -> Result<ConversationTurnTerminalReceipt> {
+        if self.asks_for_the_turn {
+            let _guard = start.acquire()?;
+            return Err(anyhow!("the connection closed after turn/start"));
+        }
+        Err(anyhow!("the app-server did not start"))
+    }
+}
+
+fn claim_answer(waiting: &WaitingWorker) -> PlanningWorkerContinuationClaim {
+    let workspace = waiting.workspace.path();
+    let task = waiting
+        .authority
+        .load_task_authority_snapshot(workspace)
+        .unwrap()
+        .unwrap()
+        .task_authority
+        .tasks
+        .remove(0);
+    let basis = PlanningWorkPermitBasis {
+        delivery_review: None,
+        authorization_epoch: 0,
+        policy_version: "policy-v1".into(),
+        field_hash: "fixture-field-hash".into(),
+        gate_revision: 1,
+        source_sha: waiting
+            .lease
+            .delivery_target
+            .as_ref()
+            .unwrap()
+            .integration_base_commit_sha
+            .clone(),
+    };
+    let permit = PlanningWorkPermit {
+        work_order_id: "order-a".into(),
+        stage: PlanningWorkPermitStage::Dispatch,
+        basis: basis.clone(),
+        requires_human_review: false,
+    };
+    let location = waiting
+        .authority
+        .resolve_authority_location(workspace)
+        .unwrap();
+    let store = rusqlite::Connection::open(location.authority_store_path).unwrap();
+    store
+        .execute(
+            "INSERT INTO planning_work_orders(work_order_id,origin,permits_json)
+             VALUES('order-a','fixture',?1)",
+            [serde_json::to_string(&[permit]).unwrap()],
+        )
+        .unwrap();
+    store
+        .execute(
+            "INSERT INTO planning_work_order_tasks(task_id,work_order_id,ordinal)
+             VALUES('task-a','order-a',0)",
+            [],
+        )
+        .unwrap();
+    store
+        .execute(
+            "INSERT INTO planning_work_order_permit_basis(work_order_id,basis_json)
+             VALUES('order-a',?1)",
+            [serde_json::to_string(&basis).unwrap()],
+        )
+        .unwrap();
+    let lease = &waiting.lease;
+    let request = PlanningWorkerContinuationRequest {
+        authorization_epoch: 0,
+        command_id: "answer-a".into(),
+        work_order_id: "order-a".into(),
+        message: "Approved answer text".into(),
+        question: PlanningWorkerQuestionIdentity {
+            question_id: "question-a".into(),
+            task_id: "task-a".into(),
+            session_key: lease.session_key(),
+            thread_id: "thread-scripted".into(),
+            slot_id: lease.slot_id.clone(),
+            worktree_path: lease.worktree_path.clone(),
+            branch_name: lease.branch_name.clone(),
+            lease_generation: lease.lease_generation.clone().unwrap(),
+            awaiting_task_updated_at: task.updated_at,
+        },
+    };
+    let receipt = waiting
+        .authority
+        .enqueue_worker_continuation(workspace, &request)
+        .unwrap();
+    assert_eq!(receipt.delivery, PlanningWorkerContinuationDelivery::Queued);
+    let outcome = waiting
+        .authority
+        .claim_worker_continuation(workspace, "answer-a", &"c".repeat(64), None)
+        .unwrap();
+    let PlanningWorkerContinuationClaimOutcome::Claimed(claim) = outcome else {
+        panic!("the answer should be claimed: {outcome:?}");
+    };
+    *claim
+}
+
+fn resume_with(
+    waiting: &WaitingWorker,
+    worker: FailingResumeWorker,
+) -> ParallelDispatchWorkerRunResult {
+    let claim = claim_answer(waiting);
+    let mut request = worker_request_with_secret_bodies();
+    request.planning_workspace_directory = waiting.workspace.path().into();
+    request.worktree_directory = claim.lease.worktree_path.clone();
+    request.expected_lease = claim.lease.clone();
+    request.continuation = Some(Box::new(claim));
+    run_parallel_dispatch_worker(
+        request,
+        Arc::new(worker),
+        ParallelModeTurnService::new(waiting.parallel.clone()),
+        test_planning_services(waiting.authority.clone()),
+    )
+}
+
+fn delivery(waiting: &WaitingWorker) -> PlanningWorkerContinuationDelivery {
+    waiting
+        .authority
+        .worker_continuation_receipt(waiting.workspace.path(), "order-a", "answer-a")
+        .unwrap()
+        .unwrap()
+        .delivery
+}
+
+#[test]
+fn an_answer_whose_worker_did_not_start_is_asked_again() {
+    let waiting = waiting_worker("parallel-answer-not-started");
+    let outcome = resume_with(
+        &waiting,
+        FailingResumeWorker {
+            asks_for_the_turn: false,
+        },
+    );
+    assert_eq!(
+        delivery(&waiting),
+        PlanningWorkerContinuationDelivery::RejectedBeforeStart {
+            reason: PlanningWorkerContinuationRejection::NotStarted
+        },
+        "{:?}",
+        outcome.notices
+    );
+    let projection = waiting
+        .authority
+        .load_runtime_projections(waiting.workspace.path())
+        .unwrap();
+    let lease = projection.slot_leases.get(&waiting.lease.slot_id).unwrap();
+    let detail = projection
+        .session_details
+        .iter()
+        .find(|detail| detail.session_key == lease.session_key())
+        .unwrap();
+    assert_eq!(detail.completion_state_label, "awaiting_user");
+}
+
+#[test]
+fn an_answer_that_may_have_started_a_turn_stays_unknown() {
+    let waiting = waiting_worker("parallel-answer-maybe-started");
+    let outcome = resume_with(
+        &waiting,
+        FailingResumeWorker {
+            asks_for_the_turn: true,
+        },
+    );
+    assert_eq!(
+        delivery(&waiting),
+        PlanningWorkerContinuationDelivery::Unknown,
+        "{:?}",
+        outcome.notices
     );
 }

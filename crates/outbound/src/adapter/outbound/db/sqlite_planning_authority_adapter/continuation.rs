@@ -329,6 +329,82 @@ pub(super) fn validate_before_start(
     Ok(())
 }
 
+pub(super) fn reject_unstarted(
+    workspace: &str,
+    claim: &PlanningWorkerContinuationClaim,
+) -> Result<PlanningWorkerContinuationReceipt> {
+    let location =
+        SqlitePlanningAuthorityAdapter::resolve_authority_location_from_workspace(workspace)?;
+    let mut connection = open_authority_connection(&location)?;
+    let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let receipt = reject_unstarted_in_transaction(&tx, claim)?;
+    upsert_authority_metadata(&tx, &location, "last_runtime_projection_commit_at")?;
+    tx.commit()?;
+    Ok(receipt)
+}
+
+/// Keeps the new generation, so late events of the old one stay refused. Its waiting session gives the
+/// question a new identity, and the user gets a new card.
+fn reject_unstarted_in_transaction(
+    tx: &Transaction<'_>,
+    claim: &PlanningWorkerContinuationClaim,
+) -> Result<PlanningWorkerContinuationReceipt> {
+    let mut row = load_claimed(tx, claim)?;
+    let delivery = PlanningWorkerContinuationDelivery::RejectedBeforeStart {
+        reason: PlanningWorkerContinuationRejection::NotStarted,
+    };
+    if row.receipt.delivery == delivery {
+        return Ok(row.receipt);
+    }
+    if row.receipt.delivery != PlanningWorkerContinuationDelivery::Unknown {
+        bail!("a settled worker answer cannot become unstarted");
+    }
+    let mut detail = load_claimed_detail(tx, claim)?;
+    mark_awaiting_user_detail(&mut detail, &Utc::now().to_rfc3339());
+    write_detail(tx, &detail)?;
+    row.receipt.delivery = delivery;
+    save(tx, &row)?;
+    Ok(row.receipt)
+}
+
+/// The stored row of exactly this claim.
+fn load_claimed(
+    connection: &Connection,
+    claim: &PlanningWorkerContinuationClaim,
+) -> Result<StoredContinuation> {
+    let row =
+        load(connection, &claim.request.command_id)?.context("continuation claim disappeared")?;
+    if row.request != claim.request
+        || row.lease.as_ref() != Some(&claim.lease)
+        || row.previous_lease.as_ref() != Some(&claim.previous_lease)
+    {
+        bail!("the stored worker continuation belongs to another claim");
+    }
+    Ok(row)
+}
+
+/// The session of this claim, while the claim still holds its slot.
+fn load_claimed_detail(
+    connection: &Connection,
+    claim: &PlanningWorkerContinuationClaim,
+) -> Result<ParallelModeAgentSessionDetailSnapshot> {
+    let current =
+        load_lease(connection, &claim.lease.slot_id)?.context("continuation lease disappeared")?;
+    if !current.same_generation_as(&claim.lease) {
+        bail!("worker continuation lease changed");
+    }
+    let json: String = connection.query_row(
+        "SELECT content FROM runtime_session_details WHERE session_key=?1",
+        params![claim.lease.session_key()],
+        |row| row.get(0),
+    )?;
+    let detail: ParallelModeAgentSessionDetailSnapshot = serde_json::from_str(&json)?;
+    if detail.thread_id.as_ref() != Some(&claim.request.question.thread_id) {
+        bail!("continuation thread detail changed");
+    }
+    Ok(detail)
+}
+
 pub(super) fn acknowledge(
     workspace: &str,
     claim: &PlanningWorkerContinuationClaim,
@@ -358,7 +434,7 @@ fn acknowledge_in_transaction(
     {
         bail!("worker continuation ACK identity did not match");
     }
-    let mut row = load(tx, &claim.request.command_id)?.context("continuation claim disappeared")?;
+    let mut row = load_claimed(tx, claim)?;
     let delivery = PlanningWorkerContinuationDelivery::Accepted {
         thread_id: thread_id.into(),
         turn_id: turn_id.into(),
@@ -368,12 +444,6 @@ fn acknowledge_in_transaction(
             .clone()
             .context("continuation generation is missing")?,
     };
-    if row.request != claim.request
-        || row.lease.as_ref() != Some(&claim.lease)
-        || row.previous_lease.as_ref() != Some(&claim.previous_lease)
-    {
-        bail!("worker continuation ACK belongs to another claim");
-    }
     if row.receipt.delivery == delivery {
         return Ok(row.receipt);
     }
@@ -383,21 +453,8 @@ fn acknowledge_in_transaction(
     if row.receipt.delivery != PlanningWorkerContinuationDelivery::Unknown {
         bail!("worker continuation ACK cannot replace a settled receipt");
     }
-    let current =
-        load_lease(tx, &claim.lease.slot_id)?.context("continuation lease disappeared")?;
-    if !current.same_generation_as(&claim.lease) {
-        bail!("worker continuation ACK lease changed");
-    }
+    let mut detail = load_claimed_detail(tx, claim)?;
     resume_task_after_ack(tx, location, &claim.request)?;
-    let json: String = tx.query_row(
-        "SELECT content FROM runtime_session_details WHERE session_key=?1",
-        params![claim.lease.session_key()],
-        |row| row.get(0),
-    )?;
-    let mut detail: ParallelModeAgentSessionDetailSnapshot = serde_json::from_str(&json)?;
-    if detail.thread_id.as_deref() != Some(thread_id) {
-        bail!("continuation thread detail changed");
-    }
     detail.state_label = "running".into();
     detail.completion_state_label = "in_progress".into();
     detail.latest_summary = "같은 작업 스레드가 답변을 받았습니다.".into();

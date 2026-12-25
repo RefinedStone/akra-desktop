@@ -4,6 +4,8 @@ use crate::application::port::outbound::parallel_agent_worker_port::ParallelAgen
 use crate::application::port::outbound::planning_authority_port::PlanningWorkerContinuationClaim;
 use crate::domain::parallel_mode::ParallelModeSlotLeaseSnapshot;
 use anyhow::{Context, Result, bail};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) struct WorkerStartAuthorization {
     pub turn: ParallelModeTurnService,
@@ -11,6 +13,8 @@ pub(super) struct WorkerStartAuthorization {
     pub epoch: u64,
     pub lease: ParallelModeSlotLeaseSnapshot,
     pub continuation: Option<Box<PlanningWorkerContinuationClaim>>,
+    /// Set when the worker may ask for the turn. While it is false, no turn started.
+    pub acquired: Arc<AtomicBool>,
 }
 
 impl ParallelAgentWorkerStartAuthorization for WorkerStartAuthorization {
@@ -49,6 +53,7 @@ impl ParallelAgentWorkerStartAuthorization for WorkerStartAuthorization {
         let guard = action.acquire()?;
         self.validate()?;
         guard.validate()?;
+        self.acquired.store(true, Ordering::Release);
         Ok(guard)
     }
 }
