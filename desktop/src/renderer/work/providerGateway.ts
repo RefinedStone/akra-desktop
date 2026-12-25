@@ -144,7 +144,13 @@ class ProviderConnection implements ProviderConnectionBridge {
     if ((await this.legacyStatus()).kind === "pending" && operation?.kind !== "disconnect") return this.migrateLegacy();
     const request = await this.operationTarget();
     if (!request) return this.freshState();
-    return this.mutate("operation", request);
+    try { return await this.mutate("operation", request); }
+    catch (error) {
+      if (!(error instanceof ProviderGatewayError) || error.reason !== "notFound") throw error;
+      // The Gateway never recorded this operation (for example a refused connect), so only the current state is left to read.
+      if (this.pendingOperation?.operationId === request.operationId) this.pendingOperation = undefined;
+      return this.freshState();
+    }
   }
   private async operationTarget(): Promise<CredentialOperationRequest | undefined> {
     const state = await this.current();
