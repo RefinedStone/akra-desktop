@@ -63,7 +63,17 @@ try {
   await focused(page.getByTestId("settings-search"), "opening the settings");
   await page.keyboard.press("Escape");
   await focused(composer, "closing the settings");
-  assert.equal(await composer.inputValue(), "", "the Enter that chose a command does not type a new line in the draft");
+  // 포커스를 가져가지 않는 명령이면 바로 입력창으로 온다. 고른 Enter 가 초안에 줄바꿈을 넣지 않는다.
+  await page.keyboard.press("ControlOrMeta+k");
+  await palette.fill("그래프");
+  await page.getByTestId("palette").locator("li button.selected").filter({ hasText: "그래프" }).waitFor();
+  await page.keyboard.press("Enter");
+  await page.getByTestId("git-graph-panel").waitFor();
+  await focused(composer, "running a command");
+  assert.equal(await composer.inputValue(), "");
+  await page.getByTestId("right-panel").getByRole("button", { name: /닫기/ }).first().click();
+  await page.getByTestId("right-panel").waitFor({ state: "detached" });
+  await focused(composer, "closing the panel that the palette opened");
   console.log("PASS the palette, find, and settings give the focus back to the composer");
 
   await row("둘").click({ button: "right" });
