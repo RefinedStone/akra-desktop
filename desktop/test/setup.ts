@@ -7,4 +7,5 @@ import { vi } from "vitest";
 const WAIT_TIMEOUT_MS = 10_000;
 
 const { waitFor } = vi;
-vi.waitFor = (callback, options) => waitFor(callback, options ?? WAIT_TIMEOUT_MS);
+vi.waitFor = (callback, options) =>
+  waitFor(callback, typeof options === "number" ? options : { timeout: WAIT_TIMEOUT_MS, ...options });
