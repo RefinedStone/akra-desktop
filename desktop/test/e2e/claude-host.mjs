@@ -156,6 +156,7 @@ try {
     { type: "agentMessage", id: "a2", text: `[report](<${report}>)` },
     { type: "commandExecution", id: "c1", command: "ls -a", cwd: thread.cwd, commandActions: [], status: "completed", aggregatedOutput: "a.txt", akraTitle: "List the files" },
     { type: "imageView", id: "i1", path: shot, status: "completed" },
+    { type: "dynamicToolCall", id: "i2", tool: "Read", arguments: { file_path: "/work/src/gone.png" }, status: "failed", success: false, contentItems: [{ type: "inputText", text: "File does not exist." }] },
     { type: "fileChange", id: "f1", status: "completed", changes: [{ path: "a.txt", kind: { type: "update", move_path: null }, diff: "-one\n+two\n" }] },
     { type: "dynamicToolCall", id: "d1", tool: "Grep", arguments: { pattern: "needle", path: "/work/src" }, status: "completed", success: true, contentItems: [{ type: "inputText", text: "a.txt" }] },
   ];
@@ -179,6 +180,9 @@ try {
   await viewed.getByRole("button").first().click();
   check("the picture that Claude read is on the screen",
     await page.waitForFunction(() => document.querySelector(".step-image img")?.naturalWidth === 1, null, { timeout: 10_000 }).then(() => true, () => false));
+  const missed = activity.getByTestId("item-tool").filter({ hasText: "src/gone.png" });
+  await missed.getByRole("button").first().click();
+  check("a picture that Claude could not read keeps the reason", (await missed.innerText()).includes("File does not exist.") && (await missed.locator(".step-image").count()) === 0);
   check("the first prompt names the conversation", await section.getByTestId("remote-thread-entry").filter({ hasText: "hello Claude" }).count() === 1);
   const input = page.getByTestId("composer-input");
   gateway.sendAppServerNotification("akra/claude/promptSuggestion", { ...at, suggestion: "run the tests" }, HOST);
