@@ -504,7 +504,12 @@ export function App() {
   const sidebarOpen = useUiStore((state) => state.sidebarOpen);
   const panel = useUiStore((state) => state.panel);
   const answerDocument = useUiStore((state) => state.answerDocument);
-  const fileCount = useDesktopStore(({ transcript }) => transcript && !isRemoteExecution(transcript.execution) ? threadFiles(transcript.turns, transcript.cwd).length : 0);
+  const remoteHost = useUiStore((state) => state.remoteHost);
+  /** 화면에 있는 대화의 저장소이다. */
+  const shownStore = view === "remote" && remoteHost ? remoteHostStore(remoteHost) : useDesktopStore;
+  /** 파일이 이 PC 에 있는 대화이다. */
+  const shownFiles = view !== "remote" || remoteHost === CLAUDE_HOST ? ANSWER_FILES : undefined;
+  const fileCount = shownStore(({ transcript }) => transcript && shownFiles && !isRemoteExecution(transcript.execution) ? threadFiles(transcript.turns, transcript.cwd).length : 0);
   const overlay = useUiStore((state) => state.overlay);
   useEffect(() => {
     // Replace the hidden panel without dismissing the settings the user is editing.
@@ -561,7 +566,6 @@ export function App() {
   // 사용자가 쓰기를 허용한 호스트는 Dots 와 따로 보이고, 제한된 쓰기만 한다 (plan 37 A2).
   const remoteSessions = useRef(new Map<string, DesktopSession>());
   const remoteAgents = useUiStore((state) => state.remoteAgents);
-  const remoteHost = useUiStore((state) => state.remoteHost);
   const remoteHosts = useDesktopStore(remoteHostKey);
   const accountHost = accountServiceHost(remoteAgents, remoteHosts);
   const writeHostKey = useUiStore((state) => state.remoteWriteHosts.join(","));
@@ -1257,6 +1261,8 @@ export function App() {
   };
   const [documents, setDocuments] = useState<ThreadDocumentsState>({ phase: "idle" });
   const [documentsRefresh, setDocumentsRefresh] = useState(0);
+  // 외부 문서는 이 Gateway 의 스레드에서만 찾는다.
+  const shownDocuments: ThreadDocumentsState = view === "remote" ? { phase: "idle" } : documents;
   const documentsReadAt = useRef(documentsRefresh);
   useEffect(() => {
     if (!openThreadId || !connected) {
@@ -1353,7 +1359,7 @@ export function App() {
       {/* 숨길 때 내리지 않는다. 묶는 기준, 고른 스레드, 스크롤이 남는다. */}
       {sidebarOpen && <div style={{ display: sidebarShown ? "contents" : "none" }}><AreaBoundary area="사이드바"><Slot name="sidebar"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onLoadToolHosts={loadToolHosts} onReloadChats={reloadChats} onReloadRemoteThreads={reloadRemoteThreads} threadActions={threadActions} /></Slot></AreaBoundary></div>}
       <div className="workspace">
-        <Slot name="top-bar"><TopBar sidebarShown={sidebarShown} goalVisible={goalVisible} onNavigate={navigate} onFork={forkOpenThread} tree={tree} documentCount={(documents.phase === "loaded" ? documents.documents.length : 0) + fileCount} changedDocumentCount={documents.phase === "loaded" ? changedCount(documents.documents) : 0} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions} blog={blog} /></Slot>
+        <Slot name="top-bar"><TopBar sidebarShown={sidebarShown} goalVisible={goalVisible} onNavigate={navigate} onFork={forkOpenThread} tree={tree} documentCount={(shownDocuments.phase === "loaded" ? shownDocuments.documents.length : 0) + fileCount} changedDocumentCount={shownDocuments.phase === "loaded" ? changedCount(shownDocuments.documents) : 0} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions} blog={blog} /></Slot>
         <SessionBanner />
         <Toasts />
         <div className={panelMaximized ? "workspace-body with-maximized-panel" : "workspace-body"}>
@@ -1559,10 +1565,10 @@ export function App() {
               }} />}
               {panel === "work" && <WorkTab reviewJobs={delegation} request={gatewayRequest} onHandOff={handOff} onLinearHandOff={handOffLinear} />}
               {panel === "docs" && (
-                <ConversationStoreContext.Provider value={view === "remote" && remoteHost ? remoteHostStore(remoteHost) : useDesktopStore}>
+                <ConversationStoreContext.Provider value={shownStore}>
                   {answerDocument
                     ? <AnswerDocument key={JSON.stringify(answerDocument)} {...answerDocument} files={ANSWER_FILES} onClose={() => useUiStore.setState({ answerDocument: null })} />
-                    : <DocumentsPanel state={documents} files={view !== "remote" || remoteHost === CLAUDE_HOST ? ANSWER_FILES : undefined}
+                    : <DocumentsPanel state={shownDocuments} files={shownFiles}
                       onLoadOlder={async () => (view === "remote" && remoteHost ? remoteSessions.current.get(remoteHost) : session.current)?.loadOlderTurns()}
                       onRefresh={() => setDocumentsRefresh((count) => count + 1)} onOpenChanged={markDocumentRead} />}
                 </ConversationStoreContext.Provider>

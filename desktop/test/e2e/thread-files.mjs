@@ -23,14 +23,17 @@ const turn = (id, question, answer, status = "completed") => ({ id, status, erro
   { type: "userMessage", id: `${id}-u`, clientId: null, content: [{ type: "text", text: question, text_elements: [] }] },
   { type: "agentMessage", id: `${id}-a`, text: answer, phase: "final_answer", questions: null },
 ] });
+// 최근 답이 길어서, 대화가 앞의 턴을 저절로 읽지 않는다.
 const recent = [
   turn("t3", "그림도 주세요", `[주문 화면](<${folder}/8월/order.png>)입니다. 고친 곳은 [app.ts](<${folder}/app.ts:12>)입니다.`),
-  turn("t2", "8월 보고서를 쓰세요", `[8월 보고서](<${folder}/8월/report.md>)와 [시연 영상](8월/demo.mp4)입니다.`),
+  turn("t2", "8월 보고서를 쓰세요", `[8월 보고서](<${folder}/8월/report.md>)와 [시연 영상](8월/demo.mp4)입니다.\n\n${Array.from({ length: 80 }, (_, line) => `줄 ${line}`).join("\n\n")}`),
 ];
 const older = [turn("t1", "7월 보고서를 쓰세요", `[7월 보고서](<${folder}/7월/report.md>)입니다. [초안](<${folder}/8월/report.md>)도 있습니다.`)];
+let failOlder = true;
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, cwd: folder, turns: [] }, cwd: folder } };
+    if (method === "thread/turns/list" && params.cursor && failOlder) return { error: { code: -32000, message: "기록을 읽지 못했습니다" } };
     if (method === "thread/turns/list") return { result: params.cursor ? { data: older, nextCursor: null, backwardsCursor: null } : { data: recent, nextCursor: "older", backwardsCursor: null } };
     return undefined;
   },
@@ -53,16 +56,16 @@ try {
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("item-agent").getByText("주문 화면").waitFor();
 
-  // 대화가 앞의 턴을 저절로 읽었으면 단추가 없다. 두 경우 모두 끝에는 같은 목록이다.
   await clickTool(page, "documents-toggle");
   const groups = () => page.getByTestId("thread-files").evaluateAll((sections) => sections.map((section) => [section.querySelector("h3").textContent, ...[...section.querySelectorAll("li")].map((row) => [...row.children].map((part) => part.textContent).join(" | "))]));
   const more = page.getByTestId("thread-files-older");
   await page.getByTestId("thread-files").first().waitFor();
-  if (await more.count()) {
-    assert.deepEqual((await groups())[0], ["문서 (1)", "8월 보고서 | 8월/report.md"]);
-    await more.click();
-    await more.waitFor({ state: "detached" });
-  }
+  assert.deepEqual((await groups())[0], ["문서 (1)", "8월 보고서 | 8월/report.md"]);
+  await more.click();
+  await page.getByTestId("documents-panel").getByRole("alert").filter({ hasText: "기록을 읽지 못했습니다" }).waitFor();
+  failOlder = false;
+  await more.filter({ hasText: "다시 시도" }).click();
+  await more.waitFor({ state: "detached" });
   assert.deepEqual(await groups(), [
     ["문서 (2)", "8월 보고서 | 8월/report.md", "7월 보고서 | 7월/report.md"],
     ["영상과 소리 (1)", "시연 영상 | 8월/demo.mp4"],
