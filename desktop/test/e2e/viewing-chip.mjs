@@ -26,9 +26,11 @@ const recordings = [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING].
 });
 const { handlers } = graphFixture();
 const sent = [];
+let threadId;
 const gateway = await startFakeGateway(uniqueTestEndpoint(), recordings, { ...handlers, appServer(method, params) {
   if (method !== "turn/start" && method !== "turn/steer") return;
   sent.push(params.input[0].text);
+  threadId = params.threadId;
   return { result: { turn: { id: `received-${sent.length}` }, turnId: params.expectedTurnId } };
 } });
 const env = { ...isolatedGitEnvironment(), AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "profile") };
@@ -72,7 +74,14 @@ try {
   await chip.click();
   assert.equal(await chip.getAttribute("aria-pressed"), "false", "the user can take the location out again");
   await chip.click();
+  const running = (method, status) => gateway.sendAppServerNotification(method, { threadId, turn: { id: "running", status, items: [], error: null, startedAt: 1, completedAt: null, durationMs: null } });
+  running("turn/started", "inProgress");
   assert.equal(await page.getByTestId("composer-queue").isDisabled(), true, "reservation never drops an attached location");
+  await composer.fill("chip on");
+  await composer.press("Control+Enter");
+  await page.getByText("보던 위치를 붙인 글은 예약할 수 없습니다.", { exact: false }).waitFor();
+  running("turn/completed", "completed");
+  await page.getByTestId("composer-queue").waitFor({ state: "detached" });
   const wire = JSON.parse(await send("chip on"));
   assert.equal(wire.instruction, "chip on");
   assert.equal(wire.quotedContext, undefined);

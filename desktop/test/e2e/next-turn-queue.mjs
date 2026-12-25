@@ -65,8 +65,20 @@ try {
   await queued.getByRole("button", { name: "수정", exact: true }).click();
   await queued.getByRole("textbox", { name: "예약 입력 수정" }).fill("수정한 다음 작업");
   await queued.getByRole("button", { name: "수정 저장", exact: true }).click();
-  await page.getByTestId("composer-input").fill("삭제할 예약");
-  await page.getByTestId("composer-queue").click();
+  await page.getByTestId("composer-input").fill("삭제할 예약\n둘째 줄");
+  await page.getByTestId("composer-input").press("Control+Enter");
+  await queued.getByText("다음 턴 예약 2").waitFor();
+  if (await page.getByTestId("composer-input").inputValue() !== "" || requests.length !== 0) throw new Error("Ctrl+Enter must reserve, not steer");
+  if (await page.getByTestId("composer-queue").innerText() !== "끝나면 보내기") throw new Error("the button keeps its name with a reservation");
+  const height = (await queued.boundingBox()).height;
+  if (height > 110) throw new Error(`two reservations take ${height}px`);
+  await page.getByTestId("image-picker").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") });
+  await page.getByTestId("attachment-remove").waitFor();
+  await page.getByTestId("composer-input").fill("이미지와 함께");
+  await page.getByTestId("composer-input").press("Control+Enter");
+  await page.getByText("이미지가 있는 글은 예약할 수 없습니다.", { exact: false }).waitFor();
+  await page.getByTestId("attachment-remove").click();
+  await page.getByTestId("composer-input").fill("");
   await queued.getByRole("button", { name: "삭제", exact: true }).last().click();
   if (!(await queued.textContent()).includes("이 창을 닫으면 지워집니다")) throw new Error("missing memory lifetime notice");
   if (process.env.AKRA_QA_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.AKRA_QA_SCREENSHOT_DIR, "next-turn-queue.png"), animations: "disabled" });
@@ -83,6 +95,13 @@ try {
   if (requests.length !== 1 || requests[0].method !== "turn/start" || requests[0].params.input[0].text !== "턴이 끝난 뒤 저장한 작업") {
     throw new Error("queued input did not dispatch once as a new turn: " + JSON.stringify(requests));
   }
+  gateway.sendAppServerNotification("turn/completed", { threadId: requests[0].params.threadId, turn: { id: "queued-turn", status: "completed", items: [], error: null, startedAt: 1, completedAt: 2, durationMs: 1000 } });
+  await page.getByTestId("composer-send").filter({ hasText: "지금 보내기" }).waitFor();
+  await page.getByTestId("composer-input").fill("할 일이 없을 때");
+  if (await page.getByTestId("composer-queue").count() !== 0) throw new Error("an idle thread has one way to send");
+  await page.getByTestId("composer-input").press("Control+Enter");
+  for (let wait = 0; wait < 50 && requests.length < 2; wait += 1) await page.waitForTimeout(100);
+  if (requests[1]?.method !== "turn/start" || requests[1].params.input[0].text !== "할 일이 없을 때") throw new Error("Ctrl+Enter on an idle thread sends: " + JSON.stringify(requests));
   console.log("PASS reservation/edit/delete waits for completion and starts exactly one synthetic turn");
 } finally {
   await app.evaluate(({ dialog }) => {
