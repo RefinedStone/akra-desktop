@@ -656,13 +656,13 @@ export class DesktopSession {
   }
 
   /** 방금 만든 대화의 첫 메시지이다. 사용자가 그사이 옮겨 열지 않은 대화에도 보낸다. */
-  async sendFirstMessage(threadId: string, text: string): Promise<void> {
+  async sendFirstMessage(threadId: string, text: string, images: readonly string[] = []): Promise<void> {
     if (this.store.getOpenThreadId() === threadId) {
-      await this.sendMessage(text);
+      await this.sendMessage(text, images);
       return;
     }
     this.assertWritable("turn/start");
-    await this.startTextTurn(threadId, text.trim());
+    await this.startTextTurn(threadId, text.trim(), { images, beforeSend: undefined });
   }
 
   async readAuxiliaryUsage(signal?: AbortSignal): Promise<AuxiliaryUsageSnapshot | null> {

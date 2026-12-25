@@ -4,10 +4,8 @@ import { CHATGPT_POC_HOST, type DesktopSession } from "./desktopSession";
 import { remoteHostStore } from "./desktopStore";
 import { attentionNotices, type Goal, type GoalCommand } from "./goalControl";
 import { toast } from "./uiStore";
-import type { ImageAttachment } from "../conversation/imageAttachments";
 
 interface Snapshot {
-  returnImages: { key: string; images: ImageAttachment[] } | null;
   goals: Goal[] | null;
   checkedAt: number;
   offline: string;
@@ -17,7 +15,7 @@ interface Snapshot {
   target: { threadId: string; id: string } | null;
 }
 
-const initial: Snapshot = { goals: null, checkedAt: 0, offline: "", busy: false, editing: null, returnTo: null, returnImages: null, target: null };
+const initial: Snapshot = { goals: null, checkedAt: 0, offline: "", busy: false, editing: null, returnTo: null, target: null };
 export const useGoalFeed = create<Snapshot>(() => initial);
 
 export function refreshGoals() {

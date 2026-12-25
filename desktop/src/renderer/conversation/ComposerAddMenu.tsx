@@ -1,5 +1,5 @@
 // 입력창의 "+" 이다 (plan 47): 파일과 줄, 이미지, 관련 문서를 한곳에서 붙인다. 닫으면 처음 목록으로 돌아간다.
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 
 import { Icon } from "../design/icons";
 import { PopButton } from "../design/PopButton";
@@ -29,13 +29,26 @@ function AddMenuBody({ items, close, chooseImages }: { items: AddMenuItems; clos
   </>;
 }
 
+function ImagePicker({ picker, choose }: { picker: RefObject<HTMLInputElement | null>; choose: AddMenuItems["images"] }) {
+  return <input ref={picker} type="file" accept="image/*" multiple hidden data-testid="image-picker" onChange={(event) => {
+    choose([...(event.target.files ?? [])]);
+    event.target.value = "";
+  }} />;
+}
+
+/** 새 스레드 화면의 것이다. 파일과 줄, 관련 문서는 열린 대화가 있어야 붙일 수 있다. */
+export function AddImageButton({ images, disabled }: { images: AddMenuItems["images"]; disabled: boolean }) {
+  const picker = useRef<HTMLInputElement>(null);
+  return <>
+    <ImagePicker picker={picker} choose={images} />
+    <button type="button" className="icon-button" title="이미지 붙이기" aria-label="이미지 붙이기" disabled={disabled} onClick={() => picker.current?.click()}><Icon name="paperclip" /></button>
+  </>;
+}
+
 export function ComposerAddMenu({ items, disabled }: { items: AddMenuItems; disabled: boolean }) {
   const picker = useRef<HTMLInputElement>(null);
   return <>
-    <input ref={picker} type="file" accept="image/*" multiple hidden data-testid="image-picker" onChange={(event) => {
-      items.images([...(event.target.files ?? [])]);
-      event.target.value = "";
-    }} />
+    <ImagePicker picker={picker} choose={items.images} />
     <PopButton testId="composer-add" title="자료 붙이기" className="icon-button" disabled={disabled} label={<Icon name="plus" />}>
       {(close) => <AddMenuBody items={items} close={close} chooseImages={() => picker.current?.click()} />}
     </PopButton>

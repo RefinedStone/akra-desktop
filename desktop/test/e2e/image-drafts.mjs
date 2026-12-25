@@ -1,0 +1,124 @@
+// 화면 시험: 붙인 이미지는 글의 초안처럼 스레드마다 남고, 새 스레드의 첫 메시지에도 붙는다. 실제 codex 와 턴은 쓰지 않는다 (가짜 Gateway).
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const userData = await mkdtemp(join(tmpdir(), "akra-image-drafts-"));
+const recorded = JSON.parse(JSON.parse((await readFile(fake.THREAD_START_RECORDING, "utf8")).split(/\r?\n/)[1]).text).result.thread;
+const thread = (id) => ({ ...recorded, id, sessionId: id, name: `스레드 ${id}`, turns: [] });
+const starts = [];
+let created = 0;
+let refuseTurn = false;
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method, params) {
+    if (method === "thread/list") return { result: { data: [thread("a"), thread("b")], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: thread(params.threadId) } };
+    if (method === "thread/turns/list") return { result: { data: [], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/start") {
+      created += 1;
+      return { result: { thread: thread(`new-${created}`), model: "m", modelProvider: "openai", serviceTier: null, disabledPluginIds: [], cwd: recorded.cwd, instructionSources: [], approvalPolicy: "untrusted", approvalsReviewer: "user", sandbox: { type: "readOnly", networkAccess: false }, reasoningEffort: "low" } };
+    }
+    if (method === "turn/start") {
+      if (refuseTurn) return { error: { code: -32000, message: "모의 거절" } };
+      starts.push(params);
+      return { result: { turn: { id: `turn-${starts.length}`, itemsView: "full", status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1, items: [] } } };
+    }
+    if (method === "thread/unsubscribe") return { result: { status: "unsubscribed" } };
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(15_000);
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  const composer = page.getByTestId("composer-input");
+  const names = () => page.locator('[data-testid="attachments"] img').evaluateAll((images) => images.map((image) => image.alt));
+  const shows = (expected) => page.waitForFunction((list) => JSON.stringify([...document.querySelectorAll('[data-testid="attachments"] img')].map((image) => image.alt)) === list, JSON.stringify(expected));
+  const open = async (id) => {
+    await page.getByTestId("thread-entry").filter({ hasText: `스레드 ${id}` }).click();
+    await page.locator(".top-title").filter({ hasText: `스레드 ${id}` }).waitFor();
+    await page.locator('[data-testid="composer-input"]:enabled').waitFor();
+  };
+  const give = (event, name) => page.evaluate(([type, file]) => {
+    const png = atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=");
+    const data = new DataTransfer();
+    data.items.add(new File([Uint8Array.from(png, (letter) => letter.charCodeAt(0))], file, { type: "image/png" }));
+    if (type === "paste") document.querySelector('[data-testid="composer-input"]').dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    else document.querySelector("h1").dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+  }, [event, name]);
+
+  await open("a");
+  await composer.fill("a 의 글");
+  await give("paste", "a.png");
+  await shows(["a.png"]);
+  await open("b");
+  assert.deepEqual(await names(), [], "the images stay with their thread");
+  // 읽기가 끝나기 전에 옮겨도 고른 스레드에 붙는다.
+  await page.evaluate(() => {
+    const read = FileReader.prototype.readAsDataURL;
+    FileReader.prototype.readAsDataURL = function (file) {
+      FileReader.prototype.readAsDataURL = read;
+      globalThis.finishRead = () => read.call(this, file);
+    };
+  });
+  await give("paste", "b.png");
+  await open("a");
+  await page.evaluate(() => globalThis.finishRead());
+  assert.equal(await composer.inputValue(), "a 의 글");
+  await shows(["a.png"]);
+  await open("b");
+  await shows(["b.png"]);
+  assert.deepEqual(starts, []);
+  console.log("PASS images wait in the draft of their thread");
+
+  await page.getByTestId("new-thread").first().click();
+  await page.getByTestId("home").waitFor();
+  await give("drop", "home.png");
+  await give("paste", "home2.png");
+  await shows(["home.png", "home2.png"]);
+  if (process.env.SHOT) for (let each = 0; each < 3; each += 1) {
+    await page.waitForTimeout(150);
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    writeFileSync(process.env.SHOT, Buffer.from(png, "base64"));
+  }
+  refuseTurn = true;
+  await composer.fill("이 화면을 고쳐 주세요");
+  await page.getByTestId("composer-send").click();
+  await page.getByText("첫 메시지를 보내지 못했습니다: 모의 거절").waitFor();
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "이 화면을 고쳐 주세요");
+  await shows(["home.png", "home2.png"]);
+  refuseTurn = false;
+  await page.getByTestId("new-thread").first().click();
+  await page.getByTestId("home").waitFor();
+  assert.deepEqual([await composer.inputValue(), await names()], ["", []], "the draft moved to the new thread");
+  console.log("PASS a refused first message keeps its images in the new thread");
+
+  await give("paste", "first.png");
+  await shows(["first.png"]);
+  await composer.fill("새로 시작");
+  await page.getByTestId("composer-send").click();
+  for (let attempt = 0; attempt < 200 && starts.length === 0; attempt += 1) await page.waitForTimeout(50);
+  assert.deepEqual(starts.map(({ threadId, input }) => [threadId, input.map((item) => item.type === "image" ? item.url.slice(0, 22) : item.text)]),
+    [["new-2", ["새로 시작", "data:image/png;base64,"]]]);
+  await page.getByTestId("new-thread").first().click();
+  await page.getByTestId("home").waitFor();
+  assert.deepEqual([await composer.inputValue(), await names()], ["", []]);
+  console.log("PASS the first message of a new thread takes images");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}

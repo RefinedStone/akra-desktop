@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Composer, type ComposerActions } from "../conversation/Composer";
+import type { ImageAttachment } from "../conversation/imageAttachments";
 import { Icon } from "../design/icons";
 import { Picker } from "../design/Picker";
 import { fetchFirstGraphPage, type GitGraphPage, type GitRef } from "../git/gitGraph";
@@ -19,9 +20,9 @@ import { WorkspaceRecovery } from "./WorkspaceRecovery";
 const CHOOSE_FOLDER = "폴더 고르기…";
 const RECENT_COUNT = 5;
 
-type StartIsolated = (cwd: string, baseCommit: string, text: string, isCurrent: () => boolean) => Promise<boolean>;
+type StartIsolated = (cwd: string, baseCommit: string, text: string, images: readonly ImageAttachment[], isCurrent: () => boolean) => Promise<boolean>;
 type WorkspaceStart = {
-  revision: number; cwd: string; branch: string; text: string; cancel(): void;
+  revision: number; cwd: string; branch: string; text: string; imageCount: number; cancel(): void;
   error?: string; retryable?: boolean; retry?: () => void;
 };
 const refKey = (ref: GitRef) => `${ref.kind}:${ref.name}`;
@@ -71,8 +72,8 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
     }
     void onChooseFolder().then((cwd) => cwd && useUiStore.setState({ homeCwd: cwd }));
   };
-  const start: ComposerActions["startThread"] = async (text, acceptRetry) => {
-    if (workspaceMode !== "isolated") return actions.startThread(text);
+  const start: ComposerActions["startThread"] = async (text, images, acceptRetry) => {
+    if (workspaceMode !== "isolated") return actions.startThread(text, images);
     if (!isolated) {
       choose(CHOOSE_FOLDER);
       return false;
@@ -85,7 +86,7 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
       const ui = useUiStore.getState();
       return !cancelled && ui.view === "home" && ui.navigationRevision === navigationRevision && ui.homeCwd === isolated;
     };
-    const attempt: WorkspaceStart = { revision: navigationRevision, cwd: isolated, branch: branch?.name ?? "HEAD", text,
+    const attempt: WorkspaceStart = { revision: navigationRevision, cwd: isolated, branch: branch?.name ?? "HEAD", text, imageCount: images.length,
       cancel() { cancelled = true; setStarting(null); } };
     const run = async (retry = false) => {
       if (!isCurrent()) return false;
@@ -99,7 +100,7 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
           if (!isWorkspaceBaseCommit(tip)) throw new Error("기준으로 쓸 커밋이 없습니다. 기준 브랜치를 다시 고르세요.");
           commit = tip;
         }
-        const accepted = await onStartIsolated(isolated, commit, text, isCurrent);
+        const accepted = await onStartIsolated(isolated, commit, text, images, isCurrent);
         if (isCurrent()) setStarting(null);
         if (retry && accepted) acceptRetry?.();
         return accepted;
@@ -117,7 +118,7 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
   if (starting?.revision === navigationRevision && starting.cwd === isolated) return (
     <section className="conversation" aria-label="새 스레드" data-testid="workspace-start">
       <div className="turn">
-        <div className="user-message">{starting.text}</div>
+        <div className="user-message">{starting.text}{starting.imageCount > 0 && <span className="muted"> 이미지 {starting.imageCount}개</span>}</div>
         <p role={starting.error ? "alert" : "status"}>{starting.error
           ? `${starting.retryable ? "격리 공간을 준비하지 못했습니다." : "스레드 생성 결과를 확인하지 못했습니다."} ${starting.error}`
           : `${folderName(starting.cwd)} · ${starting.branch} 기준 격리 공간 준비 중…`}</p>

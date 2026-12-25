@@ -1,5 +1,6 @@
 // 입력창의 이미지 첨부이다 (#2838). 붙여넣거나 끌어 놓은 이미지를 data URL 로 바꿔 다음 메시지의 `image` 입력으로
-// 보낸다. 첨부는 그 입력창(스레드)의 메모리에만 있고 저장하지 않는다. 차단 목표 확인 후 돌아올 때만 복원한다.
+// 보낸다. 첨부는 초안처럼 스레드마다 이 창의 메모리에 있다. 화면을 옮겨도 남고, 앱을 닫으면 없어진다.
+import { create } from "zustand";
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_IMAGES = 4;
@@ -31,8 +32,34 @@ export function withoutSent(current: readonly ImageAttachment[], sent: readonly 
   return current.filter((image) => !sentIds.has(image.id));
 }
 
+// shortcut: 보내지 않은 이미지는 창을 닫을 때까지 메모리에 있다. 여러 스레드에 큰 이미지를 두어 메모리가 문제가 되면 전체 한도를 둔다.
+/** `reading` 은 읽는 중인 파일의 수이다. 읽는 중인 파일도 첨부 자리를 차지한다. */
+export const useImageDrafts = create<{ images: Record<string, readonly ImageAttachment[]>; reading: Record<string, number> }>(() => ({ images: {}, reading: {} }));
+
+export function changeImages(key: string, change: (current: readonly ImageAttachment[]) => readonly ImageAttachment[]): void {
+  useImageDrafts.setState(({ images }) => ({ images: { ...images, [key]: change(images[key] ?? []) } }));
+}
+
+/** 이미지를 읽어 `key` 의 초안에 붙인다. 읽는 동안 다른 스레드로 옮겨도 고른 스레드에 붙는다. */
+export function attachImages(key: string, files: readonly File[], refuse: (why: string) => void): void {
+  const reading = (change: number) => useImageDrafts.setState((state) => ({ reading: { ...state.reading, [key]: (state.reading[key] ?? 0) + change } }));
+  for (const file of files) {
+    const state = useImageDrafts.getState();
+    const refused = refuseAttachment(file, (state.images[key]?.length ?? 0) + (state.reading[key] ?? 0));
+    if (refused) {
+      refuse(refused);
+      continue;
+    }
+    reading(1);
+    readImage(file).then(
+      (image) => changeImages(key, (current) => [...current, image]),
+      (cause: unknown) => refuse(cause instanceof Error ? cause.message : String(cause)),
+    ).finally(() => reading(-1));
+  }
+}
+
 /** 파일을 data URL 로 읽는다. */
-export function readImage(file: File): Promise<ImageAttachment> {
+function readImage(file: File): Promise<ImageAttachment> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error(`이미지를 읽지 못했습니다: ${file.name}`));
