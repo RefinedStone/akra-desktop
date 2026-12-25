@@ -1194,8 +1194,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   Another file link, or a link to a line, opens the file in VS Code at its line, or shows it in the file manager when VS Code is not
   installed. A link to a png, jpg, gif, or webp image, a video, or a sound opens it in the app at the size of the window;
   the player can start from any place. A file that cannot play says so, and "파일 관리자에서 보기" shows it there.
-  An HTML file opens in the default browser. Folders, programs, `.cmd` and `.bat` files, and office files are only shown
-  in the file manager. A network path is refused, and a
+  An HTML file opens in the default browser. Folders, programs, installers, `.cmd`, `.bat` and `.command` files, and
+  office files are only shown in the file manager. A network path is refused, and a
   missing file gives the reason. A conversation whose files are on another computer shows the name without a link.
   A png, jpg, gif, or webp image of this computer in an answer is drawn up to 320 px high. A click shows it at the size
   of the window with a button for the file manager; a sent image opens the same way. A video is a link that opens the

@@ -15,6 +15,7 @@ it("lists the files of finished answers, the latest first, each once with its la
     turn("2", ["[고친 보고서](/c:/Work/a/report.md) [다른 보고서](C:\\work\\b\\report.md) [**`b.zip`**](b.zip) [폴더](C:/work/out/)"]),
   ];
   expect(shown(turns)).toEqual(["고친 보고서|a/report.md", "다른 보고서|b/report.md", "b.zip|work/b.zip", "폴더|work/out", "그림|shots/one.png"]);
+  expect(shown([turn("1", ["[가](report.md)"]), turn("2", ["[나](./report.md)"]), turn("3", ["[다](out/../report.md)"])])).toEqual(["다|work/report.md"]);
   // Linux 의 파일 이름은 대소문자를 구별한다.
   expect(shown([turn("1", ["[가](/home/A.md) [나](/home/a.md)"])], "/home")).toHaveLength(2);
 });
