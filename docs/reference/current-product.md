@@ -897,8 +897,9 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   person sent from a terminal are also on the screen. The host keeps the images of its own turns in its store.
 - The model and the effort of the next turn are beside the input, as with Codex. Without a choice, a turn uses the values
   that the user saved in the terminal with `/model` and `/effort` (`model` and `modelSettings` in the `settings.json` of
-  Claude Code). A choice holds for that conversation only. If you choose the saved values again, the conversation follows
-  the terminal again. The host gives the values to each turn, because its limits keep Claude from reading the user settings.
+  Claude Code). A choice holds for that conversation only. The first model, "… · 터미널 설정", removes the choice: the
+  conversation follows the terminal again. The host gives only these two settings to each turn, because its limits keep
+  Claude from reading the user settings.
 - `@` finds a file in the folder of the Claude conversation, and a dropped file becomes its path in the text, as with
   Codex. The local Codex app-server does the search.
 - The sidebar marks a Claude conversation like a Codex one: working, waiting for an approval, failed, not read. An OS

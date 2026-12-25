@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use super::input::{Image, UNREAD_IMAGE, UserInput};
 use super::items::{ItemEvent, ItemReader};
-use super::settings::UserDefaults;
+use super::settings::TerminalSettings;
 use super::store::{StoredThread, StoredTurn, ThreadRecord, TurnRecord, TurnStatus};
 use super::wire;
 use crate::domain::parallel_agent_profile::claude_thread_id;
@@ -66,8 +66,8 @@ impl ClaudeRecords {
         }
     }
 
-    pub(super) fn user_defaults(&self) -> UserDefaults {
-        UserDefaults::read(&self.config_dir)
+    pub(super) fn terminal_settings(&self) -> TerminalSettings {
+        TerminalSettings::read(&self.config_dir)
     }
 
     /// 최근에 바뀐 대화부터이다. 자동 실행은 세지 않지만 돌려준다: 이 host 의 대화도 그 안에 있다.

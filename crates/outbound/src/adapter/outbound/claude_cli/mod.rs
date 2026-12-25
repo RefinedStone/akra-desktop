@@ -87,6 +87,8 @@ struct Turn<'a> {
     continuation_permit: Option<PostTurnContinuationPermit>,
     /// 지켜보는 사람이 있을 때만 있다. 없으면 물어야 하는 호출은 거절된다.
     approvals: Option<&'a ApprovalInbox>,
+    /// `--restricted` 인 실행에도 쓸 사용자의 설정이다. 권한을 넓히는 값은 부르는 쪽이 넣지 않는다.
+    user_settings: Option<&'a serde_json::Value>,
 }
 
 impl Turn<'_> {
@@ -278,6 +280,10 @@ impl ClaudeCliWorkerAdapter {
                 });
                 if let Some(approvals) = turn.approvals {
                     approvals.configure(&mut settings)?;
+                }
+                let user = turn.user_settings.and_then(|user| user.as_object());
+                for (name, value) in user.into_iter().flatten() {
+                    settings[name] = value.clone();
                 }
                 args.extend(["--settings".to_string(), settings.to_string()]);
                 args
@@ -628,6 +634,7 @@ impl ParallelAgentWorkerPort for ClaudeCliWorkerAdapter {
                 environment: Vec::new(),
                 continuation_permit: None,
                 approvals: None,
+                user_settings: None,
             },
             &event_sender,
             Some(start_authorization),
@@ -655,5 +662,6 @@ fn new_turn<'a>(request: &ParallelAgentWorkerStreamRequest<'a>) -> Turn<'a> {
         environment: Vec::new(),
         continuation_permit: None,
         approvals: None,
+        user_settings: None,
     }
 }

@@ -206,7 +206,7 @@ impl HostState {
     ) -> RequestResult {
         match method {
             "initialize" => Ok(wire::initialize(&self.home).into()),
-            "model/list" => Ok(self.records.user_defaults().model_list().into()),
+            "model/list" => Ok(self.records.terminal_settings().model_list().into()),
             "thread/list" => Ok(self.list_threads(params).into()),
             "thread/read" => {
                 let include_turns = params["includeTurns"] == Value::Bool(true);
@@ -223,7 +223,7 @@ impl HostState {
             "thread/resume" => {
                 let thread = self.view(thread_id(params)?)?;
                 let include_turns = params["excludeTurns"] != Value::Bool(true);
-                let settings = self.records.user_defaults().resolve(&thread.record);
+                let settings = self.records.terminal_settings().resolve(&thread.record);
                 let session = wire::thread_session(&thread, include_turns, &settings);
                 let id = thread.record.id;
                 let waiting = self.approvals.iter().filter(|known| known.thread_id == id);
@@ -359,9 +359,9 @@ impl HostState {
             chosen_model: None,
             chosen_effort: None,
         };
-        let defaults = self.records.user_defaults();
-        defaults.choose(&mut record, params).map_err(invalid)?;
-        let settings = defaults.resolve(&record);
+        let terminal = self.records.terminal_settings();
+        terminal.choose(&mut record, params).map_err(invalid)?;
+        let settings = terminal.resolve(&record);
         self.store.append(StoreRecord::Thread(record))?;
         self.subscribe(connection, id.clone());
         let thread = self.stored_thread(&id)?;
@@ -407,9 +407,9 @@ impl HostState {
                 "이 대화는 다른 Claude Code (pid {pid}) 에 열려 있습니다. 그쪽을 끝낸 다음 보내세요."
             )));
         }
-        let defaults = self.records.user_defaults();
-        defaults.choose(&mut thread, params).map_err(invalid)?;
-        let settings = defaults.resolve(&thread);
+        let terminal = self.records.terminal_settings();
+        terminal.choose(&mut thread, params).map_err(invalid)?;
+        let settings = terminal.resolve(&thread);
         // 시작하다 멈춘 실행이 그 id 를 이미 썼을 수 있다. `claude` 는 쓴 id 를 새 세션으로 받지 않는다.
         if !thread.session_started {
             thread.session_id = new_uuid();
