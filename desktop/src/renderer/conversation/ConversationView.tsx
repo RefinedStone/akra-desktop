@@ -31,7 +31,7 @@ import { Slot } from "../slots";
 import { Markdown } from "./Markdown";
 import { waitingSteers } from "./steers";
 import type { TurnView } from "./transcript";
-import { CONTINUE_PROMPT, turnInput, turnProblem } from "./turnEnding";
+import { CONTINUE_PROMPT, turnImages, turnInput, turnProblem } from "./turnEnding";
 import { activitySummary, advisoryResult, answerText, foldsWork, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, writtenText } from "./turnBlocks";
 
 const ESTIMATED_TURN_HEIGHT = 320;
@@ -176,6 +176,9 @@ function MessageCopy({ text }: { text: string }) {
     </button>
   );
 }
+
+/** 전에 보낸 글과 이미지(data URL)를 초안에 다시 넣는다. */
+type DraftAgain = (text: string, images?: readonly string[]) => void;
 
 /** 턴을 시작한 질문을 고쳐 새 갈래에서 다시 묻는다. 나눌 수 있는 앞의 턴이 있을 때만 있다. */
 const EditQuestionContext = createContext<{ messageId: string; edit(): void } | null>(null);
@@ -342,44 +345,46 @@ function copyAnswer(turn: TurnView): void {
 }
 
 /** 답 없이 끝난 턴이다. 까닭과 다음 할 일을 말한다. 마지막 턴이면 초안에 넣는 단추를 둔다. 보내지는 않는다. */
-function TurnEnding({ turn, onDraft }: { turn: TurnView; onDraft?: ((text: string) => void) | undefined }) {
+function TurnEnding({ turn, onDraft }: { turn: TurnView; onDraft?: DraftAgain | undefined }) {
   const last = useConversationStore((state) => state.transcript?.turns.at(-1)?.id === turn.id);
   const problem = turnProblem(turn.errorInfo);
   const input = turnInput(turn);
+  const images = turnImages(turn);
   return (
     <div className={turn.status === "failed" ? "turn-ending failed" : "turn-ending"} data-testid="turn-ending">
       <p>{turn.status === "failed" ? "실패했습니다." : "중단했습니다."}{problem && ` ${problem}`}</p>
       {turn.errorMessage && <p className="turn-ending-detail">{turn.errorMessage}</p>}
       {last && onDraft && <div className="turn-ending-actions">
         <button type="button" className="button" title="입력창에 글을 넣습니다. 보내지는 않습니다." onClick={() => onDraft(CONTINUE_PROMPT)}>이어서 하기</button>
-        {input && <button type="button" className="button" title="이 턴에 쓴 글을 입력창에 넣습니다. 이미지와 파일은 다시 붙이세요." onClick={() => onDraft(input)}>입력 다시 쓰기</button>}
+        {(input || images.length > 0) && <button type="button" className="button" title="이 턴에 쓴 글과 이미지를 입력창에 넣습니다. 파일은 다시 붙이세요." onClick={() => onDraft(input, images)}>입력 다시 쓰기</button>}
       </div>}
     </div>
   );
 }
 
 /** 이 턴에 보냈지만 기록에 아직 없는 추가 지시이다. 턴이 끝나도 없으면 모델이 읽지 않은 것이다. */
-function WaitingSteers({ turn, onDraft }: { turn: TurnView; onDraft?: ((text: string) => void) | undefined }) {
+function WaitingSteers({ turn, onDraft }: { turn: TurnView; onDraft?: DraftAgain | undefined }) {
   const steers = useConversationStore(useShallow((state) => waitingSteers(state.steers, state.transcript).filter(({ turnId }) => turnId === turn.id)));
   const remove = useConversationStore((state) => state.removeSteer);
   const running = turn.status === "inProgress";
   return steers.map(({ item }, index) => {
     const input = turnInput({ items: [item] });
+    const images = turnImages({ items: [item] });
     return (
       <div key={item.id} className="steer-waiting" data-testid="steer-waiting">
         {turnBlocks([item]).map((block) => <Block key={block.id} block={block} turnStatus={turn.status} />)}
         {!running && <p>모델이 읽기 전에 턴이 끝났습니다.</p>}
         {running && index === steers.length - 1 && <p>보냈습니다. 모델이 다음 단계에서 읽습니다.</p>}
-        {!running && onDraft && input && (
-          <button type="button" className="button" title="입력창에 글을 넣습니다. 보내지는 않습니다. 이미지와 파일은 다시 붙이세요."
-            onClick={() => { onDraft(input); remove(item.id); }}>입력 다시 쓰기</button>
+        {!running && onDraft && (input || images.length > 0) && (
+          <button type="button" className="button" title="입력창에 글과 이미지를 넣습니다. 보내지는 않습니다. 파일은 다시 붙이세요."
+            onClick={() => { onDraft(input, images); remove(item.id); }}>입력 다시 쓰기</button>
         )}
       </div>
     );
   });
 }
 
-const Turn = memo(function Turn({ turn, onDraft, onEditQuestion }: { turn: TurnView; onDraft?: ((text: string) => void) | undefined; onEditQuestion?: ((turnId: string) => void) | undefined }) {
+const Turn = memo(function Turn({ turn, onDraft, onEditQuestion }: { turn: TurnView; onDraft?: DraftAgain | undefined; onEditQuestion?: ((turnId: string) => void) | undefined }) {
   const question = useMemo(() => {
     const message = onEditQuestion && turnInput(turn) && turn.items.find((item) => item.type === "userMessage");
     return message ? { messageId: message.id, edit: () => onEditQuestion!(turn.id) } : null;
@@ -462,6 +467,7 @@ const threadViewMemory = new Map<string, ThreadViewMemory>();
 export interface ForkFrom {
   lastTurnId: string;
   draft?: string;
+  images?: readonly string[];
 }
 
 interface ConversationViewProps {
@@ -471,8 +477,8 @@ interface ConversationViewProps {
   onDraftTask?(source: TaskDraftSource): void;
   /** 고른 글을 입력창 초안에 인용으로 붙인다 (#2842). 입력창이 없는 대화(원격)에는 주지 않는다. */
   onQuote?(text: string): void;
-  /** 글을 입력창 초안에 그대로 붙인다. 보내지 않는다. 보낼 수 없는 대화에는 주지 않는다. */
-  onDraft?: ((text: string) => void) | undefined;
+  /** 글과 보냈던 이미지를 입력창 초안에 그대로 붙인다. 보내지 않는다. 보낼 수 없는 대화에는 주지 않는다. */
+  onDraft?: DraftAgain | undefined;
   /** 이 대화를 분기한다 (#2625). `from` 이 없으면 마지막으로 끝난 턴까지이다. 분기할 수 없는 대화에는 주지 않는다. */
   onFork?(from?: ForkFrom): void;
   /** 모델의 묻기에 답을 보낸다 (plan 36 §5.7). 보낼 수 없는 대화(원격)에는 주지 않는다. */
@@ -552,7 +558,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
   const editQuestion = useCallback((turnId: string) => {
     const read = conversationStore.getState().transcript?.turns ?? [];
     const at = read.findIndex(({ id }) => id === turnId);
-    if (at > 0) onFork?.({ lastTurnId: read[at - 1]!.id, draft: turnInput(read[at]!) });
+    if (at > 0) onFork?.({ lastTurnId: read[at - 1]!.id, draft: turnInput(read[at]!), images: turnImages(read[at]!) });
   }, [conversationStore, onFork]);
   const transcript = useConversationStore((state) => state.transcript);
   const transcriptError = useConversationStore((state) => state.transcriptError);

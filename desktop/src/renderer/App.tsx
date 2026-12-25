@@ -40,7 +40,7 @@ import { pullRequestBadgeClass } from "./conversation/BranchCommits";
 import { deliveryProgress } from "./conversation/deliveryProgress";
 import { Composer, type ComposerActions } from "./conversation/Composer";
 import { ConversationView, type ForkFrom } from "./conversation/ConversationView";
-import { changeImages, hasImages, type ImageAttachment } from "./conversation/imageAttachments";
+import { changeImages, hasImages, type ImageAttachment, reattachImages } from "./conversation/imageAttachments";
 import { isTurnInProgress } from "./conversation/transcript";
 import { useWorkingTree, type WorkingTree, workingTreeCounts, WorkingTreePanel } from "./conversation/WorkingTreePanel";
 import { Icon } from "./design/icons";
@@ -212,6 +212,11 @@ function RemoteComposer({ host, session, openThread, newGoal }: {
 /** 대화 분기 단추의 설명이다 (#2625). 대화 분기는 Git worktree 복제가 아니다. */
 const FORK_HINT = "대화 맥락만 새 대화로 복제합니다. Git 작업 파일과 브랜치는 나뉘지 않고 같은 작업 폴더를 씁니다. 원본 대화는 바뀌지 않습니다.";
 const FORK_RETRY_WARNING = "지난 분기 결과를 확인하지 못했습니다. 사이드바에서 '분기' 표시가 있는 대화를 먼저 확인하세요. 그래도 다시 분기합니까? 같은 대화가 하나 더 생길 수 있습니다.";
+
+function reuseImages(threadId: string, urls: readonly string[] = []): void {
+  const left = reattachImages(threadId, urls);
+  if (left > 0) toast(`이미지 ${left}개는 자리가 없어 붙이지 않았습니다.`);
+}
 
 function forkOutcomeText(outcome: ForkThreadOutcome, from?: ForkFrom): string {
   if (outcome.kind === "opened" && from) return `${from.draft ? "질문 앞까지의 대화로 분기하고, 질문을 입력창에 넣었습니다." : "고른 턴까지의 대화로 분기했습니다."} 그 뒤에 고친 파일은 되돌리지 않습니다.`;
@@ -907,7 +912,9 @@ export function App() {
     }, approvedSnapshot, from?.lastTurnId, (threadId) => {
       // 응답보다 먼저 목록에서 연 갈래에 사용자가 쓴 글은 덮지 않는다.
       const key = threadDraftKey(threadId);
-      if (from?.draft && useUiStore.getState().drafts[key] === undefined) setDraft(key, from.draft);
+      if (!from?.draft || useUiStore.getState().drafts[key] !== undefined || hasImages(threadId)) return;
+      setDraft(key, from.draft);
+      reuseImages(threadId, from.images);
     });
     toast(forkOutcomeText(outcome, from));
   }, []);
@@ -922,7 +929,11 @@ export function App() {
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]')?.focus());
   }, []);
   const quoteIntoDraft = useCallback((text: string) => addToDraft(appendQuote, text), [addToDraft]);
-  const reuseInDraft = useCallback((text: string) => addToDraft(appendText, text), [addToDraft]);
+  const reuseInDraft = useCallback((text: string, images?: readonly string[]) => {
+    const threadId = useDesktopStore.getState().openThreadId;
+    addToDraft(appendText, text);
+    if (threadId) reuseImages(threadId, images);
+  }, [addToDraft]);
   const quoteTerminal = useCallback((text: string) => addToDraft(appendTerminalOutput, text), [addToDraft]);
 
   // 이동 기록에서 뒤나 앞으로 간다 (plan 26 N1). 기록의 자리만 옮기고, 그 항목의 스레드를 연다.

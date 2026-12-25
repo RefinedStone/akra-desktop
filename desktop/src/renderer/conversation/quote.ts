@@ -14,6 +14,7 @@ export function appendQuote(draft: string, text: string): string {
 
 /** 초안을 지우지 않고 그 뒤에 글을 붙인다. */
 export function appendText(draft: string, text: string): string {
+  if (!text) return draft;
   const kept = draft.replace(/\s+$/, "");
   return kept ? `${kept}\n\n${text}` : text;
 }
