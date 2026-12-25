@@ -129,6 +129,7 @@ describe("hand-off prompt", () => {
 
   it("accepts only github.com pull request URLs and passes them as variables", async () => {
     expect(parsePullRequestUrl("https://github.com/acme/app/pull/7")).toEqual({ owner: "acme", name: "app", number: 7 });
+    expect(parsePullRequestUrl("https://github.com/mona_acme/app/pull/7")).toEqual({ owner: "mona_acme", name: "app", number: 7 });
     for (const bad of ["https://github.com/acme/app/issues/7", "https://evil.example/acme/app/pull/7", "https://github.com/a/b/pull/7?x=1", 7]) {
       expect(parsePullRequestUrl(bad)).toBeNull();
     }
@@ -157,6 +158,8 @@ describe("GitHub Project", () => {
     expect(parseProjectRef("sample/1")).toEqual({ owner: "sample", number: 1 });
     expect(parseProjectRef(" https://github.com/users/sample/projects/12/views/3 ")).toEqual({ owner: "sample", number: 12 });
     expect(parseProjectRef("https://github.com/orgs/acme-co/projects/4")).toEqual({ owner: "acme-co", number: 4 });
+    expect(parseProjectRef("mona_acme/2")).toEqual({ owner: "mona_acme", number: 2 });
+    expect(parseProjectRef("https://github.com/users/mona_acme/projects/2")).toEqual({ owner: "mona_acme", number: 2 });
     expect(parseProjectRef("sample/0")).toBeNull();
     expect(parseProjectRef("sample/widgets")).toBeNull();
     expect(parseProjectRef("https://evil.example/users/sample/projects/1")).toBeNull();
