@@ -80,6 +80,22 @@ try {
   await done.getByText("읽지 않음", { exact: true }).waitFor();
   console.log("PASS rows keep their height while the pointer is over the list");
 
+  // 오래된 열린 스레드의 줄은 다른 스레드를 눌러도 포인터가 떠날 때 빠진다. 일이 끝난 줄도 같다.
+  await folder("billing").getByTestId("threads-show-all").click();
+  await folder("billing").getByTestId("thread-entry").filter({ hasText: "작업 39번" }).click();
+  await folder("billing").getByTestId("threads-show-all").click();
+  await page.mouse.move(900, 400);
+  const below = folder("shop").getByTestId("thread-entry").nth(1);
+  await below.hover();
+  const still = await below.boundingBox();
+  assert.ok(still.y > (await folder("billing").getByTestId("thread-entry").filter({ hasText: "작업 39번" }).boundingBox()).y, "the old open thread is above the pointer");
+  await below.click();
+  await folder("shop").locator(".thread.selected").waitFor();
+  assert.deepEqual(await below.boundingBox(), still, "the row that was clicked does not move");
+  await page.mouse.move(900, 400);
+  await folder("billing").getByTestId("thread-entry").filter({ hasText: "작업 39번" }).waitFor({ state: "detached" });
+  console.log("PASS a row that goes away waits until the pointer leaves the list");
+
   await folder("shop").getByTestId("project-toggle").click();
   await folder("shop").getByTestId("thread-entry").first().waitFor({ state: "detached" });
   gateway.sendServerRequest("local", { id: "approval-1", method: "item/commandExecution/requestApproval",
