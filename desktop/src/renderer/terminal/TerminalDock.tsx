@@ -28,9 +28,9 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
   const [activeKey, setActiveKey] = useState<number | null>(null);
   const nextKey = useRef(1);
 
-  const addTab = () => {
+  const addTab = (cwd = threadCwd) => {
     const key = nextKey.current++;
-    setTabs((current) => [...current, { key, cwd: threadCwd, title: threadCwd ? folderName(threadCwd) : "홈", exited: false, selection: null }]);
+    setTabs((current) => [...current, { key, cwd, title: cwd ? folderName(cwd) : "홈", exited: false, selection: null }]);
     setActiveKey(key);
   };
 
@@ -51,10 +51,16 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
     else toast("고른 출력이 없습니다. 다시 고르세요.");
   };
 
-  // 터미널을 열었는데 탭이 없으면 하나를 만든다.
+  const request = useUiStore((state) => state.terminalRequest);
+  const followed = useRef<typeof request>(null);
   useEffect(() => {
-    if (open && tabs.length === 0) addTab();
-  }, [open]); // 열림 상태가 바뀔 때만 본다.
+    if (!open) return;
+    if (request && request !== followed.current) {
+      followed.current = request;
+      const there = tabs.find((tab) => tab.cwd === request.folder && !tab.exited);
+      if (there) setActiveKey(there.key); else addTab(request.folder);
+    } else if (tabs.length === 0) addTab(); // 터미널을 열었는데 탭이 없으면 하나를 만든다.
+  }, [open, request]); // 열거나 폴더를 요청할 때만 본다.
 
   return (
     <section className="terminal-dock" hidden={!open} data-zoom-scope="terminal" data-testid="terminal-dock">
@@ -70,7 +76,7 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
             </button>
           </span>
         ))}
-        <button type="button" className="icon-button" onClick={addTab} title="새 터미널" data-testid="terminal-add">
+        <button type="button" className="icon-button" onClick={() => addTab()} title="새 터미널" data-testid="terminal-add">
           <Icon name="plus" size={14} />
         </button>
         <span className="bar-spacer" />

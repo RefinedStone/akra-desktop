@@ -49,6 +49,8 @@ export interface UiState {
   panelMaximized: boolean;
   reviewLayout: "auto" | "split" | "conversation";
   terminalOpen: boolean;
+  /** 터미널을 보일 폴더의 요청이다. 터미널 영역이 한 번 따른다. */
+  terminalRequest: { readonly folder: string } | null;
   /** 화면을 덮는 창은 한 번에 하나만 열린다. */
   overlay: Overlay | null;
   /** 설정을 열 때 처음 볼 묶음이다. null 이면 맨 위이다. */
@@ -224,6 +226,7 @@ export const useUiStore = create<UiState>((_set, _get, store) => { askBeforeLeav
   reviewLayout: "auto",
   panelMaximized: false,
   terminalOpen: false,
+  terminalRequest: null,
   overlay: null,
   settingsGroup: null,
   findOpen: false,
@@ -440,6 +443,11 @@ export function togglePanel(panel: PanelId): void {
   } else {
     openPanel(panel);
   }
+}
+
+/** 그 폴더의 터미널을 보인다. 전에 연 터미널은 다른 대화의 폴더일 수 있다. */
+export function openTerminal(folder: string): void {
+  set({ terminalOpen: true, terminalRequest: { folder }, overlay: null });
 }
 
 export function toggleTerminal(): void {

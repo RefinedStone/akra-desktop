@@ -50,6 +50,13 @@ delete env.ELECTRON_RUN_AS_NODE;
 let app;
 try {
   app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  // 진짜 터미널을 열지 않는다.
+  await app.evaluate(({ ipcMain }) => {
+    globalThis.terminals = [];
+    ipcMain.removeHandler("akra:terminal-open");
+    ipcMain.handle("akra:terminal-open", (_event, { cwd }) => { globalThis.terminals.push(cwd); return { ok: true, id: globalThis.terminals.length, cwd, shell: "fixture" }; });
+    for (const channel of ["akra:terminal-write", "akra:terminal-resize", "akra:terminal-close"]) ipcMain.removeAllListeners(channel);
+  });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
@@ -75,13 +82,28 @@ try {
   await file("src/total.ts").getByText("more").first().waitFor();
   await file("src/total.ts").getByTestId("git-file-reviewed").click();
   await panel.getByText("검토 1/1", { exact: true }).waitFor();
-  assert.equal(await panel.getByRole("button", { name: "커밋할 터미널 열기" }).count(), 0, "the terminal opens in the work folder");
   if (process.env.AKRA_QA_SCREENSHOT_DIR) {
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
     const shot = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
     await writeFile(join(process.env.AKRA_QA_SCREENSHOT_DIR, "review-folder.png"), Buffer.from(shot, "base64"));
   }
   console.log("PASS a file of that worktree is opened and marked there");
+
+  // 대화의 폴더에서 연 터미널이 있어도, 이 폴더의 터미널에서 커밋한다.
+  const tab = () => page.locator(".terminal-tab.selected").innerText();
+  await page.getByTestId("terminal-toggle").click();
+  await page.getByTestId("terminal-tab").filter({ hasText: "1: shop" }).waitFor();
+  await panel.getByRole("button", { name: "커밋할 터미널 열기" }).click();
+  await page.getByTestId("terminal-tab").filter({ hasText: "2: fix-total" }).waitFor();
+  assert.match(await tab(), /fix-total/);
+  await page.getByTestId("terminal-tab").first().click();
+  await page.waitForFunction(() => document.querySelector(".terminal-tab.selected")?.textContent.includes("shop"));
+  await panel.getByRole("button", { name: "커밋할 터미널 열기" }).click();
+  await page.waitForFunction(() => document.querySelector(".terminal-tab.selected")?.textContent.includes("fix-total"));
+  assert.deepEqual(await app.evaluate(() => globalThis.terminals), [shop, fix], "the terminal of this folder is used again");
+  await page.getByTestId("terminal-toggle").click();
+  await page.getByTestId("terminal-dock").waitFor({ state: "hidden" });
+  console.log("PASS the commit button opens a terminal in the folder of the panel");
 
   // 답의 파일은 대화의 작업 폴더에서 열린다.
   await card.getByRole("button", { name: "변경 패널에서 README.md 열기" }).click();

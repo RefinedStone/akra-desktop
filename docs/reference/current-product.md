@@ -1185,7 +1185,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   It shows 5 files and folds the others. Files outside the work folder come last, under the folder that they share, and
   open like a file link. "변경 검토" opens the "변경" panel on the work folder, or on the Git repository or worktree of the
   outside files. When a conversation changed another repository, the panel has one button for each folder, and the "변경"
-  button in the top bar names the folder. The kernel, line comments, the verification step, and the offer to archive after
+  button in the top bar names the folder. "커밋할 터미널 열기" shows a terminal in that folder, also when a terminal of
+  another folder is open. The kernel, line comments, the verification step, and the offer to archive after
   a merge stay with the work folder of the conversation.
   A table that is wider than the conversation scrolls in its own box. Korean cells break between words, and a long path
   breaks anywhere, so neither moves the conversation sideways.
