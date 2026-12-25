@@ -70,6 +70,8 @@ const THREAD_LIST_LIMIT = 100;
 const ARCHIVED_LIST_LIMIT = 30;
 /** 스레드를 열 때와 "이전 턴 더 보기" 한 번에 읽는 턴 수이다. 가장 큰 실측 스레드에서 10턴은 약 11 MB, 270ms 였다. */
 const TURN_PAGE_SIZE = 10;
+/** 기록의 요약을 읽다가 이만큼 이어서 끊기면 그만둔다. */
+const SUMMARY_DROP_LIMIT = 3;
 /** 첫 턴 전의 새 스레드에 대한 app-server 오류이다 (2026-11-05 실측: `no rollout found for thread id …`). */
 const NO_ROLLOUT_ERROR = /no rollout found/i;
 /**
@@ -309,6 +311,11 @@ export class DesktopSession {
   private renamedThreads = new Map<string, string>();
   // List/resume responses cannot overwrite names learned or edited after the request started.
   private titleRevision = 0;
+  /**
+   * 스레드의 기록을 읽다가 이어서 끊긴 횟수이다. 메시지 하나가 256MB 를 넘으면 접속이 끊긴다. 다시 붙어 같은 것을 청하면 끝없이
+   * 되풀이되므로, 한 번 끊긴 스레드는 요약을 읽는다.
+   */
+  private readonly pageDrops = new Map<string, number>();
   private readonly titleRevisions = new Map<string, number>();
   private readonly pendingThreadRenames = new Map<string, number>();
   private readonly provisionalTitles = new ProvisionalThreadTitles();
@@ -1667,7 +1674,7 @@ export class DesktopSession {
         if (!isCurrent()) {
           return;
         }
-        transcript = prependOlderTurns(transcript, page.data, page.nextCursor);
+        transcript = { ...prependOlderTurns(transcript, page.data, page.nextCursor), ...(this.pageDrops.has(threadId) ? { summaryOnly: true } : {}) };
       }
       // Reconcile the authoritative name only after the complete resume is still current.
       const summary = this.store.getWorkspaceThread(threadId);
@@ -1815,17 +1822,32 @@ export class DesktopSession {
     }
   }
 
+  /** 요약만 읽은 대화를 처음부터 모두 읽는다. 다시 끊기면 요약으로 돌아온다. */
+  readWholeThread(): Promise<void> {
+    const threadId = this.store.getOpenThreadId();
+    if (threadId) this.pageDrops.delete(threadId);
+    return this.resumeOpenThread();
+  }
+
   /** 최신순으로 턴 한 페이지를 읽는다. 아직 기록이 없는 새 스레드는 빈 페이지로 본다. */
   private async readTurnPage(threadId: string, cursor: string | null): Promise<ThreadTurnsListResponse> {
+    const drops = this.pageDrops.get(threadId) ?? 0;
+    if (drops > SUMMARY_DROP_LIMIT) {
+      this.pageDrops.set(threadId, 1);
+      throw new Error("기록을 읽을 때마다 접속이 끊겨서 멈췄습니다. 기록이 너무 큰 대화일 수 있습니다.");
+    }
     try {
-      return await this.client.request<ThreadTurnsListResponse>("thread/turns/list", {
+      const page = await this.client.request<ThreadTurnsListResponse>("thread/turns/list", {
         threadId,
         limit: TURN_PAGE_SIZE,
         sortDirection: "desc",
-        itemsView: "full",
+        itemsView: drops > 0 ? "summary" : "full",
         ...(cursor ? { cursor } : {}),
       });
+      if (drops > 1) this.pageDrops.set(threadId, 1);
+      return page;
     } catch (error) {
+      if (!this.connected) this.pageDrops.set(threadId, drops + 1);
       // 첫 턴 전의 새 스레드에는 기록(rollout)이 없다. 이 오류만 빈 기록으로 보고, 나머지는 화면에 보여 준다.
       if (cursor === null && error instanceof JsonRpcError && NO_ROLLOUT_ERROR.test(error.message)) {
         return { data: [], nextCursor: null, backwardsCursor: null };
