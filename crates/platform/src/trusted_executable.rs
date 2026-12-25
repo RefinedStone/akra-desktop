@@ -812,7 +812,7 @@ mod tests {
     }
 
     #[test]
-    fn permissive_codex_resolution_pins_a_repository_binary() {
+    fn permissive_codex_resolution_pins_a_repository_binary_and_writes_a_warning() {
         let root = fixture_root("permissive-codex-resolution");
         let workspace = root.join("workspace");
         let bin = workspace.join("bin");
@@ -820,12 +820,25 @@ mod tests {
         let codex = bin.join(if cfg!(windows) { "codex.exe" } else { "codex" });
         copy_native_executable_fixture(&codex).expect("native Codex fixture should copy");
 
-        let command = super::resolve_codex_command_from_path_with_policy(
-            bin.as_os_str(),
-            &workspace,
-            super::CodexExecutableTrustPolicy::AllowUntrusted,
-        )
+        let trace = root.join("trace.log");
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(std::sync::Arc::new(
+                fs::File::create(&trace).expect("trace file should be created"),
+            ))
+            .finish();
+        let command = tracing::subscriber::with_default(subscriber, || {
+            super::resolve_codex_command_from_path_with_policy(
+                bin.as_os_str(),
+                &workspace,
+                super::CodexExecutableTrustPolicy::AllowUntrusted,
+            )
+        })
         .expect("permissive policy should pin a repository-controlled Codex binary");
+        let trace = fs::read_to_string(&trace).expect("trace file should be readable");
+        assert!(
+            trace.contains("WARN") && trace.contains("failed the executable trust checks"),
+            "{trace}"
+        );
 
         assert_eq!(
             command.program,
