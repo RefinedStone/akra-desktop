@@ -311,7 +311,9 @@ export class NextTurnSettingsController {
     if (!choice) return;
     const kept = draft.model === null ? current?.effort ?? null : null;
     const now = draft.effort ?? kept ?? choice.defaultEffort;
-    const next = choice.efforts[choice.efforts.findIndex((entry) => entry.value === now) + step];
+    const at = choice.efforts.findIndex((entry) => entry.value === now);
+    // 지금 수준을 이 모델이 더는 지원하지 않으면 모델의 기본 수준에서 시작한다.
+    const next = at < 0 ? choice.efforts.find((entry) => entry.value === choice.defaultEffort) : choice.efforts[at + step];
     if (next) this.setEffort(threadId, next.value === kept ? null : next.value);
   }
 

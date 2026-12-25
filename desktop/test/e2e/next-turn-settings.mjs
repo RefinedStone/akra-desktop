@@ -134,6 +134,13 @@ try {
   await models.waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-testid")), "next-turn-model");
   assert.equal(starts().length, 2);
+  // 설정을 바꿀 수 있을 때만 키를 쓴다. 끊긴 동안에는 글쇠의 원래 동작이 남는다.
+  const takesKey = () => page.getByTestId("composer-input").evaluate((input) =>
+    !input.dispatchEvent(new KeyboardEvent("keydown", { code: "Comma", key: ",", altKey: true, bubbles: true, cancelable: true })));
+  assert.equal(await takesKey(), true);
+  await gateway.close();
+  await page.getByText("연결이 끊겨 지금은 보낼 수 없습니다").first().waitFor();
+  assert.equal(await takesKey(), false);
   console.log("PASS paged supported models/efforts, pending/current separation, unchanged steer, queued start options, inheritance/reset and catalog failure; no model calls");
 } finally {
   await closeApp(app);
