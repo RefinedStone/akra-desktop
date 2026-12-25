@@ -28,6 +28,7 @@ const requests = [];
 let malformed = false;
 const head = "a".repeat(40);
 let branchCommit = "b".repeat(40);
+let headBranch = "work";
 const listResponse = readFileSync(fake.APPROVAL_THREAD_LIST_RECORDING, "utf8").trim().split("\n").map(line => JSON.parse(JSON.parse(line).text)).at(-1);
 const template = listResponse.result.data[0];
 let firstPrepare;
@@ -36,7 +37,8 @@ let sentMessage;
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.BASIC_RECORDING], {
   gitGraph: () => ({repository: true, head, rows: [], refs: [
     {name: `agent/${"long-name-".repeat(14)}`, kind: "local_branch", target: head},
-    {name: "work", kind: "local_branch", target: head, head: true},
+    {name: headBranch, kind: "local_branch", target: head, head: true},
+    {name: "feature/dev", kind: "local_branch", target: head},
     {name: "origin/dev", kind: "remote_branch", target: head},
     {name: "origin/feature", kind: "remote_branch", target: branchCommit},
   ]}),
@@ -166,9 +168,19 @@ try {
   await branch.locator("optgroup").first().waitFor({state:"attached"});
   assert.equal(await branch.locator("option:checked").textContent(), "현재 브랜치 · work");
   assert.deepEqual(await branch.locator("optgroup").evaluateAll(groups => groups.map(group => [group.label, group.children.length])),
-    [["자주 쓰는 기준", 1], ["로컬 브랜치", 2], ["원격 브랜치", 1]]);
+    [["자주 쓰는 기준", 1], ["로컬 브랜치", 3], ["원격 브랜치", 1]]);
   const wide = await page.getByTestId("home").evaluate(home => home.scrollWidth - home.clientWidth);
   assert.ok(wide <= 0 && (await branch.boundingBox()).width <= 240, `a long branch name must not widen the form: ${wide}`);
+  // 홈을 연 뒤에 브랜치를 바꿨으면, 준비하는 동안의 글은 시작하는 브랜치의 이름이다.
+  headBranch = "moved";
+  let rejectMoved;
+  firstPrepare = new Promise(resolve => { rejectMoved = resolve; });
+  await page.getByTestId("composer-input").fill("Start from the current branch");
+  await page.getByTestId("composer-send").click();
+  await page.getByTestId("workspace-start").getByRole("status").filter({hasText:"moved 기준 격리 공간 준비 중"}).waitFor();
+  rejectMoved();
+  await page.getByTestId("workspace-start").getByRole("button",{name:"새 스레드로 돌아가기"}).click();
+  requests.length = 0;
   await branch.selectOption({label:"origin/feature"});
   const text = "Prepare the isolated fixture";
   await page.getByTestId("composer-input").fill(text);

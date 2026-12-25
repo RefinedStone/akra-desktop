@@ -29,12 +29,14 @@ type WorkspaceStart = {
 };
 const refKey = (ref: GitRef) => `${ref.kind}:${ref.name}`;
 /** 브랜치가 수백 개인 저장소에서도 대개 고르는 것이 먼저 보인다. */
-const USUAL_BASE = /^(?:[^/]+\/)?(?:main|master|dev|develop|trunk)$/;
+const isUsualBase = (ref: GitRef) => /^(?:main|master|dev|develop|trunk)$/.test(ref.kind === "remote_branch" ? ref.name.slice(ref.name.indexOf("/") + 1) : ref.name);
 const BASE_GROUPS: readonly (readonly [string, (ref: GitRef) => boolean])[] = [
-  ["자주 쓰는 기준", (ref) => USUAL_BASE.test(ref.name)],
-  ["로컬 브랜치", (ref) => ref.kind === "local_branch" && !USUAL_BASE.test(ref.name)],
-  ["원격 브랜치", (ref) => ref.kind === "remote_branch" && !USUAL_BASE.test(ref.name)],
+  ["자주 쓰는 기준", isUsualBase],
+  ["로컬 브랜치", (ref) => ref.kind === "local_branch" && !isUsualBase(ref)],
+  ["원격 브랜치", (ref) => ref.kind === "remote_branch" && !isUsualBase(ref)],
 ];
+/** 지금 브랜치의 이름이다. 브랜치가 없으면 커밋의 짧은 이름이다. */
+const headName = (graph: GitGraphPage | undefined) => graph?.refs.find((ref) => ref.head)?.name ?? (graph?.head ? shortSha(graph.head) : "HEAD");
 
 const never = () => () => undefined;
 
@@ -80,7 +82,6 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
   const names = (base?.graph?.refs ?? []).filter(ref => (ref.kind === "local_branch" || ref.kind === "remote_branch") && isWorkspaceBaseCommit(ref.target));
   const chosen = baseChoice?.cwd === isolated ? baseChoice : null;
   const branch = chosen?.key ? names.find(ref => refKey(ref) === chosen.key) : undefined;
-  const headBranch = names.find(ref => ref.head)?.name;
   const baseCommit = base?.graph?.repository ? (chosen?.key ? branch?.target : base.graph.head) : null;
   const folders = useDesktopStore((state) => state.folders);
   const recent = useResumeThreads().slice(0, RECENT_COUNT);
@@ -115,7 +116,7 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
       const ui = useUiStore.getState();
       return !cancelled && ui.view === "home" && ui.navigationRevision === navigationRevision && ui.homeCwd === isolated;
     };
-    const attempt: WorkspaceStart = { revision: navigationRevision, cwd: isolated, branch: branch?.name ?? headBranch ?? "HEAD", text, imageCount: images.length,
+    let attempt: WorkspaceStart = { revision: navigationRevision, cwd: isolated, branch: branch?.name ?? headName(base?.graph), text, imageCount: images.length,
       cancel() { cancelled = true; setStarting(null); } };
     const run = async (retry = false) => {
       if (!isCurrent()) return false;
@@ -128,6 +129,8 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
           const tip = key ? graph.refs.find(ref => refKey(ref) === key)?.target : graph.head;
           if (!isWorkspaceBaseCommit(tip)) throw new Error("기준으로 쓸 커밋이 없습니다. 기준 브랜치를 다시 고르세요.");
           commit = tip;
+          // 홈을 연 뒤에 브랜치를 바꿨을 수 있다. 시작하는 커밋의 이름을 보인다.
+          if (!key) setStarting(attempt = { ...attempt, branch: headName(graph) });
         }
         const accepted = await onStartIsolated(isolated, commit, text, images, isCurrent);
         if (isCurrent()) setStarting(null);
@@ -174,7 +177,7 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
               const ref = names.find(candidate => refKey(candidate) === event.currentTarget.value);
               setBaseChoice(ref ? {cwd: isolated, key: refKey(ref), name: ref.name} : null);
             }}>
-            <option value="">{headBranch ? `현재 브랜치 · ${headBranch}` : base?.graph?.head ? `현재 커밋 · ${shortSha(base.graph.head)}` : "현재 HEAD"}</option>
+            <option value="">{base?.graph?.head ? `${names.some(ref => ref.head) ? "현재 브랜치" : "현재 커밋"} · ${headName(base.graph)}` : "현재 HEAD"}</option>
             {chosen && !branch && <option value={chosen.key} disabled>{chosen.name} (찾을 수 없음)</option>}
             {BASE_GROUPS.map(([label, belongs]) => [label, names.filter(belongs)] as const).filter(([, refs]) => refs.length > 0).map(([label, refs]) => <optgroup key={label} label={label}>
               {refs.map(ref => <option key={refKey(ref)} value={refKey(ref)}>{ref.name}</option>)}
