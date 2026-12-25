@@ -86,6 +86,16 @@ try {
 
   // 다른 대화에 다녀와도 고른 답이 남는다. 이미 답한 옛 질문에는 카드가 없고, 답은 사람의 말로 보인다.
   await card.getByRole("radio", { name: "초록색" }).check();
+  // 키보드로 단추에 갈 때 직접 쓰는 칸을 지난다. 고른 답은 그대로이다.
+  await card.getByRole("radio", { name: "초록색" }).press("Tab");
+  assert.equal(await card.getByTestId("async-question-text").evaluate((field) => document.activeElement === field), true);
+  await card.getByTestId("async-question-text").press("Tab");
+  assert.equal(await card.getByRole("radio", { name: "초록색" }).isChecked(), true, "passing the text field keeps the chosen answer");
+  assert.equal(await card.getByTestId("async-question-send").evaluate((button) => document.activeElement === button), true);
+  // 칸을 누르면 직접 쓰기를 고른 것이다.
+  await card.getByTestId("async-question-text").click();
+  assert.equal(await card.getByRole("radio", { name: "직접 쓰기" }).isChecked(), true);
+  await card.getByRole("radio", { name: "초록색" }).check();
   await open("answered");
   const old = page.locator(".user-message").filter({ hasText: "초록색" });
   await old.waitFor();

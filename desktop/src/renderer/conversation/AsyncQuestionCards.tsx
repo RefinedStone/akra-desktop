@@ -71,7 +71,7 @@ function QuestionCard({ item, onAnswer }: { item: QuestionItem; onAnswer(text: s
                 <div className="approval-option">
                   {!!options?.length && <input type="radio" name={label} aria-label="직접 쓰기" checked={choice === null} onChange={() => setAnswer(index, { choice: null })} />}
                   <textarea rows={1} value={text} aria-label={options?.length ? "직접 쓴 답" : "답"} placeholder={options?.length ? "직접 쓰기" : "답을 쓰세요"} data-testid="async-question-text"
-                    onFocus={() => setAnswer(index, { choice: null })} onChange={(event) => setAnswer(index, { choice: null, text: event.target.value })} onKeyDown={onKeyDown} />
+                    onClick={() => setAnswer(index, { choice: null })} onChange={(event) => setAnswer(index, { choice: null, text: event.target.value })} onKeyDown={onKeyDown} />
                 </div>
               </div>
             );
