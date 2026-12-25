@@ -243,8 +243,7 @@ try {
   check("A and B drafts are isolated on navigation", await composer.inputValue() === "private draft A");
   // The PoC host picks ChatGPT's model and thinking level for the next turn. ChatGPT has no approval or sandbox policy.
   check("the PoC composer offers the model and thinking level only", (await page.getByTestId("next-turn-settings").count()) === 1
-    && (await page.getByLabel("다음 턴 추론 수준").count()) === 1 && (await page.getByLabel("다음 턴 승인 정책").count()) === 0
-    && (await page.getByTestId("next-turn-policy-current").count()) === 0);
+    && (await page.getByTestId("next-turn-effort").count()) === 1 && (await page.getByTestId("next-turn-policy").count()) === 0);
   // 보낸 글은 원격 호스트로 간다. 가짜 호스트가 알린 턴과 항목이 보통 대화처럼 그려진다.
   await page.getByTestId("composer-input").fill("hello from Akra");
   await page.getByTestId("composer-send").click();

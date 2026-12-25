@@ -2594,12 +2594,6 @@ button.issues-title:hover {
 .queued-input-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-m); }
 .queued-inputs textarea { width: 100%; min-height: 48px; }
 
-.next-turn-settings { margin-bottom: var(--space-2); padding: var(--space-2) var(--space-2-half); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
-.next-turn-settings-fields { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2-half); margin-top: var(--space-2-half); }
-.next-turn-settings-fields label { display: flex; align-items: center; gap: var(--space-1-half); }
-.next-turn-settings-fields select { max-width: 260px; }
-.next-turn-settings p { margin: var(--space-2) 0 0; }
-
 /* 다시 연 스레드의 "새 내용" 구분선 (#2843). */
 .new-content-divider {
   display: flex;
@@ -2888,7 +2882,7 @@ button.issues-title:hover {
   font-size: var(--text-s);
   color: var(--text-2);
 }
-.poc-host-picker select, .composer-area[data-poc] .next-turn-settings select {
+.poc-host-picker select {
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-s);
   background: var(--bg-elevated);
@@ -2916,20 +2910,9 @@ button.issues-title:hover {
   font-size: var(--text-s);
   overflow-wrap: anywhere;
 }
-.composer-area[data-poc] { container-type: inline-size; max-height: 45%; overflow-y: auto; }
+/* 목표 양식은 길다. 대화 입력창에는 두지 않는다: 위로 뜨는 창이 잘린다. */
+.composer-area[data-poc="goal"] { max-height: 45%; overflow-y: auto; }
 .composer-area[data-poc] .column { grid-template-columns: minmax(0, 1fr); }
-.composer-area[data-poc] .next-turn-settings { border: none; padding: 0; margin: 0; }
-.composer-area[data-poc] .next-turn-settings-fields { margin: 0; gap: var(--space-2); }
-.composer-area[data-poc] .next-turn-settings-fields label { min-width: 0; flex: 1 1 160px; color: var(--text-2); white-space: nowrap; }
-.composer-area[data-poc] .next-turn-settings-fields select { flex: 1; max-width: none; }
-.composer-area[data-poc] .next-turn-settings-fields button {
-  min-height: 32px;
-  border-radius: var(--radius-s);
-  padding-inline: var(--space-2);
-  color: var(--text-2);
-}
-.composer-area[data-poc] .next-turn-settings-fields button:hover:enabled { background: var(--bg-hover); }
-.composer-area[data-poc] .next-turn-settings-fields button:disabled { opacity: .5; }
 .composer-area[data-poc] .round-button {
   width: auto;
   height: 34px;
@@ -2941,6 +2924,3 @@ button.issues-title:hover {
 .composer-area[data-poc] .round-button.stop { color: var(--bad); }
 .composer-area[data-poc] .round-button.stop:hover { background: var(--bad-bg); }
 .composer-area[data-poc] .round-button.send:hover:enabled { filter: brightness(1.1); }
-@container (max-width: 500px) {
-  .composer-area[data-poc] .next-turn-settings-fields label { flex-basis: 40%; }
-}

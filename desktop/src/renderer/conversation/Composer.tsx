@@ -40,7 +40,6 @@ import type { ThreadCompactionController } from "../session/threadCompaction";
 import { AddImageButton, ComposerAddMenu } from "./ComposerAddMenu";
 import { FileRangeForm } from "./FileRangeForm";
 import { NextTurnChips, NextTurnNotice } from "./NextTurnChips";
-import { NextTurnSettings } from "./NextTurnSettings";
 import { CompactionStatus, ContextButton } from "./ThreadCompactionControl";
 import { AgentArmedMark } from "../agentUi/AgentArmedMark";
 import { AgentFillMark } from "../agentUi/AgentFillMark";
@@ -566,7 +565,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   const poc = !!remoteDraftKey && actions.policySettings === false;
   const threadId = home ? undefined : transcript?.threadId;
   const settingsFor = home ? NEW_THREAD : threadId;
-  const nextTurn = settingsFor && !poc && actions.modelSettings ? { controller: actions.modelSettings, threadId: settingsFor, disabled: !connected || writerElsewhere } : null;
+  const nextTurn = settingsFor && actions.modelSettings ? { controller: actions.modelSettings, threadId: settingsFor, disabled: !connected || writerElsewhere } : null;
   const compaction = threadId && actions.compaction ? { controller: actions.compaction, threadId } : null;
   // 목표를 고치는 동안에는 입력창이 없다. 변경 패널의 피드백을 계속 받도록 그 위에 보인다.
   const fileCards = target && actions.manifestRequest && <FileAttachments key={draftKey} target={target} request={actions.manifestRequest} disabled={readOnly} viewing={sentViewing} />;
@@ -603,7 +602,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   // 준비가 풀린다. 다음 턴 설정은 고르면 바로 적용되므로 data-agent-deny 아래에 둔다.
   const surface = home ? {} : { "data-agent-surface": "composer", "data-agent-target": draftKey };
   return (
-    <div className="composer-area" data-poc={poc || undefined} {...surface}>
+    <div className="composer-area" data-poc={poc ? (editor ? "goal" : "chat") : undefined} {...surface}>
       <div className="column">
         {above}
         {!home && transcript && actions.queue && actions.resumeQueuedMessages && <QueuedInputs key={draftKey} queue={actions.queue} threadId={transcript.threadId} scope={draftKey} resume={actions.resumeQueuedMessages} rewrite={actions.reuseInput} />}
@@ -620,9 +619,6 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
         {target && <AttachmentReceipts scope={draftKey} target={target} />}
         {memoryOnly && <p role="alert">이 창에만 보관됨: 저장 공간 또는 본문 한도(20,000자)를 확인하세요.</p>}
         {compaction && <CompactionStatus key={compaction.threadId} {...compaction} />}
-        {poc && !editor && transcript && actions.modelSettings && <div data-agent-deny style={{ display: "contents" }}>
-          <NextTurnSettings key={transcript.threadId} controller={actions.modelSettings} threadId={transcript.threadId} disabled={!connected || writerElsewhere} />
-        </div>}
         {editor && fileCards}
         {editor && <div data-agent-deny style={{ display: "contents" }}>{editor}</div>}
         {editor && inProgress && !writerElsewhere && <button type="button" className="button" disabled={!connected || sending}
@@ -727,7 +723,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
           </div>}
           {!home && <AgentFillMark name="composer/message" />}
           <div className="composer-bar">
-            {home && <AddImageButton images={attachFiles} disabled={sending} />}
+            {(home || poc) && <div data-agent-deny style={{ display: "contents" }}><AddImageButton images={attachFiles} disabled={sending || readOnly} /></div>}
             {target && actions.manifestRequest && <div data-agent-deny style={{ display: "contents" }}>
               <ComposerAddMenu key={draftKey} disabled={readOnly} items={{
                 images: attachFiles,
@@ -739,7 +735,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
                   propose={actions.proposeTurnContext} send={send} /> : null,
               }} />
             </div>}
-            {nextTurn && <div data-agent-deny style={{ display: "contents" }}><NextTurnChips key={nextTurn.threadId} {...nextTurn} /></div>}
+            {nextTurn && <div data-agent-deny style={{ display: "contents" }}><NextTurnChips key={nextTurn.threadId} {...nextTurn} policy={!poc} /></div>}
             {mode && <div data-agent-deny style={{ display: "contents" }}>{mode}</div>}
             {!home && canFocusApproval && <button type="button" className="subtle-button" data-agent-deny
               onClick={() => input.current?.closest(".composer-area")?.querySelector<HTMLElement>("[data-approval-decisions]")?.focus()}>

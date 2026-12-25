@@ -1156,6 +1156,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   "새 스레드" chooses the folder of the open thread, or the repository of its isolated space. After a restart the
   new-thread screen chooses the last chosen folder, so an unsent prompt comes back with its folder. A deleted folder is not chosen, and a written prompt keeps
   its folder (`desktop/src/renderer/session/newThread.ts`).
+  A conversation of the ChatGPT host has the same model and thinking-level buttons and an image button. It has no
+  permission button: ChatGPT has no approval or sandbox policy.
   The new-thread screen has the same model, reasoning effort, and permission buttons. They show the Codex defaults of
   the chosen folder (`config/read`), and "기본 모델" or "기본 권한" when Codex decides the value later. The choice goes
   into the first message of that thread only: the next new thread starts from the defaults again. A permission that is

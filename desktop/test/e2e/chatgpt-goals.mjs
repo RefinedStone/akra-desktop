@@ -10,6 +10,7 @@ import { _electron as electron } from "playwright-core";
 import * as fake from "../fake-gateway/fakeGateway.ts";
 import { closeApp } from "./fixtures/closeApp.mjs";
 import { acceptConfirms } from "./fixtures/confirm.mjs";
+import { closePop, openPop, option } from "./fixtures/composerBar.mjs";
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const endpoint = fake.uniqueTestEndpoint();
@@ -216,11 +217,20 @@ try {
   const createChat = page.getByTestId("remote-new-thread");
   assert.equal(await createChat.evaluate(el => getComputedStyle(el).opacity), "1");
   assert.equal(await createChat.innerText(), "새 대화");
-  await page.getByLabel("다음 턴 모델").waitFor();
-  const effort = page.getByLabel("다음 턴 추론 수준");
-  await effort.selectOption("high");
-  await page.getByRole("button", { name: "초기화", exact: true }).click();
-  assert.equal(await effort.inputValue(), "");
+  // 로컬 대화와 같은 단추이다. ChatGPT 에는 승인과 sandbox 정책이 없다.
+  const effort = page.getByTestId("next-turn-effort");
+  const efforts = await openPop(page, "next-turn-effort");
+  await option(efforts, "high").click();
+  assert.match(await effort.innerText(), /high/);
+  assert.ok(await efforts.evaluate(panel => {
+    const { left, top, right } = panel.getBoundingClientRect();
+    return [left + 8, right - 8].every(x => panel.contains(document.elementFromPoint(x, top + 8)));
+  }), "the choices are not cut off by the composer area");
+  if (process.env.AKRA_QA_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.AKRA_QA_SCREENSHOT_DIR, "chatgpt-effort.png"), animations: "disabled" });
+  await page.getByRole("button", { name: "지금 설정으로 되돌리기", exact: true }).click();
+  await closePop(page, "next-turn-effort");
+  assert.doesNotMatch(await effort.innerText(), /high/);
+  assert.equal(await page.getByTestId("next-turn-policy").count(), 0);
   await toggleGoals(page);
   await panel.getByTestId("goal-auth-readiness").getByText("ChatGPT 로그인 필요").waitFor();
   authState = "ready";
