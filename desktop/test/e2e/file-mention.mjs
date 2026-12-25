@@ -71,6 +71,7 @@ try {
   await page.keyboard.type("@main");
   await page.getByTestId("mention-list").waitFor({ timeout: 5_000 });
   await page.keyboard.press("End");
+  await page.getByTestId("mention-list").waitFor({ state: "detached", timeout: 5_000 });
   await page.waitForTimeout(400);
   check("moving the caret out of the mention closes the list", (await page.getByTestId("mention-list").count()) === 0);
   check("the text after the mention stays", (await input.inputValue()) === tail, await input.inputValue());
@@ -100,6 +101,8 @@ try {
   await page.getByTestId("mention-list").waitFor({ timeout: 5_000 });
   await page.keyboard.type(".");
   await page.getByTestId("composer-send").click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "");
+  await page.getByTestId("mention-list").waitFor({ state: "detached", timeout: 5_000 });
   await page.waitForTimeout(400);
   check("sending the draft clears the candidates", (await input.inputValue()) === "" && (await page.getByTestId("mention-list").count()) === 0, await input.inputValue());
 
@@ -162,7 +165,7 @@ try {
   });
   check("IME confirmation cannot run a command", (await input.inputValue()) === "/settings" && (await page.getByTestId("settings").count()) === 0);
   await page.keyboard.press("Home");
-  await page.waitForTimeout(50);
+  await slashList.waitFor({ state: "detached", timeout: 5_000 });
   check("moving the caret away dismisses commands", (await slashList.count()) === 0);
   await page.keyboard.press("End");
   await slashList.waitFor();

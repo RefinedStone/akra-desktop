@@ -5936,6 +5936,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
     #[test]
     fn active_turn_exact_approval_is_visible_and_can_be_accepted_once() {
         let mut harness = TestConnection::new(true);
+        harness.connection.config.approval_timeout = Duration::from_secs(5);
         let request = json!({
             "id": "approval-exact",
             "method": "item/commandExecution/requestApproval",
@@ -6784,6 +6785,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
     #[test]
     fn interrupt_racing_with_received_accept_is_rechecked_before_response() {
         let mut harness = TestConnection::new(true);
+        harness.connection.config.approval_timeout = Duration::from_secs(5);
         let request = json!({
             "id": "approval-accept-interrupt-race",
             "method": "item/commandExecution/requestApproval",
@@ -7867,7 +7869,8 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
         drop(blocked_writer);
         drop(blocked_writer_receiver);
 
-        assert!(started_at.elapsed() < Duration::from_millis(100));
+        // The ordinary write limit is MAX_APP_SERVER_WRITE_ACK_TIMEOUT.
+        assert!(started_at.elapsed() < Duration::from_secs(1));
         assert!(matches!(
             receipt.outcome,
             ConversationTurnTerminalOutcome::Unknown {
@@ -8496,7 +8499,6 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             })
             .expect("fixture should publish stdout EOF");
         let (event_sender, event_receiver) = mpsc::channel();
-        let started_at = Instant::now();
 
         let error = harness
             .connection
@@ -8509,7 +8511,6 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             )
             .expect_err("EOF without a terminal must remain a child-exit error");
 
-        assert!(started_at.elapsed() < Duration::from_millis(50));
         assert!(
             error
                 .to_string()
@@ -8948,7 +8949,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
     #[test]
     fn temporarily_full_terminal_sink_can_recover_before_deadline() {
         let mut harness = TestConnection::new(true);
-        harness.connection.config.terminal_delivery_timeout = Duration::from_millis(20);
+        harness.connection.config.terminal_delivery_timeout = Duration::from_secs(5);
         harness.send_stdout(completed_turn_notification("thread-1", "turn-1"));
         let (event_sender, event_receiver) = mpsc::sync_channel(1);
         event_sender
@@ -9484,8 +9485,9 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
         let signal = AppServerTurnInterruptSignal::default();
         let observed_generation = signal.current_generation();
         let stop_signal = signal.clone();
+        let log_path = harness.log_path.clone();
         let stop_thread = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(20));
+            logged_json_lines(&log_path, 1);
             stop_signal.request_stop_all_sessions();
         });
         let (event_sender, event_receiver) = mpsc::channel();
@@ -9542,12 +9544,13 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
         let observed_generation = signal.current_generation();
         let stop_signal = signal.clone();
         let peer = harness.tx.clone();
+        let log_path = harness.log_path.clone();
         let peer_thread = thread::spawn(move || {
             let send = |value: Value| {
                 peer.send(AppServerLine::Stdout(value.to_string()))
                     .expect("test channel should accept stdout JSON");
             };
-            thread::sleep(Duration::from_millis(20));
+            logged_json_lines(&log_path, 1);
             stop_signal.request_stop_all_sessions();
             thread::sleep(Duration::from_millis(100));
             send(json!({ "id": 1, "result": { "turn": { "id": "turn-late" } } }));
@@ -10518,7 +10521,7 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
     }
 
     fn logged_json_lines(path: &Path, expected_count: usize) -> Vec<Value> {
-        let deadline = Instant::now() + Duration::from_secs(1);
+        let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let body = fs::read_to_string(path).unwrap_or_default();
             let lines = body

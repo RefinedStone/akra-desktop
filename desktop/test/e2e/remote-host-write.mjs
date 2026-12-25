@@ -231,6 +231,7 @@ try {
   await page.getByTestId("remote-source").filter({ hasText: SECOND_HOST }).waitFor({ timeout: 10_000 });
   check("another writable host still says it does not answer approvals", (await page.getByTestId("remote-source").innerText()).includes("승인 요청에는 답하지 않습니다"));
   gateway.sendServerRequest(SECOND_HOST, toolApproval("chatgpt-approval-e2e-2"));
+  await waitForReply("chatgpt-approval-e2e-2");
   await page.waitForTimeout(500);
   check("another writable host refuses the tool approval card", repliesTo("chatgpt-approval-e2e-2").every((reply) => reply.error !== undefined)
     && repliesTo("chatgpt-approval-e2e-2").length === 1 && (await page.getByTestId("approval").count()) === 0);
@@ -365,6 +366,7 @@ try {
   await page.getByTestId("remote-banner").filter({ hasText: "읽기 전용" }).waitFor({ timeout: 10_000 });
   check("the cloud conversation has no composer", (await page.getByTestId("composer-input").count()) === 0 && (await page.getByTestId("remote-source").count()) === 0);
   gateway.sendServerRequest("cloud", toolApproval("chatgpt-approval-e2e-3"));
+  await waitForReply("chatgpt-approval-e2e-3");
   await page.waitForTimeout(500);
   check("the Dots cloud host refuses the tool approval card", repliesTo("chatgpt-approval-e2e-3").length === 1 && repliesTo("chatgpt-approval-e2e-3")[0].error !== undefined);
 

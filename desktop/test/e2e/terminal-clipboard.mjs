@@ -48,6 +48,15 @@ try {
     }, true);
   });
   const writes = () => app.evaluate(() => globalThis.terminalWrites.splice(0));
+  const nextWrites = async () => {
+    const deadline = performance.now() + 10_000;
+    let found = await writes();
+    while (found.length === 0 && performance.now() < deadline) {
+      await page.waitForTimeout(25);
+      found = await writes();
+    }
+    return found;
+  };
   const terminal = page.locator('[data-testid="terminal-view"]:not([hidden])');
   const output = (id, text) => app.evaluate(({ BrowserWindow }, [to, data]) => BrowserWindow.getAllWindows()[0].webContents.send("akra:terminal-data", to, data), [id, text]);
   const select = (text) => terminal.evaluate((element, needle) => {
@@ -96,8 +105,7 @@ try {
       clipboardData.setData("text/plain", "pasted text");
       input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
     });
-    await page.waitForTimeout(100);
-    assert.deepEqual(await writes(), ["pasted text"], "a paste event reaches the shell");
+    assert.deepEqual(await nextWrites(), ["pasted text"], "a paste event reaches the shell");
   }
   console.log("PASS terminal copy and paste keys");
 
@@ -111,8 +119,7 @@ try {
     dataTransfer.items.add(document.getElementById("real-file").files[0]);
     element.querySelector(".xterm-screen").dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
   });
-  await page.waitForTimeout(200);
-  assert.deepEqual(await writes(), [`'${dropped.replaceAll("'", windows ? "''" : "'\\''")}' `], "a dropped file writes its path and runs nothing");
+  assert.deepEqual(await nextWrites(), [`'${dropped.replaceAll("'", windows ? "''" : "'\\''")}' `], "a dropped file writes its path and runs nothing");
   console.log("PASS a file dropped on the terminal writes its path");
 
   const quote = page.getByTestId("terminal-quote");
