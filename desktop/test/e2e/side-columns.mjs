@@ -1,5 +1,4 @@
 // 화면 시험: 좁은 창에서 오른쪽 칸을 열면 사이드바가 자리를 내주고, 바꾼 칸의 폭이 남는다. 모델은 부르지 않는다 (가짜 Gateway).
-import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -101,13 +100,14 @@ try {
   // 좁은 창에서는 정한 폭보다 좁게 보인다. 손잡이는 보이는 폭에서 움직인다.
   await resize(1184);
   await widthIs(".right-panel", 472);
+  await page.waitForFunction(() => document.querySelector(".right-panel > [role=separator]").getAttribute("aria-valuenow") === "472");
   await panel.getByRole("separator").focus();
   await page.keyboard.press("ArrowRight");
   await widthIs(".right-panel", 448);
   await panel.getByRole("separator").dblclick();
   await resize(1440);
   await widthIs(".right-panel", 520);
-  assert.equal(await panel.getByRole("separator").getAttribute("aria-valuenow"), "520");
+  await page.waitForFunction(() => document.querySelector(".right-panel > [role=separator]").getAttribute("aria-valuenow") === "520");
   console.log("PASS the handle moves from the shown width, and a double click restores the first width");
 } finally {
   await app?.close();
