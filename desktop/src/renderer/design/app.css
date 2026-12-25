@@ -3302,8 +3302,31 @@ p.fleet-unknown,
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding-top: 14vh;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  border: none;
+  padding: 14vh 0 0;
+  color: inherit;
   background: rgba(0, 0, 0, 0.28);
+}
+
+.overlay::backdrop {
+  background: none;
+}
+
+/* 기본 크기의 창에서도 단축키 목록이 창보다 길다. 머리는 두고 안에서 스크롤한다. */
+.overlay > .dialog {
+  max-height: calc(100% - var(--space-5));
+  overflow-y: auto;
+}
+
+.overlay > .dialog > header {
+  position: sticky;
+  top: 0;
+  background: var(--bg-elevated);
 }
 
 .palette,
@@ -3413,19 +3436,15 @@ p.fleet-unknown,
 
 .dialog dl {
   display: grid;
-  gap: var(--space-2);
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
   margin: 0;
   padding: var(--space-4) var(--space-4);
 }
 
 .dialog dl > div {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.dialog dt {
-  width: 56px;
+  display: contents;
 }
 
 .dialog dd {

@@ -1297,6 +1297,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   palette is open; the connection of the window keeps that API off. When the search fails, the palette says so and still shows names and commands.
 - Desktop keyboard focus: when the command palette, the find bar, a sidebar thread menu, the thread name field, the right panel,
   or the terminal closes, the focus goes back to where it was before (`desktop/src/renderer/design/useReturnFocus.ts`). A click elsewhere keeps its own focus.
+  The palette, the shortcut list, and the diagnostics are modal: `Tab` stays inside them (`desktop/src/renderer/design/Overlay.tsx`).
 - Desktop installed skills (#2383): the "스킬" panel lists installed skills, one row per runtime, host
   (`local` only), install scope, and install path. Codex rows come from `skills/list`; Claude Code rows
   come from `~/.claude/skills` and `<work folder>/.claude/skills` on disk (install state only). Only a

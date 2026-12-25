@@ -78,6 +78,37 @@ try {
   await focused(composer, "closing the panel that the palette opened");
   console.log("PASS the palette, find, and settings give the focus back to the composer");
 
+  // 창이 떠 있는 동안 `Tab` 은 뒤의 화면으로 가지 않는다. 가려진 승인 단추를 모르고 누를 수 있다.
+  const keepsTab = async (box, what) => {
+    await box.waitFor();
+    const stops = await box.locator("button:enabled, input, textarea").count();
+    for (const key of ["Tab", "Shift+Tab"]) for (let press = 0; press <= stops; press++) {
+      await page.keyboard.press(key);
+      assert.equal(await box.evaluate((node) => node.contains(document.activeElement)), true, `${what}: ${key} left the dialog after ${press + 1} presses`);
+    }
+  };
+  await page.keyboard.press("ControlOrMeta+k");
+  await focused(palette, "opening the palette for Tab");
+  await keepsTab(page.getByTestId("palette"), "the palette");
+  await page.keyboard.press("ControlOrMeta+k");
+  await focused(composer, "closing the palette with its shortcut");
+  for (const [opener, box] of [[page.getByTitle("단축키", { exact: true }), page.getByRole("dialog", { name: "단축키" })],
+    [page.getByTestId("diagnostics-open"), page.getByTestId("diagnostics-dialog")]]) {
+    await opener.click();
+    await keepsTab(box, await box.getAttribute("aria-label"));
+    await page.keyboard.press("Escape");
+    await box.waitFor({ state: "detached" });
+    await focused(opener, "closing a dialog of the sidebar");
+    await opener.click();
+    await box.waitFor();
+    const size = await box.evaluate((node) => ({ bottom: node.getBoundingClientRect().bottom, window: innerHeight, hidden: node.scrollHeight - node.clientHeight, scrolled: (node.scrollTop = 1e6, node.scrollTop) }));
+    assert.ok(size.bottom <= size.window && size.scrolled >= size.hidden - 1, `a dialog must not run out of the window: ${JSON.stringify(size)}`);
+    await page.mouse.click(5, 400);
+    await box.waitFor({ state: "detached" });
+  }
+  await composer.focus();
+  console.log("PASS Tab stays inside the palette, the shortcuts, and the diagnostics");
+
   await row("둘").click({ button: "right" });
   await page.getByTestId("thread-menu").waitFor();
   await page.keyboard.press("Escape");
