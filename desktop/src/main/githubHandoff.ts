@@ -13,7 +13,7 @@ const REVIEWS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
       headRefOid
       reviews(last: 20) {
         pageInfo { hasPreviousPage }
-        nodes { author { __typename login } body url createdAt }
+        nodes { author { __typename login } body url createdAt: submittedAt }
       }
       comments(last: 20) {
         pageInfo { hasPreviousPage }
