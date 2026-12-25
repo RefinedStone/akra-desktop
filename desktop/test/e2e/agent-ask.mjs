@@ -74,6 +74,15 @@ try {
     assert.equal(await card.getAttribute("data-ask-id"), askId);
     assert.equal(await card.getAttribute("role"), "group", "the ask card is not an alertdialog");
     assert.equal(await page.locator('[data-testid="approval"] [data-testid="agent-ask"]').count(), 0, "the ask card is outside the approval prompt");
+    // 빈칸이 없는 긴 글이 카드의 열을 넓히지 않는다.
+    const overflow = await page.getByTestId("agent-ask").first().evaluate((card) => {
+      const message = card.querySelector(".agent-ask-message"), before = message.textContent;
+      message.textContent = "가".repeat(200);
+      const wide = card.scrollWidth - card.clientWidth;
+      message.textContent = before;
+      return wide;
+    });
+    assert.equal(overflow, 0, "a long word stays inside the card");
     assert.equal(await page.locator('[role="alertdialog"]').count(), 0);
     assert.match(await card.innerText(), /에이전트가 물음/);
     assert.match(await card.innerText(), /답은 대화 기록에 남습니다\. 비밀 값을 넣지 마세요/);

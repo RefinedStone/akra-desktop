@@ -3425,6 +3425,7 @@ p.fleet-unknown,
 /* 모델의 묻기 카드이다 (plan 36 §5.7). 승인 카드의 경고 색을 쓰지 않는다: 승인처럼 보이면 안 된다. */
 .agent-ask {
   display: grid;
+  overflow-wrap: anywhere; /* 모델의 긴 낱말이 카드의 열을 넓히지 않는다. */
   gap: var(--space-2);
   margin: var(--space-2) 0;
   padding: var(--space-3) var(--space-4);
@@ -3462,6 +3463,7 @@ p.fleet-unknown,
 /* 모델이 그린 view 이다 (plan 36 §5.7, `ui_present`). 묻기 카드와 같은 틀을 쓴다. */
 .agent-view {
   display: grid;
+  overflow-wrap: anywhere;
   gap: var(--space-2);
   margin: var(--space-2) 0;
   padding: var(--space-3) var(--space-4);
