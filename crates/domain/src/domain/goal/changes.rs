@@ -53,6 +53,8 @@ pub struct StepChanges {
 #[serde(rename_all = "camelCase")]
 pub struct ChangeSpan {
     pub from: String,
+    /// The attempt that opened this span.
+    pub attempt: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
 }
@@ -60,6 +62,12 @@ pub struct ChangeSpan {
 impl StepChanges {
     pub fn is_open(&self) -> bool {
         self.spans.last().is_some_and(|span| span.to.is_none())
+    }
+
+    /// Nothing ran since this span opened when the attempt that opened it was never sent.
+    pub fn drop_unsent(&mut self, attempt: u64) {
+        self.spans
+            .retain(|span| span.to.is_some() || span.attempt != attempt);
     }
 
     pub fn close(&mut self, tree: &str) {

@@ -555,6 +555,9 @@ pub(super) fn retry_unsent(g: &mut Goal, executor: &dyn GoalExecutorPort, now: i
         "기존 요청의 미전송을 확정할 수 없습니다."
     );
     g.last = g.active.take();
+    if let Some(changes) = &mut g.changes {
+        changes.drop_unsent(g.sequence);
+    }
     // A positive no-send receipt has no submitted work to reconcile.
     g.execution = None;
     g.host_evidence = HostEvidence::Legacy;

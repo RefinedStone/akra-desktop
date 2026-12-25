@@ -35,12 +35,24 @@ impl GoalVerifierPort for Files {
         if !task.limits_changes() {
             return Verifier.verify(room, task, attempt, report);
         }
+        let row = |index, source, evidence: &Evidence| CriterionVerification {
+            index,
+            source,
+            status: evidence.into(),
+        };
+        let person = Evidence::NeedsReview;
         let mut facts = test_evidence(attempt.changes.clone());
-        facts.criteria.push(CriterionVerification {
-            index: 0,
-            source: CriterionSource::WorkspaceFile,
-            status: (&attempt.changes).into(),
-        });
+        facts
+            .criteria
+            .push(row(0, CriterionSource::WorkspaceFile, &attempt.changes));
+        if task.acceptance_criteria.len() > 1 {
+            facts
+                .criteria
+                .push(row(1, CriterionSource::UserReview, &person));
+            if facts.result == Evidence::Pass {
+                facts.result = person;
+            }
+        }
         facts
     }
     fn workspace_tree(&self, _: &Room) -> Result<String, Evidence> {
@@ -98,7 +110,7 @@ fn a_change_outside_the_allowed_paths_is_repaired_and_earlier_work_is_not_counte
     assert_eq!((g.phase, g.index, g.repairs), (Phase::Queued, 0, 1));
     let event = g.events.iter().find(|e| e.message.contains("srcs/b.rs"));
     let event = &event.expect("the outside path is recorded").message;
-    assert!(event.contains("1개 · srcs/b.rs ·"));
+    assert!(event.contains("1개 · srcs/b.rs ("));
 
     host.tick(&mut d, 6).unwrap();
     assert!(d.sends[2].1.contains("srcs/b.rs"), "{}", d.sends[2].1);
@@ -156,10 +168,23 @@ fn a_step_that_waited_is_not_blamed_for_the_step_that_ran_in_between() {
         .rfind(|e| e.message.contains("허용 경로 밖"));
     let event = &event.expect("T1 left a stray file").message;
     assert!(event.contains("stray.txt") && !event.contains("docs/b.md"));
+    // T1 removes its own stray file, and then also the result of T2.
     host.tick(&mut d, 11).unwrap();
     files.remove("stray.txt");
+    files.remove("docs/b.md");
     report(&mut d, "T1", "done", "ready");
     host.tick(&mut d, 12).unwrap();
+    let g = item(&j);
+    let event = &g
+        .events
+        .iter()
+        .rfind(|e| e.message.contains("허용 경로 밖"));
+    let event = &event.unwrap().message;
+    assert!(event.contains("1개 · docs/b.md (") && event.contains("from T2"));
+    host.tick(&mut d, 13).unwrap();
+    files.write("docs/b.md", "from T2");
+    report(&mut d, "T1", "done", "ready");
+    host.tick(&mut d, 14).unwrap();
     assert_eq!(item(&j).index, 2, "{}", item(&j).reason);
 }
 
@@ -178,8 +203,83 @@ fn a_step_is_not_sent_before_its_start_is_saved() {
     assert_eq!((item(&j).phase, d.sends.len()), (Phase::Paused, 1));
     files.refuse(None);
     action(&host, &mut d, &j, "resume");
-    host.tick(&mut d, 14).unwrap();
+    // A failure that does not pass leaves the queue to other goals after a minute.
+    files.refuse(Some(Evidence::Pending));
+    host.tick(&mut d, 1_000).unwrap();
+    host.tick(&mut d, 60_999).unwrap();
+    assert_eq!(item(&j).phase, Phase::Queued);
+    host.tick(&mut d, 61_000).unwrap();
+    assert_eq!((item(&j).phase, d.sends.len()), (Phase::Paused, 1));
+    files.refuse(None);
+    action(&host, &mut d, &j, "resume");
+    host.tick(&mut d, 61_001).unwrap();
     assert_eq!((item(&j).phase, d.sends.len()), (Phase::Running, 2));
+}
+
+#[test]
+fn work_done_before_an_unsent_step_is_retried_is_not_the_work_of_the_step() {
+    let files = Files::default();
+    let (j, mut d) = (Journal::default(), Driver::default());
+    let host = files.host(&j);
+    proposed(&j, &mut d, &limited_tasks().to_string());
+    action(&host, &mut d, &j, "approve");
+    host.tick(&mut d, 12).unwrap();
+    d.unsent = true;
+    d.observed = Some(Activity::default());
+    host.tick(&mut d, 13).unwrap();
+    files.write("notes.txt", "the user's own work while nothing ran");
+    let g = item(&j);
+    let retry = json!({"action":"retryNotSent","id":g.id,"revision":g.revision,"confirmed":true});
+    host.control(&mut d, &retry, 14).unwrap();
+    host.tick(&mut d, 15).unwrap();
+    let spans = item(&j).changes.unwrap().spans;
+    assert_eq!(spans.len(), 1);
+    assert!(spans[0].from.contains("notes.txt"));
+}
+
+#[test]
+fn a_path_that_two_steps_changed_belongs_to_the_later_one() {
+    let files = Files::default();
+    files.write("src/a.rs", "start");
+    let start = files.workspace_tree(&room()).unwrap();
+    files.write("src/a.rs", "first step");
+    let paused = files.workspace_tree(&room()).unwrap();
+    files.write("src/a.rs", "other step");
+    let resumed = files.workspace_tree(&room()).unwrap();
+    let changes = StepChanges {
+        task_id: "T1".into(),
+        spans: vec![
+            ChangeSpan {
+                from: start,
+                attempt: 1,
+                to: Some(paused),
+            },
+            ChangeSpan {
+                from: resumed.clone(),
+                attempt: 3,
+                to: None,
+            },
+        ],
+    };
+    let check = |allowed: &str| {
+        let task = Task {
+            id: "T1".into(),
+            acceptance_criteria: vec![format!("changes-only:{allowed}")],
+            ..Task::default()
+        };
+        super::super::changes::check(&files, &task, Some(&changes), &room())
+    };
+    // The step did change its own path, and the later content is not its fault.
+    assert_eq!(check("src"), Evidence::Pass);
+    assert!(matches!(check("docs"), Evidence::Fail(reason) if reason.contains("없습니다")));
+    // It takes the path back: the content of the other step is the one to restore.
+    files.write("src/a.rs", "start");
+    assert_eq!(check("src"), Evidence::Pass);
+    assert!(matches!(check("docs"), Evidence::Fail(reason) if reason.contains(&resumed)));
+}
+
+fn room() -> Room {
+    Driver::default().room("t").unwrap()
 }
 
 #[test]
@@ -191,13 +291,8 @@ fn a_person_cannot_confirm_a_step_after_its_files_changed_again() {
     let host = files.host(&j);
     files.write("src/a.rs", "new");
     report(&mut d, "T1", "done", "ready");
-    let mut book = j.load().unwrap();
-    let g = &mut book.goals[0];
-    g.last = g.active.take();
-    g.host_evidence = HostEvidence::Settled;
-    g.execution = None;
-    g.change(Phase::Verify, "검증 결과와 완료 기준을 직접 확인하세요", 5);
-    j.save(&mut book).unwrap();
+    host.tick(&mut d, 5).unwrap();
+    assert_eq!((item(&j).phase, item(&j).index), (Phase::Verify, 0));
     let confirm = |d: &mut Driver| {
         let revision = item(&j).revision;
         let p = json!({"action":"confirm","id":"one","revision":revision,"confirmed":true});

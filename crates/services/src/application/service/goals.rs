@@ -751,16 +751,7 @@ impl GoalService {
         let planning = !g.approved;
         if !planning && let Err(reason) = changes::begin(self.verifier.as_ref(), g, &room) {
             let revision = g.revision;
-            if reason == Evidence::Pending {
-                g.change(Phase::Queued, "단계 시작 상태 저장 대기", now);
-            } else {
-                // Paused, not blocked: a person can resume this send or edit the plan.
-                g.change(
-                    Phase::Paused,
-                    "허용 경로를 비교할 수 없는 작업 폴더 · 보내지 않음 · Git 브랜치와 병합 상태를 확인하세요",
-                    now,
-                );
-            }
+            changes::hold(g, &reason, now);
             if g.revision != revision {
                 self.save(&mut book)?;
             }
