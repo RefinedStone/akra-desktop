@@ -35,13 +35,20 @@ export async function stageAll(cwd: unknown, stage: unknown): Promise<GitStageAl
   }
   const open = repository.files.filter((file) => stageState(file).unstaged);
   const skipped = open.filter((file) => file.directory).map((file) => file.path);
+  const listed = open.filter((file) => !file.directory);
   // 스테이지 전에 옮긴 파일은 이전 경로도 함께 올린다.
-  const paths = open.filter((file) => !file.directory).flatMap((file) => (file.status[1] === "R" && file.originalPath ? [file.originalPath, file.path] : [file.path]));
-  if (paths.length === 0) return refuse(skipped.length > 0 ? `파일이 아주 많은 폴더나 다른 저장소만 남았습니다: ${skipped.join(", ")}` : "스테이지할 변경이 없습니다.");
-  if (await anyContentFilter(root, paths)) return refuse(FILTER_MESSAGE);
-  // 경로가 많으면 명령행의 한도를 넘는다. 그래서 표준 입력으로 준다.
-  const added = await runGit(root, ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], 4096, { stdin: paths.map((path) => `:(top,literal)${path}`).join("\0") });
-  return added.code === 0 && !added.timedOut ? { ok: true, skipped } : refuse(failureMessage(added, "스테이지하지 못했습니다."));
+  const tracked = listed.filter((file) => !file.untracked).flatMap((file) => (file.status[1] === "R" && file.originalPath ? [file.originalPath, file.path] : [file.path]));
+  const fresh = listed.filter((file) => file.untracked).map((file) => file.path);
+  if (listed.length === 0) return refuse(skipped.length > 0 ? `파일이 아주 많은 폴더나 다른 저장소만 남았습니다: ${skipped.join(", ")}` : "스테이지할 변경이 없습니다.");
+  if (await anyContentFilter(root, [...tracked, ...fresh])) return refuse(FILTER_MESSAGE);
+  // 파일을 지우고 같은 이름의 폴더를 만들었으면 `-A` 는 목록에 없는 폴더의 파일까지 올린다. 추적하는 파일은 `-u` 로 올린다.
+  for (const [mode, paths] of [["-u", tracked], ["-A", fresh]] as const) {
+    if (paths.length === 0) continue;
+    // 경로가 많으면 명령행의 한도를 넘는다. 그래서 표준 입력으로 준다.
+    const added = await runGit(root, ["add", mode, "--pathspec-from-file=-", "--pathspec-file-nul"], 4096, { stdin: paths.map((path) => `:(top,literal)${path}`).join("\0") });
+    if (added.code !== 0 || added.timedOut) return refuse(failureMessage(added, "스테이지하지 못했습니다."));
+  }
+  return { ok: true, skipped };
 }
 
 /**

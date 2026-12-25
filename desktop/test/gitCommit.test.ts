@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { commitStaged, stageAll } from "../src/main/gitCommit";
-import { FILTER_MESSAGE, readGitStatus } from "../src/main/gitStatus";
+import { FILTER_MESSAGE, planGitFileAction, readGitStatus, executeGitFilePlan } from "../src/main/gitStatus";
 
 describe("stage all and commit", () => {
   let root = "";
@@ -81,6 +81,31 @@ describe("stage all and commit", () => {
     expect(await commitStaged(join(root, "src"), "x", seen.ok && seen.stagedId)).toMatchObject({ ok: false, message: expect.stringContaining("화면과 다릅니다") });
     const status = await readGitStatus(join(root, "src"));
     expect(status.ok && status.files.map(({ path, added }) => [path, added])).toEqual([["a.txt", 1], ["src/b.txt", 1]]);
+  });
+
+  it("notices a staged submodule that the settings of git leave out", async () => {
+    git("config", "diff.ignoreSubmodules", "all");
+    write("a.txt", "two\n");
+    git("add", "a.txt");
+    const seen = await shown();
+    git("update-index", "--add", "--cacheinfo", `160000,${git("rev-parse", "HEAD").trim()},module`);
+    expect(await commitStaged(root, "x", seen)).toMatchObject({ ok: false, message: expect.stringContaining("화면과 다릅니다") });
+  });
+
+  it("stages only the removal of a file that a folder replaced", async () => {
+    write(".gitattributes", "*.bin filter=lfs\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "attributes");
+    rmSync(join(root, "a.txt"));
+    mkdirSync(join(root, "a.txt"));
+    write("a.txt/original.bin", "original\n");
+    expect(await stageAll(root, true)).toEqual({ ok: true, skipped: [] });
+    expect(staged()).toEqual(["a.txt"]);
+    git("restore", "--staged", "a.txt");
+    const one = await planGitFileAction(root, "stage", "a.txt");
+    if (!one.ok) throw new Error(one.message);
+    expect(await executeGitFilePlan(one.plan)).toMatchObject({ ok: true });
+    expect(staged()).toEqual(["a.txt"]);
   });
 
   it("runs the hook of the repository and returns what it said", async () => {
