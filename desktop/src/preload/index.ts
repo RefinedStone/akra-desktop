@@ -132,6 +132,8 @@ const bridge: AkraBridge = {
   gitPush(cwd: string): Promise<GitPublishResult> {
     return invoke(IPC_CHANNELS.gitPush, cwd) as Promise<GitPublishResult>;
   },
+  gitFetch(cwd) { return invoke(IPC_CHANNELS.gitFetch, cwd); },
+  gitFetchedAt(cwd) { return invoke(IPC_CHANNELS.gitFetchedAt, cwd); },
   gitCreatePullRequest(cwd: string, draft: PullRequestDraft): Promise<GitPublishResult> {
     return invoke(IPC_CHANNELS.gitCreatePullRequest, cwd, draft) as Promise<GitPublishResult>;
   },

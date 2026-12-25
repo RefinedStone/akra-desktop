@@ -1,6 +1,6 @@
 // push 와 PR 만들기이다 (R10). 실제 git 저장소(로컬 bare 원격)와 가짜 gh 로 시험한다. 네트워크를 쓰지 않는다.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { readBranchSummary } from "../src/main/gitBranch";
 import * as gitStatus from "../src/main/gitStatus";
-import { executePullRequest, executePush, planPullRequest, planPush } from "../src/main/gitPublish";
+import { executePullRequest, executePush, fetchOrigin, planPullRequest, planPush, readFetchedAt } from "../src/main/gitPublish";
 import { type GhRunner, GhTimeoutError } from "../src/main/githubService";
 import { canCreatePullRequest, canPush, initialPullRequestDraft, type LoadedSummary } from "../src/renderer/conversation/branchPublish";
 
@@ -50,6 +50,33 @@ describe("push and create a PR", () => {
     const summary = await readBranchSummary(root, true, async () => "[]");
     expect(summary).toMatchObject({ ok: true, remoteBranch: "origin/feat/x" });
     if (summary.ok) expect(summary.commits.map((item) => item.pushed)).toEqual([true]);
+  });
+
+  it("fetches the new commits of origin and says when that last succeeded", async () => {
+    const source = join(base, "fetch.git"), other = join(base, "fetch-other"), mine = join(base, "fetch-mine"), space = join(base, "fetch-space");
+    gitIn(base, "init", "-q", "--bare", "-b", "main", source);
+    git("push", "-q", source, "HEAD:refs/heads/main");
+    gitIn(base, "clone", "-q", source, other);
+    gitIn(base, "clone", "-q", source, mine);
+    const now = Date.now() / 1000;
+    expect(Math.abs(((await readFetchedAt(mine)) ?? 0) - now), "a new clone is as fresh as the clone").toBeLessThan(60);
+    gitIn(other, "commit", "-q", "--allow-empty", "-m", "later");
+    gitIn(other, "push", "-q", "origin", "HEAD:refs/heads/main");
+    const before = gitIn(mine, "rev-parse", "HEAD", "origin/main").trim().split("\n");
+    expect(await fetchOrigin(mine)).toEqual({ ok: true });
+    expect(gitIn(mine, "rev-parse", "HEAD", "origin/main").trim().split("\n")).toEqual([before[0], gitIn(other, "rev-parse", "HEAD").trim()]);
+
+    // 격리 공간에서 가져온 것도 같은 저장소의 원격 브랜치를 바꾼다.
+    gitIn(mine, "worktree", "add", "-q", "-b", "space", space);
+    expect(await fetchOrigin(space)).toEqual({ ok: true });
+    utimesSync(join(mine, ".git", "FETCH_HEAD"), 1_000, 1_000);
+    utimesSync(join(mine, ".git", "worktrees", "fetch-space", "FETCH_HEAD"), 5_000, 5_000);
+    expect(await readFetchedAt(mine)).toBe(5_000);
+    gitIn(mine, "remote", "set-url", "origin", join(base, "gone.git"));
+    expect(await fetchOrigin(space)).toMatchObject({ ok: false, message: expect.stringContaining("gone.git") });
+    expect(await readFetchedAt(space), "a failed fetch does not count").toBe(1_000);
+    gitIn(mine, "remote", "remove", "origin");
+    expect(await readFetchedAt(mine)).toBeNull();
   });
 
   it("requires fresh consent if the advertised push destination moved to another ancestor", async () => {

@@ -75,6 +75,8 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     gitStageAll: async () => ({ ok: true as const, skipped: [] }),
     gitCommit: async () => ({ ok: true as const, shortSha: "abc1234" }),
     gitPush: async () => ({ ok: true as const, url: null }),
+    gitFetch: async () => ({ ok: true as const }),
+    gitFetchedAt: async () => null,
     gitCreatePullRequest: async () => ({ ok: true as const, url: null }),
     gitHunks: async () => ({ hunks: [], message: null }),
     gitHunkAction: async () => ({ ok: true as const }),

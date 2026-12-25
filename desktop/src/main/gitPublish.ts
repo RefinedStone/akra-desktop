@@ -1,12 +1,16 @@
 // 브랜치를 push 하고 PR 을 만든다 (R10). 둘 다 저장소 밖에 쓰는 동작이다. 여기서는 확인(`plan…`)과 실행(`execute…`)을
 // 나눈다. 부르는 쪽(main 의 IPC 처리기)이 그 사이에 사용자에게 확인한다. 강제 push 는 하지 않는다.
+import { readdir, stat } from "node:fs/promises";
 import { devNull } from "node:os";
-import type { GitPublishResult, PullRequestDraft } from "../shared/bridge";
+import { join, resolve } from "node:path";
+import type { GitActionResult, GitPublishResult, PullRequestDraft } from "../shared/bridge";
 import { clearPullRequestCache, parseGitHubRemote } from "./gitBranch";
 import { failureMessage, requireDirectory, runGit } from "./gitStatus";
 import { type GhRunner, GhTimeoutError, runGh, runGhWrite } from "./githubService";
 
 const PUSH_TIMEOUT_MS = 120_000;
+/** 오래 가져오지 않은 큰 저장소는 몇 분이 걸린다. */
+const FETCH_TIMEOUT_MS = 600_000;
 /** git 이 암호를 물으려고 터미널이나 창을 띄우지 않게 한다. 자격 증명이 없으면 바로 실패한다. */
 const NO_PROMPT_ENV = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
 const TITLE_LIMIT = 256;
@@ -44,6 +48,28 @@ function refuse(message: string): { ok: false; message: string } {
 async function gitLine(cwd: string, ...args: string[]): Promise<string | null> {
   const output = await runGit(cwd, args, 4096);
   return output.code === 0 ? output.stdout.trim() : null;
+}
+
+/** `origin` 의 새 커밋을 가져온다. 원격 추적 브랜치만 바뀐다. 끝난 뒤의 저장소 정리는 다음 git 명령에 맡긴다. */
+export async function fetchOrigin(cwdInput: unknown): Promise<GitActionResult> {
+  const cwd = await requireDirectory(cwdInput);
+  const output = await runGit(cwd, ["fetch", "--quiet", "--no-auto-maintenance", "--no-recurse-submodules", "origin"], 4096, { timeoutMs: FETCH_TIMEOUT_MS, env: NO_PROMPT_ENV });
+  return output.code === 0 && !output.timedOut ? { ok: true } : refuse(failureMessage(output, "git fetch 가 실패했습니다."));
+}
+
+/**
+ * 마지막으로 가져온 때이다 (Unix 초). `origin` 이 없으면 null 이다. 작업 트리마다 기록이 따로 있고, 실패한 fetch 는 기록을 비운다.
+ * 기록이 없으면 clone 한 뒤에 가져온 적이 없는 것이다. 그때는 저장소를 만든 때이다.
+ */
+export async function readFetchedAt(cwdInput: unknown): Promise<number | null> {
+  const cwd = await requireDirectory(cwdInput);
+  const common = await gitLine(cwd, "rev-parse", "--git-common-dir");
+  if (!common || !(await gitLine(cwd, "remote", "get-url", "origin"))) return null;
+  const root = resolve(cwd, common);
+  const worktrees = await readdir(join(root, "worktrees")).catch(() => []);
+  const records = await Promise.all([root, ...worktrees.map((name) => join(root, "worktrees", name))].map((folder) => stat(join(folder, "FETCH_HEAD")).catch(() => null)));
+  const times = records.flatMap((record) => (record && record.size > 0 ? [record.mtimeMs] : []));
+  return Math.floor((times.length > 0 ? Math.max(...times) : (await stat(root)).birthtimeMs) / 1000);
 }
 
 export async function planPush(cwdInput: unknown): Promise<Planned<PushPlan>> {

@@ -52,7 +52,7 @@ import { CHAT_CONVERSATION } from "../shared/delegatedChat";
 import { isDotsCloudEnabled, setDotsCloudEnabled } from "./dotsSettings";
 import { readBranchSummary, readCommitDiff, readGitHubRepository } from "./gitBranch";
 import { commitStaged, stageAll } from "./gitCommit";
-import { executePullRequest, executePush, planPullRequest, planPush } from "./gitPublish";
+import { executePullRequest, executePush, fetchOrigin, planPullRequest, planPush, readFetchedAt } from "./gitPublish";
 import { executeGitHunkPlan, planGitHunkAction, readGitHunks } from "./gitHunks";
 import { readAnswerDocument, readAnswerImage, resolveAnswerFile } from "./answerFile";
 import { answerMediaUrl, MEDIA_SCHEME, serveAnswerMedia } from "./answerMedia";
@@ -852,6 +852,8 @@ ipcMain.handle(IPC_CHANNELS.gitPush, async (event, cwd: unknown) => {
   if (!(await confirmAction(event.sender, "question", "이 브랜치를 push 합니까?", detail, "push"))) return CANCELLED;
   return executePush(planned.plan);
 });
+ipcMain.handle(IPC_CHANNELS.gitFetch, (_event, cwd: unknown) => fetchOrigin(cwd));
+ipcMain.handle(IPC_CHANNELS.gitFetchedAt, (_event, cwd: unknown) => readFetchedAt(cwd));
 ipcMain.handle(IPC_CHANNELS.gitCreatePullRequest, async (event, cwd: unknown, draft: unknown) => {
   const planned = await planPullRequest(cwd, draft);
   if (!planned.ok) return planned;
