@@ -87,7 +87,10 @@ try {
       return original(input, init);
     };
     for (const [channel, handler] of [
-      ["akra:provider-legacy-status", async () => ({ kind: "absent" })],
+      ["akra:provider-legacy-status", async () => {
+        if (globalThis.jiraOwnerFixture.legacyFails) throw new Error("synthetic legacy read failure");
+        return { kind: "absent" };
+      }],
       ["akra:provider-migrate-legacy", async () => ({ kind: "held", reason: "notFound" })],
       ["akra:provider-prepare-disconnect", async () => ({ kind: "prepared" })],
       ["akra:provider-cleanup-legacy", async request => ({ kind: "committed", operationId: request.operationId, cleanupPending: false })],
@@ -164,6 +167,19 @@ try {
   await page.getByTestId("confirm").getByRole("button",{name:"닫기"}).click();
   await draft.waitFor({state:"detached"});
   console.log("PASS a late Jira draft target does not replace the editor that opened after it");
+
+  // 연결은 바뀌었고 그 뒤의 읽기만 실패했다. 폼은 닫히고 오류는 남는다.
+  await app.evaluate(() => { globalThis.jiraOwnerFixture.legacyFails = true; });
+  await page.getByRole("button",{name:"연결 변경"}).click();
+  await page.getByTestId("jira-site").fill("https://sample.atlassian.net");
+  await page.getByTestId("jira-email").fill("fixture@example.test");
+  await page.getByTestId("jira-connect-submit").click();
+  await page.getByTestId("jira-error").waitFor();
+  await page.getByTestId("jira-connect").waitFor({state:"detached"});
+  await app.evaluate(() => { globalThis.jiraOwnerFixture.legacyFails = false; });
+  gateway.sendProviderChange({ provider: "jira", profileId, revision: state.revision });
+  await page.getByTestId("jira-error").waitFor({state:"detached"});
+  console.log("PASS a changed Jira connection closes its form when only the read after it failed");
   assert.equal(gateway.receivedMethods.some(method => method.startsWith("akra/resourceVersion/")), false);
   assert.equal(await app.evaluate(() => globalThis.jiraOwnerFixture.httpCalls), 0);
   assert.equal(await page.evaluate(() => typeof window.akra.jira), "undefined");

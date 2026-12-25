@@ -98,7 +98,9 @@ try {
     globalThis.linearFixture = { folder: null, folderCalls: 0, opened: [], ipc: [], httpCalls: 0 };
     for (const [channel, handler] of [
       ["akra:provider-legacy-status", async () => {
-        if (globalThis.linearFixture.legacyFails) throw new Error("synthetic legacy read failure");
+        const held = globalThis.linearFixture.heldLegacy;
+        if (held) await new Promise(resolve => held.push(resolve));
+        if (held || globalThis.linearFixture.legacyFails) throw new Error("synthetic legacy read failure");
         return { kind: "absent" };
       }],
       ["akra:provider-migrate-legacy", async () => ({ kind: "held", reason: "notFound" })],
@@ -221,7 +223,20 @@ try {
   failSummary = false; holdSummary = true;
   const held = once(events, "summaryHeld", { signal: AbortSignal.timeout(10_000) });
   await page.getByTestId("linear-refresh").click(); await held; await capture("loading", "linear-loading");
+  // 해제 뒤의 읽기가 늦게 실패해도, 그 사이에 성공한 새 읽기의 결과가 남는다.
+  const legacyReads = () => app.evaluate(() => globalThis.linearFixture.ipc.filter(call => call.channel === "akra:provider-legacy-status").length);
+  const waitForLegacyRead = async count => { while (await legacyReads() <= count) await new Promise(resolve => setTimeout(resolve, 20)); };
+  let reads = await legacyReads();
+  await app.evaluate(() => { globalThis.linearFixture.heldLegacy = []; });
   await page.getByTestId("linear-disconnect").click(); await page.getByTestId("linear-connect").waitFor();
+  await waitForLegacyRead(reads);
+  await app.evaluate(() => { globalThis.linearFixture.lateLegacy = globalThis.linearFixture.heldLegacy; globalThis.linearFixture.heldLegacy = null; });
+  reads = await legacyReads();
+  gateway.sendProviderChange({ provider: "linear", profileId, revision: state.revision });
+  await waitForLegacyRead(reads);
+  await app.evaluate(() => { for (const fail of globalThis.linearFixture.lateLegacy) fail(); });
+  await page.getByTestId("linear-connect-submit").filter({ hasText: "시스템 창에서 연결" }).waitFor();
+  assert.equal(await page.getByTestId("linear-error").count(), 0, "a late failed read does not replace a newer read");
   pendingSummary?.();
   assert.equal(await page.getByTestId("linear-issue").count(), 0);
   await page.getByTestId("thread-entry").first().click();
