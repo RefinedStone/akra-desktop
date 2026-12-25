@@ -19,6 +19,7 @@ import { setDiffStyle, useDiffStyle } from "./diffStyle";
 import { GitHubHandoff } from "./GitHubHandoff";
 import { deliveryProgress } from "./deliveryProgress";
 import type { ThreadVerification } from "./threadVerification";
+import { ReviewFolders } from "./ReviewFolders";
 import { useUnreadOnly } from "./unreadOnly";
 import { useReviewedFiles } from "./useReviewedFiles";
 import { ChangedFile, type GitAccess } from "./WorkingTreeFile";
@@ -36,7 +37,10 @@ interface ReviewView { readonly source: Comparison; readonly wrap: boolean }
 type PanelState = { phase: "idle" } | { phase: "loading" } | { phase: "loaded"; cwd: string; result: GitStatusResult } | { phase: "failed"; message: string };
 
 export interface WorkingTree {
+  /** 보는 폴더이다. */
   cwd: string | null;
+  /** 대화의 작업 폴더이다. 커널, 검토 의견, 병합 뒤 정리는 이 폴더에만 묶인다. */
+  own: string | null;
   panel: PanelState;
   /** 브랜치의 커밋과 PR 이다. 작업 트리 목록과 같은 때에 읽는다. */
   branch: BranchState;
@@ -51,10 +55,13 @@ export interface WorkingTree {
 export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   // The local store keeps its last transcript while another view owns the screen.
   const inThread = useUiStore(state => state.view === "thread");
-  const cwd = useDesktopStore(state => inThread && state.transcript?.threadId === state.openThreadId
+  const own = useDesktopStore(state => inThread && state.transcript?.threadId === state.openThreadId
     && !isRemoteExecution(state.transcript?.execution) ? state.transcript?.cwd ?? null : null);
+  const chosen = useUiStore(state => state.reviewFolder);
+  const other = useDesktopStore(state => chosen?.threadId === state.openThreadId ? chosen?.folder ?? null : null);
+  const cwd = own && (other ?? own);
   const reviewScope = useDesktopStore((state) => JSON.stringify([
-    state.connection?.endpoint, state.transcript?.threadId, state.transcript?.cwd,
+    state.connection?.endpoint, state.transcript?.threadId, other ?? state.transcript?.cwd,
   ]));
   const lastTurnStatus = useDesktopStore((state) => state.transcript?.turns.at(-1)?.status ?? null);
   const [panel, setPanel] = useState<PanelState>({ phase: "idle" });
@@ -118,7 +125,7 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
     }
   }, [lastTurnStatus]); // 턴 상태가 바뀔 때만 본다.
 
-  return { cwd, panel: panel.phase === "loaded" && panel.cwd !== cwd ? { phase: "idle" } : panel,
+  return { cwd, own, panel: panel.phase === "loaded" && panel.cwd !== cwd ? { phase: "idle" } : panel,
     branch, review, generation, refresh: (fresh = true) => cwd && refresh(cwd, fresh) };
 }
 
@@ -307,7 +314,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   verification?: ThreadVerification;
   onVerify?(): void;
 }) {
-  const { cwd, panel } = tree;
+  const { cwd, own, panel } = tree;
   const [reviewView, setReviewView] = useState<ReviewView>({ source: "head_worktree", wrap: false });
   const [collapses, setCollapses] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -317,7 +324,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const navigationRevision = useUiStore(state => state.navigationRevision);
   const threadId = useDesktopStore(state => state.transcript?.threadId === state.openThreadId &&
     !isRemoteExecution(state.transcript?.execution) && state.transcript?.cwd === cwd ? state.openThreadId : null);
-  if (!cwd) {
+  if (!cwd || !own) {
     return <p className="muted empty" role="status" data-testid="review-no-workspace">
       {view === "remote" ? "이 대화의 변경 파일을 조회할 수 없습니다. 이 PC의 변경을 보려면 프로젝트에서 대화를 여세요."
         : "프로젝트에서 대화를 열면 이 PC의 해당 작업 폴더 변경을 볼 수 있습니다."}
@@ -337,8 +344,8 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   let nextAction = null;
   if (next?.id === "review" && unreviewed) {
     nextAction = <button type="button" className="button"
-      onClick={() => openAkraReference({ kind: "review", path: unreviewed.path })}>안 본 파일 열기</button>;
-  } else if (next?.id === "commit" && !terminalOpen) {
+      onClick={() => openAkraReference({ kind: "review", path: unreviewed.path }, "user", useUiStore.getState().reviewFolder)}>안 본 파일 열기</button>;
+  } else if (next?.id === "commit" && !terminalOpen && cwd === own) {
     nextAction = <button type="button" className="button" onClick={toggleTerminal}>커밋할 터미널 열기</button>;
   } else if (next?.id === "push" && progress?.pushAvailable) {
     nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("push")}>push 버튼으로 이동</button>;
@@ -349,6 +356,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   }
   return (
     <section className="review working-tree" data-testid="working-tree" ref={section}>
+      <ReviewFolders git={git} own={own} shown={cwd} />
       <header className="review-row review-head" data-testid="review-location" title={`이 PC · ${cwd}`}>
         <span className="review-branch"><Icon name={result?.ok ? "branch" : "folder"} size={13} /><span>{result?.ok ? result.branch ?? "브랜치 없음" : folderName(cwd)}</span></span>
         {result?.ok && <span className="muted" data-testid="working-tree-summary">파일 {result.files.length}개{result.truncated ? " (목록이 길어 일부만)" : ""}</span>}

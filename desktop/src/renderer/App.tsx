@@ -62,7 +62,7 @@ import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
 import { ConversationStoreContext, desktopSessionStore, openThreadCwd, openThreadTitle, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
-import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, handOffToNewThread, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openSettings, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
+import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, handOffToNewThread, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
 import { branchLabel, folderName } from "./sidebar/threadStatus";
@@ -360,8 +360,9 @@ function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumen
         if (item.id === "review" && inThread && (nextDelivery || counts && counts.added + counts.removed > 0)) {
           return (
             <button key={item.id} type="button" className={selected ? "chip-button selected" : "chip-button"}
-              title={nextDelivery ? `다음: ${nextDelivery.label}` : item.label} onClick={() => togglePanel(item.id)} aria-pressed={selected} data-testid={item.testId}>
+              title={[tree.cwd !== tree.own && tree.cwd, nextDelivery ? `다음: ${nextDelivery.label}` : item.label].filter(Boolean).join(" · ")} onClick={() => togglePanel(item.id)} aria-pressed={selected} data-testid={item.testId}>
               <Icon name="diff" size={13} />
+              {tree.cwd && tree.cwd !== tree.own && <span className="delivery-chip-label">{folderName(tree.cwd)}</span>}
               {counts && counts.added + counts.removed > 0 && <span className="counts">
                 <span className="count-add">+{counts.added}</span> <span className="count-del">−{counts.removed}</span>
               </span>}
@@ -785,7 +786,7 @@ export function App() {
 
   // 열린 패널은 같은 저장소 커널을 공유하고, 패널 밖에서는 결정 이벤트만 구독한다.
   const delegationWorkspace = openCwd ?? homeCwd;
-  const reviewPr = !localReview && tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary.pullRequest : null;
+  const reviewPr = !localReview && tree.cwd === tree.own && tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary.pullRequest : null;
   const [issueAttentionTarget, setIssueAttentionTarget] = useState<IssueDecisionAttention | null>(null);
   const selectedExtension = panelForExtension(panel);
   const selectedRegistered = registeredPanel(panel);
@@ -1178,7 +1179,7 @@ export function App() {
     !isRemoteExecution(state.transcript.execution) && state.transcript.threadId === state.openThreadId
     && !state.activeThreadIds.includes(state.openThreadId) && !state.pendingApprovals.some(approval => approval.threadId === state.openThreadId)
     ? targetKey({hostId: state.connection.endpoint, worktree: state.transcript.cwd, threadId: state.openThreadId}) : null);
-  const mergedPr = cleanupScope && !localReview && !turnInProgress ? mergedThreadPullRequest(tree) : null;
+  const mergedPr = cleanupScope && !localReview && tree.cwd === tree.own && !turnInProgress ? mergedThreadPullRequest(tree) : null;
   const cleanupIdentity = mergedPr && JSON.stringify([cleanupScope, mergedPr.url, mergedPr.headOid]);
   /** 카드의 답을 입력창과 같은 규칙으로 보낸다: 턴이 도는 중이면 추가 지시가 된다. 여러 창에서도 한 번만 간다. */
   const answerAgent = (text: string) => {
@@ -1517,7 +1518,7 @@ export function App() {
                   maximized={panelMaximized}
                   // 변경 패널이 읽은 값을 쓴다. 같은 폴더일 때만이다.
                   changes={tree.cwd === openCwd && tree.panel.phase === "loaded" && tree.panel.result.ok ? tree.panel.result.files.length : null}
-                  onOpenChanges={() => openPanel("review")}
+                  onOpenChanges={() => openReview()}
                   onOpenThread={openThread}
                 />
               )}

@@ -1,13 +1,14 @@
-import { Fragment, useContext, useMemo, useState } from "react";
+import { Fragment, useContext, useEffect, useMemo, useState } from "react";
 import { formatAkraReference, parseAkraReference } from "../../shared/akraReference";
 import { Icon } from "../design/icons";
 import { isRemoteExecution } from "../session/akraExecution";
 import { openAkraReference } from "../session/akraReferences";
 import { useConversationStore } from "../session/desktopStore";
-import { openPanel } from "../session/uiStore";
+import { openReview } from "../session/uiStore";
 import { AnswerFilesContext } from "./answerFile";
 import { totalCounts, type TurnDiffFileSource, turnDiffSources } from "./diff";
 import { DiffBody, DiffCounts, KIND_LABEL } from "./DiffView";
+import { otherRepositories } from "./reviewRepositories";
 import type { TurnView } from "./transcript";
 import { TurnDiffContext } from "./TurnDiffContext";
 import type { TurnDiffScope } from "./turnDiffSnapshot";
@@ -32,13 +33,13 @@ function TurnSource({ source, scope }: { source: TurnDiffFileSource; scope: Turn
   );
 }
 
-function TurnFileRow({ file, scope, remote, open, onOpen }: { file: TurnFile; scope: TurnDiffScope | null; remote: boolean; open: boolean; onOpen(open: boolean): void }) {
+function TurnFileRow({ file, scope, reviewable, open, onOpen }: { file: TurnFile; scope: TurnDiffScope | null; reviewable: boolean; open: boolean; onOpen(open: boolean): void }) {
   const local = useContext(AnswerFilesContext);
   const changes = file.edits.map((edit) => edit.file);
   const kind = changes.at(-1)!.kind === "delete" ? "delete" : changes.some((change) => change.kind === "add") ? "add" : "update";
   const from = changes.find((change) => change.movePath)?.path;
   const counts = totalCounts(changes);
-  const reference = remote ? null : reviewReference(file);
+  const reference = reviewable ? reviewReference(file) : null;
   return (
     <details className="diff-file" data-testid="diff-file" open={open} onToggle={(event) => onOpen(event.currentTarget.open)}>
       <summary title={from ? `${from} → ${file.path}` : file.path}>
@@ -65,6 +66,23 @@ function TurnFileRow({ file, scope, remote, open, onOpen }: { file: TurnFile; sc
   );
 }
 
+/** 작업 폴더 밖의 파일이 있는 폴더이다. 그 폴더가 저장소이면 변경 패널에서 볼 수 있다. */
+function OutsideFolder({ folder, files, threadId, cwd }: { folder: string; files: readonly TurnFile[]; threadId: string | null; cwd: string | null }) {
+  const [root, setRoot] = useState<string | null>(null);
+  const paths = JSON.stringify(files.filter((file) => file.workspacePath === null).map((file) => file.path).slice(0, 100));
+  useEffect(() => {
+    let live = true;
+    if (cwd !== null) otherRepositories(window.akra, cwd, JSON.parse(paths) as string[]).then(([first]) => { if (live) setRoot(first ?? null); }, () => undefined);
+    return () => { live = false; };
+  }, [paths, cwd]);
+  return (
+    <div className="diff-root">
+      <span className="muted" data-testid="turn-changes-outside">작업 폴더 밖{folder && ` · ${folder}`}</span>
+      {root && threadId && <button type="button" className="button" title={root} data-testid="turn-changes-outside-review" onClick={() => openReview({ threadId, folder: root })}>변경 검토</button>}
+    </div>
+  );
+}
+
 /** Historical source stays in the conversation's host store, including remote conversations. */
 export function TurnChanges({ turn }: { readonly turn: TurnView }) {
   const hostId = useConversationStore(state => state.connection?.endpoint ?? null);
@@ -72,6 +90,8 @@ export function TurnChanges({ turn }: { readonly turn: TurnView }) {
   // A remote tool host's changes are not this PC's files (plan 38 §5.6): no local scope, no review panel.
   const remote = useConversationStore(state => isRemoteExecution(state.transcript?.execution));
   const cwd = useConversationStore(state => state.transcript?.cwd ?? null);
+  /** 변경 패널은 이 Gateway 의 대화만 본다. */
+  const reviewable = useConversationStore(state => state.sourceHost === null) && !remote;
   const [all, setAll] = useState(false);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const sources = useMemo(() => turnDiffSources(turn.diff, turn.items), [turn.diff, turn.items]);
@@ -96,13 +116,13 @@ export function TurnChanges({ turn }: { readonly turn: TurnView }) {
       <Icon name="diff" /><span>파일 {files.length}개 변경</span>
       <DiffCounts added={counts.added} removed={counts.removed} />
       {/* 변경 패널은 작업 폴더만 보인다. */}
-      {!remote && files.some((file) => file.workspacePath !== null) && <button type="button" className="button" onClick={() => openPanel("review")}>변경 검토</button>}
+      {reviewable && files.some((file) => file.workspacePath !== null) && <button type="button" className="button" onClick={() => openReview()}>변경 검토</button>}
     </header>
     <div className="diff-file-list">
       {shown.map((file) => (
         <Fragment key={file.path}>
-          {file === firstOutside && outside && <p className="diff-root muted" data-testid="turn-changes-outside">작업 폴더 밖 · {outside}</p>}
-          <TurnFileRow file={file} scope={scope} remote={remote} open={opened.has(file.path)} onOpen={(open) => setOpen(file.path, open)} />
+          {file === firstOutside && <OutsideFolder folder={outside} files={files} threadId={threadId} cwd={reviewable ? cwd : null} />}
+          <TurnFileRow file={file} scope={scope} reviewable={reviewable} open={opened.has(file.path)} onOpen={(open) => setOpen(file.path, open)} />
         </Fragment>
       ))}
       {folds && <button type="button" className="ghost diff-fold" aria-expanded={hidden === 0} onClick={() => { setAll(hidden > 0); if (hidden === 0) setOpened(new Set()); }} data-testid="turn-changes-fold">

@@ -1,0 +1,25 @@
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { expect, it } from "vitest";
+
+import { gitRoots } from "../src/main/gitRoots";
+
+it("finds the repository or worktree of each file, and nothing outside this computer", async () => {
+  const folder = await mkdtemp(join(await realpath(tmpdir()), "akra-roots-"));
+  try {
+    await mkdir(join(folder, "app/.git"), { recursive: true });
+    await mkdir(join(folder, "app/src"));
+    await mkdir(join(folder, "app-fix"));
+    await writeFile(join(folder, "app-fix/.git"), "gitdir: ../app/.git/worktrees/app-fix\n");
+    const roots = await gitRoots([
+      join(folder, "app/src/a.ts"), join(folder, "app/.git"), join(folder, "app-fix/gone/b.ts"), "src/a.ts", "\\\\server\\share\\a.ts", "//server/share/a.ts",
+    ]);
+    expect(roots).toEqual([join(folder, "app"), join(folder, "app"), join(folder, "app-fix"), null, null, null]);
+    await expect(gitRoots("a")).rejects.toThrow("목록이 아닙니다");
+    await expect(gitRoots([1])).rejects.toThrow("목록이 아닙니다");
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});

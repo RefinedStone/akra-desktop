@@ -13,7 +13,7 @@ import { useReturnFocus } from "../design/useReturnFocus";
 import type { TaskDraftSource } from "../kernel/TaskEditor";
 import { ConversationStoreContext, useConversationStore } from "../session/desktopStore";
 import { useSettings } from "../session/settingsStore";
-import { openPanel, useUiStore } from "../session/uiStore";
+import { openReview, useUiStore } from "../session/uiStore";
 import { AgentAnswerContext, AgentAskCard } from "./AgentAskCard";
 import { type AnswerFiles, AnswerFilesContext } from "./answerFile";
 import { AnswerMemory } from "./AnswerMemory";
@@ -115,7 +115,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step:
       {expanded && step.type === "fileChange" && (
         <>
           <DiffFileList files={step.changes.map(diffFileFromChange)} defaultOpen />
-          <button type="button" className="ghost step-review" onClick={() => openPanel("review")}>
+          <button type="button" className="ghost step-review" onClick={() => openReview()}>
             변경 검토 열기
           </button>
         </>

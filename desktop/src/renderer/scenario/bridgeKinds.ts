@@ -53,6 +53,7 @@ export const BRIDGE_KINDS = {
   filePath: "call",
   openFolder: "call",
   gitStatus: "call",
+  gitRoots: "call",
   gitFileDiff: "call",
   gitDiffContext: "call",
   gitFileAction: "call",

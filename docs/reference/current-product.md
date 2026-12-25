@@ -1179,7 +1179,10 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   wider than the default asks before the thread is made, and asks again after a change of folder.
   The change card of a turn has one line for each file: the name, the folder, and the lines of all edits of that turn.
   It shows 5 files and folds the others. Files outside the work folder come last, under the folder that they share, and
-  open like a file link; "변경 검토" is there only when a file is in the work folder.
+  open like a file link. "변경 검토" opens the "변경" panel on the work folder, or on the Git repository or worktree of the
+  outside files. When a conversation changed another repository, the panel has one button for each folder, and the "변경"
+  button in the top bar names the folder. The kernel, line comments, the verification step, and the offer to archive after
+  a merge stay with the work folder of the conversation.
   A table that is wider than the conversation scrolls in its own box. Korean cells break between words, and a long path
   breaks anywhere, so neither moves the conversation sideways.
   "참고한 기억 N" under an answer lists the notes of `$CODEX_HOME/memories` that Codex cited for it, with the file and the
