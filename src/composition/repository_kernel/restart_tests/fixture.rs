@@ -1,5 +1,5 @@
 use super::super::*;
-use super::{Phase, Progress};
+use super::{Phase, Progress, RESTART_WAIT};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
 
@@ -590,7 +590,7 @@ pub(super) fn git_path(path: &Path) -> String {
         .replace('\\', "/")
 }
 pub(super) fn wait_until(mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + RESTART_WAIT;
     while !condition() {
         assert!(
             Instant::now() < deadline,
