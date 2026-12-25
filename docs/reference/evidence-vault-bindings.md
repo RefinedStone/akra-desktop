@@ -144,11 +144,13 @@ the physical allocation of the SQLite database file.
 
 ## Creation journal retention
 
-The journal of new issues has the same limit of 8 MiB. When a save does not fit, Akra drops the
-approved text of old issues that are confirmed and have a final restore link, and of attempts that
-never left the computer. It keeps their issue identity, approved hash, and order. The newest attempt
-of each repository and each attempt with an unknown result keep their text. If the records still do
-not fit, the save is rejected and the previous records stay.
+The journal of new issues has the same limit of 8 MiB, and at most 16,384 records. When a save does
+not fit in 8 MiB, Akra drops the approved text of old issues that are confirmed and have a final
+restore link. It keeps their issue identity, approved hash, and order. Of an abandoned attempt, which
+never left the computer, it keeps only the attempt identity and the order. The newest attempt of each
+repository and each attempt with an unknown result keep their text. If the records still do not fit,
+the save is rejected and the previous records stay. An older Akra cannot read a journal that has
+dropped texts or more than 4,096 records.
 
 For scoped ciphertext retention and explicit issue deletion, see
 [local Vault maintenance](evidence-vault-maintenance.md).
