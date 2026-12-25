@@ -65,6 +65,8 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
   // A hidden view that never had OS focus reports no focus to the page (plan 29-ref H2) and drops the press of a
   // click (#3535). A new document or a debugger detach can clear both settings, and a new Web Host starts without them.
   const prepareView = async () => {
+    // A person can take the view while a load or an attach is awaited.
+    assertActive();
     // Electron can terminate the process when it emulates a view that never loaded a page. `load` prepares that view.
     if (!contents.getURL()) return;
     window.enableAutomationEmulation(contents, {
@@ -94,8 +96,9 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
     focus: () => preflight("chat_view_focus_failed", async () => {
       assertActive();
       // The core focuses the composer inside the page. Do not bring the host window forward.
-      if (cdp.isAttached()) await prepareView();
-      else await cdp.attach("1.3");
+      // `attach` also refuses a port that a newer page replaced. It prepares only a view it attached now.
+      await cdp.attach("1.3");
+      await prepareView();
       const [width, height] = await isolated("[innerWidth, innerHeight]");
       assertActive();
       if (!(width >= MIN_VIEW_SIZE.width && height >= MIN_VIEW_SIZE.height)) {
