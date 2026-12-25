@@ -31,6 +31,12 @@ export function turnProblem(info: CodexErrorInfo | null | undefined): string | n
   return code && Object.hasOwn(PROBLEMS, code) ? PROBLEMS[code]! : null;
 }
 
+/** 이 턴에 보낸 이미지의 data URL 이다. 초안에 다시 붙일 때 쓴다. 파일로 보낸 이미지는 경로만 알므로 뺀다. */
+export function turnImages(turn: Pick<TurnView, "items">): string[] {
+  return turn.items.flatMap((item) => item.type === "userMessage"
+    ? item.content.flatMap((input) => input.type === "image" && "url" in input && input.url?.startsWith("data:image/") ? [input.url] : []) : []);
+}
+
 /** 이 턴에 사람이 쓴 글이다. 이미지, 붙인 파일, 보던 위치는 뺀다: 초안의 글로 넣으면 옛 내용이 확인 없이 다시 간다. */
 export function turnInput(turn: Pick<TurnView, "items">): string {
   const written = (text: string) => (parseFileMessage(text)?.instruction ?? shownUserText(text)).trim();

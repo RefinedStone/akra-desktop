@@ -16,12 +16,13 @@ const userData = await mkdtemp(join(tmpdir(), "akra-fork-here-"));
 const SOURCE = "01a1abfb-8f0a-7581-a8e4-c2953347f470";
 const recorded = JSON.parse(JSON.parse((await readFile(fake.THREAD_START_RECORDING, "utf8")).split(/\r?\n/)[1]).text).result.thread;
 const thread = (id, forkedFromId = null) => ({ ...recorded, id, sessionId: id, name: id === SOURCE ? "원본" : `갈래 ${id}`, forkedFromId, turns: [] });
-const user = (id, text) => ({ type: "userMessage", id, clientId: null, content: [{ type: "text", text, text_elements: [] }] });
+const PICTURE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+const user = (id, text, ...images) => ({ type: "userMessage", id, clientId: null, content: [{ type: "text", text, text_elements: [] }, ...images.map((url) => ({ type: "image", url }))] });
 const answer = (id, text) => ({ type: "agentMessage", id, text, phase: "final_answer", memoryCitation: null, delivery: null, questions: null });
 const turn = (id, items, status = "completed") => ({ id, itemsView: "full", status, error: null, startedAt: 1, completedAt: status === "completed" ? 2 : null, durationMs: null, items });
 const turns = [
   turn("t1", [user("u1", "첫 질문"), answer("a1", "첫 답")]),
-  turn("t2", [user("u2", "둘째 질문"), answer("a2", "둘째 답"), user("u2b", "덧붙인 말"), answer("a2b", "둘째 답의 끝")]),
+  turn("t2", [user("u2", "둘째 질문", PICTURE), answer("a2", "둘째 답"), user("u2b", "덧붙인 말"), answer("a2b", "둘째 답의 끝")]),
   turn("t3", [user("u3", "셋째 질문"), answer("a3", "셋째 답")], "inProgress"),
 ];
 const forks = [];
@@ -98,9 +99,11 @@ try {
   await shown.nth(1).getByTestId("message-edit").click();
   await forked(2, "t1", 1);
   assert.equal(await composer.inputValue(), "둘째 질문\n\n덧붙인 말", "the question waits in the draft of the new thread");
+  assert.deepEqual(await page.locator('[data-testid="attachments"] img').evaluateAll((images) => images.map((image) => image.src)), [PICTURE], "with its image");
   await shot("edited");
   await openSource();
   assert.equal(await composer.inputValue(), "원본의 초안", "the draft of the source stays");
+  assert.equal(await page.getByTestId("attachments").count(), 0);
   console.log("PASS an earlier question is edited in a new fork");
 
   await menuAt("셋째 답");

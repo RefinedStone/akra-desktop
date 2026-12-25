@@ -1588,7 +1588,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   a new turn when the current one ends. On an idle thread both keys send. A draft with an image or a viewing location cannot be reserved.
   Turns that end without an answer: a failed or stopped turn says why and what to do next in Korean, with the text of the
   server below it (`desktop/src/renderer/conversation/turnEnding.ts`; an error of an unclear kind shows only the server text).
-  The last turn also offers "이어서 하기" and "입력 다시 쓰기". Both put text in the draft and send nothing. While app-server
+  The last turn also offers "이어서 하기" and "입력 다시 쓰기". Both put text in the draft and send nothing; the second puts back the images too, up to the limit of 4. While app-server
   retries a lost request (`error` with `willRetry`), the running turn shows "서버에 다시 연결하는 중".
   A message sent to a running turn: app-server records it when the model reads it. Until then the conversation shows it with a
   dashed line (`clientUserMessageId` finds the recorded one, `desktop/src/renderer/conversation/steers.ts`). If the turn ends
@@ -1603,8 +1603,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   Gateway path with `lastTurnId` pinned to the newest finished turn (completed, interrupted, or failed) read just
   before the request, `excludeTurns: true`, and `ephemeral: false`. A turn that is still running is not copied.
   "여기서 갈래" in the conversation menu pins `lastTurnId` to the finished turn under the pointer. "고쳐서 갈래" on a question
-  (on hover and in the menu) pins the turn before it and puts the text of the question in the draft of the new thread. It sends
-  nothing, and files that later turns changed stay changed. The first question that was read has no such button.
+  (on hover and in the menu) pins the turn before it and puts the text and the images of the question in the draft of the new
+  thread. It sends nothing, and files that later turns changed stay changed. The first question that was read has no such button.
   The source gets only `thread/read` and `thread/turns/list`: no resume, turn, or unsubscribe. No prompt is sent
   after the fork. The fork opens only when the user is still on the source screen (navigation revision check);
   otherwise it is only added to the sidebar and the subscription that `thread/fork` made is ended. Repeated clicks

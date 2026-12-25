@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { fileMessage } from "./fileAttachment";
 import { appendText } from "./quote";
 import { applyNotification, type Transcript } from "./transcript";
-import { turnInput, turnProblem } from "./turnEnding";
+import { turnImages, turnInput, turnProblem } from "./turnEnding";
 
 const transcript: Transcript = {
   threadId: "t", title: "", cwd: "", status: null, olderTurnsCursor: null, tokenUsage: null,
@@ -27,6 +27,8 @@ describe("turn ending", () => {
     ] as Transcript["turns"][number]["items"];
     expect(turnInput({ items })).toBe("고쳐 줘\n\n시험도");
     expect(turnInput({ items: [] })).toBe("");
+    const url = "data:image/png;base64,AA==";
+    expect(turnImages({ items: [{ type: "userMessage", id: "u", content: [{ type: "image", url }, { type: "image", url: "https://example.com/a.png" }, { type: "localImage", path: "/a.png" }] }] as unknown as typeof items })).toEqual([url]);
     const sent = (text: string) => turnInput({ items: [{ type: "userMessage", id: "u", content: [{ type: "text", text, text_elements: [] }] }] as unknown as typeof items });
     expect(sent(fileMessage("이 커밋을 봐", [], { kind: "commit", cwd: "/repo", commit: "a".repeat(40) }))).toBe("이 커밋을 봐");
     const own = JSON.stringify({ instruction: "내 설정", steps: [] }, null, 2);

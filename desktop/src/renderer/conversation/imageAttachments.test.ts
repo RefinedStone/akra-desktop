@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_IMAGE_BYTES, MAX_IMAGES, refuseAttachment, withoutSent } from "./imageAttachments";
+import { changeImages, MAX_IMAGE_BYTES, MAX_IMAGES, reattachImages, refuseAttachment, useImageDrafts, withoutSent } from "./imageAttachments";
 
 describe("image attachments (#2838)", () => {
   it("accepts images within the limits and says why it refuses others", () => {
@@ -15,5 +15,11 @@ describe("image attachments (#2838)", () => {
     const sent = [image("a"), image("b")];
     expect(withoutSent([image("a"), image("b"), image("c")], sent).map((item) => item.id)).toEqual(["c"]);
     expect(withoutSent([image("b")], sent)).toEqual([]);
+  });
+
+  it("puts sent images back up to the limit and says how many it left out", () => {
+    changeImages("t", () => [{ id: "a", name: "a.png", url: "data:a" }]);
+    expect(reattachImages("t", ["data:1", "data:2", "data:3", "data:4", "data:5"])).toBe(2);
+    expect(useImageDrafts.getState().images["t"]?.map(({ url }) => url)).toEqual(["data:a", "data:1", "data:2", "data:3"]);
   });
 });

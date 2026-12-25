@@ -40,6 +40,15 @@ export function changeImages(key: string, change: (current: readonly ImageAttach
   useImageDrafts.setState(({ images }) => ({ images: { ...images, [key]: change(images[key] ?? []) } }));
 }
 
+/** 전에 보낸 이미지를 `key` 의 초안에 다시 붙인다. 자리가 모자라 붙이지 못한 수를 돌려준다. */
+export function reattachImages(key: string, urls: readonly string[]): number {
+  const { images, reading } = useImageDrafts.getState();
+  const room = Math.max(0, MAX_IMAGES - (images[key]?.length ?? 0) - (reading[key] ?? 0));
+  const added = urls.slice(0, room).map((url) => ({ id: crypto.randomUUID(), name: "보냈던 이미지", url }));
+  if (added.length > 0) changeImages(key, (current) => [...current, ...added]);
+  return urls.length - added.length;
+}
+
 /** 붙였거나 읽는 중인 이미지가 있다. */
 export function hasImages(key: string): boolean {
   const { images, reading } = useImageDrafts.getState();
