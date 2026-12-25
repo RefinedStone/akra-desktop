@@ -6,7 +6,9 @@ import { type GhRunner, isForReader, parsePullRequestUrl, type RawComment, REVIE
 const FAILED_CHECKS = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure"]);
 const CHECK_PAGE_SIZE = 100;
 const MAX_REVIEW_ITEMS = 50;
-const LOG_TAIL_CHARS = 6_000;
+const LOG_CHARS = 6_000;
+/** 앞에서 실패한 시험 하나에 쓰는 글자 수이다. 나머지는 단계의 끝부분이다. */
+const FAILED_TEST_CHARS = 2_000;
 const REVIEWS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -104,6 +106,25 @@ export async function readFailedChecks(prUrl: unknown, headOid: unknown, run: Gh
   return { items, truncated: (data.total_count ?? 0) > data.check_runs.length };
 }
 
+/**
+ * 작업의 기록에서 실패한 단계만 고른다. `gh` 는 `--log-failed` 에도 작업 전체를 줄 때가 많다 (단계 이름이 `UNKNOWN STEP` 이다).
+ * 그 끝에는 산출물 올리기와 정리의 기록만 있다.
+ * shortcut: 실패를 넘기는 단계(`continue-on-error`)가 앞에서 실패했으면 그 단계를 고른다. 필요하면 단계의 결과를 API 로 읽는다.
+ */
+export function failureExcerpt(log: string): string {
+  // 줄마다 작업, 단계, 시각이 붙어 있고, 색을 바꾸는 글자는 `^[` 로 적혀 있다.
+  const text = cleanText(log).replace(/^[^\t\n]*\t[^\t\n]*\t(?:\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?)?/gm, "").replace(/\^\[\[[\d;]*m/g, "");
+  const failure = /^##\[error\]Process completed with exit code .*$/m.exec(text) ?? /^##\[error\].*$/m.exec(text);
+  const before = failure ? text.slice(0, failure.index + failure[0].length) : text;
+  const step = before.slice(before.lastIndexOf("\n##[group]Run ") + 1).trim();
+  const end = (length: number) => step.slice(-length).replace(/^[\udc00-\udfff]/, "");
+  if (step.length <= LOG_CHARS) return step;
+  // Node 의 시험(TAP)은 실패한 시험을 끝에 다시 적지 않는다.
+  const failed = /^ *not ok .*(?:\n(?! *(?:not )?ok ).*){0,40}/m.exec(step.slice(0, -LOG_CHARS));
+  const head = failed ? failed[0].slice(0, FAILED_TEST_CHARS) + "\n…(생략)\n" : "";
+  return head + end(LOG_CHARS - head.length);
+}
+
 export async function readCheckExcerpt(prUrl: unknown, headOid: unknown, id: unknown, run: GhRunner = runGh, tail: GhRunner = runGhTail): Promise<GitHubCheckExcerpt> {
   const target = handoffTarget(prUrl, headOid);
   if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) throw new Error("검사 ID가 올바르지 않습니다.");
@@ -111,8 +132,8 @@ export async function readCheckExcerpt(prUrl: unknown, headOid: unknown, id: unk
   if (!check || check.id !== id) throw new Error("이 커밋의 GitHub Actions 실패 기록을 찾지 못했습니다.");
   const raw = await tail(["run", "view", check.runId, "--repo", target.repo, "--job", check.jobId, "--log-failed"]);
   await requirePrHead(target, run);
-  const text = cleanText(raw).trimEnd().slice(-LOG_TAIL_CHARS).replace(/^[\udc00-\udfff]/, "");
-  if (!text.trim()) throw new Error("이 검사에서 읽을 수 있는 실패 로그가 없습니다.");
+  const text = failureExcerpt(raw);
+  if (!text) throw new Error("이 검사에서 읽을 수 있는 실패 로그가 없습니다.");
   return { id: check.id, name: check.name, url: check.url, text };
 }
 

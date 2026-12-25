@@ -28,8 +28,8 @@ export const runGh: GhRunner = (args, stdin) => collectGh(args, stdin);
 /** GitHub 에 쓰는 요청이다. */
 export const runGhWrite: GhRunner = (args, stdin) => collectGh(args, stdin, 0, GH_WRITE_TIMEOUT_MS);
 
-/** Keep the end of a log without storing all of its earlier output. */
-export const runGhTail: GhRunner = (args) => collectGh(args, undefined, 32 * 1024);
+/** Keep the end of a log without storing all of its earlier output. The failed step can be far from the end. */
+export const runGhTail: GhRunner = (args) => collectGh(args, undefined, 4 << 20);
 
 /** 한도 안에 끝나지 않아 gh 를 끊었다. 쓰는 요청이면 GitHub 이 이미 처리했을 수 있다. */
 export class GhTimeoutError extends Error {}

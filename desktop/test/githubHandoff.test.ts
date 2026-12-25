@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { readCheckExcerpt, readFailedChecks, readReviewComments } from "../src/main/githubHandoff";
+import { failureExcerpt, readCheckExcerpt, readFailedChecks, readReviewComments } from "../src/main/githubHandoff";
 
 const pr = "https://github.com/acme/widgets/pull/42";
 const head = "a".repeat(40);
@@ -33,6 +33,27 @@ describe("GitHub delivery handoff", () => {
     expect(result.text.endsWith("\nfinal failure")).toBe(true);
     expect(result.text).not.toContain("head only");
     expect(result.text).not.toContain("\x1b");
+  });
+
+  // `gh` 가 실패한 단계 대신 작업 전체를 준 모양이다. 진짜 기록의 구조와 같다.
+  const logged = (...lines: string[]) => lines.map((line) => `Dev Rust\tUNKNOWN STEP\t2026-12-24T15:39:45.2427766Z ${line}`).join("\n");
+  const cleanup = ["##[group]Run actions/upload-artifact@v4", ...Array.from({ length: 80 }, (_, index) => `Uploaded bytes ${index}`), "Post job cleanup.", "Cleaning up orphan processes"];
+
+  it("keeps only the failed step of a log that holds the whole job", () => {
+    const step = ["##[group]Run cargo check", "##[endgroup]", "^[[1m^[[91merror[E0432]^[[0m: unresolved import `x`", "##[error]the check failed", "more", "##[error]Process completed with exit code 1."];
+    const text = failureExcerpt(logged("##[group]Run actions/checkout@v5", "checked out", ...step, ...cleanup));
+    expect(text).toBe(step.join("\n").replace("^[[1m^[[91m", "").replace("^[[0m", ""));
+    // 명령이 아닌 단계가 실패하면 그 오류까지이다.
+    expect(failureExcerpt(logged("##[group]Run actions/download-artifact@v4", "##[error]Unable to find an artifact", ...cleanup)))
+      .toBe("##[group]Run actions/download-artifact@v4\n##[error]Unable to find an artifact");
+  });
+
+  it("puts a failed Node test that is far from the end first", () => {
+    const passed = Array.from({ length: 900 }, (_, index) => `ok ${index + 2} - passes`);
+    const text = failureExcerpt(logged("##[group]Run npm test", "not ok 1 - reads the list", "  ---", "  error: 'expected 1'", "  ...", ...passed, "# fail 1", "##[error]Process completed with exit code 1.", ...cleanup));
+    expect(text).toHaveLength(6_000);
+    expect(text.startsWith("not ok 1 - reads the list\n  ---\n  error: 'expected 1'\n  ...\n…(생략)\n")).toBe(true);
+    expect(text.endsWith("ok 901 - passes\n# fail 1\n##[error]Process completed with exit code 1.")).toBe(true);
   });
 
   it("rejects wrong checks and PR heads before returning material", async () => {
