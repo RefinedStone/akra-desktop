@@ -107,15 +107,30 @@ const NO_INTERNAL_COMPONENTS: Components = {
 
 const REMARK_PLUGINS = [remarkGfm];
 
+type MarkdownNode = { type: string; value?: string; children?: MarkdownNode[] };
+const BLOCK_PARENTS = new Set(["root", "blockquote", "listItem"]);
+
+/** HTML 의 태그를 떼고 안의 글은 남긴다. 코드는 HTML 이 아니므로 그대로이다. `DOMParser` 의 문서는 스크립트를 실행하지 않는다. */
+function htmlToText() {
+  return function walk(node: MarkdownNode): void {
+    node.children?.forEach((child, index) => {
+      if (child.type !== "html") return walk(child);
+      const text = { type: "text", value: new DOMParser().parseFromString(child.value ?? "", "text/html").body.textContent ?? "" };
+      node.children![index] = BLOCK_PARENTS.has(node.type) ? { type: "paragraph", children: [text] } : text;
+    });
+  };
+}
+const TAGLESS_PLUGINS = [remarkGfm, htmlToText];
+
 /**
  * 같은 텍스트면 다시 그리지 않는다. 완료된 메시지는 한 번만 파싱되고, 스트리밍 중인 메시지만 다시 파싱된다.
  * shortcut: 스트리밍 중에는 메시지 전체를 다시 파싱한다. 아주 긴 응답에서 느려지면 완료된 블록을 나눠 캐시한다.
  */
-export const Markdown = memo(function Markdown({ text, images = true, internalLinks = true, skipHtml = false }: { text: string; images?: boolean; internalLinks?: boolean; /** 태그를 글로 보이지 않는다. 코드 안의 태그는 남는다. */ skipHtml?: boolean }) {
+export const Markdown = memo(function Markdown({ text, images = true, internalLinks = true, tagless = false }: { text: string; images?: boolean; internalLinks?: boolean; /** HTML 태그를 글로 보이지 않는다. */ tagless?: boolean }) {
   const components = images ? (internalLinks ? COMPONENTS : NO_INTERNAL_COMPONENTS) : internalLinks ? NO_IMAGE_COMPONENTS : NO_IMAGE_NO_INTERNAL_COMPONENTS;
   return (
     <div className="markdown">
-      <ReactMarkdown skipHtml={skipHtml} remarkPlugins={REMARK_PLUGINS} components={components} urlTransform={(url, key) => url.startsWith("akra:") || isStorageReference(url) || ((key === "href" || key === "src") && answerFile(url)) ? url : defaultUrlTransform(url)}>
+      <ReactMarkdown remarkPlugins={tagless ? TAGLESS_PLUGINS : REMARK_PLUGINS} components={components} urlTransform={(url, key) => url.startsWith("akra:") || isStorageReference(url) || ((key === "href" || key === "src") && answerFile(url)) ? url : defaultUrlTransform(url)}>
         {text}
       </ReactMarkdown>
     </div>

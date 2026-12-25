@@ -113,7 +113,7 @@ export function GitHubHandoff({ github, prUrl, headOid, threadId, cwd, navigatio
           {state.kind === "reviews" && <ul>
             {state.page.items.map(comment => <li key={comment.url} className="work-item">
               <div>{[comment.author, comment.location].filter(Boolean).join(" · ")}</div>
-              <div className="handoff-text"><Markdown text={comment.text} images={false} internalLinks={false} skipHtml /></div>
+              <div className="handoff-text"><Markdown text={comment.text} images={false} internalLinks={false} tagless /></div>
               <button type="button" className="button" onClick={() => insertReview(comment)}>이 댓글을 초안에 추가</button>
             </li>)}
           </ul>}
