@@ -19,7 +19,7 @@ const PATCH_VIEW_LINE_LIMIT = 5000;
 /** 한 페이지의 표시 상한이다. 큰 파일도 전체 행을 한 번에 DOM에 넣지 않는다. */
 const INITIAL_LINE_LIMIT = 1000;
 
-const KIND_LABEL: Record<DiffFile["kind"], string> = { add: "추가", delete: "삭제", update: "수정" };
+export const KIND_LABEL: Record<DiffFile["kind"], string> = { add: "추가", delete: "삭제", update: "수정" };
 const LINE_MARKER: Record<DiffLine["kind"], string> = { add: "+", del: "-", context: " ", hunk: "", meta: "" };
 
 export function DiffCounts({ added, removed }: { added: number; removed: number }) {
@@ -107,9 +107,7 @@ export function DiffStyleToggle() {
   );
 }
 
-export function DiffFileView({ file, defaultOpen, context, action }: {
-  file: DiffFile; defaultOpen: boolean; context?: ReactNode; action?: ReactNode;
-}) {
+function DiffFileView({ file, defaultOpen }: { file: DiffFile; defaultOpen: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <details className="diff-file" data-testid="diff-file" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -123,9 +121,8 @@ export function DiffFileView({ file, defaultOpen, context, action }: {
           </>
         )}
         <DiffCounts added={file.added} removed={file.removed} />
-        {action}
       </summary>
-      {open && <><DiffBody file={file} />{context}</>}
+      {open && <DiffBody file={file} />}
     </details>
   );
 }

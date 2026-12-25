@@ -1,0 +1,91 @@
+// 화면 시험: 턴의 변경 카드는 한 파일을 한 줄로 보인다. 여러 번 고친 파일도 한 줄이다. 다섯 개보다 많으면 접는다. 작업 폴더 밖의
+// 파일은 그 폴더 아래에 모이고, 편집기에서 열린다. 편집기는 가짜이다. 가짜 Gateway 가 모든 요청에 답하고, 진짜 모델을 부르지 않는다.
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const userData = await mkdtemp(join(await realpath(tmpdir()), "akra-turn-files-"));
+const slashed = (path) => path.replaceAll("\\", "/");
+const folder = slashed(join(userData, "shop"));
+const other = slashed(join(userData, "shop-worktrees/fix-total"));
+await mkdir(join(other, "src"), { recursive: true });
+await mkdir(folder);
+await writeFile(join(other, "src/total.ts"), "");
+const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+const update = (path) => ({ path, kind: { type: "update", move_path: null }, diff: "@@ -1,2 +1,2 @@\n line\n-old\n+new\n" });
+const turn = (id, ...edits) => ({ id, status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [
+  { type: "userMessage", id: `${id}-u`, clientId: null, content: [{ type: "text", text: `${id} 를 고쳐 주세요`, text_elements: [] }] },
+  ...edits.map((paths, index) => ({ type: "fileChange", id: `${id}-${index}`, status: "completed", changes: paths.map(update) })),
+  { type: "agentMessage", id: `${id}-a`, text: `${id} 를 고쳤습니다.`, phase: "final_answer", questions: null },
+] });
+const many = Array.from({ length: 6 }, (_, index) => `${folder}/src/file-${index}.ts`);
+const turns = [turn("밖", [`${other}/src/total.ts`, `${other}/docs/total.md`]), turn("안", [...many, `${other}/a.ts`], [many[0]], [many[0]])];
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method) {
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, cwd: folder, turns: [] }, cwd: folder } };
+    if (method === "thread/turns/list") return { result: { data: turns, nextCursor: null, backwardsCursor: null } };
+    return undefined;
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(userData, "data") };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  await app.evaluate(({ app: electronApp, shell }) => {
+    globalThis.opened = [];
+    electronApp.getApplicationNameForProtocol = () => "editor";
+    shell.openExternal = async (url) => { globalThis.opened.push(url); };
+    shell.showItemInFolder = (path) => { globalThis.opened.push(`show ${path}`); };
+  });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(15_000);
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await page.getByTestId("thread-entry").first().click();
+  const card = (id) => page.locator(`[data-turn-id="${id}"]`).getByTestId("turn-changes");
+  const rows = (id) => card(id).locator("[data-testid=diff-file] > summary").evaluateAll((all) => all.map((row) => [...row.querySelectorAll("code, .diff-folder, .diff-counts")].map((part) => part.textContent).join(" | ")));
+
+  await card("안").waitFor();
+  assert.equal(await card("안").locator("header > span").first().textContent(), "파일 7개 변경");
+  assert.deepEqual(await rows("안"), ["file-0.ts | src | +3 -3", ...[1, 2, 3, 4].map((index) => `file-${index}.ts | src | +1 -1`)]);
+  const fold = card("안").getByTestId("turn-changes-fold");
+  await fold.filter({ hasText: "나머지 2개 파일 보기" }).click();
+  assert.deepEqual((await rows("안")).slice(5), ["file-5.ts | src | +1 -1", "a.ts |  | +1 -1"]);
+  assert.equal(await card("안").getByTestId("turn-changes-outside").textContent(), `작업 폴더 밖 · ${other}`);
+  await fold.filter({ hasText: "접기" }).click();
+  assert.equal((await rows("안")).length, 5);
+  const first = card("안").getByTestId("diff-file").first();
+  await first.locator("summary").first().click();
+  await first.getByText("3번째 변경").waitFor();
+  assert.equal(await first.getByTestId("turn-source").count(), 0, "the source tool stays folded");
+  console.log("PASS a file has one row with all of its edits, and a long list is folded");
+
+  assert.equal(await card("안").getByRole("button", { name: "변경 검토" }).count(), 1);
+  assert.equal(await card("밖").getByRole("button", { name: "변경 검토" }).count(), 0, "the review panel does not have these files");
+  assert.deepEqual(await rows("밖"), ["total.ts | src | +1 -1", "total.md | docs | +1 -1"]);
+  await card("밖").getByRole("button", { name: "total.ts 파일 열기" }).click();
+  for (let i = 0; i < 100 && await app.evaluate(() => globalThis.opened.length) === 0; i += 1) await page.waitForTimeout(50);
+  assert.match((await app.evaluate(() => globalThis.opened)).join(), /^vscode:.*\/fix-total\/src\/total\.ts$/);
+  assert.equal(await card("밖").getByTestId("diff-file").first().getAttribute("open"), null, "the button does not open the row");
+  console.log("PASS files of another folder are listed under it and open in the editor");
+
+  // 좁은 창에서도 한 파일은 한 줄이다.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 700));
+  await page.waitForFunction(() => innerWidth < 800);
+  const heights = await card("밖").locator("[data-testid=diff-file] > summary").evaluateAll((all) => all.map((row) => row.getBoundingClientRect().height));
+  assert.ok(heights.every((height) => height < 45), `one line for each file: ${heights}`);
+  console.log("PASS a narrow window keeps one line for each file");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(userData, { recursive: true, force: true, maxRetries: 5 });
+}
