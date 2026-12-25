@@ -2016,6 +2016,11 @@ button.issues-title:hover {
   overflow-wrap: anywhere;
 }
 
+/* 본문이 없을 때의 알림이다. 본문과 같은 자리에서 시작한다. */
+.issues-scroll > .issues-inline-notice {
+  margin-inline: var(--space-4);
+}
+
 .issues-facts,
 .issues-report-counts {
   margin: 0;

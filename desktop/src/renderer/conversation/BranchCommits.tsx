@@ -108,7 +108,7 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
 
 type CommitState = { phase: "loading" } | { phase: "loaded"; text: string; truncated: boolean } | { phase: "failed"; message: string };
 
-const PR_STATE_LABEL: Record<GitPullRequest["state"], string> = { OPEN: "열림", MERGED: "머지됨", CLOSED: "닫힘" };
+const PR_STATE_LABEL: Record<GitPullRequest["state"], string> = { OPEN: "열림", MERGED: "병합됨", CLOSED: "닫힘" };
 const CHECKS_LABEL: Record<GitChecksState, string> = { SUCCESS: "CI 통과", FAILURE: "CI 실패", PENDING: "CI 진행 중" };
 const CHECKS_BADGE: Record<GitChecksState, string> = { SUCCESS: "badge-ok", FAILURE: "badge-bad", PENDING: "badge-warn" };
 
@@ -206,7 +206,7 @@ export function BranchCommits({
   return (
     <section className="branch-commits" data-testid="branch-commits">
       <header className="review-toolbar">
-        <strong>커밋 {summary.commits.length}{summary.truncated ? "+" : ""}개</strong>
+        <strong>커밋 {summary.commits.length}개{summary.truncated && " 이상"}</strong>
         {summary.base ? <span className="muted">기준 {summary.base}</span> : <span className="muted">기준 브랜치를 찾지 못했습니다.</span>}
         {summary.base && unpushed > 0 && <span className="badge badge-warn">push 전 {unpushed}</span>}
         {summary.base && !summary.remoteBranch && summary.branch && summary.pullRequest?.state !== "MERGED" && <span className="muted">원격 브랜치 없음</span>}

@@ -1,5 +1,13 @@
 import type { VaultRestoreBridge } from "../../shared/bridge";
 
+function labelled(text: string, input: HTMLInputElement): HTMLLabelElement {
+  const label = document.createElement("label");
+  const name = document.createElement("span");
+  name.textContent = text;
+  label.append(name, input);
+  return label;
+}
+
 /** This form exists only in the private vault window. Never persist a selection, key or result. */
 export function archivePreview(bridge: VaultRestoreBridge, generation: number): HTMLElement {
   const section = document.createElement("section");
@@ -68,5 +76,8 @@ export function archivePreview(bridge: VaultRestoreBridge, generation: number): 
     } catch { report.textContent = "검사 실패. 변경한 항목 없음"; }
     finally { verify.disabled = false; }
   };
-  section.append(save, exported, note, file, key, verify, cancel, report, projects); return section;
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  actions.append(verify, cancel);
+  section.append(save, exported, note, labelled("백업 파일", file), labelled("복구 키", key), actions, report, projects); return section;
 }

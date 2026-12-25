@@ -106,7 +106,7 @@ export function TaskResultView({ workspace, taskId, revision, controller, onOpen
         {result.pull_requests.map((pr) => <article key={pr.record_id} data-testid="task-result-pr" className="task-result-pr">
           <p className="task-result-line">
             <Icon name="pullRequest" size={14} /><strong>PR #{pr.number}</strong>
-            <span className="task-status" data-status={pr.merge_sha ? "done" : pr.state === "blocked" || pr.state === "failed" ? "blocked" : "ready"}>{pr.merge_sha ? "머지됨" : PR_STATE[pr.state] ?? pr.state}</span>
+            <span className="task-status" data-status={pr.merge_sha ? "done" : pr.state === "blocked" || pr.state === "failed" ? "blocked" : "ready"}>{pr.merge_sha ? "병합됨" : PR_STATE[pr.state] ?? pr.state}</span>
             <span className="muted">{pr.relation === "source" ? "이 작업에서 전달한 PR" : "이 작업이 보완하는 PR"}</span>
             <button type="button" className="button" aria-label={"PR #" + pr.number + " 열기"} onClick={() => window.akra.github.openExternal(pr.url)}>GitHub 에서 열기</button>
           </p>
@@ -115,7 +115,7 @@ export function TaskResultView({ workspace, taskId, revision, controller, onOpen
           <details><summary>자세한 정보</summary><dl className="task-result-facts">
             <dt>원 작업</dt><dd><code>{pr.source_task_id}</code></dd>
             <dt>다음 확인</dt><dd>{pr.next_action}</dd>
-            <dt>머지 커밋</dt><dd>{pr.merge_sha ? <code>{pr.merge_sha}</code> : "머지 SHA 미확인"}</dd>
+            <dt>병합 커밋</dt><dd>{pr.merge_sha ? <code>{pr.merge_sha}</code> : "병합 SHA 미확인"}</dd>
             <dt>통합 방식</dt><dd>{pr.integration_method ?? "기록 없음"}</dd>
             <dt>통합 증거 커밋</dt><dd><code>{pr.integration_evidence_sha ?? "기록 없음"}</code></dd>
             <dt>검증 기록</dt><dd><code>{pr.record_id}</code></dd>
@@ -175,8 +175,8 @@ export function TaskResultView({ workspace, taskId, revision, controller, onOpen
         <dt>Akra 의 확인</dt><dd>{evidenceKnown ? "통과 " + hostPass + "개 · 실패 " + hostFail + "개 / 전체 기준 " + criteria.length + "개" : "현재 상태 미확인"}</dd>
         <dt>작업자 보고</dt><dd>{evidenceKnown ? "통과 보고 " + workerPass + "개" : "현재 상태 미확인"}</dd>
         <dt>사람 면제</dt><dd>{evidenceKnown ? waived + "개" : "현재 상태 미확인"}</dd>
-        <dt>이 작업의 PR 머지</dt><dd>{result.pr_lineage_complete
-          ? new Set(ownPrs.filter((pr) => pr.merge_sha).map((pr) => pr.url)).size + "개에 머지 SHA가 기록됨"
+        <dt>이 작업의 PR 병합</dt><dd>{result.pr_lineage_complete
+          ? new Set(ownPrs.filter((pr) => pr.merge_sha).map((pr) => pr.url)).size + "개에 병합 SHA가 기록됨"
           : "PR 연결을 모두 확인하지 못함"}</dd>
         <dt>외부 이슈 종료</dt><dd>확인되지 않음 (이 조회에 없습니다)</dd>
       </dl></details>
