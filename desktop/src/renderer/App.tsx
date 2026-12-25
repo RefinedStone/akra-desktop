@@ -88,6 +88,7 @@ import { delegationActions } from "./work/delegationGateway";
 import { dotActions } from "./conversation/dotDelegationView";
 import { DotJobsLine, DotJobsPanel, DotSendButton, useDotJobs, useDotJobsFeed } from "./conversation/DotDelegation";
 import { DocumentsPanel } from "./work/DocumentsPanel";
+import { threadFiles } from "./work/threadFiles";
 import { AnswerDocument } from "./conversation/AnswerDocument";
 import { WorkTab } from "./work/WorkTab";
 import { openIssueAutomationUrl } from "./kernel/issueAutomationLinks";
@@ -290,7 +291,7 @@ function ForkedFromBanner({ onOpenThread }: { onOpenThread(threadId: string): vo
   );
 }
 
-function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumentCount, onNavigate, onFork, delegationEnabled, enabledExtensions, blog }: { sidebarShown: boolean; goalVisible: boolean; tree: WorkingTree; documentCount: number | null; changedDocumentCount: number; onNavigate(delta: -1 | 1): void; onFork(): Promise<void>; enabledExtensions: string[]; delegationEnabled: boolean; blog: BlogActivity }) {
+function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumentCount, onNavigate, onFork, delegationEnabled, enabledExtensions, blog }: { sidebarShown: boolean; goalVisible: boolean; tree: WorkingTree; documentCount: number; changedDocumentCount: number; onNavigate(delta: -1 | 1): void; onFork(): Promise<void>; enabledExtensions: string[]; delegationEnabled: boolean; blog: BlogActivity }) {
   // 스레드 목록이 바뀌면 갈 수 있는 곳도 바뀐다.
   useDesktopStore((state) => state.folders);
   const canGoBack = useUiStore((state) => stepNav(state.nav, -1, navEntryExists) !== null);
@@ -503,6 +504,7 @@ export function App() {
   const sidebarOpen = useUiStore((state) => state.sidebarOpen);
   const panel = useUiStore((state) => state.panel);
   const answerDocument = useUiStore((state) => state.answerDocument);
+  const fileCount = useDesktopStore(({ transcript }) => transcript && !isRemoteExecution(transcript.execution) ? threadFiles(transcript.turns, transcript.cwd).length : 0);
   const overlay = useUiStore((state) => state.overlay);
   useEffect(() => {
     // Replace the hidden panel without dismissing the settings the user is editing.
@@ -1351,7 +1353,7 @@ export function App() {
       {/* 숨길 때 내리지 않는다. 묶는 기준, 고른 스레드, 스크롤이 남는다. */}
       {sidebarOpen && <div style={{ display: sidebarShown ? "contents" : "none" }}><AreaBoundary area="사이드바"><Slot name="sidebar"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onLoadToolHosts={loadToolHosts} onReloadChats={reloadChats} onReloadRemoteThreads={reloadRemoteThreads} threadActions={threadActions} /></Slot></AreaBoundary></div>}
       <div className="workspace">
-        <Slot name="top-bar"><TopBar sidebarShown={sidebarShown} goalVisible={goalVisible} onNavigate={navigate} onFork={forkOpenThread} tree={tree} documentCount={documents.phase === "loaded" ? documents.documents.length : null} changedDocumentCount={documents.phase === "loaded" ? changedCount(documents.documents) : 0} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions} blog={blog} /></Slot>
+        <Slot name="top-bar"><TopBar sidebarShown={sidebarShown} goalVisible={goalVisible} onNavigate={navigate} onFork={forkOpenThread} tree={tree} documentCount={(documents.phase === "loaded" ? documents.documents.length : 0) + fileCount} changedDocumentCount={documents.phase === "loaded" ? changedCount(documents.documents) : 0} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions} blog={blog} /></Slot>
         <SessionBanner />
         <Toasts />
         <div className={panelMaximized ? "workspace-body with-maximized-panel" : "workspace-body"}>
@@ -1556,12 +1558,15 @@ export function App() {
                 visit({ view: "thread", threadId });
               }} />}
               {panel === "work" && <WorkTab reviewJobs={delegation} request={gatewayRequest} onHandOff={handOff} onLinearHandOff={handOffLinear} />}
-              {panel === "docs" && answerDocument && (
+              {panel === "docs" && (
                 <ConversationStoreContext.Provider value={view === "remote" && remoteHost ? remoteHostStore(remoteHost) : useDesktopStore}>
-                  <AnswerDocument key={JSON.stringify(answerDocument)} {...answerDocument} files={ANSWER_FILES} onClose={() => useUiStore.setState({ answerDocument: null })} />
+                  {answerDocument
+                    ? <AnswerDocument key={JSON.stringify(answerDocument)} {...answerDocument} files={ANSWER_FILES} onClose={() => useUiStore.setState({ answerDocument: null })} />
+                    : <DocumentsPanel state={documents} files={view !== "remote" || remoteHost === CLAUDE_HOST ? ANSWER_FILES : undefined}
+                      onLoadOlder={async () => (view === "remote" && remoteHost ? remoteSessions.current.get(remoteHost) : session.current)?.loadOlderTurns()}
+                      onRefresh={() => setDocumentsRefresh((count) => count + 1)} onOpenChanged={markDocumentRead} />}
                 </ConversationStoreContext.Provider>
               )}
-              {panel === "docs" && !answerDocument && <DocumentsPanel state={documents} onRefresh={() => setDocumentsRefresh((count) => count + 1)} onOpenChanged={markDocumentRead} />}
             </RightPanel>
           )}
           </Slot>

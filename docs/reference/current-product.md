@@ -1461,7 +1461,10 @@ The Gateway records the external documents that a thread mentions, without a mod
   `repository`, `task`, and `path` scopes), scan markers, the last checked version of each document, and
   the version each scope read or confirmed.
 - Desktop reads the open thread's documents when a thread opens and when a turn ends, shows the count
-  on the "문서" button, and lists them by kind in the "관련 문서" side panel.
+  on the "문서" button, and lists them by kind in the "관련 문서" side panel. The panel first lists the files of
+  this computer that the answers of the loaded turns link to, the latest first, with the words of the link and the folder;
+  the count includes them. A file opens like the link in the answer. A link to a line of code is not in the list.
+  "앞의 대화에서 파일 더 찾기" reads one more page of older turns.
 - Changed documents: `akra/context/refresh { threadId }` also asks a version provider for the current
   version of each document whose last check is older than 5 minutes (at most 20 documents per call,
   stops after 3 failures) and returns the same list. Each resource has `changed` and

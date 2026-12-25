@@ -854,6 +854,20 @@
   font-size: var(--text-s);
 }
 
+.thread-file {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.thread-file > .muted {
+  flex: 1;
+  overflow: hidden;
+  font-size: var(--text-s);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .work-item {
   padding: var(--space-1-half) 0;
   border-bottom: 1px solid var(--line);
