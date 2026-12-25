@@ -583,7 +583,6 @@ impl IssueCoordinatorService {
             decision: decision.map(|stored| &stored.request),
             work: work.as_ref(),
             frozen_source: execution.frozen_source.as_deref(),
-            now_unix_ms,
         });
         if action == IssueCoordinatorAction::None
             && !matches!(
@@ -782,9 +781,7 @@ impl IssueCoordinatorService {
                 }
             }
             // 기한은 deadline 단계에서, 피드백과 완료 처리는 각 전용 경로에서 실행한다.
-            IssueCoordinatorAction::Triage
-            | IssueCoordinatorAction::PostFeedback
-            | IssueCoordinatorAction::MarkDone => {}
+            IssueCoordinatorAction::Triage => {}
         }
         Ok(())
     }

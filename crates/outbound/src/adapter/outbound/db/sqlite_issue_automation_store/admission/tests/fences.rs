@@ -53,7 +53,6 @@ fn policy_authority_is_explicit_and_generic_save_cannot_bypass_admission() {
             decision: None,
             work: None,
             frozen_source: None,
-            now_unix_ms: 0,
         }),
         IssueCoordinatorAction::SubmitWork
     );
@@ -409,7 +408,6 @@ fn a_zero_budget_expires_an_old_open_approval_before_waiting_without_a_new_quest
             decision,
             work: None,
             frozen_source: None,
-            now_unix_ms: 0,
         })
     };
     assert_eq!(action(Some(&open)), IssueCoordinatorAction::ExpireDecision);

@@ -107,7 +107,6 @@ fn unsupported_jira_pr_lookup_keeps_unknown_and_opens_only_explicit_human_start(
                 decision: None,
                 work: None,
                 frozen_source: None,
-                now_unix_ms: u64::MAX,
             }),
             if can_review {
                 IssueCoordinatorAction::OpenDecision
