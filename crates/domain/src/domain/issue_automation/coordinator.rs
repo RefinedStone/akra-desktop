@@ -19,8 +19,6 @@ pub enum IssueCoordinatorAction {
     ExpireDecision,
     SubmitWork,
     CancelWork,
-    PostFeedback,
-    MarkDone,
     None,
 }
 
@@ -233,12 +231,10 @@ pub struct IssueCoordinatorInput<'a> {
     pub decision: Option<&'a IssueDecisionRequest>,
     pub work: Option<&'a IssueWorkCheckpoint>,
     pub frozen_source: Option<&'a str>,
-    /// 마감 전이는 별도로 확정한다. 조정 규칙은 확정된 답과 현재 판만 사용한다.
-    pub now_unix_ms: u64,
 }
 
+/// 마감 전이는 별도로 확정한다. 조정 규칙은 확정된 답과 현재 판만 쓰므로 시각을 받지 않는다.
 pub fn next_action(input: IssueCoordinatorInput<'_>) -> IssueCoordinatorAction {
-    let _ = input.now_unix_ms; // 시간 경과만으로 저장되지 않은 승인을 만들지 않는다.
     use IssueCoordinatorAction::*;
     if matches!(
         input.state,

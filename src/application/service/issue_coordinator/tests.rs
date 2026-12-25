@@ -891,21 +891,18 @@ fn reducer_table_covers_observe_propose_auto_flags_and_decisions() {
             IssueCoordinatorAction::None,
         ),
     ] {
-        for now_unix_ms in [0, u64::MAX] {
-            assert_eq!(
-                next_action(IssueCoordinatorInput {
-                    authorization_epoch: 0,
-                    state,
-                    flags,
-                    assessment: Some(&assessment),
-                    decision,
-                    work: None,
-                    frozen_source: None,
-                    now_unix_ms
-                }),
-                expected
-            );
-        }
+        assert_eq!(
+            next_action(IssueCoordinatorInput {
+                authorization_epoch: 0,
+                state,
+                flags,
+                assessment: Some(&assessment),
+                decision,
+                work: None,
+                frozen_source: None,
+            }),
+            expected
+        );
     }
     // An unconfirmed Auto file is capped at Propose and still asks a human to start.
     for (mode, expected) in [
@@ -924,7 +921,6 @@ fn reducer_table_covers_observe_propose_auto_flags_and_decisions() {
                 decision: None,
                 work: None,
                 frozen_source: None,
-                now_unix_ms: 123
             }),
             expected
         );

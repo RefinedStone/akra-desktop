@@ -57,7 +57,6 @@ fn action(
         decision,
         work,
         frozen_source: None,
-        now_unix_ms: u64::MAX,
     })
 }
 
