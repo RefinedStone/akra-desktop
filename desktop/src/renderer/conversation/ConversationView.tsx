@@ -135,7 +135,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step:
       )}
       {expanded && step.type === "fileChange" && (
         <>
-          <DiffFileList files={step.changes.map(diffFileFromChange)} defaultOpen />
+          <DiffFileList files={step.changes.map(diffFileFromChange)} defaultOpen oneLine />
           {reviewable && <button type="button" className="ghost step-review" onClick={() => openReview()}>
             변경 검토 열기
           </button>}

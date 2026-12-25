@@ -330,7 +330,7 @@
   border: 0;
 }
 
-.changes-card .diff-file > summary {
+:is(.changes-card, .step) .diff-file > summary {
   flex-wrap: nowrap;
   border-radius: var(--radius-s);
 }
@@ -339,11 +339,11 @@
   background: var(--bg-hover);
 }
 
-.changes-card .diff-file > summary > :not(code, .diff-folder) {
+:is(.changes-card, .step) .diff-file > summary > :not(code, .diff-folder) {
   flex: none;
 }
 
-.changes-card .diff-file > summary > code {
+:is(.changes-card, .step) .diff-file > summary > code {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -379,6 +379,7 @@
 
 .diff-file-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* 긴 경로와 긴 줄이 대화를 옆으로 늘이지 않는다. */
   gap: var(--space-1);
   margin-top: var(--space-1);
 }
@@ -397,6 +398,11 @@
   padding: var(--space-1) var(--space-2);
   cursor: pointer;
   font-size: var(--text-s);
+}
+
+.diff-file > summary > code {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .diff-kind {
