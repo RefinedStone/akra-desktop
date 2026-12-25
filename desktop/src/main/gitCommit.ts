@@ -45,24 +45,19 @@ export async function stageAll(cwd: unknown, stage: unknown): Promise<GitStageAl
 }
 
 /**
- * 스테이지한 변경을 커밋한다. 저장소의 hook 도 실행한다. `shown` 은 화면이 보여 준 스테이지한 경로이다. 에이전트가 그 사이에
- * 다른 파일을 스테이지했으면 거절한다.
+ * 스테이지한 변경을 커밋한다. 저장소의 hook 도 실행한다. `stagedId` 는 화면이 보여 준 목록의 지문이다. 에이전트가 그 사이에
+ * 스테이지나 브랜치를 바꿨으면 거절한다.
  */
-export async function commitStaged(cwd: unknown, messageInput: unknown, shown: unknown): Promise<GitCommitResult> {
+export async function commitStaged(cwd: unknown, messageInput: unknown, stagedId: unknown): Promise<GitCommitResult> {
   const message = typeof messageInput === "string" ? messageInput.trim() : "";
   if (message.length === 0 || message.length > MESSAGE_LIMIT) return refuse(`커밋 메시지는 1자부터 ${MESSAGE_LIMIT.toLocaleString()}자까지입니다.`);
   const repository = await readRepository(cwd);
   if (!repository.ok) return repository;
   if (repository.branch === null) return refuse("브랜치가 없습니다. 브랜치를 만든 뒤에 커밋하십시오.");
-  const staged = repository.files.filter((file) => stageState(file).staged).map((file) => file.path);
-  if (staged.length === 0) return refuse("스테이지한 변경이 없습니다.");
-  if (!Array.isArray(shown) || [...shown].sort().join("\0") !== [...staged].sort().join("\0")) {
-    return refuse("스테이지한 파일이 화면과 다릅니다. 목록을 새로 고친 뒤에 다시 하십시오.");
-  }
-  // 이 모듈의 git 은 필터를 끈다. hook 이 파일을 다시 스테이지하면 LFS 파일의 원본이 들어간다.
-  if (await anyContentFilter(repository.root, staged)) return refuse(FILTER_MESSAGE);
+  if (!repository.files.some((file) => stageState(file).staged)) return refuse("스테이지한 변경이 없습니다.");
+  if (!repository.stagedId || stagedId !== repository.stagedId) return refuse("스테이지한 내용이 화면과 다릅니다. 새로 읽은 목록을 확인하고 다시 하십시오.");
   const output = await runGit(repository.root, ["commit", "-q", "-F", "-"], 1 << 16, {
-    stdin: message, timeoutMs: COMMIT_TIMEOUT_MS, env: { GIT_TERMINAL_PROMPT: "0", NO_COLOR: "1" },
+    userSettings: true, stdin: message, timeoutMs: COMMIT_TIMEOUT_MS, env: { GIT_TERMINAL_PROMPT: "0", NO_COLOR: "1" },
   });
   if (output.code !== 0 || output.timedOut) return refuse(failureMessage(output, "git commit 이 실패했습니다."));
   const head = await runGit(repository.root, ["rev-parse", "--short", "HEAD"], 256);

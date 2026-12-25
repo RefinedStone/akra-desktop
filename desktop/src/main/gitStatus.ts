@@ -3,6 +3,7 @@
 // 있는 폴더에서는 응답이 접속 한도를 넘고 Gateway 세션 전체가 끊겼다 (2026-11-06). 여기서는 목록만 먼저 읽고,
 // 파일 diff 는 펼칠 때 하나씩, 크기 한도 안에서 읽는다.
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { access, lstat, stat } from "node:fs/promises";
 import { delimiter, isAbsolute, normalize, relative, resolve, sep } from "node:path";
@@ -77,11 +78,14 @@ async function resolveGitExecutable(): Promise<string> {
   throw new Error("Git 실행 파일을 절대 PATH 경로에서 찾을 수 없습니다.");
 }
 
-/** git 을 셸 없이 실행하고 출력은 한도까지만 모은다. Windows 에서 콘솔 창을 띄우지 않는다. */
-export async function runGit(cwd: string, args: string[], limit: number, options: Partial<GitReadOptions> & { timeoutMs?: number; stdin?: string } = {}): Promise<GitOutput> {
+/**
+ * git 을 셸 없이 실행하고 출력은 한도까지만 모은다. Windows 에서 콘솔 창을 띄우지 않는다. `userSettings` 이면 사용자의 git
+ * 설정을 그대로 쓴다. `-c` 설정은 hook 안의 git 도 물려받아서, 필터를 끄면 hook 이 LFS 파일의 원본을 스테이지한다.
+ */
+export async function runGit(cwd: string, args: string[], limit: number, options: Partial<GitReadOptions> & { timeoutMs?: number; stdin?: string; userSettings?: boolean } = {}): Promise<GitOutput> {
   const executable = await resolveGitExecutable();
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(executable, ["-c", "core.quotePath=false", ...NO_HELPER_PROGRAMS, ...(options.configuration ?? []), ...args], {
+    const child = spawn(executable, [...(options.userSettings ? [] : ["-c", "core.quotePath=false", ...NO_HELPER_PROGRAMS]), ...(options.configuration ?? []), ...args], {
       cwd,
       windowsHide: true,
       ...(options.env ? { env: { ...process.env, ...options.env } } : {}),
@@ -256,9 +260,22 @@ async function countNewFiles(root: string, files: GitChangedFile[]): Promise<Git
   return files.map((file) => (added.has(file) ? { ...file, added: added.get(file)!, removed: 0 } : file));
 }
 
+/** 무엇을 커밋하는지의 지문이다. 같은 경로에 다른 내용을 스테이지해도, 브랜치나 HEAD 가 바뀌어도 달라진다. */
+async function readStagedId(cwd: string, options?: GitReadOptions): Promise<string | undefined> {
+  const parts = await Promise.all([
+    runGit(cwd, ["symbolic-ref", "-q", "HEAD"], 4096, options),
+    runGit(cwd, ["rev-parse", "--verify", "-q", "HEAD"], 256, options),
+    runGit(cwd, ["diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff"], STATUS_OUTPUT_LIMIT, options),
+  ]);
+  const staged = parts[2];
+  return staged.code === 0 && !staged.truncated ? createHash("sha256").update(JSON.stringify(parts.map((part) => part.stdout))).digest("hex") : undefined;
+}
+
 export async function readGitStatus(cwdInput: unknown, localOnly = false): Promise<GitStatusResult> {
   const cwd = await requireDirectory(cwdInput);
   const options = localOnly ? await localWorktreeRead(cwd) : undefined;
+  // 목록보다 먼저 읽는다. 그 사이에 스테이지가 바뀌면 목록에 없는 변경을 커밋하지 않고 거절한다.
+  const stagedId = await readStagedId(cwd, options);
   const submodules = localOnly ? ["--ignore-submodules=dirty"] : [];
   const status = await runGit(cwd, ["status", "--porcelain=v1", "-z", "--branch", "--untracked-files=normal", ...submodules], STATUS_OUTPUT_LIMIT, options);
   if (status.code !== 0) {
@@ -269,7 +286,7 @@ export async function readGitStatus(cwdInput: unknown, localOnly = false): Promi
   const numstat = await runGit(cwd, ["diff", "HEAD", "--numstat", "-z", "--no-ext-diff", "--no-textconv", ...submodules], STATUS_OUTPUT_LIMIT, options);
   const counts = numstat.code === 0 ? parseNumstat(numstat.stdout) : new Map();
   const files = parsed.files.map((file) => ({ ...file, ...(counts.get(file.path) ?? {}) }));
-  const result = { ok: true, branch: parsed.branch, truncated: status.truncated } as const;
+  const result = { ok: true, branch: parsed.branch, truncated: status.truncated, stagedId } as const;
   if (!files.some((file) => file.untracked)) return { ...result, files };
   const top = await runGit(cwd, ["rev-parse", "--show-toplevel"], 4096, options);
   if (top.code !== 0) return { ...result, files };

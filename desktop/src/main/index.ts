@@ -843,7 +843,7 @@ ipcMain.handle(IPC_CHANNELS.gitOperator, (event, cwd:unknown, action:unknown, br
   return gitOperator(event,gatewayContext(),{cwd,action,branch});
 });
 ipcMain.handle(IPC_CHANNELS.gitStageAll, (_event, cwd: unknown, stage: unknown) => stageAll(cwd, stage));
-ipcMain.handle(IPC_CHANNELS.gitCommit, (_event, cwd: unknown, message: unknown, staged: unknown) => commitStaged(cwd, message, staged));
+ipcMain.handle(IPC_CHANNELS.gitCommit, (_event, cwd: unknown, message: unknown, stagedId: unknown) => commitStaged(cwd, message, stagedId));
 ipcMain.handle(IPC_CHANNELS.gitPush, async (event, cwd: unknown) => {
   const planned = await planPush(cwd);
   if (!planned.ok) return planned;

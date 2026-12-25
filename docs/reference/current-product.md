@@ -2011,8 +2011,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   `desktop/src/renderer/conversation/WorkingTreeFile.tsx`).
   Below the files is the commit form (`desktop/src/renderer/conversation/CommitForm.tsx`). Its button names the number of
   staged files, and one more button stages every change or takes that back; new folders with more than 200 files and
-  nested repositories stay out. Main commits only when the staged paths are still the ones on the screen, runs the hooks of the
-  repository, and shows what a hook said when it refuses (`desktop/src/main/gitCommit.ts`). With a conflict or without a
+  nested repositories stay out. Main commits only when the branch, HEAD, and staged content are still the ones on the screen. It runs
+  the hooks of the repository with the user's own Git settings and shows what a hook said when it refuses (`desktop/src/main/gitCommit.ts`). With a conflict or without a
   branch the form is hidden and the next step opens a terminal.
   Below the form it lists the commits that the branch added after its base
   (the PR's base branch, else the remote branch that it was made from, else the usual base of the last ten PRs, else
