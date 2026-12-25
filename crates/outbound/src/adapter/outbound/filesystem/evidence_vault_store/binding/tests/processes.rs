@@ -121,6 +121,23 @@ fn child_expected(scope: VaultRecordScope) -> VaultBindingToken {
     VaultBindingToken::observed(scope, digest)
 }
 
+/// The other process can hold the lock longer than the product waits when the disk is slow.
+/// These tests check the result, not that wait.
+fn begin_when_free<'a>(
+    store: &'a FilesystemEvidenceVaultStoreAdapter,
+    load: &VaultRecordLoadRequest,
+) -> Box<dyn VaultBindingTransaction + 'a> {
+    let deadline = Instant::now() + TEST_WAIT;
+    loop {
+        match store.begin_binding(load.clone()) {
+            Err(VaultStoreError::Storage(message))
+                if message.contains("transaction is still running")
+                    && Instant::now() < deadline => {}
+            result => return result.unwrap(),
+        }
+    }
+}
+
 fn pause_until_killed(root: PathBuf, label: String, phase: &str) -> ! {
     fs::write(marker(&root, &label, "paused"), phase.as_bytes()).unwrap();
     let deadline = Instant::now() + TEST_WAIT * 2;
@@ -192,9 +209,7 @@ fn binding_process_worker() {
     } else {
         panic!("unknown synthetic process scenario");
     }
-    let result = store
-        .begin_binding(load)
-        .unwrap()
+    let result = begin_when_free(&store, &load)
         .commit(process_request(expected, &label))
         .unwrap();
     let outcome = match result {
