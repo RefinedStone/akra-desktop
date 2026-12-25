@@ -25,7 +25,7 @@ use super::store::{
 };
 use super::tools::ChatgptToolSource;
 use super::wire;
-use crate::application::port::outbound::chat_page_driver_port::ChatPageImage;
+use crate::application::port::outbound::chat_page_driver_port::{ChatPageImage, ChatPageStopScope};
 use crate::domain::delegation::ChatSession;
 
 /// JSON-RPC: 지원하지 않는 메서드이다.
@@ -711,6 +711,7 @@ impl ChatgptShimState {
         let turn = TurnRecord {
             client_request: binding,
             web_host_id: None,
+            stop_host_id: None,
             approval_clicks: Vec::new(),
             id: goal_key
                 .map(str::to_owned)
@@ -1051,7 +1052,8 @@ impl ChatgptShimState {
         thread_id: &str,
         turn_id: &str,
         started: bool,
-        web_host_id: Option<&str>,
+        // The registration that takes the send, and its lasting identity if it binds stops.
+        web_host: Option<(&str, Option<&str>)>,
     ) -> std::result::Result<(), String> {
         let mut turn = self
             .store
@@ -1064,8 +1066,9 @@ impl ChatgptShimState {
         }
         turn.send_started = started;
         turn.send_started_at_ms = started.then(now_millis);
-        if let Some(id) = web_host_id {
+        if let Some((id, stop_host_id)) = web_host {
             turn.web_host_id = Some(id.to_owned());
+            turn.stop_host_id = stop_host_id.map(str::to_owned);
         }
         self.persist(StoreRecord::Turn(turn))
             .map_err(|error| error.message)
@@ -1125,6 +1128,18 @@ impl ChatgptShimState {
             .web_host_id
             .clone()?;
         Some((host, account))
+    }
+
+    /// The scope that the send of this turn carried. `None`: the turn was sent without one.
+    pub(super) fn stop_scope(&self, thread_id: &str, turn_id: &str) -> Option<ChatPageStopScope> {
+        let thread = self.store.thread(thread_id)?;
+        let turn = thread.turns.iter().find(|turn| turn.record.id == turn_id)?;
+        ChatPageStopScope::new(
+            turn.record.stop_host_id.as_deref()?,
+            thread.record.account_binding.as_deref()?,
+            thread_id,
+            turn_id,
+        )
     }
 
     pub(super) fn approval_click_recorded(

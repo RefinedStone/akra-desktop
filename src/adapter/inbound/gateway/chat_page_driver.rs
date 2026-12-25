@@ -10,13 +10,17 @@ use super::delegation::Delegations;
 use crate::application::port::outbound::agent_backend_port::{AgentBackendPort, Observation};
 use crate::application::port::outbound::chat_page_driver_port::{
     ApprovalOutcome, ChatPageApproval, ChatPageDriverPort, ChatPageResult, ChatPageStatus,
-    ChatPageSubmit, NOT_CONNECTED,
+    ChatPageStopScope, ChatPageStopState, ChatPageSubmit, NOT_CONNECTED,
 };
 use crate::domain::delegation::ChatSession;
 
 impl ChatPageDriverPort for Delegations {
     fn web_host_id(&self) -> Option<String> {
         Delegations::web_host_id(self)
+    }
+
+    fn stop_host_id(&self) -> Option<String> {
+        Delegations::stop_host_id(self)
     }
 
     fn account_id(&self) -> BoxFuture<'_, Option<String>> {
@@ -59,6 +63,14 @@ impl ChatPageDriverPort for Delegations {
         AgentBackendPort::stop(self, request_id)
     }
 
+    fn stop_bound<'a>(
+        &'a self,
+        scope: &'a ChatPageStopScope,
+        account_id: &'a str,
+    ) -> BoxFuture<'a, Result<ChatPageStopState>> {
+        Box::pin(self.stop_page_turn(scope, account_id))
+    }
+
     fn resolve_approval<'a>(
         &'a self,
         approval: ChatPageApproval<'a>,
@@ -84,6 +96,9 @@ fn submit_params(request: &ChatPageSubmit<'_>) -> Value {
     }
     if request.expected_web_host_id.is_some() {
         params["requireAccountMatch"] = json!(true);
+    }
+    if let Some(scope) = request.stop_scope {
+        params["boundStopScope"] = json!(scope);
     }
     if let Some(model) = request.model {
         params["model"] = json!(model);
@@ -154,6 +169,8 @@ mod tests {
                     delegations.as_ref(),
                     ChatPageSubmit {
                         expected_web_host_id: None,
+                        stop_scope: ChatPageStopScope::new("host", "hash", "thread", "goal-turn-1")
+                            .as_ref(),
                         request_id: "goal-turn-1",
                         previous_goal_turn: Some("prior"),
                         instruction: "hello",
@@ -185,6 +202,8 @@ mod tests {
             request["params"],
             json!({
                 "jobId": "goal-turn-1","instruction": "hello", "previousGoalTurn":"prior",
+                "boundStopScope": {"version": 1, "webHostId": "host", "accountFingerprint": "hash",
+                    "threadId": "thread", "turnId": "goal-turn-1"},
                 "session": {"mode": "continue", "chatUrl": "https://chatgpt.com/c/00000000-0000-0000-0000-000000000001"},
                 "expectedAccountId": "account", "model": "model-switcher-gpt-6-thinking", "effort": 2,
                 "connector": {"name": "Akra Tunnel", "appId": "connector_fixture"},

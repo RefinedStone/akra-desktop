@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import type { CdpPort, PagePort } from "akra-tunnel-core/chat";
 import { CHAT_CONVERSATION } from "../shared/delegatedChat";
 import { uploadAllowed } from "./chatUploads";
@@ -33,7 +35,7 @@ async function preflight<T>(fallback: string, action: () => Promise<T>): Promise
  * remote-debugging port. The only debugger is `webContents.debugger` on this view, limited to
  * the `CDP_COMMAND` domains; the window detaches it on manual handoff and close (plan 37 §7.1).
  */
-export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
+export function createDelegatedChatPage(window: DelegatedChatWindow, stopAccountId?: string): PagePort {
   if (window.isManual) throw new Error("chat_manual_action");
   const contents = window.getContents();
   const generation = window.automationGeneration;
@@ -88,6 +90,26 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
       assertChatPage();
       return value;
     }),
+    ...(stopAccountId && {
+      async evaluateBoundStop(fn, args, permit) {
+        assertChatPage();
+        if (permit.signal.aborted || Date.now() >= permit.expiresAtMs) throw new Error("chat_stop_revoked");
+        const key = randomUUID();
+        // The page script waits for the account, so this mark reaches the page before a late click.
+        const revoke = () => {
+          if (!contents.isDestroyed()) void isolated(`globalThis.akraRevokedStop=${JSON.stringify(key)}`).catch(() => {});
+        };
+        permit.signal.addEventListener("abort", revoke, { once: true });
+        try {
+          const input = JSON.stringify({ args, key, accountId: stopAccountId, expiresAtMs: permit.expiresAtMs });
+          const value = await isolated(`(${stopWithAccount.toString()})(${fn.toString()},${input})`);
+          assertChatPage();
+          return value;
+        } finally {
+          permit.signal.removeEventListener("abort", revoke);
+        }
+      },
+    } satisfies Pick<PagePort, "evaluateBoundStop">),
     insertText(text) {
       assertChatPage();
       return contents.insertText(text);
@@ -119,6 +141,23 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
     },
     cdp,
   };
+}
+
+/**
+ * Runs in the page. The page reads its own account and then clicks in the same task: after the last `await`
+ * nothing can change the account, the document, the turn or the deadline before the click (#3787).
+ * A navigation ends this script with its document.
+ */
+export async function stopWithAccount<A>(
+  stop: (args: A) => unknown, { args, key, accountId, expiresAtMs }: { args: A; key: string; accountId: string; expiresAtMs: number },
+): Promise<unknown> {
+  const response = await fetch("/api/auth/session", {
+    credentials: "include", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(1_500),
+  });
+  const session = response.ok ? await response.json() as { account?: { id?: unknown } } | null : null;
+  if (session?.account?.id !== accountId || (globalThis as { akraRevokedStop?: string }).akraRevokedStop === key
+    || Date.now() >= expiresAtMs) return { clicked: false };
+  return stop(args);
 }
 
 interface PageElement {

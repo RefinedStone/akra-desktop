@@ -13,13 +13,14 @@ export function createDelegatedWebDriver(options: {
   window: DelegatedChatWindow;
   launch: GatewayLaunchContext;
   desktopData: string;
+  stopHostId?: string;
   tunnelStatus: NonNullable<ConstructorParameters<typeof DelegatedChatDriver>[0]["tunnelStatus"]>;
 }): DelegatedChatDriver {
-  const { window, launch, desktopData, tunnelStatus } = options;
+  const { window, launch, desktopData, stopHostId, tunnelStatus } = options;
   return new DelegatedChatDriver({
     home: delegatedChatHome(),
-    pageFor: () => ({
-      ...createDelegatedChatPage(window),
+    pageFor: (_id, stopAccountId) => ({
+      ...createDelegatedChatPage(window, stopAccountId),
       pickerFailure: (stage, reason) => recordPickerFailure(desktopData, stage, reason),
     }),
     migration: {
@@ -27,6 +28,8 @@ export function createDelegatedWebDriver(options: {
       renameNoReplace: (from, to) => publishDelegatedChatEntry(launch, from, to),
     },
     pageStatus: chatAccountStatus,
+    // Closing the driver, which a lost registration does, also ends this signal.
+    ...(stopHostId && { boundStop: { hostId: stopHostId, hasPage: () => window.hasPage, signal: () => window.automationSignal } }),
     confirmApproval: async (request, choice, signal) => {
       const remainingMs = Math.min(70_000, request.expiresAtMs - Date.now());
       if (remainingMs <= 0 || signal.aborted || window.isManual) return false;

@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
+
+import type { ChatBoundStopScope } from "akra-tunnel-core/chat";
 
 import { GatewayConnection, type GatewayConnectionOptions } from "../main/gatewayConnection";
 import { CHAT_CONVERSATION, MAX_CHAT_RESUMES } from "../shared/delegatedChat";
@@ -15,12 +18,17 @@ export function connectDelegatedChat(
   options: Pick<GatewayConnectionOptions, "endpoint" | "startDaemon"> & {
     requireRegistration?: boolean;
     localControl?: boolean;
+    /** This Web Host profile. With it, the Gateway may bind a send to one turn and stop that turn only (#3787). */
+    stopHostId?: string;
   },
   dispatch: ChatDispatch,
 ) {
   const requireRegistration = options.requireRegistration || options.localControl;
   const registrationBase = { protocolVersion: WEB_HOST_PROTOCOL_VERSION, role: "webHost" };
   const registrationParams = options.localControl ? [
+    ...(options.stopHostId ? [{
+      ...registrationBase, accountBoundSubmit: true, nativeWebApproval: true, boundStopHostId: options.stopHostId,
+    }] : []),
     { ...registrationBase, accountBoundSubmit: true, nativeWebApproval: true },
     { ...registrationBase, accountBoundSubmit: true },
     registrationBase,
@@ -83,7 +91,7 @@ export function connectDelegatedChat(
         }
         return;
       }
-      const request = decodeRequest(value);
+      const request = decodeRequest(value, options.stopHostId);
       if (!request) return;
       const received = epoch;
       const reply = (body: { result: unknown } | { error: { code: number; message: string } }) => {
@@ -187,7 +195,22 @@ export function connectDelegatedChat(
   });
 }
 
-function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: any } | null): { id: string; command?: {
+const PLAIN_ID = /^[a-zA-Z0-9_-]{1,256}$/;
+
+/** The scope must name this host, this job, and the account of the same request. */
+function decodeStopScope(value: any, jobId: unknown, accountId: unknown, hostId: string | undefined): ChatBoundStopScope | undefined {
+  if (!hostId || typeof accountId !== "string" || !accountId.trim() || accountId.length > 256
+    || value?.version !== 1 || value.webHostId !== hostId || value.turnId !== jobId
+    || typeof value.turnId !== "string" || !PLAIN_ID.test(value.turnId)
+    || typeof value.threadId !== "string" || !PLAIN_ID.test(value.threadId)
+    || value.accountFingerprint !== createHash("sha256").update(accountId).digest("hex")) return undefined;
+  const { threadId, turnId, accountFingerprint } = value;
+  return { version: 1, webHostId: hostId, accountFingerprint, threadId, turnId };
+}
+
+function decodeRequest(
+  request: { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: any } | null, stopHostId?: string,
+): { id: string; command?: {
   method: ChatMethod;
   jobId: string;
   instruction?: string;
@@ -198,12 +221,20 @@ function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unkn
       !request.method.startsWith(PREFIX)) return undefined;
     const method = request.method.slice(PREFIX.length);
     const params = request.params;
-    // The installed Core can enforce a bound stop, but this Web Host does
-    // not negotiate one. Never strip scope from a submit, approval, or
-    // observation (which can start a queued send).
+    // Never strip scope from an approval or an observation (which can start a queued send).
+    // A send takes it only as `boundStopScope`, checked below.
     if ((method === "submit" || method === "resolveApproval" || method === "observe") && params &&
-      (Object.hasOwn(params, "boundStopScope") || Object.hasOwn(params, "scope"))) {
+      ((method !== "submit" && Object.hasOwn(params, "boundStopScope")) || Object.hasOwn(params, "scope"))) {
       return { id: request.id };
+    }
+    if (method === "stopBound") {
+      const { jobId, expectedAccountId, scope, expiresAtMs } = params ?? {};
+      const boundStopScope = decodeStopScope(scope, jobId, expectedAccountId, stopHostId);
+      if (!boundStopScope || !Number.isSafeInteger(expiresAtMs) || expiresAtMs <= 0) return { id: request.id };
+      return {
+        id: request.id,
+        command: { method, jobId, options: { expectedAccountId, boundStopScope, stopExpiresAtMs: expiresAtMs } },
+      };
     }
     if (method === "status" || method === "submit") {
       const expectedAccountId = params?.expectedAccountId;
@@ -231,6 +262,11 @@ function decodeRequest(request: { jsonrpc?: unknown; id?: unknown; method?: unkn
       if (params.requireAccountMatch !== undefined) {
         if (params.requireAccountMatch !== true || !options.expectedAccountId) return { id: request.id };
         options.requireAccountMatch = true;
+      }
+      if (params.boundStopScope !== undefined) {
+        const scope = decodeStopScope(params.boundStopScope, params.jobId, options.expectedAccountId, stopHostId);
+        if (!scope || !options.requireAccountMatch) return { id: request.id };
+        options.boundStopScope = scope;
       }
       if (params.maxResumes !== undefined) {
         if (!Number.isInteger(params.maxResumes) || params.maxResumes < 0 || params.maxResumes > MAX_CHAT_RESUMES) {
