@@ -1,6 +1,6 @@
 // 변경 패널의 모두 스테이지와 커밋이다. 임시 폴더의 진짜 git 저장소로 시험한다.
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -90,6 +90,18 @@ describe("stage all and commit", () => {
     const seen = await shown();
     git("update-index", "--add", "--cacheinfo", `160000,${git("rev-parse", "HEAD").trim()},module`);
     expect(await commitStaged(root, "x", seen)).toMatchObject({ ok: false, message: expect.stringContaining("화면과 다릅니다") });
+  });
+
+  it("takes back what is staged before the first commit, also when the file changed again", async () => {
+    git("checkout", "-q", "--orphan", "fresh");
+    for (const all of [true, false]) {
+      git("add", ".");
+      write("a.txt", `changed again ${all}\n`);
+      const one = all ? null : await planGitFileAction(root, "unstage", "a.txt");
+      expect(one ? one.ok && await executeGitFilePlan(one.plan) : await stageAll(root, false)).toMatchObject({ ok: true });
+      expect(git("ls-files").split("\n")).not.toContain("a.txt");
+      expect(readFileSync(join(root, "a.txt"), "utf8")).toBe(`changed again ${all}\n`);
+    }
   });
 
   it("stages only the removal of a file that a folder replaced", async () => {

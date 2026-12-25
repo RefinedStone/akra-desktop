@@ -28,9 +28,9 @@ export async function stageAll(cwd: unknown, stage: unknown): Promise<GitStageAl
   if (!repository.ok) return repository;
   const { root } = repository;
   if (stage !== true) {
-    // 첫 커밋 전에는 HEAD 가 없어서 `restore --staged` 가 실패한다.
+    // 첫 커밋 전에는 HEAD 가 없어서 `restore --staged` 가 실패한다. `-f` 가 없으면 스테이지한 뒤에 고친 파일을 거절한다. 파일은 그대로 둔다.
     const head = await runGit(root, ["rev-parse", "--verify", "-q", "HEAD"], 4096);
-    const undone = await runGit(root, head.code === 0 ? ["restore", "--staged", "--", ":/"] : ["rm", "--cached", "-r", "-q", "--", ":/"], 4096);
+    const undone = await runGit(root, head.code === 0 ? ["restore", "--staged", "--", ":/"] : ["rm", "--cached", "-f", "-r", "-q", "--", ":/"], 4096);
     return undone.code === 0 ? { ok: true, skipped: [] } : refuse(failureMessage(undone, "스테이지를 취소하지 못했습니다."));
   }
   const open = repository.files.filter((file) => stageState(file).unstaged);
