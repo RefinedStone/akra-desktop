@@ -13,8 +13,8 @@
 | Linux unit, binary unit, integration | native-pr-checks.yml의 rust_tests: cargo test --locked | 기본 feature, test profile, 전체 기본 target |
 | Architecture | Cargo integration 중 tests/architecture_boundaries.rs, tests/kernel_headless_boundaries.rs 및 tests/cli_terminal_entry.rs | 소스 경계와 CLI 실행 검사 유지 |
 | Doctest | cargo test --locked의 문서 시험 단계 | nextest 도입 시 cargo test --locked --doc 별도 실행 |
-| Windows native | scripts/check_windows_portable.sh | Windows target, all-features, 계약 필터 30개, native ACL/프로세스/Vault/증거 저장 |
-| macOS native | workflow의 portable_native. Windows처럼 `remaining`과 `verification` 두 조각으로 실행 | macOS target, all-features, 계약 필터 12개 |
+| Windows native | scripts/check_windows_portable.sh | Windows target, all-features, 스크립트에 적힌 계약 필터 전체, native ACL/프로세스/Vault/증거 저장 |
+| macOS native | workflow의 portable_native. Windows처럼 `remaining`과 `verification` 두 조각으로 실행 | macOS target, all-features, workflow에 적힌 계약 필터 전체 |
 | Native confirmation helper | Linux rust_tests와 macOS portable_native의 scripts/check_native_confirmation_process.mjs | 각 경로에서 built akra-gateway와 정확히 1개 ignored helper 시험; Linux default, macOS all-features 및 native target |
 | 일반 ignored/manual | 소스의 #[ignore] | 일반 목록·샤드에서 --ignored 또는 --include-ignored 일괄 활성화 금지; 위 필수 helper는 별도 명시 경로 유지 |
 | 전체 로컬 POSIX gate | scripts/check_native_pr.sh | Cargo, clippy, Node, architecture 경로 유지 |
@@ -22,7 +22,8 @@
 현재 root integration target은 `architecture_boundaries`, `binary_entrypoints`, `cli_terminal_entry`, `conversation_workspace_cli`, `gateway_relay`, `goal_cli`, `issue_automation_policy_invariants`, `issue_automation_policy_schema`, `kernel_cli`, `kernel_headless_boundaries`, `native_validation_scripts`, `operations_cli`, `planning_recovery_cli`, `repository_hygiene`, `runtime_roots`, `task_evidence_maintenance_cli`이다. 이는
 소스 파일 목록이며 OS/feature별 실제 시험 개수는 아니다.
 
-Windows 30개와 macOS 12개는 선택 필터 수이며 개별 시험 수가 아니다. 99238e87에는 양쪽의
+조사 당시의 선택 필터는 Windows 30개, macOS 12개였다. 이후 늘었으므로 현재 목록은 위 표의
+실행 경로에서 읽는다. 필터 수는 개별 시험 수가 아니다. 99238e87에는 양쪽의
 필수 필터로 task_evidence_artifact::tests::,
 sqlite_planning_authority_adapter::tests::task_evidence::,
 parallel_worker_commit::tree_snapshot::tests::,
