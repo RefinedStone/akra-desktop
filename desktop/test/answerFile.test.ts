@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -51,6 +51,18 @@ it("serves the asked part of a checked video, and nothing else", async () => {
   await rm(join(folder, "a.webm"));
   expect((await ask()).status).toBe(404);
   for (const path of ["src/app.ts", "none.mp4", "//server/share/a.mp4"]) await expect(answerMediaUrl(folder, path), path).rejects.toThrow();
+});
+
+// Linux 는 `//tmp` 를 `/tmp` 로 읽는다. 그래서 네트워크 폴더(WSL 등)를 가리키는 작업 폴더를 흉내 낼 수 있다.
+it.skipIf(process.platform === "win32")("serves a video of a work folder that is on a network", async () => {
+  await writeFile(join(folder, "b.webm"), "0123456789");
+  const work = `${folder}-link`;
+  await symlink(`/${folder}`, work);
+  try {
+    const url = await answerMediaUrl(work, "b.webm");
+    expect(await (await serveAnswerMedia(new Request(url))).text()).toBe("0123456789");
+    await expect(answerMediaUrl(folder, join(work, "b.webm"))).rejects.toThrow("네트워크");
+  } finally { await rm(work); }
 });
 
 it("reads an image by its content, not by its name", async () => {
