@@ -17,6 +17,16 @@ const user = { type: "userMessage" as const, id: "u1", clientId: null,
 const final = { type: "agentMessage" as const, id: "a1", text: source.assistant,
   phase: "final_answer" as const, moderation: null, memoryCitation: null, delivery: null, questions: null };
 describe("live next prompt candidate", () => {
+  it("keeps the generation limits and the phase rule away from a native suggestion only", () => {
+    const { phase: _, ...unlabelled } = final;
+    const long = { ...unlabelled, text: "답".repeat(9000) } as typeof final;
+    expect(completedPromptSource("t1", turn([user, long]), source.user)).toBeNull();
+    const native = completedPromptSource("t1", turn([user, long]), source.user, "테스트 추가")!;
+    expect(native).toMatchObject({ finalItemId: "a1", native: "테스트 추가" });
+    expect(matchesPromptSource(native, "t1", turn([user, long]))).toBe(true);
+    expect(matchesPromptSource(native, "t1", turn([user, { ...long, text: "다른 답" }]))).toBe(false);
+    expect(completedPromptSource("t1", turn([user, { ...final, phase: "commentary" }]), source.user, "테스트 추가")).toBeNull();
+  });
   it("uses exactly accepted user and final message, never commentary, reasoning, or other user content", () => {
     expect(completedPromptSource("t1", turn([user, {...final, id:"comment", phase:"commentary", text:"private notes"},
       {type:"reasoning", id:"r", summary:["internal"], content:["internal"]}, final]), source.user)).toEqual(source);

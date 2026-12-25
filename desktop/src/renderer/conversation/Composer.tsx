@@ -1,13 +1,13 @@
 // 입력창 (P3 §6.2). 위에는 승인 요청과 계획 진행을 붙인다 (R10). Enter 는 보내기, Shift+Enter 는 줄바꿈이다.
 // 턴이 진행 중이면 보내기는 steer 가 되고 중단 버튼이 보인다. 연결이 끊기면 입력을 막는다 (§6.5).
 // `home` 이면 새 스레드 화면의 입력창이다. 보내면 새 스레드를 만들고 첫 메시지를 보낸다.
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type KeyboardEvent, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 
 import type { CommandId, CommandSpec } from "../../shared/commands";
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
 import { Icon } from "../design/icons";
-import { openThreadCwd, useConversationStore, useDesktopStore } from "../session/desktopStore";
+import { ConversationStoreContext, openThreadCwd, useConversationStore, useDesktopStore } from "../session/desktopStore";
 import type { NextPromptController, PromptSnapshot, PromptSource } from "../session/nextPrompt";
 import { HOME_DRAFT, migrateThreadDraft, MOD_KEY, setDraft as setDraftFor, useUiStore } from "../session/uiStore";
 import { currentFileTarget, type ManifestRequest } from "./attachmentSource";
@@ -236,7 +236,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   // 이미지 첨부이다 (#2838). 글의 초안 키는 연결을 읽은 뒤에 바뀔 수 있어, 바뀌지 않는 스레드 id 로 둔다.
   const attachments = useImageDrafts((state) => state.images[legacyKey]) ?? NO_IMAGES;
   const ime = useCompositionCommit();
-  const prediction = !home && !remoteDraftKey ? actions.nextPrompt : undefined;
+  const prediction = !home ? actions.nextPrompt : undefined;
+  const conversationStore = useContext(ConversationStoreContext);
   const prompt = useSyncExternalStore(prediction?.subscribe ?? noQueueSubscription, prediction?.snapshot ?? noPrompt);
   const revision = useUiStore(state => state.draftRevisions[draftKey] ?? 0);
   const hasApproval = useConversationStore(state => state.pendingApprovals.length > 0);
@@ -474,10 +475,11 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   const livePromptContext = useRef({ draftKey, attachments: attachments.length, viewing: viewingOn, disabled, visibleSlash, mention, settings });
   livePromptContext.current = { draftKey, attachments: attachments.length, viewing: viewingOn, disabled, visibleSlash, mention, settings };
   const promptGuard = (source: PromptSnapshot["source"], at: number, key: string, settingsAt: typeof settings) => {
-    const local = useDesktopStore.getState(), ui = useUiStore.getState(), context = livePromptContext.current;
-    return local.connection?.phase === "connected" && local.threadVisible && ui.view === "thread"
-      && local.openThreadId === source.threadId && local.transcript?.turns.at(-1)?.id === source.turnId
-      && local.transcript.turns.at(-1)?.status === "completed" && !local.writerElsewhere && local.pendingApprovals.length === 0
+    const open = conversationStore.getState(), ui = useUiStore.getState(), context = livePromptContext.current;
+    return open.connection?.phase === "connected"
+      && (remoteDraftKey ? ui.view === "remote" : open.threadVisible && ui.view === "thread")
+      && open.openThreadId === source.threadId && open.transcript?.turns.at(-1)?.id === source.turnId
+      && open.transcript.turns.at(-1)?.status === "completed" && !open.writerElsewhere && open.pendingApprovals.length === 0
       && context.draftKey === key && !context.disabled && !context.attachments && !context.viewing && !context.visibleSlash && !context.mention
       && !ime.composing.current && !useImageDrafts.getState().reading[legacyKey] && !document.hidden
       && (ui.drafts[key] ?? "") === "" && (ui.draftRevisions[key] ?? 0) === at && !ui.fileLists[key]?.length

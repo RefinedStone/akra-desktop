@@ -10,6 +10,8 @@ export interface PromptSource {
   assistant: string;
   userItemId: string;
   finalItemId: string;
+  /** 실행기가 턴과 함께 준 제안이다 (#3392). 있으면 Akra 는 후보를 만들지 않는다. */
+  native?: string;
 }
 export interface PromptSnapshot {
   source: PromptSource;
@@ -18,20 +20,26 @@ export interface PromptSnapshot {
   candidate?: string;
   contextToken?: string;
 }
-export function completedPromptSource(threadId: string, turn: TurnView, acceptedUser: string): PromptSource | null {
-  if (turn.status !== "completed" || !acceptedUser.trim() || acceptedUser.length > 4096 || /^\s*[\[{]/u.test(acceptedUser)) return null;
+export function completedPromptSource(threadId: string, turn: TurnView, acceptedUser: string, native?: string): PromptSource | null {
+  // The size and JSON limits protect the generation request. A native suggestion sends none.
+  const generates = native === undefined;
+  if (turn.status !== "completed" || !acceptedUser.trim()
+      || (generates && (acceptedUser.length > 4096 || /^\s*[\[{]/u.test(acceptedUser)))) return null;
   const users = turn.items.filter(item => item.type === "userMessage");
   const user = users[0];
   if (users.length !== 1 || !user || user.content.length !== 1
       || user.content[0]?.type !== "text" || user.content[0].text !== acceptedUser) return null;
-  const final = turn.items.filter(item => item.type === "agentMessage" && item.phase === "final_answer").at(-1);
-  if (!final || final.type !== "agentMessage" || final.questions?.length || !final.text.trim() || final.text.length > 8192) return null;
-  return { threadId, turnId: turn.id, user: acceptedUser, assistant: final.text, userItemId: user.id, finalItemId: final.id };
+  // The Claude host does not tell the phase of its messages: the last one is the answer.
+  const final = turn.items.filter(item => item.type === "agentMessage" && (item.phase === "final_answer" || (!generates && !item.phase))).at(-1);
+  if (!final || final.type !== "agentMessage" || final.questions?.length || !final.text.trim()
+      || (generates && final.text.length > 8192)) return null;
+  return { threadId, turnId: turn.id, user: acceptedUser, assistant: final.text, userItemId: user.id, finalItemId: final.id,
+    ...(native === undefined ? {} : { native }) };
 }
 
 export function matchesPromptSource(source: PromptSource, threadId: string, turn: TurnView | undefined): boolean {
   if (!turn) return false;
-  const latest = completedPromptSource(threadId, turn, source.user);
+  const latest = completedPromptSource(threadId, turn, source.user, source.native);
   return latest !== null && latest.threadId === source.threadId && latest.turnId === source.turnId
     && latest.userItemId === source.userItemId && latest.finalItemId === source.finalItemId
     && latest.user === source.user && latest.assistant === source.assistant;

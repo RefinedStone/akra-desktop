@@ -244,6 +244,8 @@ const LIMITED_WRITE_METHODS: ReadonlySet<string> = new Set(["thread/start", "tur
 export const CHATGPT_POC_HOST = "chatgpt-poc";
 /** Claude Code host 의 id 이다 (plan 17 R7, Gateway `CLAUDE_HOST_ID`). 이 PC 의 작업 폴더에서 실행하므로 `cwd` 를 보낸다. */
 export const CLAUDE_HOST = "claude";
+/** Claude host 가 끝난 턴 뒤에 보내는 다음 입력 제안이다 (#3392). 이름은 host 의 `suggest_prompt` 와 같아야 한다. */
+const CLAUDE_PROMPT_SUGGESTION = "akra/claude/promptSuggestion";
 /** shim 이 ChatGPT 도구 승인 카드를 보내는 서버 요청이다. 수락은 "Allow once", 거절과 취소는 "Deny" 이다. */
 const CHATGPT_APPROVAL_METHOD = "mcpServer/elicitation/request";
 const CLAUDE_APPROVAL_METHODS = ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"];
@@ -351,8 +353,8 @@ export class DesktopSession {
   ) {
     this.forkOutcomes = forkOutcomes;
     this.client = new JsonRpcClient((text) => bridge.send(text));
-    this.nextPrompt = new NextPromptController(({ threadId, turnId, user, assistant }) =>
-      this.client.request("akra/auxiliary/generate", {
+    this.nextPrompt = new NextPromptController(({ threadId, turnId, user, assistant, native }) =>
+      native !== undefined ? Promise.resolve({ status: "completed", candidate: native }) : this.client.request("akra/auxiliary/generate", {
         kind: "nextPrompt", threadId, turnId, user, assistant,
         ...(this.auxiliaryCapabilities?.checkTaskEvidence === true ? { checkTaskEvidence: true } : {}),
       }), undefined, async contextToken =>
@@ -1592,12 +1594,27 @@ export class DesktopSession {
 
   canPredict(threadId: string, turnId: string, source?: PromptSource): boolean {
     const current = this.store.getTranscript();
-    return !this.readOnly && this.connected && this.auxiliaryCapabilities?.nextPrompt === true && !this.loading
+    const supported = source?.native === undefined
+      ? !this.readOnly && this.auxiliaryCapabilities?.nextPrompt === true : this.readOnly && this.canSend();
+    return supported && this.connected && !this.loading
       && this.store.getOpenThreadId() === threadId && this.writerElsewhereThreadId !== threadId
       && current?.threadId === threadId && current.turns.at(-1)?.id === turnId && current.turns.at(-1)?.status === "completed"
       && (!source || matchesPromptSource(source, threadId, current.turns.at(-1)))
       && this.approvalAnswers.size === 0 && !this.compaction.isBlocking(threadId)
       && !this.isTurnSubmissionPending(threadId) && this.nextTurnQueue.snapshot(threadId).items.length === 0;
+  }
+
+  /** Claude 의 제안만 쓴다. 이 host 에는 `akra/auxiliary/generate` 를 보내지 않으므로 후보는 하나이다. */
+  private offerNativePrompt(threadId: string, params: unknown): void {
+    if (this.loading) return;
+    this.batcher.drain();
+    const { turnId, suggestion } = params as { turnId?: unknown; suggestion?: unknown };
+    const last = this.store.getTranscript()?.turns.at(-1);
+    const asked = last?.items.find((item) => item.type === "userMessage");
+    const input = asked?.type === "userMessage" ? asked.content[0] : undefined;
+    if (typeof suggestion !== "string" || !last || last.id !== turnId || input?.type !== "text") return;
+    const source = completedPromptSource(threadId, last, input.text, suggestion);
+    if (source && this.canPredict(threadId, last.id, source)) this.nextPrompt.offer(source);
   }
 
   private invalidateConversation(): number {
@@ -1978,6 +1995,10 @@ export class DesktopSession {
       this.resolveApprovalElsewhere((params as { requestId: JsonRpcId }).requestId);
     }
     if (threadId !== this.store.getOpenThreadId()) {
+      return;
+    }
+    if (method === CLAUDE_PROMPT_SUGGESTION) {
+      this.offerNativePrompt(threadId, params);
       return;
     }
     if (this.loading?.threadId === threadId) {

@@ -1984,6 +1984,49 @@ describe("limited writes on a remote host (plan 37 A2)", () => {
     h.session.stop();
   });
 
+  it("offers only the suggestion that the Claude host sends for the latest completed turn (#3392)", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.emitState("connected");
+    h.replyTo("initialize", {});
+    await flush();
+    h.replyTo("akra/gateway/info", { gatewayVersion: "1", codexVersion: null, startedAt: "", upstreamRestarts: 0,
+      conversationAuxiliary: { title: true, nextPrompt: true } });
+    await flush();
+    h.replyTo("thread/list", { data: [], nextCursor: null, backwardsCursor: null });
+    await flush();
+    const starting = h.session.startThread(null);
+    await flush();
+    h.replyTo("thread/start", { thread: remoteThread });
+    await starting;
+    const unsubscribe = h.session.nextPrompt.subscribe(() => {});
+    const sending = h.session.sendMessage("hello");
+    h.replyTo("turn/start", { turn: { id: "turn-9", status: "inProgress", items: [] } });
+    await sending;
+    const suggest = (turnId: string) => h.receive({ jsonrpc: "2.0", method: "akra/claude/promptSuggestion",
+      params: { threadId: "poc-1", turnId, suggestion: "run the tests" } });
+    suggest("turn-9");
+    expect(h.session.nextPrompt.snapshot()).toBeNull();
+    h.receive({ jsonrpc: "2.0", method: "turn/completed", params: { threadId: "poc-1", turn: { id: "turn-9", status: "completed", error: null, items: [
+      { type: "userMessage", id: "u", content: [{ type: "text", text: "hello", text_elements: [] }] },
+      { type: "agentMessage", id: "a", text: "Hello" }] } } });
+    expect(h.session.nextPrompt.snapshot()).toBeNull();
+    suggest("turn-8");
+    expect(h.session.nextPrompt.snapshot()).toBeNull();
+    suggest("turn-9");
+    const offered = h.session.nextPrompt.snapshot()!;
+    h.session.nextPrompt.start(offered, () => h.session.canPredict("poc-1", "turn-9", offered.source));
+    await flush();
+    expect(h.session.nextPrompt.snapshot()).toMatchObject({ phase: "ready", candidate: "run the tests" });
+    expect(h.sent.some((message) => message.method?.startsWith("akra/auxiliary/"))).toBe(false);
+    h.session.updateLimitedWrites(false);
+    expect(h.session.nextPrompt.validate()).toBe(false);
+    suggest("turn-9");
+    expect(h.session.nextPrompt.snapshot()).toBeNull();
+    unsubscribe();
+    h.session.stop();
+  });
+
   it("refuses the card without the capability or without writes, and drops it when writes are revoked", async () => {
     for (const setup of [(session: DesktopSession) => session.allowLimitedWrites(), (session: DesktopSession) => session.allowChatgptApprovals()]) {
       const h = harness(true);

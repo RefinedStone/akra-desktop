@@ -56,6 +56,7 @@ import { IssuePanel } from "./kernel/IssuePanel";
 import type { IssueDecisionAttention, KernelInterest } from "./kernel/kernelConnection";
 import { executionText, isRemoteExecution } from "./session/akraExecution";
 import { CHATGPT_POC_HOST, CLAUDE_HOST, DesktopSession, type ForkThreadOutcome, remoteHostBridge } from "./session/desktopSession";
+import type { PromptSource } from "./session/nextPrompt";
 import { reconcileRemoteSessions } from "./session/remoteSessions";
 import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
 import { ConversationStoreContext, desktopSessionStore, openThreadCwd, openThreadTitle, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
@@ -192,6 +193,10 @@ function RemoteComposer({ host, session, openThread, newGoal }: {
     interrupt: async () => live().interrupt(),
     steer: false,
     startThread: async () => false,
+    ...(host === CLAUDE_HOST && {
+      nextPrompt: session()?.nextPrompt,
+      canPredict: (source: PromptSource) => session()?.canPredict(source.threadId, source.turnId, source) === true,
+    }),
     // ChatGPT 의 모델과 추론 수준(slider)을 다음 턴부터 고른다. 승인·sandbox 정책은 ChatGPT 에 없다.
     ...(host === CHATGPT_POC_HOST && {
       modelSettings: session()?.nextTurnSettings, policySettings: false,

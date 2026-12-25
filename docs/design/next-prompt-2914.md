@@ -9,6 +9,15 @@
 
 - 제목과 다음 입력의 Gateway 프로세스별 관측 집계 및 설정 화면 조회는 [공통 계약](conversation-auxiliary-2913.md)을 따른다.
 
+## Claude 대화의 native 제안 (#3392)
+
+Claude host의 대화는 Claude Code가 만든 제안만 쓴다. host가 `claude -p`에 `--prompt-suggestions`를 주고, stream-json의 `prompt_suggestion` 메시지를 턴이 성공으로 끝난 뒤 `akra/claude/promptSuggestion` 알림으로 한 번 보낸다. Desktop은 이 host에 `akra/auxiliary/generate`를 보내지 않는다. 로컬 Codex 대화는 반대로 자체 생성만 쓴다. 그래서 한 대화에서 두 경로가 같이 돌지 않는다.
+
+- 기본은 꺼짐이다. 사용자의 Claude 요금제로 요청이 늘 수 있기 때문이다. 켜는 방법은 [현재 제품](../reference/current-product.md)의 Claude conversations에 있다.
+- 표시와 수락의 조건은 위와 같다: 60초 만료, 240자, 초안·첨부·승인·IME가 있으면 버림, Tab은 초안에만 넣음. 생성 요청의 크기 제한(입력 4,096자, 답 8,192자)은 보내는 요청이 없으므로 적용하지 않는다.
+- [공식 문서](https://code.claude.com/docs/en/cli-reference)는 `result`와 `prompt_suggestion`의 순서를 정하지 않는다. host는 두 순서를 모두 받는다. 답이 끝난 뒤 5초 안에 제안이 없으면 프로세스를 끝내고 턴은 성공으로 남는다.
+- 시험은 가짜 `claude`와 가짜 Gateway로 했다. 실제 Claude 턴의 제안 품질과 지연은 측정하지 않았다.
+
 ## 관측된 이전 사용자 문맥 (후속)
 
 새로 시작한 일반 root 대화에 한해 다음 입력 기능 opt-in 상태의 동일 로컬 Gateway 연결에서 성공 완료 및 user/final 증거가 일치한 이전 직접 입력을 순서대로 보존한다. 최초 목표와 최신 정정을 함께 전달하며 이전 assistant 응답이나 도구/추론/증거 원문은 보관·전달하지 않는다. 최대 이전 사용자 메시지 8개, JSON 4 KiB, 전체 보조 입력 JSON 16 KiB 제한을 적용한다. 제한 또는 비밀 탐지·첨부·추가 문맥·steer/interrupt·관측 불연속에 걸린 추적 대화는 과거 제한을 잘라내는 대신 해당 연결에서 제안을 생략한다. 기존 대화 재개/다른 연결에는 과거 기록을 읽지 않으며 기존 최신 턴 경로만 사용한다. 저장된 원본 대화나 계정 전체의 문맥 지원을 의미하지 않는다.
