@@ -88,7 +88,7 @@ export function delegatedChatHome(): string {
 
 function guardedCdp(cdp: CdpPort, assertActive: () => void, checkAccount?: () => Promise<void>): CdpPort {
   return {
-    attach(version) { assertActive(); cdp.attach(version); },
+    attach(version) { assertActive(); return cdp.attach(version); },
     isAttached: () => cdp.isAttached(),
     async sendCommand(method, params) {
       assertActive();

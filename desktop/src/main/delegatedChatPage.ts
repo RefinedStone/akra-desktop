@@ -62,7 +62,18 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
     if (terminal) console.warn("[akra] delegated chat diagnostic", line);
     else console.debug("[akra] delegated chat observation", line);
   }
-  const cdp = delegatedChatCdp(contents, assertActive, assertChatPage);
+  // A hidden view that never had OS focus reports no focus to the page (plan 29-ref H2) and drops the press of a
+  // click (#3535). A new document or a debugger detach can clear both settings, and a new Web Host starts without them.
+  const prepareView = async () => {
+    // Electron can terminate the process when it emulates a view that never loaded a page. `load` prepares that view.
+    if (!contents.getURL()) return;
+    window.enableAutomationEmulation(contents, {
+      screenPosition: "desktop", screenSize: VIEW_SIZE, viewPosition: { x: 0, y: 0 }, viewSize: VIEW_SIZE,
+      deviceScaleFactor: 0, scale: 1,
+    });
+    await contents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+  };
+  const cdp = delegatedChatCdp(contents, assertActive, assertChatPage, prepareView);
   return {
     assertActive,
     evaluate: (fn, args) => preflight("chat_page_read_failed", async () => {
@@ -83,14 +94,8 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
     focus: () => preflight("chat_view_focus_failed", async () => {
       assertActive();
       // The core focuses the composer inside the page. Do not bring the host window forward.
-      // Emulation is set again each time: a new document or a debugger detach can drop it.
-      window.enableAutomationEmulation(contents, {
-        screenPosition: "desktop", screenSize: VIEW_SIZE, viewPosition: { x: 0, y: 0 }, viewSize: VIEW_SIZE,
-        deviceScaleFactor: 0, scale: 1,
-      });
-      cdp.attach("1.3");
-      // A view that never had OS focus otherwise reports no focus to the page (plan 29-ref H2).
-      await cdp.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+      if (cdp.isAttached()) await prepareView();
+      else await cdp.attach("1.3");
       const [width, height] = await isolated("[innerWidth, innerHeight]");
       assertActive();
       if (!(width >= MIN_VIEW_SIZE.width && height >= MIN_VIEW_SIZE.height)) {
@@ -103,7 +108,8 @@ export function createDelegatedChatPage(window: DelegatedChatWindow): PagePort {
       if (url !== `${CHAT_ORIGIN}/` && url !== `${CHAT_ORIGIN}/?temporary-chat=true` && !CHAT_CONVERSATION.test(url)) {
         throw new Error("chat_navigation_denied");
       }
-      return loadUntilDomReady(contents, url, { signal });
+      await loadUntilDomReady(contents, url, { signal });
+      if (cdp.isAttached()) await prepareView();
     }),
     url() {
       assertActive();
@@ -167,6 +173,7 @@ function delegatedChatCdp(
   contents: Pick<Electron.WebContents, "debugger" | "isDestroyed">,
   assertActive: () => void,
   assertChatPage: () => void,
+  prepareView: () => Promise<void>,
 ): CdpPort {
   const debug = contents.debugger;
   const listeners: Array<[string, (...args: unknown[]) => void, (...args: unknown[]) => void]> = [];
@@ -181,9 +188,12 @@ function delegatedChatCdp(
     if (cdpOwners.get(contents) !== dispose) throw new Error("chat_manual_action");
   };
   return {
+    /** The core awaits this before it reads a click target. */
     attach(version) {
       assertOwner();
-      if (!debug.isAttached()) debug.attach(version);
+      if (debug.isAttached()) return;
+      debug.attach(version);
+      return prepareView();
     },
     isAttached: () => !contents.isDestroyed() && debug.isAttached(),
     async sendCommand(method, params) {

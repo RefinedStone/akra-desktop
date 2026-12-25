@@ -15,6 +15,7 @@ vi.mock("electron", async () => {
         this.emit("detach", {}, "target closed");
       }),
       isAttached(this: { attached: boolean }) { return this.attached; },
+      sendCommand: async () => ({}),
     });
     isDestroyed() { return this.destroyed; }
     close() { this.destroyed = true; this.debugger.attached = false; }
