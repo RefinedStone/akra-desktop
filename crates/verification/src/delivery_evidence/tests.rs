@@ -190,7 +190,9 @@ fn a_satisfied_delivery_names_one_exact_source() {
             o.criteria[0].receipt_event_id = None
         }),
         ("a pass with a reason", Push, |o| {
-            o.criteria[0].reason = Some(TaskDeliveryEvidenceReason::EvidenceStale)
+            // The listed reason keeps the reason-list rule satisfied: only the pass itself is wrong.
+            o.criteria[0].reason = Some(TaskDeliveryEvidenceReason::EvidenceStale);
+            o.reasons = vec![TaskDeliveryEvidenceReason::EvidenceStale];
         }),
         ("a repeated criterion", Push, |o| {
             o.criteria.push(o.criteria[0].clone())
