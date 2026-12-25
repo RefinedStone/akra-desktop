@@ -52,6 +52,7 @@ export const IPC_CHANNELS = {
   gitOpenFile: "akra:git-open-file",
   openAnswerFile: "akra:open-answer-file",
   readAnswerImage: "akra:read-answer-image",
+  readAnswerDocument: "akra:read-answer-document",
   storageReveal: "akra:storage-reveal",
   issueAutomationPolicyOpenFile: "issueAutomationPolicy:openFile",
   confirmIssueDecision: "akra:confirm-issue-decision",
@@ -523,6 +524,8 @@ export interface AkraBridge {
   openAnswerFile(folder: string, path: string, line: number | null): Promise<void>;
   /** 답에 있는 이 PC 의 그림(png, jpg, gif, webp)을 `data:` 주소로 읽는다. */
   readAnswerImage(folder: string, path: string): Promise<string>;
+  /** 답이 가리키는 마크다운 문서의 글이다. */
+  readAnswerDocument(folder: string, path: string): Promise<string>;
   /** 로컬의 알려진 자동화 정책 파일을 편집기로 연다. 누락된 파일을 여기서 만들지 않는다. */
   openIssueAutomationPolicyFile(request: IssueAutomationPolicyFileRequest): Promise<void>;
   /** main의 별도 시스템 확인 창을 거친다. 확인 증거는 반환하지 않는다. */

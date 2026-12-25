@@ -7,7 +7,7 @@ import { AnswerFilesContext } from "./answerFile";
 import { GeneratedImage } from "./GeneratedImage";
 import type { GeneratedImageItem } from "./turnBlocks";
 
-const LOCAL = { folder: "C:/work", files: { open: () => undefined, readImage: async () => "" } };
+const LOCAL = { folder: "C:/work", files: { open: () => undefined, edit: () => undefined, readDocument: async () => "", readImage: async () => "" } };
 /** 1600×900 PNG 의 처음 24 바이트이다. */
 const PNG = "iVBORw0KGgoAAAANSUhEUgAABkAAAAOE";
 const draw = (item: object, turnStatus: TurnStatus = "completed", local: typeof LOCAL | null = LOCAL) => renderToStaticMarkup(createElement(AnswerFilesContext.Provider, { value: local },

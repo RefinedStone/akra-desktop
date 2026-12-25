@@ -21,7 +21,7 @@ import { STORAGE_EVIDENCE_EVENT, isStorageReference, queueStorageEvidence, clear
 import type { AkraReference } from "../shared/akraReference";
 import { submitAgentAnswer } from "./conversation/agentAnswerSubmission";
 import { AKRA_REFERENCE_EVENT } from "./conversation/akraReferenceLink";
-import type { AnswerFiles } from "./conversation/answerFile";
+import { type AnswerFiles, isDocument } from "./conversation/answerFile";
 import { openAkraReference } from "./session/akraReferences";
 import { BrowserPanel } from "./browser/BrowserPanel";
 import { AgentUiBar } from "./agentUi/AgentUiBar";
@@ -88,6 +88,7 @@ import { delegationActions } from "./work/delegationGateway";
 import { dotActions } from "./conversation/dotDelegationView";
 import { DotJobsLine, DotJobsPanel, DotSendButton, useDotJobs, useDotJobsFeed } from "./conversation/DotDelegation";
 import { DocumentsPanel } from "./work/DocumentsPanel";
+import { AnswerDocument } from "./conversation/AnswerDocument";
 import { WorkTab } from "./work/WorkTab";
 import { openIssueAutomationUrl } from "./kernel/issueAutomationLinks";
 import type { GatewayRequest } from "./work/notionHub";
@@ -105,8 +106,19 @@ function errorText(error: unknown): string {
 
 const ANSWER_FILES: AnswerFiles = {
   /** 없는 파일은 이유와 경로를 알린다. */
-  open: (folder, file) => void window.akra.openAnswerFile(folder, file.path, file.line)
-    .catch((error: unknown) => toast(`열지 못했습니다: ${errorText(error)} (${file.path})`)),
+  open: (folder, file) => {
+    const from = useUiStore.getState().navigationRevision;
+    const opened = isDocument(file) ? window.akra.readAnswerDocument(folder, file.path).then(() => {
+      // 읽는 동안 다른 대화로 옮겼으면 열지 않는다.
+      if (useUiStore.getState().navigationRevision !== from) return;
+      openPanel("docs");
+      useUiStore.setState({ answerDocument: { folder, path: file.path } });
+    }) : window.akra.openAnswerFile(folder, file.path, file.line);
+    opened.catch((error: unknown) => toast(`열지 못했습니다: ${errorText(error)} (${file.path})`));
+  },
+  edit: (folder, path) => void window.akra.openAnswerFile(folder, path, null)
+    .catch((error: unknown) => toast(`열지 못했습니다: ${errorText(error)} (${path})`)),
+  readDocument: (folder, path) => window.akra.readAnswerDocument(folder, path),
   readImage: (folder, path) => window.akra.readAnswerImage(folder, path),
 };
 
@@ -487,6 +499,7 @@ export function App() {
   const view = useUiStore((state) => state.view);
   const sidebarOpen = useUiStore((state) => state.sidebarOpen);
   const panel = useUiStore((state) => state.panel);
+  const answerDocument = useUiStore((state) => state.answerDocument);
   const overlay = useUiStore((state) => state.overlay);
   useEffect(() => {
     // Replace the hidden panel without dismissing the settings the user is editing.
@@ -1540,7 +1553,8 @@ export function App() {
                 visit({ view: "thread", threadId });
               }} />}
               {panel === "work" && <WorkTab reviewJobs={delegation} request={gatewayRequest} onHandOff={handOff} onLinearHandOff={handOffLinear} />}
-              {panel === "docs" && <DocumentsPanel state={documents} onRefresh={() => setDocumentsRefresh((count) => count + 1)} onOpenChanged={markDocumentRead} />}
+              {panel === "docs" && answerDocument && <AnswerDocument key={JSON.stringify(answerDocument)} {...answerDocument} files={ANSWER_FILES} revision={turnInProgress} onClose={() => useUiStore.setState({ answerDocument: null })} />}
+              {panel === "docs" && !answerDocument && <DocumentsPanel state={documents} onRefresh={() => setDocumentsRefresh((count) => count + 1)} onOpenChanged={markDocumentRead} />}
             </RightPanel>
           )}
           </Slot>

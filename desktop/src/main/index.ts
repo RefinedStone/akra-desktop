@@ -53,7 +53,7 @@ import { isDotsCloudEnabled, setDotsCloudEnabled } from "./dotsSettings";
 import { readBranchSummary, readCommitDiff, readGitHubRepository } from "./gitBranch";
 import { executePullRequest, executePush, planPullRequest, planPush } from "./gitPublish";
 import { executeGitHunkPlan, planGitHunkAction, readGitHunks } from "./gitHunks";
-import { readAnswerImage, resolveAnswerFile } from "./answerFile";
+import { readAnswerDocument, readAnswerImage, resolveAnswerFile } from "./answerFile";
 import { editorUrl, executeGitFilePlan, planGitFileAction, readGitFileDiff, readGitStatus, resolveGitFile } from "./gitStatus";
 import { readGitDiffContext } from "./gitDiffContext";
 import { readGitHubSummary, readProject, readReviewPrompt } from "./githubService";
@@ -875,6 +875,7 @@ ipcMain.handle(IPC_CHANNELS.openAnswerFile, async (_event, folder: unknown, path
   else shell.showItemInFolder(file.target);
 });
 ipcMain.handle(IPC_CHANNELS.readAnswerImage, (_event, folder: unknown, path: unknown) => readAnswerImage(folder, path));
+ipcMain.handle(IPC_CHANNELS.readAnswerDocument, (_event, folder: unknown, path: unknown) => readAnswerDocument(folder, path));
 
 async function openInEditor(target: string, line?: number): Promise<void> {
   // 처리기가 없으면 OS 가 앱 선택 창을 띄우고 `openExternal` 은 성공으로 끝난다. 그래서 먼저 등록 여부를 본다.

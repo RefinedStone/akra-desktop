@@ -38,6 +38,8 @@ export interface UiState {
   /** 좁은 창에서 오른쪽 칸을 연 채로 사용자가 사이드바를 다시 열었다. 칸을 닫으면 지운다. */
   sidebarKept: boolean;
   panel: PanelId | null;
+  /** 문서 패널에 연, 답이 가리키는 문서이다. 보기나 대화를 옮기면 닫는다. */
+  answerDocument: { folder: string; path: string } | null;
   reviewMode: "normal" | "local";
   /** 현재 패널이 작업 본문 영역을 채운다. 패널을 바꾸거나 닫으면 복원한다. */
   panelMaximized: boolean;
@@ -212,6 +214,7 @@ export const useUiStore = create<UiState>((_set, _get, store) => { askBeforeLeav
   sidebarOpen: true,
   sidebarKept: false,
   panel: null,
+  answerDocument: null,
   reviewMode: "normal",
   reviewLayout: "auto",
   panelMaximized: false,
@@ -261,7 +264,7 @@ function reviewAfterNavigation(state: UiState): Partial<UiState> {
 }
 
 function viewOf(entry: NavEntry): Partial<UiState> {
-  return entry.view === "remote" ? { view: "remote", remoteHost: entry.host } : { view: entry.view };
+  return entry.view === "remote" ? { view: "remote", remoteHost: entry.host, answerDocument: null } : { view: entry.view, answerDocument: null };
 }
 
 /** 보기를 바꾸고 이동 기록에 적는다. 보기를 바꾸는 곳은 모두 이것을 쓴다. 스레드의 내용은 부르는 쪽이 연다. */

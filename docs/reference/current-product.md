@@ -1179,7 +1179,10 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   wider than the default asks before the thread is made, and asks again after a change of folder.
   A table that is wider than the conversation scrolls in its own box. Korean cells break between words, and a long path
   breaks anywhere, so neither moves the conversation sideways.
-  A file link in an answer opens the file in VS Code at its line, or shows it in the file manager when VS Code is not
+  A link to a markdown document in an answer opens the document in the "문서" panel, so a person can read it and write
+  the next message. Its tables and pictures are drawn, its links start from its own folder, and the app reads it again
+  when a turn starts or ends. "편집기에서 열기" opens it in VS Code. The limit is 2 MB.
+  Another file link, or a link to a line, opens the file in VS Code at its line, or shows it in the file manager when VS Code is not
   installed. Folders, programs, images, and office files are only shown in the file manager. A network path is refused, and a
   missing file gives the reason. A conversation whose files are on another computer shows the name without a link.
   A png, jpg, gif, or webp image of this computer in an answer is drawn up to 320 px high. A click shows it at the size
