@@ -381,7 +381,7 @@ impl GitOperationService {
         repository_dir: &str,
         plan: &mut GitOperationPlan,
     ) {
-        let Some(target) = git_worktree_containing(&refs.worktrees, repository_dir) else {
+        let Some(target) = self.worktree_of(refs, repository_dir) else {
             return;
         };
         if self.worktree_turn_is_running(refs, target) {
@@ -395,9 +395,21 @@ impl GitOperationService {
 
     fn worktree_turn_is_running(&self, refs: &GitHistoryRefs, target: &GitGraphWorktree) -> bool {
         self.turns.running_folders().iter().any(|folder| {
-            git_worktree_containing(&refs.worktrees, folder)
+            self.worktree_of(refs, folder)
                 .is_some_and(|worktree| same_git_worktree_path(&worktree.path, &target.path))
         })
+    }
+
+    /// git 은 실제 경로를 낸다. 폴더는 링크나 짧은 이름일 수 있으므로 실제 경로로 먼저 찾는다.
+    fn worktree_of<'a>(
+        &self,
+        refs: &'a GitHistoryRefs,
+        folder: &str,
+    ) -> Option<&'a GitGraphWorktree> {
+        self.workspace
+            .real_folder(folder)
+            .and_then(|real| git_worktree_containing(&refs.worktrees, &real))
+            .or_else(|| git_worktree_containing(&refs.worktrees, folder))
     }
 
     fn plan_reset(
@@ -969,6 +981,10 @@ mod tests {
     }
 
     impl GitWorkspacePort for FakeRepository {
+        fn real_folder(&self, folder: &str) -> Option<String> {
+            Some(folder.replacen("/link", "/repo", 1))
+        }
+
         fn read_condition(&self, _repository_dir: &str) -> Result<GitWorkspaceCondition> {
             let state = self.state.lock().unwrap();
             Ok(GitWorkspaceCondition {
@@ -1166,6 +1182,19 @@ mod tests {
                 .execute("/repo", reset_to('a'), plan.expectation)
                 .unwrap(),
         );
+    }
+
+    #[test]
+    fn a_running_turn_blocks_the_plan_when_a_folder_is_opened_through_a_link() {
+        for (opened, thread_folder) in [("/link", "/repo/src"), ("/repo", "/link/src")] {
+            let fixture = fixture();
+            let observer = fixture.turns.observer();
+            observer.thread_folder("here", thread_folder);
+            observer.turn_running("here", true);
+
+            let plan = fixture.service.plan(opened, reset_to('a')).unwrap();
+            assert_eq!(codes(&plan), [GitOperationBlockerCode::TurnRunning]);
+        }
     }
 
     #[test]

@@ -98,7 +98,8 @@ impl GitOperationService {
         let refs = self.history.read_refs(cwd)?.context("not a repository")?;
         let head = head_position(&refs).context("missing HEAD")?;
         let condition = self.workspace.read_condition(cwd)?;
-        let worktree = git_worktree_containing(&refs.worktrees, cwd)
+        let worktree = self
+            .worktree_of(&refs, cwd)
             .context("cannot identify the worktree")?;
         if condition.refusal.is_some()
             || self.worktree_turn_is_running(&refs, worktree)

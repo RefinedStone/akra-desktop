@@ -267,3 +267,21 @@ fn a_big_ignored_folder_does_not_stop_a_checkout() {
     assert!(directory.join("next.txt").is_file());
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_resolves_to_the_path_that_git_prints() {
+    let directory = temp_repository("linked");
+    let link = directory.with_extension("link");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(&directory, &link).unwrap();
+
+    let real = GitWorkspaceAdapter.real_folder(link.to_str().unwrap());
+    assert_eq!(
+        real.as_deref(),
+        Some(git_text(&directory, &["rev-parse", "--show-toplevel"]).as_str())
+    );
+
+    std::fs::remove_file(link).unwrap();
+    std::fs::remove_dir_all(directory).unwrap();
+}
