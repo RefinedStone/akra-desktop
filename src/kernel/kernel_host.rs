@@ -185,6 +185,12 @@ impl ParallelHostView {
             _ => {}
         }
     }
+
+    /// 닫힌 자동 실행의 명령 정리 상태이다. `unsettled` 가 없으면 남은 정리가 모두 끝났다.
+    fn show_cleanup(&mut self, unsettled: Option<String>) {
+        self.status =
+            Some(unsettled.unwrap_or_else(|| "parallel mode: dispatch cleanup settled".into()));
+    }
 }
 
 /// 클라이언트 입력함이다. 넣으면 커널 스레드를 깨운다 (plan 19 Q2-4). 커널 스레드는 core 입력함에서 기다린다.
@@ -1163,6 +1169,14 @@ impl KernelHostLoop {
         let mut planning_refresh = false;
         for event in &parallel_events {
             self.parallel.apply(workspace.as_deref(), event);
+            // The event has no payload. The control plane owns the list of unsettled cleanups.
+            if matches!(
+                event,
+                ParallelModeControlPlanePresentationEvent::GlobalRuntimeNoticesChanged
+            ) {
+                self.parallel
+                    .show_cleanup(self.runtime.unsettled_parallel_cleanup());
+            }
             planning_refresh |= self.is_planning_refresh_request(event);
         }
         self.settle_parallel_state(before);
@@ -2212,6 +2226,29 @@ mod tests {
             receiver.try_recv().is_err(),
             "an event of another workspace does not change the kernel state"
         );
+    }
+
+    #[test]
+    fn a_failed_cleanup_of_old_parallel_work_reaches_clients() {
+        let mut view = ParallelHostView::default();
+        view.show_cleanup(Some("cleanup of epoch 1 failed: database busy".into()));
+        assert_eq!(
+            view.status.as_deref(),
+            Some("cleanup of epoch 1 failed: database busy")
+        );
+
+        let (mut host, receiver) = host_loop_with_client();
+        host.parallel = view;
+        host.publish(NativeClientDispatchOutcome::Parallel(
+            NativeParallelDispatchOutcome::from_events(vec![
+                ParallelModeControlPlanePresentationEvent::GlobalRuntimeNoticesChanged,
+            ]),
+        ));
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(KernelHostEvent::Parallel(view))
+                if view.status.as_deref() == Some("parallel mode: dispatch cleanup settled")
+        ));
     }
 
     fn supervisor_snapshot_for_test() -> Box<ParallelModeSupervisorSnapshot> {

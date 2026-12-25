@@ -595,16 +595,16 @@ queued enqueue work. A current cancellation failure is shown in workspace status
 cleanup enters a bounded unsettled-cleanup ledger with its original operation, workspace, epoch,
 command identity, and error. This application-owned ledger is the only authority for unsettled
 cleanup state. Its typed owned presentation projection retains the matching global runtime notice
-independently of conversation Loading/Failed state, so a later Ready conversation surfaces it
-without replacing that conversation's workspace projection. The TUI does not copy the ledger into
-adapter or conversation state; global-notice presentation events only invalidate the current frame
-for redraw. Retrying the exact correlation schedules the original cancellation through the
-control-plane effect runner. The production TUI control-plane pulse
+independently of conversation Loading/Failed state. A global-notice presentation event has no payload;
+the kernel host then reads the projection and sends the oldest notice to its clients as the parallel
+status. It does not copy the ledger. Retrying the exact correlation schedules the original cancellation
+through the control-plane effect runner. The kernel host's control-plane pulse
 retries the oldest unsettled exact correlation at its existing bounded interval, independent of
 conversation Loading/Failed state. Active replacement-epoch work keeps refresh, queued wake, then
 pending-poll priority; one bounded deferral gives cleanup the next idle pulse before another normal
 cycle, so neither lane starves. Cleanup cadence is independent of pending-poll cadence, and mutation
-coalescing keeps the retry single-flight. Success settles the ledger entry and clears the notice.
+coalescing keeps the retry single-flight. Success settles the ledger entry. The status then shows the
+next unsettled cleanup, or that the cleanup is settled.
 Other late or ABA completions remain diagnostic-only.
 
 Pool mutations also take a repository-scoped OS lock. Every allocation gets an unguessable exact

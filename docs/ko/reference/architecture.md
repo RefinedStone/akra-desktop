@@ -415,14 +415,14 @@ task-intake mutation을 공유합니다. Cancel은 대기 enqueue보다 먼저 �
 끝까지 실행합니다. 현재 workspace의 cancel 실패는 상태에 표시합니다. 모든 cleanup 실패는
 원래 operation/workspace/epoch/command identity와 함께 bounded unsettled-cleanup ledger에
 남습니다. 대응하는 전역 runtime notice는 conversation의 Loading/Failed 상태와 독립적으로
-보존되므로, 나중에 Ready conversation이 생기면 대체 workspace projection을 바꾸지 않고
-표시됩니다. 정확한 correlation 재시도는 control-plane effect runner를 통해 원래 cancellation을
-다시 실행합니다. Production TUI control-plane pulse는 conversation의 Loading/Failed 상태와
+보존됩니다. 전역 notice event에는 내용이 없습니다. Kernel host가 projection을 읽어 가장 오래된
+notice를 병렬 상태로 클라이언트에 보냅니다. 정확한 correlation 재시도는 control-plane effect
+runner를 통해 원래 cancellation을 다시 실행합니다. Kernel host의 control-plane pulse는 conversation의 Loading/Failed 상태와
 무관하게 기존 bounded 주기마다 가장 오래된 미정산 exact correlation을 재시도합니다. 활성
 replacement epoch 작업은 refresh, queued wake, pending poll 우선순위를 유지하고, cleanup은 한 번
 bounded defer한 뒤 다음 idle pulse를 받아 어느 lane도 굶지 않습니다. Cleanup cadence는 pending
 poll cadence와 분리하며 mutation coalescing이 재시도를 single-flight로 유지합니다. 성공하면
-ledger를 정산하고 notice를 지웁니다. 그 밖의 늦거나 ABA인 completion은 진단에만 남습니다.
+ledger를 정산하고, 상태는 다음 미정산 cleanup이나 정리가 끝났음을 보입니다. 그 밖의 늦거나 ABA인 completion은 진단에만 남습니다.
 
 Pool mutation은 repository-scoped OS lock도 획득합니다. 각 allocation은 추측할 수 없는 정확한
 generation을 받고 lease, session, event, delivery, cleanup까지 전달됩니다. 지연 event는 mutation

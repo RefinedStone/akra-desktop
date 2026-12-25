@@ -747,8 +747,8 @@ implementation-plus-planning path has no global one-turn guarantee.
   durable cross-process gates. Client display state never decides capacity, retry, or dispatch policy.
 - The application control-plane's bounded unsettled-cleanup ledger is the sole cleanup-notice
   authority; clients read the typed projection rather than maintaining a second ledger.
-- Global cleanup-notice events invalidate the current frame for redraw only; exact retry settlement
-  changes the control-plane projection.
+- When Akra cannot cancel the queued work of a closed automation epoch, the parallel status shows the
+  oldest failed cleanup. Akra retries it, and the status shows when all cleanups are settled.
 - Workers inherit the active app-server execution profile; the default is unattended
   `danger-full-access` with no approval prompts. They leave edits uncommitted, and a restrictive
   profile still declines approval requests in unattended connections.

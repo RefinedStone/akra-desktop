@@ -6772,6 +6772,8 @@ fn verify_client_runtime_api_boundary(
         "snapshot",
         // plan 19 Q3-3b: the kernel host sends the numbered records to its clients.
         "take_published_kernel_records",
+        // Read-only: the kernel host shows the oldest failed cleanup when the notice event arrives.
+        "unsettled_parallel_cleanup",
     ];
     let read_only_facade_api = [
         "current_parallel_epoch_id_for_workspace",
@@ -6783,6 +6785,7 @@ fn verify_client_runtime_api_boundary(
         "next_deadline",
         "parallel_mode_enabled",
         "snapshot",
+        "unsettled_parallel_cleanup",
     ];
     let mut actual_facade_api = Vec::new();
     for item in &facade_syntax.items {
