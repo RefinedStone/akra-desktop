@@ -862,6 +862,13 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   conversation does not follow a terminal live; open it again to read the new turns.
 - A turn goes on when Desktop closes. The Gateway stops running turns when it stops. A turn that a dead Gateway left
   open is `failed` after the restart.
+- Claude can suggest the next input. This is off by default because Claude can send one more request on the account of
+  the user for each turn. The Gateway turns it on at startup when `AKRA_CLAUDE_PROMPT_SUGGESTIONS` is `1`/`true` or
+  the file `$AKRA_HOME/claude-host/prompt-suggestions` exists. The host then adds `--prompt-suggestions` to each turn.
+  A `claude` without that option (checked: 2.1.358 has it) fails the turn.
+- The suggestion shows in the empty input, as for Codex conversations: Tab or the button puts it in the draft, and
+  nothing is sent. It is not stored. Claude does not make one for each turn. Akra never generates its own suggestion
+  for a Claude conversation. The turn stays open for at most 5 seconds after the answer while the host waits for it.
 - Not available: model choice, images, and steering.
 - Tests use a fake `claude`, as above.
 

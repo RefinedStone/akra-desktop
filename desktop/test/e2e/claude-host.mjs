@@ -122,6 +122,15 @@ try {
   check("the turn shows the command, the file change, and the other tool as steps",
     ["명령 1개 실행", "파일 변경 1회", "도구 1회", "파일 1개 변경", "a.txt"].every((text) => shown.includes(text)));
   check("the first prompt names the conversation", await section.getByTestId("remote-thread-entry").filter({ hasText: "hello Claude" }).count() === 1);
+  const input = page.getByTestId("composer-input");
+  gateway.sendAppServerNotification("akra/claude/promptSuggestion", { ...at, suggestion: "run the tests" }, HOST);
+  await page.getByTestId("next-prompt-accept").waitFor({ timeout: 10_000 });
+  if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT.replace(".png", "-suggestion.png"), animations: "disabled" });
+  check("the suggestion waits outside the draft", (await input.inputValue()) === "" && (await input.getAttribute("placeholder")) === "run the tests");
+  await input.press("Tab");
+  check("Tab puts the suggestion of Claude in the draft and sends nothing", (await input.inputValue()) === "run the tests" && turnInputs.length === 1
+    && ![...gateway.receivedMethods, ...gateway.remoteReceivedMethods].some((method) => method.startsWith("akra/auxiliary/")));
+  await input.fill("");
   check("there is no model choice that the host would refuse", (await page.getByTestId("next-turn-settings").count()) === 0);
   if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT, animations: "disabled" });
 } catch (error) {
