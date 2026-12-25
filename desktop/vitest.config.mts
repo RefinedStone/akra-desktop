@@ -29,6 +29,7 @@ export default defineConfig({
     environment: "node",
     testTimeout: TEST_TIMEOUT_MS,
     hookTimeout: TEST_TIMEOUT_MS,
+    setupFiles: ["test/setup.ts"],
     coverage: {
       provider: "v8",
       reporter: ["lcov"],
