@@ -197,10 +197,11 @@ export class DelegatedChatDriver {
         // The in-memory stop marker only protects this process, not the next host.
         await service.cancelApproval(id);
         if (this.starting) throw new Error("chat_send_in_progress");
+        // The Gateway asks one time and then sends its next job. So an unconfirmed stop must also free the page.
+        if (this.active?.id === id) this.active = undefined;
         if (this.options.manual()) throw new Error("chat_manual_action");
         const value = await service.stop(id);
         if (!value || (value.phase !== "stopped" && value.phase !== "complete")) throw new Error("chat_stop_unconfirmed");
-        this.settle(id, value);
         return {};
       }
       const denied = this.denied.get(id);
@@ -390,7 +391,9 @@ export class DelegatedChatDriver {
     if (this.active?.id !== id) return;
     // A rate limit ends the foreground job like a failure, so the next job can start after the cooldown.
     const definitive = ["complete", "stopped", "failed", "limited"].includes(value.phase);
-    const cannotProceed = value.recovery === "exhausted" || value.delivery === "not_sent";
+    // A stop during the send is refused, and the Gateway does not ask again. The page is free when the send ends.
+    const stopRequested = this.decided.has(JSON.stringify([id]));
+    const cannotProceed = value.recovery === "exhausted" || value.delivery === "not_sent" || stopRequested;
     this.active = definitive || cannotProceed ? undefined : { id, observation: value };
   }
 
