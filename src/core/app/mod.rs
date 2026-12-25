@@ -12,8 +12,6 @@ mod conversation_runtime;
 mod conversation_turn_reducer;
 pub mod effect;
 pub mod event;
-pub mod github_review_poll;
-mod github_review_reducer;
 pub mod manual_prompt;
 mod planning_reducer;
 pub mod planning_runtime;
@@ -52,11 +50,6 @@ pub use conversation_runtime::{
 };
 pub use effect::CoreEffect;
 pub use event::{AppEvent, CoreEffectCompletion, CoreInput, SessionRenameAcceptedSnapshot};
-pub(crate) use github_review_poll::github_review_polling_target_is_valid;
-pub use github_review_poll::{
-    GithubReviewPollCorrelation, GithubReviewPollingSettings, GithubReviewPollingSetupCorrelation,
-    GithubReviewPollingSetupMode, GithubReviewPollingSetupRequest, GithubReviewPollingSetupResult,
-};
 pub(crate) use manual_prompt::ManualPromptHandoff;
 pub use manual_prompt::{
     ManualPromptPreparationAdmission, ManualPromptPreparationIntent, ThreadPromptAdmission,

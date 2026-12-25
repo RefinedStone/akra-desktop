@@ -1,14 +1,11 @@
 use super::{
     ApprovalDecisionCorrelation, ApprovalReviewPersistenceCorrelation, ConversationLoadCorrelation,
-    GithubReviewPollCorrelation, GithubReviewPollingSetupCorrelation,
-    GithubReviewPollingSetupRequest, PlanningRuntimeRefreshCorrelation,
-    PlanningWorkspaceOperationCorrelation, PostTurnEvaluationCorrelation,
-    SessionCatalogLoadCorrelation, SessionRenameCorrelation, StartupCheckCorrelation,
-    StopRequestAttempt, StopRequestCorrelation, TurnSteerCorrelation, TurnSubmissionCorrelation,
-    TurnSubmissionRequest,
+    PlanningRuntimeRefreshCorrelation, PlanningWorkspaceOperationCorrelation,
+    PostTurnEvaluationCorrelation, SessionCatalogLoadCorrelation, SessionRenameCorrelation,
+    StartupCheckCorrelation, StopRequestAttempt, StopRequestCorrelation, TurnSteerCorrelation,
+    TurnSubmissionCorrelation, TurnSubmissionRequest,
 };
 use crate::domain::conversation::ConversationTurnSteerRequest;
-use crate::domain::github_review::GithubPullRequestPollState;
 use crate::domain::planning::{ManualPromptRequest, PostTurnRequest};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,15 +59,6 @@ pub enum CoreEffect {
     },
     PersistApprovalReview {
         correlation: ApprovalReviewPersistenceCorrelation,
-    },
-    SetupGithubReviewPolling {
-        correlation: GithubReviewPollingSetupCorrelation,
-        request: GithubReviewPollingSetupRequest,
-    },
-    PollGithubReview {
-        setup_correlation: GithubReviewPollingSetupCorrelation,
-        correlation: GithubReviewPollCorrelation,
-        previous_state: Option<GithubPullRequestPollState>,
     },
     EvaluatePostTurn {
         correlation: PostTurnEvaluationCorrelation,

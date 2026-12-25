@@ -4644,29 +4644,10 @@ fn inbound_adapters_do_not_drive_the_runtime_host_or_its_internal_decisions() {
 }
 
 #[test]
-fn github_review_polling_enters_through_core_runtime() {
-    assert_no_forbidden_references_in_paths(
-        "inbound adapters must not start GitHub review polling setup",
-        CLIENT_INGRESS_PATHS,
-        &[
-            "SetupGithubReviewPolling",
-            "maybe_start_github_review_polling_setup",
-        ],
-    );
-    let native_runtime = fs::read_to_string("src/kernel/native_client_runtime.rs")
-        .expect("native client runtime source should load");
-    assert!(
-        native_runtime.contains("fn start_github_review_polling_setup_when_due")
-            && native_runtime.contains("AppCommand::SetupGithubReviewPolling("),
-        "the runtime host must own the GitHub review setup start"
-    );
-}
-
-#[test]
 fn rust_semantic_guard_ignores_comments_strings_and_test_only_items() {
     let harmless = r#"
         fn production() {
-            let _ = "GithubReviewPollerService std::thread::spawn";
+            let _ = "PrReviewService std::thread::spawn";
             // std::process::Command::new("git");
         }
 
@@ -6767,16 +6748,12 @@ fn verify_client_runtime_api_boundary(
         // plan 19 Q2-4: the other kernel inboxes wake the host wait on the core mailbox.
         "input_waker",
         "new",
-        // plan 19 Q3-4: the host sleeps until the next clock deadline of core.
-        "next_deadline",
         // plan 19 Q2-2: the host asks for the next post-turn step after every dispatch.
         "next_post_turn_host_step",
         "poll_pending_input",
         // #3934
         "run_held_effect",
         "snapshot",
-        // plan 18 K2-6: the host starts GitHub review setup after the startup checks succeed.
-        "startup_ready_workspace",
         // #3934
         "take_held_effects",
         // plan 19 Q3-2: the host drains the kernel records after every dispatch.
@@ -7893,7 +7870,6 @@ const CORE_CONTROLLER_SLICE_CONTRACTS: &[(&str, &str)] = &[
     ("session_feature", "SessionFeatureReducer"),
     ("conversation_turn", "ConversationTurnFeatureReducer"),
     ("planning", "PlanningFeatureReducer"),
-    ("github_review", "GithubReviewFeatureReducer"),
 ];
 
 const CORE_FEATURE_REDUCER_CONTRACTS: &[(&str, &str, &str)] = &[
@@ -7916,11 +7892,6 @@ const CORE_FEATURE_REDUCER_CONTRACTS: &[(&str, &str, &str)] = &[
         "planning_reducer",
         "src/core/app/planning_reducer.rs",
         "PlanningFeatureReducer",
-    ),
-    (
-        "github_review_reducer",
-        "src/core/app/github_review_reducer.rs",
-        "GithubReviewFeatureReducer",
     ),
 ];
 
@@ -8948,16 +8919,6 @@ const CORE_EFFECT_LAUNCH_CONTRACTS: &[(&str, &str, &str)] = &[
         "spawn_effect_completion_worker",
     ),
     (
-        "SetupGithubReviewPolling",
-        "spawn_github_review_polling_setup",
-        "spawn_effect_completion_worker_with_recovery",
-    ),
-    (
-        "PollGithubReview",
-        "spawn_github_review_poll",
-        "spawn_effect_completion_worker",
-    ),
-    (
         "PrepareManualPrompt",
         "spawn_manual_prompt_preparation",
         "spawn_effect_completion_worker_with_recovery",
@@ -9401,7 +9362,7 @@ fn verify_core_effect_invalidation_arm(
     let mut audit = CoreEffectDispatchVisitor::default();
     audit.visit_block(body);
     if !audit.spawn_calls.is_empty()
-        || !audit.returns.is_empty()
+        || audit.return_count != 0
         || audit.try_count != 0
         || audit.effect_completed_calls != 0
     {
@@ -9448,32 +9409,15 @@ fn verify_core_effect_launch_arm(
         ));
     }
 
-    if variant == "PollGithubReview" {
-        if audit.returns.as_slice() != [CoreEffectReturnKind::EffectCompletedSome]
-            || audit.effect_completed_calls != 1
-            || body
-                .stmts
-                .iter()
-                .filter(|statement| statement_is_exact_early_effect_completion(statement))
-                .count()
-                != 1
-        {
-            return Err(
-                "CoreEffect::PollGithubReview may only use one exact early Some(CoreInput::EffectCompleted(...)) from a top-level let-else"
-                    .to_string(),
-            );
-        }
-    } else {
-        if !audit.returns.is_empty() {
-            return Err(format!(
-                "CoreEffect::{variant} must not return from dispatch; completion must re-enter through the worker sink"
-            ));
-        }
-        if audit.effect_completed_calls != 0 {
-            return Err(format!(
-                "CoreEffect::{variant} must not construct inline CoreInput::EffectCompleted"
-            ));
-        }
+    if audit.return_count != 0 {
+        return Err(format!(
+            "CoreEffect::{variant} must not return from dispatch; completion must re-enter through the worker sink"
+        ));
+    }
+    if audit.effect_completed_calls != 0 {
+        return Err(format!(
+            "CoreEffect::{variant} must not construct inline CoreInput::EffectCompleted"
+        ));
     }
     Ok(())
 }
@@ -9484,16 +9428,6 @@ fn verify_core_effect_dispatch_shape(
     launcher: &str,
 ) -> Result<(), String> {
     let shape_is_exact = match (variant, body.stmts.as_slice()) {
-        ("SetupGithubReviewPolling", [setup_statement, launch_statement, none_statement]) => {
-            statement_is_exact_github_review_setup_begin(setup_statement)
-                && statement_is_exact_launcher(launch_statement, launcher)
-                && statement_is_final_none(none_statement)
-        }
-        ("PollGithubReview", [lookup_statement, launch_statement, none_statement]) => {
-            statement_is_exact_github_poll_service_lookup(lookup_statement)
-                && statement_is_exact_launcher(launch_statement, launcher)
-                && statement_is_final_none(none_statement)
-        }
         ("PrepareManualPrompt", [register_statement, launch_statement, none_statement]) => {
             statement_is_exact_worker_registration(
                 register_statement,
@@ -9531,21 +9465,6 @@ fn verify_core_effect_dispatch_shape(
 
 fn statement_is_exact_launcher(statement: &syn::Stmt, launcher: &str) -> bool {
     direct_self_spawn_statement(statement).as_deref() == Some(launcher)
-}
-
-fn statement_is_exact_github_review_setup_begin(statement: &syn::Stmt) -> bool {
-    let syn::Stmt::Expr(syn::Expr::MethodCall(begin), Some(_)) = statement else {
-        return false;
-    };
-    begin.method == "begin"
-        && expression_is_self_field(begin.receiver.as_ref(), "github_review_polling_services")
-        && matches!(
-            begin.args.iter().collect::<Vec<_>>().as_slice(),
-            [syn::Expr::MethodCall(clone)]
-                if clone.method == "clone"
-                    && clone.args.is_empty()
-                    && expression_is_simple_path(clone.receiver.as_ref(), &["correlation"])
-        )
 }
 
 fn statement_is_exact_worker_registration(
@@ -9587,48 +9506,6 @@ fn statement_is_exact_worker_registration(
                     correlation_fields,
                 )
         )
-}
-
-fn statement_is_exact_github_poll_service_lookup(statement: &syn::Stmt) -> bool {
-    let syn::Stmt::Local(local) = statement else {
-        return false;
-    };
-    if !matches!(
-        &local.pat,
-        syn::Pat::TupleStruct(some)
-            if path_is_simple(&some.path, &["Some"])
-                && matches!(
-                    some.elems.iter().collect::<Vec<_>>().as_slice(),
-                    [syn::Pat::Ident(service)]
-                        if service.ident == "service"
-                            && service.by_ref.is_none()
-                            && service.mutability.is_none()
-                            && service.subpat.is_none()
-                )
-    ) {
-        return false;
-    }
-    let Some(initializer) = &local.init else {
-        return false;
-    };
-    let syn::Expr::MethodCall(service_for) = initializer.expr.as_ref() else {
-        return false;
-    };
-    service_for.method == "service_for"
-        && expression_is_self_field(
-            service_for.receiver.as_ref(),
-            "github_review_polling_services",
-        )
-        && matches!(
-            service_for.args.iter().collect::<Vec<_>>().as_slice(),
-            [syn::Expr::Reference(reference)]
-                if reference.mutability.is_none()
-                    && expression_is_simple_path(
-                        reference.expr.as_ref(),
-                        &["setup_correlation"],
-                    )
-        )
-        && statement_is_exact_early_effect_completion(statement)
 }
 
 fn direct_self_spawn_statement(statement: &syn::Stmt) -> Option<String> {
@@ -9693,51 +9570,10 @@ fn expression_is_field_chain(
     )
 }
 
-fn statement_is_exact_early_effect_completion(statement: &syn::Stmt) -> bool {
-    let syn::Stmt::Local(local) = statement else {
-        return false;
-    };
-    let Some(initializer) = &local.init else {
-        return false;
-    };
-    let Some((_, diverge)) = &initializer.diverge else {
-        return false;
-    };
-    let syn::Expr::Block(diverge) = diverge.as_ref() else {
-        return false;
-    };
-    matches!(
-        diverge.block.stmts.as_slice(),
-        [syn::Stmt::Expr(syn::Expr::Return(return_expression), Some(_))]
-            if return_expression.expr.as_deref().is_some_and(expression_is_effect_completed_some)
-    )
-}
-
-fn expression_is_effect_completed_some(expression: &syn::Expr) -> bool {
-    let syn::Expr::Call(some) = expression else {
-        return false;
-    };
-    if !expression_is_simple_path(some.func.as_ref(), &["Some"]) || some.args.len() != 1 {
-        return false;
-    }
-    let Some(syn::Expr::Call(completed)) = some.args.first() else {
-        return false;
-    };
-    expression_is_simple_path(completed.func.as_ref(), &["CoreInput", "EffectCompleted"])
-        && completed.args.len() == 1
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum CoreEffectReturnKind {
-    None,
-    EffectCompletedSome,
-    Other,
-}
-
 #[derive(Default)]
 struct CoreEffectDispatchVisitor {
     spawn_calls: Vec<String>,
-    returns: Vec<CoreEffectReturnKind>,
+    return_count: usize,
     try_count: usize,
     effect_completed_calls: usize,
 }
@@ -9768,15 +9604,7 @@ impl<'ast> Visit<'ast> for CoreEffectDispatchVisitor {
     }
 
     fn visit_expr_return(&mut self, expression: &'ast syn::ExprReturn) {
-        self.returns.push(match expression.expr.as_deref() {
-            Some(value) if expression_is_simple_path(value, &["None"]) => {
-                CoreEffectReturnKind::None
-            }
-            Some(value) if expression_is_effect_completed_some(value) => {
-                CoreEffectReturnKind::EffectCompletedSome
-            }
-            _ => CoreEffectReturnKind::Other,
-        });
+        self.return_count += 1;
         visit::visit_expr_return(self, expression);
     }
 

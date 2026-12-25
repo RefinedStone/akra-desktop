@@ -24,7 +24,6 @@ use crate::application::port::inbound::stored_command_port::{
 };
 use crate::application::port::outbound::kernel_event_log_port::KernelEventLogPort;
 use crate::application::service::conversation_service::ConversationService;
-use crate::application::service::github_review_poller_service::GithubReviewPollerService;
 use crate::application::service::issue_collection::IssueCollectionService;
 use crate::application::service::parallel_mode::control_plane::{
     ParallelModeControlPlaneBackgroundEvent,
@@ -44,7 +43,6 @@ use crate::application::service::task_evidence::TaskEvidenceService;
 use crate::application::service::task_verification::{
     TaskVerificationHandle, TaskVerificationService, VerificationWake,
 };
-use crate::core::app::GithubReviewPollingSetupRequest;
 #[cfg(test)]
 use crate::core::app::TurnSubmissionCorrelation;
 use crate::core::app::{
@@ -59,7 +57,6 @@ use crate::core::native_client_port::{
 #[cfg(test)]
 use crate::core::runtime::CoreInputSender;
 use crate::core::runtime::{CoreEffectExecutor, CoreInputWaker, CoreRuntime, core_input_channel};
-use crate::domain::github_review::GithubPullRequestTarget;
 use crate::domain::issue_automation::collection::{
     IssueCollectionDetail, IssueCollectionMode, IssueCollectionPage, IssueCollectionProjection,
     IssueCollectionQuery,
@@ -163,9 +160,6 @@ pub(crate) struct NativeClientRuntime {
     repository_workspace: Option<String>,
     supervisor_view_active: bool,
     parallel_view: Option<ParallelViewState>,
-    // GitHub 리뷰 폴링 설정 값과 마지막으로 설정을 요청한 작업 공간이다 (plan 18 K2-6).
-    github_review_polling: Option<crate::core::app::GithubReviewPollingSettings>,
-    github_review_setup_workspace: Option<String>,
     #[cfg(test)]
     next_wait: Option<Box<dyn FnOnce(Duration) + Send>>,
     // 판단 사건 기록이다 (plan 19 Q3-1). 화면 없는 커널만 저장소를 붙인다. 붙이지 않으면 사건을 버린다.
@@ -520,32 +514,21 @@ impl NativeClientRuntime {
         session_service: SessionService,
         conversation_service: ConversationService,
         parallel_control_plane: ParallelModeControlPlaneComposition,
-        github_review_polling_setup_loader: impl Fn(
-            &GithubReviewPollingSetupRequest,
-        ) -> anyhow::Result<
-            Option<(GithubPullRequestTarget, GithubReviewPollerService)>,
-        > + Send
-        + Sync
-        + 'static,
     ) -> Self {
         let planning_feature = parallel_control_plane.planning().clone();
         let parallel_mode_turn_service = parallel_control_plane.parallel_mode_turn_service();
-        let core = NativeCoreRuntime::new_with_effect_runner_configuration(
+        let core = NativeCoreRuntime::new(
             startup_service,
             session_service,
             conversation_service,
             planning_feature,
             parallel_mode_turn_service,
-            |runner| {
-                runner.with_github_review_polling_setup_loader(github_review_polling_setup_loader)
-            },
         );
         Self::from_parts(core, parallel_control_plane)
     }
 }
 
 impl NativeCoreRuntime {
-    #[cfg(test)]
     fn new(
         startup_service: StartupService,
         session_service: SessionService,
@@ -553,30 +536,12 @@ impl NativeCoreRuntime {
         planning_feature: PlanningServices,
         parallel_mode_turn_service: ParallelModeTurnService,
     ) -> Self {
-        Self::new_with_effect_runner_configuration(
-            startup_service,
-            session_service,
-            conversation_service,
-            planning_feature,
-            parallel_mode_turn_service,
-            |runner| runner,
-        )
-    }
-
-    fn new_with_effect_runner_configuration(
-        startup_service: StartupService,
-        session_service: SessionService,
-        conversation_service: ConversationService,
-        planning_feature: PlanningServices,
-        parallel_mode_turn_service: ParallelModeTurnService,
-        configure_effect_runner: impl FnOnce(CoreEffectRunner) -> CoreEffectRunner,
-    ) -> Self {
         let (input_sender, input_receiver) = core_input_channel();
         let post_turn_evaluation_service = PostTurnEvaluationService::new(
             planning_feature.clone(),
             parallel_mode_turn_service.clone(),
         );
-        let effect_runner = configure_effect_runner(CoreEffectRunner::new(
+        let effect_runner = CoreEffectRunner::new(
             startup_service,
             session_service,
             conversation_service,
@@ -584,7 +549,7 @@ impl NativeCoreRuntime {
             parallel_mode_turn_service,
             post_turn_evaluation_service,
             input_sender,
-        ));
+        );
 
         Self {
             runtime: CoreRuntime::new(Box::new(effect_runner), input_receiver),
@@ -637,8 +602,6 @@ impl NativeClientRuntime {
             repository_workspace: None,
             supervisor_view_active: false,
             parallel_view: None,
-            github_review_polling: None,
-            github_review_setup_workspace: None,
             #[cfg(test)]
             next_wait: None,
             journal: KernelJournal::default(),
@@ -1077,7 +1040,6 @@ impl NativeClientRuntime {
         if self.inputs_left_after_cycle {
             return Some(now);
         }
-        let core = self.core.runtime.next_deadline(now);
         let parallel = self.execution_workspace().and_then(|_| {
             self.parallel_control_plane
                 .next_deadline(now, self.supervisor_view_active)
@@ -1087,7 +1049,6 @@ impl NativeClientRuntime {
             .as_ref()
             .and_then(|observer| observer.next_deadline(now));
         [
-            core,
             parallel,
             issues,
             self.features
@@ -1130,7 +1091,7 @@ impl NativeClientRuntime {
 
     /*
      * 한 주기이다. 입력을 최대 `wait` 만큼 기다린 뒤에 시계를 읽는다 (plan 19 Q3-4). 기다림이 길 수 있으므로, 기다리기
-     * 전의 시각을 `Tick` 에 주면 마감이 지났는데도 일을 시작하지 않는다.
+     * 전의 시각을 `ParallelTick` 에 주면 마감이 지났는데도 일을 시작하지 않는다.
      */
     pub(crate) fn run_host_cycle_with_clock(
         &mut self,
@@ -1160,12 +1121,9 @@ impl NativeClientRuntime {
             outcomes.push(outcome);
         }
         self.inputs_left_after_cycle = outcomes.len() >= max_inputs;
-        // 마감이 없어도 Tick 으로 턴 뒤 단계를 다시 본다. 두 tick 은 같은 시각을 쓴다.
-        outcomes.push(self.dispatch_core_input(CoreInput::Tick { now }));
+        // 마감이 없어도 Tick 으로 턴 뒤 단계를 다시 본다.
+        outcomes.push(self.dispatch_core_input(CoreInput::Tick));
         outcomes.push(self.dispatch_client_event(NativeClientEvent::ParallelTick { now }));
-        if let Some(outcome) = self.start_github_review_polling_setup_when_due() {
-            outcomes.push(outcome);
-        }
         if self.issue_work_outbox_waits && !self.issue_work_must_wait() {
             self.issue_work_outbox_waits = false;
             self.drain_issue_work_outbox();
@@ -1180,33 +1138,6 @@ impl NativeClientRuntime {
             }
         }
         (now, outcomes)
-    }
-
-    /*
-     * GitHub 리뷰 폴링 설정 시작을 호스트가 정한다 (plan 18 K2-6). 이전에는 TUI 가 첫 화면을 그린 뒤 보냈다.
-     * 시작 점검이 성공한 뒤, 작업 공간이 처음 정해지거나 바뀔 때 한 번 보낸다. 작업 공간은 화면이 알린
-     * planning 작업 공간이고, 화면이 없으면 시작 점검의 작업 공간이다. 탐색은 worker 에서 하므로 화면을
-     * 막지 않는다.
-     */
-    fn start_github_review_polling_setup_when_due(
-        &mut self,
-    ) -> Option<NativeClientDispatchOutcome> {
-        let settings = self.github_review_polling.as_ref()?;
-        let startup_workspace = self.core.runtime.startup_ready_workspace()?;
-        let workspace_directory = self
-            .execution_workspace()
-            .map(str::to_string)
-            .unwrap_or(startup_workspace);
-        if self.github_review_setup_workspace.as_deref() == Some(workspace_directory.as_str()) {
-            return None;
-        }
-        let request = settings.request_for(&workspace_directory);
-        self.github_review_setup_workspace = Some(workspace_directory);
-        Some(
-            self.dispatch_core_input(CoreInput::Command(AppCommand::SetupGithubReviewPolling(
-                request,
-            ))),
-        )
     }
 
     pub(crate) fn parallel_mode_enabled(&self) -> bool {
@@ -2402,9 +2333,7 @@ pub(crate) mod tests {
         ));
 
         let NativeClientDispatchOutcome::Core(started) =
-            runtime.dispatch_client_event(NativeClientEvent::core(CoreInput::Tick {
-                now: Instant::now(),
-            }))
+            runtime.dispatch_client_event(NativeClientEvent::core(CoreInput::Tick))
         else {
             panic!("starting an evaluation is a Core-only step");
         };
@@ -2431,9 +2360,7 @@ pub(crate) mod tests {
                 },
             ));
         let NativeClientDispatchOutcome::Combined { core, .. } =
-            runtime.dispatch_client_event(NativeClientEvent::core(CoreInput::Tick {
-                now: Instant::now(),
-            }))
+            runtime.dispatch_client_event(NativeClientEvent::core(CoreInput::Tick))
         else {
             panic!("the next dispatch should route the awaiting evaluation");
         };
@@ -2500,9 +2427,7 @@ pub(crate) mod tests {
         ));
 
         let NativeClientDispatchOutcome::Core(settled) =
-            runtime.dispatch_client_event(NativeClientEvent::core(CoreInput::Tick {
-                now: Instant::now(),
-            }))
+            runtime.dispatch_client_event(NativeClientEvent::core(CoreInput::Tick))
         else {
             panic!("settling without continuation never asks the parallel control plane");
         };
@@ -4090,113 +4015,6 @@ pub(crate) mod tests {
         assert_eq!(runtime.execution_workspace(), Some("/repo/primary"));
         runtime.set_supervisor_subscription(false);
         assert_eq!(runtime.execution_workspace(), Some("/repo/primary"));
-    }
-
-    #[test]
-    fn host_cycle_starts_github_review_polling_setup_once_per_workspace_after_startup() {
-        // plan 18 K2-6: the host, not the TUI first frame, decides when GitHub review setup starts.
-        use crate::core::app::{
-            GithubReviewPollingSettings, GithubReviewPollingSetupMode, StartupAttachmentSnapshot,
-            StartupCheckCorrelation, StartupDiagnosticSnapshot, StartupReadySnapshot,
-        };
-        fn setup_count(outcomes: Vec<NativeClientDispatchOutcome>) -> usize {
-            outcomes
-                .into_iter()
-                .filter(|outcome| {
-                    let (NativeClientDispatchOutcome::Core(core)
-                    | NativeClientDispatchOutcome::Combined { core, .. }) = outcome
-                    else {
-                        return false;
-                    };
-                    core.events.iter().any(|event| {
-                        matches!(event, AppEvent::GithubReviewPollingSetupStarted { .. })
-                    })
-                })
-                .count()
-        }
-        let diagnostic = |detail: &str| StartupDiagnosticSnapshot {
-            ok: true,
-            detail: detail.to_string(),
-        };
-        let mut runtime = native_client_runtime_for_routing_test();
-        runtime.github_review_polling = Some(GithubReviewPollingSettings {
-            mode: GithubReviewPollingSetupMode::Explicit {
-                target: crate::domain::github_review::GithubPullRequestTarget::new(
-                    "acme/widgets",
-                    42,
-                ),
-            },
-            poll_interval: Duration::from_secs(60),
-        });
-
-        assert_eq!(
-            setup_count(runtime.run_host_cycle(Instant::now(), Duration::ZERO, 16)),
-            0,
-            "no setup before the startup checks succeed"
-        );
-        let _ = runtime.dispatch_client_event(NativeClientEvent::core(CoreInput::Command(
-            AppCommand::RunStartupChecks {
-                workspace_directory: "/tmp/workspace".to_string(),
-            },
-        )));
-        let _ = runtime.dispatch_client_event(NativeClientEvent::core(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: StartupCheckCorrelation::new(1, "/tmp/workspace"),
-                result: Ok(Box::new(StartupReadySnapshot {
-                    cwd: "/tmp/workspace".to_string(),
-                    workspace_path: "/tmp/workspace".to_string(),
-                    can_continue: true,
-                    codex_binary: diagnostic("/usr/bin/codex"),
-                    workspace: diagnostic("git repo: /tmp/workspace"),
-                    app_server_initialize: diagnostic("initialized"),
-                    account: diagnostic("authenticated"),
-                    attachment: StartupAttachmentSnapshot {
-                        mode_label: "provider-launched".to_string(),
-                        recovery_anchor_label: "provider-thread-id".to_string(),
-                    },
-                    warnings: Vec::new(),
-                    schema_snapshot: "embedded schema".to_string(),
-                })),
-            },
-        )));
-
-        assert_eq!(
-            setup_count(runtime.run_host_cycle(Instant::now(), Duration::ZERO, 16)),
-            1,
-            "the startup workspace starts the setup without a client"
-        );
-        assert_eq!(
-            setup_count(runtime.run_host_cycle(Instant::now(), Duration::ZERO, 16)),
-            0,
-            "the same workspace does not start the setup again"
-        );
-        let _ = runtime.dispatch_client_event(NativeClientEvent::ParallelViewChanged(
-            ParallelViewState {
-                workspace_directory: "/tmp/other".to_string(),
-                supervisor_view_active: false,
-            },
-        ));
-        assert_eq!(
-            setup_count(runtime.run_host_cycle(Instant::now(), Duration::ZERO, 16)),
-            1,
-            "a new shown workspace starts a new setup for the standalone TUI"
-        );
-        runtime.bind_repository_workspace("/tmp/primary").unwrap();
-        assert_eq!(
-            setup_count(runtime.run_host_cycle(Instant::now(), Duration::ZERO, 16)),
-            1
-        );
-        let _ = runtime.dispatch_client_event(NativeClientEvent::ParallelViewChanged(
-            ParallelViewState {
-                workspace_directory: "/tmp/unrelated".into(),
-                supervisor_view_active: false,
-            },
-        ));
-        assert_eq!(
-            setup_count(runtime.run_host_cycle(Instant::now(), Duration::ZERO, 16)),
-            0
-        );
-        assert_eq!(runtime.execution_workspace(), Some("/tmp/primary"));
     }
 
     fn native_client_runtime_for_routing_test() -> NativeClientRuntime {

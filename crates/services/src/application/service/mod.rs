@@ -15,9 +15,7 @@ pub mod task_evidence_maintenance;
 pub mod task_verification;
 // conversation_service는 사용자 turn과 app-server 스트림을 대화 단위로 조율한다.
 pub mod conversation_service;
-// github_review_poller_service는 GitHub review thread 상태를 polling 유스케이스로 묶는다.
 pub mod delegation;
-pub mod github_review_poller_service;
 pub mod pr_review;
 // review_center는 approval/review inbox와 thread/history 조회를 application read facade로 묶는다.
 pub mod review_center;

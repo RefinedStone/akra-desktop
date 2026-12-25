@@ -86,16 +86,6 @@ where
         self.controller.has_remaining_work()
     }
 
-    /// 시작 점검이 성공한 작업 공간이다 (plan 18 K2-6). 호스트가 GitHub 리뷰 폴링 설정 시작에 쓴다.
-    pub(crate) fn startup_ready_workspace(&self) -> Option<String> {
-        self.controller.startup_ready_workspace()
-    }
-
-    /// core 의 다음 시계 일의 마감 시각이다 (plan 19 Q3-4). 호스트는 이 시각까지만 잔다.
-    pub(crate) fn next_deadline(&self, now: std::time::Instant) -> Option<std::time::Instant> {
-        self.controller.next_deadline(now)
-    }
-
     /// 호스트가 다음에 할 턴 뒤 일이다 (plan 19 Q2-2). 호스트는 매 dispatch 뒤에 이것을 묻는다.
     pub(crate) fn next_post_turn_host_step(&self) -> Option<crate::core::app::PostTurnHostStep> {
         self.controller.next_post_turn_host_step()
@@ -203,25 +193,18 @@ mod tests {
     use super::*;
     use crate::core::app::{
         AppEvent, ApprovalDecisionAdmission, ApprovalDecisionCorrelation, CoreEffectCompletion,
-        CorePromptOrigin, GithubReviewPollCorrelation, GithubReviewPollingSetupCorrelation,
-        GithubReviewPollingSetupMode, GithubReviewPollingSetupRequest,
-        GithubReviewPollingSetupResult, ManualPromptPreparationAdmission,
-        ManualPromptPreparationIntent, PlanningRuntimeRefreshCorrelation,
-        PlanningRuntimeRefreshSnapshot, SessionRenameAdmission, SessionRenameCorrelation,
-        StartupAttachmentSnapshot, StartupCheckCorrelation, StartupDiagnosticSnapshot,
-        StartupReadySnapshot, StartupSnapshot, StopRequestAdmission, StopRequestAttempt,
-        StopRequestCorrelation, TurnSteerAdmission, TurnSteerCorrelation, TurnStreamEvent,
-        TurnSubmissionAdmission, TurnSubmissionCorrelation, TurnSubmissionRequest,
+        CorePromptOrigin, ManualPromptPreparationAdmission, ManualPromptPreparationIntent,
+        PlanningRuntimeRefreshCorrelation, PlanningRuntimeRefreshSnapshot, SessionRenameAdmission,
+        SessionRenameCorrelation, StartupAttachmentSnapshot, StartupCheckCorrelation,
+        StartupDiagnosticSnapshot, StartupReadySnapshot, StartupSnapshot, StopRequestAdmission,
+        StopRequestAttempt, StopRequestCorrelation, TurnSteerAdmission, TurnSteerCorrelation,
+        TurnStreamEvent, TurnSubmissionAdmission, TurnSubmissionCorrelation, TurnSubmissionRequest,
     };
     use crate::core::runtime::input_mailbox::{CORE_INPUT_CHANNEL_CAPACITY, core_input_channel};
     use crate::domain::conversation::{
         ConversationApprovalDecision, ConversationApprovalRequest,
         ConversationApprovalRequestIdentity, ConversationApprovalRequestKind,
         ConversationTurnSteerRequest,
-    };
-    use crate::domain::github_review::{
-        GithubPullRequestActivitySnapshot, GithubPullRequestPollResult, GithubPullRequestPollState,
-        GithubPullRequestTarget,
     };
     use crate::domain::planning::{
         ManualPromptCorrelation, ManualPromptRequest, PlanningWorkerPanelState,
@@ -398,56 +381,6 @@ mod tests {
                     result: Ok(()),
                 },
             ))
-        }
-    }
-
-    #[derive(Clone, Default)]
-    struct ImmediateGithubReviewPollExecutor;
-
-    impl CoreEffectExecutor for ImmediateGithubReviewPollExecutor {
-        fn run_effect(&self, effect: CoreEffect) -> Option<CoreInput> {
-            match effect {
-                CoreEffect::SetupGithubReviewPolling {
-                    correlation,
-                    request,
-                } => {
-                    let target = request
-                        .mode
-                        .explicit_target()
-                        .expect("test setup should be explicit")
-                        .clone();
-                    Some(CoreInput::EffectCompleted(
-                        CoreEffectCompletion::GithubReviewPollingSetupCompleted {
-                            correlation,
-                            result: Ok(GithubReviewPollingSetupResult::Active { target }),
-                        },
-                    ))
-                }
-                CoreEffect::PollGithubReview { correlation, .. } => {
-                    let target = correlation.target.clone();
-                    Some(CoreInput::EffectCompleted(
-                        CoreEffectCompletion::GithubReviewPollCompleted {
-                            correlation,
-                            result: Ok(Box::new(GithubPullRequestPollResult {
-                                snapshot: GithubPullRequestActivitySnapshot {
-                                    target,
-                                    title: "Review poll".to_string(),
-                                    url: "https://github.com/acme/widgets/pull/42".to_string(),
-                                    head_branch: "feature".to_string(),
-                                    base_branch: "prerelease".to_string(),
-                                    events: Vec::new(),
-                                },
-                                changes: Vec::new(),
-                                next_state: GithubPullRequestPollState {
-                                    latest_submitted_at: Some("2026-07-19T10:00:00Z".to_string()),
-                                    seen_events_at_latest_timestamp: Vec::new(),
-                                },
-                            })),
-                        },
-                    ))
-                }
-                _ => None,
-            }
         }
     }
 
@@ -803,72 +736,6 @@ mod tests {
             )]
         );
         assert!(waiting_for_resolution.effects.is_empty());
-    }
-
-    #[test]
-    fn immediate_github_review_poll_emits_started_before_completed() {
-        let (_tx, rx) = core_input_channel();
-        let mut runtime = CoreRuntime::new(ImmediateGithubReviewPollExecutor, rx);
-        let target = GithubPullRequestTarget::new("acme/widgets", 42);
-        let setup_correlation = GithubReviewPollingSetupCorrelation::new(1, "/workspace");
-        runtime.dispatch_command(AppCommand::SetupGithubReviewPolling(
-            GithubReviewPollingSetupRequest::new(
-                "/workspace",
-                GithubReviewPollingSetupMode::Explicit {
-                    target: target.clone(),
-                },
-                std::time::Duration::from_secs(60),
-            ),
-        ));
-        let correlation = GithubReviewPollCorrelation::new(1, target.clone());
-        let t0 = std::time::Instant::now();
-
-        let outcome = runtime.dispatch_input(CoreInput::Tick { now: t0 });
-
-        assert_eq!(
-            outcome.effects,
-            vec![CoreEffect::PollGithubReview {
-                setup_correlation: setup_correlation.clone(),
-                correlation: correlation.clone(),
-                previous_state: None,
-            }]
-        );
-        assert!(matches!(
-            outcome.events.as_slice(),
-            [
-                AppEvent::GithubReviewPollStarted {
-                    correlation: started,
-                },
-                AppEvent::GithubReviewPollCompleted {
-                    correlation: completed,
-                    result: Ok(result),
-                },
-            ] if started == &correlation
-                && completed == &correlation
-                && result.snapshot.target == target
-        ));
-
-        let too_early = runtime.dispatch_input(CoreInput::Tick {
-            now: t0 + std::time::Duration::from_secs(59),
-        });
-        assert!(
-            too_early.effects.is_empty(),
-            "the next poll waits one interval"
-        );
-        let next = runtime.dispatch_input(CoreInput::Tick {
-            now: t0 + std::time::Duration::from_secs(61),
-        });
-        assert!(matches!(
-            next.effects.as_slice(),
-            [CoreEffect::PollGithubReview {
-                setup_correlation: next_setup,
-                correlation: GithubReviewPollCorrelation { generation: 2, .. },
-                previous_state: Some(GithubPullRequestPollState {
-                    latest_submitted_at: Some(latest),
-                    ..
-                }),
-            }] if next_setup == &setup_correlation && latest == "2026-07-19T10:00:00Z"
-        ));
     }
 
     #[test]

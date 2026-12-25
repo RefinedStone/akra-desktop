@@ -7,8 +7,7 @@ use super::{
     ApprovalDecisionAdmission, ApprovalDecisionCorrelation, ApprovalReviewPersistenceCorrelation,
 };
 use super::{
-    ConversationLoadCorrelation, GithubReviewPollCorrelation, GithubReviewPollingSetupCorrelation,
-    GithubReviewPollingSetupResult, PlanningDoctorSnapshot, PlanningRuntimeRefreshCorrelation,
+    ConversationLoadCorrelation, PlanningDoctorSnapshot, PlanningRuntimeRefreshCorrelation,
     PlanningRuntimeRefreshSnapshot, PlanningWorkspaceOperationAdmission,
     PlanningWorkspaceOperationCorrelation, PlanningWorkspaceResetSnapshot,
     PostTurnEvaluationCorrelation, PostTurnRouteResolution, SessionCatalogLoadCorrelation,
@@ -21,7 +20,6 @@ use super::{
     TurnStreamEvent, TurnStreamSnapshot, TurnSubmissionAdmission, TurnSubmissionCorrelation,
 };
 use crate::domain::conversation::ConversationTurnSteerReceipt;
-use crate::domain::github_review::GithubPullRequestPollResult;
 use crate::domain::parallel_mode::{ParallelModeReadinessSnapshot, ParallelModeSupervisorSnapshot};
 use crate::domain::planning::{
     ManualPromptOutcome, PlanningWorkerPanelState, PostTurnExecution, RuntimeProjection,
@@ -37,10 +35,8 @@ pub struct SessionRenameAcceptedSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoreInput {
     Command(super::AppCommand),
-    // 호스트의 시계이다 (plan 18 K1-1). 무엇을 할지는 core 가 정한다 (예: GitHub 리뷰 폴링).
-    Tick {
-        now: std::time::Instant,
-    },
+    // 호스트의 한 주기이다 (plan 18 K1-1). core 가 할 일은 없고, 호스트가 이 dispatch 뒤에 턴 뒤 단계를 다시 본다.
+    Tick,
     EffectCompleted(CoreEffectCompletion),
     ConversationStreamUpdated {
         correlation: TurnSubmissionCorrelation,
@@ -107,14 +103,6 @@ pub enum CoreEffectCompletion {
         correlation: ApprovalReviewPersistenceCorrelation,
         result: Result<(), String>,
     },
-    GithubReviewPollingSetupCompleted {
-        correlation: GithubReviewPollingSetupCorrelation,
-        result: Result<GithubReviewPollingSetupResult, String>,
-    },
-    GithubReviewPollCompleted {
-        correlation: GithubReviewPollCorrelation,
-        result: Result<Box<GithubPullRequestPollResult>, String>,
-    },
     ManualPromptPrepared(Box<ManualPromptOutcome>),
     PostTurnEvaluationCompleted {
         correlation: PostTurnEvaluationCorrelation,
@@ -178,20 +166,6 @@ pub enum AppEvent {
         result: Result<(), String>,
     },
     ConversationRuntimeAuthorityChanged(Box<ConversationRuntimeSnapshot>),
-    GithubReviewPollingSetupStarted {
-        correlation: GithubReviewPollingSetupCorrelation,
-    },
-    GithubReviewPollingSetupCompleted {
-        correlation: GithubReviewPollingSetupCorrelation,
-        result: Result<GithubReviewPollingSetupResult, String>,
-    },
-    GithubReviewPollStarted {
-        correlation: GithubReviewPollCorrelation,
-    },
-    GithubReviewPollCompleted {
-        correlation: GithubReviewPollCorrelation,
-        result: Result<Box<GithubPullRequestPollResult>, String>,
-    },
     TurnStreamSnapshotChanged(Box<TurnStreamSnapshot>),
     ManualPromptPrepared(Box<ManualPromptOutcome>),
     PostTurnEvaluationStarted(PlanningWorkerPanelState),
