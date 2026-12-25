@@ -177,6 +177,11 @@ describe("find in conversation", () => {
     expect(findTurns(turns, "없는 글")).toEqual([]);
   });
 
+  it("finds the words on the screen across bold text, code, links, and line breaks, but not across blocks", () => {
+    const answer = turn([{ type: "agentMessage", id: "a", text: "**Read** `status()` in [the panel](a.ts)\nand stop.\n\nNext *item*" }]);
+    expect(["read status() in the panel and stop.", "NEXT ITEM", "stop. next", "](a.ts)", "**"].map((query) => findTurns([answer], query).length)).toEqual([1, 1, 0, 0, 0]);
+  });
+
   it("finds a card answer by the words on the screen, not by its JSON", () => {
     const answer = agentAnswerMessage({ kind: "ask", id: "a-1", values: { confirm: true } });
     const answered = [turn([{ type: "userMessage", id: "u", clientId: null, content: [{ type: "text", text: answer, text_elements: [] }] }])];

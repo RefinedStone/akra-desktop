@@ -23,7 +23,7 @@ const turns = [
   // 멀리 올리면 둘째 턴이 화면에서 빠지게 하는 턴들이다.
   ...Array.from({ length: 8 }, (_, index) => turn(`사이${index}`, paragraphs(20))),
   turn("둘째", `${wideTable}\n\n${paragraphs(20)}\n\n\`\`\`\n${"x".repeat(200)} ${"긴글".repeat(15)} ${"x".repeat(200)} 바늘\n\`\`\``),
-  turn("셋째", `바늘 끝\n\n${paragraphs(30)}`),
+  turn("셋째", `바늘 끝\n\n${paragraphs(30)}\n\n- 먼저 **굵은 글**과 \`code()\` 를\n  [링크](https://example.com) 다음에 둔다.`),
 ];
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
@@ -76,6 +76,14 @@ try {
   await find.press("Enter");
   assert.match(await seen("턴 2/3 · 2/2"), /바늘$/);
   console.log("PASS a place at the side of a wide table and of a long line of code comes into view");
+
+  // 화면에 보이는 대로 넣으면, 문법 글자와 줄바꿈이 사이에 있어도 찾아서 모두 표시한다.
+  await find.fill("굵은 글과 code() 를 링크 다음에");
+  await seen("턴 1/1");
+  assert.equal(await page.evaluate(() => [...CSS.highlights.get("akra-find-current")][0].toString().replace(/\s/g, " ")), "굵은 글과 code() 를 링크 다음에");
+  await find.fill("바늘");
+  assert.equal(await seen("턴 1/3 · 1/3"), "바늘 하나");
+  console.log("PASS a phrase over bold text, code, a line break, and a link is found and marked");
 
   // 상자의 절반보다 긴 글도 잘리지 않는다.
   await find.fill("긴글".repeat(15));

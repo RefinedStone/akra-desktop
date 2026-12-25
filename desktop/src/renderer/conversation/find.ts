@@ -1,24 +1,34 @@
 // 대화 안 찾기이다 (plan 26 R1). 긴 대화는 보이는 턴만 그리므로, 화면이 아니라 대화 기록에서 찾는다.
+import { shownBlocks } from "./answerMarkdown";
 import type { TurnView } from "./transcript";
 import { shownAgentText, userAttachments, userText } from "./turnBlocks";
 
-function turnText(turn: TurnView): string {
-  return turn.items
-    .map((item) => {
-      if (item.type === "agentMessage") return shownAgentText(item.text);
-      if (item.type === "userMessage") {
-        return [userText(item), ...userAttachments(item).flatMap((shown) => "image" in shown ? [] : [shown.label, shown.note ?? ""])].join("\n");
-      }
-      return "";
-    })
-    .join("\n");
+type Item = TurnView["items"][number];
+
+/** 문단 안의 줄바꿈은 화면에서 빈칸이다. 글자의 자리는 바뀌지 않는다. */
+export const oneLine = (text: string): string => text.replace(/\s/g, " ");
+/** 찾는 글이다. 화면에서 복사한 글에는 다른 빈칸이 있을 수 있다. */
+export const findNeedle = (query: string): string => oneLine(query.trim().toLowerCase());
+
+/** 아이템은 바뀌면 새 객체이다. 답을 한 번만 해석한다. */
+const known = new WeakMap<Item, string>();
+
+/** 화면에 보이는 글이다. 덩어리 사이는 줄바꿈이고, 찾는 글은 그것을 넘지 못한다. */
+function itemText(item: Item): string {
+  const before = known.get(item);
+  if (before !== undefined) return before;
+  const blocks = item.type === "agentMessage" ? shownBlocks(shownAgentText(item.text))
+    : item.type === "userMessage" ? [userText(item), ...userAttachments(item).flatMap((shown) => "image" in shown ? [] : [shown.label, shown.note ?? ""])] : [];
+  const text = blocks.map((block) => oneLine(block).toLowerCase()).join("\n");
+  known.set(item, text);
+  return text;
 }
 
 /** 사용자 글이나 에이전트 답에 `query` 가 있는 턴의 자리이다. 대소문자를 가리지 않는다. 빈 글이면 없다. */
 export function findTurns(turns: readonly TurnView[], query: string): number[] {
-  const needle = query.trim().toLowerCase();
+  const needle = findNeedle(query);
   if (needle.length === 0) return [];
-  return turns.flatMap((turn, index) => (turnText(turn).toLowerCase().includes(needle) ? [index] : []));
+  return turns.flatMap((turn, index) => (turn.items.some((item) => itemText(item).includes(needle)) ? [index] : []));
 }
 
 /** `text` 안에서 `needle` 이 시작하는 자리이다. 둘 다 소문자로 준다. */

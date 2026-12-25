@@ -1,10 +1,7 @@
 // 대화의 답이 가리킨 이 PC 의 파일이다. 모델은 보고서, 영상, 그림을 답의 링크로 준다. 읽은 턴에서만 찾는다.
-import remarkGfm from "remark-gfm";
-import remarkParse from "remark-parse";
-import { unified } from "unified";
-
 import { isMedia } from "../../shared/answerMedia";
 import { type AnswerFile, answerFile, fullPath } from "../conversation/answerFile";
+import { ANSWER, type AnswerNode as Node } from "../conversation/answerMarkdown";
 import type { TurnView } from "../conversation/transcript";
 
 export interface ThreadFile {
@@ -14,11 +11,6 @@ export interface ThreadFile {
   /** 폴더 하나와 파일 이름이다. 이름이 같은 파일(`report.md`)을 구별한다. */
   place: string;
 }
-
-/** 답을 그리는 `Markdown` 과 같은 해석이다. */
-const ANSWER = unified().use(remarkParse).use(remarkGfm);
-type Root = ReturnType<typeof ANSWER.parse>;
-type Node = Root | Root["children"][number];
 
 /** 링크 안의 그림은 링크의 글이므로 따로 세지 않는다. */
 const withInner = (node: Node): Node[] =>
