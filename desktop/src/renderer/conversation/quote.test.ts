@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { appendQuote, appendTerminalOutput, quoteText } from "./quote";
+import { appendCode, appendQuote, appendTerminalOutput, quoteText } from "./quote";
 
 describe("conversation quote (#2842)", () => {
   it("quotes each line and keeps the existing draft", () => {
     expect(quoteText("first\n\nsecond  \n")).toBe("> first\n>\n> second");
     expect(appendQuote("", "a")).toBe("> a\n\n");
     expect(appendQuote("my note\n", "a\nb")).toBe("my note\n\n> a\n> b\n\n");
+  });
+
+  it("puts chosen lines under their place, and only the place when no line is known", () => {
+    expect(appendCode("a.txt 1–2:", "diff", "note", "-one\n+two")).toBe("note\n\na.txt 1–2:\n```diff\n-one\n+two\n```\n\n");
+    expect(appendCode("a.txt 9–9:", "diff", "", "")).toBe("a.txt 9–9:\n\n");
   });
 
   it("puts terminal output in a code block that its own backticks cannot close", () => {

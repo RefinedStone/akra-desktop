@@ -197,6 +197,20 @@ try {
   check("the change panel shows the files of Claude", (await tree.getByTestId("working-tree-summary").innerText()) === "파일 1개");
   await tree.locator('[data-git-path="a.txt"] summary').first().click();
   await tree.getByText("two", { exact: true }).first().waitFor({ timeout: 10_000 });
+  // 고른 줄과 답변의 글은 Claude 대화의 초안에 들어간다. 보내지 않는다.
+  await tree.locator('[data-additions] [data-column-number="1"]').click();
+  await tree.getByTestId("diff-quote").click();
+  const quoted = "a.txt 1–1번째 줄 (변경 후):\n```diff\n+two\n```\n\n";
+  // 포커스는 다음 프레임에 온다. 그 전에 글을 고르면 고른 것이 풀린다.
+  const inputFocused = () => page.waitForFunction(() => document.activeElement?.dataset.testid === "composer-input");
+  await inputFocused();
+  check("chosen lines go into the draft of Claude", (await input.inputValue()) === quoted && turnInputs.length === 1);
+  await page.getByText("Changed a.txt").selectText();
+  await page.getByText("Changed a.txt").click({ button: "right" });
+  await page.getByTestId("conversation-menu-quote").click();
+  await inputFocused();
+  check("chosen words of an answer go behind them", (await input.inputValue()) === quoted + "> Changed a.txt\n\n");
+  await input.fill("");
   if (process.env.AKRA_QA_SCREENSHOT) {
     await page.evaluate(async () => { for (let i = 0; i < 3; i += 1) await new Promise(requestAnimationFrame); });
     writeFileSync(process.env.AKRA_QA_SCREENSHOT.replace(".png", "-review.png"), Buffer.from(await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64")), "base64"));
@@ -220,10 +234,14 @@ try {
   gateway.sendAppServerNotification("turn/started", working, HOST);
   await page.getByTestId("git-plan").getByText("턴이 실행 중입니다").waitFor({ timeout: 10_000 });
   check("a running turn of Claude blocks the plan", await run.isDisabled());
-  gateway.sendAppServerNotification("turn/completed", { ...working, turn: { ...working.turn, status: "completed" } }, HOST);
+  gateway.sendAppServerNotification("turn/completed", { ...working, turn: { ...working.turn, status: "interrupted" } }, HOST);
   await page.getByTestId("git-plan").getByText("턴이 실행 중입니다").waitFor({ state: "detached", timeout: 10_000 });
   check("the plan can run again after the turn", await run.isEnabled());
   await page.getByTestId("git-plan-cancel").click();
+  await page.getByRole("button", { name: "이어서 하기" }).click();
+  await inputFocused();
+  check("a stopped turn of Claude can go on from the draft", (await input.inputValue()).length > 0 && turnInputs.length === 1);
+  await input.fill("");
 
   await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 1" }).click();
   await page.getByTestId("gateway-info").getByText("Terminal 1", { exact: true }).waitFor({ timeout: 10_000 });

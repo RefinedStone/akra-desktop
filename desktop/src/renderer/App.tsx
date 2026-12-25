@@ -32,6 +32,7 @@ import { ApprovalPrompt } from "./conversation/ApprovalPrompt";
 import { AsyncQuestionCards } from "./conversation/AsyncQuestionCards";
 import { ThreadNotices } from "./conversation/ThreadNotices";
 import { AreaBoundary } from "./views/AreaBoundary";
+import { addToDraft } from "./conversation/addToDraft";
 import { appendDraftQuote, appendQuote, appendTerminalOutput, appendText } from "./conversation/quote";
 import { attentionFailureTurn } from "./conversation/attentionFailure";
 import { currentFileTarget } from "./conversation/attachmentSource";
@@ -971,22 +972,17 @@ export function App() {
   }, []);
   const forkFrom = useCallback((from?: ForkFrom) => void forkOpenThread(from).catch((error: unknown) => toast(errorText(error))), [forkOpenThread]);
 
-  // 대화에서 고른 글을 열린 스레드의 초안 뒤에 인용으로 붙이고 입력창으로 간다 (#2842). 터미널의 출력은 코드 블록으로 붙인다.
-  const addToDraft = useCallback((append: (draft: string, text: string) => string, text: string) => {
-    const threadId = useDesktopStore.getState().openThreadId;
-    if (!threadId) return;
-    const key = threadDraftKey(threadId);
-    setDraft(key, append(useUiStore.getState().drafts[key] ?? "", text));
-    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]')?.focus());
-  }, []);
-  const quoteIntoDraft = useCallback((text: string) => addToDraft(appendQuote, text), [addToDraft]);
+  // 대화에서 고른 글은 인용으로, 터미널의 출력은 코드 블록으로 붙인다.
+  const quoteIntoDraft = useCallback((text: string) => addToDraft(appendQuote, text), []);
   const reuseInDraft = useCallback((text: string, images?: readonly string[]) => {
     const threadId = useDesktopStore.getState().openThreadId;
     if (!threadId || !reuseImages(threadId, images)) return false;
     addToDraft(appendText, text);
     return true;
-  }, [addToDraft]);
-  const quoteTerminal = useCallback((text: string) => addToDraft(appendTerminalOutput, text), [addToDraft]);
+  }, []);
+  const quoteTerminal = useCallback((text: string) => addToDraft(appendTerminalOutput, text), []);
+  /** Claude 대화는 이미지를 받지 않는다. 글만 다시 쓴다. */
+  const reuseForClaude = useCallback((text: string) => { addToDraft(appendText, text); return true; }, []);
 
   // 이동 기록에서 뒤나 앞으로 간다 (plan 26 N1). 기록의 자리만 옮기고, 그 항목의 스레드를 연다.
   const navigate = useCallback(
@@ -1468,6 +1464,7 @@ export function App() {
                   <ConversationView onLoadOlder={async () => remoteSessions.current.get(remoteHost)?.loadOlderTurns()}
                     onReopen={async () => remoteSessions.current.get(remoteHost)?.reopenThread()}
                     onReadWhole={async () => remoteSessions.current.get(remoteHost)?.readWholeThread()}
+                    onQuote={remoteHost === CLAUDE_HOST ? quoteIntoDraft : undefined} onDraft={remoteHost === CLAUDE_HOST ? reuseForClaude : undefined}
                     answerFiles={remoteHost === CLAUDE_HOST ? ANSWER_FILES : undefined} />
                 </AreaBoundary>
                 {remoteWritable && <RemoteComposer newGoal={newGoal} openThread={openRemoteThread} host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} />}
@@ -1475,7 +1472,8 @@ export function App() {
             )}
             </Slot>
             </div>
-            <TerminalDock bridge={window.akra.terminal} onQuote={view === "thread" && threadLoaded && !writerElsewhere ? quoteTerminal : undefined} />
+            <TerminalDock bridge={window.akra.terminal} onQuote={view === "remote" ? remoteHost === CLAUDE_HOST ? quoteTerminal : undefined
+              : view === "thread" && threadLoaded && !writerElsewhere ? quoteTerminal : undefined} />
           </main>
           <Slot name="right-panel">
           {panel && (
