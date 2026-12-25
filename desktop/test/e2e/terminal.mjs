@@ -1,6 +1,8 @@
 // 화면 시험 (R2): 터미널을 열고 명령을 실행하고 탭을 닫는다. 실제 codex 와 턴은 쓰지 않는다 (가짜 Gateway).
 // Windows 에서는 건너뛴다. 실제 셸을 띄우면 사용자 화면에 창이 뜰 수 있다. AKRA_E2E_TERMINAL=1 이면 Windows 에서도 돈다.
+import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -17,7 +19,8 @@ const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fake
 
 const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, [fake.BASIC_RECORDING]);
-const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1" };
+const userData = mkdtempSync(join(tmpdir(), "akra-terminal-"));
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 
 const failures = [];
@@ -134,5 +137,6 @@ try {
   for (const window of app.windows()) await window.close();
   await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000))]);
   await gateway.close();
+  rmSync(userData, { recursive: true, force: true, maxRetries: 5 });
 }
 process.exit(failures.length === 0 ? 0 : 1);

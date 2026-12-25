@@ -1,7 +1,9 @@
 // 화면 시험 (P3 §8): 빌드한 앱을 가짜 Gateway 에 붙여 승인 흐름을 재생한다. 실제 codex 와 턴은 쓰지 않는다.
 // 사이드바 → 스레드 열기 → replay 된 승인 요청 → 허용 → 녹화된 턴이 끝까지 스트리밍 → 입력창이 새 턴 상태.
 // Electron 실행 파일과 화면이 필요하므로 CI 가 아니라 로컬에서 `npm run e2e` 로 실행한다.
+import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -13,7 +15,8 @@ const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fake
 
 const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.APPROVAL_TURN_RECORDING]);
-const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1" };
+const userData = mkdtempSync(join(tmpdir(), "akra-approval-flow-"));
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 
 const failures = [];
@@ -53,5 +56,6 @@ try {
   for (const window of app.windows()) await window.close();
   await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000))]);
   await gateway.close();
+  rmSync(userData, { recursive: true, force: true, maxRetries: 5 });
 }
 process.exit(failures.length === 0 ? 0 : 1);

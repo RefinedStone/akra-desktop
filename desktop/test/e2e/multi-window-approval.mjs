@@ -1,7 +1,9 @@
 // 화면 시험 (P3 §8, 여러 창): 창 두 개가 같은 스레드를 열고 replay 된 승인 요청을 함께 받는다. 한 창이 허용하면
 // 다른 창의 승인 표시는 `serverRequest/resolved` 로 사라지고, 가짜 Gateway 는 먼저 온 답 하나만 쓴다.
 // 빌드한 앱과 가짜 Gateway 를 쓴다. 실제 codex 와 턴은 쓰지 않는다. 로컬에서 `npm run e2e` 로 실행한다.
+import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -13,7 +15,8 @@ const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fake
 
 const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.APPROVAL_TURN_RECORDING]);
-const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1" };
+const userData = mkdtempSync(join(tmpdir(), "akra-multi-window-approval-"));
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 
 const failures = [];
@@ -53,5 +56,6 @@ try {
   for (const window of app.windows()) await window.close();
   await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000))]);
   await gateway.close();
+  rmSync(userData, { recursive: true, force: true, maxRetries: 5 });
 }
 process.exit(failures.length === 0 ? 0 : 1);
