@@ -271,7 +271,7 @@ function dotRowNote(dot: DotRow, mark: ThreadMark): string {
 
 function RemoteThreadRow({ thread, mark = "idle", selected, onOpen, testId, title, folder, menu }: { thread: WorkspaceThread; mark?: ThreadMark; selected: boolean; onOpen(): void; testId: string; title: string; folder?: string | undefined;
   /** 파일이 이 PC 에 있는 대화의 메뉴이다. 없으면 오른쪽 클릭에 아무 일도 하지 않는다. */
-  menu?: { folder: string; pinned: boolean; onTogglePin(): void; onMarkUnread(): void } | undefined }) {
+  menu?: { folder: string; pinned: boolean; onTogglePin(): void; onMarkUnread(): void; onCopyId(): void } | undefined }) {
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   const closeMenu = useCallback(() => setPosition(null), []);
   const entry = useRef<HTMLButtonElement>(null);
@@ -439,6 +439,7 @@ function ChatsSection({ host, onReload }: { host: string; onReload(host: string)
  */
 /** `onStartThread` 가 있으면 사용자가 제한된 쓰기를 허용한 호스트이다 (plan 37 A2): 새 대화를 만들 수 있다. */
 type StartRemoteThread = (host: string, toolHost?: string | null) => Promise<void>;
+type ReadSessionId = (host: string, threadId: string) => Promise<string>;
 type LoadToolHosts = (host: string) => Promise<ToolHostList> | undefined;
 
 /**
@@ -480,7 +481,7 @@ function useToolHostChoice(host: string, connected: boolean, load?: LoadToolHost
 /** 처음에 보이는 대화의 수이다. 목록이 길면 아래의 로컬 프로젝트가 화면 밖으로 밀린다. */
 const REMOTE_THREADS_SHOWN = 5;
 
-function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts, onReload }: { host: string; onOpenThread(host: string, threadId: string): void; onStartThread?: StartRemoteThread; onLoadToolHosts?: LoadToolHosts; onReload(host: string): Promise<void> }) {
+function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts, onReload, onReadSessionId }: { host: string; onOpenThread(host: string, threadId: string): void; onStartThread?: StartRemoteThread; onLoadToolHosts?: LoadToolHosts; onReload(host: string): Promise<void>; onReadSessionId: ReadSessionId }) {
   const { useStore, phase, problem, threads, openThreadId, showing } = useRemoteHost(host);
   const marks = useThreadMarks(useStore);
   const [open, setOpen] = useState(true);
@@ -498,6 +499,7 @@ function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts, onR
   const row = (thread: WorkspaceThread & { cwd: string }) => (
     <RemoteThreadRow key={thread.id} thread={thread} mark={threadMark(thread, marks)} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-thread-entry" folder={claude ? folderName(thread.cwd) : undefined}
       menu={claude && phase === "connected" ? { folder: thread.cwd, pinned: pins.pinned.has(thread.id), onMarkUnread: () => useStore.getState().markThreadUnread(thread.id),
+        onCopyId: () => void onReadSessionId(host, thread.id).then((id) => navigator.clipboard.writeText(id)).catch((cause: unknown) => toast(`ID 를 복사하지 못했습니다: ${failure(cause)}`)),
         onTogglePin: () => { if (!pins.toggle(thread.id)) toast("대화의 고정 상태를 저장하지 못했습니다."); } } : undefined}
       title={claude ? `${thread.title}\n${thread.cwd}` : onStartThread ? `원격 호스트 ${host} 의 대화 (제한된 쓰기)` : "사용자가 만든 클라우드 대화 (읽기 전용)"} />
   );
@@ -565,7 +567,7 @@ function RemoteSection({ host, onOpenThread, onStartThread, onLoadToolHosts, onR
   );
 }
 
-export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread, onLoadToolHosts, onReloadChats, onReloadRemoteThreads, threadActions }: {
+export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread, onLoadToolHosts, onReloadChats, onReloadRemoteThreads, onReadSessionId, threadActions }: {
   onOpenThread(threadId: string): void;
   onOpenRemoteThread(host: string, threadId: string): void;
   /** 쓰기를 허용한 원격 호스트에 새 대화를 만든다 (plan 37 A2). `toolHost` 는 plan 38 의 선택이다. */
@@ -574,6 +576,8 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   onLoadToolHosts?: LoadToolHosts;
   onReloadChats(host: string): void;
   onReloadRemoteThreads(host: string): Promise<void>;
+  /** `claude --resume` 이 받는 id 이다. 첫 턴이 바꾸므로 쓸 때마다 읽는다. */
+  onReadSessionId: ReadSessionId;
   /** 로컬 스레드의 이름 바꾸기·보관이다 (#2841). 없으면 메뉴를 보이지 않는다. */
   threadActions?: ThreadActions;
 }) {
@@ -691,7 +695,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
         {accountHost && <DotsSection key={`dots:${accountHost}`} host={accountHost} onOpenThread={onOpenRemoteThread} />}
         {accountHost && <ChatsSection key={`chats:${accountHost}`} host={accountHost} onReload={onReloadChats} />}
         {sectionHosts.map((host) => <RemoteSection key={host} host={host} onOpenThread={onOpenRemoteThread}
-          onStartThread={writeHosts.includes(host) ? onStartRemoteThread : undefined} onLoadToolHosts={onLoadToolHosts} onReload={onReloadRemoteThreads} />)}
+          onStartThread={writeHosts.includes(host) ? onStartRemoteThread : undefined} onLoadToolHosts={onLoadToolHosts} onReload={onReloadRemoteThreads} onReadSessionId={onReadSessionId} />)}
         {folders.length === 0 && <p className="empty-row">아직 스레드가 없습니다. 새 스레드에서 작업 폴더를 고르세요.</p>}
         {folders.length > 0 && <div className="segmented sidebar-group" role="group" aria-label="목록 묶기">
           <button type="button" className={grouping === "project" ? "selected" : undefined}

@@ -766,6 +766,12 @@ export function App() {
     async (id: string) => { if (chatDockHost) await remoteSessions.current.get(chatDockHost)?.readChat(id); },
     [chatDockHost],
   );
+  const readSessionId = useCallback(async (host: string, threadId: string) => {
+    const thread = await remoteSessions.current.get(host)?.readThread(threadId);
+    if (!thread) throw new Error("Gateway 에 연결되어 있지 않습니다.");
+    if (!thread.preview) throw new Error("아직 보낸 글이 없어 Claude 세션이 없습니다.");
+    return thread.sessionId;
+  }, []);
   const reloadRemoteThreads = useCallback(async (host: string) => { await remoteSessions.current.get(host)?.reloadThreads(); }, []);
   const reloadChats = useCallback((host: string) => void remoteSessions.current.get(host)?.reloadChats(), []);
   // 로컬 스레드의 이름 바꾸기와 보관은 열린 세션으로 보낸다 (#2841).
@@ -792,7 +798,10 @@ export function App() {
 
   const loadRemoteThread = useCallback((host: string, threadId: string) => {
     const state = remoteHostStore(host).getState();
-    if (state.openThreadId === threadId && state.transcript?.threadId === threadId) return;
+    if (state.openThreadId === threadId && state.transcript?.threadId === threadId) {
+      state.readThread(threadId);
+      return;
+    }
     void remoteSessions.current.get(host)?.openThread(threadId);
   }, []);
   // 쓰기를 허용한 원격 호스트에 새 대화를 만든다 (plan 37 A2). 로컬 폴더는 Claude host 에만 보낸다.
@@ -1443,7 +1452,7 @@ export function App() {
   return (
     <div className="shell">
       {/* 숨길 때 내리지 않는다. 묶는 기준, 고른 스레드, 스크롤이 남는다. */}
-      {sidebarOpen && <div style={{ display: sidebarShown ? "contents" : "none" }}><AreaBoundary area="사이드바"><Slot name="sidebar"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onLoadToolHosts={loadToolHosts} onReloadChats={reloadChats} onReloadRemoteThreads={reloadRemoteThreads} threadActions={threadActions} /></Slot></AreaBoundary></div>}
+      {sidebarOpen && <div style={{ display: sidebarShown ? "contents" : "none" }}><AreaBoundary area="사이드바"><Slot name="sidebar"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onLoadToolHosts={loadToolHosts} onReloadChats={reloadChats} onReloadRemoteThreads={reloadRemoteThreads} onReadSessionId={readSessionId} threadActions={threadActions} /></Slot></AreaBoundary></div>}
       <div className="workspace">
         <Slot name="top-bar"><TopBar sidebarShown={sidebarShown} goalVisible={goalVisible} onNavigate={navigate} onFork={forkOpenThread} tree={tree} documentCount={(shownDocuments.phase === "loaded" ? shownDocuments.documents.length : 0) + fileCount} changedDocumentCount={shownDocuments.phase === "loaded" ? changedCount(shownDocuments.documents) : 0} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions} blog={blog} /></Slot>
         <SessionBanner />
