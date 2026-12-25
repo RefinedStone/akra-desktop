@@ -18,6 +18,7 @@ const thread = (id) => ({ ...recorded, id, sessionId: id, name: `스레드 ${id}
 const starts = [];
 let created = 0;
 let refuseTurn = false;
+let holdTurn = null;
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: [thread("a"), thread("b")], nextCursor: null, backwardsCursor: null } };
@@ -28,7 +29,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
       return { result: { thread: thread(`new-${created}`), model: "m", modelProvider: "openai", serviceTier: null, disabledPluginIds: [], cwd: recorded.cwd, instructionSources: [], approvalPolicy: "untrusted", approvalsReviewer: "user", sandbox: { type: "readOnly", networkAccess: false }, reasoningEffort: "low" } };
     }
     if (method === "turn/start") {
-      if (refuseTurn) return { error: { code: -32000, message: "모의 거절" } };
+      if (refuseTurn) return { ...(holdTurn && { replyAfter: holdTurn }), error: { code: -32000, message: holdTurn ? "늦은 거절" : "모의 거절" } };
       starts.push(params);
       return { result: { turn: { id: `turn-${starts.length}`, itemsView: "full", status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1, items: [] } } };
     }
@@ -106,13 +107,35 @@ try {
   assert.deepEqual([await composer.inputValue(), await names()], ["", []], "the draft moved to the new thread");
   console.log("PASS a refused first message keeps its images in the new thread");
 
+  // 거절을 기다리는 동안 새 스레드에 이미지를 붙이면, 두 초안을 섞지 않고 처음 화면의 초안을 남긴다.
+  let release;
+  holdTurn = new Promise((resolve) => { release = resolve; });
+  refuseTurn = true;
+  await give("paste", "waits.png");
+  await shows(["waits.png"]);
+  await composer.fill("기다리는 글");
+  await page.getByTestId("composer-send").click();
+  await page.getByTestId("home").waitFor({ state: "detached" });
+  await page.locator('[data-testid="composer-input"]:enabled').waitFor();
+  await give("paste", "newer.png");
+  await shows(["newer.png"]);
+  release();
+  await page.getByText("첫 메시지를 보내지 못했습니다: 늦은 거절").waitFor();
+  await shows(["newer.png"]);
+  await page.getByTestId("new-thread").first().click();
+  await page.getByTestId("home").waitFor();
+  assert.deepEqual([await composer.inputValue(), await names()], ["기다리는 글", ["waits.png"]]);
+  await page.getByTestId("attachment-remove").click();
+  refuseTurn = false;
+  console.log("PASS images added while a refusal is on its way are not mixed");
+
   await give("paste", "first.png");
   await shows(["first.png"]);
   await composer.fill("새로 시작");
   await page.getByTestId("composer-send").click();
   for (let attempt = 0; attempt < 200 && starts.length === 0; attempt += 1) await page.waitForTimeout(50);
   assert.deepEqual(starts.map(({ threadId, input }) => [threadId, input.map((item) => item.type === "image" ? item.url.slice(0, 22) : item.text)]),
-    [["new-2", ["새로 시작", "data:image/png;base64,"]]]);
+    [["new-3", ["새로 시작", "data:image/png;base64,"]]]);
   await page.getByTestId("new-thread").first().click();
   await page.getByTestId("home").waitFor();
   assert.deepEqual([await composer.inputValue(), await names()], ["", []]);
