@@ -1251,7 +1251,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   (`local` only), install scope, and install path. Codex rows come from `skills/list`; Claude Code rows
   come from `~/.claude/skills` and `<work folder>/.claude/skills` on disk (install state only). Only a
   real folder below `.claude/skills`, `.codex/skills`, or `.agents/skills` is writable. Plugin, system,
-  and admin installs, linked folders, and other locations are read-only. A copy has no source until the
+  and admin installs, linked folders, folders with `.git`, and other locations are read-only. A row shows two lines
+  of the description; opening it shows the full text and the path. The search box looks in names, descriptions,
+  and paths, and keeps rows with an open form. A copy has no source until the
   user links one (public GitHub `owner/name`, sub-path, and a policy: stable release, branch, or pinned
   ref); Desktop never links by name or file date. The source ledger, snapshots, and the recovery journal
   are in `<userData>/skill-sources/`; nothing is written into the install folder for tracking.

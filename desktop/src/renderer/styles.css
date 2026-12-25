@@ -1745,6 +1745,34 @@
   user-select: text;
 }
 
+.skill-search {
+  width: 100%;
+}
+
+.skill-row .skill-link {
+  margin-left: auto;
+}
+
+.skill-actions .skill-link {
+  margin-left: 0;
+}
+
+/* 닫힌 설명은 두 줄이다. 누르면 전체 설명과 경로가 보인다. */
+.skill-about > summary {
+  margin-top: var(--space-half);
+  color: var(--text-2);
+  font-size: var(--text-s);
+  list-style: none;
+  cursor: pointer;
+}
+
+.skill-about:not([open]) > summary {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .skill-row > .work-actions {
   margin: var(--space-1-half) 0 0;
 }

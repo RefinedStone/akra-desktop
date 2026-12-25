@@ -123,7 +123,7 @@ export class SkillService {
     return entry;
   }
 
-  private row(found: { runtime: SkillRuntime; name: string; installPath: string; codex?: CodexSkillInput }, ledger: Record<string, SkillLedgerEntry>): SkillRow {
+  private row(found: { runtime: SkillRuntime; name: string; description: string; installPath: string; codex?: CodexSkillInput }, ledger: Record<string, SkillLedgerEntry>): SkillRow {
     const location = classifyInstall(found.runtime, found.installPath, this.home);
     const codex = found.codex;
     // Codex 가 플러그인·시스템·관리자 것이라고 알린 설치는 경로가 어디든 읽기 전용이다.
@@ -146,6 +146,7 @@ export class SkillService {
       identity,
       key,
       name: found.name,
+      description: found.description,
       management,
       enabled: codex ? codex.enabled : null,
       localHash,
@@ -168,12 +169,12 @@ export class SkillService {
       if (typeof skill?.name !== "string" || typeof skill.path !== "string" || typeof skill.scope !== "string") continue;
       if (!isAbsolute(skill.path) || resolve(skill.path) !== skill.path || basename(skill.path) !== "SKILL.md") continue;
       if (!["user", "repo", "system", "admin"].includes(skill.scope)) continue;
-      const codex: CodexSkillInput = { name: skill.name, path: skill.path, scope: skill.scope as CodexSkillInput["scope"], enabled: skill.enabled === true, pluginId: typeof skill.pluginId === "string" ? skill.pluginId : null };
-      const row = this.row({ runtime: "codex", name: codex.name, installPath: dirname(codex.path), codex }, ledger);
+      const codex: CodexSkillInput = { name: skill.name, description: typeof skill.description === "string" ? skill.description : "", path: skill.path, scope: skill.scope as CodexSkillInput["scope"], enabled: skill.enabled === true, pluginId: typeof skill.pluginId === "string" ? skill.pluginId : null };
+      const row = this.row({ runtime: "codex", name: codex.name, description: codex.description, installPath: dirname(codex.path), codex }, ledger);
       rows.set(row.key, row);
     }
     for (const found of scanClaudeSkills(this.home, cwd)) {
-      const row = this.row({ runtime: "claude", name: found.name, installPath: found.installPath }, ledger);
+      const row = this.row({ runtime: "claude", name: found.name, description: found.description, installPath: found.installPath }, ledger);
       rows.set(row.key, row);
     }
     return [...rows.values()];

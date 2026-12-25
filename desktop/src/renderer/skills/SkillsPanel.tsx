@@ -1,6 +1,6 @@
 // 설치된 스킬 패널이다 (#2383): 어디서 설치됐는지, 고른 채널에 업데이트가 있는지, 무엇이 바뀌는지, 적용과 롤백.
 // 목록의 Codex 행은 `skills/list` 에서, Claude Code 행은 main 이 디스크에서 읽는다. 파일은 main 만 쓴다.
-// 이름이나 날짜로 출처를 짐작하지 않는다: 사용자가 출처를 연결하기 전에는 "출처 미확인"이고 바꾸는 버튼이 없다.
+// 이름이나 날짜로 출처를 짐작하지 않는다: 사용자가 출처를 연결하기 전에는 "출처 연결" 단추만 있다.
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import type { SkillsListResponse } from "../../shared/protocol/generated/v2/SkillsListResponse";
@@ -24,6 +24,7 @@ const MANAGEMENT_LABEL: Record<Exclude<SkillManagement, "copy">, string> = {
   system: "시스템 번들 (읽기 전용): 런타임과 함께 업데이트됩니다.",
   admin: "관리자 설치 (읽기 전용): 관리자에게 문의하세요.",
   symlink: "심볼릭 링크 (읽기 전용): Akra 는 링크를 고치거나 대체하지 않습니다. 링크를 만든 도구에서 업데이트하세요.",
+  git: "git 저장소 (읽기 전용): 그 폴더에서 git 으로 업데이트하세요.",
   external: "Akra 가 아는 스킬 폴더 밖 (읽기 전용)",
 };
 const SCOPE_LABEL = { user: "사용자", project: "프로젝트", system: "시스템", admin: "관리자" } as const;
@@ -200,6 +201,7 @@ export function SkillsPanel({
   const [messages, setMessages] = useState<Record<string, string>>({});
   /** 이 패널에서 파일을 바꾼 설치이다. 진행 중인 세션이 새 내용을 쓰는지는 확인할 수 없다. */
   const [replaced, setReplaced] = useState<ReadonlySet<string>>(new Set());
+  const [search, setSearch] = useState("");
   const generation = useRef(0);
 
   const load = useCallback(
@@ -210,7 +212,7 @@ export function SkillsPanel({
       let codexFailure: string | null = null;
       try {
         const response = await listCodexSkills(cwd, forceReload);
-        codex = response.data.flatMap((entry) => entry.skills.map((skill) => ({ name: skill.name, path: skill.path, scope: skill.scope, enabled: skill.enabled, pluginId: skill.pluginId })));
+        codex = response.data.flatMap((entry) => entry.skills.map((skill) => ({ name: skill.name, description: skill.description, path: skill.path, scope: skill.scope, enabled: skill.enabled, pluginId: skill.pluginId })));
       } catch (failure) {
         codexFailure = failure instanceof Error ? failure.message : String(failure);
       }
@@ -271,26 +273,36 @@ export function SkillsPanel({
     const writable = row.management === "copy" && row.scanError === null;
     const isBusy = busy.has(row.key);
     const view = open[row.key];
+    const linkButton = (
+      <button type="button" className="skill-link" onClick={() => show(row.key, view?.mode === "link" ? null : { mode: "link" })} disabled={isBusy} data-testid="skill-link">
+        {entry ? "출처 변경" : "출처 연결"}
+      </button>
+    );
     return (
       <li key={row.key} className="work-item skill-row" data-testid="skill-row" data-skill={`${row.identity.runtime}:${row.identity.scope}:${row.name}`}>
         <div className="work-meta">
           <strong>{row.name}</strong>
           <span className="work-badge">{SCOPE_LABEL[row.identity.scope]}</span>
-          <span className={`work-badge skill-status-${row.management === "copy" ? row.state.status : "readOnly"}`} data-testid="skill-status">
+          {/* "출처 연결" 단추가 출처가 없음을 이미 말한다. */}
+          {(row.management !== "copy" || row.state.status !== "sourceUnknown") && <span className={`work-badge skill-status-${row.management === "copy" ? row.state.status : "readOnly"}`} data-testid="skill-status">
             {statusLabel(row)}
-          </span>
+          </span>}
           {row.state.localModified && (
             <span className="work-badge work-changed" data-testid="skill-modified">
               로컬 수정
             </span>
           )}
           {row.enabled === false && <span className="work-badge">Codex 에서 꺼짐</span>}
+          {/* 이름이 같은 설치를 구별한다. 전체 경로는 설명을 펴면 보인다. */}
+          <span className="muted" title={row.identity.installPath}>{row.identity.installPath.split(/[\\/]/).slice(-3, -1).join("/")}</span>
+          {writable && !entry && linkButton}
         </div>
-        <div className="muted skill-path" title={row.identity.installPath}>
-          {row.identity.installPath}
-        </div>
+        <details className="skill-about">
+          <summary>{row.description || "설명이 없습니다."}</summary>
+          <div className="muted skill-path">{row.identity.installPath}</div>
+        </details>
         {row.management !== "copy" && <div className="muted">{MANAGEMENT_LABEL[row.management]}</div>}
-        {row.scanError && <div className="error">쓸 수 없습니다: {row.scanError}</div>}
+        {row.scanError && <div className="error">Akra 가 업데이트할 수 없습니다: {row.scanError}</div>}
         {entry && (
           <div className="muted" data-testid="skill-source">
             {entry.source.repository}
@@ -319,11 +331,9 @@ export function SkillsPanel({
             {messages[row.key]}
           </div>
         )}
-        {writable && (
+        {writable && (entry || row.hasSnapshot) && (
           <span className="work-actions skill-actions">
-            <button type="button" onClick={() => show(row.key, view?.mode === "link" ? null : { mode: "link" })} disabled={isBusy} data-testid="skill-link">
-              {entry ? "출처 변경" : "출처 연결"}
-            </button>
+            {entry && linkButton}
             {entry && (
               <button type="button" onClick={() => void act(row, () => skills.check(row.identity))} disabled={isBusy} data-testid="skill-check">
                 {isBusy ? "확인하는 중…" : "지금 확인"}
@@ -358,10 +368,13 @@ export function SkillsPanel({
     );
   };
 
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  // 폼이나 미리보기를 편 줄은 찾는 말과 달라도 남긴다: 쓰던 글을 버리지 않는다.
+  const shown = (rows ?? []).filter((row) => open[row.key] || words.every((word) => `${row.name} ${row.description} ${row.identity.installPath}`.toLowerCase().includes(word)));
   const sections = [
-    { title: "Codex", note: "Codex 가 찾은 스킬입니다.", rows: (rows ?? []).filter((row) => row.identity.runtime === "codex") },
-    { title: "Claude Code", note: "디스크의 설치 현황입니다. 런타임에서 켜져 있는지는 보지 않습니다.", rows: (rows ?? []).filter((row) => row.identity.runtime === "claude") },
-  ];
+    { title: "Codex", note: "Codex 가 찾은 스킬입니다.", rows: shown.filter((row) => row.identity.runtime === "codex") },
+    { title: "Claude Code", note: "디스크의 설치 현황입니다. 런타임에서 켜져 있는지는 보지 않습니다.", rows: shown.filter((row) => row.identity.runtime === "claude") },
+  ].filter((section) => words.length === 0 || section.rows.length > 0);
   return (
     <aside className="work-panel" data-testid="skills-panel">
       <div className="work-header">
@@ -383,7 +396,19 @@ export function SkillsPanel({
           Codex 의 스킬 목록을 읽지 못했습니다: {codexError}
         </p>
       )}
+      {rows !== null && rows.length > 0 && (
+        <div className="work-section">
+          <input type="search" className="skill-search" placeholder="이름이나 설명으로 찾기" aria-label="스킬 찾기" value={search} data-testid="skills-search"
+            onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => {
+              if (event.key !== "Escape" || !search || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              event.stopPropagation();
+              setSearch("");
+            }} />
+        </div>
+      )}
       <div className="work-scroll">
+        {words.length > 0 && shown.length === 0 && <p className="muted work-section" data-testid="skills-none">찾는 스킬이 없습니다.</p>}
         {rows === null && !error && <p className="muted work-section">읽는 중…</p>}
         {rows !== null &&
           sections.map((section) => (

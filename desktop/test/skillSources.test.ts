@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { classifyInstall, installRoot, scanClaudeSkills, skillKey } from "../src/main/skillInstall";
+import { classifyInstall, installRoot, scanClaudeSkills, skillDescription, skillKey } from "../src/main/skillInstall";
 import { assertBundle, manifestHash, readSkillFiles, relativePathProblem, SKILL_LIMITS, type SkillFile } from "../src/main/skillManifest";
 import { SkillService } from "../src/main/skillService";
 import { fetchBundle, normalizeSource, resolveCommit, type SkillFetch, SkillSourceError } from "../src/main/skillSource";
@@ -203,6 +203,23 @@ describe("skill sources", () => {
       expect(classifyInstall("claude", join(box.root, "elsewhere", "caveman"), box.home)).toEqual({ management: "external" });
       expect(installRoot("claude", `${claude}/../caveman`)).toBeNull();
       expect(installRoot("claude", "relative/.claude/skills/caveman")).toBeNull();
+    });
+
+    it.each([
+      ["description: Review a change.", "Review a change."],
+      ['description: "Use when: a review"', "Use when: a review"],
+      ["description: >-\n  First line\n  second line\nallowed-tools: Bash", "First line second line"],
+      ["description: |\r\n  First\r\n\r\n  second\r\nlicense: MIT", "First second"],
+      ["license: MIT", ""],
+    ])("reads the description from the head: %j", (head, description) => {
+      expect(skillDescription(`---\nname: sample\n${head}\n---\ndescription: not this\n`)).toBe(description);
+    });
+
+    it.each(["folder", "file"])("leaves a skill with a .git %s to git", (kind) => {
+      const box = sandbox();
+      const directory = box.install(box.home, ".claude", "cloned", { "SKILL.md": "x" });
+      if (kind === "folder") mkdirSync(join(directory, ".git")); else writeFileSync(join(directory, ".git"), "gitdir: elsewhere");
+      expect(classifyInstall("claude", directory, box.home)).toEqual({ management: "git" });
     });
 
     it.skipIf(process.platform === "win32")("treats a linked skill folder or a linked skills folder as not writable", () => {
