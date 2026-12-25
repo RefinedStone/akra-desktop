@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
-import { activitySummary, answerText, foldsWork, groupWork, shownAgentText, stepStatus, stepSummary, type TurnBlock, turnBlocks } from "./turnBlocks";
+import { activitySummary, answerText, foldsWork, groupWork, shownAgentText, type StepItem, stepLabel, stepPictures, stepStatus, stepSummary, type TurnBlock, turnBlocks } from "./turnBlocks";
 
 const say = (id: string, phase: string | null) => ({ type: "agentMessage", id, text: id, phase }) as unknown as ThreadItem;
 const run = (id: string) => ({ type: "commandExecution", id, command: "ls", status: "completed", commandActions: [] }) as unknown as ThreadItem;
@@ -57,6 +57,25 @@ describe("foldsWork", () => {
     expect(foldsWork({ status: "failed", items: marked })).toBe(false);
     expect(foldsWork({ status: "inProgress", items: marked })).toBe(false);
     expect(foldsWork({ status: "completed", items: [user("ask"), run("r1"), say("answer", null)] })).toBe(false);
+  });
+});
+
+describe("tool calls", () => {
+  const call = (fields: object) => ({ type: "mcpToolCall", id: "t", server: "cua_repl", tool: "js", status: "completed", arguments: {}, appContext: null, result: null, error: null, ...fields }) as unknown as StepItem;
+
+  it("names a call by its title or its app, and keeps the exact name of the others", () => {
+    expect(stepLabel(call({ arguments: { title: " 주문 화면 열기 ", code: "open()" } }))).toBe("주문 화면 열기");
+    expect(stepLabel(call({ arguments: { title: " ", code: "open()" } }))).toBe("cua_repl.js");
+    expect(stepLabel(call({ server: "tracker", tool: "create_issue", arguments: { title: "새 이슈" } }))).toBe("tracker.create_issue");
+    expect(stepLabel(call({ server: "codex_apps", tool: "github.fetch_issue", appContext: { appName: "GitHub", actionName: null } }))).toBe("GitHub · github.fetch_issue");
+    expect(stepLabel(call({ appContext: undefined }))).toBe("cua_repl.js");
+    expect(stepLabel(call({ akraExecution: "chatgptExecutionUnverified", appContext: { appName: "GitHub", actionName: "a" }, arguments: { title: "x", code: "y" } }))).toBe("cua_repl.js");
+  });
+
+  it("takes only pictures that the window can draw", () => {
+    const content = [{ type: "text", text: "a" }, { type: "image", data: "AA==", mimeType: "image/png" }, { type: "image", data: "AA==", mimeType: "image/svg+xml" }, null];
+    expect(stepPictures(call({ result: { content } }))).toEqual(["data:image/png;base64,AA=="]);
+    expect(stepPictures(call({}))).toEqual([]);
   });
 });
 

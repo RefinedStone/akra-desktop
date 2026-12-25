@@ -1,0 +1,72 @@
+// 화면 시험: 도구 호출 줄은 모델이 쓴 제목이나 앱의 이름을 보인다. 펼치면 실행한 코드, 도구가 돌려준 그림, 요청 인자를 볼 수 있다.
+// 가짜 Gateway 가 모든 요청에 답하고, 진짜 모델을 부르지 않는다.
+import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const userData = await mkdtemp(join(tmpdir(), "akra-tool-titles-"));
+const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const tool = (id, server, name, args, content, fields = {}) => ({ type: "mcpToolCall", id, server, environmentId: null, tool: name, status: "completed", arguments: args, appContext: null, mcpAppUi: null, pluginId: null, readOnlyHint: null, result: { content, structuredContent: null, _meta: null }, error: null, durationMs: 1200, ...fields });
+const text = (value) => ({ type: "text", text: value });
+const items = [
+  { type: "userMessage", id: "u1", clientId: null, content: [{ type: "text", text: "주문 화면을 확인하세요", text_elements: [] }] },
+  tool("t1", "cua_repl", "js", { title: "주문 화면을 열고 그림으로 확인", code: "await page.goto('/orders');\nawait shot();" }, [text("주문 12개"), { type: "image", data: PIXEL, mimeType: "image/png" }]),
+  tool("t2", "codex_apps", "github.fetch_issue", { number: 42 }, [text("이슈의 글")], { appContext: { connectorId: "c", linkId: null, resourceUri: null, appName: "GitHub", actionName: "fetch_issue" } }),
+  tool("t3", "docs", "search", {}, []),
+  { type: "agentMessage", id: "a1", text: "주문 화면은 정상입니다.", phase: "final_answer", questions: null },
+];
+const turns = [{ id: "turn", status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1000, items }];
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method, params) {
+    if (method === "thread/list") return { result: { data: params.archived ? [] : [listed], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, turns: [] } } };
+    if (method === "thread/turns/list") return { result: { data: turns, nextCursor: null, backwardsCursor: null } };
+    return undefined;
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(15_000);
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByText("주문 화면은 정상입니다.").waitFor();
+  const steps = page.getByTestId("item-tool");
+  if (!(await steps.first().isVisible())) await page.getByTestId("item-activity").getByRole("button").first().click();
+  await steps.first().waitFor();
+  assert.deepEqual(await steps.locator(".step-line code").allTextContents(), ["주문 화면을 열고 그림으로 확인", "GitHub · fetch_issue", "docs.search"]);
+  console.log("PASS each tool call says what it did");
+
+  await steps.nth(0).locator(".step-line").click();
+  assert.equal(await steps.nth(0).getByTestId("step-code").innerText(), "await page.goto('/orders');\nawait shot();");
+  await steps.nth(0).getByText("주문 12개").waitFor();
+  await page.waitForFunction(() => document.querySelector('[data-testid="step-picture"] img')?.naturalWidth === 1);
+  assert.equal(await steps.nth(0).getByRole("button", { name: "요청 인자 보기" }).count(), 0, "the code is already there");
+  await steps.nth(1).locator(".step-line").click();
+  await steps.nth(1).getByRole("button", { name: "요청 인자 보기" }).click();
+  assert.deepEqual(JSON.parse(await steps.nth(1).getByTestId("step-request-arguments").innerText()), { number: 42 });
+  assert.equal(await steps.nth(2).locator(".step-line").isDisabled(), true, "nothing to open");
+  if (process.env.AKRA_QA_SCREENSHOT_DIR) {
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    await writeFile(join(process.env.AKRA_QA_SCREENSHOT_DIR, "tool-titles.png"), Buffer.from(png, "base64"));
+  }
+  console.log("PASS an opened call shows its code, picture and arguments");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(userData, { recursive: true, force: true, maxRetries: 5 });
+}

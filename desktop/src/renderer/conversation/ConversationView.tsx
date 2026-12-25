@@ -37,7 +37,7 @@ import { Markdown } from "./Markdown";
 import { waitingSteers } from "./steers";
 import type { TurnView } from "./transcript";
 import { CONTINUE_PROMPT, turnImages, turnInput, turnProblem } from "./turnEnding";
-import { activitySummary, advisoryResult, answerText, foldsWork, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, writtenText } from "./turnBlocks";
+import { activitySummary, advisoryResult, answerText, codeCall, foldsWork, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepPictures, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, writtenText } from "./turnBlocks";
 
 const ESTIMATED_TURN_HEIGHT = 320;
 const BOTTOM_THRESHOLD_PX = 64;
@@ -66,10 +66,12 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step:
   const [revealedRequest, setRevealedRequest] = useState<StepItem | null>(null);
   const kind = stepKind(step);
   const detail = stepDetail(step);
-  const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.output || detail.error);
-  const expanded = hasDetail && open;
   const unverified = isUnverifiedChatgptTool(step);
-  const hasRequestArguments = unverified && step.type === "mcpToolCall" && step.arguments != null;
+  const code = codeCall(step)?.code;
+  const pictures = stepPictures(step);
+  const hasRequestArguments = step.type === "mcpToolCall" && step.arguments != null && !code && (unverified || JSON.stringify(step.arguments) !== "{}");
+  const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.output || detail.error || code || hasRequestArguments || pictures.length > 0);
+  const expanded = hasDetail && open;
   const requestArgumentsVisible = revealedRequest === step;
   const advisory = advisoryResult(step);
   const durationMs = advisory ? advisory.durationMs : !unverified && "durationMs" in step && step.type !== "sleep" ? step.durationMs : null;
@@ -95,6 +97,8 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step:
       </button>
       {expanded && detail.error && <p className="step-error">{detail.error}</p>}
       {expanded && step.type === "imageView" && <ViewedImage path={step.path} />}
+      {expanded && code && <pre className="step-output" data-testid="step-code">{code}</pre>}
+      {expanded && pictures.length > 0 && <div className="step-image">{pictures.map((url, index) => <Picture key={index} url={url} alt="도구가 돌려준 그림" testId="step-picture" />)}</div>}
       {expanded && detail.output && <pre className="step-output">{detail.output}</pre>}
       {expanded && hasRequestArguments && (
         <>

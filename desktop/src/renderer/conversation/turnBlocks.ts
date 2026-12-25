@@ -234,6 +234,27 @@ function webSearchLabel(item: Extract<StepItem, { type: "webSearch" }>): string 
 
 const AGENT_ACTIVITY: Record<Extract<StepItem, { type: "subAgentActivity" }>["kind"], string> = { started: "시작함", interacted: "지시함", interrupted: "멈춤", completed: "끝남" };
 
+/** 모델이 코드를 실행하는 도구(`cua_repl.js`, `node_repl.js`)이다. 모델은 호출마다 사람이 읽을 제목을 쓴다. */
+export function codeCall(item: StepItem): { code: string; title: string | null } | null {
+  if (item.type !== "mcpToolCall" || item.tool !== "js" || isUnverifiedChatgptTool(item)) return null;
+  const { code, title } = (item.arguments ?? {}) as { code?: unknown; title?: unknown };
+  return typeof code === "string" ? { code, title: typeof title === "string" && title.trim() ? title.trim() : null } : null;
+}
+
+/** 도구가 돌려준 그림의 data URL 이다. */
+export function stepPictures(item: StepItem): string[] {
+  if (item.type !== "mcpToolCall") return [];
+  return (item.result?.content ?? []).flatMap((part) => {
+    const { type, data, mimeType } = (part ?? {}) as { type?: unknown; data?: unknown; mimeType?: unknown };
+    return type === "image" && typeof data === "string" && /^image\/(?:png|jpeg|webp|gif)$/.test(String(mimeType)) ? [`data:${String(mimeType)};base64,${data}`] : [];
+  });
+}
+
+function toolLabel(item: Extract<StepItem, { type: "mcpToolCall" }>): string {
+  const app = isUnverifiedChatgptTool(item) ? null : item.appContext;
+  return codeCall(item)?.title ?? (app?.appName ? `${app.appName} · ${app.actionName ?? item.tool}` : `${item.server}.${item.tool}`);
+}
+
 export function stepLabel(item: StepItem): string {
   if (item.type === "sleep") return formatDuration(item.durationMs);
   if (item.type === "subAgentActivity") return `${fileName(item.agentPath)} · ${AGENT_ACTIVITY[item.kind] ?? item.kind}`;
@@ -241,7 +262,7 @@ export function stepLabel(item: StepItem): string {
   if (item.type === "webSearch") return webSearchLabel(item);
   if (item.type === "imageView") return fileName(item.path);
   if (item.type === "fileChange") return item.changes.map((change) => change.path).join(", ");
-  if (item.type === "mcpToolCall") return `${item.server}.${item.tool}`;
+  if (item.type === "mcpToolCall") return toolLabel(item);
   if (item.type === "dynamicToolCall") return [item.namespace, item.tool].filter(Boolean).join(".");
   if (item.type === "collabAgentToolCall") return item.tool;
   const action = item.commandActions?.[0];
