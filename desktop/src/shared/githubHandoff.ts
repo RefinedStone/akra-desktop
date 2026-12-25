@@ -9,6 +9,8 @@ export interface GitHubFailedCheck {
   readonly id: number;
   readonly name: string;
   readonly url: string;
+  /** 실패한 것이 아니라 멈춘 작업이다. */
+  readonly cancelled?: boolean;
 }
 
 export interface GitHubCheckExcerpt extends GitHubFailedCheck {

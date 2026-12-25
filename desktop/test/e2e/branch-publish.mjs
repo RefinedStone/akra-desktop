@@ -72,7 +72,7 @@ try {
     };
     ipcMain.handle("akra:github-failed-checks", (_event, url, oid) => {
       assertTarget(url, oid);
-      return { items: [check], truncated: false };
+      return { items: [check, { ...check, id: check.id + 1, name: "Stopped job", cancelled: true }], truncated: false };
     });
     ipcMain.handle("akra:github-check-excerpt", (_event, url, oid, id) => {
       assertTarget(url, oid);
@@ -211,12 +211,19 @@ try {
   await app.evaluate(() => globalThis.handoffFixture.failChecks());
   await refreshReview(page);
   await openChecks.click();
+  await handoff.getByRole("listitem").filter({ hasText: "Stopped job 취소됨" }).waitFor();
   await app.evaluate(() => globalThis.handoffFixture.failNextRead());
   await selectCheck.click();
   await handoff.getByRole("alert").filter({ hasText: "실패 로그를 읽지 못했습니다." }).waitFor();
   assert.equal(await input.inputValue(), "Existing draft text\n");
+  // 좁은 창에서는 변경 패널이 대화를 덮는다. 초안에 붙이면 나란히 놓여서 입력창이 보이고 포커스를 받는다.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 800));
+  await input.waitFor({ state: "hidden" });
   await selectCheck.click();
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]').value.includes("Expected widget; got null"));
+  await page.waitForFunction(() => document.activeElement?.dataset.testid === "composer-input");
+  await openChecks.waitFor();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1200, 800));
   assert.match(await input.inputValue(), /^Existing draft text\n\n> CI 실패 · Desktop screen tests\n> https:\/\/github\.com/);
   await handoff.getByRole("button", { name: "PR 리뷰 댓글 넘기기" }).click();
   const selectedReview = handoff.getByRole("listitem").filter({ hasText: "selected-reviewer" });
