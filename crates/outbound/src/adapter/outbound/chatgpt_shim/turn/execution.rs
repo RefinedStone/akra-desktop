@@ -10,6 +10,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The Tunnel refuses a grant that ends later than this, so a longer step renews its grant.
+const GRANT_MS: i64 = 30 * 60_000;
+
 fn digest(bytes: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -176,7 +179,7 @@ fn issue(directory: &Path, intent: &ExecutionIntent, now: i64) -> Result<String>
             "version":1, "instance":instance, "stream":id, "generation":intent.generation,
             "role":"developer","workspace":workspace,"taskJournal":journal, "work":work, "attempt":digest(&intent.request), "threadId":intent.thread,
             "target":digest(serde_json::to_vec(&(target, &intent.scope))?),
-            "digest":digest(&code), "expiresAt":now.saturating_add(30*60_000)
+            "digest":digest(&code), "expiresAt":now.saturating_add(GRANT_MS)
         }),
     )?;
     Ok(code)
@@ -210,7 +213,12 @@ pub(super) fn prepare(turn: &PendingTurn, mut instruction: String, now: i64) -> 
     Ok(instruction)
 }
 
-fn revoke(directory: &Path, intent: &ExecutionIntent) -> Result<()> {
+/// Changes the grant of this attempt. A later attempt's grant stays as it is.
+fn amend(
+    directory: &Path,
+    intent: &ExecutionIntent,
+    change: impl FnOnce(&mut Value),
+) -> Result<()> {
     let id = stream(intent);
     if !ledger_path(directory, &id).try_exists()? {
         return Ok(());
@@ -220,11 +228,37 @@ fn revoke(directory: &Path, intent: &ExecutionIntent) -> Result<()> {
         && previous["attempt"] == digest(&intent.request)
         && previous["generation"] == intent.generation
     {
-        previous["expiresAt"] = json!(0);
-        previous["digest"] = Value::Null;
+        change(&mut previous);
         replace(directory, &id, &previous)?;
     }
     Ok(())
+}
+
+fn revoke(directory: &Path, intent: &ExecutionIntent) -> Result<()> {
+    amend(directory, intent, |grant| {
+        grant["expiresAt"] = json!(0);
+        grant["digest"] = Value::Null;
+    })
+}
+
+fn extend(directory: &Path, intent: &ExecutionIntent, now: i64) -> Result<()> {
+    amend(directory, intent, |grant| {
+        if !grant["digest"].is_null() {
+            grant["expiresAt"] = json!(now.saturating_add(GRANT_MS));
+        }
+    })
+}
+
+/// Keeps the grant of a step that still runs. `false`: try again soon.
+pub(super) fn renew(turn: &PendingTurn, now: i64) -> bool {
+    let (Some(directory), Some(intent)) = (observation_directory(turn), &turn.execution) else {
+        return true;
+    };
+    let renewed = extend(directory, intent, now);
+    if let Err(error) = &renewed {
+        tracing::warn!(%error, "could not renew managed execution");
+    }
+    renewed.is_ok()
 }
 
 pub(super) fn retire(turn: &PendingTurn) {
@@ -314,9 +348,16 @@ mod tests {
         assert_eq!(read()["digest"], digest(&second));
         assert_eq!(read()["work"], old["work"]);
         assert_ne!(read()["target"], old["target"]);
+        // A step longer than 30 minutes keeps its code. An older attempt cannot renew it.
+        extend(&dir, &next, 25 * 60_000).unwrap();
+        extend(&dir, &intent, 26 * 60_000).unwrap();
+        assert_eq!(read()["expiresAt"], 55 * 60_000);
+        assert_eq!(read()["digest"], digest(&second));
         assert!(issue(&dir, &intent, 5).is_err());
         revoke(&dir, &next).unwrap();
+        extend(&dir, &next, 27 * 60_000).unwrap();
         assert!(read()["digest"].is_null());
+        assert_eq!(read()["expiresAt"], 0);
         fs::write(dir.join("managed-v1.json"), json!({"version":1,"instance":"a".repeat(64),"capacityProtocol":1,"queueProtocol":1,"toolPolicy":1,"taskJournal":"c".repeat(64)}).to_string()).unwrap();
         next.generation += 1;
         assert!(issue(&dir, &next, 7).is_err());
