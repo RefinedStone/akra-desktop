@@ -144,6 +144,30 @@ try {
   await branch("main");
   assert.equal(await panel.getByTestId("review-folders").count(), 0);
   console.log("PASS another conversation shows its own folder, with no folder row");
+
+  // 새 폴더의 파일도 하나씩 읽고 표시한다. 폴더째 스테이지할 수도 있다.
+  await mkdir(join(shop, "src/cart/ui"), { recursive: true });
+  await writeFile(join(shop, "src/cart/cart.ts"), "one\ntwo\nthree\n");
+  await writeFile(join(shop, "src/cart/ui/row.ts"), "row\n");
+  await panel.getByTestId("review-view-menu").click();
+  await page.getByTestId("review-refresh").click();
+  await panel.getByText("검토 0/4", { exact: true }).waitFor();
+  const cart = file("src/cart/cart.ts");
+  assert.match(await cart.locator("summary").innerText(), /새 파일\s*\+3/);
+  await cart.locator("summary").click();
+  await cart.getByText("three").first().waitFor();
+  await cart.getByTestId("git-file-reviewed").click();
+  await panel.getByText("검토 1/4", { exact: true }).waitFor();
+  if (process.env.SHOT) {
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    const shot = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    await writeFile(process.env.SHOT, Buffer.from(shot, "base64"));
+  }
+  await cart.getByTestId("git-file-menu").click();
+  await page.getByTestId("git-stage-folder").click();
+  await cart.getByText("스테이지", { exact: true }).waitFor();
+  assert.equal(staged(shop), "src/cart/cart.ts\nsrc/cart/ui/row.ts");
+  console.log("PASS each file of a new folder is read, marked, and staged");
 } finally {
   await app?.close();
   await gateway.close();

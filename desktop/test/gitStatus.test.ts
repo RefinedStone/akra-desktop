@@ -458,7 +458,17 @@ describe("git file actions", () => {
     expect((await runGitFileAction(root, "stage", "assets/")).ok).toBe(false);
     expect((await runGitFileAction(root, "stage", "top.bin")).ok).toBe(false);
     expect((await runGitFileAction(root, "discard", "top.bin")).ok).toBe(false);
-    expect(await statuses()).toMatchObject({ "assets/": "??", "top.bin": "??" });
+    expect(await statuses()).toMatchObject({ "assets/big.bin": "??", "top.bin": "??" });
+  });
+
+  it("stages and discards one file of a new folder", async () => {
+    const { root, write, statuses } = repository();
+    mkdirSync(join(root, "docs"));
+    for (const name of ["a", "b", "c"]) write("docs/" + name + ".txt", name + "\n");
+    expect(await runGitFileAction(root, "discard", "docs/a.txt")).toEqual({ ok: true });
+    expect(await runGitFileAction(root, "stage", "docs/b.txt")).toEqual({ ok: true });
+    expect(await statuses()).toEqual({ "docs/b.txt": "A ", "docs/c.txt": "??" });
+    expect((await runGitFileAction(root, "stage", "docs/a.txt")).ok).toBe(false);
   });
 
   it("never reads content behind an untracked symlink outside the repository", async () => {
@@ -528,7 +538,13 @@ describe("git status in a real repository", () => {
     writeFileSync(join(root, "new.txt"), "hello\n");
     writeFileSync(join(root, "blob.bin"), Buffer.from([1, 0, 2]));
     mkdirSync(join(root, "folder"));
-    writeFileSync(join(root, "folder", "inside.txt"), "x\n");
+    mkdirSync(join(root, "folder", "deep"));
+    writeFileSync(join(root, "folder", "inside.txt"), "x\ny");
+    writeFileSync(join(root, "folder", "deep", "새 [1].txt"), "z\n");
+    writeFileSync(join(root, "folder", "skipped.log"), "log\n");
+    writeFileSync(join(root, ".git", "info", "exclude"), "*.log\n");
+    mkdirSync(join(root, "many"));
+    for (let index = 0; index <= 200; index += 1) writeFileSync(join(root, "many", index + ".txt"), "");
 
     const status = await readGitStatus(root);
     expect(status.ok).toBe(true);
@@ -536,8 +552,15 @@ describe("git status in a real repository", () => {
     expect(status.branch).toBe("main");
     const byPath = new Map(status.files.map((file) => [file.path, file]));
     expect(byPath.get("tracked.txt")).toMatchObject({ status: " M", added: 2, removed: 1, untracked: false });
-    expect(byPath.get("new.txt")).toMatchObject({ status: "??", untracked: true, added: null });
-    expect(byPath.get("folder/")).toMatchObject({ directory: true });
+    expect(byPath.get("new.txt")).toMatchObject({ status: "??", untracked: true, added: 1, removed: 0 });
+    expect(byPath.get("blob.bin")).toMatchObject({ added: null, removed: null });
+    // 새 폴더의 파일은 하나씩 나온다. 무시하는 파일은 없고, 파일이 아주 많은 폴더는 한 줄이다.
+    expect(byPath.get("folder/inside.txt")).toMatchObject({ status: "??", directory: false, newFolder: "folder/", added: 2 });
+    expect(status.files.filter((file) => file.untracked).map((file) => file.path).sort()).toEqual(
+      ["blob.bin", "folder/deep/새 [1].txt", "folder/inside.txt", "many/", "new.txt"]);
+    const inside = await readGitFileDiff(root, "folder/deep/새 [1].txt", true, "untracked", true);
+    expect(inside).toMatchObject({ kind: "content", text: "z\n", snapshot: { source: "untracked" } });
+    await expect(readGitFileDiff(root, "folder/skipped.log", true, "untracked", true)).rejects.toThrow();
 
     const tracked = await readGitFileDiff(root, "tracked.txt", false);
     expect(tracked.kind === "gitDiff" && tracked.text).toContain("+TWO");
