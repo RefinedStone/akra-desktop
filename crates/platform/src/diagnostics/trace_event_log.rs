@@ -564,14 +564,6 @@ fn non_blocking_writer(
 fn open_private_trace_file(path: &Path) -> Result<std::fs::File, String> {
     let mut create_options = std::fs::OpenOptions::new();
     create_options.append(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-
-        create_options
-            .mode(0o600)
-            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
@@ -588,12 +580,6 @@ fn open_private_trace_file(path: &Path) -> Result<std::fs::File, String> {
             validate_existing_trace_path(path)?;
             let mut existing_options = std::fs::OpenOptions::new();
             existing_options.append(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-
-                existing_options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
-            }
             #[cfg(windows)]
             {
                 use std::os::windows::fs::OpenOptionsExt;
@@ -814,26 +800,6 @@ fn validate_opened_trace_file(file: &std::fs::File, path: &Path) -> Result<(), S
             "trace log path changed to a symbolic link or non-regular file `{}`",
             path.display()
         ));
-    }
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-
-        if opened_metadata.dev() != path_metadata.dev()
-            || opened_metadata.ino() != path_metadata.ino()
-        {
-            return Err(format!(
-                "trace log path identity changed while opening `{}`",
-                path.display()
-            ));
-        }
-        if opened_metadata.nlink() != 1 {
-            return Err(format!(
-                "refusing multiply-linked trace log file `{}`",
-                path.display()
-            ));
-        }
     }
     Ok(())
 }

@@ -133,8 +133,6 @@ fn utility_effect_ids_inspection_and_reset_tick_signature_cover_process_edges() 
         runtime.store().last_orchestrator_tick_signature.as_deref(),
         Some("sig-1")
     );
-    runtime.reset_orchestrator_tick_signature();
-    assert!(runtime.store().last_orchestrator_tick_signature.is_none());
 }
 
 #[test]

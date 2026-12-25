@@ -714,10 +714,6 @@ impl ParallelModeControlPlaneRuntime {
             .collect()
     }
 
-    pub fn reset_orchestrator_tick_signature(&mut self) {
-        self.store.last_orchestrator_tick_signature = None;
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     pub fn force_epoch_for_test(&mut self, workspace_directory: impl Into<String>, epoch_id: u64) {
         self.store.workspace_directory = Some(workspace_directory.into());
