@@ -22,7 +22,10 @@ export const isDocument = ({ path, line }: AnswerFile): boolean => line === null
 /** 문서 맨 앞의 속성(front matter)은 마크다운이 아니므로 코드로 보인다. 그대로 그리면 마지막 속성이 큰 제목이 된다. */
 export const documentText = (text: string): string => text.replace(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?=\r?\n|$)/, "```yaml\n$1\n```");
 
-export const fullPath = (folder: string, path: string): string => /^(?:[A-Za-z]:)?[\\/]/.test(path) ? path : `${folder}/${path}`;
+/** 끝의 구분자를 남긴다: `C:` 와 빈 글은 폴더가 아니다. */
+export const folderOf = (path: string): string => path.replace(/[^\\/]*$/, "");
+
+export const fullPath = (folder: string, path: string): string => /^(?:[A-Za-z]:)?[\\/]/.test(path) ? path : `${folder.replace(/[\\/]$/, "")}/${path}`;
 
 /** 파일이 이 PC 에 없는 곳(원격 대화, dot, 이슈 본문)에서는 null 이다. */
 export const AnswerFilesContext = createContext<{ folder: string; files: AnswerFiles; revision?: unknown } | null>(null);
