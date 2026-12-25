@@ -53,8 +53,8 @@ describe("isolated spaces", () => {
   it("starts a new thread only in a folder that is certain", () => {
     const starts = (...cwds: string[]) => projectSections(cwds.map((cwd) => from(cwd, "o"))).map(({ startCwd }) => startCwd);
     expect(starts("/w/my-app", space(app, "b"), space(app, "c"))).toEqual(["/w/my-app"]);
-    expect(starts(space(app, "b"))).toEqual([space(app, "b")]);
-    expect(starts(space(app, "b"), space(app, "c"))).toEqual([null]);
+    expect(starts(space(app, "b"))).toEqual([null]);
+    expect(starts("/other", space(app, "b"), space(app, "c"))).toEqual(["/other", null]);
   });
 
   it("keeps one group of its own when no folder or two folders have the name", () => {

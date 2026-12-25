@@ -43,7 +43,7 @@ export interface ProjectSection {
   id: string;
   /** 제목이 쓰는 폴더이다. */
   cwd: string;
-  /** "새 스레드" 가 쓰는 폴더이다. 저장소의 폴더를 모르고 격리 공간이 여럿이면 고를 수 없어 null 이다. */
+  /** "새 스레드" 가 쓰는 폴더이다. 저장소의 폴더를 모르면 null 이다: 남의 격리 공간에서 시작하지 않는다. */
   startCwd: string | null;
   /** 이 묶음에 든 작업 폴더이다. */
   members: readonly string[];
@@ -69,7 +69,7 @@ export function projectSections(folders: readonly WorkspaceFolder[]): ProjectSec
   }
   return [...sections].map(([id, members]) => {
     const cwd = members.includes(id) ? id : members[0]!;
-    return { id, members, cwd, startCwd: cwd === id || members.length === 1 ? cwd : null };
+    return { id, members, cwd, startCwd: cwd === id ? cwd : null };
   });
 }
 
