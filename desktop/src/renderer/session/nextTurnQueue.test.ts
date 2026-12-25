@@ -28,6 +28,17 @@ it("keeps user reservations queued across a managed completion and a confirmed g
   expect(send).toHaveBeenCalledTimes(2);
 });
 
+it("sends the images of a reservation with its text, and needs text only without images", async () => {
+  const send = vi.fn(async () => "next");
+  const queue = new NextTurnQueue(send, () => true);
+  queue.enqueue(thread, "화면을 봐", completed, undefined, ["data:a"]);
+  const { id } = queue.snapshot(thread).items[0]!;
+  queue.edit(thread, id, " ");
+  expect(() => queue.enqueue(thread, " ", completed)).toThrow("1~32,000자");
+  queue.terminal(thread, completed, "completed");
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(thread, "", undefined, ["data:a"]));
+});
+
 it("counts only local rows across threads, including paused reservations, until removed", () => {
   const queue = new NextTurnQueue(vi.fn(), () => false);
   queue.started(thread, "goal-1");
