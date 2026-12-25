@@ -217,6 +217,21 @@ try {
       height: bottom - top, scrolled: document.scrollingElement.scrollLeft + document.body.scrollLeft };
   });
   assert.deepEqual({ ...bar, height: bar.height <= 64 }, { tall: 0, reachable: true, height: true, scrolled: 0 }, JSON.stringify(bar));
+  // 고른 탭은 탭 영역 안에 있다: 새 탭, 첫 탭, 그리고 폭이 바뀌어 줄이 바뀐 뒤.
+  const selectedShown = () => page.waitForFunction(() => {
+    const row = document.querySelector(".terminal-tabs").getBoundingClientRect(), tab = document.querySelector(".terminal-tab.selected").getBoundingClientRect();
+    return tab.top >= row.top - 1 && tab.bottom <= row.bottom + 1;
+  }, undefined, { timeout: 10_000 });
+  await selectedShown();
+  await tabs.first().focus();
+  await page.keyboard.press("Enter");
+  await selectedShown();
+  await tabs.nth(7).click();
+  await selectedShown();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(640, 480));
+  await page.waitForFunction(() => window.innerWidth < 900);
+  await selectedShown();
+  await tabs.nth(7).click({ trial: true });
   console.log("PASS twelve terminal tabs stay on one line each and push no button away");
 } finally {
   if (app) await app.close();
