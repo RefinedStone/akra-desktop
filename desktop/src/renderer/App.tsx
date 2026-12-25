@@ -100,11 +100,11 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** 이동 기록의 항목으로 지금 갈 수 있는지 본다. 지워진 스레드와 꺼진 원격 호스트는 건너뛴다 (plan 26 U-2). */
+/** 이동 기록의 항목으로 지금 갈 수 있는지 본다. 보관했거나 지운 스레드와 꺼진 원격 호스트는 건너뛴다 (plan 26 U-2). */
 function navEntryExists(entry: NavEntry): boolean {
   const state = useDesktopStore.getState();
   if (entry.view === "thread") {
-    return state.openThreadId === entry.threadId || state.folders.some((folder) => folder.threads.some((thread) => thread.id === entry.threadId));
+    return (state.openThreadId === entry.threadId && state.transcriptError === null) || state.folders.some((folder) => folder.threads.some((thread) => thread.id === entry.threadId));
   }
   if (entry.view === "remote") {
     const ui = useUiStore.getState();

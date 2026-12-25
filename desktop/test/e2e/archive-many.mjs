@@ -121,6 +121,7 @@ try {
   await row(9).waitFor({ state: "detached" });
   await page.getByTestId("archived-notice").getByText("3개를 보관했습니다.").waitFor();
   await page.getByTestId("new-folder-thread").and(page.locator(".selected")).waitFor();
+  assert.equal(await page.getByTestId("nav-back").isDisabled(), true, "the archived thread is not a step back");
   console.log("PASS the open thread starts a range, and archiving it leaves the conversation");
 
   // 되돌리는 동안 다른 스레드를 보관하면, 늦게 끝난 되돌리기가 새 알림을 지우지 않는다.
@@ -136,6 +137,21 @@ try {
   assert.equal(await notice.count(), 1);
   console.log("PASS a late undo keeps the notice of a newer archive");
 
+  // 보관하면 서버가 구독을 끊으므로, 되돌린 스레드는 처음부터 다시 연다.
+  await row(7).click();
+  await page.locator('[data-testid="composer-input"]:enabled').waitFor();
+  assert.deepEqual(opened, ["t7", "t7"]);
+  // 다른 창이 보던 스레드를 보관하면 쓸 수 없는 입력창을 남기지 않는다.
+  gateway.sendAppServerNotification("thread/archived", { threadId: "t7" });
+  await page.getByTestId("thread-open-error").getByText("보관했거나 지운 대화입니다", { exact: false }).waitFor();
+  assert.equal(await page.getByTestId("composer-send").count() === 0 || await page.getByTestId("composer-send").isDisabled(), true, "nothing can be sent to an archived thread");
+  gateway.sendAppServerNotification("thread/unarchived", { threadId: "t7" });
+  await row(7).waitFor();
+  await page.getByTestId("thread-reopen").click();
+  await page.locator('[data-testid="composer-input"]:enabled').waitFor();
+  assert.deepEqual(opened.filter((id) => id === "t7").length >= 3, true);
+  console.log("PASS an archived and restored thread is opened again from the start");
+
   // 보관하는 동안 다음 것을 고르면, 끝난 보관이 새로 고른 것을 지우지 않는다.
   slowArchive = Promise.withResolvers();
   await row(1).click({ modifiers: ["Control"] });
@@ -148,6 +164,29 @@ try {
   await page.locator("[data-testid=chosen-archive]:enabled").waitFor();
   assert.deepEqual(await chosen(), ["t4"]);
   console.log("PASS a finished archive keeps the threads chosen meanwhile");
+
+  // 키보드로 보관하거나 되돌려도 포커스가 목록에 남는다.
+  slowUndo = slowArchive = undefined;
+  await page.keyboard.press("Escape");
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute("data-thread-id") ?? document.activeElement?.tagName);
+  await row(4).click({ button: "right" });
+  await page.getByTestId("thread-menu-archive").press("Enter");
+  await row(4).waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.activeElement?.hasAttribute("data-thread-id"));
+  await page.getByTestId("archived-undo").press("Enter");
+  await row(4).waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("data-thread-id") === "t4");
+  assert.equal(await focused(), "t4");
+  console.log("PASS the focus stays in the list after an archive and a restore");
+
+  // 다른 곳에서 되돌린 스레드는 알리지 않는다.
+  await row(4).click({ button: "right" });
+  await page.getByTestId("thread-menu-archive").click();
+  await page.getByTestId("archived-notice").waitFor();
+  gateway.sendAppServerNotification("thread/unarchived", { threadId: "t4" });
+  await row(4).waitFor();
+  await page.getByTestId("archived-notice").waitFor({ state: "detached" });
+  console.log("PASS the notice goes away when the thread came back in another way");
 } finally {
   await app?.close();
   await gateway.close();
