@@ -111,7 +111,10 @@ try {
     writeFileSync(process.env.SHOT, Buffer.from(png, "base64"));
   }
   await image.click();
-  check("a sent image is drawn small and grows on a click", small === 160 && (await height()) > 300 && (await image.getAttribute("aria-pressed")) === "true", String(small));
+  const view = page.getByTestId("picture-view");
+  check("a sent image is drawn small and opens large on a click", small === 160 && (await view.locator("img").evaluate((element) => element.decode().then(() => element.getBoundingClientRect().height))) > 300, String(small));
+  await page.keyboard.press("Escape");
+  await view.waitFor({ state: "detached" });
   check("no internal input name is shown", !/\[(image|localImage)\]/.test(await message.innerText()));
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);

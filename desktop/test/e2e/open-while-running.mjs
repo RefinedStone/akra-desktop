@@ -78,27 +78,6 @@ try {
   const left = await page.getByTestId("conversation").evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight);
   assert.ok(left <= 10, `at the bottom the conversation follows the new text again: ${left}px left`);
   console.log("PASS the bottom follows new text again");
-
-  const picture = await page.evaluate(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 600;
-    canvas.height = 400;
-    canvas.getContext("2d").fillRect(0, 0, 600, 400);
-    return canvas.toDataURL("image/png");
-  });
-  gateway.sendAppServerNotification("item/completed", { threadId: listed.id, turnId: "turn-1", completedAtMs: 1,
-    item: { type: "userMessage", id: "picture", content: [{ type: "image", url: picture }] } });
-  const image = page.getByTestId("sent-image");
-  await image.locator("img").evaluate((element) => element.decode());
-  startWriting("last");
-  await write("그림 뒤의 글");
-  const imageTop = () => image.evaluate((element) => element.getBoundingClientRect().top);
-  const imageBefore = await imageTop();
-  await image.click();
-  await frames(3);
-  await write("그림을 키운 뒤의 글");
-  assert.ok(Math.abs(await imageTop() - imageBefore) <= 2, `the enlarged image stays in place: moved ${await imageTop() - imageBefore}px`);
-  console.log("PASS an enlarged image stays in place while the turn goes on");
 } finally {
   await app?.close();
   await gateway.close();

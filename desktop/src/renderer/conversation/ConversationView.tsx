@@ -15,7 +15,7 @@ import { ConversationStoreContext, useConversationStore } from "../session/deskt
 import { useSettings } from "../session/settingsStore";
 import { openPanel, useUiStore } from "../session/uiStore";
 import { AgentAnswerContext, AgentAskCard } from "./AgentAskCard";
-import { type AnswerFile, OpenAnswerFileContext } from "./answerFile";
+import { type AnswerFiles, AnswerFilesContext } from "./answerFile";
 import { isRemoteExecution } from "../session/akraExecution";
 import { answeredAgentIds, answeredAskIds } from "./agentAsk";
 import { AgentViewCard } from "./AgentViewCard";
@@ -30,6 +30,7 @@ import { TurnChanges } from "./TurnChanges";
 import { findTurns, matchRanges } from "./find";
 import { ItemView } from "./ItemView";
 import { Slot } from "../slots";
+import { Picture } from "../design/Picture";
 import { Markdown } from "./Markdown";
 import { waitingSteers } from "./steers";
 import type { TurnView } from "./transcript";
@@ -218,17 +219,6 @@ function SentText({ text }: { text: string }) {
   );
 }
 
-/** 보낸 이미지는 작게 그리고, 누르면 메시지 폭까지 키운다. */
-function SentImage({ url }: { url: string }) {
-  const [large, setLarge] = useState(false);
-  return (
-    <button type="button" className={large ? "sent-image large" : "sent-image"} aria-pressed={large} title={large ? "작게 보기" : "크게 보기"}
-      onClick={() => setLarge(!large)} data-testid="sent-image">
-      <img src={url} alt="보낸 이미지" />
-    </button>
-  );
-}
-
 const Block = memo(function Block({ block, turnStatus }: { block: TurnBlock; turnStatus: TurnStatus }) {
   switch (block.type) {
     case "user":
@@ -236,7 +226,7 @@ const Block = memo(function Block({ block, turnStatus }: { block: TurnBlock; tur
         <div className="user-message" data-testid="item-user">
           {block.attachments.length > 0 && <div className="sent-attachments">
             {block.attachments.map((attachment, index) => "image" in attachment
-              ? <SentImage key={index} url={attachment.image} />
+              ? <Picture key={index} url={attachment.image} alt="보낸 이미지" testId="sent-image" />
               : <span key={index} className={attachment.note ? "sent-attachment noted" : "sent-attachment"}>
                 <span className="chip" title={attachment.detail}>{attachment.label}</span>{" "}
                 {attachment.note && <span className="sent-note">{attachment.note}</span>}
@@ -485,8 +475,8 @@ interface ConversationViewProps {
   onFork?(from?: ForkFrom): void;
   /** 모델의 묻기에 답을 보낸다 (plan 36 §5.7). 보낼 수 없는 대화(원격)에는 주지 않는다. */
   onAnswer?(text: string): Promise<void>;
-  /** 답의 링크가 가리키는 파일을 연다. 파일이 이 PC 에 없는 대화(원격)에는 주지 않는다. */
-  onOpenFile?(folder: string, file: AnswerFile): void;
+  /** 답의 파일 링크와 그림을 다룬다. 파일이 이 PC 에 없는 대화(원격)에는 주지 않는다. */
+  answerFiles?: AnswerFiles | undefined;
 }
 /** 대화를 열지 못했다. 다른 스레드에 갔다 오지 않고 여기서 다시 연다. */
 function OpenError({ reason, onReopen }: { reason: string; onReopen(): Promise<void> }) {
@@ -504,12 +494,12 @@ function OpenError({ reason, onReopen }: { reason: string; onReopen(): Promise<v
   );
 }
 
-export function ConversationView({ onLoadOlder, onReopen, onDraftTask, onQuote, onDraft, onFork, onAnswer, onOpenFile }: ConversationViewProps) {
+export function ConversationView({ onLoadOlder, onReopen, onDraftTask, onQuote, onDraft, onFork, onAnswer, answerFiles }: ConversationViewProps) {
   const openThreadId = useConversationStore((state) => state.openThreadId);
   if (!openThreadId) {
     return <p className="muted empty">왼쪽에서 스레드를 고르세요.</p>;
   }
-  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onReopen={onReopen} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onFork={onFork} onAnswer={onAnswer} onOpenFile={onOpenFile} />;
+  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onReopen={onReopen} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onFork={onFork} onAnswer={onAnswer} answerFiles={answerFiles} />;
 }
 
 // Only message bodies contribute to a task. A DOM selection can span controls,
@@ -555,7 +545,7 @@ function selectedTaskSource(root: HTMLElement, threadId: string, selection: Sele
   return pieces.length ? { text: pieces.join("\n\n"), threadId, turnIds: [...turnIds] } : null;
 }
 
-function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQuote, onDraft, onFork, onAnswer, onOpenFile }: ConversationViewProps & { threadId: string }) {
+function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQuote, onDraft, onFork, onAnswer, answerFiles }: ConversationViewProps & { threadId: string }) {
   const [menu, setMenu] = useState<(ConversationMenuTarget & { taskEpoch?: number }) | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const conversationStore = useContext(ConversationStoreContext);
@@ -568,7 +558,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
   const transcriptError = useConversationStore((state) => state.transcriptError);
   const steers = useConversationStore((state) => state.steers);
   const localFolder = useConversationStore((state) => isRemoteExecution(state.transcript?.execution) ? null : state.transcript?.cwd ?? null);
-  const openFile = useMemo(() => onOpenFile && localFolder ? (file: AnswerFile) => onOpenFile(localFolder, file) : null, [onOpenFile, localFolder]);
+  const localFiles = useMemo(() => answerFiles && localFolder ? { folder: localFolder, files: answerFiles } : null, [answerFiles, localFolder]);
   const scrollRef = useRef<HTMLElement>(null);
   const taskEpoch = useRef(0);
   // A disconnect/reconnect can be batched into one React render. Invalidate
@@ -971,7 +961,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
           requestAnimationFrame(() => document.querySelector<HTMLInputElement>("[data-find-input]")?.select());
         }} />}
       <section className={findOpen && query.trim() ? "conversation finding" : "conversation"} data-testid="conversation" ref={scrollRef} onScroll={onScroll}
-        // 접힌 것을 펴거나 그림을 키우면 스크롤 이벤트 없이 높이만 바뀐다. 새 글이 편 자리를 밀어내지 않게 따라가기를 멈추고, 그린 뒤에 다시 잰다.
+        // 접힌 것을 펴면 스크롤 이벤트 없이 높이만 바뀐다. 새 글이 편 자리를 밀어내지 않게 따라가기를 멈추고, 그린 뒤에 다시 잰다.
         onClick={(event) => {
           if (!(event.target as Element).closest("[aria-expanded], [aria-pressed], summary")) return;
           followBottom.current = false;
@@ -1009,7 +999,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
           <FindNeedleContext.Provider value={findOpen ? query.trim().toLowerCase() : ""}>
           <FollowBottomContext.Provider value={followBottom}>
           <AgentAnswerContext.Provider value={answerChannel}>
-          <OpenAnswerFileContext.Provider value={openFile}>
+          <AnswerFilesContext.Provider value={localFiles}>
           <div className="turn-list" style={{ height: virtualizer.getTotalSize() }}>
             {virtualizer.getVirtualItems().map((row) => {
               const turn = turns[row.index];
@@ -1021,7 +1011,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
               ) : null;
             })}
           </div>
-          </OpenAnswerFileContext.Provider>
+          </AnswerFilesContext.Provider>
           </AgentAnswerContext.Provider>
           </FollowBottomContext.Provider>
           </FindNeedleContext.Provider>

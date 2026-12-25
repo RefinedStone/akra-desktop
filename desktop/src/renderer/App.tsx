@@ -21,7 +21,7 @@ import { STORAGE_EVIDENCE_EVENT, isStorageReference, queueStorageEvidence, clear
 import type { AkraReference } from "../shared/akraReference";
 import { submitAgentAnswer } from "./conversation/agentAnswerSubmission";
 import { AKRA_REFERENCE_EVENT } from "./conversation/akraReferenceLink";
-import type { AnswerFile } from "./conversation/answerFile";
+import type { AnswerFiles } from "./conversation/answerFile";
 import { openAkraReference } from "./session/akraReferences";
 import { BrowserPanel } from "./browser/BrowserPanel";
 import { AgentUiBar } from "./agentUi/AgentUiBar";
@@ -101,10 +101,12 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** 답의 링크가 가리키는 파일을 연다. 없는 파일은 이유와 경로를 알린다. */
-function openAnswerFile(folder: string, file: AnswerFile): void {
-  window.akra.openAnswerFile(folder, file.path, file.line).catch((error: unknown) => toast(`열지 못했습니다: ${errorText(error)} (${file.path})`));
-}
+const ANSWER_FILES: AnswerFiles = {
+  /** 없는 파일은 이유와 경로를 알린다. */
+  open: (folder, file) => void window.akra.openAnswerFile(folder, file.path, file.line)
+    .catch((error: unknown) => toast(`열지 못했습니다: ${errorText(error)} (${file.path})`)),
+  readImage: (folder, path) => window.akra.readAnswerImage(folder, path),
+};
 
 /** 이동 기록의 항목으로 지금 갈 수 있는지 본다. 보관했거나 지운 스레드와 꺼진 원격 호스트는 건너뛴다 (plan 26 U-2). */
 function navEntryExists(entry: NavEntry): boolean {
@@ -1379,7 +1381,7 @@ export function App() {
                 <ForkedFromBanner onOpenThread={openThread} />
                 {/* 대화가 그리다 실패해도 입력창과 초안은 남는다. */}
                 <AreaBoundary resetKey={openThreadId ?? ""} area="대화">
-                  <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()} onReopen={async () => session.current?.reopenThread()} onOpenFile={openAnswerFile}
+                  <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()} onReopen={async () => session.current?.reopenThread()} answerFiles={ANSWER_FILES}
                     onDraftTask={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? openTaskEditor : undefined}
                     onQuote={writerElsewhere ? undefined : quoteIntoDraft} onDraft={writerElsewhere ? undefined : reuseInDraft} onFork={forkFrom}
                     onAnswer={(text) => {
@@ -1425,7 +1427,7 @@ export function App() {
                 <AreaBoundary resetKey={remoteHost} area="대화">
                   <ConversationView onLoadOlder={async () => remoteSessions.current.get(remoteHost)?.loadOlderTurns()}
                     onReopen={async () => remoteSessions.current.get(remoteHost)?.reopenThread()}
-                    onOpenFile={remoteHost === CLAUDE_HOST ? openAnswerFile : undefined} />
+                    answerFiles={remoteHost === CLAUDE_HOST ? ANSWER_FILES : undefined} />
                 </AreaBoundary>
                 {remoteWritable && <RemoteComposer newGoal={newGoal} openThread={openRemoteThread} host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} />}
               </ConversationStoreContext.Provider>

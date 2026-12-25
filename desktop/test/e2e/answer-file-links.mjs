@@ -1,5 +1,5 @@
 // 화면 시험: 답의 파일 링크는 그 파일을 편집기에서 그 줄로 연다. 폴더와 프로그램은 파일 관리자에서 보이기만 하고, 없는 파일은
-// 이유를 알린다. 턴을 보내지 않는다 (가짜 Gateway). 편집기와 파일 관리자는 열지 않고 부른 것만 적는다.
+// 이유를 알린다. 이 PC 의 그림은 답 안에 그리고, 누르면 크게 본다. 턴을 보내지 않는다 (가짜 Gateway). 편집기와 파일 관리자는 열지 않고 부른 것만 적는다.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -19,8 +19,10 @@ for (const name of ["src/app.ts", "setup.exe"]) await writeFile(join(folder, nam
 const target = join(folder, "src", "app.ts").replaceAll("\\", "/");
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const text = `[절대](<${target}:12>) [상대](src/app.ts#L7) [폴더](src/) [프로그램](setup.exe) [없음](src/none.ts) [주소](https://example.com/a)`;
+const picture = join(folder, "결과.png");
 const turn = { id: "files", status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [
-  { type: "userMessage", id: "u", content: [{ type: "text", text: "고쳐 줘", text_elements: [] }] }, { type: "agentMessage", id: "a", text, phase: null }] };
+  { type: "userMessage", id: "u", content: [{ type: "text", text: "고쳐 줘", text_elements: [] }] }, { type: "agentMessage", id: "a", text, phase: null },
+  { type: "agentMessage", id: "b", text: `만든 그림입니다.\n\n![결과](<${picture}>)\n\n![없는 그림](none.png) ![영상](setup.exe)`, phase: null }] };
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method) {
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, cwd: folder, turns: [] }, cwd: folder } };
@@ -39,11 +41,47 @@ try {
     shell.openExternal = async (url) => { globalThis.opened.push(url); };
     shell.showItemInFolder = (path) => { globalThis.opened.push(`show ${path}`); };
   });
+  const paint = async (width, height) => writeFile(picture, Buffer.from(await app.evaluate(({ nativeImage }, size) =>
+    nativeImage.createFromBitmap(Buffer.alloc(size.width * size.height * 4, 128), size).toPNG().toString("base64"), { width, height }), "base64"));
+  await paint(1600, 900);
   const page = await app.firstWindow();
   page.setDefaultTimeout(10_000);
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
-  const link = (name) => page.getByTestId("item-agent").getByRole("link", { name });
+  const image = page.getByTestId("answer-image").locator("img");
+  const box = (target) => target.evaluate((element) => { const { width, height } = element.getBoundingClientRect(); return [Math.round(width), Math.round(height)]; });
+  await image.waitFor();
+  assert.deepEqual(await box(image), [569, 320]);
+  await page.waitForTimeout(300);
+  assert.ok(await page.getByTestId("conversation").evaluate((view) => view.scrollHeight - view.scrollTop - view.clientHeight) < 2, "the conversation stays at its end");
+  assert.equal(await page.getByTestId("item-agent").getByRole("link", { name: "없는 그림" }).count(), 1);
+  assert.equal(await page.getByTestId("item-agent").getByRole("link", { name: "영상" }).count(), 1);
+  console.log("PASS an image of this computer is drawn, and an unreadable one is a link");
+
+  // 크게 본 것만 Esc 로 닫힌다. 뒤에 열린 찾기 막대는 남는다.
+  await page.getByTestId("composer-input").press("ControlOrMeta+f");
+  await page.getByTestId("find-input").waitFor();
+  await image.click();
+  const view = page.getByTestId("picture-view");
+  assert.ok((await box(view.locator("img")))[1] > 450);
+  await view.getByTestId("picture-reveal").click();
+  await page.keyboard.press("Escape");
+  await view.waitFor({ state: "detached" });
+  assert.equal(await page.getByTestId("find-input").count(), 1);
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.testid), "answer-image");
+  assert.deepEqual(await app.evaluate(() => globalThis.opened.splice(0)), [`show ${picture}`]);
+  await page.keyboard.press("Escape");
+  console.log("PASS a click shows the image large, and Escape returns to it");
+
+  // 같은 이름으로 다시 만든 그림은 대화를 다시 열 때 새것이다.
+  await paint(300, 200);
+  await page.getByRole("button", { name: "현황판", exact: true }).click();
+  await page.getByTestId("thread-entry").first().click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="answer-image"] img')?.naturalWidth === 300);
+  assert.deepEqual(await box(image), [300, 200]);
+  console.log("PASS an image that was made again is read again");
+
+  const link = (name) => page.getByTestId("item-agent").getByRole("link", { name, exact: true });
   const opens = async (name, expected) => {
     await link(name).click();
     for (let i = 0; i < 50 && await app.evaluate(() => globalThis.opened.length) === 0; i += 1) await page.waitForTimeout(50);
