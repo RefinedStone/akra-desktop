@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 import { Icon } from "../design/icons";
 import { useConversationStore } from "../session/desktopStore";
-import { type AnswerFiles, AnswerFilesContext, documentText, fullPath } from "./answerFile";
+import { type AnswerFiles, AnswerFilesContext, documentText, folderOf, fullPath } from "./answerFile";
 import { Markdown } from "./Markdown";
 import { isTurnInProgress } from "./transcript";
 
@@ -21,7 +21,6 @@ export function AnswerDocument({ folder, path, files, onClose }: { folder: strin
     return () => { current = false; };
   }, [files, folder, path, revision]);
   const full = fullPath(folder, path);
-  const place = full.replace(/[\\/][^\\/]*$/, "");
   return (
     <aside className="answer-document" aria-label={`문서 ${full}`} data-testid="answer-document">
       <header>
@@ -31,7 +30,7 @@ export function AnswerDocument({ folder, path, files, onClose }: { folder: strin
       </header>
       {error && <p className="error" role="alert">{error}</p>}
       {/* 문서 안의 링크와 그림은 문서의 폴더에서 시작한다. */}
-      <AnswerFilesContext.Provider value={{ folder: place, files, revision }}>
+      <AnswerFilesContext.Provider value={{ folder: folderOf(full), files, revision }}>
         <div className="answer-document-text" tabIndex={0}>{text !== null && <Markdown text={text} internalLinks={false} />}</div>
       </AnswerFilesContext.Provider>
     </aside>

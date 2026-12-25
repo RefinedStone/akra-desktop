@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { answerFile } from "./answerFile";
+import { answerFile, documentText, folderOf, fullPath } from "./answerFile";
 
 it("reads the file and the line that an answer links to", () => {
   const file = (href: string) => { const read = answerFile(href); return read && `${read.path}|${read.line}`; };
@@ -16,4 +16,16 @@ it("reads the file and the line that an answer links to", () => {
 it("does not read web addresses, other protocols, and network paths as files", () => {
   for (const href of [undefined, "", "#section", "?q=1", "https://example.com/a.ts", "mailto:a@example.com", "javascript:alert(1)", "vscode://file/a", "file://server/share/a.ts",
     "//server/share/a.ts", "\\\\server\\share\\a.ts", "/%5Cserver/share/a.ts", "%5C%5Cserver%5Cshare"]) expect(answerFile(href), String(href)).toBeNull();
+});
+
+it("starts the links of a document from its folder, also at the root", () => {
+  const next = (document: string) => fullPath(folderOf(document), "next.md");
+  expect(["C:/docs/a.md", "C:\\docs\\a.md", "C:/a.md", "/a.md"].map(next)).toEqual(["C:/docs/next.md", "C:\\docs/next.md", "C:/next.md", "/next.md"]);
+  expect([folderOf("C:/a.md"), folderOf("/a.md")]).toEqual(["C:/", "/"]);
+  expect(fullPath("C:/work", "/home/a.md")).toBe("/home/a.md");
+});
+
+it("shows the properties at the start of a document as code", () => {
+  expect(documentText("---\r\nstatus: draft\r\n---\r\n# 제목")).toBe("```yaml\nstatus: draft\n```\r\n# 제목");
+  for (const text of ["# 제목\n\n---\n\n끝\n\n---\n", "---\n끝이 없는 줄"]) expect(documentText(text)).toBe(text);
 });
