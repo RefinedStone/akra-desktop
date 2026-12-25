@@ -1,5 +1,6 @@
 // GitHub Project 패널(R11)의 화면 밖 규칙이다: 저장소 필터, Status 묶음, 저장소에 맞는 작업 폴더 찾기.
 import type { GitHubProjectItem } from "../../shared/bridge";
+import { isIsolatedSpace } from "../sidebar/threadStatus";
 import type { GatewayRequest } from "./notionHub";
 
 /** Gateway 가 이슈를 읽고 AI 전달 정책으로 가린 공유본을 준다 (#2428). 원격의 원시 값은 이 화면에 오지 않는다. */
@@ -54,7 +55,8 @@ export async function findFolderForRepository(
   folders: string[],
   readRepository: (cwd: string) => Promise<string | null>,
 ): Promise<string | null> {
-  const candidates = [...new Set(folders)].slice(0, MAX_FOLDER_LOOKUPS);
+  // 다른 대화의 격리 공간에서는 새 스레드를 시작하지 않는다.
+  const candidates = [...new Set(folders)].filter((cwd) => !isIsolatedSpace(cwd)).slice(0, MAX_FOLDER_LOOKUPS);
   for (const cwd of candidates) {
     const found = await readRepository(cwd).catch(() => null);
     if (sameRepository(found, repository)) return cwd;
