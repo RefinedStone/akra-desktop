@@ -171,7 +171,7 @@ try {
   assert.equal(await asked.count(), 1, "the mark stays until there is an answer");
   await card.getByTestId("async-question-send").click();
   await card.waitFor({ state: "detached" });
-  notify(user("u6", steers[2].input[0].text, steers[2].clientUserMessageId), "next");
+  // 모델이 답을 읽어 기록에 넣기 전에도 표시가 없다.
   await asked.waitFor({ state: "detached" });
   // 다른 앱에서 새 턴을 시작하면 상태만 알 수 있다.
   gateway.sendAppServerNotification("thread/status/changed", { threadId: "answered", status: { type: "active", activeFlags: [] } });

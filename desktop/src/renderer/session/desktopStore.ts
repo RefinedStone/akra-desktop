@@ -6,7 +6,7 @@ import { create } from "zustand";
 import { type ConnectionState, isRemoteHostId } from "../../shared/bridge";
 import type { PendingApproval } from "../conversation/approvals";
 import { type Steer, waitingSteers } from "../conversation/steers";
-import { openQuestions } from "../conversation/asyncQuestions";
+import { notedQuestions, openQuestions } from "../conversation/asyncQuestions";
 import type { Transcript } from "../conversation/transcript";
 import { EMPTY_KERNEL_VIEW, type KernelView } from "../kernel/kernelConnection";
 import type { CodexVersionCheck } from "./codexVersion";
@@ -396,10 +396,14 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
       pendingApprovals: state.pendingApprovals.filter((pending) => String(pending.requestId) !== String(requestId)),
     })),
   clearApprovals: () => set({ pendingApprovals: [] }),
-  addSteer: (steer) => set((state) => {
-    const waiting = waitingSteers(state.steers, state.transcript);
-    return { steers: [...state.steers.filter((each) => each.threadId !== state.transcript?.threadId || waiting.includes(each)), steer] };
-  }),
+  addSteer: (steer) => {
+    set((state) => {
+      const waiting = waitingSteers(state.steers, state.transcript);
+      return { steers: [...state.steers.filter((each) => each.threadId !== state.transcript?.threadId || waiting.includes(each)), steer] };
+    });
+    // 모델은 다음 단계에서야 답을 읽는다. 사람은 이미 답했다.
+    get().updateQuestions(steer.threadId, (waiting) => notedQuestions(waiting, "item/completed", { item: steer.item }));
+  },
   removeSteer: (id) => set((state) => ({ steers: state.steers.filter(({ item }) => item.id !== id) })),
   addThreadToFolder: (cwd, added, source) =>
     set((state) => {
