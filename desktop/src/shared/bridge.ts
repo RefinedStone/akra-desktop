@@ -428,8 +428,17 @@ export interface GitPullRequest {
   checks: GitChecksState | null;
 }
 
-/** `new` 는 이 브랜치가 받은 적이 없는 커밋이다. `rewritten` 은 이 브랜치가 rebase 나 amend 로 버린 커밋이다. `unfetched` 는 PR 의 끝이 이 PC 에 없는 것이다. */
-export type RemoteAhead = { kind: "new" | "rewritten"; count: number } | { kind: "unfetched" };
+/**
+ * `count` 는 원격 브랜치에만 있는 커밋의 수이고 `tip` 은 그 끝이다. `dropped` 는 그 가운데 이 브랜치가 rebase, amend, reset 으로 버린
+ * 수이다. `unfetched` 는 PR 의 끝이 이 PC 에 없는 것이다.
+ */
+export type RemoteAhead = { kind: "commits"; tip: string; count: number; dropped: number } | { kind: "unfetched" };
+/** 화면이 보여 준 상태이다. 실행할 때 그대로가 아니면 거절한다. */
+export interface FastForwardTarget {
+  branch: string;
+  headOid: string;
+  tip: string;
+}
 
 export type GitBranchSummary =
   | {
@@ -579,7 +588,7 @@ export interface AkraBridge {
   /** `origin` 을 마지막으로 가져온 때이다 (Unix 초). `origin` 이 없으면 null 이다. */
   gitFetchedAt(cwd: string): Promise<number | "unknown" | null>;
   /** 이미 가져온 원격 브랜치의 새 커밋을 받는다. 갈라졌거나 커밋하지 않은 변경과 겹치면 거절한다. */
-  gitFastForward(cwd: string): Promise<GitActionResult>;
+  gitFastForward(cwd: string, target: FastForwardTarget): Promise<GitActionResult>;
   gitOperator(cwd: string, action: "list" | "review" | "add" | "remove" | "force-push" | "group-preview" | "group-publish", branch?: string): Promise<string>;
   /** 현재 브랜치의 PR 을 gh 로 만든다. main 이 저장소, 브랜치, gh 계정을 보여 주고 사용자에게 확인한다. */
   gitCreatePullRequest(cwd: string, draft: PullRequestDraft): Promise<GitPublishResult>;

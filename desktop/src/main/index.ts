@@ -854,7 +854,7 @@ ipcMain.handle(IPC_CHANNELS.gitPush, async (event, cwd: unknown) => {
 });
 ipcMain.handle(IPC_CHANNELS.gitFetch, (_event, cwd: unknown) => fetchOrigin(cwd));
 ipcMain.handle(IPC_CHANNELS.gitFetchedAt, (_event, cwd: unknown) => readFetchedAt(cwd));
-ipcMain.handle(IPC_CHANNELS.gitFastForward, (_event, cwd: unknown) => fastForward(cwd));
+ipcMain.handle(IPC_CHANNELS.gitFastForward, (_event, cwd: unknown, target: unknown) => fastForward(cwd, target));
 ipcMain.handle(IPC_CHANNELS.gitCreatePullRequest, async (event, cwd: unknown, draft: unknown) => {
   const planned = await planPullRequest(cwd, draft);
   if (!planned.ok) return planned;

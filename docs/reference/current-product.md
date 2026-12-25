@@ -2025,9 +2025,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   branch's GitHub PR with its CI state through `gh` (`desktop/src/main/gitBranch.ts`). It can push the branch
   to the remote branch of the same name (never a force push) and create a PR with `gh`; the main process asks
   before both and shows the target (`desktop/src/main/gitPublish.ts`).
-  The panel counts the commits that only the remote branch has. "받기" fast-forwards the branch when it has no commits of its own.
-  When both sides have new commits, "합치기를 초안에 넣기" writes the request in the draft. Commits that this branch replaced by a rebase or
-  an amend point to the force push instead. A push that is refused for this reason fetches `origin`, so that the panel can show the count.
+  The panel counts the commits that only the remote branch has. "받기" fast-forwards the branch to the shown commit when the branch has no
+  commits of its own. When both sides have new commits, "합치기를 초안에 넣기" writes the request in the draft. The reflog shows which of these commits
+  this branch dropped by a rebase, an amend, or a reset. The panel names them and offers no button, because a merge brings them back. A push that is refused for this reason fetches `origin`, so that the panel can show the count.
   "실패 기록 넘기기" lists the failed and cancelled GitHub Actions jobs in the order in which they were made, because a last job that only collects the results
   ("CI Gate") holds no cause. A chosen job adds the end of its failed step to the draft, at most 6,000 characters. It leaves out the
   steps after the failure, and it puts a failed Node test that is far from the end first. In a narrow window the changes panel covers the
