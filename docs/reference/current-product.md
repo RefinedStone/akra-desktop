@@ -1616,6 +1616,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   leaves when the answer is sent or a new turn starts. An answer from any Codex client shows as the answer and its question
   (`desktop/src/shared/questionReply.ts`). A question also gives an OS notice, and its thread keeps the "AI 가 물음" mark in the sidebar
   and on the fleet screen until there is an answer or a new turn. The mark lives in the window's memory.
+  Messages from the Codex app: the app writes the attached files and the state of its browser before the words of the person
+  (`## My request:`), and a scheduled job sends a `<heartbeat>` block. Desktop shows only the words, and the attached files as chips
+  (`desktop/src/shared/appRequest.ts`). The titles, the question list, the search, and copying use the same text.
   The search covers the turns that Desktop has read. When older turns are not read yet, it says so, and Enter or
   "이전 턴에서 찾기" reads them page by page until the text is found.
   Desktop also reads the next older page when the user scrolls up near the first turn that it has read, and keeps the text
