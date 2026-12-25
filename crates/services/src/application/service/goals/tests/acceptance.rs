@@ -262,7 +262,7 @@ fn goal_delayed_exit_after_page_completion_recovers_without_replaying() {
     assert_eq!(d.sends.len(), 2);
 }
 
-/// A length limit, two used resumes and a lost conversation at once (#3735).
+/// Two used resumes, a used handoff and a lost conversation at once (#3735).
 #[test]
 fn exhausted_chat_recovery_keeps_the_running_execution_and_collects_its_end() {
     for failed in [false, true] {
@@ -274,7 +274,6 @@ fn exhausted_chat_recovery_keeps_the_running_execution_and_collects_its_end() {
         let mut book = journal.load().unwrap();
         (book.goals[0].resumes, book.goals[0].handoff_used) = (2, true);
         journal.save(&mut book).unwrap();
-        driver.length_limit = true;
         driver.host_evidence = HostEvidence::Active;
         let mut activity = Activity {
             account_match: AccountMatch::Match,
@@ -325,12 +324,53 @@ fn exhausted_chat_recovery_keeps_the_running_execution_and_collects_its_end() {
     }
 }
 
+/// The host still runs the command when the regular checks are used up (#3735).
+#[test]
+fn a_running_execution_stays_visible_after_its_checks_are_used_up() {
+    let journal = Journal::default();
+    let mut driver = Driver::default();
+    ready(&journal, &mut driver);
+    service(&journal).tick(&mut driver, 12).unwrap();
+    let request = item(&journal).active;
+    let mut book = journal.load().unwrap();
+    book.goals[0].probes = PROBE_LIMIT - 2;
+    journal.save(&mut book).unwrap();
+    driver.host_evidence = HostEvidence::Active;
+    let mut now = 13;
+    for (probes, wait) in [
+        (PROBE_LIMIT - 1, 60_000),
+        (PROBE_LIMIT, 600_000),
+        (PROBE_LIMIT + 1, 600_000),
+    ] {
+        service(&journal).tick(&mut driver, now).unwrap();
+        let goal = item(&journal);
+        assert_eq!((goal.probes, goal.phase), (probes, Phase::Running));
+        let status = goal.recovery.unwrap();
+        assert_eq!(status.state, RecoveryState::ToolsActive);
+        assert_eq!(status.next_action, RecoveryAction::Observe);
+        assert_eq!(status.next_check_at, Some(now + wait));
+        assert_eq!(goal.probe_after, Some(now + wait));
+        assert_eq!(goal.active, request);
+        now += wait;
+    }
+    // The end is found before the slow check is due.
+    driver.host_evidence = HostEvidence::Settled;
+    report(&mut driver, "T1", "done", "ready");
+    service(&journal).tick(&mut driver, now - 1).unwrap();
+    let goal = item(&journal);
+    assert_eq!((goal.last, goal.index, goal.probes), (request, 1, 0));
+    assert_eq!(driver.sends.len(), 2);
+}
+
 /// A stop during the slow checks starts no other work (#3735).
 #[test]
 fn a_stop_after_the_checks_are_used_up_starts_nothing() {
     let journal = Journal::default();
     let mut driver = Driver::default();
     ready(&journal, &mut driver);
+    let mut book = journal.load().unwrap();
+    book.goals[0].auto = true;
+    journal.save(&mut book).unwrap();
     service(&journal).tick(&mut driver, 12).unwrap();
     driver.host_evidence = HostEvidence::Unknown;
     driver.observed = Some(Activity {
