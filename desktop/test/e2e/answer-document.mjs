@@ -15,7 +15,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-answer-document-"));
 const folder = join(userData, "작업 공간").replaceAll("\\", "/");
 await mkdir(join(folder, "docs"), { recursive: true });
-const report = (result) => `# 주문 화면 점검\n\n결과: ${result}\n\n| 화면 | 상태 |\n| --- | --- |\n| 주문 | 정상 |\n| 결제 | 느림 |\n\n![그림](shot.png)\n\n자세한 내용은 [다음 문서](next.md)를 보세요.\n\n${Array.from({ length: 60 }, (_, index) => `${index + 1}. 점검 항목 ${index + 1}`).join("\n")}\n`;
+const report = (result) => `# 주문 화면 점검\n\n결과: ${result}\n\n| 화면 | 상태 |\n| --- | --- |\n| 주문 | 정상 |\n| 결제 | 느림 |\n\n![그림](shot.png)\n\n자세한 내용은 [다음 문서](next.md)를 보세요. [변경](akra:panel/review) ![대화](akra:panel/graph)\n\n${Array.from({ length: 60 }, (_, index) => `${index + 1}. 점검 항목 ${index + 1}`).join("\n")}\n`;
 await writeFile(join(folder, "docs/report.md"), report("처음"));
 await writeFile(join(folder, "docs/next.md"), "---\nstatus: draft\n---\n# 다음 문서\n\n<script>alert(1)</script>\n");
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
@@ -42,9 +42,10 @@ try {
     electronApp.getApplicationNameForProtocol = () => "editor";
     shell.openExternal = async (url) => { globalThis.opened.push(url); };
     shell.showItemInFolder = (path) => { globalThis.opened.push(`show ${path}`); };
-    return nativeImage.createFromBitmap(Buffer.alloc(240 * 120 * 4, 160), { width: 240, height: 120 }).toPNG().toString("base64");
+    return [240, 90].map((width) => nativeImage.createFromBitmap(Buffer.alloc(width * 120 * 4, 160), { width, height: 120 }).toPNG().toString("base64"));
   });
-  await writeFile(join(folder, "docs/shot.png"), Buffer.from(pixels, "base64"));
+  const shoot = (png) => writeFile(join(folder, "docs/shot.png"), Buffer.from(png, "base64"));
+  await shoot(pixels[0]);
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
@@ -62,6 +63,7 @@ try {
   await doc.getByRole("cell", { name: "느림" }).waitFor();
   await page.waitForFunction(() => document.querySelector('[data-testid="answer-document"] [data-testid="answer-image"] img')?.naturalWidth === 240);
   assert.deepEqual(await opened(), [], "no other app opens");
+  assert.equal(await doc.getByTestId("akra-reference-link").count(), 0, "a file does not make buttons of the app");
   await page.getByTestId("composer-input").fill("결제 화면을 고치세요");
   if (process.env.AKRA_QA_SCREENSHOT_DIR) {
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
@@ -70,14 +72,21 @@ try {
   }
   console.log("PASS a report opens beside the conversation, with its table and picture");
 
-  // 모델이 문서를 고치면 턴이 끝날 때 새 글이 보이고, 읽던 자리는 그대로이다.
+  // 모델이 문서나 그림을 고치면 턴이 끝날 때 새것이 보이고, 읽던 자리는 그대로이다. 턴이 시작할 때에도 읽으므로 그 뒤에 고친다.
   const body = doc.locator(".answer-document-text");
   await body.evaluate((element) => { element.scrollTop = 200; });
-  await writeFile(join(folder, "docs/report.md"), report("고침"));
+  await writeFile(join(folder, "docs/report.md"), report("도는 중"));
   gateway.sendAppServerNotification("turn/started", { threadId: listed.id, turn: turn("second", "inProgress", []) });
-  await page.getByTestId("composer-interrupt").waitFor();
+  await doc.getByText("결과: 도는 중").waitFor();
+  await writeFile(join(folder, "docs/report.md"), report("고침"));
   gateway.sendAppServerNotification("turn/completed", { threadId: listed.id, turn: turn("second", "completed", []) });
   await doc.getByText("결과: 고침").waitFor();
+  // 글은 그대로이고 그림만 새것이다.
+  gateway.sendAppServerNotification("turn/started", { threadId: listed.id, turn: turn("third", "inProgress", []) });
+  await page.getByTestId("composer-interrupt").waitFor();
+  await shoot(pixels[1]);
+  gateway.sendAppServerNotification("turn/completed", { threadId: listed.id, turn: turn("third", "completed", []) });
+  await page.waitForFunction(() => document.querySelector('[data-testid="answer-document"] [data-testid="answer-image"] img')?.naturalWidth === 90);
   assert.equal(await body.evaluate((element) => element.scrollTop), 200);
   console.log("PASS the document is read again when the turn ends, and the place stays");
 

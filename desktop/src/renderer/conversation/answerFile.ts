@@ -25,7 +25,7 @@ export const documentText = (text: string): string => text.replace(/^\uFEFF?---\
 export const fullPath = (folder: string, path: string): string => /^(?:[A-Za-z]:)?[\\/]/.test(path) ? path : `${folder}/${path}`;
 
 /** 파일이 이 PC 에 없는 곳(원격 대화, dot, 이슈 본문)에서는 null 이다. */
-export const AnswerFilesContext = createContext<{ folder: string; files: AnswerFiles } | null>(null);
+export const AnswerFilesContext = createContext<{ folder: string; files: AnswerFiles; revision?: unknown } | null>(null);
 
 /** 링크가 가리키는 파일과 줄이다. 웹 주소, 다른 프로토콜, 네트워크 경로, 글 안의 위치는 null 이다. */
 export function answerFile(href: string | undefined): AnswerFile | null {
