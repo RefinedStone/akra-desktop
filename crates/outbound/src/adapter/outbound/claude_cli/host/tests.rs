@@ -914,8 +914,17 @@ async fn a_conversation_that_is_open_in_a_terminal_refuses_a_turn() {
     let message = refused["error"]["message"].as_str().unwrap();
     assert!(message.contains("열려 있습니다"), "{message}");
     assert!(!host.upstream.has_pending_work());
+    let read = json!({ "threadId": thread_id });
+    let opened = request(&mut client, "thread/read", read.clone()).await;
+    assert_eq!(
+        opened["result"]["thread"]["akraOpenPid"],
+        std::process::id()
+    );
 
     std::fs::remove_file(entry).unwrap();
+    let closed = request(&mut client, "thread/read", read).await;
+    assert_schema("ThreadReadResponse", &closed["result"]);
+    assert_eq!(closed["result"]["thread"]["akraOpenPid"], Value::Null);
     start_turn(&mut client, &thread_id, "hi").await;
     let ended = until_turn_ends(&mut client).await;
     assert_eq!(ended_turn(&ended)["status"], "completed");
