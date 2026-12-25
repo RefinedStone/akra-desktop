@@ -87,8 +87,9 @@ body {
   gap: var(--space-2);
 }
 
+/* 빈 알림은 숨기지 않고 간격만 없앤다. 숨기면 화면 읽기가 첫 결과를 알리지 못한다. */
 .vault-restore section > p:empty {
-  display: none;
+  margin-top: calc(-1 * var(--space-2));
 }
 
 .vault-restore section > p[role="status"] {
