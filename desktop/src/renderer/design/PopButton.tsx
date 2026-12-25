@@ -1,7 +1,9 @@
-// 누르면 위에 작은 창이 뜨는 단추이다. 밖을 누르거나 Escape 를 누르면 닫힌다. 닫으면 내용은 사라진다.
+// 누르면 위에 작은 창이 뜨는 단추이다. 위에 자리가 모자라고 아래가 더 넓으면 아래에 뜬다. 밖을 누르거나 Escape 를 누르면 닫힌다. 닫으면 내용은 사라진다.
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 const EDGE_PX = 8;
+/** `.pop-panel` 이 단추에서 떨어진 거리이다. */
+const GAP_PX = 6;
 
 export function PopButton({ label, title, testId, className = "chip-button", disabled, children }: {
   label: ReactNode; title: string; testId: string; className?: string; disabled?: boolean; children(close: () => void): ReactNode;
@@ -38,6 +40,18 @@ export function PopButton({ label, title, testId, className = "chip-button", dis
     if (!open || !panel.current || !bounds) return;
     const over = panel.current.getBoundingClientRect().right - (bounds.right - EDGE_PX);
     if (over > 0) panel.current.style.left = `${-over}px`;
+  }, [open]);
+  // 본문 칸을 넘은 부분은 상단 막대에 가려 누를 수 없다. 창은 그 칸 안에서만 커지고, 넘치면 창 안에서 스크롤한다.
+  useLayoutEffect(() => {
+    if (!open || !panel.current || !button.current) return;
+    const area = panel.current.closest(".workspace-body")?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
+    const from = button.current.getBoundingClientRect();
+    const above = from.top - area.top, below = area.bottom - from.bottom;
+    const { style, currentCSSZoom } = panel.current;
+    const down = panel.current.getBoundingClientRect().height + GAP_PX > above && below > above;
+    if (down) Object.assign(style, { top: `calc(100% + ${GAP_PX}px)`, bottom: "auto" });
+    // 화면 좌표를 창에 걸린 배율로 나눈다.
+    style.maxHeight = `min(60vh, ${((down ? below : above) - GAP_PX - EDGE_PX) / (currentCSSZoom || 1)}px)`;
   }, [open]);
   return (
     <span className="picker" ref={root} onKeyDown={(event) => {
