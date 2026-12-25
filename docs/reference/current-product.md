@@ -875,7 +875,8 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   for a Claude conversation. The host waits for it at most 5 seconds after the answer, and the turn stays open for
   that time. The end of the Claude process can then take 5 more seconds.
 - The change panel, the commit graph, a new terminal, and the title in the top bar use the folder of the Claude
-  conversation on the screen. On the new-thread screen the graph and a new terminal use the chosen folder.
+  conversation on the screen. On the new-thread screen the graph and a new terminal use the chosen folder. A running turn
+  of Codex or Claude in the same worktree blocks the Git operations of the graph.
 - Not available: model choice, images, steering, forks, line feedback from the change panel, the Akra review of the PR,
   and the cleanup offer after a merge. The Akra and issue panels stay with the last Codex conversation.
 - Tests use a fake `claude`, as above.
@@ -1121,7 +1122,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   its threads. A remote thread opens read-only with `thread/read` and `thread/turns/list`. Desktop has no
   control that sends a turn, a resume, or an approval answer to a cloud thread; the user talks to a dot
   in the dot chat instead. The remote conversation
-  does not use the kernel, changes, documents, or terminal panels. Remote state stays in memory. A connection that the Gateway closes with `1008` is not
+  does not use the kernel, changes, documents, or terminal panels ([Claude](#claude-conversations) differs). Remote state stays in memory. A connection that the Gateway closes with `1008` is not
   retried; the section shows a login message when the reason is `cloud login rejected`. The command and
   the section appear only when the Gateway registers a remote host
   (`desktop/src/main/gatewayConnection.ts`, `desktop/src/renderer/session/`).

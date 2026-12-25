@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { _electron as electron } from "playwright-core";
 
+import { graphFixture } from "./fixtures/gitGraphGateway.mjs";
 import { clickTool } from "./fixtures/toolMenu.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -23,6 +24,7 @@ const recordedStart = messages.find((message) => message.id === recordedRequest.
 let thread = null;
 let terminalThreads = null;
 const graphFolders = [];
+const { handlers: graph } = graphFixture();
 const userData = realpathSync(mkdtempSync(join(tmpdir(), "akra-e2e-claude-")));
 // 터미널에서 만든 Claude 대화의 저장소이다. 파일 하나를 바꾸어 두었다.
 const repository = join(userData, "other-app");
@@ -38,11 +40,16 @@ const turnInputs = [];
 const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING, fake.THREAD_START_RECORDING], {
   hosts: [HOST],
+  ...graph,
+  gitGraph(params) {
+    graphFolders.push(params.cwd);
+    return graph.gitGraph(params);
+  },
   appServer(method, params) {
     // 첫 목록은 녹화가 답한다. 다시 읽기에만 터미널 대화를 준다.
     if (method === "thread/list" && terminalThreads) return { result: { data: terminalThreads, nextCursor: null } };
-    if (method === "akra/git/graph") graphFolders.push(params.cwd ?? params.workspace);
     const known = terminalThreads?.find(({ id }) => id === params.threadId);
+    if (known?.id === "claude-terminal-1") return null; // 열리지 않는 대화이다.
     if (known && method === "thread/resume") return { result: { ...recordedStart, cwd: known.cwd, model: "claude", thread: { ...known, turns: [
       { id: "turn-0", status: "completed", error: null, items: [
         { type: "fileChange", id: "f0", status: "completed", changes: [{ path: "a.txt", kind: { type: "update", move_path: null }, diff: "@@ -1 +1 @@\n-one\n+two\n" }] },
@@ -202,6 +209,31 @@ try {
   await clickTool(page, "git-graph-toggle");
   for (let tries = 0; graphFolders.length === 0 && tries < 50; tries += 1) await page.waitForTimeout(100);
   check("the graph reads the repository of Claude", graphFolders.length > 0 && graphFolders.every((folder) => folder === repository));
+
+  // Claude 가 일하는 동안에는 그 작업 트리의 HEAD 를 바꾸지 못한다. 계획은 볼 수 있다.
+  await page.getByTestId("git-graph-row").nth(3).click({ button: "right" });
+  await page.getByTestId("git-action-reset").click();
+  const run = page.getByTestId("git-plan-run");
+  await run.waitFor({ timeout: 10_000 });
+  check("a plan can run while Claude is idle", await run.isEnabled());
+  const working = { threadId: "claude-terminal-0", turn: { id: "turn-9", status: "inProgress", error: null, items: [] } };
+  gateway.sendAppServerNotification("turn/started", working, HOST);
+  await page.getByTestId("git-plan").getByText("턴이 실행 중입니다").waitFor({ timeout: 10_000 });
+  check("a running turn of Claude blocks the plan", await run.isDisabled());
+  gateway.sendAppServerNotification("turn/completed", { ...working, turn: { ...working.turn, status: "completed" } }, HOST);
+  await page.getByTestId("git-plan").getByText("턴이 실행 중입니다").waitFor({ state: "detached", timeout: 10_000 });
+  check("the plan can run again after the turn", await run.isEnabled());
+  await page.getByTestId("git-plan-cancel").click();
+
+  await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 1" }).click();
+  await page.getByTestId("gateway-info").getByText("Terminal 1", { exact: true }).waitFor({ timeout: 10_000 });
+  await page.getByTestId("terminal-toggle").click();
+  await page.getByTestId("terminal-add").click();
+  for (let tries = 0; (await app.evaluate(() => globalThis.terminals.length)) === 1 && tries < 50; tries += 1) await page.waitForTimeout(100);
+  check("a terminal opens in the folder of a conversation that is not read yet", JSON.stringify(await app.evaluate(() => globalThis.terminals)) === JSON.stringify([repository, repository]));
+  await page.getByTestId("terminal-toggle").click();
+  await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).click();
+  await page.getByText("Changed a.txt").waitFor({ timeout: 10_000 });
 
   await clickTool(page, "review-toggle");
   await tree.locator('[data-git-path="a.txt"]').waitFor({ timeout: 10_000 });
