@@ -446,13 +446,6 @@ where
                                 use crate::application::port::inbound::conversation_auxiliary_port::MAX_FRAME_BYTES;
                                 let reply = if !is_local {
                                     Some(provider_credentials::unavailable_response(id.clone()))
-                                } else if method == "akra/auxiliary/capabilities" {
-                                    let capabilities = services
-                                        .auxiliary
-                                        .as_ref()
-                                        .map(|service| service.capabilities())
-                                        .unwrap_or_default();
-                                    Some(serde_json::json!({"jsonrpc":"2.0","id":id,"result":capabilities}).to_string())
                                 } else if method == "akra/auxiliary/usage" {
                                     let valid =
                                         text.len() <= MAX_FRAME_BYTES
