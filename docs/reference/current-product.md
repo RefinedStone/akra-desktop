@@ -888,6 +888,8 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   to the draft.
 - PNG, JPEG, WebP, and GIF images go to Claude with the text (paste, drop, or the image button; at most 4). Images that a
   person sent from a terminal are also on the screen. The host keeps the images of its own turns in its store.
+- `@` finds a file in the folder of the Claude conversation, and a dropped file becomes its path in the text, as with
+  Codex. The local Codex app-server does the search.
 - The sidebar marks a Claude conversation like a Codex one: working, waiting for an approval, failed, not read. An OS
   notification tells of an approval, a failure, and the end of a turn; a click opens the conversation. A working
   Claude turn also keeps the computer awake when that setting is on.

@@ -7,7 +7,8 @@ import { flushSync } from "react-dom";
 import type { CommandId, CommandSpec } from "../../shared/commands";
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
 import { Icon } from "../design/icons";
-import { ConversationStoreContext, openThreadCwd, useConversationStore, useDesktopStore } from "../session/desktopStore";
+import { ConversationStoreContext, useConversationStore, useDesktopStore } from "../session/desktopStore";
+import { localThreadCwd } from "../session/localConversation";
 import type { NextPromptController, PromptSnapshot, PromptSource } from "../session/nextPrompt";
 import { HOME_DRAFT, migrateThreadDraft, MOD_KEY, setDraft as setDraftFor, useUiStore } from "../session/uiStore";
 import { currentFileTarget, type ManifestRequest } from "./attachmentSource";
@@ -264,8 +265,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
       setError("대화를 여는 중입니다. 잠시 후 다시 붙이세요.");
       return;
     }
-    // 경로는 이 컴퓨터의 것이다. 원격 대화에는 넣지 않는다.
-    if (remoteDraftKey) attachImages(legacyKey, files, setError);
+    if (!takesPaths) attachImages(legacyKey, files, setError);
     else void takeFiles(files);
   };
   /** 이미지는 붙이고, 다른 파일과 폴더는 경로를 글에 넣는다. */
@@ -276,7 +276,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     if (paths.length === 0) return;
     const written = useUiStore.getState().drafts[draftKey] ?? "";
     const next = insertPaths(written, input.current?.selectionStart ?? written.length, paths,
-      home ? useUiStore.getState().homeCwd : openThreadCwd(useDesktopStore.getState()));
+      home ? useUiStore.getState().homeCwd : localThreadCwd());
     flushSync(() => setDraft(next.text));
     input.current?.focus();
     input.current?.setSelectionRange(next.caret, next.caret);
@@ -284,6 +284,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   const attachRef = useRef(attachFiles);
   attachRef.current = attachFiles;
   const [dropping, setDropping] = useState(false);
+  // 경로는 이 PC 의 것이다. 파일이 다른 곳에 있는 원격 대화에는 넣지 않는다.
+  const takesPaths = !remoteDraftKey || !!actions.searchFiles;
   // 대화 창 어디에 놓아도 이 입력창에 붙는다. 터미널, 오른쪽 패널, 앞에 뜬 창, 옆 칸의 다른 대화는 제외한다.
   useEffect(() => {
     const accepts = (event: DragEvent) => event.dataTransfer?.types.includes("Files")
@@ -653,7 +655,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
         {editor && inProgress && !writerElsewhere && <button type="button" className="button" disabled={!connected || sending}
           onClick={() => void run(actions.interrupt)} data-testid="composer-interrupt">진행 중인 턴 중단</button>}
         {!editor && <div className="composer">
-          {dropping && <p className="composer-drop" data-testid="composer-drop">{remoteDraftKey ? "놓으면 이미지를 붙입니다" : "놓으면 이미지는 붙이고, 다른 파일은 경로를 글에 넣습니다"}</p>}
+          {dropping && <p className="composer-drop" data-testid="composer-drop">{!takesPaths ? "놓으면 이미지를 붙입니다" : "놓으면 이미지는 붙이고, 다른 파일은 경로를 글에 넣습니다"}</p>}
           {nextTurn && <div data-agent-deny style={{ display: "contents" }}><NextTurnNotice key={nextTurn.threadId} {...nextTurn} /></div>}
           {fileCards}
           {visibleSlash && (
