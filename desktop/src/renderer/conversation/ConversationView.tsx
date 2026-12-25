@@ -31,7 +31,7 @@ import { memoryOnLeave, newContentTurnId, restoreStep } from "./newContent";
 import { diffFileFromChange } from "./diff";
 import { DiffFileList } from "./DiffView";
 import { TurnChanges } from "./TurnChanges";
-import { findTurns, matchRanges } from "./find";
+import { findNeedle, findTurns, matchRanges, oneLine } from "./find";
 import { ItemView } from "./ItemView";
 import { Slot } from "../slots";
 import { Picture } from "../design/Picture";
@@ -479,20 +479,41 @@ const FIND_CURRENT = "akra-find-current";
 /** 찾은 글자의 자리가 멈추기를 기다리는 최대 프레임이다 (약 0.5초). */
 const REVEAL_FRAMES = 30;
 
-/** `root` 안의 사용자 글과 에이전트 답에서 `needle`(소문자)이 있는 자리이다. 단추의 글은 뺀다. */
+/** 한 덩어리의 글을 담는 요소이다. 굵은 글, 코드, 링크는 그 안에서 노드를 나눌 뿐이다. */
+const TEXT_BLOCK = "p, li, h1, h2, h3, h4, h5, h6, th, td, pre, div";
+
+/** `root` 안의 사용자 글과 에이전트 답에서 `needle` 이 있는 자리이다. 여러 노드에 걸쳐도 찾는다. 단추의 글은 뺀다. */
 function findRanges(root: HTMLElement, needle: string): Range[] {
   const ranges: Range[] = [];
-  for (const message of root.querySelectorAll(".user-message, .agent-message")) {
-    const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (node.parentElement?.closest("button")) continue;
-      for (const { start, end } of matchRanges(node.nodeValue ?? "", needle)) {
+  let nodes: Node[] = [];
+  const search = () => {
+    const text = oneLine(nodes.map((node) => node.nodeValue).join(""));
+    if (text.toLowerCase().includes(needle)) {
+      for (const { start, end } of matchRanges(text, needle)) {
         const range = document.createRange();
-        range.setStart(node, start);
-        range.setEnd(node, end);
+        let from = 0;
+        for (const node of nodes) {
+          const to = from + node.nodeValue!.length;
+          if (start >= from && start < to) range.setStart(node, start - from);
+          if (end > from && end <= to) range.setEnd(node, end - from);
+          from = to;
+        }
         ranges.push(range);
       }
     }
+    nodes = [];
+  };
+  for (const message of root.querySelectorAll(".user-message, .agent-message")) {
+    const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT);
+    let block: Element | null | undefined;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.parentElement?.closest("button")) continue;
+      const own = node.parentElement?.closest(TEXT_BLOCK);
+      if (own !== block) search();
+      block = own;
+      nodes.push(node);
+    }
+    search();
   }
   return ranges;
 }
@@ -877,7 +898,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   // 그릴 때마다 표시를 다시 만든다: 스크롤하면 그려진 턴이 바뀐다. 찾기 막대가 열려 있을 때만 일한다.
   useLayoutEffect(() => {
     if (typeof CSS === "undefined" || !("highlights" in CSS)) return;
-    const needle = query.trim().toLowerCase();
+    const needle = findNeedle(query);
     const root = scrollRef.current;
     foundRange.current = null;
     if (!findOpen || needle.length === 0 || !root) {
