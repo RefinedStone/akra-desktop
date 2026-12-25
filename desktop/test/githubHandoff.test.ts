@@ -46,6 +46,9 @@ describe("GitHub delivery handoff", () => {
     // 명령이 아닌 단계가 실패하면 그 오류까지이다.
     expect(failureExcerpt(logged("##[group]Run actions/download-artifact@v4", "##[error]Unable to find an artifact", ...cleanup)))
       .toBe("##[group]Run actions/download-artifact@v4\n##[error]Unable to find an artifact");
+    // 뒤의 정리 단계도 실패할 수 있다. 처음 실패한 단계가 원인이다.
+    expect(failureExcerpt(logged("##[group]Run actions/download-artifact@v4", "##[error]Unable to find an artifact", "##[group]Run ./report.sh", "no report", "##[error]Process completed with exit code 2.", ...cleanup)))
+      .toBe("##[group]Run actions/download-artifact@v4\n##[error]Unable to find an artifact");
   });
 
   it("puts a failed Node test that is far from the end first", () => {
@@ -54,6 +57,12 @@ describe("GitHub delivery handoff", () => {
     expect(text).toHaveLength(6_000);
     expect(text.startsWith("not ok 1 - reads the list\n  ---\n  error: 'expected 1'\n  ...\n…(생략)\n")).toBe(true);
     expect(text.endsWith("ok 901 - passes\n# fail 1\n##[error]Process completed with exit code 1.")).toBe(true);
+    // 실패의 이름은 자른 자리 앞에, 까닭은 뒤에 있어도 함께 남는다.
+    for (let filler = 5_880; filler < 6_000; filler += 10) {
+      const split = failureExcerpt(logged("##[group]Run npm test", "ok 1 - passes", "not ok 2 - reads the list", "  ---", "  error: 'expected 1'", "  ...", `ok 3 - ${"x".repeat(filler)}`));
+      expect(split).toMatch(/not ok 2 - reads the list\n {2}---\n {2}error: 'expected 1'/);
+      expect(split.length).toBeLessThanOrEqual(6_000);
+    }
   });
 
   it("rejects wrong checks and PR heads before returning material", async () => {

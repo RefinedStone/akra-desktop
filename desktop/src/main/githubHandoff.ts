@@ -114,14 +114,17 @@ export async function readFailedChecks(prUrl: unknown, headOid: unknown, run: Gh
 export function failureExcerpt(log: string): string {
   // 줄마다 작업, 단계, 시각이 붙어 있고, 색을 바꾸는 글자는 `^[` 로 적혀 있다.
   const text = cleanText(log).replace(/^[^\t\n]*\t[^\t\n]*\t(?:\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?)?/gm, "").replace(/\^\[\[[\d;]*m/g, "");
-  const failure = /^##\[error\]Process completed with exit code .*$/m.exec(text) ?? /^##\[error\].*$/m.exec(text);
-  const before = failure ? text.slice(0, failure.index + failure[0].length) : text;
-  const step = before.slice(before.lastIndexOf("\n##[group]Run ") + 1).trim();
+  const error = text.search(/^##\[error\]/m);
+  const next = error < 0 ? -1 : text.indexOf("\n##[group]Run ", error);
+  const failing = text.slice(error < 0 ? 0 : text.lastIndexOf("\n##[group]Run ", error) + 1, next < 0 ? undefined : next);
+  // 이 단계의 마지막 오류 줄까지이다. 마지막 단계이면 그 뒤에 정리의 기록이 이어진다.
+  const stop = error < 0 ? -1 : failing.indexOf("\n", failing.lastIndexOf("\n##[error]") + 1);
+  const step = (stop < 0 ? failing : failing.slice(0, stop)).trim();
   const end = (length: number) => step.slice(-length).replace(/^[\udc00-\udfff]/, "");
   if (step.length <= LOG_CHARS) return step;
   // Node 의 시험(TAP)은 실패한 시험을 끝에 다시 적지 않는다.
-  const failed = /^ *not ok .*(?:\n(?! *(?:not )?ok ).*){0,40}/m.exec(step.slice(0, -LOG_CHARS));
-  const head = failed ? failed[0].slice(0, FAILED_TEST_CHARS) + "\n…(생략)\n" : "";
+  const failed = /^ *not ok .*(?:\n(?! *(?:not )?ok ).*){0,40}/m.exec(step);
+  const head = failed && failed.index < step.length - LOG_CHARS ? failed[0].slice(0, FAILED_TEST_CHARS).replace(/[\ud800-\udbff]$/, "") + "\n…(생략)\n" : "";
   return head + end(LOG_CHARS - head.length);
 }
 
