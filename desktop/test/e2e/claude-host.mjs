@@ -122,7 +122,7 @@ try {
   const section = page.locator(`[data-testid="remote-host"][data-host="${HOST}"]`);
   await section.getByTestId("remote-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 15_000 });
   terminalThreads = Array.from({ length: 12 }, (_, index) => ({
-    ...recordedStart.thread, id: `claude-terminal-${index}`, sessionId: `session-${index}`, name: `Terminal ${index}`, cwd: repository, updatedAt: 2_000_000_000 - index, turns: [],
+    ...recordedStart.thread, id: `claude-terminal-${index}`, sessionId: `old-${index}`, preview: `Terminal ${index}`, name: `Terminal ${index}`, cwd: repository, updatedAt: 2_000_000_000 - index, turns: [],
   }));
   await section.getByTestId("remote-reload").click();
   await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).waitFor({ timeout: 10_000 });
@@ -143,9 +143,12 @@ try {
   await page.keyboard.press("Escape");
   check("the tooltip has the whole title and the folder", await claudeRow("Terminal 3").getAttribute("title") === `Terminal 3\n${repository}`);
   check("Escape gives the focus back to the row", await claudeRow("Terminal 3").evaluate((element) => element === document.activeElement));
+  // 첫 턴이 세션을 바꾸므로 목록의 값이 아니라 지금 읽은 값을 복사한다.
+  session = "now-3";
   await fromMenu("Terminal 3", "copy-id");
+  await page.waitForFunction(() => window.copied.length === 1);
   await fromMenu("Terminal 3", "copy-path");
-  check("the copied id is the one that claude --resume takes", JSON.stringify(await page.evaluate(() => window.copied)) === JSON.stringify(["session-3", repository]));
+  check("the copied id is the session that the host has now", JSON.stringify(await page.evaluate(() => window.copied)) === JSON.stringify(["now-3", repository]));
   await fromMenu("Terminal 3", "unread");
   await claudeRow("Terminal 3").getByRole("img", { name: "읽지 않음" }).waitFor({ timeout: 10_000 });
   await fromMenu("Terminal 3", "pin");
@@ -300,6 +303,11 @@ try {
   await task.getByRole("button").first().click();
   const bar = await page.getByTestId("gateway-info").innerText();
   check("the top bar names the folder, the conversation, and the branch of Claude", ["other-app", "Terminal 0", "claude-work"].every((text) => bar.includes(text)));
+  await fromMenu("Terminal 0", "unread");
+  await claudeRow("Terminal 0").getByRole("img", { name: "읽지 않음" }).waitFor({ timeout: 10_000 });
+  await claudeRow("Terminal 0").click();
+  await claudeRow("Terminal 0").getByRole("img", { name: "읽지 않음" }).waitFor({ state: "detached", timeout: 10_000 });
+  check("a click on the open conversation marks it as read", true);
   check("a conversation of Claude has no fork button", (await page.getByTestId("thread-fork").count()) === 0);
   await page.getByRole("button", { name: "변경 검토", exact: true }).click();
   const tree = page.getByTestId("working-tree");

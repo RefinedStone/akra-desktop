@@ -38,6 +38,8 @@ export interface ThreadMenuProps {
     onArchive(): void;
   };
   onOpenFolder(): void;
+  /** 복사할 id 가 스레드의 id 가 아닐 때만 있다. */
+  onCopyId?(): void;
   onClose(): void;
 }
 
@@ -45,7 +47,7 @@ function copy(text: string): void {
   void navigator.clipboard.writeText(text).catch(() => undefined);
 }
 
-export function ThreadMenu({ thread, folder, position, pinned, onTogglePin, onMarkUnread, codex, onOpenFolder, onClose }: ThreadMenuProps) {
+export function ThreadMenu({ thread, folder, position, pinned, onTogglePin, onMarkUnread, codex, onOpenFolder, onCopyId, onClose }: ThreadMenuProps) {
   const menu = useRef<HTMLUListElement>(null);
   const fitted = useFittedMenuPosition(menu, position);
   useMenuDismissal(menu, onClose);
@@ -77,7 +79,7 @@ export function ThreadMenu({ thread, folder, position, pinned, onTogglePin, onMa
       {item("폴더 열기", onOpenFolder, { testId: "thread-menu-open-folder" })}
       {item("경로 복사", () => copy(folder), { testId: "thread-menu-copy-path" })}
       {thread.branch && item("브랜치 복사", () => copy(thread.branch!), { testId: "thread-menu-copy-branch" })}
-      {item("ID 복사", () => copy(codex ? thread.id : thread.sessionId ?? thread.id), { testId: "thread-menu-copy-id" })}
+      {item("ID 복사", onCopyId ?? (() => copy(thread.id)), { testId: "thread-menu-copy-id" })}
     </ul>
   );
 }

@@ -129,7 +129,6 @@ export function isAgentThreadSource(threadSource: string | null | undefined): bo
 function workspaceThread(thread: Thread, title: string): WorkspaceThread {
   return {
     id: thread.id,
-    ...(thread.sessionId && thread.sessionId !== thread.id ? { sessionId: thread.sessionId } : {}),
     title,
     updatedAt: thread.updatedAt,
     branch: thread.gitInfo?.branch ?? null,
