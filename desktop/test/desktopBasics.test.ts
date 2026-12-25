@@ -214,7 +214,7 @@ describe("composer keys", () => {
 describe("attention events", () => {
   type Source = Parameters<typeof attentionEvents>[0];
   const connected = { phase: "connected", endpoint: "" } as DesktopState["connection"];
-  const state = (fields: Partial<Source>): Source => ({ connection: connected, activeThreadIds: [], activeRefills: 0, pendingApprovals: [], folders: [], ...fields });
+  const state = (fields: Partial<Source>): Source => ({ connection: connected, activeThreadIds: [], activeRefills: 0, pendingApprovals: [], questionIds: {}, folders: [], ...fields });
   const approval = (requestId: number, threadId: string) => ({ requestId, threadId }) as unknown as PendingApproval;
 
   it("reports a finished turn, a failed turn and a new approval request", () => {
@@ -224,6 +224,13 @@ describe("attention events", () => {
       { kind: "failed", threadId: "b" },
     ]);
     expect(attentionEvents(state({ pendingApprovals: [approval(1, "a")] }), state({ pendingApprovals: [approval(1, "a"), approval(2, "b")] }))).toEqual([{ kind: "approval", threadId: "b" }]);
+  });
+
+  it("reports each question once, also in a thread that already has one", () => {
+    const asked = state({ questionIds: { a: ["ask-1"] } });
+    expect(attentionEvents(state({}), asked)).toEqual([{ kind: "question", threadId: "a" }]);
+    expect(attentionEvents(asked, state({ questionIds: { a: ["ask-1", "ask-2"] } }))).toEqual([{ kind: "question", threadId: "a" }]);
+    expect(attentionEvents(asked, state({ questionIds: { a: [] } }))).toEqual([]);
   });
 
   it("stays silent while the connection is not up on both sides", () => {

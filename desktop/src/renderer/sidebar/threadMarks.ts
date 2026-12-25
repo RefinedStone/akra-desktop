@@ -8,5 +8,6 @@ export function useThreadMarks(): ThreadMarkSource {
   const unreadThreadIds = useDesktopStore((state) => state.unreadThreadIds);
   const pendingApprovals = useDesktopStore((state) => state.pendingApprovals);
   const askThreadIds = useDesktopStore((state) => state.askThreadIds);
-  return useMemo(() => ({ activeThreadIds, unreadThreadIds, pendingApprovals, askThreadIds }), [activeThreadIds, unreadThreadIds, pendingApprovals, askThreadIds]);
+  const questionIds = useDesktopStore((state) => state.questionIds);
+  return useMemo(() => ({ activeThreadIds, unreadThreadIds, pendingApprovals, askThreadIds, questionIds }), [activeThreadIds, unreadThreadIds, pendingApprovals, askThreadIds, questionIds]);
 }

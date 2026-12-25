@@ -6,6 +6,7 @@ import { create } from "zustand";
 import { type ConnectionState, isRemoteHostId } from "../../shared/bridge";
 import type { PendingApproval } from "../conversation/approvals";
 import { type Steer, waitingSteers } from "../conversation/steers";
+import { openQuestions } from "../conversation/asyncQuestions";
 import type { Transcript } from "../conversation/transcript";
 import { EMPTY_KERNEL_VIEW, type KernelView } from "../kernel/kernelConnection";
 import type { CodexVersionCheck } from "./codexVersion";
@@ -223,6 +224,8 @@ export interface DesktopState {
   showAnswer: boolean;
   /** 보이는 창이 없을 때 모델이 폼으로 물은 스레드 id 이다 (plan 36 §5.7). 이 창의 메모리에만 있다. 스레드를 열면 빠진다. */
   askThreadIds: string[];
+  /** 모델이 일하면서 물었고 아직 답하지 않은 질문의 id 이다 (스레드 id 가 열쇠). 이 창의 메모리에만 있다. 스레드를 열어도 답할 때까지 남는다. */
+  questionIds: Readonly<Record<string, readonly string[]>>;
   /** 열린 스레드의 대화가 화면에 있다. 새 스레드 화면이나 현황판을 보는 동안은 false 이다. */
   threadVisible: boolean;
   openThreadId: string | null;
@@ -251,6 +254,7 @@ export interface DesktopState {
   readThread(threadId: string): void;
   setOpenThread(threadId: string | null): void;
   markAsked(threadId: string): void;
+  updateQuestions(threadId: string, update: (waiting: readonly string[]) => readonly string[]): void;
   setTranscript(transcript: Transcript | null, error?: string | null): void;
   updateTranscript(update: (transcript: Transcript) => Transcript): void;
   setWriterElsewhere(writerElsewhere: boolean): void;
@@ -306,7 +310,7 @@ export function openThreadTitle(state: Pick<DesktopState, "folders" | "openThrea
     ?? state.folders.flatMap(({ threads }) => threads).find(({ id }) => id === state.openThreadId)?.title ?? null;
 }
 
-const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((set) => ({
+const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((set, get) => ({
   sourceHost,
   connection: null,
   blockedBy: null,
@@ -319,6 +323,7 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
   unreadThreadIds: [],
   showAnswer: false,
   askThreadIds: [],
+  questionIds: {},
   threadVisible: true,
   openThreadId: null,
   transcript: null,
@@ -365,7 +370,17 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
   markAsked: (threadId) =>
     set((state) => (state.askThreadIds.includes(threadId) || (state.threadVisible && state.openThreadId === threadId)
       ? {} : { askThreadIds: [...state.askThreadIds, threadId] })),
-  setTranscript: (transcript, transcriptError = null) => set({ transcript, transcriptError }),
+  updateQuestions: (threadId, update) => set((state) => {
+    const waiting = state.questionIds[threadId] ?? [], next = update(waiting);
+    return next === waiting || next.length + waiting.length === 0 ? {} : { questionIds: { ...state.questionIds, [threadId]: next } };
+  }),
+  setTranscript: (transcript, transcriptError = null) => {
+    set({ transcript, transcriptError });
+    // 접속이 끊긴 동안 다른 앱에서 답했을 수 있다.
+    if (!transcript) return;
+    const open = openQuestions(transcript.turns.at(-1)?.items ?? [], []).map(({ id }) => id);
+    get().updateQuestions(transcript.threadId, (waiting) => waiting.filter((id) => open.includes(id)));
+  },
   updateTranscript: (update) =>
     set((state) => (state.transcript ? { transcript: update(state.transcript) } : {})),
   setWriterElsewhere: (writerElsewhere) => set({ writerElsewhere }),
@@ -453,6 +468,7 @@ export type SessionStore = Pick<
   | "setThreadActive"
   | "setActiveThreads"
   | "setThreadFailed"
+  | "updateQuestions"
   | "setOpenThread"
   | "setTranscript"
   | "updateTranscript"
@@ -491,6 +507,7 @@ export function desktopSessionStore(store: DesktopStore = useDesktopStore): Sess
     setThreadActive: state.setThreadActive,
     setActiveThreads: state.setActiveThreads,
     setThreadFailed: state.setThreadFailed,
+    updateQuestions: state.updateQuestions,
     setOpenThread: state.setOpenThread,
     setTranscript: state.setTranscript,
     updateTranscript: state.updateTranscript,

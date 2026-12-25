@@ -152,6 +152,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     setSessionError: () => undefined,
     setThreadActive: () => undefined,
     setThreadFailed: () => undefined,
+    updateQuestions: () => undefined,
     setActiveThreads: (threadIds) => Object.assign(state, { activeThreadIds: threadIds }),
     setOpenThread: (openThreadId) => Object.assign(state, { openThreadId, transcript: null, writerElsewhere: false }),
     setTranscript: (transcript, transcriptError = null) => Object.assign(state, { transcript, transcriptError }),

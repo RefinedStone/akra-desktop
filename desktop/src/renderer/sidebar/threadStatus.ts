@@ -3,12 +3,17 @@ import type { DesktopState, WorkspaceFolder, WorkspaceThread } from "../session/
 
 export type ThreadMark = "approval" | "question" | "running" | "failed" | "unread" | "idle";
 
-export type ThreadMarkSource = Pick<DesktopState, "activeThreadIds" | "unreadThreadIds" | "pendingApprovals"> & { askThreadIds?: readonly string[] };
+export type ThreadMarkSource = Pick<DesktopState, "activeThreadIds" | "unreadThreadIds" | "pendingApprovals"> & Partial<Pick<DesktopState, "askThreadIds" | "questionIds">>;
+
+/** 모델이 물었고 아직 답하지 않았다. */
+export function asksPerson(threadId: string, source: ThreadMarkSource): boolean {
+  return !!source.askThreadIds?.includes(threadId) || !!source.questionIds?.[threadId]?.length;
+}
 
 /** 사용자가 먼저 봐야 하는 것이 앞이다: 승인 대기, 모델의 물음, 진행 중, 실패, 읽지 않음. */
 export function threadMark(thread: WorkspaceThread, source: ThreadMarkSource): ThreadMark {
   if (source.pendingApprovals.some((approval) => approval.threadId === thread.id)) return "approval";
-  if (source.askThreadIds?.includes(thread.id)) return "question";
+  if (asksPerson(thread.id, source)) return "question";
   if (source.activeThreadIds.includes(thread.id)) return "running";
   if (thread.failed) return "failed";
   if (source.unreadThreadIds.includes(thread.id)) return "unread";

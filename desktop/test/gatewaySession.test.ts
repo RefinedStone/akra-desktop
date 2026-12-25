@@ -207,6 +207,7 @@ function sessionStore() {
       snapshot.activeThreadIds = threadIds;
     },
     setThreadFailed: () => undefined,
+    updateQuestions: () => undefined,
     setThreadActive: (threadId, active) => {
       const others = (snapshot.activeThreadIds ?? []).filter((id) => id !== threadId);
       snapshot.activeThreadIds = active ? [...others, threadId] : others;
