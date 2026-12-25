@@ -2,6 +2,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import type { WorkspaceFolder, WorkspaceThread } from "../session/desktopStore";
+import { useMenuDismissal } from "../views/menuDismissal";
 import { useFittedMenuPosition } from "../views/menuPosition";
 
 /** 스레드에 대한 요청이다. App 이 열린 세션으로 보낸다. */
@@ -45,23 +46,8 @@ function copy(text: string): void {
 export function ThreadMenu({ thread, candidate, folder, running, many, onChoose, canSuggestTitle, position, pinned, onTogglePin, onMarkUnread, onRename, onSuggestTitle, onArchive, onOpenFolder, onClose }: ThreadMenuProps) {
   const menu = useRef<HTMLUListElement>(null);
   const fitted = useFittedMenuPosition(menu, position);
-  useEffect(() => {
-    menu.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
-    const close = (event: Event) => {
-      if (event instanceof KeyboardEvent ? event.key !== "Escape" : menu.current?.contains(event.target as Node)) return;
-      // 이 Esc 는 메뉴만 닫는다. 뒤에 열린 찾기 막대는 다음 Esc 가 닫는다.
-      if (event instanceof KeyboardEvent) event.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("pointerdown", close, true);
-    window.addEventListener("keydown", close, true);
-    window.addEventListener("blur", onClose);
-    return () => {
-      window.removeEventListener("pointerdown", close, true);
-      window.removeEventListener("keydown", close, true);
-      window.removeEventListener("blur", onClose);
-    };
-  }, [onClose]);
+  useMenuDismissal(menu, onClose);
+  useEffect(() => { menu.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(); }, []);
   const item = (label: string, action: () => void, options: { disabled?: boolean; title?: string; testId?: string } = {}) => (
     <li>
       <button type="button" role="menuitem" disabled={options.disabled} title={options.title} data-testid={options.testId}
