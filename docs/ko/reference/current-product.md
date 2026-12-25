@@ -99,7 +99,7 @@ process 계약을 몰래 바꾸지 못하도록 project는 app-server 설정에�
 
 Codex 탐색은 spawn 전에 absolute launcher, native interpreter, canonical package script를 계속
 고정합니다. Ownership, ACL, repository boundary trust 실패는 기본적으로 startup을 막지 않으며,
-Akra는 이 실패를 표시하지 않습니다. Launcher shape, native format, absolute path, package target
+Akra는 이 실패를 진단 추적(`AKRA_TRACE`)에만 적습니다. Launcher shape, native format, absolute path, package target
 검증은 유지합니다.
 Mutation 권한이 있는 principal은 permissive하게 허용된 path를 spawn 전에 교체할 수 있습니다.
 `AKRA_REQUIRE_TRUSTED_CODEX_EXECUTABLE=1`을 설정하면 이 노출을 차단하는 기존 strict fail-closed

@@ -44,7 +44,6 @@ lines.on('line', line => {
             script.into_os_string(),
             if stall { "stall" } else { "healthy" }.into(),
         ],
-        trust_warning: None,
     };
     (HubAppServerSession::open(&command, &home).unwrap(), home)
 }

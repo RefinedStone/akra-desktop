@@ -21,7 +21,6 @@ fn hub_environment_subprocess_helper() {
         program: node.clone(),
         source_executable: node,
         prefix_args: vec![home.join("fake-app-server.cjs").into_os_string()],
-        trust_warning: None,
     };
     let mut session = HubAppServerSession::open(&command, &home).unwrap();
     let actual = session

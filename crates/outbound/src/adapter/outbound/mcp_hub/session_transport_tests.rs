@@ -54,7 +54,6 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         program: node.clone(),
         source_executable: node,
         prefix_args: vec![script.into_os_string()],
-        trust_warning: None,
     };
     (HubAppServerSession::open(&command, &home).unwrap(), home)
 }
