@@ -35,7 +35,9 @@ let prepared;
 let sentMessage;
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.BASIC_RECORDING], {
   gitGraph: () => ({repository: true, head, rows: [], refs: [
-    {name: "main", kind: "local_branch", target: head, head: true},
+    {name: `agent/${"long-name-".repeat(14)}`, kind: "local_branch", target: head},
+    {name: "work", kind: "local_branch", target: head, head: true},
+    {name: "origin/dev", kind: "remote_branch", target: head},
     {name: "origin/feature", kind: "remote_branch", target: branchCommit},
   ]}),
   appServer(method, params) {
@@ -160,6 +162,13 @@ try {
   const branch = page.getByRole("combobox", {name:"기준 브랜치"});
   assert.equal(await branch.count(),0);
   await page.getByRole("combobox", {name:"작업 위치"}).selectOption("isolated");
+  // 지금 브랜치의 이름이 보이고, 대개 고르는 기준이 먼저 온다. 긴 이름이 칸을 넓히지 않는다.
+  await branch.locator("optgroup").first().waitFor({state:"attached"});
+  assert.equal(await branch.locator("option:checked").textContent(), "현재 브랜치 · work");
+  assert.deepEqual(await branch.locator("optgroup").evaluateAll(groups => groups.map(group => [group.label, group.children.length])),
+    [["자주 쓰는 기준", 1], ["로컬 브랜치", 2], ["원격 브랜치", 1]]);
+  const wide = await page.getByTestId("home").evaluate(home => home.scrollWidth - home.clientWidth);
+  assert.ok(wide <= 0 && (await branch.boundingBox()).width <= 240, `a long branch name must not widen the form: ${wide}`);
   await branch.selectOption({label:"origin/feature"});
   const text = "Prepare the isolated fixture";
   await page.getByTestId("composer-input").fill(text);
