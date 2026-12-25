@@ -17,7 +17,7 @@ export function DotDock({ host, dotId, request, watchRoom, visible }: { host: st
   const room = dot?.messagingRoomId ?? null;
   const live = useStore((state) => (room ? state.dotLive[room] : undefined));
   const replies = useStore((state) => (room ? (state.dotRefreshes[room] ?? 0) : 0));
-  const [width, startResize] = useResizableWidth(400, MIN_DOCK_WIDTH, MAX_DOCK_WIDTH);
+  const [width, handle] = useResizableWidth("dot", 400, MIN_DOCK_WIDTH, MAX_DOCK_WIDTH);
   // dot 이 목록에서 빠지면 옆 칸을 닫는다.
   useEffect(() => {
     if (dot === null) closeDot();
@@ -25,7 +25,7 @@ export function DotDock({ host, dotId, request, watchRoom, visible }: { host: st
   if (dot === null) return null;
   return (
     <aside className="dot-dock" style={{ width }} aria-label={`${dot.displayName} 과의 대화`} data-testid="dot-dock">
-      <div className="resize-handle" onPointerDown={startResize} />
+      <div className="resize-handle" {...handle} />
       <DotChat
         key={dot.id}
         dot={dot}

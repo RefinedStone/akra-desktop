@@ -59,7 +59,7 @@ import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
 import { ConversationStoreContext, desktopSessionStore, openThreadCwd, openThreadTitle, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
-import { accountServiceHost, closeChat, closeDot, dotDraftKey, fitSideColumns, handOffToNewThread, isDotDockVisible, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openSettings, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleTerminal, useUiStore, visit } from "./session/uiStore";
+import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, handOffToNewThread, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openSettings, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
 import { branchLabel, folderName } from "./sidebar/threadStatus";
@@ -261,12 +261,11 @@ function ForkedFromBanner({ onOpenThread }: { onOpenThread(threadId: string): vo
   );
 }
 
-function TopBar({ goalVisible, tree, documentCount, changedDocumentCount, onNavigate, onFork, delegationEnabled, enabledExtensions, blog }: { goalVisible: boolean; tree: WorkingTree; documentCount: number | null; changedDocumentCount: number; onNavigate(delta: -1 | 1): void; onFork(): Promise<void>; enabledExtensions: string[]; delegationEnabled: boolean; blog: BlogActivity }) {
+function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumentCount, onNavigate, onFork, delegationEnabled, enabledExtensions, blog }: { sidebarShown: boolean; goalVisible: boolean; tree: WorkingTree; documentCount: number | null; changedDocumentCount: number; onNavigate(delta: -1 | 1): void; onFork(): Promise<void>; enabledExtensions: string[]; delegationEnabled: boolean; blog: BlogActivity }) {
   // 스레드 목록이 바뀌면 갈 수 있는 곳도 바뀐다.
   useDesktopStore((state) => state.folders);
   const canGoBack = useUiStore((state) => stepNav(state.nav, -1, navEntryExists) !== null);
   const canGoForward = useUiStore((state) => stepNav(state.nav, 1, navEntryExists) !== null);
-  const sidebarOpen = useUiStore((state) => state.sidebarOpen);
   const panel = useUiStore((state) => state.panel);
   const terminalOpen = useUiStore((state) => state.terminalOpen);
   const inThread = useUiStore((state) => state.view === "thread");
@@ -289,8 +288,8 @@ function TopBar({ goalVisible, tree, documentCount, changedDocumentCount, onNavi
   // `--zoom` 은 macOS 창 단추의 자리를 비우는 CSS 가 쓴다. 단추는 위 막대를 확대해도 같은 자리에 있다.
   const style = zoom === 1 ? undefined : ({ zoom, "--zoom": zoom } as React.CSSProperties);
   return (
-    <header className={sidebarOpen ? "top-bar" : "top-bar no-sidebar"} style={style} data-zoom-scope="topbar" data-testid="gateway-info">
-      <button type="button" className="icon-button" title={`사이드바 (${MOD_KEY}B)`} onClick={() => useUiStore.setState({ sidebarOpen: !sidebarOpen })}>
+    <header className={sidebarShown ? "top-bar" : "top-bar no-sidebar"} style={style} data-zoom-scope="topbar" data-testid="gateway-info">
+      <button type="button" className="icon-button" title={`사이드바 (${MOD_KEY}B)`} onClick={toggleSidebar} aria-expanded={sidebarShown} data-testid="sidebar-toggle">
         <Icon name="sidebar" />
       </button>
       <button type="button" className="icon-button" title={`뒤로 (${MOD_KEY}[)`} onClick={() => onNavigate(-1)} disabled={!canGoBack} data-testid="nav-back">
@@ -413,10 +412,10 @@ const MAX_PANEL_WIDTH = 900;
 
 function RightPanel({ goalVisible, panel, maximized, allowReviewSplit, delegationEnabled, enabledExtensions, children }: { goalVisible: boolean; panel: PanelId; maximized: boolean; allowReviewSplit: boolean; enabledExtensions: string[]; delegationEnabled: boolean; children: React.ReactNode }) {
   useReturnFocus(true);
-  const wide = useResizableWidth(520, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
+  const wide = useResizableWidth("panel", 520, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
   // 목표는 대화를 읽으면서 본다. 다른 패널보다 좁게 시작하고 폭도 따로 둔다.
-  const goal = useResizableWidth(400, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
-  const [width, startResize] = panel === "goal" ? goal : wide;
+  const goal = useResizableWidth("goal", 400, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
+  const [width, handle] = panel === "goal" ? goal : wide;
   const thread = useUiStore(s => s.view === "thread");
   const review = panel === "review" && thread;
   const layout = useUiStore(s => s.reviewLayout);
@@ -429,7 +428,7 @@ function RightPanel({ goalVisible, panel, maximized, allowReviewSplit, delegatio
   const tools = availablePanels({ goal: goalVisible, delegation: delegationEnabled, dotJobs: dotShown || panel === "dot-jobs", extensions: enabledExtensions });
   return (
     <aside className="right-panel" inert={paused} style={paused ? { display: "none" } : maximized ? undefined : { width }} data-testid="right-panel" data-panel={panel} data-maximized={maximized}>
-      {!maximized && <div className="resize-handle" onPointerDown={startResize} />}
+      {!maximized && <div className="resize-handle" {...handle} />}
       <header className="panel-tabs">
         <Slot name="panel-tabs">
         <PanelTabs panel={panel} tools={tools} />
@@ -786,14 +785,17 @@ export function App() {
   const terminalVisible = useUiStore(s => s.terminalOpen);
   const editingFeedback = useFeedbackOpen();
   const canExpandReview = !terminalVisible && !editingFeedback;
-  const [compact, setCompact] = useState(() => window.innerWidth <= 1152);
+  const [compact, setCompact] = useState(() => window.innerWidth <= COMPACT_MAX_WIDTH);
   useEffect(() => {
-    const query = window.matchMedia("(max-width: 1152px)");
+    const query = window.matchMedia(`(max-width: ${COMPACT_MAX_WIDTH}px)`);
     const sync = () => setCompact(query.matches);
     sync();
     query.addEventListener("change", sync);
     return () => query.removeEventListener("change", sync);
   }, []);
+  const sidebarShown = useUiStore((state) => isSidebarShown(state, compact));
+  const crowded = useUiStore((state) => isCrowded(state, compact));
+  useEffect(() => { if (!crowded) useUiStore.setState({ sidebarKept: false }); }, [crowded]);
   const panelMaximized = useUiStore((state) => state.panelMaximized)
     || (compact && panel === "review" && reviewLayout === "auto" && view === "thread" && canExpandReview);
   useEffect(() => {
@@ -1309,9 +1311,10 @@ export function App() {
 
   return (
     <div className="shell">
-      {sidebarOpen && <AreaBoundary area="사이드바"><Slot name="sidebar"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onLoadToolHosts={loadToolHosts} onReloadChats={reloadChats} onReloadRemoteThreads={reloadRemoteThreads} threadActions={threadActions} /></Slot></AreaBoundary>}
+      {/* 숨길 때 내리지 않는다. 묶는 기준, 고른 스레드, 스크롤이 남는다. */}
+      {sidebarOpen && <div style={{ display: sidebarShown ? "contents" : "none" }}><AreaBoundary area="사이드바"><Slot name="sidebar"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onLoadToolHosts={loadToolHosts} onReloadChats={reloadChats} onReloadRemoteThreads={reloadRemoteThreads} threadActions={threadActions} /></Slot></AreaBoundary></div>}
       <div className="workspace">
-        <Slot name="top-bar"><TopBar goalVisible={goalVisible} onNavigate={navigate} onFork={forkOpenThread} tree={tree} documentCount={documents.phase === "loaded" ? documents.documents.length : null} changedDocumentCount={documents.phase === "loaded" ? changedCount(documents.documents) : 0} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions} blog={blog} /></Slot>
+        <Slot name="top-bar"><TopBar sidebarShown={sidebarShown} goalVisible={goalVisible} onNavigate={navigate} onFork={forkOpenThread} tree={tree} documentCount={documents.phase === "loaded" ? documents.documents.length : null} changedDocumentCount={documents.phase === "loaded" ? changedCount(documents.documents) : 0} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions} blog={blog} /></Slot>
         <SessionBanner />
         <Toasts />
         <div className={panelMaximized ? "workspace-body with-maximized-panel" : "workspace-body"}>

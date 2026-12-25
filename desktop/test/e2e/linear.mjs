@@ -193,6 +193,8 @@ try {
   await capture("draft", "composer-input");
   assert.ok(!gateway.receivedMethods.some(method => ["thread/start", "turn/start", "turn/steer"].includes(method)));
   const folderCalls = await app.evaluate(() => globalThis.linearFixture.folderCalls);
+  // 창이 900px 이라 사이드바가 패널에 자리를 내줬다.
+  await page.getByTestId("sidebar-toggle").click();
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("linear-hand-off").first().click();
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value.includes("AKR-1"));

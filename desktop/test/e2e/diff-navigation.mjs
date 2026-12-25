@@ -185,6 +185,8 @@ try {
   await captureViewport({ path: join(evidence, "context-narrow.png"), animations: "disabled", stage: "context-narrow capture" });
   assert.ok((await panel.boundingBox()).width > 650);
   await returnToThread();
+  // 좁은 창에서는 사이드바가 패널에 자리를 내준다. 다시 열어서 패널의 확대가 사이드바를 바꾸지 않는지 본다.
+  await page.getByTestId("sidebar-toggle").click();
   const sidebarWidth = (await page.getByTestId("folders").boundingBox()).width;
   const tabsHeight = (await page.locator(".right-panel > header").boundingBox()).height;
   await page.evaluate(() => { window.akra.zoom.step("panel:review", "in"); window.akra.zoom.step("panel:review", "in"); window.akra.zoom.step("panel:review", "in"); });

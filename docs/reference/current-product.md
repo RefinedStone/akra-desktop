@@ -1081,6 +1081,12 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   side chat and the right panel do not fit together, and the one opened last stays; when the window shrinks below that width with both
   open, the side chat closes
   (`desktop/src/renderer/views/DotDock.tsx`, `desktop/src/renderer/session/uiStore.ts`).
+- Desktop side columns: in a window of 1152 px or less, the sidebar hides while the right panel or a side chat takes
+  its place, and comes back when that column closes or the window grows. The sidebar button or `Ctrl+B` shows it again,
+  and it then stays until the column closes. The right panel leaves 440 px for the conversation first, or half of the
+  body in a smaller window. The handle at the left edge of a column moves with the pointer or with ←/→, and a double
+  click restores the first width. The changed width stays after a restart
+  (`desktop/src/renderer/design/useResizableWidth.ts`).
 - Dot window (D-19): the side chat's "따로 뜬 창으로 옮기기" moves the chat to a 440 by 680 window that
   shows only that dot, and closes the side chat. The window's "본 창의 옆 칸으로 옮기기" moves it back
   to the main window that opened it and closes the window. The main process keeps one window per dot;

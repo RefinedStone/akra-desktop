@@ -18,7 +18,7 @@ export function ChatDock({ host, chatId, readChat }: { readonly host: string; re
   const useStore = remoteHostStore(host);
   const summary = useStore((state) => state.chats.find((candidate) => candidate.id === chatId) ?? null);
   const storedConversation = useStore((state) => state.chatConversation?.id === chatId ? state.chatConversation : null);
-  const [width, startResize] = useResizableWidth(420, MIN_DOCK_WIDTH, MAX_DOCK_WIDTH);
+  const [width, handle] = useResizableWidth("chat", 420, MIN_DOCK_WIDTH, MAX_DOCK_WIDTH);
   const zoom = useZoomFactor("chat");
   const [loading, setLoading] = useState(true);
   const [hasRead, setHasRead] = useState(false);
@@ -49,7 +49,7 @@ export function ChatDock({ host, chatId, readChat }: { readonly host: string; re
 
   return (
     <aside className="dot-dock" style={{ width }} aria-label={`${title} (ChatGPT 대화)`} data-testid="chat-dock">
-      <div className="resize-handle" onPointerDown={startResize} />
+      <div className="resize-handle" {...handle} />
       <div className="dot-chat" style={zoomStyle(zoom)} data-zoom-scope="chat" data-testid="chat-view">
         <header className="dot-header" data-testid="chat-banner">
           <div className="dot-identity">
