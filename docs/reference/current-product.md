@@ -1590,6 +1590,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   The lock card explains that the fork shares the original working directory. Both send one official `thread/fork` through the existing
   Gateway path with `lastTurnId` pinned to the newest finished turn (completed, interrupted, or failed) read just
   before the request, `excludeTurns: true`, and `ephemeral: false`. A turn that is still running is not copied.
+  "여기서 갈래" in the conversation menu pins `lastTurnId` to the finished turn under the pointer. "고쳐서 갈래" on a question
+  (on hover and in the menu) pins the turn before it and puts the text of the question in the draft of the new thread. It sends
+  nothing, and files that later turns changed stay changed. The first question that was read has no such button.
   The source gets only `thread/read` and `thread/turns/list`: no resume, turn, or unsubscribe. No prompt is sent
   after the fork. The fork opens only when the user is still on the source screen (navigation revision check);
   otherwise it is only added to the sidebar and the subscription that `thread/fork` made is ended. Repeated clicks
@@ -1614,7 +1617,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   (`src/adapter/inbound/gateway/storage_context.rs`), so an opened fork can share storage evidence. After a fork
   that was only listed, the source must be opened again before it can share. Model, approval, sandbox, and MCP settings are those that app-server gives a normal fork; Desktop
   sends no overrides.
-  Proposed, not implemented: fork from a selected older turn, fork into a separate Git worktree (#2481 A07),
+  Proposed, not implemented: fork into a separate Git worktree (#2481 A07),
   lineage after restart, remote/dot/browser forks, and fork candidate lookup after an unknown result.
 - In the main Desktop window, **Tunnel** reads the installed runtime and control-plane connection independently.
   When delegation is enabled and the repository kernel is attached, the same panel can read the reported ChatGPT account status.

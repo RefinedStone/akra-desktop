@@ -39,7 +39,7 @@ import { MergedThreadOffer, mergedPullRequest, mergedThreadPullRequest } from ".
 import { pullRequestBadgeClass } from "./conversation/BranchCommits";
 import { deliveryProgress } from "./conversation/deliveryProgress";
 import { Composer, type ComposerActions } from "./conversation/Composer";
-import { ConversationView } from "./conversation/ConversationView";
+import { ConversationView, type ForkFrom } from "./conversation/ConversationView";
 import { isTurnInProgress } from "./conversation/transcript";
 import { useWorkingTree, type WorkingTree, workingTreeCounts, WorkingTreePanel } from "./conversation/WorkingTreePanel";
 import { Icon } from "./design/icons";
@@ -212,7 +212,8 @@ function RemoteComposer({ host, session, openThread, newGoal }: {
 const FORK_HINT = "대화 맥락만 새 대화로 복제합니다. Git 작업 파일과 브랜치는 나뉘지 않고 같은 작업 폴더를 씁니다. 원본 대화는 바뀌지 않습니다.";
 const FORK_RETRY_WARNING = "지난 분기 결과를 확인하지 못했습니다. 사이드바에서 '분기' 표시가 있는 대화를 먼저 확인하세요. 그래도 다시 분기합니까? 같은 대화가 하나 더 생길 수 있습니다.";
 
-function forkOutcomeText(outcome: ForkThreadOutcome): string {
+function forkOutcomeText(outcome: ForkThreadOutcome, from?: ForkFrom): string {
+  if (outcome.kind === "opened" && from) return `${from.draft ? "질문 앞까지의 대화로 분기하고, 질문을 입력창에 넣었습니다." : "고른 턴까지의 대화로 분기했습니다."} 그 뒤에 고친 파일은 되돌리지 않습니다.`;
   if (outcome.kind === "opened") return "새 대화로 분기했습니다. 같은 작업 폴더를 쓰므로 두 대화가 동시에 파일을 고치지 않게 하세요.";
   if (outcome.kind === "created") return "새 대화로 분기했습니다. 다른 화면으로 이동해서 사이드바에만 넣었습니다.";
   return outcome.reason;
@@ -885,7 +886,7 @@ export function App() {
   }, [openThread]);
 
   // 열린 로컬 대화를 분기한다 (#2625). 응답이 왔을 때 사용자가 그 사이 화면을 옮겼으면 새 대화를 열지 않는다.
-  const forkOpenThread = useCallback(async () => {
+  const forkOpenThread = useCallback(async (from?: ForkFrom) => {
     const current = session.current;
     const sourceThreadId = useDesktopStore.getState().openThreadId;
     if (!current || !sourceThreadId) return;
@@ -899,11 +900,14 @@ export function App() {
     const outcome = await current.forkThread(sourceThreadId, (threadId) => {
       const ui = useUiStore.getState();
       if (ui.view !== "thread" || ui.navigationRevision !== revision) return false;
+      if (from?.draft) setDraft(threadDraftKey(threadId), from.draft);
       visit({ view: "thread", threadId });
       return true;
-    }, approvedSnapshot);
-    toast(forkOutcomeText(outcome));
+    }, approvedSnapshot, from?.lastTurnId);
+    if (outcome.kind === "created" && from?.draft) setDraft(threadDraftKey(outcome.threadId), from.draft);
+    toast(forkOutcomeText(outcome, from));
   }, []);
+  const forkFrom = useCallback((from?: ForkFrom) => void forkOpenThread(from).catch((error: unknown) => toast(errorText(error))), [forkOpenThread]);
 
   // 대화에서 고른 글을 열린 스레드의 초안 뒤에 인용으로 붙이고 입력창으로 간다 (#2842). 터미널의 출력은 코드 블록으로 붙인다.
   const addToDraft = useCallback((append: (draft: string, text: string) => string, text: string) => {
@@ -1332,7 +1336,7 @@ export function App() {
                 <AreaBoundary resetKey={openThreadId ?? ""} area="대화">
                   <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()} onReopen={async () => session.current?.reopenThread()}
                     onDraftTask={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? openTaskEditor : undefined}
-                    onQuote={writerElsewhere ? undefined : quoteIntoDraft} onDraft={writerElsewhere ? undefined : reuseInDraft} onFork={() => void forkOpenThread()}
+                    onQuote={writerElsewhere ? undefined : quoteIntoDraft} onDraft={writerElsewhere ? undefined : reuseInDraft} onFork={forkFrom}
                     onAnswer={(text) => {
                       const sender = session.current;
                       return submitAgentAnswer(window.akra.agentUi, openThreadId, text,

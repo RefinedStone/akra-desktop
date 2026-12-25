@@ -177,6 +177,21 @@ function MessageCopy({ text }: { text: string }) {
   );
 }
 
+/** 턴을 시작한 질문을 고쳐 새 갈래에서 다시 묻는다. 나눌 수 있는 앞의 턴이 있을 때만 있다. */
+const EditQuestionContext = createContext<{ messageId: string; edit(): void } | null>(null);
+
+function MessageTools({ block }: { block: Extract<TurnBlock, { type: "user" }> }) {
+  const question = useContext(EditQuestionContext);
+  const text = writtenText(block);
+  return text && (
+    <div className="message-tools">
+      {question?.messageId === block.id && <button type="button" className="ghost message-edit" data-testid="message-edit" onClick={question.edit}
+        title="이 질문 앞까지의 대화로 새 갈래를 만들고, 질문을 입력창에 넣습니다. 보내지는 않습니다.">고쳐서 갈래</button>}
+      <MessageCopy text={text} />
+    </div>
+  );
+}
+
 const LONG_LINES = 20;
 const LONG_CHARACTERS = 2_000;
 
@@ -223,7 +238,7 @@ const Block = memo(function Block({ block, turnStatus }: { block: TurnBlock; tur
               </span>)}
           </div>}
           {block.text && <SentText text={block.text} />}
-          {writtenText(block) && <MessageCopy text={writtenText(block)} />}
+          <MessageTools block={block} />
         </div>
       );
     case "agent":
@@ -364,17 +379,23 @@ function WaitingSteers({ turn, onDraft }: { turn: TurnView; onDraft?: ((text: st
   });
 }
 
-const Turn = memo(function Turn({ turn, onDraft }: { turn: TurnView; onDraft?: ((text: string) => void) | undefined }) {
+const Turn = memo(function Turn({ turn, onDraft, onEditQuestion }: { turn: TurnView; onDraft?: ((text: string) => void) | undefined; onEditQuestion?: ((turnId: string) => void) | undefined }) {
+  const question = useMemo(() => {
+    const message = onEditQuestion && turnInput(turn) && turn.items.find((item) => item.type === "userMessage");
+    return message ? { messageId: message.id, edit: () => onEditQuestion!(turn.id) } : null;
+  }, [turn, onEditQuestion]);
   const blocks = useMemo(() => groupWork(turnBlocks(turn.items)), [turn.items]);
   const fold = foldsWork(turn);
   const draw = (block: TurnBlock) => <Block key={block.id} block={block} turnStatus={turn.status} />;
   return (
     <article className="turn" data-testid="turn" data-turn-id={turn.id} data-status={turn.status}>
-      {blocks.map((block) => (block.type === "work" ? (
-        <Slot key={block.id} name="turn-work">
-          <Work block={block} turnStatus={turn.status} fold={fold && block.blocks.length > 1}>{block.blocks.map(draw)}</Work>
-        </Slot>
-      ) : draw(block)))}
+      <EditQuestionContext.Provider value={question}>
+        {blocks.map((block) => (block.type === "work" ? (
+          <Slot key={block.id} name="turn-work">
+            <Work block={block} turnStatus={turn.status} fold={fold && block.blocks.length > 1}>{block.blocks.map(draw)}</Work>
+          </Slot>
+        ) : draw(block)))}
+      </EditQuestionContext.Provider>
       {turn.plan && turn.plan.length > 0 && (
         <div className="plan-card">
           <header>
@@ -437,6 +458,12 @@ interface ThreadViewMemory {
 const threadViewMemory = new Map<string, ThreadViewMemory>();
 
 /** 스레드마다 새로 만든다. 스크롤 자리와 "이전 턴" 읽기의 상태(읽는 중, 오류)가 다른 스레드로 넘어가지 않는다. */
+/** 분기의 경계인 턴과, 새 대화의 초안이다. */
+export interface ForkFrom {
+  lastTurnId: string;
+  draft?: string;
+}
+
 interface ConversationViewProps {
   onLoadOlder(): Promise<void>;
   /** 열지 못한 대화를 다시 연다. */
@@ -446,8 +473,8 @@ interface ConversationViewProps {
   onQuote?(text: string): void;
   /** 글을 입력창 초안에 그대로 붙인다. 보내지 않는다. 보낼 수 없는 대화에는 주지 않는다. */
   onDraft?: ((text: string) => void) | undefined;
-  /** 이 대화를 분기한다 (#2625). 분기할 수 없는 대화에는 주지 않는다. */
-  onFork?(): void;
+  /** 이 대화를 분기한다 (#2625). `from` 이 없으면 마지막으로 끝난 턴까지이다. 분기할 수 없는 대화에는 주지 않는다. */
+  onFork?(from?: ForkFrom): void;
   /** 모델의 묻기에 답을 보낸다 (plan 36 §5.7). 보낼 수 없는 대화(원격)에는 주지 않는다. */
   onAnswer?(text: string): Promise<void>;
 }
@@ -521,11 +548,16 @@ function selectedTaskSource(root: HTMLElement, threadId: string, selection: Sele
 function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQuote, onDraft, onFork, onAnswer }: ConversationViewProps & { threadId: string }) {
   const [menu, setMenu] = useState<(ConversationMenuTarget & { taskEpoch?: number }) | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
+  const conversationStore = useContext(ConversationStoreContext);
+  const editQuestion = useCallback((turnId: string) => {
+    const read = conversationStore.getState().transcript?.turns ?? [];
+    const at = read.findIndex(({ id }) => id === turnId);
+    if (at > 0) onFork?.({ lastTurnId: read[at - 1]!.id, draft: turnInput(read[at]!) });
+  }, [conversationStore, onFork]);
   const transcript = useConversationStore((state) => state.transcript);
   const transcriptError = useConversationStore((state) => state.transcriptError);
   const steers = useConversationStore((state) => state.steers);
   const scrollRef = useRef<HTMLElement>(null);
-  const conversationStore = useContext(ConversationStoreContext);
   const taskEpoch = useRef(0);
   // A disconnect/reconnect can be batched into one React render. Invalidate
   // synchronously on every store boundary, not just the final visible state.
@@ -908,7 +940,8 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
           </button>
         </div>
       )}
-      {menu && <ConversationMenu target={menu} onQuote={onQuote} onFork={onFork} onClose={closeMenu}
+      {menu && <ConversationMenu target={menu} onQuote={onQuote} onClose={closeMenu}
+        onFork={onFork && ((turnId) => onFork(turnId ? { lastTurnId: turnId } : undefined))}
         onDraftTask={onDraftTask && ((source) => {
           if (source.threadId !== threadId || menu.taskEpoch !== taskEpoch.current) return;
           // Give the dialog a persistent focus origin before the menu item disappears.
@@ -964,7 +997,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
               return turn ? (
                 <div key={row.key} data-index={row.index} ref={virtualizer.measureElement} className="turn-row" style={{ transform: `translateY(${row.start}px)` }}>
                   {turn.id === dividerTurnId && <div className="new-content-divider" role="separator" data-testid="new-content-divider"><span>새 내용</span></div>}
-                  <Turn turn={turn} onDraft={onDraft} />
+                  <Turn turn={turn} onDraft={onDraft} onEditQuestion={onFork && row.index > 0 ? editQuestion : undefined} />
                 </div>
               ) : null;
             })}

@@ -987,19 +987,20 @@ export class DesktopSession {
 
   /**
    * 로컬 스레드를 공식 `thread/fork` 로 한 번 분기한다 (#2625). 원본에는 resume, 턴, unsubscribe 를 보내지 않는다.
-   * 경계는 지금 읽은 가장 새 끝난 턴(completed, interrupted, failed)이고 `lastTurnId` 로 고정한다. 그 뒤에 다른 앱이
+   * 경계는 고른 턴이나, 지금 읽은 가장 새 끝난 턴(completed, interrupted, failed)이고 `lastTurnId` 로 고정한다. 그 뒤에 다른 앱이
    * 시작한 턴은 새 대화에 들어가지 않는다. 응답이 왔을 때 원본이 아직 열려 있으면 `claimSelection` 을 부른다. 그것이
    * 화면을 새 대화로 옮기고 true 를 돌려주면 새 대화를 연다. 아니면 목록에만 넣고 fork 가 건 구독을 끝낸다.
    */
-  forkThread(sourceThreadId: string, claimSelection: (threadId: string) => boolean, approvedSnapshot = EMPTY_FORK_SNAPSHOT): Promise<ForkThreadOutcome> {
-    const inFlight = this.forksInFlight.get(sourceThreadId);
+  forkThread(sourceThreadId: string, claimSelection: (threadId: string) => boolean, approvedSnapshot = EMPTY_FORK_SNAPSHOT, chosenTurnId?: string): Promise<ForkThreadOutcome> {
+    const key = JSON.stringify([sourceThreadId, chosenTurnId]);
+    const inFlight = this.forksInFlight.get(key);
     if (inFlight) return inFlight;
-    const fork = this.runFork(sourceThreadId, claimSelection, approvedSnapshot).finally(() => this.forksInFlight.delete(sourceThreadId));
-    this.forksInFlight.set(sourceThreadId, fork);
+    const fork = this.runFork(sourceThreadId, claimSelection, approvedSnapshot, chosenTurnId).finally(() => this.forksInFlight.delete(key));
+    this.forksInFlight.set(key, fork);
     return fork;
   }
 
-  private async runFork(sourceThreadId: string, claimSelection: (threadId: string) => boolean, approvedSnapshot: string): Promise<ForkThreadOutcome> {
+  private async runFork(sourceThreadId: string, claimSelection: (threadId: string) => boolean, approvedSnapshot: string, chosenTurnId?: string): Promise<ForkThreadOutcome> {
     if (this.readOnly) return { kind: "refused", reason: "원격 호스트의 대화는 분기하지 않습니다." };
     if (!this.connected) return { kind: "refused", reason: "Gateway 에 연결되어 있지 않습니다." };
     const connectionEpoch = this.forkConnectionEpoch;
@@ -1016,13 +1017,17 @@ export class DesktopSession {
       sourceCwd = source.cwd;
       const blocked = forkBlockReason(source, this.store.getTranscript());
       if (blocked) return { kind: "refused", reason: blocked };
-      const page = await this.client.request<ThreadTurnsListResponse>("thread/turns/list", {
-        threadId: sourceThreadId, limit: FORK_BOUNDARY_PAGE_SIZE, sortDirection: "desc", itemsView: "notLoaded",
-      });
-      if (!sameConnection()) return connectionChanged;
-      const boundary = page.data.find((turn) => turn.status !== "inProgress");
-      if (!boundary) return { kind: "refused", reason: FORK_NO_FINISHED_TURN };
-      lastTurnId = boundary.id;
+      if (chosenTurnId) {
+        lastTurnId = chosenTurnId;
+      } else {
+        const page = await this.client.request<ThreadTurnsListResponse>("thread/turns/list", {
+          threadId: sourceThreadId, limit: FORK_BOUNDARY_PAGE_SIZE, sortDirection: "desc", itemsView: "notLoaded",
+        });
+        if (!sameConnection()) return connectionChanged;
+        const boundary = page.data.find((turn) => turn.status !== "inProgress");
+        if (!boundary) return { kind: "refused", reason: FORK_NO_FINISHED_TURN };
+        lastTurnId = boundary.id;
+      }
     } catch (error) {
       if (error instanceof JsonRpcError && NO_ROLLOUT_ERROR.test(error.message)) return { kind: "refused", reason: FORK_NO_FINISHED_TURN };
       return { kind: "refused", reason: `분기하지 않았습니다: ${errorMessage(error)}` };

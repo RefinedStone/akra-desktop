@@ -14,6 +14,10 @@ export interface ConversationMenuTarget {
   taskSource?: TaskDraftSource | null;
   /** 누른 자리의 메시지에 있는 복사 단추이다. 원문(Markdown)을 복사한다. */
   messageCopy: HTMLButtonElement | null;
+  /** 누른 자리의 질문에 있는 "고쳐서 갈래" 단추이다. */
+  questionEdit?: HTMLButtonElement | null;
+  /** 누른 자리의 끝난 턴이다. 진행 중인 턴은 나눌 수 없다. */
+  turnId?: string | null;
   /** 누른 자리의 코드 블록 글이다. */
   code: string | null;
   /** 누른 자리의 링크 주소이다. 운영체제 메뉴의 링크 복사를 대신한다. */
@@ -32,6 +36,8 @@ export function conversationMenuTarget(event: { clientX: number; clientY: number
     y: event.clientY,
     selection,
     messageCopy: message?.querySelector<HTMLButtonElement>(".message-copy") ?? null,
+    questionEdit: message?.querySelector<HTMLButtonElement>(".message-edit") ?? null,
+    turnId: target.closest<HTMLElement>('[data-turn-id]:not([data-status="inProgress"])')?.dataset.turnId ?? null,
     code: target.closest("pre")?.textContent ?? null,
     link: target.closest<HTMLAnchorElement>("a[href]")?.href || null,
   };
@@ -41,7 +47,8 @@ export function ConversationMenu({ target, onQuote, onFind, onFork, onDraftTask,
   target: ConversationMenuTarget;
   onQuote?(text: string): void;
   onFind(): void;
-  onFork?(): void;
+  /** 고른 턴까지 나눈다. 턴이 없으면 마지막으로 끝난 턴까지이다. */
+  onFork?(turnId: string | null): void;
   onDraftTask?(source: TaskDraftSource): void;
   onClose(): void;
 }) {
@@ -68,7 +75,7 @@ export function ConversationMenu({ target, onQuote, onFind, onFork, onDraftTask,
       <button type="button" role="menuitem" data-testid={testId} onClick={() => { onClose(); action(); }}>{label}</button>
     </li>
   );
-  const { selection, messageCopy, code, link } = target;
+  const { selection, messageCopy, questionEdit, turnId = null, code, link } = target;
   return (
     <ul ref={menu} className="conversation-menu" role="menu" onKeyDown={(event) => {
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
@@ -87,7 +94,8 @@ export function ConversationMenu({ target, onQuote, onFind, onFork, onDraftTask,
       {messageCopy && item("메시지 복사", "conversation-menu-copy-message", () => messageCopy.click())}
       {code !== null && item("코드 복사", "conversation-menu-copy-code", () => copyText(code, "코드를 복사했습니다"))}
       {item("대화 안 찾기", "conversation-menu-find", onFind)}
-      {onFork && item("여기서 갈래", "conversation-menu-fork", onFork)}
+      {questionEdit && item("고쳐서 갈래", "conversation-menu-edit", () => questionEdit.click())}
+      {onFork && item(turnId ? "여기서 갈래" : "채팅 브랜치", "conversation-menu-fork", () => onFork(turnId))}
     </ul>
   );
 }
