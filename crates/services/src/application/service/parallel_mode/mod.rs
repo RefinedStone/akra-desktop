@@ -24,8 +24,8 @@ use crate::domain::parallel_mode::{
     ParallelModeDispatchCommandSnapshot, ParallelModeDispatchTaskCandidate,
     ParallelModeOrchestratorStateMachine, ParallelModePoolResetPolicy, ParallelModePoolResetReport,
     ParallelModePoolSlotState, ParallelModeReadinessSnapshot, ParallelModeReadinessState,
-    ParallelModeRuntimeEvent, ParallelModeRuntimeEventsSnapshot, ParallelModeSlotLeaseState,
-    ParallelModeSupervisorSnapshot, PrValidationRecord, PrValidationRecordKey,
+    ParallelModeRuntimeEvent, ParallelModeRuntimeEventsSnapshot, ParallelModeSupervisorSnapshot,
+    PrValidationRecord, PrValidationRecordKey,
 };
 use crate::domain::planning::PlanningOfficialCompletionRefreshContract;
 use crate::domain::planning::PriorityQueueTask;
@@ -55,6 +55,8 @@ mod pr_validation_workflow_selection;
 pub mod readiness;
 pub mod session_detail;
 pub mod slot_lifecycle;
+#[cfg(any(test, feature = "test-support"))]
+mod slot_lifecycle_test_support;
 pub(crate) mod supervisor;
 pub mod support;
 pub mod turn;
@@ -593,40 +595,6 @@ impl ParallelModeService {
     }
 
     /*
-    refresh order 예약은 official completion worker가 시작되기 전에 순번을 고정하는 경로다. slot
-    workspace가 Running lease에 연결되어 있을 때만 예약하며, 일반 workspace나 아직 실행되지 않은
-    lease에서는 None을 반환한다. 이렇게 해야 여러 hidden worker가 거의 동시에 시작되어도 planning
-    ledger refresh 순서가 뒤섞이지 않는다.
-    */
-    pub fn reserve_workspace_official_completion_refresh_order(
-        &self,
-        workspace_dir: &str,
-    ) -> Result<Option<u64>, String> {
-        let mutation_lock = acquire_pool_mutation_lock(
-            self.planning_authority.as_ref(),
-            self.parallel_runtime.as_ref(),
-            workspace_dir,
-        )?;
-        let Some(resolution) = resolve_workspace_slot_lease_with_runtime(
-            self.parallel_runtime.as_ref(),
-            self.planning_authority.as_ref(),
-            workspace_dir,
-        )?
-        else {
-            return Ok(None);
-        };
-        mutation_lock.verify_pool_root(&resolution.context.pool_root)?;
-        if resolution.lease.state != ParallelModeSlotLeaseState::Running {
-            return Ok(None);
-        }
-
-        self.planning_authority
-            .reserve_next_official_refresh_order(&resolution.lease.worktree_path)
-            .map(Some)
-            .map_err(|error| error.to_string())
-    }
-
-    /*
     readiness inspection은 병렬 모드의 enable gate다. git repository, git worktree, integration
     branch, push remote, GitHub automation, planning runtime, authority shadow store를 capability
     snapshot으로 모은다. domain의 readiness state는 이 capability 목록에서 derive되며, 첫 non-ready
@@ -996,18 +964,6 @@ impl ParallelModeService {
             }
         }
         Ok(self.build_supervisor_snapshot(workspace_dir, mode_enabled, readiness_snapshot))
-    }
-
-    #[tracing::instrument(level = "trace", skip(self))]
-    pub fn reset_pool_on_parallel_enable(&self, workspace_dir: &str) -> Result<usize, String> {
-        let report = self.reset_pool_on_parallel_enable_report(workspace_dir)?;
-        if report.has_reset_failures() {
-            return Err(format!(
-                "pool reset partially failed for {} slot(s)",
-                report.failed_reset_count()
-            ));
-        }
-        Ok(report.succeeded_reset_slot_count())
     }
 
     #[tracing::instrument(level = "trace", skip(self))]

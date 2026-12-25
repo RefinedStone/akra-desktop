@@ -707,6 +707,7 @@ impl PlanningRuntimeUseCases {
     ) -> Option<String> {
         self.runtime_facade.build_manual_prompt(operator_prompt)
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn prepare_manual_prompt_intake(
         &self,
         request: ManualPromptIntakeRequest,

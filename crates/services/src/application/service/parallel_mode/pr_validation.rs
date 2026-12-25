@@ -564,6 +564,7 @@ pub(super) fn transition_pr_validation_remediation_with_ports(
 impl ParallelModeService {
     /// Executes one poll/trigger delivery. Waiting is represented by returning `Waiting`; this
     /// service never acquires a pool mutation lock, worktree, or slot lease between deliveries.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn poll_pr_validation_into_normal_queue(
         &self,
         observation: &dyn GithubPrValidationPort,
@@ -575,6 +576,7 @@ impl ParallelModeService {
         self.poll_pr_validation(observation, &remediation, request)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn transition_pr_validation_remediation_started(
         &self,
         workspace_dir: &str,
@@ -584,6 +586,7 @@ impl ParallelModeService {
         self.transition_pr_validation_remediation(workspace_dir, pool_root, task_id, false)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn transition_pr_validation_remediation_completed(
         &self,
         workspace_dir: &str,
@@ -593,6 +596,7 @@ impl ParallelModeService {
         self.transition_pr_validation_remediation(workspace_dir, pool_root, task_id, true)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn transition_pr_validation_remediation(
         &self,
         workspace_dir: &str,
@@ -610,6 +614,7 @@ impl ParallelModeService {
         )
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn poll_pr_validation(
         &self,
         observation: &dyn GithubPrValidationPort,

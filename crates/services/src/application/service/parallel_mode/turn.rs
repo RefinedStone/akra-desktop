@@ -775,6 +775,7 @@ impl ParallelModeTurnService {
     `saw_failed_before_turn_started`, `saw_failed_event`, `terminal_failure_observed`를 나눠 받는
     것은 스트림 이벤트의 실패 시점이 슬롯 정리 정책을 바꾸기 때문이다.
     */
+    #[cfg(any(test, feature = "test-support"))]
     pub fn finalize_stream_completion(
         &self,
         workspace_directory: &str,

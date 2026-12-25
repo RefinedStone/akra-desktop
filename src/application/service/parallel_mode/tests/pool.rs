@@ -286,9 +286,10 @@ fn build_dispatch_plan_excludes_failed_start_tasks_until_task_changes() {
         runtime_projection_before_reset.task_dispatch_blocks.len(),
         1
     );
-    service
-        .reset_pool_on_parallel_enable(&repo.workspace_dir())
+    let report = service
+        .reset_pool_on_parallel_enable_report(&repo.workspace_dir())
         .expect("pool reset should preserve failed-start dispatch block");
+    assert!(!report.has_reset_failures());
     let runtime_projection =
         SqlitePlanningAuthorityAdapter::load_runtime_projections(&repo.workspace_dir())
             .expect("runtime projection should load after pool reset");
