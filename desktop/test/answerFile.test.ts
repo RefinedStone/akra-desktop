@@ -10,7 +10,7 @@ let folder: string;
 beforeAll(async () => {
   folder = await mkdtemp(join(tmpdir(), "akra-answer-file-"));
   await mkdir(join(folder, "src"));
-  for (const name of ["src/app.ts", "setup.exe", "run.cmd", "report.html"]) await writeFile(join(folder, name), "");
+  for (const name of ["src/app.ts", "setup.exe", "run.cmd", "report.html", "Akra.dmg", "start.command"]) await writeFile(join(folder, name), "");
 });
 afterAll(() => rm(folder, { recursive: true, force: true }));
 
@@ -22,9 +22,18 @@ it("opens text in the editor and only shows folders and programs", async () => {
   expect(await opens("src")).toBe("file-manager");
   expect(await opens("setup.exe", 3)).toBe("file-manager");
   expect([await opens("run.cmd"), await opens("run.cmd", 3)]).toEqual(["file-manager", "editor"]);
+  expect([await opens("Akra.dmg"), await opens("start.command"), await opens("start.command", 3)]).toEqual(["file-manager", "file-manager", "editor"]);
   expect([await opens("report.html"), await opens("report.html", 3)]).toEqual(["browser", "editor"]);
   await mkdir(join(folder, "folder.html"));
   expect(await opens("folder.html")).toBe("file-manager");
+});
+
+// Windows 는 심볼릭 링크를 만들 때 권한이 필요하다.
+it.skipIf(process.platform === "win32")("does not open a script in the browser through a link with a page name", async () => {
+  await symlink(join(folder, "start.command"), join(folder, "script.html"));
+  await symlink(join(folder, "report.html"), join(folder, "latest.html"));
+  expect((await resolveAnswerFile(folder, "script.html", null)).opens).toBe("editor");
+  expect((await resolveAnswerFile(folder, "latest.html", null)).opens).toBe("browser");
 });
 
 it("reads only markdown documents of a readable size", async () => {

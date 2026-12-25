@@ -55,12 +55,16 @@ function filesOf(turn: TurnView): readonly Omit<ThreadFile, "place">[] {
   return files;
 }
 
+/** `.` 과 `..` 을 없앤 경로이다. `report.md` 와 `./report.md` 는 같은 파일이다. */
+const plainPath = (path: string): string =>
+  path.split("/").reduce<string[]>((kept, part) => part === "." ? kept : part === ".." ? kept.slice(0, Math.max(1, kept.length - 1)) : [...kept, part], []).join("/");
+
 /** 최근에 말한 파일이 먼저이다. 여러 번 말한 파일은 마지막 것만 둔다. */
 export function threadFiles(turns: readonly TurnView[], folder: string): ThreadFile[] {
   const files = new Map<string, ThreadFile>();
   for (const turn of turns.toReversed()) {
     for (const { file, label } of filesOf(turn)) {
-      const full = fullPath(folder, file.path).replaceAll("\\", "/").replace(/\/$/, "");
+      const full = plainPath(fullPath(folder, file.path).replaceAll("\\", "/")).replace(/\/$/, "");
       const key = /^[A-Za-z]:/.test(full) ? full.toLowerCase() : full;
       const place = full.split("/").slice(-2).join("/");
       if (!files.has(key)) files.set(key, { file, label: label || full.split("/").at(-1)!, place });

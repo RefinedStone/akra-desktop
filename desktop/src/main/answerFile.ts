@@ -1,16 +1,16 @@
 // 답의 링크로 연 파일과 답의 그림이다. 주소는 모델이 적은 것이므로 아무것도 실행하지 않는다: 글은 편집기에서, HTML 은
 // 브라우저에서 열고, 폴더와 나머지는 파일 관리자에서 보이기만 한다 (macOS 의 앱은 폴더이다).
-import { readFile, readlink, stat } from "node:fs/promises";
+import { readFile, readlink, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
 import { isMedia } from "../shared/answerMedia";
 import { requireDirectory } from "./gitStatus";
 
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
-const NOT_FOR_EDITOR = /\.(pdf|docx?|xlsx?|pptx?|zip|7z|gz|tar|exe|msi|dll|lnk)$/i;
+const NOT_FOR_EDITOR = /\.(pdf|docx?|xlsx?|pptx?|zip|7z|rar|gz|tar|iso|exe|msi|msix|appx|dll|lnk|dmg|pkg|jar|scpt)$/i;
 const PAGE_NAME = /\.html?$/i;
 /** 사람이 눌러 실행하라고 준 파일이다. 줄을 가리키면 고칠 글이다. */
-const SCRIPT_NAME = /\.(cmd|bat)$/i;
+const SCRIPT_NAME = /\.(cmd|bat|command)$/i;
 const IMAGE_LIMIT_BYTES = 20_000_000;
 const DOCUMENT_NAME = /\.(md|markdown)$/i;
 const DOCUMENT_LIMIT_BYTES = 2_000_000;
@@ -56,7 +56,9 @@ export async function resolveAnswerFile(folder: unknown, path: unknown, line: un
   if (!info) throw new Error("이 PC 에 없는 파일입니다.");
   const at = typeof line === "number" && Number.isSafeInteger(line) && line > 0 ? line : undefined;
   const text = info.isFile() && !IMAGE_NAME.test(target) && !isMedia(target) && !NOT_FOR_EDITOR.test(target);
-  const opens = !text || (!at && SCRIPT_NAME.test(target)) ? "file-manager" : !at && PAGE_NAME.test(target) ? "browser" : "editor";
+  // macOS 는 링크가 가리키는 파일의 앱으로 연다. `a.html` 이 스크립트의 링크이면 터미널이 그것을 실행한다.
+  const page = !at && PAGE_NAME.test(target) && PAGE_NAME.test(await realpath(target));
+  const opens = !text || (!at && SCRIPT_NAME.test(target)) ? "file-manager" : page ? "browser" : "editor";
   return { target, size: info.isFile() ? info.size : null, opens, line: at };
 }
 
