@@ -69,6 +69,7 @@ describe("steps of a Claude conversation", () => {
     expect(answers(ask(["Which?", "When?"], 'Your questions have been answered: "Which?"="the "old" one, "A"", "When?"="Now. Go". You can now continue.')))
       .toEqual(["work", [{ question: "Which?", answer: 'the "old" one, "A"' }, { question: "When?", answer: "Now. Go" }], "work"]);
     expect(answers(ask(["Which?"], "The user doesn't want to proceed."))).toEqual(["work", [{ question: "Which?", answer: null }, "The user doesn't want to proceed."], "work"]);
+    expect(answers(ask(["Which?", "When?"], 'Answered: "Which?"="A". Then.'))).toEqual(["work", [{ question: "Which?", answer: "A" }, { question: "When?", answer: null }, 'Answered: "Which?"="A". Then.'], "work"]);
     expect(answers(ask(["Which?"]))).toEqual(["work", [{ question: "Which?", answer: null }], "work"]);
     expect(answers(ask([], "text"))).toEqual(["work"]);
   });
