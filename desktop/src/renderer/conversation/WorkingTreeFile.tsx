@@ -176,7 +176,7 @@ export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChang
     return (
       <details className="diff-file" data-testid="git-file" open={open} onToggle={(event) => onOpenChange(event.currentTarget.open)}>
         {summary}
-        <div className="muted diff-hint">새 폴더입니다. 다른 git 저장소이거나 안의 파일이 200개를 넘어서 한 줄로 보입니다.</div>
+        <div className="muted diff-hint">새 폴더입니다. 파일이 200개를 넘거나, 다른 git 저장소이거나, 안의 목록을 읽지 못하면 한 줄로 보입니다.</div>
       </details>
     );
   }

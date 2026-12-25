@@ -369,11 +369,14 @@ export async function currentChange(file: RepositoryFile, options?: GitReadOptio
     throw new Error(failureMessage(status, "git status 가 실패했거나 목록이 잘렸습니다."));
   }
   const { files } = parsePorcelainStatus(status.stdout);
-  const change = files.find((entry) => entry.path.replace(/\/$/, "") === file.relativePath);
+  // 폴더의 경로는 `/` 로 끝난다.
+  const isThis = (path: string) => path.replace(/\/$/, "") === file.relativePath;
+  const change = files.find((entry) => isThis(entry.path));
   if (change) return change;
   // 새 폴더 안의 파일은 목록에 폴더로만 있다.
   const folder = files.find((entry) => entry.directory && file.relativePath.startsWith(entry.path));
-  return folder && (await untrackedFilesIn(file, options))?.includes(file.relativePath) ? { ...folder, path: file.relativePath, directory: false } : null;
+  const inside = folder && (await untrackedFilesIn(file, options))?.find(isThis);
+  return inside ? { ...folder, path: inside, directory: inside.endsWith("/") } : null;
 }
 
 /**
