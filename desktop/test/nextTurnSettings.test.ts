@@ -81,6 +81,9 @@ describe("next turn model settings", () => {
     settings.observeSnapshot("t", "model-a", "low", undefined, { approvalPolicy: "on-request", sandbox: { type: "readOnly", networkAccess: false } });
     expect(settings.needsPolicyConsent("t")).toBe(true);
     expect(settings.snapshot(NEW_THREAD).policyDraft.sandbox).toBe("readOnly");
+    // 확인은 고른 값에 대한 것이다. 이미 확인했으면 스레드를 만든 뒤에 같은 값을 다시 묻지 않는다.
+    settings.adopt("t", { ...chosen, policyDraft: { ...chosen.policyDraft, widerConfirmed: true } });
+    expect(settings.needsPolicyConsent("t")).toBe(false);
     settings.dispose();
   });
 
