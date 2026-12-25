@@ -337,7 +337,7 @@ impl GoalService {
                     .as_ref()
                     .and_then(|record| record.source.as_ref()),
                 now,
-                accept_user_review: g.auto,
+                accept_user_review: g.accepts_user_review(),
             },
             g.report.as_deref().unwrap_or_default(),
         );

@@ -63,7 +63,7 @@ impl GoalStorePort for SqliteGoals {
         );
         let mut next = book.clone();
         next.generation += 1;
-        next.schema = GOAL_BOOK_SCHEMA;
+        next.schema = next.required_schema();
         let payload = serde_json::to_string(&next)?;
         let written=conn.execute("UPDATE goal_book SET payload=?1,generation=generation+1 WHERE slot=1 AND generation=?2",rusqlite::params![payload,prior])?;
         ensure!(written == 1, StaleGoalBook);
@@ -73,14 +73,10 @@ impl GoalStorePort for SqliteGoals {
     }
 }
 
-#[test]
-fn plan40_stale_writer_cannot_take_the_active_slot() {
+#[cfg(test)]
+fn new_goal() -> crate::domain::goal::Goal {
     use crate::domain::goal::{Goal, Room};
-    let path = std::env::temp_dir().join(format!("akra-goal-{:x}", rand::random::<u128>()));
-    let db = SqliteGoals::open(&path).unwrap();
-    let mut book = db.load().unwrap();
-    let mut stale = book.clone();
-    let mut goal = Goal::create(
+    Goal::create(
         "id".into(),
         "goal".into(),
         Room {
@@ -94,7 +90,16 @@ fn plan40_stale_writer_cannot_take_the_active_slot() {
             backend: "fake".into(),
         },
         1,
-    );
+    )
+}
+
+#[test]
+fn plan40_stale_writer_cannot_take_the_active_slot() {
+    let path = std::env::temp_dir().join(format!("akra-goal-{:x}", rand::random::<u128>()));
+    let db = SqliteGoals::open(&path).unwrap();
+    let mut book = db.load().unwrap();
+    let mut stale = book.clone();
+    let mut goal = new_goal();
     goal.reserve(2);
     goal.resumes = 1;
     book.goals.push(goal);
@@ -219,7 +224,15 @@ fn a_rollback_never_rewrites_a_newer_goal_journal() {
     let mut book = db.load().unwrap();
     assert_eq!(book.schema, 0);
     db.save(&mut book).unwrap();
-    assert_eq!(db.load().unwrap().schema, GOAL_BOOK_SCHEMA);
+    // A goal of the first format stays readable after a rollback. A verified goal does not (#3706).
+    assert_eq!(db.load().unwrap().schema, 1);
+    let mut goal = new_goal();
+    goal.verified = true;
+    book.goals.push(goal);
+    db.save(&mut book).unwrap();
+    let stored = db.load().unwrap();
+    assert_eq!(stored.schema, GOAL_BOOK_SCHEMA);
+    assert!(stored.goals[0].verified);
 
     // A newer binary wrote a field this binary does not know.
     let newer = format!(

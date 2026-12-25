@@ -15,7 +15,7 @@
         "defaultToolHost": null
       },
       "control": {
-        "plan": { "required": ["action", "requestId", "goal", "threadId"], "optional": ["backendId", "auto", "coordinate", "project"] },
+        "plan": { "required": ["action", "requestId", "goal", "threadId"], "optional": ["backendId", "auto", "coordinate", "verified", "project"] },
         "change": { "required": ["action", "id", "revision", "requestKey"] },
         "actions": ["edit", "approve", "pause", "resume", "check", "retryNotSent", "confirmProcesses", "answer", "stop", "cancel", "confirm", "rework", "handoff", "linkPr", "auto", "autoHandoff"],
         "extra": { "edit": ["tasks"], "answer": ["answer"], "handoff": ["threadId"], "linkPr": ["link"], "auto": ["enabled"], "autoHandoff": ["enabled"] },
