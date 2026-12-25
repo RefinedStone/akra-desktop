@@ -146,6 +146,9 @@ try {
   gateway.sendAppServerNotification("turn/completed", { threadId: thread.id, turn: { id: "turn-2", status: "completed", error: null, items: [] } }, HOST);
   await doc.getByText("second result").waitFor({ timeout: 10_000 });
   check("a document is read again when the turn of Claude ends", true);
+  await page.getByTestId("answer-document-close").click();
+  check("the documents panel and its button count the files of Claude", await page.getByTestId("thread-file").count() === 1
+    && (await page.getByTestId("documents-toggle").innerText()).trim() === "문서 1");
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {

@@ -12,11 +12,22 @@ const shown = (turns: TurnView[], folder = "C:/work") => threadFiles(turns, fold
 it("lists the files of finished answers, the latest first, each once with its last label", () => {
   const turns = [
     turn("1", ["[첫 보고서](<C:/work/a/report.md>) 와 ![그림](shots/one.png)"]),
-    turn("2", ["[고친 보고서](/c:/Work/a/report.md) [다른 보고서](C:\\work\\b\\report.md) [`b.zip`](b.zip) [폴더](C:/work/out/)"]),
+    turn("2", ["[고친 보고서](/c:/Work/a/report.md) [다른 보고서](C:\\work\\b\\report.md) [**`b.zip`**](b.zip) [폴더](C:/work/out/)"]),
   ];
   expect(shown(turns)).toEqual(["고친 보고서|a/report.md", "다른 보고서|b/report.md", "b.zip|work/b.zip", "폴더|work/out", "그림|shots/one.png"]);
   // Linux 의 파일 이름은 대소문자를 구별한다.
   expect(shown([turn("1", ["[가](/home/A.md) [나](/home/a.md)"])], "/home")).toHaveLength(2);
+});
+
+it("reads a link like the answer on the screen", () => {
+  const text = `[괄호](out/report(1).md) [제목](out/a.md "설명") [빈칸](out/a%20b.md) [참조][r] [![표지](cover.png)](book.pdf)
+
+| 표 | 파일 |
+| --- | --- |
+| 가 | [칸](cell.csv) |
+
+[r]: <out/참조 문서.md>`;
+  expect(shown([turn("1", [text])])).toEqual(["괄호|out/report(1).md", "제목|out/a.md", "빈칸|out/a b.md", "참조|out/참조 문서.md", "표지|work/book.pdf", "칸|work/cell.csv"]);
 });
 
 it("leaves out code places, web links, code blocks, progress notes, and the running turn", () => {

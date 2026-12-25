@@ -14,10 +14,16 @@ import { groupByKind, kindLabel, sourceLabel, type ThreadDocument, type ThreadDo
 function ThreadFiles({ files, onLoadOlder }: { files: AnswerFiles | undefined; onLoadOlder(): Promise<unknown> }) {
   const transcript = useConversationStore((state) => state.transcript);
   const [reading, setReading] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
   const folder = files && transcript && !isRemoteExecution(transcript.execution) ? transcript.cwd : null;
   const turns = transcript?.turns;
   const groups = useMemo(() => folder !== null && turns ? filesByKind(threadFiles(turns, folder)) : [], [turns, folder]);
   if (!files || folder === null) return null;
+  const readOlder = () => {
+    setReading(true);
+    setFailure(null);
+    onLoadOlder().catch((error: unknown) => setFailure(error instanceof Error ? error.message : String(error))).finally(() => setReading(false));
+  };
   return (
     <>
       {groups.map((group) => (
@@ -35,9 +41,10 @@ function ThreadFiles({ files, onLoadOlder }: { files: AnswerFiles | undefined; o
       ))}
       {transcript?.olderTurnsCursor && (
         <div className="work-section">
-          <button type="button" disabled={reading} onClick={() => { setReading(true); void onLoadOlder().finally(() => setReading(false)); }} data-testid="thread-files-older">
-            {reading ? "읽는 중…" : "앞의 대화에서 파일 더 찾기"}
+          <button type="button" disabled={reading} onClick={readOlder} data-testid="thread-files-older">
+            {reading ? "읽는 중…" : failure ? "읽지 못함 · 다시 시도" : "앞의 대화에서 파일 더 찾기"}
           </button>
+          {failure && <p className="error" role="alert">{failure}</p>}
         </div>
       )}
     </>
@@ -51,6 +58,7 @@ export function DocumentsPanel({ state, files, onLoadOlder, onRefresh, onOpenCha
   onRefresh(): void;
   onOpenChanged(document: ThreadDocument): void;
 }) {
+  const threadId = useConversationStore((state) => state.transcript?.threadId);
   return (
     <aside className="work-panel" data-testid="documents-panel">
       <div className="work-header">
@@ -63,8 +71,8 @@ export function DocumentsPanel({ state, files, onLoadOlder, onRefresh, onOpenCha
         </span>
       </div>
       <div className="work-scroll">
-      <ThreadFiles files={files} onLoadOlder={onLoadOlder} />
-      {state.phase === "idle" && <p className="muted work-section">스레드를 열면 그 스레드에 나온 문서를 보여 줍니다.</p>}
+      <ThreadFiles key={threadId} files={files} onLoadOlder={onLoadOlder} />
+      {state.phase === "idle" && <p className="muted work-section">{threadId ? "이 대화의 Notion, Jira, GitHub, Linear 문서는 찾지 않습니다." : "스레드를 열면 그 스레드에 나온 문서를 보여 줍니다."}</p>}
       {state.phase === "failed" && (
         <div className="error work-section" data-testid="documents-error">
           {state.message}

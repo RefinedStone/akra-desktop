@@ -1,4 +1,8 @@
 // 대화의 답이 가리킨 이 PC 의 파일이다. 모델은 보고서, 영상, 그림을 답의 링크로 준다. 읽은 턴에서만 찾는다.
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
+
 import { isMedia } from "../../shared/answerMedia";
 import { type AnswerFile, answerFile, fullPath } from "../conversation/answerFile";
 import type { TurnView } from "../conversation/transcript";
@@ -11,8 +15,29 @@ export interface ThreadFile {
   place: string;
 }
 
-const CODE = /^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[^\n]*$|`[^`\n]*`/gm;
-const LINK = /\[([^\]\n]*)\]\((?:<([^>\n]+)>|([^)\s]+))\)/g;
+/** 답을 그리는 `Markdown` 과 같은 해석이다. */
+const ANSWER = unified().use(remarkParse).use(remarkGfm);
+type Root = ReturnType<typeof ANSWER.parse>;
+type Node = Root | Root["children"][number];
+
+/** 링크 안의 그림은 링크의 글이므로 따로 세지 않는다. */
+const withInner = (node: Node): Node[] =>
+  [node, ...("children" in node && node.type !== "link" && node.type !== "linkReference" ? node.children.flatMap(withInner) : [])];
+
+const textOf = (node: Node): string =>
+  "value" in node ? node.value : "alt" in node ? node.alt ?? "" : "children" in node ? node.children.map(textOf).join("") : "";
+
+function linksOf(text: string): { url: string | undefined; label: string }[] {
+  const nodes = withInner(ANSWER.parse(text));
+  const target = (identifier: string) => nodes.find((node) => node.type === "definition" && node.identifier === identifier);
+  return nodes.flatMap((node) => {
+    if (node.type === "link" || node.type === "image") return [{ url: node.url, label: textOf(node) }];
+    if (node.type !== "linkReference" && node.type !== "imageReference") return [];
+    const definition = target(node.identifier);
+    return definition?.type === "definition" ? [{ url: definition.url, label: textOf(node) }] : [];
+  });
+}
+
 /** 끝난 턴은 바뀌지 않는다. */
 const known = new WeakMap<TurnView, readonly Omit<ThreadFile, "place">[]>();
 
@@ -21,10 +46,10 @@ function filesOf(turn: TurnView): readonly Omit<ThreadFile, "place">[] {
   const before = known.get(turn);
   if (before) return before;
   const files = turn.items.flatMap((item) => item.type !== "agentMessage" || item.phase === "commentary" ? []
-    : [...item.text.replace(CODE, "").matchAll(LINK)].flatMap(([, label, bracketed, bare]) => {
-      const file = answerFile(bracketed ?? bare);
+    : linksOf(item.text).flatMap(({ url, label }) => {
+      const file = answerFile(url);
       // 줄을 가리키는 링크는 고친 코드이다. 그것은 변경 패널이 보인다.
-      return file && file.line === null ? [{ file, label: label!.replaceAll("*", "").trim() }] : [];
+      return file && file.line === null ? [{ file, label: label.trim() }] : [];
     }));
   known.set(turn, files);
   return files;
