@@ -25,6 +25,8 @@ describe("isolated spaces", () => {
   it("shows the repository, not the hash", () => {
     expect(folderName(space(app, "b"))).toBe("my-app");
     expect(folderName(`/home/u/.akra/projects/app-0123456789ab/runtime/conversation-workspaces/${"c".repeat(64)}`)).toBe("app");
+    expect(folderName(space(`${app}-${"1b".repeat(16)}`, "b"))).toBe("my-app");
+    expect(folderName(space("app-0123456789ab-ba9876543210", "b"))).toBe("app-0123456789ab");
     expect(folderName("/w/projects/app-0123456789ab")).toBe("app-0123456789ab");
     expect(branchLabel(`akra-conversation/${"b".repeat(64)}`)).toBe("격리 공간");
     expect(branchLabel("feat/akra-conversation")).toBe("feat/akra-conversation");
@@ -32,6 +34,7 @@ describe("isolated spaces", () => {
 
   it("puts its threads under the folder of the repository", () => {
     expect(sections(space(app, "b"), "C:\\w\\My App", "C:\\w\\other", space(app, "c"))).toEqual([["C:\\w\\My App", 3], ["C:\\w\\other", 1]]);
+    expect(sections("/w/프로젝트", space("repository-0123456789ab", "b"))).toEqual([["/w/프로젝트", 2]]);
   });
 
   it("keeps one group of its own when no folder or two folders have the name", () => {
