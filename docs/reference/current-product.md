@@ -2013,6 +2013,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   branch's GitHub PR with its CI state through `gh` (`desktop/src/main/gitBranch.ts`). It can push the branch
   to the remote branch of the same name (never a force push) and create a PR with `gh`; the main process asks
   before both and shows the target (`desktop/src/main/gitPublish.ts`).
+  "PR 리뷰 댓글 넘기기" lists what is still to be answered: the open review threads with their replies, then what people
+  wrote in reviews and in the PR conversation, newest first. It leaves out resolved threads and tells their number, and it
+  leaves out bot status posts. One button adds a chosen text to the draft (`desktop/src/main/githubHandoff.ts`).
   For a normal `origin` tracking layout with the same fetch and push URL, the push dialog includes
   the last fetched destination SHA if known. Desktop checks that the reviewed source commit descends
   from that SHA and pushes the exact source OID with an explicit destination lease. A concurrent

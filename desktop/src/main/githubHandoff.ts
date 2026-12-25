@@ -7,22 +7,26 @@ const FAILED_CHECKS = new Set(["failure", "cancelled", "timed_out", "action_requ
 const CHECK_PAGE_SIZE = 100;
 const MAX_REVIEW_ITEMS = 50;
 const LOG_TAIL_CHARS = 6_000;
-const REVIEW_CHARS = 2_000;
+const REVIEW_CHARS = 6_000;
 const REVIEWS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       headRefOid
-      reviews(first: 20) {
-        pageInfo { hasNextPage }
-        nodes { author { login } body url }
+      reviews(last: 20) {
+        pageInfo { hasPreviousPage }
+        nodes { author { __typename login } body url createdAt }
       }
-      reviewThreads(first: 20) {
-        pageInfo { hasNextPage }
+      comments(last: 20) {
+        pageInfo { hasPreviousPage }
+        nodes { author { __typename login } body url createdAt }
+      }
+      reviewThreads(last: 50) {
+        pageInfo { hasPreviousPage }
         nodes {
-          path line
-          comments(first: 5) {
+          isResolved path line
+          comments(first: 10) {
             pageInfo { hasNextPage }
-            nodes { author { login } body url }
+            nodes { author { __typename login } body url }
           }
         }
       }
@@ -48,17 +52,19 @@ interface RawCheck {
 }
 
 interface ReviewConnection<T> {
-  readonly pageInfo?: { readonly hasNextPage?: boolean };
+  readonly pageInfo?: { readonly hasNextPage?: boolean; readonly hasPreviousPage?: boolean };
   readonly nodes?: readonly T[];
 }
 
 interface RawComment {
-  readonly author?: { readonly login?: string } | null;
+  readonly author?: { readonly __typename?: string; readonly login?: string } | null;
   readonly body?: string;
   readonly url?: string;
+  readonly createdAt?: string;
 }
 
 interface RawReviewThread {
+  readonly isResolved?: boolean;
   readonly path?: string;
   readonly line?: number | null;
   readonly comments?: ReviewConnection<RawComment>;
@@ -118,37 +124,52 @@ export async function readCheckExcerpt(prUrl: unknown, headOid: unknown, id: unk
   return { id: check.id, name: check.name, url: check.url, text };
 }
 
+/** 화면에 그리지 않는 표시이다: 봇이 숨긴 주석과 글자 모양 태그. */
+const HIDDEN_MARKUP = /<!--[\s\S]*?-->|<\/?(?:sub|sup|details|summary|br)\b[^>]*>/gi;
+
 function reviewComment(raw: RawComment, target: Target, location: string | null): GitHubReviewComment | null {
   if (typeof raw.url !== "string" || typeof raw.body !== "string") return null;
   const [prUrl, fragment, ...rest] = raw.url.split("#");
-  if (rest.length || !fragment || !/^(discussion_r\d+|pullrequestreview-\d+)$/.test(fragment) ||
+  if (rest.length || !fragment || !/^(discussion_r\d+|pullrequestreview-\d+|issuecomment-\d+)$/.test(fragment) ||
       prUrl!.toLowerCase() !== "https://github.com/" + target.repo.toLowerCase() + "/pull/" + target.number) return null;
-  const text = cleanText(raw.body).trim();
+  const text = cleanText(raw.body).replace(HIDDEN_MARKUP, "").trim();
   if (!text) return null;
   return { url: raw.url, author: raw.author?.login ?? "", location,
     text: text.length > REVIEW_CHARS ? text.slice(0, REVIEW_CHARS) + "…(생략)" : text };
 }
 
+/** 스레드 하나는 한 묶음이다. 답글이 처음 의견을 고치거나 답할 수 있다. */
+function reviewThread(thread: RawReviewThread, target: Target): GitHubReviewComment | null {
+  const location = thread.path ? thread.path + (thread.line ? ":" + thread.line : "") : null;
+  const [first, ...replies] = (thread.comments?.nodes ?? []).flatMap(comment => reviewComment(comment, target, location) ?? []);
+  return first ? { ...first, text: [first.text, ...replies.map(reply => ["답글", reply.author].filter(Boolean).join(" · ") + "\n" + reply.text)].join("\n\n") } : null;
+}
+
+/** 봇의 글은 상태 알림이고, 봇의 지적은 스레드에 있다. `@codex review` 같은 한 줄은 봇에게 한 말이다. */
+const isForReader = (raw: RawComment): boolean => raw.author?.__typename !== "Bot" && !/^@\S+[^\n]*$/.test(raw.body?.trim() ?? "");
+
+/** 지금 고칠 의견이다: 해결하지 않은 스레드, 그다음에 사람이 쓴 리뷰와 PR 대화의 글을 새것부터. */
 export async function readReviewComments(prUrl: unknown, headOid: unknown, run: GhRunner = runGh): Promise<GitHubHandoffPage<GitHubReviewComment>> {
   const target = handoffTarget(prUrl, headOid);
   const args = ["api", "graphql", "-f", "query=" + REVIEWS_QUERY,
     "-f", "owner=" + target.owner, "-f", "name=" + target.name, "-F", "number=" + target.number];
   const data = JSON.parse(await run(args)) as {
     errors?: unknown[];
-    data?: { repository?: { pullRequest?: { headRefOid?: string; reviews?: ReviewConnection<RawComment>; reviewThreads?: ReviewConnection<RawReviewThread> } } };
+    data?: { repository?: { pullRequest?: { headRefOid?: string; reviews?: ReviewConnection<RawComment>; comments?: ReviewConnection<RawComment>; reviewThreads?: ReviewConnection<RawReviewThread> } } };
   };
   const pull = data.data?.repository?.pullRequest;
   if (!pull || data.errors?.length) throw new Error("PR 리뷰를 읽지 못했습니다.");
   if (pull.headRefOid !== target.headOid) throw new Error("PR의 커밋이 바뀌었습니다. 변경 패널을 새로 고치세요.");
 
   const threads = pull.reviewThreads?.nodes ?? [];
+  const open = threads.filter(thread => !thread.isResolved);
+  const written = [...pull.reviews?.nodes ?? [], ...pull.comments?.nodes ?? []].filter(isForReader)
+    .sort((left, right) => (right.createdAt ?? "").localeCompare(left.createdAt ?? ""));
   const items = [
-    ...(pull.reviews?.nodes ?? []).map(review => reviewComment(review, target, null)),
-    ...threads.flatMap(thread =>
-      (thread.comments?.nodes ?? []).map(comment => reviewComment(comment, target,
-        thread.path ? thread.path + (thread.line ? ":" + thread.line : "") : null))),
+    ...open.map(thread => reviewThread(thread, target)),
+    ...written.map(comment => reviewComment(comment, target, null)),
   ].filter((item): item is GitHubReviewComment => item !== null);
-  const truncated = Boolean(pull.reviews?.pageInfo?.hasNextPage || pull.reviewThreads?.pageInfo?.hasNextPage ||
-    threads.some(thread => thread.comments?.pageInfo?.hasNextPage) || items.length > MAX_REVIEW_ITEMS);
-  return { items: items.slice(0, MAX_REVIEW_ITEMS), truncated };
+  const truncated = [pull.reviews, pull.comments, pull.reviewThreads].some(page => page?.pageInfo?.hasPreviousPage) ||
+    open.some(thread => thread.comments?.pageInfo?.hasNextPage) || items.length > MAX_REVIEW_ITEMS;
+  return { items: items.slice(0, MAX_REVIEW_ITEMS), truncated, resolved: threads.length - open.length };
 }
