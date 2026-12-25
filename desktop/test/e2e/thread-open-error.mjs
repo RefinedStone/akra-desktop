@@ -14,14 +14,16 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-open-error-"));
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const thread = { ...listed, id: "broken", name: "열리지 않는 대화", status: { type: "idle" } };
+const other = { ...thread, id: "late", name: "늦게 열리는 대화" };
 const turn = { id: "turn-1", status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [{ type: "agentMessage", id: "a", phase: "final_answer", text: "돌아온 답" }] };
 const reason = "rollout file is damaged at line 3120";
 let damaged = true;
-const slow = Promise.withResolvers();
+const slow = Promise.withResolvers(), late = Promise.withResolvers();
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
-    if (method === "thread/list") return { result: { data: params.archived ? [] : [thread], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/list") return { result: { data: params.archived ? [] : [thread, other], nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume" || method === "thread/read") {
+      if (params.threadId === other.id) return { replyAfter: late.promise, result: { thread: { ...other, turns: [] } } };
       return damaged ? { error: { code: -32000, message: reason } } : { replyAfter: slow.promise, result: { thread: { ...thread, turns: [] } } };
     }
     if (method === "thread/turns/list") return { result: { data: [turn], nextCursor: null, backwardsCursor: null } };
@@ -59,6 +61,16 @@ try {
   assert.equal(await problem.count(), 0);
   await page.getByTestId("thread-fork").waitFor();
   console.log("PASS the same place opens the thread again");
+
+  const composerBottom = () => page.locator(".composer-area").evaluate((area) => Math.round(area.getBoundingClientRect().bottom));
+  const settled = await composerBottom();
+  await page.getByTestId("thread-entry").filter({ hasText: other.name }).click();
+  await page.getByText("불러오는 중…", { exact: true }).waitFor();
+  assert.equal(await composerBottom(), settled, "the composer stays at the bottom while a thread loads");
+  late.resolve();
+  await page.getByText("돌아온 답", { exact: true }).waitFor();
+  assert.equal(await composerBottom(), settled);
+  console.log("PASS the composer does not move while a thread loads");
 } finally {
   await app?.close();
   await gateway.close();
