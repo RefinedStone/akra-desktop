@@ -17,7 +17,7 @@ export const handoffPending = (goal: Pick<Goal, "phase" | "handoff">) => goal.ph
 
 /** 완료 기준 중 사람이 PR 로 확인할 수 있는 것이다. 기계가 확인하는 기준은 뺀다. */
 export const pullCriteria = (goal: Pick<Goal, "tasks" | "index">) => (goal.tasks[goal.index]?.acceptanceCriteria ?? [])
-  .map((text, i) => ({ text, i })).filter(({ text }) => !/^(file|contains|ci-check|host-check):/.test(text));
+  .map((text, i) => ({ text, i })).filter(({ text }) => !/^(file|contains|ci-check|host-check|changes-only):/.test(text));
 
 /** 남은 단계마다 승인에 필요한 칸이 모두 있다. */
 export const planComplete = (goal: Pick<Goal, "tasks" | "index">) => {

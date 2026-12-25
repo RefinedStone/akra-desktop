@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Goal } from "./goalControl";
-import { goalMoves, planComplete } from "./goalMoves";
+import { goalMoves, pullCriteria, planComplete } from "./goalMoves";
 
 const task = { id: "T1", title: "조사", scope: "src", deliverables: ["목록"], dependsOn: [], acceptanceCriteria: ["모두 적는다"] };
 const goal: Goal = {
@@ -44,6 +44,8 @@ describe("goalMoves", () => {
     expect(at({ phase: "blocked", pull }).main).toBeNull();
     expect(at({ phase: "blocked", handoff: { to: "x", stage: "unconfirmed" } }).main).toBeNull();
     expect(at({ phase: "blocked", tasks: [{ ...task, acceptanceCriteria: ["pr-merge:dev"] }] }).main).toBeNull();
+    const checked = ["file:a.md", "changes-only:src", "사람이 확인한다"];
+    expect(pullCriteria({ tasks: [{ ...task, acceptanceCriteria: checked }], index: 0 }).map(({ i }) => i)).toEqual([2]);
     expect(at({ phase: "paused", decisionQuestion: "?" }).main).toBeNull();
   });
 

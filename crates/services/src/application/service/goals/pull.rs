@@ -45,7 +45,8 @@ pub(super) fn link(
                     "file:",
                     "contains:",
                     "host-check:",
-                    "ci-check:"
+                    "ci-check:",
+                    CHANGES_ONLY,
                 ]
                 .iter()
                 .any(|prefix| s.starts_with(prefix)))),

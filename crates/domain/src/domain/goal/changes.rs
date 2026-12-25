@@ -40,7 +40,8 @@ pub fn covers(allowed: &[&str], changed: &str) -> bool {
     })
 }
 
-/// A step that waits for a decision has more than one span: another step ran in between.
+/// A step that waits for a decision has more than one span: another step, of this goal or of
+/// another goal in the folder, ran in between.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StepChanges {
@@ -66,6 +67,11 @@ pub struct StepFailure {
     pub task_id: String,
     pub reason: String,
     pub tree: String,
+    #[serde(default)]
+    pub attempt: u64,
+    /// The repair before this attempt changed nothing.
+    #[serde(default)]
+    pub repeated: bool,
 }
 
 impl StepChanges {
