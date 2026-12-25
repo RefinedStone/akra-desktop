@@ -31,7 +31,7 @@ import { memoryOnLeave, newContentTurnId, restoreStep } from "./newContent";
 import { diffFileFromChange } from "./diff";
 import { DiffFileList } from "./DiffView";
 import { TurnChanges } from "./TurnChanges";
-import { findNeedle, findTurns, matchRanges, oneLine } from "./find";
+import { findNeedle, findTurns, matchRanges, oneLine, shownAnswer } from "./find";
 import { ItemView } from "./ItemView";
 import { Slot } from "../slots";
 import { Picture } from "../design/Picture";
@@ -329,7 +329,7 @@ const FollowBottomContext = createContext<{ readonly current: boolean }>({ curre
 function Work({ block, turnStatus, fold, children }: { block: WorkBlock; turnStatus: TurnStatus; fold: boolean; children: ReactNode }) {
   const detailed = useSettings((state) => state.conversationDetail === "detailed");
   const needle = useContext(FindNeedleContext);
-  const found = needle !== "" && block.blocks.some((each) => each.type === "agent" && each.text.toLowerCase().includes(needle));
+  const found = needle !== "" && block.blocks.some((each) => each.type === "agent" && shownAnswer(each.text).includes(needle));
   const [chosen, setChosen] = useState<{ detailed: boolean; open: boolean } | null>(null);
   // 위의 글을 읽는 중에 턴이 끝나면 편 채로 둔다. 읽던 글이 사라지면 안 된다.
   const followBottom = useContext(FollowBottomContext);
@@ -1133,7 +1133,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
             </div>
           )}
           {turns.length === 0 && <p className="muted">아직 메시지가 없습니다.</p>}
-          <FindNeedleContext.Provider value={findOpen ? query.trim().toLowerCase() : ""}>
+          <FindNeedleContext.Provider value={findOpen ? findNeedle(query) : ""}>
           <FollowBottomContext.Provider value={followBottom}>
           <AgentAnswerContext.Provider value={answerChannel}>
           <AnswerFilesContext.Provider value={localFiles}>

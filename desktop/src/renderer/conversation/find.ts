@@ -10,16 +10,18 @@ export const oneLine = (text: string): string => text.replace(/\s/g, " ");
 /** 찾는 글이다. 화면에서 복사한 글에는 다른 빈칸이 있을 수 있다. */
 export const findNeedle = (query: string): string => oneLine(query.trim().toLowerCase());
 
+/** 화면에 보이는 답의 글이다. 덩어리 사이는 줄바꿈이고, 찾는 글은 그것을 넘지 못한다. 소문자로 준다. */
+export const shownAnswer = (markdown: string): string => shownBlocks(markdown).map((block) => oneLine(block).toLowerCase()).join("\n");
+
 /** 아이템은 바뀌면 새 객체이다. 답을 한 번만 해석한다. */
 const known = new WeakMap<Item, string>();
 
-/** 화면에 보이는 글이다. 덩어리 사이는 줄바꿈이고, 찾는 글은 그것을 넘지 못한다. */
 function itemText(item: Item): string {
   const before = known.get(item);
   if (before !== undefined) return before;
-  const blocks = item.type === "agentMessage" ? shownBlocks(shownAgentText(item.text))
-    : item.type === "userMessage" ? [userText(item), ...userAttachments(item).flatMap((shown) => "image" in shown ? [] : [shown.label, shown.note ?? ""])] : [];
-  const text = blocks.map((block) => oneLine(block).toLowerCase()).join("\n");
+  const text = item.type === "agentMessage" ? shownAnswer(shownAgentText(item.text))
+    : item.type === "userMessage" ? [userText(item), ...userAttachments(item).flatMap((shown) => "image" in shown ? [] : [shown.label, shown.note ?? ""])]
+      .map((part) => oneLine(part).toLowerCase()).join("\n") : "";
   known.set(item, text);
   return text;
 }
