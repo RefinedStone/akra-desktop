@@ -99,6 +99,7 @@ export const BRIDGE_KINDS = {
     onState: "subscribe",
     loadSettings: "call",
     saveSettings: "call",
+    removeProfile: "call",
   },
   reportDesktopAgentScope: "notify",
   onDesktopAgentAction: "subscribe",

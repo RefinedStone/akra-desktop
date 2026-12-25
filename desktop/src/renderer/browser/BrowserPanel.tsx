@@ -1,16 +1,19 @@
-// 화면 오른쪽의 브라우저 패널이다 (R3). 도구 막대(프로필, 프리셋, 주소창)는 여기서 그리고, 페이지는 main 의
+// 화면 오른쪽의 브라우저 패널이다 (R3). 주소 줄과 메뉴(즐겨찾기, 프로필)는 여기서 그리고, 페이지는 main 의
 // WebContentsView 가 아래 빈 자리 위에 그린다. 그래서 이 자리의 위치와 크기를 바뀔 때마다 main 에 알린다.
 import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import type { BrowserBridge, BrowserSettings, BrowserState } from "../../shared/bridge";
+import type { BrowserBridge, BrowserPreset, BrowserSettings, BrowserState } from "../../shared/bridge";
 import type { BrowserAgentState } from "../../shared/browserAgent";
+import { MenuItem, PopMenu } from "../design/PopMenu";
 import { profileIdFromName } from "./profileId";
 import { AgentArmedMark } from "../agentUi/AgentArmedMark";
 import { AgentFillMark } from "../agentUi/AgentFillMark";
 import { useArmedAction } from "../agentUi/invoke";
 import { useViewingLocation } from "../conversation/viewingLocation";
 
-type Editing = { kind: "profile" | "preset"; value: string } | null;
+const MAX_NAME = 60;
+/** 이름이 같은 페이지를 구별하는 글이다. 주소의 나머지에는 토큰이 있을 수 있다. */
+const placeOf = (url: string) => { const { host, pathname } = new URL(url); return pathname === "/" ? host : host + pathname; };
 
 // 팔레트, 단축키 창, 설정 창 같은 대화 상자이다. 페이지는 main 의 보기라서 이것들보다 위에 그려진다.
 const OVERLAY_SELECTOR = ".overlay, dialog[open], :popover-open";
@@ -48,7 +51,10 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
   const [editingAddress, setEditingAddress] = useState(false);
   const goArmed = useArmedAction("browser/go");
   const [message, setMessage] = useState<string | null>(null);
-  const [editing, setEditing] = useState<Editing>(null);
+  /** 새 프로필의 이름이다. 쓰지 않으면 null 이다. */
+  const [newProfile, setNewProfile] = useState<string | null>(null);
+  /** 지울지 묻는 프로필이다. */
+  const [removing, setRemoving] = useState<string | null>(null);
   const [agent, setAgent] = useState<BrowserAgentState | null>(null);
   const [agentBusy, setAgentBusy] = useState(false);
   const pageUrl = state?.url && state.url !== "about:blank" ? state.url : null;
@@ -86,9 +92,9 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
   const matchingAgent = threadId !== null && agent?.threadId === threadId;
   const canPause = matchingAgent && (agent?.phase === "active" || agent?.phase === "handoff");
   const canResume = matchingAgent && (agent?.phase === "paused" || agent?.phase === "handoff");
-  const agentLabel = !agent ? "브라우저 연결 확인 중" : !matchingAgent && threadId
-    ? "이 대화에서 브라우저 제어를 사용할 수 없습니다."
-    : ({ idle: "직접 제어", active: "에이전트 제어", paused: "일시 정지", handoff: "사용자 입력 대기", unavailable: "브라우저 제어 사용 불가" } as const)[agent.phase];
+  const agentLabel = !agent ? "브라우저 연결 확인 중" : !matchingAgent && agent.phase !== "unavailable"
+    ? "지금은 사람만 이 브라우저를 씁니다."
+    : ({ idle: "사람이 조작 중", active: "에이전트 제어", paused: "일시 정지", handoff: "사용자 입력 대기", unavailable: "브라우저 제어 사용 불가" } as const)[agent.phase];
 
   const bounds = () => {
     const rect = slotRef.current?.getBoundingClientRect();
@@ -156,70 +162,56 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
     void open(address);
   };
 
-  const save = async (next: BrowserSettings) => setSettings(await bridge.saveSettings(next));
-
-  const submitEditing = (event: FormEvent) => {
-    event.preventDefault();
-    if (!settings || !editing || !editing.value.trim()) return setEditing(null);
-    const name = editing.value.trim();
-    if (editing.kind === "profile") {
-      const id = profileIdFromName(name, settings.profiles.map((profile) => profile.id));
-      void save({ ...settings, profiles: [...settings.profiles, { id, name }] }).then(() => setProfileId(id));
-    } else if (state?.url && state.url !== "about:blank") {
-      void save({ ...settings, presets: [...settings.presets.filter((preset) => preset.name !== name), { name, url: state.url, profileId }] });
+  /** 다른 창이 바꾼 것을 덮지 않게 저장된 것을 다시 읽어 고친다. */
+  const save = async (change: (saved: BrowserSettings) => BrowserSettings) => {
+    try {
+      setSettings(await bridge.saveSettings(change(await bridge.loadSettings())));
+    } catch (error) {
+      setMessage(`저장하지 못했습니다: ${error instanceof Error ? error.message : String(error)}`);
     }
-    setEditing(null);
   };
+  const isHere = (preset: BrowserPreset) => preset.url === pageUrl && preset.profileId === profileId;
+  const isFavorite = settings?.presets.some(isHere) ?? false;
+  const toggleFavorite = () => {
+    if (!pageUrl) return;
+    const name = (state?.title.trim() || placeOf(pageUrl)).slice(0, MAX_NAME);
+    void save((saved) => ({ ...saved, presets: isFavorite ? saved.presets.filter((preset) => !isHere(preset)) : [...saved.presets.filter((preset) => !isHere(preset)), { name, url: pageUrl, profileId }] }));
+  };
+  const addProfile = async (name: string) => {
+    let id = "";
+    await save((saved) => {
+      id = profileIdFromName(name, saved.profiles.map((profile) => profile.id));
+      return { ...saved, profiles: [...saved.profiles, { id, name }] };
+    });
+    setProfileId(id);
+  };
+  const removeProfile = async (id: string) => {
+    setRemoving(null);
+    // 열린 페이지가 지운 쿠키를 다시 쓰지 않게 먼저 떠난다.
+    const other = settings?.profiles.find((profile) => profile.id !== id)?.id;
+    if (id === profileId && other) setState(await bridge.show(other, bounds(), null));
+    if (id === profileId && other) setProfileId(other);
+    try {
+      setSettings(await bridge.removeProfile(id));
+    } catch (error) {
+      setMessage(`지우지 못했습니다: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  const profileName = (id: string) => settings?.profiles.find((profile) => profile.id === id)?.name ?? id;
+  const severalProfiles = (settings?.profiles.length ?? 0) > 1;
+  const favorite = (preset: BrowserPreset) => (
+    <span className="browser-favorite" title={preset.url}>
+      {preset.name}<span className="muted">{placeOf(preset.url)}{severalProfiles && ` · ${profileName(preset.profileId)}`}</span>
+    </span>
+  );
+  const startConversation = () => void agentAction(onStartConversation);
 
   return (
     <aside className="browser-panel" data-testid="browser-panel">
       <div className="browser-toolbar">
-        <select value={profileId} onChange={(event) => setProfileId(event.target.value)} title="프로필 (쿠키와 로그인이 따로 저장됩니다)" data-testid="browser-profile">
-          {settings?.profiles.map((profile) => (
-            <option key={profile.id} value={profile.id}>
-              {profile.name}
-            </option>
-          ))}
-        </select>
-        <button type="button" onClick={() => setEditing({ kind: "profile", value: "" })} title="프로필 추가" data-testid="browser-add-profile">
-          +프로필
-        </button>
-        <select
-          value=""
-          onChange={(event) => {
-            const preset = settings?.presets.find((item) => item.name === event.target.value);
-            if (preset) void open(preset.url, preset.profileId);
-          }}
-          data-testid="browser-preset"
-        >
-          <option value="">프리셋…</option>
-          {settings?.presets.map((preset) => (
-            <option key={preset.name} value={preset.name}>
-              {preset.name}
-            </option>
-          ))}
-        </select>
-        <button type="button" onClick={() => setEditing({ kind: "preset", value: state?.title ?? "" })} disabled={!state?.url || state.url === "about:blank"} data-testid="browser-save-preset">
-          프리셋 저장
-        </button>
-      </div>
-      {editing && (
-        <form className="browser-toolbar" onSubmit={submitEditing}>
-          <input
-            autoFocus
-            value={editing.value}
-            onChange={(event) => setEditing({ ...editing, value: event.target.value })}
-            placeholder={editing.kind === "profile" ? "새 프로필 이름" : "프리셋 이름"}
-            data-testid="browser-editing-input"
-          />
-          <button type="submit">저장</button>
-          <button type="button" onClick={() => setEditing(null)}>
-            취소
-          </button>
-        </form>
-      )}
+        {profileId !== settings?.profiles[0]?.id && <span className="chip" title="이 프로필의 쿠키와 로그인을 씁니다" data-testid="browser-profile">{profileName(profileId)}</span>}
       {/* 주소 칸은 입력만으로 이동하지 않는다. 이동은 "이동"(Enter)이라 commit 이다 (plan 36 §5.3). 뒤로·앞으로·새로 고침·프리셋·프로필은 바로 적용되므로 붙이지 않는다. */}
-      <form className="browser-toolbar" onSubmit={submitAddress} data-agent-surface="browser" data-agent-target={profileId}>
+      <form className="browser-go" onSubmit={submitAddress} data-agent-surface="browser" data-agent-target={profileId}>
         <button type="button" onClick={() => bridge.command("back")} disabled={!state?.canGoBack} aria-label="뒤로">
           ←
         </button>
@@ -248,19 +240,63 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
         <button type="submit" ref={goRef} className={goArmed ? "agent-armed" : undefined} data-agent-action="go" data-agent-class="commit" data-testid="browser-go">이동</button>
         <AgentArmedMark name="browser/go" />
       </form>
-      <div className="browser-agent" aria-busy={agentBusy}>
+        <button type="button" onClick={toggleFavorite} disabled={!pageUrl} aria-pressed={isFavorite} aria-label="즐겨찾기" title={isFavorite ? "즐겨찾기에서 빼기" : "즐겨찾기에 넣기"} data-testid="browser-favorite">{isFavorite ? "★" : "☆"}</button>
+        <PopMenu name="브라우저 메뉴" icon="more" testId="browser-menu">{(close) => <div className="browser-menu">
+          <h4>즐겨찾기</h4>
+          {settings?.presets.length === 0 && <p className="muted">☆ 를 누르면 지금 페이지가 여기에 남습니다.</p>}
+          {settings?.presets.map((preset) => (
+            <div key={`${preset.profileId} ${preset.url}`} className="browser-menu-row">
+              <MenuItem testId="browser-menu-favorite" onClick={() => { close(); void open(preset.url, preset.profileId); }}>{favorite(preset)}</MenuItem>
+              <button type="button" aria-label={`${preset.name} 즐겨찾기에서 빼기`} title="즐겨찾기에서 빼기" data-testid="browser-favorite-remove"
+                onClick={() => void save((saved) => ({ ...saved, presets: saved.presets.filter((other) => other.url !== preset.url || other.profileId !== preset.profileId) }))}>×</button>
+            </div>
+          ))}
+          <hr />
+          <h4>프로필 · 쿠키와 로그인이 따로 있습니다</h4>
+          {settings?.profiles.map((profile) => removing === profile.id ? (
+            <div key={profile.id} className="browser-menu-row" role="group" aria-label={`${profile.name} 프로필 지우기`}>
+              <p>{profile.name}: 로그인과 즐겨찾기도 지웁니다.</p>
+              <button type="button" autoFocus onClick={() => void removeProfile(profile.id)} data-testid="browser-profile-remove-confirm">지우기</button>
+              <button type="button" onClick={() => setRemoving(null)}>취소</button>
+            </div>
+          ) : (
+            <div key={profile.id} className="browser-menu-row">
+              <MenuItem on={profile.id === profileId} testId="browser-menu-profile" onClick={() => { close(); setProfileId(profile.id); }}>{profile.name}</MenuItem>
+              {severalProfiles && <button type="button" aria-label={`${profile.name} 프로필 지우기`} title="프로필 지우기" onClick={() => setRemoving(profile.id)} data-testid="browser-profile-remove">×</button>}
+            </div>
+          ))}
+          {newProfile === null
+            ? <MenuItem icon="plus" testId="browser-add-profile" onClick={() => setNewProfile("")}>새 프로필</MenuItem>
+            : <form className="browser-menu-row" onSubmit={(event) => { event.preventDefault(); const name = newProfile.trim(); setNewProfile(null); if (name) { close(); void addProfile(name); } }}>
+              <input autoFocus value={newProfile} maxLength={MAX_NAME} onChange={(event) => setNewProfile(event.target.value)} placeholder="새 프로필 이름" aria-label="새 프로필 이름" data-testid="browser-profile-name" />
+              <button type="submit">만들기</button>
+            </form>}
+          <hr />
+          <MenuItem disabled={!pageUrl} onClick={() => { close(); window.open(pageUrl!, "_blank"); }}>기본 브라우저에서 열기</MenuItem>
+          <MenuItem disabled={agentBusy || !settings || !agent} testId="browser-menu-agent" onClick={() => { close(); startConversation(); }}>AI 가 조작하는 새 대화</MenuItem>
+        </div>}</PopMenu>
+      </div>
+      {!pageUrl && !state?.loading && (
+        <div className="browser-start" data-testid="browser-start">
+          {settings?.presets.length ? <ul>{settings.presets.map((preset) => (
+            <li key={`${preset.profileId} ${preset.url}`}><button type="button" className="ghost" onClick={() => void open(preset.url, preset.profileId)} data-testid="browser-start-favorite">{favorite(preset)}</button></li>
+          ))}</ul> : <p className="muted">주소를 넣으면 페이지가 여기에 열립니다. <code>localhost:5173</code> 도 됩니다.</p>}
+        </div>
+      )}
+      {/* 이 대화가 브라우저를 조작할 때와 조작할 수 있는 대화를 만들 때만 보인다. 페이지만 보는 사람에게는 필요 없다. */}
+      {(matchingAgent || agent?.phase === "unavailable" || !pageUrl) && <div className="browser-agent" aria-busy={agentBusy}>
         <div className="browser-toolbar">
           <span className="browser-agent-status" role="status" data-testid="browser-agent-status">{agentLabel}</span>
           {canPause && <button type="button" disabled={agentBusy} onClick={() => void agentAction(() => bridge.agent.pause())} data-testid="browser-agent-pause">일시 정지</button>}
           {canResume
             ? <button type="button" disabled={agentBusy} onClick={() => void agentAction(() => bridge.agent.resume())} data-testid="browser-agent-resume">제어 재개</button>
-            : !canPause && <button type="button" disabled={agentBusy || !settings || !agent} onClick={() => void agentAction(onStartConversation)} data-testid="browser-agent-new">새 브라우저 대화</button>}
+            : !canPause && <button type="button" disabled={agentBusy || !settings || !agent} onClick={startConversation} data-testid="browser-agent-new">AI 가 조작하는 새 대화</button>}
         </div>
         {(matchingAgent || agent?.phase === "unavailable") && (agent?.reason || agent?.lastAction) && <div className="browser-message browser-agent-detail">
           {agent.reason && <div>{agent.reason}</div>}
           {agent.lastAction && <div>마지막 동작: {agent.lastAction}</div>}
         </div>}
-      </div>
+      </div>}
       {message && (
         <div className="error browser-message" data-testid="browser-message">
           {message}

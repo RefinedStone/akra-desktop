@@ -81,6 +81,7 @@ export const IPC_CHANNELS = {
   browserState: "akra:browser-state",
   browserLoadSettings: "akra:browser-load-settings",
   browserSaveSettings: "akra:browser-save-settings",
+  browserRemoveProfile: "akra:browser-remove-profile",
   browserAgentPrepare: "akra:browser-agent-prepare",
   browserAgentBind: "akra:browser-agent-bind",
   browserAgentClaimUi: "akra:browser-agent-claim-ui",
@@ -313,6 +314,8 @@ export interface BrowserBridge {
   onState(listener: (state: BrowserState) => void): () => void;
   loadSettings(): Promise<BrowserSettings>;
   saveSettings(settings: BrowserSettings): Promise<BrowserSettings>;
+  /** 프로필과 그 즐겨찾기, 쿠키, 로그인을 지운다. 마지막 프로필은 거절한다. */
+  removeProfile(profileId: string): Promise<BrowserSettings>;
 }
 
 export interface TerminalOpenRequest {

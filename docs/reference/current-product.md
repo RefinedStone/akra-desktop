@@ -1529,6 +1529,11 @@ The Gateway records the external documents that a thread mentions, without a mod
   adds a fresh UUID idempotency key to each mutation and leaves read commands keyless. It does not replay
   requests after disconnect. The panels send task, evidence, issue, delegation, and PR offer commands;
   conversation and approval actions use the app-server path.
+  The browser panel has one line of controls above the page: back, forward, reload, the address, "즐겨찾기", and a menu.
+  The menu opens and removes favorites and profiles, opens the page in the default browser, and starts a conversation
+  whose AI controls the browser. Each profile has its own cookies. Removing a profile also clears its cookies and
+  favorites, after a question; the last profile stays. A blank page lists the favorites. The control state shows only
+  on a blank page and in a conversation that controls the browser.
   The browser panel can start a new local browser conversation. It verifies 16
   thread-scoped MCP tools before opening the conversation. The embedded view supports
   navigation, bounded accessibility snapshots and refs, input, same-origin frames,

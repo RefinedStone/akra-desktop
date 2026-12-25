@@ -112,6 +112,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
       onState: () => () => undefined,
       loadSettings: async () => ({ profiles: [], presets: [] }),
       saveSettings: async (settings) => settings,
+      removeProfile: async () => ({ profiles: [], presets: [] }),
     },
     github: {
       summary: async () => ({ login: "", myPullRequests: [], reviewRequests: [] }),

@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, type MenuItemConstructorOptions, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents, utilityProcess, webContents } from "electron";
+import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, type MenuItemConstructorOptions, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents, utilityProcess, webContents } from "electron";
 
 import { command } from "../shared/commands";
 import { type BrowserBounds, IPC_CHANNELS, isDotId, isRemoteHostId, type TerminalOpenRequest } from "../shared/bridge";
@@ -36,7 +36,7 @@ import { AgentUiRelay } from "./agentUiRelay";
 import { DesktopExitGuard } from "./desktopExitGuard";
 import { DesktopAgentPairing } from "./desktopAgentPairing";
 import type { ToolBundle } from "../shared/browserAgent";
-import { loadSettings, saveSettings } from "./browserSettings";
+import { loadSettings, profilePartition, saveSettings, withoutProfile } from "./browserSettings";
 import { contextMenuItems } from "./contextMenuItems";
 import { delegatedChatHome } from "./delegatedChatDriver";
 import { DelegatedChatController, delegatedChatEnvironmentAllowed } from "./delegatedChatController";
@@ -975,6 +975,12 @@ ipcMain.on(IPC_CHANNELS.browserCommand, (event, command: unknown) => {
 });
 ipcMain.handle(IPC_CHANNELS.browserLoadSettings, () => loadSettings(browserSettingsPath()));
 ipcMain.handle(IPC_CHANNELS.browserSaveSettings, (_event, settings: unknown) => saveSettings(browserSettingsPath(), settings));
+ipcMain.handle(IPC_CHANNELS.browserRemoveProfile, async (_event, profileId: unknown) => {
+  const saved = await saveSettings(browserSettingsPath(), withoutProfile(await loadSettings(browserSettingsPath()), profileId));
+  // 같은 이름으로 다시 만든 프로필은 같은 저장소를 쓴다. 전의 로그인이 돌아오지 않게 지운다.
+  await session.fromPartition(profilePartition(profileId as string)).clearData();
+  return saved;
+});
 
 function browserAgentOwner(event: IpcMainInvokeEvent): number {
   if (!BrowserWindow.fromWebContents(event.sender) || event.senderFrame !== event.sender.mainFrame) throw new Error("브라우저 제어 요청을 허용하지 않습니다.");
