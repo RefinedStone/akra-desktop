@@ -1,4 +1,4 @@
-// 화면 시험: "새 스레드" 가 보던 대화의 폴더를 고르고, 앱을 다시 열면 마지막으로 시작한 폴더를 고른다. 모델은 부르지 않는다 (가짜 Gateway).
+// 화면 시험: "새 스레드" 가 보던 대화의 폴더를 고르고, 앱을 다시 열면 마지막에 고른 폴더를 고른다. 모델은 부르지 않는다 (가짜 Gateway).
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -27,6 +27,7 @@ const gateway = await startFakeGateway(uniqueTestEndpoint(), [BASIC_RECORDING], 
     if (method === "thread/list") return { result: { data: params.archived ? [] : listed, nextCursor: null } };
     if (method === "thread/resume") return { result: { thread: listed.find(({ id }) => id === params.threadId) } };
     if (method === "thread/turns/list") return { result: { data: [], nextCursor: null } };
+    if (method === "thread/archive") return { result: {} };
     if (method === "thread/start") {
       starts.push(params.cwd);
       return { result: { thread: thread("started", params.cwd) } };
@@ -72,7 +73,28 @@ try {
 
   await newThreadAfter("in-space");
   await picked(app1);
-  console.log("PASS an isolated space gives the folder of its repository");
+  await page.getByTestId("thread-entry").filter({ hasText: "in-beta" }).click();
+  await page.getByTestId("gateway-info").getByText("in-beta", { exact: true }).waitFor();
+  await page.getByTestId("new-folder-thread").click();
+  await picked(app2);
+  await page.getByTestId("thread-entry").filter({ hasText: "in-space" }).click();
+  await page.getByTestId("gateway-info").getByText("in-space", { exact: true }).waitFor();
+  await page.getByTestId("thread-entry").filter({ hasText: "in-space" }).click({ button: "right" });
+  await page.getByTestId("thread-menu-archive").click();
+  await picked(app1);
+  console.log("PASS an isolated space gives the folder of its repository, also when its thread is archived");
+
+  // 폴더를 확인하는 동안 글을 쓰기 시작했다. 늦은 답이 그 글의 폴더를 바꾸지 않는다.
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("akra:folder-exists");
+    ipcMain.handle("akra:folder-exists", () => new Promise((resolve) => setTimeout(() => resolve(true), 1_000)));
+  });
+  await newThreadAfter("in-beta");
+  await input.fill("늦은 답 앞에 쓴 글");
+  await page.waitForTimeout(1_500);
+  await picked(app1);
+  await input.fill("");
+  console.log("PASS a late folder check does not move a new prompt");
 
   await input.fill("알파에서 할 일");
   await newThreadAfter("in-beta");
@@ -84,10 +106,14 @@ try {
   await page.getByTestId("composer-send").click();
   await page.getByTestId("gateway-info").getByText("started", { exact: true }).waitFor();
   assert.deepEqual(starts, [app1]);
+  await page.getByTestId("new-folder-thread").click();
+  await input.fill("보내지 않은 글");
+  await page.waitForTimeout(500);
   await app.close();
-  ({ page, picked } = await open());
+  ({ page, input, picked } = await open());
   await picked(app1);
-  console.log("PASS the folder of the last start is chosen after a restart");
+  assert.equal(await input.inputValue(), "보내지 않은 글");
+  console.log("PASS an unsent prompt comes back with its folder after a restart");
 
   await app.close();
   await rm(app1, { recursive: true });

@@ -4,7 +4,7 @@ import { useAttentionSignals } from "./kernel/useAttentionSignals";
 // 화면 틀이다 (R10): 사이드바, 위 막대, 본문(새 스레드 · 현황판 · 대화와 입력창), 터미널, 오른쪽 패널.
 // 모양은 UX 블루프린트(`blueprint/`)를 따른다. 대화 상태는 `DesktopSession` 과 `desktopStore` 가 가진다.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { openNewThread, openThreadFolder, rememberFolder, restoreFolder } from "./session/newThread";
+import { keepFolder, openNewThread, openThreadFolder } from "./session/newThread";
 import { NEW_THREAD, type ThreadModelSettings } from "./session/nextTurnSettings";
 
 import { extensionEvent, useRepositoryExtensions, useLocalUserExtensions, type ChangeSubscription, type ExtensionCall } from "./extensions/repositoryExtensions";
@@ -495,7 +495,7 @@ export function App() {
   const activeThreads = useDesktopStore((state) => state.connection?.phase === "connected" ? state.activeThreadIds : null);
   useEffect(() => window.akra.settings.reportWorking(Boolean(activeThreads?.length), activeThreads), [activeThreads]);
   useAttentionSignals();
-  useEffect(restoreFolder, []);
+  useEffect(keepFolder, []);
   // 프로젝트(열린 스레드의 폴더)가 바뀌면 이 창이 연 로컬 복원본을 다시 잠근다 (#2427).
   useEffect(() => () => window.akra.vaultRestore.projectChanged(), [openCwd]);
 
@@ -670,9 +670,10 @@ export function App() {
       suggestTitle: async (threadId) => live().suggestTitle(threadId),
       rename: async (threadId, name) => live().renameThread(threadId, name),
       archive: async (threadId) => {
+        const folder = openThreadFolder();
         await live().archiveThread(threadId);
         // 보관한 대화를 연 채로 두면 목록에 없는 대화에 이어서 쓰게 된다.
-        if (useUiStore.getState().view === "thread" && useDesktopStore.getState().openThreadId === threadId) openNewThread();
+        if (useUiStore.getState().view === "thread" && useDesktopStore.getState().openThreadId === threadId) openNewThread(folder);
       },
       unarchive: async (threadId) => live().unarchiveThread(threadId),
       listArchived: async (cursor) => live().listArchivedThreads(cursor),
@@ -1158,8 +1159,9 @@ export function App() {
     if (!focused() || latest?.url !== prUrl || latest.headOid !== headOid) {
       throw new Error("현재 브랜치의 병합 상태가 바뀌었습니다.");
     }
+    const folder = openThreadFolder();
     await current.archiveThread(threadId);
-    if (useUiStore.getState().navigationRevision === nav) openNewThread();
+    if (useUiStore.getState().navigationRevision === nav) openNewThread(folder);
     toast("스레드를 보관했습니다.");
   };
 
@@ -1296,7 +1298,8 @@ export function App() {
       const stayed = () => useUiStore.getState().navigationRevision === revision;
       const settings = current.nextTurnSettings.snapshot(NEW_THREAD);
       const threadId = await current.startThread(cwd, undefined, undefined, stayed);
-      rememberFolder(cwd);
+      // 보낼 때 고른 폴더이다. 다음 새 스레드도 여기서 시작한다.
+      if (!useUiStore.getState().homeCwd) useUiStore.setState({ homeCwd: cwd });
       return finishNewThread(current, threadId, text, images, settings);
     },
   };
@@ -1321,7 +1324,6 @@ export function App() {
                 const inScope = () => session.current === active && isCurrent();
                 const settings = active.nextTurnSettings.snapshot(NEW_THREAD);
                 const threadId = await active.startIsolatedThread(cwd, baseCommit, inScope);
-                rememberFolder(cwd);
                 return inScope() && finishNewThread(active, threadId, text, images, settings);
               }} />}
             {view === "fleet" && <Fleet onOpenGoal={goal => {

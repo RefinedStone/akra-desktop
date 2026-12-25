@@ -1154,7 +1154,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   memory of the window: moving to another thread keeps them, closing the app does not. The new-thread screen takes
   them too, and a refused first message moves the text and the images to the draft of the new thread.
   "새 스레드" chooses the folder of the open thread, or the repository of its isolated space. After a restart the
-  new-thread screen chooses the folder of the last start. A deleted folder is not chosen, and a written prompt keeps
+  new-thread screen chooses the last chosen folder, so an unsent prompt comes back with its folder. A deleted folder is not chosen, and a written prompt keeps
   its folder (`desktop/src/renderer/session/newThread.ts`).
   The new-thread screen has the same model, reasoning effort, and permission buttons. They show the Codex defaults of
   the chosen folder (`config/read`), and "기본 모델" or "기본 권한" when Codex decides the value later. The choice goes
