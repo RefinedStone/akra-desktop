@@ -255,6 +255,9 @@ pub(super) fn apply(
             } else {
                 Planning
             };
+            if g.budget_spent(now) {
+                g.renew_budget(now);
+            }
             g.change(phase, "사용자 재개", now);
         }
         "resume" if g.phase == Blocked && g.active.is_none() && decision_question(g).is_none() => {
@@ -558,6 +561,9 @@ pub(super) fn retry_unsent(g: &mut Goal, executor: &dyn GoalExecutorPort, now: i
     g.last = g.active.take();
     if let Some(changes) = &mut g.changes {
         changes.drop_unsent(g.sequence);
+    }
+    if let Some(budget) = &mut g.budget {
+        budget.last_request += 1;
     }
     // A positive no-send receipt has no submitted work to reconcile.
     g.execution = None;
