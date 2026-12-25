@@ -1,5 +1,7 @@
 // #2913: provisional and AI title candidates. Explicit app-server names are authoritative.
 // No name write or durable prompt copy is made by this module.
+import { shownUserText } from "../../shared/agentAnswer";
+
 export const UNTITLED_THREAD = "(제목 없음)";
 const MAX_GRAPHEMES = 36;
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -11,7 +13,7 @@ const CONTROLS = /[\p{Cc}\p{Cf}]/gu;
 /** 파일이나 보던 위치를 붙인 첫 메시지는 JSON 이다 (`fileMessage`). 미리보기는 잘릴 수 있으므로 지시문만 읽는다. */
 function writtenInstruction(text: string): string {
   const instruction = /^\{\n {2}"instruction": ("(?:[^"\\]|\\.)*"),\n {2}"(?:quotedContext|viewing)": /u.exec(text)?.[1];
-  if (instruction === undefined) return text;
+  if (instruction === undefined) return shownUserText(text);
   // 사람이 쓴 비슷한 JSON 에는 잘못된 문자열이 있을 수 있다.
   try { return String(JSON.parse(instruction)); } catch { return text; }
 }

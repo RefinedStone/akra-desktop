@@ -5,6 +5,7 @@
 //   {"akra_answer":{"ask_id":"<id>","values":{"<칸 이름>":<값>}}}
 //   {"akra_answer":{"view_id":"<id>","values":{...}}}
 
+import { requestText } from "./appRequest";
 import { parseQuestionReply } from "./questionReply";
 
 /** `question` 은 `request_user_input_async` 의 질문이고, id 는 그 `agentMessage` 의 id 이다. */
@@ -52,7 +53,7 @@ export function shownUserText(text: string): string {
   // 질문의 전체 글은 위의 질문에 있다. 여기서는 첫 줄을 꾸밈 없이 쓴다.
   if (replies) return replies.map(({ question, answer }) => `${answer}\n질문: ${question.trim().split("\n")[0]!.replace(/\*\*|`/g, "")}`).join("\n\n");
   const answer = parseAgentAnswer(text);
-  if (!answer) return text;
+  if (!answer) return requestText(text);
   const shown = (value: unknown) => value === true ? "예" : value === false ? "아니요" : typeof value === "string" ? value : JSON.stringify(value);
   return ["카드에 답했습니다.", ...Object.entries(answer.values).map(([name, value]) => `${name}: ${shown(value)}`)].join("\n");
 }

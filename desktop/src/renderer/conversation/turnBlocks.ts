@@ -1,5 +1,6 @@
 // 턴의 아이템을 화면 덩어리로 묶는다. 이어진 도구 호출(명령, 파일 변경, MCP 도구, 웹 검색)은 작업 묶음 하나가 된다. 순수 함수이다.
 import { shownUserText } from "../../shared/agentAnswer";
+import { requestFiles } from "../../shared/appRequest";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
 import { isAskItem } from "./agentAsk";
@@ -108,10 +109,15 @@ export function writtenText(block: Extract<TurnBlock, { type: "user" }>): string
   return [block.text, ...notes].filter(Boolean).join("\n");
 }
 
+const PICTURE = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
+
 export function userAttachments(item: Extract<ThreadItem, { type: "userMessage" }>): UserAttachment[] {
+  // Codex 앱은 이미지의 경로도 글에 적는다. 이미지는 따로 온 것을 보인다.
+  const pictures = item.content.some(({ type }) => type === "image" || type === "localImage");
+  const files = (text: string) => requestFiles(text).filter(({ path }) => !pictures || !PICTURE.test(path)).map(({ name, path }) => ({ label: name, detail: path }));
   return item.content.flatMap((input): UserAttachment[] => {
     switch (input.type) {
-      case "text": return fileMessageAttachments(input.text);
+      case "text": return [...fileMessageAttachments(input.text), ...files(input.text)];
       // 창의 보안 정책이 data URL 만 허용한다. 다른 주소의 이미지는 읽지 않는다.
       case "image": return ["url" in input && input.url?.startsWith("data:image/") ? { image: input.url } : { label: "이미지" }];
       case "localImage": return [{ label: `이미지 · ${fileName(input.path)}`, detail: input.path }];

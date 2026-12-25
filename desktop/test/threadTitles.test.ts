@@ -11,6 +11,7 @@ describe("display-only provisional thread titles", () => {
     expect(threadDisplayTitle(null, wire)).toBe('"결제" 를 봐');
     expect(threadDisplayTitle(null, '{\n  "instruction": "bad \\q escape",\n  "viewing": {}\n}')).toBe("{");
     expect(threadDisplayTitle(null, wire.slice(0, wire.indexOf("kind")))).toBe('"결제" 를 봐');
+    expect(provisionalThreadTitle("\n# Files mentioned by the user:\n\n## a.txt: C:/a.txt\n\n## My request:\n표를 고치세요")).toBe("표를 고치세요");
     expect(provisionalThreadTitle("hello!\nFix Kafka #123")).toBe("Fix Kafka #123");
     expect(provisionalThreadTitle("안녕하세요!\nKafka consumer 수정")).toBe("Kafka consumer 수정");
     expect(provisionalThreadTitle("hello\u202e")).toBeNull();
