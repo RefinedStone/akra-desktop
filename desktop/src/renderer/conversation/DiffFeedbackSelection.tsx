@@ -34,15 +34,15 @@ export function DiffFeedbackAction({ cwd, snapshot, selection, coordinates }: {
   const writable = useDesktopStore(s => s.connection?.phase === "connected" && !s.writerElsewhere &&
     s.openThreadId !== null && s.openThreadId === s.transcript?.threadId && openThreadCwd(s) === cwd);
   const own = useLocalStore()(s => s.transcript?.cwd ?? null);
-  const excerpt = () => coordinates.flatMap(row => {
+  const excerptLines = () => coordinates.flatMap(row => {
     const line = selection.side === "old" ? row.oldLine : row.newLine;
     if (row.hunk || line === null || line < selection.startLine || line > selection.endLine) return [];
     return [(row.oldLine === null ? "+" : row.newLine === null ? "-" : " ") + row.text];
-  }).join("\n");
+  });
   const offer = () => {
     const target = currentFileTarget(), state = useDesktopStore.getState();
     if (!target || target.worktree !== cwd || state.writerElsewhere) return;
-    const diffExcerpt = excerpt();
+    const diffExcerpt = excerptLines().join("\n");
     useEditor.setState({ offer: { snapshot, range: selection, target, diffExcerpt, turnId: state.transcript?.turns.at(-1)?.id ?? null } });
   };
   const content = snapshot.contents?.[selection.side];
@@ -50,8 +50,10 @@ export function DiffFeedbackAction({ cwd, snapshot, selection, coordinates }: {
     selection.endLine >= selection.startLine && selection.endLine - selection.startLine < ATTACHMENT_LIMIT.lines &&
     snapshot.contentStatus !== "binary" && snapshot.contentStatus !== "truncated";
   // Claude 대화의 초안은 파일 묶음을 받지 않는다. 위치와 고른 줄을 글로 넣는다.
-  if (!threadView) return <button type="button" className="button" disabled={!valid} data-testid="diff-quote" onClick={() => addToDraft(
-    (draft, text) => appendCode(`${cwd === own ? snapshot.path : `${cwd}/${snapshot.path}`} ${selection.startLine}–${selection.endLine}번째 줄 (변경 ${selection.side === "old" ? "전" : "후"}):`, "diff", draft, text), excerpt())}>초안에 넣기</button>;
+  if (!threadView) return <button type="button" className="button" disabled={!valid} data-testid="diff-quote" onClick={() => {
+    const lines = excerptLines(), partial = lines.length <= selection.endLine - selection.startLine;
+    addToDraft((draft, text) => appendCode(`${cwd === own ? snapshot.path : `${cwd}/${snapshot.path}`} ${selection.startLine}–${selection.endLine}번째 줄 (변경 ${selection.side === "old" ? "전" : "후"}${partial ? ", diff 에 있는 줄만" : ""}):`, "diff", draft, text), lines.join("\n"));
+  }}>초안에 넣기</button>;
   return <button type="button" className="button" disabled={!valid || !writable} onClick={offer}>AI에게 피드백</button>;
 }
 
