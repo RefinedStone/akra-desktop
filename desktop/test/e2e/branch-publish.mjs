@@ -92,7 +92,7 @@ try {
       return { items: [
         { url: url + "#discussion_r1", author: "first-reviewer", location: "src/app.ts:8", text: "Leave this one out" },
         { url: url + "#discussion_r2", author: "selected-reviewer", location: "src/app.ts:9", text: "Explain the retry" },
-        { url: url + "#issuecomment-3", author: "deep-reviewer", location: null, text: "### Deep review\n\n<sub>Badge</sub> `<sub>code</sub>`\n\n" + "- **P2** a long point of the review\n".repeat(60) },
+        { url: url + "#issuecomment-3", author: "deep-reviewer", location: null, text: "### Deep review\n\n<sub>Badge</sub> `<sub>code</sub>`\n\n<div>Block <b>point</b></div>\n\n" + "- **P2** a long point of the review\n".repeat(60) },
       ], truncated: false, resolved: 2 };
     });
     ipcMain.handle("akra:git-status", () => ({ ok: true, branch: "feat/example", files: [], truncated: false }));
@@ -224,6 +224,7 @@ try {
   const long = handoff.getByRole("listitem").filter({ hasText: "deep-reviewer" });
   await long.getByRole("heading", { name: "Deep review" }).waitFor();
   await long.getByText("Badge <sub>code</sub>", { exact: true }).waitFor();
+  await long.getByText("Block point", { exact: true }).waitFor();
   assert.ok(await long.evaluate(item => item.getBoundingClientRect().height < innerHeight), "a long review leaves the others on the screen");
   if (process.env.SHOT) for (let shot = 0; shot < 3; shot += 1) {
     await page.waitForTimeout(150);
