@@ -109,12 +109,11 @@ export function writtenText(block: Extract<TurnBlock, { type: "user" }>): string
   return [block.text, ...notes].filter(Boolean).join("\n");
 }
 
-const PICTURE = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
-
 export function userAttachments(item: Extract<ThreadItem, { type: "userMessage" }>): UserAttachment[] {
-  // Codex 앱은 이미지의 경로도 글에 적는다. 이미지는 따로 온 것을 보인다.
-  const pictures = item.content.some(({ type }) => type === "image" || type === "localImage");
-  const files = (text: string) => requestFiles(text).filter(({ path }) => !pictures || !PICTURE.test(path)).map(({ name, path }) => ({ label: name, detail: path }));
+  // Codex 앱은 이미지의 경로도 글에 적는다. 같은 파일이 이미지로도 왔으면 한 번만 보인다.
+  const plain = (path: string) => path.replaceAll("\\", "/").toLowerCase();
+  const pictures = item.content.flatMap((input) => input.type === "localImage" ? [plain(input.path)] : []);
+  const files = (text: string) => requestFiles(text).filter(({ path }) => !pictures.includes(plain(path))).map(({ name, path }) => ({ label: name, detail: path }));
   return item.content.flatMap((input): UserAttachment[] => {
     switch (input.type) {
       case "text": return [...fileMessageAttachments(input.text), ...files(input.text)];
