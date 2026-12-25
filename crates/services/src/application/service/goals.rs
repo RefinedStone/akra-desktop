@@ -276,6 +276,11 @@ impl GoalService {
                     "reconnects":RECONNECT_LIMIT.saturating_sub(goal.reconnects),
                     "resumes":goal.followup_limit().saturating_sub(goal.resumes),
                     "repairs":goal.followup_limit().saturating_sub(goal.repairs)});
+                if let Some(budget) = goal.budget {
+                    item["remaining"]["requests"] =
+                        json!(budget.last_request.saturating_sub(goal.sequence));
+                    item["remaining"]["until"] = json!(budget.until);
+                }
                 if goal.host_evidence != HostEvidence::Legacy
                     && let Some(intent) = &goal.execution
                 {
@@ -615,6 +620,14 @@ impl GoalService {
         let g = &mut book.goals[idx];
         if let Err(reason) = backend_matches(executor, g) {
             g.change(Phase::Blocked, &reason.to_string(), now);
+            return self.save(&mut book);
+        }
+        if g.approved && g.budget_spent(now) {
+            g.change(
+                Phase::Paused,
+                "승인한 요청 횟수 또는 시간 소진 · 보내지 않음 · 결과를 확인하고 계속하려면 재개하세요",
+                now,
+            );
             return self.save(&mut book);
         }
         if let Err(reason) = plan::prepare_stage(g) {

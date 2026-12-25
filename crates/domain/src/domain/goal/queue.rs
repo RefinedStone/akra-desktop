@@ -258,6 +258,8 @@ pub struct Goal {
     pub changes: Option<super::StepChanges>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<super::StepFailure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<Budget>,
     pub tool_at: Option<i64>,
     pub response_at: Option<i64>,
     pub calls: u64,
@@ -331,6 +333,20 @@ pub struct ExecutionIntent {
 /// Automatic follow-ups per step in full automation. A manual goal keeps one of each.
 pub const AUTO_FOLLOWUPS: u8 = 3;
 
+/// The first request of a step and two more.
+pub const BUDGET_REQUESTS: u64 = 3;
+pub const BUDGET_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// What one approval of a verified goal allows in total (#3707). An answer, another room, a handoff and
+/// a restart keep it. Only a person who approves or resumes the goal sets it again.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Budget {
+    /// The last `Goal::sequence` that can still be sent.
+    pub last_request: u64,
+    pub until: i64,
+}
+
 /// Regular checks of an unknown execution per step.
 pub const PROBE_LIMIT: u16 = 256;
 pub const RECONNECT_LIMIT: u8 = 12;
@@ -339,6 +355,19 @@ impl Goal {
     /// Automatic resumes, and automatic repairs, allowed for the current step.
     pub fn followup_limit(&self) -> u8 {
         if self.auto { AUTO_FOLLOWUPS } else { 1 }
+    }
+
+    pub fn renew_budget(&mut self, now: i64) {
+        let steps = self.tasks.len().saturating_sub(self.index) as u64;
+        self.budget = self.verified.then(|| Budget {
+            last_request: self.sequence + steps * BUDGET_REQUESTS,
+            until: now.saturating_add(BUDGET_MS),
+        });
+    }
+
+    pub fn budget_spent(&self, now: i64) -> bool {
+        self.budget
+            .is_some_and(|budget| self.sequence >= budget.last_request || now >= budget.until)
     }
 
     /// Full automation passes the criteria that only a person can check.
@@ -431,6 +460,7 @@ impl Goal {
             artifact_change: None,
             changes: None,
             failure: None,
+            budget: None,
             tool_at: None,
             response_at: None,
             calls: 0,

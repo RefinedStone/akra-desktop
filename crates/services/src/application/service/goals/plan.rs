@@ -287,6 +287,7 @@ pub(super) fn approve(goal: &mut Goal, now: i64, reason: &str) -> Result<()> {
     goal.plan_version = goal.revision;
     goal.approved = true;
     goal.plan_before_edit = None;
+    goal.renew_budget(now);
     goal.change(Phase::Queued, reason, now);
     Ok(())
 }

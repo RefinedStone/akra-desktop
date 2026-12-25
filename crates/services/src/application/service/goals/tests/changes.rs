@@ -321,6 +321,44 @@ fn a_failure_without_a_readable_workspace_keeps_the_repair_limit() {
     assert!(!failed(&mut g), "a new answer allows a new repair");
 }
 
+#[test]
+fn an_answer_does_not_renew_the_budget_of_a_verified_goal_and_a_person_who_resumes_does() {
+    let files = Files::default();
+    let (j, mut d) = start(&files, &proposed_tasks());
+    let host = files.host(&j);
+    // One planning request, then three for each of the three steps.
+    let budget = item(&j).budget.unwrap();
+    assert_eq!((budget.last_request, budget.until), (10, 3 + BUDGET_MS));
+    let mut book = j.load().unwrap();
+    let g = &mut book.goals[0];
+    (g.sequence, g.phase, g.active) = (10, Phase::Queued, None);
+    j.save(&mut book).unwrap();
+    let sent = d.sends.len();
+    host.tick(&mut d, 5).unwrap();
+    assert_eq!((item(&j).phase, d.sends.len()), (Phase::Paused, sent));
+    assert!(item(&j).reason.contains("소진"));
+
+    action(&host, &mut d, &j, "resume");
+    assert_eq!(item(&j).budget.unwrap().last_request, 19);
+    let view = host.control(&mut d, &json!({"action":"list"}), 14).unwrap();
+    assert_eq!(view["goals"][0]["remaining"]["requests"], 9);
+
+    let mut book = j.load().unwrap();
+    book.goals[0].budget.as_mut().unwrap().until = 20;
+    j.save(&mut book).unwrap();
+    host.tick(&mut d, 20).unwrap();
+    assert_eq!((item(&j).phase, d.sends.len()), (Phase::Paused, sent));
+}
+
+#[test]
+fn a_goal_without_evidence_mode_has_no_total_budget() {
+    let (j, mut d) = (Journal::default(), Driver::default());
+    let host = service(&j);
+    proposed(&j, &mut d, &proposed_tasks().to_string());
+    action(&host, &mut d, &j, "approve");
+    assert_eq!(item(&j).budget, None);
+}
+
 fn room() -> Room {
     Driver::default().room("t").unwrap()
 }
