@@ -66,6 +66,7 @@ pub(super) fn link(
         super::reconciliation::may_continue(executor, g) && !g.process_unconfirmed,
         "호스트 실행 종료 확인 필요"
     );
+    let task_id = task.id.clone();
     if let Some(key) = &g.active {
         let sample = executor.sample(&g.thread_id, key, now);
         ensure!(
@@ -89,9 +90,12 @@ pub(super) fn link(
                 && !sample.activity.terminal_write_failed,
             "기존 요청 종료 확인 필요"
         );
-        g.last = g.active.take();
+        if sample.state == Outcome::NotSent {
+            g.settle_unsent();
+        } else {
+            g.last = g.active.take();
+        }
     }
-    let task_id = task.id.clone();
     if let Some(old) = g.pull.take() {
         if old.link == link {
             g.pull = Some(old);

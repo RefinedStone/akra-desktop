@@ -113,7 +113,8 @@ pub(super) fn apply(
             );
             // A stopped coordinator may have finished after the stop. Pin
             // the validated room cursor so the next dispatch sees that turn.
-            g.last = answer_room_ready(executor, g, now)?;
+            let last = answer_room_ready(executor, g, now)?;
+            super::coordinate::advance_cursor(executor, g, last, now);
             g.awaiting_decision = false;
             let guidance = match &g.guidance {
                 Some(prior) => format!("{prior}\n{reply}"),
@@ -418,7 +419,8 @@ pub(super) fn advise(
             && answer.chars().count() <= 1000,
         "현재 질문의 목표 버전과 단계가 아닙니다."
     );
-    g.last = answer_room_ready(executor, g, now)?;
+    let last = answer_room_ready(executor, g, now)?;
+    super::coordinate::advance_cursor(executor, g, last, now);
     ensure!(
         g.advice.len() < 32,
         "이 목표의 조정 AI 답변 한도를 초과했습니다."

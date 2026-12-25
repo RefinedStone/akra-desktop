@@ -65,7 +65,7 @@ pub(super) fn pending_cursor(
 fn terminal_receipt(sample: &Sample) -> bool {
     matches!(
         sample.state,
-        Outcome::Stopped | Outcome::Complete { exact: true, .. }
+        Outcome::Stopped | Outcome::NotSent | Outcome::Complete { exact: true, .. }
     ) && !sample.activity.running
         && !sample.activity.pending
         && !sample.activity.approval
@@ -92,6 +92,26 @@ pub(super) fn terminal_cursor(
         now,
     );
     terminal_receipt(&sample)
+}
+
+/// Moves the goal to the last turn of its room. A coordinator request that was never sent is the
+/// last turn too, and it uses no budget.
+pub(super) fn advance_cursor(
+    executor: &dyn GoalExecutorPort,
+    g: &mut Goal,
+    last: Option<String>,
+    now: i64,
+) {
+    if last == g.last {
+        return;
+    }
+    let unsent = last
+        .as_deref()
+        .is_some_and(|key| executor.sample(&g.thread_id, key, now).state == Outcome::NotSent);
+    if let Some(budget) = g.budget.as_mut().filter(|_| unsent) {
+        budget.last_request += 1;
+    }
+    g.last = last;
 }
 
 /// True while a coordinator request holds the slot.

@@ -662,6 +662,7 @@ impl GoalService {
                 return self.save(&mut book);
             }
         };
+        coordinate::advance_cursor(executor, g, room.last.clone(), now);
         if g.approved
             && g.execution.as_ref().is_some_and(|intent| {
                 intent.plan_version == g.plan_version
