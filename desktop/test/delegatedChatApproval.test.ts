@@ -180,6 +180,34 @@ test("a choice after a stop request or after the decision window is refused with
   }
 });
 
+test("a stop that the page cannot confirm frees the page for the next job", async () => {
+  for (const reason of ["chat_stop_unconfirmed", "chat_manual_action", "chat_send_in_progress"]) {
+    const { state, driver: create } = fixture();
+    const driver = create(home);
+    try {
+      const first = `${reason}-1`;
+      let sent = () => {};
+      if (reason === "chat_send_in_progress") {
+        // The stop arrives while the driver prepares the send, for example during an upload.
+        const running = { phase: "running", delivery: "progress_observed", recovery: "none", resumes: 0 };
+        submit.mockImplementationOnce(() => new Promise((resolve) => { sent = () => resolve(running as Awaited<ReturnType<ChatSessionService["submit"]>>); }));
+        await driver.dispatch("submit", first, "Fixture");
+      } else await blocked(driver, first, state);
+      state.manual = reason === "chat_manual_action";
+      await expect(driver.dispatch("stop", first)).rejects.toThrow(reason);
+      sent();
+      state.manual = false;
+      state.cdp = false;
+      const second = `${reason}-2`;
+      await driver.dispatch("submit", second, "Fixture");
+      await vi.waitFor(async () => {
+        await driver.dispatch("observe", second).catch(() => undefined);
+        assert.ok(submit.mock.calls.some(([request]) => request.requestId === second));
+      });
+    } finally { await driver.close(); }
+  }
+});
+
 test("failed Stop and manual Stop remain cancelled after driver restart and cache eviction", async () => {
   const { state, mouse, driver: create } = fixture();
   for (const manual of [false, true]) {
