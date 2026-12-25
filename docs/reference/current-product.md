@@ -868,7 +868,8 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   A `claude` without that option (checked: 2.1.358 has it) fails the turn.
 - The suggestion shows in the empty input, as for Codex conversations: Tab or the button puts it in the draft, and
   nothing is sent. It is not stored. Claude does not make one for each turn. Akra never generates its own suggestion
-  for a Claude conversation. The turn stays open for at most 5 seconds after the answer while the host waits for it.
+  for a Claude conversation. The host waits for it at most 5 seconds after the answer, and the turn stays open for
+  that time. The end of the Claude process can then take 5 more seconds.
 - Not available: model choice, images, and steering.
 - Tests use a fake `claude`, as above.
 

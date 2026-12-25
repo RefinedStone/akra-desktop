@@ -15,7 +15,7 @@ Claude host의 대화는 Claude Code가 만든 제안만 쓴다. host가 `claude
 
 - 기본은 꺼짐이다. 사용자의 Claude 요금제로 요청이 늘 수 있기 때문이다. 켜는 방법은 [현재 제품](../reference/current-product.md)의 Claude conversations에 있다.
 - 표시와 수락의 조건은 위와 같다: 60초 만료, 240자, 초안·첨부·승인·IME가 있으면 버림, Tab은 초안에만 넣음. 생성 요청의 크기 제한(입력 4,096자, 답 8,192자)은 보내는 요청이 없으므로 적용하지 않는다.
-- [공식 문서](https://code.claude.com/docs/en/cli-reference)는 `result`와 `prompt_suggestion`의 순서를 정하지 않는다. host는 두 순서를 모두 받는다. 답이 끝난 뒤 5초 안에 제안이 없으면 프로세스를 끝내고 턴은 성공으로 남는다.
+- [공식 문서](https://code.claude.com/docs/en/cli-reference)는 `result`와 `prompt_suggestion`의 순서를 정하지 않는다. host는 두 순서를 모두 받는다. 답이 끝난 뒤 5초 안에 제안이 없으면 프로세스를 끝내고 턴은 성공으로 남는다. 5초는 제안을 기다리는 시간이다. 프로세스 정리는 그 뒤에 따로 최대 5초 걸린다.
 - 시험은 가짜 `claude`와 가짜 Gateway로 했다. 실제 Claude 턴의 제안 품질과 지연은 측정하지 않았다.
 
 ## 관측된 이전 사용자 문맥 (후속)

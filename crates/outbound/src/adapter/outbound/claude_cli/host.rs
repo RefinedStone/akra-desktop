@@ -305,7 +305,11 @@ impl ClaudeHost {
                             .then(|| Instant::now() + SUGGESTION_TIMEOUT);
                         last_result = Some(result);
                     }
-                    ClaudeEvent::PromptSuggestion(text) => *suggestion = Some(text),
+                    ClaudeEvent::PromptSuggestion(text)
+                        if self.prompt_suggestions && value["session_id"] == turn.session_id =>
+                    {
+                        *suggestion = Some(text);
+                    }
                     _ => {}
                 }
             }
