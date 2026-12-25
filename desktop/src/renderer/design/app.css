@@ -2144,6 +2144,11 @@ a {
   white-space: pre-wrap;
 }
 
+.approval-full > summary {
+  color: var(--text-3);
+  font-size: var(--text-s);
+}
+
 .approval-command .prompt {
   color: var(--text-3);
 }

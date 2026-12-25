@@ -1174,6 +1174,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   cancel. The content of a long command or file change scrolls inside its card. The title and the answer
   buttons stay in view, and the card says when there is more below. `serverRequest/resolved` removes a card that another connection answered. Any other server
   request is refused with `-32601`, and Desktop shows a notice that names the method.
+- A command shows without the path of its shell, which Codex sends as a part of it (on Windows about 150 characters). The one-line
+  summary also skips leading setup: output encoding, environment variables, and folder changes. A changed file shows its folder
+  and name. An approval card shows the short command, and "셸까지 전체 명령" opens the whole one.
 - Desktop composer bar (plan 47): an open local conversation keeps its controls inside the composer. "+" attaches
   a file line range, images, or related documents; attached ranges show as cards above the text. The bar shows
   the model, reasoning effort, and permission of the next turn, and the context ring, which opens manual

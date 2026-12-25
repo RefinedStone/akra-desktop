@@ -6,7 +6,9 @@ import type { PermissionsRequestApprovalResponse } from "../../shared/protocol/g
 import type { RequestPermissionProfile } from "../../shared/protocol/generated/v2/RequestPermissionProfile";
 import type { ToolRequestUserInputQuestion } from "../../shared/protocol/generated/v2/ToolRequestUserInputQuestion";
 import type { ToolRequestUserInputResponse } from "../../shared/protocol/generated/v2/ToolRequestUserInputResponse";
+import type { CommandAction } from "../../shared/protocol/generated/v2/CommandAction";
 import type { JsonRpcId } from "../rpc/jsonRpcClient";
+import { commandScript } from "./commandText";
 import { type ElicitationField, elicitationFields } from "../../shared/elicitation";
 
 export { elicitationFields } from "../../shared/elicitation";
@@ -38,7 +40,10 @@ export interface PendingApproval {
   threadId: string;
   turnId: string;
   itemId: string;
+  /** 셸을 뺀 명령이다. */
   command: string | null;
+  /** 셸까지 있는 명령이다. `command` 와 다를 때만 있다. */
+  fullCommand?: string;
   cwd: string | null;
   reason: string | null;
   /** 허용하면 접속할 곳이다. */
@@ -94,6 +99,11 @@ export function toPendingApproval(method: string, params: unknown, requestId: Js
     cwd: optionalString(fields.cwd),
     reason: optionalString(fields.reason),
   };
+  if (approval.command && Array.isArray(fields.commandActions)) {
+    const full = approval.command;
+    approval.command = commandScript(full, fields.commandActions as CommandAction[]);
+    if (approval.command !== full) approval.fullCommand = full;
+  }
   const network = record(fields.networkApprovalContext);
   if (typeof network?.host === "string") approval.network = network as NetworkApprovalContext;
   const grantRoot = optionalString(fields.grantRoot);

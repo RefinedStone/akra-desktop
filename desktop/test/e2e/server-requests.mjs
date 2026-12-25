@@ -51,7 +51,24 @@ const permissionParams = { environmentId: "local", startedAtMs: 0, cwd: "/work/e
 const noNetwork = { permissions: {}, scope: "turn" };
 const question = { id: "q1", header: "Note", question: "Enter a note", isOther: false, isSecret: false, options: null };
 
+const shell = "'C:\\Program Files\\WindowsApps\\Example.Runtime.v26-1218-836-0_26.1218.836.0_x64__abcdefghijklm\\native\\powershell\\pwsh.exe' -Command ";
 const cases = [
+  {
+    name: "command with its shell",
+    method: "item/commandExecution/requestApproval",
+    params: { startedAtMs: 0, cwd: "/work/example-app", reason: null, command: `${shell}'git push origin main'`, commandActions: [{ type: "unknown", command: "git push origin main" }] },
+    answer: async (card, page) => {
+      check("the card shows the command without the shell", (await card.locator(".approval-command").first().innerText()) === "$ git push origin main");
+      await page.mouse.move(700, 300); // 포인터가 목록 위에 있으면 이유의 줄이 생기지 않는다.
+      await page.getByTestId("thread-reason").filter({ hasText: "승인 필요 · git push origin main" }).waitFor({ timeout: 10_000 });
+      check("the sidebar names the command that waits", true);
+      const full = card.getByTestId("approval-full");
+      await full.locator("summary").click();
+      check("the whole command is one click away", (await full.locator("pre").innerText()) === `${shell}'git push origin main'`);
+      await card.getByTestId("approval-accept").click();
+    },
+    expected: { decision: "accept" },
+  },
   {
     name: "long command",
     method: "item/commandExecution/requestApproval",
