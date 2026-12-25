@@ -742,7 +742,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
           <span className={`connection-dot connection-${phase}`} />
           <span data-testid="connection-phase">{PHASE_LABEL[phase]}</span>
           {phase === "connected" && codexVersion && <span className="codex-version" data-testid="codex-version"> · {codexVersion}</span>}
-          {phase === "disconnected" && connection?.retryInMs !== undefined && <span> · {Math.round(connection.retryInMs / 1000)}초 뒤 다시 연결</span>}
+          {phase === "disconnected" && connection?.retryInMs !== undefined && <span className="connection-retry"> · {Math.round(connection.retryInMs / 1000)}초 뒤 다시 연결</span>}
         </button>
         <button type="button" className="icon-button" title="단축키" onClick={() => useUiStore.setState({ overlay: "shortcuts" })}>
           <Icon name="keyboard" />
