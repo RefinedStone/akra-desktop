@@ -393,27 +393,6 @@ pub(super) async fn akra_dashboard_api(
     Ok(Json(dashboard).into_response())
 }
 
-pub(super) async fn akra_pool_api(
-    State(state): State<AdminAppState>,
-) -> std::result::Result<Response, StatusCode> {
-    let dashboard = build_admin_dashboard_view(&state).map_err(internal_server_error)?;
-    Ok(Json(dashboard.pool).into_response())
-}
-
-pub(super) async fn akra_agents_api(
-    State(state): State<AdminAppState>,
-) -> std::result::Result<Response, StatusCode> {
-    let dashboard = build_admin_dashboard_view(&state).map_err(internal_server_error)?;
-    Ok(Json(dashboard.agents).into_response())
-}
-
-pub(super) async fn akra_distributor_api(
-    State(state): State<AdminAppState>,
-) -> std::result::Result<Response, StatusCode> {
-    let dashboard = build_admin_dashboard_view(&state).map_err(internal_server_error)?;
-    Ok(Json(dashboard.distributor).into_response())
-}
-
 pub(super) async fn akra_events_api(
     State(state): State<AdminAppState>,
     Query(query): Query<AkraEventsQuery>,

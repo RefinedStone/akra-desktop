@@ -459,12 +459,6 @@ fn build_router(state: AdminAppState) -> Router {
         .route("/api/planning/files/apply", post(api::apply_files_api))
         .route("/api/planning/reset", post(api::reset_api))
         .route("/api/admin/akra/dashboard", get(api::akra_dashboard_api))
-        .route("/api/admin/akra/pool", get(api::akra_pool_api))
-        .route("/api/admin/akra/agents", get(api::akra_agents_api))
-        .route(
-            "/api/admin/akra/distributor",
-            get(api::akra_distributor_api),
-        )
         .route("/api/admin/akra/events", get(api::akra_events_api))
         .route(
             "/api/admin/akra/validations",

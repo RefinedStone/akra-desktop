@@ -654,10 +654,6 @@ cmp -s assets/admin/fonts/Galmuri11-Bold.woff2 "${font_bold}" || {
   exit 1
 }
 
-if [[ -f templates/admin/resources/main-sprite.png ]]; then
-  sha256sum templates/admin/resources/main-sprite.png >"${output_dir}/reference-img.sha256"
-fi
-
 browser_path=""
 if browser_path="$(find_browser)"; then
   if capture_with_browser "${browser_path}" "${graphic_url}"; then
