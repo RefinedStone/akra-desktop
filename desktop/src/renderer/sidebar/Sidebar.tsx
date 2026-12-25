@@ -229,9 +229,9 @@ function FolderSection({ section, rows, connected, isRenaming, render }: {
           <span>{folderName(section.cwd)}</span>
           {folded && mine > 0 && <span className="badge badge-warn" title={`내 차례인 스레드 ${mine}개`}>{mine}</span>}
         </button>
-        <button type="button" className="icon-button" title="이 폴더에서 새 스레드" onClick={() => showHome(section.cwd)} disabled={!connected} data-testid="new-thread">
+        {section.startCwd !== null && <button type="button" className="icon-button" title="이 폴더에서 새 스레드" onClick={() => showHome(section.startCwd!)} disabled={!connected} data-testid="new-thread">
           <Icon name="plus" size={14} />
-        </button>
+        </button>}
       </header>
       {open && <RecentThreads rows={rows} isRenaming={isRenaming} render={render} />}
     </section>

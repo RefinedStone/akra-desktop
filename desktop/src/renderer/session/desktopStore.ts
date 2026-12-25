@@ -129,6 +129,8 @@ export interface WorkspaceThread {
   titleAt?: number;
   /** 스레드를 만들 때의 git 브랜치이다. 없으면 null 이다. */
   branch: string | null;
+  /** 저장소의 원격 주소이다 (`gitInfo.originUrl`). 화면에 보이지 않는다: 주소에 비밀이 있을 수 있다. */
+  origin?: string;
   /** app-server 가 이 스레드를 `systemError` 상태로 알렸다. */
   failed: boolean;
   /** 이 대화를 분기한 원본 대화의 id 이다 (서버의 `forkedFromId`). 분기한 대화가 아니면 없다. */
@@ -257,8 +259,8 @@ export interface DesktopState {
   clearApprovals(): void;
   addSteer(steer: Steer): void;
   removeSteer(id: string): void;
-  /** 이 창에서 만든 새 스레드를 사이드바의 작업 폴더 맨 앞에 넣는다. */
-  addThreadToFolder(cwd: string, thread: WorkspaceThread): void;
+  /** 이 창에서 만든 새 스레드를 사이드바의 작업 폴더 맨 앞에 넣는다. `source` 는 격리 공간을 만든 저장소의 폴더이다: 새 스레드의 답에는 원격 주소가 없어서 그 폴더의 것을 쓴다. */
+  addThreadToFolder(cwd: string, thread: WorkspaceThread, source?: string): void;
   /** 늦게 끝난 전체 목록에서 처음 보는 스레드만 사이드바에 더한다. */
   mergeFolders(folders: WorkspaceFolder[]): void;
   /** 다른 곳에서 바뀐 스레드 제목을 사이드바에 반영한다. */
@@ -384,8 +386,10 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
     return { steers: [...state.steers.filter((each) => each.threadId !== state.transcript?.threadId || waiting.includes(each)), steer] };
   }),
   removeSteer: (id) => set((state) => ({ steers: state.steers.filter(({ item }) => item.id !== id) })),
-  addThreadToFolder: (cwd, thread) =>
+  addThreadToFolder: (cwd, added, source) =>
     set((state) => {
+      const origin = added.origin ?? state.folders.find((folder) => folder.cwd === source)?.threads.find((item) => item.origin)?.origin;
+      const thread = origin ? { ...added, origin } : added;
       const existing = state.folders.find((folder) => folder.cwd === cwd);
       const others = state.folders.filter((folder) => folder.cwd !== cwd);
       const threads = [thread, ...(existing?.threads.filter((item) => item.id !== thread.id) ?? [])];
