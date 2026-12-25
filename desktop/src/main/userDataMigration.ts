@@ -1,5 +1,4 @@
 import { existsSync, readdirSync, renameSync, rmdirSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 /** userData 폴더 이름이 package 이름에서 제품명으로 바뀌기 전의 위치다 (#2588). */
@@ -57,14 +56,11 @@ export function migrateUserData(appData: string, current: string, fs: Fs = realF
 }
 
 /**
- * 숨긴 창은 시험이므로 자기 폴더를 받아야 한다. 두 앱이 사용자의 폴더를 함께 열면 Chromium 이 화면 저장소(테마, 핀, 초안)를
+ * 숨긴 창과 블루프린트는 자기 폴더를 받아야 한다. 두 앱이 사용자의 폴더를 함께 열면 Chromium 이 화면 저장소(테마, 핀, 초안)를
  * 지우고 새로 만든다.
  */
-export const needsUserData = (env: NodeJS.ProcessEnv): boolean => env.AKRA_DESKTOP_HIDDEN === "1" && !env.AKRA_DESKTOP_USER_DATA;
-
-/** 시험이 준 폴더이다. 블루프린트는 자기 폴더를 쓴다. 사용자의 앱이면 없다. */
-export const testUserData = (env: NodeJS.ProcessEnv): string | undefined =>
-  env.AKRA_DESKTOP_USER_DATA || (env.AKRA_DESKTOP_BLUEPRINT === "1" ? join(tmpdir(), "akra-desktop-blueprint") : undefined);
+export const needsUserData = (env: NodeJS.ProcessEnv): boolean =>
+  !env.AKRA_DESKTOP_USER_DATA && (env.AKRA_DESKTOP_HIDDEN === "1" || env.AKRA_DESKTOP_BLUEPRINT === "1");
 
 /**
  * Electron 의 userData 경로를 정한다. app ready 전에, userData 를 읽는 어떤 코드보다 먼저 불러야 한다.

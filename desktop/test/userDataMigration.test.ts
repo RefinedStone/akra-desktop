@@ -1,10 +1,10 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { loadAppSettings } from "../src/main/appSettings";
-import { CREDENTIAL_APP_NAME, keepCredentialIdentity, migrateUserData, needsUserData, prepareUserData, testUserData } from "../src/main/userDataMigration";
+import { CREDENTIAL_APP_NAME, keepCredentialIdentity, migrateUserData, prepareUserData } from "../src/main/userDataMigration";
 
 const roots: string[] = [];
 function appData(): string {
@@ -99,13 +99,20 @@ describe("prepareUserData", () => {
   });
 });
 
-it("keeps tests and the blueprint away from the data folder of the user", () => {
-  expect(needsUserData({ AKRA_DESKTOP_HIDDEN: "1" })).toBe(true);
-  expect(needsUserData({ AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: "/tmp/test" })).toBe(false);
-  expect(needsUserData({})).toBe(false);
-  expect(testUserData({ AKRA_DESKTOP_BLUEPRINT: "1" })).toBe(join(tmpdir(), "akra-desktop-blueprint"));
-  expect(testUserData({ AKRA_DESKTOP_BLUEPRINT: "1", AKRA_DESKTOP_USER_DATA: "/tmp/test" })).toBe("/tmp/test");
-  expect(testUserData({})).toBeUndefined();
+describe("bootstrap", () => {
+  afterEach(() => { vi.unstubAllEnvs(); vi.doUnmock("electron"); vi.resetModules(); });
+
+  it.each(["AKRA_DESKTOP_HIDDEN", "AKRA_DESKTOP_BLUEPRINT"])("refuses %s without a folder before it touches any folder", async (name) => {
+    const calls: string[] = [];
+    const app = Object.fromEntries(["exit", "setName", "whenReady", "getPath", "setPath", "requestSingleInstanceLock"]
+      .map((method) => [method, (...args: unknown[]) => { calls.push([method, ...args].join(" ")); return new Promise(() => {}); }]));
+    vi.doMock("electron", () => ({ app }));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubEnv("AKRA_DESKTOP_USER_DATA", undefined);
+    vi.stubEnv(name, "1");
+    await import("../src/main/bootstrap");
+    expect(calls).toEqual(["exit 1"]);
+  });
 });
 
 describe("keepCredentialIdentity", () => {

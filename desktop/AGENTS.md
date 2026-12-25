@@ -45,7 +45,7 @@ npm run e2e            # build, then drive the app against the fake gateway (CI 
 `AKRA_GATEWAY_ENDPOINT` points the app at another gateway endpoint (the fake gateway in tests); `npm run dev` then skips the cargo build.
 `AKRA_GATEWAY_BIN` starts that gateway executable instead of a `../target` build; `npm run dev` then skips the cargo build.
 `AKRA_DESKTOP_HIDDEN=1` keeps windows hidden so screen tests do not cover the user's other apps. It needs
-`AKRA_DESKTOP_USER_DATA` with a temporary folder; the app refuses to open the data folder of the user.
+`AKRA_DESKTOP_USER_DATA` with a temporary folder; without it the app exits, so a test cannot open the data folder of the user.
 `AKRA_DESKTOP_USER_DATA=<dir>` moves Electron userData (browser profiles, cookies, settings) to a test folder.
 One app runs per userData folder: set it to run `npm run dev` beside an open Akra ADE.
 The terminal e2e and the real pty test skip on Windows (a real shell may open a window); set `AKRA_E2E_TERMINAL=1` to run them.
