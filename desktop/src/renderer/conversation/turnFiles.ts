@@ -36,13 +36,19 @@ function commonFolder(paths: readonly string[]): string {
 
 /** 작업 폴더의 파일이 먼저이다. `outside` 는 그 밖의 파일이 함께 있는 폴더이다. */
 export function turnFiles(sources: readonly TurnDiffFileSource[], cwd: string | null): { files: TurnFile[]; outside: string } {
-  const edits = new Map<string, TurnDiffFileSource[]>();
+  const slashed = (path: string) => WINDOWS.test(path) ? path.replaceAll("\\", "/") : path;
+  const byFile = new Map<string, Pick<TurnFile, "path" | "workspacePath" | "edits">>();
   for (const source of sources) {
     const path = source.file.movePath ?? source.file.path;
-    edits.set(path, [...edits.get(path) ?? [], source]);
+    const inside = workspacePath(path, cwd);
+    // 같은 파일을 절대 경로와 상대 경로로, Windows 에서는 다른 구분자와 대소문자로도 적는다.
+    const plain = inside === null ? slashed(path) : `./${inside}`;
+    const key = WINDOWS.test(cwd ?? path) ? plain.toLowerCase() : plain;
+    const file = byFile.get(key);
+    if (file) file.edits.push(source);
+    else byFile.set(key, { path, workspacePath: inside, edits: [source] });
   }
-  const all = [...edits].map(([path, own]) => ({ path, edits: own, workspacePath: workspacePath(path, cwd) }));
-  const slashed = (path: string) => WINDOWS.test(path) ? path.replaceAll("\\", "/") : path;
+  const all = [...byFile.values()];
   const outside = commonFolder(all.filter((file) => file.workspacePath === null).map(({ path }) => slashed(path)));
   const files = all.map((file): TurnFile => {
     const shown = file.workspacePath ?? slashed(file.path).slice(outside === "" ? 0 : outside.length + 1);
