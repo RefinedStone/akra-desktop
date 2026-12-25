@@ -18,7 +18,9 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : threads, nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...threads.find(({ id }) => id === params.threadId), turns: [] } } };
-    if (method === "thread/turns/list") return { result: { data: [], nextCursor: null, backwardsCursor: null } };
+    // 스크롤이 있는 대화이다. 스크롤 상자는 포커스를 받는다.
+    if (method === "thread/turns/list") return { result: { data: [{ id: "turn", status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000,
+      items: [{ type: "agentMessage", id: "answer", phase: "final_answer", text: Array.from({ length: 80 }, (_, line) => `줄 ${line}`).join("\n\n") }] }], nextCursor: null, backwardsCursor: null } };
     return undefined;
   },
 });
@@ -97,6 +99,23 @@ try {
   await page.waitForFunction(() => document.activeElement?.closest(".terminal-body, [data-testid=terminal-view]"));
   await page.keyboard.press("Control+Backquote");
   await focused(composer, "hiding the terminal");
+  // 명령 창에서 단축키로 터미널을 열어도 명령 창 앞의 자리로 온다.
+  await page.keyboard.press("ControlOrMeta+k");
+  await focused(palette, "opening the palette again");
+  await page.keyboard.press("Control+Backquote");
+  await page.waitForFunction(() => document.activeElement?.closest("[data-testid=terminal-view]"));
+  await page.keyboard.press("Control+Backquote");
+  await focused(composer, "hiding the terminal that a shortcut opened over the palette");
+  // 찾기 전에 있던 곳이 그동안 숨었으면 대화로 간다.
+  await page.keyboard.press("Control+Backquote");
+  await page.getByTestId("terminal-tab").first().focus();
+  await page.keyboard.press("ControlOrMeta+f");
+  await focused(page.getByTestId("find-input"), "opening find from a terminal tab");
+  await page.keyboard.press("Control+Backquote");
+  await page.getByTestId("terminal-dock").waitFor({ state: "hidden" });
+  await page.keyboard.press("Escape");
+  await focused(page.getByTestId("conversation"), "closing find after its opener was hidden");
+  await composer.focus();
   // 마지막 탭을 닫아도 같다.
   await page.keyboard.press("Control+Backquote");
   await page.getByTestId("terminal-close").first().click();

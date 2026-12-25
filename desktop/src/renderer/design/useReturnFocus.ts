@@ -2,7 +2,7 @@ import { type RefObject, useCallback, useEffect, useRef } from "react";
 
 /**
  * `active` 인 동안 뜬 것(명령 창, 막대, 메뉴, 패널)이 사라져 포커스가 갈 곳이 없으면, 뜨기 전에 있던 곳으로 돌려준다.
- * 그곳이 없어졌으면 `fallback` 으로 간다. 사람이 다른 곳으로 옮긴 포커스는 가져오지 않는다.
+ * 그곳이 없어졌거나 숨었으면 `fallback` 으로 간다. 사람이 다른 곳으로 옮긴 포커스는 가져오지 않는다.
  * 돌려준 함수는 사라지기 전에 미리 돌려준다. 이어서 여는 창이 그곳을 기억하게 할 때 쓴다.
  */
 export function useReturnFocus(active: boolean, fallback?: RefObject<HTMLElement | null>): () => void {
@@ -12,8 +12,11 @@ export function useReturnFocus(active: boolean, fallback?: RefObject<HTMLElement
   if (active && !shown.current) previous.current = document.activeElement;
   shown.current = active;
   const giveBack = useCallback(() => {
-    const target = previous.current instanceof HTMLElement && previous.current !== document.body && previous.current.isConnected ? previous.current : fallback?.current;
-    target?.focus({ preventScroll: true });
+    for (const target of [previous.current, fallback?.current]) {
+      if (!(target instanceof HTMLElement) || target === document.body) continue;
+      target.focus({ preventScroll: true });
+      if (document.activeElement === target) return;
+    }
   }, [fallback]);
   useEffect(() => {
     if (!active) return;
