@@ -4,7 +4,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { devNull } from "node:os";
 import { join, resolve } from "node:path";
 import type { FastForwardTarget, GitActionResult, GitPublishResult, PullRequestDraft } from "../shared/bridge";
-import { clearPullRequestCache, parseGitHubRemote } from "./gitBranch";
+import { clearPullRequestCache, parseGitHubRemote, tracksPushTarget } from "./gitBranch";
 import { failureMessage, requireDirectory, runGit } from "./gitStatus";
 import { type GhRunner, GhTimeoutError, runGh, runGhWrite } from "./githubService";
 
@@ -118,10 +118,7 @@ export async function planPush(cwdInput: unknown): Promise<Planned<PushPlan>> {
   if (remoteUrl.includes("\n")) return refuse("push 주소가 여러 개입니다. 터미널에서 대상 주소를 확인하십시오.");
   const commit = await gitLine(cwd, "rev-parse", "--verify", "HEAD");
   if (!commit) return refuse("push 할 커밋이 없습니다.");
-  const fetchUrl = await gitLine(cwd, "remote", "get-url", "origin");
-  const refspec = await gitLine(cwd, "config", "--get-all", "remote.origin.fetch");
-  const tracked = fetchUrl === remoteUrl && (refspec === "+refs/heads/*:refs/remotes/origin/*" || refspec === "refs/heads/*:refs/remotes/origin/*");
-  const observedRemoteCommit = tracked ? await gitLine(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options", "refs/remotes/origin/" + branch) : null;
+  const observedRemoteCommit = (await tracksPushTarget((...args) => gitLine(cwd, ...args))) ? await gitLine(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options", "refs/remotes/origin/" + branch) : null;
   return { ok: true, plan: { cwd, branch, remoteUrl, commit, observedRemoteCommit } };
 }
 
