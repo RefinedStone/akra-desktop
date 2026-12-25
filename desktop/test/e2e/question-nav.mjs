@@ -68,6 +68,25 @@ try {
   await reads(1);
   console.log("PASS without a scroll bar the line shows the question at the top");
 
+  // 이미 그 자리에 있어서 옮길 것이 없었으면, 진행 중인 답을 계속 따라간다.
+  const third = { ...brief(3), items: [], status: "inProgress", completedAt: null, durationMs: null };
+  gateway.sendAppServerNotification("turn/started", { threadId: "brief", turn: third });
+  gateway.sendAppServerNotification("item/completed", { threadId: "brief", turnId: third.id, item: brief(3).items[0], completedAtMs: Date.now() });
+  await list.click();
+  await question(3).click();
+  await page.waitForTimeout(500);
+  await page.evaluate(() => new Promise((done) => { let left = 8; const step = () => (left-- > 0 ? requestAnimationFrame(step) : done()); step(); }));
+  for (let line = 0; line < 3; line += 1) {
+    gateway.sendAppServerNotification("item/completed", { threadId: "brief", turnId: third.id, completedAtMs: Date.now(),
+      item: { type: "agentMessage", id: `grow-${line}`, phase: "commentary", text: Array.from({ length: 20 }, (_, each) => `자라는 답 ${line}-${each}`).join("\n\n") } });
+  }
+  await page.getByText("자라는 답 2-19", { exact: true }).waitFor();
+  await page.waitForFunction(() => {
+    const view = document.querySelector("[data-testid=conversation]");
+    return view.scrollHeight > view.clientHeight && view.scrollHeight - view.scrollTop - view.clientHeight < 2;
+  });
+  console.log("PASS a jump that moves nothing keeps following the new text");
+
   await open("long");
   await page.getByText("답 24 줄 19", { exact: true }).waitFor();
   await reads(24);
@@ -100,6 +119,17 @@ try {
   await page.keyboard.press("Escape");
   await page.getByTestId("question").first().waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-testid")), "question-list");
+  // 찾기 막대가 열려 있으면 Esc 는 목록만 닫는다.
+  await page.keyboard.press("ControlOrMeta+f");
+  await page.getByTestId("find-bar").waitFor();
+  await list.click();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-current") === "true");
+  await page.keyboard.press("Escape");
+  await page.getByTestId("question").first().waitFor({ state: "detached" });
+  assert.equal(await page.getByTestId("find-bar").count(), 1);
+  await page.getByTestId("find-input").focus();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("find-bar").waitFor({ state: "detached" });
 
   // 아직 읽지 않은 질문은 목록에서 더 읽는다. 목록은 열린 채이다.
   await list.click();

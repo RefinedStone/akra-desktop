@@ -42,10 +42,13 @@ export function useThreadChoice() {
   useEffect(() => {
     if (!choosing) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && event.target instanceof Element && (event.target === document.body || event.target.closest("[data-thread-id], [data-choice]"))) clear();
+      if (event.key === "Escape" && event.target instanceof Element && (event.target === document.body || event.target.closest("[data-thread-id], [data-choice]"))) {
+        event.stopPropagation();
+        clear();
+      }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [choosing, clear]);
   return { chosen, choose, clear, drop, listProps: { onClickCapture, onContextMenuCapture } };
 }
