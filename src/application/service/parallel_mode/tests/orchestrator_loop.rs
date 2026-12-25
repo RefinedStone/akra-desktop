@@ -300,6 +300,7 @@ struct FaultyPlanningAuthorityAdapter {
     fault_after_commit_ready_upsert: AtomicUsize,
     fail_distributor_queue_upsert: AtomicUsize,
     fail_slot_lease_upsert_after: AtomicUsize,
+    fail_next_slot_lease_upsert: AtomicUsize,
     slot_lease_upsert_calls: AtomicUsize,
 }
 
@@ -318,6 +319,7 @@ impl FaultyPlanningAuthorityAdapter {
             fault_after_commit_ready_upsert: AtomicUsize::new(0),
             fail_distributor_queue_upsert: AtomicUsize::new(0),
             fail_slot_lease_upsert_after: AtomicUsize::new(Self::DISABLED),
+            fail_next_slot_lease_upsert: AtomicUsize::new(0),
             slot_lease_upsert_calls: AtomicUsize::new(0),
         }
     }
@@ -602,7 +604,9 @@ impl PlanningAuthorityPort for FaultyPlanningAuthorityAdapter {
         lease: &ParallelModeSlotLeaseSnapshot,
     ) -> anyhow::Result<()> {
         let call_index = self.slot_lease_upsert_calls.fetch_add(1, Ordering::SeqCst);
-        if call_index >= self.fail_slot_lease_upsert_after.load(Ordering::SeqCst) {
+        if call_index >= self.fail_slot_lease_upsert_after.load(Ordering::SeqCst)
+            || self.fail_next_slot_lease_upsert.swap(0, Ordering::SeqCst) == 1
+        {
             return Err(anyhow::anyhow!(
                 "scripted slot lease upsert failure for {}",
                 lease.slot_id
@@ -2002,6 +2006,95 @@ fn dispatch_uses_task_identity_lease_when_agent_profiles_are_disabled() {
         worker_event.kind,
         ParallelModeControlPlaneWorkerEventKind::LaunchFailed
     );
+}
+
+#[test]
+fn a_task_that_gets_no_slot_leaves_its_agent_profile_to_the_next_task() {
+    let repo = TempGitRepo::new("orchestrator-free-agent-profile");
+    let workspace_dir = repo.workspace_dir();
+    let profile_service = ParallelAgentProfileService::new(Arc::new(
+        FilesystemParallelAgentProfileRepositoryAdapter::new(),
+    ));
+    profile_service
+        .save_config(
+            &workspace_dir,
+            &ParallelAgentProfileConfig {
+                profiles: vec![ParallelAgentProfile {
+                    engine: Default::default(),
+                    agent_id: "only-agent".to_string(),
+                    display_name: "Only".to_string(),
+                    role: "Only".to_string(),
+                    persona_prompt: "Work as the only agent.".to_string(),
+                    avatar_class: "Runner".to_string(),
+                    capabilities: Vec::new(),
+                    enabled: true,
+                }],
+            },
+        )
+        .expect("agent profile config should be written");
+    let authority = Arc::new(FaultyPlanningAuthorityAdapter::new(Arc::new(
+        SqlitePlanningAuthorityAdapter::new(),
+    )));
+    let planning = build_test_planning_services(authority.inner.clone());
+    bootstrap_planning_workspace(&planning, &workspace_dir);
+    commit_ready_queue_tasks(&planning, &workspace_dir, 2);
+    let planning_projection = planning
+        .runtime
+        .load_runtime_projection_or_invalid(&workspace_dir);
+    let service = Arc::new(
+        dispatching_service(
+            authority.clone(),
+            Arc::new(FakeGithubAutomationPort::ready()),
+            Arc::new(GitParallelModeRuntimeAdapter::new()),
+        )
+        .with_parallel_agent_profile_service(profile_service),
+    );
+    service
+        .enqueue_dispatch_commands_for_event(
+            &workspace_dir,
+            ParallelModeRuntimeEvent::TaskIntakeCommitted,
+            &planning_projection,
+            Some(26),
+        )
+        .expect("dispatch command should enqueue");
+    authority
+        .fail_next_slot_lease_upsert
+        .store(1, Ordering::SeqCst);
+
+    let (release_tx, release_rx) = mpsc::channel();
+    let worker_port = Arc::new(HoldingParallelAgentWorkerPort::new(release_rx));
+    let (event_sender, event_receiver) = mpsc::channel::<ParallelModeOrchestratorLoopEvent>();
+    let result =
+        service.run_dispatch_orchestrator_tick(ParallelModeDispatchOrchestratorTickRequest {
+            workspace_directory: workspace_dir.clone(),
+            trigger: ParallelModeAutomationTrigger::TaskIntakeAfterEpoch,
+            epoch_id: 26,
+            enqueue_trigger: None,
+            planning: planning.clone(),
+            worker_port: worker_port.clone(),
+            turn_service: ParallelModeTurnService::new((*service).clone()),
+            event_sender,
+        });
+
+    assert_eq!(result.outcome.launched_task_ids.len(), 1);
+    assert!(worker_port.wait_for_captured_launch());
+    let launch = worker_port.launches().remove(0);
+    let projections = authority
+        .inner
+        .load_runtime_projections(&workspace_dir)
+        .expect("runtime projections should load");
+    let lease = projections
+        .slot_leases
+        .values()
+        .find(|lease| lease.worktree_path == launch.cwd)
+        .expect("captured worker cwd should map to a held slot lease");
+    assert_eq!(lease.agent_id, "only-agent");
+    release_tx
+        .send(())
+        .expect("holding worker should be releasable");
+    event_receiver
+        .recv_timeout(WORKER_FINALIZATION_TIMEOUT)
+        .expect("released holding worker should report terminal event");
 }
 
 #[test]
