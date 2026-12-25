@@ -31,7 +31,7 @@ export type TurnBlock =
   /** 모델이 폼으로 물은 도구 호출이다 (plan 36 §5.7). 작업 묶음에 넣지 않고 카드로 그린다. */
   | { type: "ask"; id: string; item: Extract<ThreadItem, { type: "mcpToolCall" }> }
   /** Claude Code 가 터미널에서 물은 것과 사람이 고른 답이다. 여기서는 답할 수 없다. */
-  | { type: "asked"; id: string; item: ClaudeToolItem; questions: readonly AskedQuestion[]; /** 답을 하나도 읽지 못한 결과 글이다: 거절, 오류, 모르는 모양. */ unread: string }
+  | { type: "asked"; id: string; item: ClaudeToolItem; questions: readonly AskedQuestion[]; /** 답을 읽지 못한 물음이 있을 때의 결과 글이다: 거절, 오류, 모르는 모양. */ unread: string }
   /** 모델이 그린 올바른 view 이다 (`ui_present`). 틀린 view 는 보통의 단계 줄로 남는다. */
   | { type: "view"; id: string; item: Extract<ThreadItem, { type: "mcpToolCall" }> }
   /** 이어서 만든 그림이다. 한 줄에 나란히 그린다. */
@@ -153,7 +153,7 @@ function askedQuestions(item: ThreadItem): { questions: AskedQuestion[]; unread:
   const result = textParts(item.contentItems ?? []) ?? "";
   const starts = questions.map((question) => result.indexOf(`"${question}"="`));
   if (questions.length === 0) return null;
-  return { unread: starts.every((start) => start < 0) ? result : "", questions: questions.map((question, index) => {
+  return { unread: starts.some((start) => start < 0) ? result : "", questions: questions.map((question, index) => {
     const start = starts[index]!;
     const next = starts[index + 1] ?? -1;
     const end = next < 0 ? result.lastIndexOf('". ') : next - 3;
