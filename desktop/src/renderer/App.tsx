@@ -1272,9 +1272,9 @@ export function App() {
     nextPrompt: session.current?.nextPrompt,
     canPredict: source => session.current?.canPredict(source.threadId, source.turnId, source) === true,
     queue: session.current?.nextTurnQueue,
-    queueMessage: (text, attachment) => {
+    queueMessage: (text, attachment, images) => {
       if (!session.current) throw new Error("연결된 대화에서 입력을 예약하세요.");
-      session.current.queueMessage(text, attachment);
+      session.current.queueMessage(text, attachment, images);
     },
     resumeQueuedMessages: () => session.current?.resumeQueuedMessages(),
     proposeTurnContext: async scope => {

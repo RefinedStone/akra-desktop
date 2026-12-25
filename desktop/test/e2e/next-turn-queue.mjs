@@ -10,6 +10,7 @@ import { _electron as electron } from "playwright-core";
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const electronPath = createRequire(import.meta.url)("electron");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
+const PICTURE = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const requests = [];
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.APPROVAL_TURN_RECORDING], {
   appServer(method, params) {
@@ -72,13 +73,14 @@ try {
   if (await page.getByTestId("composer-queue").innerText() !== "끝나면 보내기") throw new Error("the button keeps its name with a reservation");
   const height = (await queued.boundingBox()).height;
   if (height > 110) throw new Error(`two reservations take ${height}px`);
-  await page.getByTestId("image-picker").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") });
+  await page.getByTestId("image-picker").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.from(PICTURE, "base64") });
   await page.getByTestId("attachment-remove").waitFor();
   await page.getByTestId("composer-input").fill("이미지와 함께");
   await page.getByTestId("composer-input").press("Control+Enter");
-  await page.getByText("이미지가 있는 글은 예약할 수 없습니다.", { exact: false }).waitFor();
-  await page.getByTestId("attachment-remove").click();
-  await page.getByTestId("composer-input").fill("");
+  await queued.getByText("이미지 1개", { exact: true }).waitFor();
+  if (await page.getByTestId("attachment-remove").count() !== 0) throw new Error("the image moves from the draft to the reservation");
+  await queued.getByRole("button", { name: "삭제", exact: true }).nth(1).click();
+  await queued.getByRole("button", { name: "2번 예약 위로" }).click();
   await queued.getByRole("button", { name: "삭제", exact: true }).last().click();
   if (!(await queued.textContent()).includes("이 창을 닫으면 지워집니다")) throw new Error("missing memory lifetime notice");
   if (process.env.AKRA_QA_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.AKRA_QA_SCREENSHOT_DIR, "next-turn-queue.png"), animations: "disabled" });
@@ -92,7 +94,8 @@ try {
   }
   await queued.getByRole("button", { name: "수정 저장", exact: true }).click();
   await queued.waitFor({ state: "detached", timeout: 15_000 });
-  if (requests.length !== 1 || requests[0].method !== "turn/start" || requests[0].params.input[0].text !== "턴이 끝난 뒤 저장한 작업") {
+  if (requests.length !== 1 || requests[0].method !== "turn/start" || requests[0].params.input[0].text !== "턴이 끝난 뒤 저장한 작업"
+    || requests[0].params.input[1]?.url !== `data:image/png;base64,${PICTURE}`) {
     throw new Error("queued input did not dispatch once as a new turn: " + JSON.stringify(requests));
   }
   gateway.sendAppServerNotification("turn/completed", { threadId: requests[0].params.threadId, turn: { id: "queued-turn", status: "completed", items: [], error: null, startedAt: 1, completedAt: 2, durationMs: 1000 } });

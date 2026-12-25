@@ -13,7 +13,7 @@ export function QueuedInputs({ queue, threadId, scope, resume }: { queue: NextTu
     try { action(); } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
   return <section className="queued-inputs" aria-label="다음 턴 예약" data-testid="queued-inputs">
-    <div><strong>다음 턴 예약 {visible.length}</strong> <span className="muted">이 창을 닫으면 지워집니다. 첨부가 있는 초안은 남습니다.</span></div>
+    <div><strong>다음 턴 예약 {visible.length}</strong> <span className="muted">이 창을 닫으면 지워집니다. 파일을 붙인 초안은 남습니다.</span></div>
     {(scopedNotice || (state.paused && visible.length > 0)) && <p role="status">{scopedNotice ?? state.paused}
       {state.paused && !!visible.length && <button type="button" className="button" onClick={() => run(resume)} disabled={state.items.some((item) => item.state !== "queued")}>예약 계속</button>}</p>}
     {error && <p className="error">{error}</p>}
@@ -24,6 +24,7 @@ export function QueuedInputs({ queue, threadId, scope, resume }: { queue: NextTu
         <button type="button" className="button" onClick={() => queue.setEditing(threadId, item.id, null)}>취소</button>
         <span className="muted">수정하는 동안 보내지 않습니다.</span>
       </> : <><span className="queued-input-text" title={item.text}>{item.text}</span>
+        {item.images.length > 0 && <span className="muted">이미지 {item.images.length}개</span>}
         {item.attachment && <span className="muted">검토한 첨부 포함</span>}
         {item.state !== "queued" && <span className="muted">{item.state === "sending" ? "접수 확인 중" : "결과 불명"}</span>}
         {!item.attachment && <button type="button" className="icon-button" title="수정" aria-label="수정" disabled={item.state !== "queued"} onClick={() => queue.setEditing(threadId, item.id, item.text)}><Icon name="pencil" size={14} /></button>}

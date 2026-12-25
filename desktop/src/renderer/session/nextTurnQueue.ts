@@ -16,6 +16,8 @@ export interface QueuedAttachment {
 interface QueuedInput {
   id: string;
   text: string;
+  /** Data URLs, sent with the text. */
+  images: readonly string[];
   state: QueuedInputState;
   attachment?: QueuedAttachment;
   /** Unsaved edit. The queue stops at this entry until the user saves or cancels it. */
@@ -45,7 +47,7 @@ export class NextTurnQueue {
   private disposed = false;
 
   constructor(
-    private readonly send: (threadId: string, text: string, beforeSend?: (id: number) => void) => Promise<string>,
+    private readonly send: (threadId: string, text: string, beforeSend: ((id: number) => void) | undefined, images: readonly string[]) => Promise<string>,
     private readonly canDispatch: (threadId: string) => boolean,
     private readonly preflight: (threadId: string) => string | null = () => null,
   ) {}
@@ -64,8 +66,8 @@ export class NextTurnQueue {
       paused: terminal && terminal !== "completed" ? "턴이 중단되거나 실패해 예약을 멈췄습니다." : state.paused });
   }
 
-  enqueue(threadId: string, text: string, activeTurnId: string | null, attachment?: QueuedAttachment): void {
-    const trimmed = attachment ? text : this.validText(text);
+  enqueue(threadId: string, text: string, activeTurnId: string | null, attachment?: QueuedAttachment, images: readonly string[] = []): void {
+    const trimmed = attachment ? text : this.validText(text, images);
     const state = this.snapshot(threadId);
     if (attachment && state.items.some(item => item.attachment?.scope === attachment.scope)) {
       throw new Error("이 초안의 기존 예약을 확인하거나 취소하세요.");
@@ -77,7 +79,7 @@ export class NextTurnQueue {
     this.set(threadId, {
       ...state,
       ...(attachment && { attachmentNotice: undefined }),
-      items: [...state.items, { id: String(++this.serial), text: trimmed, state: "queued", ...(attachment && { attachment }) }],
+      items: [...state.items, { id: String(++this.serial), text: trimmed, images, state: "queued", ...(attachment && { attachment }) }],
       waitingTurnId: completed ? null : waiting,
       paused: (state.items.length ? state.paused : null) ?? (completed && completed !== "completed" ? "턴이 중단되거나 실패해 예약을 멈췄습니다." : null),
     });
@@ -90,7 +92,8 @@ export class NextTurnQueue {
   }
 
   edit(threadId: string, id: string, text: string): void {
-    this.change(threadId, id, { text: this.validText(text), editing: undefined });
+    const images = this.snapshot(threadId).items.find((item) => item.id === id)?.images;
+    this.change(threadId, id, { text: this.validText(text, images), editing: undefined });
   }
 
   private change(threadId: string, id: string, value: Partial<QueuedInput>): void {
@@ -184,7 +187,7 @@ export class NextTurnQueue {
       const request = this.send(threadId, prepared?.wire ?? item.text, prepared && (id => {
         prepared.beforeSend(id);
         submitted = true;
-      }));
+      }), item.images);
       if (prepared) void request.then(turnId => {
         if (turnId) prepared.accepted(turnId);
       }, error => {
@@ -238,9 +241,9 @@ export class NextTurnQueue {
     void this.drain(threadId);
   }
 
-  private validText(text: string): string {
+  private validText(text: string, images: readonly string[] = []): string {
     const value = text.trim();
-    if (!value || value.length > MAX_TEXT) throw new Error("예약 입력은 1~32,000자로 작성하세요.");
+    if ((!value && images.length === 0) || value.length > MAX_TEXT) throw new Error("예약 입력은 1~32,000자로 작성하세요.");
     return value;
   }
   private key(threadId: string, turnId: string): string { return JSON.stringify([threadId, turnId]); }

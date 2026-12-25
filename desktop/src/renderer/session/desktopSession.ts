@@ -351,12 +351,12 @@ export class DesktopSession {
       (await this.client.request("akra/auxiliary/checkContext", { contextToken })) === true);
     this.isolatedWorkspace = new IsolatedWorkspaceStarter((method, params) => this.client.request(method, params));
     this.nextTurnSettings = new NextTurnSettingsController((params) => this.client.request("model/list", params));
-    this.nextTurnQueue = new NextTurnQueue(async (threadId, text, beforeSend) => {
+    this.nextTurnQueue = new NextTurnQueue(async (threadId, text, beforeSend, images) => {
       this.assertWritable("turn/start");
       this.assertSubscribed(threadId);
       this.assertTurnSubmissionAvailable(threadId, true);
       if (this.store.getOpenThreadId() !== threadId || this.loading) throw new Error("예약한 대화가 현재 열려 있지 않습니다.");
-      const response = await this.startTextTurn(threadId, text, { images: [], beforeSend });
+      const response = await this.startTextTurn(threadId, text, { images, beforeSend });
       return response?.turn?.id ?? "";
     }, (threadId) => this.connected && this.canSend() && !this.loading && !this.pendingTurnStarts.has(threadId) && !this.compaction.isBlocking(threadId)
       && this.store.getOpenThreadId() === threadId && this.writerElsewhereThreadId !== threadId,
@@ -716,7 +716,7 @@ export class DesktopSession {
     this.store.updateTranscript(current => current.threadId === threadId ? { ...current, title } : current);
   }
 
-  queueMessage(text: string, attachment?: QueuedAttachment): void {
+  queueMessage(text: string, attachment?: QueuedAttachment, images: readonly string[] = []): void {
     this.invalidatePrediction();
     this.assertWritable("turn/start");
     const threadId = this.store.getOpenThreadId();
@@ -725,7 +725,7 @@ export class DesktopSession {
     if (this.compaction.isBlocking(threadId)) throw new Error("문맥 압축의 결과를 확인한 뒤 입력을 예약하세요.");
     if (this.pendingTurnStarts.has(threadId) && !this.nextTurnQueue.hasInFlight(threadId)) throw new Error("새 턴의 접수 확인 후 예약하세요.");
     if (this.loading) throw new Error("대화를 다시 읽는 중입니다. 잠시 뒤 예약하세요.");
-    this.nextTurnQueue.enqueue(threadId, text, this.runningTurnId(threadId), attachment);
+    this.nextTurnQueue.enqueue(threadId, text, this.runningTurnId(threadId), attachment, images);
   }
 
   /** 접수된 턴은 시작 알림이 화면에 반영되기 전에도 진행 중이다. */

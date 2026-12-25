@@ -62,7 +62,7 @@ export interface ComposerActions {
   policySettings?: boolean;
   openGoal?(goal: Goal): void;
   queue?: NextTurnQueue;
-  queueMessage?(text: string, attachment?: QueuedAttachment): void;
+  queueMessage?(text: string, attachment?: QueuedAttachment, images?: readonly string[]): void;
   resumeQueuedMessages?(): void;
   /** `images` 는 첨부한 이미지의 data URL 이다 (#2838). */
   sendMessage(text: string, images?: readonly string[], beforeSend?: (id: number) => void, approval?: TurnContextApproval): Promise<string | void>;
@@ -571,14 +571,14 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   const sendArmed = useArmedAction("composer/send");
   const canReserve = !home && !!actions.queueMessage && (inProgress || queueHasItems);
   const reserveProblem = hasReservation ? "이 초안은 이미 예약했습니다."
-    : attachments.length > 0 ? "이미지가 있는 글은 예약할 수 없습니다. 지금 보내거나 이미지를 빼세요."
+    : attachments.length > 0 && files?.some(item => item.included) ? "이미지와 파일을 함께 붙인 글은 예약할 수 없습니다. 지금 보내거나 하나를 빼세요."
       : sentViewing ? "보던 위치를 붙인 글은 예약할 수 없습니다. 지금 보내거나 위치를 빼세요." : null;
   const reserve = () => {
     if (refuseWhileReading()) return;
     const queue = actions.queueMessage;
     const included = files?.some(item => item.included);
     // 예약은 칩의 위치를 싣지 않는다. 켜 둔 칩이 조용히 빠지지 않게 예약을 막는다.
-    if (disabled || reserveProblem || (!draft.trim() && !included) || !queue) return;
+    if (disabled || reserveProblem || (!draft.trim() && !included && attachments.length === 0) || !queue) return;
     void run(async () => {
       if (included && target && actions.manifestRequest) {
         const batch = attachmentBatch(target, actions.manifestRequest);
@@ -590,7 +590,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
           return batch.prepareSubmission();
         } });
       } else {
-        queue(draft);
+        queue(draft, undefined, attachments.map((image) => image.url));
+        changeImages(legacyKey, (current) => withoutSent(current, attachments));
         clearDraft();
       }
     });
