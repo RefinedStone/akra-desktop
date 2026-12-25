@@ -75,7 +75,26 @@ try {
   check("moving the caret out of the mention closes the list", (await page.getByTestId("mention-list").count()) === 0);
   check("the text after the mention stays", (await input.inputValue()) === tail, await input.inputValue());
 
-  // 보내서 초안을 비우면 후보도 사라지고 늦게 온 찾기가 다시 열지 않는다.
+  // 예약으로 초안을 비우면 후보도 사라지고 늦게 온 찾기가 다시 열지 않는다. 예약 글쇠는 후보를 고르지 않는다.
+  const { id: threadId } = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+  const running = (method, status) => gateway.sendAppServerNotification(method, { threadId, turn: { id: "running", status, items: [], error: null, startedAt: 1, completedAt: null, durationMs: null } });
+  running("turn/started", "inProgress");
+  await page.getByTestId("composer-queue").waitFor();
+  for (const reserve of [() => input.press("Control+Enter"), () => page.getByTestId("composer-queue").click()]) {
+    await input.fill("");
+    await page.keyboard.type("@main");
+    await page.getByTestId("mention-list").waitFor({ timeout: 5_000 });
+    await reserve();
+    const reserved = page.getByTestId("queued-inputs");
+    await reserved.getByText("@main", { exact: true }).waitFor();
+    await page.waitForTimeout(400);
+    check("reserving the draft clears the candidates", (await input.inputValue()) === "" && (await page.getByTestId("mention-list").count()) === 0, await input.inputValue());
+    await reserved.getByRole("button", { name: "삭제", exact: true }).click();
+  }
+  running("turn/completed", "completed");
+  await page.getByTestId("composer-queue").waitFor({ state: "detached" });
+
+  // 보내도 같다.
   await input.fill("");
   await page.keyboard.type("@main");
   await page.getByTestId("mention-list").waitFor({ timeout: 5_000 });
