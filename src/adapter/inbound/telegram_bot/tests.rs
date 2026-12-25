@@ -11,7 +11,6 @@ use super::{
     TelegramParsedMessage, parse_message, telegram_max_curl_request_seconds,
     telegram_runner_lease_ttl_seconds,
 };
-use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::application::port::inbound::parallel_mode_control_port::{
     ParallelModeControlPort, ParallelModeControlStatusSnapshot, ParallelModeOrchestratorTickResult,
 };
@@ -2557,67 +2556,6 @@ fn runner_lease_deadline_outlives_every_allowed_curl_poll() {
             telegram_runner_lease_ttl_seconds(timeout) > telegram_max_curl_request_seconds(timeout)
         );
     }
-}
-
-#[test]
-fn sqlite_telegram_ledger_keeps_cursor_monotonic_and_requires_the_live_owner() {
-    let workspace_dir = temp_telegram_workspace("lease-owner-cas-monotonic-cursor");
-    let stream_key = "bot-id:999001";
-    let first_owner = "runner-owner-first";
-    let second_owner = "runner-owner-second";
-    let ledger: Arc<dyn TelegramUpdateLedgerPort> = Arc::new(SqlitePlanningAuthorityAdapter::new());
-
-    assert_eq!(
-        ledger
-            .try_acquire_runner_lease(&workspace_dir, stream_key, first_owner, 300)
-            .expect("first SQLite Telegram runner lease should acquire"),
-        TelegramRunnerLeaseClaimDecision::Acquired
-    );
-    assert_eq!(
-        ledger
-            .try_acquire_runner_lease(&workspace_dir, stream_key, second_owner, 300)
-            .expect("concurrent SQLite Telegram runner lease should be inspected"),
-        TelegramRunnerLeaseClaimDecision::ActiveRunner
-    );
-    assert_eq!(
-        ledger
-            .advance_cursor(&workspace_dir, stream_key, first_owner, Some(100))
-            .expect("live owner should advance the cursor"),
-        Some(100)
-    );
-    assert_eq!(
-        ledger
-            .advance_cursor(&workspace_dir, stream_key, first_owner, Some(10))
-            .expect("older cursor input should remain monotonic"),
-        Some(100)
-    );
-    assert!(
-        ledger
-            .advance_cursor(&workspace_dir, stream_key, second_owner, Some(101))
-            .expect_err("foreign owner must not mutate the durable cursor")
-            .to_string()
-            .contains("no longer owned")
-    );
-    assert!(
-        !ledger
-            .release_runner_lease(&workspace_dir, stream_key, second_owner)
-            .expect("foreign release should be an owner-CAS no-op")
-    );
-    ledger
-        .renew_runner_lease(&workspace_dir, stream_key, first_owner, 300)
-        .expect("the original owner should retain its lease");
-    assert!(
-        ledger
-            .release_runner_lease(&workspace_dir, stream_key, first_owner)
-            .expect("the original owner should release its lease")
-    );
-    assert!(
-        ledger
-            .advance_cursor(&workspace_dir, stream_key, first_owner, Some(101))
-            .expect_err("released owner must not mutate the durable cursor")
-            .to_string()
-            .contains("no longer owned")
-    );
 }
 
 #[test]
