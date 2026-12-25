@@ -38,6 +38,7 @@ impl ManualPromptIntakeService {
     }
 
     #[tracing::instrument(level = "trace", skip(self, request))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn prepare_manual_turn(
         &self,
         request: ManualPromptIntakeRequest,

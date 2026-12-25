@@ -566,6 +566,7 @@ impl IssueCollectionService {
     }
 
     /// 원격 한 페이지와 유한한 재동기화 묶음만 수행한다. 실제 API 호출은 최대 1 + 10회다.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn collect_once(
         &self,
         cancel: &IssueCollectionCancellation,

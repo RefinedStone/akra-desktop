@@ -1976,8 +1976,9 @@ fn parallel_entry_from_off_forces_dirty_no_lease_slot_back_to_baseline() {
         .expect("dirty tracked file should write");
 
     let reset_count = service
-        .reset_pool_on_parallel_enable(&repo.workspace_dir())
-        .expect("parallel enable reset should force dirty tracked slots back to baseline");
+        .reset_pool_on_parallel_enable_report(&repo.workspace_dir())
+        .expect("parallel enable reset should force dirty tracked slots back to baseline")
+        .succeeded_reset_slot_count();
 
     assert_eq!(reset_count, DEFAULT_POOL_SIZE - 1);
     assert!(!repo.slot_lease_path(1).exists());
@@ -2364,8 +2365,9 @@ fn parallel_entry_from_off_resets_stale_startup_leases_and_slot_worktrees() {
     fs::write(slot_path.join("scratch.tmp"), "discard me\n").expect("scratch file should write");
 
     let reset_count = service
-        .reset_pool_on_parallel_enable(&repo.workspace_dir())
-        .expect("parallel re-entry from off should reset stale startup lease");
+        .reset_pool_on_parallel_enable_report(&repo.workspace_dir())
+        .expect("parallel re-entry from off should reset stale startup lease")
+        .succeeded_reset_slot_count();
     let snapshot = service.build_supervisor_snapshot(
         &repo.workspace_dir(),
         true,
@@ -2433,9 +2435,10 @@ fn parallel_entry_reset_preserves_existing_planning_tasks() {
         )
         .expect("planning task authority should commit");
 
-    service
-        .reset_pool_on_parallel_enable(&repo.workspace_dir())
+    let report = service
+        .reset_pool_on_parallel_enable_report(&repo.workspace_dir())
         .expect("parallel pool reset should succeed");
+    assert!(!report.has_reset_failures());
 
     let snapshot = adapter
         .load_task_authority_snapshot(&repo.workspace_dir())

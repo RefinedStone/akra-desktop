@@ -15,11 +15,10 @@ use super::pr_validation::transition_pr_validation_remediation_with_ports;
 use super::{
     AKRA_AGENT_BRANCH_PREFIX, ParallelModeService, PoolSlotCleanupIdentity,
     PoolSlotCleanupLeaseAuthority, acquire_pool_mutation_lock, allocate_agent_branch_name,
-    branch_is_integrated_into, build_pool_slots, cleanup_slot_to_ref_locked,
-    command_succeeds_with_runtime, current_branch_name, current_timestamp,
-    discard_unstarted_slot_branch, inspect_slot_git_status_with_runtime,
-    load_pool_runtime_context_with_runtime, pool_baseline_branch_for_repo,
-    record_assigned_session_detail, record_cleanup_pending_session_detail,
+    build_pool_slots, cleanup_slot_to_ref_locked, command_succeeds_with_runtime,
+    current_branch_name, current_timestamp, discard_unstarted_slot_branch,
+    inspect_slot_git_status_with_runtime, load_pool_runtime_context_with_runtime,
+    pool_baseline_branch_for_repo, record_assigned_session_detail,
     record_failed_start_dispatch_block, record_failed_start_session_detail,
     record_running_session_detail, record_thread_prepared_session_detail,
     resolve_workspace_head_sha_with_runtime, resolve_workspace_slot_lease_with_runtime,
@@ -551,137 +550,6 @@ impl ParallelModeService {
             thread_id,
         )
         .map(Some)
-    }
-
-    /*
-    CleanupPending은 "agent 작업은 끝났고 branch가 baseline에 통합되었지만, 아직 slot
-    worktree를 idle baseline으로 되돌리지 않았다"는 중간 상태다. 이 함수는 Running 상태에서만
-    진입하게 하고, branch가 `POOL_BASELINE_BRANCH`에 통합되었는지 확인한 뒤 lease와 session
-    detail을 함께 갱신한다.
-
-    이 확인 없이 cleanup pending으로 넘기면 distributor가 아직 통합하지 않은 변경을 slot
-    cleanup이 삭제할 수 있다. 그래서 branch ancestry 검사는 데이터 보존을 위한 핵심 안전
-    장치다.
-    */
-    pub fn mark_slot_cleanup_pending(
-        &self,
-        workspace_dir: &str,
-        slot_id: &str,
-        agent_id: &str,
-    ) -> Result<ParallelModeSlotLeaseSnapshot, String> {
-        let mutation_lock = acquire_pool_mutation_lock(
-            self.planning_authority.as_ref(),
-            self.parallel_runtime.as_ref(),
-            workspace_dir,
-        )?;
-        self.mark_slot_cleanup_pending_locked(workspace_dir, slot_id, agent_id, &mutation_lock)
-    }
-
-    pub(super) fn mark_slot_cleanup_pending_locked(
-        &self,
-        workspace_dir: &str,
-        slot_id: &str,
-        agent_id: &str,
-        mutation_lock: &super::PoolMutationLock,
-    ) -> Result<ParallelModeSlotLeaseSnapshot, String> {
-        let context = load_pool_runtime_context_with_runtime(
-            self.parallel_runtime.as_ref(),
-            self.planning_authority.as_ref(),
-            workspace_dir,
-        )
-        .map_err(|(_, detail)| detail.to_string())?;
-        mutation_lock.verify_pool_root(&context.pool_root)?;
-        let mut lease = context
-            .slot_leases
-            .get(slot_id)
-            .cloned()
-            .ok_or_else(|| format!("slot `{slot_id}` does not have an active lease"))?;
-
-        if self
-            .planning_authority
-            .worker_task_requires_preservation(&context.repo_root, &lease.task_id)
-            .map_err(|_| "waiting worker state could not be checked".to_string())?
-        {
-            return Err(
-                "awaiting-user or uncertain continuation workspace must be preserved".into(),
-            );
-        }
-
-        // cleanup 요청도 agent 소유권을 확인한다. 다른 agent가 slot_id만 알고 cleanup을
-        // 요청하면 아직 실행 중인 작업을 회수할 수 있기 때문이다.
-        if lease.agent_id != agent_id {
-            return Err(format!(
-                "slot `{slot_id}` is leased by `{}` instead of `{agent_id}`",
-                lease.agent_id
-            ));
-        }
-
-        // Leased 상태는 아직 TurnStarted가 오지 않은 시작 전 구간이다. 여기서 cleanup pending
-        // 으로 넘기면 failed-start release 경로가 branch를 안전하게 제거할 기회를 잃는다.
-        if lease.state == ParallelModeSlotLeaseState::Leased {
-            return Err(format!(
-                "slot `{slot_id}` has not entered running state yet",
-            ));
-        }
-
-        // 이미 cleanup pending이면 idempotent 성공으로 처리해 supervisor 재시도와 사용자
-        // refresh가 같은 상태를 반복 요청해도 오류로 번지지 않게 한다.
-        if lease.state == ParallelModeSlotLeaseState::CleanupPending {
-            return Ok(lease);
-        }
-
-        if current_branch_name(
-            self.parallel_runtime.as_ref(),
-            Path::new(&lease.worktree_path),
-        )
-        .as_deref()
-            != Some(lease.branch_name.as_str())
-        {
-            return Err(format!(
-                "slot `{slot_id}` is no longer checked out to `{}`",
-                lease.branch_name
-            ));
-        }
-
-        // cleanup은 slot worktree를 baseline으로 되돌리는 파괴적 작업을 준비한다. branch가
-        // baseline에 통합됐다는 증거가 없으면 여기서 멈춰 변경 손실을 막는다.
-        let integration_target_oid = self
-            .fetch_fresh_pool_integration_target(&context.repo_root)?
-            .commit_sha;
-        if !branch_is_integrated_into(
-            self.parallel_runtime.as_ref(),
-            &context.repo_root,
-            &lease.branch_name,
-            &integration_target_oid,
-        ) {
-            return Err(format!(
-                "slot `{slot_id}` branch `{}` is not integrated into `{}` yet",
-                lease.branch_name,
-                pool_baseline_branch_for_repo(self.parallel_runtime.as_ref(), &context.repo_root)
-            ));
-        }
-
-        let previous_lease = lease.clone();
-        lease.state = ParallelModeSlotLeaseState::CleanupPending;
-        transition_slot_lease(
-            self.planning_authority.as_ref(),
-            self.parallel_runtime.as_ref(),
-            &context.repo_root,
-            &context.pool_root,
-            &previous_lease,
-            &lease,
-        )?;
-
-        // detail 갱신은 supervisor board의 설명을 맞추기 위한 projection이다. lease 전이
-        // 성공을 기준으로 cleanup worker가 다음 단계를 진행할 수 있다.
-        let _ = record_cleanup_pending_session_detail(
-            self.planning_authority.as_ref(),
-            self.parallel_runtime.as_ref(),
-            &context.repo_root,
-            &context.pool_root,
-            &lease,
-        );
-        Ok(lease)
     }
 
     /*

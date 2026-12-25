@@ -526,19 +526,9 @@ pub fn reset_pool_for_parallel_enable_with_target_locked(
                     &worktree_record.head_sha,
                     &integration_target_oid,
                 )
-        } else if worktree_record.branch_name.as_deref() == Some(baseline_branch.as_str()) {
-            worktree_record.head_sha == integration_target_oid
         } else {
-            context.slot_leases.get(&slot_id).is_some_and(|lease| {
-                lease.state != ParallelModeSlotLeaseState::Running
-                    && lease.branch_name == worktree_record.branch_name.clone().unwrap_or_default()
-                    && branch_is_integrated_into(
-                        runtime,
-                        &repo_root,
-                        &lease.branch_name,
-                        &integration_target_oid,
-                    )
-            })
+            worktree_record.branch_name.as_deref() == Some(baseline_branch.as_str())
+                && worktree_record.head_sha == integration_target_oid
         };
         if !reset_is_proven_safe {
             report

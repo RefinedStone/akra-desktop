@@ -10,23 +10,19 @@ use crate::domain::planning::{
     PlanningOfficialCompletionRefreshContract, PlanningOfficialCompletionRefreshPayload,
 };
 
-// pool helper는 slot worktree와 lease projection을 다시 연결하고 cleanup 가능 여부를 판정한다.
+// pool helper는 slot worktree와 lease projection을 다시 연결한다.
 use super::pool::{
-    PoolSlotCleanupIdentity, PoolSlotCleanupLeaseAuthority, acquire_pool_mutation_lock,
-    branch_is_integrated_into, cleanup_slot_to_ref_locked, resolve_workspace_head_sha_with_runtime,
+    acquire_pool_mutation_lock, resolve_workspace_head_sha_with_runtime,
     resolve_workspace_slot_lease_with_runtime,
 };
 // session detail helper들은 completion lifecycle의 UI-visible 상태 전이를 runtime projection에 기록한다.
 use super::session_detail::{
-    ReportedCompleteSessionDetailUpdate, record_cleaned_session_detail,
-    record_commit_ready_session_detail, record_ledger_refreshing_session_detail,
-    record_official_completion_failed_session_detail, record_reported_complete_session_detail,
+    ReportedCompleteSessionDetailUpdate, record_commit_ready_session_detail,
+    record_ledger_refreshing_session_detail, record_official_completion_failed_session_detail,
+    record_reported_complete_session_detail,
 };
-// completion 흐름은 parallel mode service 본체와 pool baseline branch, timestamp helper를 공유한다.
-use super::{
-    ParallelModeOfficialCompletionReport, ParallelModeService, current_timestamp,
-    pool_baseline_branch_for_repo,
-};
+// completion 흐름은 parallel mode service 본체와 timestamp helper를 공유한다.
+use super::{ParallelModeOfficialCompletionReport, ParallelModeService, current_timestamp};
 
 pub struct ParallelModeCommitReadyPersistenceOutcome {
     pub(crate) lease: ParallelModeSlotLeaseSnapshot,
@@ -48,6 +44,7 @@ impl ParallelModeService {
     재구성하기 위해서이다.
     */
     // 슬롯 workspace에서 들어온 완료 신호를 official planning refresh 계약으로 변환한다.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn begin_workspace_official_completion(
         &self,
         // 완료를 보고한 workspace 경로이다. 이 값으로 어떤 slot lease인지 다시 역추적한다.
@@ -252,6 +249,7 @@ impl ParallelModeService {
     넣을 수 있는 commit-ready 결과가 아니기 때문이다.
     */
     // hidden official worker가 ledger refresh를 시작했음을 session projection에 표시한다.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn mark_workspace_official_completion_refreshing(
         &self,
         // refreshing 표시를 적용할 parallel slot workspace이다.
@@ -434,6 +432,7 @@ impl ParallelModeService {
     caller는 `ParallelModeService`만 의존하면 된다.
     */
     // commit_ready로 표시된 workspace를 distributor queue에 등록하도록 위임한다.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn enqueue_workspace_commit_ready_result(
         &self,
         // queue item으로 바꿀 slot workspace이다.
@@ -471,6 +470,7 @@ impl ParallelModeService {
     orchestrator tick이 같은 public service API를 호출하게 한다.
     */
     // distributor queue head를 처리하도록 distributor service에 위임한다.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn process_distributor_queue(&self, workspace_dir: &str) -> Result<Vec<String>, String> {
         // push/PR/integration/cleanup 같은 세부 단계는 distributor module에 숨기고 notice 목록만 반환한다.
         self.distributor_service.process_queue(workspace_dir)
@@ -565,191 +565,6 @@ impl ParallelModeService {
         )
         // 실패 기록이 성공하면 새 session detail snapshot을 Some으로 돌려 caller가 notice를 만들 수 있게 한다.
         .map(Some)
-    }
-
-    /*
-    이 함수는 distributor나 후속 정리 경로가 "지금 cleanup pending으로 넘겨도 되는가"를
-    workspace 기준으로 확인하는 안전 래퍼이다. 이미 CleanupPending이면 그대로 Some을 반환하고,
-    Running이면서 branch가 baseline에 통합된 경우에만 `mark_slot_cleanup_pending`으로 전이한다.
-    아직 통합되지 않았으면 None을 반환해 slot을 Running으로 유지한다.
-    */
-    // 통합이 끝난 slot을 cleanup 가능한 상태로 전이할지 workspace 기준으로 판단한다.
-    pub fn mark_workspace_slot_cleanup_pending_if_ready(
-        &self,
-        // cleanup pending 후보가 되는 slot workspace이다.
-        workspace_dir: &str,
-    ) -> Result<Option<ParallelModeSlotLeaseSnapshot>, String> {
-        let mutation_lock = acquire_pool_mutation_lock(
-            self.planning_authority.as_ref(),
-            self.parallel_runtime.as_ref(),
-            workspace_dir,
-        )?;
-        /*
-        cleanup pending은 "agent branch의 산출물이 baseline으로 통합되었고 이제 slot을
-        idle baseline으로 되돌릴 수 있다"는 lease 상태이다. 이 함수는 workspace만 아는 호출자를
-        위해 lease resolution, state guard, branch merge 여부 확인을 한 번에 수행한다.
-        */
-        // workspace가 slot lease로 해석되지 않으면 cleanup lifecycle 대상이 아니므로 None이다.
-        let Some(resolution) = resolve_workspace_slot_lease_with_runtime(
-            self.parallel_runtime.as_ref(),
-            self.planning_authority.as_ref(),
-            workspace_dir,
-        )?
-        else {
-            return Ok(None);
-        };
-        if self
-            .planning_authority
-            .worker_task_requires_preservation(
-                &resolution.context.repo_root,
-                &resolution.lease.task_id,
-            )
-            .map_err(|_| "waiting worker state could not be checked".to_string())?
-        {
-            return Ok(None);
-        }
-        // 이미 CleanupPending이면 이 함수는 멱등적으로 현재 lease snapshot을 그대로 돌려준다.
-        if resolution.lease.state == ParallelModeSlotLeaseState::CleanupPending {
-            return Ok(Some(resolution.lease));
-        }
-        // Running이 아닌 다른 상태는 cleanup pending으로 바로 갈 수 없는 lifecycle 상태이다.
-        if resolution.lease.state != ParallelModeSlotLeaseState::Running {
-            return Ok(None);
-        }
-        // agent branch가 baseline에 통합되기 전에는 worktree를 정리하면 산출물을 잃을 수 있다.
-        let integration_target_oid = self
-            .fetch_fresh_pool_integration_target(&resolution.context.repo_root)?
-            .commit_sha;
-        if !branch_is_integrated_into(
-            self.parallel_runtime.as_ref(),
-            &resolution.context.repo_root,
-            &resolution.lease.branch_name,
-            &integration_target_oid,
-        ) {
-            return Ok(None);
-        }
-
-        /*
-        branch merge 여부를 확인한 뒤에는 slot lifecycle의 canonical 전이 함수를
-        호출한다. completion.rs가 lease 파일을 직접 수정하지 않고 `mark_slot_cleanup_pending`을
-        재사용하는 이유는 session history, pool board projection, lease mirror 갱신 규칙이
-        slot lifecycle 모듈에 모여 있기 때문이다.
-        */
-        self.mark_slot_cleanup_pending_locked(
-            workspace_dir,
-            &resolution.lease.slot_id,
-            &resolution.lease.agent_id,
-            &mutation_lock,
-        )
-        // lifecycle helper의 성공 snapshot을 Option으로 감싸 workspace 기반 facade 계약에 맞춘다.
-        .map(Some)
-    }
-
-    /*
-    cleanup pending 상태의 slot을 실제 idle pool로 반환하는 workspace 기반 경로이다.
-    distributor delivery가 integration과 push까지 마친 뒤 호출하거나, recovery가 이미 통합된 branch를
-    발견했을 때 사용한다. cleanup 성공 후 cleaned session detail을 남겨 completion feed와
-    supervisor detail이 "slot returned to idle"까지 보여 줄 수 있게 한다.
-    */
-    // CleanupPending slot을 실제로 idle baseline 상태로 되돌린다.
-    pub fn cleanup_workspace_slot_if_pending(
-        &self,
-        // cleanup을 시도할 slot workspace이다.
-        workspace_dir: &str,
-    ) -> Result<Option<ParallelModeSlotLeaseSnapshot>, String> {
-        let mutation_lock = acquire_pool_mutation_lock(
-            self.planning_authority.as_ref(),
-            self.parallel_runtime.as_ref(),
-            workspace_dir,
-        )?;
-        /*
-        실제 cleanup은 destructive에 가까운 작업이다. slot worktree를 baseline으로
-        reset하고 lease를 idle로 되돌리는 단계이므로, 이 함수는 반드시 CleanupPending 상태에서만
-        움직인다. Running 상태를 여기서 cleanup하면 아직 통합되지 않은 agent 작업을 잃을 수
-        있다.
-        */
-        // cleanup은 authority projection에 등록된 slot에서만 수행한다.
-        let Some(resolution) = resolve_workspace_slot_lease_with_runtime(
-            self.parallel_runtime.as_ref(),
-            self.planning_authority.as_ref(),
-            workspace_dir,
-        )?
-        else {
-            return Ok(None);
-        };
-        mutation_lock.verify_pool_root(&resolution.context.pool_root)?;
-        if self
-            .planning_authority
-            .worker_task_requires_preservation(
-                &resolution.context.repo_root,
-                &resolution.lease.task_id,
-            )
-            .map_err(|_| "waiting worker state could not be checked".to_string())?
-        {
-            return Ok(None);
-        }
-        // CleanupPending이 아니면 slot 정리를 실행하지 않는다.
-        // 이 guard가 Running 작업의 worktree reset을 막는 마지막 방어선이다.
-        if resolution.lease.state != ParallelModeSlotLeaseState::CleanupPending {
-            return Ok(None);
-        }
-        self.parallel_runtime
-            .ensure_git_execution_safe(&resolution.workspace_path)
-            .map_err(|error| format!("slot cleanup blocked: {error}"))?;
-
-        /*
-        `cleanup_slot`은 git worktree와 authority-backed lease 상태를 함께 정리하는
-        낮은 수준의 pool 작업이다. 여기서 false를 오류로 승격하는 이유는 cleanup 실패가
-        queue delivery 성공 후 slot 재사용을 막는 운영 문제이기 때문이다. 성공하지 못했는데
-        Some을 반환하면 supervisor가 slot을 재사용 가능하다고 오해할 수 있다.
-        */
-        // pool helper가 false를 돌려주면 baseline reset 또는 lease 정리가 실패한 것이다.
-        // caller가 slot을 재사용하지 않도록 오류로 승격한다.
-        let integration_target_oid = self
-            .fetch_fresh_pool_integration_target(&resolution.context.repo_root)?
-            .commit_sha;
-        if let Err(cause) = cleanup_slot_to_ref_locked(
-            self.planning_authority.as_ref(),
-            self.parallel_runtime.as_ref(),
-            &PoolSlotCleanupIdentity::new(
-                &resolution.context.repo_root,
-                &resolution.context.canonical_repo_root,
-                &resolution.context.pool_root,
-                &resolution.lease.slot_id,
-                &resolution.workspace_path,
-                &resolution.lease.branch_name,
-            ),
-            &integration_target_oid,
-            PoolSlotCleanupLeaseAuthority::CleanupPending(&resolution.lease),
-            &mutation_lock,
-        ) {
-            return Err(format!(
-                "slot `{}` could not be reset to `{}` after successful completion: {cause}",
-                resolution.lease.slot_id,
-                pool_baseline_branch_for_repo(
-                    self.parallel_runtime.as_ref(),
-                    &resolution.context.repo_root,
-                )
-            ));
-        }
-        // cleanup 성공 후 session detail에도 cleaned 이벤트를 남긴다.
-        // 이 기록은 관찰용이므로 실패해도 이미 완료된 slot reset을 되돌리지 않는다.
-        let _ = record_cleaned_session_detail(
-            self.planning_authority.as_ref(),
-            self.parallel_runtime.as_ref(),
-            &resolution.context.repo_root,
-            &resolution.context.pool_root,
-            &resolution.lease,
-        );
-        /*
-        cleaned detail 기록은 best-effort이다. slot cleanup 자체가 성공했다면 pool은
-        이미 idle로 돌아갔으므로, history 기록 실패 때문에 운영 동작을 실패로 되돌리지 않는다.
-        대신 성공한 lease snapshot을 반환해 caller가 cleanup 완료를 기준으로 다음 queue item을
-        진행할 수 있게 한다.
-        */
-
-        // cleanup이 끝난 slot lease snapshot을 반환해 caller가 완료 notice나 다음 queue tick을 만들 수 있게 한다.
-        Ok(Some(resolution.lease))
     }
 }
 

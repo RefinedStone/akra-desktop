@@ -828,6 +828,7 @@ impl ParallelModeDistributorService {
     capability, 검증 요약을 함께 저장한다. delivery 단계가 나중에 재시작되어도 queue
     record만 읽고 검토된 선형 commit 범위 전체와 처리 상태를 복원할 수 있게 하기 위해서이다.
     */
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn enqueue_workspace_commit_ready_result(
         &self,
         workspace_dir: &str,
