@@ -44,7 +44,9 @@ export function DiffFeedbackAction({ cwd, snapshot, selection, coordinates }: {
   const valid = content?.status === "complete" && selection.startLine >= 1 && selection.endLine <= content.lineCount &&
     selection.endLine >= selection.startLine && selection.endLine - selection.startLine < ATTACHMENT_LIMIT.lines &&
     snapshot.contentStatus !== "binary" && snapshot.contentStatus !== "truncated";
-  return <button type="button" className="button" disabled={!valid || !threadView || !writable} onClick={offer}>AI에게 피드백</button>;
+  // Claude 대화의 초안은 파일 묶음을 받지 않는다.
+  if (!threadView) return null;
+  return <button type="button" className="button" disabled={!valid || !writable} onClick={offer}>AI에게 피드백</button>;
 }
 
 async function readQuote(offer: Offer, request: ManifestRequest): Promise<FileAttachment> {

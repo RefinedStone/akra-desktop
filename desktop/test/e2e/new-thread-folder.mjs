@@ -101,6 +101,25 @@ try {
   await picked(app2);
   console.log("PASS a long path keeps the screen in place, and Escape closes the folder list");
 
+  // 열어 본 대화의 폴더가 아니라 고른 폴더에서 터미널을 연다. 진짜 셸은 열지 않는다.
+  await app.evaluate(({ ipcMain }) => {
+    globalThis.terminals = [];
+    ipcMain.removeHandler("akra:terminal-open");
+    ipcMain.handle("akra:terminal-open", (_event, { cwd }) => { globalThis.terminals.push(cwd); return { ok: true, id: 1, cwd, shell: "fixture" }; });
+    for (const channel of ["akra:terminal-write", "akra:terminal-resize", "akra:terminal-close"]) ipcMain.removeAllListeners(channel);
+  });
+  await chip.click();
+  await row.getByRole("option").filter({ hasText: app1 }).click();
+  await picked(app1);
+  await page.getByTestId("terminal-toggle").click();
+  for (let tries = 0; (await app.evaluate(() => globalThis.terminals.length)) === 0 && tries < 50; tries += 1) await page.waitForTimeout(100);
+  assert.deepEqual(await app.evaluate(() => globalThis.terminals), [app1]);
+  await page.getByTestId("terminal-toggle").click();
+  await chip.click();
+  await row.getByRole("option").filter({ hasText: app2 }).click();
+  await picked(app2);
+  console.log("PASS a terminal opens in the chosen folder of the new thread");
+
   await newThreadAfter("in-gone");
   await page.waitForTimeout(300);
   await picked(app2);

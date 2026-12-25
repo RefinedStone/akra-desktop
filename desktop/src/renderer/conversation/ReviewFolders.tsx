@@ -3,15 +3,16 @@ import { useEffect, useMemo, useState } from "react";
 
 import type { AkraBridge } from "../../shared/bridge";
 import { Icon } from "../design/icons";
-import { useDesktopStore } from "../session/desktopStore";
+import { useLocalStore } from "../session/localConversation";
 import { openReview } from "../session/uiStore";
 import { folderName } from "../sidebar/threadStatus";
 import { changedFolders, otherRepositories } from "./reviewRepositories";
 
 /** 볼 폴더를 고른다. 대화가 다른 저장소를 바꾸었을 때만 있다. */
 export function ReviewFolders({ git, own, shown }: { git: Pick<AkraBridge, "gitRoots">; /** 대화의 작업 폴더이다. */ own: string; shown: string }) {
-  const threadId = useDesktopStore((state) => state.openThreadId);
-  const turns = useDesktopStore((state) => state.transcript?.turns);
+  const useStore = useLocalStore();
+  const threadId = useStore((state) => state.openThreadId);
+  const turns = useStore((state) => state.transcript?.turns);
   const asked = useMemo(() => JSON.stringify(turns ? changedFolders(turns, own) : []), [turns, own]);
   const [others, setOthers] = useState<readonly string[]>([]);
   useEffect(() => {

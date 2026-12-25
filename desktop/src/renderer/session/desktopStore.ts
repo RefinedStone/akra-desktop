@@ -452,6 +452,7 @@ const remoteHostStores = new Map<string, DesktopStore>();
 /**
  * 원격 호스트(plan 25)의 상태이다. 호스트마다 저장소가 따로이다. 그래서 스레드는 `(호스트, 스레드 id)` 로 구분되고,
  * 원격 대화는 `local` 의 패널(변경, 커널, 문서, 터미널)에 닿지 않는다. 메모리에만 있다 (D-05).
+ * Claude Code 는 다르다: 파일이 이 PC 에 있다 (`localConversation.ts`).
  */
 export function remoteHostStore(host: string): DesktopStore {
   const store = remoteHostStores.get(host) ?? createDesktopStore(host);

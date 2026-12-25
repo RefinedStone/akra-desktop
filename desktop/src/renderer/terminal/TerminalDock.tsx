@@ -1,11 +1,11 @@
-// 화면 아래의 터미널 영역이다 (R2). 탭으로 여러 터미널을 연다. 새 탭은 열린 스레드의 cwd 에서, 없으면 홈 폴더에서 연다.
+// 화면 아래의 터미널 영역이다 (R2). 탭으로 여러 터미널을 연다. 새 탭은 화면의 작업 폴더에서, 없으면 홈 폴더에서 연다.
 // 스레드를 바꿔도 터미널은 그대로 둔다. 위 막대의 버튼, Ctrl+`, Ctrl/⌘+J 로 보이거나 숨긴다 (`useShortcuts`).
 import { useEffect, useRef, useState } from "react";
 
 import type { TerminalBridge } from "../../shared/bridge";
 import { Icon } from "../design/icons";
 import { useReturnFocus } from "../design/useReturnFocus";
-import { useDesktopStore } from "../session/desktopStore";
+import { useShownFolder } from "../session/localConversation";
 import { toast, useUiStore } from "../session/uiStore";
 import { folderName } from "../sidebar/threadStatus";
 import { TerminalView } from "./TerminalView";
@@ -23,7 +23,7 @@ interface TerminalTab {
 
 /** `onQuote` 는 고른 출력을 열린 대화의 초안에 넣는다. 넣을 대화가 없으면 없다. */
 export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQuote?(text: string): void }) {
-  const threadCwd = useDesktopStore((state) => state.transcript?.cwd ?? null);
+  const threadCwd = useShownFolder((state) => state.transcript?.cwd ?? null);
   const open = useUiStore((state) => state.terminalOpen);
   useReturnFocus(open);
   const [tabs, setTabs] = useState<TerminalTab[]>([]);

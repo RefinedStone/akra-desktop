@@ -64,6 +64,8 @@ function ViewedImage({ path }: { path: string }) {
 const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step: StepItem; turnStatus: TurnStatus; defaultOpen: boolean }) {
   const status = stepStatus(step, turnStatus);
   const [open, setOpen] = useState(defaultOpen);
+  /** 파일이 이 PC 에 없는 대화는 변경 패널에서 볼 것이 없다. */
+  const reviewable = useContext(AnswerFilesContext) !== null;
   const [revealedRequest, setRevealedRequest] = useState<StepItem | null>(null);
   const kind = stepKind(step);
   const detail = stepDetail(step);
@@ -115,9 +117,9 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step:
       {expanded && step.type === "fileChange" && (
         <>
           <DiffFileList files={step.changes.map(diffFileFromChange)} defaultOpen />
-          <button type="button" className="ghost step-review" onClick={() => openReview()}>
+          {reviewable && <button type="button" className="ghost step-review" onClick={() => openReview()}>
             변경 검토 열기
-          </button>
+          </button>}
         </>
       )}
     </li>
