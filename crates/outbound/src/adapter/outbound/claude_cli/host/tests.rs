@@ -538,6 +538,21 @@ async fn a_failed_start_is_a_failed_turn_with_the_reason() {
 }
 
 #[tokio::test]
+async fn a_missing_sandbox_is_said_in_the_words_of_akra() {
+    // Claude 2.1.358 이 native Windows 에서 준 결과이다. 그 글은 Akra 에 없는 설정을 바꾸라고 한다.
+    let host = Host::new(
+        r#"printf '{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"%s","errors":["Set sandbox.failIfUnavailable=false"],"startup_failure_reason":"sandbox_required_unavailable"}\n' "$session"; exit 1"#,
+    );
+    let mut client = host.connect().await;
+    let thread_id = host.start_thread(&mut client).await;
+    start_turn(&mut client, &thread_id, "hello").await;
+    let notifications = until_turn_ends(&mut client).await;
+    let turn = ended_turn(&notifications);
+    assert_eq!(turn["status"], "failed");
+    assert_eq!(turn["error"]["message"], super::super::NO_SANDBOX);
+}
+
+#[tokio::test]
 async fn requests_that_the_host_cannot_honor_are_refused() {
     let host = Host::new("exit 1");
     let mut client = host.connect().await;

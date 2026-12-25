@@ -1806,6 +1806,11 @@ export class DesktopSession {
     }
   }
 
+  /** 대화의 지금 세션이다. Claude 는 첫 턴이 세션을 만들어서, 대화를 연 때의 값과 다를 수 있다. */
+  async sessionIdOf(threadId: string): Promise<string> {
+    return (await this.readThread(threadId)).sessionId;
+  }
+
   private async readThread(threadId: string): Promise<Thread> {
     const response = await this.client.request<ThreadReadResponse>("thread/read", { threadId, includeTurns: false });
     return response.thread;

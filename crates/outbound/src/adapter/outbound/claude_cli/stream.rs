@@ -47,6 +47,12 @@ pub(super) struct ClaudeResult {
     pub outcome: ConversationTurnTerminalOutcome,
 }
 
+/// 설정한 sandbox 를 켤 수 없어서 시작하지 않은 실행의 결과이다.
+pub(super) fn sandbox_unavailable(line: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(line)
+        .is_ok_and(|value| value["startup_failure_reason"] == "sandbox_required_unavailable")
+}
+
 /// 한 assistant 줄에 글과 도구 사용이 함께 있을 수 있어서 여러 개를 준다.
 /// JSON 이 아닌 줄은 건너뛴다. 깨진 줄이 결과였다면 결과가 없는 턴이 되고, 그 턴은 완료가 아니다.
 pub(super) fn parse_line(line: &[u8]) -> Vec<ClaudeEvent> {

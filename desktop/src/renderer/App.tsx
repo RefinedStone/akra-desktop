@@ -49,6 +49,7 @@ import { changeImages, hasImages, type ImageAttachment, MAX_IMAGES, reattachImag
 import { isTurnInProgress } from "./conversation/transcript";
 import { useWorkingTree, type WorkingTree, workingTreeCounts, WorkingTreePanel } from "./conversation/WorkingTreePanel";
 import { Icon } from "./design/icons";
+import { PopButton } from "./design/PopButton";
 import { useResizableWidth } from "./design/useResizableWidth";
 import { useReturnFocus } from "./design/useReturnFocus";
 import { KernelPanel } from "./kernel/KernelPanel";
@@ -64,7 +65,7 @@ import { localThreadCwd, showsLocalConversation, useLocalStore, useShownFolder }
 import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openThreadCwd, openThreadTitle, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
-import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, handOffToNewThread, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
+import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, handOffToNewThread, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
 import { branchLabel, folderName } from "./sidebar/threadStatus";
@@ -159,14 +160,39 @@ async function claudeFolder(): Promise<string | null> {
   return shown ?? openThreadCwd(useDesktopStore.getState()) ?? homeCwd ?? await window.akra.chooseFolder();
 }
 
-function WritableRemoteBanner({ host }: { host: string }) {
+const ON_WINDOWS = navigator.userAgent.includes("Windows");
+
+/** 대화를 앱 안의 터미널에서 Claude Code 로 잇는다. 두 곳이 한 세션에 함께 쓰지 않게 턴이 끝난 뒤에만 한다. */
+function ClaudeTerminalButton({ cwd, session }: { cwd: string; session(): DesktopSession | undefined }) {
+  const threadId = useConversationStore((state) => state.transcript?.threadId);
+  const working = useConversationStore((state) => isTurnInProgress(state.transcript));
+  // 답을 받은 적이 없으면 이어 갈 세션이 없다.
+  const answered = useConversationStore((state) => state.transcript?.turns.some((turn) => turn.items.some((item) => item.type !== "userMessage")) === true);
+  const open = async () => {
+    if (!answered) { openTerminal(cwd, "claude"); return; }
+    const id = await session()?.sessionIdOf(threadId!);
+    // 이 글은 셸에서 실행된다.
+    if (!id || !/^[\da-f-]{36}$/i.test(id)) throw new Error("이 대화의 Claude 세션을 찾지 못했습니다.");
+    openTerminal(cwd, `claude --resume ${id}`);
+  };
+  return <button type="button" className="chip-button" disabled={!threadId || working} data-testid="claude-terminal"
+    title={working ? "지금 턴이 끝난 뒤에 이어 갈 수 있습니다" : "앱 안의 터미널에서 Claude Code 를 엽니다. 권한은 터미널의 Claude Code 설정을 따릅니다"}
+    onClick={() => void open().catch((error: unknown) => toast(errorText(error)))}><Icon name="terminal" size={12} />{answered ? "터미널에서 이어 가기" : "터미널에서 시작"}</button>;
+}
+
+function WritableRemoteBanner({ host, session }: { host: string; session(): DesktopSession | undefined }) {
   const cwd = useConversationStore(openThreadCwd);
   if (host === CLAUDE_HOST) return (
-    <div className="banner" data-testid="remote-banner" data-remote-writes="limited">
-      <span data-testid="remote-source">
-        <strong>Claude Code</strong>{cwd && <> · 작업 폴더 <code>{cwd}</code></>} · 파일은 묻지 않고 고칩니다. 명령은 이 폴더만
-        쓸 수 있고 네트워크가 없는 sandbox 에서 실행합니다. sandbox 밖에서 실행하기 전에는 묻습니다.
-      </span>
+    <div className="banner claude-banner" data-testid="remote-banner" data-remote-writes="limited">
+      <strong>Claude Code</strong>
+      <PopButton testId="claude-policy" title="Claude Code 의 권한" label={<><Icon name="eye" size={12} />{ON_WINDOWS ? "sandbox 필요" : "작업 폴더 쓰기"}<Icon name="chevronDown" size={11} /></>}>
+        {() => <>
+          <p>파일은 묻지 않고 고칩니다. 명령은 이 폴더만 쓸 수 있고 네트워크가 없는 sandbox 에서 실행합니다. sandbox 밖에서 실행하기 전에는 묻습니다.</p>
+          {ON_WINDOWS && <p>Windows 의 Claude Code 가 sandbox 를 켜지 못하면 보낸 글은 실행되지 않습니다. 그때는 터미널에서 이어 가세요.</p>}
+        </>}
+      </PopButton>
+      {cwd && <code title={cwd} data-testid="remote-source">{cwd}</code>}
+      {cwd && <ClaudeTerminalButton cwd={cwd} session={session} />}
     </div>
   );
   if (host === CHATGPT_POC_HOST) return (
@@ -1495,7 +1521,7 @@ export function App() {
             {view === "remote" && remoteHost && remoteVisible && (
               <ConversationStoreContext.Provider value={remoteHostStore(remoteHost)}>
                 {/* 클라우드 스레드는 읽기만 한다. 말을 거는 곳은 dot 의 대화(옆 칸)이다. */}
-                {remoteWritable ? <WritableRemoteBanner host={remoteHost} /> : (
+                {remoteWritable ? <WritableRemoteBanner host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} /> : (
                   <div className="banner" data-testid="remote-banner">
                     <span>클라우드 · 읽기 전용입니다. 메시지를 보내지 않습니다.</span>
                     <ExecutionNote />

@@ -15,6 +15,8 @@ import { shellPath } from "./shellPath";
 export interface TerminalViewProps {
   bridge: TerminalBridge;
   cwd: string | null;
+  /** 셸이 열리면 한 번 실행한다. */
+  command: string | undefined;
   visible: boolean;
   onOpened(info: { cwd: string; shell: string }): void;
   onExited(exitCode: number): void;
@@ -46,7 +48,7 @@ function terminalFontSize(): number {
   return Math.round(useSettings.getState().fonts.terminal * (useUiStore.getState().zooms.terminal ?? 1));
 }
 
-export function TerminalView({ bridge, cwd, visible, onOpened, onExited, onSelection, onUsed }: TerminalViewProps) {
+export function TerminalView({ bridge, cwd, command, visible, onOpened, onExited, onSelection, onUsed }: TerminalViewProps) {
   const containerRef = useRef<TerminalElement>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const idRef = useRef<number | null>(null);
@@ -151,6 +153,7 @@ export function TerminalView({ bridge, cwd, visible, onOpened, onExited, onSelec
       }
       idRef.current = result.id;
       callbacks.current.onOpened({ cwd: result.cwd, shell: result.shell });
+      if (command) terminal.input(`${command}\r`);
     });
 
     // 터미널 글자 크기 설정이나 터미널 배율이 바뀌면 열과 행을 다시 맞춘다 (plan 26 Z4, #2629).

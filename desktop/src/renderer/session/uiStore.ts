@@ -50,7 +50,7 @@ export interface UiState {
   reviewLayout: "auto" | "split" | "conversation";
   terminalOpen: boolean;
   /** 터미널을 보일 폴더의 요청이다. 터미널 영역이 한 번 따른다. */
-  terminalRequest: { readonly folder: string } | null;
+  terminalRequest: { readonly folder: string; readonly command?: string } | null;
   /** 화면을 덮는 창은 한 번에 하나만 열린다. */
   overlay: Overlay | null;
   /** 설정을 열 때 처음 볼 묶음이다. null 이면 맨 위이다. */
@@ -445,9 +445,9 @@ export function togglePanel(panel: PanelId): void {
   }
 }
 
-/** 그 폴더의 터미널을 보인다. 전에 연 터미널은 다른 폴더에 있을 수 있다. */
-export function openTerminal(folder: string): void {
-  set({ terminalOpen: true, terminalRequest: { folder }, overlay: null });
+/** 그 폴더의 터미널을 보인다. 전에 연 터미널은 다른 폴더에 있을 수 있다. `command` 가 있으면 새 터미널에서 실행한다. */
+export function openTerminal(folder: string, command?: string): void {
+  set({ terminalOpen: true, terminalRequest: { folder, ...(command && { command }) }, overlay: null });
 }
 
 export function toggleTerminal(): void {

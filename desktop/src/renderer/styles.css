@@ -10,6 +10,27 @@
   font-size: var(--text-s);
 }
 
+/* 한 줄이다. 폴더 이름은 남은 자리만 쓰고, 단추까지 들어가지 않을 만큼 좁으면 단추가 다음 줄로 간다. */
+.claude-banner {
+  align-items: center;
+  white-space: nowrap;
+}
+
+.claude-banner > button {
+  flex: none;
+}
+
+.claude-banner > code {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.claude-banner .pop-panel {
+  white-space: normal;
+}
+
 .warning {
   color: var(--warn);
 }
