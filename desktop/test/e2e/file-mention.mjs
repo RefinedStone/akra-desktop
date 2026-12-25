@@ -50,7 +50,13 @@ try {
   for (let tries = 0; tries < 50 && searches.at(-1)?.query !== "main"; tries += 1) await page.waitForTimeout(100);
   check("@ shows candidates from the thread folder", searches.at(-1)?.roots?.[0] === "/work/example-app" && searches.at(-1)?.query === "main", JSON.stringify(searches.at(-1)));
   await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Enter");
+  // 고른 순간 커서가 옮겨져 있다.
+  await page.evaluate(() => {
+    const field = document.querySelector("[data-testid=composer-input]");
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    window.caretAfterChoice = field.selectionStart;
+  });
+  check("the caret is after the path at once", (await page.evaluate(() => window.caretAfterChoice)) === "look at src/main.test.ts ".length);
   check("the chosen path replaces the @word", (await input.inputValue()) === "look at src/main.test.ts ", await input.inputValue());
   check("choosing does not send the message", (await page.getByTestId("mention-list").count()) === 0 && (await input.inputValue()).length > 0);
   await page.keyboard.type("@zzz");
