@@ -417,6 +417,56 @@ mod tests {
     }
 
     #[test]
+    fn each_known_shape_is_masked_from_its_first_to_its_last_byte() {
+        for (text, copy) in [
+            ("앞 ghp_0123456789abcdef 뒤", "앞 *** 뒤"),
+            ("Bearer abcdefgh 뒤", "Bearer *** 뒤"),
+            (
+                "https://user:pass@example.com/a",
+                "https://***@example.com/a",
+            ),
+            ("password=12345678, 뒤", "password=***, 뒤"),
+            (r#"token: "a \"b\" cdef", 뒤"#, r#"token: "***", 뒤"#),
+            (
+                r#"{\"token\":\"hunter2 it's\",\"next\":\"뒤\"}"#,
+                r#"{\"token\":\"***\",\"next\":\"뒤\"}"#,
+            ),
+            // The closing mark of the line before does not open a code span on this line.
+            (
+                "`앞`\npassword:`hunter2 hunter2` 뒤",
+                "`앞`\npassword:`***` 뒤",
+            ),
+        ] {
+            assert_eq!(masked(text), copy);
+        }
+        let key =
+            |name: &str, end: &str| format!("앞\n-----{} {name}-----\nabc\n-----{end} 뒤", "BEGIN");
+        assert_eq!(
+            masked(&key("PRIVATE KEY", "END PRIVATE KEY-----")),
+            "앞\n*** 뒤"
+        );
+        assert_eq!(masked(&key("EC PRIVATE KEY", "잘린 글")), "앞\n***");
+        let certificate = key("CERTIFICATE", "END CERTIFICATE-----");
+        assert_eq!(masked(&certificate), certificate);
+    }
+
+    #[test]
+    fn a_value_below_the_minimum_and_a_plain_address_stay_readable() {
+        for text in [
+            "ghp_0123456789abcde",
+            "Bearer abcdefg",
+            "password=1234567",
+            "password 12345678",
+            "https://user@example.com/a",
+            "https://example.com/a:b@c",
+            "https://example.com?q=a:b@c",
+            "<https://example.com> a:b@c",
+        ] {
+            assert_eq!(masked(text), text);
+        }
+    }
+
+    #[test]
     fn a_word_that_contains_a_token_prefix_stays_readable() {
         for text in [
             "desk-booking-page-for-visitors",
@@ -428,6 +478,7 @@ mod tests {
             "[ask-the-owner-of-this-module]",
             "[msk-cluster-of-the-seoul-region]",
             "highs_and_lows_of_the_market",
+            "smolensk-cluster-of-the-region",
         ] {
             assert_eq!(masked(text), text);
         }
@@ -443,6 +494,7 @@ mod tests {
             "__password__ 칸과 _token_ 칸을 채운다",
             "Don`t fill in the password field, use `other-value-here`",
             "Set `token` to the value from the vault",
+            "`set password:` 칸을 확인하고 `other-value-here` 를 본다",
         ] {
             assert_eq!(masked(text), text);
         }

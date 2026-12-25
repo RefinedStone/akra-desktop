@@ -172,9 +172,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_write_approval_authorizes_one_operation_on_one_issue() {
-        let issue = IssueReference {
+    fn issue() -> IssueReference {
+        IssueReference {
             provider: IssueProvider::GitHub,
             server_id: "github.com".to_string(),
             repository_id: "R_1".to_string(),
@@ -182,7 +181,31 @@ mod tests {
             project_scope: IssueProjectScope {
                 workspace_dir: "/work/project".to_string(),
             },
-        };
+        }
+    }
+
+    #[test]
+    fn only_the_workspace_spelling_may_differ_for_the_same_remote_issue() {
+        let mut moved = issue();
+        moved.project_scope.workspace_dir = "/work/moved".to_string();
+        assert_ne!(issue(), moved);
+        assert!(issue().same_remote_issue(&moved));
+        let changes: [fn(&mut IssueReference); 4] = [
+            |other| other.provider = IssueProvider::Linear,
+            |other| other.server_id = "github.example".to_string(),
+            |other| other.repository_id = "R_2".to_string(),
+            |other| other.issue_id = "I_2".to_string(),
+        ];
+        for change in changes {
+            let mut other = issue();
+            change(&mut other);
+            assert!(!issue().same_remote_issue(&other), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_write_approval_authorizes_one_operation_on_one_issue() {
+        let issue = issue();
         let other_issue = IssueReference {
             issue_id: "I_2".to_string(),
             ..issue.clone()

@@ -106,6 +106,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_states_after_the_send_may_have_created_an_issue() {
+        use IssueCreationIntentState::*;
+        for state in [Sent, NeedsConfirmation, Confirmed] {
+            assert!(state.may_have_been_sent(), "{state:?}");
+        }
+        for state in [Prepared, Held, Recorded, Abandoned] {
+            assert!(!state.may_have_been_sent(), "{state:?}");
+        }
+    }
+
+    #[test]
     fn adoption_id_namespaces_the_current_intent_not_its_predecessor() {
         let mut record = IssueCreationIntentRecord {
             intent_id: "first".into(),
@@ -128,9 +139,13 @@ mod tests {
             predecessor_intent_id: None,
         };
         assert_eq!(record.adoption_intent_id(), "create:first");
+        let first = record.clone();
         record.predecessor_intent_id = Some(record.intent_id.clone());
         record.intent_id = "next".into();
         assert_eq!(record.adoption_intent_id(), "create:next");
+        // Only a later record that names the first attempt acknowledges it.
+        assert!(!first.acknowledged_in(std::slice::from_ref(&first)));
+        assert!(first.acknowledged_in(&[first.clone(), record.clone()]));
     }
 
     #[test]
