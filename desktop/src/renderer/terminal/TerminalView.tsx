@@ -20,6 +20,8 @@ export interface TerminalViewProps {
   onExited(exitCode: number): void;
   /** 고른 출력이 생기거나 없어졌다. 글은 쓸 때 읽는다: 새 출력이 고른 줄을 바꾸거나 밀어낼 수 있다. */
   onSelection(read: (() => string) | null): void;
+  /** 사람이 처음 입력했다. 그때부터 셸은 다른 폴더에 있을 수 있다. */
+  onUsed(): void;
 }
 
 const WINDOWS = navigator.userAgent.includes("Windows"), MAC = navigator.userAgent.includes("Mac");
@@ -44,12 +46,12 @@ function terminalFontSize(): number {
   return Math.round(useSettings.getState().fonts.terminal * (useUiStore.getState().zooms.terminal ?? 1));
 }
 
-export function TerminalView({ bridge, cwd, visible, onOpened, onExited, onSelection }: TerminalViewProps) {
+export function TerminalView({ bridge, cwd, visible, onOpened, onExited, onSelection, onUsed }: TerminalViewProps) {
   const containerRef = useRef<TerminalElement>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const idRef = useRef<number | null>(null);
-  const callbacks = useRef({ onOpened, onExited, onSelection });
-  callbacks.current = { onOpened, onExited, onSelection };
+  const callbacks = useRef({ onOpened, onExited, onSelection, onUsed });
+  callbacks.current = { onOpened, onExited, onSelection, onUsed };
 
   useEffect(() => {
     const container = containerRef.current;
@@ -125,7 +127,13 @@ export function TerminalView({ bridge, cwd, visible, onOpened, onExited, onSelec
       idRef.current = null;
       callbacks.current.onExited(exitCode);
     });
+    let used = false;
     const input = terminal.onData((data) => {
+      // ESC 로 시작하는 것은 xterm 이 셸에 스스로 하는 대답이거나, Enter 없이는 실행되지 않는 키이다.
+      if (!used && !data.startsWith("\x1b")) {
+        used = true;
+        callbacks.current.onUsed();
+      }
       if (idRef.current !== null) bridge.write(idRef.current, data);
     });
     const resize = terminal.onResize(({ cols, rows }) => {

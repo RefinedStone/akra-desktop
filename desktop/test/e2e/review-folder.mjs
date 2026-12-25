@@ -109,7 +109,13 @@ try {
   await page.waitForFunction(() => document.querySelector(".terminal-tab.selected")?.textContent.includes("shop"));
   await panel.getByRole("button", { name: "커밋할 터미널 열기" }).click();
   await page.waitForFunction(() => document.querySelector(".terminal-tab.selected")?.textContent.includes("fix-total"));
-  assert.deepEqual(await app.evaluate(() => globalThis.terminals), [shop, fix], "the terminal of this folder is used again");
+  assert.deepEqual(await app.evaluate(() => globalThis.terminals), [shop, fix], "an unused terminal of this folder is shown again");
+  // 입력한 터미널은 다른 폴더로 옮겼을 수 있다.
+  await page.waitForFunction(() => document.activeElement?.closest("[data-testid=terminal-view]"));
+  await page.keyboard.type("cd ..");
+  await panel.getByRole("button", { name: "커밋할 터미널 열기" }).click();
+  await page.getByTestId("terminal-tab").filter({ hasText: "3: fix-total" }).waitFor();
+  assert.deepEqual(await app.evaluate(() => globalThis.terminals), [shop, fix, fix], "a used terminal is not trusted");
   await page.getByTestId("terminal-toggle").click();
   await page.getByTestId("terminal-dock").waitFor({ state: "hidden" });
   console.log("PASS the commit button opens a terminal in the folder of the panel");
