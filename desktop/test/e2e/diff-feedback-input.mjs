@@ -98,8 +98,13 @@ try {
     await file.getByRole("button", { name: "AI에게 피드백" }).click();
     assert.equal(await page.getByTestId("feedback-selection").textContent(), "candidate\n");
     await page.getByLabel("수정 지시", { exact: true }).fill("mode note");
+    // 좁은 창에서는 변경 패널이 대화를 덮는다. 담은 지시는 입력창 위에 있으므로 나란히 놓여야 보인다.
+    await page.setViewportSize({ width: 1000, height: 900 });
     await page.getByRole("button", { name: "지시에 담기" }).click();
     const modeCard = cards.filter({ hasText: "review.txt:2–2 · 이후" });
+    await modeCard.waitFor();
+    await page.waitForFunction(() => document.activeElement?.dataset.testid === "composer-input");
+    await page.setViewportSize({ width: 1280, height: 900 });
     await modeCard.locator("summary").filter({ hasText: "원래 선택 보기" }).click();
     assert.equal(await modeCard.locator("mark").textContent(), "candidate\n");
     await page.evaluate(() => window.akra.zoom.step("panel:review", "reset"));
