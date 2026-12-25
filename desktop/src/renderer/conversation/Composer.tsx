@@ -162,7 +162,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     return (match && blockingGoal([match], transcript.threadId)) || blockingGoal(state.goals, transcript.threadId);
   });
   const editingGoal = !!editor;
-  const disabled = readOnly || sending || steerBlocked || checkingBlock || !!blocker || editingGoal;
+  const blocked = readOnly || sending || checkingBlock || !!blocker || editingGoal;
+  const disabled = blocked || steerBlocked;
   const hasReservation = useSyncExternalStore(actions.queue?.subscribe ?? noQueueSubscription, () =>
     actions.queue?.snapshot(transcript?.threadId ?? "").items.some(item => item.attachment?.scope === draftKey) ?? false);
 
@@ -570,13 +571,14 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     }
     if (isSendKey(event)) {
       event.preventDefault();
-      send();
+      if (sendReserves) reserve();
+      else send();
       return;
     }
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
       event.preventDefault();
       if (!canReserve) send();
-      else if (reserveProblem && !disabled) setError(reserveProblem);
+      else if (reserveProblem && !blocked) setError(reserveProblem);
       else reserve();
       return;
     }
@@ -592,9 +594,11 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   const compaction = threadId && actions.compaction ? { controller: actions.compaction, threadId } : null;
   // 목표를 고치는 동안에는 입력창이 없다. 변경 패널의 피드백을 계속 받도록 그 위에 보인다.
   const fileCards = target && actions.manifestRequest && <FileAttachments key={draftKey} target={target} request={actions.manifestRequest} disabled={readOnly} viewing={sentViewing} />;
-  const sendTitle = steerBlocked ? "응답 대기 중" : inProgress ? "진행 중인 작업에 추가" : "지금 보내기";
-  const sendArmed = useArmedAction("composer/send");
   const canReserve = !home && !!actions.queueMessage && (inProgress || queueHasItems);
+  // 진행 중인 턴에 글을 더할 수 없는 대화에서는 보내기가 예약이다.
+  const sendReserves = steerBlocked && canReserve;
+  const sendTitle = sendReserves ? "끝나면 보내기" : steerBlocked ? "응답 대기 중" : inProgress ? "진행 중인 작업에 추가" : "지금 보내기";
+  const sendArmed = useArmedAction("composer/send");
   const reserveProblem = hasReservation ? "이 초안은 이미 예약했습니다."
     : attachments.length > 0 && files?.some(item => item.included) ? "이미지와 파일을 함께 붙인 글은 예약할 수 없습니다. 지금 보내거나 하나를 빼세요."
       : sentViewing ? "보던 위치를 붙인 글은 예약할 수 없습니다. 지금 보내거나 위치를 빼세요." : null;
@@ -603,7 +607,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     const queue = actions.queueMessage;
     const included = files?.some(item => item.included);
     // 예약은 칩의 위치를 싣지 않는다. 켜 둔 칩이 조용히 빠지지 않게 예약을 막는다.
-    if (disabled || reserveProblem || (!draft.trim() && !included && attachments.length === 0) || !queue) return;
+    if (blocked || reserveProblem || (!draft.trim() && !included && attachments.length === 0) || !queue) return;
     void run(async () => {
       if (included && target && actions.manifestRequest) {
         const batch = attachmentBatch(target, actions.manifestRequest);
@@ -735,7 +739,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
               event.preventDefault();
               attachFiles(files);
             }}
-            placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : steerBlocked ? "턴이 끝난 뒤 보낼 수 있습니다" : inProgress ? "진행 중인 작업에 추가할 내용을 입력하세요" : promptText ?? (poc ? "ChatGPT에 메시지 보내기" : "무엇을 할까요?")}
+            placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : sendReserves ? "지금 턴이 끝나면 보낼 내용을 입력하세요" : steerBlocked ? "턴이 끝난 뒤 보낼 수 있습니다" : inProgress ? "진행 중인 작업에 추가할 내용을 입력하세요" : promptText ?? (poc ? "ChatGPT에 메시지 보내기" : "무엇을 할까요?")}
             disabled={locked || (home && sending)}
             data-testid="composer-input"
             {...(home ? {} : { "data-agent-field": "message" })}
@@ -772,7 +776,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
               onClick={() => input.current?.closest(".composer-area")?.querySelector<HTMLElement>("[data-approval-decisions]")?.focus()}>
               승인으로 이동
             </button>}
-            {canReserve &&
+            {canReserve && !sendReserves &&
               <button type="button" className="subtle-button" title={reserveProblem ?? `예약의 끝에 넣고, 진행 중인 턴이 끝나면 새 턴으로 보냅니다 (${MOD_KEY}⏎)`} disabled={disabled || !!reserveProblem || (!draft.trim() && !attachments.length && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">
                 {inProgress ? "끝나면 보내기" : "예약 끝에 추가"}
               </button>}
@@ -784,7 +788,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
                   <span className="stop-square" />{poc && "중단"}
                 </button>
               )}
-              <button type="button" className={sendArmed ? "round-button send agent-armed" : "round-button send"} title={sendTitle} aria-label={sendTitle} onClick={() => send()} disabled={disabled || hasReservation || (draft.trim().length === 0 && attachments.length === 0 && !files?.some(item => item.included))} data-testid="composer-send"
+              <button type="button" className={sendArmed ? "round-button send agent-armed" : "round-button send"} title={sendTitle} aria-label={sendTitle} onClick={() => sendReserves ? reserve() : send()} disabled={(sendReserves ? blocked : disabled) || hasReservation || (draft.trim().length === 0 && attachments.length === 0 && !files?.some(item => item.included))} data-testid="composer-send"
                 {...(home ? {} : { "data-agent-action": "send", "data-agent-class": "commit" })}>
                 {sending ? "처리 중" : sendTitle}<Icon name="arrowUp" />
               </button>

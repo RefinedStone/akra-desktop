@@ -190,8 +190,8 @@ function WritableRemoteBanner({ host }: { host: string }) {
 }
 
 /** 쓰기를 허용한 원격 호스트의 입력창이다. 스레드마다 새로 만든다. steer 는 보내지 않는다 (plan 37 §5.3). */
-function RemoteComposer({ host, session, openThread, newGoal }: {
-  newGoal(draft: string): void;
+function RemoteComposer({ host, session, openThread, newGoal, reuseInput }: {
+  newGoal(draft: string): void; reuseInput(text: string): boolean;
   host: string; session(): DesktopSession | undefined; openThread(host: string, id: string): void;
 }) {
   const threadId = useConversationStore((state) => state.openThreadId);
@@ -214,6 +214,10 @@ function RemoteComposer({ host, session, openThread, newGoal }: {
     ...(host === CLAUDE_HOST && {
       nextPrompt: session()?.nextPrompt,
       canPredict: (source: PromptSource) => session()?.canPredict(source.threadId, source.turnId, source) === true,
+      queue: session()?.nextTurnQueue,
+      queueMessage: (text: string) => live().queueMessage(text),
+      resumeQueuedMessages: () => live().resumeQueuedMessages(),
+      reuseInput,
     }),
     // ChatGPT 의 모델과 추론 수준(slider)을 다음 턴부터 고른다. 승인·sandbox 정책은 ChatGPT 에 없다.
     ...(host === CHATGPT_POC_HOST && {
@@ -554,9 +558,7 @@ export function App() {
     const unsubscribe = created.onVersionProviderReady(() => setDocumentsRefresh((value) => value + 1));
     created.start();
     session.current = created;
-    // Only this local composer offers a memory-only queue. No prompt content crosses IPC.
-    const queue = created.nextTurnQueue;
-    const unqueue = queue.subscribe(() => window.akra.settings.reportReservations(queue.reservationCount()));
+    const unqueue = created.nextTurnQueue.subscribe(reportReservations);
     return () => {
       unqueue();
       window.akra.settings.reportReservations(0);
@@ -574,6 +576,9 @@ export function App() {
   // 원격 호스트(plan 25)마다 읽기 전용 세션을 하나 둔다. 사용자가 켰고 Gateway 가 그 호스트를 알릴 때만 접속한다.
   // 사용자가 쓰기를 허용한 호스트는 Dots 와 따로 보이고, 제한된 쓰기만 한다 (plan 37 A2).
   const remoteSessions = useRef(new Map<string, DesktopSession>());
+  // Codex 와 Claude 의 입력창은 예약을 창의 메모리에 둔다. main 은 창을 닫기 전에 건수로 묻는다. 글은 보내지 않는다.
+  const reportReservations = () => window.akra.settings.reportReservations([session.current, ...remoteSessions.current.values()]
+    .reduce((sum, each) => sum + (each?.nextTurnQueue.reservationCount() ?? 0), 0));
   const remoteAgents = useUiStore((state) => state.remoteAgents);
   const remoteHosts = useDesktopStore(remoteHostKey);
   const accountHost = accountServiceHost(remoteAgents, remoteHosts);
@@ -587,6 +592,7 @@ export function App() {
       }
       session.updateLimitedWrites(false);
       session.stop();
+      reportReservations();
       window.akra.remote.close(host);
     };
     reconcileRemoteSessions(remoteSessions.current, sessionHostKey ? sessionHostKey.split(",") : [], writeHostKey.split(","),
@@ -598,6 +604,7 @@ export function App() {
         if (writable) created.allowLimitedWrites();
         if (host === CHATGPT_POC_HOST) created.allowChatgptApprovals();
         if (host === CLAUDE_HOST) created.allowClaudeApprovals();
+        created.nextTurnQueue.subscribe(reportReservations);
         created.start();
         return created;
       },
@@ -1481,7 +1488,7 @@ export function App() {
                     onQuote={remoteHost === CLAUDE_HOST ? quoteIntoDraft : undefined} onDraft={remoteHost === CLAUDE_HOST ? reuseForClaude : undefined}
                     answerFiles={remoteHost === CLAUDE_HOST ? ANSWER_FILES : undefined} />
                 </AreaBoundary>
-                {remoteWritable && <RemoteComposer newGoal={newGoal} openThread={openRemoteThread} host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} />}
+                {remoteWritable && <RemoteComposer newGoal={newGoal} reuseInput={reuseForClaude} openThread={openRemoteThread} host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} />}
               </ConversationStoreContext.Provider>
             )}
             </Slot>
