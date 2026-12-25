@@ -269,7 +269,8 @@ pub(super) fn recover_interrupted_completion_slots(
         let session_key = lease.session_key();
         // An epoch-closed failure is written only after the worker's confirmed terminal receipt. A
         // running session qualifies only when its owner process and its children are proven gone.
-        // Other failed or running sessions may still have a writer or need their original path.
+        // A waiting session qualifies only when its work was cancelled: its turn has ended and no answer
+        // can come. Other failed or running sessions may still have a writer or need their original path.
         let detail = projection.session_details.iter().find(|detail| {
             detail.session_key == session_key
                 && detail.task_id == lease.task_id
@@ -281,14 +282,17 @@ pub(super) fn recover_interrupted_completion_slots(
         });
         let interrupted = detail
             .is_some_and(ParallelModeAgentSessionDetailSnapshot::official_completion_interrupted);
+        let cancelled = detail.is_some_and(|detail| {
+            waits_for_cancelled_work(planning_authority, context.repo_root, detail)
+        });
         if lease.slot_id != slot_id
             || lease.state != ParallelModeSlotLeaseState::Running
-            || lease.running_started_at.is_none()
             || !lease
                 .branch_name
                 .starts_with(&format!("{AKRA_AGENT_BRANCH_PREFIX}/{slot_id}/"))
             || projection.invalid_slot_leases.contains(&slot_id)
             || !(interrupted
+                || cancelled
                 || detail.is_some_and(|detail| running_turn_lost_its_owner(runtime, lease, detail)))
             || projection.distributor_queue_records.iter().any(|record| {
                 record.session_key == session_key
@@ -313,7 +317,11 @@ pub(super) fn recover_interrupted_completion_slots(
                 context.repo_root,
                 context.pool_root,
                 lease,
-                ParallelModeAgentSessionDetailSnapshot::OWNER_EXITED_DURING_TURN,
+                if cancelled {
+                    ParallelModeAgentSessionDetailSnapshot::WORK_CANCELLED_WHILE_WAITING
+                } else {
+                    ParallelModeAgentSessionDetailSnapshot::OWNER_EXITED_DURING_TURN
+                },
             )
             .map(|_| ())
         };
@@ -344,6 +352,17 @@ pub(super) fn recover_interrupted_completion_slots(
         }
     }
     recovered
+}
+
+fn waits_for_cancelled_work(
+    planning_authority: &dyn PlanningAuthorityPort,
+    repo_root: &str,
+    detail: &ParallelModeAgentSessionDetailSnapshot,
+) -> bool {
+    detail.completion_state_label == "awaiting_user"
+        && planning_authority
+            .work_order_control_for_task(repo_root, &detail.task_id)
+            .is_ok_and(|control| control.is_some_and(|control| control.cancelled))
 }
 
 fn running_turn_lost_its_owner(

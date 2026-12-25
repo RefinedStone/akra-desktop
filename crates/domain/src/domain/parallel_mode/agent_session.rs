@@ -170,6 +170,8 @@ impl ParallelModeAgentSessionDetailSnapshot {
         "parallel automation epoch closed after host commit";
     pub const OWNER_EXITED_DURING_TURN: &'static str =
         "the Akra process that ran this worker stopped before the turn finished";
+    pub const WORK_CANCELLED_WHILE_WAITING: &'static str =
+        "the work was cancelled while this worker waited for an answer";
 
     pub fn official_completion_failed(&self) -> bool {
         self.state_label == "failed"
@@ -184,6 +186,7 @@ impl ParallelModeAgentSessionDetailSnapshot {
                 Self::EPOCH_CLOSED_BEFORE_COMPLETION
                     | Self::EPOCH_CLOSED_AFTER_HOST_COMMIT
                     | Self::OWNER_EXITED_DURING_TURN
+                    | Self::WORK_CANCELLED_WHILE_WAITING
             )
     }
 

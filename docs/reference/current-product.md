@@ -740,6 +740,8 @@ implementation-plus-planning path has no global one-turn guarantee.
   recorded owner process and its worker processes are proven gone. The end of the owner is that proof
   on Windows. Linux needs a restart of the computer. On macOS, and after a Linux crash without a
   restart, the slot stays in use for a manual check.
+- When the work order of a worker that waits for an answer is cancelled, no answer can come. The next pool
+  reconciliation preserves its branch and worktree in the same way and releases the slot.
 - Git does not move a worktree that has initialized submodules. Such an interrupted slot stays in use, and
   the pool board shows the steps that release it.
 - Slot cleanup deletes ignored output. It keeps a Git repository in an ignored folder unless its files are
