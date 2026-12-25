@@ -237,6 +237,27 @@ try {
   await go("/echo");
   check("a removed profile leaves no login behind", await titleIs("cookie:"), await slot.getAttribute("title"));
   check("a page has one line of controls above it", (await page.getByTestId("browser-start").count()) === 0 && (await page.getByTestId("browser-agent-status").count()) === 0);
+  // 지우는 창이 그 프로필을 보고 있으면 메뉴가 열린 동안 보기가 없다. 그 창도 다시 지운 결과를 받는다.
+  const removeSecond = async () => {
+    await page.getByTestId("browser-profile-remove").nth(1).click();
+    await page.getByTestId("browser-profile-remove-confirm").press("Enter");
+  };
+  await app.evaluate(({ session }) => {
+    const target = session.fromPartition("persist:akra-browser-qa");
+    target.clearData = async () => { delete target.clearData; throw new Error("쓰는 중입니다."); };
+  });
+  await page.getByTestId("browser-menu").click();
+  await removeSecond();
+  await page.getByTestId("browser-message").filter({ hasText: "지우지 못했습니다" }).waitFor({ timeout: 10_000 });
+  await removeSecond();
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="browser-menu-profile"]').length === 1, null, { timeout: 10_000 });
+  await page.evaluate(() => window.addEventListener("keydown", (event) => { if (event.key === "Escape") window.leakedEscape = true; }, { once: true }));
+  await page.keyboard.press("Escape");
+  await waitForAppliedProfile("default");
+  check("the window that shows a profile leaves it when its removal succeeds on the second try", (await page.getByTestId("browser-profile").count()) === 0);
+  check("Escape after a removal closes only the menu and returns the focus to its button",
+    await page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "browser-menu" && window.leakedEscape === undefined));
+  await addQa();
   await useProfile("기본", "default");
   await page.getByTestId("browser-start-favorite").click();
   await pressed(true);

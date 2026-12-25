@@ -1,5 +1,5 @@
 // 단추 아래에 뜨는 메뉴이다. 브라우저의 popover 라서 패널의 스크롤 영역에 잘리지 않고, 밖을 누르거나 Esc 를 누르면 닫힌다.
-import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 
 import { Icon, type IconName } from "./icons";
@@ -18,6 +18,13 @@ export function PopMenu({ name, label = false, icon, testId, children }: { name:
   };
   // 이 Esc 는 메뉴만 닫는다 (닫는 일은 브라우저가 한다). 뒤에 열린 찾기 막대는 다음 Esc 가 닫는다.
   const ownEscape = (event: KeyboardEvent) => { if (event.key === "Escape" && open) event.stopPropagation(); };
+  // 누른 단추가 메뉴에서 사라지면(목록에서 빼기) 포커스가 body 로 가서 ownEscape 가 Escape 를 받지 못한다.
+  useEffect(() => {
+    if (!open) return;
+    const unfocused = (event: globalThis.KeyboardEvent) => { if (event.key === "Escape" && event.target === document.body) event.stopPropagation(); };
+    document.addEventListener("keydown", unfocused, true);
+    return () => document.removeEventListener("keydown", unfocused, true);
+  }, [open]);
   return <>
     <button type="button" onKeyDown={ownEscape} className={label ? "ghost pop-menu-label" : "icon-button"} ref={opener} popoverTarget={id} aria-haspopup="dialog" title={name} aria-label={name} data-testid={testId}>
       {label && name}<Icon name={icon} size={label ? 12 : 15} />
@@ -26,7 +33,8 @@ export function PopMenu({ name, label = false, icon, testId, children }: { name:
       <div className="menu pop-menu" role="dialog" aria-label={name} ref={popup} id={id} popover="auto" data-testid={`${testId}-list`} onKeyDown={ownEscape}
         onBeforeToggle={(event) => {
           // 닫을 때 내용을 먼저 지우므로 브라우저가 포커스를 돌려주지 못한다.
-          if (event.newState === "closed" && event.currentTarget.contains(document.activeElement)) opener.current?.focus();
+          const focused = document.activeElement;
+          if (event.newState === "closed" && (focused === document.body || event.currentTarget.contains(focused))) opener.current?.focus();
           flushSync(() => setOpen(event.newState === "open"));
         }}
         onToggle={(event) => {
