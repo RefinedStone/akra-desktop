@@ -97,7 +97,7 @@ const goal = fields({
   }))),
   turnBlock: optional(fields({ goalId: id, global: flag, reason: id, canCheck: flag, canRetryNotSent: flag })),
   canRetryNotSent: optional(flag), manualConversationUrl: optional(text),
-  probeAfter: time, remaining: optional(fields({ probes: count, reconnects: count, resumes: count, repairs: count })),
+  probeAfter: time, remaining: optional(fields({ probes: count, reconnects: count, resumes: count, repairs: count, requests: optional(count), until: optional(integer) })),
   capacity: nullable(capacity), pull: nullable(pull), pullHistory: optional(array(pull)),
 });
 

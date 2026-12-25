@@ -340,7 +340,7 @@ pub struct ExecutionIntent {
 /// Automatic follow-ups per step in full automation. A manual goal keeps one of each.
 pub const AUTO_FOLLOWUPS: u8 = 3;
 
-/// The first request of a step and two more.
+/// The first request of a step and two more. The Desktop dialog for an automatic goal names both values.
 pub const BUDGET_REQUESTS: u64 = 3;
 pub const BUDGET_MS: i64 = 24 * 60 * 60 * 1000;
 

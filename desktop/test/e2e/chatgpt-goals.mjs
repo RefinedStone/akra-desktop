@@ -62,7 +62,7 @@ const publications = [];
 const tasks = Array.from({ length: 8 }, (_, i) => ({
   id: "T" + (i + 1), title: ["Diff 구조 분석", "Diff 표시 개선", "회귀 시험"][i] ?? "작업 " + (i + 1),
   dependsOn: i ? ["T" + i] : [], scope: "Diff 화면과 관련 시험", deliverables: ["단계별 확인 기록"],
-  acceptanceCriteria: [i === 3 ? "ci-check:17:Dev Gate" : "회귀 검증"],
+  acceptanceCriteria: [i === 3 ? "ci-check:17:Dev Gate" : i === 4 ? "changes-only:desktop/src, docs" : "회귀 검증"],
 }));
 let authState = "loginRequired";
 // The first Gateway is an older one: Desktop has to read the goals on its own.
@@ -163,6 +163,7 @@ const gatewayOptions = {
       available: true, calls: 1, toolAt: Date.now() - 1_500, toolRunning: true,
       toolReceipt: { state: "localAdvisory", observedAt: Date.now() - 500 },
       answerProgressAt: Date.now() - 1000, artifactChange: "changed",
+      remaining: { probes: 256, reconnects: 12, resumes: 3, repairs: 3, requests: 9, until: Date.now() + 86_400_000 },
     });
     if (params.action === "approve") {
       record("send", "전송 시작 기록 확인");
@@ -398,6 +399,8 @@ try {
   await panel.getByText("이 PC Tunnel 연결 미확인").waitFor();
   await panel.getByText("외부 명령 실행 관측").waitFor();
   await panel.getByText("지정 파일 변경 확인").waitFor();
+  await panel.getByTestId("goal-budget").filter({ hasText: "새 요청 9회 남음" }).waitFor();
+  assert.match(await panel.locator(".goal-steps > li").nth(4).textContent(), /이 경로만 변경 · desktop\/src, docs/);
   await panel.getByText("마지막 의미 있는 진척", { exact: false }).waitFor();
   assert.equal(writes[2].revision, 2);
   assert.equal(writes[1].tasks[0].title, "테스트 준비");
@@ -675,6 +678,7 @@ try {
     if (!keepsVerified) assert.match(await permission.innerText(), /직접 확인 항목을 통과 처리합니다/);
     await permission.getByRole("checkbox", { name: "직접 확인할 기준은 제가 확인합니다" }).check();
     assert.match(await permission.innerText(), /직접 확인할 기준은 통과 처리하지 않고 기다립니다/);
+    assert.match(await permission.innerText(), /단계 수의 3배까지, 승인 뒤 24시간/);
     const before = writes.length;
     await permission.getByRole("button", { name: "자동 승인하고 시작" }).click();
     if (keepsVerified) break;
