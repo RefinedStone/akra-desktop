@@ -1,6 +1,6 @@
 # Configure defensive pull request review
 
-Akra reviews a pull request one time, when you register it. An Akra thread that opens a pull request shows an offer to register it. If you accept the offer and review is not off, the review starts in the background. A later commit on the same pull request does not start another review. Review is off by default. To enable it, configure a model route, provision a dedicated OpenAI API key for that repository, and confirm the repository mode. The API account must have access to a text model on the Responses API. Desktop and Codex login sessions do not supply this credential.
+Akra reviews a pull request one time, when you register it. An Akra thread that opens a pull request shows an offer to register it. If you accept the offer and review is not off, the review starts in the background. A later commit on the same pull request does not start another review. If the review fails, for example because the API key is missing, Akra does not start it again. Review is off by default. To enable it, configure a model route, provision a dedicated OpenAI API key for that repository, and confirm the repository mode. The API account must have access to a text model on the Responses API. Desktop and Codex login sessions do not supply this credential.
 
 1. Add a backend and route to `$AKRA_HOME/delegation.toml`. Use a model ID available to your API account. For example:
 
