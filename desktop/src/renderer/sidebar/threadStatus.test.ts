@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { WorkspaceThread } from "../session/desktopStore";
-import { archiveBlocked, nextChoice, threadMark, usualBranch } from "./threadStatus";
+import type { WorkspaceFolder, WorkspaceThread } from "../session/desktopStore";
+import { archiveBlocked, branchLabel, folderName, nextChoice, projectSections, threadMark, usualBranch } from "./threadStatus";
 
 const thread = { id: "t1", title: "작업" } as WorkspaceThread;
 
@@ -14,6 +14,29 @@ describe("archiveBlocked", () => {
 
   it("allows an idle thread", () => {
     expect(archiveBlocked("t1", { activeThreadIds: ["t2"] })).toBe(false);
+  });
+});
+
+describe("isolated spaces", () => {
+  const space = (project: string, digit: string) => `C:\\Users\\u\\.akra\\projects\\${project}\\runtime\\conversation-workspaces\\${digit.repeat(64)}`;
+  const sections = (...cwds: string[]) => projectSections(cwds.map((cwd) => ({ cwd, threads: [] }) as WorkspaceFolder)).map(({ cwd, members }) => [cwd, members.length]);
+  const app = `my-app-${"0a".repeat(16)}`;
+
+  it("shows the repository, not the hash", () => {
+    expect(folderName(space(app, "b"))).toBe("my-app");
+    expect(folderName(`/home/u/.akra/projects/app-0123456789ab/runtime/conversation-workspaces/${"c".repeat(64)}`)).toBe("app");
+    expect(folderName("/w/projects/app-0123456789ab")).toBe("app-0123456789ab");
+    expect(branchLabel(`akra-conversation/${"b".repeat(64)}`)).toBe("격리 공간");
+    expect(branchLabel("feat/akra-conversation")).toBe("feat/akra-conversation");
+  });
+
+  it("puts its threads under the folder of the repository", () => {
+    expect(sections(space(app, "b"), "C:\\w\\My App", "C:\\w\\other", space(app, "c"))).toEqual([["C:\\w\\My App", 3], ["C:\\w\\other", 1]]);
+  });
+
+  it("keeps one group of its own when no folder or two folders have the name", () => {
+    expect(sections(space(app, "b"), space(app, "c"))).toEqual([[space(app, "b"), 2]]);
+    expect(sections("/a/my-app", "/b/my-app", space(app, "b"))).toEqual([["/a/my-app", 1], ["/b/my-app", 1], [space(app, "b"), 1]]);
   });
 });
 

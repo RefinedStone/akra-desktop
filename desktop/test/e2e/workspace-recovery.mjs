@@ -56,6 +56,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       return {result: prepared};
     }
     if (malformed) return { result: { items: [{ ...first, cleanupAllowed: true }], nextAfter: null } };
+    if (prepared) return { result: { items: [entry(prepared.requestId, ["thread_ownership_unconfirmed"])], nextAfter: null } };
     return { result: params.after
       ? { items: [second], nextAfter: null }
       : { items: [first], nextAfter: first.record.requestId } };
@@ -189,6 +190,11 @@ try {
   assert.equal(gateway.receivedMethods.filter(method => method === "turn/start").length,1);
   assert.equal(sentMessage.threadId,"prepared-thread");
   assert.equal(sentMessage.input[0].text,text);
+  await page.getByRole("button", { name: "격리 공간 복구 목록", exact: true }).click();
+  await rows.getByText("Isolated fixture", { exact: true }).waitFor();
+  await rows.getByRole("button", { name: "대화 열기", exact: true }).click();
+  await page.getByTestId("gateway-info").getByText("Isolated fixture", { exact: true }).waitFor();
+  console.log("PASS a listed space opens its conversation");
   console.log("PASS selected branch SHA, immediate conversation view, durable prepare retry, and first submission through the fake Gateway");
 } finally {
   await app.close();

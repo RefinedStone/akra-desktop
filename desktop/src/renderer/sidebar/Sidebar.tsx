@@ -7,7 +7,7 @@ import { useReturnFocus } from "../design/useReturnFocus";
 import { codexVersionNote } from "../session/codexVersion";
 import { CLAUDE_HOST } from "../session/desktopSession";
 import { executionGroups, executionText, toolHostText, type ToolHostList } from "../session/akraExecution";
-import { remoteHostKey, remoteHostStore, useDesktopStore, type WorkspaceFolder, type WorkspaceThread } from "../session/desktopStore";
+import { remoteHostKey, remoteHostStore, useDesktopStore, type WorkspaceThread } from "../session/desktopStore";
 import { accountServiceHost, closeChat, closeDot, isDotDockVisible, MOD_KEY, openSettings, showChat, showDot, showHome, shownRemoteHosts, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
 import { limitWindows, resetLabel, useAccountLimits, windowLabel } from "../session/accountLimits";
 import { DotAvatar } from "../views/DotChat";
@@ -20,7 +20,7 @@ import { ATTENTION_GROUPS, attentionThreads, type AttentionThread } from "./thre
 import { useThreadMarks } from "./threadMarks";
 import { useThreadPins } from "./threadPins";
 import { useFleetItems, useFleetRows } from "../kernel/fleetFeed";
-import { archiveBlocked, folderName, inOrder, relativeAge, threadMark, type ThreadMark, usualBranch } from "./threadStatus";
+import { archiveBlocked, branchLabel, folderName, inOrder, type ProjectSection, projectSections, relativeAge, threadMark, type ThreadMark, usualBranch } from "./threadStatus";
 
 export type { ThreadActions } from "./ThreadMenu";
 
@@ -134,7 +134,7 @@ function ThreadRow({ thread, folder, showFolder, secondLine, usual, renaming, on
             <span className="thread-sub">
               {showFolder && <span className="thread-folder">{folderName(folder)}</span>}
               {reason && <span className="thread-reason" title={reason} data-testid="thread-reason">{reason}</span>}
-              {branch && <><Icon name="branch" size={11} /><span className="thread-branch">{branch}</span></>}
+              {branch && <><Icon name="branch" size={11} /><span className="thread-branch">{branchLabel(branch)}</span></>}
             </span>
           )}
         </span>
@@ -210,26 +210,26 @@ function useFolded(cwd: string): [boolean, () => void] {
   }];
 }
 
-function FolderSection({ folder, rows, connected, isRenaming, render }: {
-  folder: WorkspaceFolder;
+function FolderSection({ section, rows, connected, isRenaming, render }: {
+  section: ProjectSection;
   rows: readonly AttentionThread[];
   connected: boolean;
   isRenaming(threadId: string): boolean;
   render(row: AttentionThread): ReactNode;
 }) {
-  const [folded, toggleFolded] = useFolded(folder.cwd);
+  const [folded, toggleFolded] = useFolded(section.id);
   const open = !folded;
   const mine = rows.filter((row) => row.group === "mine").length;
   return (
     <section className="project">
-      <header className="project-header" title={folder.cwd}>
+      <header className="project-header" title={section.cwd}>
         <button type="button" className="project-name" onClick={toggleFolded} aria-expanded={open} data-testid="project-toggle">
           <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
           <Icon name="folder" size={14} />
-          <span>{folderName(folder.cwd)}</span>
+          <span>{folderName(section.cwd)}</span>
           {folded && mine > 0 && <span className="badge badge-warn" title={`내 차례인 스레드 ${mine}개`}>{mine}</span>}
         </button>
-        <button type="button" className="icon-button" title="이 폴더에서 새 스레드" onClick={() => showHome(folder.cwd)} disabled={!connected} data-testid="new-thread">
+        <button type="button" className="icon-button" title="이 폴더에서 새 스레드" onClick={() => showHome(section.cwd)} disabled={!connected} data-testid="new-thread">
           <Icon name="plus" size={14} />
         </button>
       </header>
@@ -570,6 +570,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   // 누르려는 순간에 줄이 바뀌지 않도록, 포인터가 목록 위에 있으면 순서를 지킨다 (현황판과 같다).
   const [frozen, setFrozen] = useState<{ folders: string[]; threads: string[]; tall: Set<string> } | null>(null);
   const folders = useMemo(() => (frozen ? [...listed].sort(inOrder(frozen.folders, folder => folder.cwd)) : listed), [frozen, listed]);
+  const sections = useMemo(() => projectSections(folders), [folders]);
   const rows = useMemo(() => (frozen ? [...recent].sort(inOrder(frozen.threads, row => row.thread.id)) : recent), [frozen, recent]);
   const { pinned, toggle } = useThreadPins(connection?.endpoint ?? null, rows);
   const togglePin = (id: string) => { if (!toggle(id)) toast("스레드 고정 상태를 저장하지 못했습니다."); };
@@ -653,9 +654,9 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
           <header className="project-header"><span className="section-label">고정</span></header>
           <ul>{pinnedRows.map((row) => renderThread(row))}</ul>
         </section>}
-        {grouping === "project" ? folders.map(folder => (
-          <FolderSection key={folder.cwd} folder={folder} connected={phase === "connected"} isRenaming={isRenaming} render={(row) => renderThread(row, false)}
-            rows={rows.filter(row => row.thread.cwd === folder.cwd && !pinned.has(row.thread.id))} />
+        {grouping === "project" ? sections.map(section => (
+          <FolderSection key={section.id} section={section} connected={phase === "connected"} isRenaming={isRenaming} render={(row) => renderThread(row, false)}
+            rows={rows.filter(row => section.members.includes(row.thread.cwd) && !pinned.has(row.thread.id))} />
         )) : ATTENTION_GROUPS.map(group => {
           const members = rows.filter(row => row.group === group.id && !pinned.has(row.thread.id));
           return members.length > 0 && <section key={group.id} className="project" data-attention-group={group.id}>
