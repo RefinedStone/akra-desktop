@@ -31,8 +31,8 @@ use crate::domain::delegation::{
 use crate::domain::goal::{TunnelSignal, observation_is_fresh};
 
 const CHAT_URL_PREFIX: &str = "https://chatgpt.com/c/";
-/// Stop attempts before the turn ends without the page's confirmation.
-const STOP_ATTEMPTS: u32 = 5;
+/// Attempts at a stop or at the page's result before the turn ends without it.
+const PAGE_ATTEMPTS: u32 = 5;
 
 /// What the runner talks to. Tests swap the driver, the record reader, and the clock.
 pub struct TurnLinks {
@@ -132,33 +132,48 @@ pub(super) const GOAL_CONVERSATION: &str = "the observed ChatGPT conversation ch
 
 /// A bearer and a page can move to the same *different* account. Always check
 /// the private pin first. Reconciliation never installs a new pin.
-async fn check_goal_identity(
+/// `Unknown` means that Desktop gave no answer now. It is not another account.
+async fn goal_account(
     state: &Mutex<ChatgptShimState>,
     links: &TurnLinks,
     turn: &PendingTurn,
     page: bool,
-) -> Result<(), Ending> {
+) -> AccountMatch {
     if !turn.turn_id.starts_with("goal-") {
-        return Ok(());
+        return AccountMatch::Match;
     }
-    let fail = || Ending::Failed(GOAL_IDENTITY.to_owned());
-    let id = links
-        .driver
-        .account_id()
-        .await
-        .filter(|s| !s.is_empty())
-        .ok_or_else(fail)?;
+    let Some(id) = links.driver.account_id().await.filter(|s| !s.is_empty()) else {
+        return AccountMatch::Unknown;
+    };
     let hash = format!("{:x}", Sha256::digest(id.as_bytes()));
     if !lock(state).goal_account_matches(&turn.thread_id, &hash) {
-        return Err(fail());
+        return AccountMatch::Mismatch;
     }
-    if page {
-        let status = links.driver.status(Some(&id)).await;
-        if status.backend.account_match != AccountMatch::Match {
-            return Err(fail());
-        }
+    if !page {
+        return AccountMatch::Match;
     }
-    Ok(())
+    links.driver.status(Some(&id)).await.backend.account_match
+}
+
+/// `Err(None)`: no answer now, so observe again. `Err(Some(_))`: another account.
+async fn same_account(
+    state: &Mutex<ChatgptShimState>,
+    links: &TurnLinks,
+    turn: &PendingTurn,
+    page: bool,
+) -> Result<(), Option<Ending>> {
+    match goal_account(state, links, turn, page).await {
+        AccountMatch::Match => {}
+        AccountMatch::Unknown => return Err(None),
+        AccountMatch::Mismatch => return Err(Some(Ending::Failed(GOAL_IDENTITY.into()))),
+    }
+    match bound_web_account(state, links, turn).await {
+        AccountMatch::Match => Ok(()),
+        AccountMatch::Unknown => Err(None),
+        AccountMatch::Mismatch => Err(Some(Ending::Failed(
+            "web_execution_result_account_unverified".into(),
+        ))),
+    }
 }
 
 async fn drive(state: &Mutex<ChatgptShimState>, links: &TurnLinks, turn: &PendingTurn) -> Ending {
@@ -169,10 +184,14 @@ async fn drive(state: &Mutex<ChatgptShimState>, links: &TurnLinks, turn: &Pendin
         return stop_page(state, links, turn).await;
     }
     if turn.resumed && lock(state).has_answer(&turn.thread_id, &turn.turn_id) {
-        if let Err(e) = check_goal_identity(state, links, turn, true).await {
-            return e;
+        loop {
+            match goal_account(state, links, turn, true).await {
+                AccountMatch::Match => return Ending::Completed,
+                AccountMatch::Unknown if wall_ms() < deadline(links, turn) => {}
+                _ => return Ending::Failed(GOAL_IDENTITY.into()),
+            }
+            tokio::time::sleep(links.poll).await;
         }
-        return Ending::Completed;
     }
     let mut chat_url = turn.session.selected_url().map(str::to_string);
     let mut account_match = if turn.resumed && turn.turn_id.starts_with("goal-") {
@@ -197,8 +216,7 @@ async fn drive(state: &Mutex<ChatgptShimState>, links: &TurnLinks, turn: &Pendin
                 account_match,
                 observed_at,
             ) {
-                Verdict::Wait => {}
-                Verdict::Complete => return answer(state, links, turn, chat_url).await,
+                Verdict::Wait | Verdict::Complete => {}
                 Verdict::End(ending) => return ending,
             }
         }
@@ -391,20 +409,20 @@ async fn watch(
         chrono::Utc::now().timestamp_millis() + 60_000
     };
     let managed = turn.turn_id.starts_with("goal-");
-    let limit = if managed {
-        links.goal_deadline
-    } else {
-        links.deadline
-    };
-    let deadline = turn.started_ms + limit.as_millis() as i64;
+    let deadline = deadline(links, turn);
     let timeout_unknown =
         || Ending::Failed("관찰 시간 초과 · 기존 요청의 외부 실행 종료 미확인".into());
     let mut shown = None;
     let mut recheck_web_account = turn.resumed;
+    let mut result_failures = 0;
     loop {
         tokio::time::sleep(links.poll).await;
         if lock(state).stop_requested(&turn.turn_id) {
             return stop_page(state, links, turn).await;
+        }
+        // The card's window ends also while the account is unknown.
+        if let Some(error) = approval::expire(state, links, turn, &shown).await {
+            return Ending::Failed(error);
         }
         let now = wall_ms();
         if managed {
@@ -425,12 +443,12 @@ async fn watch(
                 note_goal_health(state, turn, &status, now);
                 match status.backend.account_match {
                     AccountMatch::Match => check_account_at = now + 60_000,
-                    AccountMatch::Unknown if now < deadline && shown.is_none() => {
+                    AccountMatch::Unknown if now < deadline => {
                         note_identity_unconfirmed(state, turn);
                         continue;
                     }
-                    AccountMatch::Unknown if now >= deadline => return timeout_unknown(),
-                    _ => return Ending::Failed(GOAL_IDENTITY.into()),
+                    AccountMatch::Unknown => return timeout_unknown(),
+                    AccountMatch::Mismatch => return Ending::Failed(GOAL_IDENTITY.into()),
                 }
             }
         }
@@ -440,9 +458,6 @@ async fn watch(
                 "no answer within {} minutes; the page was asked to stop",
                 links.deadline.as_secs() / 60
             ));
-        }
-        if let Some(error) = approval::expire(state, links, turn, &shown).await {
-            return Ending::Failed(error);
         }
         // Stamp the start of the call. A wake-up or delayed reply does not refresh a
         // page snapshot taken before the gap.
@@ -496,10 +511,16 @@ async fn watch(
                 AccountMatch::Match => recheck_web_account = false,
             }
         }
-        if observation.approval.is_some()
-            && let Err(error) = check_goal_identity(state, links, turn, true).await
-        {
-            return error;
+        if observation.approval.is_some() {
+            match goal_account(state, links, turn, true).await {
+                AccountMatch::Match => {}
+                AccountMatch::Mismatch => return Ending::Failed(GOAL_IDENTITY.into()),
+                AccountMatch::Unknown => {
+                    note_identity_unconfirmed(state, turn);
+                    check_account_at = 0;
+                    continue;
+                }
+            }
         }
         // Interrupt may have arrived during the reverse RPC.
         if lock(state).stop_requested(&turn.turn_id) {
@@ -526,10 +547,30 @@ async fn watch(
                     return Ending::Failed(error);
                 }
             }
-            Verdict::Complete => return answer(state, links, turn, chat_url).await,
+            Verdict::Complete => {
+                let url = chat_url.as_deref();
+                match answer(state, links, turn, url, &mut result_failures).await {
+                    Ok(items) => return Ending::Answer(items),
+                    Err(Some(ending)) => return ending,
+                    Err(None) => {
+                        note_identity_unconfirmed(state, turn);
+                        check_account_at = 0;
+                        recheck_web_account = true;
+                    }
+                }
+            }
             Verdict::End(ending) => return ending,
         }
     }
+}
+
+fn deadline(links: &TurnLinks, turn: &PendingTurn) -> i64 {
+    let limit = if turn.turn_id.starts_with("goal-") {
+        links.goal_deadline
+    } else {
+        links.deadline
+    };
+    turn.started_ms + limit.as_millis() as i64
 }
 
 async fn bound_web_account(
@@ -561,21 +602,27 @@ async fn stop_page(
     links: &TurnLinks,
     turn: &PendingTurn,
 ) -> Ending {
-    for attempt in 1..=STOP_ATTEMPTS {
-        if let Err(error) = check_goal_identity(state, links, turn, true).await {
-            return error;
-        }
-        match links.driver.stop(&turn.turn_id).await {
-            Ok(()) => return Ending::Interrupted("stopped by the user".into()),
-            Err(error) if attempt == STOP_ATTEMPTS => {
+    let mut error = String::new();
+    for attempt in 1..=PAGE_ATTEMPTS {
+        error = match goal_account(state, links, turn, true).await {
+            AccountMatch::Match => match links.driver.stop(&turn.turn_id).await {
+                Ok(()) => return Ending::Interrupted("stopped by the user".into()),
+                Err(error) => format!("{error:#}"),
+            },
+            AccountMatch::Unknown => "the page account could not be checked".into(),
+            AccountMatch::Mismatch => {
                 return Ending::Interrupted(format!(
-                    "the page did not confirm the stop ({error:#}); ChatGPT may still finish the answer"
+                    "{GOAL_IDENTITY}; the page was not asked to stop"
                 ));
             }
-            Err(_) => tokio::time::sleep(links.poll).await,
+        };
+        if attempt < PAGE_ATTEMPTS {
+            tokio::time::sleep(links.poll).await;
         }
     }
-    unreachable!()
+    Ending::Interrupted(format!(
+        "the page did not confirm the stop ({error}); ChatGPT may still finish the answer"
+    ))
 }
 
 fn wall_ms() -> i64 {
@@ -730,50 +777,50 @@ fn judge(
     }
 }
 
-/// Reads the conversation record once; falls back to the page's DOM answer.
+/// Gives the turn's items from the conversation record, or from the page's DOM answer.
+/// `Err(None)`: Desktop does not answer now. Its result stays, so the caller observes again.
 async fn answer(
     state: &Mutex<ChatgptShimState>,
     links: &TurnLinks,
     turn: &PendingTurn,
-    chat_url: Option<String>,
-) -> Ending {
-    if let Err(error) = check_goal_identity(state, links, turn, true).await {
-        return error;
-    }
-    if bound_web_account(state, links, turn).await != AccountMatch::Match {
-        return Ending::Failed("web_execution_result_account_unverified".into());
-    }
+    chat_url: Option<&str>,
+    failures: &mut u32,
+) -> Result<Vec<Value>, Option<Ending>> {
+    same_account(state, links, turn, true).await?;
     let page = match links.driver.read_result(&turn.turn_id).await {
         Ok(page) => page,
         Err(error) => {
-            return Ending::Failed(format!("the answer could not be read: page: {error:#}"));
+            *failures += 1;
+            return Err((*failures >= PAGE_ATTEMPTS).then(|| {
+                Ending::Failed(format!("the answer could not be read: page: {error:#}"))
+            }));
         }
     };
     if lock(state).stop_requested(&turn.turn_id) {
-        return Ending::Interrupted("stopped by the user".into());
+        return Err(Some(Ending::Interrupted("stopped by the user".into())));
     }
-    let record_error = match (
-        chat_url.as_deref().and_then(conversation_id),
-        page.marker.as_deref(),
-    ) {
+    let record_error = match (chat_url.and_then(conversation_id), page.marker.as_deref()) {
         (None, _) => "the conversation URL is unknown".to_string(),
         (_, None) => "the driver did not supply a durable message marker".to_string(),
         (Some(id), Some(marker)) => {
             let chats = links.chats.clone();
-            if let Err(error) = check_goal_identity(state, links, turn, false).await {
-                return error;
-            }
+            same_account(state, links, turn, false).await?;
             let record_id = id.to_string();
             let read = tokio::task::spawn_blocking(move || chats.read_chat_record(&record_id));
             let result = tokio::select! {
                 biased;
                 _ = wait_for_stop(state, &turn.turn_id, links.poll) => {
-                    return Ending::Interrupted("stopped by the user".into());
+                    return Err(Some(Ending::Interrupted("stopped by the user".into())));
                 }
                 result = read => result,
             };
-            if bound_web_account(state, links, turn).await != AccountMatch::Match {
-                return Ending::Failed("web_execution_result_account_unverified".into());
+            if let Err(ending) = same_account(state, links, turn, false).await {
+                // Each new try reads the record from ChatGPT again.
+                *failures += 1;
+                return Err(ending.or_else(|| {
+                    (*failures >= PAGE_ATTEMPTS)
+                        .then(|| Ending::Failed("web_execution_result_account_unverified".into()))
+                }));
             }
             match result {
                 Ok(Ok(record)) => match record_answer(&record, id, marker, turn.tools.as_ref()) {
@@ -798,7 +845,7 @@ async fn answer(
                         }
                         items.extend(requests.into_iter().map(|(request, _)| request));
                         items.push(item(&text, None));
-                        return Ending::Answer(items);
+                        return Ok(items);
                     }
                     None => "the conversation record does not contain this completed user turn"
                         .to_string(),
@@ -809,11 +856,11 @@ async fn answer(
         }
     };
     if page.text.trim().is_empty() {
-        Ending::Failed(format!(
+        Err(Some(Ending::Failed(format!(
             "the answer could not be read: record: {record_error}; page: empty answer"
-        ))
+        ))))
     } else {
-        Ending::Answer(vec![item(&page.text, Some(&record_error))])
+        Ok(vec![item(&page.text, Some(&record_error))])
     }
 }
 
