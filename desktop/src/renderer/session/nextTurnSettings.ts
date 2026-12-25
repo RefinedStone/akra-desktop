@@ -30,7 +30,11 @@ const rank = (choices: readonly string[], value: unknown): number => typeof valu
 const UNKNOWN_POLICY: ThreadPolicy = { approvalPolicy: null, sandbox: null };
 const NO_POLICY_DRAFT: PolicyDraft = { approvalPolicy: null, sandbox: null, widerConfirmed: false };
 
+/** 아직 없는 스레드이다. 새 스레드 화면이 첫 메시지의 설정을 여기에 둔다. */
+export const NEW_THREAD = "new-thread";
+
 interface ModelChoice {
+  isDefault: boolean;
   model: string;
   name: string;
   efforts: readonly { value: string; description: string }[];
@@ -109,7 +113,7 @@ function modelPage(value: unknown): { models: ModelChoice[]; cursor: string | nu
     if (efforts.length && !efforts.some((effort) => effort.value === defaultEffort)) {
       throw new Error("모델의 기본 추론 수준이 지원 목록에 없습니다.");
     }
-    models.push({ model: id, name: text(model.displayName) ?? id, efforts, defaultEffort: efforts.length ? defaultEffort : null });
+    models.push({ isDefault: model.isDefault === true, model: id, name: text(model.displayName) ?? id, efforts, defaultEffort: efforts.length ? defaultEffort : null });
   }
   return { models, cursor: page.nextCursor as string | null };
 }
@@ -122,8 +126,11 @@ export class NextTurnSettingsController {
   private epoch = 0;
   private loadGeneration = 0;
   private connected = false;
+  private defaultsLoad = 0;
+  private defaultsCwd: string | null = null;
 
-  constructor(private readonly list: (params: ModelListParams) => Promise<unknown>) {}
+  constructor(private readonly list: (params: ModelListParams) => Promise<unknown>,
+    private readonly readConfig: (cwd: string | null) => Promise<unknown> = () => Promise.resolve(null)) {}
 
   catalogSnapshot = (): ModelCatalog => this.catalog;
   snapshot = (threadId: string): ThreadModelSettings => this.threads.get(threadId) ?? EMPTY;
@@ -166,6 +173,7 @@ export class NextTurnSettingsController {
         cursor = next.cursor;
         if (!cursor) {
           this.catalog = { phase: "ready", models: [...models.values()], error: null };
+          this.fillDefaults();
           this.publish();
           return;
         }
@@ -184,6 +192,47 @@ export class NextTurnSettingsController {
   observeSnapshot(threadId: string, model: unknown, effort: unknown, expectedRevision?: number,
     policy?: { approvalPolicy: unknown; sandbox: unknown }): void {
     this.observeCurrent(threadId, model, effort, "snapshot", expectedRevision, policy);
+  }
+
+  /** 새 스레드가 쓸 Codex 의 기본값을 읽는다. 읽지 못하면 기본값을 모르는 것으로 둔다. */
+  async loadDefaults(cwd: string | null): Promise<void> {
+    const load = ++this.defaultsLoad;
+    const epoch = this.epoch;
+    if (cwd !== this.defaultsCwd) {
+      // 다른 폴더의 기본값과, 그 폴더에서 한 넓은 권한 확인은 이 폴더에 쓰지 않는다.
+      const state = this.snapshot(NEW_THREAD);
+      this.defaultsCwd = cwd;
+      this.set(NEW_THREAD, { ...state, current: null, currentPolicy: UNKNOWN_POLICY, policyDraft: { ...state.policyDraft, widerConfirmed: false }, draftRevision: state.draftRevision + 1 });
+    }
+    const response = await this.readConfig(cwd).catch(() => null);
+    if (load === this.defaultsLoad && epoch === this.epoch) this.observeDefaults(response);
+  }
+
+  private observeDefaults(response: unknown): void {
+    const config = object(object(response)?.config);
+    const write = object(config?.sandbox_workspace_write);
+    const sandbox = config?.sandbox_mode === "read-only" ? SANDBOX_PARAMS.readOnly
+      : config?.sandbox_mode === "danger-full-access" ? SANDBOX_PARAMS.dangerFullAccess
+        : config?.sandbox_mode === "workspace-write" ? { type: "workspaceWrite", writableRoots: write?.writable_roots ?? [], networkAccess: write?.network_access === true,
+          excludeTmpdirEnvVar: write?.exclude_tmpdir_env_var === true, excludeSlashTmp: write?.exclude_slash_tmp === true } : null;
+    this.observeSnapshot(NEW_THREAD, config?.model, config?.model_reasoning_effort, undefined, { approvalPolicy: config?.approval_policy, sandbox });
+    if (!config) this.set(NEW_THREAD, { ...this.snapshot(NEW_THREAD), current: null });
+    this.fillDefaults();
+  }
+
+  /** 설정에 모델이나 추론 수준이 없으면 Codex 는 목록의 기본 모델과 그 모델의 기본 추론 수준을 쓴다. */
+  private fillDefaults(): void {
+    const state = this.snapshot(NEW_THREAD);
+    const { current } = state;
+    const choice = current && this.catalog.models.find((entry) => current.model === null ? entry.isDefault : entry.model === current.model);
+    if (choice) this.set(NEW_THREAD, { ...state, current: { model: choice.model, effort: current.effort ?? choice.defaultEffort } });
+  }
+
+  /** 새 스레드 화면에서 고른 값을 방금 만든 스레드의 첫 턴에 쓴다. 그 화면은 기본값으로 돌아간다. */
+  adopt(threadId: string, chosen: ThreadModelSettings): void {
+    const state = this.snapshot(threadId);
+    this.set(threadId, { ...state, draft: chosen.draft, policyDraft: chosen.policyDraft, draftRevision: state.draftRevision + 1 });
+    if (this.snapshot(NEW_THREAD).draftRevision === chosen.draftRevision) this.reset(NEW_THREAD);
   }
 
   observeNotification(threadId: string, model: unknown, effort: unknown, policy?: { approvalPolicy: unknown; sandbox: unknown }): void {
@@ -246,13 +295,14 @@ export class NextTurnSettingsController {
 
   validationReason(threadId: string): string | null {
     const state = this.snapshot(threadId);
-    if (this.needsPolicyConsent(threadId)) return "다음 턴의 승인·sandbox 정책이 현재 확인한 값보다 넓거나 현재 값을 모릅니다. 넓은 권한 적용을 확인하거나 지금 설정으로 되돌리세요.";
+    const [turn, base, back] = threadId === NEW_THREAD ? ["첫 턴", "기본값보다", "기본값으로"] : ["다음 턴", "현재 확인한 값보다", "지금 설정으로"];
+    if (this.needsPolicyConsent(threadId)) return `${turn}의 승인·sandbox 정책이 ${base} 넓거나, 그 값을 모릅니다. 넓은 권한 적용을 확인하거나 ${back} 되돌리세요.`;
     if (state.draft.model === null && state.draft.effort === null) return null;
-    if (!this.connected || this.catalog.phase !== "ready") return "모델 목록을 확인한 뒤 다음 턴 설정을 적용하세요. 지금 설정으로 되돌릴 수도 있습니다.";
+    if (!this.connected || this.catalog.phase !== "ready") return `모델 목록을 확인한 뒤 ${turn} 설정을 적용하세요. ${back} 되돌릴 수도 있습니다.`;
     const model = state.draft.model ?? state.current?.model;
     const choice = this.catalog.models.find((entry) => entry.model === model);
-    if (!choice) return "다음 턴의 모델이 현재 지원 목록에 없습니다. 모델을 다시 선택하거나 지금 설정으로 되돌리세요.";
-    if (state.draft.effort !== null && !choice.efforts.some((entry) => entry.value === state.draft.effort)) return "다음 턴의 추론 수준이 현재 모델의 지원 목록에 없습니다. 다시 선택하세요.";
+    if (!choice) return `${turn}의 모델이 현재 지원 목록에 없습니다. 모델을 다시 선택하거나 ${back} 되돌리세요.`;
+    if (state.draft.effort !== null && !choice.efforts.some((entry) => entry.value === state.draft.effort)) return `${turn}의 추론 수준이 현재 모델의 지원 목록에 없습니다. 다시 선택하세요.`;
     if (state.draft.model !== null && choice.efforts.length && state.draft.effort === null) return "새 모델의 지원 추론 수준을 선택하세요.";
     return null;
   }

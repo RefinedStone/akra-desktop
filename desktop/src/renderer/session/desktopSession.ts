@@ -351,7 +351,8 @@ export class DesktopSession {
       }), undefined, async contextToken =>
       (await this.client.request("akra/auxiliary/checkContext", { contextToken })) === true);
     this.isolatedWorkspace = new IsolatedWorkspaceStarter((method, params) => this.client.request(method, params));
-    this.nextTurnSettings = new NextTurnSettingsController((params) => this.client.request("model/list", params));
+    this.nextTurnSettings = new NextTurnSettingsController((params) => this.client.request("model/list", params),
+      (cwd) => this.client.request("config/read", { cwd, includeLayers: false }));
     this.nextTurnQueue = new NextTurnQueue(async (threadId, text, beforeSend, images) => {
       this.assertWritable("turn/start");
       this.assertSubscribed(threadId);

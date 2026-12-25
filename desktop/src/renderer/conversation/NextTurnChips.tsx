@@ -3,7 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { Icon } from "../design/icons";
 import { PopButton } from "../design/PopButton";
-import { APPROVAL_CHOICES, matchingSandboxChoice, SANDBOX_CHOICES, type NextTurnSettingsController, type ThreadPolicy } from "../session/nextTurnSettings";
+import { APPROVAL_CHOICES, matchingSandboxChoice, NEW_THREAD, SANDBOX_CHOICES, type NextTurnSettingsController, type ThreadPolicy } from "../session/nextTurnSettings";
 
 const APPROVAL_LABELS: Record<string, string> = { untrusted: "신뢰하지 않은 명령 승인", "on-request": "요청 시 승인", never: "승인 요청 없음" };
 const SANDBOX_LABELS: Record<string, string> = { readOnly: "읽기 전용", workspaceWrite: "작업 폴더 쓰기", dangerFullAccess: "전체 접근", externalSandbox: "외부 sandbox" };
@@ -28,9 +28,9 @@ function policyLabel(name: string, approval: ThreadPolicy["approvalPolicy"]): st
 
 interface Option { readonly value: string; readonly label: string; readonly hint: string }
 
-/** `selected` 는 다음 턴에 쓸 값이고 `current` 는 대화의 지금 값이다. */
-function Options({ label, options, selected, current, disabled, onPick }: {
-  label: string; options: readonly Option[]; selected: string | null; current: string | null; disabled: boolean; onPick(value: string): void;
+/** `selected` 는 다음 턴에 쓸 값이고 `current` 는 대화의 지금 값이다. `mark` 는 그 값의 이름이다. */
+function Options({ label, options, selected, current, mark, disabled, onPick }: {
+  mark: string; label: string; options: readonly Option[]; selected: string | null; current: string | null; disabled: boolean; onPick(value: string): void;
 }) {
   return (
     <div role="group" aria-label={label}>
@@ -38,7 +38,7 @@ function Options({ label, options, selected, current, disabled, onPick }: {
         <button key={option.value} type="button" className="pop-row" aria-pressed={option.value === selected} data-value={option.value} disabled={disabled} onClick={() => onPick(option.value)}>
           <span className="menu-check">{option.value === selected && <Icon name="check" size={12} />}</span>
           {option.label}
-          <span className="menu-hint">{[option.hint, option.value === current && "지금"].filter(Boolean).join(" · ")}</span>
+          <span className="menu-hint">{[option.hint, option.value === current && mark].filter(Boolean).join(" · ")}</span>
         </button>
       ))}
     </div>
@@ -55,6 +55,9 @@ export function NextTurnChips({ controller, threadId, disabled }: NextTurnProps)
     if (!disabled && catalog.phase === "idle") void controller.refresh();
   }, [controller, catalog.phase, disabled]);
   const { draft, policyDraft, currentPolicy } = state;
+  // 새 스레드 화면이다. 지금 값은 없고 Codex 의 기본값이 있다.
+  const fresh = threadId === NEW_THREAD;
+  const mark = fresh ? "기본값" : "지금";
   const currentModel = state.current?.model ?? null;
   const currentEffort = state.current?.effort ?? null;
   const currentSandbox = matchingSandboxChoice(currentPolicy.sandbox);
@@ -77,46 +80,51 @@ export function NextTurnChips({ controller, threadId, disabled }: NextTurnProps)
   const pickEffort = (value: string) => run(() => controller.setEffort(threadId, draft.model === null && value === currentEffort ? null : value));
   const notes = <>
     {catalog.phase === "loading" && <p role="status">지원 모델과 추론 수준을 읽는 중…</p>}
-    {catalog.error && <p role="status">목록을 확인하지 못했습니다: {catalog.error} 지금 설정으로 계속 보낼 수 있습니다.</p>}
+    {catalog.error && <p role="status">목록을 확인하지 못했습니다: {catalog.error} {fresh ? "기본값으로" : "지금 설정으로"} 계속 보낼 수 있습니다.</p>}
     {error && <p className="error" role="alert">{error}</p>}
-    <p className="muted">다음 새 턴부터 적용되어 이후 턴에도 이어집니다. 진행 중인 턴에 추가 지시를 보내도 대기 설정은 유지됩니다.</p>
+    <p className="muted">{fresh ? "이 스레드의 첫 메시지부터 적용되어 이후 턴에도 이어집니다. 다음 새 스레드는 다시 기본값으로 시작합니다."
+      : "다음 새 턴부터 적용되어 이후 턴에도 이어집니다. 진행 중인 턴에 추가 지시를 보내도 대기 설정은 유지됩니다."}</p>
     <div className="pop-actions">
-      <button type="button" className="subtle-button" disabled={!changed} onClick={() => run(() => controller.reset(threadId))}>지금 설정으로 되돌리기</button>
+      <button type="button" className="subtle-button" disabled={!changed} onClick={() => run(() => controller.reset(threadId))}>{fresh ? "기본값으로" : "지금 설정으로"} 되돌리기</button>
       <button type="button" className="subtle-button" disabled={disabled || catalog.phase === "loading"} onClick={() => void controller.refresh()}>목록 새로 고침</button>
     </div>
   </>;
   const chevron = <Icon name="chevronDown" size={11} />;
   const chip = (pending: boolean, className = "chip-pending") => (pending ? `chip-button ${className}` : "chip-button");
-  const modelName = choice?.name ?? model ?? "모델 미확인";
+  const modelName = choice?.name ?? model ?? (fresh ? "기본 모델" : "모델 미확인");
   const effortName = effort ?? "추론 기본값";
-  const sandbox = policyDraft.sandbox ? SANDBOX_LABELS[policyDraft.sandbox]! : currentPolicy.sandbox ? sandboxName(currentPolicy.sandbox) : "권한 미확인";
+  const sandbox = policyDraft.sandbox ? SANDBOX_LABELS[policyDraft.sandbox]! : currentPolicy.sandbox ? sandboxName(currentPolicy.sandbox) : fresh ? "기본 권한" : "권한 미확인";
   const policyName = policyLabel(sandbox, policyDraft.approvalPolicy ?? currentPolicy.approvalPolicy);
   const unavailable = disabled || catalog.phase !== "ready";
+  const turn = fresh ? "첫 턴" : "다음 턴";
   return (
     <span className="next-turn-chips" data-testid="next-turn-settings">
-      <PopButton testId="next-turn-model" title={`다음 턴 모델: ${modelName}`} className={chip(draft.model !== null)} label={<><span className="chip-label">{modelName}</span>{chevron}</>}>
+      <PopButton testId="next-turn-model" title={`${turn} 모델: ${modelName}`} className={chip(draft.model !== null)} label={<><span className="chip-label">{modelName}</span>{chevron}</>}>
         {() => <>
           <h4>모델</h4>
-          <Options label="다음 턴 모델" options={catalog.models.map((entry) => ({ value: entry.model, label: entry.name, hint: "" }))} selected={model} current={currentModel} disabled={unavailable} onPick={pickModel} />
+          <Options mark={mark} label={`${turn} 모델`} options={catalog.models.map((entry) => ({ value: entry.model, label: entry.name, hint: "" }))} selected={model} current={currentModel} disabled={unavailable} onPick={pickModel} />
           {notes}
         </>}
       </PopButton>
-      <PopButton testId="next-turn-effort" title={`다음 턴 추론 수준: ${effortName}`} className={chip(draft.effort !== null)} label={<><Icon name="sparkle" size={12} />{effortName}{chevron}</>}>
+      <PopButton testId="next-turn-effort" title={`${turn} 추론 수준: ${effortName}`} className={chip(draft.effort !== null)} label={<><Icon name="sparkle" size={12} />{effortName}{chevron}</>}>
         {() => <>
           <h4>추론 수준</h4>
-          {catalog.phase === "ready" && !choice?.efforts.length && <p>이 모델에는 고를 추론 수준이 없습니다.</p>}
-          <Options label="다음 턴 추론 수준" options={(choice?.efforts ?? []).map(({ value, description }) => ({ value, label: value, hint: description === value ? "" : description }))} selected={effort} current={currentEffort} disabled={unavailable} onPick={pickEffort} />
+          {catalog.phase === "ready" && !choice?.efforts.length && <p>{model === null ? "모델을 먼저 고르세요." : "이 모델에는 고를 추론 수준이 없습니다."}</p>}
+          <Options mark={mark} label={`${turn} 추론 수준`} options={(choice?.efforts ?? []).map(({ value, description }) => ({ value, label: value, hint: description === value ? "" : description }))} selected={effort} current={currentEffort} disabled={unavailable} onPick={pickEffort} />
           {notes}
         </>}
       </PopButton>
-      <PopButton testId="next-turn-policy" title={`다음 턴 권한: ${policyName}`} className={chip(policyChanged, "chip-policy")} label={<><Icon name="eye" size={12} />{policyName}{chevron}</>}>
+      <PopButton testId="next-turn-policy" title={`${turn} 권한: ${policyName}`} className={chip(policyChanged, "chip-policy")} label={<><Icon name="eye" size={12} />{policyName}{chevron}</>}>
         {() => <>
-          <p className="muted" data-testid="next-turn-policy-current">지금: {approvalText(currentPolicy.approvalPolicy)} · {sandboxText(currentPolicy.sandbox)} (출처: {state.currentSource ? CURRENT_SOURCE[state.currentSource] : "미확인"})</p>
+          <p className="muted" data-testid="next-turn-policy-current">{fresh
+            ? currentPolicy.approvalPolicy === null && currentPolicy.sandbox === null ? "기본값: Codex 가 폴더의 신뢰 설정에 따라 정합니다."
+              : `기본값: ${approvalText(currentPolicy.approvalPolicy)} · ${sandboxText(currentPolicy.sandbox)} (출처: Codex 설정)`
+            : `지금: ${approvalText(currentPolicy.approvalPolicy)} · ${sandboxText(currentPolicy.sandbox)} (출처: ${state.currentSource ? CURRENT_SOURCE[state.currentSource] : "미확인"})`}</p>
           <h4>파일과 명령 (sandbox)</h4>
-          <Options label="다음 턴 sandbox 정책" options={SANDBOX_CHOICES.map((value) => ({ value, label: SANDBOX_LABELS[value]!, hint: "" }))} selected={policyDraft.sandbox ?? currentSandbox} current={currentSandbox} disabled={disabled}
+          <Options mark={mark} label={`${turn} sandbox 정책`} options={SANDBOX_CHOICES.map((value) => ({ value, label: SANDBOX_LABELS[value]!, hint: "" }))} selected={policyDraft.sandbox ?? currentSandbox} current={currentSandbox} disabled={disabled}
             onPick={(value) => run(() => controller.setPolicy(threadId, "sandbox", value === currentSandbox ? null : value))} />
           <h4>승인</h4>
-          <Options label="다음 턴 승인 정책" options={APPROVAL_CHOICES.map((value) => ({ value, label: APPROVAL_LABELS[value]!, hint: "" }))} selected={policyDraft.approvalPolicy ?? currentApproval} current={currentApproval} disabled={disabled}
+          <Options mark={mark} label={`${turn} 승인 정책`} options={APPROVAL_CHOICES.map((value) => ({ value, label: APPROVAL_LABELS[value]!, hint: "" }))} selected={policyDraft.approvalPolicy ?? currentApproval} current={currentApproval} disabled={disabled}
             onPick={(value) => run(() => controller.setPolicy(threadId, "approvalPolicy", value === currentApproval ? null : value))} />
           {notes}
         </>}
@@ -134,7 +142,7 @@ export function NextTurnNotice({ controller, threadId, disabled }: NextTurnProps
   return (
     <div className="composer-notice" role="status" data-testid="next-turn-notice">
       <span>{reason}</span>
-      <button type="button" className="button" onClick={() => controller.reset(threadId)}>지금 설정으로 되돌리기</button>
+      <button type="button" className="button" onClick={() => controller.reset(threadId)}>{threadId === NEW_THREAD ? "기본값으로" : "지금 설정으로"} 되돌리기</button>
       {controller.needsPolicyConsent(threadId) && <button type="button" className="button primary" disabled={disabled} onClick={() => controller.confirmWiderPolicy(threadId)}>넓은 권한 적용 확인</button>}
     </div>
   );

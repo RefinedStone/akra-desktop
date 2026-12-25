@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MODEL_LIST_TIMEOUT_MS, NextTurnSettingsController, matchingSandboxChoice } from "../src/renderer/session/nextTurnSettings";
+import { MODEL_LIST_TIMEOUT_MS, NEW_THREAD, NextTurnSettingsController, matchingSandboxChoice } from "../src/renderer/session/nextTurnSettings";
 
 const model = (name = "model-a", efforts = ["low", "high"]) => ({
   model: name, displayName: name.toUpperCase(), hidden: false,
   supportedReasoningEfforts: efforts.map((reasoningEffort) => ({ reasoningEffort, description: reasoningEffort })),
-  defaultReasoningEffort: efforts[0] ?? "none",
+  defaultReasoningEffort: efforts[0] ?? "none", isDefault: false,
 });
 const page = (data = [model()], nextCursor: string | null = null) => ({ data, nextCursor });
 function deferred<T>() {
@@ -24,6 +24,63 @@ describe("next turn model settings", () => {
     settings.setModel("t", "model-b");
     expect(settings.prepare("t").params).toEqual({ model: "model-b", effort: "future-effort" });
     expect(() => settings.setEffort("t", "invented")).toThrow("지원하는");
+    settings.dispose();
+  });
+
+  it("starts a new thread from the Codex defaults and moves the choice to its first turn", async () => {
+    const read = vi.fn<(cwd: string | null) => Promise<unknown>>();
+    const settings = new NextTurnSettingsController(vi.fn().mockResolvedValue(page([model(), { ...model("model-b"), isDefault: true }])), read);
+    const config = (values: object) => {
+      read.mockResolvedValueOnce({ config: { model: null, model_reasoning_effort: null, approval_policy: null, sandbox_mode: null, ...values } });
+      return settings.loadDefaults("/w");
+    };
+    settings.connectionChanged(true);
+    await config({});
+    expect(settings.snapshot(NEW_THREAD).current).toEqual({ model: null, effort: null });
+    await settings.refresh();
+    expect(settings.snapshot(NEW_THREAD).current).toEqual({ model: "model-b", effort: "low" });
+    await config({ model: "model-a", model_reasoning_effort: "high", approval_policy: "on-request", sandbox_mode: "workspace-write", sandbox_workspace_write: { writable_roots: ["/w"], network_access: true } });
+    expect(settings.snapshot(NEW_THREAD)).toMatchObject({ current: { model: "model-a", effort: "high" },
+      currentPolicy: { approvalPolicy: "on-request", sandbox: { type: "workspaceWrite", writableRoots: ["/w"], networkAccess: true } } });
+
+    settings.setEffort(NEW_THREAD, "low");
+    settings.setPolicy(NEW_THREAD, "sandbox", "readOnly");
+    expect(settings.validationReason(NEW_THREAD)).toBeNull();
+    settings.adopt("t", settings.snapshot(NEW_THREAD));
+    settings.observeSnapshot("t", "model-a", "high", undefined, { approvalPolicy: "on-request", sandbox: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false } });
+    expect(settings.prepare("t").params).toEqual({ effort: "low", sandboxPolicy: { type: "readOnly", networkAccess: false } });
+    expect(settings.prepare(NEW_THREAD).params).toEqual({});
+    read.mockRejectedValueOnce(new Error("unknown method"));
+    await settings.loadDefaults("/w");
+    expect(settings.snapshot(NEW_THREAD).current).toBeNull();
+
+    const slow = deferred<unknown>();
+    read.mockReturnValueOnce(slow.promise);
+    const first = settings.loadDefaults("/slow");
+    await config({ model: "model-a" });
+    slow.resolve({ config: { model: "model-b" } });
+    await first;
+    expect(settings.snapshot(NEW_THREAD).current?.model).toBe("model-a");
+    settings.dispose();
+  });
+
+  it("asks again when the new thread has less permission than its defaults said, and keeps a newer choice", async () => {
+    const settings = new NextTurnSettingsController(vi.fn(), async () => ({ config: { approval_policy: "on-request", sandbox_mode: "workspace-write" } }));
+    settings.connectionChanged(true);
+    await settings.loadDefaults("/w");
+    settings.setPolicy(NEW_THREAD, "sandbox", "dangerFullAccess");
+    settings.confirmWiderPolicy(NEW_THREAD);
+    await settings.loadDefaults("/w");
+    expect(settings.needsPolicyConsent(NEW_THREAD)).toBe(false);
+    await settings.loadDefaults("/other");
+    expect(settings.needsPolicyConsent(NEW_THREAD)).toBe(true);
+    settings.setPolicy(NEW_THREAD, "sandbox", "workspaceWrite");
+    const chosen = settings.snapshot(NEW_THREAD);
+    settings.setPolicy(NEW_THREAD, "sandbox", "readOnly");
+    settings.adopt("t", chosen);
+    settings.observeSnapshot("t", "model-a", "low", undefined, { approvalPolicy: "on-request", sandbox: { type: "readOnly", networkAccess: false } });
+    expect(settings.needsPolicyConsent("t")).toBe(true);
+    expect(settings.snapshot(NEW_THREAD).policyDraft.sandbox).toBe("readOnly");
     settings.dispose();
   });
 

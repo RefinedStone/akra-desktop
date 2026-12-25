@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Composer, type ComposerActions } from "../conversation/Composer";
 import type { ImageAttachment } from "../conversation/imageAttachments";
 import { Icon } from "../design/icons";
@@ -15,6 +15,7 @@ import { folderName, isIsolatedSpace, relativeAge } from "../sidebar/threadStatu
 import { Slot } from "../slots";
 import type { GatewayRequest } from "../work/notionHub";
 import { StartChecks } from "./StartChecks";
+import { NEW_THREAD } from "../session/nextTurnSettings";
 import { WorkspaceRecovery } from "./WorkspaceRecovery";
 
 const CHOOSE_FOLDER = "폴더 고르기…";
@@ -26,6 +27,17 @@ type WorkspaceStart = {
   error?: string; retryable?: boolean; retry?: () => void;
 };
 const refKey = (ref: GitRef) => `${ref.kind}:${ref.name}`;
+
+const never = () => () => undefined;
+
+/** 새 스레드의 기본값을 읽는다. Codex 의 설정은 폴더마다 다를 수 있다. */
+function useNewThreadDefaults(settings: ComposerActions["modelSettings"], cwd: string | null): void {
+  // 목록이 offline 이 아니면 접속을 시작하는 인사가 끝났다. 그 전의 요청은 거절된다.
+  const online = useSyncExternalStore(settings?.subscribe ?? never, () => !!settings && settings.catalogSnapshot().phase !== "offline");
+  useEffect(() => {
+    if (online) void settings?.loadDefaults(cwd);
+  }, [settings, cwd, online]);
+}
 
 export function Home({ startChat, actions, request, onLogin, onChooseFolder, onOpenThread, onStartIsolated }: {
   readonly startChat: (mode: "chat" | "goal") => void;
@@ -40,6 +52,7 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
   const workspaceMode = useUiStore((state) => state.homeWorkspaceMode);
   const navigationRevision = useUiStore(state => state.navigationRevision);
   const connection = useDesktopStore(state => state.connection);
+  useNewThreadDefaults(actions.modelSettings, homeCwd);
   const isolated = workspaceMode === "isolated" ? homeCwd : null;
   const [baseResult, setBaseResult] = useState<{cwd: string; connection: typeof connection; graph?: GitGraphPage; error?: string} | null>(null);
   const [baseRead, setBaseRead] = useState(0);
@@ -73,6 +86,9 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
     void onChooseFolder().then((cwd) => cwd && useUiStore.setState({ homeCwd: cwd }));
   };
   const start: ComposerActions["startThread"] = async (text, images, acceptRetry) => {
+    // 스레드를 만들기 전에 확인한다. 만든 뒤에 거절하면 빈 스레드가 남는다.
+    const problem = actions.modelSettings?.validationReason(NEW_THREAD);
+    if (problem) throw new Error(problem);
     if (workspaceMode !== "isolated") return actions.startThread(text, images);
     if (!isolated) {
       choose(CHOOSE_FOLDER);
