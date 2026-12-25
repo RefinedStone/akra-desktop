@@ -4,6 +4,7 @@ import { Icon } from "../design/icons";
 import { isRemoteExecution } from "../session/akraExecution";
 import { openAkraReference } from "../session/akraReferences";
 import { useConversationStore } from "../session/desktopStore";
+import { hasLocalFiles } from "../session/localConversation";
 import { openReview } from "../session/uiStore";
 import { AnswerFilesContext } from "./answerFile";
 import { totalCounts, type TurnDiffFileSource, turnDiffSources } from "./diff";
@@ -90,8 +91,8 @@ export function TurnChanges({ turn }: { readonly turn: TurnView }) {
   // A remote tool host's changes are not this PC's files (plan 38 §5.6): no local scope, no review panel.
   const remote = useConversationStore(state => isRemoteExecution(state.transcript?.execution));
   const cwd = useConversationStore(state => state.transcript?.cwd ?? null);
-  /** 변경 패널은 이 Gateway 의 대화만 본다. */
-  const reviewable = useConversationStore(state => state.sourceHost === null) && !remote;
+  /** 변경 패널은 파일이 이 PC 에 있는 대화만 본다. */
+  const reviewable = useConversationStore(state => hasLocalFiles(state.sourceHost)) && !remote;
   const [all, setAll] = useState(false);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const sources = useMemo(() => turnDiffSources(turn.diff, turn.items), [turn.diff, turn.items]);

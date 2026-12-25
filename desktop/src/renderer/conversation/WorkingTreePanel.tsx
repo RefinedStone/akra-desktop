@@ -12,6 +12,7 @@ import { MenuItem, PopMenu } from "../design/PopMenu";
 import { openAkraReference, usePendingReference } from "../session/akraReferences";
 import { isRemoteExecution } from "../session/akraExecution";
 import { useDesktopStore } from "../session/desktopStore";
+import { showsLocalConversation, useLocalStore } from "../session/localConversation";
 import { openTerminal, toast, useUiStore } from "../session/uiStore";
 import { type ActionLock, BranchCommits, type BranchState } from "./BranchCommits";
 import { DiffCounts } from "./DiffView";
@@ -54,16 +55,17 @@ export interface WorkingTree {
 /** 열린 스레드 폴더의 작업 트리를 읽는다. 폴더가 바뀔 때와 턴이 끝날 때 다시 읽는다. */
 export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   // The local store keeps its last transcript while another view owns the screen.
-  const inThread = useUiStore(state => state.view === "thread");
-  const own = useDesktopStore(state => inThread && state.transcript?.threadId === state.openThreadId
+  const inThread = useUiStore(showsLocalConversation);
+  const useStore = useLocalStore();
+  const own = useStore(state => inThread && state.transcript?.threadId === state.openThreadId
     && !isRemoteExecution(state.transcript?.execution) ? state.transcript?.cwd ?? null : null);
   const chosen = useUiStore(state => state.reviewFolder);
-  const other = useDesktopStore(state => chosen?.threadId === state.openThreadId ? chosen?.folder ?? null : null);
+  const other = useStore(state => chosen?.threadId === state.openThreadId ? chosen?.folder ?? null : null);
   const cwd = own && (other ?? own);
-  const reviewScope = useDesktopStore((state) => JSON.stringify([
+  const reviewScope = useStore((state) => JSON.stringify([
     state.connection?.endpoint, state.transcript?.threadId, other ?? state.transcript?.cwd,
   ]));
-  const lastTurnStatus = useDesktopStore((state) => state.transcript?.turns.at(-1)?.status ?? null);
+  const lastTurnStatus = useStore((state) => state.transcript?.turns.at(-1)?.status ?? null);
   const [panel, setPanel] = useState<PanelState>({ phase: "idle" });
   const [branch, setBranch] = useState<BranchState>({ phase: "idle" });
   /** 늦게 끝난 이전 요청이 새 결과를 덮지 않게 한다. */

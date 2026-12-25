@@ -59,6 +59,7 @@ import { CHATGPT_POC_HOST, CLAUDE_HOST, DesktopSession, type ForkThreadOutcome, 
 import type { PromptSource } from "./session/nextPrompt";
 import { reconcileRemoteSessions } from "./session/remoteSessions";
 import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
+import { showsLocalConversation, useLocalStore, useShownFolder } from "./session/localConversation";
 import { ConversationStoreContext, desktopSessionStore, openThreadCwd, openThreadTitle, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
@@ -298,11 +299,14 @@ function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumen
   const canGoForward = useUiStore((state) => stepNav(state.nav, 1, navEntryExists) !== null);
   const panel = useUiStore((state) => state.panel);
   const terminalOpen = useUiStore((state) => state.terminalOpen);
-  const inThread = useUiStore((state) => state.view === "thread");
-  const title = useDesktopStore(openThreadTitle);
+  const inThread = useUiStore(showsLocalConversation);
+  const useStore = useLocalStore();
+  const title = useStore(openThreadTitle);
   const opened = useDesktopStore((state) => state.transcript !== null);
+  /** Claude 대화는 분기하지 못한다. */
+  const canFork = useUiStore((state) => state.view === "thread");
   const writerElsewhere = useDesktopStore((state) => state.writerElsewhere);
-  const cwd = useDesktopStore(openThreadCwd);
+  const cwd = useStore(openThreadCwd);
   const counts = workingTreeCounts(tree);
   const nextDelivery = inThread ? deliveryProgress(tree)?.next : undefined;
   const pullRequest = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary.pullRequest : null;
@@ -347,7 +351,7 @@ function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumen
             </span>
           )}
           {/* 잠긴 대화에서는 입력창 자리의 카드에 이 단추를 둔다. */}
-          {opened && !writerElsewhere && <ThreadForkButton onFork={onFork} testId="thread-fork" />}
+          {canFork && opened && !writerElsewhere && <ThreadForkButton onFork={onFork} testId="thread-fork" />}
         </div>
       )}
       <span className="bar-spacer" />
@@ -519,6 +523,7 @@ export function App() {
     }
   }, [delegationSettings, delegationEnabled, panel]);
   const openCwd = useDesktopStore(openThreadCwd);
+  const shownFolder = useShownFolder();
   const threadLoaded = useDesktopStore((state) => state.transcript !== null && state.transcript.threadId === state.openThreadId);
   const localReview = useUiStore((state) => state.panel === "review" && state.reviewMode === "local");
   const tree = useWorkingTree(window.akra, localReview);
@@ -786,7 +791,8 @@ export function App() {
 
   // 열린 패널은 같은 저장소 커널을 공유하고, 패널 밖에서는 결정 이벤트만 구독한다.
   const delegationWorkspace = openCwd ?? homeCwd;
-  const reviewPr = !localReview && tree.cwd === tree.own && tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary.pullRequest : null;
+  // 커널의 PR 검토와 병합 뒤 정리는 Codex 대화에만 묶인다.
+  const reviewPr = view === "thread" && !localReview && tree.cwd === tree.own && tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary.pullRequest : null;
   const [issueAttentionTarget, setIssueAttentionTarget] = useState<IssueDecisionAttention | null>(null);
   const selectedExtension = panelForExtension(panel);
   const selectedRegistered = registeredPanel(panel);
@@ -1179,7 +1185,7 @@ export function App() {
     !isRemoteExecution(state.transcript.execution) && state.transcript.threadId === state.openThreadId
     && !state.activeThreadIds.includes(state.openThreadId) && !state.pendingApprovals.some(approval => approval.threadId === state.openThreadId)
     ? targetKey({hostId: state.connection.endpoint, worktree: state.transcript.cwd, threadId: state.openThreadId}) : null);
-  const mergedPr = cleanupScope && !localReview && tree.cwd === tree.own && !turnInProgress ? mergedThreadPullRequest(tree) : null;
+  const mergedPr = view === "thread" && cleanupScope && !localReview && tree.cwd === tree.own && !turnInProgress ? mergedThreadPullRequest(tree) : null;
   const cleanupIdentity = mergedPr && JSON.stringify([cleanupScope, mergedPr.url, mergedPr.headOid]);
   /** 카드의 답을 입력창과 같은 규칙으로 보낸다: 턴이 도는 중이면 추가 지시가 된다. 여러 창에서도 한 번만 간다. */
   const answerAgent = (text: string) => {
@@ -1514,10 +1520,10 @@ export function App() {
               {panel === "graph" && (
                 <GitGraphPanel
                   request={gatewayRequest}
-                  cwd={openCwd ?? null}
+                  cwd={shownFolder}
                   maximized={panelMaximized}
                   // 변경 패널이 읽은 값을 쓴다. 같은 폴더일 때만이다.
-                  changes={tree.cwd === openCwd && tree.panel.phase === "loaded" && tree.panel.result.ok ? tree.panel.result.files.length : null}
+                  changes={tree.cwd === shownFolder && tree.panel.phase === "loaded" && tree.panel.result.ok ? tree.panel.result.files.length : null}
                   onOpenChanges={() => openReview()}
                   onOpenThread={openThread}
                 />

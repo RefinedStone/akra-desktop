@@ -874,7 +874,10 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   nothing is sent. It is not stored. Claude does not make one for each turn. Akra never generates its own suggestion
   for a Claude conversation. The host waits for it at most 5 seconds after the answer, and the turn stays open for
   that time. The end of the Claude process can then take 5 more seconds.
-- Not available: model choice, images, and steering.
+- The change panel, the commit graph, a new terminal, and the title in the top bar use the folder of the Claude
+  conversation on the screen. On the new-thread screen the graph and a new terminal use the chosen folder.
+- Not available: model choice, images, steering, forks, line feedback from the change panel, the Akra review of the PR,
+  and the cleanup offer after a merge. The Akra and issue panels stay with the last Codex conversation.
 - Tests use a fake `claude`, as above.
 
 ## Gateway Daemon

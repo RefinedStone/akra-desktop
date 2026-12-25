@@ -1,12 +1,15 @@
 // 화면 시험 (plan 17 R7 C3): Claude host 에 새 대화를 만들고 한 턴을 보낸다. 실제 claude 와 모델 턴은 쓰지 않는다.
 // 가짜 Gateway 의 host `claude` 가 대신한다. 다른 원격 host 와 달리 이 PC 의 작업 폴더를 보낸다.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { _electron as electron } from "playwright-core";
+
+import { clickTool } from "./fixtures/toolMenu.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const electronPath = createRequire(import.meta.url)("electron");
@@ -19,6 +22,17 @@ const recordedStart = messages.find((message) => message.id === recordedRequest.
 
 let thread = null;
 let terminalThreads = null;
+const graphFolders = [];
+const userData = realpathSync(mkdtempSync(join(tmpdir(), "akra-e2e-claude-")));
+// 터미널에서 만든 Claude 대화의 저장소이다. 파일 하나를 바꾸어 두었다.
+const repository = join(userData, "other-app");
+mkdirSync(repository);
+const git = (...args) => execFileSync("git", ["-c", "user.name=Tester", "-c", "user.email=fixture@localhost.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args], { cwd: repository, windowsHide: true });
+git("init", "-q", "-b", "claude-work");
+writeFileSync(join(repository, "a.txt"), "one\n");
+git("add", ".");
+git("commit", "-qm", "first");
+writeFileSync(join(repository, "a.txt"), "two\n");
 const starts = [];
 const turnInputs = [];
 const endpoint = fake.uniqueTestEndpoint();
@@ -27,6 +41,14 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
   appServer(method, params) {
     // 첫 목록은 녹화가 답한다. 다시 읽기에만 터미널 대화를 준다.
     if (method === "thread/list" && terminalThreads) return { result: { data: terminalThreads, nextCursor: null } };
+    if (method === "akra/git/graph") graphFolders.push(params.cwd ?? params.workspace);
+    const known = terminalThreads?.find(({ id }) => id === params.threadId);
+    if (known && method === "thread/resume") return { result: { ...recordedStart, cwd: known.cwd, model: "claude", thread: { ...known, turns: [
+      { id: "turn-0", status: "completed", error: null, items: [
+        { type: "fileChange", id: "f0", status: "completed", changes: [{ path: "a.txt", kind: { type: "update", move_path: null }, diff: "@@ -1 +1 @@\n-one\n+two\n" }] },
+        { type: "agentMessage", id: "a0", text: "Changed a.txt" },
+      ] },
+    ] } } };
     if (method === "thread/start") {
       starts.push(params);
       thread = { ...recordedStart.thread, id: "claude-e2e", cwd: params.cwd, updatedAt: 2_000_000_001, turns: [] };
@@ -39,7 +61,6 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     return undefined;
   },
 });
-const userData = mkdtempSync(join(tmpdir(), "akra-e2e-claude-"));
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData, AKRA_HOME: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 
@@ -67,7 +88,7 @@ try {
   const section = page.locator(`[data-testid="remote-host"][data-host="${HOST}"]`);
   await section.getByTestId("remote-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 15_000 });
   terminalThreads = Array.from({ length: 12 }, (_, index) => ({
-    ...recordedStart.thread, id: `claude-terminal-${index}`, name: `Terminal ${index}`, cwd: "/work/other-app", updatedAt: 2_000_000_000 - index, turns: [],
+    ...recordedStart.thread, id: `claude-terminal-${index}`, name: `Terminal ${index}`, cwd: repository, updatedAt: 2_000_000_000 - index, turns: [],
   }));
   await section.getByTestId("remote-reload").click();
   await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).waitFor({ timeout: 10_000 });
@@ -149,6 +170,44 @@ try {
   await page.getByTestId("answer-document-close").click();
   check("the documents panel and its button count the files of Claude", await page.getByTestId("thread-file").count() === 1
     && (await page.getByTestId("documents-toggle").innerText()).trim() === "문서 1");
+
+  // 변경, 그래프, 터미널은 화면에 있는 Claude 대화의 폴더를 본다. 마지막에 연 Codex 대화의 폴더가 아니다. 진짜 셸은 열지 않는다.
+  await app.evaluate(({ ipcMain }) => {
+    globalThis.terminals = [];
+    ipcMain.removeHandler("akra:terminal-open");
+    ipcMain.handle("akra:terminal-open", (_event, { cwd }) => { globalThis.terminals.push(cwd); return { ok: true, id: globalThis.terminals.length, cwd, shell: "fixture" }; });
+    for (const channel of ["akra:terminal-write", "akra:terminal-resize", "akra:terminal-close"]) ipcMain.removeAllListeners(channel);
+  });
+  await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).click();
+  await page.getByText("Changed a.txt").waitFor({ timeout: 10_000 });
+  await page.getByTestId("review-toggle").filter({ hasText: "+1" }).waitFor({ timeout: 10_000 });
+  const bar = await page.getByTestId("gateway-info").innerText();
+  check("the top bar names the folder, the conversation, and the branch of Claude", ["other-app", "Terminal 0", "claude-work"].every((text) => bar.includes(text)));
+  check("a conversation of Claude has no fork button", (await page.getByTestId("thread-fork").count()) === 0);
+  await page.getByRole("button", { name: "변경 검토", exact: true }).click();
+  const tree = page.getByTestId("working-tree");
+  await tree.locator('[data-git-path="a.txt"]').waitFor({ timeout: 10_000 });
+  check("the change panel shows the files of Claude", (await tree.getByTestId("working-tree-summary").innerText()) === "파일 1개");
+  await tree.locator('[data-git-path="a.txt"] summary').first().click();
+  await tree.getByText("two", { exact: true }).first().waitFor({ timeout: 10_000 });
+  if (process.env.AKRA_QA_SCREENSHOT) {
+    await page.evaluate(async () => { for (let i = 0; i < 3; i += 1) await new Promise(requestAnimationFrame); });
+    writeFileSync(process.env.AKRA_QA_SCREENSHOT.replace(".png", "-review.png"), Buffer.from(await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64")), "base64"));
+  }
+  await page.getByTestId("terminal-toggle").click();
+  await page.getByTestId("terminal-tab").waitFor({ timeout: 10_000 });
+  for (let tries = 0; (await app.evaluate(() => globalThis.terminals.length)) === 0 && tries < 50; tries += 1) await page.waitForTimeout(100);
+  check("a terminal opens in the folder of Claude", JSON.stringify(await app.evaluate(() => globalThis.terminals)) === JSON.stringify([repository]));
+  await page.getByTestId("terminal-toggle").click();
+  await clickTool(page, "git-graph-toggle");
+  for (let tries = 0; graphFolders.length === 0 && tries < 50; tries += 1) await page.waitForTimeout(100);
+  check("the graph reads the repository of Claude", graphFolders.length > 0 && graphFolders.every((folder) => folder === repository));
+
+  await clickTool(page, "review-toggle");
+  await tree.locator('[data-git-path="a.txt"]').waitFor({ timeout: 10_000 });
+  await page.getByTestId("thread-entry").first().click();
+  await tree.locator('[data-git-path="a.txt"]').waitFor({ state: "detached", timeout: 10_000 });
+  check("a Codex conversation shows its own folder again", !(await page.getByTestId("gateway-info").innerText()).includes("other-app"));
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {
