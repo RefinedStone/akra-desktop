@@ -290,7 +290,9 @@ export class NextTurnSettingsController {
     if (model === null) { this.set(threadId, { ...state, draft: { model: null, effort: null }, draftRevision: state.draftRevision + 1 }); return; }
     const choice = this.catalog.phase === "ready" && this.catalog.models.find((entry) => entry.model === model);
     if (!choice) throw new Error("현재 지원 목록에 있는 모델을 선택하세요.");
-    this.set(threadId, { ...state, draft: { model, effort: choice.defaultEffort }, draftRevision: state.draftRevision + 1 });
+    // 터미널의 수준은 사람이 고른 것이 아니고, 목록을 읽은 뒤 바뀔 수 있다. 그래서 초안에 담지 않는다.
+    const effort = model === TERMINAL_SETTINGS ? null : choice.defaultEffort;
+    this.set(threadId, { ...state, draft: { model, effort }, draftRevision: state.draftRevision + 1 });
   }
 
   setEffort(threadId: string, effort: string | null): void {
@@ -334,7 +336,7 @@ export class NextTurnSettingsController {
     const choice = this.catalog.models.find((entry) => entry.model === model);
     if (!choice) return `${turn}의 모델이 현재 지원 목록에 없습니다. 모델을 다시 선택하거나 ${back} 되돌리세요.`;
     if (state.draft.effort !== null && !choice.efforts.some((entry) => entry.value === state.draft.effort)) return `${turn}의 추론 수준이 현재 모델의 지원 목록에 없습니다. 다시 선택하세요.`;
-    if (state.draft.model !== null && choice.efforts.length && state.draft.effort === null) return "새 모델의 지원 추론 수준을 선택하세요.";
+    if (state.draft.model !== null && state.draft.model !== TERMINAL_SETTINGS && choice.efforts.length && state.draft.effort === null) return "새 모델의 지원 추론 수준을 선택하세요.";
     return null;
   }
 
@@ -342,11 +344,8 @@ export class NextTurnSettingsController {
     const reason = this.validationReason(threadId);
     if (reason) throw new Error(reason);
     const state = this.snapshot(threadId);
-    // 목록의 기본 수준은 사람이 고른 것이 아니다. 목록을 읽은 뒤 터미널에서 바뀌었을 수도 있어서 보내지 않는다.
-    const follows = state.draft.model === TERMINAL_SETTINGS
-      && state.draft.effort === this.catalog.models.find((entry) => entry.model === TERMINAL_SETTINGS)?.defaultEffort;
     return { threadId, epoch: this.epoch, draftRevision: state.draftRevision, currentRevision: state.currentRevision,
-      params: { ...(state.draft.model !== null ? { model: state.draft.model } : {}), ...(state.draft.effort !== null && !follows ? { effort: state.draft.effort } : {}),
+      params: { ...(state.draft.model !== null ? { model: state.draft.model } : {}), ...(state.draft.effort !== null ? { effort: state.draft.effort } : {}),
         ...(state.policyDraft.approvalPolicy !== null ? { approvalPolicy: state.policyDraft.approvalPolicy } : {}),
         ...(state.policyDraft.sandbox !== null ? { sandboxPolicy: SANDBOX_PARAMS[state.policyDraft.sandbox] } : {}) } };
   }
