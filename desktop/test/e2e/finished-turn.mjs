@@ -62,6 +62,13 @@ try {
   assert.doesNotMatch(await page.getByTestId("conversation").innerText(), /contextCompaction|subAgentActivity|sleep|browser-complete/);
   await fold.click();
   await page.getByText("marked 단계 0 을 살핍니다").waitFor({ state: "detached" });
+  // 접힌 과정 안의 브라우저 작업도 보이는 제목으로 찾는다.
+  await page.getByTestId("composer-input").press("ControlOrMeta+f");
+  await page.getByTestId("find-input").fill("주문 확인");
+  await page.getByText("브라우저 작업을 마쳤습니다 · 주문 확인", { exact: true }).waitFor();
+  await page.waitForFunction(() => [...CSS.highlights.values()].some((found) => [...found].some((range) => range.toString() === "주문 확인")));
+  await page.keyboard.press("Escape");
+  await page.getByText("marked 단계 0 을 살핍니다").waitFor({ state: "detached" });
   // 손으로 접은 뒤에도 "자세히" 로 바꾸면 펴지고, "보통" 으로 돌아오면 접힌 채이다.
   const detail = async (label) => {
     await page.getByTestId("settings-open").click();

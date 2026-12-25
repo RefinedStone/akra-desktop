@@ -128,9 +128,10 @@ function fileName(path: string): string {
   return path.split(/[\\/]/).at(-1) || path;
 }
 
-/** Codex 앱이 브라우저 작업의 끝에 쓰는 표시이다 (`::browser-complete{title="…"}`). 글이 이것뿐일 때만 제목을 준다. */
-export function browserDone(text: string): string | null {
-  return /^\s*::browser-complete\{title="([^\n]*)"\}\s*$/.exec(text)?.[1] ?? null;
+/** 모델의 글을 화면에 보일 글로 바꾼다. Codex 앱이 브라우저 작업의 끝에 쓰는 표시(`::browser-complete{title="…"}`)만 바꾼다. 찾기도 이 글을 본다. */
+export function shownAgentText(text: string): string {
+  const done = /^\s*::browser-complete\{title="([^\n]*)"\}\s*$/.exec(text);
+  return done ? ["브라우저 작업을 마쳤습니다", done[1]].filter(Boolean).join(" · ") : text;
 }
 
 export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
@@ -149,10 +150,8 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
       }
     } else if (item.type === "userMessage") {
       blocks.push({ type: "user", id: item.id, text: userText(item), attachments: userAttachments(item) });
-    } else if (item.type === "agentMessage" && browserDone(item.text) !== null) {
-      blocks.push({ type: "other", id: item.id, item });
     } else if (item.type === "agentMessage") {
-      blocks.push({ type: "agent", id: item.id, text: item.text, ...chatgptApprovalNotes(item), ...(item.phase === "commentary" && { commentary: true }) });
+      blocks.push({ type: "agent", id: item.id, text: shownAgentText(item.text), ...chatgptApprovalNotes(item), ...(item.phase === "commentary" && { commentary: true }) });
     } else if (item.type === "reasoning") {
       // 요약이 없는 생각 아이템은 보여 줄 것이 없다.
       if (item.summary.length > 0) blocks.push({ type: "reasoning", id: item.id, text: item.summary.join("\n") });
@@ -178,7 +177,7 @@ export type WorkBlock = { type: "work"; id: string; blocks: TurnBlock[] };
 
 function isWork(block: TurnBlock): boolean {
   return block.type === "activity" || block.type === "reasoning" || (block.type === "agent" && block.commentary === true)
-    || (block.type === "other" && (block.item.type === "contextCompaction" || block.item.type === "agentMessage"));
+    || (block.type === "other" && block.item.type === "contextCompaction");
 }
 
 /** 이어진 과정을 묶는다. 사람의 글, 답, 물음과 그림은 묶지 않는다. 진행 중에도 같게 묶는다: 끝날 때 묶으면 펼친 출력이 다시 만들어지며 접힌다. */
