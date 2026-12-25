@@ -701,11 +701,14 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   const reveals = useRef(0);
   /** 찾은 자리로 옮기는 중이다. 이때의 스크롤은 사람이 위로 올린 것이 아니므로 이전 턴을 읽지 않는다. */
   const revealing = useRef(false);
+  /** 답의 시작을 보이려고 연 뒤에 아직 맨 아래에 있다. 늦게 온 그림이 답을 키우면 다시 맞춘다. 맨 아래를 떠나면 끝난다. */
+  const answerFirst = useRef(false);
   const measureBottom = () => {
     const element = scrollRef.current;
     if (!element) return;
     followBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < BOTTOM_THRESHOLD_PX;
     setAtBottom(followBottom.current);
+    if (!followBottom.current) answerFirst.current = false;
   };
   /** 턴으로 옮긴 뒤 그 안의 자리로 더 옮긴다. 턴의 높이를 재는 동안에는 자리가 바뀌므로, 두 프레임이 같을 때까지 기다린다. */
   const reveal = (rectOf: () => DOMRect | undefined, distance: (rect: DOMRect, view: DOMRect) => number) => {
@@ -739,8 +742,6 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   /** 찾은 턴 안의 첫 표시가 화면 밖이면 가운데로 옮긴다. 문단은 화면보다 길 수 있으므로 문단이 아니라 글자를 본다. */
   const revealMatch = () => reveal(() => firstMatch.current?.getBoundingClientRect(),
     (rect, view) => (rect.top < view.top || rect.bottom > view.bottom ? rect.top - view.top - view.height / 2 : 0));
-  /** 답의 시작을 보이려고 연 뒤에 아직 맨 아래에 있다. 늦게 온 그림이 답을 키우면 다시 맞춘다. */
-  const answerFirst = useRef(false);
   /** 마지막 답의 시작을 보인다. 답이 화면에 모두 들어오면 맨 아래에 그대로 있는다. */
   const revealAnswer = () => {
     answerFirst.current = true;
