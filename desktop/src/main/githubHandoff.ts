@@ -124,15 +124,20 @@ export async function readCheckExcerpt(prUrl: unknown, headOid: unknown, id: unk
   return { id: check.id, name: check.name, url: check.url, text };
 }
 
-/** 화면에 그리지 않는 표시이다: 봇이 숨긴 주석과 글자 모양 태그. */
-const HIDDEN_MARKUP = /<!--[\s\S]*?-->|<\/?(?:sub|sup|details|summary|br)\b[^>]*>/gi;
+/** 봇이 글의 앞과 뒤에 숨긴 주석을 뗀다. 가운데의 주석은 리뷰가 인용한 코드일 수 있으므로 그대로 둔다. */
+function withoutMarkers(body: string): string {
+  let text = body.trim();
+  while (text.startsWith("<!--") && text.includes("-->")) text = text.slice(text.indexOf("-->") + 3).trimStart();
+  while (text.endsWith("-->") && text.includes("<!--")) text = text.slice(0, text.lastIndexOf("<!--")).trimEnd();
+  return text;
+}
 
 function reviewComment(raw: RawComment, target: Target, location: string | null): GitHubReviewComment | null {
   if (typeof raw.url !== "string" || typeof raw.body !== "string") return null;
   const [prUrl, fragment, ...rest] = raw.url.split("#");
   if (rest.length || !fragment || !/^(discussion_r\d+|pullrequestreview-\d+|issuecomment-\d+)$/.test(fragment) ||
       prUrl!.toLowerCase() !== "https://github.com/" + target.repo.toLowerCase() + "/pull/" + target.number) return null;
-  const text = cleanText(raw.body).replace(HIDDEN_MARKUP, "").trim();
+  const text = withoutMarkers(cleanText(raw.body));
   if (!text) return null;
   return { url: raw.url, author: raw.author?.login ?? "", location,
     text: text.length > REVIEW_CHARS ? text.slice(0, REVIEW_CHARS) + "…(생략)" : text };
@@ -145,8 +150,8 @@ function reviewThread(thread: RawReviewThread, target: Target): GitHubReviewComm
   return first ? { ...first, text: [first.text, ...replies.map(reply => ["답글", reply.author].filter(Boolean).join(" · ") + "\n" + reply.text)].join("\n\n") } : null;
 }
 
-/** 봇의 글은 상태 알림이고, 봇의 지적은 스레드에 있다. `@codex review` 같은 한 줄은 봇에게 한 말이다. */
-const isForReader = (raw: RawComment): boolean => raw.author?.__typename !== "Bot" && !/^@\S+[^\n]*$/.test(raw.body?.trim() ?? "");
+/** 봇의 글은 상태 알림이고, 봇의 지적은 스레드에 있다. `@codex review` 는 리뷰를 부탁하는 말이다. */
+const isForReader = (raw: RawComment): boolean => raw.author?.__typename !== "Bot" && !/^@[\w-]+ review$/i.test(raw.body?.trim() ?? "");
 
 /** 지금 고칠 의견이다: 해결하지 않은 스레드, 그다음에 사람이 쓴 리뷰와 PR 대화의 글을 새것부터. */
 export async function readReviewComments(prUrl: unknown, headOid: unknown, run: GhRunner = runGh): Promise<GitHubHandoffPage<GitHubReviewComment>> {
