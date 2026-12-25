@@ -279,7 +279,10 @@ try {
       } finally {
         held.reply.resolve();
       }
+      const later = { ...activeTurn, id: "later-turn", items: [] };
+      gateway.sendAppServerNotification("turn/started", { threadId, turn: { ...later, status: "inProgress" } });
       await page.getByTestId("composer-queue").click();
+      gateway.sendAppServerNotification("turn/completed", { threadId, turn: { ...later, status: "completed" } });
       await queueBox(page).getByText("초안을 보존했습니다", { exact: false }).waitFor();
       assert.equal(starts.length, 5, "only explicit send and the new reservation reach the Gateway");
       assert.equal(await composer(page).inputValue(), "edited while preflight was pending");

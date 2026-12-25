@@ -8,7 +8,7 @@ import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanSt
 import { Icon } from "../design/icons";
 import { useConversationStore, useDesktopStore } from "../session/desktopStore";
 import type { NextPromptController, PromptSnapshot, PromptSource } from "../session/nextPrompt";
-import { HOME_DRAFT, migrateThreadDraft, setDraft as setDraftFor, useUiStore } from "../session/uiStore";
+import { HOME_DRAFT, migrateThreadDraft, MOD_KEY, setDraft as setDraftFor, useUiStore } from "../session/uiStore";
 import { currentFileTarget, type ManifestRequest } from "./attachmentSource";
 import { AttachmentError, fileMessage, targetKey } from "./fileAttachment";
 import { viewingLabel } from "./viewingLabel";
@@ -541,6 +541,13 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
       send();
       return;
     }
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+      event.preventDefault();
+      if (!canReserve) send();
+      else if (reserveProblem && !disabled) setError(reserveProblem);
+      else reserve();
+      return;
+    }
     if (plain && (event.key === "ArrowUp" || event.key === "ArrowDown") && recall(event.key === "ArrowUp" ? "older" : "newer")) {
       event.preventDefault();
     }
@@ -554,12 +561,16 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   const fileCards = target && actions.manifestRequest && <FileAttachments key={draftKey} target={target} request={actions.manifestRequest} disabled={readOnly} viewing={sentViewing} />;
   const sendTitle = steerBlocked ? "응답 대기 중" : inProgress ? "진행 중인 작업에 추가" : "지금 보내기";
   const sendArmed = useArmedAction("composer/send");
+  const canReserve = !home && !!actions.queueMessage && (inProgress || queueHasItems);
+  const reserveProblem = hasReservation ? "이 초안은 이미 예약했습니다."
+    : attachments.length > 0 ? "이미지가 있는 글은 예약할 수 없습니다. 지금 보내거나 이미지를 빼세요."
+      : sentViewing ? "보던 위치를 붙인 글은 예약할 수 없습니다. 지금 보내거나 위치를 빼세요." : null;
   const reserve = () => {
     if (refuseWhileReading()) return;
     const queue = actions.queueMessage;
     const included = files?.some(item => item.included);
     // 예약은 칩의 위치를 싣지 않는다. 켜 둔 칩이 조용히 빠지지 않게 예약을 막는다.
-    if (disabled || hasReservation || attachments.length || sentViewing || (!draft.trim() && !included) || !queue) return;
+    if (disabled || reserveProblem || (!draft.trim() && !included) || !queue) return;
     void run(async () => {
       if (included && target && actions.manifestRequest) {
         const batch = attachmentBatch(target, actions.manifestRequest);
@@ -723,9 +734,9 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
               onClick={() => input.current?.closest(".composer-area")?.querySelector<HTMLElement>("[data-approval-decisions]")?.focus()}>
               승인으로 이동
             </button>}
-            {!home && actions.queueMessage && (inProgress || queueHasItems || draft.trim() || sentViewing || files?.some(item => item.included)) &&
-              <button type="button" className="subtle-button" disabled={disabled || hasReservation || attachments.length > 0 || sentViewing !== null || (!draft.trim() && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">
-                {queueHasItems ? "대기열 끝에 추가" : inProgress ? "끝나면 보내기" : "대기열로 즉시 전송"}
+            {canReserve &&
+              <button type="button" className="subtle-button" title={reserveProblem ?? `예약의 끝에 넣고, 진행 중인 턴이 끝나면 새 턴으로 보냅니다 (${MOD_KEY}⏎)`} disabled={disabled || !!reserveProblem || (!draft.trim() && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">
+                {inProgress ? "끝나면 보내기" : "예약 끝에 추가"}
               </button>}
             <div className="bar-end">
               {compaction ? <div data-agent-deny style={{ display: "contents" }}><ContextButton key={compaction.threadId} {...compaction} percent={percent} ring={percent === null ? null : <ContextRing percent={percent} />} /></div>

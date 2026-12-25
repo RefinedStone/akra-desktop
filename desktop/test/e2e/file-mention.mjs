@@ -69,17 +69,17 @@ try {
   check("moving the caret out of the mention closes the list", (await page.getByTestId("mention-list").count()) === 0);
   check("the text after the mention stays", (await input.inputValue()) === tail, await input.inputValue());
 
-  // 예약으로 초안을 비우면 후보도 사라지고 늦게 온 찾기가 다시 열지 않는다.
+  // 보내서 초안을 비우면 후보도 사라지고 늦게 온 찾기가 다시 열지 않는다.
   await input.fill("");
   await page.keyboard.type("@main");
   await page.getByTestId("mention-list").waitFor({ timeout: 5_000 });
   await page.keyboard.type(".");
-  await page.getByTestId("composer-queue").click();
+  await page.getByTestId("composer-send").click();
   await page.waitForTimeout(400);
-  check("reserving the draft clears the candidates", (await input.inputValue()) === "" && (await page.getByTestId("mention-list").count()) === 0, await input.inputValue());
+  check("sending the draft clears the candidates", (await input.inputValue()) === "" && (await page.getByTestId("mention-list").count()) === 0, await input.inputValue());
 
 
-  // 앞의 예약 시험이 보낸 가짜 턴은 제외하고, 명령을 고르는 동안의 전송을 센다.
+  // 앞의 시험이 보낸 가짜 턴은 제외하고, 명령을 고르는 동안의 전송을 센다.
   const modelCallsBeforeCommands = modelCalls.length;
   // 같은 명령 표의 후보를 키보드/클릭으로 실행한다. 명령 선택은 모델 전송이 아니다.
   await input.fill("/");

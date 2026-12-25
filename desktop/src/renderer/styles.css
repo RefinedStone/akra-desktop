@@ -2577,10 +2577,11 @@ button.issues-title:hover {
   margin-left: auto;
 }
 .queued-inputs { border: 1px solid var(--line); border-radius: 8px; padding: var(--space-2-half); margin-bottom: var(--space-2); font-size: 12px; }
-.queued-inputs ol { margin: var(--space-2) 0 0; padding-left: 22px; max-height: 180px; overflow: auto; }
-.queued-inputs li { margin: var(--space-1-half) 0; }
-.queued-inputs button { margin-left: var(--space-1-half); }
-.queued-input-text { display: block; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 72px; overflow: auto; }
+.queued-inputs ol { margin: var(--space-1) 0 0; padding: 0; list-style: none; max-height: 180px; overflow: auto; }
+.queued-inputs li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+.queued-inputs .button { margin-left: var(--space-1-half); }
+.queued-inputs .icon-button:disabled { opacity: 0.35; }
+.queued-input-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-m); }
 .queued-inputs textarea { width: 100%; min-height: 48px; }
 
 .next-turn-settings { margin-bottom: var(--space-2); padding: var(--space-2) var(--space-2-half); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }

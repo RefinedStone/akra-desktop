@@ -263,8 +263,9 @@ const INPUT_KEYS = [
   ["↑ · ↓", "빈 입력창에서 이전 프롬프트 불러오기"],
   ["⏎", "보내기 (진행 중이면 추가 지시)"],
   ["⇧⏎", "줄바꿈"],
-  [`${MOD_KEY}⏎`, "승인 요청 허용"],
-  [`${MOD_KEY}⌫`, "승인 요청 거부"],
+  [`${MOD_KEY}⏎`, "입력창에서: 진행 중인 턴이 끝나면 보내기"],
+  [`${MOD_KEY}⏎`, "승인 카드에서: 허용"],
+  [`${MOD_KEY}⌫`, "승인 카드에서: 거부"],
 ] as const;
 
 const SHORTCUTS: ReadonlyArray<readonly [string, string]> = [
@@ -286,7 +287,7 @@ export function ShortcutsDialog() {
         </header>
         <dl>
           {SHORTCUTS.map(([keys, label]) => (
-            <div key={keys}>
+            <div key={label}>
               <dt>
                 <kbd>{keys}</kbd>
               </dt>
