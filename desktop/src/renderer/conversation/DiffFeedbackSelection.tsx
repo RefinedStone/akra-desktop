@@ -5,7 +5,7 @@ import type { GitDiffSide } from "../../shared/gitDiffContext";
 import { setFileList, useUiStore } from "../session/uiStore";
 import { openThreadCwd, useDesktopStore } from "../session/desktopStore";
 import { useLocalStore } from "../session/localConversation";
-import { addToDraft } from "./addToDraft";
+import { addToDraft, focusComposer } from "./addToDraft";
 import { appendCode } from "./quote";
 import { currentFileTarget, readManifest, type ManifestRequest } from "./attachmentSource";
 import { ATTACHMENT_LIMIT, AttachmentError, captureAttachment, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
@@ -108,6 +108,7 @@ function FeedbackForm({ offer, request, disabled }: {
     try {
       setFileList(key, [...(useUiStore.getState().fileLists[key] ?? []), { ...item, feedback, draftRevision: Date.now() }]);
       close();
+      focusComposer();
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
   // plan 36 §5.3: 수정 지시는 이 폼의 상태만 바꾼다. 지시에 담기는 다음 메시지의 첨부를 바꾸므로 commit 이다.

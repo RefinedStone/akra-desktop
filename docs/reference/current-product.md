@@ -2025,7 +2025,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   "실패 기록 넘기기" lists the failed and cancelled GitHub Actions jobs in the order in which they were made, because a last job that only collects the results
   ("CI Gate") holds no cause. A chosen job adds the end of its failed step to the draft, at most 6,000 characters. It leaves out the
   steps after the failure, and it puts a failed Node test that is far from the end first. In a narrow window the changes panel covers the
-  conversation; adding text to the draft puts the two side by side.
+  conversation; adding text or diff feedback to the draft puts the two side by side and moves the focus to the composer.
   "PR 리뷰 댓글 넘기기" lists what is still to be answered: the open review threads with their replies, then what people
   wrote in reviews and in the PR conversation, newest first. It leaves out resolved threads and tells their number, and it
   leaves out bot status posts. One button adds a chosen text to the draft (`desktop/src/main/githubHandoff.ts`).
