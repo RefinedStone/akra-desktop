@@ -215,7 +215,11 @@ function RemoteComposer({ host, session, openThread, newGoal, reuseInput }: {
       nextPrompt: session()?.nextPrompt,
       canPredict: (source: PromptSource) => session()?.canPredict(source.threadId, source.turnId, source) === true,
       queue: session()?.nextTurnQueue,
-      queueMessage: (text: string) => live().queueMessage(text),
+      queueMessage: (text, _attachment, images) => {
+        // host 는 그림을 거절한다. 예약하면 그림이 초안에서 사라지므로 먼저 막는다.
+        if (images?.length) throw new Error("Claude 대화에는 글만 보낼 수 있습니다. 이미지를 빼세요.");
+        live().queueMessage(text);
+      },
       resumeQueuedMessages: () => live().resumeQueuedMessages(),
       reuseInput,
     }),
