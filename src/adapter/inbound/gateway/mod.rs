@@ -311,7 +311,10 @@ async fn finish_gateway(
 ) {
     stop_backend(hosts, kernels, mcp_hub).await;
     // Stop is confirmed only after repository locks, backend and instance lock are released.
-    drop(instance_lock);
+    // 같은 순간에 fork 한 자식이 exec 까지 이 파일을 쥘 수 있으므로, 닫기만 하면 잠금이 남는다.
+    if let Err(error) = instance_lock.unlock() {
+        tracing::warn!(error = %error, "gateway instance lock release failed");
+    }
     if let Some(stop) = stop {
         stop.confirm().await;
     }
