@@ -62,7 +62,7 @@ const CLIENT_HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
 type AuxiliaryService = Arc<
     dyn crate::application::port::inbound::conversation_auxiliary_port::ConversationAuxiliaryPort,
 >;
-const CLIENT_CLOSE_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
+pub(super) const CLIENT_CLOSE_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 /// `thread/resume` 응답은 긴 스레드의 모든 아이템(명령 출력 포함)을 담아 tungstenite 기본 한도(메시지 64 MiB,
 /// 프레임 16 MiB)를 넘을 수 있다. 넘으면 읽기가 오류로 끝나 세션이 닫힌다.
 /// shortcut: 고정 상한 256 MiB, 이보다 큰 스레드가 나오면 페이지 단위 읽기(excludeTurns, thread/items/list)로 바꾼다.
@@ -252,6 +252,8 @@ where
     }
     // 클라이언트로 가는 메시지는 upstream 응답과 `akra/*` 응답 두 곳에서 오므로 쓰기 작업 하나로 모은다.
     let (outbox, writer) = start_client_writer(client_sink);
+    // Lives as long as this connection. The outbox can stay open longer, for the flush.
+    let connection = Arc::new(());
     let goals = services
         .goals
         .clone()
@@ -747,6 +749,7 @@ where
                                     method,
                                     text.as_str().to_string(),
                                     outbox.clone(),
+                                    Arc::downgrade(&connection),
                                     recording.clone(),
                                 );
                                 None
@@ -937,6 +940,7 @@ where
         end = upstream_restarted => end,
         end = announce_goals => end,
     };
+    drop(connection);
     if let Some(context) = &storage_conversation {
         context.invalidate();
     }

@@ -1313,7 +1313,19 @@ fn empty_mcp_hub() -> Arc<super::GatewayMcpHub> {
 }
 
 fn empty_hub() -> super::GatewayMcpHub {
-    struct EmptyHub;
+    hub_with_write_tool(None)
+}
+
+/// `broker` 가 있으면 도구 호출이 그 승인을 먼저 받는다.
+fn hub_with_write_tool(
+    broker: Option<Arc<crate::application::service::mcp_write_approval::McpWriteApprovalBroker>>,
+) -> super::GatewayMcpHub {
+    use crate::application::port::outbound::mcp_write_approval_port::{
+        McpWriteApproval, McpWriteApprovalPort, McpWriteApprovalRequest,
+    };
+    struct EmptyHub(
+        Option<Arc<crate::application::service::mcp_write_approval::McpWriteApprovalBroker>>,
+    );
     impl crate::application::port::outbound::mcp_hub_backend_port::McpHubBackendPort for EmptyHub {
         fn registered_servers(
             &self,
@@ -1343,11 +1355,74 @@ fn empty_hub() -> super::GatewayMcpHub {
         ) -> anyhow::Result<serde_json::Value> {
             anyhow::bail!("no MCP hub in this test")
         }
+        fn call_tool_for(
+            &self,
+            server: &str,
+            tool: &str,
+            arguments: serde_json::Value,
+            caller_left: &dyn Fn() -> bool,
+        ) -> anyhow::Result<serde_json::Value> {
+            let Some(broker) = &self.0 else {
+                return self.call_tool(server, tool, arguments);
+            };
+            let request = McpWriteApprovalRequest {
+                server: server.into(),
+                tool: tool.into(),
+                arguments,
+            };
+            let approval = broker.request_approval(&request, caller_left);
+            anyhow::ensure!(approval == McpWriteApproval::Approved, "{approval:?}");
+            Ok(json!("ran"))
+        }
         fn login(&self, _server: &str, _on_url: &mut dyn FnMut(&str)) -> anyhow::Result<()> {
             Ok(())
         }
     }
-    super::GatewayMcpHub::new(String::new(), Arc::new(EmptyHub))
+    super::GatewayMcpHub::new(String::new(), Arc::new(EmptyHub(broker)))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_connection_takes_its_write_approval_away_before_the_flush_ends() {
+    let broker = Arc::new(
+        crate::application::service::mcp_write_approval::McpWriteApprovalBroker::new(
+            Duration::from_secs(60),
+        ),
+    );
+    let hub = hub_with_write_tool(Some(broker.clone())).with_write_approvals(broker);
+    let services = super::session::GatewayServices {
+        mcp_hub: Some(Arc::new(hub)),
+        ..Default::default()
+    };
+    let mut desktop = connect_with_services("/", services.clone()).await;
+    let subscribe = "akra/mcp/writeApproval/subscribe";
+    kernel_request(&mut desktop, "d", subscribe, json!({})).await;
+    let mut caller = connect_with_services("/", services).await;
+    let call =
+        json!({"id":"c","method":"akra/mcp/call","params":{"server":"notion","tool":"update"}});
+    caller.send(Message::text(call.to_string())).await.unwrap();
+    let requested = next_json_matching(&mut desktop, |value| {
+        value["method"] == json!("akra/mcp/writeApproval/requested")
+    })
+    .await;
+
+    // The pending call keeps the outbox open, so the flush alone would keep the card this long.
+    drop(caller);
+    tokio::time::timeout(
+        super::session::CLIENT_CLOSE_FLUSH_TIMEOUT,
+        next_json_matching(&mut desktop, |value| {
+            value["method"] == json!("akra/mcp/writeApproval/resolved")
+        }),
+    )
+    .await
+    .expect("the card goes away with the connection");
+    let late = kernel_request(
+        &mut desktop,
+        "a",
+        "akra/mcp/writeApproval/answer",
+        json!({ "id": requested["params"]["id"], "approve": true }),
+    )
+    .await;
+    assert_eq!(late["result"]["accepted"], json!(false));
 }
 
 #[tokio::test(flavor = "multi_thread")]
