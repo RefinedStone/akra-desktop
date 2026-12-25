@@ -48,8 +48,8 @@ const QUESTION_MARGIN_PX = 16;
 /** 이 높이에 걸친 턴의 질문을 보인다. 질문 위의 틈보다 크고 턴 사이의 빈 칸(28px)보다 작아야 한다. */
 const TOP_LINE_PX = 24;
 
-const STEP_ICON: Record<StepKind, IconName> = { read: "file", search: "search", edit: "pencil", command: "terminal", tool: "bolt", web: "globe", image: "eye" };
-const STEP_VERB: Record<StepKind, string> = { read: "읽음", search: "검색", edit: "수정", command: "실행", tool: "도구", web: "웹 검색", image: "그림" };
+const STEP_ICON: Record<StepKind, IconName> = { read: "file", search: "search", edit: "pencil", command: "terminal", tool: "bolt", web: "globe", image: "eye", wait: "clock", agent: "stack" };
+const STEP_VERB: Record<StepKind, string> = { read: "읽음", search: "검색", edit: "수정", command: "실행", tool: "도구", web: "웹 검색", image: "그림", wait: "기다림", agent: "하위 작업" };
 
 const REQUEST_VERB: Partial<Record<StepKind, string>> = { command: "명령", edit: "파일 변경", tool: "도구" };
 
@@ -72,7 +72,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step:
   const hasRequestArguments = unverified && step.type === "mcpToolCall" && step.arguments != null;
   const requestArgumentsVisible = revealedRequest === step;
   const advisory = advisoryResult(step);
-  const durationMs = advisory ? advisory.durationMs : !unverified && "durationMs" in step ? step.durationMs : null;
+  const durationMs = advisory ? advisory.durationMs : !unverified && "durationMs" in step && step.type !== "sleep" ? step.durationMs : null;
   return (
     <li className={`step step-${status}`} data-testid={stepTestId(step)} data-status={status}>
       <button type="button" className="step-line" onClick={() => {
@@ -83,8 +83,8 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step:
         <span className="step-verb">{unverified ? REQUEST_VERB[kind] ?? STEP_VERB[kind] : STEP_VERB[kind]}</span>
         <code>{stepSummary(step)}</code>
         {status === "running" && <span className="spinner" />}
-        {/* 웹 검색과 본 그림의 아이템에는 상태가 없다. 성공 표시를 하지 않는다. */}
-        {status === "ok" && step.type !== "webSearch" && step.type !== "imageView" && <span className="badge badge-ok">성공</span>}
+        {/* 웹 검색과 본 그림처럼 상태가 없는 아이템에는 성공 표시를 하지 않는다. */}
+        {status === "ok" && "status" in step && <span className="badge badge-ok">성공</span>}
         {status === "failed" && <span className="badge badge-bad">{"status" in step && step.status === "declined" ? "거부" : "실패"}</span>}
         {status === "interrupted" && <span className="badge badge-warn">중단</span>}
         {status === "unknown" && !advisory && <span className="badge badge-warn">{unverified ? "실행 미확인" : "확인 못 함"}</span>}

@@ -19,10 +19,13 @@ const run = (id, failed = false) => ({ type: "commandExecution", id, command: `n
   status: failed ? "failed" : "completed", aggregatedOutput: `output of ${id}`, exitCode: failed ? 1 : 0, durationMs: 10 });
 /** 단계 스무 개를 거치는 턴이다. */
 const work = (turn) => Array.from({ length: 20 }, (_, step) => [say(`${turn}-say-${step}`, `${turn} 단계 ${step} 을 살핍니다`, "commentary"), run(`${turn}-run-${step}`, step === 3)]).flat();
+/** 명령이 아닌 과정이다. 묶음을 끊지 않고, 내부 이름으로 보이지 않는다. */
+const quiet = [{ type: "sleep", id: "nap", durationMs: 45_000 }, { type: "subAgentActivity", id: "helper", kind: "completed", agentThreadId: "h", agentPath: "/root/explorer", model: null, reasoningEffort: null },
+  { type: "contextCompaction", id: "compact" }, say("browser", '::browser-complete{title="주문 확인"}', "commentary")];
 const done = (id, items) => ({ id, status: "completed", error: null, startedAt: 1, completedAt: 61, durationMs: 60_000, items });
 const running = { id: "live", status: "inProgress", error: null, startedAt: 1, completedAt: null, durationMs: null, items: [ask("live-ask", "셋째 부탁"), ...work("live")] };
 const threads = {
-  finished: [done("marked", [ask("marked-ask", "둘째 부탁"), ...work("marked"), say("marked-answer", "둘째 답입니다", "final_answer")]),
+  finished: [done("marked", [ask("marked-ask", "둘째 부탁"), ...work("marked"), ...quiet, say("marked-answer", "둘째 답입니다", "final_answer")]),
     done("unmarked", [ask("unmarked-ask", "첫째 부탁"), say("unmarked-say", "표시 없는 글", null), run("unmarked-run"), say("unmarked-answer", "첫째 답입니다", null)])],
   bottom: [running],
   reading: [running],
@@ -50,11 +53,13 @@ try {
 
   await open("finished");
   await page.getByText("둘째 답입니다", { exact: true }).waitFor();
-  assert.equal(await fold.innerText(), "작업 과정 · 명령 20개 실행 · 실패 1");
+  assert.equal(await fold.innerText(), "작업 과정 · 명령 20개 실행 · 하위 작업 1회 · 기다림 1회 · 실패 1");
   assert.equal(await page.getByText("marked 단계 0 을 살핍니다").count(), 0);
   assert.equal(await page.getByText("표시 없는 글").count(), 1, "a turn without a marked answer hides nothing");
   await fold.click();
   await page.getByText("marked 단계 0 을 살핍니다").waitFor();
+  for (const text of ["문맥을 압축했습니다.", "브라우저 작업을 마쳤습니다 · 주문 확인"]) await page.getByText(text, { exact: true }).waitFor();
+  assert.doesNotMatch(await page.getByTestId("conversation").innerText(), /contextCompaction|subAgentActivity|sleep|browser-complete/);
   await fold.click();
   await page.getByText("marked 단계 0 을 살핍니다").waitFor({ state: "detached" });
   // 손으로 접은 뒤에도 "자세히" 로 바꾸면 펴지고, "보통" 으로 돌아오면 접힌 채이다.

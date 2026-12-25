@@ -7,10 +7,10 @@ import { viewFromItem } from "./agentView";
 import { parseFileMessage } from "./fileAttachment";
 import { viewingLabel } from "./viewingLabel";
 
-const STEP_TYPES = ["commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "webSearch", "imageView"] as const;
+const STEP_TYPES = ["commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "webSearch", "imageView", "sleep", "subAgentActivity", "functionCallOutput"] as const;
 export type StepItem = Extract<ThreadItem, { type: (typeof STEP_TYPES)[number] }>;
 export type GeneratedImageItem = Extract<ThreadItem, { type: "imageGeneration" }>;
-export type StepKind = "read" | "search" | "edit" | "command" | "tool" | "web" | "image";
+export type StepKind = "read" | "search" | "edit" | "command" | "tool" | "web" | "image" | "wait" | "agent";
 /** `unknown` 은 끝을 받지 못한 실행이다. 완료로 보지 않는다 (#2378). */
 export type StepStatus = "running" | "ok" | "failed" | "interrupted" | "unknown";
 
@@ -128,6 +128,11 @@ function fileName(path: string): string {
   return path.split(/[\\/]/).at(-1) || path;
 }
 
+/** Codex 앱이 브라우저 작업의 끝에 쓰는 표시이다 (`::browser-complete{title="…"}`). 글이 이것뿐일 때만 제목을 준다. */
+export function browserDone(text: string): string | null {
+  return /^\s*::browser-complete\{title="([^\n]*)"\}\s*$/.exec(text)?.[1] ?? null;
+}
+
 export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
   const blocks: TurnBlock[] = [];
   for (const item of items) {
@@ -144,6 +149,8 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
       }
     } else if (item.type === "userMessage") {
       blocks.push({ type: "user", id: item.id, text: userText(item), attachments: userAttachments(item) });
+    } else if (item.type === "agentMessage" && browserDone(item.text) !== null) {
+      blocks.push({ type: "other", id: item.id, item });
     } else if (item.type === "agentMessage") {
       blocks.push({ type: "agent", id: item.id, text: item.text, ...chatgptApprovalNotes(item), ...(item.phase === "commentary" && { commentary: true }) });
     } else if (item.type === "reasoning") {
@@ -171,7 +178,7 @@ export type WorkBlock = { type: "work"; id: string; blocks: TurnBlock[] };
 
 function isWork(block: TurnBlock): boolean {
   return block.type === "activity" || block.type === "reasoning" || (block.type === "agent" && block.commentary === true)
-    || (block.type === "other" && block.item.type === "contextCompaction");
+    || (block.type === "other" && (block.item.type === "contextCompaction" || block.item.type === "agentMessage"));
 }
 
 /** 이어진 과정을 묶는다. 사람의 글, 답, 물음과 그림은 묶지 않는다. 진행 중에도 같게 묶는다: 끝날 때 묶으면 펼친 출력이 다시 만들어지며 접힌다. */
@@ -204,6 +211,8 @@ export function stepKind(item: StepItem): StepKind {
   if (item.type === "fileChange") return "edit";
   if (item.type === "webSearch") return "web";
   if (item.type === "imageView") return "image";
+  if (item.type === "sleep") return "wait";
+  if (item.type === "subAgentActivity") return "agent";
   if (item.type !== "commandExecution") return "tool";
   const [action, ...rest] = item.commandActions ?? [];
   if (action && rest.length === 0 && (action.type === "read" || action.type === "search")) return action.type;
@@ -219,7 +228,12 @@ function webSearchLabel(item: Extract<StepItem, { type: "webSearch" }>): string 
   return item.query;
 }
 
+const AGENT_ACTIVITY: Record<Extract<StepItem, { type: "subAgentActivity" }>["kind"], string> = { started: "시작함", interacted: "지시함", interrupted: "멈춤", completed: "끝남" };
+
 export function stepLabel(item: StepItem): string {
+  if (item.type === "sleep") return formatDuration(item.durationMs);
+  if (item.type === "subAgentActivity") return `${fileName(item.agentPath)} · ${AGENT_ACTIVITY[item.kind] ?? item.kind}`;
+  if (item.type === "functionCallOutput") return [item.namespace, item.name].filter(Boolean).join(".");
   if (item.type === "webSearch") return webSearchLabel(item);
   if (item.type === "imageView") return fileName(item.path);
   if (item.type === "fileChange") return item.changes.map((change) => change.path).join(", ");
@@ -247,8 +261,8 @@ export function stepSummary(item: StepItem): string {
 export function stepStatus(item: StepItem, turnStatus: TurnStatus): StepStatus {
   // A completed, failed or interrupted turn is not proof of this request's execution.
   if (isUnverifiedChatgptTool(item)) return "unknown";
-  // 웹 검색과 본 그림의 아이템에는 상태가 없다.
-  if (item.type === "webSearch" || item.type === "imageView") return "ok";
+  // 웹 검색, 본 그림, 기다림 같은 아이템에는 상태가 없다. 끝난 뒤에만 온다.
+  if (!("status" in item)) return "ok";
   if (item.status === "completed") return item.type === "dynamicToolCall" && item.success === false ? "failed" : "ok";
   if (item.status === "interrupted") return "interrupted";
   if (item.status !== "inProgress") return "failed";
@@ -265,6 +279,7 @@ function textParts(parts: readonly unknown[]): string | null {
 export function stepDetail(item: StepItem): { output: string | null; error: string | null } {
   if (item.type === "webSearch") return { output: webSearchLabel(item), error: null };
   if (item.type === "imageView") return { output: item.path, error: null };
+  if (item.type === "functionCallOutput") return { output: typeof item.output === "string" ? item.output : textParts(item.output), error: null };
   if (item.type === "commandExecution") {
     const output = [`$ ${item.command}`, item.aggregatedOutput].filter(Boolean).join("\n");
     return { output, error: item.exitCode ? `종료 코드 ${item.exitCode}` : null };
@@ -299,6 +314,8 @@ export function activitySummary(steps: readonly StepItem[]): string {
     count("tool") > 0 ? `도구 ${count("tool")}회` : null,
     count("web") > 0 ? `웹 검색 ${count("web")}회` : null,
     count("image") > 0 ? `그림 ${count("image")}개 봄` : null,
+    count("agent") > 0 ? `하위 작업 ${count("agent")}회` : null,
+    count("wait") > 0 ? `기다림 ${count("wait")}회` : null,
     requests("command") > 0 ? `명령 요청 ${requests("command")}개` : null,
     requests("edit") > 0 ? `파일 변경 요청 ${requests("edit")}회` : null,
     requests("tool") > 0 ? `도구 요청 ${requests("tool")}회` : null,
